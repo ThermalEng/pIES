@@ -81,20 +81,86 @@ def _read_single_value_csv(csv_path: Path) -> list[float]:
     return out
 
 
+def _power_to_kw_factor(
+    unit: str,
+    unit_conversions: Mapping[str, Any] | None,
+    context: str,
+) -> float:
+    """Resolve multiplicative factor converting `unit` -> `kW` from `request.unit_conversions`."""
+    norm = str(unit or "").strip()
+    if norm == "kW":
+        return 1.0
+    if not norm or not isinstance(unit_conversions, Mapping):
+        raise ValueError(
+            f"Unsupported electricity port unit {unit!r} for {context}: "
+            "requires 'kW' or power-dimension entry in request.unit_conversions"
+        )
+    spec = unit_conversions.get(norm)
+    ref = unit_conversions.get("kW")
+    ref_in_kw = 1.0
+    if not isinstance(ref, Mapping):
+        ref = unit_conversions.get("W")
+        ref_in_kw = 0.001
+    if not isinstance(spec, Mapping) or not isinstance(ref, Mapping):
+        raise ValueError(
+            f"Unsupported electricity port unit {unit!r} for {context}: "
+            "missing unit conversion spec in request.unit_conversions"
+        )
+    if spec.get("is_affine") or float(spec.get("offset", 0.0)) != 0.0:
+        raise ValueError(f"Unsupported affine unit {unit!r} for {context}")
+    if spec.get("dims") != ref.get("dims"):
+        raise ValueError(
+            f"Unsupported electricity port unit {unit!r} for {context}: "
+            f"dimension {spec.get('dims')!r} is not power ({ref.get('dims')!r})"
+        )
+    to_si = float(spec.get("to_si", 0.0))
+    ref_to_si = float(ref.get("to_si", 0.0))
+    if not (math.isfinite(to_si) and to_si > 0.0 and math.isfinite(ref_to_si) and ref_to_si > 0.0):
+        raise ValueError(f"Invalid positive scale in request.unit_conversions for unit {unit!r}")
+    return (to_si / ref_to_si) * ref_in_kw
+
+
+def _scale_value_to_pvar_unit(
+    peak_kw: float,
+    spec: object,
+    unit_conversions: Mapping[str, Any] | None,
+    context: str,
+) -> tuple[float, str]:
+    raw_unit = str(spec.get("unit") or "kW").strip() if isinstance(spec, Mapping) else "kW"
+    unit = raw_unit or "kW"
+    factor = _power_to_kw_factor(unit, unit_conversions, context)
+    return round(peak_kw / factor, 6), unit
+
+
 def _extract_demand_and_instances(
     work_in: Path,
     request: Mapping[str, Any],
     doc: Mapping[str, Any],
-) -> tuple[list[float], dict[str, tuple[str, list[float]]], str, str, str, str, float]:
+) -> tuple[
+    list[float],
+    dict[str, tuple[str, str, float, list[float]]],
+    str,
+    str,
+    str,
+    float,
+    str,
+    str,
+    str,
+    float,
+    float,
+]:
     devices = doc.get("devices")
     if not isinstance(devices, Mapping) or not devices:
         raise ValueError("Assembly artifact must declare non-empty 'devices'")
+
+    raw_unit_conversions = request.get("unit_conversions")
+    unit_conversions = raw_unit_conversions if isinstance(raw_unit_conversions, Mapping) else None
 
     grid_inst = ""
     grid_out_port = ""
     gen_inst = ""
     gen_out_port = ""
-    load_roles: list[tuple[str, str, str]] = []
+    load_roles: list[tuple[str, str, str, float, str, float]] = []
     for inst_id, dev_spec in sorted(devices.items()):
         if not isinstance(dev_spec, Mapping):
             continue
@@ -127,7 +193,17 @@ def _extract_demand_and_instances(
             for _, ps in sorted_ifaces
         )
         if predef_elec and in_elec:
-            load_roles.append((str(inst_id), predef_elec[0], in_elec[0]))
+            predef_port = predef_elec[0]
+            in_port = in_elec[0]
+            predef_unit = str(ifaces[predef_port].get("unit") or "kW").strip() or "kW"
+            in_unit = str(ifaces[in_port].get("unit") or "kW").strip() or "kW"
+            predef_to_kw = _power_to_kw_factor(
+                predef_unit, unit_conversions, f"{inst_id}.{predef_port}"
+            )
+            in_to_kw = _power_to_kw_factor(in_unit, unit_conversions, f"{inst_id}.{in_port}")
+            load_roles.append(
+                (str(inst_id), predef_port, in_port, predef_to_kw, in_unit, in_to_kw)
+            )
         elif "electricity_import" in out_elec and not has_predef and not has_non_elec_in and not grid_inst:
             grid_inst = str(inst_id)
             grid_out_port = "electricity_import"
@@ -143,6 +219,14 @@ def _extract_demand_and_instances(
             "a grid connection (out electricity_import), a dispatchable electricity generator, "
             "and at least one electric load (predefined+in electricity ports)"
         )
+
+    grid_ifaces = devices[grid_inst].get("interfaces") or {}
+    grid_unit = str((grid_ifaces.get(grid_out_port) or {}).get("unit") or "kW").strip() or "kW"
+    grid_to_kw = _power_to_kw_factor(grid_unit, unit_conversions, f"{grid_inst}.{grid_out_port}")
+
+    gen_ifaces = devices[gen_inst].get("interfaces") or {}
+    gen_unit = str((gen_ifaces.get(gen_out_port) or {}).get("unit") or "kW").strip() or "kW"
+    gen_to_kw = _power_to_kw_factor(gen_unit, unit_conversions, f"{gen_inst}.{gen_out_port}")
 
     series_map: dict[tuple[str, str], list[float]] = {}
     series_manifest = request.get("series_manifest")
@@ -163,7 +247,7 @@ def _extract_demand_and_instances(
             if isinstance(time_axis, Mapping) and "point_count" in time_axis
             else 0
         )
-        for inst_id, predef_port, _ in load_roles:
+        for inst_id, predef_port, _, _, _, _ in load_roles:
             bindings = devices[inst_id].get("predefined_interfaces") or {}
             if (inst_id, predef_port) not in series_map and isinstance(bindings, Mapping):
                 binding = bindings.get(predef_port) or {}
@@ -183,21 +267,37 @@ def _extract_demand_and_instances(
             iface = str(entry.get("interface") or "")
             series_map[(dev, iface)] = [float(v) for v in entry["values"]]
 
-    load_series: dict[str, tuple[str, list[float]]] = {
-        inst: (in_port, series_map[(inst, predef_port)])
-        for inst, predef_port, in_port in load_roles
+    load_series: dict[str, tuple[str, str, float, list[float]]] = {
+        inst: (in_port, in_unit, in_to_kw, [v * predef_to_kw for v in series_map[(inst, predef_port)]])
+        for inst, predef_port, in_port, predef_to_kw, in_unit, in_to_kw in load_roles
         if (inst, predef_port) in series_map
     }
     if not load_series:
         raise ValueError("Missing materialized electric demand series for assembly electric_load instances")
 
-    steps = len(next(iter(load_series.values()))[1])
-    demand = [sum(vals[idx] for _, vals in load_series.values()) for idx in range(steps)]
+    steps = len(next(iter(load_series.values()))[3])
+    demand = [sum(vals[idx] for _, _, _, vals in load_series.values()) for idx in range(steps)]
     props = devices[gen_inst].get("properties") or {}
-    rated_cap = float(
-        (props.get("rated_electric_kw") or props.get("rated_power_kw") or {}).get("value", 600.0)
+    rated_prop = props.get("rated_electric_kw") or props.get("rated_power_kw")
+    if isinstance(rated_prop, Mapping) and rated_prop.get("value") is not None:
+        rated_unit = str(rated_prop.get("unit") or "kW").strip() or "kW"
+        rated_to_kw = _power_to_kw_factor(rated_unit, unit_conversions, f"{gen_inst}.rated_capacity")
+        rated_cap = float(rated_prop["value"]) * rated_to_kw
+    else:
+        rated_cap = 600.0
+    return (
+        demand,
+        load_series,
+        grid_inst,
+        grid_out_port,
+        grid_unit,
+        grid_to_kw,
+        gen_inst,
+        gen_out_port,
+        gen_unit,
+        gen_to_kw,
+        rated_cap,
     )
-    return demand, load_series, grid_inst, grid_out_port, gen_inst, gen_out_port, rated_cap
 
 
 def solve_dispatch(work_in: Path, work_out: Path) -> None:
@@ -213,13 +313,19 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
         raise TypeError("artifact.canonical_text must decode to a JSON object")
 
     step_hours = _step_hours(request, doc)
+    raw_uc = request.get("unit_conversions")
+    unit_conversions = raw_uc if isinstance(raw_uc, Mapping) else None
     (
         demand,
         load_series,
         grid_inst,
         grid_out_port,
+        grid_unit,
+        grid_to_kw,
         gen_inst,
         gen_out_port,
+        gen_unit,
+        gen_to_kw,
         default_cap,
     ) = _extract_demand_and_instances(work_in, request, doc)
     steps = len(demand)
@@ -337,14 +443,12 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
         raw_scales = unit_spec.get("scales") or {}
         scale_keys = sorted(raw_scales) if isinstance(raw_scales, Mapping) else list(raw_scales)
         unit_pvars.update(scale_keys)
-        scales = [
-            {
-                "planning_variable_id": pvar,
-                "value": round(peak_dispatch, 6),
-                "unit": str((plan_vars.get(pvar) or {}).get("unit") or "kW"),
-            }
-            for pvar in scale_keys
-        ]
+        scales = []
+        for pvar in scale_keys:
+            scaled_val, pvar_unit = _scale_value_to_pvar_unit(
+                peak_dispatch, plan_vars.get(pvar), unit_conversions, f"planning.variables.{pvar}"
+            )
+            scales.append({"planning_variable_id": pvar, "value": scaled_val, "unit": pvar_unit})
         units.append(
             {
                 "unit_id": str(unit_id),
@@ -354,37 +458,35 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
                 "scales": scales,
             }
         )
-    standalone = [
-        {
-            "planning_variable_id": pvar,
-            "value": round(peak_dispatch, 6),
-            "unit": str(spec.get("unit") or "kW"),
-        }
-        for pvar, spec in sorted(plan_vars.items())
-        if pvar not in unit_pvars and isinstance(spec, Mapping)
-    ]
+    standalone = []
+    for pvar, spec in sorted(plan_vars.items()):
+        if pvar not in unit_pvars and isinstance(spec, Mapping):
+            scaled_val, pvar_unit = _scale_value_to_pvar_unit(
+                peak_dispatch, spec, unit_conversions, f"planning.variables.{pvar}"
+            )
+            standalone.append({"planning_variable_id": pvar, "value": scaled_val, "unit": pvar_unit})
 
     out_series = {
         f"{gen_inst}__{gen_out_port}": {
             "instance_id": gen_inst,
             "variable_id": gen_out_port,
-            "unit": "kW",
-            "values": list(best_g),
+            "unit": gen_unit,
+            "values": [round(v / gen_to_kw, 6) for v in best_g],
         },
         f"{grid_inst}__{grid_out_port}": {
             "instance_id": grid_inst,
             "variable_id": grid_out_port,
-            "unit": "kW",
-            "values": list(best_m),
+            "unit": grid_unit,
+            "values": [round(v / grid_to_kw, 6) for v in best_m],
         },
         **{
             f"{inst}__{in_port}": {
                 "instance_id": inst,
                 "variable_id": in_port,
-                "unit": "kW",
-                "values": [round(v, 6) for v in vals],
+                "unit": in_unit,
+                "values": [round(v / in_to_kw, 6) for v in vals_kw],
             }
-            for inst, (in_port, vals) in sorted(load_series.items())
+            for inst, (in_port, in_unit, in_to_kw, vals_kw) in sorted(load_series.items())
         },
     }
 

@@ -383,7 +383,7 @@ class TestAssemblyUnitHandling:
 
         assert units_compatible("kW", "MW") is True
         assert units_compatible("kWh", "MWh") is True
-        assert units_compatible("kWh", "kW") is True  # 能量 ↔ 功率允许
+        assert units_compatible("kWh", "kW") is False  # 严格同量纲，拒绝能量 ↔ 功率跨量纲
         assert units_compatible("", "1") is True  # 无量纲
         assert units_compatible("kW", "C") is False  # 量纲不兼容
         assert units_compatible("kW", "unknown_unit") is False  # 未知单位返回 False

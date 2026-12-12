@@ -699,7 +699,14 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     assert raw_proc.returncode != 0
     assert "frozen_series_inputs" in raw_proc.stderr
 
-    def _run_dispatch_case(devices_map: dict, tag: str) -> dict:
+    def _run_dispatch_case(
+        devices_map: dict,
+        tag: str,
+        *,
+        load_values: list[float] | None = None,
+        unit_conversions: dict | None = None,
+        expect_fail: bool = False,
+    ) -> dict | subprocess.CompletedProcess[str]:
         case_in = tmp_path / f"algo_{tag}_in"
         case_out = tmp_path / f"algo_{tag}_out"
         case_in.mkdir()
@@ -730,26 +737,26 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
                 },
             },
         }
-        (case_in / "request.json").write_text(
-            json.dumps(
-                {
-                    "artifact": {"canonical_text": json.dumps(assembly_doc), "receipt": {}},
-                    "evaluation": {"operation_years": 1},
-                    "series_manifest": {
-                        "devices": [
-                            {
-                                "device": "my_load",
-                                "interface": "electricity_demand",
-                                "values": [100.0, 200.0, 300.0] * 2920,
-                            }
-                        ]
-                    },
-                    "parameters": {"max_iterations": 8, "tolerance": 0.01},
-                }
-            ),
-            encoding="utf-8",
-        )
+        req_payload: dict[str, object] = {
+            "artifact": {"canonical_text": json.dumps(assembly_doc), "receipt": {}},
+            "evaluation": {"operation_years": 1},
+            "series_manifest": {
+                "devices": [
+                    {
+                        "device": "my_load",
+                        "interface": "electricity_demand",
+                        "values": load_values or ([100.0, 200.0, 300.0] * 2920),
+                    }
+                ]
+            },
+            "parameters": {"max_iterations": 8, "tolerance": 0.01},
+        }
+        if unit_conversions is not None:
+            req_payload["unit_conversions"] = unit_conversions
+        (case_in / "request.json").write_text(json.dumps(req_payload), encoding="utf-8")
         proc = _run_plugin_cli(algo_manifest, case_in, case_out)
+        if expect_fail:
+            return proc
         assert proc.returncode == 0, proc.stderr
         return json.loads((case_out / "solution.json").read_text(encoding="utf-8"))
 
@@ -767,6 +774,49 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     alt_devices["my_grid"].pop("source_prototype", None)
     sol_alt = _run_dispatch_case(alt_devices, "custom_no_proto")
     assert sol_alt == sol
+
+    # Non-kW power port (MW) with request.unit_conversions matches 1000x kW numerically & keeps MW unit
+    mw_devices = json.loads(json.dumps(base_devices))
+    mw_devices["my_load"]["interfaces"]["electricity_demand"]["unit"] = "MW"
+    mw_devices["my_load"]["interfaces"]["electricity_in"]["unit"] = "MW"
+    power_dims = {"mass": 1, "length": 2, "time": -3}
+    energy_dims = {"mass": 1, "length": 2, "time": -2}
+    uc_map = {
+        "W": {"to_si": 1.0, "offset": 0.0, "is_affine": False, "dims": power_dims},
+        "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": False, "dims": power_dims},
+        "MW": {"to_si": 1000000.0, "offset": 0.0, "is_affine": False, "dims": power_dims},
+        "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": False, "dims": energy_dims},
+    }
+    sol_mw = _run_dispatch_case(
+        mw_devices,
+        "mw_equiv",
+        load_values=[0.1, 0.2, 0.3] * 2920,
+        unit_conversions=uc_map,
+    )
+    assert sol_mw["solver_summary"] == sol["solver_summary"]
+    assert sol_mw["metrics"] == sol["metrics"]
+    assert sol_mw["system_series"] == sol["system_series"]
+    assert sol_mw["series"]["my_chp__electric_out"] == sol["series"]["my_chp__electric_out"]
+    assert sol_mw["series"]["my_grid__electricity_import"] == sol["series"]["my_grid__electricity_import"]
+    assert sol_mw["series"]["my_load__electricity_in"]["unit"] == "MW"
+    assert sol_mw["series"]["my_load__electricity_in"]["values"] == [0.1, 0.2, 0.3] * 2920
+
+    # Non-kW without unit_conversions and non-power unit (kWh) even with unit_conversions must fail clearly
+    no_uc_proc = _run_dispatch_case(
+        mw_devices, "mw_no_uc", load_values=[0.1, 0.2, 0.3] * 2920, expect_fail=True
+    )
+    assert isinstance(no_uc_proc, subprocess.CompletedProcess)
+    assert no_uc_proc.returncode != 0
+    assert "Unsupported electricity port unit 'MW'" in no_uc_proc.stderr
+
+    kwh_devices = json.loads(json.dumps(base_devices))
+    kwh_devices["my_load"]["interfaces"]["electricity_in"]["unit"] = "kWh"
+    bad_dim_proc = _run_dispatch_case(
+        kwh_devices, "bad_dim_kwh", unit_conversions=uc_map, expect_fail=True
+    )
+    assert isinstance(bad_dim_proc, subprocess.CompletedProcess)
+    assert bad_dim_proc.returncode != 0
+    assert "Unsupported electricity port unit 'kWh'" in bad_dim_proc.stderr
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
     eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin/plugin.yaml"

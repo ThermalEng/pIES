@@ -74,6 +74,7 @@ from iesplan.config import settings  # noqa: E402
 from iesplan.core.econ_units import convert_value_to_unit  # noqa: E402
 from iesplan.core.units import UnitError  # noqa: E402
 from iesplan.core.yamlmini import dump as yaml_dump  # noqa: E402
+from iesplan.core.yamlmini import load as yaml_load  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 from iesplan.devices import (  # noqa: E402
     build_device_summary,
@@ -1618,7 +1619,7 @@ def test_v190_codex_1_3_4_tariff_preservation_units_headers_and_asset_origin(
 
 
 def test_v190_codex_5_6_8_zip_revision_yaml_export_save_price_and_no_sha256(
-    client: TestClient, db: Session
+    client: TestClient, db: Session, tmp_path: Path
 ) -> None:
     """Codex #5/#6/#8: ZIP roundtrip keeps r3, YAML w/ data rejected, no sha256, data_full price guard."""
     admin = make_user(db, "v190_c568_admin", role="admin")
@@ -1653,10 +1654,27 @@ def test_v190_codex_5_6_8_zip_revision_yaml_export_save_price_and_no_sha256(
             db, admin, artifact_id=imp["id"], export_format="yaml"
         )
 
-    # Codex #5: Export ZIP -> wipe DB record -> import ZIP without revision= preserves r3
+    # Codex #5: Export ZIP -> check meta.yaml schema & gateway precheck + wipe DB -> import preserves r3
     exported = ecosystem_app.export_device_model_case(
         db, admin, artifact_id=imp["id"], export_format="zip"
     )
+    with zipfile.ZipFile(io.BytesIO(exported["zip_bytes"]), "r") as zf:
+        exported_meta = yaml_load(zf.read("meta.yaml").decode("utf-8"))
+    assert exported_meta["schema"] == "ies.market-artifact-meta"
+    assert exported_meta["schema_version"] == "1.0.0"
+    assert exported_meta["kind"] == "device_model"
+    assert exported_meta["id"] == "acme.device.roundtrip_grid"
+    assert exported_meta["revision"] == 3
+    gw_dir = Path(__file__).resolve().parents[2] / "market_gateway"
+    if gw_dir.is_dir():
+        if str(gw_dir) not in sys.path:
+            sys.path.insert(0, str(gw_dir))
+        from pies_market_gateway.contracts import validate_device_zip_preflight
+
+        gw_zip_path = tmp_path / "exported_roundtrip.device.zip"
+        gw_zip_path.write_bytes(exported["zip_bytes"])
+        gw_pkg = validate_device_zip_preflight(gw_zip_path, allow_user_namespace=False)
+        assert gw_pkg.meta_raw is not None and gw_pkg.meta_raw["revision"] == 3
     old_rec = db.get(LocalArtifact, imp["id"])
     assert old_rec is not None
     db.delete(old_rec)
@@ -1817,6 +1835,182 @@ def test_v190_codex_5_6_8_zip_revision_yaml_export_save_price_and_no_sha256(
     assert ok_saved["stable_id"].startswith("user.")
     assert ok_saved["stable_id"].endswith(".device.ok_grid_no_seed")
 
+    # Codex #6 positive round-trip: valid data_repeat time_series + monthly_daily saved & recloned
+    grid_yaml, grid_bundled = read_official_device_bundle("ies.device.grid_connection")
+    grid_r3_zip = pack_device_zip(
+        get_device("ies.device.grid_connection"),
+        raw_yaml_bytes=grid_yaml.encode("utf-8"),
+        bundled_data=grid_bundled,
+        meta_yaml={
+            "schema": "ies.market-artifact-meta",
+            "schema_version": "1.0.0",
+            "kind": "device_model",
+            "id": "ies.device.grid_connection",
+            "revision": 3,
+        },
+    )
+    r3_art = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=grid_r3_zip, source_origin="offline_import"
+    )
+    ecosystem_app.install_artifact_for_user_case(db, admin, r3_art["id"], enabled=True)
+    db.commit()
+    pid2 = _create_project(client, hdrs, "Positive Price Save", resolution="1h")
+    pid3 = _create_project(client, hdrs, "Positive Price Reclone", resolution="1h")
+    rev2 = client.get(f"/api/projects/{pid2}", headers=hdrs).json()["draft"]["revision"]
+
+    clone_r3 = client.put(
+        f"/api/projects/{pid2}/draft",
+        json={
+            "expected_revision": rev2,
+            "commands": [
+                {
+                    "id": "clone-r3-grid",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": r3_art["id"], "name": "grid_r3"},
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert clone_r3.status_code == 200, clone_r3.text
+    assert clone_r3.json()["results"][0]["result"]["unbound_notices"] == []
+    rev2 = clone_r3.json()["revision"]
+
+    saved_ts = projects_app.save_device_to_library_case(
+        db,
+        admin,
+        pid2,
+        "grid_r3",
+        slug="saved_r3_grid_ts",
+        category="boundary",
+        include_economics=True,
+        include_seed_data=True,
+    )
+    exported_ts = ecosystem_app.export_device_model_case(
+        db, admin, artifact_id=saved_ts["id"], export_format="zip"
+    )
+    with zipfile.ZipFile(io.BytesIO(exported_ts["zip_bytes"]), "r") as zf:
+        assert "data/electricity_import.price.csv" in zf.namelist()
+        ts_meta = yaml_load(zf.read("meta.yaml").decode("utf-8"))
+        assert ts_meta["schema"] == "ies.market-artifact-meta"
+
+    rev3 = client.get(f"/api/projects/{pid3}", headers=hdrs).json()["draft"]["revision"]
+    reclone_ts = client.put(
+        f"/api/projects/{pid3}/draft",
+        json={
+            "expected_revision": rev3,
+            "commands": [
+                {
+                    "id": "reclone-ts",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": saved_ts["id"], "name": "grid_ts_reused"},
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert reclone_ts.status_code == 200, reclone_ts.text
+    rev3 = reclone_ts.json()["revision"]
+    p3_nodes = (
+        client.get(f"/api/projects/{pid3}", headers=hdrs)
+        .json()["draft"]["content"]["model"]["devices"]
+    )
+    reused_ts = next(d for d in p3_nodes if d["name"] == "grid_ts_reused")
+    assert reused_ts["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
+
+    # monthly_daily save-to-library positive round-trip
+    daily_bytes = _price_csv(resolution="1h", price=0.48)
+    mds = client.post(f"/api/projects/{pid2}/datasets", json={"name": "daily_m"}, headers=hdrs).json()
+    mver = client.post(
+        f"/api/projects/{pid2}/datasets/{mds['dataset']['id']}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("daily_m.price.csv", daily_bytes, "text/csv")},
+        headers=hdrs,
+    )
+    assert mver.status_code == 201, mver.text
+    mqr = mver.json()["dataset_version"]["quality_report"]
+    m_oid = mqr["price_object_id"]
+    upd_m = client.put(
+        f"/api/projects/{pid2}/draft",
+        json={
+            "expected_revision": rev2,
+            "commands": [
+                {
+                    "id": "add-gm",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": make_draft_device(
+                        "grid_monthly",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 500, "max_export_power_kw": 0},
+                        economics={
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "power_trade",
+                                    "aggregation": "integrate_positive",
+                                    "pricing": {
+                                        "kind": "monthly_daily",
+                                        "months": {
+                                            str(m): {
+                                                "ref": m_oid,
+                                                "series_meta": {
+                                                    "resolution": "1h",
+                                                    "point_count": mqr["row_count"],
+                                                    "unit": "CNY/kWh",
+                                                },
+                                            }
+                                            for m in range(1, 13)
+                                        },
+                                    },
+                                }
+                            }
+                        },
+                    ),
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert upd_m.status_code == 200, upd_m.text
+    saved_m = projects_app.save_device_to_library_case(
+        db,
+        admin,
+        pid2,
+        "grid_monthly",
+        slug="saved_grid_monthly",
+        category="boundary",
+        include_economics=True,
+        include_seed_data=True,
+    )
+    reclone_m = client.put(
+        f"/api/projects/{pid3}/draft",
+        json={
+            "expected_revision": rev3,
+            "commands": [
+                {
+                    "id": "reclone-m",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": saved_m["id"], "name": "grid_m_reused"},
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert reclone_m.status_code == 200, reclone_m.text
+    p3_nodes2 = (
+        client.get(f"/api/projects/{pid3}", headers=hdrs)
+        .json()["draft"]["content"]["model"]["devices"]
+    )
+    reused_m = next(d for d in p3_nodes2 if d["name"] == "grid_m_reused")
+    months_reused = reused_m["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["months"]
+    assert set(months_reused) == {str(m) for m in range(1, 13)}
+    assert all(months_reused[str(m)]["ref"] for m in range(1, 13))
+
 
 def test_v190_codex_7_and_ci_zip_bundle_helpers(
     client: TestClient, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1909,6 +2103,40 @@ def test_v190_codex_7_and_ci_zip_bundle_helpers(
             db,
             importer,
             _rewrite_zip(raw_pkg, {"draft.json": json.dumps(draft_bad_eq).encode("utf-8")}),
+        )
+
+    # (d) Missing or invalid asset_origin on draft node rejected at package import boundary
+    draft_no_origin = json.loads(
+        zipfile.ZipFile(io.BytesIO(raw_pkg)).read("draft.json").decode("utf-8")
+    )
+    draft_no_origin["content"]["model"]["devices"][0].pop("asset_origin", None)
+    with pytest.raises(ImportValidationError, match="asset_origin"):
+        package_cases.propose_import(
+            db,
+            importer,
+            _rewrite_zip(raw_pkg, {"draft.json": json.dumps(draft_no_origin).encode("utf-8")}),
+        )
+
+    # (e) Missing or non-mapping predefined_interfaces on draft node rejected
+    draft_no_predef = json.loads(
+        zipfile.ZipFile(io.BytesIO(raw_pkg)).read("draft.json").decode("utf-8")
+    )
+    draft_no_predef["content"]["model"]["devices"][0].pop("predefined_interfaces", None)
+    with pytest.raises(ImportValidationError, match="predefined_interfaces"):
+        package_cases.propose_import(
+            db,
+            importer,
+            _rewrite_zip(raw_pkg, {"draft.json": json.dumps(draft_no_predef).encode("utf-8")}),
+        )
+    draft_bad_predef = json.loads(
+        zipfile.ZipFile(io.BytesIO(raw_pkg)).read("draft.json").decode("utf-8")
+    )
+    draft_bad_predef["content"]["model"]["devices"][0]["predefined_interfaces"] = []
+    with pytest.raises(ImportValidationError, match="predefined_interfaces"):
+        package_cases.propose_import(
+            db,
+            importer,
+            _rewrite_zip(raw_pkg, {"draft.json": json.dumps(draft_bad_predef).encode("utf-8")}),
         )
 
     # Verify read_official_device_bundle/yaml works on baked .device.zip paths (CI mode)

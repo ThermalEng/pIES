@@ -1190,7 +1190,7 @@ def save_device_to_library_case(
         econ_out = copy.deepcopy(dict(device["economics"]))
         tariffs = econ_out.get("energy_tariffs")
         if isinstance(tariffs, dict):
-            price_by_oid: dict[str, tuple[Any, str]] = {}
+            price_by_oid: dict[str, tuple[Any, int]] = {}
             if include_seed_data:
                 for ds_id in project_ds_ids:
                     for ver in reversed(dataset_domain.list_versions(db, ds_id)):
@@ -1203,7 +1203,7 @@ def save_device_to_library_case(
                             None,
                         )
                         if data_file is not None:
-                            price_by_oid[oid] = (ver, str(data_file.object_id))
+                            price_by_oid[oid] = (ver, data_file.object_id)
 
             ref_to_rel: dict[str, str] = {}
             for iface_id, t_entry in list(tariffs.items()):
@@ -1233,7 +1233,7 @@ def save_device_to_library_case(
                                 code="PROJ-CMD-005",
                                 params={"interface": str(iface_id), "ref": ref_oid},
                             )
-                        price_ver, file_oid = resolved
+                        price_ver, file_obj_id = resolved
                         qr_mode = (
                             price_ver.quality_report.get("source_mode")
                             if isinstance(price_ver.quality_report, Mapping)
@@ -1247,7 +1247,7 @@ def save_device_to_library_case(
                             )
                         if ref_oid not in ref_to_rel:
                             rel = f"data/{iface_id}.price.csv"
-                            bundled_data[rel] = get_object(db, file_oid)
+                            bundled_data[rel] = get_object(db, file_obj_id)
                             ref_to_rel[ref_oid] = rel
                         pricing.pop("ref", None)
                         pricing.pop("series_meta", None)
@@ -1279,10 +1279,10 @@ def save_device_to_library_case(
                                         "ref": ref_oid,
                                     },
                                 )
-                            _price_ver, file_oid = resolved
+                            _price_ver, file_obj_id = resolved
                             if ref_oid not in ref_to_rel:
                                 rel = f"data/{iface_id}_m{m_key}.price.csv"
-                                bundled_data[rel] = get_object(db, file_oid)
+                                bundled_data[rel] = get_object(db, file_obj_id)
                                 ref_to_rel[ref_oid] = rel
                             m_val["path"] = ref_to_rel[ref_oid]
             if not tariffs:

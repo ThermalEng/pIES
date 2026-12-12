@@ -916,6 +916,35 @@ def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
                 if "device_type" in entry or "definition" in entry:
                     reasons.append(f"{label}的设备[{idx}] 包含已退役字段 device_type/definition")
                     continue
+                if entry.get("asset_origin") not in ("existing", "new"):
+                    reasons.append(
+                        f"{label}的设备[{idx}] 缺少或非法 asset_origin（必须为 'existing' 或 'new'）"
+                    )
+                    continue
+                raw_predef = entry.get("predefined_interfaces")
+                if (
+                    "predefined_interfaces" not in entry
+                    or not isinstance(raw_predef, Mapping)
+                    or any(not isinstance(v, Mapping) for v in raw_predef.values())
+                ):
+                    reasons.append(
+                        f"{label}的设备[{idx}] 缺少或非法 predefined_interfaces（必须为映射）"
+                    )
+                    continue
+                if (
+                    "economics" in entry
+                    and entry["economics"] is not None
+                    and not isinstance(entry["economics"], Mapping)
+                ):
+                    reasons.append(f"{label}的设备[{idx}] economics 结构非法（期望映射）")
+                    continue
+                if (
+                    "extensions" in entry
+                    and entry["extensions"] is not None
+                    and not isinstance(entry["extensions"], Mapping)
+                ):
+                    reasons.append(f"{label}的设备[{idx}] extensions 结构非法（期望映射）")
+                    continue
                 missing_inline = [
                     fld
                     for fld in ("properties", "interfaces", "equations")
@@ -953,12 +982,11 @@ def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
                         "category": "conversion",
                         "tier": "generic",
                     },
+                    "asset_origin": entry["asset_origin"],
                     "properties": entry["properties"],
                     "interfaces": entry["interfaces"],
                     "equations": entry["equations"],
                 }
-                if entry.get("asset_origin") is not None:
-                    synth["asset_origin"] = entry["asset_origin"]
                 if isinstance(entry.get("extensions"), Mapping):
                     synth["extensions"] = entry["extensions"]
                 parsed = parse_device_model_v2(synth, file=f"{label}#devices[{idx}]")

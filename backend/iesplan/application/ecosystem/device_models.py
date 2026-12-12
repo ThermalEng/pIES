@@ -562,7 +562,13 @@ def export_device_model_case(
 
     zip_bytes = pack_device_zip(
         doc,
-        meta_yaml={"kind": "device_model", "id": record.stable_id, "revision": rev_num},
+        meta_yaml={
+            "schema": "ies.market-artifact-meta",
+            "schema_version": "1.0.0",
+            "kind": "device_model",
+            "id": record.stable_id,
+            "revision": rev_num,
+        },
         bundled_data=bundled_data or None,
         readme_files=readme_files or None,
         media_files=media_files or None,
