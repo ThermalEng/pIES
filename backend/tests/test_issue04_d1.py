@@ -10,7 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from device_testkit import official_device_path, validate_assembly_doc
+from device_testkit import read_official_device_yaml, validate_assembly_doc
 from test_finance_triplet import _profile_payload
 
 from iesplan.application.tasks.submissions import _check_demand_capabilities
@@ -181,7 +181,7 @@ def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept
     from iesplan.devices import to_assembly_node_dict
     from iesplan.devices.parser2 import parse_device_model_v2
 
-    raw = yaml_load(official_device_path("ies.device.grid_connection").read_text("utf-8"))
+    raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
     raw.pop("economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": 12,
@@ -218,7 +218,7 @@ def test_demand_property_ref_default_is_used_without_override():
     from iesplan.devices import to_assembly_node_dict
     from iesplan.devices.parser2 import parse_device_model_v2
 
-    raw = yaml_load(official_device_path("ies.device.grid_connection").read_text("utf-8"))
+    raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
     raw.pop("economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": -1,
@@ -249,7 +249,7 @@ def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(pla
     from iesplan.devices import to_assembly_node_dict
     from iesplan.devices.parser2 import parse_device_model_v2
 
-    raw = yaml_load(official_device_path("ies.device.grid_connection").read_text("utf-8"))
+    raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
     raw.pop("economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": 1,

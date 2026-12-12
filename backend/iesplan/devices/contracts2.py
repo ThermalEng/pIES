@@ -390,7 +390,7 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
         properties=properties,
         interfaces=MappingProxyType(interfaces),
         equations=Equations(variables=variables, relations=relations),
-        asset_origin=str(raw["asset_origin"]) if raw.get("asset_origin") is not None else None,
+        asset_origin=str(raw["asset_origin"]) if raw.get("asset_origin") is not None else "new",
         predefined_interfaces=raw.get("predefined_interfaces") or {},
         economics=raw.get("economics") or {},
         extensions=raw.get("extensions") or {},
@@ -437,7 +437,7 @@ def to_assembly_node_dict(
         if revision is not None:
             src_proto["revision"] = int(revision)
         node["source_prototype"] = src_proto
-    resolved_origin = asset_origin or document.asset_origin or "existing"
+    resolved_origin = asset_origin or document.asset_origin or "new"
     node["asset_origin"] = resolved_origin
     node["properties"] = doc_dict["properties"]
     node["interfaces"] = doc_dict["interfaces"]
@@ -465,7 +465,7 @@ def canonical_receipt(document: DeviceModelDocument) -> dict[str, Any]:
         "device_id": document.device.id if document.device is not None else None,
         "category": document.device.category if document.device is not None else None,
         "tier": document.device.tier if document.device is not None else "generic",
-        "asset_origin": document.asset_origin,
+        "asset_origin": document.asset_origin or "new",
         "has_economics": bool(document.economics),
         "property_count": len(document.properties),
         "interface_count": len(document.interfaces),
@@ -682,7 +682,7 @@ def build_device_summary(
         "category": dev.category if dev is not None else "conversion",
         "tier": dev.tier if dev is not None else "generic",
         "tags": list(dev.tags) if dev is not None else [],
-        "asset_origin": document.asset_origin,
+        "asset_origin": document.asset_origin or "new",
         "carriers": carriers,
         "ports": ports,
         "key_properties": key_properties,

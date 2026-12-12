@@ -632,7 +632,8 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         for csv_file in data_dir.rglob("*.csv"):
             assert "# device_id:" not in csv_file.read_text(encoding="utf-8")
 
-    # 2) economic_dispatch consumes FrozenSeriesInputs and rejects missing assembly inputs
+    # 2) economic_dispatch rejects raw frozen_series_inputs and detects roles from inline interfaces
+    # independently of source_prototype
     algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.1.0/plugin/plugin.yaml"
     bad_in = tmp_path / "algo_bad_in"
     bad_in.mkdir()
@@ -641,88 +642,131 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     assert bad_proc.returncode != 0
     assert "artifact.canonical_text" in bad_proc.stderr
 
-    frozen_in = tmp_path / "algo_frozen_in"
-    (frozen_in / "objects").mkdir(parents=True)
-    (frozen_in / "objects/obj-load").write_text(
-        "# schema: ies.device-data\n"
-        "# schema_version: 1.0.0\n"
-        "# unit.demand_w: W\n"
-        "step,other_col,demand_w\n0,9,100000\n1,9,200000\n2,9,300000\n",
-        encoding="utf-8",
-    )
-    assembly_doc = {
-        "schema": "ies.assembly",
-        "schema_version": "1.0.0",
-        "assembly": {"id": "frozen_test"},
-        "project_baseline": {"resolution": "1h", "start_year": 2026},
-        "devices": {
-            "my_chp": {
-                "source_prototype": {"id": "ies.device.chp"},
-                "asset_origin": "new",
-                "properties": {"rated_electric_kw": {"value": 500, "unit": "kW"}},
-                "predefined_interfaces": {},
+    base_devices = {
+        "my_chp": {
+            "source_prototype": {"id": "ies.device.chp"},
+            "asset_origin": "new",
+            "properties": {"rated_electric_kw": {"value": 500, "unit": "kW"}},
+            "interfaces": {
+                "electric_out": {"type": "out", "carrier": "electricity", "unit": "kW"},
+                "gas_in": {"type": "in", "carrier": "gas", "unit": "m3/h"},
             },
-            "my_grid": {
-                "source_prototype": {"id": "ies.device.grid_connection"},
-                "asset_origin": "existing",
-                "properties": {"max_import_power_kw": {"value": 1000, "unit": "kW"}},
-                "predefined_interfaces": {},
-            },
-            "my_load": {
-                "source_prototype": {"id": "ies.device.electric_load"},
-                "asset_origin": "existing",
-                "properties": {"peak_power_kw": {"value": 500, "unit": "kW"}},
-                "predefined_interfaces": {
-                    "electricity_demand": {
-                        "mode": "data_repeat",
-                        "column": "demand_w",
-                        "content": {"object_id": "obj-load"},
-                    }
-                },
-            },
+            "predefined_interfaces": {},
         },
-        "planning": {
-            "variables": {
-                "chp_cap": {
-                    "device_ref": "my_chp",
-                    "parameter": "rated_electric_kw",
-                    "lower_bound": "0",
-                    "upper_bound": "500",
-                    "unit": "kW",
-                }
+        "my_grid": {
+            "source_prototype": {"id": "ies.device.grid_connection"},
+            "asset_origin": "existing",
+            "properties": {"max_import_power_kw": {"value": 1000, "unit": "kW"}},
+            "interfaces": {
+                "electricity_import": {"type": "out", "carrier": "electricity", "unit": "kW"},
             },
-            "construction_units": {
-                "u_chp": {
-                    "device_ref": "my_chp",
-                    "mode": "optional",
-                    "scales": {
-                        "chp_cap": {"active_lower_bound": "0", "active_upper_bound": "500"}
-                    },
-                }
+            "predefined_interfaces": {},
+        },
+        "my_load": {
+            "source_prototype": {"id": "ies.device.electric_load"},
+            "asset_origin": "existing",
+            "properties": {"peak_power_kw": {"value": 500, "unit": "kW"}},
+            "interfaces": {
+                "electricity_demand": {"type": "predefined", "carrier": "electricity", "unit": "kW"},
+                "electricity_in": {"type": "in", "carrier": "electricity", "unit": "kW"},
             },
+            "predefined_interfaces": {"electricity_demand": {"mode": "constant", "value": 200}},
         },
     }
-    (frozen_in / "request.json").write_text(
+    raw_frozen_in = tmp_path / "algo_raw_frozen_in"
+    raw_frozen_in.mkdir()
+    (raw_frozen_in / "request.json").write_text(
         json.dumps(
             {
-                "artifact": {"canonical_text": json.dumps(assembly_doc), "receipt": {}},
-                "device_models": {},
-                "evaluation": {"operation_years": 1},
-                "frozen_series_inputs": {"fixed_resources": {"obj-load": "objects/obj-load"}},
-                "parameters": {"max_iterations": 8, "tolerance": 0.01},
+                "artifact": {
+                    "canonical_text": json.dumps(
+                        {
+                            "schema": "ies.assembly",
+                            "schema_version": "1.0.0",
+                            "assembly": {"id": "raw_frozen_test"},
+                            "project_baseline": {"resolution": "1h", "start_year": 2026},
+                            "devices": base_devices,
+                        }
+                    ),
+                    "receipt": {},
+                },
+                "frozen_series_inputs": {"fixed_resources": {}},
             }
         ),
         encoding="utf-8",
     )
-    frozen_out = tmp_path / "algo_frozen_out"
-    frozen_proc = _run_plugin_cli(algo_manifest, frozen_in, frozen_out)
-    assert frozen_proc.returncode == 0, frozen_proc.stderr
-    sol = json.loads((frozen_out / "solution.json").read_text(encoding="utf-8"))
+    raw_proc = _run_plugin_cli(algo_manifest, raw_frozen_in, tmp_path / "algo_raw_frozen_out")
+    assert raw_proc.returncode != 0
+    assert "frozen_series_inputs" in raw_proc.stderr
+
+    def _run_dispatch_case(devices_map: dict, tag: str) -> dict:
+        case_in = tmp_path / f"algo_{tag}_in"
+        case_out = tmp_path / f"algo_{tag}_out"
+        case_in.mkdir()
+        assembly_doc = {
+            "schema": "ies.assembly",
+            "schema_version": "1.0.0",
+            "assembly": {"id": f"dispatch_{tag}"},
+            "project_baseline": {"resolution": "1h", "start_year": 2026},
+            "devices": devices_map,
+            "planning": {
+                "variables": {
+                    "chp_cap": {
+                        "device_ref": "my_chp",
+                        "parameter": "rated_electric_kw",
+                        "lower_bound": "0",
+                        "upper_bound": "500",
+                        "unit": "kW",
+                    }
+                },
+                "construction_units": {
+                    "u_chp": {
+                        "device_ref": "my_chp",
+                        "mode": "optional",
+                        "scales": {
+                            "chp_cap": {"active_lower_bound": "0", "active_upper_bound": "500"}
+                        },
+                    }
+                },
+            },
+        }
+        (case_in / "request.json").write_text(
+            json.dumps(
+                {
+                    "artifact": {"canonical_text": json.dumps(assembly_doc), "receipt": {}},
+                    "evaluation": {"operation_years": 1},
+                    "series_manifest": {
+                        "devices": [
+                            {
+                                "device": "my_load",
+                                "interface": "electricity_demand",
+                                "values": [100.0, 200.0, 300.0] * 2920,
+                            }
+                        ]
+                    },
+                    "parameters": {"max_iterations": 8, "tolerance": 0.01},
+                }
+            ),
+            encoding="utf-8",
+        )
+        proc = _run_plugin_cli(algo_manifest, case_in, case_out)
+        assert proc.returncode == 0, proc.stderr
+        return json.loads((case_out / "solution.json").read_text(encoding="utf-8"))
+
+    sol = _run_dispatch_case(base_devices, "official")
     assert "my_chp__electric_out" in sol["series"]
     assert "my_grid__electricity_import" in sol["series"]
     assert "my_load__electricity_in" in sol["series"]
     assert len(sol["series"]["my_load__electricity_in"]["values"]) == 8760
     assert sol["construction_units"][0]["instance_id"] == "my_chp"
+
+    # Replacing load provenance ID and removing generator provenance must yield identical output
+    alt_devices = json.loads(json.dumps(base_devices))
+    alt_devices["my_load"]["source_prototype"] = {"id": "user.demo.device.custom_load"}
+    alt_devices["my_chp"].pop("source_prototype", None)
+    alt_devices["my_grid"].pop("source_prototype", None)
+    sol_alt = _run_dispatch_case(alt_devices, "custom_no_proto")
+    assert sol_alt == sol
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
     eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin/plugin.yaml"

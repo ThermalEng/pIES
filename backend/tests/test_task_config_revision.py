@@ -915,7 +915,7 @@ def test_device_catalog_change_does_not_rewrite_history(
     client: TestClient, db: Session, factory,
 ) -> None:
     """Copy-on-Drop 项目自包含解耦全局目录，项目内修改才产生新快照且不改写历史快照。"""
-    from device_testkit import official_device_path
+    from device_testkit import read_official_device_yaml
 
     from iesplan.application.ecosystem import import_device_model_case
 
@@ -931,7 +931,7 @@ def test_device_catalog_change_does_not_rewrite_history(
     assert first_models
 
     administrator = make_user(db, "owner_dev_hist_admin", role="admin")
-    original = official_device_path("ies.device.battery").read_text(encoding="utf-8")
+    original = read_official_device_yaml("ies.device.battery")
     updated = original.replace("  capacity_kwh:\n    value: 1000", "  capacity_kwh:\n    value: 2000")
     assert updated != original
     import_device_model_case(db, administrator, yaml_text=updated, revision=2)

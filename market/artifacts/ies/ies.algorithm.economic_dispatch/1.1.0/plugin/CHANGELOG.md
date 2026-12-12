@@ -2,7 +2,7 @@
 
 ## 1.1.0
 
-- Support 1.9.0 self-contained inline device nodes (`source_prototype` without legacy `definition`), CSV `column` selection, and `# unit.<col>` unit scaling.
+- Support 1.9.0 self-contained inline device nodes via inline `interfaces` port detection (provenance-free) and materialized stage series inputs.
 
 ## 1.0.1
 

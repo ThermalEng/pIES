@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 import pytest
-from device_testkit import OFFICIAL_DEVICE_IDS, official_device_path
+from device_testkit import OFFICIAL_DEVICE_IDS
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -295,26 +295,20 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
         manifest_entries.append({"kind": kind, "id": pid, "version": ver, "file": filename})
         expected_by_image[f"pies-plugin/{pid}:{ver}"] = (exp_rel, exp_body)
 
-    from device_testkit import get_device
+    from device_testkit import get_device, read_official_device_bundle
 
     from iesplan.devices import pack_device_zip
 
     for type_id in OFFICIAL_DEVICE_IDS:
-        src_path = official_device_path(type_id)
-        data_dir = src_path.parent / "data"
-        if data_dir.is_dir():
-            bundled = {
-                f"data/{fp.name}": fp.read_bytes()
-                for fp in sorted(data_dir.iterdir())
-                if fp.is_file()
-            }
+        yaml_text, bundled = read_official_device_bundle(type_id)
+        if bundled:
             filename = f"{type_id}-r1.device.zip"
             (suite_dir / filename).write_bytes(
                 pack_device_zip(get_device(type_id), bundled_data=bundled)
             )
         else:
             filename = f"{type_id}-r1.device.yaml"
-            (suite_dir / filename).write_bytes(src_path.read_bytes())
+            (suite_dir / filename).write_bytes(yaml_text.encode("utf-8"))
         manifest_entries.append({"kind": "device_model", "id": type_id, "revision": 1, "file": filename})
 
     (suite_dir / "manifest.json").write_text(

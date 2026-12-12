@@ -891,11 +891,11 @@ def _check_ecosystem_dependencies(
 
 
 def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
-    """内容 ``model`` 节形状(设备/连接名键表): 消费端按存在直接读取。
+    """内容 ``model`` 节形状与 1.9.0 自包含设备节点契约校验（上传边界）。"""
+    from iesplan.devices import is_valid_id, parse_device_model_v2
 
-    与平台内容骨架(``initial_content``)一致: ``model`` 对象、``devices``/
-    ``connections`` 列表、条目对象; 字段缺席与显式 ``null`` 同等拒绝。
-    """
+    if "project_models" in content:
+        reasons.append(f"{label}包含已退役的 project_models 节")
     if "model" not in content:
         reasons.append(f"{label}内容缺 model 节")
         return
@@ -908,6 +908,65 @@ def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
             reasons.append(f"{label}的 model 节缺 {key}")
         elif not isinstance(model[key], list):
             reasons.append(f"{label}的 model.{key} 结构非法(期望列表)")
+        elif key == "devices":
+            for idx, entry in enumerate(model[key]):
+                if not isinstance(entry, dict):
+                    reasons.append(f"{label}的 model.{key} 条目结构非法(期望对象)")
+                    continue
+                if "device_type" in entry or "definition" in entry:
+                    reasons.append(f"{label}的设备[{idx}] 包含已退役字段 device_type/definition")
+                    continue
+                missing_inline = [
+                    fld
+                    for fld in ("properties", "interfaces", "equations")
+                    if not isinstance(entry.get(fld), Mapping)
+                ]
+                if missing_inline:
+                    reasons.append(
+                        f"{label}的设备[{idx}] 缺少自包含内联字段 {', '.join(missing_inline)}"
+                    )
+                    continue
+                raw_proto_id = (
+                    (entry.get("source_prototype") or {}).get("id")
+                    if isinstance(entry.get("source_prototype"), Mapping)
+                    else None
+                )
+                proto_id = (
+                    raw_proto_id
+                    if isinstance(raw_proto_id, str) and is_valid_id(raw_proto_id)
+                    else "pkg.device.inline"
+                )
+                raw_names = entry.get("names")
+                names = (
+                    {str(k): str(v) for k, v in raw_names.items() if str(v).strip()}
+                    if isinstance(raw_names, Mapping)
+                    else {}
+                )
+                if not names:
+                    names = {"en-US": str(entry.get("name") or f"device_{idx}")}
+                synth: dict[str, Any] = {
+                    "schema": "ies.device-model",
+                    "schema_version": "1.0.0",
+                    "device": {
+                        "id": proto_id,
+                        "names": names,
+                        "category": "conversion",
+                        "tier": "generic",
+                    },
+                    "properties": entry["properties"],
+                    "interfaces": entry["interfaces"],
+                    "equations": entry["equations"],
+                }
+                if entry.get("asset_origin") is not None:
+                    synth["asset_origin"] = entry["asset_origin"]
+                if isinstance(entry.get("extensions"), Mapping):
+                    synth["extensions"] = entry["extensions"]
+                parsed = parse_device_model_v2(synth, file=f"{label}#devices[{idx}]")
+                if not parsed.ok:
+                    detail = "; ".join(
+                        str(d.params.get("detail") or d.code) for d in parsed.diagnostics[:3]
+                    )
+                    reasons.append(f"{label}的设备[{idx}] 自包含结构/方程非法: {detail}")
         else:
             for entry in model[key]:
                 if not isinstance(entry, dict):

@@ -14,7 +14,7 @@ import httpx
 import pytest
 import yaml
 from auth_helpers import login_headers, make_user
-from device_testkit import official_device_path
+from device_testkit import read_official_device_yaml
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -291,7 +291,7 @@ def test_malicious_svg_rejected_on_plugin_and_device_import(db: Session) -> None
             job_runner_client=_make_fake_job_runner(),
         )
 
-    dev_yaml = official_device_path("ies.device.heat_pump").read_text(encoding="utf-8")
+    dev_yaml = read_official_device_yaml("ies.device.heat_pump")
     with pytest.raises(EcosystemValidationError, match="禁止的 SVG 脚本"):
         ecosystem_app.import_device_model_case(
             db,
@@ -350,7 +350,7 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
         eng = identity_app.create_user(
             db, "eng_sync", "Test12345", role="engineer", force_password_change=False
         )
-        dev_yaml = official_device_path("ies.device.heat_pump").read_bytes()
+        dev_yaml = read_official_device_yaml("ies.device.heat_pump").encode("utf-8")
         hp_res = ecosystem_app.import_device_model_case(
             db, admin, yaml_text=dev_yaml, revision=3, source_origin="offline_import"
         )

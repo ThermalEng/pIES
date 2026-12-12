@@ -195,32 +195,6 @@ _UNIT_DIMS: dict[str, dict[str, int]] = {
     "dimensionless": {},
 }
 
-_ENERGY_TO_KWH: dict[str, float] = {
-    "j": 1.0 / 3_600_000.0,
-    "kj": 1.0 / 3_600.0,
-    "mj": 1.0 / 3.6,
-    "gj": 1_000.0 / 3.6,
-    "wh": 1e-3,
-    "kwh": 1.0,
-    "千瓦时": 1.0,
-    "度": 1.0,
-    "mwh": 1e3,
-    "gwh": 1e6,
-    "kcal": 4186.8 / 3_600_000.0,
-}
-_POWER_TO_KW: dict[str, float] = {
-    "w": 1e-3,
-    "瓦": 1e-3,
-    "kw": 1.0,
-    "kwp": 1.0,
-    "千瓦": 1.0,
-    "mw": 1e3,
-    "mwp": 1e3,
-    "兆瓦": 1e3,
-    "gw": 1e6,
-    "吉瓦": 1e6,
-}
-
 
 @lru_cache(maxsize=1)
 def _device_model_validator() -> Draft202012Validator:
@@ -288,58 +262,7 @@ def extract_currency(unit: str) -> str | None:
 
 
 def units_compatible(u1: str, u2: str) -> bool:
-    d1 = parse_unit_dims(u1)
-    d2 = parse_unit_dims(u2)
-    if d1 == d2:
-        return True
-    return {tuple(sorted(d1.items())), tuple(sorted(d2.items()))} == {
-        (("energy", 1),),
-        (("power", 1),),
-    }
-
-
-def _convert_csv_value(val: float, from_unit: str, to_unit: str, resolution: str) -> float:
-    a = from_unit.strip()
-    b = to_unit.strip()
-    al = a.lower()
-    bl = b.lower()
-    if al == bl:
-        return val
-    da = parse_unit_dims(a)
-    db = parse_unit_dims(b)
-    if da == db:
-        if al in _POWER_TO_KW and bl in _POWER_TO_KW:
-            return val * (_POWER_TO_KW[al] / _POWER_TO_KW[bl])
-        if al in _ENERGY_TO_KWH and bl in _ENERGY_TO_KWH:
-            return val * (_ENERGY_TO_KWH[al] / _ENERGY_TO_KWH[bl])
-        if da == {"temperature": 1}:
-            def _to_k(x: float, u: str) -> float:
-                if u in ("c", "°c", "℃", "degc", "摄氏度"):
-                    return x + 273.15
-                if u in ("f", "°f", "华氏度"):
-                    return (x + 459.67) * 5.0 / 9.0
-                return x
-            def _from_k(k: float, u: str) -> float:
-                if u in ("c", "°c", "℃", "degc", "摄氏度"):
-                    return k - 273.15
-                if u in ("f", "°f", "华氏度"):
-                    return k * 9.0 / 5.0 - 459.67
-                return k
-            return _from_k(_to_k(val, al), bl)
-        # Other matching-dimension units (e.g. W/m2 vs W/m2)
-        return val
-    # Energy <-> Power step conversion
-    dt_hours = _DAY_POINTS[resolution]
-    step_h = 24.0 / dt_hours
-    if da == {"energy": 1} and db == {"power": 1}:
-        kwh = val * _ENERGY_TO_KWH[al]
-        kw = kwh / step_h
-        return kw / _POWER_TO_KW[bl]
-    if da == {"power": 1} and db == {"energy": 1}:
-        kw = val * _POWER_TO_KW[al]
-        kwh = kw * step_h
-        return kwh / _ENERGY_TO_KWH[bl]
-    raise MarketValidationError(f"Incompatible units {from_unit!r} and {to_unit!r}")
+    return parse_unit_dims(u1) == parse_unit_dims(u2)
 
 
 def _driver_dimensions(port_unit: str, aggregation: str | None) -> dict[str, int]:
@@ -831,14 +754,6 @@ def _validate_predefined_and_bundled(
                     f"{fld}: column {col_name!r} unit {src_unit!r} incompatible "
                     f"with interface unit {dst_unit!r}"
                 )
-            col_idx = data_cols.index(col_name)
-            lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
-            for row_idx, row in enumerate(rows):
-                converted = _convert_csv_value(row[col_idx], src_unit, dst_unit, meta["resolution"])
-                if (lo is not None and converted < lo - 1e-9) or (hi is not None and converted > hi + 1e-9):
-                    raise MarketValidationError(
-                        f"{fld}: {path_val} row {row_idx} value {converted} out of valid_range [{lo}, {hi}]"
-                    )
 
     # Validate ALL bundled CSVs (including unreferenced candidate seed CSVs)
     for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
@@ -1483,7 +1398,7 @@ def build_device_summary(
         "category": str(dev["category"]),
         "tier": str(dev.get("tier") or "generic"),
         "tags": [str(t).strip() for t in (dev.get("tags") or ())],
-        "asset_origin": doc.get("asset_origin"),
+        "asset_origin": doc.get("asset_origin") or "new",
         "carriers": carriers,
         "ports": ports,
         "key_properties": key_properties,

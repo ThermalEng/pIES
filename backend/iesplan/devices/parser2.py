@@ -1336,12 +1336,18 @@ def parse_device_model_v2(
             diags.append(_diag("SYS-CFG-001", str(exc), file=file, field="equations"))
 
     # ---- 阶段 5: asset_origin / predefined_interfaces / economics / extensions / bundled CSV ----
-    asset_origin = raw.get("asset_origin")
-    if asset_origin is not None and asset_origin not in ("existing", "new"):
+    raw_asset_origin = raw.get("asset_origin")
+    if raw_asset_origin is not None and raw_asset_origin not in ("existing", "new"):
         diags.append(
-            _diag("SYS-CFG-001", f"asset_origin 非法: {asset_origin!r}", file=file, field="asset_origin")
+            _diag(
+                "SYS-CFG-001",
+                f"asset_origin 非法: {raw_asset_origin!r}",
+                file=file,
+                field="asset_origin",
+            )
         )
-        asset_origin = None
+        raw_asset_origin = None
+    asset_origin = raw_asset_origin if raw_asset_origin in ("existing", "new") else "new"
 
     predef_raw = raw.get("predefined_interfaces") or {}
     if not isinstance(predef_raw, Mapping):
@@ -1402,7 +1408,7 @@ def parse_device_model_v2(
     if econ_raw:
         _validate_proto_economics(
             econ_raw,
-            asset_origin,
+            raw_asset_origin,
             candidate_doc,
             bundled_files=bundled_files,
             file=file,

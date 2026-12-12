@@ -13,10 +13,14 @@
     "interfaces",
     "equations"
   ],
-  "dependentRequired": {
-    "economics": ["asset_origin"]
-  },
   "allOf": [
+    {
+      "if": {
+        "required": ["economics"],
+        "properties": { "economics": { "type": "object", "minProperties": 1 } }
+      },
+      "then": { "required": ["asset_origin"] }
+    },
     {
       "if": {
         "properties": { "asset_origin": { "const": "existing" } },

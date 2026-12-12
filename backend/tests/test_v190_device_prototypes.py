@@ -13,6 +13,8 @@ Covers all six 1.9.0 pillars:
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import io
 import json
 import os
@@ -28,7 +30,13 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 import highspy  # noqa: E402
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
-from device_testkit import get_device, make_draft_device, seed_official_devices  # noqa: E402
+from device_testkit import (  # noqa: E402
+    get_device,
+    make_draft_device,
+    read_official_device_bundle,
+    read_official_device_yaml,
+    seed_official_devices,
+)
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, inspect, text  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -49,6 +57,8 @@ from iesplan import project as project_domain  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
 from iesplan.application import configuration as config_cases  # noqa: E402
 from iesplan.application import ecosystem as ecosystem_app  # noqa: E402
+from iesplan.application.packages import operations as package_cases  # noqa: E402
+from iesplan.application.projects import lifecycle as projects_app  # noqa: E402
 from iesplan.application.tasks.submissions import (  # noqa: E402
     _dataset_contents_for,
     _export_finance_for,
@@ -61,9 +71,17 @@ from iesplan.computation import (  # noqa: E402
 )
 from iesplan.computation.stage_inputs import build_normalized_stage_input  # noqa: E402
 from iesplan.config import settings  # noqa: E402
+from iesplan.core.econ_units import convert_value_to_unit  # noqa: E402
+from iesplan.core.units import UnitError  # noqa: E402
 from iesplan.core.yamlmini import dump as yaml_dump  # noqa: E402
 from iesplan.db import Base  # noqa: E402
-from iesplan.devices import pack_device_zip, parse_device_model_v2  # noqa: E402
+from iesplan.devices import (  # noqa: E402
+    build_device_summary,
+    canonicalize_device_data_v2,
+    pack_device_zip,
+    parse_device_model_v2,
+    to_assembly_node_dict,
+)
 from iesplan.ecosystem import EcosystemValidationError  # noqa: E402
 from iesplan.ecosystem.persistence import LocalArtifact, MemberArtifactInstall  # noqa: E402
 from iesplan.finance import ConstructionPayment, EvaluationInput  # noqa: E402
@@ -73,9 +91,11 @@ from iesplan.migrations.v1_9_0_device_prototypes import (  # noqa: E402
     MIGRATION_VERSION as V190_MIGRATION_VERSION,
 )
 from iesplan.modeling import build_math_contribution  # noqa: E402
+from iesplan.package import ImportValidationError  # noqa: E402
+from iesplan.project import InvalidRequestError  # noqa: E402
 from iesplan.project.persistence import Draft, ProjectVersion  # noqa: E402
 from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
-from iesplan.storage import put_object  # noqa: E402
+from iesplan.storage import get_object, put_object  # noqa: E402
 from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
 
 
@@ -1232,3 +1252,680 @@ def test_v190_zero_device_lock_package_roundtrip_and_migration_idempotency(
             assert conn.execute(text("SELECT COUNT(*) FROM result_index")).scalar_one() == 1
     finally:
         mig_eng.dispose()
+
+
+def test_v190_codex_1_3_4_tariff_preservation_units_headers_and_asset_origin(
+    client: TestClient, db: Session
+) -> None:
+    """Codex #1/#3/#4 + CSV headers: mismatch keeps tariff+cap, strict dims, omitted origin -> new."""
+    # Codex #4: omitted asset_origin with omitted or empty economics{} normalizes to "new"
+    for extra in ({}, {"economics": {}}):
+        raw_omitted = {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "acme.device.omitted_origin",
+                "names": {"zh-CN": "缺省新设备", "en-US": "Default New"},
+                "category": "conversion",
+            },
+            "properties": {"rated_kw": {"value": 100, "unit": "kW"}},
+            "interfaces": {
+                "elec_in": {
+                    "type": "in",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 1000},
+                },
+                "heat_out": {
+                    "type": "out",
+                    "carrier": "heat",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 1000},
+                },
+            },
+            "equations": {
+                "variables": {},
+                "relations": [{"id": "conv", "expression": "heat_out[t] = elec_in[t]"}],
+            },
+            **extra,
+        }
+        parsed_ok = parse_device_model_v2(raw_omitted)
+        assert parsed_ok.ok and parsed_ok.document is not None, parsed_ok.diagnostics
+        assert parsed_ok.document.asset_origin == "new"
+        assert to_assembly_node_dict(parsed_ok.document)["asset_origin"] == "new"
+        assert build_device_summary(parsed_ok.document)["asset_origin"] == "new"
+
+    bad_nonempty = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.missing_origin_econ",
+            "names": {"en-US": "Missing Origin"},
+            "category": "conversion",
+        },
+        "properties": {"rated_kw": {"value": 100, "unit": "kW"}},
+        "interfaces": {
+            "elec_in": {
+                "type": "in",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": 1000},
+            }
+        },
+        "equations": {"variables": {}, "relations": []},
+        "economics": {
+            "construction": [
+                {
+                    "id": "equip",
+                    "tax_category": "equip_10y",
+                    "fixed": {"value": "100", "unit": "CNY"},
+                }
+            ]
+        },
+    }
+    parsed_bad = parse_device_model_v2(bad_nonempty)
+    assert not parsed_bad.ok
+    assert any("asset_origin" in str(d.params) for d in parsed_bad.diagnostics)
+
+    # Codex #1: resolution mismatch preserves tariff direction/category/max_capacity_charge
+    owner = make_user(db, "v190_c1_owner", role="admin")
+    hdrs = login_headers(client, owner)
+    seed_official_stage_plugins(db)
+    seed_official_devices(db, owner.id)
+    db.commit()
+
+    pid = _create_project(client, hdrs, "Mismatch Preserves Contract", resolution="15min")
+    fin_profile = copy.deepcopy(PROFILE_PAYLOAD)
+    fin_profile["tax_categories"]["power_trade"] = {
+        "kind": "operating",
+        "display_name": "电力交易",
+        "vat_rate": {"value": "0", "unit": "1"},
+        "deductible_ratio": {"value": "1", "unit": "1"},
+        "credit_pool": None,
+        "cit_included": True,
+    }
+    fin_profile["profile"]["id"] = "v190-power-trade-prof"
+    config_cases.register_finance_profile(db, fin_profile, owner.id)
+    config_cases.set_project_finance_profile(db, pid, "v190-power-trade-prof", owner.id)
+    config_cases.save_planning_config(
+        db,
+        pid,
+        {
+            "objective": {"sense": "minimize", "expression": "0"},
+            "variables": {
+                "grid_cap": {
+                    "device_ref": "grid1",
+                    "parameter": "max_import_power_kw",
+                    "lower_bound": "500",
+                    "upper_bound": "500",
+                    "unit": "kW",
+                }
+            },
+            "constraints": {},
+        },
+        owner.id,
+    )
+    db.commit()
+
+    # Also test monthly_daily mismatch preservation on a custom prototype
+    monthly_proto = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.monthly_grid",
+            "names": {"zh-CN": "月度电网", "en-US": "Monthly Grid"},
+            "category": "boundary",
+        },
+        "asset_origin": "existing",
+        "properties": {"max_import_kw": {"value": 500, "unit": "kW"}},
+        "interfaces": {
+            "elec_out": {
+                "type": "out",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_import_kw"}},
+            }
+        },
+        "equations": {"variables": {}, "relations": []},
+        "economics": {
+            "energy_tariffs": {
+                "elec_out": {
+                    "direction": "purchase",
+                    "tax_category": "power_trade",
+                    "pricing": {
+                        "kind": "monthly_daily",
+                        "months": {str(m): {"path": "data/m1.price.csv"} for m in range(1, 13)},
+                    },
+                    "max_capacity_charge": {
+                        "rate": {"value": "38", "unit": "CNY/kW"},
+                        "tax_category": "power_trade",
+                    },
+                }
+            }
+        },
+    }
+    mbundled = {"data/m1.price.csv": _price_csv(resolution="1h", price=0.55)}
+    mparsed = parse_device_model_v2(monthly_proto, bundled_files=mbundled)
+    assert mparsed.ok and mparsed.document is not None, mparsed.diagnostics
+    mzip = pack_device_zip(
+        mparsed.document,
+        raw_yaml_bytes=yaml_dump(monthly_proto).encode("utf-8"),
+        bundled_data=mbundled,
+    )
+    m_art = ecosystem_app.import_device_model_case(db, owner, zip_bytes=mzip, source_origin="offline_import")
+    ecosystem_app.install_artifact_for_user_case(db, owner, m_art["id"], enabled=True)
+
+    rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+    upd = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "clone-grid",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"prototype_id": "ies.device.grid_connection", "name": "grid1"},
+                },
+                {
+                    "id": "clone-monthly",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"prototype_id": "acme.device.monthly_grid", "name": "grid_m"},
+                },
+            ],
+        },
+        headers=hdrs,
+    )
+    assert upd.status_code == 200, upd.text
+    r0 = upd.json()["results"][0]["result"]
+    r1 = upd.json()["results"][1]["result"]
+    assert any(n["slot"] == "economics.energy_tariffs.electricity_import" for n in r0["unbound_notices"])
+    assert any(n["slot"] == "economics.energy_tariffs.elec_out" for n in r1["unbound_notices"])
+    rev = upd.json()["revision"]
+
+    reloaded = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]
+    grid1 = next(d for d in reloaded["model"]["devices"] if d["name"] == "grid1")
+    grid_m = next(d for d in reloaded["model"]["devices"] if d["name"] == "grid_m")
+    imp_tariff = grid1["economics"]["energy_tariffs"]["electricity_import"]
+    assert imp_tariff["direction"] == "purchase"
+    assert imp_tariff["tax_category"] == "power_trade"
+    assert imp_tariff["max_capacity_charge"]["rate"] == {"value": "38", "unit": "CNY/kW"}
+    assert imp_tariff["pricing"] == {"kind": "time_series", "mode": "data_repeat"}
+    m_tariff = grid_m["economics"]["energy_tariffs"]["elec_out"]
+    assert m_tariff["max_capacity_charge"]["rate"] == {"value": "38", "unit": "CNY/kW"}
+    assert m_tariff["pricing"] == {"kind": "monthly_daily", "months": {}}
+
+    # Unbound slot must block validate_project_export (remove grid_m first to isolate grid1)
+    _, fin_rev, eff_row = config_cases.get_effective_finance_config(db, pid)
+    fin_ref, fin_snaps = _export_finance_for(
+        db, pid, profile_id=eff_row.profile_id, revision=fin_rev
+    )
+    _, plan_rev, _ = config_cases.get_planning_config(db, pid)
+    planning_cfg = _project_planning_for(db, pid, revision=plan_rev)
+    reloaded_only_grid1 = {
+        "model": {"devices": [grid1], "connections": []},
+    }
+    bad_exp = validate_project_export(
+        {
+            "name": "unbound_grid",
+            "model": reloaded_only_grid1["model"],
+            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single"},
+        },
+        finance=fin_ref,
+        planning=planning_cfg,
+        finance_snapshots=fin_snaps,
+        operation_years=1,
+    )
+    assert not bad_exp.ok
+
+    # Rebind valid 15min price -> export succeeds with max_capacity_charge 38 CNY/kW preserved
+    p15_bytes = _price_csv(resolution="15min", price=0.72)
+    pds = client.post(f"/api/projects/{pid}/datasets", json={"name": "p15"}, headers=hdrs).json()
+    pver = client.post(
+        f"/api/projects/{pid}/datasets/{pds['dataset']['id']}/versions",
+        data={"resolution": "15min"},
+        files={"file": ("p15.price.csv", p15_bytes, "text/csv")},
+        headers=hdrs,
+    )
+    assert pver.status_code == 201, pver.text
+    p15_qr = pver.json()["dataset_version"]["quality_report"]
+    grid1_rebound = json.loads(json.dumps(grid1))
+    grid1_rebound["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+        "kind": "time_series",
+        "mode": "data_repeat",
+        "ref": p15_qr["price_object_id"],
+        "series_meta": {
+            "resolution": "15min",
+            "point_count": p15_qr["row_count"],
+            "unit": "CNY/kWh",
+        },
+    }
+    ok_exp = validate_project_export(
+        {
+            "name": "rebound_grid",
+            "model": {"devices": [grid1_rebound], "connections": []},
+            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single"},
+        },
+        finance=fin_ref,
+        planning=planning_cfg,
+        finance_snapshots=fin_snaps,
+        operation_years=1,
+    )
+    assert ok_exp.ok and ok_exp.artifact is not None, ok_exp.diagnostics
+    canon_doc = json.loads(ok_exp.artifact.canonical_text)
+    assert (
+        canon_doc["devices"]["grid1"]["economics"]["energy_tariffs"]["electricity_import"]
+        ["max_capacity_charge"]["rate"]["value"]
+        == "38"
+    )
+
+    # Codex #3 & CSV header tightening: kWh rejected against kW at BOTH datacontract2 & assembly
+    load_doc = get_device("ies.device.electric_load")
+    kwh_csv = _device_data_csv(
+        resolution="1h",
+        columns=[("electricity_demand", "kWh", [10.0] * 24)],
+    )
+    dc_res = canonicalize_device_data_v2(
+        kwh_csv, load_doc, expected_interfaces=["electricity_demand"]
+    )
+    assert any(d.code == "DATA-COL-006" for d in dc_res.diagnostics)
+
+    with pytest.raises(UnitError):
+        convert_value_to_unit(10.0, "kWh", "kW", resolution="1h")
+
+    extra_unit_csv = (
+        b"# schema: ies.device-data\n"
+        b"# schema_version: 1.0.0\n"
+        b"# dataset_id: ds_extra\n"
+        b"# source_mode: data_repeat\n"
+        b"# resolution: 1h\n"
+        b"# unit.sig_kw: kW\n"
+        b"# unit.ghost: kW\n"
+        b"step,sig_kw\n0,1\n"
+    )
+    extra_res = canonicalize_device_data_v2(extra_unit_csv)
+    assert any(d.code == "DATA-META-002" for d in extra_res.diagnostics)
+
+    bad_col_csv = (
+        b"# schema: ies.device-data\n"
+        b"# schema_version: 1.0.0\n"
+        b"# dataset_id: ds_badcol\n"
+        b"# source_mode: data_repeat\n"
+        b"# resolution: 1h\n"
+        b"# unit.bad-col: kW\n"
+        b"step,bad-col\n0,1\n"
+    )
+    bad_col_res = canonicalize_device_data_v2(bad_col_csv)
+    assert any(d.code == "DATA-COL-005" for d in bad_col_res.diagnostics)
+
+    # Assembly submission gate also rejects kWh bound to kW predefined interface
+    up_kwh = client.post(
+        f"/api/projects/{pid}/datasets/{pds['dataset']['id']}/versions",
+        data={"resolution": "15min"},
+        files={
+            "file": (
+                "kwh15.data.csv",
+                _device_data_csv(
+                    resolution="15min",
+                    columns=[("electricity_demand", "kWh", [10.0] * 96)],
+                ),
+                "text/csv",
+            )
+        },
+        headers=hdrs,
+    )
+    assert up_kwh.status_code == 201, up_kwh.text
+    kwh_vid = up_kwh.json()["dataset_version"]["id"]
+    bad_load_draft = {
+        "model": {
+            "devices": [
+                make_draft_device(
+                    "load_kwh",
+                    "ies.device.electric_load",
+                    asset_origin="existing",
+                    params={
+                        "peak_power_kw": 500,
+                        "electricity_demand": {
+                            "mode": "data_repeat",
+                            "dataset_version_id": kwh_vid,
+                            "column": "electricity_demand",
+                        },
+                    },
+                    economics={},
+                )
+            ],
+            "connections": [],
+        }
+    }
+    exp_kwh = validate_project_export(
+        {
+            "name": "kwh_mismatch",
+            "model": bad_load_draft["model"],
+            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single"},
+        },
+        dataset_contents=_dataset_contents_for(db, pid, bad_load_draft),
+        finance=fin_ref,
+        planning=planning_cfg,
+        finance_snapshots=fin_snaps,
+        operation_years=1,
+    )
+    assert not exp_kwh.ok
+    assert any(
+        d.code == "ASM-BIND-001" and d.params.get("reason") == "csv_unit_mismatch"
+        for d in exp_kwh.diagnostics
+    )
+
+
+def test_v190_codex_5_6_8_zip_revision_yaml_export_save_price_and_no_sha256(
+    client: TestClient, db: Session
+) -> None:
+    """Codex #5/#6/#8: ZIP roundtrip keeps r3, YAML w/ data rejected, no sha256, data_full price guard."""
+    admin = make_user(db, "v190_c568_admin", role="admin")
+    hdrs = login_headers(client, admin)
+
+    # Import r3 custom ZIP (with bundled CSV data)
+    raw_r3 = _custom_grid_dict(stable_id="acme.device.roundtrip_grid")
+    bundled_r3 = {
+        "data/grid_seed.csv": _device_data_csv(
+            resolution="1h", columns=[("sig_kw", "kW", [10.0] * 24)]
+        ),
+        "data/grid_price.csv": _price_csv(resolution="1h", price=0.65),
+    }
+    parsed_r3 = parse_device_model_v2(raw_r3, bundled_files=bundled_r3)
+    assert parsed_r3.ok and parsed_r3.document is not None
+    zip_r3_bytes = pack_device_zip(
+        parsed_r3.document,
+        raw_yaml_bytes=yaml_dump(raw_r3).encode("utf-8"),
+        bundled_data=bundled_r3,
+        meta_yaml={"kind": "device_model", "id": "acme.device.roundtrip_grid", "revision": 3},
+    )
+    imp = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=zip_r3_bytes, source_origin="offline_import"
+    )
+    # Codex #8: no internal sha256 persisted in metadata_json
+    assert "sha256" not in imp["metadata"]
+    assert imp["version"] == "3"
+
+    # Codex #5: YAML export rejected when device carries bundled data / path refs
+    with pytest.raises(EcosystemValidationError, match="zip"):
+        ecosystem_app.export_device_model_case(
+            db, admin, artifact_id=imp["id"], export_format="yaml"
+        )
+
+    # Codex #5: Export ZIP -> wipe DB record -> import ZIP without revision= preserves r3
+    exported = ecosystem_app.export_device_model_case(
+        db, admin, artifact_id=imp["id"], export_format="zip"
+    )
+    old_rec = db.get(LocalArtifact, imp["id"])
+    assert old_rec is not None
+    db.delete(old_rec)
+    db.commit()
+
+    # Conflicting explicit revision=9 against package meta.yaml r3 must fail
+    with pytest.raises(EcosystemValidationError, match="meta.yaml"):
+        ecosystem_app.import_device_model_case(
+            db,
+            admin,
+            zip_bytes=exported["zip_bytes"],
+            revision=9,
+            source_origin="offline_import",
+        )
+
+    reimported = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=exported["zip_bytes"], source_origin="offline_import"
+    )
+    assert reimported["version"] == "3"
+    assert "sha256" not in reimported["metadata"]
+
+    # Codex #6: save_device_to_library rejects data_full price series & foreign price oid
+    pid = _create_project(client, hdrs, "Save Price Guard", resolution="1h")
+    full_lines = [
+        "# schema: ies.price-series",
+        "# schema_version: 1.0.0",
+        "# resolution: 1h",
+        "# unit: CNY/kWh",
+        "step,price",
+    ] + [f"{i},0.5" for i in range(8760)]
+    full_bytes = ("\n".join(full_lines) + "\n").encode("utf-8")
+    pds = client.post(f"/api/projects/{pid}/datasets", json={"name": "full_p"}, headers=hdrs).json()
+    pver = client.post(
+        f"/api/projects/{pid}/datasets/{pds['dataset']['id']}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("full.price.csv", full_bytes, "text/csv")},
+        headers=hdrs,
+    )
+    assert pver.status_code == 201, pver.text
+    full_oid = pver.json()["dataset_version"]["quality_report"]["price_object_id"]
+
+    rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+    upd = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "add-g",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": make_draft_device(
+                        "grid_full",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 500, "max_export_power_kw": 0},
+                        economics={
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "power_trade",
+                                    "aggregation": "integrate_positive",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_full",
+                                        "ref": full_oid,
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 8760,
+                                            "unit": "CNY/kWh",
+                                        },
+                                    },
+                                }
+                            }
+                        },
+                    ),
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert upd.status_code == 200, upd.text
+    with pytest.raises(InvalidRequestError, match="data_full"):
+        projects_app.save_device_to_library_case(
+            db,
+            admin,
+            pid,
+            "grid_full",
+            slug="bad_full_price",
+            category="boundary",
+            include_economics=True,
+            include_seed_data=True,
+        )
+    # Foreign/missing price_object_id rejected when mode says data_repeat
+    rev = upd.json()["revision"]
+    upd_foreign = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "add-g-foreign",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": make_draft_device(
+                        "grid_foreign",
+                        "ies.device.grid_connection",
+                        asset_origin="existing",
+                        params={"max_import_power_kw": 500, "max_export_power_kw": 0},
+                        economics={
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "power_trade",
+                                    "aggregation": "integrate_positive",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_repeat",
+                                        "ref": "nonexistent-oid",
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 24,
+                                            "unit": "CNY/kWh",
+                                        },
+                                    },
+                                }
+                            }
+                        },
+                    ),
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert upd_foreign.status_code == 200, upd_foreign.text
+    with pytest.raises(InvalidRequestError):
+        projects_app.save_device_to_library_case(
+            db,
+            admin,
+            pid,
+            "grid_foreign",
+            slug="bad_foreign_price",
+            category="boundary",
+            include_economics=True,
+            include_seed_data=True,
+        )
+    # Without seed data, saving succeeds cleanly (tariff time_series dropped rather than corrupted)
+    ok_saved = projects_app.save_device_to_library_case(
+        db,
+        admin,
+        pid,
+        "grid_full",
+        slug="ok_grid_no_seed",
+        category="boundary",
+        include_economics=True,
+        include_seed_data=False,
+    )
+    assert ok_saved["stable_id"].startswith("user.")
+    assert ok_saved["stable_id"].endswith(".device.ok_grid_no_seed")
+
+
+def test_v190_codex_7_and_ci_zip_bundle_helpers(
+    client: TestClient, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex #7: project package rejects files.models / legacy or invalid inline nodes; .device.zip read."""
+    owner = make_user(db, "v190_c7_owner", role="admin")
+    importer = make_user(db, "v190_c7_importer")
+    hdrs = login_headers(client, owner)
+    pid = _create_project(client, hdrs, "Pkg Validation", resolution="1h")
+    rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
+
+    load_node = make_draft_device(
+        "load_unbound",
+        "ies.device.electric_load",
+        asset_origin="existing",
+        params={"peak_power_kw": 250},
+        economics={},
+    )
+    upd = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {"id": "d1", "unit": "model", "type": "model.upsert_device", "payload": load_node}
+            ],
+        },
+        headers=hdrs,
+    )
+    assert upd.status_code == 200, upd.text
+    exp = package_cases.export_package(db, owner, pid)
+    raw_pkg = get_object(db, exp.oid)
+
+    # Valid self-contained draft (with unbound predefined slot) must pass propose_import
+    prop = package_cases.propose_import(db, importer, raw_pkg)
+    assert prop.id
+
+    def _rewrite_zip(zip_raw: bytes, overrides: dict[str, bytes]) -> bytes:
+        with zipfile.ZipFile(io.BytesIO(zip_raw), "r") as zin:
+            entries = {name: zin.read(name) for name in zin.namelist()}
+        entries.update(overrides)
+        if "manifest.json" not in overrides:
+            manifest = json.loads(entries["manifest.json"].decode("utf-8"))
+            for obj in manifest["objects"]:
+                p = obj["path"]
+                if p in entries:
+                    obj["size_bytes"] = len(entries[p])
+                    if "sha256" in obj:
+                        obj["sha256"] = hashlib.sha256(entries[p]).hexdigest()
+            entries["manifest.json"] = json.dumps(manifest).encode("utf-8")
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+            for k, v in sorted(entries.items()):
+                zout.writestr(k, v)
+        return out.getvalue()
+
+    # (a) Legacy manifest files.models must be rejected
+    manifest_bad = json.loads(
+        zipfile.ZipFile(io.BytesIO(raw_pkg)).read("manifest.json").decode("utf-8")
+    )
+    manifest_bad["files"]["models"] = []
+    with pytest.raises(ImportValidationError, match="files"):
+        package_cases.propose_import(
+            db,
+            importer,
+            _rewrite_zip(raw_pkg, {"manifest.json": json.dumps(manifest_bad).encode("utf-8")}),
+        )
+
+    # (b) Legacy device_type node in draft.json must be rejected
+    draft_legacy = json.loads(
+        zipfile.ZipFile(io.BytesIO(raw_pkg)).read("draft.json").decode("utf-8")
+    )
+    draft_legacy["content"]["model"]["devices"] = [{"name": "old", "device_type": "ies.device.pv"}]
+    with pytest.raises(ImportValidationError, match="device_type"):
+        package_cases.propose_import(
+            db,
+            importer,
+            _rewrite_zip(raw_pkg, {"draft.json": json.dumps(draft_legacy).encode("utf-8")}),
+        )
+
+    # (c) Self-contained node with malformed equation referencing undeclared symbol rejected
+    draft_bad_eq = json.loads(
+        zipfile.ZipFile(io.BytesIO(raw_pkg)).read("draft.json").decode("utf-8")
+    )
+    draft_bad_eq["content"]["model"]["devices"][0]["equations"] = {
+        "variables": {},
+        "relations": [{"id": "bad", "expression": "electricity_in[t] = ghost_sym[t]"}],
+    }
+    with pytest.raises(ImportValidationError):
+        package_cases.propose_import(
+            db,
+            importer,
+            _rewrite_zip(raw_pkg, {"draft.json": json.dumps(draft_bad_eq).encode("utf-8")}),
+        )
+
+    # Verify read_official_device_bundle/yaml works on baked .device.zip paths (CI mode)
+    import device_testkit
+
+    fake_zip_suite = tmp_path / "baked_suite"
+    fake_zip_suite.mkdir()
+    pv_yaml, pv_bundled = read_official_device_bundle("ies.device.pv")
+    pv_zip_bytes = pack_device_zip(
+        get_device("ies.device.pv"),
+        raw_yaml_bytes=pv_yaml.encode("utf-8"),
+        bundled_data=pv_bundled,
+    )
+    zip_path = fake_zip_suite / "ies.device.pv-r3.device.zip"
+    zip_path.write_bytes(pv_zip_bytes)
+    monkeypatch.setattr(device_testkit, "official_device_path", lambda _tid: zip_path)
+    unpacked_yaml = read_official_device_yaml("ies.device.pv")
+    _, unpacked_bundled = read_official_device_bundle("ies.device.pv")
+    assert "ies.device.pv" in unpacked_yaml
+    assert set(unpacked_bundled) == set(pv_bundled)

@@ -42,6 +42,7 @@ _REQUIRED_META_KEYS = (
 )
 _OPTIONAL_META_KEYS = frozenset({"point_count", "prepared"})
 _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
+_COL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def repeat_cycle_lengths(resolution: str, *, start_year: int) -> tuple[int, int, int]:
@@ -332,6 +333,12 @@ def parse_data_file_v2(data: bytes) -> tuple[ParsedDataFile2 | None, list[Diagno
     if not data_cols:
         diags.append(_diag("DATA-DIAL-001", {"detail": "至少需要一个数据列"}))
     for col in data_cols:
+        if not _COL_ID_RE.fullmatch(col):
+            diags.append(_diag(
+                "DATA-COL-005",
+                {"column": col, "expected": "snake_case 列标识符 ^[a-z][a-z0-9_]*$"},
+                field_name=col,
+            ))
         u = meta.units.get(col)
         if u is not None and not is_known_unit(u.strip()):
             diags.append(_diag(
@@ -339,6 +346,12 @@ def parse_data_file_v2(data: bytes) -> tuple[ParsedDataFile2 | None, list[Diagno
                 {"column": col, "actual": u, "expected": "有效已知单位"},
                 field_name=col,
             ))
+    for extra_col in sorted(set(meta.units) - set(data_cols)):
+        diags.append(_diag(
+            "DATA-META-002",
+            {"key": f"unit.{extra_col}", "detail": f"声明了不存在数据列的单位 unit.{extra_col}"},
+            field_name=f"unit.{extra_col}",
+        ))
     rows: list[list[str]] = []
     try:
         reader = csv.reader(io.StringIO("\n".join(lines[header_index + 1:])))

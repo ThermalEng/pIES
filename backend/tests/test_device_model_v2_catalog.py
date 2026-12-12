@@ -8,11 +8,17 @@ from __future__ import annotations
 import pathlib
 
 import pytest  # type: ignore[import-untyped]
-from device_testkit import OFFICIAL_DEVICE_IDS, get_device, list_devices, official_device_path
+from device_testkit import (
+    OFFICIAL_DEVICE_IDS,
+    get_device,
+    list_devices,
+    official_device_path,
+    read_official_device_bundle,
+)
 
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.contracts2 import DEVICE_CATEGORIES, SCHEMA_VERSION
-from iesplan.devices.loader import _load_sibling_data, validate_device_file
+from iesplan.devices.loader import validate_device_file
 from iesplan.devices.parser2 import parse_device_model_v2
 
 CATALOG_FILES = tuple(map(official_device_path, OFFICIAL_DEVICE_IDS))
@@ -84,8 +90,10 @@ class TestCatalogFilesExist:
 
 class TestSixFieldsAndNoLegacy:
     def test_each_file_has_six_fields_and_no_banned(self):
-        for yaml_path in CATALOG_FILES:
-            raw = _load_raw(yaml_path)
+        for type_id in OFFICIAL_DEVICE_IDS:
+            path = official_device_path(type_id)
+            text, bundled = read_official_device_bundle(type_id)
+            raw = yaml_load(text)
             assert raw.get("schema") == "ies.device-model"
             assert raw.get("schema_version") == "1.0.0"
             for field in ("device", "properties", "interfaces", "equations"):
@@ -95,17 +103,21 @@ class TestSixFieldsAndNoLegacy:
             for banned in BANNED_DEVICE_FIELDS:
                 assert banned not in raw.get("device", {})
             assert raw.get("device", {}).get("category") in DEVICE_CATEGORIES
-            text = yaml_path.read_text(encoding="utf-8")
             for sub in BANNED_SUBSTRINGS:
                 assert sub not in text
             assert "default" not in text
-            assert not validate_device_file(yaml_path)
+            if path.suffix == ".yaml":
+                assert not validate_device_file(path)
             res = parse_device_model_v2(
                 raw,
-                file=str(yaml_path),
-                bundled_files=_load_sibling_data(yaml_path.parent),
+                file=str(path),
+                bundled_files=bundled or None,
             )
-            assert res.ok and res.document is not None and res.document.schema_version == SCHEMA_VERSION
+            assert (
+                res.ok
+                and res.document is not None
+                and res.document.schema_version == SCHEMA_VERSION
+            )
 
 
 class TestDeviceSpecificContracts:

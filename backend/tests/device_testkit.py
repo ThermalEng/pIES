@@ -45,6 +45,28 @@ def official_device_path(type_id: str) -> Path:
     return suite / next(item["file"] for item in manifest["artifacts"] if item["id"] == type_id)
 
 
+def read_official_device_bundle(type_id: str) -> tuple[str, dict[str, bytes]]:
+    """Read raw YAML text and bundled data CSVs from `.device.yaml` or baked `.device.zip`."""
+    path = official_device_path(type_id)
+    if path.suffix == ".zip":
+        pkg, diags = parse_device_zip(path.read_bytes(), source_name=path.name)
+        assert not diags and pkg is not None
+        return pkg.yaml_bytes.decode("utf-8"), dict(pkg.bundled_data)
+    bundled: dict[str, bytes] = {}
+    data_dir = path.parent / "data"
+    if data_dir.is_dir():
+        for fp in sorted(data_dir.iterdir()):
+            if fp.is_file():
+                bundled[f"data/{fp.name}"] = fp.read_bytes()
+    return path.read_text(encoding="utf-8"), bundled
+
+
+def read_official_device_yaml(type_id: str) -> str:
+    """Read raw UTF-8 YAML text from either `.device.yaml` or `.device.zip`."""
+    yaml_text, _ = read_official_device_bundle(type_id)
+    return yaml_text
+
+
 @cache
 def get_device(type_id: str) -> DeviceModelDocument:
     path = official_device_path(type_id)

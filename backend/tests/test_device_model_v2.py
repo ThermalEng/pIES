@@ -206,8 +206,17 @@ class TestCanonical:
         d = to_dict(r.document)
         assert d["schema"] == SCHEMA_ID
         assert d["schema_version"] == SCHEMA_VERSION
-        # 顶层只有六个键
-        assert set(d) == {"schema", "schema_version", "device", "properties", "interfaces", "equations"}
+        # 顶层包含规范化后的 asset_origin="new" 共七个键
+        assert d["asset_origin"] == "new"
+        assert set(d) == {
+            "schema",
+            "schema_version",
+            "device",
+            "properties",
+            "interfaces",
+            "equations",
+            "asset_origin",
+        }
 
 
 class TestInvalidModel:

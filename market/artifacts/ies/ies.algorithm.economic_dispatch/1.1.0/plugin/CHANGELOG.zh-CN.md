@@ -2,7 +2,7 @@
 
 ## 1.1.0
 
-- 适配 1.9.0 自包含设备节点（`source_prototype` 溯源）、CSV `column` 列选择与 `# unit.<col>` 量纲换算。
+- 适配 1.9.0 自包含设备节点（依据内联 `interfaces` 识别设备角色，脱离 `source_prototype` 依赖）及平台物化序列输入。
 
 ## 1.0.1
 

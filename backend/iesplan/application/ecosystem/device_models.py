@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -22,7 +21,6 @@ from iesplan.application.ecosystem.common import (
     serialize_artifact,
     store_artifact_media_objects,
     validate_artifact_stable_id,
-    verify_external_sha256,
 )
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import dump as yaml_dump
@@ -269,7 +267,6 @@ def import_device_model_case(
     zip_bytes: bytes | None = None,
     revision: int | None = None,
     source_origin: str = "local_upload",
-    expected_sha256: str | None = None,
     expected_device_id: str | None = None,
     docs: Mapping[str, str] | None = None,
     media_files: Sequence[tuple[str, bytes, str, dict[str, str] | None]] | None = None,
@@ -279,22 +276,26 @@ def import_device_model_case(
         raise EcosystemValidationError(f"不支持的来源: {source_origin!r}")
 
     payload: str | bytes = zip_bytes if zip_bytes is not None else yaml_text
-    doc, summary, raw_bytes, bundled_data, zip_docs, zip_media, meta_raw = _parse_and_validate_payload(
+    doc, summary, _raw_bytes, bundled_data, zip_docs, zip_media, meta_raw = _parse_and_validate_payload(
         payload, force_zip=zip_bytes is not None
     )
     assert doc.device is not None
 
-    if revision is not None:
+    if meta_raw is not None and isinstance(meta_raw.get("revision"), int):
+        meta_rev = int(meta_raw["revision"])
+        if revision is not None and int(revision) != meta_rev:
+            raise EcosystemValidationError(
+                f"传入修订 r{int(revision)} 与设备包 meta.yaml 声明修订 r{meta_rev} 不一致",
+                code="ECO-MARKET-IDENTITY-MISMATCH",
+                params={"expected_revision": meta_rev, "actual_revision": int(revision)},
+            )
+        rev_num = meta_rev
+    elif revision is not None:
         rev_num = int(revision)
-    elif meta_raw is not None and isinstance(meta_raw.get("revision"), int):
-        rev_num = int(meta_raw["revision"])
     else:
         rev_num = 1
     if isinstance(rev_num, bool) or rev_num < 1:
         raise EcosystemValidationError("设备原型 revision 须为正整数", params={"revision": rev_num})
-
-    if expected_sha256 is not None:
-        verify_external_sha256(raw_bytes, expected_sha256, label=f"device_model:{doc.device.id}")
 
     stable_id = doc.device.id
     if expected_device_id is not None and stable_id != expected_device_id:
@@ -308,7 +309,6 @@ def import_device_model_case(
     merged_media = list(media_files) if media_files is not None else zip_media
 
     canon_bytes = json.dumps(thaw_json(to_dict(doc)), ensure_ascii=False, sort_keys=True).encode("utf-8")
-    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
     settings_rec = ecosystem_domain.get_settings(db)
     admin = is_admin_user(db, user.id)
@@ -323,7 +323,6 @@ def import_device_model_case(
         "schema": doc.schema_version and "ies.device-model",
         "schema_version": doc.schema_version,
         "revision": rev_num,
-        "sha256": content_sha256,
         "category": doc.device.category,
         "tier": doc.device.tier,
         "tags": list(doc.device.tags),
@@ -505,7 +504,31 @@ def export_device_model_case(
     doc = from_dict(canon)
     rev_num = int(record.version) if record.version.isdigit() else 1
 
+    meta = record.metadata_json or {}
+    has_path_refs = any(
+        isinstance(b, Mapping) and isinstance(b.get("path"), str)
+        for b in doc.predefined_interfaces.values()
+    ) or any(
+        isinstance(t, Mapping)
+        and isinstance(t.get("pricing"), Mapping)
+        and (
+            isinstance(t["pricing"].get("path"), str)
+            or (
+                isinstance(t["pricing"].get("months"), Mapping)
+                and any(
+                    isinstance(m, Mapping) and isinstance(m.get("path"), str)
+                    for m in t["pricing"]["months"].values()
+                )
+            )
+        )
+        for t in (doc.economics.get("energy_tariffs") or {}).values()
+    )
     if export_format == "yaml":
+        if (meta.get("bundled_data") or has_path_refs):
+            raise EcosystemValidationError(
+                "该设备原型包含包内示例数据或路径引用，请使用 format='zip' 导出 .device.zip 原型包",
+                params={"artifact_id": record.id, "stable_id": record.stable_id, "suggested_format": "zip"},
+            )
         return {
             "artifact_id": record.id,
             "stable_id": record.stable_id,
@@ -517,7 +540,6 @@ def export_device_model_case(
     if export_format != "zip":
         raise EcosystemValidationError(f"不支持的导出格式: {export_format!r}")
 
-    meta = record.metadata_json or {}
     bundled_data: dict[str, bytes] = {}
     for entry in meta.get("bundled_data") or []:
         if isinstance(entry, Mapping) and isinstance(entry.get("path"), str) and entry.get("object_id"):
@@ -540,6 +562,7 @@ def export_device_model_case(
 
     zip_bytes = pack_device_zip(
         doc,
+        meta_yaml={"kind": "device_model", "id": record.stable_id, "revision": rev_num},
         bundled_data=bundled_data or None,
         readme_files=readme_files or None,
         media_files=media_files or None,

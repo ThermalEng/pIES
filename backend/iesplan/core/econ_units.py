@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
-from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.core.units import (
     ALIAS_MAP,
     CATEGORY_CURRENCY,
@@ -43,7 +42,7 @@ def unit_category(unit: str | None) -> str | None:
 
 
 def units_compatible(u1: str | None, u2: str | None) -> bool:
-    """Return True when two units share dimensions or represent compatible energy <-> step-power."""
+    """Return True when two units share physical dimensions (strict same-dimension contract)."""
     a, b = (u1 or "").strip(), (u2 or "").strip()
     if a == b:
         return True
@@ -56,9 +55,7 @@ def units_compatible(u1: str | None, u2: str | None) -> bool:
         convert(1.0, a, b)
         return True
     except UnitError:
-        pass
-    cats = {unit_category(a), unit_category(b)}
-    return cats == {"energy", "power"}
+        return False
 
 
 def convert_value_to_unit(
@@ -68,35 +65,15 @@ def convert_value_to_unit(
     *,
     resolution: str | None = None,
 ) -> float:
-    """Convert numeric ``value`` from ``from_unit`` to ``to_unit``.
-
-    Handles both direct same-dimension conversions and step-wise energy <-> power conversion
-    (using ``resolution`` step duration in hours, e.g. 1.0 h for ``1h``, 0.5 h for ``30min``).
-    """
+    """Convert numeric ``value`` from ``from_unit`` to compatible same-dimension ``to_unit``."""
+    del resolution
     a, b = from_unit.strip(), to_unit.strip()
     if a == b:
         return float(value)
     dimensionless = ("", "-", "1")
     if a in dimensionless and b in dimensionless:
         return float(value)
-    try:
-        return float(convert(float(value), a, b))
-    except UnitError:
-        cats = (unit_category(a), unit_category(b))
-        if set(cats) != {"energy", "power"}:
-            raise
-        if resolution not in RESOLUTIONS:
-            raise UnitError(
-                f"能量与功率跨量纲换算需要有效项目分辨率: {from_unit!r} -> {to_unit!r}"
-            ) from None
-        dt_hours = RESOLUTIONS[resolution][1] / 60.0
-        if cats[0] == "energy":
-            energy_kwh = convert(float(value), a, "kWh")
-            power_kw = energy_kwh / dt_hours
-            return float(convert(power_kw, "kW", b))
-        power_kw = convert(float(value), a, "kW")
-        energy_kwh = power_kw * dt_hours
-        return float(convert(energy_kwh, "kWh", b))
+    return float(convert(float(value), a, b))
 
 
 def add_dimensions(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:

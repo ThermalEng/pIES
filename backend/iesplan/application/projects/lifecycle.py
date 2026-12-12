@@ -449,7 +449,7 @@ def _apply_clone_prototype_command(
     node = to_assembly_node_dict(
         doc,
         revision=rev_int,
-        asset_origin=asset_origin or doc.asset_origin or "existing",
+        asset_origin=asset_origin,
     )
     node["name"] = name
 
@@ -539,7 +539,9 @@ def _apply_clone_prototype_command(
                         "unit": qr["unit"],
                     }
                 else:
-                    del tariffs[iface_id]
+                    pricing.pop("path", None)
+                    pricing.pop("ref", None)
+                    pricing.pop("series_meta", None)
                     unbound_notices.append(
                         {
                             "slot": f"economics.energy_tariffs.{iface_id}",
@@ -593,7 +595,7 @@ def _apply_clone_prototype_command(
                             "unit": qr["unit"],
                         }
                 else:
-                    del tariffs[iface_id]
+                    pricing["months"] = {}
                     unbound_notices.append(
                         {
                             "slot": f"economics.energy_tariffs.{iface_id}",
@@ -1147,6 +1149,7 @@ def save_device_to_library_case(
 
     bundled_data: dict[str, bytes] = {}
     predef_out: dict[str, Any] = {}
+    project_ds_ids = set(dataset_domain.list_dataset_ids(db, project_id)) if include_seed_data else set()
     for iface_id, decl in (device.get("predefined_interfaces") or {}).items():
         if not isinstance(decl, Mapping):
             continue
@@ -1157,22 +1160,51 @@ def save_device_to_library_case(
             dvid = decl.get("dataset_version_id")
             if isinstance(dvid, int) and not isinstance(dvid, bool):
                 ver = dataset_domain.get_version(db, dvid)
-                files = dataset_domain.list_files(db, dvid) if ver is not None else []
-                if files:
-                    rel = f"data/{iface_id}.data.csv"
-                    bundled_data[rel] = get_object(db, files[0].object_id)
-                    entry: dict[str, Any] = {"mode": mode, "path": rel}
-                    if isinstance(decl.get("column"), str) and decl["column"].strip():
-                        entry["column"] = decl["column"].strip()
-                    if mode == "data_predict" and isinstance(decl.get("target_type"), str):
-                        entry["target_type"] = decl["target_type"]
-                    predef_out[str(iface_id)] = entry
+                if ver is None or ver.dataset_id not in project_ds_ids:
+                    raise InvalidRequestError(
+                        "设备引用的数据集版本不存在或不属于当前项目，无法作为原型示例数据打包",
+                        code="PROJ-CMD-005",
+                        params={"interface": str(iface_id), "dataset_version_id": dvid},
+                    )
+                data_file = next(
+                    (f for f in dataset_domain.list_files(db, dvid) if f.file_kind == "data"),
+                    None,
+                )
+                if data_file is None:
+                    raise InvalidRequestError(
+                        "设备引用的数据集版本缺少数据本体，无法作为原型示例数据打包",
+                        code="PROJ-CMD-005",
+                        params={"interface": str(iface_id), "dataset_version_id": dvid},
+                    )
+                rel = f"data/{iface_id}.data.csv"
+                bundled_data[rel] = get_object(db, data_file.object_id)
+                entry: dict[str, Any] = {"mode": mode, "path": rel}
+                if isinstance(decl.get("column"), str) and decl["column"].strip():
+                    entry["column"] = decl["column"].strip()
+                if mode == "data_predict" and isinstance(decl.get("target_type"), str):
+                    entry["target_type"] = decl["target_type"]
+                predef_out[str(iface_id)] = entry
 
     econ_out: dict[str, Any] | None = None
     if include_economics and isinstance(device.get("economics"), Mapping):
         econ_out = copy.deepcopy(dict(device["economics"]))
         tariffs = econ_out.get("energy_tariffs")
         if isinstance(tariffs, dict):
+            price_by_oid: dict[str, tuple[Any, str]] = {}
+            if include_seed_data:
+                for ds_id in project_ds_ids:
+                    for ver in reversed(dataset_domain.list_versions(db, ds_id)):
+                        qr = ver.quality_report
+                        oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
+                        if not isinstance(oid, str) or not oid or oid in price_by_oid:
+                            continue
+                        data_file = next(
+                            (f for f in dataset_domain.list_files(db, ver.id) if f.file_kind == "data"),
+                            None,
+                        )
+                        if data_file is not None:
+                            price_by_oid[oid] = (ver, str(data_file.object_id))
+
             ref_to_rel: dict[str, str] = {}
             for iface_id, t_entry in list(tariffs.items()):
                 if not isinstance(t_entry, dict) or not isinstance(t_entry.get("pricing"), dict):
@@ -1181,10 +1213,41 @@ def save_device_to_library_case(
                 pkind = pricing.get("kind")
                 if pkind == "time_series":
                     ref_oid = pricing.get("ref")
-                    if include_seed_data and isinstance(ref_oid, str) and ref_oid:
+                    if include_seed_data:
+                        pmode = pricing.get("mode")
+                        if pmode != "data_repeat":
+                            raise InvalidRequestError(
+                                "设备原型仅支持携带重复周期 (data_repeat) 价格序列；"
+                                "全运营期 (data_full) 请取消携带示例数据后另存",
+                                code="PROJ-CMD-005",
+                                params={"interface": str(iface_id), "mode": pmode},
+                            )
+                        resolved = (
+                            price_by_oid.get(ref_oid)
+                            if isinstance(ref_oid, str) and ref_oid
+                            else None
+                        )
+                        if resolved is None:
+                            raise InvalidRequestError(
+                                "设备价格引用的序列数据集不存在或不属于当前项目，无法作为示例数据打包",
+                                code="PROJ-CMD-005",
+                                params={"interface": str(iface_id), "ref": ref_oid},
+                            )
+                        price_ver, file_oid = resolved
+                        qr_mode = (
+                            price_ver.quality_report.get("source_mode")
+                            if isinstance(price_ver.quality_report, Mapping)
+                            else None
+                        )
+                        if qr_mode == "data_full":
+                            raise InvalidRequestError(
+                                "全运营期 (data_full) 价格文件不得转为循环原型价格，请取消携带示例数据后另存",
+                                code="PROJ-CMD-005",
+                                params={"interface": str(iface_id), "ref": ref_oid},
+                            )
                         if ref_oid not in ref_to_rel:
                             rel = f"data/{iface_id}.price.csv"
-                            bundled_data[rel] = get_object(db, ref_oid)
+                            bundled_data[rel] = get_object(db, file_oid)
                             ref_to_rel[ref_oid] = rel
                         pricing.pop("ref", None)
                         pricing.pop("series_meta", None)
@@ -1201,12 +1264,27 @@ def save_device_to_library_case(
                                 continue
                             ref_oid = m_val.pop("ref", None)
                             m_val.pop("series_meta", None)
-                            if isinstance(ref_oid, str) and ref_oid:
-                                if ref_oid not in ref_to_rel:
-                                    rel = f"data/{iface_id}_m{m_key}.price.csv"
-                                    bundled_data[rel] = get_object(db, ref_oid)
-                                    ref_to_rel[ref_oid] = rel
-                                m_val["path"] = ref_to_rel[ref_oid]
+                            resolved = (
+                                price_by_oid.get(ref_oid)
+                                if isinstance(ref_oid, str) and ref_oid
+                                else None
+                            )
+                            if resolved is None:
+                                raise InvalidRequestError(
+                                    "设备分月日价格引用不存在或不属于当前项目，无法作为示例数据打包",
+                                    code="PROJ-CMD-005",
+                                    params={
+                                        "interface": str(iface_id),
+                                        "month": str(m_key),
+                                        "ref": ref_oid,
+                                    },
+                                )
+                            _price_ver, file_oid = resolved
+                            if ref_oid not in ref_to_rel:
+                                rel = f"data/{iface_id}_m{m_key}.price.csv"
+                                bundled_data[rel] = get_object(db, file_oid)
+                                ref_to_rel[ref_oid] = rel
+                            m_val["path"] = ref_to_rel[ref_oid]
             if not tariffs:
                 econ_out.pop("energy_tariffs", None)
 
@@ -1224,7 +1302,7 @@ def save_device_to_library_case(
             "tier": tier,
             **({"tags": clean_tags} if clean_tags else {}),
         },
-        "asset_origin": device.get("asset_origin") or device.get("kind") or "existing",
+        "asset_origin": device.get("asset_origin") or device.get("kind") or "new",
         "properties": copy.deepcopy(device.get("properties") or {}),
         "interfaces": copy.deepcopy(device.get("interfaces") or {}),
         "equations": copy.deepcopy(device.get("equations") or {"variables": {}, "relations": []}),

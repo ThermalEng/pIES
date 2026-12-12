@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import math
 import os
@@ -12,11 +11,6 @@ from typing import Any
 
 PLUGIN_REF = "ies.algorithm.economic_dispatch@1.1.0"
 _REG_QUAD = 0.0005
-_POINT_COUNTS = {
-    "15min": (35040, 35136),
-    "30min": (17520, 17568),
-    "1h": (8760, 8784),
-}
 _RESOLUTION_HOURS = {
     "15min": 0.25,
     "30min": 0.5,
@@ -57,16 +51,6 @@ def _load_stage_parameters(work_in: Path, request: Mapping[str, Any]) -> dict[st
     return params
 
 
-def _horizon_point_count(resolution: str, start_year: int, years: int) -> int:
-    normal, leap = _POINT_COUNTS[resolution]
-    total = 0
-    for offset in range(years):
-        yr = start_year + offset
-        is_leap = yr % 4 == 0 and (yr % 100 != 0 or yr % 400 == 0)
-        total += leap if is_leap else normal
-    return total
-
-
 def _step_hours(request: Mapping[str, Any], doc: Mapping[str, Any]) -> float:
     time_axis = request.get("time_axis")
     if isinstance(time_axis, Mapping) and time_axis.get("step_hours") is not None:
@@ -97,133 +81,71 @@ def _read_single_value_csv(csv_path: Path) -> list[float]:
     return out
 
 
-_POWER_KW_SCALE = {
-    "w": 1e-3,
-    "kw": 1.0,
-    "kwp": 1.0,
-    "mw": 1e3,
-    "mwp": 1e3,
-    "gw": 1e6,
-}
-_ENERGY_KWH_SCALE = {
-    "j": 1.0 / 3_600_000.0,
-    "kj": 1.0 / 3_600.0,
-    "mj": 1.0 / 3.6,
-    "gj": 1_000.0 / 3.6,
-    "wh": 1e-3,
-    "kwh": 1.0,
-    "mwh": 1e3,
-    "gwh": 1e6,
-}
-
-
-def _convert_series_scale(src_unit: str, dst_unit: str, step_hours: float) -> float:
-    src = src_unit.strip().lower()
-    dst = dst_unit.strip().lower()
-    if not src or src == dst:
-        return 1.0
-    if src in _POWER_KW_SCALE and dst in _POWER_KW_SCALE:
-        return _POWER_KW_SCALE[src] / _POWER_KW_SCALE[dst]
-    if src in _ENERGY_KWH_SCALE and dst in _POWER_KW_SCALE:
-        return _ENERGY_KWH_SCALE[src] / (step_hours * _POWER_KW_SCALE[dst])
-    if src in _POWER_KW_SCALE and dst in _ENERGY_KWH_SCALE:
-        return (_POWER_KW_SCALE[src] * step_hours) / _ENERGY_KWH_SCALE[dst]
-    if src in _ENERGY_KWH_SCALE and dst in _ENERGY_KWH_SCALE:
-        return _ENERGY_KWH_SCALE[src] / _ENERGY_KWH_SCALE[dst]
-    raise ValueError(f"Incompatible CSV unit {src_unit!r} for target unit {dst_unit!r}")
-
-
-def _project_csv_column(
-    csv_path: Path,
-    iface_id: str,
-    *,
-    explicit_column: str | None = None,
-    target_unit: str = "kW",
-    step_hours: float = 1.0,
-) -> list[float]:
-    lines = csv_path.read_bytes().decode("utf-8-sig").splitlines()
-    meta_units: dict[str, str] = {}
-    fallback_unit: str | None = None
-    header_idx: int | None = None
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            body = stripped[1:].strip()
-            if ":" in body:
-                key, _, val = body.partition(":")
-                key = key.strip().lower()
-                val = val.strip()
-                if key.startswith("unit.") and len(key) > 5:
-                    meta_units[key[5:]] = val
-                elif key == "unit":
-                    fallback_unit = val
-            continue
-        header_idx = idx
-        break
-    if header_idx is None:
-        raise ValueError(f"Empty CSV resource file: {csv_path}")
-    rows = list(csv.reader(lines[header_idx:]))
-    header = [cell.strip().lower() for cell in rows[0]]
-    data_cols = [c for c in header if c != "step"]
-    if not data_cols:
-        raise ValueError(f"CSV file {csv_path} contains no data columns")
-    if explicit_column is not None and explicit_column.strip():
-        col_name = explicit_column.strip().lower()
-        if col_name not in data_cols:
-            raise ValueError(f"Explicit column {explicit_column!r} missing in {csv_path}: {data_cols}")
-    elif len(data_cols) == 1:
-        col_name = data_cols[0]
-    else:
-        col_name = iface_id.strip().lower()
-        if col_name not in data_cols:
-            raise ValueError(f"Default column {iface_id!r} missing in {csv_path}: {data_cols}")
-    col_idx = header.index(col_name)
-    src_unit = meta_units.get(col_name) or fallback_unit or target_unit
-    scale = _convert_series_scale(src_unit, target_unit, step_hours)
-    return [
-        float(cells[col_idx].strip()) * scale
-        for cells in rows[1:]
-        if any(cell.strip() for cell in cells)
-    ]
-
-
 def _extract_demand_and_instances(
     work_in: Path,
     request: Mapping[str, Any],
     doc: Mapping[str, Any],
-) -> tuple[list[float], dict[str, list[float]], str, str, float]:
+) -> tuple[list[float], dict[str, tuple[str, list[float]]], str, str, str, str, float]:
     devices = doc.get("devices")
     if not isinstance(devices, Mapping) or not devices:
         raise ValueError("Assembly artifact must declare non-empty 'devices'")
 
     grid_inst = ""
+    grid_out_port = ""
     gen_inst = ""
-    load_insts: list[str] = []
+    gen_out_port = ""
+    load_roles: list[tuple[str, str, str]] = []
     for inst_id, dev_spec in sorted(devices.items()):
         if not isinstance(dev_spec, Mapping):
             continue
-        model_id = str((dev_spec.get("source_prototype") or {}).get("id") or inst_id)
-        if model_id == "ies.device.grid_connection" and not grid_inst:
+        ifaces = dev_spec.get("interfaces")
+        if not isinstance(ifaces, Mapping) or not ifaces:
+            continue
+        sorted_ifaces = [
+            (str(pid), ps)
+            for pid, ps in sorted(ifaces.items())
+            if isinstance(ps, Mapping)
+        ]
+        predef_elec = [
+            pid
+            for pid, ps in sorted_ifaces
+            if ps.get("type") == "predefined" and ps.get("carrier") == "electricity"
+        ]
+        in_elec = [
+            pid
+            for pid, ps in sorted_ifaces
+            if ps.get("type") == "in" and ps.get("carrier") == "electricity"
+        ]
+        out_elec = [
+            pid
+            for pid, ps in sorted_ifaces
+            if ps.get("type") == "out" and ps.get("carrier") == "electricity"
+        ]
+        has_predef = any(ps.get("type") == "predefined" for _, ps in sorted_ifaces)
+        has_non_elec_in = any(
+            ps.get("type") == "in" and ps.get("carrier") != "electricity"
+            for _, ps in sorted_ifaces
+        )
+        if predef_elec and in_elec:
+            load_roles.append((str(inst_id), predef_elec[0], in_elec[0]))
+        elif "electricity_import" in out_elec and not has_predef and not has_non_elec_in and not grid_inst:
             grid_inst = str(inst_id)
-        elif model_id == "ies.device.electric_load":
-            load_insts.append(str(inst_id))
-        elif model_id in {
-            "ies.device.chp",
-            "ies.device.gas_turbine",
-            "ies.device.diesel_generator",
-        } and not gen_inst:
-            gen_inst = str(inst_id)
+            grid_out_port = "electricity_import"
+        else:
+            gen_ports = [pid for pid in out_elec if pid != "electricity_import"]
+            if gen_ports and not has_predef and not gen_inst:
+                gen_inst = str(inst_id)
+                gen_out_port = gen_ports[0]
 
-    if not grid_inst or not gen_inst or not load_insts:
+    if not grid_inst or not gen_inst or not load_roles:
         raise ValueError(
-            "ies.algorithm.economic_dispatch requires grid_connection, generator, and electric_load devices"
+            "ies.algorithm.economic_dispatch requires inline interfaces identifying "
+            "a grid connection (out electricity_import), a dispatchable electricity generator, "
+            "and at least one electric load (predefined+in electricity ports)"
         )
 
     series_map: dict[tuple[str, str], list[float]] = {}
     series_manifest = request.get("series_manifest")
-    frozen = request.get("frozen_series_inputs")
     if isinstance(series_manifest, Mapping) and isinstance(series_manifest.get("devices"), list):
         for entry in series_manifest["devices"]:
             if not isinstance(entry, Mapping):
@@ -236,100 +158,46 @@ def _extract_demand_and_instances(
                 rel = _check_relative_path(entry["file"], "series_manifest.devices.file")
                 series_map[(dev, iface)] = _read_single_value_csv(work_in / rel)
         time_axis = request.get("time_axis")
-        point_count = int(time_axis["point_count"]) if isinstance(time_axis, Mapping) and "point_count" in time_axis else 0
-        for inst_id in load_insts:
-            bindings = devices[inst_id].get("predefined_interfaces") or {}
-            for iface_id, binding in sorted(bindings.items()):
-                if (inst_id, iface_id) not in series_map and binding.get("mode") == "constant" and point_count > 0:
-                    series_map[(inst_id, iface_id)] = [float(binding["value"])] * point_count
-    elif frozen is not None:
-        if not isinstance(frozen, Mapping):
-            raise TypeError("request.frozen_series_inputs must be a JSON object")
-        baseline = doc.get("project_baseline")
-        evaluation = request.get("evaluation")
-        if not isinstance(baseline, Mapping) or not isinstance(evaluation, Mapping):
-            raise TypeError("frozen_series_inputs requires 'project_baseline' and 'evaluation'")
-        point_count = _horizon_point_count(
-            str(baseline["resolution"]),
-            int(baseline["start_year"]),
-            int(evaluation["operation_years"]),
+        point_count = (
+            int(time_axis["point_count"])
+            if isinstance(time_axis, Mapping) and "point_count" in time_axis
+            else 0
         )
-        raw_fixed = frozen.get("fixed_resources") or {}
-        object_paths = {
-            str(oid): work_in / _check_relative_path(rel, "fixed_resources")
-            for oid, rel in raw_fixed.items()
-        }
-        predicted_map = {
-            (str(e.get("device") or e.get("instance") or ""), str(e.get("interface") or "")): [
-                float(v) for v in e["values"]
-            ]
-            for e in (frozen.get("predicted_series") or ())
-            if isinstance(e, Mapping) and e.get("values")
-        }
-        step_hours = _step_hours(request, doc)
-        for inst_id in load_insts:
-            dev_spec = devices[inst_id]
-            bindings = dev_spec.get("predefined_interfaces") or {}
-            dev_ifaces = dev_spec.get("interfaces") or {}
-            model_ifaces = ((request.get("device_models") or {}).get(inst_id) or {}).get("interfaces") or {}
-            for iface_id, binding in sorted(bindings.items()):
-                mode = binding.get("mode")
-                target_unit = str(
-                    (dev_ifaces.get(iface_id) or {}).get("unit")
-                    or (model_ifaces.get(iface_id) or {}).get("unit")
-                    or "kW"
-                )
-                explicit_col = binding.get("column")
-                col_arg = str(explicit_col) if explicit_col is not None else None
-                if mode == "constant":
-                    series_map[(inst_id, iface_id)] = [float(binding["value"])] * point_count
-                elif mode == "data_repeat":
-                    oid = str((binding.get("content") or binding.get("ref") or {})["object_id"])
-                    cycle = _project_csv_column(
-                        object_paths[oid],
-                        iface_id,
-                        explicit_column=col_arg,
-                        target_unit=target_unit,
-                        step_hours=step_hours,
-                    )
-                    series_map[(inst_id, iface_id)] = [cycle[i % len(cycle)] for i in range(point_count)]
-                elif mode == "data_full":
-                    oid = str((binding.get("content") or binding.get("ref") or {})["object_id"])
-                    series_map[(inst_id, iface_id)] = _project_csv_column(
-                        object_paths[oid],
-                        iface_id,
-                        explicit_column=col_arg,
-                        target_unit=target_unit,
-                        step_hours=step_hours,
-                    )
-                elif mode == "data_predict":
-                    series_map[(inst_id, iface_id)] = predicted_map[(inst_id, iface_id)]
+        for inst_id, predef_port, _ in load_roles:
+            bindings = devices[inst_id].get("predefined_interfaces") or {}
+            if (inst_id, predef_port) not in series_map and isinstance(bindings, Mapping):
+                binding = bindings.get(predef_port) or {}
+                if isinstance(binding, Mapping) and binding.get("mode") == "constant" and point_count > 0:
+                    series_map[(inst_id, predef_port)] = [float(binding["value"])] * point_count
     else:
         raw_mat = request.get("materialized")
         if raw_mat is None and (work_in / "sequences.json").is_file():
             raw_mat = _read_json(work_in / "sequences.json")
         if not isinstance(raw_mat, Mapping) or not raw_mat.get("series"):
-            raise ValueError("algorithm /work/in requires 'series_manifest', 'frozen_series_inputs', or 'materialized'")
+            raise ValueError(
+                "algorithm /work/in requires materialized series in 'series_manifest' or 'materialized' "
+                "(raw 'frozen_series_inputs' CSV parsing is unsupported)"
+            )
         for entry in raw_mat["series"]:
             dev = str(entry.get("device") or entry.get("instance") or "")
             iface = str(entry.get("interface") or "")
             series_map[(dev, iface)] = [float(v) for v in entry["values"]]
 
-    load_series = {
-        inst: series_map[(inst, "electricity_demand")]
-        for inst in load_insts
-        if (inst, "electricity_demand") in series_map
+    load_series: dict[str, tuple[str, list[float]]] = {
+        inst: (in_port, series_map[(inst, predef_port)])
+        for inst, predef_port, in_port in load_roles
+        if (inst, predef_port) in series_map
     }
     if not load_series:
-        raise ValueError("Missing electric demand series for assembly electric_load instances")
+        raise ValueError("Missing materialized electric demand series for assembly electric_load instances")
 
-    steps = len(next(iter(load_series.values())))
-    demand = [sum(vals[idx] for vals in load_series.values()) for idx in range(steps)]
+    steps = len(next(iter(load_series.values()))[1])
+    demand = [sum(vals[idx] for _, vals in load_series.values()) for idx in range(steps)]
     props = devices[gen_inst].get("properties") or {}
     rated_cap = float(
         (props.get("rated_electric_kw") or props.get("rated_power_kw") or {}).get("value", 600.0)
     )
-    return demand, load_series, grid_inst, gen_inst, rated_cap
+    return demand, load_series, grid_inst, grid_out_port, gen_inst, gen_out_port, rated_cap
 
 
 def solve_dispatch(work_in: Path, work_out: Path) -> None:
@@ -345,9 +213,15 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
         raise TypeError("artifact.canonical_text must decode to a JSON object")
 
     step_hours = _step_hours(request, doc)
-    demand, load_series, grid_inst, gen_inst, default_cap = _extract_demand_and_instances(
-        work_in, request, doc
-    )
+    (
+        demand,
+        load_series,
+        grid_inst,
+        grid_out_port,
+        gen_inst,
+        gen_out_port,
+        default_cap,
+    ) = _extract_demand_and_instances(work_in, request, doc)
     steps = len(demand)
 
     params = _load_stage_parameters(work_in, request)
@@ -491,26 +365,26 @@ def solve_dispatch(work_in: Path, work_out: Path) -> None:
     ]
 
     out_series = {
-        f"{gen_inst}__electric_out": {
+        f"{gen_inst}__{gen_out_port}": {
             "instance_id": gen_inst,
-            "variable_id": "electric_out",
+            "variable_id": gen_out_port,
             "unit": "kW",
             "values": list(best_g),
         },
-        f"{grid_inst}__electricity_import": {
+        f"{grid_inst}__{grid_out_port}": {
             "instance_id": grid_inst,
-            "variable_id": "electricity_import",
+            "variable_id": grid_out_port,
             "unit": "kW",
             "values": list(best_m),
         },
         **{
-            f"{inst}__electricity_in": {
+            f"{inst}__{in_port}": {
                 "instance_id": inst,
-                "variable_id": "electricity_in",
+                "variable_id": in_port,
                 "unit": "kW",
                 "values": [round(v, 6) for v in vals],
             }
-            for inst, vals in sorted(load_series.items())
+            for inst, (in_port, vals) in sorted(load_series.items())
         },
     }
 
