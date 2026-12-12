@@ -23,14 +23,14 @@ from collections.abc import Iterator  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from task_testkit import create_project  # noqa: E402
 from test_device_data_upload import _make_dataset, _upload  # noqa: E402
-from test_tasks_api import _create_project  # noqa: E402
 
 from iesplan.application.tasks.submissions import (  # noqa: E402
     _check_monthly_daily_capabilities,
@@ -213,10 +213,8 @@ def test_data_area_comments_blocked_010() -> None:
 
 
 def test_price_upload_returns_opaque_object_id(client, db) -> None:  # noqa: ANN001, ANN201
-    from test_tasks_api import _h  # noqa: E402
-
     user = make_user(db, "price_owner")
-    pid = _create_project(client, user, "价格上传项目")
+    pid = create_project(client, user, "价格上传项目")
     ds_id = _make_dataset(client, pid, user, name="价格序列")
     status, resp = _upload(
         client,
@@ -238,7 +236,7 @@ def test_price_upload_returns_opaque_object_id(client, db) -> None:  # noqa: ANN
     parsed, diags = parse_price_series_file(stored)
     assert diags == [] and parsed is not None
     assert len(parsed.values) == 100
-    detail = client.get(f"/api/projects/{pid}/datasets/{ds_id}", headers=_h(client, user))
+    detail = client.get(f"/api/projects/{pid}/datasets/{ds_id}", headers=login_headers(client, user))
     assert detail.status_code == 200, detail.text
     versions = detail.json()["versions"]
     assert len(versions) == 1
@@ -247,7 +245,7 @@ def test_price_upload_returns_opaque_object_id(client, db) -> None:  # noqa: ANN
 
 def test_price_upload_blocks_resolution_mismatch(client, db) -> None:  # noqa: ANN001, ANN201
     user = make_user(db, "price_owner_mismatch")
-    pid = _create_project(client, user, "价格上传分辨率项目")
+    pid = create_project(client, user, "价格上传分辨率项目")
     ds_id = _make_dataset(client, pid, user, name="价格序列")
     status, resp = _upload(
         client,
@@ -332,7 +330,7 @@ def _upload_price_oid(
     name: str = "price_series",
 ) -> str:
     user = make_user(db, f"{name}_owner")
-    pid = _create_project(client, user, f"{name}_proj")
+    pid = create_project(client, user, f"{name}_proj")
     ds_id = _make_dataset(client, pid, user, name=name)
     meta = [
         "# schema: ies.price-series",

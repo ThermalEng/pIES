@@ -6,8 +6,9 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
-import { financeProfile } from './financial-scaffold'
+import { cloneAndConfigureDevices } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { financeProfile } from './setup/finance'
 
 test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
   test('内置样例生成后默认未引用、无手工绑定按钮', async ({ browser }) => {

@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
 
 import { createSession, strongPassword, uniqueName } from './fixtures'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 
 test('从任务中心提交并取消排队任务', async ({ browser }) => {
-  test.skip(process.env.E2E_QUEUED_CANCEL !== '1', '需要暂未启动计算 Worker 的独立测试栈')
   const setup = await browser.newContext({ baseURL: APP })
   const username = uniqueName('es-queued')
   const password = strongPassword('Queued')

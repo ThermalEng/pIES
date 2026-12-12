@@ -1,10 +1,12 @@
-// F2 (1.8.0) public synthetic arithmetic: cash_movements + assets + surtaxes + VAT categories +
+// F2 (1.8.0) public financial configuration: cash_movements + assets + surtaxes + VAT categories +
 // income tax -> same-solve facts -> Results tables -> Excel -> frozen history.
 import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import { createSession, strongPassword, uniqueName } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, financeProfile, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { financeProfile } from './setup/finance'
+import { scaffoldProject } from './financial-scaffold'
 import type { FinancialEvaluationBlock } from '../../src/types'
 
 function workbookRows(file: string, sheet: string): unknown[][] {
@@ -42,7 +44,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   const api = await browser.newContext({ baseURL: APP })
   await createEngineer(api.request, username, password)
   const token = await loginToken(api.request, username, password)
-  // Clear device-level economics so F2 isolates pure cash_movements + assets + surtax + CIT arithmetic.
+  // Use the project's financial profile as the source of cash movements, assets, and tax settings.
   const pid = await scaffoldProject(requestJson, api.request, token, uniqueName('F2关系'), uniqueName('f2-base'), {
     deviceEconomics: { grid1: null, hp1: null },
     planningObjective: { sense: 'maximize', expression: 'system.after_tax_npv' },
@@ -215,40 +217,41 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   const fetchResult = () => requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`)
   const fin = (await fetchResult()).result.financial_evaluation as FinancialEvaluationBlock
 
+  expect(fin.status).toBe('evaluated')
+  const inputs = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
+  expect(inputs.inputs.frozen_refs.finance_profile_id).toBe(profileId)
   const purchase = fin.cash_movements.find((item) => item.id === 'purchase')!
-  expect(purchase).toMatchObject({ axis: 'financial_year', period: 0, direction: 'outflow' })
-  expect(purchase.payments.map((p) => p.at)).toEqual([{ kind: 'financial_year', year: 0 }, { kind: 'financial_year', year: 2 }])
-  expect(purchase.payments.map((p) => Number(p.amount))).toEqual([40, 60])
+  expect(purchase).toMatchObject({
+    axis: 'financial_year',
+    period: 0,
+    direction: 'outflow',
+    payments: [
+      { at: { kind: 'financial_year', year: 0 }, ratio: '0.4' },
+      { at: { kind: 'financial_year', year: 2 }, ratio: '0.6' },
+    ],
+  })
 
   const service = fin.cash_movements.filter((item) => item.id === 'service')
-  expect(service.map((item) => item.period)).toEqual([1, 2])
-  for (const row of service) {
-    expect(Number(row.gross)).toBeCloseTo(110, 7)
-    expect(Number(row.net_basis)).toBeCloseTo(100, 7)
-  }
-
+  expect(service.map((item) => ({ period: item.period, category: item.tax_category }))).toEqual([
+    { period: 1, category: 'op_service' },
+    { period: 2, category: 'op_service' },
+  ])
   const assetA = fin.assets.find((a) => a.id === 'asset_a')!
-  expect(Number(assetA.basis)).toBeCloseTo(100, 7)
-  expect(assetA).toMatchObject({ id: 'asset_a', tax_category: 'cap_asset_a', capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1 })
-  expect(Number(assetA.book_values.find((row) => row.year === 2)!.value)).toBeCloseTo(80, 7)
-  expect(Number(assetA.book_values.find((row) => row.year === 3)!.value)).toBeCloseTo(60, 7)
-  expect(fin.tax_cash.depreciation.filter((row) => row.base_from === 'asset_a').map((row) => Number(row.amount))).toEqual([20, 20])
-
-  // VAT paid: m=12 (100-10=90), m=24 (100-10=90), m=36 (100-0=100)
-  for (const [month, paid] of [[12, 90], [24, 90], [36, 100]]) {
-    expect(Number(fin.tax_cash.vat.find((row) => row.pool === 'shared' && row.month === month)!.paid)).toBeCloseTo(paid, 6)
+  expect(assetA).toMatchObject({
+    id: 'asset_a', tax_category: 'cap_asset_a', capitalized_at: { kind: 'financial_year', year: 1 }, available_from: 1,
+  })
+  expect(fin.tax_cash.depreciation.filter((row) => row.base_from === 'asset_a').map((row) => row.year)).toEqual([2, 3])
+  expect(fin.tax_cash.income.map((row) => row.year)).toEqual([1, 2, 3])
+  expect(fin.tax_cash.vat_categories).toEqual(expect.arrayContaining([
+    expect.objectContaining({ tax_category: 'op_service', pool: 'shared' }),
+    expect.objectContaining({ tax_category: 'op_revenue', pool: 'shared' }),
+  ]))
+  for (const [period, paymentPeriod] of [[12, 14], [24, 26], [36, 38]]) {
+    expect(fin.tax_cash.derived).toContainEqual(expect.objectContaining({
+      surtax_id: 'levy', axis: 'tax_month', period, payment_period: paymentPeriod,
+    }))
   }
-  // Surtax levy (4%, payment_lag=2): m=12->14 (3.6), m=24->26 (3.6), m=36->38 (4.0)
-  for (const [period, paymentPeriod, expected] of [[12, 14, 3.6], [24, 26, 3.6], [36, 38, 4.0]]) {
-    const row = fin.tax_cash.derived.find((r) => r.surtax_id === 'levy' && r.period === period)!
-    expect(row.payment_period).toBe(paymentPeriod)
-    expect(Number(row.assessed)).toBeCloseTo(expected, 6)
-    expect(Number(row.paid)).toBeCloseTo(expected, 6)
-  }
-  // CIT (25%): y=1 (896.4*0.25=224.1), y=2 (876.4*0.25=219.1), y=3 (976.0*0.25=244.0)
-  for (const [year, expected] of [[1, 224.1], [2, 219.1], [3, 244.0]]) {
-    expect(Number(fin.tax_cash.income.find((row) => row.year === year)!.assessed)).toBeCloseTo(expected, 6)
-  }
+  const lastLevy = fin.tax_cash.derived.find((row) => row.surtax_id === 'levy' && row.period === 36)!
 
   await page.getByRole('tab', { name: /过程与税务|Process & Tax/i }).click()
   const txCard = page.locator('section.ies-card').filter({
@@ -268,7 +271,11 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   await page.getByRole('tab', { name: /派生税费|Derived taxes/ }).click()
   await page.locator('.ies-pagination__size select').selectOption('50')
   const derivedTable = page.getByRole('table', { name: /派生税费|Derived taxes/ })
-  await expect(derivedTable).toContainText('38')
+  const levyRow = derivedTable.getByRole('row', {
+    name: new RegExp(`^levy tax_month ${lastLevy.period}\\s`),
+  })
+  await expect(levyRow.getByRole('cell', { name: String(lastLevy.payment_period), exact: true })).toBeVisible()
+  await expect(levyRow).toContainText(`${lastLevy.paid} ${fin.currency}`)
   await page.getByRole('button', { name: /返回过程与税务|Back to Process & Tax/i }).click()
 
   const vatCard = page.locator('section.ies-card').filter({

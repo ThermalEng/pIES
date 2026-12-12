@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import posixpath
 import re
 from fnmatch import fnmatch
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend/tests"
 E2E_DIR = ROOT / "frontend/tests/e2e"
-SPECIAL = "device-yaml-extension.spec.ts"
+EXTERNAL_DEVICE = "device-yaml-extension.spec.ts"
+DEVICE_DATA = "device-data-csv-gui-submit.spec.ts"
+STAGE_CONTRACT = "test_stage_contract_compatibility.py"
+CONTRACT_TESTS = {
+    "calculation-config": ("test_calculation_config_schema.py", "test_task_config_revision.py", STAGE_CONTRACT),
+    "solver-bundle": ("test_solver_bundle_schema.py", "test_worker_compute_chain.py", STAGE_CONTRACT),
+    "device-model": ("test_device_model_v2.py", "test_device_model_v2_invalid_fixtures.py",
+                     "test_device_prototypes.py"),
+}
 SMOKE_BACKEND = "test_smoke.py"
 SMOKE_BROWSER = "infra.spec.ts"
 
@@ -21,29 +31,32 @@ SMOKE_BROWSER = "infra.spec.ts"
 BACKEND_GROUPS = {
     "auth": ("test_auth_api.py", "test_security_regression.py", "test_mcp_s1.py"),
     "admin": ("test_auth_api.py", "test_security.py"),
-    "project": ("test_project_*.py", "test_package_*.py"),
-    "package": ("test_package_*.py", "test_wave2_c_packages.py", "test_v190_device_prototypes.py"),
-    "config": ("test_config*.py", "test_calculation_config_schema.py", "test_wave2_a_configuration.py"),
-    "datasets": ("test_dataset_api.py", "test_device_data_v2.py", "test_device_data_upload.py"),
+    "project": ("test_project_*.py", "test_device_prototypes.py"),
+    "package": ("test_package_*.py", "test_wave2_c_packages.py", "test_device_prototypes.py"),
+    "config": ("test_config*.py", *CONTRACT_TESTS["calculation-config"], "test_wave2_a_configuration.py"),
+    "datasets": ("test_dataset_api.py", "test_device_data_v2.py", "test_device_data_upload.py", "test_device_prototypes.py"),
     "devices": (
         "test_device_model_v2*.py",
         "test_device_candidate_gate.py",
-        "test_v190_device_prototypes.py",
+        "test_device_prototypes.py",
     ),
     "modeling": ("test_modeling_contract2.py", "test_equation_grammar.py", "test_expression.py"),
-    "assembly": ("test_assembly_*.py", "test_wave1_assembly.py"),
-    "finance": ("test_finance*.py", "test_financial*.py"),
+    "assembly": ("test_assembly_*.py", "test_wave1_assembly.py", "test_device_economics_inputs.py"),
+    "finance": ("test_finance*.py", "test_financial*.py", "test_device_economics_inputs.py"),
     "planning": ("test_planning_*.py",),
-    "computation": ("test_computation_boundary.py", "test_generator_registry.py"),
+    "computation": ("test_computation_boundary.py", "test_generator_registry.py", STAGE_CONTRACT,
+                    "test_calculation_config_schema.py", "test_solver_bundle_schema.py",
+                    "test_device_economics_inputs.py", "test_device_prototypes.py"),
     "results": ("test_results_api.py", "test_financial_display.py"),
-    "tasks": ("test_tasks_api.py", "test_task_inputs_api.py", "test_worker_outcome.py"),
-    "worker": ("test_worker_lease.py", "test_worker_outcome.py", "test_worker_compute_chain.py"),
+    "tasks": ("test_tasks_api.py", "test_task_*.py", "test_worker_outcome.py"),
+    "worker": ("test_task_attempt_lifecycle.py", "test_worker_outcome.py", "test_worker_compute_chain.py"),
     "storage": ("test_storage_contracts.py", "test_objects_api.py"),
     "core": ("test_units.py", "test_stdunits.py", "test_timeaxis.py",
              "test_diagnostics.py", "test_protocol_baseline.py"),
     "api": ("test_api_request_deps.py", "test_protocol_baseline.py"),
     "bootstrap": ("test_bootstrap.py", "test_bootstrap_official_suite.py"),
     "ecosystem": (
+        "test_device_prototypes.py",
         "test_e2_local_ecosystem.py",
         "test_e5a_product_integration.py",
         "test_bootstrap_official_suite.py",
@@ -59,7 +72,7 @@ BROWSER_GROUPS = {
     "project": ("data-project-d3.spec.ts", "project-versions.spec.ts"),
     "package": ("project-import.spec.ts", "project-restore.spec.ts"),
     "config": ("config-revision.spec.ts", "task-selection.spec.ts"),
-    "datasets": ("data-preview-d5.spec.ts", "device-data-upload.spec.ts"),
+    "datasets": ("data-preview-d5.spec.ts", "device-data-upload.spec.ts", DEVICE_DATA),
     "devices": ("device-prototypes-v190.spec.ts", "model-load-state.spec.ts", "e5a-open-ecosystem.spec.ts"),
     "modeling": ("device-prototypes-v190.spec.ts", "model-electricity-carrier.spec.ts"),
     "assembly": ("economic-bindings-issue03.spec.ts", "device-prototypes-v190.spec.ts"),
@@ -71,13 +84,13 @@ BROWSER_GROUPS = {
     "planning": ("planning-issue05.spec.ts", "result-planning-solution.spec.ts"),
     "computation": ("result-planning-solution.spec.ts",),
     "results": ("result-planning-solution.spec.ts", "result-switch-failure.spec.ts"),
-    "tasks": ("task-draft-load.spec.ts", "task-selection.spec.ts"),
+    "tasks": ("task-draft-load.spec.ts", "task-selection.spec.ts", "queued-task-cancel.spec.ts"),
     "worker": ("task-selection.spec.ts", "hourly-steps.spec.ts"),
     "storage": ("project-restore.spec.ts",),
     "core": ("error-envelope.spec.ts",),
     "api": ("error-envelope.spec.ts",),
     "bootstrap": (),
-    "ecosystem": ("e5a-open-ecosystem.spec.ts",),
+    "ecosystem": ("e5a-open-ecosystem.spec.ts", "device-prototypes-v190.spec.ts"),
     "mcp": ("mcp-settings.spec.ts", "mcp-live-closures.spec.ts"),
     "ui": ("page-loading.spec.ts",),
 }
@@ -135,7 +148,7 @@ PAGE_SPECS = {
     "ProjectsPage.tsx": ("data-project-d3.spec.ts",),
     "ResultsPage.tsx": ("result-planning-solution.spec.ts", "e5a-open-ecosystem.spec.ts"),
     "SettingsPage.tsx": ("admin-help-lang.spec.ts", "mcp-settings.spec.ts"),
-    "TasksPage.tsx": ("task-selection.spec.ts", "task-draft-load.spec.ts"),
+    "TasksPage.tsx": ("task-selection.spec.ts", "task-draft-load.spec.ts", "queued-task-cancel.spec.ts"),
     "ValidationPage.tsx": ("evaluation-empty-gate.spec.ts",),
     "VersionsPage.tsx": ("project-versions.spec.ts",),
     "WorkbenchPage.tsx": ("auth-navigation-model.spec.ts", "page-loading.spec.ts"),
@@ -189,7 +202,7 @@ PAGE_LOGIC = {
     "ResultsPage.tsx": ("result_view_no_synthetic_diagnostics.test.mjs", "f4_results_evaluators.test.mjs"),
     "TasksPage.tsx": ("tasks_mappers.test.mjs", "task_selection.test.mjs"),
     "VersionsPage.tsx": ("project_versions_mapper.test.mjs",),
-    "model/canvasModel.ts": ("modeling_draft_mapper.test.mjs",),
+    "model/canvasModel.ts": ("modeling_draft_mapper.test.mjs", "project_draft_commands.test.mjs"),
     "uploadHeadScan.ts": ("upload_head_scan.test.mjs",),
 }
 # All six established @basic cases currently live in these three spec files.
@@ -236,36 +249,20 @@ BACKEND_SECONDS = {
     "test_prediction_capability.py": 150,
     "test_auth_api.py": 51,
     "test_package_configs.py": 45,
-    "test_v190_device_prototypes.py": 25,
+    "test_device_prototypes.py": 25,
     "test_project_api.py": 35,
     "test_device_data_upload.py": 33,
     "test_config_revisions.py": 27,
     "test_dataset_api.py": 20,
 }
 BROWSER_SECONDS = {
+    EXTERNAL_DEVICE: 90, DEVICE_DATA: 90,
     "hourly-steps.spec.ts": 345, "task-draft-load.spec.ts": 220,
     "task-selection.spec.ts": 220, "tax-chain.spec.ts": 145,
     "financial-evaluation.spec.ts": 130, "export-assessment-r7.spec.ts": 110,
     "hourly-r3.spec.ts": 110, "result-switch-failure.spec.ts": 80,
     "evidence-r4.spec.ts": 90,
 }
-
-
-def backend_test_units(files: set[str], lane_count: int) -> set[str]:
-    """Return backend test units for shard partitioning."""
-    _ = lane_count
-    return set(files)
-
-
-def assert_backend_coverage(files: set[str], groups: list[dict[str, str | int]]) -> None:
-    items = [test.removeprefix("tests/") for group in groups
-             for test in str(group["tests"]).split()]
-    assert len(items) == len(set(items)), "duplicate backend test or node"
-    assert {item.split("::")[0] for item in items} == files, "backend test file missing"
-    for filename in files:
-        selection = [item for item in items if item.split("::")[0] == filename]
-        assert selection == [filename], f"partial test file: {filename}"
-
 
 
 def balanced_shards(items: set[str], lanes: int, weights: dict[str, int],
@@ -285,16 +282,31 @@ def balanced_shards(items: set[str], lanes: int, weights: dict[str, int],
     return result
 
 
-def e2e_consumers(helper: str, available: set[str]) -> set[str]:
+@cache
+def python_imports(directory: Path) -> dict[str, set[str]]:
+    """Flat pytest helpers and tests can both import other tests."""
+    reverse: dict[str, set[str]] = {}
+    for file in directory.glob("*.py"):
+        for node in ast.walk(ast.parse(file.read_bytes(), filename=str(file))):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                reverse.setdefault(node.module.split(".")[-1] + ".py", set()).add(file.name)
+            elif isinstance(node, ast.Import):
+                for name in node.names:
+                    reverse.setdefault(name.name.split(".")[-1] + ".py", set()).add(file.name)
+    return reverse
+
+
+@cache
+def e2e_imports() -> dict[str, set[str]]:
     """Read real relative TS imports, including transitive helpers; fail closed.
 
     Unknown shared test harness files still select all browser specs. This
     dependency graph is rebuilt from the PR's checked-out files on each run.
     """
-    root = "frontend/tests/e2e/"
-    target = helper.removeprefix(root)
     reverse: dict[str, set[str]] = {}
     for file in E2E_DIR.rglob("*.ts"):
+        if {"node_modules", "test-results"}.intersection(file.parts):
+            continue
         rel = file.relative_to(E2E_DIR).as_posix()
         contents = file.read_text(encoding="utf-8")
         modules = re.findall(r"""(?:\bfrom\s+|\bimport\s*)['"]([.][^'"]+)['"]""",
@@ -306,32 +318,32 @@ def e2e_consumers(helper: str, available: set[str]) -> set[str]:
                 if (E2E_DIR / resolved).is_file():
                     reverse.setdefault(resolved, set()).add(rel)
                     break
+    return reverse
+
+
+def consumers(target: str, reverse: dict[str, set[str]]) -> set[str]:
     queue = [target]
     reached = {target}
-    found: set[str] = set()
     while queue:
         for parent in reverse.get(queue.pop(), ()):
             if parent in reached:
                 continue
             reached.add(parent)
-            if parent in available:
-                found.add(parent)
             queue.append(parent)
-    return found
+    return reached
 
 
 def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     backend_available, browser_available, frontend_available = inventory()
-    browser_available.discard(SPECIAL)
     backend: set[str] = set()
     browser: set[str] = set()
     frontend: set[str] = set()
-    special = False
     backend_all = full or "__FULL__" in changed
     browser_all = backend_all
     frontend_all = backend_all
     startup = backend_all
     job_runner_run = backend_all
+    plugin_files: set[str] = set()
     plugins_run = backend_all
     market_run = backend_all
     gateway_run = backend_all
@@ -339,11 +351,25 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     for path in changed:
         if path == "__FULL__":
             continue
-        if path.startswith(".github/"):
+        if path == ".github/ci/test-market.sh":
+            market_run = True
+        elif path == ".github/ci/test-job-runner.sh":
+            job_runner_run = True
+        elif path == ".github/ci/test-gateway.sh":
+            gateway_run = True
+        elif path == ".github/ci/test-plugins.sh":
+            plugins_run = True
+        elif path == ".github/ci/test-backend.sh":
+            backend.update((SMOKE_BACKEND, "test_task_retry_pg.py"))
+        elif path == ".github/ci/test-browser.sh":
+            browser.update(("queued-task-cancel.spec.ts", "finance-entry-port.spec.ts", EXTERNAL_DEVICE))
+        elif path == ".github/ci/test-frontend-logic.sh":
+            frontend_all = True
+        elif path.startswith(".github/") and not path.endswith(".md"):
             backend.add(SMOKE_BACKEND)
             browser.add(SMOKE_BROWSER)
             frontend.add("task_selection.test.mjs")
-            if path in (".github/workflows/docker-ci.yml", ".github/ci/select_tests.py"):
+            if path in (".github/workflows/docker-ci.yml", ".github/ci/plan.sh", ".github/ci/select_tests.py"):
                 job_runner_run = True
                 plugins_run = True
                 market_run = True
@@ -355,8 +381,28 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             if path in (".github/workflows/docker-ci.yml",
                         ".github/ci/docker-compose.yml",
                         ".github/ci/start-stack.sh",
-                        ".github/ci/verify-cold-start.sh"):
+                        ".github/ci/test-stack.sh"):
                 startup = True
+        elif path.startswith(("backend/tests/fixtures/computation_contracts/",
+                              "backend/iesplan/computation/samples/")):
+            contract = path.split("/")[4]
+            backend.update(CONTRACT_TESTS.get(contract, expand("computation", backend_available)))
+        elif path.startswith("contracts/schemas/") and path.endswith("-1.0.0.schema.json"):
+            contract = Path(path).name.removesuffix("-1.0.0.schema.json")
+            backend.update(CONTRACT_TESTS.get(contract, (STAGE_CONTRACT,)))
+            backend.add("test_architecture_gates.py")
+            if contract == "calculation-config":
+                # Only the platform reads this schema. The runner receives stage requests.
+                backend.add("test_f4_pipeline_switch.py")
+            else:
+                plugins_run = market_run = startup = True
+                backend.add("test_bootstrap.py")
+                if contract != "solver-bundle":
+                    gateway_run = True
+                if contract == "device-model":
+                    browser.update((EXTERNAL_DEVICE, "device-prototypes-v190.spec.ts"))
+                elif contract not in CONTRACT_TESTS:
+                    job_runner_run = True
         elif path.startswith(("contracts/", "docker/")):
             job_runner_run = True
             plugins_run = True
@@ -364,21 +410,24 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             gateway_run = True
             backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_architecture_gates.py"))
             startup = True
+        elif path.startswith("market/tests/official_suite/"):
+            if path.rsplit("/", 1)[-1].startswith("test_") and (ROOT / path).is_file():
+                directory = ROOT / "market/tests/official_suite"
+                if (ROOT / path).parent == directory:
+                    names = consumers(Path(path).name, python_imports(directory))
+                    plugin_files.update("tests/official_suite/" + n for n in names if n.startswith("test_"))
+                else:
+                    plugin_files.add(path.removeprefix("market/"))
+            else:
+                plugins_run = True
         elif path.startswith("market/"):
             market_run = True
             gateway_run = True
-            if path.startswith(
-                (
-                    "market/artifacts/ies/",
-                    "market/official_shared/",
-                    "market/tests/official_suite/",
-                )
-            ):
+            if path.startswith(("market/artifacts/ies/", "market/official_shared/")):
                 plugins_run = True
-                if path.startswith(("market/artifacts/ies/", "market/official_shared/")):
-                    backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_bootstrap_official_suite.py"))
-                    browser.add(SMOKE_BROWSER)
-                    startup = True
+                backend.update((SMOKE_BACKEND, "test_bootstrap.py", "test_bootstrap_official_suite.py"))
+                browser.add(SMOKE_BROWSER)
+                startup = True
         elif path.startswith("market_gateway/"):
             gateway_run = True
         elif path.startswith("job_runner/"):
@@ -395,13 +444,20 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 plugins_run = True
         elif path.startswith("backend/tests/"):
             name = path.rsplit("/", 1)[-1]
-            if name == "conftest.py":
+            if path.endswith(".py") and (BACKEND_DIR / name).is_file() and name != "conftest.py":
+                affected = consumers(name, python_imports(BACKEND_DIR))
+                selected = affected & backend_available
+                if selected and "conftest.py" not in affected:
+                    backend.update(selected)
+                else:
+                    backend_all = True
+                if affected & {"stage_testkit.py", "device_testkit.py", "worker_testkit.py"}:
+                    plugins_run = True
+            elif path.endswith(".py") or "/fixtures" in path:
                 backend_all = True
-            elif name in backend_available:
-                backend.add(name)
-                backend.add(SMOKE_BACKEND)
-            elif path.endswith(".py"):
-                backend_all = True
+        elif path == "backend/iesplan/migrations/v1_8_0_device_bound_economics.py":
+            backend.update(("test_device_economics_migration.py", "test_device_economics_inputs.py"))
+            startup = True
         elif path.startswith("backend/iesplan/"):
             if path == "backend/iesplan/__init__.py" or path.startswith(
                 (
@@ -412,7 +468,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     "backend/iesplan/assembly/",
                     "backend/iesplan/devices/",
                     "backend/iesplan/results/",
-                    "backend/iesplan/tasks/",
                     "backend/iesplan/storage/",
                     "backend/iesplan/application/packages/",
                     "backend/iesplan/application/worker/",
@@ -434,6 +489,17 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             if (path.startswith("backend/iesplan/worker/")
                     or path in ("backend/iesplan/main.py", "backend/iesplan/config.py")):
                 startup = True
+            if path.startswith("backend/iesplan/devices/"):
+                browser.add(EXTERNAL_DEVICE)
+            if path == "backend/iesplan/application/tasks/submissions.py":
+                backend.add("test_device_prototypes.py")
+            if path == "backend/iesplan/application/projects/versions.py":
+                backend.add("test_task_draft_load.py")
+                browser.add("task-draft-load.spec.ts")
+            if path == "backend/iesplan/application/worker/compute_cases.py":
+                backend.update(("test_device_prototypes.py", "test_content_pipeline.py"))
+            if path == "backend/iesplan/core/schemas.py":
+                backend.update(test for tests in CONTRACT_TESTS.values() for test in tests)
             area = find_area(path, "backend/iesplan/")
             if area is None:
                 backend_all = True  # never quietly ignore a new subsystem
@@ -447,6 +513,12 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path in ("frontend/Dockerfile", "frontend/package.json", "frontend/package-lock.json"):
             browser.update((SMOKE_BROWSER, "page-loading.spec.ts", *BASIC_SPECS))
             frontend_all = True
+        elif path.startswith("frontend/public/examples/") and path.endswith(".zip"):
+            browser.add("offline-demo-closure.spec.ts")
+            if path.endswith("/campus-heat-pump.zip"):
+                backend.add("test_device_prototypes.py")
+        elif path == "frontend/nginx.conf":
+            browser.update((*BASIC_SPECS, "finance-entry-port.spec.ts"))
         elif path == "frontend/scripts/run-logic-tests.mjs":
             frontend_all = True
         elif path.startswith("frontend/tests/") and not path.startswith("frontend/tests/e2e/"):
@@ -460,21 +532,16 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             if path == "frontend/tests/e2e/fixtures/session.ts":
                 browser.update((SMOKE_BROWSER, *BASIC_SPECS, "error-envelope.spec.ts"))
                 continue
-            if (
-                name in (SPECIAL, "playwright.ext-device.config.ts", "docker-compose.ext-device.yml")
-                or "device-catalog-external/" in path
-            ):
-                special = True
-                browser.add(SMOKE_BROWSER)
+            if "device-catalog-external/" in path:
+                browser.add(EXTERNAL_DEVICE)
             elif "device-data-external/" in path:
-                browser.update((SMOKE_BROWSER, "device-data-csv-extension.spec.ts"))
+                browser.add(DEVICE_DATA)
             elif name in browser_available:
-                browser.update((SMOKE_BROWSER, name))
-            elif path in ("frontend/tests/e2e/financial-scaffold.ts",
-                          "frontend/tests/e2e/setup/api.ts"):
-                consumers = e2e_consumers(path, browser_available)
-                if consumers:
-                    browser.update((SMOKE_BROWSER, *consumers))
+                browser.add(name)
+            elif name == "financial-scaffold.ts" or path.startswith("frontend/tests/e2e/setup/"):
+                selected = consumers(path.removeprefix("frontend/tests/e2e/"), e2e_imports()) & browser_available
+                if selected:
+                    browser.update(selected)
                 else:
                     browser_all = True  # no resolvable imports: never silently skip
             elif path.endswith((".ts", ".tsx", ".js", ".json")) and not path.endswith("package-lock.json"):
@@ -491,6 +558,12 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     browser.update(BASIC_SPECS)
         elif path.startswith("frontend/src/"):
             area = find_area(path, "frontend/src/")
+            if path in ("frontend/src/shared/yamlDoc.ts",
+                        "frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx"):
+                frontend.add("v180_device_economics_and_yaml.test.mjs")
+                browser.add("economic-bindings-issue03.spec.ts")
+            if path.startswith("frontend/src/features/validation/"):
+                frontend.add("config_validation_mappers.test.mjs")
             if path.startswith(
                 ("frontend/src/shared/http", "frontend/src/features/auth/")
             ):
@@ -541,7 +614,10 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path.startswith("manual/user-guide/"):
             browser.update((SMOKE_BROWSER, HELP_BROWSER))
             frontend.add(HELP_LOGIC)
-        elif path.endswith("/formats/finance-yaml.md") and path.startswith("manual/"):
+        elif path.startswith("manual/") and path.endswith(("/formats/finance-yaml.md",
+                                                          "/formats/finance-relations.md",
+                                                          "/formats/assembly-yaml.md",
+                                                          "/formats/device-model-yaml.md")):
             backend.update((SMOKE_BACKEND, "test_finance_taxrules.py"))
         elif path.startswith(("manual/", "docs/")) or path in (
             "README.md", "README.en.md", "LICENSE", "AGENTS.md", "CLAUDE.md", ".gitignore", ".dockerignore"
@@ -566,32 +642,32 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         backend.add(SMOKE_BACKEND)
     if browser and SMOKE_BROWSER not in browser:
         browser.add(SMOKE_BROWSER)
-    # Sparse bound inference restored annual-income runtimes; use the normal
-    # 1/2/4-lane policy, retaining function-level lossless test partitioning.
     backend_count = (4 if len(backend) >= 16
                      else 2 if len(backend) >= 7 else 1)
-    backend_units = backend_test_units(backend, backend_count)
-    backend_groups = balanced_shards(backend_units, backend_count, BACKEND_SECONDS, "tests/")
-    assert_backend_coverage(backend, backend_groups)
+    backend_groups = balanced_shards(backend, backend_count, BACKEND_SECONDS, "tests/")
     browser_count = 4 if len(browser) >= 20 else 2 if len(browser) >= 2 else 1
     browser_groups = balanced_shards(browser, browser_count, BROWSER_SECONDS)
+    if plugins_run:
+        plugin_files = {p.relative_to(ROOT / "market").as_posix()
+                        for p in (ROOT / "market/tests/official_suite").rglob("test_*.py")}
+    plugin_groups = balanced_shards(plugin_files, 4, {})
     return {
         "backend_run": str(bool(backend)).lower(),
         "backend_tests": " ".join("tests/" + name for name in sorted(backend)),
         "backend_shards": json.dumps(backend_groups, separators=(",", ":")),
-        "browser_run": str(bool(browser) or special).lower(),
+        "browser_run": str(bool(browser)).lower(),
         "browser_specs": " ".join(sorted(browser)),
-        "browser_lanes": json.dumps([part["lane"] for part in browser_groups], separators=(",", ":")),
         "browser_shards": json.dumps(browser_groups, separators=(",", ":")),
         "browser_total": str(len(browser_groups)),
         "frontend_run": str(bool(frontend)).lower(),
         "frontend_tests": " ".join(sorted(frontend)),
         "startup_run": str(startup).lower(),
         "job_runner_run": str(job_runner_run).lower(),
-        "plugins_run": str(plugins_run).lower(),
+        "plugins_run": str(bool(plugin_files)).lower(),
+        "plugins_tests": " ".join(sorted(plugin_files)),
+        "plugins_shards": json.dumps(plugin_groups, separators=(",", ":")),
         "market_run": str(market_run).lower(),
         "gateway_run": str(gateway_run).lower(),
-        "special_device": str(special).lower(),
     }
 
 
@@ -602,6 +678,10 @@ AUTO_FULL_PR_PATHS = frozenset({
     ".github/workflows/docker-ci.yml",
     ".github/ci/select_tests.py",
     ".github/ci/start-stack.sh",
+    ".github/ci/plan.sh",
+    ".github/ci/test-stack.sh",
+    ".github/ci/test-backend.sh",
+    ".github/ci/test-browser.sh",
     ".github/ci/docker-compose.yml",
     ".github/ci/docker-compose-cache-read.yml",
     ".github/ci/docker-compose-cache-write.yml",
@@ -642,252 +722,95 @@ def self_test() -> None:
     assert not require_full_suite(["backend/iesplan/finance/config.py"], "pull_request")
     assert not require_full_suite(["docs/readme.md"], "pull_request")
     assert not require_full_suite(["docs/readme.md"], "workflow_dispatch")
-    # Selection is lossless, disjoint and deterministic for both matrices.
-    one = pick(["frontend/tests/e2e/infra.spec.ts"])
-    assert one["browser_specs"] == "infra.spec.ts"
-    assert one["browser_total"] == "1"
-    assert [x["tests"] for x in json.loads(one["browser_shards"])] == ["infra.spec.ts"]
-    multi = pick(["frontend/src/components/ui/Button.tsx"])
-    assert len(multi["browser_specs"].split()) >= 2
-    assert multi["browser_total"] == "2"
-    all_specs = pick([".github/ci/select_tests.py"], full=True)
-    assert len(all_specs["browser_specs"].split()) > 40
-    assert all_specs["browser_total"] == "4"
-    assert len(json.loads(all_specs["backend_shards"])) == 4
-    for plan in (one, multi, all_specs):
-        for field, shards in (("browser_specs", "browser_shards"),
-                              ("backend_tests", "backend_shards")):
-            picked = plan[field].split()
-            groups = json.loads(plan[shards])
-            partitioned = [n for group in groups for n in group["tests"].split()]
-            if field == "backend_tests":
-                assert_backend_coverage({name.removeprefix("tests/") for name in picked}, groups)
-            else:
-                assert sorted(picked) == sorted(partitioned)
-                assert len(partitioned) == len(set(partitioned))
-    docs = pick(["docs/reviews/style.md"])
-    assert docs["browser_run"] == "false" and docs["browser_total"] == "1"
-    ext = pick(["frontend/tests/e2e/device-yaml-extension.spec.ts"])
-    assert ext["special_device"] == "true" and ext["browser_total"] == "1"
-    # Real test-import graph, including transitive helper consumers.
-    scaffold = pick(["frontend/tests/e2e/financial-scaffold.ts"])
-    assert {"financial-evaluation.spec.ts", "hourly-steps.spec.ts",
-            "task-selection.spec.ts", "tax-chain.spec.ts",
-            "economic-bindings-issue03.spec.ts", SMOKE_BROWSER} <= set(
-                scaffold["browser_specs"].split())
-    assert len(scaffold["browser_specs"].split()) < len(inventory()[1]) - 1
-    common_api = pick(["frontend/tests/e2e/setup/api.ts"])
-    assert {"financial-evaluation.spec.ts", "task-selection.spec.ts",
-            SMOKE_BROWSER} <= set(common_api["browser_specs"].split())
-    assert len(common_api["browser_specs"].split()) <= len(inventory()[1]) - 1
-    assert len(pick(["frontend/tests/e2e/global-setup.ts"])["browser_specs"].split()) > 40
-    heavy = balanced_shards({"test_worker_compute_chain.py",
-                              "test_f4_pipeline_switch.py", "test_smoke.py"}, 2,
-                             BACKEND_SECONDS)
-    assert all("test_worker_compute_chain.py" not in part["tests"] or
-               "test_f4_pipeline_switch.py" not in part["tests"]
-               for part in heavy)
-    assert pick([".github/workflows/docker-ci.yml"])["backend_tests"] == "tests/test_smoke.py"
-    assert pick([".github/workflows/docker-ci.yml"])["browser_specs"] == "infra.spec.ts"
-    assert "test_finance_triplet.py" in pick(["backend/iesplan/finance/triplet.py"])["backend_tests"]
-    assert "test_auth_api.py" in pick(["backend/iesplan/api/auth.py"])["backend_tests"]
-    assert "test_financial_display.py" in pick(["backend/iesplan/results/rules.py"])["backend_tests"]
-    assert pick(["backend/iesplan/results/persistence.py"])["plugins_run"] == "true"
-    assert pick(["backend/iesplan/application/packages/transfers.py"])["plugins_run"] == "true"
-    assert (
-        "economic-bindings-issue03.spec.ts"
-        in pick(["frontend/src/features/finance/api.ts"])["browser_specs"]
-    )
-    assert (
-        "device-prototypes-v190.spec.ts"
-        in pick(["frontend/src/features/modeling/mappers.ts"])["browser_specs"]
-    )
-    assert (
-        "economic-bindings-issue03.spec.ts"
-        in pick(["frontend/src/features/assembly-bindings/api.ts"])["browser_specs"]
-    )
-    assert (
-        "device-prototypes-v190.spec.ts"
-        in pick(["frontend/src/features/validation/api.ts"])["browser_specs"]
-    )
-    assert "admin-audit.spec.ts" in pick(["frontend/src/features/admin-audit/api.ts"])["browser_specs"]
-    assert "financial-evaluation.spec.ts" in pick(["frontend/src/pages/FinancePage.tsx"])["browser_specs"]
-    detail = pick(["frontend/src/pages/ArtifactDetailPage.tsx"])
-    assert detail["browser_specs"] == (
-        "device-prototypes-v190.spec.ts e5a-open-ecosystem.spec.ts infra.spec.ts"
-    )
-    data = pick(["frontend/src/pages/DataPage.tsx"])
-    assert "data-config-tasks.spec.ts" in data["browser_specs"]
-    assert "device-data-upload.spec.ts" in data["browser_specs"]
-    assert "economic-bindings-issue03.spec.ts" not in data["browser_specs"]
-    assert "page-loading.spec.ts" not in detail["browser_specs"]
-    assert "system-equations.spec.ts" in pick([
-        "frontend/src/pages/SystemEquationsEditor.tsx"
-    ])["browser_specs"].split()
-    assert len(pick(["frontend/src/pages/NewUnmappedPage.tsx"])["browser_specs"].split()) > 40
-    assert "tests/test_task_draft_load.py" in pick(["backend/tests/test_task_draft_load.py"])["backend_tests"]
-    assert pick(["docs/reviews/notes.md"])["backend_run"] == "false"
-    assert pick(["docs/reviews/notes.md"])["browser_run"] == "false"
-    en_readme_only = pick(["README.en.md"])
-    assert en_readme_only["backend_run"] == "false"
-    assert en_readme_only["browser_run"] == "false"
-    assert en_readme_only["frontend_run"] == "false"
-    assert pick(["frontend/tests/e2e/device-yaml-extension.spec.ts"])["special_device"] == "true"
-    assert len(pick(["frontend/src/features/new-subsystem/Feature.tsx"])["browser_specs"].split()) > 40
-    assert len(pick(["backend/iesplan/new_module/file.py"])["backend_tests"].split()) > 50
-    assert len(pick([".github/ci/select_tests.py"], full=True)["browser_specs"].split()) > 40
-    assert (
-        len(pick([".github/ci/select_tests.py"], full=True)["frontend_tests"].split())
-        == len(inventory()[2])
-    )
-    # Exact positive/negative triggers for cold-start checks;
-    # ordinary CI utilities and UI changes must not force cold-start.
-    assert pick([".github/workflows/docker-ci.yml"])["startup_run"] == "true"
-    for path in (".github/ci/docker-compose.yml", "docker-compose.yml",
-                 "backend/Dockerfile", "backend/iesplan/db.py",
-                 "backend/iesplan/bootstrap/__init__.py",
-                 ".github/ci/start-stack.sh", ".github/ci/verify-cold-start.sh",
-                 "backend/iesplan/worker/runner.py", "backend/iesplan/main.py"):
-        assert pick([path])["startup_run"] == "true", path
-    for path in (".github/ci/test-frontend-logic.sh", ".github/ci/select_tests.py",
-                 "frontend/src/styles.css", "frontend/src/components/ui.tsx",
-                 "docs/reviews/review.md", "README.md"):
-        assert pick([path])["startup_run"] == "false", path
-    assert pick([".github/ci/select_tests.py"], full=True)["startup_run"] == "true"
-    assert pick([".github/ci/start-stack.sh"])["startup_run"] == "true"
-    database = pick(["backend/iesplan/db.py"])
-    assert database["startup_run"] == "true"
-    fixture = pick(["frontend/tests/e2e/fixtures/session.ts"])
-    assert set(BASIC_SPECS) <= set(fixture["browser_specs"].split())
-    assert len(fixture["browser_specs"].split()) < 8
-    assert "tests/test_db_immutable_triggers.py" in database["backend_tests"].split()
-    assert "tests/test_protocol_baseline.py" not in database["backend_tests"].split()
-    assert len(database["backend_tests"].split()) < 10
-    assert pick(["docs/readme.md"])["startup_run"] == "false"
-    basic_specs = set(pick(["frontend/src/components/ui.tsx"])["browser_specs"].split())
-    assert set(BASIC_SPECS) <= basic_specs
-    assert len(basic_specs) < 8
-    assert set(BASIC_SPECS) <= set(pick([".github/ci/select_tests.py"])["browser_specs"].split())
-    assert {"financial-evaluation.spec.ts", *BASIC_SPECS} <= set(
-        pick(["frontend/src/components/ui.tsx",
-              "frontend/src/pages/FinancePage.tsx"])["browser_specs"].split())
-    assert "basic-operations.spec.ts" in pick(["frontend/src/components/ui.tsx"])["browser_specs"]
-    assert (
-        "basic-operations.spec.ts"
-        in pick(["frontend/src/components/DiagnosticsList.tsx"])["browser_specs"]
-    )
-    assert "auth-navigation-model.spec.ts" in pick(["frontend/src/shared/http.ts"])["browser_specs"]
-    assert "config-revision.spec.ts" in pick(["frontend/src/shared/http.ts"])["browser_specs"]
-    assert "auth_admin_contracts.test.mjs" in pick(["frontend/src/shared/http.ts"])["frontend_tests"]
-    hourly = pick(["frontend/src/api/hourlyPages.ts"])
-    assert {"hourly_pages.test.mjs", "hourly_absence.test.mjs",
-            "hourly_consume.test.mjs"} <= set(hourly["frontend_tests"].split())
-    assert "hourly-r3.spec.ts" in hourly["browser_specs"]
-    assert len(hourly["browser_specs"].split()) < 8
-    report = pick(["frontend/src/application/exportTaskReport.ts"])
-    assert "export_no_implicit_assessment.test.mjs" in report["frontend_tests"]
-    assert "export-assessment-r7.spec.ts" in report["browser_specs"]
-    assert len(report["browser_specs"].split()) < 8
-    assert "help_markdown.test.mjs" in pick(["frontend/src/lib/helpMarkdown.ts"])["frontend_tests"]
-    assert "admin-help-lang.spec.ts" in pick(["frontend/src/lib/helpMarkdown.ts"])["browser_specs"]
-    assert "help_markdown.test.mjs" in pick(["manual/user-guide/zh-CN/getting-started.md"])["frontend_tests"]
-    assert (
-        "modeling_mappers.test.mjs"
-        in pick(["frontend/src/features/modeling/mappers.ts"])["frontend_tests"]
-    )
-    assert "dataset-version-mapping.test.mjs" in pick(["frontend/src/pages/DataPage.tsx"])["frontend_tests"]
-    assert (
-        "e5a_ecosystem_mappers.test.mjs"
-        in pick(["frontend/src/pages/AdminEcosystemPage.tsx"])["frontend_tests"]
-    )
-    assert (
-        "e5a-open-ecosystem.spec.ts"
-        in pick(["frontend/src/pages/AdminEcosystemPage.tsx"])["browser_specs"]
-    )
-    assert (
-        "e5a_ecosystem_mappers.test.mjs"
-        in pick(["frontend/src/features/customization/mappers.ts"])["frontend_tests"]
-    )
-    assert (
-        "e5a-open-ecosystem.spec.ts"
-        in pick(["frontend/src/features/customization/mappers.ts"])["browser_specs"]
-    )
-    assert pick(["docs/development/note.md"])["frontend_run"] == "false"
-    assert pick(["frontend/src/pages/model/model.css"])["browser_run"] == "true"
-    assert len(pick(["frontend/src/pages/model/model.css"])["browser_specs"].split()) < 8
-    assert len(pick(["frontend/src/styles.css"])["browser_specs"].split()) < 8
-    assert len(pick(["frontend/src/pages/model/model.css"])["browser_specs"].split()) < 8
-    assert pick(["docs/reviews/local-style.md"])["browser_run"] == "false"
-    assert "basic-operations.spec.ts" in pick(["frontend/src/styles.css"])["browser_specs"]
-    assert "frontend_run" in pick(["frontend/tests/auth_admin_contracts.test.mjs"])
-    assert (
-        pick(["frontend/tests/auth_admin_contracts.test.mjs"])["frontend_tests"]
-        == "auth_admin_contracts.test.mjs"
-    )
-    contracts_sel = pick(["contracts/schemas/plugin-1.0.0.schema.json"])
-    assert (
-        contracts_sel["job_runner_run"] == "true"
-        and contracts_sel["plugins_run"] == "true"
-        and contracts_sel["market_run"] == "true"
-        and contracts_sel["gateway_run"] == "true"
-        and contracts_sel["startup_run"] == "true"
-    )
-    jr_sel = pick(["job_runner/pies_job_runner/docker_ops.py"])
-    assert jr_sel["job_runner_run"] == "true" and jr_sel["plugins_run"] == "false"
-    plg_sel = pick(["market/artifacts/ies/ies.solver.highs/1.7.2/plugin/solver_stage.py"])
-    assert (
-        plg_sel["plugins_run"] == "true"
-        and plg_sel["market_run"] == "true"
-        and plg_sel["startup_run"] == "true"
-        and plg_sel["job_runner_run"] == "false"
-    )
-    mkt_py_sel = pick(["market/pies_market/check_pr.py"])
-    assert (
-        mkt_py_sel["market_run"] == "true"
-        and mkt_py_sel["gateway_run"] == "true"
-        and mkt_py_sel["backend_run"] == "false"
-        and mkt_py_sel["browser_run"] == "false"
-    )
-    mkt_site_sel = pick(["market/site/app.js"])
-    assert (
-        mkt_site_sel["market_run"] == "true"
-        and mkt_site_sel["backend_run"] == "false"
-        and mkt_site_sel["browser_run"] == "false"
-    )
-    gw_sel = pick(["market_gateway/pies_market_gateway/app.py"])
-    assert (
-        gw_sel["gateway_run"] == "true"
-        and gw_sel["market_run"] == "false"
-        and gw_sel["backend_run"] == "false"
-        and gw_sel["browser_run"] == "false"
-    )
-    assert pick(["backend/iesplan/core/units.py"])["plugins_run"] == "true"
-    assert pick(["backend/iesplan/__init__.py"])["plugins_run"] == "true"
-    assert pick(["market/official_shared/ies_official_compute/tax_rules.py"])["plugins_run"] == "true"
-    eco = pick(["backend/iesplan/application/ecosystem/plugins.py"])
-    assert eco["backend_run"] == "true"
-    eco_tests = set(eco["backend_tests"].split())
-    assert {
-        "tests/test_e2_local_ecosystem.py",
-        "tests/test_e5a_product_integration.py",
-        "tests/test_architecture_gates.py",
-    } <= eco_tests
-    assert len(eco_tests) < 15
-    assert "e5a-open-ecosystem.spec.ts" in eco["browser_specs"].split()
-    assert "e5a_ecosystem_mappers.test.mjs" in eco["frontend_tests"].split()
-    doc_sel = pick(["docs/readme.md"])
-    assert (
-        doc_sel["job_runner_run"] == "false"
-        and doc_sel["plugins_run"] == "false"
-        and doc_sel["market_run"] == "false"
-        and doc_sel["gateway_run"] == "false"
-    )
-    assert (
-        all_specs["job_runner_run"] == "true"
-        and all_specs["plugins_run"] == "true"
-        and all_specs["market_run"] == "true"
-        and all_specs["gateway_run"] == "true"
-    )
+    backend, browser, frontend = inventory()
+    full = pick(["__FULL__"])
+    official = {f.relative_to(ROOT / "market").as_posix()
+                for f in (ROOT / "market/tests/official_suite").rglob("test_*.py")}
+    assert set(full["frontend_tests"].split()) == frontend
+    for group, field, expected in (("backend", "backend_tests", {"tests/" + f for f in backend}),
+                                   ("browser", "browser_specs", browser),
+                                   ("plugins", "plugins_tests", official)):
+        files = [path for shard in json.loads(full[group + "_shards"]) for path in shard["tests"].split()]
+        assert sorted(files) == sorted(full[field].split()) == sorted(expected)
+    for groups, available in ((BACKEND_GROUPS, backend), (BROWSER_GROUPS, browser),
+                              (FRONTEND_GROUPS, frontend), (PAGE_SPECS, browser), (PAGE_LOGIC, frontend)):
+        for patterns in groups.values():
+            for pattern in patterns:
+                assert any(fnmatch(item, pattern) for item in available), pattern
+
+    # Check the individual trigger, without a simultaneous test edit masking a miss.
+    def check(path: str, *required: str) -> None:
+        plan = pick([path])
+        selected = {p.removeprefix("tests/") for field in
+                    ("backend_tests", "browser_specs", "frontend_tests") for p in plan[field].split()}
+        assert set(required) <= selected, (path, set(required) - selected)
+
+    for contract, tests in CONTRACT_TESTS.items():
+        check(f"contracts/schemas/{contract}-1.0.0.schema.json", *tests)
+    for directory in ("backend/tests/fixtures/computation_contracts",
+                      "backend/iesplan/computation/samples"):
+        for name in ("calculation-config", "solver-bundle"):
+            check(f"{directory}/{name}/valid/sample.json", *CONTRACT_TESTS[name])
+    config = pick(["contracts/schemas/calculation-config-1.0.0.schema.json"])
+    assert config["market_run"] == config["gateway_run"] == config["job_runner_run"] == "false"
+    assert pick(["contracts/schemas/solver-bundle-1.0.0.schema.json"])["market_run"] == "true"
+    check("backend/iesplan/application/tasks/submissions.py", "test_task_config_revision.py",
+          "test_device_prototypes.py")
+    check("backend/iesplan/application/projects/versions.py", "test_task_draft_load.py",
+          "task-draft-load.spec.ts")
+    check("backend/iesplan/application/worker/compute_cases.py", "test_device_prototypes.py",
+          "test_content_pipeline.py")
+    check("backend/tests/stage_testkit.py", "test_worker_compute_chain.py", "test_tasks_api.py")
+    check("backend/tests/task_testkit.py", "test_tasks_api.py", "test_task_transactions.py")
+    check("backend/tests/test_package_configs.py", "test_package_import_pg.py")
+    check("backend/iesplan/api/ecosystem.py", "test_device_prototypes.py", "device-prototypes-v190.spec.ts")
+    check("backend/iesplan/application/projects/lifecycle.py", "test_device_prototypes.py")
+    check("backend/iesplan/tasks/persistence.py", "test_task_transactions.py", "test_task_retry_pg.py",
+          "queued-task-cancel.spec.ts")
+    check("backend/iesplan/migrations/v1_8_0_device_bound_economics.py", "test_device_economics_migration.py")
+    check("backend/iesplan/finance/triplet.py", "test_finance_taxrules.py",
+          "test_device_economics_inputs.py")
+    check("backend/iesplan/worker/scheduler.py", "test_task_attempt_lifecycle.py")
+    check("backend/iesplan/computation/stage_inputs.py", "test_device_prototypes.py", STAGE_CONTRACT)
+    check("frontend/public/examples/campus-heat-pump.zip", "offline-demo-closure.spec.ts",
+          "test_device_prototypes.py")
+    check("frontend/public/examples/campus-pv-gas.zip", "offline-demo-closure.spec.ts")
+    check("frontend/src/pages/TasksPage.tsx", "queued-task-cancel.spec.ts")
+    check("frontend/src/pages/model/canvasModel.ts", "modeling_draft_mapper.test.mjs",
+          "project_draft_commands.test.mjs")
+    check("frontend/src/features/validation/index.ts", "config_validation_mappers.test.mjs")
+    check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts")
+    check("frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
+          "v180_device_economics_and_yaml.test.mjs", "economic-bindings-issue03.spec.ts")
+    check("frontend/src/shared/yamlDoc.ts", "v180_device_economics_and_yaml.test.mjs")
+    check("frontend/nginx.conf", "finance-entry-port.spec.ts")
+    check("frontend/tests/e2e/device-data-external/electric_load_repeat_24h.csv", DEVICE_DATA)
+    check("frontend/tests/e2e/device-catalog-external/constant_load.yaml", EXTERNAL_DEVICE)
+    check("frontend/tests/e2e/setup/devices.ts", "financial-evaluation.spec.ts", DEVICE_DATA)
+    check("frontend/tests/e2e/financial-scaffold.ts", "financial-evaluation.spec.ts", "tax-chain.spec.ts")
+    assert "project-clone.spec.ts" not in pick(["frontend/tests/e2e/financial-scaffold.ts"])["browser_specs"]
+    assert set(pick(["frontend/src/pages/UnknownPage.tsx"])["browser_specs"].split()) == browser
+    assert set(pick(["backend/iesplan/unknown/module.py"])["backend_tests"].split()) == {
+        "tests/" + name for name in backend}
+    for path in ("backend/iesplan/db.py", ".github/ci/start-stack.sh", "backend/iesplan/main.py"):
+        assert pick([path])["startup_run"] == "true"
+    check("backend/iesplan/db.py", "test_db_immutable_triggers.py")
+    check("frontend/src/styles.css", *BASIC_SPECS)
+    check("frontend/src/shared/http.ts", "auth_admin_contracts.test.mjs", "error-envelope.spec.ts")
+    check("frontend/src/api/hourlyPages.ts", "hourly_pages.test.mjs", "hourly-r3.spec.ts")
+    check("frontend/src/application/exportTaskReport.ts", "export_no_implicit_assessment.test.mjs")
+    check("frontend/scripts/generate-help.mjs", HELP_BROWSER, HELP_LOGIC)
+    check("frontend/src/pages/DataPage.tsx", "data-config-tasks.spec.ts", "device-data-upload.spec.ts")
+    check("frontend/src/features/finance/api.ts", "economic-bindings-issue03.spec.ts")
+    check("backend/iesplan/api/mcp.py", "test_mcp_s3.py", "mcp-live-closures.spec.ts")
+    for path in ("docs/reviews/notes.md", "README.md"):
+        assert not any(v == "true" for k, v in pick([path]).items() if k.endswith("_run"))
+    solo = pick(["market/tests/official_suite/test_campus_project_chain.py"])
+    assert solo["market_run"] == solo["gateway_run"] == "false"
+    assert json.loads(solo["plugins_shards"])[0]["tests"] == "tests/official_suite/test_campus_project_chain.py"
+    assert pick(["market_gateway/pyproject.toml"])["gateway_run"] == "true"
+    assert pick(["job_runner/Dockerfile"])["job_runner_run"] == "true"
+    assert pick(["market/artifacts/ies/example/plugin.py"])["plugins_run"] == "true"
     print("Selector self-test passed")
 
 
@@ -915,7 +838,7 @@ def main() -> None:
     args.output.write_text("".join(f"{key}={value}\n" for key, value in result.items()), encoding="utf-8")
     print("Changed paths:", paths)
     print("CI event:", args.event, "automatic full suite:", full)
-    print("Selected:", result)
+    print("Selected:", {k: len(v.split()) for k, v in result.items() if k.endswith(("_tests", "_specs"))})
 
 
 if __name__ == "__main__":

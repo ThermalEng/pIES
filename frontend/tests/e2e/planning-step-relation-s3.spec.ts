@@ -4,7 +4,8 @@
 import { test, expect } from '@playwright/test'
 import { createSession, attachTab, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 
 test('S3 YAML -> form -> saved revision -> real same-solve constrained result', async ({ browser }) => {
   test.setTimeout(900_000)

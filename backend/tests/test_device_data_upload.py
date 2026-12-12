@@ -18,25 +18,24 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
 import pytest  # noqa: E402
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF  # noqa: E402
+from task_testkit import (  # noqa: E402
+    CALCULATION_CONFIG,
+    create_project,
+    submit_task,
+)
 from test_prediction_capability import (  # noqa: E402
     _claim,
     _evidence_payload,
     _prepare_predict_project,
     _run,
     _save_calc,
-)
-from test_tasks_api import (  # noqa: E402
-    _CONFIG_BODY,
-    _create_project,
-    _h,
-    _submit_task,
 )
 
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -147,7 +146,7 @@ def _upload(
         f"/api/projects/{pid}/datasets/{ds_id}/versions",
         data=form,
         files={"file": ("history.csv", raw, "text/csv")},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     return resp.status_code, resp.json()
 
@@ -156,7 +155,7 @@ def _make_dataset(client: TestClient, pid: int, user, name: str = "历史数据"
     resp = client.post(
         f"/api/projects/{pid}/datasets",
         json={"name": name, "source_category": "user_upload", "license": "CC-BY-4.0"},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 201, resp.text
     return int(resp.json()["dataset"]["id"])
@@ -242,7 +241,7 @@ class TestDeviceDataUploadRejected:
         self, client: TestClient, db: Session, meta, rows, code, resolution,
     ) -> None:
         user = make_user(db, "dd_owner")
-        pid = _create_project(client, user, "上传负矩阵项目")
+        pid = create_project(client, user, "上传负矩阵项目")
         ds_id = _make_dataset(client, pid, user)
         status, body = _upload(client, pid, user, ds_id, _dd_bytes(meta, rows), resolution)
         assert status == 400, body
@@ -253,7 +252,7 @@ class TestDeviceDataUploadRejected:
         self, client: TestClient, db: Session
     ) -> None:
         user = make_user(db, "dd_owner_step")
-        pid = _create_project(client, user, "首列项目")
+        pid = create_project(client, user, "首列项目")
         ds_id = _make_dataset(client, pid, user)
         raw = _dd_bytes(BASE_META, ["2025-01-01,48.0"], header="time,electricity_demand")
         status, body = _upload(client, pid, user, ds_id, raw)
@@ -265,7 +264,7 @@ class TestDeviceDataUploadRejected:
     ) -> None:
         """显式异构标记按 schema 错误可见拒绝，不伪装普通时间戳 CSV。"""
         user = make_user(db, "dd_owner_foreign")
-        pid = _create_project(client, user, "异构项目")
+        pid = create_project(client, user, "异构项目")
         ds_id = _make_dataset(client, pid, user)
         meta = ["# schema: something-else", "# resolution: 1h"]
         status, body = _upload(client, pid, user, ds_id, _dd_bytes(meta, ["0,1.0"]))
@@ -283,7 +282,7 @@ class TestDeviceDataUploadAccepted:
         self, client: TestClient, db: Session, source_mode: str, row_count: int, prepared: bool,
     ) -> None:
         user = make_user(db, "dd_complete_file")
-        pid = _create_project(client, user, "完整点数")
+        pid = create_project(client, user, "完整点数")
         ds_id = _make_dataset(client, pid, user)
         meta = [line.replace("data_predict", source_mode) for line in BASE_META]
         if prepared:
@@ -296,7 +295,7 @@ class TestDeviceDataUploadAccepted:
         self, client: TestClient, db: Session
     ) -> None:
         user = make_user(db, "dd_owner_ok")
-        pid = _create_project(client, user, "上传正向项目")
+        pid = create_project(client, user, "上传正向项目")
         ds_id = _make_dataset(client, pid, user)
         raw = _dd_bytes(BASE_META, _rows([48.0, 49.0], 24))
         status, body = _upload(client, pid, user, ds_id, raw)
@@ -313,7 +312,7 @@ class TestDeviceDataUploadAccepted:
         assert body["diagnostics"] == []
         detail = client.get(
             f"/api/projects/{pid}/datasets/{ds_id}/versions/1",
-            headers=_h(client, user),
+            headers=login_headers(client, user),
         )
         assert detail.status_code == 200, detail.text
         data_files = [f for f in detail.json()["files"] if f["file_kind"] == "data"]
@@ -332,7 +331,7 @@ class TestDeviceDataUploadAccepted:
     ) -> None:
         """只有声明公开 step 契约的 CSV 才能创建版本。"""
         user = make_user(db, "dd_owner_fields")
-        pid = _create_project(client, user, "显式字段项目")
+        pid = create_project(client, user, "显式字段项目")
         ds_id = _make_dataset(client, pid, user)
         status, body = _upload(client, pid, user, ds_id, b"timestamp,load\n2026-01-01 00:00,48\n")
         assert status == 400, body
@@ -344,7 +343,7 @@ def _upload_history_version(db, client, pid, user, name, raw, store=None):
     resp = client.post(
         f"/api/projects/{pid}/datasets",
         json={"name": name, "source_category": "user_upload", "license": "CC-BY-4.0"},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 201, resp.text
     ds_id = int(resp.json()["dataset"]["id"])
@@ -372,7 +371,7 @@ class TestPublicUploadChainEndToEnd:
                 *args, store=uploaded
             ),
         )
-        body = dict(_CONFIG_BODY)
+        body = dict(CALCULATION_CONFIG)
         body["predictions"] = [
             {
                 "target": {"instance": "load1", "interface": "electricity_demand"},
@@ -381,7 +380,7 @@ class TestPublicUploadChainEndToEnd:
             }
         ]
         rev = _save_calc(client, pid, user, body)
-        status, resp = _submit_task(
+        status, resp = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation={
                 "evaluation_years": 1, "construction_period": 0,
@@ -408,6 +407,6 @@ class TestPublicUploadChainEndToEnd:
         assert {line.split(",")[1] for line in series_lines[1:]} == {"49.0"}
         detail = client.get(
             f"/api/projects/{pid}/datasets/{uploaded['dataset_id']}/versions/1",
-            headers=_h(client, user),
+            headers=login_headers(client, user),
         )
         assert detail.status_code == 200, detail.text

@@ -1,35 +1,14 @@
-// 0.15 S0 入口修复验收: 财务 Profile 列表/登记/引用在非标准端口部署下的
-// 真实浏览器流程。
-//
-// 运行方式(仅 Docker): compose 覆盖文件在 nginx 内新增非标准端口监听
-// (如 8081, 保留 80 健康), e2e 以 E2E_APP_URL=http://web:8081 运行本 spec:
-//   docker compose -p pies-015-adversarial -f docker-compose.yml \
-//     -f <override.yml> up -d --build e2e
-//   docker compose ... run --rm e2e npx playwright test finance-entry-port.spec.ts
-//
-// 覆盖:
-// A) 尾斜杠请求的合法重定向 Location 保持实际请求的 Host 与端口
-//    (反代 $http_host 透传), 不再丢失部署端口;
-// B) 财务页 UI 全链路: 列表加载 → 登记画像 → 列表出现 → 引用到项目
-//    (状态变更 PUT 经 CSRF Host:端口同源推导, 不因非标准端口 403)。
-//
-// 派工: docs/development/0.15-entry-unblock.md S0——前端路径统一消除尾
-// 斜杠重定向后, 正常请求不再触发重定向; 本 spec 仍保留 A 以锁定非标准
-// 端口下"合法重定向回到同一部署"的反代行为。
-
 import { test, expect } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, createProject, loginToken } from './setup/api'
-import { APP, financeProfile } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { financeProfile } from './setup/finance'
 
-const NON_STANDARD = new URL(APP).port !== '' && new URL(APP).port !== '80'
-
-test.describe('S0 财务入口: 非标准端口部署', () => {
-  test.skip(
-    () => !NON_STANDARD,
-    '本 spec 面向非标准端口部署; 标准端口布局下由 compose 覆盖启用(见文件头)',
-  )
+test.describe('财务入口与反向代理', () => {
+  test.beforeEach(() => {
+    expect(new URL(APP).port, '请通过 .github/ci/test-browser.sh 运行').toBe('8081')
+  })
 
   test('A: 尾斜杠重定向 Location 保持实际请求的 Host 与端口', async ({ request }) => {
     await test.step('未跟随重定向时, Location 不得丢失部署端口', async () => {

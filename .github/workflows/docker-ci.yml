@@ -26,13 +26,9 @@ jobs:
     name: Select affected tests (Docker)
     runs-on: ubuntu-latest
     outputs:
-      full_suite: ${{ steps.plan.outputs.full_suite }}
       backend_run: ${{ steps.plan.outputs.backend_run }}
-      backend_tests: ${{ steps.plan.outputs.backend_tests }}
       backend_shards: ${{ steps.plan.outputs.backend_shards }}
       browser_run: ${{ steps.plan.outputs.browser_run }}
-      browser_specs: ${{ steps.plan.outputs.browser_specs }}
-      browser_lanes: ${{ steps.plan.outputs.browser_lanes }}
       browser_shards: ${{ steps.plan.outputs.browser_shards }}
       browser_total: ${{ steps.plan.outputs.browser_total }}
       frontend_run: ${{ steps.plan.outputs.frontend_run }}
@@ -42,29 +38,11 @@ jobs:
       plugins_run: ${{ steps.plan.outputs.plugins_run }}
       market_run: ${{ steps.plan.outputs.market_run }}
       gateway_run: ${{ steps.plan.outputs.gateway_run }}
-      special_device: ${{ steps.plan.outputs.special_device }}
+      plugins_shards: ${{ steps.plan.outputs.plugins_shards }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Determine changed files
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          case "$EVENT_NAME" in
-            pull_request) base="$PR_BASE" ;;
-            push) base="$PUSH_BEFORE" ;;
-            workflow_dispatch) base="$(git rev-parse HEAD^ 2>/dev/null || true)" ;;
-            *) echo "::error::Unsupported GitHub event: $EVENT_NAME"; exit 1 ;;
-          esac
-          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}"; then
-            printf '__FULL__\0' > "$RUNNER_TEMP/pies-changed.bin"
-          else
-            git diff --name-only --diff-filter=ACDMRT -z "$base" HEAD > "$RUNNER_TEMP/pies-changed.bin"
-          fi
 
       - name: Select tests and validate selection rules in Docker
         id: plan
@@ -72,25 +50,15 @@ jobs:
           FULL_SUITE: ${{ inputs.full_suite && 'true' || 'false' }}
           EVENT_NAME: ${{ github.event_name }}
           PR_ACTION: ${{ github.event.action }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          if grep -zqxE '(__FULL__|\.github/ci/select_tests\.py)' "$RUNNER_TEMP/pies-changed.bin"; then
-            docker run --rm \
-              -v "$PWD:/repo:ro" \
-              -v "$RUNNER_TEMP:/out" \
-              -w /repo python:3.12-alpine \
-              python .github/ci/select_tests.py --self-test
-          fi
-          docker run --rm \
-            -v "$PWD:/repo:ro" \
-            -v "$RUNNER_TEMP:/out" \
-            -w /repo python:3.12-alpine \
-            python .github/ci/select_tests.py \
-              --changed /out/pies-changed.bin \
-              --output /out/pies-plan.outputs \
-              --event "$EVENT_NAME" \
-              --pr-action "$PR_ACTION" \
-              --full "$FULL_SUITE"
-          cat "$RUNNER_TEMP/pies-plan.outputs" >> "$GITHUB_OUTPUT"
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            workflow_dispatch) base="HEAD^" ;;
+          esac
+          bash .github/ci/plan.sh "$base" >> "$GITHUB_OUTPUT"
 
   # Runs on an independent ephemeral runner with its own fresh empty database/volumes.
   cold_start:
@@ -102,14 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify one independent empty database
-        run: bash .github/ci/verify-cold-start.sh 1
-      - name: Remove isolated cold-start resources
-        if: always()
-        run: |
-          export COMPOSE_PROJECT_NAME="pies-ci-cold-1"
-          export CI_TEST_DATA_DIR="$RUNNER_TEMP/pies-cold-start-1"
-          docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-            down --remove-orphans --rmi local || true
+        run: bash .github/ci/test-stack.sh
 
   frontend_logic:
     name: Frontend Logic (Docker)
@@ -156,16 +117,8 @@ jobs:
         env:
           TEST_FILES: ${{ matrix.shard.tests }}
         run: |
-          mkdir -p ci-artifacts/backend
           read -r -a tests <<< "$TEST_FILES"
-          printf 'Selected backend tests: %s\n' "${tests[*]}"
-          docker compose run --rm --no-deps \
-            -e IESPLAN_JOB_RUNNER_URL="" \
-            -e IESPLAN_EMBEDDED_SCHEDULER=false \
-            --volume "$PWD/ci-artifacts/backend:/ci-artifacts" \
-            --volume "$PWD/manual:/manual:ro" \
-            backend python -m pytest -vv -ra --durations=20 --log-cli-level=WARNING "${tests[@]}" \
-            --junitxml=/ci-artifacts/pytest.xml
+          BACKEND_TEST_IMAGE=pies-backend:latest bash .github/ci/test-backend.sh "${tests[@]}"
 
       - name: Upload Pytest report
         if: always()
@@ -196,9 +149,6 @@ jobs:
     timeout-minutes: 60
     env:
       BROWSER_SPECS: ${{ matrix.shard.tests }}
-      BROWSER_LANE: ${{ matrix.shard.lane }}
-      BROWSER_TOTAL: ${{ needs.select.outputs.browser_total }}
-      SPECIAL_DEVICE: ${{ needs.select.outputs.special_device }}
       # On small suites, Buildx/remote cache setup costs more than it saves.
       # Enable remote layer cache only for the expensive 4-lane browser suite.
       CI_DOCKER_CACHE: ${{ needs.select.outputs.browser_total == '4' && 'true' || 'false' }}
@@ -206,8 +156,6 @@ jobs:
       # writes to the same scope on master push. PRs only read the
       # default-branch cache, preventing untrusted PR cache poisoning.
       CI_DOCKER_CACHE_WRITE: ${{ matrix.shard.lane == 1 && github.event_name == 'push' && github.ref == 'refs/heads/master' && 'true' || 'false' }}
-      CI_TEST_DATA_DIR: ${{ github.workspace }}/.pies-ci-browser-${{ github.run_id }}-${{ matrix.shard.lane }}
-      COMPOSE_PROJECT_NAME: pies-ci-browser-${{ matrix.shard.lane }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Docker Buildx
@@ -219,32 +167,10 @@ jobs:
       - name: Expose GitHub Actions cache runtime
         uses: crazy-max/ghaction-github-runtime@v4
 
-      - name: Build and start isolated application
-        run: bash .github/ci/start-stack.sh
-
-      - name: Run selected real-browser scenarios
+      - name: Run selected real-browser scenarios on an isolated stack
         run: |
           read -r -a specs <<< "$BROWSER_SPECS"
-          [[ "${#specs[@]}" -gt 0 ]] || { echo "::error::Browser selected but no specs provided"; exit 1; }
-          echo "Playwright lane $BROWSER_LANE/$BROWSER_TOTAL, specs: ${specs[*]}"
-          # Selector assigns each complete spec file to exactly one runner.
-          # Each isolated deployment keeps a single Playwright worker.
-          # No --grep or --shard; the explicit file list is authoritative.
-          docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-            --profile e2e run --rm --build e2e \
-            npx playwright test --project=chromium "${specs[@]}"
-          if [[ "$SPECIAL_DEVICE" == "true" && "$BROWSER_LANE" == "1" ]]; then
-            docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-              --profile e2e run --rm e2e \
-              npx playwright test --config playwright.ext-device.config.ts
-          fi
-
-      - name: Show application diagnostics on failure
-        if: failure()
-        run: |
-          docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml ps -a
-          docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-            logs --no-color --tail=200
+          bash .github/ci/test-stack.sh "${specs[@]}"
 
       - name: Upload Playwright traces, screenshots and HTML report
         if: always()
@@ -255,12 +181,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Remove test containers and images
-        if: always()
-        run: |
-          docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml \
-            down --remove-orphans --rmi local
-
   job_runner_tests:
     name: Job Runner Tests (Docker)
     needs: select
@@ -270,64 +190,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run job_runner unit and real Docker integration tests
-        run: |
-          JR_DATA_DIR="$RUNNER_TEMP/pies-jr-${{ github.run_id }}"
-          mkdir -p "$JR_DATA_DIR"
-          docker build -t "pies-job-runner-ci:${{ github.run_id }}" job_runner
-          docker run --rm \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$JR_DATA_DIR:/data" \
-            -v "$PWD/job_runner/tests:/app/tests:ro" \
-            -v "$PWD/job_runner/pyproject.toml:/app/pyproject.toml:ro" \
-            -e PIES_RUN_DOCKER_TESTS=1 \
-            -e PIES_TEST_CONTAINER_ROOT=/data \
-            -e PIES_TEST_HOST_ROOT="$JR_DATA_DIR" \
-            "pies-job-runner-ci:${{ github.run_id }}" \
-            sh -c 'pip install --no-cache-dir "pytest>=8.2" "httpx>=0.27" "ruff>=0.5" && ruff check --no-cache /app && pytest -vv -ra -p no:cacheprovider /app/tests'
-      - name: Remove job_runner CI test image and temp data
-        if: always()
-        run: |
-          docker rmi -f "pies-job-runner-ci:${{ github.run_id }}" || true
-          rm -rf "$RUNNER_TEMP/pies-jr-${{ github.run_id }}" || true
+        run: bash .github/ci/test-job-runner.sh
 
   plugins_tests:
-    name: Official Suite Tests lane ${{ matrix.shard }}/4 (Docker)
+    name: Official Suite Tests lane ${{ matrix.shard.lane }} (Docker)
     needs: select
     if: needs.select.outputs.plugins_run == 'true'
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.select.outputs.plugins_shards) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Build backend test image and run official suite shard in Docker
         env:
-          SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: "4"
+          SHARD_INDEX: ${{ matrix.shard.lane }}
+          TEST_FILES: ${{ matrix.shard.tests }}
         run: |
-          docker build -f backend/Dockerfile -t "pies-official-suite-ci:${{ github.run_id }}-${SHARD_INDEX}" .
-          docker run --rm \
-            -v "$PWD:/repo:ro" \
-            -v "$PWD/manual:/manual:ro" \
-            -e PIES_REPO_ROOT=/repo \
-            -e SHARD_INDEX="$SHARD_INDEX" \
-            -e SHARD_TOTAL="$SHARD_TOTAL" \
-            -e PYTHONPATH="/repo/market:/repo/backend:/repo/backend/tests:/repo/market/tests/official_suite" \
-            -w /repo/market \
-            "pies-official-suite-ci:${{ github.run_id }}-${SHARD_INDEX}" \
-            sh -c '
-              set -euo pipefail
-              if [ "$SHARD_INDEX" = "1" ]; then
-                ruff check --no-cache official_shared artifacts/ies tests/official_suite
-              fi
-              python -c "import os, subprocess; from pathlib import Path; idx=int(os.environ[\"SHARD_INDEX\"])-1; total=int(os.environ[\"SHARD_TOTAL\"]); files=sorted(str(p.relative_to(Path(\".\"))) for p in Path(\"tests/official_suite\").rglob(\"test_*.py\")); sel=[f for i,f in enumerate(files) if i%total==idx]; print(f\"Official suite shard {idx+1}/{total}: {len(sel)} files: {sel}\"); raise SystemExit(subprocess.call([\"pytest\", \"-vv\", \"-ra\", \"-p\", \"no:cacheprovider\", *sel]) if sel else 0)"
-            '
-      - name: Remove official suite CI test image
-        if: always()
-        run: docker rmi -f "pies-official-suite-ci:${{ github.run_id }}-${{ matrix.shard }}" || true
+          read -r -a tests <<< "$TEST_FILES"
+          bash .github/ci/test-plugins.sh "${tests[@]}"
 
   market_tests:
     name: Market Tests (Docker)
@@ -339,36 +223,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run market unit, --network=none selftest, build_index, and Playwright E2E in Docker
-        run: |
-          MKT_WORK="$RUNNER_TEMP/pies-market-work-${{ github.run_id }}"
-          MKT_DIST="$RUNNER_TEMP/pies-market-dist-${{ github.run_id }}"
-          MKT_PW="$RUNNER_TEMP/pies-market-pw-${{ github.run_id }}"
-          mkdir -p "$MKT_WORK" "$MKT_DIST" "$MKT_PW"
-          docker build -f docker/Dockerfile.plugin-base -t pies-plugin-base:latest docker
-          docker run --rm \
-            -v "$(command -v docker):/usr/local/bin/docker:ro" \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$PWD/contracts:/src/contracts:ro" \
-            -v "$PWD/market:/src/market:ro" \
-            -v "$MKT_WORK:/mkt-work" \
-            -v "$MKT_DIST:/dist" \
-            -e PIES_TEST_CONTAINER_ROOT=/mkt-work \
-            -e PIES_TEST_HOST_ROOT="$MKT_WORK" \
-            -e PIES_RUN_DOCKER_TESTS=1 \
-            python:3.12-slim \
-            sh -c 'cp -a /src/contracts /tmp/contracts && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e ".[dev]" && ruff check . && pytest -vv -ra --ignore=tests/official_suite tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
-          docker run --rm \
-            --ipc=host \
-            -v "$PWD/market:/src/market:ro" \
-            -v "$MKT_DIST:/dist:ro" \
-            -v "$MKT_PW:/pw" \
-            mcr.microsoft.com/playwright:v1.54.2-noble \
-            sh -c 'mkdir -p /pw/market && cp -a /dist /pw/market/dist && cp /src/market/tests/e2e/market-site.spec.ts /pw/market-site.spec.ts && cd /pw && printf "{\"private\":true,\"type\":\"module\"}\n" > package.json && npm install --no-audit --no-fund @playwright/test@1.54.2 && MARKET_DIST_DIR=/pw/market/dist npx playwright test --browser=chromium market-site.spec.ts'
-
-      - name: Clean temporary market test workspace
-        if: always()
-        run: |
-          rm -rf "$RUNNER_TEMP/pies-market-work-${{ github.run_id }}" "$RUNNER_TEMP/pies-market-dist-${{ github.run_id }}" "$RUNNER_TEMP/pies-market-pw-${{ github.run_id }}" || true
+        run: bash .github/ci/test-market.sh
 
   gateway_tests:
     name: Market Gateway Tests (Docker)
@@ -380,20 +235,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run market_gateway ruff, pytest, and non-root Dockerfile /healthz check
-        run: |
-          docker run --rm \
-            -v "$PWD/contracts:/src/contracts:ro" \
-            -v "$PWD/market:/src/market:ro" \
-            -v "$PWD/market_gateway:/src/market_gateway:ro" \
-            python:3.12-slim \
-            sh -c 'cp -a /src/contracts /tmp/contracts && cp -a /src/market /tmp/market && cp -a /src/market_gateway /tmp/market_gateway && cd /tmp/market_gateway && pip install --no-cache-dir -e /tmp/market -e ".[dev]" && ruff check --no-cache . && pytest -vv -ra -p no:cacheprovider tests'
-          docker build -f market_gateway/Dockerfile -t "pies-market-gateway-ci:${{ github.run_id }}" .
-          docker run --rm -e MARKET_HMAC_SECRET=ci-health-secret "pies-market-gateway-ci:${{ github.run_id }}" \
-            python -c "import os, urllib.request, subprocess, time; assert os.geteuid() == 10001; p = subprocess.Popen(['uvicorn', 'pies_market_gateway.app:create_app', '--factory', '--host', '127.0.0.1', '--port', '18020']); time.sleep(2); r = urllib.request.urlopen('http://127.0.0.1:18020/healthz', timeout=5); assert r.status == 200; p.terminate(); p.wait(5)"
-
-      - name: Remove gateway CI test image
-        if: always()
-        run: docker rmi -f "pies-market-gateway-ci:${{ github.run_id }}" || true
+        run: bash .github/ci/test-gateway.sh
 
   gate:
     name: CI Gate
@@ -444,4 +286,3 @@ jobs:
           check "Market Tests (Docker)" "$MARKET_REQUIRED" "$MARKET_RESULT"
           check "Market Gateway Tests (Docker)" "$GATEWAY_REQUIRED" "$GATEWAY_RESULT"
           echo "All required jobs passed; intentionally omitted jobs were skipped."
-

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { loginViaUI, uniqueName } from './fixtures'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 import { createEngineer, createProject, loginToken } from './setup/api'
 
 test('项目普通确认删除与管理员预览后删除账号', async ({ browser }) => {

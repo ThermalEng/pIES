@@ -4,7 +4,14 @@
 import json
 
 import pytest
-from auth_helpers import make_user
+from auth_helpers import login_headers, make_user
+from task_testkit import (
+    claim_task,
+    complete_task_record,
+    prepare_compute_project,
+    save_calculation_config,
+    submit_task,
+)
 from test_task_draft_load import (  # noqa: F401,F811
     _clean_state,
     _setup,
@@ -12,7 +19,6 @@ from test_task_draft_load import (  # noqa: F401,F811
     db,
     engine,
 )
-from test_tasks_api import _claim, _complete_task, _h, _prepare_project, _save_config, _submit_task
 
 from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
@@ -27,8 +33,8 @@ from iesplan.storage import service as storage_service
 
 def _source(client, db):
     pid, tid, user = _setup(client, db, "f3")
-    _claim(db, tid)
-    _complete_task(db, tid, outcome="normal_completion")
+    claim_task(db, tid)
+    complete_task_record(db, tid, outcome="normal_completion")
     task = tasks_domain.get_task(db, tid)
     evidence = []
     for value in ("10", "999"):
@@ -107,8 +113,9 @@ def test_submit_freezes_exact_evidence_not_latest_and_load_as_declared(client, d
 
     monkeypatch.setattr(storage_service, "read_content", observe_full_read)
     monkeypatch.setattr(result_content, "get_object_content", stream_evidence)
-    revision = client.get(f"/api/projects/{pid}/config", headers=_h(client, user)).json()["revision"]
-    status, body = _submit_task(
+    config = client.get(f"/api/projects/{pid}/config", headers=login_headers(client, user))
+    revision = config.json()["revision"]
+    status, body = submit_task(
         client,
         pid,
         user,
@@ -126,9 +133,11 @@ def test_submit_freezes_exact_evidence_not_latest_and_load_as_declared(client, d
     assert comparison["facts"]["budget"]["values"] == ("10",)
     assert comparison["baseline_source"]["evidence_id"] == source.id
     assert comparison["baseline_source"]["object_id"] == source.object_id
-    response = client.post(f"/api/projects/{pid}/tasks/{task['id']}/load-draft", headers=_h(client, user))
+    response = client.post(
+        f"/api/projects/{pid}/tasks/{task['id']}/load-draft", headers=login_headers(client, user),
+    )
     assert response.status_code == 200, response.text
-    draft = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()["draft"]["content"]
+    draft = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()["draft"]["content"]
     loaded = draft["task_working_inputs"]["comparison"]
     assert loaded["baseline"]["kind"] == "declared"
     assert "task_id" not in loaded["baseline"]
@@ -140,9 +149,9 @@ def test_submit_freezes_exact_evidence_not_latest_and_load_as_declared(client, d
 def test_other_users_baseline_is_not_accessible_and_failed_submission_creates_no_task(client, db):
     _, tid, _, evidence = _source(client, db)
     other = make_user(db, "f3_other")
-    pid = _prepare_project(client, db, other, name="F3 other owner")
-    revision = _save_config(client, pid, other)
-    status, body = _submit_task(
+    pid = prepare_compute_project(client, db, other, name="F3 other owner")
+    revision = save_calculation_config(client, pid, other)
+    status, body = submit_task(
         client,
         pid,
         other,
@@ -158,8 +167,9 @@ def test_unknown_selected_fact_reports_alias_and_does_not_guess_zero(client, db)
     pid, tid, user, evidence = _source(client, db)
     evaluation = _evaluation(tid, evidence[0].id)
     evaluation["comparison"]["facts"]["budget"]["id"] = "missing"
-    revision = client.get(f"/api/projects/{pid}/config", headers=_h(client, user)).json()["revision"]
-    status, body = _submit_task(
+    config = client.get(f"/api/projects/{pid}/config", headers=login_headers(client, user))
+    revision = config.json()["revision"]
+    status, body = submit_task(
         client,
         pid,
         user,
@@ -175,9 +185,10 @@ def test_unknown_selected_fact_reports_alias_and_does_not_guess_zero(client, db)
 def test_mismatched_evidence_has_user_visible_detail(client, db):
     pid, tid, user, evidence = _source(client, db)
     evaluation = _evaluation(tid, evidence[-1].id + 1)
-    revision = client.get(f"/api/projects/{pid}/config", headers=_h(client, user)).json()["revision"]
+    config = client.get(f"/api/projects/{pid}/config", headers=login_headers(client, user))
+    revision = config.json()["revision"]
     before = tasks_domain.list_task_ids(db, pid)
-    status, body = _submit_task(
+    status, body = submit_task(
         client,
         pid,
         user,
@@ -194,8 +205,9 @@ def test_mismatched_evidence_has_user_visible_detail(client, db):
 
 def test_package_keeps_frozen_comparison_without_forging_local_tasks(client, db):
     pid, tid, user, evidence = _source(client, db)
-    revision = client.get(f"/api/projects/{pid}/config", headers=_h(client, user)).json()["revision"]
-    status, body = _submit_task(
+    config = client.get(f"/api/projects/{pid}/config", headers=login_headers(client, user))
+    revision = config.json()["revision"]
+    status, body = submit_task(
         client,
         pid,
         user,
@@ -205,8 +217,8 @@ def test_package_keeps_frozen_comparison_without_forging_local_tasks(client, db)
     )
     assert status == 201, body
     task = body["task"]
-    _claim(db, task["id"])
-    _complete_task(db, task["id"], outcome="normal_completion")
+    claim_task(db, task["id"])
+    complete_task_record(db, task["id"], outcome="normal_completion")
     snapshot = tasks_domain.get_snapshot(db, task["calc_snapshot_id"])
     frozen = snapshot.evaluation["comparison"]
     from iesplan.core.jsonutil import jsonable

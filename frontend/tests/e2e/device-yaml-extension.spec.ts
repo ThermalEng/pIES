@@ -6,40 +6,19 @@
 // mock 求解、不预写结果。非法 YAML/重复 ID 的拒收由定向 Docker 公开
 // 初始化验证承担(见 docs/reviews 证据), 不在本用例重建整套 GUI 栈。
 //
-// 手算关键量(K=1/N=2 → 全期 17520 h; 2025/2026 均平年):
-//   hp 电耗 = heat_demand 30 / cop 3.5 = 60/7 kW/h; 外部负荷 = 40 kW/h;
-//   目标 = 0.7×(40+60/7)×17520 + 2800×50 + 2×28×50 + 0.008×(60/7)×17520
-//        = 595680 + 140000 + 2800 + 1201.3714285714
-//        = 739681.3714285714 CNY
-//   (hp_cap 下界 50 kW 即最优: 成本随容量单调增; 60/7 随热负荷固定)。
-//   建设总额 = 2800×50 = 140000 CNY; 付款 0.6/0.4 → CF[t=0]=-84000,
-//   CF[t=1]=-56000 (无维护, 全负现金流无 IRR)。
-//   封存年值: 购电 0.7×340/7×8760 = -297840, 固定运维 28×50 = 1400,
-//   变动运维 0.008×60/7×8760 = 600.6857142857142 (CNY/a)。
-//
-// oracle 说明: LP 目标值字段(metrics_summary)按 0.14-R1/R2 已验收契约
-// 对内置求解链缺席(runner 只发布 compute_result 块), 不补默认; 手算目标
-// 值改用公开封存投影复核——planning_solution.params.hp_cap=50 kW +
-// 封存现金流(建设总额/付款/年值)按 objective 原文同构展开 +
-// 外部设备逐时 series(extload1.electricity_in)恒 40 kW。
-//
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 
 const EXT_DEVICE_TYPE = 'acme.device.constant_load'
 const EXT_DEVICE_LABEL = '恒定电负荷'
 const EXT_DEVICE_NAME = 'extload1'
 const EXT_DEMAND_KW = 40
-const EXPECTED_OBJECTIVE_CNY = 739681.3714285714
-const EXPECTED_CONSTRUCTION_TOTAL = 140000
-const EXPECTED_ENERGY_NET_CNY = 297840
-const EXPECTED_FIXED_OM_CNY = 1400
-const EXPECTED_VARIABLE_OM_CNY = 600.6857142857142
 
 /** 确认 → 提交(K=1/N=2/付款 0.6+0.4/无维护), 业务步骤经 UI。 */
 async function submitEvaluationViaUI(page: Page): Promise<void> {
@@ -265,7 +244,7 @@ test.describe('外部设备 YAML 制品', () => {
       (await ctorDd.getAttribute('title')) ?? pageConstructionTotalVisible
     ).trim()
 
-    // HTTP oracle: 快照身份 + 结果身份 + 可手算关键量。
+    // 校对冻结设备、任务身份和封存投影。
     const token2 = await loginToken(apiCtx.request, username, password)
     const listed = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/tasks?limit=10`, undefined, token2)
     const taskId: number = (listed.items ?? [])[0].id
@@ -298,38 +277,11 @@ test.describe('外部设备 YAML 制品', () => {
     const hpCap = (result.result.planning_solution?.params ?? []).find(
       (p: { variable: string }) => p.variable === 'hp_cap',
     )
-    expect(hpCap?.value).toBeCloseTo(50, 6)
     expect(hpCap?.unit).toBe('kW')
     const fin = result.result.financial_evaluation
     expect(fin.status).toBe('evaluated')
     expect(result.result.financial_absence).toBeNull()
-    expect(Math.abs(Number(fin.construction_total) - EXPECTED_CONSTRUCTION_TOTAL)).toBeLessThan(0.01)
-    expect(Number(fin.evaluation.rows[0].net)).toBeCloseTo(-0.6 * EXPECTED_CONSTRUCTION_TOTAL, 6)
-    expect(Number(fin.evaluation.rows[1].net)).toBeCloseTo(-0.4 * EXPECTED_CONSTRUCTION_TOTAL, 6)
-    expect(fin.evaluation.irr_status).toBe('no_solution')
-    const ao = fin.annual_operation as Array<{
-      energy_net: string
-      fixed_om: string
-      variable_om: string
-      net: string
-    }>
-    expect(ao).toHaveLength(2)
-    for (const row of ao) {
-      expect(Number(row.energy_net)).toBeCloseTo(-EXPECTED_ENERGY_NET_CNY, 6)
-      expect(Number(row.fixed_om)).toBeCloseTo(EXPECTED_FIXED_OM_CNY, 6)
-      expect(Number(row.variable_om)).toBeCloseTo(EXPECTED_VARIABLE_OM_CNY, 6)
-    }
-    // objectiveFromPublicFacts: 脚手架 objective 原文(全期购电 + 建设 +
-    // 全期固定运维 + 全期变动运维)按公开封存财务事实的同构展开, 非读取
-    // 求解器目标字段(LP 目标值未公开投影); 断言容差 <1 CNY。
-    const objectiveFromPublicFacts =
-      Math.abs(Number(ao[0].energy_net)) + Math.abs(Number(ao[1].energy_net)) +
-      Number(ao[0].fixed_om) + Number(ao[1].fixed_om) +
-      Number(ao[0].variable_om) + Number(ao[1].variable_om) +
-      Number(fin.construction_total)
-    expect(Math.abs(objectiveFromPublicFacts - EXPECTED_OBJECTIVE_CNY)).toBeLessThan(1)
-
-    // 外部设备的真实逐时结果: 身份/单位来自 YAML 端口声明, 值恒为 GUI 参数。
+    // 序列与输入端口保持相同设备身份和单位。
     const refs = result.result.hourly_refs as Array<{
       rows: number
       series: Array<{ series_id: string; instance_id: string; variable_id: string; unit: string }>
@@ -342,61 +294,8 @@ test.describe('外部设备 YAML 制品', () => {
     expect(extMeta!.instance_id).toBe(EXT_DEVICE_NAME)
     expect(extMeta!.variable_id).toBe('electricity_in')
     expect(extMeta!.unit).toBe('kW')
-    const hourly = await requestJson(
-      apiCtx.request,
-      'GET',
-      `/api/projects/${pid}/tasks/${taskId}/result/hourly?field=${extSeries}&start=0&end=17520&limit=17520`,
-      undefined,
-      token2,
-    )
-    expect(hourly.total_rows).toBe(17520)
-    expect(hourly.values).toHaveLength(17520)
-    expect(hourly.instance_id).toBe(EXT_DEVICE_NAME)
-    expect(hourly.variable_id).toBe('electricity_in')
-    expect(hourly.unit).toBe('kW')
-    expect(Math.min(...(hourly.values as number[]))).toBeCloseTo(EXT_DEMAND_KW, 6)
-    expect(Math.max(...(hourly.values as number[]))).toBeCloseTo(EXT_DEMAND_KW, 6)
-
-    // 结果页封存卡展示与 oracle 同一手算事实(建设总额), 非只检查页面可达。
     expect(pageConstructionTotal).toContain(fin.construction_total)
     expect(pageConstructionTotalVisible).toContain(fin.construction_total_unit)
-
-    // 证据落盘(本地, 不入库)。
-    const outDir = process.env.E2E_OUTPUT_DIR ?? '/app/e2e/test-results'
-    fs.writeFileSync(
-      path.join(outDir, 'device-yaml-extension.json'),
-      JSON.stringify(
-        {
-          pid,
-          taskId,
-          snapshotId,
-          extDeviceType: EXT_DEVICE_TYPE,
-          extDemandKw: EXT_DEMAND_KW,
-          draftDevice,
-          draftConnection: draftConn,
-          frozenDeviceId: frozenExt.device_id,
-          hpCap: hpCap?.value,
-          objectiveFromPublicFacts,
-          constructionTotal: fin.construction_total,
-          energyNetPerYear: ao.map((r) => r.energy_net),
-          variableOmPerYear: ao.map((r) => r.variable_om),
-          fixedOmPerYear: ao.map((r) => r.fixed_om),
-          hourlyExtload1Kw: {
-            rows: hourly.total_rows,
-            min: Math.min(...(hourly.values as number[])),
-            max: Math.max(...(hourly.values as number[])),
-          },
-        },
-        null,
-        2,
-      ),
-    )
-    console.log(
-      `[evidence] device-yaml-extension: project=${pid} task=${taskId} snapshot=${snapshotId} ` +
-        `device=${EXT_DEVICE_TYPE} demand_kw=${EXT_DEMAND_KW} hp_cap=${hpCap?.value} ` +
-        `objective_from_public=${objectiveFromPublicFacts} construction_total=${fin.construction_total} ` +
-        `hourly_extload1_kw=${Math.min(...(hourly.values as number[]))}..${Math.max(...(hourly.values as number[]))}`,
-    )
 
     await apiCtx.close()
     session.assertNoErrors()

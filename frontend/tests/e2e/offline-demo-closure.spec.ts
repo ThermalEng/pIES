@@ -4,8 +4,8 @@
 
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, patchDeviceNode, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
 
 async function importDemoZip(
   request: APIRequestContext,
@@ -176,12 +176,15 @@ test.describe('离线示范项目包完整闭环验收', () => {
       await expect(copPopover).toContainText(/COP 越高|Higher COP/)
       await page.keyboard.press('Escape')
       await expect(copPopover).toHaveCount(0)
-      const currentCop = Number(hpDev!.properties?.cop?.value ?? 3.5)
-      const expectedCop = Number((currentCop + 0.3).toFixed(2))
-      await patchDeviceNode(apiCtx.request, clonedId, token, hpDev!.name, {
-        propertyValues: { cop: expectedCop },
-        commandId: 'e2e-demo-clone-cop',
-      })
+      const cop = page.getByRole('spinbutton', { name: 'cop (1)', exact: true })
+      await expect(cop).toHaveValue('3.5')
+      const expectedCop = 3.8
+      const saved = page.waitForResponse((res) =>
+        res.request().method() === 'PUT' && res.url().endsWith(`/api/projects/${clonedId}/draft`),
+      )
+      await cop.fill(String(expectedCop))
+      await cop.press('Tab')
+      expect((await saved).status()).toBe(200)
       const updatedProject = await requestJson(
         apiCtx.request,
         'GET',
