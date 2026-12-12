@@ -10,7 +10,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 const EVALUATION = {
@@ -34,14 +34,18 @@ test.describe('S3-B: 应用方案写回与派生', () => {
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId)
 
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
-    const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 's3b-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
+    const put2Rev = await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      token,
+      [
+        {
+          id: 's3b-dev-hp2',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp2',
+          assetOrigin: 'new',
+          propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+          position: { x: 6.0, y: 6.0 },
           economics: {
             construction: [
               {
@@ -69,14 +73,22 @@ test.describe('S3-B: 应用方案写回与派生', () => {
             ],
           },
         },
-      }, {
-        id: 's3b-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
+      ],
+      () => [
+        {
+          id: 's3b-conn-grid-hp2',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'c-grid-hp2',
+            from_device: 'grid1',
+            from_port: 'electricity_import',
+            to_device: 'hp2',
+            to_port: 'electricity_in',
+          },
         },
-      }],
-    }, token)
+      ],
+    )
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
@@ -92,7 +104,7 @@ test.describe('S3-B: 应用方案写回与派生', () => {
       expected_revision: 1,
     }, token)
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
-      name: '规划双泵', reason: 'manual_save', expected_revision: put2.revision,
+      name: '规划双泵', reason: 'manual_save', expected_revision: put2Rev,
     }, token)
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)
     expect((precheck.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)).toEqual([])
@@ -111,17 +123,17 @@ test.describe('S3-B: 应用方案写回与派生', () => {
     }).toPass({ timeout: 420_000, intervals: [10_000] })
 
     // 计算后编辑: 新增 hp3、数据集新版本、规划新修订(均不得带入派生状态)。
-    const view1 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view1.draft.revision,
-      commands: [{
-        id: 's3b-dev-hp3', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp3', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 600, cop: 3.5 }, position: { x: 9.0, y: 9.0 },
-        },
-      }],
-    }, token)
+    await cloneAndConfigureDevices(apiCtx.request, pid, token, [
+      {
+        id: 's3b-dev-hp3',
+        prototypeId: 'ies.device.heat_pump',
+        name: 'hp3',
+        assetOrigin: 'new',
+        propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+        position: { x: 9.0, y: 9.0 },
+        economics: null,
+      },
+    ])
     const dsList = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets`, undefined, token)
     const dsEntry = dsList.datasets.find((d: { dataset: { name: string } }) => d.dataset.name === 'e2e-sample')
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/datasets/${dsEntry.dataset.id}/sample?resolution=1h`, {}, token)
@@ -238,10 +250,14 @@ test.describe('S3-B: 应用方案写回与派生', () => {
     const v2 = listed.versions.find((v: { version_no: number }) => v.version_no === 2)
     expect(v3.parent_version_id).toBe(v2.id)
     const view = await requestJson(apiCtx2.request, 'GET', `/api/projects/${pid}`, undefined, token3)
-    const devices = view.draft.content.model.devices as Array<{ name: string; params: Record<string, number> }>
+    const rawDevices = view.draft.content.model.devices
+    const devices = (Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices)) as Array<{
+      name: string
+      properties: Record<string, { value: number }>
+    }>
     expect(devices.map((d) => d.name)).not.toContain('hp3')
-    expect(devices.find((d) => d.name === 'hp1')?.params.rated_heat_kw).toBe(50)
-    expect(devices.find((d) => d.name === 'hp2')?.params.rated_heat_kw).toBe(200)
+    expect(devices.find((d) => d.name === 'hp1')?.properties?.rated_heat_kw?.value).toBe(50)
+    expect(devices.find((d) => d.name === 'hp2')?.properties?.rated_heat_kw?.value).toBe(200)
     const v2Now = listed.versions.find((v: { version_no: number }) => v.version_no === 2)
     expect(v2Now.content_object_id).toBe(v2.content_object_id)
     await apiCtx2.close()

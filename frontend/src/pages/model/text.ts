@@ -1,9 +1,5 @@
 /**
- * 建模画布页面级文案(zh/en 双语)。
- *
- * 不与全局 i18n 消息表(messages_zh/en.ts)耦合:该表由多个并行 agent 共同
- * 维护,页面独有文案放在本文件,避免合入冲突;全局已存在的键(ies.common.*、
- * ies.modeling.*、ies.severity.* 等)优先通过 useI18n().t() 使用。
+ * 建模画布页面级文案（1.9.0 zh/en 双语）。
  */
 
 import { getLocale, interpolate } from '../../i18n'
@@ -14,16 +10,43 @@ interface Entry {
 }
 
 const TEXTS: Record<string, Entry> = {
-  // 设备面板
-  'panel.title': { zh: '设备面板', en: 'Device palette' },
-  'panel.hint': { zh: '拖拽到画布添加设备', en: 'Drag onto the canvas to add' },
-  'panel.load_failed': { zh: '设备类型加载失败,可重试', en: 'Failed to load device types. Retry available.' },
+  // 设备选框与分层库
+  'panel.title': { zh: '设备原型选框', en: 'Device Palette' },
+  'panel.hint': { zh: '拖拽到画布克隆为独立设备节点', en: 'Drag onto canvas to clone as a self-contained node' },
+  'panel.load_failed': { zh: '设备原型库加载失败，可重试', en: 'Failed to load device prototypes. Retry available.' },
   'panel.retry': { zh: '重试', en: 'Retry' },
-  'panel.none': { zh: '无可用设备类型', en: 'No device types available' },
+  'panel.none': { zh: '选框中暂无可用设备原型', en: 'No prototypes in palette' },
+  'panel.pinned_group': { zh: '常用置顶', en: 'Pinned' },
+  'panel.browse_more': { zh: '+ 从设备库挑选更多…', en: '+ Browse device library…' },
+  'panel.cat.generation': { zh: '发电 / 产热产能', en: 'Generation' },
+  'panel.cat.conversion': { zh: '能源转换', en: 'Conversion' },
+  'panel.cat.storage': { zh: '储能装置', en: 'Storage' },
+  'panel.cat.boundary': { zh: '外部边界 / 电网气网', en: 'Boundary / Grids' },
+  'panel.cat.load': { zh: '用能负荷', en: 'Loads' },
+  'panel.cat.network': { zh: '管网 / 传输', en: 'Network' },
+  'panel.drawer_title': { zh: '设备原型库（已安装并启用）', en: 'Device Prototype Library (Installed & Enabled)' },
+  'panel.drawer_all': { zh: '全部分类', en: 'All categories' },
+  'panel.drawer_all_tiers': { zh: '全部分层', en: 'All tiers' },
+  'panel.tier_generic': { zh: '通用设备 (generic)', en: 'Generic' },
+  'panel.tier_specialized': { zh: '专业设备 (specialized)', en: 'Specialized' },
+  'panel.pin_toggle': { zh: '置顶', en: 'Pin' },
+  'panel.unpin_toggle': { zh: '取消置顶', en: 'Unpin' },
+  'panel.in_palette_on': { zh: '常驻选框', en: 'In palette' },
+  'panel.in_palette_off': { zh: '移出选框', en: 'Remove from palette' },
+  'panel.add_to_canvas': { zh: '克隆到画布', en: 'Clone to canvas' },
+  'panel.no_matches': { zh: '没有符合筛选条件的已启用设备原型', en: 'No matching enabled prototypes found' },
 
-  // 画布
-  'canvas.placeholder': { zh: '从左侧面板拖拽设备,或双击画布添加', en: 'Drag devices from the left panel, or double-click the canvas' },
-  'canvas.drop_new': { zh: '放置 {type} 设备', en: 'Place {type} device' },
+  // 画布与 Copy-on-Drop 通知
+  'canvas.placeholder': { zh: '从左侧选框拖拽设备原型到画布，即可 Copy-on-Drop 克隆节点', en: 'Drag prototypes from the palette onto the canvas to Copy-on-Drop' },
+  'canvas.drop_new': { zh: '克隆 {type} 到画布', en: 'Clone {type} to canvas' },
+  'clone.unbound_title': {
+    zh: '部分内置示例数据与项目分辨率不匹配，未自动绑定（请上传或手工绑定目标列）：',
+    en: 'Some bundled seed datasets did not match the project resolution and remain unbound:',
+  },
+  'clone.unbound_item': {
+    zh: '{slot}（示例 {csvRes} ≠ 项目 {projRes}）',
+    en: '{slot} (seed {csvRes} != project {projRes})',
+  },
 
   // 工具栏
   'toolbar.zoom_in': { zh: '放大', en: 'Zoom in' },
@@ -31,7 +54,6 @@ const TEXTS: Record<string, Entry> = {
   'toolbar.fit': { zh: '适应视图', en: 'Fit view' },
   'toolbar.validate': { zh: '校验', en: 'Validate' },
   'toolbar.validating': { zh: '校验中…', en: 'Validating…' },
-  'toolbar.new_model': { zh: '从模板或 YAML 新建项目模型', en: 'Create a model from a template or YAML' },
 
   // 保存
   'save.button': { zh: '保存', en: 'Save' },
@@ -41,28 +63,27 @@ const TEXTS: Record<string, Entry> = {
   'save.saved': { zh: '已保存', en: 'Saved' },
   'save.error': { zh: '保存失败', en: 'Save failed' },
   'save.conflict': { zh: '保存冲突', en: 'Save conflict' },
-  'save.conflict_banner': {
-    zh: '该项目已在其他会话中修改。为避免覆盖他人更改,本地修改尚未保存。',
-    en: 'This project was modified in another session. Local changes were not saved to avoid overwriting them.',
-  },
   'save.conflict_reload': { zh: '加载服务器版本', en: 'Load server version' },
 
-  // 预定义接口来源(实例显式事实; 设备模型不携带项目来源)
-  'source.section': { zh: '预定义接口来源', en: 'Predefined interface source' },
+  // 预定义接口来源（多列共享数据集按 column 精确绑定）
+  'source.section': { zh: '预定义接口数据绑定', en: 'Predefined Interface Bindings' },
   'source.hint': {
-    zh: '来源按设备实例声明; 设备模型不携带项目来源。',
-    en: 'Sources are declared per device instance; the device model carries none.',
+    zh: '支持绑定到项目多列共享数据集的指定列（column）。',
+    en: 'Bind directly to a specific column of any compatible project dataset.',
   },
   'source.mode_none': { zh: '未设置', en: 'Not set' },
   'source.constant_value': { zh: '常量值', en: 'Constant value' },
   'source.version_choose': { zh: '选择数据集版本', en: 'Choose dataset version' },
   'source.version_empty': { zh: '项目暂无数据集版本', en: 'No dataset versions in this project' },
+  'source.column': { zh: '数据列 (column)', en: 'Column' },
+  'source.column_choose': { zh: '选择数据列', en: 'Choose column' },
+  'source.column_auto': { zh: '（未指定列名）', en: '(No column selected)' },
   'source.target_type': { zh: '预测目标类型', en: 'Prediction target type' },
   'source.loading': { zh: '数据集版本加载中…', en: 'Loading dataset versions…' },
   'source.load_failed': { zh: '数据集版本加载失败', en: 'Failed to load dataset versions' },
   'source.retry': { zh: '重试', en: 'Retry' },
   'source.version_saved': { zh: '已保存版本 {id}', en: 'Saved version {id}' },
-  'source.value_required': { zh: '请输入有限常量值', en: 'Enter a finite constant value' },
+  'source.value_required': { zh: '请输入完整绑定配置（数值或数据集版本）', en: 'Complete binding required (finite number or dataset version)' },
   'load.created_missing': { zh: '设备已保存，但读取结果中没有该设备，请重新加载', en: 'Device saved but absent from the read result. Reload the model.' },
 
   // 端口与连接
@@ -84,30 +105,49 @@ const TEXTS: Record<string, Entry> = {
   'conn.incompatible_duplicate': { zh: '这两个端口之间已存在相同连接', en: 'A connection already exists between these ports' },
   'conn.incompatible_solar': { zh: '太阳辐射端口为资源输入,不支持连线', en: 'Solar ports are resource inputs and cannot be wired' },
   'conn.port_missing': {
-    zh: '注册表中未找到匹配的端口声明(类型/方向不兼容),请刷新后重试',
-    en: 'No matching registry port found (type/direction mismatch); refresh and retry',
+    zh: '节点未声明匹配的端口（类型/方向不兼容），请刷新或解锁「高级」查看接口定义',
+    en: 'No matching port on node interfaces; refresh or unlock Advanced tab to inspect ports',
   },
 
-  // 设备节点
+  // 设备节点与侧栏
   'node.kind_existing': { zh: '存量', en: 'Existing' },
   'node.kind_new': { zh: '新增', en: 'New' },
   'node.capacity': { zh: '容量', en: 'Capacity' },
-  'node.capacity_none': { zh: '容量未设置', en: 'Capacity not set' },
+  'node.capacity_none': { zh: '未设数值参数', en: 'No numeric capacity' },
 
-  // 侧栏
   'sidebar.title': { zh: '设备属性', en: 'Device properties' },
-  'sidebar.none': { zh: '选择设备以编辑参数', en: 'Select a device to edit parameters' },
-  'sidebar.delete': { zh: '删除设备', en: 'Delete device' },
+  'sidebar.source_proto': { zh: '复制来源原型', en: 'Cloned from prototype' },
+  'sidebar.origin_custom': { zh: '独立节点（自定义/未绑定原型）', en: 'Standalone inline node' },
+  'sidebar.duplicate': { zh: '复制节点', en: 'Duplicate node' },
+  'sidebar.duplicate_ok': { zh: '已复制节点 {name}', en: 'Duplicated node {name}' },
+  'sidebar.save_lib': { zh: '另存为我的原型', en: 'Save to Library' },
+  'sidebar.save_lib_title': { zh: '将设备节点另存为我的设备原型', en: 'Save Device Node to My Library' },
+  'sidebar.save_lib_slug': { zh: '原型标识 Slug（将生成 user.<namespace>.device.<slug>）', en: 'Prototype Slug (user.<namespace>.device.<slug>)' },
+  'sidebar.save_lib_cat': { zh: '设备分类', en: 'Category' },
+  'sidebar.save_lib_tier': { zh: '分层定位', en: 'Tier' },
+  'sidebar.save_lib_tags': { zh: '标签（逗号分隔）', en: 'Tags (comma-separated)' },
+  'sidebar.save_lib_econ': { zh: '同时保存当前节点经济参数（economics）', en: 'Include node economics' },
+  'sidebar.save_lib_seed': { zh: '将当前绑定的数据序列打包为默认示例数据', en: 'Bundle bound data series as seed CSV' },
+  'sidebar.save_lib_ok': { zh: '已另存为设备原型 {id} (r{rev})', en: 'Saved to library as {id} (r{rev})' },
+  'sidebar.tab_physical': { zh: '物理参数', en: 'Physical & Data' },
+  'sidebar.tab_economics': { zh: '经济参数', en: 'Economics' },
+  'sidebar.tab_advanced': { zh: '高级：端口与方程', en: 'Advanced: Ports & Equations' },
+  'sidebar.adv_locked_note': {
+    zh: '只读锁定中：修改端口接口或数学方程可能改变节点拓扑与物理方程语义。点击右侧「解锁编辑」后方可修改。',
+    en: 'Locked read-only: editing ports or equations alters topology & physics. Unlock explicitly to edit.',
+  },
+  'sidebar.adv_unlock': { zh: '解锁编辑', en: 'Unlock Editing' },
+  'sidebar.adv_lock': { zh: '重新锁定', en: 'Lock Read-Only' },
+  'sidebar.adv_save': { zh: '保存端口与方程', en: 'Save Ports & Equations' },
+  'sidebar.adv_saved': { zh: '高级端口与方程已保存', en: 'Advanced ports & equations saved' },
+  'sidebar.adv_interfaces_label': { zh: '端口声明 (interfaces YAML / JSON)', en: 'Interfaces YAML / JSON' },
+  'sidebar.adv_equations_label': { zh: '数学方程 (equations YAML / JSON)', en: 'Equations YAML / JSON' },
   'sidebar.delete_confirm': {
-    zh: '确定删除设备 {name}?相关连接将一并删除。',
+    zh: '确定删除设备 {name}？相关连接将一并删除。',
     en: 'Delete device {name}? Its connections will be removed too.',
   },
-  'sidebar.params_none': { zh: '该设备没有可编辑参数', en: 'This device has no editable parameters' },
-  'sidebar.restore_default': { zh: '恢复默认值', en: 'Restore default' },
-  'sidebar.help': { zh: '参数帮助', en: 'Parameter help' },
+  'sidebar.params_none': { zh: '该设备未声明属性参数', en: 'This device declares no properties' },
   'sidebar.param_invalid': { zh: '取值应在 [{min}, {max}] 内', en: 'Value must be within [{min}, {max}]' },
-  'sidebar.param_unset': { zh: '(不设置)', en: '(unset)' },
-  'sidebar.param_opt': { zh: '可作优化变量', en: 'Optimizable' },
   'sidebar.param_dict_incomplete': { zh: '请填写全部子项', en: 'Fill in all sub-values' },
   'sidebar.param_dict_invalid': { zh: '子项 {key} 不是有效数值', en: 'Sub-value {key} is not a valid number' },
 
@@ -116,17 +156,13 @@ const TEXTS: Record<string, Entry> = {
   'diag.count': { zh: '{count} 条诊断', en: '{count} diagnostics' },
   'diag.empty': { zh: '校验通过,无诊断', en: 'Validation passed, no diagnostics' },
   'diag.locate': { zh: '定位', en: 'Locate' },
-  'diag.local_title': { zh: '连接问题', en: 'Connection issue' },
   'diag.close': { zh: '关闭诊断', en: 'Dismiss' },
-  'diag.source_graph': { zh: '系统图', en: 'System graph' },
 
   // 加载
   'load.loading': { zh: '模型加载中…', en: 'Loading model…' },
   'load.error': { zh: '模型加载失败:{reason}', en: 'Failed to load model: {reason}' },
-  'load.empty_hint': { zh: '尚未保存设备与连接', en: 'No devices or connections saved yet' },
 }
 
-/** 按当前语言取页面级文案。 */
 export function lt(key: string, params?: Record<string, string | number>): string {
   const locale = getLocale()
   const entry = TEXTS[key]

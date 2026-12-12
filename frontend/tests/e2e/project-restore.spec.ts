@@ -34,11 +34,16 @@ async function prepareTwoVersions(
     baseline_scenario_mode: 'single',
   }, token)
   const pid: number = res.project?.id ?? res.id
-  const draft = async (expectedRevision: number, name: string, deviceType: string, kind: string) =>
+  const draft = async (expectedRevision: number, name: string, prototypeId: string, assetOrigin: 'new' | 'existing') =>
     requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
       expected_revision: expectedRevision,
       commands: [
-        { id: `cmd-${name}`, unit: 'model', type: 'model.upsert_device', payload: { name, device_type: deviceType, kind } },
+        {
+          id: `cmd-${name}`,
+          unit: 'model',
+          type: 'model.clone_prototype',
+          payload: { prototype_id: prototypeId, name, asset_origin: assetOrigin },
+        },
       ],
     }, token)
   await draft(1, '光伏1', 'ies.device.pv', 'new')
@@ -182,7 +187,12 @@ test.describe('S2: 恢复历史版本', () => {
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
       expected_revision: 3,
       commands: [
-        { id: 'cmd-fj', unit: 'model', type: 'model.upsert_device', payload: { name: '风机1', device_type: 'ies.device.pv', kind: 'new' } },
+        {
+          id: 'cmd-fj',
+          unit: 'model',
+          type: 'model.clone_prototype',
+          payload: { prototype_id: 'ies.device.pv', name: '风机1', asset_origin: 'new' },
+        },
       ],
     }, token)
 

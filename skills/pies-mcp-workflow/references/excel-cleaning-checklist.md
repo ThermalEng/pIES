@@ -17,7 +17,7 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
   - **Preserve legitimate negative engineering values** such as negative ambient temperatures, negative electricity prices, and negative charging/reverse-flow power on bidirectional ports.
 - **Gap & anomaly handling**: Document any interpolation, forward-fill, Feb-29 truncation/expansion, or timezone shift instead of hiding it.
 - **Contract-specific metadata headers**: Follow the exact header directives returned by `get_help_doc` for the target schema—never mix directives across schemas:
-  - `ies.device-data` (`device-data-csv`): emit only the device-data directives documented in `device-data-csv` (such as `# schema: ies.device-data`, `# schema_version: 1.0.0`, `# dataset_id`, and required column/unit directives).
+  - `ies.device-data` (`device-data-csv`): emit only the device-data directives documented in `device-data-csv` (such as `# schema: ies.device-data`, `# schema_version: 1.0.0`, `# dataset_id`, `# source_mode`, `# resolution`, and per-column `# unit.<col>` directives; **never** emit retired `# device_id:` — single- or multi-column CSVs bind via `predefined_interfaces` and optional `column`).
   - `ies.price-series` (`price-series-csv`): emit **only** `# schema: ies.price-series`, `# schema_version: 1.0.0`, `# resolution`, and `# unit` (do **not** add `# dataset_id` or extra undeclared header keys, which price parsing rejects).
 
 ## 3. Upload, Provenance & Profile Verification

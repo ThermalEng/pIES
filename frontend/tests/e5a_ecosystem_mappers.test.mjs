@@ -553,4 +553,66 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   assert.equal(p.maintainerEmail, null)
 }
 
+// 4. 1.9.0 deviceSummary / inPalette / pinned 映射与新文案键完备性
+{
+  const v190Entries = mergeCatalogEntries({
+    localArtifacts: [
+      {
+        id: 21,
+        kind: 'device_model',
+        stable_id: 'ies.device.pv',
+        version: '3',
+        ref: 'ies.device.pv@3',
+        source_origin: 'offline_import',
+        approval_status: 'approved',
+        install_status: 'ready',
+        uploaded_by: 1,
+        approved_by: 1,
+        approved_at: null,
+        object_id: 'o3',
+        metadata: {
+          names: { 'zh-CN': '光伏', 'en-US': 'PV' },
+          device_summary: {
+            category: 'generation',
+            tier: 'generic',
+            tags: ['pv'],
+            asset_origin: 'new',
+            carriers: ['electricity'],
+            ports: [{ id: 'electric_out', type: 'out', carrier: 'electricity', unit: 'kW' }],
+            key_properties: [{ id: 'rated_capacity_kwp', value: 100, unit: 'kWp' }],
+            has_economics: false,
+            seed_datasets: [{ path: 'data/pv_seed.csv', kind: 'device_data', resolution: '1h', point_count: 24 }],
+          },
+        },
+        image_ref: null,
+        diagnostics: null,
+        installed: true,
+        enabled: true,
+        in_palette: true,
+        pinned: true,
+        created_at: null,
+        updated_at: null,
+      },
+    ],
+    marketItems: [],
+    marketMode: 'local',
+  })
+  assert.equal(v190Entries[0].inPalette, true)
+  assert.equal(v190Entries[0].pinned, true)
+  assert.equal(v190Entries[0].deviceSummary?.category, 'generation')
+  assert.equal(v190Entries[0].deviceSummary?.seed_datasets?.length, 1)
+
+  for (const key of [
+    'ies.eco.export_zip',
+    'ies.eco.pin',
+    'ies.eco.palette_add',
+    'ies.eco.detail_seed_datasets',
+    'ies.eco.validate_device_btn',
+    'ies.eco.device_editor_title',
+  ]) {
+    assert.ok(PAGE_MESSAGES_ZH[key], `missing zh key ${key}`)
+    assert.ok(PAGE_MESSAGES_EN[key], `missing en key ${key}`)
+  }
+}
+
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

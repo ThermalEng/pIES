@@ -8,6 +8,7 @@ import type {
   ArtifactDocsDto,
   ArtifactKindDto,
   ArtifactMediaItemDto,
+  DeviceSummaryDto,
   LocalArtifactDto,
   MarketIndexItemDto,
   MarketModeDto,
@@ -47,6 +48,9 @@ export interface UnifiedCatalogEntry {
   localArtifact: LocalArtifactDto | null
   updateAvailable: boolean
   remoteVersionOrRevision: string | null
+  deviceSummary: DeviceSummaryDto | null
+  inPalette: boolean
+  pinned: boolean
 }
 
 export interface DeviceFormPropertyRow {
@@ -201,6 +205,9 @@ export function mergeCatalogEntries(params: {
         typeof activeRemote?.maintainer_email === 'string' && activeRemote.maintainer_email.trim()
           ? activeRemote.maintainer_email.trim()
           : null
+      const deviceSummary = (localReady
+        ? (meta.device_summary ?? activeRemote?.device_summary ?? m.device_summary)
+        : m.device_summary) ?? null
       out.push({
         key,
         id: m.id,
@@ -238,6 +245,9 @@ export function mergeCatalogEntries(params: {
         localArtifact: local,
         updateAvailable: Boolean(m.update_available),
         remoteVersionOrRevision: remoteVer,
+        deviceSummary,
+        inPalette: Boolean(local?.in_palette),
+        pinned: Boolean(local?.pinned),
       })
     }
   }
@@ -278,6 +288,9 @@ export function mergeCatalogEntries(params: {
       localArtifact: art,
       updateAvailable: false,
       remoteVersionOrRevision: null,
+      deviceSummary: meta.device_summary ?? null,
+      inPalette: Boolean(art.in_palette),
+      pinned: Boolean(art.pinned),
     })
   }
 

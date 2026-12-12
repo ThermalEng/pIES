@@ -1,97 +1,28 @@
 /**
- * 建模 feature API 客户端(与真实后端契约一致, 切片 dm2 联调完成)。
- *
- * 端点清单(prefix /api):
- *   GET  /api/model-templates/catalog                    可用模板目录 → {items: [...]}
- *   GET  /api/model-templates/{template_id}/published    当前唯一发布版详情
- *   GET  /api/projects/{pid}/device-types                公开目录 ∪ 本项目已保存模型
- *                                                        → {items: [...]}
- *   POST /api/projects/{pid}/models                      正式保存:
- *        source=template: {template_id, template_inputs}
- *        source=yaml:     {model_yaml}
- *        成功 201 → {project_model, receipt, project_revision}; 失败 400 → 标准
- *        错误信封, params.diagnostics 为聚合诊断(message_key/字段路径/YAML 行列/
- *        expected/actual)。
- *
- * 本层只做路径拼接、信封解包与严格解析; 不组织跨端点工作流
- * (项目修订获取、幂等键生成等编排在 hooks/ 完成)。
+ * 建模 feature API 客户端（1.9.0 Copy-on-Drop + 自包含节点编辑 + 另存到设备库）。
  */
 
 import { putDraftCommands } from '../projects'
-import type { ProjectViewResponseDto } from '../projects'
+import type { DraftCommandResultDto, ProjectViewResponseDto } from '../projects'
+import type { LocalArtifactDto } from '../customization'
 import { runValidation } from '../validation'
 import { request } from '../../shared/http'
-import { ApiError } from '../../types'
-import type { ConnectionInput, DeviceInput, DeviceTypeSpec, DraftModelSection, ValidationResult } from '../../types'
 import type {
-  CandidateSaveResultDto,
-  CatalogResponseDto,
-  DeviceTypeListResponseDto,
-  TemplateRevisionDetailDto,
+  ConnectionInput,
+  DeviceInput,
+  DeviceKind,
+  DraftModelSection,
+  SourcePrototypeRef,
+  ValidationResult,
+} from '../../types'
+import type {
+  ClonePrototypePayloadDto,
+  SaveDeviceToLibraryRequestDto,
+  UnboundSeedNoticeDto,
 } from './contracts'
-import {
-  buildCandidateRequest,
-  connectionName,
-  deviceTypeListFromServer,
-  diagnosticsFromError,
-  modelSectionFromView,
-  savedModelFromServer,
-  templateDetailFromServer,
-  templateSummaryFromServer,
-} from './mappers'
-import type { CandidateModel, ModelDiagnostic, SavedModelInfo, TemplateDetail, TemplateSummary } from './model'
-import { CandidateSaveError } from './model'
+import { connectionName, modelSectionFromView } from './mappers'
 
-/** 可用模板目录(已发布且启用; 列表信封 {items: [...]} 直读)。 */
-export async function listTemplates(locale?: string): Promise<TemplateSummary[]> {
-  const body = await request<CatalogResponseDto>('/model-templates/catalog')
-  return body.items.map((item) => templateSummaryFromServer(item, locale))
-}
-
-/**
- * 当前发布版模板详情(供项目模型表单生成)。
- *
- * 项目建模读取唯一当前发布版(`/published`), 不读取未发布的编辑草稿。
- */
-export async function getTemplate(
-  templateId: string,
-  locale?: string,
-): Promise<TemplateDetail> {
-  const body = await request<TemplateRevisionDetailDto>(
-    `/model-templates/${encodeURIComponent(templateId)}/published`,
-  )
-  return templateDetailFromServer(body, locale)
-}
-
-/**
- * 候选保存(校验 + 保存单用例)。
- * - 成功: 返回后端权威结果(最终 _N ID / 规范 YAML / 摘要 / 项目 revision);
- * - 400 校验失败: 抛 CandidateSaveError(携带聚合诊断, 输入必须保留);
- * - 其他错误: 原样抛出 ApiError。
- */
-export async function saveCandidate(projectId: number, candidate: CandidateModel): Promise<SavedModelInfo> {
-  try {
-    const body = await request<CandidateSaveResultDto>(`/projects/${projectId}/models`, {
-      method: 'POST',
-      body: buildCandidateRequest(candidate),
-    })
-    return savedModelFromServer(body)
-  } catch (err) {
-    if (err instanceof ApiError) {
-      const diagnostics: ModelDiagnostic[] = diagnosticsFromError(err)
-      if (diagnostics.length > 0) {
-        throw new CandidateSaveError(diagnostics)
-      }
-    }
-    throw err
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 草稿模型写(经 projects 唯一公开草稿传输; 各自准备业务 payload)
-// ---------------------------------------------------------------------------
-
-/** 读项目视图草稿内容 model 节(2.0 名键设备与端点连接, 附带草稿与生效财务修订号)。 */
+/** 读项目视图草稿内容 model 节(1.9.0 自包含节点与名键连接, 附带草稿与生效财务修订号)。 */
 export async function getModel(
   projectId: number,
 ): Promise<{ revision: number; model: DraftModelSection; effectiveFinanceRevision: number | null }> {
@@ -103,30 +34,98 @@ export async function getModel(
 export async function sendCommands(
   projectId: number,
   commands: Array<{ type: string; payload: Record<string, unknown> }>,
-): Promise<{ revision: number }> {
+): Promise<{ revision: number; results?: DraftCommandResultDto[] }> {
   return putDraftCommands(projectId, commands)
 }
 
-/** 新增/更新设备实例(model.upsert_device)。 */
+/** Copy-on-Drop: 从本地设备库原型克隆自包含节点到项目草稿（model.clone_prototype）。 */
+export async function clonePrototype(
+  projectId: number,
+  input: {
+    artifactId?: number
+    prototypeId?: string
+    name: string
+    assetOrigin?: DeviceKind
+    position?: { x: number; y: number }
+  },
+): Promise<{
+  revision: number
+  deviceName: string
+  sourcePrototype: SourcePrototypeRef | null
+  unboundNotices: UnboundSeedNoticeDto[]
+}> {
+  const payload: ClonePrototypePayloadDto = {
+    name: input.name,
+    ...(input.artifactId !== undefined ? { artifact_id: input.artifactId } : {}),
+    ...(input.prototypeId !== undefined ? { prototype_id: input.prototypeId } : {}),
+    ...(input.assetOrigin !== undefined ? { asset_origin: input.assetOrigin } : {}),
+    ...(input.position !== undefined ? { position: input.position } : {}),
+  }
+  const { revision, results } = await sendCommands(projectId, [
+    { type: 'model.clone_prototype', payload: payload as unknown as Record<string, unknown> },
+  ])
+  const cmdResult = results?.[0]?.result ?? {}
+  const notices = Array.isArray(cmdResult.unbound_notices)
+    ? (cmdResult.unbound_notices as UnboundSeedNoticeDto[])
+    : []
+  const sourceProto =
+    cmdResult.source_prototype && typeof cmdResult.source_prototype === 'object'
+      ? (cmdResult.source_prototype as SourcePrototypeRef)
+      : null
+  const deviceName = typeof cmdResult.device === 'string' && cmdResult.device ? cmdResult.device : input.name
+  return { revision, deviceName, sourcePrototype: sourceProto, unboundNotices: notices }
+}
+
+/** 画布节点深拷贝（model.duplicate_device）。 */
+export async function duplicateDevice(
+  projectId: number,
+  input: {
+    sourceName: string
+    name: string
+    position?: { x: number; y: number }
+  },
+): Promise<{ revision: number }> {
+  return sendCommands(projectId, [
+    {
+      type: 'model.duplicate_device',
+      payload: {
+        source_name: input.sourceName,
+        name: input.name,
+        ...(input.position !== undefined ? { position: input.position } : {}),
+      },
+    },
+  ])
+}
+
+/** 设备原地改名（model.rename_device）。 */
+export async function renameDevice(
+  projectId: number,
+  name: string,
+  newName: string,
+): Promise<{ revision: number }> {
+  return sendCommands(projectId, [
+    { type: 'model.rename_device', payload: { name, new_name: newName } },
+  ])
+}
+
+/** 新增/更新自包含设备实例(model.upsert_device)。 */
 export async function upsertDevice(
   projectId: number,
-  input: DeviceInput,
+  input: Partial<DeviceInput> & { name: string },
 ): Promise<{ revision: number }> {
-  return sendCommands(
-    projectId,
-    [
-      {
-        type: 'model.upsert_device',
-        payload: {
-          name: input.name,
-          device_type: input.device_type,
-          kind: input.kind,
-          ...(input.params !== undefined ? { params: input.params } : {}),
-          ...(input.economics !== undefined ? { economics: input.economics } : {}),
-        },
-      },
-    ],
-  )
+  const payload: Record<string, unknown> = { name: input.name }
+  if (input.asset_origin !== undefined) payload.asset_origin = input.asset_origin
+  else if (input.kind !== undefined) payload.asset_origin = input.kind
+  if (input.names !== undefined) payload.names = input.names
+  if (input.source_prototype !== undefined) payload.source_prototype = input.source_prototype
+  if (input.properties !== undefined) payload.properties = input.properties
+  if (input.interfaces !== undefined) payload.interfaces = input.interfaces
+  if (input.equations !== undefined) payload.equations = input.equations
+  if (input.predefined_interfaces !== undefined) payload.predefined_interfaces = input.predefined_interfaces
+  if (input.economics !== undefined) payload.economics = input.economics
+  if (input.extensions !== undefined) payload.extensions = input.extensions
+  if (input.position !== undefined) payload.position = input.position
+  return sendCommands(projectId, [{ type: 'model.upsert_device', payload }])
 }
 
 /** 删除设备实例(model.remove_device)。 */
@@ -141,21 +140,18 @@ export async function upsertConnection(
 ): Promise<{ revision: number; name: string }> {
   const name =
     input.name ?? connectionName(input.from_device, input.from_port, input.to_device, input.to_port)
-  const { revision } = await sendCommands(
-    projectId,
-    [
-      {
-        type: 'model.upsert_connection',
-        payload: {
-          name,
-          from_device: input.from_device,
-          from_port: input.from_port,
-          to_device: input.to_device,
-          to_port: input.to_port,
-        },
+  const { revision } = await sendCommands(projectId, [
+    {
+      type: 'model.upsert_connection',
+      payload: {
+        name,
+        from_device: input.from_device,
+        from_port: input.from_port,
+        to_device: input.to_device,
+        to_port: input.to_port,
       },
-    ],
-  )
+    },
+  ])
   return { revision, name }
 }
 
@@ -169,8 +165,17 @@ export async function validateModel(projectId: number): Promise<ValidationResult
   return runValidation(projectId)
 }
 
-/** 项目作用域设备类型(公开目录 ∪ 本项目已保存模型; 精确 {items} 信封)。 */
-export async function listDeviceTypes(projectId: number): Promise<DeviceTypeSpec[]> {
-  const body = await request<DeviceTypeListResponseDto>(`/projects/${projectId}/device-types`)
-  return deviceTypeListFromServer(body)
+/** 将项目画布自包含设备节点另存为我的设备库原型（POST /api/projects/{pid}/devices/{name}/save-to-library）。 */
+export async function saveDeviceToLibrary(
+  projectId: number,
+  deviceName: string,
+  body: SaveDeviceToLibraryRequestDto,
+): Promise<LocalArtifactDto> {
+  return request<LocalArtifactDto>(
+    `/projects/${projectId}/devices/${encodeURIComponent(deviceName)}/save-to-library`,
+    {
+      method: 'POST',
+      body,
+    },
+  )
 }

@@ -16,7 +16,17 @@
  * modeling/dataset/task 各自准备业务 payload, 共用同一传输, 不复制。
  */
 
-import type { Currency, DeviceEconomics, DeviceKind, ProjectRole, ProjectStatus } from '../../types'
+import type {
+  Currency,
+  DeviceEconomics,
+  DeviceEquationsSpec,
+  DeviceInterfaceSpec,
+  DeviceKind,
+  DevicePropertySpec,
+  ProjectRole,
+  ProjectStatus,
+  SourcePrototypeRef,
+} from '../../types'
 
 // ---------------------------------------------------------------------------
 // 项目主体(project_to_dict + 行内 my_role)
@@ -83,15 +93,21 @@ export interface ProjectMutationResponseDto {
 // 项目视图(含草稿摘要与内容)
 // ---------------------------------------------------------------------------
 
-/** 草稿内容模型设备条目(1.8.0 起承载设备内聚 economics)。 */
+/** 草稿内容自包含设备条目(1.9.0 自包含原型节点)。 */
 export interface DraftContentDeviceDto {
   name: string
-  ref: string
-  display_name: string
-  device_type: string
-  kind: DeviceKind
-  params: Record<string, unknown>
+  ref?: string
+  display_name?: string
+  asset_origin?: DeviceKind
+  kind?: DeviceKind
+  names?: Record<string, string>
+  source_prototype?: SourcePrototypeRef | null
+  properties?: Record<string, DevicePropertySpec>
+  interfaces?: Record<string, DeviceInterfaceSpec>
+  equations?: DeviceEquationsSpec
+  predefined_interfaces?: Record<string, unknown>
   economics?: DeviceEconomics | null
+  extensions?: Record<string, unknown>
 }
 
 /** 草稿内容模型连接条目。 */
@@ -158,9 +174,18 @@ export interface DraftCommandInput {
   payload: Record<string, unknown>
 }
 
-/** PUT draft 响应: 精确 {revision}(后端恒返新修订号, 缺席即抛错, 不回显期望值)。 */
+/** 单条草稿命令执行结果。 */
+export interface DraftCommandResultDto {
+  command_id?: string
+  status?: string
+  revision?: number
+  result?: Record<string, unknown>
+}
+
+/** PUT draft 响应: {revision, results?}(后端恒返新修订号, 缺席即抛错, 不回显期望值)。 */
 export interface DraftUpdateResponseDto {
   revision: number
+  results?: DraftCommandResultDto[]
 }
 
 /** 角色提升(列表/视图行内 my_role → role; 非 owner 字符串原样保留由调用方判定)。 */

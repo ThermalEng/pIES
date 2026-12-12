@@ -10,7 +10,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, patchDeviceNode, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 interface PlanParam {
@@ -41,63 +41,70 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     const sampleDs = initDsList.datasets.find((d: { dataset: { name: string } }) => d.dataset.name === 'e2e-sample')
     const sampleDetail = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets/${sampleDs.dataset.id}`, undefined, token)
     const sampleVid: number = sampleDetail.versions[0].id
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
-    const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [
+    await patchDeviceNode(apiCtx.request, pid, token, 'grid1', {
+      propertyValues: { max_import_power_kw: 5000, max_export_power_kw: 200 },
+      commandId: 's3a-grid-headroom',
+    })
+    await patchDeviceNode(apiCtx.request, pid, token, 'load1', {
+      propertyValues: { peak_power_kw: 2500 },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: sampleVid } },
+      commandId: 's3a-load1-sample',
+    })
+    const put2Rev = await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      token,
+      [
         {
-          id: 's3a-grid-headroom', unit: 'model', type: 'model.upsert_device',
-          payload: { name: 'grid1', params: { max_import_power_kw: 5000, max_export_power_kw: 200 } },
-        },
-        {
-          id: 's3a-load1-sample', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'load1',
-            params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: sampleVid } },
-          },
-        },
-        {
-          id: 's3a-dev-hp2', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-            params: { rated_heat_kw: 600, cop: 3.5 }, position: { x: 1.0, y: 2.0 },
-            economics: {
-              construction: [
-                {
-                  id: 'heat_pump_unit',
-                  tax_category: 'cap_equip',
-                  linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
-                },
-              ],
-              maintenance: [
-                {
-                  id: 'annual_om',
-                  kind: 'annual_constant',
-                  tax_category: 'op_maint',
-                  property: 'rated_heat_kw',
-                  unit_cost: { value: '28', unit: 'CNY/kW/a' },
-                },
-                {
-                  id: 'running_om',
-                  kind: 'interface_flow',
-                  tax_category: 'op_maint',
-                  interface: 'electricity_in',
-                  aggregation: 'integrate_positive',
-                  unit_cost: { value: '0.008', unit: 'CNY/kWh' },
-                },
-              ],
-            },
-          },
-        },
-        {
-          id: 's3a-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-          payload: {
-            name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-            to_device: 'hp2', to_port: 'electricity_in',
+          id: 's3a-dev-hp2',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp2',
+          assetOrigin: 'new',
+          propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+          position: { x: 1.0, y: 2.0 },
+          economics: {
+            construction: [
+              {
+                id: 'heat_pump_unit',
+                tax_category: 'cap_equip',
+                linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
+              },
+            ],
+            maintenance: [
+              {
+                id: 'annual_om',
+                kind: 'annual_constant',
+                tax_category: 'op_maint',
+                property: 'rated_heat_kw',
+                unit_cost: { value: '28', unit: 'CNY/kW/a' },
+              },
+              {
+                id: 'running_om',
+                kind: 'interface_flow',
+                tax_category: 'op_maint',
+                interface: 'electricity_in',
+                aggregation: 'integrate_positive',
+                unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+              },
+            ],
           },
         },
       ],
-    }, token)
+      () => [
+        {
+          id: 's3a-conn-grid-hp2',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'c-grid-hp2',
+            from_device: 'grid1',
+            from_port: 'electricity_import',
+            to_device: 'hp2',
+            to_port: 'electricity_in',
+          },
+        },
+      ],
+    )
 
     // 规划变量双实例、下界不同; 目标含两台建设费与年维保。
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
@@ -121,7 +128,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
       expected_revision: 1,
     }, token)
     const v2 = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
-      name: '规划双泵', reason: 'manual_save', expected_revision: put2.revision,
+      name: '规划双泵', reason: 'manual_save', expected_revision: put2Rev,
     }, token)
     expect(v2.version.version_no).toBe(2)
 
@@ -219,17 +226,17 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     expect(result.result.snapshot_refs.project_version_id).toBe(v2.version.id)
 
     // 当前草稿修改 + 新数据版本上传后, 重进历史结果来源/值/快照引用不变。
-    const view1 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token2)
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view1.draft.revision,
-      commands: [{
-        id: 's3a-dev-hp3', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp3', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 600, cop: 3.5 }, position: { x: 9.0, y: 9.0 },
-        },
-      }],
-    }, token2)
+    await cloneAndConfigureDevices(apiCtx.request, pid, token2, [
+      {
+        id: 's3a-dev-hp3',
+        prototypeId: 'ies.device.heat_pump',
+        name: 'hp3',
+        assetOrigin: 'new',
+        propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+        position: { x: 9.0, y: 9.0 },
+        economics: null,
+      },
+    ])
     const dsList = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets`, undefined, token2)
     const dsEntry = dsList.datasets.find((d: { dataset: { name: string } }) => d.dataset.name === 'e2e-sample')
     const dsid: number = dsEntry.dataset.id

@@ -47,6 +47,7 @@ interface VersionedUsageRef {
   device: string
   target: string
   kind: 'device' | 'price'
+  column?: string
   versionNo?: number
 }
 
@@ -58,7 +59,7 @@ function versionUsageRefs(
   const out: DatasetUsageRef[] = []
   const seen = new Set<string>()
   for (const ref of usage.byVersionId[version.id] ?? []) {
-    const key = `${ref.device}.${ref.target}`
+    const key = `${ref.device}.${ref.target}:${ref.column ?? ''}`
     if (!seen.has(key)) {
       seen.add(key)
       out.push(ref)
@@ -88,7 +89,7 @@ function datasetUsageRefs(
   const seen = new Set<string>()
   for (const v of sorted) {
     for (const ref of versionUsageRefs(usage, v)) {
-      const key = `${ref.device}.${ref.target}@v${v.version_no}`
+      const key = `${ref.device}.${ref.target}:${ref.column ?? ''}@v${v.version_no}`
       if (!seen.has(key)) {
         seen.add(key)
         out.push(multiVersion ? { ...ref, versionNo: v.version_no } : ref)
@@ -106,9 +107,12 @@ function UsageCell({ refs }: { refs: readonly VersionedUsageRef[] }) {
       </div>
     )
   }
-  const labels = refs.map((r) =>
-    r.versionNo !== undefined ? `${r.device}.${r.target} (v${r.versionNo})` : `${r.device}.${r.target}`,
-  )
+  const labels = refs.map((r) => {
+    const colSuffix = r.column ? ` [${r.column}]` : ''
+    return r.versionNo !== undefined
+      ? `${r.device}.${r.target}${colSuffix} (v${r.versionNo})`
+      : `${r.device}.${r.target}${colSuffix}`
+  })
   const visible = labels.slice(0, 3)
   const extra = labels.length - visible.length
   return (
@@ -129,11 +133,17 @@ const SOURCE_CATEGORY_LABELS: Record<string, [string, string]> = {
   user_upload: ['用户上传', 'User upload'],
   mcp_upload: ['MCP 上传', 'MCP upload'],
   imported: ['项目包导入', 'Package import'],
+  prototype_seed: ['设备原型示例 (prototype_seed)', 'Prototype seed'],
 }
 
 function provenanceSummary(provenance: Record<string, unknown> | null, zh: boolean): string {
   if (!provenance) return '—'
-  const rawCategory = typeof provenance.source_category === 'string' ? provenance.source_category : ''
+  const rawCategory =
+    typeof provenance.source_category === 'string'
+      ? provenance.source_category
+      : typeof provenance.source === 'string'
+        ? provenance.source
+        : ''
   const category = rawCategory ? (SOURCE_CATEGORY_LABELS[rawCategory]?.[zh ? 0 : 1] ?? rawCategory) : ''
   const note = typeof provenance.conversion_note === 'string' ? provenance.conversion_note : ''
   return [category, note].filter((v) => v.length > 0).join(' · ') || '—'

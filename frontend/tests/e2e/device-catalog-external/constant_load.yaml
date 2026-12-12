@@ -14,6 +14,9 @@ device:
   names:
     zh-CN: 恒定电负荷（外部样例）
     en-US: Constant Electric Load (External Sample)
+  category: load
+  tier: specialized
+asset_origin: new
 properties:
   rated_demand_kw:
     value: 50

@@ -6,12 +6,30 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.8.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.9.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, and device-bound economic modeling & regional generic tax refactoring (`ADR-0019`) delivered |
-| Next development target | `1.9.0` (Self-contained device prototype contract & device library management) → `2.0.0` (Public contract freeze, formal compatibility/migration policy, and first general public release) |
-| Limited pilot release version | `1.8.0` |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), and self-contained device prototype contract, Copy-on-Drop nodes & tiered device library management (`ADR-0020`) delivered |
+| Next development target | `2.0.0` (Public contract freeze, formal compatibility/migration policy, and first general public release) |
+| Limited pilot release version | `1.9.0` |
 | First general public release version | `2.0.0` |
+
+## `1.9.0` — Self-Contained Device Prototype Contract, Copy-on-Drop Nodes & Tiered Device Library Management
+
+### 2026-12-12 — Self-Contained Prototypes, `device_id`-Free Multi-Column Dataset Binding, and Full-Stack Library Alignment (`S1–S4`)
+
+- **When completed**: Completed across four slices under `ADR-0020` on 2026-12-12 (`S1` contract specifications PR #126 → `S2/S3` authoritative backend contracts, official `.device.zip` prototypes, and core plugins PR #127 → `S4` frontend workbench, ecosystem validation routes, MCP/Skill, starter demos, bilingual docs, and Playwright E2E migration), formally delivering **`1.9.0`**.
+- **What changed**:
+  - **Self-contained device prototypes & Copy-on-Drop contracts (`S1`–`S2`)**:
+    - Retired the standalone `inputs` template-instantiation layer, `_N` project-scoped model tables, and legacy `/model/new`, `/model-templates`, `/projects/{pid}/models`, and `/registry/device-types` endpoints; upgraded device models into isomorphic prototypes carrying `device.category`, `device.tier`, `properties`, `interfaces`, `equations`, default `asset_origin`, isomorphic default `economics`, and optional bundled seed CSVs as atomic `.device.zip` or `.device.yaml` artifacts with lightweight `in_palette` / `pinned` / tag metadata.
+    - Added Copy-on-Drop `model.clone_prototype` (deep-cloning prototypes into self-contained project nodes with read-only `source_prototype` provenance, auto-importing compatible seed data as `prototype_seed`, and emitting `unbound_notices` on resolution mismatch), removing cross-project uninstall locks; added `model.duplicate_device` and `POST /devices/{name}/save-to-library` (`user.<ns>.device.<slug>`).
+    - Removed `# device_id` coupling from `ies.device-data` CSV headers so series bind via `resolution`, compatible `unit`, and explicit node `column`; executed `v1_9_0_self_contained_prototypes` cleanup while preserving sealed historical `Evidence` strictly read-only.
+  - **Official `.device.zip` upgrades & core plugin parity (`S3`)**:
+    - Upgraded all official devices to `r3` self-contained `.device.zip` prototypes (with optional seed data and default `economics`) and updated `ies.generator.highs_milp@1.3.0`, `ies.evaluator.finance@1.2.0`, and `ies.algorithm.economic_dispatch@1.1.0` (`compatibility.pies >= 1.9.0,<2.0.0`, paired with `ies.predictor.naive@1.0.0` and `ies.solver.highs@1.16.1`) to consume self-contained project nodes directly.
+  - **Frontend workbench, static validation & deliverable alignment (`S4`)**:
+    - Rebuilt **System Modeling** around a tiered collapsible palette (**Pinned** + 6 engineering categories) with **+ Browse more from device library…** drawer (`Pin` / `In Palette` toggles), canvas rendering directly from node `interfaces`, and a three-tab inspector (**Physical & Data** with multi-column `column` `<Select>`, **Economics**, and lockable **Advanced: Ports & Equations**), plus node duplication and **Save to device library**.
+    - Upgraded **Models & Algorithms** (`/custom`) and backend validation (`POST /api/ecosystem/device-models/validate` & `validate-package`) with `.device.zip` validate/import/export, multi-dimensional device filters (`category`, `tier`, `carrier`, `has_economics`), default economics summaries, and Level-2 seed CSV downloads; synced MCP Prompts, official Skill, starter project archives, bilingual manuals, and Playwright E2E coverage.
+- **What problem it solved**: Eliminated three-tier template/type/instance indirection and global uninstall locks while keeping the modeling palette clean as specialized prototypes accumulate.
+- **Release status**: `1.9.0` (`S1–S4`) is delivered; the next milestone proceeds along the [Roadmap](roadmap.md) toward **`2.0.0`** (public contract freeze, formal compatibility policy, and first general public release).
 
 ## `1.8.0` — Device-Bound Economic Modeling & Regional Generic Tax Refactoring
 

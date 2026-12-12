@@ -20,6 +20,7 @@ import { request } from '../../shared/http'
 import type {
   DraftCommandDto,
   DraftCommandInput,
+  DraftCommandResultDto,
   DraftUpdateResponseDto,
   ProjectListResponseDto,
   ProjectMutationResponseDto,
@@ -115,14 +116,14 @@ function commandUnit(type: string): string {
 export async function putDraftCommands(
   projectId: number,
   commands: DraftCommandInput[],
-): Promise<{ revision: number }> {
+): Promise<{ revision: number; results?: DraftCommandResultDto[] }> {
   const body = await request<DraftUpdateResponseDto>(`/projects/${projectId}/draft`, {
     method: 'PUT',
     body: {
       commands: commands.map((c) => makeCommand(projectId, c.type, c.payload, commandUnit(c.type))),
     },
   })
-  return { revision: body.revision }
+  return { revision: body.revision, results: body.results }
 }
 
 /** 发送单条草稿语义命令。 */
@@ -130,6 +131,6 @@ export async function sendDraftCommand(
   projectId: number,
   type: string,
   payload: Record<string, unknown>,
-): Promise<{ revision: number }> {
+): Promise<{ revision: number; results?: DraftCommandResultDto[] }> {
   return putDraftCommands(projectId, [{ type, payload }])
 }

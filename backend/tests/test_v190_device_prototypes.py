@@ -2157,3 +2157,64 @@ def test_v190_codex_7_and_ci_zip_bundle_helpers(
     _, unpacked_bundled = read_official_device_bundle("ies.device.pv")
     assert "ies.device.pv" in unpacked_yaml
     assert set(unpacked_bundled) == set(pv_bundled)
+
+
+def test_v190_http_validate_device_model_and_package_endpoints(
+    client: TestClient, db: Session
+) -> None:
+    """HTTP `POST /device-models/validate` & `/validate-package` are static and side-effect free."""
+    user = make_user(db, "v190_val_user")
+    hdrs = login_headers(client, user)
+    before_items = client.get("/api/ecosystem/artifacts", headers=hdrs).json()["items"]
+    before_ids = {item["stable_id"] for item in before_items}
+
+    valid_yaml = read_official_device_yaml("ies.device.heat_pump").replace(
+        "id: ies.device.heat_pump", "id: acme.device.custom_hp"
+    )
+    ok_resp = client.post(
+        "/api/ecosystem/device-models/validate",
+        json={"yaml_text": valid_yaml},
+        headers=hdrs,
+    )
+    assert ok_resp.status_code == 200, ok_resp.text
+    ok_body = ok_resp.json()
+    assert ok_body["valid"] is True, ok_body
+    assert ok_body["summary"]["stable_id"] == "acme.device.custom_hp"
+    assert ok_body["diagnostics"] == []
+
+    bad_resp = client.post(
+        "/api/ecosystem/device-models/validate",
+        json={"yaml_text": "schema: wrong\n"},
+        headers=hdrs,
+    )
+    assert bad_resp.status_code == 200, bad_resp.text
+    assert bad_resp.json()["valid"] is False
+    assert bad_resp.json()["diagnostics"]
+
+    pv_yaml, pv_bundled = read_official_device_bundle("ies.device.pv")
+    pv_zip = pack_device_zip(
+        get_device("ies.device.pv"),
+        raw_yaml_bytes=pv_yaml.encode("utf-8"),
+        bundled_data=pv_bundled,
+    )
+    zip_resp = client.post(
+        "/api/ecosystem/device-models/validate-package",
+        files={"file": ("ies.device.pv-r3.device.zip", pv_zip, "application/zip")},
+        headers=hdrs,
+    )
+    assert zip_resp.status_code == 200, zip_resp.text
+    assert zip_resp.json()["valid"] is True
+    assert zip_resp.json()["summary"]["stable_id"] == "ies.device.pv"
+
+    bad_zip_resp = client.post(
+        "/api/ecosystem/device-models/validate-package",
+        files={"file": ("broken.device.zip", b"not-a-zip", "application/zip")},
+        headers=hdrs,
+    )
+    assert bad_zip_resp.status_code == 200, bad_zip_resp.text
+    assert bad_zip_resp.json()["valid"] is False
+    assert bad_zip_resp.json()["diagnostics"]
+    # Side-effect free: no LocalArtifact persisted
+    after_items = client.get("/api/ecosystem/artifacts", headers=hdrs).json()["items"]
+    assert {item["stable_id"] for item in after_items} == before_ids
+    assert "acme.device.custom_hp" not in before_ids

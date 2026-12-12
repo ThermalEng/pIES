@@ -1,100 +1,8 @@
 /**
- * 自定义 feature(用户模型模板管理)前后端契约。
- *
- * 端点(与后端 /api 路由一致, prefix /api/model-templates):
- *   POST   /api/model-templates                      创建模板草稿
- *   GET    /api/model-templates                      当前用户模板列表 {templates: [...]}
- *   GET    /api/model-templates/{template_id}        模板详情 {template, document, diagnostics}
- *   PUT    /api/model-templates/{template_id}        保存草稿(单主最后写入生效)
- *   POST   /api/model-templates/{template_id}/validate   模板完整校验 {valid, diagnostics}
- *   POST   /api/model-templates/{template_id}/publish    发布/更新唯一当前发布版
- *   POST   /api/model-templates/{template_id}/disable    停用
- *   POST   /api/model-templates/{template_id}/enable     重新启用
- *   DELETE /api/model-templates/{template_id}        删除未发布草稿
- *   GET    /api/model-templates/{template_id}/published  当前唯一发布版详情
+ * 定制化 / 开放生态前后端契约（1.9.0 自包含设备原型与插件市场）。
  *
  * 依赖方向: features/customization → ../../types / ../../shared/http。
  */
-
-/** 模板生命周期状态。 */
-export type TemplateStatusDto = 'draft' | 'published' | 'disabled'
-
-/** 模板列表项(与后端 _template_to_dict 对应)。 */
-export interface TemplateDto {
-  id: string
-  template_id: string
-  slug: string | null
-  public_namespace: string | null
-  status: TemplateStatusDto
-  description: string | null
-  draft_revision: number
-  draft_has_inputs: boolean | null
-  published_revision: number
-  published_at: string | null
-  created_at: string | null
-  updated_at: string | null
-}
-
-/** 精确发布 revision。 */
-export interface TemplateRevisionDto {
-  id: string
-  revision: number
-  schema_version: string
-  input_count: number
-  yaml_object_id: string
-  receipt_object_id: string
-  summary_object_id: string
-  published_by: string
-  published_at: string | null
-}
-
-/** 模板详情({template, document, diagnostics})。 */
-export interface TemplateDetailDto {
-  template: TemplateDto
-  document: Record<string, unknown> | null
-  diagnostics: ModelDiagnosticDto[]
-}
-
-/** 模板列表响应信封: 精确 {templates: [...]}。 */
-export interface TemplateListResponseDto {
-  templates: TemplateDto[]
-}
-
-/** 模板详情响应信封: 精确 {template, document, diagnostics}。 */
-export type TemplateDetailResponseDto = TemplateDetailDto
-
-/** 模板变更响应信封(创建/保存草稿/启停用): 精确 {template: {...}}。 */
-export interface TemplateMutationResponseDto {
-  template: TemplateDto
-}
-
-/** 模板校验响应信封: 精确 {valid: boolean, diagnostics: [...]}。 */
-export interface TemplateValidateResponseDto {
-  valid: boolean
-  diagnostics: ModelDiagnosticDto[]
-}
-
-/** 模板发布响应信封: 精确 {revision: {...}, duplicate: boolean}。 */
-export interface TemplatePublishResponseDto {
-  revision: TemplateRevisionDto
-  duplicate: boolean
-}
-
-/** 模板删除响应信封: 精确 {ok: boolean, deleted: string}。 */
-export interface TemplateDeleteResponseDto {
-  ok: boolean
-  deleted: string
-}
-
-/** 模板精确 revision 详情响应信封。 */
-export interface TemplateRevisionDetailResponseDto {
-  template: TemplateDto
-  revision: TemplateRevisionDto
-  document: Record<string, unknown>
-  receipt: Record<string, unknown>
-  summary: Record<string, unknown>
-  diagnostics: ModelDiagnosticDto[]
-}
 
 /** 后端诊断条目(与 backend/core/diagnostics 对应)。 */
 export interface ModelDiagnosticDto {
@@ -151,6 +59,68 @@ export interface EcosystemSettingsUpdateRequestDto {
   submission_gateway_url?: string | null
 }
 
+/** 1.9.0 设备原型市场选型摘要（对齐 backend build_device_summary）。 */
+export interface DeviceSummaryPortDto {
+  id: string
+  type: string
+  carrier: string
+  unit?: string | null
+  label?: string | Record<string, string> | null
+}
+
+export interface DeviceSummaryPropertyDto {
+  id: string
+  value: unknown
+  unit?: string | null
+  label?: string | Record<string, string> | null
+}
+
+export interface DeviceSummarySeedDatasetDto {
+  path: string
+  kind?: 'price_series' | 'device_data'
+  resolution?: string | null
+  point_count?: number | null
+  unit?: string | null
+  columns?: Array<{ name: string; unit?: string | null }>
+}
+
+export interface DeviceSummaryEconomicsDto {
+  currency?: string
+  construction?: Array<{
+    id: string
+    fixed?: { value: string; unit: string } | null
+    linear?: Array<{ property: string; unit_cost: { value: string; unit: string } }>
+  }>
+  maintenance?: Array<{
+    id: string
+    kind: string
+    property?: string | null
+    interface?: string | null
+    unit_cost?: { value: string; unit: string } | null
+    schedule_count?: number
+  }>
+  energy_tariffs?: Array<{
+    interface: string
+    direction: string
+    pricing_kind: string
+    has_max_capacity_charge?: boolean
+    value?: { value: string; unit: string }
+  }>
+}
+
+export interface DeviceSummaryDto {
+  category?: 'generation' | 'conversion' | 'storage' | 'boundary' | 'load' | 'network' | string
+  tier?: 'generic' | 'specialized' | string
+  tags?: string[]
+  asset_origin?: 'existing' | 'new' | string
+  carriers?: string[]
+  ports?: DeviceSummaryPortDto[]
+  key_properties?: DeviceSummaryPropertyDto[]
+  has_economics?: boolean
+  economics_summary?: DeviceSummaryEconomicsDto | null
+  seed_datasets?: DeviceSummarySeedDatasetDto[]
+}
+
 /** 本地生态制品条目(对应 backend serialize_artifact)。 */
 export interface LocalArtifactDto {
   id: number
@@ -165,16 +135,44 @@ export interface LocalArtifactDto {
   approved_by: number | null
   approved_at: string | null
   object_id: string
-  metadata: Record<string, unknown>
+  metadata: Record<string, unknown> & {
+    category?: string
+    tier?: string
+    tags?: string[]
+    asset_origin?: string
+    has_economics?: boolean
+    names?: Record<string, string>
+    device_summary?: DeviceSummaryDto
+    seed_datasets?: DeviceSummarySeedDatasetDto[]
+  }
   image_ref: string | null
   diagnostics: Record<string, unknown> | null
   installed: boolean
   enabled: boolean
+  in_palette: boolean
+  pinned: boolean
   created_at: string | null
   updated_at: string | null
   idempotent?: boolean
   duplicate?: boolean
   upgraded_from?: string
+}
+
+/** 1.9.0 静态校验设备原型 YAML / .device.zip 响应。 */
+export interface DeviceModelValidateResponseDto {
+  valid: boolean
+  diagnostics: ModelDiagnosticDto[]
+  summary: Record<string, unknown> | null
+  schema?: string
+  schema_version?: string
+  device_id?: string
+  category?: string
+  tier?: string
+  asset_origin?: string
+  has_economics?: boolean
+  receipt?: Record<string, unknown>
+  device_summary?: DeviceSummaryDto
+  seed_datasets?: DeviceSummarySeedDatasetDto[]
 }
 
 /** 本地生态列表响应(GET /api/ecosystem/artifacts)。 */
@@ -247,6 +245,11 @@ export interface MarketIndexItemDto {
   local_artifact_id: number | null
   local_version: string | null
   update_available: boolean
+  category?: string | null
+  tier?: string | null
+  tags?: string[]
+  asset_origin?: string | null
+  device_summary?: DeviceSummaryDto | null
 }
 
 export interface ArtifactDetailResponseDto {
