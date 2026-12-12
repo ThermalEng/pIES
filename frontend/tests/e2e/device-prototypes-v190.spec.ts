@@ -109,6 +109,17 @@ equations:
       expression: "electricity_in[t] = rated_power_kw"
 `
 
+const SINGLE_COL_CSV = [
+  '# schema: ies.device-data',
+  '# schema_version: 1.0.0',
+  '# dataset_id: v190_single_col_a',
+  '# source_mode: data_repeat',
+  '# resolution: 1h',
+  '# unit.col_electric_a: kW',
+  'step,col_electric_a',
+  ...Array.from({ length: 24 }, (_, step) => `${step},${25 + (step % 4) * 5}`),
+].join('\n') + '\n'
+
 const MULTI_COL_CSV = [
   '# schema: ies.device-data',
   '# schema_version: 1.0.0',
@@ -245,7 +256,28 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     }, adminTok)
     await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${extArtifact.id}/install`, undefined, engToken)
 
-    // 创建并上传无 # device_id 的多列共用设备数据集
+    // 先上传单列数据集 single-col-load-a (col_electric_a)，再上传多列共用数据集 multi-col-shared-load (col_electric_a, col_electric_b)
+    const dsSingleCreated = await requestJson(apiCtx.request, 'POST', `/api/projects/${project.id}/datasets`, {
+      name: 'single-col-load-a',
+    }, engToken)
+    const dsSingleId: number = dsSingleCreated.dataset?.id ?? dsSingleCreated.id
+    const uploadSingleRes = await apiCtx.request.post(`${APP}/api/projects/${project.id}/datasets/${dsSingleId}/versions`, {
+      headers: { Authorization: `Bearer ${engToken}` },
+      multipart: {
+        resolution: '1h',
+        file: {
+          name: 'single_col_a.csv',
+          mimeType: 'text/csv',
+          buffer: Buffer.from(SINGLE_COL_CSV, 'utf8'),
+        },
+        meta: JSON.stringify({
+          source_category: 'user_upload',
+          provenance: { source: 'v190 single-column dataset a' },
+        }),
+      },
+    })
+    expect(uploadSingleRes.ok()).toBe(true)
+
     const dsCreated = await requestJson(apiCtx.request, 'POST', `/api/projects/${project.id}/datasets`, {
       name: 'multi-col-shared-load',
     }, engToken)
@@ -304,17 +336,31 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(predefSlot).toBeVisible({ timeout: 10_000 })
     await predefSlot.locator('#mp-source-mode-electricity_demand').selectOption('data_repeat')
     await expect(predefSlot.locator('#mp-source-version-electricity_demand option')).not.toHaveCount(1, { timeout: 10_000 })
-    const versionOptionVal = await predefSlot.locator('#mp-source-version-electricity_demand option').nth(1).getAttribute('value')
-    expect(versionOptionVal).toBeTruthy()
+    const singleVersionOpt = predefSlot.locator('#mp-source-version-electricity_demand option', { hasText: /single-col-load-a/i }).first()
+    const multiVersionOpt = predefSlot.locator('#mp-source-version-electricity_demand option', { hasText: /multi-col-shared-load/i }).first()
+    const singleVersionVal = await singleVersionOpt.getAttribute('value')
+    const multiVersionVal = await multiVersionOpt.getAttribute('value')
+    expect(singleVersionVal).toBeTruthy()
+    expect(multiVersionVal).toBeTruthy()
+
+    // 先绑定单列数据集 A（自动选择唯一列 col_electric_a）
+    const bindSinglePut = page.waitForResponse(
+      (res) => res.request().method() === 'PUT' && res.url().endsWith(`/api/projects/${project.id}/draft`),
+      { timeout: 15_000 },
+    )
+    await predefSlot.locator('#mp-source-version-electricity_demand').selectOption(singleVersionVal!)
+    expect((await bindSinglePut).status()).toBe(200)
+    const colSelect = predefSlot.locator('#mp-source-column-electricity_demand')
+    await expect(colSelect).toHaveValue('col_electric_a')
+
+    // P1 #1: 从单列 A 切换到包含同名列 col_electric_a 的多列 B 时，必须重置为空并重新提示，严禁沿用旧列名
     const bindVerPut = page.waitForResponse(
       (res) => res.request().method() === 'PUT' && res.url().endsWith(`/api/projects/${project.id}/draft`),
       { timeout: 15_000 },
     )
-    await predefSlot.locator('#mp-source-version-electricity_demand').selectOption(versionOptionVal!)
+    await predefSlot.locator('#mp-source-version-electricity_demand').selectOption(multiVersionVal!)
     expect((await bindVerPut).status()).toBe(200)
 
-    // P1 #1: 多列数据集绑定版本后不得自动默认选中第一列，需显式选择目标列
-    const colSelect = predefSlot.locator('#mp-source-column-electricity_demand')
     await expect(colSelect).toBeVisible()
     await expect(colSelect).toHaveValue('')
     await expect(predefSlot.locator('[data-testid="mp-source-column-hint-electricity_demand"]')).toBeVisible()

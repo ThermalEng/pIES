@@ -796,10 +796,21 @@ export default function ArtifactDetailPage() {
                         {tf.value ? `: ${tf.value.value} ${tf.value.unit}` : ''}
                       </div>
                     ))}
-                    {!economicsSummary && rawEconomics ? (
-                      <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: 0, whiteSpace: 'pre-wrap' }}>
-                        {JSON.stringify(rawEconomics, null, 2)}
-                      </pre>
+                    {rawEconomics ? (
+                      economicsSummary ? (
+                        <details style={{ marginTop: 'var(--ies-space-2)' }}>
+                          <summary className="ies-text-note" style={{ cursor: 'pointer' }}>
+                            {locale === 'zh' ? '展开完整原始经济配置 (economics)' : 'Show full raw economics spec'}
+                          </summary>
+                          <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>
+                            {JSON.stringify(rawEconomics, null, 2)}
+                          </pre>
+                        </details>
+                      ) : (
+                        <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: 0, whiteSpace: 'pre-wrap' }}>
+                          {JSON.stringify(rawEconomics, null, 2)}
+                        </pre>
+                      )
                     ) : null}
                   </div>
                 </Card>

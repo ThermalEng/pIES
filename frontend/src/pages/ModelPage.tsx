@@ -264,7 +264,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   // -- 草稿模型与财务状态 --
   const [devices, setDevices] = useState<LocalDevice[]>([])
   const [connections, setConnections] = useState<LocalConnection[]>([])
-  const [, setDraftRevision] = useState<number>(1)
   const [effectiveFinanceRevision, setEffectiveFinanceRevision] = useState<number | null>(null)
   const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([])
   const [taxCategoriesState, setTaxCategoriesState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -344,9 +343,8 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     setLoading(true)
     if (!graphReadyRef.current) setLoadError(null)
     try {
-      const { revision, model, effectiveFinanceRevision: effFinanceRev } = await getModel(projectId)
+      const { model, effectiveFinanceRevision: effFinanceRev } = await getModel(projectId)
       if (cancelledRef.current) return
-      setDraftRevision(revision)
       setEffectiveFinanceRevision(effFinanceRev)
       setTaxCategoriesReload((n) => n + 1)
       const layout = loadLayout(projectId)
@@ -447,12 +445,10 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           name,
           position,
         })
-        setDraftRevision(cloneRes.revision)
         if (cloneRes.unboundNotices.length > 0) {
           setUnboundNotices(cloneRes.unboundNotices)
         }
         const view = await getModel(projectId)
-        setDraftRevision(view.revision)
         const saved = (view.model.devices ?? []).find((d) => d.name === name)
         if (!saved) throw new Error(lt('load.created_missing'))
         const localDev = deviceFromDraft(saved, position)
@@ -481,14 +477,12 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setSaveState('saving')
         const newName = uniqueDeviceName(`${source.name}_copy`)
         const pos = { x: source.position.x + 240, y: source.position.y + 40 }
-        const dupRes = await duplicateDevice(projectId, {
+        await duplicateDevice(projectId, {
           sourceName: source.name,
           name: newName,
           position: pos,
         })
-        setDraftRevision(dupRes.revision)
         const view = await getModel(projectId)
-        setDraftRevision(view.revision)
         const saved = (view.model.devices ?? []).find((d) => d.name === newName)
         if (!saved) throw new Error(lt('load.created_missing'))
         const nextDev = deviceFromDraft(saved, pos)
@@ -551,8 +545,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           lastPatchErrorRef.current = null
           setSaveState('saving')
           if (renamed) {
-            const renRes = await renameDevice(projectId, current.name, finalName)
-            setDraftRevision(renRes.revision)
+            await renameDevice(projectId, current.name, finalName)
           }
           const upsertPayload: Parameters<typeof upsertDevice>[1] = { name: finalName }
           let hasUpsertFields = false
@@ -581,8 +574,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             hasUpsertFields = true
           }
           if (hasUpsertFields || !renamed) {
-            const upRes = await upsertDevice(projectId, upsertPayload)
-            setDraftRevision(upRes.revision)
+            await upsertDevice(projectId, upsertPayload)
           }
 
           devicesRef.current = devicesRef.current.map((d) => (d.id === deviceId ? next : d))
@@ -631,8 +623,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       if (!current) return
       try {
         setSaveState('saving')
-        const res = await removeDevice(projectId, current.name)
-        setDraftRevision(res.revision)
+        await removeDevice(projectId, current.name)
         setDevices((prev) => prev.filter((d) => d.id !== deviceId))
         setConnections((prev) => prev.filter((c) => c.fromDeviceId !== deviceId && c.toDeviceId !== deviceId))
         setSelectedDeviceId((cur) => (cur === deviceId ? null : cur))
@@ -704,13 +695,12 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       }
       try {
         setSaveState('saving')
-        const { revision, name } = await upsertConnection(projectId, {
+        const { name } = await upsertConnection(projectId, {
           from_device: fromDevice.name,
           from_port: fromReg.name,
           to_device: toDevice.name,
           to_port: toReg.name,
         })
-        setDraftRevision(revision)
         const newConn: LocalConnection = {
           id: name,
           fromDeviceId: fromDevice.id,
@@ -741,8 +731,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     async (connId: string) => {
       try {
         setSaveState('saving')
-        const res = await removeConnection(projectId, connId)
-        setDraftRevision(res.revision)
+        await removeConnection(projectId, connId)
         setConnections((prev) => prev.filter((c) => c.id !== connId))
         setSelectedConnId((cur) => (cur === connId ? null : cur))
         setSaveState('saved')
@@ -2381,9 +2370,7 @@ function DeviceSidebar({
                               ? portName
                               : cols.length === 1
                                 ? cols[0]
-                                : cols.includes(draft.column)
-                                  ? draft.column
-                                  : ''
+                                : ''
                             const next = { ...draft, datasetVersionId: vidStr, column: nextCol }
                             patchSource(portName, { datasetVersionId: vidStr, column: nextCol })
                             persistSource(portName, next)
