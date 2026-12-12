@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,9 +12,10 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 from auth_helpers import login_headers, make_user
+from device_testkit import official_device_path
 from fastapi.testclient import TestClient
-from pies_market.official_suite import build_official_suite_bundle
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -41,6 +44,21 @@ from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 
 MARKET_ROOT = Path(__file__).resolve().parents[2] / "market"
+
+
+def _resolve_suite_dir(tmp_path: Path) -> Path:
+    if MARKET_ROOT.is_dir():
+        mkt_str = str(MARKET_ROOT)
+        if mkt_str not in sys.path:
+            sys.path.insert(0, mkt_str)
+        from pies_market.official_suite import build_official_suite_bundle
+
+        suite_dir = tmp_path / "official-suite"
+        build_official_suite_bundle(MARKET_ROOT, suite_dir)
+        return suite_dir
+    baked = Path(app_settings.official_suite_dir or "/app/official-suite")
+    assert (baked / "manifest.json").is_file(), f"Missing official suite manifest at {baked}"
+    return baked
 
 
 @pytest.fixture(scope="module")
@@ -167,9 +185,9 @@ def _minimal_plugin_files(*, svg_content: str | None = None) -> dict[str, str | 
 def test_official_suite_cold_start_and_detail_asset_endpoints(
     engine: Engine, db: Session, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    suite_dir = tmp_path / "official-suite"
-    build_official_suite_bundle(MARKET_ROOT, suite_dir)
+    suite_dir = _resolve_suite_dir(tmp_path)
     monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
+    suite_artifacts = json.loads((suite_dir / "manifest.json").read_text(encoding="utf-8"))["artifacts"]
 
     sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with sf() as s:
@@ -177,26 +195,24 @@ def test_official_suite_cold_start_and_detail_asset_endpoints(
         s.commit()
 
     def _run_stage_write_expected(spec: Any) -> None:
-        # Locate corresponding zip or copy minimal valid schema output from test fixture inside stage dir
         work_dir = Path(app_settings.stage_root) / spec.stage_execution_id
         out_dir = work_dir / "out"
         out_dir.mkdir(parents=True, exist_ok=True)
         stage_id = spec.stage_id
         plugin_id = spec.attempt_id.removeprefix("selftest-")
-        # Map official plugin id -> fixture output directly from market source
-        p_root = next((MARKET_ROOT / "artifacts" / "ies" / plugin_id).iterdir()) / "plugin"
-        yaml_text = (p_root / "plugin.yaml").read_text(encoding="utf-8")
-        import yaml
-
-        manifest = yaml.safe_load(yaml_text)
-        case_name = stage_id.removeprefix("test-")
-        for c in manifest["tests"]:
-            if c["id"] == case_name:
-                exp_dir = p_root / c["expected"]
-                import shutil
-
-                shutil.copytree(exp_dir, out_dir, dirs_exist_ok=True)
-                break
+        zip_rel = next(str(item["file"]) for item in suite_artifacts if item["id"] == plugin_id)
+        with zipfile.ZipFile(suite_dir / zip_rel) as zf:
+            manifest = yaml.safe_load(zf.read("plugin.yaml").decode("utf-8"))
+            case_name = stage_id.removeprefix("test-")
+            for c in manifest["tests"]:
+                if c["id"] == case_name:
+                    prefix = str(c["expected"]).rstrip("/") + "/"
+                    for member in zf.namelist():
+                        if member.startswith(prefix) and not member.endswith("/"):
+                            dest = out_dir / member[len(prefix) :]
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            dest.write_bytes(zf.read(member))
+                    break
 
     fake_jr = _make_fake_job_runner()
     fake_jr.start_stage = _run_stage_write_expected
@@ -275,9 +291,7 @@ def test_malicious_svg_rejected_on_plugin_and_device_import(db: Session) -> None
             job_runner_client=_make_fake_job_runner(),
         )
 
-    dev_yaml = (
-        MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r2/ies.device.heat_pump.device.yaml"
-    ).read_text(encoding="utf-8")
+    dev_yaml = official_device_path("ies.device.heat_pump").read_text(encoding="utf-8")
     with pytest.raises(EcosystemValidationError, match="禁止的 SVG 脚本"):
         ecosystem_app.import_device_model_case(
             db,
@@ -324,8 +338,7 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When already initialized, one-time sync adds docs without rebuilding or re-enabling disabled items."""
-    suite_dir = tmp_path / "official-suite"
-    build_official_suite_bundle(MARKET_ROOT, suite_dir)
+    suite_dir = _resolve_suite_dir(tmp_path)
     monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
 
     sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -337,9 +350,7 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
         eng = identity_app.create_user(
             db, "eng_sync", "Test12345", role="engineer", force_password_change=False
         )
-        dev_yaml = (
-            MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r2/ies.device.heat_pump.device.yaml"
-        ).read_bytes()
+        dev_yaml = official_device_path("ies.device.heat_pump").read_bytes()
         hp_res = ecosystem_app.import_device_model_case(
             db, admin, yaml_text=dev_yaml, revision=2, source_origin="offline_import"
         )
