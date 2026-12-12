@@ -47,7 +47,6 @@ const EVALUATION_INPUTS = {
   operationYears: '1',
   discountRate: '0.08',
   constructionPayments: '[{"t": 0, "ratio": 1}]',
-  maintenanceExpenses: '[]',
 }
 
 function expectClose(actual: number, expected: number, tolerance: number): void {
@@ -105,10 +104,10 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.1.0',
+        generator: 'ies.generator.highs_milp@1.2.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
-        evaluators: [{ evaluator: 'ies.evaluator.finance@1.0.0', parameters: {} }],
+        evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
         precision: 'medium',
         time_limit_seconds: 600,
         options: {},
@@ -162,6 +161,16 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
             name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
             params: { max_import_power_kw: 800, max_export_power_kw: 200 },
             position: { x: 0.0, y: 0.0 },
+            economics: {
+              energy_tariffs: {
+                electricity_import: {
+                  direction: 'purchase',
+                  tax_category: 'op_elec',
+                  aggregation: 'integrate_positive',
+                  pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
+                },
+              },
+            },
           },
         },
         {
@@ -183,6 +192,34 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
             name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new',
             params: { rated_heat_kw: 600, cop: 3.5 },
             position: { x: 1.0, y: 1.0 },
+            economics: {
+              construction: [
+                {
+                  id: 'heat_pump_unit',
+                  tax_category: 'cap_equip',
+                  linear: [
+                    { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
+                  ],
+                },
+              ],
+              maintenance: [
+                {
+                  id: 'annual_om',
+                  kind: 'annual_constant',
+                  tax_category: 'op_maint',
+                  property: 'rated_heat_kw',
+                  unit_cost: { value: '28', unit: 'CNY/kW/a' },
+                },
+                {
+                  id: 'running_om',
+                  kind: 'interface_flow',
+                  tax_category: 'op_maint',
+                  interface: 'electricity_in',
+                  aggregation: 'integrate_positive',
+                  unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+                },
+              ],
+            },
           },
         },
         {
@@ -218,38 +255,9 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
           id: 'guicsv-calc', unit: 'config', type: 'config.patch',
           payload: {
             mode: 'fixed_operation',
-            generator: 'ies.generator.highs_milp@1.1.0',
+            generator: 'ies.generator.highs_milp@1.2.0',
             solver: 'ies.solver.highs@1.16.1',
             time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
-          },
-        },
-        {
-          id: 'guicsv-finbind', unit: 'assembly', type: 'assembly.set_finance_binding',
-          payload: {
-            instances: {
-              grid1: { type: 'none' },
-              load1: { type: 'none' },
-              heatload: { type: 'none' },
-              hp1: {
-                type: 'costed',
-                finance_type: 'heat_pump_system',
-                drivers: {
-                  heat_kw: { property: 'rated_heat_kw' },
-                  consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-                },
-              },
-            },
-          },
-        },
-        {
-          id: 'guicsv-tariff', unit: 'assembly', type: 'assembly.set_tariff_bindings',
-          payload: {
-            bindings: {
-              grid_import: {
-                price: 'grid_import', instance: 'grid1', interface: 'electricity_import',
-                aggregation: 'integrate_positive',
-              },
-            },
           },
         },
       ],
@@ -260,7 +268,7 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'grid_import__period_energy_purchase + hp1__upfront_capex + 1 year * hp1__annual_fixed_om + hp1__period_variable_om',
+          expression: 'grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance',
         },
         variables: {
           hp_cap: {
@@ -275,14 +283,6 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
       name: '计算基线', reason: 'snapshot_freeze', expected_revision: rev,
     }, token)
-    const bindPut = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: rev,
-      commands: [{
-        id: 'guicsv-bind-data', unit: 'dataset', type: 'dataset.bind',
-        payload: { dataset_version_id: dvid, role: 'main' },
-      }],
-    }, token)
-    rev = bindPut.revision
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
       assumptions: {},
     }, token)
@@ -292,10 +292,10 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.1.0',
+        generator: 'ies.generator.highs_milp@1.2.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
-        evaluators: [{ evaluator: 'ies.evaluator.finance@1.0.0', parameters: {} }],
+        evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
         precision: 'medium',
         time_limit_seconds: 600,
         options: {},
@@ -319,7 +319,6 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
     await page2.locator('#task-operation-years').fill(EVALUATION_INPUTS.operationYears)
     await page2.locator('#task-discount-rate').fill(EVALUATION_INPUTS.discountRate)
     await page2.locator('#task-construction-payments').fill(EVALUATION_INPUTS.constructionPayments)
-    await page2.locator('#task-maintenance-expenses').fill(EVALUATION_INPUTS.maintenanceExpenses)
     const submitBtn = page2.getByRole('button', { name: /提交任务|Submit task/i }).last()
     // 对话框打开即触发的门禁预检须完成(检查中按钮 loading 禁用), 且合法来源
     // 声明不得产出阻断(修复前此处渲染 PARAM-UNIT-002 阻断弹层, 提交被驳回)。

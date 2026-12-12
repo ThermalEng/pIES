@@ -1,6 +1,7 @@
-/** ISSUE-01 real browser: upload daily sources, author 12-month override,
- * validate feedback, reload, submit, solve, check financial charge.
- * Synthetic data only; GUI interactions are not replaced with API mocks.
+/** ISSUE-01 (1.8.0) real browser: upload daily price series, configure 12-month
+ * monthly_daily pricing directly on grid1.electricity_import in /model sidebar,
+ * reload, submit, solve, verify exact hand-calculated annual energy charge;
+ * also verify YAML/JSON draft error tolerance in /finance without clobbering raw text.
  */
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
@@ -19,9 +20,10 @@ function dayCsv(price: string): Buffer {
   ].join('\n'), 'utf8')
 }
 
-test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
+test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费', () => {
   test.setTimeout(900_000)
-  test('配置完整12月、共享对象、错误反馈、保存读回及真实求解', async ({ browser }) => {
+
+  test('设备侧栏配置完整12月曲线、一键填充、保存回读及真实求解', async ({ browser }) => {
     const username = uniqueName('issue01-user')
     const password = strongPassword('Init')
     const projectName = uniqueName('ISSUE-01 月份价格')
@@ -30,9 +32,6 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
     await createEngineer(api.request, username, password)
     const token = await loginToken(api.request, username, password)
     const pid = await scaffoldProject(requestJson, api.request, token, projectName, profileId)
-    const originalPlanning = await requestJson(
-      api.request, 'GET', `/api/projects/${pid}/planning-config`, undefined, token,
-    )
     const ds = await requestJson(api.request, 'POST', `/api/projects/${pid}/datasets`, {
       name: 'synthetic-daily-prices',
     }, token)
@@ -62,55 +61,49 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
     const context = await browser.newContext()
     const page = await context.newPage()
     const session = await createSession(page, username, password)
-    await page.goto(`${APP}/projects/${pid}/finance`)
-    const rawOverrides = page.locator('#finance-overrides-doc')
-    await rawOverrides.fill('')
-    const kind = page.locator('#overrides-price-grid_import-kind')
+
+    await page.goto(`${APP}/projects/${pid}/model`)
+    await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
+    const kind = page.locator('#mp-tariff-kind-electricity_import')
     await expect(kind).toBeVisible({ timeout: 30_000 })
+    // 验证 time_series 下拉可直接选择已上传价格序列且无手填 hex 框
+    await kind.selectOption('time_series')
+    await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toBeVisible()
+    await expect(page.locator('#mp-tariff-ts-ref-electricity_import')).toHaveCount(0)
+    await page.locator('#mp-tariff-ts-pick-electricity_import').selectOption(janRef)
+    await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toHaveValue(janRef)
+
     await kind.selectOption('monthly_daily')
-    const authoredPrice = JSON.parse(await rawOverrides.inputValue())
-    expect(authoredPrice.schema).toBe('ies.finance-overrides')
-    expect(authoredPrice.schema_version).toBe('1.0.0')
-    expect(authoredPrice.profile_ref).toEqual({ id: profileId })
-    const month = (m: number) => page.locator(`#overrides-price-grid_import-month-${m}`)
-    await expect(month(12)).toBeVisible()
-    await month(1).fill(restRef)
-    await page.getByRole('button', { name: /全部月份引用一月曲线/ }).click()
-    expect((await Promise.all(Array.from({ length: 12 }, (_, i) => month(i + 1).inputValue()))))
-      .toEqual(Array(12).fill(restRef))
-    await month(1).fill(janRef)
-    await month(2).fill(febRef)
 
-    // Show actual backend feedback when the 12-month source is incomplete.
-    await month(12).fill('')
-    const save = page.getByRole('button', { name: /保存覆盖|保存|Save/i }).first()
-    const badReply = page.waitForResponse(r =>
-      r.url().includes(`/projects/${pid}/finance-overrides`) && r.request().method() === 'PUT')
-    await save.click()
-    expect((await badReply).status()).toBe(400)
-    await expect(page.getByRole('alert').filter({ hasText: /ref|不能为空|非法|必需|invalid|错误/i }).first())
-      .toBeVisible({ timeout: 15_000 })
+    // 一键填充 1-12 月为 restRef，再单独覆盖 1 月与 2 月
+    const applyAll = page.locator('#mp-tariff-md-all-electricity_import')
+    await expect(applyAll).toBeVisible({ timeout: 15_000 })
+    await applyAll.selectOption(restRef)
+    await page.locator('details summary').filter({ hasText: /逐月配置|Per-month curves/ }).click()
+    await page.locator('#mp-tariff-md-m1-electricity_import').selectOption(janRef)
+    await page.locator('#mp-tariff-md-m2-electricity_import').selectOption(febRef)
 
-    await month(12).fill(restRef)
-    const goodReply = page.waitForResponse(r =>
-      r.url().includes(`/projects/${pid}/finance-overrides`) && r.request().method() === 'PUT')
-    await save.click()
-    expect((await goodReply).status()).toBe(200)
+    const goodSave = page.waitForResponse((r) =>
+      r.url().includes(`/projects/${pid}/draft`) && r.request().method() === 'PUT')
+    await page.locator('#mp-econ-save').click()
+    expect((await goodSave).status()).toBe(200)
+    await expect(page.getByText(/经济参数已保存|Economics saved/)).toBeVisible({ timeout: 15_000 })
+
+    // 刷新回读确认 12 个月完整持久化
     await page.reload()
-    await expect(kind).toHaveValue('monthly_daily')
-    await expect(month(1)).toHaveValue(janRef)
-    await expect(month(2)).toHaveValue(febRef)
-    for (let m = 3; m <= 12; m++) await expect(month(m)).toHaveValue(restRef)
-    const savedText = await page.locator('#finance-overrides-doc').inputValue()
-    const saved = JSON.parse(savedText).energy_prices.grid_import
-    expect(saved.kind).toBe('monthly_daily')
-    expect(Object.keys(saved.months).sort((a, b) => Number(a) - Number(b)))
-      .toEqual(Array.from({ length: 12 }, (_, i) => String(i + 1)))
-    expect(saved.months['2'].ref).toBe(febRef)
+    await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
+    await expect(page.locator('#mp-tariff-kind-electricity_import')).toHaveValue('monthly_daily')
+    await page.locator('details summary').filter({ hasText: /逐月配置|Per-month curves/ }).click()
+    await expect(page.locator('#mp-tariff-md-m1-electricity_import')).toHaveValue(janRef)
+    await expect(page.locator('#mp-tariff-md-m2-electricity_import')).toHaveValue(febRef)
+    for (let m = 3; m <= 12; m++) {
+      await expect(page.locator(`#mp-tariff-md-m${m}-electricity_import`)).toHaveValue(restRef)
+    }
 
-    // Rebind the unchanged planning model to the new Effective finance revision
-    // and freeze the saved project state, following the actual public task flow.
-    await page.evaluate(async ({ projectId, planning }) => {
+    // 冻结草稿并运行预检
+    await page.evaluate(async (projectId) => {
       async function apiCall(method: string, path: string, body?: unknown) {
         const response = await fetch(path, {
           method, credentials: 'include',
@@ -121,9 +114,6 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
         if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text.slice(0, 500)}`)
         return JSON.parse(text)
       }
-      await apiCall('PUT', `/api/projects/${projectId}/planning-config`, {
-        planning_config: planning.planning_config, expected_revision: null,
-      })
       const draft = await apiCall('GET', `/api/projects/${projectId}`)
       await apiCall('POST', `/api/projects/${projectId}/versions`, {
         name: 'ISSUE-01 月份价格冻结',
@@ -133,9 +123,9 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
       const check = await apiCall('POST', `/api/projects/${projectId}/validation/run`, {})
       const blocking = (check.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)
       if (blocking.length) throw new Error('Validation blockers: ' + JSON.stringify(blocking))
-    }, { projectId: pid, planning: originalPlanning })
+    }, pid)
 
-    // Actual public submit and Worker path: K=0, N=1, 2025 non-leap.
+    // 真实提交与 Worker 求解（K=0, N=1, 2025 平年）
     await page.goto(`${APP}/projects/${pid}/tasks`)
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     await page.locator('#task-type').selectOption('optimization')
@@ -143,7 +133,6 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
     await page.locator('#task-operation-years').fill('1')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()
     await page.locator('.ies-table__row').first().click({ timeout: 30_000 })
     const badge = page.locator('.ies-task-detail .ies-badge__label').first()
@@ -151,7 +140,7 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
       expect(await badge.textContent()).toMatch(/已完成|Completed/i)
     }).toPass({ timeout: 240_000, intervals: [10_000] })
 
-    const result = await page.evaluate(async projectId => {
+    const result = await page.evaluate(async (projectId) => {
       const listing = await fetch(`/api/projects/${projectId}/tasks?limit=10`, {
         credentials: 'include',
       })
@@ -172,14 +161,12 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
     expect(Number(fin.annual_operation[0].energy_net)).toBeCloseTo(
       -expectedEnergyCost, 0,
     )
-    session.assertNoErrors([
-      { method: 'GET', path: `/api/projects/${pid}/finance-overrides`, status: 404 },
-      { method: 'PUT', path: `/api/projects/${pid}/finance-overrides`, status: 400 },
-    ])
+    session.assertNoErrors()
     await context.close()
     await api.close()
   })
-  test('手工编辑不完整的合法 JSON 不崩溃：保留原文、提示、修正后编辑并保存', async ({ browser }) => {
+
+  test('财务页手工编辑非法 YAML/JSON 不崩溃：保留原文、提示并修复后正常登记与保存覆盖', async ({ browser }) => {
     const username = uniqueName('issue01-partial')
     const password = strongPassword('Init')
     const profileId = uniqueName('issue01-bound')
@@ -194,86 +181,104 @@ test.describe('ISSUE-01 月份日曲线财务页面与真实计费', () => {
     const session = await createSession(page, username, password)
     await page.goto(`${APP}/projects/${pid}/finance`)
 
-    // A syntactically valid JSON document can be incomplete while typed by a
-    // human. Never convert a null price into an empty catalogue or clobber it.
     const profileDoc = page.locator('#finance-profile-doc')
-    const partialProfile = JSON.stringify({
-      schema: 'ies.finance-profile',
-      schema_version: '1.0.0',
-      energy_prices: { grid_import: null },
-    })
-    await profileDoc.fill(partialProfile)
-    await expect(page.getByRole('alert').filter({ hasText: /价格 JSON 条目结构不完整/ }))
-      .toBeVisible()
-    await expect(profileDoc).toHaveValue(partialProfile)
-    await expect(page.locator('#profile-price-grid_import-kind')).toHaveCount(0)
-    // FinancePage must remain live and the raw textbox independently editable.
+    const brokenProfile = 'schema: ies.finance-profile\ntax_categories: [unclosed'
+    await profileDoc.fill(brokenProfile)
+    await page.getByRole('button', { name: /^登记$|^Register$/ }).click()
+    await expect(page.getByRole('alert').first()).toBeVisible()
+    await expect(profileDoc).toHaveValue(brokenProfile)
     await expect(page.locator('#finance-overrides-doc')).toBeVisible()
 
+    // 修复后以粘贴 JSON 兼容形态登记合法 1.8.0 画像
     const newProfileId = uniqueName('issue01-repaired-profile')
-    await profileDoc.fill(JSON.stringify(financeProfile(newProfileId)))
-    const profileKind = page.locator('#profile-price-grid_import-kind')
-    await expect(profileKind).toHaveValue('constant')
-    await profileKind.selectOption('monthly_daily')
-    await page.locator('#profile-price-grid_import-month-1').fill('synthetic-day-ref')
-    await page.getByRole('button', { name: /全部月份引用一月曲线/ }).first().click()
-    await expect(page.locator('#profile-price-grid_import-month-12')).toHaveValue('synthetic-day-ref')
+    await profileDoc.fill(JSON.stringify(financeProfile(newProfileId), null, 2))
     await page.getByRole('button', { name: /^登记$|^Register$/ }).click()
     await expect(page.getByText(/登记成功|Registered and added/i)).toBeVisible()
 
-    // Existing project Overrides can likewise be temporarily set to null
-    // without crashing or replacing the invalid raw text with defaults.
+    // Overrides 输入非法文本不崩溃且保留原文，修复后成功保存
     const overridesDoc = page.locator('#finance-overrides-doc')
-    const current = JSON.parse(await overridesDoc.inputValue())
-    const nullDraft = JSON.stringify({
-      ...current,
-      energy_prices: { grid_import: null },
-    })
-    await overridesDoc.fill(nullDraft)
-    await expect(page.getByRole('alert').filter({ hasText: /价格 JSON 条目结构不完整/ }))
-      .toBeVisible()
-    await expect(overridesDoc).toHaveValue(nullDraft)
-    await expect(page.locator('#overrides-price-grid_import-kind')).toHaveCount(0)
+    const brokenOverrides = 'profile_ref: [broken'
+    await overridesDoc.fill(brokenOverrides)
+    await page.getByRole('button', { name: /保存覆盖|Save overrides/i }).click()
+    await expect(page.getByRole('alert').first()).toBeVisible()
+    await expect(overridesDoc).toHaveValue(brokenOverrides)
 
-    const nestedDraft = JSON.stringify({
-      ...current,
-      energy_prices: { grid_import: { kind: 'monthly_daily', months: { '1': null } } },
-    })
-    await overridesDoc.fill(nestedDraft)
-    await expect(page.getByRole('alert').filter({ hasText: /价格 JSON 条目结构不完整/ }))
-      .toBeVisible()
-    await expect(overridesDoc).toHaveValue(nestedDraft)
-
-    // Repair by typing a valid document, resume structured editing, and use
-    // the original API save/readback path. No model or synthetic GUI mock.
-    await overridesDoc.fill(JSON.stringify({
-      ...current,
-      energy_prices: {
-        grid_import: {
-          kind: 'constant',
-          value: { value: '0.55', unit: 'CNY/kWh' },
-        },
-      },
-    }))
-    const overrideKind = page.locator('#overrides-price-grid_import-kind')
-    await expect(overrideKind).toHaveValue('constant')
-    await overrideKind.selectOption('monthly_daily')
-    await page.locator('#overrides-price-grid_import-month-1').fill('synthetic-day-ref')
-    await page.getByRole('region', { name: '项目月份日价格配置' }).getByRole('button', { name: /全部月份引用一月曲线/ }).click()
-    const put = page.waitForResponse(r =>
+    const validOverridesYaml = [
+      'schema: ies.finance-overrides',
+      'schema_version: "1.0.0"',
+      'profile_ref:',
+      `  id: ${profileId}`,
+      'income_tax:',
+      '  rate:',
+      '    value: "0.15"',
+      '    unit: "1"',
+    ].join('\n')
+    await overridesDoc.fill(validOverridesYaml)
+    const put = page.waitForResponse((r) =>
       r.url().includes(`/projects/${pid}/finance-overrides`) && r.request().method() === 'PUT')
     await page.getByRole('button', { name: /保存覆盖|Save overrides/i }).click()
     expect((await put).status()).toBe(200)
     await page.reload()
-    await expect(page.locator('#overrides-price-grid_import-kind')).toHaveValue('monthly_daily')
-    await expect(page.locator('#overrides-price-grid_import-month-12')).toHaveValue('synthetic-day-ref')
-    const saved = JSON.parse(await page.locator('#finance-overrides-doc').inputValue())
-    expect(saved.energy_prices.grid_import.kind).toBe('monthly_daily')
-    expect(Object.keys(saved.energy_prices.grid_import.months)).toHaveLength(12)
+    await expect(page.locator('#finance-overrides-doc')).toHaveValue(/0\.15/)
 
-    session.assertNoErrors()
+    // 建模页设备经济参数：
+    // 1) 未保存输入在切换 EN/中文界面语言后仍保留原文与 dirty 可保存态；
+    // 2) 省略 max_capacity_charge.tax_category（契约允许继承端口科目）的合法 YAML 可正常切回表单；
+    // 3) 合法 YAML 语法但结构未完成时切回表单不崩溃、保留原文并给出提示。
+    await page.goto(`${APP}/projects/${pid}/model`)
+    await page.getByText('grid1', { exact: true }).first().click()
+    await page.locator('#mp-device-sidebar-tab-economics').click()
+    const priceInput = page.locator('#mp-tariff-const-val-electricity_import')
+    await expect(priceInput).toBeVisible()
+    await priceInput.fill('0.88')
+    await expect(page.locator('#mp-econ-save')).toBeEnabled()
+    await page.getByRole('button', { name: '语言', exact: true }).click()
+    await expect(priceInput).toHaveValue('0.88')
+    await expect(page.locator('#mp-econ-save')).toBeEnabled()
+    await page.getByRole('button', { name: 'Language', exact: true }).click()
+    await expect(priceInput).toHaveValue('0.88')
+
+    await page.getByTestId('mp-econ-mode-yaml').click()
+    const omittedMccCatYaml = [
+      'energy_tariffs:',
+      '  electricity_import:',
+      '    direction: purchase',
+      '    tax_category: op_elec',
+      '    pricing:',
+      '      kind: constant',
+      '      value: { value: "0.7", unit: CNY/kWh }',
+      '    max_capacity_charge:',
+      '      rate: { value: "30", unit: CNY/kW }',
+    ].join('\n')
+    await page.locator('#mp-econ-yaml').fill(omittedMccCatYaml)
+    await page.getByTestId('mp-econ-mode-form').click()
+    await expect(page.locator('#mp-tariff-mcc-rate-electricity_import')).toHaveValue('30')
+    await expect(page.locator('#mp-tariff-mcc-cat-electricity_import')).toHaveValue('')
+
+    await page.getByTestId('mp-econ-mode-yaml').click()
+    const incompleteYaml = 'energy_tariffs:\n  electricity_import:\n    direction: purchase\n'
+    await page.locator('#mp-econ-yaml').fill(incompleteYaml)
+    await page.getByTestId('mp-econ-mode-form').click()
+    await expect(page.getByTestId('mp-device-economics').getByRole('alert')).toBeVisible()
+    await expect(page.locator('#mp-econ-yaml')).toBeVisible()
+    await expect(page.locator('#mp-econ-yaml')).toHaveValue(incompleteYaml)
+
+    // 4) 非法结构 YAML（如 construction: 1000）不得被误判为空配置并静默清空为 null
+    await page.getByText('hp1', { exact: true }).first().click()
+    await page.getByTestId('mp-econ-mode-yaml').click()
+    await page.locator('#mp-econ-yaml').fill('construction: 1000\n')
+    const badPut = page.waitForResponse((r) =>
+      r.url().includes(`/projects/${pid}/draft`) && r.request().method() === 'PUT')
+    await page.locator('#mp-econ-save').click()
+    const badResp = await badPut
+    const sentPayload = JSON.parse(badResp.request().postData() ?? '{}')
+    const hpCmd = (sentPayload.commands ?? []).find((c: { type?: string }) => c.type === 'model.upsert_device')
+    expect(hpCmd?.payload?.economics).toEqual({ construction: 1000 })
+
+    session.assertNoErrors([
+      { method: 'GET', path: `/api/projects/${pid}/finance-overrides`, status: 404 },
+    ])
     await context.close()
     await api.close()
   })
-
 })

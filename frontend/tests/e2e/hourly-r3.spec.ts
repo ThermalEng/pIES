@@ -17,7 +17,6 @@ const EVALUATION = {
   operation_years: 1,
   discount_rate: 0.08,
   construction_payments: [{ t: 0, ratio: 1 }],
-  maintenance_expenses: [],
 }
 
 test.describe('R3: 曲线读取失败可见', () => {
@@ -35,6 +34,9 @@ test.describe('R3: 曲线读取失败可见', () => {
       requestJson, apiCtx.request, userToken, uniqueName('R3失败项目'), uniqueName('r3-tariff'),
     )
     const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
+    const hp1Economics = (view0.draft.content.model.devices as Array<{ name: string; economics?: unknown }>)
+      .find((d) => d.name === 'hp1')?.economics
+    expect(hp1Economics).toBeTruthy()
     const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
       expected_revision: view0.draft.revision,
       commands: [{
@@ -42,6 +44,7 @@ test.describe('R3: 曲线读取失败可见', () => {
         payload: {
           name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
           params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
+          economics: hp1Economics,
         },
       }, {
         id: 'st-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
@@ -49,36 +52,13 @@ test.describe('R3: 曲线读取失败可见', () => {
           name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
           to_device: 'hp2', to_port: 'electricity_in',
         },
-      }, {
-        id: 'st-finbind2', unit: 'assembly', type: 'assembly.set_finance_binding',
-        payload: {
-          instances: {
-            grid1: { type: 'none' },
-            load1: { type: 'none' },
-            heatload: { type: 'none' },
-            hp1: {
-              type: 'costed', finance_type: 'heat_pump_system',
-              drivers: {
-                heat_kw: { property: 'rated_heat_kw' },
-                consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-              },
-            },
-            hp2: {
-              type: 'costed', finance_type: 'heat_pump_system',
-              drivers: {
-                heat_kw: { property: 'rated_heat_kw' },
-                consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-              },
-            },
-          },
-        },
       }],
     }, userToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'hp1__upfront_capex + hp2__upfront_capex + 1 year * hp1__annual_fixed_om + 1 year * hp2__annual_fixed_om',
+          expression: 'hp1__construction + hp2__construction + hp1__maintenance + hp2__maintenance',
         },
         variables: {
           hp1_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW' },
@@ -205,6 +185,9 @@ test.describe('R3: 曲线读取失败可见', () => {
       requestJson, apiCtx.request, userToken, uniqueName('R3慢曲线项目'), uniqueName('r3slow-tariff'),
     )
     const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
+    const hp1Economics = (view0.draft.content.model.devices as Array<{ name: string; economics?: unknown }>)
+      .find((d) => d.name === 'hp1')?.economics
+    expect(hp1Economics).toBeTruthy()
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
       expected_revision: view0.draft.revision,
       commands: [{
@@ -212,6 +195,7 @@ test.describe('R3: 曲线读取失败可见', () => {
         payload: {
           name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
           params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
+          economics: hp1Economics,
         },
       }, {
         id: 'st-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
@@ -219,36 +203,13 @@ test.describe('R3: 曲线读取失败可见', () => {
           name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
           to_device: 'hp2', to_port: 'electricity_in',
         },
-      }, {
-        id: 'st-finbind2', unit: 'assembly', type: 'assembly.set_finance_binding',
-        payload: {
-          instances: {
-            grid1: { type: 'none' },
-            load1: { type: 'none' },
-            heatload: { type: 'none' },
-            hp1: {
-              type: 'costed', finance_type: 'heat_pump_system',
-              drivers: {
-                heat_kw: { property: 'rated_heat_kw' },
-                consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-              },
-            },
-            hp2: {
-              type: 'costed', finance_type: 'heat_pump_system',
-              drivers: {
-                heat_kw: { property: 'rated_heat_kw' },
-                consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-              },
-            },
-          },
-        },
       }],
     }, userToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'hp1__upfront_capex + hp2__upfront_capex + 1 year * hp1__annual_fixed_om + 1 year * hp2__annual_fixed_om',
+          expression: 'hp1__construction + hp2__construction + hp1__maintenance + hp2__maintenance',
         },
         variables: {
           hp1_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW' },
@@ -398,7 +359,6 @@ test.describe('R3: 曲线读取失败可见', () => {
     await page.locator('#task-operation-years').fill('2')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
     await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
     await submitBtn.click({ timeout: 30_000 })

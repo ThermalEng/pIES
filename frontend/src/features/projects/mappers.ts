@@ -8,6 +8,8 @@
  */
 
 import type {
+  DatasetUsageRef,
+  DraftDatasetUsage,
   Project,
   ProjectCloneInput,
   ProjectCreateInput,
@@ -15,6 +17,7 @@ import type {
   ProjectListParams,
 } from '../../types'
 import type {
+  DraftContentDeviceDto,
   DraftViewDto,
   ProjectCloneRequestDto,
   ProjectCreateRequestDto,
@@ -58,10 +61,66 @@ export function projectFromView(body: ProjectViewResponseDto): Project {
   return out
 }
 
+/**
+ * 从草稿模型设备收集全部显式数据集与价格序列引用（支持一份数据被多台设备/端口复用）。
+ */
+export function collectDraftDatasetUsage(
+  devices: readonly DraftContentDeviceDto[] | null | undefined,
+): DraftDatasetUsage {
+  const byVersionId: Record<number, DatasetUsageRef[]> = {}
+  const byPriceOid: Record<string, DatasetUsageRef[]> = {}
+  const seenVersionKeys = new Set<string>()
+  const seenPriceKeys = new Set<string>()
+
+  for (const device of devices ?? []) {
+    const devName = device?.name
+    if (!devName) continue
+
+    const params = device.params
+    if (params && typeof params === 'object') {
+      for (const [iface, raw] of Object.entries(params)) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+        const vid = (raw as Record<string, unknown>).dataset_version_id
+        if (typeof vid === 'number' && Number.isInteger(vid)) {
+          const dedupeKey = `${vid}:${devName}.${iface}`
+          if (!seenVersionKeys.has(dedupeKey)) {
+            seenVersionKeys.add(dedupeKey)
+            ;(byVersionId[vid] ??= []).push({ device: devName, target: iface, kind: 'device' })
+          }
+        }
+      }
+    }
+
+    const tariffs = device.economics?.energy_tariffs
+    if (tariffs && typeof tariffs === 'object') {
+      for (const [port, tariff] of Object.entries(tariffs)) {
+        const pricing = tariff?.pricing
+        if (!pricing || typeof pricing !== 'object') continue
+        const refs: string[] = []
+        if (pricing.kind === 'time_series' && typeof pricing.ref === 'string' && pricing.ref) {
+          refs.push(pricing.ref)
+        } else if (pricing.kind === 'monthly_daily' && pricing.months && typeof pricing.months === 'object') {
+          for (const entry of Object.values(pricing.months)) {
+            if (entry && typeof entry.ref === 'string' && entry.ref) refs.push(entry.ref)
+          }
+        }
+        for (const oid of refs) {
+          const dedupeKey = `${oid}:${devName}.${port}`
+          if (!seenPriceKeys.has(dedupeKey)) {
+            seenPriceKeys.add(dedupeKey)
+            ;(byPriceOid[oid] ??= []).push({ device: devName, target: port, kind: 'price' })
+          }
+        }
+      }
+    }
+  }
+  return { byVersionId, byPriceOid }
+}
+
 /** 视图草稿 → 前端 ProjectDraft。 */
 export function draftFromView(draft: DraftViewDto): ProjectDraft {
-  const bindings = draft.content?.dataset_bindings ?? undefined
   const working = draft.content?.task_working_inputs ?? undefined
+  const datasetUsage = collectDraftDatasetUsage(draft.content?.model?.devices)
   return {
     id: draft.id,
     project_id: draft.project_id,
@@ -71,7 +130,7 @@ export function draftFromView(draft: DraftViewDto): ProjectDraft {
     updated_by: draft.updated_by,
     updated_at: draft.updated_at,
     created_at: draft.created_at,
-    dataset_bindings: bindings,
+    dataset_usage: datasetUsage,
     task_working_inputs: working,
     system_equations: draft.content.system_equations,
     outputs: draft.content.outputs,

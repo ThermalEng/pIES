@@ -62,7 +62,7 @@ docker compose -p pies-ext-dev --profile e2e run --rm --build --no-deps e2e \
 24h `data_repeat` 基线: 偶数步 30 kW / 奇数步 50 kW, `device_id:
 ies.device.electric_load`)的公开消费链: 数据页真实 GUI 上传(真实文件 +
 质量报告“已通过校验”) → 公开草稿命令声明预定义槽来源(`{mode:
-data_repeat, dataset_version_id}`)并 `dataset.bind` 同一版本 → 公开任务
+data_repeat, dataset_version_id}`) → 公开任务
 API 提交 → 真实 io/compute Worker 求解 → 逐时/年累计与封存评价对账(手算
 关键值: 年负荷 350,400 kWh; 电网购入 425,485.714… kWh; 封存
 `energy_net` −297,840.0 CNY) → 结果页真实 GUI(结果摘要含上传数据集版本、

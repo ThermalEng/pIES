@@ -19,7 +19,6 @@ const EVALUATION = {
   operation_years: 1,
   discount_rate: 0.08,
   construction_payments: [{ t: 0, ratio: 1 }],
-  maintenance_expenses: [],
 }
 
 test.describe('S3-B: 应用方案写回与派生', () => {
@@ -43,6 +42,32 @@ test.describe('S3-B: 应用方案写回与派生', () => {
         payload: {
           name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
           params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
+          economics: {
+            construction: [
+              {
+                id: 'heat_pump_unit',
+                tax_category: 'cap_equip',
+                linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
+              },
+            ],
+            maintenance: [
+              {
+                id: 'annual_om',
+                kind: 'annual_constant',
+                tax_category: 'op_maint',
+                property: 'rated_heat_kw',
+                unit_cost: { value: '28', unit: 'CNY/kW/a' },
+              },
+              {
+                id: 'running_om',
+                kind: 'interface_flow',
+                tax_category: 'op_maint',
+                interface: 'electricity_in',
+                aggregation: 'integrate_positive',
+                unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+              },
+            ],
+          },
         },
       }, {
         id: 's3b-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
@@ -50,38 +75,13 @@ test.describe('S3-B: 应用方案写回与派生', () => {
           name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
           to_device: 'hp2', to_port: 'electricity_in',
         },
-      }, {
-        id: 's3b-finbind2', unit: 'assembly', type: 'assembly.set_finance_binding',
-        payload: {
-          instances: {
-            grid1: { type: 'none' },
-            load1: { type: 'none' },
-            heatload: { type: 'none' },
-            hp1: {
-              type: 'costed',
-              finance_type: 'heat_pump_system',
-              drivers: {
-                heat_kw: { property: 'rated_heat_kw' },
-                consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-              },
-            },
-            hp2: {
-              type: 'costed',
-              finance_type: 'heat_pump_system',
-              drivers: {
-                heat_kw: { property: 'rated_heat_kw' },
-                consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-              },
-            },
-          },
-        },
       }],
     }, token)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'hp1__upfront_capex + hp2__upfront_capex + 1 year * hp1__annual_fixed_om + 1 year * hp2__annual_fixed_om',
+          expression: 'hp1__construction + hp2__construction + hp1__maintenance__annual_om + hp2__maintenance__annual_om',
         },
         variables: {
           hp1_cap: { device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW' },

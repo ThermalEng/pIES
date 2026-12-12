@@ -1,77 +1,74 @@
 # Calculation Configuration
 
-The calculation configuration pages (**Finance**, **Cost & tariff bindings**, **Planning config**, and **Calc Config**) together specify economic rules, optimization objectives, constraints, and solver options. Every save generates an immutable revision so subsequent task submissions remain precisely traceable.
+The calculation configuration pages—**Finance**, **Planning config**, and **Calc Config**—specify regional generic tax rules, optimization objectives and constraints, and solver plugin options (device construction costs, maintenance costs, port energy tariffs, and max-capacity charges live directly inside the device inspector in [System Modeling](system-modeling.md#device-bound-economic-configuration-economics)). Every save generates an immutable revision so subsequent task submissions remain precisely traceable.
 
 ---
 
-## 1. Configure Project Finance
+## 1. Configure Regional Generic Finance (YAML Editor)
 
-Open **Finance** in the workbench to manage regional finance baselines (profiles), project overrides, and the merged **Current Effective (read-only)** snapshot:
+Open **Finance** in the workbench to manage reusable regional tax baselines (`FinanceProfile`), project-level sparse overrides (`FinanceOverrides`), and the read-only merged snapshot (`EffectiveFinanceConfig`). Both text editors and the read-only effective snapshot use **YAML** (the parser also accepts pasted JSON directly); see the [Finance YAML Contract](../../developer-guide/en-US/formats/finance-yaml.md) for full field schemas:
 
-1. **Select or register a profile**: Choose from registered profiles and click **Reference / switch**; or paste a complete document conforming to the [Finance YAML Contract](../../developer-guide/en-US/formats/finance-yaml.md) into **Profile JSON document**, add or edit demand charges in the structured section below as needed, click **Register**, and reference it on the project.
-2. **Project overrides (optional)**: To fine-tune device unit prices, energy tariffs, or demand rates for the current project, enter a sparse overrides document under **Project overrides** or adjust items in the structured section and click **Save overrides**. Click **Clear overrides** to revert to the bare profile merge.
-3. **Inspect effective finance config**: Review the merged equipment costs, energy tariffs, demand charges, and tax parameters in the read-only view. *(Note: After modifying finance configuration, revisit and re-save **Planning config** below so planning validation reflects the updated bindings.)*
+1. **Select or register a regional generic profile (`ies.finance-profile@1.0.0`)**:
+   - Choose a registered profile and click **Reference / switch**, or author/paste a regional generic YAML document, click **Register**, and reference it on the project.
+   - Regional profiles carry **pure cross-project tax and accounting policy only**: they contain **no** device unit-cost or energy-tariff catalogs and **forbid** referencing project-specific device instances, system equation blocks, or construction unit IDs. Key sections are:
+     - `profile`: Stable `id`, `region` label, `currency`, `base_year`, and `price_basis` (`tax_inclusive` or `tax_exclusive`, which applies consistently to all device prices in System Modeling);
+     - `tax_categories`: **Standard tax & depreciation dictionary** bridging device `economics` to regional tax rules, split by `kind`:
+       - `operating` (for `existing` `energy_tariffs` / `max_capacity_charge`, `new` expensed `maintenance`, and `cash_movements`): declares `display_name`, `vat_rate`, `deductible_ratio`, `credit_pool`, and `cit_included`;
+       - `capital` (for `new` `construction[]`, capitalized `annual_series` overhauls, and global `assets`): declares `display_name`, `vat_rate`, `deductible_ratio`, `credit_pool`, and `depreciation` (`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`);
+       - `credit_pool` must be `null` **if and only if** `vat_rate` is exactly `"0"`; any category with `vat_rate > 0` must point to a declared `credit_pools` ID (use `deductible_ratio: {value: "0", unit: "1"}` for non-creditable VAT invoices).
+     - `credit_pools`: Shared VAT credit pools (`opening_credit`, `receivable_policy: end_receivable`, `refunds`);
+     - `surtaxes`: Derived surtaxes (e.g., urban maintenance tax, education surcharge), choosing strictly one of `base_pool` or `base_from` (mutually exclusive) within an acyclic DAG;
+     - `income_tax`: Corporate income tax rules (`enabled`, `rate`, `loss_carryforward_years`, `opening_losses`). **Straight-line book depreciation and terminal salvage recovery are strictly independent of `income_tax.enabled`**: disabling CIT skips depreciation tax deductions and sets CIT to `0` without changing ending book values or automatic terminal salvage inflows;
+     - `net_cashflows` (optional): Regional after-tax net cash items (`{}` when unused).
+2. **Project finance overrides (`ies.finance-overrides@1.0.0`, optional)**:
+   - Standard projects inherit the regional profile with zero overrides (an empty override document with `schema`, `schema_version`, and `profile_ref`).
+   - Use the **Project overrides** YAML editor when a project needs local surtax tiers (e.g., 5% instead of 7%), opening VAT credit balances, custom project-specific `tax_categories` (such as an 8-year overhaul class), or project-wide cash-flow formulas referencing specific device instances (`amounts`, `cash_movements`, `assets`, `net_cashflows`, e.g., power-scaled working capital or incremental existing-asset O&M—see [Named Amounts, Payments, and Assets](../../developer-guide/en-US/formats/finance-relations.md)). Click **Clear overrides** to revert to the bare profile merge.
+   - Overrides cannot change `currency`, `base_year`, or `price_basis`, delete profile categories, or change an existing category's `kind`.
+3. **Inspect read-only effective finance config (`ies.effective-finance-config@1.0.0`)**:
+   - Inspect the merged snapshot in read-only YAML. After modifying the profile or overrides, review and re-save **Planning config** and verify device `tax_category` references in **System Modeling**.
 
-### Annual Expenses, Renewal Depreciation, and Net Recoveries
-
-The complete finance document directly configures the following project-level economic relations without requiring separate specialized forms:
-
-- **Recurring fixed O&M (`annual_fixed_om`)**: Annual fixed fees (e.g., `CNY/a`) and capacity-scaled annual fees; usage-dependent variable O&M is configured separately under `period_variable_om`.
-- **Renewal depreciation and expense deduction**: Overhaul or renewal outlays are entered in the maintenance list when submitting a task. To capitalize and depreciate them, reference either the initial construction cost or a specific evaluation year's maintenance item ordinal via `base_from` inside the income tax rule's `depreciation` section (`first_year` is the operating year index starting from commissioning, distinct from the evaluation year used by maintenance payments; capitalized items are not simultaneously deducted as current-period expenses).
-- **End-of-horizon salvage or extra net cash flows (`net_cashflows`)**: Explicitly declare the timing, inflow/outflow direction, and fixed amount or source ratio (tax residual book value never turns into cash recovery automatically).
-- **Optional construction and cost occurrence conditions**: For fixed costs triggered only when a specific construction unit is built, explicitly associate the construction unit under `cost_occurrence` in assembly (see [Cost Occurrence Conditions](../../developer-guide/en-US/formats/assembly-yaml.md#cost-occurrence-conditions)).
-- **Named cost items and amount constraints**: To split distinct tax rates on the same scale, define custom payment schedules, or manage asset pools, use the `items`, `amounts`, `cash_movements`, and `assets` sections of the finance document (see [Named Amounts, Payments, and Assets](../../developer-guide/en-US/formats/finance-relations.md)), and enforce budget or amount limits via `amount_relation` in the full YAML of **Planning config** (see [Amount Reference Constraints](../../developer-guide/en-US/formats/assembly-yaml.md#amount-reference-constraints)).
-
-### Configuring Monthly Daily Price Curves
-
-Use this workflow when each calendar month applies a representative daily price profile (if prices vary across years, use a full-horizon price series instead):
-
-1. Upload one complete day's price CSV on the **Data** page and copy its **Price object ID** (see [Price Series Files](data-preparation.md#price-series-files)).
-2. Under **Finance** (in a profile or project overrides), locate the target energy price entry and switch its price source to monthly daily curves.
-3. Set the sampling resolution and price unit, then fill in the **Price object ID** for months 1–12 (you can fill January first, click the batch-fill button to copy January across all months, and then replace individual months).
-4. Register the profile or save overrides, verify the updated effective finance snapshot, and re-save **Planning config**.
+*(Tip: Energy time-series tariffs, monthly daily curves, and monthly tiered schedules are configured directly on `existing` devices in **System Modeling**; routine and periodic overhaul maintenance costs are configured directly on `new` devices in **System Modeling**.)*
 
 ---
 
-## 2. Cost & Tariff Bindings
+## 2. Planning Configuration and System Technical Equations
 
-On the **Cost & tariff bindings** page, associate device instances with financial categories and energy prices (saved into the current assembly draft):
-
-1. **Instance cost assignments**: For every device instance on the canvas, explicitly choose **No device cost (type: none)** or **Costed instance (type: costed)**. For `costed` instances, select the `finance_type` and map every required `driver` to a technical property or interface of that instance (time-series interfaces require selecting `integrate_positive` or `sum_positive` aggregation). *(A costless pure metering node can still carry energy and demand bindings below.)*
-2. **Energy tariff meters (optional)**: Add tariff bindings as needed by specifying a unique binding ID, registered price entry (buy/sell accounting direction comes from the price entry rather than the port's physical direction label), meter instance, unidirectional time-series interface, and aggregation mode. Leave empty when no energy tariff billing applies.
-3. **Monthly peak demand meter bindings (optional)**: Specify a unique demand binding ID and bind a demand charge, metered device instance, and outbound electricity power interface. When left empty, no demand bills are generated.
-4. Click **Save cost, energy & demand bindings**. Saving the draft records the bindings only; authoritative reference, unit, and completeness checks run on the **Validation** page.
-
----
-
-## 3. Planning Configuration and System Technical Equations
-
-1. **Objective**: Select **Minimize** or **Maximize** and enter the objective expression. To optimize after-tax net present value, select **Maximize** and enter `system.after_tax_npv`.
+1. **Objective**: Select **Maximize** or **Minimize** and enter the objective expression. To optimize full-lifecycle after-tax net present value, select **Maximize** and enter the reserved whole-objective expression `system.after_tax_npv`. Ordinary scalar financial objectives may reference device-bound financial identifiers (`<instance_id>__construction`, `<instance_id>__construction__<item_id>`, `<instance_id>__maintenance`, `<instance_id>__maintenance__<item_id>`, `<instance_id>__<interface_id>__energy_purchase` / `energy_sale` / `max_capacity_charge`; see [Financial Component Identifiers in Planning Expressions](../../developer-guide/en-US/formats/assembly-yaml.md#financial-component-identifiers-in-planning-expressions)) or named amounts.
 2. **Device decision variables and bounds**: Add capacity or technical parameters to optimize by specifying a unique variable name, device instance reference, technical parameter, and optional decimal lower/upper bounds (leaving a bound blank imposes no project bound on that side without silently inserting zero or a default).
-3. **Named constraints and step relations**: Add economic or technical constraints as needed. To author cross-instance step-level port constraints (`step_relation`) or budget/amount constraints (`amount_relation`), switch to **Full YAML document** (see [Step Technical Constraints](../../developer-guide/en-US/formats/assembly-yaml.md#step-technical-constraints)); valid fields not expanded in the form are preserved automatically.
-4. **System technical equations (optional)**: To declare cross-device energy allocation, source accounts, or auxiliary system output series, edit `system_equations` and `outputs` in **System technical equations** and save to the draft (see [Network Boundaries and System Equations](../../developer-guide/en-US/formats/network-relations.md)).
-5. Click **Save planning config** to generate a new revision.
+3. **Optional construction units (`construction_units`)**: Continuous sizing from `0` with no fixed entry fee needs no construction unit. When a `new` device has `fixed > 0` or a positive minimum build threshold ($\{0\} \cup [L, U]$), declare `construction_units` (`mode: optional` or `mandatory`) in the full YAML; an unbuilt (`z = 0`) `optional` device automatically zeros all its `construction[]` and `maintenance[]` fees and must deliver zero flow on all connected external ports (see [Construction Activation Target Semantics](../../developer-guide/en-US/formats/assembly-yaml.md#construction-activation-target-semantics)).
+4. **Named constraints, step relations, and amount relations**: Add economic or technical constraints as needed. To author cross-instance step-level port constraints (`step_relation`) or budget/amount constraints (`amount_relation`), switch to **Full YAML document** (see [Step Technical Constraints](../../developer-guide/en-US/formats/assembly-yaml.md#step-technical-constraints) and [Amount Reference Constraints](../../developer-guide/en-US/formats/assembly-yaml.md#amount-reference-constraints)); valid fields not expanded in the form are preserved automatically.
+5. **System technical equations (optional)**: To declare cross-device energy allocation, source accounts, or auxiliary system output series, edit `system_equations` and `outputs` in **System technical equations** and save to the draft (see [Network Boundaries and System Equations](../../developer-guide/en-US/formats/network-relations.md)).
+6. Click **Save planning config** to generate a new revision.
 
 With the official generator, positive/negative VAT and income-tax splits do not require artificial capacity limits. Technical relations and other financial constraints still need their necessary bounds. A time-limited task with a feasible plan can be viewed and evaluated, but feasibility does not prove the chosen capacity is optimal; an uncertified bound or Gap is shown as `—`.
 
 ---
 
-## 4. Calculation Config (13-Field Contract, Stage Plugin Catalog & Parallel Evaluators)
+## 3. Calculation Config (13-Field Contract, Stage Plugin Catalog & Parallel Evaluators)
 
-Open **Calc Config** to configure solver execution options for the run (**this page does not contain evaluation years or discount rate**, which are confirmed at task submission). `1.2.0` uses the **13 required top-level fields** of the unidirectional pipeline contract (removing legacy `convergence` and introducing slotted `options` plus parallel `evaluators[]`):
+Open **Calc Config** to configure solver execution options for the run (**this page does not contain evaluation years or discount rate**, which are confirmed at task submission). Calculation Config uses the **13 required top-level fields** of the unidirectional pipeline contract (including slotted `options` and parallel `evaluators[]`):
 
-### Stage Plugin Catalog and Form Composer
+### Form Editor and Full YAML Document Dual Views
 
-The top panel loads `/api/ecosystem/stage-catalog`, uniformly listing ready algorithm plugins installed and enabled for the current account (official suite plugins and third-party plugins are treated with full parity):
+The top of **Calc Config** provides a segmented toggle between **Form editor** and **Full YAML document** (matching **Planning config**; YAML 1.2 natively accepts pasted JSON, removing duplicated raw advanced fields below the form):
 
-- **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
-- **Object and array parameters**: Edit these in the corresponding JSON field; hover over (or focus/click) any annotated parameter path or field label (marked with a subtle dotted underline) to open its two-layer engineering guidance popover (formal definition plus practical engineering impact).
-- **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
-- **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.0.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
+- **Form editor**: The first card configures core parameters (`mode`, `precision`, `time_limit_seconds`, `seed`, and `outputs` checkboxes); the second card loads `/api/ecosystem/stage-catalog`, uniformly listing ready algorithm plugins installed and enabled for the current account (official suite plugins and third-party plugins are treated with full parity):
+  - **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
+  - **Object and array parameters**: Click **Edit in JSON** to open a two-way synced inline editor in place, or **View in YAML document** to inspect/edit the full YAML; hover over (or focus/click) any annotated parameter path or field label (marked with a subtle dotted underline) to open its two-layer engineering guidance popover.
+  - **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
+  - **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.1.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
+- **Full YAML document**: Edit the complete 13-field CalculationConfig directly (including custom `outputs`, unlisted plugin refs, or raw `options`), syncing bidirectionally with Form editor and supporting direct save.
 
-### Official Core & Replaceable Sample Plugins
+### `1.8.0` Official Baseline & Replaceable Sample Plugins
 
-Alongside the four official baseline plugins installed offline on first cold start (`ies.predictor.naive@1.0.0`, `ies.generator.highs_milp@1.1.0`, `ies.solver.highs@1.16.1`, `ies.evaluator.finance@1.0.0`), you can install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
+The four official `1.8.0` baseline plugins installed offline on first cold start are:
+
+- `ies.predictor.naive@1.0.0` (pre-solve predictor);
+- `ies.generator.highs_milp@1.2.0` (MILP bundle generator supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
+- `ies.solver.highs@1.16.1` (HiGHS mathematical solver);
+- `ies.evaluator.finance@1.1.0` (primary financial evaluator matching generator accounting with hand-calculation parity).
+
+You can also install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 
 - `ies.predictor.seasonal_joint` (`predictor`): Joint multi-target seasonal moving-average forecasting;
 - `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.16.1`);
@@ -90,6 +87,6 @@ Alongside the four official baseline plugins installed offline on first cold sta
 | Evaluators (`evaluators`) | JSON array (may be `[]`) of `{evaluator, parameters}` entries executed in parallel (at most 1 primary `ies.financial-evaluation@1.0.0` evaluator; generic report evaluators unlimited) |
 | Slotted options (`options`) | Optional JSON object partitioned by stage slot (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`) |
 
-Click **Save calculation config** when finished; the page displays the latest revision (e.g., `v1`). If a version conflict (`409`) occurs because another session saved first, the page preserves your current edits so you can choose **Reload latest config** or adjust and retry. Until Calculation Config is saved, project validation reports a blocking diagnostic and task submission remains disabled.
+Click **Save calculation config** when finished; the page displays the latest revision (e.g., `v1`). Until Calculation Config is saved, project validation reports a blocking diagnostic and task submission remains disabled.
 
 Next: [Validation and Tasks](validation-and-tasks.md).

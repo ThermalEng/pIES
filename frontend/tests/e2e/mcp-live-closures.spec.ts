@@ -293,7 +293,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(initResp.status()).toBe(200)
       const initJson = await initResp.json()
       expect(initJson.result.serverInfo.name).toBe('pIES')
-      expect(initJson.result.serverInfo.version).toBe('1.7.0')
+      expect(initJson.result.serverInfo.version).toBe('1.8.0')
 
       const notifResp = await mcpRpc(
         request,
@@ -389,8 +389,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         'cooling_load',
       ]
       const devName = (kw: string) => `MCP ${kw}`
-      const slugOf = (label: string) =>
-        label.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[-_]+|[-_]+$/g, '')
 
       const draftCommands: any[] = devKeywords.map((kw) => ({
         id: `live-dev-${kw}`,
@@ -399,7 +397,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         payload: {
           name: devName(kw),
           device_type: specOf(kw).type_id,
-          kind: 'new',
+          kind: kw === 'grid_connection' ? 'existing' : 'new',
           params:
             kw === 'grid_connection'
               ? { max_import_power_kw: 5000 }
@@ -410,6 +408,20 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
                   : kw === 'cooling_load'
                     ? { cool_demand: 20 }
                     : {},
+          ...(kw === 'grid_connection'
+            ? {
+                economics: {
+                  energy_tariffs: {
+                    electricity_import: {
+                      direction: 'purchase',
+                      tax_category: 'op_elec',
+                      aggregation: 'integrate_positive',
+                      pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
+                    },
+                  },
+                },
+              }
+            : {}),
         },
       }))
       draftCommands.push({
@@ -422,6 +434,26 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
           kind: 'new',
           params: { capacity_kwh: 200, rated_power_kw: 100 },
           position: { x: 1, y: 1 },
+          economics: {
+            construction: [
+              {
+                id: 'battery_pack',
+                tax_category: 'cap_equip',
+                linear: [
+                  { property: 'capacity_kwh', unit_cost: { value: '900', unit: 'CNY/kWh' } },
+                ],
+              },
+            ],
+            maintenance: [
+              {
+                id: 'annual_om',
+                kind: 'annual_constant',
+                tax_category: 'op_maint',
+                property: 'capacity_kwh',
+                unit_cost: { value: '18', unit: 'CNY/kWh/a' },
+              },
+            ],
+          },
         },
       })
 
@@ -451,16 +483,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         })
       }
 
-      const finInstances: Record<string, unknown> = { bat1: { type: 'none' } }
-      for (const kw of devKeywords) finInstances[slugOf(devName(kw))] = { type: 'none' }
-
       draftCommands.push(
-        {
-          id: 'live-ds-bind',
-          unit: 'dataset',
-          type: 'dataset.bind',
-          payload: { dataset_id: datasetId, dataset_version_id: datasetVersionId },
-        },
         {
           id: 'live-calc-patch',
           unit: 'config',
@@ -471,18 +494,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
             solver: solverRef,
             time_axis: { resolution: '1h', start: '2026-01-01T00:00:00Z' },
           },
-        },
-        {
-          id: 'live-fin-bind',
-          unit: 'assembly',
-          type: 'assembly.set_finance_binding',
-          payload: { instances: finInstances },
-        },
-        {
-          id: 'live-tariff-bind',
-          unit: 'assembly',
-          type: 'assembly.set_tariff_bindings',
-          payload: { bindings: {} },
         },
       )
 
@@ -503,31 +514,50 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
             currency: 'CNY',
             base_year: 2026,
             price_basis: 'tax_inclusive',
-            cost_method: 'fixed_plus_linear',
           },
-          finance_types: {
-            battery_system: {
-              upfront_capex: {
-                linear: { energy_kwh: { unit_cost: { value: '900', unit: 'CNY/kWh' } } },
-              },
-              annual_fixed_om: {
-                linear: { energy_kwh: { unit_cost: { value: '18', unit: 'CNY/kWh/a' } } },
-              },
-            },
-          },
-          energy_prices: {
-            grid_import: {
-              carrier: 'electricity',
-              direction: 'purchase',
-              kind: 'constant',
-              value: { value: '0.7', unit: 'CNY/kWh' },
-            },
-          },
-          demand_charges: {},
-          taxes: {},
           credit_pools: {},
-          tax_rules: {},
+          tax_categories: {
+            cap_equip: {
+              kind: 'capital',
+              display_name: '设备购置',
+              vat_rate: { value: '0', unit: '1' },
+              deductible_ratio: { value: '1', unit: '1' },
+              credit_pool: null,
+              depreciation: {
+                method: 'straight_line',
+                life_years: 15,
+                residual_ratio: { value: '0', unit: '1' },
+                salvage_recovery: false,
+              },
+            },
+            op_elec: {
+              kind: 'operating',
+              display_name: '电力购售',
+              vat_rate: { value: '0', unit: '1' },
+              deductible_ratio: { value: '1', unit: '1' },
+              credit_pool: null,
+              cit_included: true,
+            },
+            op_maint: {
+              kind: 'operating',
+              display_name: '运维服务',
+              vat_rate: { value: '0', unit: '1' },
+              deductible_ratio: { value: '1', unit: '1' },
+              credit_pool: null,
+              cit_included: true,
+            },
+          },
+          surtaxes: {},
+          income_tax: {
+            enabled: false,
+            rate: { value: '0.25', unit: '1' },
+            loss_carryforward_years: 5,
+            opening_losses: [],
+          },
           net_cashflows: {},
+          amounts: {},
+          cash_movements: {},
+          assets: {},
         },
       })
       expect(regProfRes.isError, JSON.stringify(regProfRes.data)).toBe(false)
@@ -604,7 +634,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         operation_years: 1,
         discount_rate: 0.08,
         construction_payments: [{ t: 0, ratio: 1 }],
-        maintenance_expenses: [],
       }
       const subARes = await mcpCall(request, computeCred.plaintext, 'submit_task', {
         project_id: projectId,

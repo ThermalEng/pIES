@@ -188,13 +188,25 @@ def _resolve_project_inputs(
     return version, load_content_object(db, version.content_object_id)
 
 
-def _bound_dataset_ids(content: dict) -> list[int]:
-    """从项目内容取出绑定的数据集版本 id 清单。"""
-    return [
-        int(binding["dataset_version_id"])
-        for binding in content.get("dataset_bindings", [])
-        if binding.get("dataset_version_id") is not None
-    ]
+def _referenced_snapshot_dataset_ids(
+    db: Session, project_id: int, content: dict,
+) -> list[int]:
+    """从项目内容模型设备提取实际引用的全部数据集版本 ID(设备预定义数据 + 价格序列，去重保序)。"""
+    ids = list(project_domain.referenced_dataset_version_ids(content))
+    seen = set(ids)
+    price_oids = set(project_domain.referenced_price_oids(content))
+    if price_oids:
+        matched_oids: set[str] = set()
+        for ds_id in dataset_domain.list_dataset_ids(db, project_id):
+            for ver in reversed(dataset_domain.list_versions(db, ds_id)):
+                qr = ver.quality_report
+                oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
+                if isinstance(oid, str) and oid in price_oids and oid not in matched_oids:
+                    matched_oids.add(oid)
+                    if ver.id not in seen:
+                        seen.add(ver.id)
+                        ids.append(ver.id)
+    return ids
 
 
 def _derive_random_seed(version_id: int) -> int:
@@ -609,7 +621,7 @@ def _assemble_snapshot(
     random_seed = calc_config.get("seed")
     if not isinstance(random_seed, int) or isinstance(random_seed, bool):
         random_seed = _derive_random_seed(version.id)
-    dataset_ids = _bound_dataset_ids(content)
+    dataset_ids = _referenced_snapshot_dataset_ids(db, project_id, content)
     extensions = dict(content.get("extensions") or {})
     project_model_ids = project_device_type_ids(db, content)
     consumed_local_device_ids: set[str] = set()
@@ -1552,7 +1564,7 @@ def _assembly_gate(
     # 不设 graph_id 兼容键。项目不存在即 404，不编造。
     require_project(db, project_id)
     export_content["name"] = f"project_{project_id}"
-    contents = _dataset_contents_for(db, content)
+    contents = _dataset_contents_for(db, project_id, content)
     # 本项目已保存模型: 按版本内容精确引用一次读取并经构造器/校验器同一次
     # 合并解析; 本地生态设备已在上游 FOR UPDATE 锁后以精确版本注入,
     # 冻结链继续消费闸门结果, 不二次读取当前模型清单。
@@ -1578,28 +1590,31 @@ def _assembly_gate(
 
 
 def _dataset_contents_for(
-    db: Session, content: dict,
+    db: Session, project_id: int, content: dict,
 ) -> dict[str, dict]:
-    """项目绑定数据集版本 → 装配显式注入({合成路径: 元数据或字节})。
+    """设备显式引用的数据集版本 → 装配显式注入({合成路径: 元数据或字节})。
 
-    只通过 dataset 域与 storage 公开门面读取。已入库 ``ies.device-data``
-    版本直接消费数据库质量报告与单位元数据，不回读与重解析 CSV 字节。
+    只通过 dataset 域与 storage 公开门面读取。仅接受归属本项目的数据集版本；
+    已入库 ``ies.device-data`` 版本直接消费数据库质量报告与单位元数据，不回读与重解析 CSV 字节。
     """
     from iesplan.assembly import dataset_export_path
 
-    bindings = content.get("dataset_bindings", []) or []
-    version_ids = [
-        b["dataset_version_id"]
-        for b in bindings
-        if isinstance(b, Mapping) and isinstance(b.get("dataset_version_id"), int)
-    ]
+    version_ids = project_domain.referenced_dataset_version_ids(content)
+    if not version_ids:
+        return {}
+    project_dataset_ids = set(dataset_domain.list_dataset_ids(db, project_id))
     versions_by_id = {
         v.id: v for v in dataset_domain.list_versions_by_ids(db, version_ids)
     }
 
     contents: dict[str, dict] = {}
-    for binding in bindings:
-        vid = binding["dataset_version_id"]
+    for vid in version_ids:
+        ver = versions_by_id.get(vid)
+        if ver is None or ver.dataset_id not in project_dataset_ids:
+            raise InvalidRequestError(
+                "设备引用的数据集版本不存在或不属于本项目",
+                params={"dataset_version_id": vid, "project_id": project_id},
+            )
         data_file = next(
             (f for f in dataset_domain.list_files(db, vid) if f.file_kind == "data"),
             None,
@@ -1622,8 +1637,7 @@ def _dataset_contents_for(
             "object_id": str(data_file.object_id),
             "media_type": media_type,
         }
-        ver = versions_by_id.get(vid)
-        qr = ver.quality_report if ver is not None else None
+        qr = ver.quality_report
         if isinstance(qr, Mapping) and qr.get("schema") == "ies.device-data":
             entry["meta"] = {
                 "device_id": qr.get("device_id"),

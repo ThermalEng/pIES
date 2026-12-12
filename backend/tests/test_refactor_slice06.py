@@ -138,6 +138,9 @@ def test_dataset_domain_batch_reads(db: Session) -> None:
 
 
 def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Path) -> None:
+    from device_testkit import seed_official_devices
+
+    seed_official_devices(db, 7)
     project = _project(db, "slice6-valid")
     ds = dataset_domain.create_dataset(db, name="d2", created_by=7, project_id=project.id)
     v1 = dataset_domain.create_version(
@@ -150,17 +153,41 @@ def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Pat
         created_by=7,
         quality_report={"diagnostics": []},
     )
-    content = {"dataset_bindings": [{"dataset_version_id": v1.id}]}
+    content = {
+        "model": {
+            "devices": [
+                {
+                    "name": "load1",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": v1.id}},
+                }
+            ],
+            "connections": [],
+        }
+    }
     obj = put_object(db, json.dumps(content).encode("utf-8"), "application/json", source_category="draft")
     project_domain.create_draft(db, project_id=project.id, content_object_id=obj.id, updated_by=7)
 
-    # 数据绑定检查经公开预检能力(旧 services.validation._check_data 私有函数
+    # 数据引用检查经公开预检能力(旧 services.validation._check_data 私有函数
     # 已删除, 不复制其实现; 数据维度诊断以 VALID-DATA 前缀过滤断言)
     report = validations_uc.validate_project(db, project.id)
     assert [d.code for d in report.diagnostics if d.code.startswith("VALID-DATA")] == []
 
-    # 绑定不存在的版本 → 阻断诊断(经域门面读到缺失)
-    bad = {"dataset_bindings": [{"dataset_version_id": 999999}]}
+    # 设备引用不存在的版本 → 阻断诊断(经域门面读到缺失)
+    bad = {
+        "model": {
+            "devices": [
+                {
+                    "name": "load1",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": 999999}},
+                }
+            ],
+            "connections": [],
+        }
+    }
     obj2 = put_object(db, json.dumps(bad).encode("utf-8"), "application/json", source_category="draft")
     project_domain.create_draft(db, project_id=project.id, content_object_id=obj2.id, updated_by=7)
     report2 = validations_uc.validate_project(db, project.id)

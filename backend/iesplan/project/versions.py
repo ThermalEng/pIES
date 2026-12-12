@@ -76,6 +76,7 @@ def project_to_dict(project: ProjectRecord) -> dict:
         "schema_version": project.schema_version,
         "current_draft_id": project.current_draft_id,
         "current_version_id": project.current_version_id,
+        "effective_finance_revision": project.effective_finance_revision,
         "created_at": project.created_at,
         "updated_at": project.updated_at,
         "created_by": project.created_by,

@@ -20,6 +20,7 @@ export { CloneProjectDialog } from './CloneProjectDialog'
 export type { CloneProjectDialogProps } from './CloneProjectDialog'
 export {
   cloneRequestFromInput,
+  collectDraftDatasetUsage,
   createRequestFromInput,
   draftFromView,
   projectFromDto,
@@ -29,12 +30,6 @@ export {
   resolveCloneSubmitInput,
 } from './mappers'
 export type {
-  DraftBindingDto,
-  CostBindingDto,
-  CostOccurrenceDto,
-  DriverTargetDto,
-  TariffBindingDto,
-  DemandBindingDto,
   DraftCommandDto,
   DraftCommandInput,
   DraftContentConnectionDto,

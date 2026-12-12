@@ -666,10 +666,6 @@ def test_import_preserves_instance_data_source_binding(
             "expected_revision": revision,
             "commands": [
                 {
-                    "id": "bind-ds", "unit": "dataset", "type": "dataset.bind",
-                    "payload": {"dataset_version_id": dvid, "role": "main"},
-                },
-                {
                     "id": "add-load", "unit": "model", "type": "model.upsert_device",
                     "payload": {
                         "name": "load1",
@@ -702,9 +698,10 @@ def test_import_preserves_instance_data_source_binding(
     db.commit()
 
     content = projects_lifecycle.get_current_draft_content(db, imported.id)
-    new_version_id = content["dataset_bindings"][0]["dataset_version_id"]
-    assert new_version_id != dvid
+    assert "dataset_bindings" not in content
     device = next(d for d in content["model"]["devices"] if d["name"] == "load1")
+    new_version_id = device["params"]["electricity_demand"]["dataset_version_id"]
+    assert new_version_id != dvid
     assert device["params"]["electricity_demand"] == {
         "mode": "data_repeat",
         "dataset_version_id": new_version_id,

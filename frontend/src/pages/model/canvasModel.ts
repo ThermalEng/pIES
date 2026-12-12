@@ -18,6 +18,7 @@
 import type {
   Connection,
   Device,
+  DeviceEconomics,
   DeviceKind,
   DeviceTypeSpec,
   EnergyCarrier,
@@ -37,6 +38,7 @@ export interface LocalDevice {
   kind: DeviceKind
   name: string
   params: Record<string, unknown>
+  economics?: DeviceEconomics | null
   position: { x: number; y: number }
 }
 
@@ -272,6 +274,7 @@ export function deviceFromDraft(
     kind: device.kind,
     name: device.name,
     params: { ...device.params },
+    ...(device.economics !== undefined ? { economics: device.economics } : {}),
     position: fallbackPosition,
   }
 }

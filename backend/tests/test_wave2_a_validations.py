@@ -81,8 +81,8 @@ def test_precheck_repeatable_consistent(db_session: Session) -> None:
     assert new_report.status == old_report.status == "blocked"
     assert new_report.blocks_submit is True
     assert _codes(new_report) == _codes(old_report)
-    # 关键诊断存在：未绑定数据 + 未保存配置错误
-    assert "VALID-DATA-001" in _codes(new_report)
+    # 关键诊断存在：空模型阻断 + 未保存配置错误
+    assert "VALID-MODEL-002" in _codes(new_report)
     assert "VALID-CONFIG-001" in _codes(new_report)
 
 
@@ -110,3 +110,147 @@ def test_baseline_confirm_flow_and_commit(engine: Engine, db_session: Session) -
         assert latest is not None
         assert latest["project_id"] == str(project.id)
         assert latest["status"] == after.status
+
+
+def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
+    db_session: Session,
+) -> None:
+    """1.8.0 设备内聚计价(time_series / monthly_daily)缺失价格序列报 VALID-DATA-004，存在时零数据阻断。"""
+    from device_testkit import seed_official_devices
+
+    from iesplan.application import datasets as dataset_uc
+    from iesplan.project import referenced_price_oids
+
+    assert referenced_price_oids(
+        {
+            "model": {
+                "devices": [
+                    {
+                        "name": "d1",
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_repeat",
+                                        "ref": "a" * 64,
+                                    },
+                                },
+                                "electricity_export": {
+                                    "direction": "sale",
+                                    "tax_category": "op_elec",
+                                    "pricing": {
+                                        "kind": "monthly_daily",
+                                        "months": {"1": {"ref": "b" * 64}},
+                                    },
+                                },
+                            }
+                        },
+                    }
+                ]
+            }
+        }
+    ) == ["a" * 64, "b" * 64]
+
+    # 1) 未绑定 FinanceProfile 且引用了不存在价格序列对象时，预检安全并精确报 VALID-DATA-004
+    owner = make_user(db_session, "w2a_v180_owner")
+    seed_official_devices(db_session, owner.id)
+    proj = projects_uc.create_project(db_session, owner, "W2A 1.8.0 预检项目", **BASELINE)
+    projects_uc.update_draft(
+        db_session,
+        owner,
+        proj.id,
+        [
+            {
+                "id": "v180-g",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid",
+                    "device_type": "ies.device.grid_connection",
+                    "kind": "existing",
+                    "economics": {
+                        "energy_tariffs": {
+                            "electricity_import": {
+                                "direction": "purchase",
+                                "tax_category": "op_elec",
+                                "pricing": {
+                                    "kind": "monthly_daily",
+                                    "months": {
+                                        str(m): {
+                                            "ref": "c" * 64,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 24,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        }
+                                        for m in range(1, 13)
+                                    },
+                                },
+                            }
+                        }
+                    },
+                },
+            },
+            {
+                "id": "v180-l",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {"electricity_demand": 50.0},
+                },
+            },
+        ],
+    )
+    report = validations_uc.validate_project(db_session, proj.id, user_id=owner.id)
+    assert "VALID-DATA-004" in _codes(report)
+
+    # 2) 上传真实价格序列并在 grid 直接引用后，无需任何手动 dataset_bindings 即可通过全部数据预检
+    ds = dataset_uc.create_dataset_case(db_session, owner, project_id=proj.id, name="分时电价")
+    ver = dataset_uc.create_sample_case(
+        db_session, owner, project_id=proj.id, dataset_id=ds.id, resolution="1h", kind="price"
+    )
+    real_oid = (ver.quality_report or {})["price_object_id"]
+    projects_uc.update_draft(
+        db_session,
+        owner,
+        proj.id,
+        [
+            {
+                "id": "v180-g-real",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid",
+                    "device_type": "ies.device.grid_connection",
+                    "kind": "existing",
+                    "economics": {
+                        "energy_tariffs": {
+                            "electricity_import": {
+                                "direction": "purchase",
+                                "tax_category": "op_elec",
+                                "pricing": {
+                                    "kind": "time_series",
+                                    "mode": "data_repeat",
+                                    "ref": real_oid,
+                                    "series_meta": {
+                                        "resolution": "1h",
+                                        "point_count": 24,
+                                        "unit": "CNY/kWh",
+                                    },
+                                },
+                            }
+                        }
+                    },
+                },
+            }
+        ],
+    )
+    report_ok = validations_uc.validate_project(db_session, proj.id, user_id=owner.id)
+    assert [c for c in _codes(report_ok) if c.startswith("VALID-DATA")] == []

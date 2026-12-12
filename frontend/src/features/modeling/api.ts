@@ -91,8 +91,10 @@ export async function saveCandidate(projectId: number, candidate: CandidateModel
 // 草稿模型写(经 projects 唯一公开草稿传输; 各自准备业务 payload)
 // ---------------------------------------------------------------------------
 
-/** 读项目视图草稿内容 model 节(2.0 名键设备与端点连接, 附带草稿修订号)。 */
-export async function getModel(projectId: number): Promise<{ revision: number; model: DraftModelSection }> {
+/** 读项目视图草稿内容 model 节(2.0 名键设备与端点连接, 附带草稿与生效财务修订号)。 */
+export async function getModel(
+  projectId: number,
+): Promise<{ revision: number; model: DraftModelSection; effectiveFinanceRevision: number | null }> {
   const body = await request<ProjectViewResponseDto>(`/projects/${projectId}`)
   return modelSectionFromView(body)
 }
@@ -120,6 +122,7 @@ export async function upsertDevice(
           device_type: input.device_type,
           kind: input.kind,
           ...(input.params !== undefined ? { params: input.params } : {}),
+          ...(input.economics !== undefined ? { economics: input.economics } : {}),
         },
       },
     ],

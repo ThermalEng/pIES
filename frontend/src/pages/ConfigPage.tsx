@@ -1,16 +1,14 @@
 /**
- * 计算配置页(0.12-A1 起 CalculationConfig revision 编辑器)。
+ * 计算配置页（CalculationConfig revision 编辑器，表单编辑 ↔ 完整 YAML 文档双视图）。
  *
- * - 读取:GET /config → 最新 revision 全文填表; 404 即空白表单(时间限制取
- *   GET /deployment/defaults 公开初值并同一次原子填入, 其余字段留空不预填;
+ * - 读取: GET /config → 最新 revision 全文填表并同步 YAML; 404 即空白表单
+ *   (仅时间限制取 GET /deployment/defaults 公开初值并同一次原子填入, 其余留空不预填;
  *   初值加载失败即明确报错);
- * - 保存:PUT {calculation_config, expected_revision}(自有链乐观锁, 首次为 null);
- *   成功提示 revision; 409 保留表单仅提示冲突, 由用户主动重载; 422 展示错误信息;
- * - predictions/evaluators/options/outputs 为 JSON 文本域, 本地解析失败即
- *   阻断保存; 空 seed 按契约以 null 提交, 空 evaluators/predictions 为 [],
- *   空 options 为 {}。
+ * - 视图: 顶部切换「表单编辑」（基础计算参数 + 阶段插件目录，无重复字段）与
+ *   「完整 YAML 文档」（YAML 1.2 兼容粘贴 JSON，双向同步，可编写自定义插件引用与原始参数）;
+ * - 保存: PUT {calculation_config}（单所有者最后写胜出）; 422 保留完整编辑态并定位错误。
  *
- * 挂载方式:路由 /projects/:id/config 由 useParams 取项目 id;
+ * 挂载方式: 路由 /projects/:id/config 由 useParams 取项目 id;
  * 也可由工作台以 <ConfigPage projectId={id} /> 方式嵌入。
  */
 
@@ -19,14 +17,25 @@ import { useParams } from 'react-router-dom'
 
 import {
   addPredictionEntry,
+  calcConfigDraftFromBody,
+  calcConfigFromYaml,
+  calcConfigToYaml,
   coerceSchemaFieldValue,
+  emptyCalcConfigDraft,
   extractSchemaFields,
   getCalcConfig,
   getDeploymentDefaults,
   getStageCatalog,
   saveCalcConfig,
 } from '../features/config'
-import type { PredictionEntry, SchemaFieldSpec, StageCatalogDto, StageCatalogEntryDto, StructuredSchemaFieldSpec } from '../features/config'
+import type {
+  CalcConfigFormDraft,
+  PredictionEntry,
+  SchemaFieldSpec,
+  StageCatalogDto,
+  StageCatalogEntryDto,
+  StructuredSchemaFieldSpec,
+} from '../features/config'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
 import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
@@ -39,59 +48,33 @@ export interface ConfigPageProps {
   projectId?: number
 }
 
-/**
- * 空白新建表单: 除时间限制取统一部署配置公开初值外全部留空, 不冒充已填写
- * (mode/generator/solver/precision 等均须用户明确选择; schema/schema_version
- * 为协议常量, 由提交时固定填入, 不在表单呈现)。
- */
-function emptyFormState(): {
-  mode: string
-  generator: string
-  solver: string
-  algorithm: string
-  evaluatorsText: string
-  precision: '' | 'low' | 'medium' | 'high'
-  timeLimit: string
-  seed: string
-  outputsText: string
-  predictionsText: string
-  optionsText: string
-} {
-  return {
-    mode: '',
-    generator: '',
-    solver: '',
-    algorithm: '',
-    evaluatorsText: '',
-    precision: '',
-    timeLimit: '',
-    seed: '',
-    outputsText: '',
-    predictionsText: '',
-    optionsText: '',
-  }
-}
+const STANDARD_OUTPUTS: ReadonlyArray<{ value: string; zh: string; en: string }> = [
+  { value: 'solution', zh: 'solution（工程与财务解）', en: 'solution (Engineering & financial solution)' },
+  { value: 'metrics', zh: 'metrics（汇总指标）', en: 'metrics (Summary metrics)' },
+]
 
-/** 解析 JSON 文本域: 空字符串按缺省处理, 解析失败返回错误信息。 */
-function parseJsonField(text: string, emptyValue: unknown): { value: unknown; error: string | null } {
-  const trimmed = text.trim()
-  if (!trimmed) return { value: emptyValue, error: null }
-  try {
-    return { value: JSON.parse(trimmed) as unknown, error: null }
-  } catch {
-    return { value: null, error: pt('ies.config.invalid_json') }
-  }
-}
+const STANDARD_PRECISIONS = new Set(['', 'low', 'medium', 'high'])
 
-function pretty(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  if (Array.isArray(value) && value.length === 0) return ''
-  if (typeof value === 'object' && Object.keys(value as Record<string, unknown>).length === 0) return ''
-  return JSON.stringify(value, null, 2)
+function formatYamlParseError(
+  errorKind: 'empty' | 'syntax' | 'not_object' | 'invalid_field' | 'invalid_protocol',
+  detail?: string,
+): string {
+  if (errorKind === 'not_object' || errorKind === 'empty') {
+    return pt('ies.config.yaml_not_object')
+  }
+  if (errorKind === 'invalid_field') {
+    return pt('ies.config.yaml_invalid_field', { field: detail ?? '' })
+  }
+  if (errorKind === 'invalid_protocol') {
+    return pt('ies.config.yaml_invalid_protocol', { detail: detail ?? '' })
+  }
+  const base = pt('ies.config.yaml_invalid')
+  return detail ? `${base}：${detail}` : base
 }
 
 export default function ConfigPage(props: ConfigPageProps) {
   const { t, locale } = useI18n()
+  const zh = locale === 'zh'
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
@@ -99,17 +82,22 @@ export default function ConfigPage(props: ConfigPageProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState<number | null>(null)
+  const [view, setView] = useState<'form' | 'document'>('form')
+  const [yamlText, setYamlText] = useState(() => calcConfigToYaml(emptyCalcConfigDraft()))
+  const [yamlError, setYamlError] = useState<string | null>(null)
+
   const [mode, setMode] = useState('')
   const [generator, setGenerator] = useState('')
   const [solver, setSolver] = useState('')
   const [algorithm, setAlgorithm] = useState('')
-  const [evaluatorsText, setEvaluatorsText] = useState('')
-  const [precision, setPrecision] = useState<'' | 'low' | 'medium' | 'high'>('')
+  const [precision, setPrecision] = useState('')
   const [timeLimit, setTimeLimit] = useState('')
   const [seed, setSeed] = useState('')
-  const [outputsText, setOutputsText] = useState('')
-  const [predictionsText, setPredictionsText] = useState('')
-  const [optionsText, setOptionsText] = useState('')
+  const [outputs, setOutputs] = useState<string[]>([])
+  const [predictions, setPredictions] = useState<CalculationConfigBody['predictions']>([])
+  const [evaluators, setEvaluators] = useState<CalculationConfigBody['evaluators']>([])
+  const [options, setOptions] = useState<Record<string, unknown>>({})
+
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [inlineJsonErrors, setInlineJsonErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -120,22 +108,46 @@ export default function ConfigPage(props: ConfigPageProps) {
   const [predictorInstance, setPredictorInstance] = useState('')
   const [predictorInterface, setPredictorInterface] = useState('')
   const [selectedEvaluator, setSelectedEvaluator] = useState('')
+  const focusYamlRef = useRef(false)
+
+  function currentDraft(): CalcConfigFormDraft {
+    return {
+      mode,
+      generator,
+      solver,
+      algorithm,
+      precision,
+      timeLimit,
+      seed,
+      outputs,
+      predictions,
+      evaluators,
+      options,
+    }
+  }
+
+  function applyDraft(draft: CalcConfigFormDraft) {
+    setMode(draft.mode)
+    setGenerator(draft.generator)
+    setSolver(draft.solver)
+    setAlgorithm(draft.algorithm)
+    setPrecision(draft.precision)
+    setTimeLimit(draft.timeLimit)
+    setSeed(draft.seed)
+    setOutputs(draft.outputs)
+    setPredictions(draft.predictions)
+    setEvaluators(draft.evaluators)
+    setOptions(draft.options)
+  }
 
   function applyBody(body: CalculationConfigBody, rev: number | null) {
-    setMode(body.mode ?? '')
-    setGenerator(body.generator ?? '')
-    setSolver(body.solver ?? '')
-    setAlgorithm(body.algorithm ?? '')
-    setEvaluatorsText(pretty(body.evaluators))
-    setPrecision(body.precision === 'low' || body.precision === 'medium' || body.precision === 'high' ? body.precision : '')
-    setTimeLimit(Number.isFinite(body.time_limit_seconds) ? String(body.time_limit_seconds) : '')
-    setSeed(typeof body.seed === 'number' ? String(body.seed) : '')
-    setOutputsText(pretty(body.outputs))
-    setPredictionsText(pretty(body.predictions))
-    setOptionsText(pretty(body.options))
+    const draft = calcConfigDraftFromBody(body)
+    applyDraft(draft)
+    setYamlText(calcConfigToYaml(draft))
     setRevision(rev)
     setFieldErrors({})
     setInlineJsonErrors({})
+    setYamlError(null)
     setNotice(null)
   }
 
@@ -151,6 +163,13 @@ export default function ConfigPage(props: ConfigPageProps) {
       return { ...prev, [fieldKey]: err }
     })
   }, [])
+
+  useEffect(() => {
+    if (view === 'document' && focusYamlRef.current) {
+      focusYamlRef.current = false
+      document.getElementById('calc-yaml')?.focus()
+    }
+  }, [view])
 
   useEffect(() => {
     if (pid === undefined) {
@@ -173,21 +192,13 @@ export default function ConfigPage(props: ConfigPageProps) {
           try {
             const d = await getDeploymentDefaults()
             if (cancelled) return
-            const e = emptyFormState()
-            setMode(e.mode)
-            setGenerator(e.generator)
-            setSolver(e.solver)
-            setAlgorithm(e.algorithm)
-            setEvaluatorsText(e.evaluatorsText)
-            setPrecision(e.precision)
-            setTimeLimit(String(d.calculation_defaults.time_limit_seconds))
-            setSeed(e.seed)
-            setOutputsText(e.outputsText)
-            setPredictionsText(e.predictionsText)
-            setOptionsText(e.optionsText)
+            const draft = emptyCalcConfigDraft(d.calculation_defaults.time_limit_seconds)
+            applyDraft(draft)
+            setYamlText(calcConfigToYaml(draft))
             setRevision(null)
             setFieldErrors({})
             setInlineJsonErrors({})
+            setYamlError(null)
             setNotice(null)
           } catch (depErr) {
             if (!cancelled) setError(errorMessage(depErr))
@@ -216,13 +227,16 @@ export default function ConfigPage(props: ConfigPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pid])
 
-  /** 组装提交体: 返回 body 或字段错误表(13 字段 CalculationConfig 契约)。 */
-  function buildBody(): { body: CalculationConfigBody | null; errors: Record<string, string> } {
+  /** 组装提交体: 返回 body 或字段错误表（13 字段 CalculationConfig 契约）。 */
+  function buildBodyFromDraft(
+    draft: CalcConfigFormDraft,
+    extraRaw?: Record<string, unknown>,
+  ): { body: CalculationConfigBody | null; errors: Record<string, string> } {
     const errors: Record<string, string> = {}
-    if (!mode.trim()) errors.mode = t('ies.config.required')
-    const generatorVal = generator.trim() || null
-    const solverVal = solver.trim() || null
-    const algorithmVal = algorithm.trim() || null
+    if (!draft.mode.trim()) errors.mode = t('ies.config.required')
+    const generatorVal = draft.generator.trim() || null
+    const solverVal = draft.solver.trim() || null
+    const algorithmVal = draft.algorithm.trim() || null
     if (algorithmVal) {
       if (generatorVal) errors.generator = t('ies.config.mode_conflict')
       if (solverVal) errors.solver = t('ies.config.mode_conflict')
@@ -230,80 +244,131 @@ export default function ConfigPage(props: ConfigPageProps) {
       if (!generatorVal) errors.generator = t('ies.config.required')
       if (!solverVal) errors.solver = t('ies.config.required')
     }
-    if (!precision) errors.precision = t('ies.config.required')
-    const limit = Number(timeLimit)
-    if (!timeLimit.trim() || !Number.isInteger(limit) || limit <= 0) {
+    if (!draft.precision.trim()) errors.precision = t('ies.config.required')
+    const limit = Number(draft.timeLimit)
+    if (!draft.timeLimit.trim() || !Number.isInteger(limit) || limit <= 0) {
       errors.time_limit_seconds = t('ies.config.time_limit_invalid')
     }
     let seedValue: number | null = null
-    if (seed.trim()) {
-      const s = Number(seed)
+    if (draft.seed.trim()) {
+      const s = Number(draft.seed)
       if (!Number.isInteger(s)) {
         errors.seed = t('ies.config.time_limit_invalid')
       } else {
         seedValue = s
       }
     }
-    const outputs = parseJsonField(outputsText, [])
-    if (outputs.error) {
-      errors.outputs = outputs.error
-    } else if (!Array.isArray(outputs.value) || outputs.value.length === 0) {
+    if (!Array.isArray(draft.outputs) || draft.outputs.length === 0) {
       errors.outputs = t('ies.config.outputs_required')
     }
-    const predictions = parseJsonField(predictionsText, [])
-    if (predictions.error) {
-      errors.predictions = predictions.error
-    } else if (!Array.isArray(predictions.value)) {
-      errors.predictions = t('ies.config.invalid_json_array')
-    }
-    const evaluators = parseJsonField(evaluatorsText, [])
-    if (evaluators.error) {
-      errors.evaluators = evaluators.error
-    } else if (!Array.isArray(evaluators.value)) {
-      errors.evaluators = t('ies.config.invalid_json_array')
-    }
-    const options = parseJsonField(optionsText, {})
-    if (options.error) {
-      errors.options = options.error
-    } else if (options.value === null || typeof options.value !== 'object' || Array.isArray(options.value)) {
-      errors.options = t('ies.config.invalid_json_object')
-    }
     if (Object.keys(errors).length > 0) return { body: null, errors }
+    const base: Record<string, unknown> = {
+      ...(extraRaw ?? {}),
+      schema: typeof extraRaw?.schema === 'string' && extraRaw.schema.trim() ? extraRaw.schema : 'ies.calculation-config',
+      schema_version:
+        typeof extraRaw?.schema_version === 'string' && extraRaw.schema_version.trim()
+          ? extraRaw.schema_version
+          : '1.0.0',
+      mode: draft.mode.trim(),
+      predictions: draft.predictions,
+      generator: generatorVal,
+      solver: solverVal,
+      algorithm: algorithmVal,
+      evaluators: draft.evaluators,
+      precision: draft.precision.trim(),
+      time_limit_seconds: limit,
+      options: draft.options,
+      seed: seedValue,
+      outputs: draft.outputs,
+    }
     return {
-      body: {
-        schema: 'ies.calculation-config',
-        schema_version: '1.0.0',
-        mode: mode.trim(),
-        predictions: predictions.value as CalculationConfigBody['predictions'],
-        generator: generatorVal,
-        solver: solverVal,
-        algorithm: algorithmVal,
-        evaluators: evaluators.value as CalculationConfigBody['evaluators'],
-        precision: precision as 'low' | 'medium' | 'high',
-        time_limit_seconds: limit,
-        options: options.value as Record<string, unknown>,
-        seed: seedValue,
-        outputs: outputs.value as string[],
-      },
+      body: base as unknown as CalculationConfigBody,
       errors,
     }
   }
 
-  async function handleSave() {
-    if (pid === undefined) return
-    const { body, errors } = buildBody()
-    setFieldErrors(errors)
-    const inlineErrs = Object.values(inlineJsonErrors)
-    if (inlineErrs.length > 0) {
-      setNotice({
-        kind: 'error',
-        text: locale === 'zh'
-          ? `请先修正行内 JSON 参数错误后再保存：${inlineErrs[0]}`
-          : `Fix inline JSON parameter errors before saving: ${inlineErrs[0]}`,
-      })
+  function switchView(target: 'form' | 'document', focusYaml = false) {
+    if (target === view || saving) return
+    if (target === 'document') {
+      const inlineErrs = Object.values(inlineJsonErrors)
+      if (inlineErrs.length > 0) {
+        setNotice({
+          kind: 'error',
+          text: zh
+            ? `请先修正行内 JSON 参数错误后再切换视图：${inlineErrs[0]}`
+            : `Fix inline JSON parameter errors before switching views: ${inlineErrs[0]}`,
+        })
+        return
+      }
+      setYamlText(calcConfigToYaml(currentDraft()))
+      setYamlError(null)
+      setNotice(null)
+      if (focusYaml) focusYamlRef.current = true
+      setView('document')
       return
     }
-    if (!body) return
+    const parsed = calcConfigFromYaml(yamlText)
+    if (!parsed.ok) {
+      setYamlError(formatYamlParseError(parsed.errorKind, parsed.detail))
+      return
+    }
+    if (parsed.unknownKeys.length > 0) {
+      setYamlError(pt('ies.config.yaml_unknown_keys', { keys: parsed.unknownKeys.join(', ') }))
+      return
+    }
+    applyDraft(parsed.draft)
+    setFieldErrors({})
+    setInlineJsonErrors({})
+    setYamlError(null)
+    setNotice(null)
+    setView('form')
+  }
+
+  function toggleOutput(key: string, checked: boolean) {
+    setOutputs((prev) => {
+      if (checked) return prev.includes(key) ? prev : [...prev, key]
+      return prev.filter((item) => item !== key)
+    })
+  }
+
+  async function handleSave() {
+    if (pid === undefined) return
+    let body: CalculationConfigBody | null = null
+    if (view === 'document') {
+      const parsed = calcConfigFromYaml(yamlText)
+      if (!parsed.ok) {
+        const msg = formatYamlParseError(parsed.errorKind, parsed.detail)
+        setYamlError(msg)
+        setNotice({ kind: 'error', text: msg })
+        return
+      }
+      const built = buildBodyFromDraft(parsed.draft, parsed.raw)
+      if (!built.body) {
+        const firstEntry = Object.entries(built.errors)[0]
+        const msg = firstEntry ? `${firstEntry[0]}: ${firstEntry[1]}` : pt('ies.config.yaml_invalid')
+        setYamlError(msg)
+        setNotice({ kind: 'error', text: msg })
+        return
+      }
+      setYamlError(null)
+      body = built.body
+    } else {
+      const built = buildBodyFromDraft(currentDraft())
+      setFieldErrors(built.errors)
+      const inlineErrs = Object.values(inlineJsonErrors)
+      if (inlineErrs.length > 0) {
+        setNotice({
+          kind: 'error',
+          text: zh
+            ? `请先修正行内 JSON 参数错误后再保存：${inlineErrs[0]}`
+            : `Fix inline JSON parameter errors before saving: ${inlineErrs[0]}`,
+        })
+        return
+      }
+      if (!built.body) return
+      body = built.body
+    }
+
     setSaving(true)
     setNotice(null)
     try {
@@ -312,14 +377,17 @@ export default function ConfigPage(props: ConfigPageProps) {
       setNotice({ kind: 'success', text: pt('ies.config.saved_ok', { revision: saved.revision }) })
     } catch (err) {
       // 后端按已选生成器公开 descriptor 返回字段定位。保留整份编辑态，
-      // 总览与字段旁同时展示，不把静态不相容留到任务运行后才发现。
-      if (err instanceof ApiError && err.status === 422 && err.location?.field) {
+      // 表单视图在总览与字段旁同时展示，YAML 视图保留原文并显示错误。
+      const msg = errorMessage(err)
+      if (view === 'document') {
+        setYamlError(msg)
+      } else if (err instanceof ApiError && err.status === 422 && err.location?.field) {
         const field = err.location.field.split('.')[0].split('[')[0].split('/')[0]
         if (['generator', 'solver', 'algorithm', 'evaluators', 'mode', 'precision', 'outputs', 'options', 'predictions', 'seed', 'time_limit_seconds'].includes(field)) {
-          setFieldErrors({ [field]: errorMessage(err) })
+          setFieldErrors({ [field]: msg })
         }
       }
-      setNotice({ kind: 'error', text: errorMessage(err) })
+      setNotice({ kind: 'error', text: msg })
     } finally {
       setSaving(false)
     }
@@ -345,6 +413,9 @@ export default function ConfigPage(props: ConfigPageProps) {
     )
   }
 
+  const customOutputs = outputs.filter((o) => !STANDARD_OUTPUTS.some((s) => s.value === o))
+  const hasCustomPrecision = precision !== '' && !STANDARD_PRECISIONS.has(precision)
+
   return (
     <div className="ies-stack ies-reading-band">
       <div className="ies-page-header">
@@ -361,216 +432,220 @@ export default function ConfigPage(props: ConfigPageProps) {
         </div>
       </div>
 
+      <div className="ies-flex ies-flex--between ies-flex--wrap">
+        <div className="ies-segmented" role="group" aria-label={pt('ies.config.view_label')}>
+          <button
+            id="calc-view-form"
+            type="button"
+            className={`ies-segmented__btn${view === 'form' ? ' is-active' : ''}`}
+            aria-pressed={view === 'form'}
+            disabled={saving}
+            onClick={() => switchView('form')}
+          >
+            {pt('ies.config.form_tab')}
+          </button>
+          <button
+            id="calc-view-yaml"
+            type="button"
+            className={`ies-segmented__btn${view === 'document' ? ' is-active' : ''}`}
+            aria-pressed={view === 'document'}
+            disabled={saving}
+            onClick={() => switchView('document')}
+          >
+            {pt('ies.config.document_tab')}
+          </button>
+        </div>
+      </div>
+
       {notice ? (
         <Alert variant={notice.kind === 'success' ? 'success' : 'error'}>{notice.text}</Alert>
       ) : null}
+      {view === 'document' && yamlError && (!notice || notice.text !== yamlError) ? (
+        <Alert variant="error">{yamlError}</Alert>
+      ) : null}
       <PlatformSemanticsAlert error={semanticsError} />
 
-      <Card title={locale === 'zh' ? '基础计算参数' : 'Core calculation parameters'}>
-        <div className="ies-form-grid">
-          <FormField
-            label={t('ies.config.mode')}
-            htmlFor="calc-mode"
-            required
-            error={fieldErrors.mode}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'mode')}
-          >
-            <Input id="calc-mode" value={mode} onChange={(e) => setMode(e.target.value)} placeholder="planning" invalid={!!fieldErrors.mode} />
-          </FormField>
-          <FormField
-            label={t('ies.config.precision')}
-            htmlFor="calc-precision"
-            required
-            error={fieldErrors.precision}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'precision')}
-            activeOption={precision}
-          >
-            <Select id="calc-precision" value={precision} onChange={(e) => setPrecision(e.target.value as '' | 'low' | 'medium' | 'high')} invalid={!!fieldErrors.precision}>
-              <option value="">—</option>
-              <option value="low">{locale === 'zh' ? '低（low）' : 'Low'}</option>
-              <option value="medium">{locale === 'zh' ? '中（medium）' : 'Medium'}</option>
-              <option value="high">{locale === 'zh' ? '高（high）' : 'High'}</option>
-            </Select>
-          </FormField>
-          <FormField
-            label={t('ies.config.time_limit')}
-            htmlFor="calc-time-limit"
-            required
-            error={fieldErrors.time_limit_seconds}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'time_limit_seconds')}
-          >
-            <Input
-              id="calc-time-limit"
-              value={timeLimit}
-              onChange={(e) => setTimeLimit(e.target.value)}
-              inputMode="numeric"
-              invalid={!!fieldErrors.time_limit_seconds}
-            />
-          </FormField>
-          <FormField
-            label={t('ies.config.seed_optional')}
-            htmlFor="calc-seed"
-            error={fieldErrors.seed}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'seed')}
-          >
-            <Input id="calc-seed" value={seed} onChange={(e) => setSeed(e.target.value)} inputMode="numeric" invalid={!!fieldErrors.seed} />
-          </FormField>
-        </div>
-      </Card>
+      <fieldset disabled={saving} className="ies-fieldset-reset">
+        {view === 'document' ? (
+          <Card title={pt('ies.config.document_tab')}>
+            <FormField
+              label={pt('ies.config.document_label')}
+              htmlFor="calc-yaml"
+              hint={pt('ies.config.document_hint')}
+              error={yamlError ?? undefined}
+            >
+              <Textarea
+                id="calc-yaml"
+                className="ies-code-textarea"
+                value={yamlText}
+                spellCheck={false}
+                onChange={(e) => {
+                  setYamlText(e.target.value)
+                  if (yamlError) setYamlError(null)
+                }}
+                rows={22}
+                invalid={!!yamlError}
+              />
+            </FormField>
+          </Card>
+        ) : (
+          <div className="ies-stack">
+            <Card title={zh ? '基础计算参数' : 'Core calculation parameters'}>
+              <div className="ies-form-grid">
+                <FormField
+                  label={t('ies.config.mode')}
+                  htmlFor="calc-mode"
+                  required
+                  error={fieldErrors.mode}
+                  semantics={domainSemantics(platformSemantics, 'calculation_config', 'mode')}
+                >
+                  <Input
+                    id="calc-mode"
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value)}
+                    placeholder="planning"
+                    invalid={!!fieldErrors.mode}
+                  />
+                </FormField>
+                <FormField
+                  label={t('ies.config.precision')}
+                  htmlFor="calc-precision"
+                  required
+                  error={fieldErrors.precision}
+                  semantics={domainSemantics(platformSemantics, 'calculation_config', 'precision')}
+                  activeOption={precision}
+                >
+                  <Select
+                    id="calc-precision"
+                    value={precision}
+                    onChange={(e) => setPrecision(e.target.value)}
+                    invalid={!!fieldErrors.precision}
+                  >
+                    <option value="">—</option>
+                    <option value="low">{zh ? '低（low）' : 'Low'}</option>
+                    <option value="medium">{zh ? '中（medium）' : 'Medium'}</option>
+                    <option value="high">{zh ? '高（high）' : 'High'}</option>
+                    {hasCustomPrecision ? <option value={precision}>{precision}</option> : null}
+                  </Select>
+                </FormField>
+                <FormField
+                  label={t('ies.config.time_limit')}
+                  htmlFor="calc-time-limit"
+                  required
+                  error={fieldErrors.time_limit_seconds}
+                  semantics={domainSemantics(platformSemantics, 'calculation_config', 'time_limit_seconds')}
+                >
+                  <Input
+                    id="calc-time-limit"
+                    value={timeLimit}
+                    onChange={(e) => setTimeLimit(e.target.value)}
+                    inputMode="numeric"
+                    invalid={!!fieldErrors.time_limit_seconds}
+                  />
+                </FormField>
+                <FormField
+                  label={t('ies.config.seed_optional')}
+                  htmlFor="calc-seed"
+                  error={fieldErrors.seed}
+                  semantics={domainSemantics(platformSemantics, 'calculation_config', 'seed')}
+                >
+                  <Input
+                    id="calc-seed"
+                    value={seed}
+                    onChange={(e) => setSeed(e.target.value)}
+                    inputMode="numeric"
+                    invalid={!!fieldErrors.seed}
+                  />
+                </FormField>
+              </div>
+              <div className="ies-mt-3">
+                <FormField
+                  label={pt('ies.config.outputs_label')}
+                  required
+                  error={fieldErrors.outputs}
+                  hint={pt('ies.config.outputs_hint')}
+                  semantics={domainSemantics(platformSemantics, 'calculation_config', 'outputs')}
+                >
+                  <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-4)' }}>
+                    {STANDARD_OUTPUTS.map((item) => (
+                      <Checkbox
+                        key={item.value}
+                        id={`calc-output-${item.value}`}
+                        checked={outputs.includes(item.value)}
+                        onChange={(e) => toggleOutput(item.value, e.target.checked)}
+                        label={zh ? item.zh : item.en}
+                      />
+                    ))}
+                    {customOutputs.map((val) => (
+                      <Checkbox
+                        key={val}
+                        id={`calc-output-${val}`}
+                        checked
+                        onChange={(e) => toggleOutput(val, e.target.checked)}
+                        label={val}
+                      />
+                    ))}
+                  </div>
+                </FormField>
+              </div>
+            </Card>
 
-      <Card title={pt('ies.config_eco.title')}>
-        {catalogError ? (
-          <Alert variant="warning" title={pt('ies.config_eco.load_failed', { reason: catalogError })} />
-        ) : null}
-        {stageCatalog ? (
-          <StageCatalogPanel
-            catalog={stageCatalog}
-            generator={generator}
-            solver={solver}
-            algorithm={algorithm}
-            predictionsText={predictionsText}
-            evaluatorsText={evaluatorsText}
-            optionsText={optionsText}
-            selectedPredictor={selectedPredictor}
-            predictorInstance={predictorInstance}
-            predictorInterface={predictorInterface}
-            selectedEvaluator={selectedEvaluator}
-            onSelectGenerator={(ref) => {
-              setGenerator(ref)
-              if (ref) setAlgorithm('')
-            }}
-            onSelectSolver={(ref) => {
-              setSolver(ref)
-              if (ref) setAlgorithm('')
-            }}
-            onSelectAlgorithm={(ref) => {
-              setAlgorithm(ref)
-              if (ref) {
-                setGenerator('')
-                setSolver('')
-              }
-            }}
-            onChangePredictor={setSelectedPredictor}
-            onChangePredictorInstance={setPredictorInstance}
-            onChangePredictorInterface={setPredictorInterface}
-            onChangePredictionsText={setPredictionsText}
-            onSelectEvaluator={setSelectedEvaluator}
-            onChangeEvaluatorsText={setEvaluatorsText}
-            onChangeOptionsText={setOptionsText}
-            onInlineJsonError={handleInlineJsonError}
-          />
-        ) : null}
-      </Card>
-
-      <Card title={locale === 'zh' ? '插件精确引用与高级 JSON 参数' : 'Exact plugin references & advanced JSON'}>
-        <div className="ies-form-grid">
-          <FormField
-            label={t('ies.config.generator')}
-            htmlFor="calc-generator"
-            required={!algorithm.trim()}
-            error={fieldErrors.generator}
-            hint={t('ies.config.hint_refs')}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'generator')}
-          >
-            <Input
-              id="calc-generator"
-              value={generator}
-              onChange={(e) => setGenerator(e.target.value)}
-              placeholder="ies.generator.highs_milp@1.1.0"
-              invalid={!!fieldErrors.generator}
-            />
-          </FormField>
-          <FormField
-            label={t('ies.config.solver')}
-            htmlFor="calc-solver"
-            required={!algorithm.trim()}
-            error={fieldErrors.solver}
-            hint={t('ies.config.hint_refs')}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'solver')}
-          >
-            <Input
-              id="calc-solver"
-              value={solver}
-              onChange={(e) => setSolver(e.target.value)}
-              placeholder="ies.solver.highs@1.16.1"
-              invalid={!!fieldErrors.solver}
-            />
-          </FormField>
-          <FormField
-            label={t('ies.config.algorithm')}
-            htmlFor="calc-algorithm"
-            error={fieldErrors.algorithm}
-            hint={t('ies.config.hint_refs')}
-            semantics={domainSemantics(platformSemantics, 'calculation_config', 'algorithm')}
-          >
-            <Input
-              id="calc-algorithm"
-              value={algorithm}
-              onChange={(e) => setAlgorithm(e.target.value)}
-              placeholder="acme.algorithm.capacity_search@1.2.0"
-              invalid={!!fieldErrors.algorithm}
-            />
-          </FormField>
-        </div>
-        <FormField
-          label={t('ies.config.outputs')}
-          htmlFor="calc-outputs"
-          required
-          error={fieldErrors.outputs}
-          semantics={domainSemantics(platformSemantics, 'calculation_config', 'outputs')}
-        >
-          <Textarea id="calc-outputs" className="ies-code-textarea" value={outputsText} onChange={(e) => setOutputsText(e.target.value)} rows={2} invalid={!!fieldErrors.outputs} />
-        </FormField>
-        <FormField
-          label={t('ies.config.predictions')}
-          htmlFor="calc-predictions"
-          error={fieldErrors.predictions}
-          semantics={domainSemantics(platformSemantics, 'calculation_config', 'predictions')}
-        >
-          <Textarea
-            id="calc-predictions"
-            className="ies-code-textarea"
-            value={predictionsText}
-            onChange={(e) => setPredictionsText(e.target.value)}
-            rows={3}
-            invalid={!!fieldErrors.predictions}
-          />
-        </FormField>
-        <FormField
-          label={t('ies.config.evaluators')}
-          htmlFor="calc-evaluators"
-          error={fieldErrors.evaluators}
-          hint={t('ies.config.hint_evaluators')}
-          semantics={domainSemantics(platformSemantics, 'calculation_config', 'evaluators')}
-        >
-          <Textarea
-            id="calc-evaluators"
-            className="ies-code-textarea"
-            value={evaluatorsText}
-            onChange={(e) => setEvaluatorsText(e.target.value)}
-            rows={evaluatorsText.trim() ? Math.min(8, Math.max(4, evaluatorsText.split('\n').length + 1)) : 3}
-            placeholder='[{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}]'
-            invalid={!!fieldErrors.evaluators}
-          />
-        </FormField>
-        <FormField
-          label={t('ies.config.options')}
-          htmlFor="calc-options"
-          error={fieldErrors.options}
-          hint={t('ies.config.hint_options')}
-          semantics={domainSemantics(platformSemantics, 'calculation_config', 'options')}
-        >
-          <Textarea
-            id="calc-options"
-            className="ies-code-textarea"
-            value={optionsText}
-            onChange={(e) => setOptionsText(e.target.value)}
-            rows={3}
-            placeholder='{"generator": {}, "solver": {}}'
-            invalid={!!fieldErrors.options}
-          />
-        </FormField>
-      </Card>
+            <Card title={pt('ies.config_eco.title')}>
+              {catalogError ? (
+                <div className="ies-stack--sm">
+                  <Alert variant="warning" title={pt('ies.config_eco.load_failed', { reason: catalogError })} />
+                  <div>
+                    <Button variant="secondary" size="sm" onClick={() => switchView('document', true)}>
+                      {pt('ies.config.document_tab')}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+              {stageCatalog ? (
+                <StageCatalogPanel
+                  catalog={stageCatalog}
+                  platformSemantics={platformSemantics}
+                  fieldErrors={fieldErrors}
+                  generator={generator}
+                  solver={solver}
+                  algorithm={algorithm}
+                  predictions={predictions}
+                  evaluators={evaluators}
+                  options={options}
+                  selectedPredictor={selectedPredictor}
+                  predictorInstance={predictorInstance}
+                  predictorInterface={predictorInterface}
+                  selectedEvaluator={selectedEvaluator}
+                  onSelectGenerator={(ref) => {
+                    setGenerator(ref)
+                    if (ref) setAlgorithm('')
+                  }}
+                  onSelectSolver={(ref) => {
+                    setSolver(ref)
+                    if (ref) setAlgorithm('')
+                  }}
+                  onSelectAlgorithm={(ref) => {
+                    setAlgorithm(ref)
+                    if (ref) {
+                      setGenerator('')
+                      setSolver('')
+                    }
+                  }}
+                  onChangePredictor={setSelectedPredictor}
+                  onChangePredictorInstance={setPredictorInstance}
+                  onChangePredictorInterface={setPredictorInterface}
+                  onChangePredictions={setPredictions}
+                  onSelectEvaluator={setSelectedEvaluator}
+                  onChangeEvaluators={setEvaluators}
+                  onChangeOptions={setOptions}
+                  onInlineJsonError={handleInlineJsonError}
+                  onOpenYaml={() => switchView('document', true)}
+                />
+              ) : null}
+            </Card>
+          </div>
+        )}
+      </fieldset>
     </div>
   )
 }
@@ -603,20 +678,20 @@ function placeholderFromSchema(rawPropSchema: Record<string, unknown> | null): s
 
 function InlineJsonSchemaField({
   idPrefix,
-  jsonFieldId,
   spec,
   rawPropSchema,
   value,
   onChangeField,
   onInlineError,
+  onOpenYaml,
 }: {
   idPrefix: string
-  jsonFieldId: string
   spec: StructuredSchemaFieldSpec
   rawPropSchema: Record<string, unknown> | null
   value: unknown
   onChangeField: (spec: StructuredSchemaFieldSpec, nextVal: unknown) => void
   onInlineError: (fieldKey: string, error: string | null) => void
+  onOpenYaml: () => void
 }) {
   const { t, locale } = useI18n()
   const fieldKey = `${idPrefix}-${spec.name}`
@@ -699,7 +774,7 @@ function InlineJsonSchemaField({
           <code className="ies-mono">{spec.name}</code>
         )}
         <a
-          href={`#${jsonFieldId}`}
+          href="#calc-yaml"
           className="ies-inline-link"
           aria-expanded={open}
           aria-controls={open ? editorId : undefined}
@@ -743,22 +818,18 @@ function InlineJsonSchemaField({
           <div className="ies-json-field-inline__footer">
             <span className="ies-form-message">
               {locale === 'zh'
-                ? '编辑内容实时同步至下方完整 JSON；清空可恢复默认。'
-                : 'Changes sync live to full JSON below; clear to restore default.'}
+                ? '编辑内容实时同步至完整 YAML 配置；清空可恢复默认。'
+                : 'Changes sync live to full YAML config; clear to restore default.'}
             </span>
             <a
-              href={`#${jsonFieldId}`}
+              href="#calc-yaml"
               className="ies-inline-link"
               onClick={(e) => {
                 e.preventDefault()
-                const target = document.getElementById(jsonFieldId)
-                if (target) {
-                  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                  target.focus()
-                }
+                onOpenYaml()
               }}
             >
-              {locale === 'zh' ? '定位到下方完整 JSON' : 'Jump to full JSON'}
+              {locale === 'zh' ? '在 YAML 文档中查看' : 'View in YAML document'}
             </a>
           </div>
         </div>
@@ -774,18 +845,18 @@ function InlineJsonSchemaField({
 
 function SlotSchemaFields({
   idPrefix,
-  jsonFieldId,
   schema,
   values,
   onChangeField,
   onInlineJsonError,
+  onOpenYaml,
 }: {
   idPrefix: string
-  jsonFieldId: string
   schema: Record<string, unknown> | null
   values: Record<string, unknown>
   onChangeField: (spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => void
   onInlineJsonError: (fieldKey: string, error: string | null) => void
+  onOpenYaml: () => void
 }) {
   const { locale } = useI18n()
   const fields = extractSchemaFields(schema)
@@ -799,12 +870,12 @@ function SlotSchemaFields({
             <InlineJsonSchemaField
               key={spec.name}
               idPrefix={idPrefix}
-              jsonFieldId={jsonFieldId}
               spec={spec}
               rawPropSchema={getRawPropertySchema(schema, spec.name)}
               value={values[spec.name]}
               onChangeField={onChangeField}
               onInlineError={onInlineJsonError}
+              onOpenYaml={onOpenYaml}
             />
           )
         }
@@ -878,12 +949,14 @@ function SlotSchemaFields({
 
 function StageCatalogPanel(props: {
   catalog: StageCatalogDto
+  platformSemantics: ReturnType<typeof usePlatformSemantics>['domains']
+  fieldErrors: Record<string, string>
   generator: string
   solver: string
   algorithm: string
-  predictionsText: string
-  evaluatorsText: string
-  optionsText: string
+  predictions: CalculationConfigBody['predictions']
+  evaluators: CalculationConfigBody['evaluators']
+  options: Record<string, unknown>
   selectedPredictor: string
   predictorInstance: string
   predictorInterface: string
@@ -894,11 +967,12 @@ function StageCatalogPanel(props: {
   onChangePredictor: (ref: string) => void
   onChangePredictorInstance: (instance: string) => void
   onChangePredictorInterface: (iface: string) => void
-  onChangePredictionsText: (next: string) => void
+  onChangePredictions: (next: CalculationConfigBody['predictions']) => void
   onSelectEvaluator: (ref: string) => void
-  onChangeEvaluatorsText: (next: string) => void
-  onChangeOptionsText: (next: string) => void
+  onChangeEvaluators: (next: CalculationConfigBody['evaluators']) => void
+  onChangeOptions: (next: Record<string, unknown>) => void
   onInlineJsonError: (fieldKey: string, error: string | null) => void
+  onOpenYaml: () => void
 }) {
   const { locale } = useI18n()
   const sourceLabel = (src: string) => {
@@ -909,12 +983,14 @@ function StageCatalogPanel(props: {
   }
   const {
     catalog,
+    platformSemantics,
+    fieldErrors,
     generator,
     solver,
     algorithm,
-    predictionsText,
-    evaluatorsText,
-    optionsText,
+    predictions,
+    evaluators,
+    options,
     selectedPredictor,
     predictorInstance,
     predictorInterface,
@@ -925,41 +1001,32 @@ function StageCatalogPanel(props: {
     onChangePredictor,
     onChangePredictorInstance,
     onChangePredictorInterface,
-    onChangePredictionsText,
+    onChangePredictions,
     onSelectEvaluator,
-    onChangeEvaluatorsText,
-    onChangeOptionsText,
+    onChangeEvaluators,
+    onChangeOptions,
     onInlineJsonError,
+    onOpenYaml,
   } = props
 
-  const parsedOptions = (() => {
-    const p = parseJsonField(optionsText, {})
-    return p.value && typeof p.value === 'object' && !Array.isArray(p.value)
-      ? (p.value as Record<string, Record<string, unknown>>)
-      : {}
-  })()
+  const parsedOptions: Record<string, Record<string, unknown>> = {}
+  for (const [k, v] of Object.entries(options)) {
+    if (isPlainObject(v)) parsedOptions[k] = v
+  }
+  const parsedEvaluators = Array.isArray(evaluators) ? evaluators : []
+  const parsedPredictions = (Array.isArray(predictions) ? predictions : []) as PredictionEntry[]
 
-  const parsedEvaluators = (() => {
-    const p = parseJsonField(evaluatorsText, [])
-    return Array.isArray(p.value)
-      ? (p.value as Array<{ evaluator?: string; parameters?: Record<string, unknown> }>)
-      : []
-  })()
-
-  const parsedPredictions = (() => {
-    const p = parseJsonField(predictionsText, [])
-    return Array.isArray(p.value)
-      ? (p.value as PredictionEntry[])
-      : []
-  })()
-
-  const updateSlotOption = (slot: 'generator' | 'solver' | 'algorithm', spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => {
-    const nextOptions: Record<string, Record<string, unknown>> = { ...parsedOptions }
-    const slotObj = { ...(nextOptions[slot] ?? {}) }
+  const updateSlotOption = (
+    slot: 'generator' | 'solver' | 'algorithm',
+    spec: SchemaFieldSpec | StructuredSchemaFieldSpec,
+    nextVal: unknown,
+  ) => {
+    const nextOptions: Record<string, unknown> = { ...options }
+    const slotObj = { ...(parsedOptions[slot] ?? {}) }
     if (nextVal === undefined) delete slotObj[spec.name]
     else slotObj[spec.name] = nextVal
     nextOptions[slot] = slotObj
-    onChangeOptionsText(JSON.stringify(nextOptions, null, 2))
+    onChangeOptions(nextOptions)
   }
 
   const entryFor = (list: StageCatalogEntryDto[], ref: string) => list.find((e) => e.ref === ref) ?? null
@@ -971,6 +1038,10 @@ function StageCatalogPanel(props: {
   if (solEntry) activeSlots.push({ slot: 'solver', entry: solEntry })
   if (algEntry) activeSlots.push({ slot: 'algorithm', entry: algEntry })
 
+  const hasCustomGenerator = Boolean(generator && !genEntry)
+  const hasCustomSolver = Boolean(solver && !solEntry)
+  const hasCustomAlgorithm = Boolean(algorithm && !algEntry)
+
   const handleAddPredictor = () => {
     const predRef = selectedPredictor || catalog.predictors[0]?.ref || ''
     const next = addPredictionEntry(parsedPredictions, {
@@ -979,17 +1050,20 @@ function StageCatalogPanel(props: {
       algorithm: predRef,
     })
     if (next === parsedPredictions) return
-    onChangePredictionsText(JSON.stringify(next, null, 2))
+    onChangePredictions(next as CalculationConfigBody['predictions'])
     onChangePredictorInstance('')
     onChangePredictorInterface('')
   }
 
   const handleRemovePrediction = (idx: number) => {
-    const next = parsedPredictions.filter((_, i) => i !== idx)
-    onChangePredictionsText(next.length === 0 ? '' : JSON.stringify(next, null, 2))
+    onChangePredictions(parsedPredictions.filter((_, i) => i !== idx) as CalculationConfigBody['predictions'])
   }
 
-  const handleUpdatePredictionParam = (idx: number, spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => {
+  const handleUpdatePredictionParam = (
+    idx: number,
+    spec: SchemaFieldSpec | StructuredSchemaFieldSpec,
+    nextVal: unknown,
+  ) => {
     const next = parsedPredictions.map((item, i) => {
       if (i !== idx) return item
       const params = { ...(item.parameters ?? {}) }
@@ -997,23 +1071,25 @@ function StageCatalogPanel(props: {
       else params[spec.name] = nextVal
       return { ...item, parameters: params }
     })
-    onChangePredictionsText(JSON.stringify(next, null, 2))
+    onChangePredictions(next as CalculationConfigBody['predictions'])
   }
 
   const handleAddEvaluator = () => {
     const evalRef = selectedEvaluator || catalog.evaluators[0]?.ref || ''
     if (!evalRef) return
     if (parsedEvaluators.some((item) => item?.evaluator === evalRef)) return
-    const next = [...parsedEvaluators, { evaluator: evalRef, parameters: {} }]
-    onChangeEvaluatorsText(JSON.stringify(next, null, 2))
+    onChangeEvaluators([...parsedEvaluators, { evaluator: evalRef, parameters: {} }])
   }
 
   const handleRemoveEvaluator = (idx: number) => {
-    const next = parsedEvaluators.filter((_, i) => i !== idx)
-    onChangeEvaluatorsText(next.length === 0 ? '' : JSON.stringify(next, null, 2))
+    onChangeEvaluators(parsedEvaluators.filter((_, i) => i !== idx))
   }
 
-  const handleUpdateEvaluatorParam = (idx: number, spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => {
+  const handleUpdateEvaluatorParam = (
+    idx: number,
+    spec: SchemaFieldSpec | StructuredSchemaFieldSpec,
+    nextVal: unknown,
+  ) => {
     const next = parsedEvaluators.map((item, i) => {
       if (i !== idx) return item
       const params = { ...(item.parameters ?? {}) }
@@ -1021,40 +1097,75 @@ function StageCatalogPanel(props: {
       else params[spec.name] = nextVal
       return { ...item, parameters: params }
     })
-    onChangeEvaluatorsText(JSON.stringify(next, null, 2))
+    onChangeEvaluators(next)
   }
 
   return (
     <div className="ies-stack--sm">
       <div className="ies-form-grid">
-        <FormField label={pt('ies.config_eco.pick_generator')} htmlFor="calc-catalog-generator">
-          <Select id="calc-catalog-generator" value={generator} onChange={(e) => onSelectGenerator(e.target.value)}>
+        <FormField
+          label={pt('ies.config_eco.pick_generator')}
+          htmlFor="calc-catalog-generator"
+          required={!algorithm.trim()}
+          error={fieldErrors.generator}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'generator')}
+        >
+          <Select
+            id="calc-catalog-generator"
+            value={generator}
+            onChange={(e) => onSelectGenerator(e.target.value)}
+            invalid={!!fieldErrors.generator}
+          >
             <option value="">—</option>
             {catalog.generators.map((g) => (
               <option key={g.ref} value={g.ref}>
                 {g.ref}
               </option>
             ))}
+            {hasCustomGenerator ? <option value={generator}>{generator}</option> : null}
           </Select>
         </FormField>
-        <FormField label={pt('ies.config_eco.pick_solver')} htmlFor="calc-catalog-solver">
-          <Select id="calc-catalog-solver" value={solver} onChange={(e) => onSelectSolver(e.target.value)}>
+        <FormField
+          label={pt('ies.config_eco.pick_solver')}
+          htmlFor="calc-catalog-solver"
+          required={!algorithm.trim()}
+          error={fieldErrors.solver}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'solver')}
+        >
+          <Select
+            id="calc-catalog-solver"
+            value={solver}
+            onChange={(e) => onSelectSolver(e.target.value)}
+            invalid={!!fieldErrors.solver}
+          >
             <option value="">—</option>
             {catalog.solvers.map((s) => (
               <option key={s.ref} value={s.ref}>
                 {s.ref}
               </option>
             ))}
+            {hasCustomSolver ? <option value={solver}>{solver}</option> : null}
           </Select>
         </FormField>
-        <FormField label={pt('ies.config_eco.pick_algorithm')} htmlFor="calc-catalog-algorithm">
-          <Select id="calc-catalog-algorithm" value={algorithm} onChange={(e) => onSelectAlgorithm(e.target.value)}>
+        <FormField
+          label={pt('ies.config_eco.pick_algorithm')}
+          htmlFor="calc-catalog-algorithm"
+          error={fieldErrors.algorithm}
+          semantics={domainSemantics(platformSemantics, 'calculation_config', 'algorithm')}
+        >
+          <Select
+            id="calc-catalog-algorithm"
+            value={algorithm}
+            onChange={(e) => onSelectAlgorithm(e.target.value)}
+            invalid={!!fieldErrors.algorithm}
+          >
             <option value="">—</option>
             {catalog.algorithms.map((a) => (
               <option key={a.ref} value={a.ref}>
                 {a.ref}
               </option>
             ))}
+            {hasCustomAlgorithm ? <option value={algorithm}>{algorithm}</option> : null}
           </Select>
         </FormField>
       </div>
@@ -1068,20 +1179,27 @@ function StageCatalogPanel(props: {
             </h3>
             <SlotSchemaFields
               idPrefix={`calc-slot-${slot}`}
-              jsonFieldId="calc-options"
               schema={entry.parameters_schema}
               values={parsedOptions[slot] ?? {}}
               onChangeField={(spec, val) => updateSlotOption(slot, spec, val)}
               onInlineJsonError={onInlineJsonError}
+              onOpenYaml={onOpenYaml}
             />
           </div>
         )
       })}
+      {fieldErrors.options ? (
+        <Alert variant="error">{fieldErrors.options}</Alert>
+      ) : null}
 
       {catalog.predictors.length > 0 ? (
         <div className="ies-subblock--tight">
           <div className="ies-form-row--end">
-            <FormField label={pt('ies.config_eco.pick_predictor')} htmlFor="calc-catalog-predictor">
+            <FormField
+              label={pt('ies.config_eco.pick_predictor')}
+              htmlFor="calc-catalog-predictor"
+              semantics={domainSemantics(platformSemantics, 'calculation_config', 'predictions')}
+            >
               <Select
                 id="calc-catalog-predictor"
                 value={selectedPredictor || catalog.predictors[0]?.ref || ''}
@@ -1114,6 +1232,11 @@ function StageCatalogPanel(props: {
               {pt('ies.config_eco.add_predictor')}
             </Button>
           </div>
+          {fieldErrors.predictions ? (
+            <div className="ies-mt-2">
+              <Alert variant="error">{fieldErrors.predictions}</Alert>
+            </div>
+          ) : null}
           {parsedPredictions.length > 0 ? (
             <div className="ies-mt-3">
               <h3 className="ies-section-subtitle">
@@ -1140,11 +1263,11 @@ function StageCatalogPanel(props: {
                       <div className="ies-mt-2">
                         <SlotSchemaFields
                           idPrefix={`calc-pred-${idx}`}
-                          jsonFieldId="calc-predictions"
                           schema={predSpec.parameters_schema}
                           values={predRow.parameters ?? {}}
                           onChangeField={(spec, val) => handleUpdatePredictionParam(idx, spec, val)}
                           onInlineJsonError={onInlineJsonError}
+                          onOpenYaml={onOpenYaml}
                         />
                       </div>
                     ) : null}
@@ -1159,7 +1282,11 @@ function StageCatalogPanel(props: {
       {catalog.evaluators.length > 0 ? (
         <div className="ies-subblock--tight">
           <div className="ies-form-row--end">
-            <FormField label={pt('ies.config_eco.pick_evaluator')} htmlFor="calc-catalog-evaluator">
+            <FormField
+              label={pt('ies.config_eco.pick_evaluator')}
+              htmlFor="calc-catalog-evaluator"
+              semantics={domainSemantics(platformSemantics, 'calculation_config', 'evaluators')}
+            >
               <Select
                 id="calc-catalog-evaluator"
                 value={selectedEvaluator || catalog.evaluators[0]?.ref || ''}
@@ -1176,6 +1303,11 @@ function StageCatalogPanel(props: {
               {pt('ies.config_eco.add_evaluator')}
             </Button>
           </div>
+          {fieldErrors.evaluators ? (
+            <div className="ies-mt-2">
+              <Alert variant="error">{fieldErrors.evaluators}</Alert>
+            </div>
+          ) : null}
           {parsedEvaluators.length > 0 ? (
             <div className="ies-mt-3">
               <h3 className="ies-section-subtitle">
@@ -1199,11 +1331,11 @@ function StageCatalogPanel(props: {
                       <div className="ies-mt-2">
                         <SlotSchemaFields
                           idPrefix={`calc-eval-${idx}`}
-                          jsonFieldId="calc-evaluators"
                           schema={evSpec.parameters_schema}
                           values={evRow.parameters ?? {}}
                           onChangeField={(spec, val) => handleUpdateEvaluatorParam(idx, spec, val)}
                           onInlineJsonError={onInlineJsonError}
+                          onOpenYaml={onOpenYaml}
                         />
                       </div>
                     ) : null}

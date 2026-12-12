@@ -422,8 +422,6 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
 
 def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_strip(db: Session) -> None:
     """F-02: 纯常量项目不被 VALID-DATA-001 阻断；F-03: 目录投影清单能力；F-04: 公开错误剥离 Python 栈帧。"""
-    from types import SimpleNamespace
-
     from iesplan.application.worker.checkpoints import _format_public_stage_error
 
     # F-02: 纯常量项目满足 predefined 接口声明时不触发 VALID-DATA-001
@@ -475,36 +473,31 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     )
     report = precheck_uc.validate_project(db, proj.id, include_data=True, user_id=user.id)
     assert "VALID-DATA-001" not in {d.code for d in report.diagnostics}
-    # 若存在未声明常量或数据集电价引用，仍应返回 False（要求绑定数据集）
-    dummy_doc = SimpleNamespace(
-        interfaces={"demand": SimpleNamespace(type="predefined")},
+    # 若设备缺少预定义接口声明，预检明确报 VALID-DATA-001 定位至该设备接口
+    proj2 = projects_lifecycle.create_project(
+        db, user, name="missing-predefined-proj", currency="CNY",
+        baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
     )
-    assert not precheck_uc._project_uses_only_non_dataset_sources(
-        {
-            "model": {
-                "devices": [
-                    {
-                        "name": "d1",
-                        "device_type": "acme.device.dummy",
-                        "params": {"demand": 1.0},
-                        "economics": {
-                            "energy_tariffs": {
-                                "electricity_import": {
-                                    "direction": "purchase",
-                                    "tax_category": "op_elec",
-                                    "pricing": {
-                                        "kind": "dataset_series",
-                                        "dataset_version_id": 1,
-                                    },
-                                }
-                            }
-                        },
-                    }
-                ]
-            },
-        },
-        {"acme.device.dummy": dummy_doc},
+    projects_lifecycle.update_draft(
+        db,
+        user,
+        proj2.id,
+        [
+            {
+                "id": "d-load-empty",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "eload",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {},
+                },
+            }
+        ],
     )
+    report2 = precheck_uc.validate_project(db, proj2.id, include_data=True, user_id=user.id)
+    assert "VALID-DATA-001" in {d.code for d in report2.diagnostics}
 
     # F-04: 公开阶段错误剥离 File "..." 与 Python Traceback 帧，保留真实原因
     raw_stderr = (
@@ -522,16 +515,29 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     assert "ies-highs-solver failed with exit code 2" in cleaned
 
 
-def test_admin_cannot_import_project_package(db: Session) -> None:
-    """管理员不持有项目：导入提案与确认导入均显式返回 403 ForbiddenError。"""
+def test_admin_can_import_project_package(db: Session) -> None:
+    """管理员兼任工程师：可创建项目包导入提案并确认导入为本人拥有的项目。"""
     from iesplan.application import packages as packages_uc
-    from iesplan.core.errors import ForbiddenError
+    from iesplan.storage import get_object
 
+    engineer = make_user(db, username="pkg_exp_eng", role="engineer")
     admin = make_user(db, username="pkg_imp_admin", role="admin")
-    with pytest.raises(ForbiddenError) as exc_propose:
-        packages_uc.propose_import(db, admin, b"not-even-parsed")
-    assert exc_propose.value.params.get("role") == "admin"
+    seed_official_devices(db, engineer.id)
+    seed_official_devices(db, admin.id)
+    db.commit()
 
-    with pytest.raises(ForbiddenError) as exc_confirm:
-        packages_uc.confirm_import(db, admin, 999999)
-    assert exc_confirm.value.params.get("role") == "admin"
+    src = projects_lifecycle.create_project(
+        db,
+        engineer,
+        name="待导入样例工程",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_scenario_mode="single",
+    )
+    exported = packages_uc.export_package(db, engineer, src.id)
+    pkg_bytes = get_object(db, exported.object_id)
+
+    proposal = packages_uc.propose_import(db, admin, pkg_bytes)
+    imported = packages_uc.confirm_import(db, admin, proposal.id)
+    assert imported.owner_id == admin.id
+    assert [p["id"] for p in projects_lifecycle.list_visible_projects(db, admin)] == [imported.id]

@@ -8,8 +8,7 @@
 //   1. 数据页真实 GUI 上传(真实文件 setInputFiles → 自描述 step 模式 →
 //      质量报告“已通过校验”);
 //   2. 公开草稿命令 model.upsert_device 以 {mode: data_repeat,
-//      dataset_version_id} 声明预定义槽来源(builder 合成 project 相对路径),
-//      同一版本 dataset.bind 满足数据门禁与内容查找;
+//      dataset_version_id} 声明预定义槽来源(设备引用即唯一权威);
 //   3. 公开任务 API 提交 → 真实 io/compute Worker 求解;
 //   4. 结果与输入对应(手算): 逐时 30/50 与 24h 重复边界; 日 960 kWh;
 //      年负荷 350,400 kWh; 电网购入 425,485.714… kWh; 封存评价
@@ -49,7 +48,6 @@ const EVALUATION = {
   operation_years: 1,
   discount_rate: 0.08,
   construction_payments: [{ t: 0, ratio: 1 }],
-  maintenance_expenses: [],
 }
 
 function expectClose(actual: number, expected: number, tolerance: number): void {
@@ -113,10 +111,10 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.1.0',
+        generator: 'ies.generator.highs_milp@1.2.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
-        evaluators: [{ evaluator: 'ies.evaluator.finance@1.0.0', parameters: {} }],
+        evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
         precision: 'medium',
         time_limit_seconds: 600,
         options: {},
@@ -169,6 +167,16 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
             name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
             params: { max_import_power_kw: 800, max_export_power_kw: 200 },
             position: { x: 0.0, y: 0.0 },
+            economics: {
+              energy_tariffs: {
+                electricity_import: {
+                  direction: 'purchase',
+                  tax_category: 'op_elec',
+                  aggregation: 'integrate_positive',
+                  pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
+                },
+              },
+            },
           },
         },
         {
@@ -189,6 +197,34 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
             name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new',
             params: { rated_heat_kw: 600, cop: 3.5 },
             position: { x: 1.0, y: 1.0 },
+            economics: {
+              construction: [
+                {
+                  id: 'heat_pump_unit',
+                  tax_category: 'cap_equip',
+                  linear: [
+                    { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
+                  ],
+                },
+              ],
+              maintenance: [
+                {
+                  id: 'annual_om',
+                  kind: 'annual_constant',
+                  tax_category: 'op_maint',
+                  property: 'rated_heat_kw',
+                  unit_cost: { value: '28', unit: 'CNY/kW/a' },
+                },
+                {
+                  id: 'running_om',
+                  kind: 'interface_flow',
+                  tax_category: 'op_maint',
+                  interface: 'electricity_in',
+                  aggregation: 'integrate_positive',
+                  unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+                },
+              ],
+            },
           },
         },
         {
@@ -224,38 +260,9 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
           id: 'csv-calc', unit: 'config', type: 'config.patch',
           payload: {
             mode: 'fixed_operation',
-            generator: 'ies.generator.highs_milp@1.1.0',
+            generator: 'ies.generator.highs_milp@1.2.0',
             solver: 'ies.solver.highs@1.16.1',
             time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
-          },
-        },
-        {
-          id: 'csv-finbind', unit: 'assembly', type: 'assembly.set_finance_binding',
-          payload: {
-            instances: {
-              grid1: { type: 'none' },
-              load1: { type: 'none' },
-              heatload: { type: 'none' },
-              hp1: {
-                type: 'costed',
-                finance_type: 'heat_pump_system',
-                drivers: {
-                  heat_kw: { property: 'rated_heat_kw' },
-                  consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-                },
-              },
-            },
-          },
-        },
-        {
-          id: 'csv-tariff', unit: 'assembly', type: 'assembly.set_tariff_bindings',
-          payload: {
-            bindings: {
-              grid_import: {
-                price: 'grid_import', instance: 'grid1', interface: 'electricity_import',
-                aggregation: 'integrate_positive',
-              },
-            },
           },
         },
       ],
@@ -266,7 +273,7 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
       planning_config: {
         objective: {
           sense: 'minimize',
-          expression: 'grid_import__period_energy_purchase + hp1__upfront_capex + 1 year * hp1__annual_fixed_om + hp1__period_variable_om',
+          expression: 'grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance',
         },
         variables: {
           hp_cap: {
@@ -281,14 +288,6 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
       name: '计算基线', reason: 'snapshot_freeze', expected_revision: rev,
     }, token)
-    const bindPut = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: rev,
-      commands: [{
-        id: 'csv-bind-data', unit: 'dataset', type: 'dataset.bind',
-        payload: { dataset_version_id: dvid, role: 'main' },
-      }],
-    }, token)
-    rev = bindPut.revision
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
       assumptions: {},
     }, token)
@@ -298,10 +297,10 @@ test.describe('0.15 外部数据 CSV: data_repeat step 文件公开消费链', (
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.1.0',
+        generator: 'ies.generator.highs_milp@1.2.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
-        evaluators: [{ evaluator: 'ies.evaluator.finance@1.0.0', parameters: {} }],
+        evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
         precision: 'medium',
         time_limit_seconds: 600,
         options: {},

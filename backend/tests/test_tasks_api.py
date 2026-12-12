@@ -221,17 +221,30 @@ def _bind_and_freeze(
     client: TestClient, pid: int, user, dataset_version_id: int | None,
     revision: int = 1,
 ) -> None:
-    """绑定数据集版本(如给定)并从当前草稿创建不可变项目版本。"""
+    """固化当前草稿为不可变项目版本(如有测试数据集版本则挂在设备预定义接口引用上)。"""
     if dataset_version_id is not None:
         resp = client.put(
             f"/api/projects/{pid}/draft",
             json={"expected_revision": revision, "commands": [{
-                "id": "c-bind", "unit": "dataset", "type": "dataset.bind",
-                "payload": {"dataset_version_id": dataset_version_id, "role": "main"},
+                "id": "c-bind-load",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "测试负荷",
+                    "device_type": "ies.device.electric_load",
+                    "kind": "existing",
+                    "params": {
+                        "electricity_demand": {
+                            "mode": "data_repeat",
+                            "dataset_version_id": dataset_version_id,
+                        }
+                    },
+                },
             }]},
             headers=_h(client, user),
         )
         assert resp.status_code == 200, resp.text
+        revision = resp.json()["revision"]
     body: dict[str, Any] = {"name": "计算基线", "reason": "snapshot_freeze"}
     if revision != 1:
         # 固化门禁按当前草稿修订校验: 携带显式 expected_revision,

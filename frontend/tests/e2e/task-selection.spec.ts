@@ -83,9 +83,8 @@ async function submitEvaluationViaUI(page: Page, minimal = false): Promise<void>
   await page.locator('#task-operation-years').fill(minimal ? '1' : '2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill(minimal ? '[{"t": 0, "ratio": 1}]' : '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-  await page.locator('#task-maintenance-expenses').fill('[]')
-  // 数据集版本清单唯一权威是脚手架经 API 绑定的草稿 dataset_bindings（v1）；
-  // 对话框不再做数据集选择（旧勾选后端从未消费，已删除）。
+  // 数据集版本清单由草稿设备实例引用自动推导;
+  // 对话框不再做数据集选择。
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
   await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
   await submitBtn.click({ timeout: 30_000 })
@@ -211,7 +210,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expect(taskRows(page)).toHaveCount(2, { timeout: 30_000 }) // 表头行 + 1 个任务
     // 任务详情冻结输入视图：展示 T1 快照冻结值（非当前草稿）。
     await expect(page.getByRole('heading', { name: /冻结输入/ })).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByText(/E3 · K1 · N2 · r0\.08 · 付款2笔 · 维护0笔/).first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/E3 · K1 · N2 · r0\.08 · 付款2笔/).first()).toBeVisible({ timeout: 30_000 })
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     const t1 = await readSelectedIds(page)
 
@@ -224,7 +223,6 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expectField(page, '#task-operation-years', '2')
     await expectField(page, '#task-discount-rate', '0.08')
     await expectField(page, '#task-construction-payments', '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await expectField(page, '#task-maintenance-expenses', '[]')
     // 对话框不再做数据集选择（清单权威是数据页草稿绑定；旧勾选已删除）。
     await expect(page.getByRole('checkbox', { name: 'e2e-sample' })).toHaveCount(0)
     // 编辑运营年限后取消：水合/编辑均不建任务，工作区编辑不碰快照。
@@ -286,11 +284,17 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expect(page.getByText(/所选任务尚未完成/).first()).toBeVisible({ timeout: 60_000 })
     await expect(page.getByRole('button', { name: '导出 Excel 报告', exact: true }).first()).toBeDisabled()
 
-    // 任务页切回 T1：结果与导出同绑定恢复。
+    // 任务页切回 T1：先仅点击行验证不覆盖草稿（N 仍为 3），再显式点击“载入快照到工作区”恢复 T1 冻结值（N=2）。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
     await expect(taskRows(page)).toHaveCount(3, { timeout: 30_000 }) // 表头行 + 2 个任务
     await clickTaskRow(page, t1.taskId)
-    // 切回即重新载入：工作区回到 T1 冻结值（N=2），覆盖此前 T2 的 N=3。
+    await expect(page.locator('.ies-task-detail')).toContainText(`#${t1.taskId}`, { timeout: 30_000 })
+    await page.locator('#task-load-snapshot-btn').click({ timeout: 30_000 })
+    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(
+      new RegExp(`#${t1.taskId}.*载入工作草稿`),
+      { timeout: 60_000 },
+    )
+    // 载入后工作区回到 T1 冻结值（N=2），覆盖此前 T2 的 N=3。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
     await expectField(page, '#task-operation-years', '2')
@@ -372,7 +376,6 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await page.locator('#task-operation-years').fill('2')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     // 等防抖（700ms）触发、在途 PUT 被路由延迟卡住时再点提交。
     await page.waitForTimeout(1000)
     const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -469,11 +472,17 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
       await route.continue()
     })
     try {
+      // 点击 T1 行仅查看详情，不触发载入；显式点击“载入快照到工作区”后才发出 load-draft，
+      // 且在途期间按钮禁用、点 T2 行不会并发发起第二份载入。
       await clickTaskRow(page, tN2)
+      await expect(page.locator('.ies-task-detail')).toContainText(`#${tN2}`, { timeout: 30_000 })
+      expect(loadPosts.length).toBe(0)
+      await page.locator('#task-load-snapshot-btn').click()
       // 第一份载入请求已发出（被扣住）；此时载入忙态。
       await expect.poll(async () => loadPosts.length, { timeout: 30_000 }).toBe(1)
+      await expect(page.locator('#task-load-snapshot-btn')).toBeDisabled()
       await clickTaskRow(page, tN5)
-      // 被忽略的选择不发起第二份载入。
+      // 在途期间不发起第二份载入。
       await page.waitForTimeout(1500)
       expect(loadPosts.length).toBe(1)
       releaseLoad()

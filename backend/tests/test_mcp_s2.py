@@ -136,7 +136,7 @@ def _issue_mcp_token(
 
 
 def _device_csv_24h() -> str:
-    rows = "\n".join(f"{i},{-5.0 if i == 0 else 120.0 + i}" for i in range(24))
+    rows = "\n".join(f"{i},{120.0 + i}" for i in range(24))
     return (
         "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
@@ -352,12 +352,48 @@ def _author_computable_project_via_mcp(
                     },
                 },
                 {
-                    "id": "cmd-ds-bind",
-                    "unit": "dataset",
-                    "type": "dataset.bind",
+                    "id": "cmd-dev-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
                     "payload": {
-                        "dataset_id": ds_dev_id,
-                        "dataset_version_id": dev_version_id,
+                        "name": "mcp_grid",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "params": {
+                            "max_import_power_kw": 800,
+                            "max_export_power_kw": 200,
+                        },
+                        "position": {"x": 180.0, "y": 100.0},
+                    },
+                },
+                {
+                    "id": "cmd-dev-load",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "mcp_load",
+                        "device_type": "ies.device.electric_load",
+                        "kind": "existing",
+                        "params": {
+                            "peak_power_kw": 200,
+                            "electricity_demand": {
+                                "mode": "data_repeat",
+                                "dataset_version_id": dev_version_id,
+                            },
+                        },
+                        "position": {"x": 320.0, "y": 100.0},
+                    },
+                },
+                {
+                    "id": "cmd-conn-grid-load",
+                    "unit": "model",
+                    "type": "model.upsert_connection",
+                    "payload": {
+                        "name": "c-mcp-grid-load",
+                        "from_device": "mcp_grid",
+                        "from_port": "electricity_import",
+                        "to_device": "mcp_load",
+                        "to_port": "electricity_in",
                     },
                 },
                 {
@@ -424,6 +460,7 @@ def _author_computable_project_via_mcp(
     return {
         "project_id": pid,
         "dataset_id": ds_dev_id,
+        "dev_version_id": dev_version_id,
         "price_dataset_id": ds_price_id,
         "config_revision": config_rev,
         "version_id": version_id,
@@ -788,11 +825,7 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
     snap = tasks_domain.create_snapshot(
         db,
         project_version_id=built["version_id"],
-        dataset_version_ids=[
-            projects_app.get_project_view(db, alice, pid)["draft"]["content"]["dataset_bindings"][0][
-                "dataset_version_id"
-            ]
-        ],
+        dataset_version_ids=[built["dev_version_id"]],
         calc_config_snapshot=_calc_config_body(),
         evaluation={**_valid_evaluation(), "confirmed_by": alice.id, "confirmation_channel": "web_session"},
         schema_version="1.0.0",
@@ -1359,3 +1392,329 @@ def test_mcp_s2_cross_user_permission_intersection(client: TestClient, db: Sessi
         res, body = _mcp_call(client, bob_compute_tok, tool_name, args)
         assert res["isError"] is True, f"Bob must not access Alice's project via {tool_name}"
         assert body["error"]["code"] == "PERM-DENIED-001"
+
+
+# ---------------------------------------------------------------------------
+# 7. 1.8.0-S4 MCP 语义域、设备内聚 economics 建模与 evaluation 退役字段拦截
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
+    client: TestClient, db: Session
+) -> None:
+    alice = make_user(db, "s2_v180_alice")
+    hdrs = login_headers(client, alice)
+    _, default_tok = _issue_mcp_token(client, hdrs, name="V180 Default")
+    _, compute_tok = _issue_mcp_token(
+        client, hdrs, name="V180 Compute", allow_task_submission=True
+    )
+
+    # 1) 工具目录与 Prompt 同步 1.8.0 契约（无 economic_bindings，含内聚 economics）
+    r_list = _mcp_post(client, {"jsonrpc": "2.0", "id": 100, "method": "tools/list"}, token=default_tok)
+    assert r_list.status_code == 200
+    tools = {t["name"]: t for t in r_list.json()["result"]["tools"]}
+
+    sem_desc = tools["get_platform_semantics"]["inputSchema"]["properties"]["domain"]["description"]
+    assert "economic_bindings" not in sem_desc
+    for valid_domain in ("finance", "planning", "calculation_config", "evaluation", "modeling"):
+        assert valid_domain in sem_desc
+
+    draft_desc = tools["update_project_draft"]["description"]
+    assert "economics" in draft_desc and "energy_tariffs" in draft_desc
+    assert "construction" in draft_desc and "maintenance" in draft_desc
+
+    eval_desc = tools["submit_task"]["inputSchema"]["properties"]["evaluation"]["description"]
+    assert "maintenance_expenses" in eval_desc
+
+    r_prompt = _mcp_post(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "prompts/get",
+            "params": {"name": "model_energy_project", "arguments": {}},
+        },
+        token=default_tok,
+    )
+    assert r_prompt.status_code == 200
+    prompt_text = r_prompt.json()["result"]["messages"][0]["content"]["text"]
+    assert "energy_tariffs" in prompt_text and "maintenance_expenses" in prompt_text
+
+    # 2) get_platform_semantics 仅接受 5 个有效域，已删除的 economic_bindings 返回明确错误
+    expected_domains = ["calculation_config", "evaluation", "finance", "modeling", "planning"]
+    for idx, domain_name in enumerate(expected_domains, start=110):
+        res_ok, sem_body = _mcp_call(
+            client, default_tok, "get_platform_semantics", {"domain": domain_name}, req_id=idx
+        )
+        assert res_ok["isError"] is False, sem_body
+        assert sem_body["domain"] == domain_name
+        assert sem_body["fields"]
+
+    res_del, del_body = _mcp_call(
+        client, default_tok, "get_platform_semantics", {"domain": "economic_bindings"}, req_id=120
+    )
+    assert res_del["isError"] is True
+    assert del_body["error"]["params"]["available"] == expected_domains
+
+    # 3) 通过 model.upsert_device 在设备实例上内聚编写 existing / new economics 并持久化
+    built = _author_computable_project_via_mcp(
+        client, db, alice, default_tok, name="MCP 1.8.0 Economics Project"
+    )
+    pid = built["project_id"]
+    rev = built["config_revision"]
+
+    res_ds, ds_body = _mcp_call(
+        client, default_tok, "list_project_datasets", {"project_id": pid}, req_id=121
+    )
+    assert res_ds["isError"] is False
+    price_ds = next(
+        d for d in ds_body["datasets"] if d["dataset"]["id"] == built["price_dataset_id"]
+    )
+    price_oid = price_ds["latest_version"]["quality_report"]["price_object_id"]
+    assert price_oid
+
+    grid_econ = {
+        "energy_tariffs": {
+            "electricity_import": {
+                "direction": "purchase",
+                "tax_category": "op_elec",
+                "pricing": {
+                    "kind": "time_series",
+                    "mode": "data_repeat",
+                    "ref": price_oid,
+                    "series_meta": {
+                        "resolution": "1h",
+                        "point_count": 24,
+                        "unit": "CNY/kWh",
+                    },
+                },
+                "max_capacity_charge": {
+                    "rate": {"value": "40", "unit": "CNY/kW/month"},
+                    "tax_category": "op_elec",
+                },
+            },
+            "electricity_export": {
+                "direction": "sale",
+                "tax_category": "op_elec",
+                "pricing": {
+                    "kind": "constant",
+                    "value": {"value": "0.35", "unit": "CNY/kWh"},
+                },
+            },
+        }
+    }
+    bat_econ = {
+        "construction": [
+            {
+                "id": "equip",
+                "tax_category": "cap_equip",
+                "linear": [
+                    {
+                        "property": "capacity_kwh",
+                        "unit_cost": {"value": "1200", "unit": "CNY/kWh"},
+                    }
+                ],
+            }
+        ],
+        "maintenance": [
+            {
+                "id": "annual_om",
+                "kind": "annual_constant",
+                "tax_category": "op_maint",
+                "property": "capacity_kwh",
+                "unit_cost": {"value": "15", "unit": "CNY/kWh/a"},
+            }
+        ],
+    }
+
+    res_up, up_body = _mcp_call(
+        client,
+        default_tok,
+        "update_project_draft",
+        {
+            "project_id": pid,
+            "commands": [
+                {
+                    "id": "cmd-v180-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid1",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                        "economics": grid_econ,
+                    },
+                },
+                {
+                    "id": "cmd-v180-bat",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": built["device_name"],
+                        "economics": bat_econ,
+                    },
+                },
+            ],
+        },
+        req_id=122,
+    )
+    assert res_up["isError"] is False, up_body
+
+    res_proj, proj_body = _mcp_call(
+        client, default_tok, "get_project", {"project_id": pid}, req_id=123
+    )
+    assert res_proj["isError"] is False, proj_body
+    devs_by_name = {d["name"]: d for d in proj_body["draft"]["content"]["model"]["devices"]}
+    assert devs_by_name["grid1"]["economics"] == grid_econ
+    assert devs_by_name[built["device_name"]]["economics"] == bat_econ
+
+    # 4) MCP submit_task 显式拒绝退役字段 evaluation.maintenance_expenses（TASK-REQ-015）
+    res_rej, rej_body = _mcp_call(
+        client,
+        compute_tok,
+        "submit_task",
+        {
+            "project_id": pid,
+            "task_type": "optimization",
+            "config": {"config_revision": rev},
+            "evaluation": {
+                **_valid_evaluation(),
+                "maintenance_expenses": [{"year": 1, "amount": 5000}],
+            },
+        },
+        req_id=124,
+    )
+    assert res_rej["isError"] is True
+    assert rej_body["error"]["code"] == "TASK-REQ-015"
+
+
+def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
+    client: TestClient, db: Session
+) -> None:
+    """管理员兼任工程师(单账号单 MCP)：可经 MCP 建/列/编/克隆本人项目，同时 /admin 与他人编辑仍硬隔离。"""
+    admin = make_user(db, "mcp_single_admin", role="admin", password="InitPassword1!")
+    other = make_user(db, "mcp_other_eng", role="engineer", password="InitPassword1!")
+    seed_official_devices(db, admin.id)
+    seed_official_devices(db, other.id)
+    db.commit()
+
+    # 他人先建一个项目
+    _, other_tok = _issue_mcp_token(client, login_headers(client, other), name="other-tok")
+    res_other, other_body = _mcp_call(
+        client,
+        other_tok,
+        "create_project",
+        {
+            "name": "他人隔离工程",
+            "currency": "CNY",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        req_id=200,
+    )
+    assert res_other["isError"] is False, other_body
+    other_pid = other_body["project"]["id"]
+
+    # 管理员签发 1 个 MCP 凭证完成项目闭环
+    _, admin_tok = _issue_mcp_token(
+        client,
+        login_headers(client, admin),
+        name="admin-single-mcp",
+        allow_task_submission=True,
+    )
+
+    # 1) MCP 列表不含任何 /admin 管理工具，且 MCP 凭证不能访问 /api/admin/* REST
+    r_list = _mcp_post(
+        client, {"jsonrpc": "2.0", "id": 201, "method": "tools/list", "params": {}}, token=admin_tok
+    )
+    assert r_list.status_code == 200
+    tool_names = [t["name"] for t in r_list.json()["result"]["tools"]]
+    assert not any(
+        "delete" in name or "admin" in name or "token" in name or "password" in name
+        for name in tool_names
+    )
+    client.cookies.clear()
+    assert (
+        client.get("/api/admin/audit", headers={"Authorization": f"Bearer {admin_tok}"}).status_code
+        == 401
+    )
+    assert (
+        client.get("/api/auth/users", headers={"Authorization": f"Bearer {admin_tok}"}).status_code
+        == 401
+    )
+
+    # 2) 管理员经 MCP 创建、列出（不含他人项目）、编辑草稿、克隆本人项目均成功
+    res_cp, cp_body = _mcp_call(
+        client,
+        admin_tok,
+        "create_project",
+        {
+            "name": "管理员单账号工程",
+            "currency": "CNY",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_scenario_mode": "single",
+        },
+        req_id=202,
+    )
+    assert res_cp["isError"] is False, cp_body
+    admin_pid = cp_body["project"]["id"]
+    assert cp_body["project"]["owner_id"] == admin.id
+    assert cp_body["my_role"] == "owner"
+
+    res_lp, lp_body = _mcp_call(client, admin_tok, "list_projects", {}, req_id=203)
+    assert res_lp["isError"] is False, lp_body
+    assert [p["id"] for p in lp_body["projects"]] == [admin_pid]
+
+    res_dr, dr_body = _mcp_call(
+        client,
+        admin_tok,
+        "update_project_draft",
+        {
+            "project_id": admin_pid,
+            "commands": [
+                {
+                    "id": "cmd-admin-grid",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": {
+                        "name": "grid1",
+                        "device_type": "ies.device.grid_connection",
+                        "kind": "existing",
+                    },
+                }
+            ],
+        },
+        req_id=204,
+    )
+    assert res_dr["isError"] is False, dr_body
+
+    res_cl, cl_body = _mcp_call(
+        client,
+        admin_tok,
+        "clone_project",
+        {"project_id": admin_pid, "name": "管理员单账号克隆"},
+        req_id=205,
+    )
+    assert res_cl["isError"] is False, cl_body
+    assert cl_body["project"]["owner_id"] == admin.id
+
+    # 3) 管理员经 MCP 仍不可编辑或克隆他人项目（仅具只读查看与生命周期管理权）
+    res_other_edit, _ = _mcp_call(
+        client,
+        admin_tok,
+        "update_project_draft",
+        {"project_id": other_pid, "commands": []},
+        req_id=206,
+    )
+    assert res_other_edit["isError"] is True
+
+    res_other_clone, _ = _mcp_call(
+        client,
+        admin_tok,
+        "clone_project",
+        {"project_id": other_pid, "name": "越权克隆他人"},
+        req_id=207,
+    )
+    assert res_other_clone["isError"] is True

@@ -15,6 +15,10 @@ const prereqs = {
   'project_versions_mapper.test.mjs': [['src/features/project-versions/mappers.ts', '/tmp/project-versions-mappers.cjs']],
   'tasks_mappers.test.mjs': [['src/features/tasks/index.ts', '/tmp/b1-tasks.cjs']],
   'upload_head_scan.test.mjs': [['src/pages/uploadHeadScan.ts', '/tmp/upload-head-scan.cjs']],
+  'v180_device_economics_and_yaml.test.mjs': [
+    ['src/shared/yamlDoc.ts', '/tmp/v180-yaml-doc.cjs'],
+    ['src/features/modeling/components/DeviceEconomicsEditor.tsx', '/tmp/v180-econ-editor.cjs'],
+  ],
 }
 function execute(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', cwd: '/app' })

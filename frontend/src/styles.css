@@ -3446,3 +3446,130 @@ button {
     display: none;
   }
 }
+
+/* 市场与制品二级详情页（配图画廊、灯箱与安全 Markdown 内嵌图） */
+.ies-custom-card__title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ies-custom-card__title-link:hover strong {
+  color: var(--ies-primary-text);
+  text-decoration: underline;
+}
+
+.ies-eco-detail__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ies-space-4);
+  flex-wrap: wrap;
+}
+
+.ies-eco-detail__title-block {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.ies-eco-detail__id {
+  font-size: var(--ies-fs-sm);
+  color: var(--ies-color-text-secondary);
+  margin-top: 2px;
+}
+
+.ies-eco-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--ies-space-3);
+}
+
+.ies-eco-media-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+  background: var(--ies-color-surface);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ies-eco-media-card:hover {
+  border-color: var(--ies-primary-text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.ies-eco-media-frame {
+  background: #ffffff;
+  padding: var(--ies-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+}
+
+.ies-eco-media-frame--lightbox {
+  border-radius: var(--ies-radius-md);
+  border: 1px solid var(--ies-color-border);
+  min-height: 320px;
+}
+
+.ies-eco-media-img {
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  display: block;
+}
+
+.ies-eco-media-img--lightbox {
+  width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  display: block;
+}
+
+.ies-eco-media-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ies-space-2);
+  padding: var(--ies-space-2) var(--ies-space-3);
+  border-top: 1px solid var(--ies-color-border);
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-secondary);
+}
+
+.ies-eco-media-zoom {
+  color: var(--ies-primary-text);
+  font-weight: 500;
+}
+
+.ies-md-img-btn {
+  display: inline-block;
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+  background: #ffffff;
+  padding: var(--ies-space-2);
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.ies-md-img {
+  max-width: 100%;
+  max-height: 320px;
+  height: auto;
+  display: block;
+}
+
+.ies-md-figure {
+  margin: var(--ies-space-3) 0;
+}
+
+.ies-md-caption {
+  margin-top: var(--ies-space-1);
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-secondary);
+}

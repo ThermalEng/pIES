@@ -137,19 +137,6 @@ async function uploadAndBindData(page: Page, projectId: string, deviceId: string
   )
   if (!verRes.ok()) throw new Error(`上传数据版本失败: ${verRes.status()} ${await verRes.text()}`)
   const vid = (await verRes.json()).dataset_version.id
-  const projRes = await page.request.get(`${APP}/api/projects/${projectId}`)
-  if (!projRes.ok()) throw new Error(`读取项目失败: ${projRes.status()}`)
-  const rev = (await projRes.json()).draft.revision
-  const bindRes = await page.request.put(`${APP}/api/projects/${projectId}/draft`, {
-    data: {
-      expected_revision: rev,
-      commands: [{
-        id: 'e2e-bind-model-data', unit: 'dataset', type: 'dataset.bind',
-        payload: { dataset_version_id: vid, role: 'model-template-data' },
-      }],
-    },
-  })
-  if (!bindRes.ok()) throw new Error(`绑定数据版本失败: ${bindRes.status()} ${await bindRes.text()}`)
   return `data/ds${vid}.data.csv`
 }
 
@@ -218,7 +205,7 @@ test.describe('场景 12: 新建项目模型(真实后端模板与 YAML)', () =>
     const savedPanel = page.locator('.ies-modeling__saved')
     // 最终 _N ID(后端分配; 面板同时展示"最终编号"与"设备 ID"两处, 限定面板内取首处)
     await expect(savedPanel.getByText(new RegExp(`${escapeRegExp(templateDeviceId)}_1`)).first()).toBeVisible()
-    await expect(savedPanel.getByText('3', { exact: true })).toBeVisible() // 项目修订(数据绑定 + 模型保存)
+    await expect(savedPanel.getByText('2', { exact: true })).toBeVisible() // 项目修订(初始 1 + 模型保存 2)
     await expect(page.getByText(/模型已进入项目模型列表|ready for assembly/i)).toBeVisible()
     // 保存成功后提交按钮禁用(不允许再次覆盖)
     await expect(page.getByRole('button', { name: /提交为候选|Submit as candidate/i })).toBeDisabled()

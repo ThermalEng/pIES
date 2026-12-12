@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session
 from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
-from iesplan import identity as identity_domain
 from iesplan import model as model_domain
 from iesplan import project as project_domain
 from iesplan.application.projects.authorization import ensure_access
@@ -34,12 +33,13 @@ from iesplan.application.projects.content_objects import (
     load_content_object,
     store_content_object,
 )
-from iesplan.core.errors import ForbiddenError
 from iesplan.core.jsonutil import canonical_json
 from iesplan.identity.contracts import UserRecord
 from iesplan.project import (
     InvalidRequestError,
     project_to_dict,
+    referenced_dataset_version_ids,
+    referenced_price_oids,
     require_current_draft,
     require_project,
 )
@@ -57,6 +57,7 @@ _STRIPPED_DRAFT_KEYS: frozenset[str] = frozenset(
         "planning_config",
         "currency",
         "project_baseline",
+        "dataset_bindings",
         "project_models",
     }
 )
@@ -79,21 +80,19 @@ def _default_clone_name(db: Session, source_name: str) -> str:
 
 def _referenced_dataset_version_ids(
     db: Session,
+    source_project_id: int,
     content: dict[str, Any],
     source_models: list[model_domain.ProjectModelRecord],
 ) -> set[int]:
-    """收集当前草稿与项目模型回执引用的数据集版本 ID。"""
-    ids: set[int] = set()
-    for binding in content.get("dataset_bindings") or []:
-        if isinstance(binding, dict) and isinstance(binding.get("dataset_version_id"), int):
-            ids.add(binding["dataset_version_id"])
-    for device in (content.get("model") or {}).get("devices") or []:
-        params = device.get("params") if isinstance(device, dict) else None
-        if not isinstance(params, dict):
-            continue
-        for decl in params.values():
-            if isinstance(decl, dict) and isinstance(decl.get("dataset_version_id"), int):
-                ids.add(decl["dataset_version_id"])
+    """收集当前草稿设备接口、设备计价价格序列与项目模型回执引用的数据集版本 ID。"""
+    ids: set[int] = set(referenced_dataset_version_ids(content))
+    price_oids = set(referenced_price_oids(content))
+    if price_oids:
+        for ds_id in dataset_domain.list_dataset_ids(db, source_project_id):
+            for ver in dataset_domain.list_versions(db, ds_id):
+                qr = ver.quality_report
+                if isinstance(qr, dict) and qr.get("price_object_id") in price_oids:
+                    ids.add(ver.id)
     for pm in source_models:
         receipt = json.loads(get_object(db, pm.receipt_object_id).decode("utf-8"))
         bindings = receipt.get("data_bindings") if isinstance(receipt, dict) else None
@@ -200,17 +199,6 @@ def _remap_draft_content(
         for k, v in content.items()
         if k not in _STRIPPED_DRAFT_KEYS
     }
-    for binding in cloned.get("dataset_bindings") or []:
-        if not isinstance(binding, dict):
-            continue
-        old_vid = binding.get("dataset_version_id")
-        if old_vid in version_id_map:
-            binding["dataset_version_id"] = version_id_map[old_vid]
-        old_ds_id = binding.get("dataset_id")
-        if old_ds_id in dataset_id_map:
-            binding["dataset_id"] = dataset_id_map[old_ds_id]
-        elif "dataset_id" in binding and old_vid in version_id_map:
-            binding.pop("dataset_id", None)
     for device in (cloned.get("model") or {}).get("devices") or []:
         params = device.get("params") if isinstance(device, dict) else None
         if not isinstance(params, dict):
@@ -403,11 +391,6 @@ def _clone_project(
 ) -> ProjectRecord:
     """内部克隆编排（只 flush，事务由顶层拥有）。"""
     ensure_access(db, user, project_id, "edit")
-    if "admin" in identity_domain.user_roles(db, user.id):
-        raise ForbiddenError(
-            "管理员不持有项目, 不可克隆项目",
-            params={"role": "admin"},
-        )
     source = require_project(db, project_id)
     source_draft = require_current_draft(db, source)
     source_content = load_content_object(db, source_draft.content_object_id)
@@ -435,7 +418,9 @@ def _clone_project(
     )
 
     source_models = model_domain.list_project_models(db, source.id)
-    referenced_version_ids = _referenced_dataset_version_ids(db, source_content, source_models)
+    referenced_version_ids = _referenced_dataset_version_ids(
+        db, source.id, source_content, source_models
+    )
     dataset_id_map, version_id_map = _clone_datasets(
         db,
         source_project_id=source.id,

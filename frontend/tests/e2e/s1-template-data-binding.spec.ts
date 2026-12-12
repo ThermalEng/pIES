@@ -139,14 +139,6 @@ async function uploadAndBind(
   const version = await res.json()
   if (!res.ok()) throw new Error(`上传数据版本失败: ${res.status()} ${JSON.stringify(version)}`)
   const vid: number = version.dataset_version.id
-  const project = await requestJson(api, 'GET', `/api/projects/${pid}`, undefined, token)
-  await requestJson(api, 'PUT', `/api/projects/${pid}/draft`, {
-    expected_revision: project.draft.revision,
-    commands: [{
-      id: 's1-bind-data', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: vid, role: 's1-template-data' },
-    }],
-  }, token)
   return vid
 }
 
@@ -263,7 +255,6 @@ async function submitViaUi(page: Page): Promise<void> {
   await page.locator('#task-operation-years').fill('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-  await page.locator('#task-maintenance-expenses').fill('[]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
   await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
   const submitResp = page.waitForResponse(
@@ -276,32 +267,6 @@ async function submitViaUi(page: Page): Promise<void> {
     throw new Error(`提交失败 ${response.status()}: ${(await response.text()).slice(0, 2000)}`)
   }
   await expect(page.locator('.ies-table__row').first()).toBeVisible({ timeout: 30_000 })
-}
-
-async function setFinanceBindingForModelDevice(context: BrowserContext, pid: number): Promise<void> {
-  const project = await json(context, 'GET', `/api/projects/${pid}`)
-  await json(context, 'PUT', `/api/projects/${pid}/draft`, {
-    expected_revision: project.draft.revision,
-    commands: [{
-      id: 's1-finbind', unit: 'assembly', type: 'assembly.set_finance_binding',
-      payload: {
-        instances: {
-          grid1: { type: 'none' },
-          load1: { type: 'none' },
-          s1_data_load_1: { type: 'none' },
-          heatload: { type: 'none' },
-          hp1: {
-            type: 'costed',
-            finance_type: 'heat_pump_system',
-            drivers: {
-              heat_kw: { property: 'rated_heat_kw' },
-              consumed_kwh: { interface: 'electricity_in', aggregation: 'integrate_positive' },
-            },
-          },
-        },
-      },
-    }],
-  })
 }
 
 test.describe('S1 模板数据输入 GUI 全链', () => {
@@ -321,7 +286,6 @@ test.describe('S1 模板数据输入 GUI 全链', () => {
     await expect(page.locator('#mp-source-version-electric_demand')).toHaveValue(String(setup.vid))
 
     await connectToGridViaCanvas(page, setup.pid)
-    await setFinanceBindingForModelDevice(context, setup.pid)
     await submitViaUi(page)
 
     const listed = await json(context, 'GET', `/api/projects/${setup.pid}/tasks?limit=10`)

@@ -55,6 +55,18 @@ async function clickTaskRow(page: Page, taskId: number): Promise<void> {
     .filter({ hasText: new RegExp(`#${taskId}(?!\\d)`) })
     .first()
     .click({ timeout: 30_000 })
+  await expect(page.locator('.ies-task-detail')).toContainText(`#${taskId}`, { timeout: 30_000 })
+}
+
+async function loadTaskSnapshotViaButton(page: Page, taskId: number): Promise<void> {
+  await clickTaskRow(page, taskId)
+  const loadBtn = page.locator('#task-load-snapshot-btn')
+  await expect(loadBtn).toBeEnabled({ timeout: 30_000 })
+  await loadBtn.click({ timeout: 30_000 })
+  await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(
+    new RegExp(`#${taskId}.*载入工作草稿`),
+    { timeout: 60_000 },
+  )
 }
 
 /** 结果页按任务 id 选择证据包（选项文本 `#{包} · {任务} · {状态}`），返回所选包 id。 */
@@ -169,8 +181,18 @@ function hpCop(draftContent: Json): unknown {
 }
 
 function bindingVids(draftContent: Json): number[] {
-  const bindings = (draftContent?.dataset_bindings as Json[] | undefined) ?? []
-  return bindings.map((b) => Number(b.dataset_version_id))
+  const out: number[] = []
+  const devices = (draftContent?.model?.devices as Json[] | undefined) ?? []
+  for (const dev of devices) {
+    const params = (dev?.params as Record<string, unknown> | undefined) ?? {}
+    for (const val of Object.values(params)) {
+      if (val && typeof val === 'object' && 'dataset_version_id' in val) {
+        const vid = Number((val as Record<string, unknown>).dataset_version_id)
+        if (Number.isFinite(vid) && !out.includes(vid)) out.push(vid)
+      }
+    }
+  }
+  return out.sort((a, b) => a - b)
 }
 
 test.describe('任务选择载入草稿：切换恢复全部分类、编辑保持、提交冻结、无杂散写入', () => {
@@ -193,6 +215,20 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const ds1id = Number(ds1.dataset.id)
     const ds1detail = await api(req, 'GET', `/api/projects/${pid}/datasets/${ds1id}`, undefined, token)
     const v1 = Number(ds1detail.versions[0].id)
+    // 1.8.0 设备引用为数据集唯一权威：将 load1 需求指向 v1，同时留足电网与负荷峰值余量。
+    await putDraft(req, pid, token, [
+      {
+        id: 'e2e-grid-headroom', unit: 'model', type: 'model.upsert_device',
+        payload: { name: 'grid1', params: { max_import_power_kw: 5000, max_export_power_kw: 200 } },
+      },
+      {
+        id: 'e2e-load1-v1', unit: 'model', type: 'model.upsert_device',
+        payload: {
+          name: 'load1',
+          params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v1 } },
+        },
+      },
+    ])
     const cfg1 = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
     expect(cfg1.calculation_config.seed).toBeNull()
     const plan1 = await api(req, 'GET', `/api/projects/${pid}/planning-config`, undefined, token)
@@ -216,7 +252,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await page.locator('#task-operation-years').fill('2')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await page.locator('#task-maintenance-expenses').fill('[]')
     // 对话框不再做数据集选择（旧勾选后端从未消费，已删除）。
     await expect(page.getByRole('checkbox', { name: 'e2e-sample' })).toHaveCount(0)
     // 关闭对话框（脏输入落草稿），等防抖保存落定：草稿工作输入即刚才的编辑。
@@ -267,12 +302,11 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const sampled2 = await api(req, 'POST', `/api/projects/${pid}/datasets/${ds2id}/sample?resolution=1h`, {}, token)
     const v2 = Number(sampled2.dataset_version?.id)
     await putDraft(req, pid, token, [{
-      id: 'e2e-bind-second', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: v2, dataset_id: ds2id, role: 'annual' },
-    }])
-    await putDraft(req, pid, token, [{
-      id: 'e2e-unbind-first', unit: 'dataset', type: 'dataset.unbind',
-      payload: { dataset_version_id: v1 },
+      id: 'e2e-load1-v2', unit: 'model', type: 'model.upsert_device',
+      payload: {
+        name: 'load1',
+        params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+      },
     }])
     const cfgLive = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
     await api(req, 'PUT', `/api/projects/${pid}/config`, {
@@ -324,16 +358,16 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
       { t: 0, ratio: '0.6' },
       { t: 1, ratio: '0.4' },
     ])
-    expect(t2inputs.snapshot.evaluation.maintenance_expenses).toEqual([])
     const t1json = JSON.stringify((await taskInputs(req, pid, t1, token)).snapshot)
     const t2json = JSON.stringify(t2inputs.snapshot)
 
-    // ---- GUI 块 3：点选 T1 行 → 载入（flash 为载入完成的唯一 UI 信号）。
+    // ---- GUI 块 3：点选 T1 行仅查看详情（不改草稿），再点“载入快照到工作区”才还原全套输入。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
+    const revBeforeInspect = (await guiDraft(page, pid)).revision
     await clickTaskRow(page, t1)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ })).toHaveCount(0)
+    expect((await guiDraft(page, pid)).revision).toBe(revBeforeInspect)
+    await loadTaskSnapshotViaButton(page, t1)
 
     // ---- API 块 D：T1 全部分类恢复；无任务/版本新增；快照不变。
     await parkForApi(page)
@@ -362,7 +396,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
       ],
-      maintenance_expenses: [],
       comparison: { mode: 'absolute' },
     })
     expect(creates.length).toBe(2)
@@ -375,10 +408,28 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
     expect(await draftRevision(req, pid, token)).toBe(revLoaded)
-    await putDraft(req, pid, token, [{
-      id: 'e2e-edit-postswitch', unit: 'dataset', type: 'dataset.bind',
-      payload: { dataset_version_id: v2, dataset_id: ds2id, role: 'annual' },
-    }])
+    await putDraft(req, pid, token, [
+      {
+        id: 'e2e-add-load2-v2', unit: 'model', type: 'model.upsert_device',
+        payload: {
+          name: 'load2',
+          device_type: 'ies.device.electric_load',
+          kind: 'new',
+          params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+          position: { x: 2.0, y: 2.0 },
+        },
+      },
+      {
+        id: 'e2e-conn-grid-load2', unit: 'model', type: 'model.upsert_connection',
+        payload: {
+          name: 'c-grid-load2',
+          from_device: 'grid1',
+          from_port: 'electricity_import',
+          to_device: 'load2',
+          to_port: 'electricity_in',
+        },
+      },
+    ])
     expect(await draftRevision(req, pid, token)).toBe(revLoaded + 1)
     expect(bindingVids((await projectView(req, pid, token)).draft.content)).toEqual([v1, v2])
     expect(await versionCount(req, pid, token)).toBe(versionsAfterT2)
@@ -416,7 +467,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
       ],
-      maintenance_expenses: [],
     })
     expect(typeof t3inputs.snapshot.evaluation.confirmed_by).toBe('number')
     expect(typeof t3inputs.snapshot.evaluation.confirmed_at).toBe('string')
@@ -429,12 +479,9 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(JSON.stringify((await taskInputs(req, pid, t1, token)).snapshot)).toBe(t1json)
     expect(JSON.stringify((await taskInputs(req, pid, t2, token)).snapshot)).toBe(t2json)
 
-    // ---- GUI 块 6：点选 T2 行 → 草稿替换为 T2 全套输入。
+    // ---- GUI 块 6：点选 T2 行并显式载入快照 → 草稿替换为 T2 全套输入。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
-    await clickTaskRow(page, t2)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t2)
 
     // ---- API 块 G：T2 全部分类断言。
     await parkForApi(page)
@@ -456,7 +503,6 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
       ],
-      maintenance_expenses: [],
       comparison: { mode: 'absolute' },
     })
     expect(await taskIds(req, pid, token)).toEqual([t1, t2, t3])
@@ -545,14 +591,8 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(creates.length).toBe(3)
     // 切到 T1 再切回 T2，恢复 T2 的冻结工作输入（后续块从 T2 出发）。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-    await clickTaskRow(page, t1)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
-    await clickTaskRow(page, t2)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t1)
+    await loadTaskSnapshotViaButton(page, t2)
 
     // ---- API 块 I：等 T3 完成（T1/T2 已在块 7 完成；T3 完成时刻最晚，
     // 后续全新上下文默认即 T3，顺序确定不靠猜）。
@@ -578,12 +618,9 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const pkg2 = await pkgOf(t2)
     const pkg3 = await pkgOf(t3)
 
-    // ---- GUI 块 8：显式选中历史任务 T1 即精确绑定其原包（不回退、不重解）。
+    // ---- GUI 块 8：显式选中历史任务 T1 并载入快照即精确绑定其原包（不回退、不重解）。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
-    await clickTaskRow(page, t1)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t1}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t1)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     const t1Header = page.getByText(/任务\s*#\d+\s*·\s*证据包\s*#\d+/).first()
     await expect(t1Header).toBeVisible({ timeout: 60_000 })
@@ -616,10 +653,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     // 初始化完成后深链参数被清除（一次性权威），重载不再重拷快照。
     await expect(page).not.toHaveURL(/package=/, { timeout: 30_000 })
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
-    await clickTaskRow(page, t2)
-    await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(new RegExp(`#${t2}.*载入工作草稿`), {
-      timeout: 60_000,
-    })
+    await loadTaskSnapshotViaButton(page, t2)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     const t2Header = page.getByText(/任务\s*#\d+\s*·\s*证据包\s*#\d+/).first()
     await expect(t2Header).toBeVisible({ timeout: 60_000 })

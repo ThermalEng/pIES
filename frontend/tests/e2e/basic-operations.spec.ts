@@ -25,21 +25,25 @@ test('calculation settings survive save and browser reload @basic', async ({ bro
     .getByText('计算配置', { exact: true }).click()
   await expect(page.locator('#calc-mode')).toBeEditable()
   await page.locator('#calc-mode').fill('planning')
-  await page.locator('#calc-generator').fill('ies.generator.highs_milp@1.1.0')
-  await page.locator('#calc-solver').fill('ies.solver.highs@1.16.1')
+  await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.2.0')
+  await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill('43200')
-  await page.locator('#calc-outputs').fill('["solution"]')
+  await page.locator('#calc-output-solution').check()
+  // 表单视图不再重复渲染下方高级 JSON 卡片
+  await expect(page.locator('#calc-generator')).toHaveCount(0)
+  await expect(page.locator('#calc-options')).toHaveCount(0)
   const saved = page.waitForResponse(r => r.request().method() === 'PUT' &&
     new URL(r.url()).pathname === `/api/projects/${projectId}/config`)
   await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
   expect((await saved).ok()).toBe(true)
   await page.reload()
   await expect(page.locator('#calc-mode')).toHaveValue('planning')
+  await expect(page.locator('#calc-catalog-generator')).toHaveValue('ies.generator.highs_milp@1.2.0')
+  await expect(page.locator('#calc-catalog-solver')).toHaveValue('ies.solver.highs@1.16.1')
   await expect(page.locator('#calc-precision')).toHaveValue('medium')
   await expect(page.locator('#calc-time-limit')).toHaveValue('43200')
-  // JSON formatting is presentation, not part of the saved value contract.
-  expect(JSON.parse(await page.locator('#calc-outputs').inputValue())).toEqual(['solution'])
+  await expect(page.locator('#calc-output-solution')).toBeChecked()
   session.assertNoErrors([
     { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404 },
   ])

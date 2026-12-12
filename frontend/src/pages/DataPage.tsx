@@ -4,11 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { readAndDecideHead } from './uploadHeadScan'
 
 import {
-  bindVersion,
   downloadTemplate as downloadDatasetTemplate,
   listDatasets,
   listVersions,
-  unbindVersion,
   uploadDataset,
   createSampleDataset,
   datasetProfile,
@@ -43,7 +41,88 @@ import {
   resolutionOption,
 } from '../lib/datasetCsv'
 import { formatDateTime, formatPercent } from '../lib/format'
-import type { Dataset, DatasetVersion, Diagnostic, Project } from '../types'
+import type { Dataset, DatasetUsageRef, DatasetVersion, Diagnostic, DraftDatasetUsage, Project } from '../types'
+
+interface VersionedUsageRef {
+  device: string
+  target: string
+  kind: 'device' | 'price'
+  versionNo?: number
+}
+
+function versionUsageRefs(
+  usage: DraftDatasetUsage | undefined,
+  version: DatasetVersion | undefined,
+): DatasetUsageRef[] {
+  if (!usage || !version) return []
+  const out: DatasetUsageRef[] = []
+  const seen = new Set<string>()
+  for (const ref of usage.byVersionId[version.id] ?? []) {
+    const key = `${ref.device}.${ref.target}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(ref)
+    }
+  }
+  const oid = version.quality_report?.price_object_id
+  if (oid) {
+    for (const ref of usage.byPriceOid[oid] ?? []) {
+      const key = `${ref.device}.${ref.target}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push(ref)
+      }
+    }
+  }
+  return out
+}
+
+function datasetUsageRefs(
+  usage: DraftDatasetUsage | undefined,
+  versionList: readonly DatasetVersion[],
+): VersionedUsageRef[] {
+  if (!usage || versionList.length === 0) return []
+  const multiVersion = versionList.length > 1
+  const sorted = [...versionList].sort((a, b) => b.version_no - a.version_no)
+  const out: VersionedUsageRef[] = []
+  const seen = new Set<string>()
+  for (const v of sorted) {
+    for (const ref of versionUsageRefs(usage, v)) {
+      const key = `${ref.device}.${ref.target}@v${v.version_no}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push(multiVersion ? { ...ref, versionNo: v.version_no } : ref)
+      }
+    }
+  }
+  return out
+}
+
+function UsageCell({ refs }: { refs: readonly VersionedUsageRef[] }) {
+  if (refs.length === 0) {
+    return (
+      <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
+        <Badge label={pt('ies.data.unused')} variant="neutral" icon="info" />
+      </div>
+    )
+  }
+  const labels = refs.map((r) =>
+    r.versionNo !== undefined ? `${r.device}.${r.target} (v${r.versionNo})` : `${r.device}.${r.target}`,
+  )
+  const visible = labels.slice(0, 3)
+  const extra = labels.length - visible.length
+  return (
+    <div className="ies-stack" style={{ gap: '4px' }} title={labels.join(', ')}>
+      <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
+        <Badge label={pt('ies.data.in_use', { count: refs.length })} variant="success" icon="check" />
+      </div>
+      <div className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', color: 'var(--ies-color-text-secondary)' }}>
+        {visible.join(', ')}
+        {extra > 0 ? ` +${extra}` : ''}
+      </div>
+    </div>
+  )
+}
 
 const SOURCE_CATEGORY_LABELS: Record<string, [string, string]> = {
   builtin_sample: ['内置样例', 'Built-in sample'],
@@ -160,7 +239,7 @@ function OidCopy({ value, inputId }: { value: string; inputId: string }) {
   )
 }
 
-/** 上传结果面板:质量报告摘要 + 阻断/警告诊断 + 绑定状态。 */
+/** 上传结果面板:质量报告摘要 + 阻断/警告诊断 + 引用状态。 */
 function UploadResultPanel({ result }: { result: UploadOutcome }) {
   const { version, diagnostics } = result
   const q = version.quality_report
@@ -171,7 +250,7 @@ function UploadResultPanel({ result }: { result: UploadOutcome }) {
         <Badge label={`v${version.version_no}`} variant="primary" />
         <Badge label={`${pt('ies.data.resolution')}: ${version.resolution}`} variant="neutral" />
         {version.license ? <Badge label={version.license} variant="neutral" /> : null}
-        <Badge label={pt('ies.data.binding')} variant="neutral" />
+        <Badge label={pt('ies.data.unused')} variant="neutral" />
       </div>
       {q?.price_object_id ? (
         <div style={{ margin: 'var(--ies-space-2) 0' }}>
@@ -604,47 +683,22 @@ function VersionDetail({ version }: { version: DatasetVersion }) {
 function VersionsDialog({
   dataset,
   versions,
-  boundVersionIds,
-  projectId,
+  usage,
   open,
   onClose,
-  onChanged,
 }: {
   dataset: Dataset | null
   versions: DatasetVersion[]
-  /** 已绑定到项目草稿的版本 id 集合(权威来源: GET /projects/{id} draft.dataset_bindings)。 */
-  boundVersionIds: Set<number>
-  projectId?: number
+  usage: DraftDatasetUsage | undefined
   open: boolean
   onClose: () => void
-  onChanged: (bound: boolean) => Promise<void>
 }) {
   const { t } = useI18n()
   const [selected, setSelected] = useState<DatasetVersion | null>(null)
-  const [busyVersion, setBusyVersion] = useState<number | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) setSelected(null)
   }, [open])
-
-  async function toggleBind(v: DatasetVersion, bind: boolean) {
-    if (projectId === undefined || busyVersion !== null) return
-    setBusyVersion(v.id)
-    setActionError(null)
-    try {
-      if (bind) {
-        await bindVersion(projectId, v.id, v.dataset_id)
-      } else {
-        await unbindVersion(projectId, v.id)
-      }
-      await onChanged(bind)
-    } catch (err) {
-      setActionError(errorMessage(err))
-    } finally {
-      setBusyVersion(null)
-    }
-  }
 
   const sorted = [...versions].sort((a, b) => b.version_no - a.version_no)
 
@@ -660,7 +714,6 @@ function VersionsDialog({
         </Button>
       }
     >
-      {actionError ? <Alert variant="error">{actionError}</Alert> : null}
       <Table>
         <THead>
           <TR>
@@ -670,18 +723,17 @@ function VersionsDialog({
             <TH>{pt('ies.data.resolution')}</TH>
             <TH>{pt('ies.data.quality')}</TH>
             <TH>{pt('ies.data.license')}</TH>
-            <TH>{pt('ies.data.binding')}</TH>
-            <TH>{t('ies.common.actions')}</TH>
+            <TH>{pt('ies.data.usage')}</TH>
           </TR>
         </THead>
         <TBody>
           {sorted.length === 0 ? (
             <TR>
-              <TD colSpan={8}>{pt('ies.data.no_versions')}</TD>
+              <TD colSpan={7}>{pt('ies.data.no_versions')}</TD>
             </TR>
           ) : (
             sorted.map((v) => {
-              const bound = boundVersionIds.has(v.id)
+              const refs = versionUsageRefs(usage, v)
               return (
                 <TR key={v.id} clickable onClick={() => setSelected(v)}>
                   <TD>
@@ -702,25 +754,7 @@ function VersionsDialog({
                   </TD>
                   <TD>{v.license ?? '—'}</TD>
                   <TD>
-                    {bound ? (
-                      <Badge label={pt('ies.data.bound')} variant="success" icon="check" />
-                    ) : (
-                      <Badge label={pt('ies.data.unbound')} variant="neutral" icon="info" />
-                    )}
-                  </TD>
-                  <TD>
-                    <Button
-                      variant={bound ? 'ghost' : 'secondary'}
-                      size="sm"
-                      loading={busyVersion === v.id}
-                      disabled={busyVersion !== null || projectId === undefined}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void toggleBind(v, !bound)
-                      }}
-                    >
-                      {bound ? pt('ies.data.unbind') : pt('ies.data.bind')}
-                    </Button>
+                    <UsageCell refs={refs} />
                   </TD>
                 </TR>
               )
@@ -787,7 +821,7 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
   return (
     <Dialog
       open onClose={onClose}
-      title={dataset.name + ' · ' + (zh ? '质量画像与原步预览' : 'Quality profile and step preview')}
+      title={dataset.name + ' · ' + (zh ? '质量概览与原步预览' : 'Quality profile and step preview')}
       size="lg"
       footer={<Button variant="primary" onClick={onClose}>{t('ies.common.close')}</Button>}
     >
@@ -803,7 +837,7 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
       {error ? <Alert variant="error">{error}</Alert> : null}
       {!result && !error && versionNo !== undefined ? <Spinner /> : null}
       {result && !profile ? (
-        <Alert variant="info">{zh ? '请上传标准 step 版本以查看序列画像。' : 'Upload a standard step version to view its profile.'}</Alert>
+        <Alert variant="info">{zh ? '请上传标准 step 版本以查看序列概览。' : 'Upload a standard step version to view its profile.'}</Alert>
       ) : null}
       {profile ? (
         <>
@@ -887,25 +921,28 @@ export function DataPage() {
   const [previewTarget, setPreviewTarget] = useState<Dataset | null>(null)
   const [templateBusy, setTemplateBusy] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
-  const [busyBind, setBusyBind] = useState<number | null>(null)
-  // 只记录本次写入已成功但权威项目草稿读回失败的恢复阶段，不缓存绑定事实。
-  const [bindingReadFailed, setBindingReadFailed] = useState(false)
+
+  // 仅当工作台已持有缓存项目主体（例如从系统建模页切回数据管理页）时通过 Provider
+  // 重读最新草稿以同步刚保存的设备引用；首载或整页刷新由 Provider 自身加载，避免重复 GET /projects/:id。
+  const hasCachedProjectOnMount = useRef(project !== null && !projectLoading && !projectError)
+  useEffect(() => {
+    if (hasCachedProjectOnMount.current) {
+      void refreshDetailed()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pid])
 
   useEffect(() => {
     let cancelled = false
     async function load() {
       setLoading(true)
       setLoadError(null)
-      // 新上下文/刷新即清旧表格与版本弹框目标: 旧 dataset/versions 不可再交互绑定;
-      // 失败态只剩错误+重试。成功排序/选择规则不变, 不新增状态。
       setDatasets(null)
       setVersions({})
       setVersionsTarget(null)
       try {
         const page = await listDatasets({ project_id: pid, limit: 100 })
         if (cancelled) return
-        // 列表与全部版本同批发布: 任一版本读取失败即整组失败,
-        // 不用 []/旧版本/猜质量报告伪成功; 合法空 versions 仍正常发布。
         const entries = await Promise.all(
           page.items.map(async (ds) => {
             const vs = await listVersions(pid, ds.id)
@@ -932,42 +969,6 @@ export function DataPage() {
     return vs.length > 0 ? vs.reduce((a, b) => (a.version_no >= b.version_no ? a : b)) : undefined
   }
 
-  async function confirmBindingWrite(bound: boolean) {
-    const result = await refreshDetailed()
-    if (result.projectError) {
-      setBindingReadFailed(true)
-      return
-    }
-    setBindingReadFailed(false)
-    setNotice({ kind: 'success', text: bound ? pt('ies.data.bound_ok') : pt('ies.data.unbound_ok') })
-  }
-
-  async function retryBindingRead() {
-    // 不发送 dataset.bind/unbind；只刷新 WorkbenchProvider 的权威项目视图。
-    const result = await refreshDetailed()
-    if (!result.projectError) {
-      setBindingReadFailed(false)
-      setNotice({ kind: 'success', text: pt('ies.data.binding_read_ok') })
-    }
-  }
-
-  /** 快速绑定最新版本(表格行内操作)。 */
-  async function bindLatest(ds: Dataset) {
-    if (pid === undefined || busyBind !== null) return
-    const v = latestVersion(ds)
-    if (!v) return
-    setBusyBind(v.id)
-    setNotice(null)
-    try {
-      await bindVersion(pid, v.id, ds.id)
-      await confirmBindingWrite(true)
-    } catch (err) {
-      setNotice({ kind: 'error', text: errorMessage(err) })
-    } finally {
-      setBusyBind(null)
-    }
-  }
-
   async function downloadTemplate(kind: 'device' | 'price') {
     setTemplateBusy(true)
     try {
@@ -991,26 +992,18 @@ export function DataPage() {
   }
 
   if (projectError) {
-    // 项目主体读取失败: 只显错+重试(调原 Provider 重读), 不渲染可写表单,
-    // 不以空绑定掩盖项目不可读; 重试在途切回加载态, 不能反复触发。
-    // 数据列表/版本错误仍归本页 D2 入口, 不误接为项目重试。
     return (
       <div className="ies-page-placeholder">
-        <Alert variant="error" title={bindingReadFailed ? pt('ies.data.binding_write_read_failed') : t('ies.common.load_failed', { reason: projectError })}>
-          {bindingReadFailed ? projectError : null}
-        </Alert>
-        <Button variant="secondary" onClick={() => void (bindingReadFailed ? retryBindingRead() : refreshDetailed())}>
-          {bindingReadFailed ? pt('ies.data.retry_binding_read') : t('ies.common.retry')}
+        <Alert variant="error" title={t('ies.common.load_failed', { reason: projectError })} />
+        <Button variant="secondary" onClick={() => void refreshDetailed()}>
+          {t('ies.common.retry')}
         </Button>
       </div>
     )
   }
 
-  // 到此处项目主体已成功(projectLoading=false 且 projectError=null 蕴含
-  // project 非 null, 由 Provider 三态保证); 直接消费必填字段, 不加默认分支。
   const proj = project as Project
-  /** 已绑定到项目草稿的版本 id 集合(权威来源: GET /projects/{id} draft.content.dataset_bindings)。 */
-  const boundVersionIds = new Set((proj.draft?.dataset_bindings ?? []).map((b) => b.dataset_version_id))
+  const effectiveUsage = proj.draft?.dataset_usage
 
   if (loading && !datasets) {
     return (
@@ -1047,10 +1040,10 @@ export function DataPage() {
           <Button variant="secondary" size="sm" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('price')}>
             {pt('ies.data.price_file_mode')} · {t('ies.data.template')}
           </Button>
-          <Button variant="secondary" size="sm" icon="plus" disabled={busyBind !== null} onClick={() => setSampleOpen(true)}>
+          <Button variant="secondary" size="sm" icon="plus" onClick={() => setSampleOpen(true)}>
             {pt('ies.data.sample_generate')}
           </Button>
-          <Button variant="primary" size="md" icon="upload" disabled={busyBind !== null} onClick={() => setUploadOpen(true)}>
+          <Button variant="primary" size="md" icon="upload" onClick={() => setUploadOpen(true)}>
             {t('ies.data.upload')}
           </Button>
         </div>
@@ -1082,13 +1075,14 @@ export function DataPage() {
                 <TH>{pt('ies.data.quality')}</TH>
                 <TH>{pt('ies.data.provenance_source')}</TH>
                 <TH>{pt('ies.data.license')}</TH>
-                <TH>{pt('ies.data.binding')}</TH>
+                <TH>{pt('ies.data.usage')}</TH>
                 <TH className="ies-th-right">{t('ies.common.actions')}</TH>
               </TR>
             </THead>
             <TBody>
               {(datasets ?? []).map((ds) => {
                 const v = latestVersion(ds)
+                const usageRefs = datasetUsageRefs(effectiveUsage, versions[ds.id] ?? [])
                 return (
                   <TR key={ds.id}>
                     <TD>
@@ -1115,33 +1109,10 @@ export function DataPage() {
                     </TD>
                     <TD>{v?.license ?? '—'}</TD>
                     <TD>
-                      {(() => {
-                        // 绑定状态以草稿 dataset_bindings 为权威(真实 bind 操作写入);
-                        // 不再以"最新版本质量通过"近似
-                        const bound = v !== undefined && boundVersionIds.has(v.id)
-                        return (
-                          <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
-                            <Badge
-                              label={bound ? pt('ies.data.bound') : pt('ies.data.unbound')}
-                              variant={bound ? 'success' : 'neutral'}
-                              icon={bound ? 'check' : 'info'}
-                            />
-                          </div>
-                        )
-                      })()}
+                      <UsageCell refs={usageRefs} />
                     </TD>
                     <TD align="right" className="ies-col-nowrap">
                       <div className="ies-table__actions">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={busyBind === v?.id}
-                          disabled={busyBind !== null || v === undefined || boundVersionIds.has(v?.id ?? -1)}
-                          onClick={() => void bindLatest(ds)}
-                          title={pt('ies.data.bind_latest_hint')}
-                        >
-                          {pt('ies.data.bind')}
-                        </Button>
                         <Button variant="secondary" size="sm" onClick={() => setVersionsTarget(ds)}>
                           {t('ies.data.versions')}
                         </Button>
@@ -1174,11 +1145,9 @@ export function DataPage() {
       <VersionsDialog
         dataset={versionsTarget}
         versions={versionsTarget ? versions[versionsTarget.id] ?? [] : []}
-        boundVersionIds={boundVersionIds}
-        projectId={pid}
+        usage={effectiveUsage}
         open={versionsTarget !== null}
         onClose={() => setVersionsTarget(null)}
-        onChanged={confirmBindingWrite}
       />
       {previewTarget && pid !== undefined ? (
         <PreviewDialog key={previewTarget.id} dataset={previewTarget} versions={versions[previewTarget.id] ?? []}

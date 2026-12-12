@@ -22,9 +22,9 @@ def ensure_access(db: Session, user: UserRecord, project_id: int, *capabilities:
     """访问判定(架构宪法 §16、domain-model §身份、权限和审计)：
     用户必须同时具备全部请求能力，否则 ForbiddenError。
 
-    - 仅项目所有者具备全部业务能力;
-    - 管理员(全局 admin 角色)始终可查看项目细节与管理生命周期(删除/归档),
-      不得业务编辑;
+    - 项目所有者(工程师或管理员本人创建的项目)具备全部业务能力;
+    - 管理员(全局 admin 角色)对他人项目始终可查看项目细节与管理生命周期(删除/归档),
+      不得业务编辑他人草稿或克隆他人项目;
     - 项目不存在或已删除一律按 NotFoundError(不泄露项目存在性细节)。
     """
     project = project_domain.get_project(db, project_id)

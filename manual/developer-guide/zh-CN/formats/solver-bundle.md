@@ -134,7 +134,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 | `source` 类别 | `measure` | 封存路径与字段 | 轴与取值期间 |
 |---|---|---|---|
-| VAT 抵扣池 | `output_tax` / `deductible_input` / `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].output_tax` / `.deductible_input` / `.paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month`（月 `p`） |
+| 增值税抵扣池 | `output_tax` / `deductible_input` / `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].output_tax` / `.deductible_input` / `.paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month`（月 `p`） |
 | 企业所得税 | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year`（评价年 `y`） |
 | 附加税/派生税 | `assessed` | `tax_cash.derived[surtax_id=id, period=p].assessed` | 本规则轴（应计期 `p`） |
 | 附加税/派生税 | `paid` | `tax_cash.derived[surtax_id=id, payment_period=p].paid` | 本规则轴（支付期 `p`） |

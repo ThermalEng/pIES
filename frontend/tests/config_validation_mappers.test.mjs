@@ -77,6 +77,88 @@ const val = require('/tmp/b1-validation.cjs')
   check('通过口径', ok.valid === true && ok.diagnostics.length === 0)
 }
 
+// 3. 计算配置 YAML 双向编解码（表单 ↔ YAML，兼容 JSON 粘贴）
+{
+  const body = {
+    schema: 'ies.calculation-config',
+    schema_version: '1.0.0',
+    mode: 'planning',
+    predictions: [{ target: { instance: 'pv1', interface: 'power_out' }, algorithm: 'ies.predictor.naive@1.0.0', parameters: { horizon: 24 } }],
+    generator: 'ies.generator.highs_milp@1.2.0',
+    solver: 'ies.solver.highs@1.16.1',
+    algorithm: null,
+    evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }],
+    precision: 'medium',
+    time_limit_seconds: 600,
+    options: { generator: { acceleration: { mode: 'on_demand_mutex' } }, solver: { threads: 2 } },
+    seed: 42,
+    outputs: ['solution', 'metrics'],
+  }
+  const draft = cfg.calcConfigDraftFromBody(body)
+  const yamlText = cfg.calcConfigToYaml(draft)
+  check('YAML 省略固定协议头', !yamlText.includes('schema:') && !yamlText.includes('schema_version:'))
+  const parsed = cfg.calcConfigFromYaml(yamlText)
+  check('YAML 往返解析成功', parsed.ok === true && parsed.unknownKeys.length === 0)
+  check(
+    'YAML 往返字段完整一致',
+    parsed.ok
+      && parsed.draft.mode === 'planning'
+      && parsed.draft.precision === 'medium'
+      && parsed.draft.timeLimit === '600'
+      && parsed.draft.seed === '42'
+      && parsed.draft.generator === 'ies.generator.highs_milp@1.2.0'
+      && parsed.draft.solver === 'ies.solver.highs@1.16.1'
+      && parsed.draft.outputs.join(',') === 'solution,metrics'
+      && parsed.draft.options?.solver?.threads === 2
+      && parsed.draft.predictions.length === 1
+      && parsed.draft.evaluators.length === 1,
+  )
+
+  // 直接粘贴 JSON 兼容，且保留插件参数原始数值类型（不得套用财务 ratio/value-unit 字符串转换）
+  const pluginParamBody = {
+    ...body,
+    options: {
+      ...body.options,
+      algorithm: { ratio: 0.5, limit: { value: 10, unit: 'kW' } },
+    },
+    predictions: [{ target: { instance: 'pv1', interface: 'power_out' }, algorithm: 'ies.predictor.naive@1.0.0', parameters: { ratio: 0.25 } }],
+    evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: { ratio: 0.1 } }],
+  }
+  const fromJson = cfg.calcConfigFromYaml(JSON.stringify(pluginParamBody))
+  check('YAML 解析原生兼容 JSON 粘贴', fromJson.ok === true && fromJson.draft.solver === 'ies.solver.highs@1.16.1')
+  check(
+    '插件数值参数 ratio 与 value/unit 保留原始 number 类型',
+    fromJson.ok
+      && fromJson.draft.options?.algorithm?.ratio === 0.5
+      && typeof fromJson.draft.options?.algorithm?.ratio === 'number'
+      && fromJson.draft.options?.algorithm?.limit?.value === 10
+      && typeof fromJson.draft.options?.algorithm?.limit?.value === 'number'
+      && fromJson.draft.predictions[0]?.parameters?.ratio === 0.25
+      && fromJson.draft.evaluators[0]?.parameters?.ratio === 0.1,
+  )
+  const roundtripPluginYaml = cfg.calcConfigFromYaml(cfg.calcConfigToYaml(fromJson.draft))
+  check(
+    '表单 -> YAML -> 表单往返不篡改插件数值参数类型',
+    roundtripPluginYaml.ok
+      && roundtripPluginYaml.draft.options?.algorithm?.ratio === 0.5
+      && typeof roundtripPluginYaml.draft.options?.algorithm?.ratio === 'number',
+  )
+
+  // 非法语法 / 非映射根 / 字段类型错误 / 显式非当前协议头 / 未知顶层键识别
+  const badSyntax = cfg.calcConfigFromYaml('mode: [unclosed')
+  check('非法 YAML 语法报 syntax', badSyntax.ok === false && badSyntax.errorKind === 'syntax')
+  const nonObj = cfg.calcConfigFromYaml('- solution')
+  check('非映射根节点报 not_object', nonObj.ok === false && nonObj.errorKind === 'not_object')
+  const badField = cfg.calcConfigFromYaml('mode: planning\noutputs: solution\n')
+  check('outputs 非数组报 invalid_field', badField.ok === false && badField.errorKind === 'invalid_field' && badField.detail === 'outputs')
+  const badSchema = cfg.calcConfigFromYaml('schema: ies.wrong\nmode: planning\n')
+  check('显式非法 schema 报 invalid_protocol', badSchema.ok === false && badSchema.errorKind === 'invalid_protocol')
+  const badVer = cfg.calcConfigFromYaml('schema_version: "9.9.9"\nmode: planning\n')
+  check('显式非当前 schema_version 报 invalid_protocol', badVer.ok === false && badVer.errorKind === 'invalid_protocol')
+  const extraKey = cfg.calcConfigFromYaml('mode: planning\nextra_flag: true\n')
+  check('识别表单未展开未知顶层键', extraKey.ok === true && extraKey.unknownKeys.join(',') === 'extra_flag')
+}
+
 if (failures > 0) {
   console.error(`FAILURES: ${failures}`)
   process.exit(1)
