@@ -26,12 +26,18 @@ function execute(command, args) {
   if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`)
 }
 function bundle(entry, target, format) {
-  execute(esbuild, [
+  const args = [
     entry, '--bundle', '--platform=node', `--format=${format}`,
     '--define:import.meta.env.DEV=false',
     '--define:import.meta.env.PROD=true',
     `--outfile=${target}`,
-  ])
+  ]
+  if (format === 'esm') {
+    args.push(
+      '--banner:js=import { createRequire as __piesCreateRequire } from "node:module"; globalThis.require = globalThis.require || __piesCreateRequire(import.meta.url);',
+    )
+  }
+  execute(esbuild, args)
 }
 const available = readdirSync('tests').filter(x => x.endsWith('.test.mjs')).sort()
 const selected = process.argv.slice(2).length ? [...new Set(process.argv.slice(2))] : available

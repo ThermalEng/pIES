@@ -44,6 +44,15 @@ for (const key of [
   'ies.eco.state_local_installed',
   'ies.eco.market_load_error',
   'ies.eco.market_section_label',
+  'ies.eco.filter_category',
+  'ies.eco.filter_tier',
+  'ies.eco.filter_carrier',
+  'ies.eco.filter_has_econ',
+  'ies.eco.filter_state',
+  'ies.eco.filter_seed',
+  'ies.eco.detail_eq_expr',
+  'ies.eco.detail_eq_domain',
+  'ies.eco.detail_eq_desc',
   'ies.eco.section_models',
   'ies.eco.section_plugins',
   'ies.eco.filter_plugin_kind',
@@ -109,7 +118,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
       enabled: false,
       installed: false,
       sha256: 'b'.repeat(64),
-      metadata: { names: { 'zh-CN': '冷水机', 'en-US': 'Chiller' } },
+      metadata: { names: { 'zh-CN': '冷水机', 'en-US': 'Chiller' }, tags: ['hvac', 'cooling'] },
       diagnostics: null,
       created_at: '2026-11-28T00:00:00Z',
     },
@@ -248,6 +257,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
   assert.equal(byId['acme.wind'].versionOrRevision, '1.10.0', 'semver collapse must pick 1.10.0 over 1.2.0')
   assert.equal(byId['acme.device.boiler'].versionOrRevision, 'r3', 'revision collapse must pick r3 over r1')
   assert.equal(byId['acme.chiller'].memberState, 'local_uninstalled')
+  assert.deepEqual(byId['acme.chiller'].tags, ['hvac', 'cooling'])
 
   // Unready / disabled local rows must NOT override remote member_state to local_installed/local_uninstalled
   for (const [label, patch] of [
@@ -551,6 +561,68 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   assert.equal(p.displayNameEn, 'acme.device.pump')
   assert.equal(p.publisher, null)
   assert.equal(p.maintainerEmail, null)
+}
+
+// 4. 1.9.0 deviceSummary / inPalette / pinned 映射与新文案键完备性
+{
+  const v190Entries = mergeCatalogEntries({
+    localArtifacts: [
+      {
+        id: 21,
+        kind: 'device_model',
+        stable_id: 'ies.device.pv',
+        version: '3',
+        ref: 'ies.device.pv@3',
+        source_origin: 'offline_import',
+        approval_status: 'approved',
+        install_status: 'ready',
+        uploaded_by: 1,
+        approved_by: 1,
+        approved_at: null,
+        object_id: 'o3',
+        metadata: {
+          names: { 'zh-CN': '光伏', 'en-US': 'PV' },
+          device_summary: {
+            category: 'generation',
+            tier: 'generic',
+            tags: ['pv'],
+            asset_origin: 'new',
+            carriers: ['electricity'],
+            ports: [{ id: 'electric_out', type: 'out', carrier: 'electricity', unit: 'kW' }],
+            key_properties: [{ id: 'rated_capacity_kwp', value: 100, unit: 'kWp' }],
+            has_economics: false,
+            seed_datasets: [{ path: 'data/pv_seed.csv', kind: 'device_data', resolution: '1h', point_count: 24 }],
+          },
+        },
+        image_ref: null,
+        diagnostics: null,
+        installed: true,
+        enabled: true,
+        in_palette: true,
+        pinned: true,
+        created_at: null,
+        updated_at: null,
+      },
+    ],
+    marketItems: [],
+    marketMode: 'local',
+  })
+  assert.equal(v190Entries[0].inPalette, true)
+  assert.equal(v190Entries[0].pinned, true)
+  assert.equal(v190Entries[0].deviceSummary?.category, 'generation')
+  assert.equal(v190Entries[0].deviceSummary?.seed_datasets?.length, 1)
+
+  for (const key of [
+    'ies.eco.export_zip',
+    'ies.eco.pin',
+    'ies.eco.palette_add',
+    'ies.eco.detail_seed_datasets',
+    'ies.eco.validate_device_btn',
+    'ies.eco.device_editor_title',
+  ]) {
+    assert.ok(PAGE_MESSAGES_ZH[key], `missing zh key ${key}`)
+    assert.ok(PAGE_MESSAGES_EN[key], `missing en key ${key}`)
+  }
 }
 
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

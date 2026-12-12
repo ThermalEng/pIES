@@ -4,7 +4,7 @@
 
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { createEngineer, loginToken, patchDeviceNode, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
 async function importDemoZip(
@@ -164,7 +164,7 @@ test.describe('离线示范项目包完整闭环验收', () => {
       const deviceList: Array<Record<string, any>> = Array.isArray(rawDevices)
         ? rawDevices
         : Object.values(rawDevices ?? {})
-      const hpDev = deviceList.find((dev) => dev?.device_type === 'ies.device.heat_pump')
+      const hpDev = deviceList.find((dev) => dev?.source_prototype?.id === 'ies.device.heat_pump')
       expect(hpDev?.name, 'Expected a heat_pump device in campus-heat-pump.zip').toBeTruthy()
       await page.goto(`${APP}/projects/${clonedId}/model`)
       await page.getByText(hpDev!.name, { exact: true }).first().click()
@@ -176,29 +176,12 @@ test.describe('离线示范项目包完整闭环验收', () => {
       await expect(copPopover).toContainText(/COP 越高|Higher COP/)
       await page.keyboard.press('Escape')
       await expect(copPopover).toHaveCount(0)
-      const currentCop = Number(hpDev!.params?.cop ?? 3.5)
+      const currentCop = Number(hpDev!.properties?.cop?.value ?? 3.5)
       const expectedCop = Number((currentCop + 0.3).toFixed(2))
-      await requestJson(
-        apiCtx.request,
-        'PUT',
-        `/api/projects/${clonedId}/draft`,
-        {
-          commands: [
-            {
-              id: 'e2e-demo-clone-cop',
-              unit: 'model',
-              type: 'model.upsert_device',
-              payload: {
-                name: hpDev!.name,
-                device_type: hpDev!.device_type,
-                kind: hpDev!.kind ?? 'new',
-                params: { ...(hpDev!.params ?? {}), cop: expectedCop },
-              },
-            },
-          ],
-        },
-        token,
-      )
+      await patchDeviceNode(apiCtx.request, clonedId, token, hpDev!.name, {
+        propertyValues: { cop: expectedCop },
+        commandId: 'e2e-demo-clone-cop',
+      })
       const updatedProject = await requestJson(
         apiCtx.request,
         'GET',
@@ -213,7 +196,7 @@ test.describe('离线示范项目包完整闭环验收', () => {
         : Object.values(updatedProject.draft?.content?.model?.devices ?? {})
       expect(updatedDevices.length).toBe(deviceList.length)
       const updatedHeatPump = updatedDevices.find((dev) => dev.name === hpDev!.name)
-      expect(updatedHeatPump?.params?.cop).toBe(expectedCop)
+      expect(updatedHeatPump?.properties?.cop?.value).toBe(expectedCop)
 
       const rerun = await submitAndWaitCompleted(apiCtx.request, token, clonedId)
       expect(rerun.detail.task.status).toBe('completed')

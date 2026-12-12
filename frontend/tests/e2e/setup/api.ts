@@ -129,6 +129,154 @@ export async function deleteProject(
   await requestJson(ctx, 'DELETE', `/api/projects/${projectId}`, undefined, userToken ?? (await adminToken(ctx)))
 }
 
+export interface ClonedDeviceSpec {
+  id?: string
+  prototypeId: string
+  name: string
+  assetOrigin?: 'existing' | 'new'
+  position?: { x: number; y: number }
+  propertyValues?: Record<string, unknown>
+  predefinedInterfaces?: Record<string, Record<string, unknown>>
+  economics?: Record<string, unknown> | null
+}
+
+/** 从原型列表构造 Copy-on-Drop 克隆并合并字段覆盖（保留 unit/valid_range 等自包含元数据）。 */
+export async function cloneAndConfigureDevices(
+  ctx: APIRequestContext,
+  projectId: number,
+  userToken: string,
+  specs: ClonedDeviceSpec[],
+  buildExtraCommands?: (clonedDevicesByName: Record<string, Record<string, any>>) => Array<Record<string, any>>,
+): Promise<number> {
+  const view1 = await requestJson(ctx, 'GET', `/api/projects/${projectId}`, undefined, userToken)
+  let rev: number = view1.draft.revision
+  if (specs.length > 0) {
+    const cloneCmds = specs.map((spec, idx) => ({
+      id: spec.id ?? `e2e-clone-${spec.name}-${idx}`,
+      unit: 'model',
+      type: 'model.clone_prototype',
+      payload: {
+        prototype_id: spec.prototypeId,
+        name: spec.name,
+        ...(spec.assetOrigin ? { asset_origin: spec.assetOrigin } : {}),
+        ...(spec.position ? { position: spec.position } : {}),
+      },
+    }))
+    const put1 = await requestJson(ctx, 'PUT', `/api/projects/${projectId}/draft`, {
+      expected_revision: rev,
+      commands: cloneCmds,
+    }, userToken)
+    rev = put1.revision
+  }
+  const view2 = await requestJson(ctx, 'GET', `/api/projects/${projectId}`, undefined, userToken)
+  const rawDevices = view2.draft?.content?.model?.devices ?? []
+  const byName: Record<string, Record<string, any>> = {}
+  for (const dev of Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices)) {
+    if (dev && typeof dev.name === 'string') byName[dev.name] = dev as Record<string, any>
+  }
+
+  const updateCmds: Array<Record<string, any>> = []
+  for (const spec of specs) {
+    const existing = byName[spec.name]
+    if (!existing) throw new Error(`克隆后未找到设备节点: ${spec.name}`)
+    const payload: Record<string, any> = { name: spec.name }
+    let changed = false
+    if (spec.propertyValues && Object.keys(spec.propertyValues).length > 0) {
+      const nextProps: Record<string, any> = { ...(existing.properties ?? {}) }
+      for (const [key, val] of Object.entries(spec.propertyValues)) {
+        const cur = nextProps[key]
+        if (!cur || typeof cur !== 'object') {
+          throw new Error(`设备 ${spec.name} 缺少属性 ${key}`)
+        }
+        nextProps[key] = { ...cur, value: val }
+      }
+      payload.properties = nextProps
+      changed = true
+    }
+    if (spec.predefinedInterfaces && Object.keys(spec.predefinedInterfaces).length > 0) {
+      payload.predefined_interfaces = {
+        ...(existing.predefined_interfaces ?? {}),
+        ...spec.predefinedInterfaces,
+      }
+      changed = true
+    }
+    if (spec.economics !== undefined) {
+      payload.economics = spec.economics
+      changed = true
+    }
+    if (changed) {
+      updateCmds.push({
+        id: `e2e-patch-${spec.name}`,
+        unit: 'model',
+        type: 'model.upsert_device',
+        payload,
+      })
+    }
+  }
+  const extra = buildExtraCommands ? buildExtraCommands(byName) : []
+  const allFollowUp = [...updateCmds, ...extra]
+  if (allFollowUp.length > 0) {
+    const put2 = await requestJson(ctx, 'PUT', `/api/projects/${projectId}/draft`, {
+      expected_revision: view2.draft.revision,
+      commands: allFollowUp,
+    }, userToken)
+    rev = put2.revision
+  }
+  return rev
+}
+
+/** 按设备名更新既有自包含节点字段（保留未修改的 properties/interfaces/equations）。 */
+export async function patchDeviceNode(
+  ctx: APIRequestContext,
+  projectId: number,
+  userToken: string,
+  deviceName: string,
+  patch: {
+    assetOrigin?: 'existing' | 'new'
+    propertyValues?: Record<string, unknown>
+    predefinedInterfaces?: Record<string, Record<string, unknown>>
+    economics?: Record<string, unknown> | null
+    commandId?: string
+  },
+): Promise<number> {
+  const view = await requestJson(ctx, 'GET', `/api/projects/${projectId}`, undefined, userToken)
+  const rawDevices = view.draft?.content?.model?.devices ?? []
+  const existing = (Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices)).find(
+    (d: any) => d?.name === deviceName,
+  ) as Record<string, any> | undefined
+  if (!existing) throw new Error(`未找到设备节点: ${deviceName}`)
+  const payload: Record<string, any> = { name: deviceName }
+  if (patch.assetOrigin) payload.asset_origin = patch.assetOrigin
+  if (patch.propertyValues) {
+    const nextProps: Record<string, any> = { ...(existing.properties ?? {}) }
+    for (const [key, val] of Object.entries(patch.propertyValues)) {
+      const cur = nextProps[key]
+      if (!cur || typeof cur !== 'object') throw new Error(`设备 ${deviceName} 缺少属性 ${key}`)
+      nextProps[key] = { ...cur, value: val }
+    }
+    payload.properties = nextProps
+  }
+  if (patch.predefinedInterfaces) {
+    payload.predefined_interfaces = {
+      ...(existing.predefined_interfaces ?? {}),
+      ...patch.predefinedInterfaces,
+    }
+  }
+  if (patch.economics !== undefined) {
+    payload.economics = patch.economics
+  }
+  const put = await requestJson(ctx, 'PUT', `/api/projects/${projectId}/draft`, {
+    expected_revision: view.draft.revision,
+    commands: [{
+      id: patch.commandId ?? `e2e-patch-${deviceName}`,
+      unit: 'model',
+      type: 'model.upsert_device',
+      payload,
+    }],
+  }, userToken)
+  return put.revision
+}
+
 /**
  * 通过 API 构造最小可校验模型(电网→电负荷/热泵、热泵→热负荷):
  * 避开画布拖放/连线 UI(连线手势由建模专项验收覆盖),
@@ -139,70 +287,58 @@ export async function buildMinimalModel(
   projectId: number,
   userToken: string,
 ): Promise<void> {
-  const deviceTypes = await requestJson(ctx, 'GET', '/api/registry/device-types', undefined, userToken)
-  const specOf = (keyword: string) => {
-    const t = deviceTypes.items.find((it: any) => it.type_id.includes(keyword))
-    if (!t) throw new Error(`未找到设备类型: ${keyword}`)
-    return t
-  }
-  // 2.0 唯一建模面: 草稿语义命令(名键设备 + 名键端点连接, 无类型/容量/损耗字段)。
-  // 端口名取注册表设备 YAML 公开 descriptor(与画布句柄同一来源)。
-  const portNameOf = (keyword: string, carrier: string, direction: string): string => {
-    const spec = specOf(keyword)
-    const p = (spec.ports as any[]).find((it) => it.energy_carrier === carrier && it.direction === direction)
-    if (!p) throw new Error(`未找到端口 ${keyword}/${carrier}/${direction}`)
-    return p.name
-  }
   const nameOf = (keyword: string) => `E2E ${keyword}`
-  const commands: any[] = []
-  const addDevice = (keyword: string) => {
-    // 2.0 负荷数据通过设备实例参数直接引用 dataset_version_id 或常量标量。
-    commands.push({
-      id: `e2e-dev-${keyword}`,
-      unit: 'model',
-      type: 'model.upsert_device',
-      payload: { name: nameOf(keyword), device_type: specOf(keyword).type_id, kind: 'new', params: {} },
-    })
-  }
-  addDevice('grid_connection')
-  addDevice('electric_load')
-  addDevice('heat_pump')
-  addDevice('heat_load')
-  // 2.0 热泵无制冷接口, 冷负荷由制冷机供冷(否则冷母线无源阻断任务提交)
-  addDevice('electric_chiller')
-  addDevice('cooling_load')
+  const keywords = [
+    'grid_connection',
+    'electric_load',
+    'heat_pump',
+    'heat_load',
+    'electric_chiller',
+    'cooling_load',
+  ]
+  const specs: ClonedDeviceSpec[] = keywords.map((kw) => ({
+    id: `e2e-dev-${kw}`,
+    prototypeId: `ies.device.${kw}`,
+    name: nameOf(kw),
+    economics: null,
+  }))
 
-  const connect = (fromKw: string, fromCarrier: string, toKw: string, toCarrier: string) => {
-    const from = nameOf(fromKw)
-    const to = nameOf(toKw)
-    const fromPort = portNameOf(fromKw, fromCarrier, 'out')
-    const toPort = portNameOf(toKw, toCarrier, 'in')
-    commands.push({
-      id: `e2e-conn-${fromKw}-${toKw}`,
-      unit: 'model',
-      type: 'model.upsert_connection',
-      payload: {
-        name: `${from}.${fromPort}->${to}.${toPort}`,
-        from_device: from,
-        from_port: fromPort,
-        to_device: to,
-        to_port: toPort,
-      },
-    })
-  }
-  // 注册表现实载体名为 electricity(历史 'electric' 已改名), heat/cool 不变。
-  connect('grid_connection', 'electricity', 'electric_load', 'electricity')
-  connect('grid_connection', 'electricity', 'heat_pump', 'electricity')
-  connect('grid_connection', 'electricity', 'electric_chiller', 'electricity')
-  // 热泵热端为 heat 载体, 制冷机冷端为 cool 载体
-  connect('heat_pump', 'heat', 'heat_load', 'heat')
-  connect('electric_chiller', 'cool', 'cooling_load', 'cool')
-
-  const view = await requestJson(ctx, 'GET', `/api/projects/${projectId}`, undefined, userToken)
-  await requestJson(ctx, 'PUT', `/api/projects/${projectId}/draft`, {
-    expected_revision: view.draft.revision,
-    commands,
-  }, userToken)
+  await cloneAndConfigureDevices(ctx, projectId, userToken, specs, (byName) => {
+    const portNameOf = (keyword: string, carrier: string, direction: string): string => {
+      const dev = byName[nameOf(keyword)]
+      const interfaces = (dev?.interfaces ?? {}) as Record<string, Record<string, any>>
+      const found = Object.entries(interfaces).find(
+        ([, spec]) => spec?.carrier === carrier && spec?.type === direction,
+      )
+      if (!found) throw new Error(`未找到端口 ${keyword}/${carrier}/${direction}`)
+      return found[0]
+    }
+    const connect = (fromKw: string, fromCarrier: string, toKw: string, toCarrier: string) => {
+      const from = nameOf(fromKw)
+      const to = nameOf(toKw)
+      const fromPort = portNameOf(fromKw, fromCarrier, 'out')
+      const toPort = portNameOf(toKw, toCarrier, 'in')
+      return {
+        id: `e2e-conn-${fromKw}-${toKw}`,
+        unit: 'model',
+        type: 'model.upsert_connection',
+        payload: {
+          name: `${from}.${fromPort}->${to}.${toPort}`,
+          from_device: from,
+          from_port: fromPort,
+          to_device: to,
+          to_port: toPort,
+        },
+      }
+    }
+    return [
+      connect('grid_connection', 'electricity', 'electric_load', 'electricity'),
+      connect('grid_connection', 'electricity', 'heat_pump', 'electricity'),
+      connect('grid_connection', 'electricity', 'electric_chiller', 'electricity'),
+      connect('heat_pump', 'heat', 'heat_load', 'heat'),
+      connect('electric_chiller', 'cool', 'cooling_load', 'cool'),
+    ]
+  })
 }
 
 /** 会话可用性自检: 未登录访问公开页应可读, 受保护页应跳登录。 */
@@ -213,15 +349,65 @@ export async function probeSession(ctx: APIRequestContext): Promise<void> {
   }
 }
 
-/** 装配就绪(API 造数): 显式计算声明 + 储能设备 + 财务画像引用 + 规划配置(1.8.0 设备内聚经济契约)。 */
+/** 装配就绪(API 造数): 显式计算声明 + 储能设备 + 财务画像引用 + 规划配置(1.9.0 自包含原型节点)。 */
 export async function seedAssembly(
   request: APIRequestContext, projectId: number, token: string, profileId: string,
 ): Promise<void> {
-  const view = await requestJson(request, 'GET', `/api/projects/${projectId}`, undefined, token)
-  await requestJson(request, 'PUT', `/api/projects/${projectId}/draft`, {
-    expected_revision: view.draft.revision,
-    commands: [EXPLICIT_CALC_PATCH, BATTERY_COMMAND, ...DEMAND_COMMANDS],
-  }, token)
+  await cloneAndConfigureDevices(
+    request,
+    projectId,
+    token,
+    [
+      {
+        id: 'c-bat1',
+        prototypeId: 'ies.device.battery',
+        name: 'bat1',
+        assetOrigin: 'new',
+        propertyValues: { capacity_kwh: 200, rated_power_kw: 100 },
+        position: { x: 1, y: 1 },
+        economics: null,
+      },
+    ],
+    (byName) => [
+      EXPLICIT_CALC_PATCH,
+      {
+        id: 'c-dem-electric',
+        unit: 'model',
+        type: 'model.upsert_device',
+        payload: {
+          name: 'E2E electric_load',
+          predefined_interfaces: {
+            ...(byName['E2E electric_load']?.predefined_interfaces ?? {}),
+            electricity_demand: { mode: 'constant', value: 50 },
+          },
+        },
+      },
+      {
+        id: 'c-dem-heat',
+        unit: 'model',
+        type: 'model.upsert_device',
+        payload: {
+          name: 'E2E heat_load',
+          predefined_interfaces: {
+            ...(byName['E2E heat_load']?.predefined_interfaces ?? {}),
+            heat_demand: { mode: 'constant', value: 30 },
+          },
+        },
+      },
+      {
+        id: 'c-dem-cool',
+        unit: 'model',
+        type: 'model.upsert_device',
+        payload: {
+          name: 'E2E cooling_load',
+          predefined_interfaces: {
+            ...(byName['E2E cooling_load']?.predefined_interfaces ?? {}),
+            cool_demand: { mode: 'constant', value: 20 },
+          },
+        },
+      },
+    ],
+  )
   await requestJson(request, 'POST', '/api/finance-profiles', {
     finance_profile: financeProfile(profileId),
   }, token)
@@ -241,46 +427,9 @@ const EXPLICIT_CALC_PATCH = {
   type: 'config.patch',
   payload: {
     mode: 'fixed_operation',
-    generator: 'ies.generator.highs_milp@1.2.0',
+    generator: 'ies.generator.highs_milp@1.3.0',
     solver: 'ies.solver.highs@1.16.1',
     time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
-  },
-}
-
-/** 负荷需求常量(预定义需求接口的显式来源声明: 标量 params → constant 模式;
- * 预检与装配双门禁均认可, 见后端 _validate_device_params 对齐例外)。 */
-const DEMAND_COMMANDS = [
-  {
-    id: 'c-dem-electric',
-    unit: 'model',
-    type: 'model.upsert_device',
-    payload: { name: 'E2E electric_load', params: { electricity_demand: 50 } },
-  },
-  {
-    id: 'c-dem-heat',
-    unit: 'model',
-    type: 'model.upsert_device',
-    payload: { name: 'E2E heat_load', params: { heat_demand: 30 } },
-  },
-  {
-    id: 'c-dem-cool',
-    unit: 'model',
-    type: 'model.upsert_device',
-    payload: { name: 'E2E cooling_load', params: { cool_demand: 20 } },
-  },
-]
-
-/** 储能设备(规划变量 cap 引用的 device_ref bat1)。 */
-const BATTERY_COMMAND = {
-  id: 'c-bat1',
-  unit: 'model',
-  type: 'model.upsert_device',
-  payload: {
-    name: 'bat1',
-    device_type: 'ies.device.battery',
-    kind: 'new',
-    params: { capacity_kwh: 200, rated_power_kw: 100 },
-    position: { x: 1, y: 1 },
   },
 }
 

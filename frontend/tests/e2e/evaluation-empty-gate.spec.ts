@@ -99,7 +99,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()
     await expect(page).toHaveURL(/\/config$/)
     await page.locator('#calc-mode').fill('planning')
-    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.2.0')
+    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.3.0')
     await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
     await page.locator('#calc-precision').selectOption('medium')
     await page.locator('#calc-time-limit').fill('600')

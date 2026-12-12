@@ -62,10 +62,12 @@ def build_assembly_doc_from_content(
 ) -> BuildDocResult:
     """项目内容 → ies.assembly 3.0.0 文档(无静默默认)。
 
-    输入结构(2.0 内容字段):
+    输入结构(1.9.0 自包含节点内容字段):
       content = {"model": {"devices": [...], "connections": [...]},
                  "project_baseline": {...}, "name": ...}
-      设备只收名键条目 {name, device_type, kind, params};连接为名键条目
+      设备为名键自包含条目 {name, asset_origin, properties, interfaces,
+      equations, predefined_interfaces?, economics?, extensions?,
+      source_prototype?};连接为名键条目
       {name, from_device, from_port, to_device, to_port}, 端口名即真实
       interface ID。无 model 节、无 devices 表即阻断，不读扁平内容。
 
@@ -74,14 +76,11 @@ def build_assembly_doc_from_content(
     - project_baseline: 内容 project_baseline 显式声明
       (resolution/start_year/scenario_mode 必填, 缺失/非法阻断;
       不保存时区与起止时间);
-    - devices: 每个实例 → {definition: {id: 裸稳定 ID},
-      asset_origin: 内容 kind(existing/new, 缺失/非法阻断),
-      properties: {name: {value, unit(以注册 descriptor 单位为准)}},
-      predefined_interfaces: {iface: 来源声明}};
-      设备类型只消费 device_type 本身(必须就是裸稳定 ID, 无 definition.id
-      与 params.type_detail 回退);标量参数若命中 predefined 接口名则为
-      constant 绑定，命中 property 名则为属性覆盖，其余原样透传由校验器
-      判未声明(下划线键与 dict 值不静默丢弃, 同样透传待判);数据序列来源
+    - devices: 每个自包含实例 → {names?, source_prototype?,
+      asset_origin: existing/new(缺失/非法阻断),
+      properties/interfaces/equations(节点自包含),
+      predefined_interfaces: {iface: 来源声明}, economics?, extensions?};
+      完全不查外部设备定义或项目私有模型表;数据序列来源
       由独立声明入口提供，本构造器不做数据集列映射;
     - connections: 2.0 名键形态, 每个连接必须有 name 且 from_device/
       from_port/to_device/to_port 显式可解析(端口名即真实 interface ID),
@@ -370,15 +369,6 @@ def build_assembly_doc_from_content(
 # ---------------------------------------------------------------------------
 # 辅助
 # ---------------------------------------------------------------------------
-
-
-def _resolve_type_id(device: dict) -> str:
-    """2.0 设备类型即 device_type 本身(必须为裸稳定 ID)。
-
-    无 definition.id 与 params.type_detail 回退；未知值原样返回，
-    由校验器判未注册。
-    """
-    return str(device.get("device_type", ""))
 
 
 def device_instance_refs(devices: Sequence[Any]) -> list[str]:

@@ -101,11 +101,18 @@ export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown
         if (!isAmountAtom(pricing.value)) return `${pfx}.pricing.value`
       } else if (pricing.kind === 'time_series') {
         if (pricing.mode !== 'data_repeat' && pricing.mode !== 'data_full') return `${pfx}.pricing.mode`
-        if (typeof pricing.ref !== 'string') return `${pfx}.pricing.ref`
+        if (pricing.ref !== undefined && pricing.ref !== null && typeof pricing.ref !== 'string') {
+          return `${pfx}.pricing.ref`
+        }
       } else if (pricing.kind === 'monthly_daily') {
         if (!isPlainObject(pricing.months)) return `${pfx}.pricing.months`
         for (const [m, entry] of Object.entries(pricing.months)) {
-          if (!isPlainObject(entry) || typeof entry.ref !== 'string') return `${pfx}.pricing.months.${m}`
+          if (
+            !isPlainObject(entry) ||
+            (entry.ref !== undefined && entry.ref !== null && typeof entry.ref !== 'string')
+          ) {
+            return `${pfx}.pricing.months.${m}`
+          }
         }
       } else if (pricing.kind === 'monthly_tiered') {
         if (!Array.isArray(pricing.tiers)) return `${pfx}.pricing.tiers`
@@ -1052,7 +1059,7 @@ export function DeviceEconomicsEditor({
                       <Select
                         id={`mp-tariff-ts-pick-${portName}`}
                         aria-label={`${portName} price dataset`}
-                        value={pricing.ref}
+                        value={typeof pricing.ref === 'string' ? pricing.ref : ''}
                         disabled={disabled || saving || (priceSeriesOptions.length === 0 && !pricing.ref)}
                         onChange={(e) => {
                           const val = e.target.value
@@ -1093,6 +1100,13 @@ export function DeviceEconomicsEditor({
                           <option key={o.oid} value={o.oid}>{o.label}</option>
                         ))}
                       </Select>
+                      {!pricing.ref ? (
+                        <p className="mp-sidebar__hint">
+                          {zh
+                            ? '当前价格引用待绑定（例如跨分辨率克隆已清空原绑定），请从上方列表重选匹配的价格序列。'
+                            : 'Price series binding is currently unbound (e.g., cleared after cross-resolution clone); select a matching series above.'}
+                        </p>
+                      ) : null}
                       {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
                         <p className="mp-sidebar__hint">
                           {zh
@@ -1150,6 +1164,13 @@ export function DeviceEconomicsEditor({
                           <option key={o.oid} value={o.oid}>{o.label}</option>
                         ))}
                       </Select>
+                      {MONTHS.some((m) => !pricing.months?.[m]?.ref) ? (
+                        <p className="mp-sidebar__hint">
+                          {zh
+                            ? '当前分月价格存在待绑定月份（例如跨分辨率克隆已清空原绑定），请为各月重选匹配的价格序列。'
+                            : 'One or more monthly price entries are unbound (e.g., cleared after cross-resolution clone); select matching series.'}
+                        </p>
+                      ) : null}
                       {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
                         <p className="mp-sidebar__hint">
                           {zh
@@ -1167,14 +1188,15 @@ export function DeviceEconomicsEditor({
                               ref: '',
                               series_meta: { resolution: '1h', point_count: 24, unit: defaultEnergyUnit(currency, portInfo?.unit ?? null) },
                             }
+                            const mRef = typeof entry.ref === 'string' ? entry.ref : ''
                             return (
                               <div key={m} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
                                 <span className="ies-mono" style={{ minWidth: '28px' }}>M{m}</span>
                                 <Select
                                   id={`mp-tariff-md-m${m}-${portName}`}
                                   aria-label={`${portName} month ${m}`}
-                                  value={entry.ref}
-                                  disabled={disabled || saving || (priceSeriesOptions.length === 0 && !entry.ref)}
+                                  value={mRef}
+                                  disabled={disabled || saving || (priceSeriesOptions.length === 0 && !mRef)}
                                   onChange={(e) => {
                                     const val = e.target.value
                                     if (!val) {

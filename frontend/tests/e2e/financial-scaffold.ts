@@ -2,6 +2,7 @@
 // 评价确认/提交/结果查看走 UI。不注入前端状态, 不 mock 求解。
 
 import type { APIRequestContext } from '@playwright/test'
+import { cloneAndConfigureDevices, type ClonedDeviceSpec } from './setup/api'
 
 export const APP = process.env.E2E_APP_URL ?? 'http://web:80'
 
@@ -96,47 +97,36 @@ export function financeProfile(
   }
 }
 
-function applyDeviceOverrides(
-  commands: Array<Record<string, any>>,
+function applySpecOverrides(
+  specs: ClonedDeviceSpec[],
   opts: ScaffoldOptions,
-): Array<Record<string, any>> {
+): ClonedDeviceSpec[] {
   const econOverrides = opts.deviceEconomics ?? {}
   const kindOverrides = opts.deviceKinds ?? {}
-  return commands.map((cmd) => {
-    if (cmd.type !== 'model.upsert_device') return cmd
-    const name: string = cmd.payload?.name
-    const nextPayload: Record<string, any> = { ...cmd.payload }
-    if (name in kindOverrides) {
-      nextPayload.kind = kindOverrides[name]
-    }
-    if (name in econOverrides) {
-      if (econOverrides[name] === null) {
-        delete nextPayload.economics
-      } else {
-        nextPayload.economics = econOverrides[name]
-      }
-    }
-    return { ...cmd, payload: nextPayload }
+  return specs.map((spec) => {
+    const next: ClonedDeviceSpec = { ...spec }
+    if (spec.name in kindOverrides) next.assetOrigin = kindOverrides[spec.name]
+    if (spec.name in econOverrides) next.economics = econOverrides[spec.name]
+    return next
   })
 }
 
-/** 缺省场景命令(热泵 + 热负荷 + 电网): 1.8.0 设备内聚经济参数。 */
-function heatPumpDevices(includeElectricLoad: boolean): Array<Record<string, any>> {
+function heatPumpSpecs(includeElectricLoad: boolean): ClonedDeviceSpec[] {
   return [
     {
-      id: 'e2e-dev-grid1', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
-        params: { max_import_power_kw: 800, max_export_power_kw: 200 },
-        position: { x: 0.0, y: 0.0 },
-        economics: {
-          energy_tariffs: {
-            electricity_import: {
-              direction: 'purchase',
-              tax_category: 'op_elec',
-              aggregation: 'integrate_positive',
-              pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
-            },
+      id: 'e2e-dev-grid1',
+      prototypeId: 'ies.device.grid_connection',
+      name: 'grid1',
+      assetOrigin: 'existing',
+      propertyValues: { max_import_power_kw: 800, max_export_power_kw: 200 },
+      position: { x: 0.0, y: 0.0 },
+      economics: {
+        energy_tariffs: {
+          electricity_import: {
+            direction: 'purchase',
+            tax_category: 'op_elec',
+            aggregation: 'integrate_positive',
+            pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
           },
         },
       },
@@ -144,51 +134,65 @@ function heatPumpDevices(includeElectricLoad: boolean): Array<Record<string, any
     ...(includeElectricLoad
       ? [
           {
-            id: 'e2e-dev-load1', unit: 'model', type: 'model.upsert_device',
-            payload: {
-              name: 'load1', device_type: 'ies.device.electric_load', kind: 'new',
-              params: { peak_power_kw: 200, electricity_demand: 50 },
-              position: { x: 2.0, y: 0.0 },
-            },
+            id: 'e2e-dev-load1',
+            prototypeId: 'ies.device.electric_load',
+            name: 'load1',
+            assetOrigin: 'new' as const,
+            propertyValues: { peak_power_kw: 200 },
+            predefinedInterfaces: { electricity_demand: { mode: 'constant', value: 50 } },
+            position: { x: 2.0, y: 0.0 },
           },
         ]
       : []),
     {
-      id: 'e2e-dev-hp1', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new',
-        params: { rated_heat_kw: 600, cop: 3.5 },
-        position: { x: 1.0, y: 1.0 },
-        economics: {
-          construction: [
-            {
-              id: 'heat_pump_unit',
-              tax_category: 'cap_equip',
-              linear: [
-                { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
-              ],
-            },
-          ],
-          maintenance: [
-            {
-              id: 'annual_om',
-              kind: 'annual_constant',
-              tax_category: 'op_maint',
-              property: 'rated_heat_kw',
-              unit_cost: { value: '28', unit: 'CNY/kW/a' },
-            },
-            {
-              id: 'running_om',
-              kind: 'interface_flow',
-              tax_category: 'op_maint',
-              interface: 'electricity_in',
-              aggregation: 'integrate_positive',
-              unit_cost: { value: '0.008', unit: 'CNY/kWh' },
-            },
-          ],
-        },
+      id: 'e2e-dev-hp1',
+      prototypeId: 'ies.device.heat_pump',
+      name: 'hp1',
+      assetOrigin: 'new',
+      propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+      position: { x: 1.0, y: 1.0 },
+      economics: {
+        construction: [
+          {
+            id: 'heat_pump_unit',
+            tax_category: 'cap_equip',
+            linear: [
+              { property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } },
+            ],
+          },
+        ],
+        maintenance: [
+          {
+            id: 'annual_om',
+            kind: 'annual_constant',
+            tax_category: 'op_maint',
+            property: 'rated_heat_kw',
+            unit_cost: { value: '28', unit: 'CNY/kW/a' },
+          },
+          {
+            id: 'running_om',
+            kind: 'interface_flow',
+            tax_category: 'op_maint',
+            interface: 'electricity_in',
+            aggregation: 'integrate_positive',
+            unit_cost: { value: '0.008', unit: 'CNY/kWh' },
+          },
+        ],
       },
     },
+    {
+      id: 'e2e-dev-heatload',
+      prototypeId: 'ies.device.heat_load',
+      name: 'heatload',
+      assetOrigin: 'new',
+      predefinedInterfaces: { heat_demand: { mode: 'constant', value: 30 } },
+      position: { x: 3.0, y: 1.0 },
+    },
+  ]
+}
+
+function heatPumpExtraCommands(includeElectricLoad: boolean): Array<Record<string, any>> {
+  return [
     ...(includeElectricLoad
       ? [
           {
@@ -208,14 +212,6 @@ function heatPumpDevices(includeElectricLoad: boolean): Array<Record<string, any
       },
     },
     {
-      id: 'e2e-dev-heatload', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'heatload', device_type: 'ies.device.heat_load', kind: 'new',
-        params: { heat_demand: 30 },
-        position: { x: 3.0, y: 1.0 },
-      },
-    },
-    {
       id: 'e2e-conn-hp-heat', unit: 'model', type: 'model.upsert_connection',
       payload: {
         name: 'c-hp-heat', from_device: 'hp1', from_port: 'heat_out',
@@ -226,7 +222,7 @@ function heatPumpDevices(includeElectricLoad: boolean): Array<Record<string, any
       id: 'e2e-calc', unit: 'config', type: 'config.patch',
       payload: {
         mode: 'fixed_operation',
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
       },
@@ -234,88 +230,113 @@ function heatPumpDevices(includeElectricLoad: boolean): Array<Record<string, any
   ]
 }
 
-/** 'pv_export' 场景命令(光伏上网 + 显式燃气供给 + 锅炉供热): 1.8.0 设备内聚经济参数。 */
-function pvExportDevices(): Array<Record<string, any>> {
+function pvExportSpecs(): ClonedDeviceSpec[] {
   return [
     {
-      id: 'e2e-dev-grid1', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
-        params: { max_import_power_kw: 800, max_export_power_kw: 200 },
-        position: { x: 0.0, y: 0.0 },
-        economics: {
-          energy_tariffs: {
-            electricity_export: {
-              direction: 'sale',
-              tax_category: 'op_elec',
-              aggregation: 'integrate_positive',
-              pricing: { kind: 'constant', value: { value: '0.6', unit: 'CNY/kWh' } },
-            },
+      id: 'e2e-dev-grid1',
+      prototypeId: 'ies.device.grid_connection',
+      name: 'grid1',
+      assetOrigin: 'existing',
+      propertyValues: { max_import_power_kw: 800, max_export_power_kw: 200 },
+      position: { x: 0.0, y: 0.0 },
+      economics: {
+        energy_tariffs: {
+          electricity_export: {
+            direction: 'sale',
+            tax_category: 'op_elec',
+            aggregation: 'integrate_positive',
+            pricing: { kind: 'constant', value: { value: '0.6', unit: 'CNY/kWh' } },
           },
         },
       },
     },
     {
-      id: 'e2e-dev-pv1', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'pv1', device_type: 'ies.device.pv', kind: 'new',
-        params: { rated_capacity_kwp: 100, solar_irradiance: 500, ambient_temperature: 25 },
-        position: { x: 1.0, y: 0.0 },
-        economics: {
-          construction: [
-            {
-              id: 'pv_array',
-              tax_category: 'cap_equip',
-              linear: [
-                { property: 'rated_capacity_kwp', unit_cost: { value: '3000', unit: 'CNY/kWp' } },
-              ],
-            },
-          ],
-          maintenance: [
-            {
-              id: 'annual_om',
-              kind: 'annual_constant',
-              tax_category: 'op_maint',
-              property: 'rated_capacity_kwp',
-              unit_cost: { value: '30', unit: 'CNY/kWp/a' },
-            },
-          ],
-        },
+      id: 'e2e-dev-pv1',
+      prototypeId: 'ies.device.pv',
+      name: 'pv1',
+      assetOrigin: 'new',
+      propertyValues: { rated_capacity_kwp: 100 },
+      predefinedInterfaces: {
+        solar_irradiance: { mode: 'constant', value: 500 },
+        ambient_temperature: { mode: 'constant', value: 25 },
+      },
+      position: { x: 1.0, y: 0.0 },
+      economics: {
+        construction: [
+          {
+            id: 'pv_array',
+            tax_category: 'cap_equip',
+            linear: [
+              { property: 'rated_capacity_kwp', unit_cost: { value: '3000', unit: 'CNY/kWp' } },
+            ],
+          },
+        ],
+        maintenance: [
+          {
+            id: 'annual_om',
+            kind: 'annual_constant',
+            tax_category: 'op_maint',
+            property: 'rated_capacity_kwp',
+            unit_cost: { value: '30', unit: 'CNY/kWp/a' },
+          },
+        ],
       },
     },
     {
-      id: 'e2e-dev-boiler1', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'boiler1', device_type: 'ies.device.gas_boiler', kind: 'existing',
-        params: { rated_heat_kw: 50, thermal_efficiency: 0.9, lhv_kwh_per_m3: 9.97 },
-        position: { x: 2.0, y: 1.0 },
-        economics: {
-          energy_tariffs: {
-            heat_out: {
-              direction: 'purchase',
-              tax_category: 'op_heat',
-              aggregation: 'integrate_positive',
-              pricing: { kind: 'constant', value: { value: '0.15', unit: 'CNY/kWh' } },
-            },
+      id: 'e2e-dev-boiler1',
+      prototypeId: 'ies.device.gas_boiler',
+      name: 'boiler1',
+      assetOrigin: 'existing',
+      propertyValues: { rated_heat_kw: 50, thermal_efficiency: 0.9, lhv_kwh_per_m3: 9.97 },
+      position: { x: 2.0, y: 1.0 },
+      economics: {
+        energy_tariffs: {
+          heat_out: {
+            direction: 'purchase',
+            tax_category: 'op_heat',
+            aggregation: 'integrate_positive',
+            pricing: { kind: 'constant', value: { value: '0.15', unit: 'CNY/kWh' } },
           },
         },
       },
     },
     {
-      id: 'e2e-dev-gassupply', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'gassupply', device_type: 'acme.device.e2e_gas_supply_1', kind: 'existing',
-        params: {}, position: { x: 1.0, y: 1.0 },
+      id: 'e2e-dev-heatload',
+      prototypeId: 'ies.device.heat_load',
+      name: 'heatload',
+      assetOrigin: 'existing',
+      propertyValues: { peak_heat_kw: 10 },
+      predefinedInterfaces: { heat_demand: { mode: 'constant', value: 10 } },
+      position: { x: 3.0, y: 1.0 },
+    },
+  ]
+}
+
+function pvExportExtraCommands(opts: ScaffoldOptions): Array<Record<string, any>> {
+  const econOverrides = opts.deviceEconomics ?? {}
+  const kindOverrides = opts.deviceKinds ?? {}
+  const gasPayload: Record<string, any> = {
+    name: 'gassupply',
+    asset_origin: kindOverrides.gassupply ?? 'existing',
+    names: { 'zh-CN': '测试燃气供给', 'en-US': 'Test Gas Supply' },
+    properties: {},
+    interfaces: {
+      gas_out: {
+        type: 'out',
+        carrier: 'gas',
+        unit: 'm3/h',
+        valid_range: { minimum: 0, maximum: 100 },
       },
     },
-    {
-      id: 'e2e-dev-heatload', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'heatload', device_type: 'ies.device.heat_load', kind: 'existing',
-        params: { peak_heat_kw: 10, heat_demand: 10 },
-        position: { x: 3.0, y: 1.0 },
-      },
-    },
+    equations: { variables: {}, relations: [] },
+    predefined_interfaces: {},
+    position: { x: 1.0, y: 1.0 },
+  }
+  if ('gassupply' in econOverrides && econOverrides.gassupply !== null) {
+    gasPayload.economics = econOverrides.gassupply
+  }
+  return [
+    { id: 'e2e-dev-gassupply', unit: 'model', type: 'model.upsert_device', payload: gasPayload },
     {
       id: 'e2e-conn-pv-grid', unit: 'model', type: 'model.upsert_connection',
       payload: {
@@ -341,7 +362,7 @@ function pvExportDevices(): Array<Record<string, any>> {
       id: 'e2e-calc', unit: 'config', type: 'config.patch',
       payload: {
         mode: 'fixed_operation',
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
       },
@@ -379,42 +400,15 @@ export async function scaffoldProject(
     profile_ref: { id: profileId },
   }, token)
 
-  if (scenario === 'pv_export') {
-    const before = await requestJson(api, 'GET', `/api/projects/${pid}`, undefined, token)
-    const sourceYaml = [
-      'schema: ies.device-model',
-      'schema_version: "1.0.0"',
-      'device:',
-      '  id: acme.device.e2e_gas_supply',
-      '  names: {zh-CN: 测试燃气供给, en-US: Test Gas Supply}',
-      'properties: {}',
-      'interfaces:',
-      '  gas_out:',
-      '    type: out',
-      '    carrier: gas',
-      '    unit: m3/h',
-      '    valid_range: {minimum: 0, maximum: 100}',
-      'equations: {variables: {}, relations: []}',
-    ].join('\n') + '\n'
-    const saved = await requestJson(api, 'POST', `/api/projects/${pid}/models`, {
-      source: 'direct_yaml', model_yaml: sourceYaml,
-      expected_revision: before.draft.revision,
-    }, token)
-    if (saved.project_model?.device_id !== 'acme.device.e2e_gas_supply_1') {
-      throw new Error('Gas source project model did not receive its expected revisioned device ID')
-    }
-  }
-  const view = await requestJson(api, 'GET', `/api/projects/${pid}`, undefined, token)
   const includeElectricLoad = opts.includeElectricLoad !== false
-  const baseDevices = scenario === 'pv_export'
-    ? pvExportDevices()
-    : heatPumpDevices(includeElectricLoad)
-  const devices = applyDeviceOverrides(baseDevices, opts)
-  let rev: number = view.draft.revision
-  const put = await requestJson(api, 'PUT', `/api/projects/${pid}/draft`, {
-    expected_revision: rev, commands: devices,
-  }, token)
-  rev = put.revision
+  const baseSpecs = scenario === 'pv_export'
+    ? pvExportSpecs()
+    : heatPumpSpecs(includeElectricLoad)
+  const specs = applySpecOverrides(baseSpecs, opts)
+  const extraCmds = scenario === 'pv_export'
+    ? pvExportExtraCommands(opts)
+    : heatPumpExtraCommands(includeElectricLoad)
+  const rev = await cloneAndConfigureDevices(api, pid, token, specs, () => extraCmds)
 
   await requestJson(api, 'PUT', `/api/projects/${pid}/planning-config`, {
     planning_config: scenario === 'pv_export'
@@ -463,11 +457,11 @@ export async function scaffoldProject(
       schema_version: '1.0.0',
       mode: 'planning',
       predictions: [],
-      generator: 'ies.generator.highs_milp@1.2.0',
+      generator: 'ies.generator.highs_milp@1.3.0',
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: outputs.includes('solution')
-        ? [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: {} }]
+        ? [{ evaluator: 'ies.evaluator.finance@1.2.0', parameters: {} }]
         : [],
       precision: 'medium',
       time_limit_seconds: 600,

@@ -172,6 +172,7 @@ export interface DatasetUsageRef {
   device: string
   target: string
   kind: 'device' | 'price'
+  column?: string
 }
 
 export interface DraftDatasetUsage {
@@ -401,25 +402,88 @@ export interface DeviceEconomics {
   [key: string]: unknown
 }
 
-/** 2.0 设备实例(名键; 位置入 layout 节; 1.8.0 起承载设备内聚 economics)。 */
+/** 1.9.0 设备分类（6 种规范物理领域分类）。 */
+export type DeviceCategory = 'generation' | 'conversion' | 'storage' | 'boundary' | 'load' | 'network'
+
+/** 1.9.0 设备库分层（画布常规选框 vs 专业库）。 */
+export type DeviceTier = 'generic' | 'specialized'
+
+/** 1.9.0 自包含节点来源原型追溯记录（只读来源标记，非运行期外键）。 */
+export interface SourcePrototypeRef {
+  id: string
+  revision: number
+  copied_at?: string | null
+}
+
+/** 1.9.0 物理参数/端口数值有效闭区间。 */
+export interface DeviceValidRange {
+  minimum: number | null
+  maximum: number | null
+}
+
+/** 1.9.0 自包含设备属性定义。 */
+export interface DevicePropertySpec {
+  value: unknown
+  unit?: string | null
+  valid_range?: DeviceValidRange | null
+  engineering_semantics?: EngineeringSemantics
+}
+
+/** 1.9.0 自包含设备端口接口定义。 */
+export interface DeviceInterfaceSpec {
+  type: InterfaceDirection
+  carrier: EnergyCarrier
+  unit?: string | null
+  valid_range?: DeviceValidRange | null
+  engineering_semantics?: EngineeringSemantics
+}
+
+/** 1.9.0 自包含设备数学方程块。 */
+export interface DeviceEquationsSpec {
+  variables?: Record<string, unknown>
+  relations?: unknown[]
+}
+
+/** 1.9.0 预定义接口实例来源绑定（多列共享数据集按 column 精确绑定）。 */
+export type PredefinedInterfaceBinding =
+  | { mode: 'constant'; value: number }
+  | {
+      mode: 'data_repeat' | 'data_full' | 'data_predict'
+      dataset_version_id: number
+      column?: string
+      target_type?: string
+    }
+
+/** 1.9.0 自包含设备实例节点（名键; 位置入 layout 节; 彻底脱离原型库依赖）。 */
 export interface Device {
   name: string
   ref: string
   display_name: string
-  device_type: string
-  kind: DeviceKind
-  /** 纯技术参数(容量、效率曲线等)。 */
-  params: Record<string, unknown>
-  /** 1.8.0 设备内聚经济参数(可选)。 */
+  asset_origin: DeviceKind
+  kind?: DeviceKind
+  names?: Record<string, string>
+  source_prototype?: SourcePrototypeRef | null
+  properties: Record<string, DevicePropertySpec>
+  interfaces: Record<string, DeviceInterfaceSpec>
+  equations: DeviceEquationsSpec
+  predefined_interfaces: Record<string, PredefinedInterfaceBinding | unknown>
   economics?: DeviceEconomics | null
+  extensions?: Record<string, unknown>
 }
 
 export interface DeviceInput {
-  device_type: string
-  kind: DeviceKind
   name: string
-  params?: Record<string, unknown>
+  asset_origin: DeviceKind
+  kind?: DeviceKind
+  names?: Record<string, string>
+  source_prototype?: SourcePrototypeRef | null
+  properties: Record<string, DevicePropertySpec>
+  interfaces: Record<string, DeviceInterfaceSpec>
+  equations: DeviceEquationsSpec
+  predefined_interfaces?: Record<string, PredefinedInterfaceBinding | unknown>
   economics?: DeviceEconomics | null
+  extensions?: Record<string, unknown>
+  position?: { x: number; y: number }
 }
 
 /** 2.0 连接(名键; 只表达真实端点, 无类型/容量/损耗字段)。 */
@@ -479,37 +543,8 @@ export interface PlatformSemanticsDoc {
   domains: Record<string, Record<string, EngineeringSemantics>>
 }
 
-export interface ParameterSpec {
-  name: string
-  unit: string | null
-  min: number | null
-  max: number | null
-  /** 默认值:数值参数为 number, 结构化参数为对象(如 grid_connection.import_tariff={peak,flat,valley})。 */
-  default: number | string | Record<string, number> | null
-  engineering_semantics?: EngineeringSemantics
-}
-
-/** 接口类型(formats/device-model-yaml.md:121-141: in/out/bidirectional/predefined/blind)。 */
+/** 接口类型(formats/device-model-yaml.md: in/out/bidirectional/predefined/blind)。 */
 export type InterfaceDirection = 'in' | 'out' | 'bidirectional' | 'predefined' | 'blind'
-
-/** 服务器端口声明(RR-P1-04: 来自设备 YAML 公开 descriptor, 前端画布按此渲染句柄)。 */
-export interface DevicePortSpec {
-  name: string
-  direction: InterfaceDirection
-  energy_carrier: EnergyCarrier
-  unit?: string | null
-  engineering_semantics?: EngineeringSemantics
-}
-
-export interface DeviceTypeSpec {
-  type_id: string
-  schema_version: string
-  name_zh: string
-  name_en: string
-  energy_carriers: EnergyCarrier[]
-  ports: DevicePortSpec[]
-  parameters: Record<string, ParameterSpec>
-}
 
 // ---------------------------------------------------------------------------
 // 数据集(U05 数据集写入单元)

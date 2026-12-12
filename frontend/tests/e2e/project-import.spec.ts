@@ -2,7 +2,7 @@
 // 取消确认不创建项目; 非法包服务端原因可见; 模拟网络故障后同一提案可重试;
 // C1 打开新项目后重开即全新流程; C2 导入成功与列表刷新区分展示、刷新失败
 // 可单独重试(计数确认 POST, 不重发确认/不重传文件);
-// S4-D 项目已保存模型随包导入: 副本画布设备类型与参数来自副本自己的模型行。
+// S4-D 自包含自定义节点随包导入: 副本画布内联属性/端口/方程完整迁移且独立可编辑, 不依赖外部模型库。
 //
 // 脚手架(用户/项目/财务/版本/导出)走公开 API, 上传/确认/取消的被测动作必须
 // 经 GUI 完成, 不 mock、不注库、不注前端状态。历史关键值用两组不同电价
@@ -20,39 +20,9 @@ import { APP, financeProfile } from './financial-scaffold'
 const TAX_RATE_A = '0.15'
 const TAX_RATE_B = '0.20'
 
-//: S4-D 样例项目模型(与 project-model-consumption.spec.ts 同构: 属性驱动汇)。
-const SINK_TYPE = 'acme.device.consumption_load'
-const SINK_TYPE_FINAL = `${SINK_TYPE}_1`
+// S4-D 样例自包含自定义节点(属性驱动汇)。
 const SINK_LABEL = '消费链负荷'
 const SINK_NAME = 'userload'
-const SINK_YAML = `schema: ies.device-model
-schema_version: "1.0.0"
-device:
-  id: acme.device.consumption_load
-  names:
-    zh-CN: 消费链负荷
-    en-US: Consumption Load
-properties:
-  rated_demand_kw:
-    value: 10
-    unit: kW
-    valid_range:
-      minimum: 0
-      maximum: 100000
-interfaces:
-  heat_in:
-    type: in
-    carrier: heat
-    unit: kW
-    valid_range:
-      minimum: 0
-      maximum: null
-equations:
-  variables: {}
-  relations:
-    - id: serve
-      expression: "heat_in[t] = rated_demand_kw"
-`
 
 function overridesPayload(profileId: string, taxRate: string): Record<string, unknown> {
   return {
@@ -366,7 +336,7 @@ test.describe('S4-C: 项目包导入 GUI', () => {
     await context.close()
   })
 
-  test('S4-D: 项目已保存模型随包导入, 副本画布消费副本自己的模型', async ({ browser }) => {
+  test('S4-D: 自包含自定义节点随包导入, 副本画布内联定义完整迁移且独立可编辑', async ({ browser }) => {
     const ownerName = uniqueName('es-impm-own')
     const importerName = uniqueName('es-impm-doer')
     const password = strongPassword('Init')
@@ -375,7 +345,7 @@ test.describe('S4-C: 项目包导入 GUI', () => {
     await createEngineer(apiCtx.request, ownerName, password)
     await createEngineer(apiCtx.request, importerName, password)
     const ownerToken = await loginToken(apiCtx.request, ownerName, password)
-    // 源项目脚手架(公开 API): 保存项目模型 → 草稿设备实例引用该模型 → 导出包。
+    // 源项目脚手架(公开 API): 写入内联自包含自定义节点(properties/interfaces/equations/predefined_interfaces) → 导出包。
     const created = await requestJson(apiCtx.request, 'POST', '/api/projects', {
       name: projectName,
       baseline_resolution: '1h',
@@ -383,18 +353,40 @@ test.describe('S4-C: 项目包导入 GUI', () => {
       baseline_scenario_mode: 'single',
     }, ownerToken)
     const pid: number = created.project?.id ?? created.id
-    const saved = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/models`, {
-      model_yaml: SINK_YAML,
-      expected_revision: 1,
-    }, ownerToken)
-    expect(saved.project_model.device_id).toBe(SINK_TYPE_FINAL)
+    const srcView0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, ownerToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: saved.project_revision,
+      expected_revision: srcView0.draft.revision,
       commands: [{
         id: 'imp-model-load',
         unit: 'model',
         type: 'model.upsert_device',
-        payload: { name: SINK_NAME, device_type: SINK_TYPE_FINAL, kind: 'new', params: { rated_demand_kw: 20 } },
+        payload: {
+          name: SINK_NAME,
+          asset_origin: 'new',
+          names: { 'zh-CN': SINK_LABEL, 'en-US': 'Consumption Load' },
+          properties: {
+            rated_demand_kw: {
+              value: 20,
+              unit: 'kW',
+              valid_range: { minimum: 0, maximum: 100000 },
+            },
+          },
+          interfaces: {
+            heat_in: {
+              type: 'in',
+              carrier: 'heat',
+              unit: 'kW',
+              valid_range: { minimum: 0, maximum: null },
+            },
+          },
+          equations: {
+            variables: {},
+            relations: [
+              { id: 'serve', expression: 'heat_in[t] = rated_demand_kw' },
+            ],
+          },
+          predefined_interfaces: {},
+        },
       }],
     }, ownerToken)
     const zipPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pies-impm-')), 'pkg.zip')
@@ -416,32 +408,46 @@ test.describe('S4-C: 项目包导入 GUI', () => {
     expect(newPid).toBeTruthy()
     expect(newPid).not.toBe(pid)
 
-    // 副本画布: 设备实例与端口来自副本自己的模型行; 类型串是副本新身份,
-    // 参数默认值来自副本模型 schema(断链或消费源项目行时不会成立)。
+    // 副本画布: 自包含自定义节点无需导入者库中存在外部原型即可完整呈现与编辑。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('系统建模').click()
     await expect(page).toHaveURL(/\/model$/)
-    const palette = page.locator('.mp-palette')
-    await expect(palette).toBeVisible({ timeout: 30_000 })
-    const sinkItem = palette.locator(`[aria-label*="${SINK_LABEL}"]`).first()
-    await sinkItem.scrollIntoViewIfNeeded()
-    await expect(sinkItem).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('.mp-palette')).toBeVisible({ timeout: 30_000 })
     const sinkNode = page.locator('.react-flow__node', { hasText: SINK_NAME }).first()
     await expect(sinkNode).toBeVisible({ timeout: 15_000 })
     await expect(sinkNode.locator('.mp-handle')).toHaveCount(1)
     await sinkNode.click()
-    // 侧栏类型串是副本自己的身份; 参数节来自副本模型 schema(名称/范围),
-    // 实例参数 20 随内容迁移; “恢复默认值”取到副本模型默认 10 并真实写草稿。
-    await expect(page.locator('.mp-sidebar__section').first()).toHaveText(SINK_TYPE_FINAL)
+    await expect(page.locator('.mp-origin-badge')).toContainText(/独立节点|Standalone inline node/)
     await expect(page.locator('.mp-param__name').first()).toHaveText('rated_demand_kw')
     await expect(page.locator('.mp-param__range').first()).toHaveText('0 ~ 100000')
-    await expect(page.locator('input[aria-label="rated_demand_kw (kW)"]')).toHaveValue('20')
-    await page.getByRole('button', { name: '恢复默认值' }).first().click({ timeout: 10_000 })
-    await expect(page.locator('input[aria-label="rated_demand_kw (kW)"]')).toHaveValue('10')
+    const demandInput = page.locator('input[aria-label="rated_demand_kw (kW)"]')
+    await expect(demandInput).toHaveValue('20')
+    await demandInput.fill('35')
+    await demandInput.blur()
+    await expect(page.locator('.mp-save-state--saved, .wb-autosave--saved').first()).toBeVisible({ timeout: 20_000 })
 
-    // 源项目不受影响: 源模型清单与草稿保持原身份(副本不复用源行身份)。
-    const sourceModels = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/models`, undefined, ownerToken)
-    expect(sourceModels.project_models).toHaveLength(1)
-    expect(sourceModels.project_models[0].device_id).toBe(SINK_TYPE_FINAL)
+    // 副本草稿保留完整内联定义(properties/interfaces/equations/predefined_interfaces)且更新仅作用于副本。
+    await expect.poll(async () => {
+      const resp = await page.request.get(`${APP}/api/projects/${newPid}`)
+      if (!resp.ok()) return null
+      const body = await resp.json()
+      const devs = body.draft?.content?.model?.devices ?? []
+      const dev = (Array.isArray(devs) ? devs : Object.values(devs)).find((d: any) => d?.name === SINK_NAME)
+      return dev ? [
+        dev.properties?.rated_demand_kw?.value,
+        Boolean(dev.interfaces?.heat_in),
+        dev.equations?.relations?.[0]?.expression,
+      ] : null
+    }).toEqual([35, true, 'heat_in[t] = rated_demand_kw'])
+
+    // 源项目不受影响: 源草稿保持原参数 20 与完整内联节点定义。
+    const sourceView = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, ownerToken)
+    const srcDevices = sourceView.draft?.content?.model?.devices ?? []
+    const srcSink = (Array.isArray(srcDevices) ? srcDevices : Object.values(srcDevices)).find(
+      (d: any) => d?.name === SINK_NAME,
+    )
+    expect(srcSink?.properties?.rated_demand_kw?.value).toBe(20)
+    expect(srcSink?.interfaces?.heat_in?.carrier).toBe('heat')
+    expect(srcSink?.equations?.relations?.[0]?.expression).toBe('heat_in[t] = rated_demand_kw')
     await apiCtx.close()
     await context.close()
   })

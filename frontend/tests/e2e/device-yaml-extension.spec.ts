@@ -123,7 +123,19 @@ test.describe('外部设备 YAML 制品', () => {
     const palette = page.locator('.mp-palette')
     await expect(palette).toBeVisible({ timeout: 30_000 })
 
-    // 选择器: 外部 YAML 类型出现在成员设备面板。
+    // 选择器: 外部 YAML 为 specialized 分层，先从「+ 从设备库挑选更多…」设常驻选框，再从设备原型选框拖放。
+    await page.getByTestId('mp-browse-library').click()
+    const drawerDialog = page.getByRole('dialog')
+    const drawerItem = drawerDialog.getByTestId(`drawer-proto-${EXT_DEVICE_TYPE}`)
+    await expect(drawerItem).toBeVisible({ timeout: 15_000 })
+    const prefResp = page.waitForResponse(
+      (res) => res.request().method() === 'PATCH' && res.url().includes('/preferences') && res.status() === 200,
+    )
+    await drawerItem.getByRole('button', { name: /常驻选框|In palette/i }).click()
+    await prefResp
+    await drawerDialog.getByRole('button', { name: /关闭|Close/i }).click()
+    await expect(drawerDialog).toBeHidden()
+
     const extItem = palette.locator(`[aria-label*="${EXT_DEVICE_LABEL}"]`).first()
     await extItem.scrollIntoViewIfNeeded()
     await expect(extItem).toBeVisible({ timeout: 15_000 })
@@ -197,7 +209,12 @@ test.describe('外部设备 YAML 制品', () => {
         revision: number
         content: {
           model: {
-            devices: Array<{ name: string; device_type: string; kind: string; params: Record<string, unknown> }>
+            devices: Array<{
+              name: string
+              asset_origin?: string
+              source_prototype?: { id: string; revision?: number }
+              properties?: Record<string, { value: unknown; unit?: string }>
+            }>
             connections: Array<{
               name: string
               from_device: string
@@ -212,9 +229,9 @@ test.describe('外部设备 YAML 制品', () => {
     const draftModel = view.draft.content.model
     const draftDevice = draftModel.devices.find((d) => d.name === EXT_DEVICE_NAME)
     expect(draftDevice).toBeTruthy()
-    expect(draftDevice!.device_type).toBe(EXT_DEVICE_TYPE)
-    expect(draftDevice!.kind).toBe('new')
-    expect(draftDevice!.params.rated_demand_kw).toBe(EXT_DEMAND_KW)
+    expect(draftDevice!.source_prototype?.id).toBe(EXT_DEVICE_TYPE)
+    expect(draftDevice!.asset_origin).toBe('new')
+    expect(draftDevice!.properties?.rated_demand_kw?.value).toBe(EXT_DEMAND_KW)
     const draftConn = draftModel.connections.find((c) => c.to_device === EXT_DEVICE_NAME)
     expect(draftConn).toBeTruthy()
     expect(draftConn!.from_device).toBe('grid1')

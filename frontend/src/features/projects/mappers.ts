@@ -76,16 +76,23 @@ export function collectDraftDatasetUsage(
     const devName = device?.name
     if (!devName) continue
 
-    const params = device.params
-    if (params && typeof params === 'object') {
-      for (const [iface, raw] of Object.entries(params)) {
+    const predef = device.predefined_interfaces
+    if (predef && typeof predef === 'object') {
+      for (const [iface, raw] of Object.entries(predef)) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
-        const vid = (raw as Record<string, unknown>).dataset_version_id
+        const rec = raw as Record<string, unknown>
+        const vid = rec.dataset_version_id
         if (typeof vid === 'number' && Number.isInteger(vid)) {
-          const dedupeKey = `${vid}:${devName}.${iface}`
+          const column = typeof rec.column === 'string' && rec.column.trim() ? rec.column.trim() : undefined
+          const dedupeKey = `${vid}:${devName}.${iface}:${column ?? ''}`
           if (!seenVersionKeys.has(dedupeKey)) {
             seenVersionKeys.add(dedupeKey)
-            ;(byVersionId[vid] ??= []).push({ device: devName, target: iface, kind: 'device' })
+            ;(byVersionId[vid] ??= []).push({
+              device: devName,
+              target: iface,
+              kind: 'device',
+              ...(column ? { column } : {}),
+            })
           }
         }
       }

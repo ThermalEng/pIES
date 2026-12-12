@@ -8,6 +8,7 @@ import type {
   ArtifactDocsDto,
   ArtifactKindDto,
   ArtifactMediaItemDto,
+  DeviceSummaryDto,
   LocalArtifactDto,
   MarketIndexItemDto,
   MarketModeDto,
@@ -47,6 +48,10 @@ export interface UnifiedCatalogEntry {
   localArtifact: LocalArtifactDto | null
   updateAvailable: boolean
   remoteVersionOrRevision: string | null
+  deviceSummary: DeviceSummaryDto | null
+  tags: string[]
+  inPalette: boolean
+  pinned: boolean
 }
 
 export interface DeviceFormPropertyRow {
@@ -201,6 +206,13 @@ export function mergeCatalogEntries(params: {
         typeof activeRemote?.maintainer_email === 'string' && activeRemote.maintainer_email.trim()
           ? activeRemote.maintainer_email.trim()
           : null
+      const deviceSummary = (localReady
+        ? (meta.device_summary ?? activeRemote?.device_summary ?? m.device_summary)
+        : m.device_summary) ?? null
+      const rawTags = localReady
+        ? (Array.isArray(meta.device_summary?.tags) ? meta.device_summary?.tags : Array.isArray(meta.tags) ? meta.tags : activeRemote?.device_summary?.tags ?? activeRemote?.tags ?? m.device_summary?.tags ?? m.tags)
+        : (m.device_summary?.tags ?? m.tags)
+      const tags = Array.isArray(rawTags) ? rawTags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0) : []
       out.push({
         key,
         id: m.id,
@@ -238,6 +250,10 @@ export function mergeCatalogEntries(params: {
         localArtifact: local,
         updateAvailable: Boolean(m.update_available),
         remoteVersionOrRevision: remoteVer,
+        deviceSummary,
+        tags,
+        inPalette: Boolean(local?.in_palette),
+        pinned: Boolean(local?.pinned),
       })
     }
   }
@@ -278,6 +294,14 @@ export function mergeCatalogEntries(params: {
       localArtifact: art,
       updateAvailable: false,
       remoteVersionOrRevision: null,
+      deviceSummary: meta.device_summary ?? null,
+      tags: Array.isArray(meta.device_summary?.tags)
+        ? meta.device_summary!.tags!.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        : Array.isArray(meta.tags)
+          ? (meta.tags as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          : [],
+      inPalette: Boolean(art.in_palette),
+      pinned: Boolean(art.pinned),
     })
   }
 

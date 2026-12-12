@@ -5,7 +5,7 @@
 
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
 test.describe('Slice 4a: 轻量项目克隆', () => {
@@ -30,22 +30,16 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     }, token)
     const sourceId: number = created.project.id
 
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${sourceId}/draft`, {
-      commands: [
-        {
-          id: 'e2e-clone-dev-1',
-          unit: 'model',
-          type: 'model.upsert_device',
-          payload: {
-            name: '源热泵',
-            device_type: 'ies.device.heat_pump',
-            kind: 'new',
-            params: { cop: 3.5 },
-            position: { x: 100, y: 120 },
-          },
-        },
-      ],
-    }, token)
+    await cloneAndConfigureDevices(apiCtx.request, sourceId, token, [
+      {
+        id: 'e2e-clone-dev-1',
+        prototypeId: 'ies.device.heat_pump',
+        name: '源热泵',
+        assetOrigin: 'new',
+        propertyValues: { cop: 3.5 },
+        position: { x: 100, y: 120 },
+      },
+    ])
 
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${sourceId}/config`, {
       calculation_config: {
@@ -53,7 +47,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.2.0',
+        generator: 'ies.generator.highs_milp@1.3.0',
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],

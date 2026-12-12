@@ -178,6 +178,46 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '    unit_cost: { value: "50", unit: CNY/a }',
   ].join('\n'))
   assert.equal(econEditor.checkFormRepresentableEconomics('new', validNew.value), null)
+
+  // Unbound / cleared pricing.ref after cross-resolution prototype clone must remain form-editable
+  const unboundTimeSeries = yamlDoc.parseYamlOrJsonObject([
+    'energy_tariffs:',
+    '  electricity_import:',
+    '    direction: purchase',
+    '    tax_category: op_elec',
+    '    pricing:',
+    '      kind: time_series',
+    '      mode: data_repeat',
+  ].join('\n'))
+  assert.equal(econEditor.checkFormRepresentableEconomics('existing', unboundTimeSeries.value), null)
+
+  const unboundMonthlyDaily = yamlDoc.parseYamlOrJsonObject([
+    'energy_tariffs:',
+    '  electricity_import:',
+    '    direction: purchase',
+    '    tax_category: op_elec',
+    '    pricing:',
+    '      kind: monthly_daily',
+    '      months:',
+    '        "1": {}',
+    '        "2": { ref: null }',
+  ].join('\n'))
+  assert.equal(econEditor.checkFormRepresentableEconomics('existing', unboundMonthlyDaily.value), null)
+
+  const invalidNonStringRef = yamlDoc.parseYamlOrJsonObject([
+    'energy_tariffs:',
+    '  electricity_import:',
+    '    direction: purchase',
+    '    tax_category: op_elec',
+    '    pricing:',
+    '      kind: time_series',
+    '      mode: data_repeat',
+    '      ref: 12345',
+  ].join('\n'))
+  assert.equal(
+    econEditor.checkFormRepresentableEconomics('existing', invalidNonStringRef.value),
+    'energy_tariffs.electricity_import.pricing.ref',
+  )
 }
 
 console.log('1.8.0 YAML decimal preservation, tiered convexity, and form representability checks passed')

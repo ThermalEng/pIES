@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP } from './financial-scaffold'
 
 test.describe('系统建模画布：选中设备卡片强调相连连线', () => {
@@ -17,38 +17,42 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
       baseline_scenario_mode: 'single',
     }, token)
     const pid: number = created.project?.id ?? created.id
-    const view = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view.draft.revision,
-      commands: [
+    await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      token,
+      [
         {
-          id: 'hl-dev-grid1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
-            params: { max_import_power_kw: 800, max_export_power_kw: 200 },
-          },
+          id: 'hl-dev-grid1',
+          prototypeId: 'ies.device.grid_connection',
+          name: 'grid1',
+          assetOrigin: 'existing',
+          propertyValues: { max_import_power_kw: 800, max_export_power_kw: 200 },
         },
         {
-          id: 'hl-dev-load1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'load1', device_type: 'ies.device.electric_load', kind: 'new',
-            params: { peak_power_kw: 200, electricity_demand: 50 },
-          },
+          id: 'hl-dev-load1',
+          prototypeId: 'ies.device.electric_load',
+          name: 'load1',
+          assetOrigin: 'new',
+          propertyValues: { peak_power_kw: 200 },
+          predefinedInterfaces: { electricity_demand: { mode: 'constant', value: 50 } },
         },
         {
-          id: 'hl-dev-hp1', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new',
-            params: { rated_heat_kw: 600, cop: 3.5 },
-          },
+          id: 'hl-dev-hp1',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp1',
+          assetOrigin: 'new',
+          propertyValues: { rated_heat_kw: 600, cop: 3.5 },
         },
         {
-          id: 'hl-dev-heatload', unit: 'model', type: 'model.upsert_device',
-          payload: {
-            name: 'heatload', device_type: 'ies.device.heat_load', kind: 'new',
-            params: { heat_demand: 30 },
-          },
+          id: 'hl-dev-heatload',
+          prototypeId: 'ies.device.heat_load',
+          name: 'heatload',
+          assetOrigin: 'new',
+          predefinedInterfaces: { heat_demand: { mode: 'constant', value: 30 } },
         },
+      ],
+      () => [
         {
           id: 'hl-conn-grid-load1', unit: 'model', type: 'model.upsert_connection',
           payload: {
@@ -71,7 +75,7 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
           },
         },
       ],
-    }, token)
+    )
     await apiCtx.close()
 
     const context = await browser.newContext()

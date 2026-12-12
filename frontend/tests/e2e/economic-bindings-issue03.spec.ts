@@ -4,7 +4,7 @@
 // Form <-> YAML 切换、保存、刷新回读与清空）均在真实 /model 画布侧栏执行。
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, financeProfile } from './financial-scaffold'
 
 test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + new construction/maintenance + reload + clear', async ({ browser }) => {
@@ -25,26 +25,31 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await requestJson(api.request, 'PUT', `/api/projects/${pid}/finance-profile`, {
     profile_ref: { id: profileId },
   }, token)
-  const before = await requestJson(api.request, 'GET', `/api/projects/${pid}`, undefined, token)
-  await requestJson(api.request, 'PUT', `/api/projects/${pid}/draft`, {
-    expected_revision: before.draft.revision,
-    commands: [
+  await cloneAndConfigureDevices(
+    api.request,
+    pid,
+    token,
+    [
       {
-        id: 'v180-econ-grid', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'grid1', device_type: 'ies.device.grid_connection', kind: 'existing',
-          params: { max_import_power_kw: 800, max_export_power_kw: 100 },
-          position: { x: 1, y: 1 },
-        },
+        id: 'v180-econ-grid',
+        prototypeId: 'ies.device.grid_connection',
+        name: 'grid1',
+        assetOrigin: 'existing',
+        propertyValues: { max_import_power_kw: 800, max_export_power_kw: 100 },
+        position: { x: 1, y: 1 },
+        economics: null,
       },
       {
-        id: 'v180-econ-hp', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp1', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 3.5 },
-          position: { x: 4, y: 1 },
-        },
+        id: 'v180-econ-hp',
+        prototypeId: 'ies.device.heat_pump',
+        name: 'hp1',
+        assetOrigin: 'new',
+        propertyValues: { rated_heat_kw: 500, cop: 3.5 },
+        position: { x: 4, y: 1 },
+        economics: null,
       },
+    ],
+    () => [
       {
         id: 'v180-econ-conn', unit: 'model', type: 'model.upsert_connection',
         payload: {
@@ -56,7 +61,7 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
         },
       },
     ],
-  }, token)
+  )
   await api.close()
 
   const context = await browser.newContext()

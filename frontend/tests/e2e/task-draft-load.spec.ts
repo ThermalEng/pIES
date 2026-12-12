@@ -23,7 +23,7 @@ import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext, APIRequestContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import type { SessionContext } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, patchDeviceNode, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 type Json = Record<string, any>
@@ -176,16 +176,18 @@ async function guiLoginTasks(
 }
 
 function hpCop(draftContent: Json): unknown {
-  const devices = draftContent?.model?.devices as Json[] | undefined
-  return devices?.find((d) => d.name === 'hp1')?.params?.cop
+  const rawDevices = draftContent?.model?.devices
+  const devices = (Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices ?? {})) as Json[]
+  return devices.find((d) => d.name === 'hp1')?.properties?.cop?.value
 }
 
 function bindingVids(draftContent: Json): number[] {
   const out: number[] = []
-  const devices = (draftContent?.model?.devices as Json[] | undefined) ?? []
+  const rawDevices = draftContent?.model?.devices
+  const devices = (Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices ?? {})) as Json[]
   for (const dev of devices) {
-    const params = (dev?.params as Record<string, unknown> | undefined) ?? {}
-    for (const val of Object.values(params)) {
+    const predef = (dev?.predefined_interfaces as Record<string, unknown> | undefined) ?? {}
+    for (const val of Object.values(predef)) {
       if (val && typeof val === 'object' && 'dataset_version_id' in val) {
         const vid = Number((val as Record<string, unknown>).dataset_version_id)
         if (Number.isFinite(vid) && !out.includes(vid)) out.push(vid)
@@ -215,20 +217,16 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     const ds1id = Number(ds1.dataset.id)
     const ds1detail = await api(req, 'GET', `/api/projects/${pid}/datasets/${ds1id}`, undefined, token)
     const v1 = Number(ds1detail.versions[0].id)
-    // 1.8.0 设备引用为数据集唯一权威：将 load1 需求指向 v1，同时留足电网与负荷峰值余量。
-    await putDraft(req, pid, token, [
-      {
-        id: 'e2e-grid-headroom', unit: 'model', type: 'model.upsert_device',
-        payload: { name: 'grid1', params: { max_import_power_kw: 5000, max_export_power_kw: 200 } },
-      },
-      {
-        id: 'e2e-load1-v1', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'load1',
-          params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v1 } },
-        },
-      },
-    ])
+    // 1.9.0 自包含节点预定义接口为数据集唯一权威：将 load1 需求指向 v1，同时留足电网与负荷峰值余量。
+    await patchDeviceNode(req, pid, token, 'grid1', {
+      propertyValues: { max_import_power_kw: 5000, max_export_power_kw: 200 },
+      commandId: 'e2e-grid-headroom',
+    })
+    await patchDeviceNode(req, pid, token, 'load1', {
+      propertyValues: { peak_power_kw: 2500 },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: v1 } },
+      commandId: 'e2e-load1-v1',
+    })
     const cfg1 = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
     expect(cfg1.calculation_config.seed).toBeNull()
     const plan1 = await api(req, 'GET', `/api/projects/${pid}/planning-config`, undefined, token)
@@ -293,21 +291,19 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     // ---- API 块 B：工作区分歧（模型 cop→4.0、新数据集绑定、配置 seed→7、规划 bound→800）。
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
-    await putDraft(req, pid, token, [{
-      id: 'e2e-edit-cop', unit: 'model', type: 'model.upsert_device',
-      payload: { name: 'hp1', params: { rated_heat_kw: 600, cop: 4.0 }, position: { x: 1.0, y: 1.0 } },
-    }])
+    await patchDeviceNode(req, pid, token, 'hp1', {
+      propertyValues: { rated_heat_kw: 600, cop: 4.0 },
+      commandId: 'e2e-edit-cop',
+    })
     const ds2 = await api(req, 'POST', `/api/projects/${pid}/datasets`, { name: 'e2e-second' }, token)
     const ds2id = Number(ds2.dataset?.id ?? ds2.id)
     const sampled2 = await api(req, 'POST', `/api/projects/${pid}/datasets/${ds2id}/sample?resolution=1h`, {}, token)
     const v2 = Number(sampled2.dataset_version?.id)
-    await putDraft(req, pid, token, [{
-      id: 'e2e-load1-v2', unit: 'model', type: 'model.upsert_device',
-      payload: {
-        name: 'load1',
-        params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
-      },
-    }])
+    await patchDeviceNode(req, pid, token, 'load1', {
+      propertyValues: { peak_power_kw: 2500 },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+      commandId: 'e2e-load1-v2',
+    })
     const cfgLive = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
     await api(req, 'PUT', `/api/projects/${pid}/config`, {
       calculation_config: { ...cfgLive.calculation_config, seed: 7 },
@@ -408,29 +404,37 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
     expect(await draftRevision(req, pid, token)).toBe(revLoaded)
-    await putDraft(req, pid, token, [
-      {
-        id: 'e2e-add-load2-v2', unit: 'model', type: 'model.upsert_device',
-        payload: {
+    await cloneAndConfigureDevices(
+      req,
+      pid,
+      token,
+      [
+        {
+          id: 'e2e-add-load2-v2',
+          prototypeId: 'ies.device.electric_load',
           name: 'load2',
-          device_type: 'ies.device.electric_load',
-          kind: 'new',
-          params: { peak_power_kw: 2500, electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+          assetOrigin: 'new',
+          propertyValues: { peak_power_kw: 2500 },
+          predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
           position: { x: 2.0, y: 2.0 },
         },
-      },
-      {
-        id: 'e2e-conn-grid-load2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-load2',
-          from_device: 'grid1',
-          from_port: 'electricity_import',
-          to_device: 'load2',
-          to_port: 'electricity_in',
+      ],
+      () => [
+        {
+          id: 'e2e-conn-grid-load2',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'c-grid-load2',
+            from_device: 'grid1',
+            from_port: 'electricity_import',
+            to_device: 'load2',
+            to_port: 'electricity_in',
+          },
         },
-      },
-    ])
-    expect(await draftRevision(req, pid, token)).toBe(revLoaded + 1)
+      ],
+    )
+    expect(await draftRevision(req, pid, token)).toBe(revLoaded + 2)
     expect(bindingVids((await projectView(req, pid, token)).draft.content)).toEqual([v1, v2])
     expect(await versionCount(req, pid, token)).toBe(versionsAfterT2)
     const versionsBeforeT3 = versionsAfterT2

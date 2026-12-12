@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -26,6 +26,11 @@ class EcosystemSettingsUpdateRequest(BaseModel):
     pip_index_url: str | None = Field(default=None, description="可选单源 HTTP(S) pip index URL")
     market_index_url: str | None = Field(default=None, description="可选公共市场 index.json URL")
     submission_gateway_url: str | None = Field(default=None, description="可选无状态投稿网关 URL")
+
+
+class DeviceModelValidateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    yaml_text: str = Field(description="ies.device-model@1.0.0 YAML 文本")
 
 
 class DeviceModelImportRequest(BaseModel):
@@ -179,6 +184,33 @@ def get_artifact_asset_endpoint(
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
             "Cache-Control": "private, max-age=3600",
         },
+    )
+
+
+@router.post("/device-models/validate", summary="纯静态校验设备原型 YAML（不写库）")
+def validate_device_model_endpoint(
+    body: DeviceModelValidateRequest,
+    user: CurrentUser,
+) -> dict[str, Any]:
+    _ = user
+    return ecosystem_app.validate_device_model_case(yaml_text=body.yaml_text)
+
+
+@router.post(
+    "/device-models/validate-package",
+    summary="纯静态校验 .device.zip 原型包或 .device.yaml（不写库）",
+)
+async def validate_device_package_endpoint(
+    user: CurrentUser,
+    file: Annotated[UploadFile, File(...)],
+) -> dict[str, Any]:
+    _ = user
+    raw_bytes = await file.read()
+    is_zip = bool(file.filename and file.filename.lower().endswith(".zip")) or raw_bytes[:2] == b"PK"
+    return await run_in_threadpool(
+        ecosystem_app.validate_device_model_case,
+        yaml_text=None if is_zip else raw_bytes,
+        zip_bytes=raw_bytes if is_zip else None,
     )
 
 

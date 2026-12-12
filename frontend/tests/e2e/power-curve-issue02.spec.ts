@@ -13,7 +13,6 @@ function syntheticCsv(): string {
     '# schema: ies.device-data',
     '# schema_version: 1.0.0',
     '# dataset_id: synthetic_output_issue02',
-    `# device_id: ${CURVE_TYPE}`,
     '# source_mode: data_repeat',
     '# resolution: 1h',
     '# unit.unit_output: 1',
@@ -82,16 +81,23 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
 
   await page.locator('#mp-source-mode-unit_output').selectOption('data_repeat')
   await page.locator('#mp-source-version-unit_output').selectOption(String(versionId))
+  await expect(page.locator('#mp-source-column-unit_output')).toHaveValue('unit_output')
   await expect(page.locator('.mp-save-state--saved, .wb-autosave--saved').first()).toBeVisible({ timeout: 20_000 })
   // 只读核对真实公开草稿，不用 API 注入被测步骤。
   await expect.poll(async () => {
     const response = await page.request.get(`${APP}/api/projects/${projectId}`)
     if (!response.ok()) return null
     const body = await response.json()
-    const device = (body.draft?.content?.model?.devices ?? []).find((item: any) => item.device_type === CURVE_TYPE)
-    return device ? [device.params.installed_capacity_kw, device.params.unit_output?.mode,
-      device.params.unit_output?.dataset_version_id] : null
-  }).toEqual([240, 'data_repeat', versionId])
+    const rawDevices = body.draft?.content?.model?.devices ?? []
+    const devices = Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices)
+    const device = devices.find((item: any) => item?.source_prototype?.id === CURVE_TYPE)
+    return device ? [
+      device.properties?.installed_capacity_kw?.value,
+      device.predefined_interfaces?.unit_output?.mode,
+      device.predefined_interfaces?.unit_output?.dataset_version_id,
+      device.predefined_interfaces?.unit_output?.column,
+    ] : null
+  }).toEqual([240, 'data_repeat', versionId, 'unit_output'])
 
   await page.reload()
   const reopened = page.locator('.react-flow__node', { hasText: '单位装机出力' }).first()
@@ -100,6 +106,7 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   await expect(page.getByRole('spinbutton', { name: 'installed_capacity_kw (kW)' })).toHaveValue('240')
   await expect(page.locator('#mp-source-mode-unit_output')).toHaveValue('data_repeat')
   await expect(page.locator('#mp-source-version-unit_output')).toHaveValue(String(versionId))
+  await expect(page.locator('#mp-source-column-unit_output')).toHaveValue('unit_output')
   session.assertNoErrors([
     // 未保存计算配置的工作台请求属于预期 404，其他错误仍严格拦截。
     { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404 },

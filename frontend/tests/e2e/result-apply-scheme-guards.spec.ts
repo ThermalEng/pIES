@@ -16,7 +16,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 const EVALUATION = {
@@ -40,14 +40,18 @@ test.describe('C1/C2: 应用方案修订与请求生命周期', () => {
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId)
 
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, token)
-    const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'guard-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
+    const put2Rev = await cloneAndConfigureDevices(
+      apiCtx.request,
+      pid,
+      token,
+      [
+        {
+          id: 'guard-dev-hp2',
+          prototypeId: 'ies.device.heat_pump',
+          name: 'hp2',
+          assetOrigin: 'new',
+          propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+          position: { x: 6.0, y: 6.0 },
           economics: {
             construction: [
               {
@@ -75,14 +79,22 @@ test.describe('C1/C2: 应用方案修订与请求生命周期', () => {
             ],
           },
         },
-      }, {
-        id: 'guard-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
+      ],
+      () => [
+        {
+          id: 'guard-conn-grid-hp2',
+          unit: 'model',
+          type: 'model.upsert_connection',
+          payload: {
+            name: 'c-grid-hp2',
+            from_device: 'grid1',
+            from_port: 'electricity_import',
+            to_device: 'hp2',
+            to_port: 'electricity_in',
+          },
         },
-      }],
-    }, token)
+      ],
+    )
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
@@ -98,7 +110,7 @@ test.describe('C1/C2: 应用方案修订与请求生命周期', () => {
       expected_revision: 1,
     }, token)
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/versions`, {
-      name: '规划双泵', reason: 'manual_save', expected_revision: put2.revision,
+      name: '规划双泵', reason: 'manual_save', expected_revision: put2Rev,
     }, token)
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)
     expect((precheck.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)).toEqual([])

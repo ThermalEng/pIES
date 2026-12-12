@@ -32,6 +32,7 @@ export {
 export type {
   DraftCommandDto,
   DraftCommandInput,
+  DraftCommandResultDto,
   DraftContentConnectionDto,
   DraftContentDeviceDto,
   DraftContentDto,

@@ -59,10 +59,9 @@ docker compose -p pies-ext-dev --profile e2e run --rm --build --no-deps e2e \
 
 `device-data-csv-extension.spec.ts` 验收仓库外设备数据 step CSV
 (`device-data-external/electric_load_repeat_24h.csv`, `ies.device-data` 1.0.0,
-24h `data_repeat` 基线: 偶数步 30 kW / 奇数步 50 kW, `device_id:
-ies.device.electric_load`)的公开消费链: 数据页真实 GUI 上传(真实文件 +
+24h `data_repeat` 基线: 偶数步 30 kW / 奇数步 50 kW, 无 `# device_id` 耦合)的公开消费链: 数据页真实 GUI 上传(真实文件 +
 质量报告“已通过校验”) → 公开草稿命令声明预定义槽来源(`{mode:
-data_repeat, dataset_version_id}`) → 公开任务
+data_repeat, dataset_version_id, column}`) → 公开任务
 API 提交 → 真实 io/compute Worker 求解 → 逐时/年累计与封存评价对账(手算
 关键值: 年负荷 350,400 kWh; 电网购入 425,485.714… kWh; 封存
 `energy_net` −297,840.0 CNY) → 结果页真实 GUI(结果摘要含上传数据集版本、
@@ -94,7 +93,7 @@ docker compose -p pies-ext-csv --profile e2e run --rm --build --no-deps e2e \
 
 `device-data-csv-gui-submit.spec.ts` 在同一条公开链上验收修复后的校验门禁:
 数据页真实 GUI 上传同一 CSV → 公开草稿命令声明 `{mode: data_repeat,
-dataset_version_id}` 来源并完成装配/绑定/基线确认/配置 → 任务中心真实
+dataset_version_id, column}` 来源并完成装配/绑定/基线确认/配置 → 任务中心真实
 GUI 提交(K=0/N=1)必须放行合法声明(无 “存在 1 项阻断问题…” 弹层, 修复前
 该校验门禁误报 `PARAM-UNIT-002`) → 真实 io/compute Worker 完成 → 公开 API
 核对逐时 30/50、年负荷 350,400 kWh、电网年购 425,485.714… kWh、封存
@@ -122,7 +121,7 @@ docker compose -p pies-ext-csv-gui --profile e2e run --rm --build --no-deps e2e 
 | 9 | 帮助章节深链接刷新保持 | `admin-help-lang.spec.ts` |
 | 10 | 语言切换与缺失翻译提示 | `admin-help-lang.spec.ts` |
 | 11 | 桌面/移动视口 + 键盘焦点 | `admin-help-lang.spec.ts` |
-| 12 | 新建项目模型: 模板表单提交、失败保留输入与诊断、保存状态流转、直接 YAML 编辑(非拖放; 候选保存端点未合并, 由 route mock 提供契约响应, 见 spec 头部注释) | `model-new.spec.ts` |
+| 12 | 1.9.0 自包含设备原型工作流: `/custom` 静态校验 + `.device.zip` 导出 + 多维筛选 + 分层选框 Copy-on-Drop + 三选项卡与高级方程解锁 + 复制节点 + 另存为原型 | `device-prototypes-v190.spec.ts` |
 
 ## 真实用户原则(§13.2)
 

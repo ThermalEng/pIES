@@ -115,7 +115,7 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.8.0,<2.0.0" },
+      "compatibility": { "pies": ">=1.9.0,<2.0.0" },
       "consumes": ["ies.solver-bundle.mps@1.0.0"],
       "produces": ["ies.primal-solution@1.0.0"],
       "url": "artifacts/acme.solver.cbc_mps-1.0.0.algorithm.zip",

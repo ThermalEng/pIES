@@ -1898,7 +1898,7 @@ _PROMPTS: tuple[dict[str, Any], ...] = (
     {
         "name": "author_device_or_plugin",
         "description": (
-            "Guided workflow for authoring a pure-technical device model (.device.yaml) "
+            "Guided workflow for authoring a self-contained device prototype (.device.yaml / .device.zip) "
             "or a zero-SDK process-based algorithm plugin package for pIES."
         ),
         "arguments": [

@@ -6,9 +6,9 @@
 // 合法缺席用公开 metrics-only 任务(outputs=["metrics"], 与
 // financial-absence A 同源)。不注库、不注入页面状态，画布拖放不测。
 
-import { test, expect, type Request } from '@playwright/test'
+import { test, expect, type APIRequestContext, type Request } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
 import { APP, scaffoldProject } from './financial-scaffold'
 
 const EVALUATION = {
@@ -17,6 +17,47 @@ const EVALUATION = {
   operation_years: 1,
   discount_rate: 0.08,
   construction_payments: [{ t: 0, ratio: 1 }],
+}
+
+async function addSecondHeatPumpWithHp1Economics(
+  request: APIRequestContext,
+  pid: number,
+  userToken: string,
+): Promise<void> {
+  const view0 = await requestJson(request, 'GET', `/api/projects/${pid}`, undefined, userToken)
+  const hp1Economics = (view0.draft.content.model.devices as Array<{ name: string; economics?: Record<string, unknown> }>)
+    .find((d) => d.name === 'hp1')?.economics
+  expect(hp1Economics).toBeTruthy()
+  await cloneAndConfigureDevices(
+    request,
+    pid,
+    userToken,
+    [
+      {
+        id: 'st-dev-hp2',
+        prototypeId: 'ies.device.heat_pump',
+        name: 'hp2',
+        assetOrigin: 'new',
+        position: { x: 6.0, y: 6.0 },
+        propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+        economics: hp1Economics,
+      },
+    ],
+    () => [
+      {
+        id: 'st-conn-grid-hp2',
+        unit: 'model',
+        type: 'model.upsert_connection',
+        payload: {
+          name: 'c-grid-hp2',
+          from_device: 'grid1',
+          from_port: 'electricity_import',
+          to_device: 'hp2',
+          to_port: 'electricity_in',
+        },
+      },
+    ],
+  )
 }
 
 test.describe('R3: 曲线读取失败可见', () => {
@@ -33,27 +74,7 @@ test.describe('R3: 曲线读取失败可见', () => {
     const pid = await scaffoldProject(
       requestJson, apiCtx.request, userToken, uniqueName('R3失败项目'), uniqueName('r3-tariff'),
     )
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
-    const hp1Economics = (view0.draft.content.model.devices as Array<{ name: string; economics?: unknown }>)
-      .find((d) => d.name === 'hp1')?.economics
-    expect(hp1Economics).toBeTruthy()
-    const put2 = await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'st-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
-          economics: hp1Economics,
-        },
-      }, {
-        id: 'st-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
-        },
-      }],
-    }, userToken)
+    await addSecondHeatPumpWithHp1Economics(apiCtx.request, pid, userToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {
@@ -68,7 +89,6 @@ test.describe('R3: 曲线读取失败可见', () => {
       },
       expected_revision: 1,
     }, userToken)
-    void put2
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, userToken)
     expect((precheck.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)).toEqual([])
     const cfg = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/config`, undefined, userToken)
@@ -184,27 +204,7 @@ test.describe('R3: 曲线读取失败可见', () => {
     const pid = await scaffoldProject(
       requestJson, apiCtx.request, userToken, uniqueName('R3慢曲线项目'), uniqueName('r3slow-tariff'),
     )
-    const view0 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}`, undefined, userToken)
-    const hp1Economics = (view0.draft.content.model.devices as Array<{ name: string; economics?: unknown }>)
-      .find((d) => d.name === 'hp1')?.economics
-    expect(hp1Economics).toBeTruthy()
-    await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/draft`, {
-      expected_revision: view0.draft.revision,
-      commands: [{
-        id: 'st-dev-hp2', unit: 'model', type: 'model.upsert_device',
-        payload: {
-          name: 'hp2', device_type: 'ies.device.heat_pump', kind: 'new',
-          params: { rated_heat_kw: 500, cop: 4.0 }, position: { x: 6.0, y: 6.0 },
-          economics: hp1Economics,
-        },
-      }, {
-        id: 'st-conn-grid-hp2', unit: 'model', type: 'model.upsert_connection',
-        payload: {
-          name: 'c-grid-hp2', from_device: 'grid1', from_port: 'electricity_import',
-          to_device: 'hp2', to_port: 'electricity_in',
-        },
-      }],
-    }, userToken)
+    await addSecondHeatPumpWithHp1Economics(apiCtx.request, pid, userToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
         objective: {

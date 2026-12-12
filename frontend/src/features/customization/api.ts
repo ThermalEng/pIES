@@ -1,11 +1,8 @@
 /**
- * 自定义 feature(用户模型模板管理)API 客户端。
- *
- * 端点清单(prefix /api/model-templates)见 contracts.ts。本层只做路径拼接、
- * 信封解包与类型化响应直读; 不组织跨端点工作流。
+ * 开放生态与设备原型库 API 客户端（/api/ecosystem）。
  */
 
-import { request } from '../../shared/http'
+import { request, requestBlob } from '../../shared/http'
 import { ApiError } from '../../types'
 import type {
   AdminUninstallImageResponseDto,
@@ -14,6 +11,7 @@ import type {
   ArtifactListResponseDto,
   DeviceModelExportResponseDto,
   DeviceModelImportRequestDto,
+  DeviceModelValidateResponseDto,
   EcosystemSettingsDto,
   EcosystemSettingsUpdateRequestDto,
   LocalArtifactDto,
@@ -26,108 +24,7 @@ import type {
   MarketSubmitResponseDto,
   MemberUninstallResponseDto,
   ModelDiagnosticDto,
-  TemplateDeleteResponseDto,
-  TemplateDetailDto,
-  TemplateDetailResponseDto,
-  TemplateDto,
-  TemplateListResponseDto,
-  TemplateMutationResponseDto,
-  TemplatePublishResponseDto,
-  TemplateRevisionDetailResponseDto,
-  TemplateRevisionDto,
-  TemplateValidateResponseDto,
 } from './contracts'
-
-/** 当前用户模板列表(全部状态, 最新在前)。 */
-export async function listMyTemplates(): Promise<TemplateDto[]> {
-  const res = await request<TemplateListResponseDto>('/model-templates')
-  return res.templates
-}
-
-/** 模板详情(草稿内容 + 聚合诊断)。 */
-export async function getTemplateDetail(templateId: string): Promise<TemplateDetailDto> {
-  return request<TemplateDetailResponseDto>(`/model-templates/${encodeURIComponent(templateId)}`)
-}
-
-/** 创建模板草稿(模板 ID = YAML 的 device.id)。 */
-export async function createTemplate(
-  slug: string,
-  modelYaml: string,
-  description: string | null,
-): Promise<TemplateDto> {
-  const res = await request<TemplateMutationResponseDto>('/model-templates', {
-    method: 'POST',
-    body: { slug, model_yaml: modelYaml, description },
-  })
-  return res.template
-}
-
-/** 保存模板草稿(完整替换)。 */
-export async function saveTemplateDraft(
-  templateId: string,
-  modelYaml: string,
-  description: string | null,
-): Promise<TemplateDto> {
-  const res = await request<TemplateMutationResponseDto>(
-    `/model-templates/${encodeURIComponent(templateId)}`,
-    {
-      method: 'PUT',
-      body: { model_yaml: modelYaml, description },
-    },
-  )
-  return res.template
-}
-
-/** 模板完整校验(不落盘): 返回 {valid, diagnostics}。 */
-export async function validateTemplateYaml(
-  modelYaml: string,
-): Promise<{ valid: boolean; diagnostics: ModelDiagnosticDto[] }> {
-  return request<TemplateValidateResponseDto>(
-    '/model-templates/validate',
-    {
-      method: 'POST',
-      body: { model_yaml: modelYaml },
-    },
-  )
-}
-
-/** 发布模板草稿为不可变 revision(相同内容幂等)。 */
-export async function publishTemplate(
-  templateId: string,
-): Promise<{ revision: TemplateRevisionDto; duplicate: boolean }> {
-  return request<TemplatePublishResponseDto>(
-    `/model-templates/${encodeURIComponent(templateId)}/publish`,
-    {
-      method: 'POST',
-    },
-  )
-}
-
-/** 停用 / 重新启用模板(只影响后续选择)。 */
-export async function setTemplateEnabled(templateId: string, enabled: boolean): Promise<TemplateDto> {
-  const res = await request<TemplateMutationResponseDto>(
-    `/model-templates/${encodeURIComponent(templateId)}/${enabled ? 'enable' : 'disable'}`,
-    { method: 'POST' },
-  )
-  return res.template
-}
-
-/** 删除尚未发布的草稿。 */
-export async function deleteTemplate(templateId: string): Promise<void> {
-  await request<TemplateDeleteResponseDto>(
-    `/model-templates/${encodeURIComponent(templateId)}`,
-    { method: 'DELETE' },
-  )
-}
-
-/** 当前唯一发布版详情(规范 YAML + 回执 + 摘要)。 */
-export async function getPublishedTemplate(
-  templateId: string,
-): Promise<TemplateRevisionDetailResponseDto> {
-  return request<TemplateRevisionDetailResponseDto>(
-    `/model-templates/${encodeURIComponent(templateId)}/published`,
-  )
-}
 
 /** 从 ApiError 信封 params.diagnostics 提取诊断列表。 */
 export function diagnosticsFromApiError(err: unknown): ModelDiagnosticDto[] {
@@ -159,15 +56,79 @@ export async function updateEcosystemSettings(
   })
 }
 
-/** 列出本地生态目录条目（含成员安装态）。 */
+/** 列出本地生态目录条目（含成员安装态与 1.9.0 多维筛选）。 */
 export async function listEcosystemArtifacts(params?: {
   kind?: ArtifactKindDto
   approval_status?: string
+  category?: string
+  tier?: string
+  carrier?: string
+  has_economics?: boolean
+  tag?: string
+  in_palette?: boolean
+  pinned?: boolean
+  q?: string
 }): Promise<LocalArtifactDto[]> {
   const res = await request<ArtifactListResponseDto>('/ecosystem/artifacts', {
     query: params,
   })
   return res.items
+}
+
+/** 更新成员已安装设备原型的画布选框常驻（in_palette）与星标置顶（pinned）偏好。 */
+export async function setArtifactPreferences(
+  artifactId: number,
+  body: { in_palette?: boolean; pinned?: boolean },
+): Promise<LocalArtifactDto> {
+  return request<LocalArtifactDto>(`/ecosystem/artifacts/${artifactId}/preferences`, {
+    method: 'PATCH',
+    body,
+  })
+}
+
+/** 1.9.0 纯静态校验设备原型 YAML（不写库）。 */
+export async function validateDeviceModel(yamlText: string): Promise<DeviceModelValidateResponseDto> {
+  return request<DeviceModelValidateResponseDto>('/ecosystem/device-models/validate', {
+    method: 'POST',
+    body: { yaml_text: yamlText },
+  })
+}
+
+/** 1.9.0 纯静态校验 `.device.zip` 或 `.device.yaml` 文件（不写库）。 */
+export async function validateDevicePackage(file: File): Promise<DeviceModelValidateResponseDto> {
+  const formData = new FormData()
+  formData.append('file', file)
+  return request<DeviceModelValidateResponseDto>('/ecosystem/device-models/validate-package', {
+    method: 'POST',
+    formData,
+  })
+}
+
+/** 导入或上传 `.device.zip` / `.device.yaml` 文件。 */
+export async function importDevicePackage(input: {
+  file: File
+  revision?: number
+  source_origin?: 'local_upload' | 'offline_import'
+}): Promise<LocalArtifactDto> {
+  const formData = new FormData()
+  formData.append('file', input.file)
+  if (input.revision !== undefined) formData.append('revision', String(input.revision))
+  formData.append('source_origin', input.source_origin ?? 'local_upload')
+  return request<LocalArtifactDto>('/ecosystem/device-models/import-package', {
+    method: 'POST',
+    formData,
+  })
+}
+
+/** 设备原型内置种子 CSV 下载路径（带认证由 fetch/download 消费）。 */
+export function seedDataDownloadUrl(artifactId: number, seedPath: string): string {
+  const clean = seedPath.replace(/^\/+/, '')
+  return `/api/ecosystem/device-models/${artifactId}/seed-data/${clean}`
+}
+
+/** 设备原型 `.device.zip` 导出下载地址。 */
+export function exportDeviceModelZipUrl(artifactId: number): string {
+  return `/api/ecosystem/device-models/${artifactId}/export?format=zip`
 }
 
 /** 导入或上传本地 ies.device-model@1.0.0 YAML。 */
@@ -203,6 +164,16 @@ export async function exportDeviceModel(
   artifactId: number,
 ): Promise<DeviceModelExportResponseDto> {
   return request<DeviceModelExportResponseDto>(`/ecosystem/device-models/${artifactId}/export`)
+}
+
+/** 导出 `.device.zip` 完整原型包字节流。 */
+export async function exportDeviceModelZip(artifactId: number): Promise<Blob> {
+  return requestBlob(`/ecosystem/device-models/${artifactId}/export?format=zip`)
+}
+
+/** 下载设备原型内置种子数据 CSV 字节流。 */
+export async function downloadDeviceSeedData(artifactId: number, seedPath: string): Promise<Blob> {
+  return requestBlob(seedDataDownloadUrl(artifactId, seedPath).replace(/^\/api/, ''))
 }
 
 /** 上传算法插件 ZIP。 */

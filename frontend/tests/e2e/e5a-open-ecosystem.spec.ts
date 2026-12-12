@@ -81,6 +81,9 @@ device:
   names:
     zh-CN: E5a 测试负荷
     en-US: E5a Test Load
+  category: load
+  tier: generic
+asset_origin: new
 properties:
   rated_power_kw:
     value: 100
@@ -138,7 +141,7 @@ test.describe('E5a open ecosystem product integration', () => {
       await expect(engPage.getByRole('tab', { name: /我的创作\/草稿|My Creations/i })).toHaveAttribute('aria-selected', 'true')
 
       await engPage.locator('#ies-eco-import-yaml').fill(makeCustomDeviceYaml(deviceId))
-      await engPage.getByRole('button', { name: /导入设备模型|Import device model/i }).click()
+      await engPage.getByRole('button', { name: /导入设备模型|Import device model/i }).nth(1).click()
       await expect(engPage.getByRole('cell', { name: deviceId })).toBeVisible()
 
       // 3. 管理员审批通过
@@ -588,7 +591,7 @@ test.describe('E5a open ecosystem product integration', () => {
         json: {
           generators: [
             {
-              ref: 'ies.generator.highs_milp@1.2.0',
+              ref: 'ies.generator.highs_milp@1.3.0',
               kind: 'generator',
               source: 'ecosystem',
               modes: ['planning'],
@@ -608,7 +611,7 @@ test.describe('E5a open ecosystem product integration', () => {
             { ref: 'acme.predictor.wind@1.0.0', kind: 'predictor', source: 'ecosystem', parameters_schema: {} },
           ],
           evaluators: [
-            { ref: 'ies.evaluator.finance@1.1.0', kind: 'evaluator', source: 'ecosystem', parameters_schema: {} },
+            { ref: 'ies.evaluator.finance@1.2.0', kind: 'evaluator', source: 'ecosystem', parameters_schema: {} },
           ],
         },
       })
@@ -624,7 +627,7 @@ test.describe('E5a open ecosystem product integration', () => {
       await route.continue()
     })
     await page.goto(`/projects/${project.id}/config`)
-    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.2.0')
+    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.3.0')
     await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()
