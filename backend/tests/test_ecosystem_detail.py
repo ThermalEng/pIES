@@ -389,6 +389,48 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
         assert len(detail["media"]) == 1
 
 
+def test_market_and_backend_require_pure_device_units(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一热泵属性分别走发布和导入入口，字段不接受带数值的数量文本。"""
+    monkeypatch.syspath_prepend(str(MARKET_ROOT))
+    from pies_market import MarketValidationError, validate_device_model_mapping
+
+    doc = yaml.safe_load(read_official_device_yaml("ies.device.heat_pump"))
+    field = "properties.heat_transfer_coefficient.unit"
+    for unit in ("kW/K", "kW" + "*1" * 31, "°C", "万元/kWh"):
+        doc["properties"]["heat_transfer_coefficient"] = {"value": 35, "unit": unit}
+        validate_device_model_mapping(doc, allow_user_namespace=False)
+        result = ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))
+        assert result["valid"], (unit, result["diagnostics"])
+
+    for unit in ("kW/°C", "℃/h", "kW/F", "25 °C", "0.35元/kWh", "kWh" + "*1" * 31):
+        doc["properties"]["heat_transfer_coefficient"]["unit"] = unit
+        with pytest.raises(MarketValidationError) as err:
+            validate_device_model_mapping(doc, allow_user_namespace=False)
+        assert field in str(err.value), unit
+        result = ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))
+        assert not result["valid"], unit
+        assert any(field in str(d["params"]) for d in result["diagnostics"]), unit
+
+
+def test_device_unit_cost_rejects_quantity_in_unit_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """单价数值在 value 中，unit 中的第二个数值不能被静默丢弃。"""
+    monkeypatch.syspath_prepend(str(MARKET_ROOT))
+    from pies_market import MarketValidationError, validate_device_model_mapping
+
+    doc = yaml.safe_load(read_official_device_yaml("ies.device.heat_pump"))
+    cost = doc["economics"]["construction"][0]["linear"][0]["unit_cost"]
+    cost.update(value="1450", unit="元/kW")
+    validate_device_model_mapping(doc, allow_user_namespace=False)
+    assert ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))["valid"]
+
+    cost["unit"] = "0.35元/kW"
+    with pytest.raises(MarketValidationError):
+        validate_device_model_mapping(doc, allow_user_namespace=False)
+    result = ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))
+    assert not result["valid"], cost
+    assert any("unit_cost" in str(d["params"]) for d in result["diagnostics"])
+
+
 def test_published_official_devices_install_from_market(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1409,15 +1409,25 @@ def test_zip_entries_and_zipslip(tmp_path: Path) -> None:
             readme_extra="\nContact: support@acme.org\n",
         )
         with zipfile.ZipFile(plugin_zip, "a") as zf:
-            for idx in range(260):
-                zf.writestr(f"assets/item_{idx:03d}.txt", b"ok")
-        r_ok = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {owner_token}"},
-            data={"kind": "evaluator"},
-            files={"file": ("acme.evaluator.extok-1.0.0.algorithm.zip", plugin_zip.read_bytes())},
-        )
+            # 插件限额包含显式目录项。用非媒体文件隔离 assets 数量限制。
+            for idx in range(1000 - len(zf.infolist())):
+                zf.writestr(f"tables/item_{idx:03d}.txt", b"ok")
+
+        def submit_plugin():
+            return client.post(
+                "/v1/submissions",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                data={"kind": "evaluator"},
+                files={"file": ("acme.evaluator.extok-1.0.0.algorithm.zip", plugin_zip.read_bytes())},
+            )
+
+        r_ok = submit_plugin()
         assert r_ok.status_code == 201, r_ok.text
+        with zipfile.ZipFile(plugin_zip, "a") as zf:
+            zf.writestr("tables/", b"")
+        over = submit_plugin()
+        assert over.status_code == 422, over.text
+        assert "1001" in over.json()["detail"] and "1000" in over.json()["detail"]
 
         zipslip = tmp_path / "zipslip.algorithm.zip"
         with zipfile.ZipFile(zipslip, "w") as zf:

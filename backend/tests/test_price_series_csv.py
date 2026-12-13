@@ -182,8 +182,9 @@ def test_rejections_carry_price_csv_codes() -> None:
     assert _rejected(_price_bytes(["0,0.7"], meta=bad_version)) == "PRICE-CSV-002"
     bad_res = [m.replace("1h", "1d") if "resolution" in m else m for m in PRICE_META]
     assert _rejected(_price_bytes(["0,0.7"], meta=bad_res)) == "PRICE-CSV-004"
-    bad_unit = [m.replace("CNY/kWh", "bogus!!") if m.startswith("# unit") else m for m in PRICE_META]
-    assert _rejected(_price_bytes(["0,0.7"], meta=bad_unit)) == "PRICE-CSV-005"
+    for unit in ("bogus!!", "0.35元/kWh"):
+        bad_unit = [m.replace("CNY/kWh", unit) if m.startswith("# unit") else m for m in PRICE_META]
+        assert _rejected(_price_bytes(["0,0.7"], meta=bad_unit)) == "PRICE-CSV-005"
     bad_header = _price_bytes(["0,0.7"]).replace(b"step,price", b"step,value")
     assert _rejected(bad_header) == "PRICE-CSV-006"
     three_cols = _price_bytes(["0,0.7"]).replace(b"step,price", b"step,price,extra")

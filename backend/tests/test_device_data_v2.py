@@ -304,9 +304,11 @@ class TestBindingColumnsAndValues:
             source_mode="data_repeat", units={"electric_demand": "W"},
             rows=[f"{i},{i}" for i in range(24)],
         )
-        bad = good.replace("unit.electric_demand: W", "unit.electric_demand: kWh")
         assert not _codes(canonicalize_device_data_v2(good.encode(), _device_doc()))
-        assert "DATA-COL-006" in _codes(canonicalize_device_data_v2(bad.encode(), _device_doc()))
+        for unit in ("kWh", "25 W"):
+            bad = good.replace("unit.electric_demand: W", f"unit.electric_demand: {unit}")
+            assert "DATA-COL-006" in _codes(canonicalize_device_data_v2(bad.encode(), _device_doc()))
+
 
     def test_missing_nonfinite_and_out_of_range_values_block(self) -> None:
         for value, code in (("", "DATA-VAL-002"), ("NaN", "DATA-VAL-001"), ("70", "DATA-VAL-001")):
