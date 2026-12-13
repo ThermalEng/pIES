@@ -1258,6 +1258,11 @@ export function DevicePackageWorkbench({
                           </div>
                           {constructionItems.map((item, idx) => {
                             const fixed = item.fixed && typeof item.fixed === 'object' ? (item.fixed as Record<string, unknown>) : null
+                            const fixedCacheKey = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `#${idx}`
+                            const fixedHintUnit =
+                              (fixed && typeof fixed.unit === 'string' && fixed.unit.trim() ? fixed.unit : '')
+                              || fixedUnitCacheRef.current[fixedCacheKey]
+                              || 'CNY'
                             const linear = Array.isArray(item.linear) ? (item.linear as Array<Record<string, unknown>>) : []
                             return (
                               <div key={idx} className="ies-subblock">
@@ -1294,8 +1299,8 @@ export function DevicePackageWorkbench({
                                     value={fixed ? String(fixed.value ?? '') : ''}
                                     placeholder={
                                       zh
-                                        ? `固定费 (${fixed && typeof fixed.unit === 'string' && fixed.unit ? fixed.unit : 'CNY'})`
-                                        : `fixed (${fixed && typeof fixed.unit === 'string' && fixed.unit ? fixed.unit : 'CNY'})`
+                                        ? `固定费 (${fixedHintUnit})`
+                                        : `fixed (${fixedHintUnit})`
                                     }
                                     style={{ width: '110px' }}
                                     onChange={(e) => {
@@ -1324,6 +1329,7 @@ export function DevicePackageWorkbench({
                                       mutateYamlDoc((doc) => {
                                         const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                        delete fixedUnitCacheRef.current[typeof list[idx]?.id === 'string' && (list[idx].id as string).trim() ? (list[idx].id as string).trim() : `#${idx}`]
                                         list.splice(idx, 1)
                                         if (list.length === 0) delete econ.construction
                                         else econ.construction = list
