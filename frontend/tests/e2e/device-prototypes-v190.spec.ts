@@ -359,7 +359,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     session.assertNoErrors()
   })
 
-  test('工作台保留固定费币种和交易方向、税目，高阶计价只读', async ({ page, request }) => {
+  test('工作台改名保留属性类型、重输保留币种、切换计价保留合同字段，高阶计价只读', async ({ page, request }) => {
     const eng = await createEngineer(request, uniqueName('es-v190-econ'), strongPassword('V190'))
     const session = await createSession(page, eng.username, eng.password)
     await page.goto('/custom')
@@ -367,6 +367,17 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     const yaml = page.locator('#ies-custom-yaml')
     const model = CUSTOM_PROTO_YAML('acme.device.load').replace('  tier: specialized\n', '')
     await toggle.click()
+    await yaml.fill(model.replace('properties:\n', `properties:
+  code: {value: "001", unit: "1"}
+  flag: {value: "true", unit: "1"}
+`))
+    await toggle.click()
+    await page.getByLabel('prop-name-0', { exact: true }).fill('product_code')
+    await page.getByLabel('prop-name-1', { exact: true }).fill('flag_value')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/product_code:\s+value: "001"/)
+    await expect(yaml).toHaveValue(/flag_value:\s+value: "true"/)
+
     await yaml.fill(model + `economics:
   construction:
     - id: equipment
@@ -382,6 +393,15 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await toggle.click()
     await expect(yaml).toHaveValue(/fixed:\s+value: "250"\s+unit: USD/)
     await expect(yaml).not.toHaveValue(/\btier:/)
+    await toggle.click()
+    const fixed = page.getByPlaceholder(/固定费 \(|fixed \(/)
+    await fixed.clear()
+    await toggle.click()
+    await expect(yaml).not.toHaveValue(/\bfixed:/)
+    await toggle.click()
+    await fixed.fill('350')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/fixed:\s+value: "350"\s+unit: USD/)
 
     const boundary = model.replace('asset_origin: new', 'asset_origin: existing')
     const tariff = page.locator('.ies-subblock').filter({ has: page.getByText('electricity_in', { exact: true }) })
@@ -391,6 +411,10 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     electricity_in:
       direction: purchase
       tax_category: custom_trade
+      aggregation: integrate_positive
+      max_capacity_charge:
+        rate: {value: "38", unit: CNY/kW}
+        tax_category: power_trade
       pricing: ${JSON.stringify(pricing)}
 `)
       await toggle.click()
@@ -398,11 +422,16 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     }
     await showPricing({ kind: 'constant', value: { value: '0.65', unit: 'CNY/kWh' } })
     await expect(tariff.getByText(/^(购入|purchase)$/)).toBeVisible()
-    await tariff.getByRole('combobox').selectOption('time_series')
-    await toggle.click()
-    await expect(yaml).toHaveValue(/direction: purchase/)
-    await expect(yaml).toHaveValue(/tax_category: custom_trade/)
-    await expect(yaml).toHaveValue(/kind: time_series/)
+    for (const kind of ['time_series', 'constant']) {
+      await tariff.getByRole('combobox').filter({ has: page.locator('option[value="constant"]') }).selectOption(kind)
+      await toggle.click()
+      await expect(yaml).toHaveValue(new RegExp(`kind: ${kind}\\b`))
+      await expect(yaml).toHaveValue(/direction: purchase/)
+      await expect(yaml).toHaveValue(/tax_category: custom_trade/)
+      await expect(yaml).toHaveValue(/aggregation: integrate_positive/)
+      await expect(yaml).toHaveValue(/max_capacity_charge:\s+rate:\s+value: "38"\s+unit: CNY\/kW\s+tax_category: power_trade/)
+      if (kind === 'time_series') await toggle.click()
+    }
 
     const tiers = [
       { up_to: { value: '100', unit: 'kWh' }, price: { value: '0.5', unit: 'CNY/kWh' } },

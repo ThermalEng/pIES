@@ -442,9 +442,9 @@ test.describe('E5a open ecosystem product integration', () => {
     expect(submittedMultipart).toContain('plugin.yaml')
     expect(submittedMultipart).toContain('plugin_id: acme.evaluator.carbon')
     // 同一弹窗切回工作台，只改写公开发布包，个人草稿保留原 ID。
-    const beforePreview = await zipCount()
+    expect(await zipCount()).toBe(0)
     await page.getByRole('button', { name: /当前设备包工作台|Current Workbench Package/i }).click()
-    await expect.poll(zipCount).toBeGreaterThan(beforePreview)
+    await expect.poll(zipCount).toBeGreaterThan(0)
     await zipProbe.evaluate(probe => probe.restore())
     await expect(submitPr).toBeDisabled()
     await page.locator('#sub-release-publisher').fill('green')

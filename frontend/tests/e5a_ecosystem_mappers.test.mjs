@@ -389,6 +389,12 @@ equations: {variables: {}, relations: []}
   const full = parseYaml(applyDeviceFormToText(source, { ...form, properties }))
   assert.deepEqual(full.properties, expected.properties)
   assert.deepEqual(full.interfaces, expected.interfaces)
+
+  const renamedRows = form.properties.map(row => ({ ...row, name: 'new_' + row.name, previousName: row.name }))
+  const original = parseYaml(source).properties
+  assert.deepEqual(parseYaml(patchDeviceFormInText(source, { properties: renamedRows })).properties, {
+    new_code: original.code, new_flag: original.flag, new_power: original.power,
+  })
 }
 
 // 5. formatArtifactDiagnostics
