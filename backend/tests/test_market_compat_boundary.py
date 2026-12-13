@@ -207,11 +207,10 @@ def test_yamlmini_rejects_anchors_aliases_and_merge_keys() -> None:
 
 
 def test_backend_units_match_single_source_public_vocabulary() -> None:
-    from iesplan.core import units
-    from iesplan.core.yamlmini import _public_format_module
+    from contracts import public_format as pub
 
-    pub = _public_format_module()
-    assert set(units.ALIAS_MAP.keys()) == set(pub.PUBLIC_UNIT_ALIAS_MAP.keys())
+    from iesplan.core import units
+
     assert units.ALIAS_MAP == dict(pub.PUBLIC_UNIT_ALIAS_MAP)
     assert units.lookup("°C").id == "ies.unit.c"
     with pytest.raises(units.UnitError):

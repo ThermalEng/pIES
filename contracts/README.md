@@ -6,9 +6,14 @@
 2. **Market Submission Gateway** (`market_gateway/pies_market_gateway`)
 3. **pIES-Market** (`market/pies_market` and the standalone `ThermalEng/pIES-Market` repository)
 
+The standalone Market pins a full pIES commit in `contracts.ref`. Its PR and Pages
+workflows check out only this directory and mount it read-only in Docker.
+Update the pin when adopting contract changes. Static releases and offline
+installations do not fetch contracts at runtime.
+
 ## Contents
 
-- `contracts/schemas/`: Single-source public JSON Schemas (`device-model-1.0.0.schema.json`, `plugin-1.0.0.schema.json`, `market-index-1.0.0.schema.json`, `market-submission-1.0.0.schema.json`, `publishers-1.0.0.schema.json`, `assembly-1.0.0.schema.json`, `effective-finance-config-1.0.0.schema.json`, etc.).
+- `contracts/schemas/` contains the public JSON Schemas and platform semantics. Import `SCHEMAS_DIR` from `contracts` to locate them.
 - `contracts/public_format.py`: Zero-business-dependency public format parser and guard library (stdlib + PyYAML only):
   - Strict YAML 1.2 Core SafeLoader (`load_safe_yaml`, forbidding anchors, aliases, merge keys, duplicate keys, and multi-document streams while preserving YAML 1.2 plain scalar line folding and YAML 1.2 scalar typing).
   - Recursive finite-number guard (`check_finite_json`).

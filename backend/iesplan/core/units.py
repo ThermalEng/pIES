@@ -18,8 +18,9 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Final
 
+from contracts import public_format
+
 from iesplan.core.errors import AppError
-from iesplan.core.yamlmini import _public_format_module
 
 # ---------------------------------------------------------------------------
 # 单位类别(既有六类 + 新增四类 + 无量纲,01 §2.2)
@@ -261,9 +262,8 @@ UNITS: dict[str, UnitSpec] = {
 
 # 单源公开单位词表对齐（contracts/public_format.py 维护权威单位名/分类/别名，
 # 本模块保留 SI 换算系数、仿射偏置与中英展示格式）。
-_PUBLIC_FORMAT = _public_format_module()
 _PUBLIC_UNIT_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
-    _uid: (_cat, _aliases) for _uid, _cat, _aliases in _PUBLIC_FORMAT.PUBLIC_UNIT_VOCABULARY
+    _uid: (_cat, _aliases) for _uid, _cat, _aliases in public_format.PUBLIC_UNIT_VOCABULARY
 }
 if set(_PUBLIC_UNIT_MAP) != set(UNITS):
     raise RuntimeError(
@@ -271,7 +271,7 @@ if set(_PUBLIC_UNIT_MAP) != set(UNITS):
         f"missing={sorted(set(_PUBLIC_UNIT_MAP) - set(UNITS))}, "
         f"extra={sorted(set(UNITS) - set(_PUBLIC_UNIT_MAP))}"
     )
-if tuple(MULTIPLIERS.keys()) != _PUBLIC_FORMAT.PUBLIC_UNIT_MULTIPLIERS:
+if tuple(MULTIPLIERS.keys()) != public_format.PUBLIC_UNIT_MULTIPLIERS:
     raise RuntimeError("Backend MULTIPLIERS diverge from single-source contracts/public_format.py")
 for _uid, (_pub_cat, _pub_aliases) in _PUBLIC_UNIT_MAP.items():
     _base = UNITS[_uid]
@@ -293,7 +293,7 @@ for _uid, (_pub_cat, _pub_aliases) in _PUBLIC_UNIT_MAP.items():
     )
 
 # 别名 → 标准单位 id(直接复用单源公开词表,04 §8.2;大小写不敏感,先注册者优先)
-ALIAS_MAP: dict[str, str] = dict(_PUBLIC_FORMAT.PUBLIC_UNIT_ALIAS_MAP)
+ALIAS_MAP: dict[str, str] = dict(public_format.PUBLIC_UNIT_ALIAS_MAP)
 
 # 单位 id → 注册 id(如 "kWh" → "ies.unit.kwh")
 UNIT_REGISTRY_IDS: dict[str, str] = {_uid: _spec.id for _uid, _spec in UNITS.items()}

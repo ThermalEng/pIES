@@ -8,12 +8,9 @@
 
 from __future__ import annotations
 
-import importlib.util
 import math
-from functools import lru_cache
-from types import ModuleType
 
-from iesplan.core.schemas import contracts_schemas_dir
+from contracts import public_format as fmt
 
 
 class YamlParseError(ValueError):
@@ -24,24 +21,8 @@ class YamlParseError(ValueError):
         super().__init__(f"第 {line} 行: {message}")
 
 
-@lru_cache(maxsize=1)
-def _public_format_module() -> ModuleType:
-    module_path = contracts_schemas_dir().parent / "public_format.py"
-    if not module_path.is_file():
-        raise FileNotFoundError(
-            f"Unable to locate single-source contracts/public_format.py at {module_path}"
-        )
-    spec = importlib.util.spec_from_file_location("_pies_contracts_public_format", module_path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Failed to create module spec for {module_path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def load(text: str) -> object:
     """解析 YAML 1.2 安全子集文本，返回 dict / list / 标量。"""
-    fmt = _public_format_module()
     try:
         return fmt.load_safe_yaml(text)
     except fmt.SafeYamlError as exc:

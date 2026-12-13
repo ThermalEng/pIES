@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import os
 import re
 import stat
 import zipfile
@@ -12,9 +10,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from types import MappingProxyType, ModuleType
+from types import MappingProxyType
 from typing import Any
 
+from contracts import SCHEMAS_DIR
+from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
@@ -101,49 +101,15 @@ class GatewayPluginManifest:
     produces: tuple[str, ...]
 
 
-def _contracts_schemas_dir() -> Path:
-    candidates: list[Path] = []
-    if env_dir := os.environ.get("IESPLAN_CONTRACTS_SCHEMA_DIR"):
-        candidates.append(Path(env_dir))
-    if repo_root := os.environ.get("PIES_REPO_ROOT"):
-        candidates.append(Path(repo_root) / "contracts" / "schemas")
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "contracts" / "schemas"
-        if candidate not in candidates:
-            candidates.append(candidate)
-    candidates.append(Path("/app/contracts/schemas"))
-    for path in candidates:
-        if path.is_dir():
-            return path
-    raise GatewayValidationError("Unable to locate single-source contracts/schemas directory")
-
-
 @lru_cache(maxsize=16)
 def load_contract_schema(filename: str) -> dict[str, Any]:
-    path = _contracts_schemas_dir() / filename
+    path = SCHEMAS_DIR / filename
     if not path.is_file():
         raise GatewayValidationError(f"Contract schema missing: {filename}")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-@lru_cache(maxsize=1)
-def _public_format_module() -> ModuleType:
-    module_path = _contracts_schemas_dir().parent / "public_format.py"
-    if not module_path.is_file():
-        raise GatewayValidationError(
-            f"Unable to locate single-source contracts/public_format.py at {module_path}"
-        )
-    spec = importlib.util.spec_from_file_location("_pies_gateway_public_format", module_path)
-    if spec is None or spec.loader is None:
-        raise GatewayValidationError(f"Failed to load contracts/public_format.py from {module_path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def check_finite_json(value: Any, label: str = "json") -> None:
-    fmt = _public_format_module()
     try:
         fmt.check_finite_json(value, label)
     except fmt.PublicFormatError as exc:
@@ -151,7 +117,6 @@ def check_finite_json(value: Any, label: str = "json") -> None:
 
 
 def load_safe_yaml(text: str) -> Any:
-    fmt = _public_format_module()
     try:
         loaded = fmt.load_safe_yaml(text)
     except fmt.SafeYamlError as exc:
@@ -165,7 +130,6 @@ def check_relative_path(raw: Any, label: str = "path") -> str:
         raise GatewayValidationError(f"{label} must be a non-empty relative path")
     if _DRIVE_PREFIX_RE.match(raw):
         raise GatewayValidationError(f"Unsafe {label}: {raw!r}")
-    fmt = _public_format_module()
     try:
         return fmt.check_relative_path(raw, label)
     except fmt.PublicFormatError as exc:
@@ -173,7 +137,6 @@ def check_relative_path(raw: Any, label: str = "path") -> str:
 
 
 def parse_semver(version: str) -> tuple[int, int, int]:
-    fmt = _public_format_module()
     try:
         return fmt.parse_semver(version)
     except fmt.PublicFormatError as exc:
@@ -204,7 +167,6 @@ def normalize_email(email: str) -> str:
     """Validate and canonicalize an email address to lowercase trimmed form."""
     if isinstance(email, str) and any(ord(ch) < 32 for ch in email.strip()):
         raise GatewayValidationError("Email contains invalid whitespace or control characters")
-    fmt = _public_format_module()
     try:
         return fmt.normalize_email(email)
     except fmt.PublicFormatError as exc:
@@ -284,7 +246,6 @@ def parse_artifact_id(
 
 
 def _validate_safe_svg(raw_bytes: bytes, *, label: str) -> None:
-    fmt = _public_format_module()
     try:
         fmt.validate_safe_svg(raw_bytes, label=label)
     except fmt.PublicFormatError as exc:
@@ -293,7 +254,6 @@ def _validate_safe_svg(raw_bytes: bytes, *, label: str) -> None:
 
 def _validate_bundled_csv_preflight(bundled_files: Mapping[str, bytes] | None) -> None:
     """Format-only preflight on bundled `data/*.csv` schema headers."""
-    fmt = _public_format_module()
     for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
         try:
             fmt.check_bundled_csv_schema_header(raw_bytes, label=rel_path)
@@ -454,7 +414,6 @@ def validate_device_zip_preflight(
 def _check_archive_entry_name(rel_posix: str) -> str:
     if _DRIVE_PREFIX_RE.match(rel_posix):
         raise GatewayValidationError(f"Unsafe archive entry path: {rel_posix!r}")
-    fmt = _public_format_module()
     try:
         return fmt.check_archive_entry_name(rel_posix)
     except fmt.PublicFormatError as exc:
@@ -724,4 +683,4 @@ def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any]
 
 
 def submission_version_label(submission: Mapping[str, Any]) -> str:
-    return _public_format_module().submission_version_label(submission)
+    return fmt.submission_version_label(submission)

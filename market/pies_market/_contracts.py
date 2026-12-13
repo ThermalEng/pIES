@@ -7,7 +7,6 @@ Zero `pies_sdk` and zero `backend` dependencies.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -17,9 +16,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from types import ModuleType
 from typing import Any
 
+from contracts import SCHEMAS_DIR
+from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
 
 CURRENT_PIES_VERSION = "1.9.0"
@@ -68,21 +68,7 @@ class SafeYamlError(MarketError):
     """Raised on invalid or unsafe YAML input."""
 
 
-@lru_cache(maxsize=1)
-def _public_format_module() -> ModuleType:
-    module_path = contracts_schemas_dir().parent / "public_format.py"
-    if not module_path.is_file():
-        raise MarketError(f"Could not locate single-source contracts/public_format.py at {module_path}")
-    spec = importlib.util.spec_from_file_location("_pies_market_public_format", module_path)
-    if spec is None or spec.loader is None:
-        raise MarketError(f"Failed to load contracts/public_format.py from {module_path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def load_safe_yaml(text: str) -> Any:
-    fmt = _public_format_module()
     try:
         return fmt.load_safe_yaml(text)
     except fmt.SafeYamlError as exc:
@@ -90,7 +76,6 @@ def load_safe_yaml(text: str) -> Any:
 
 
 def check_finite_json(value: Any, label: str = "value") -> None:
-    fmt = _public_format_module()
     try:
         fmt.check_finite_json(value, label)
     except fmt.PublicFormatError as exc:
@@ -104,7 +89,6 @@ def public_unit_vocabulary() -> tuple[
     Mapping[str, Mapping[str, int]],
 ]:
     """Return single-source public unit vocabulary from ``contracts/public_format.py``."""
-    fmt = _public_format_module()
     return (
         fmt.PUBLIC_CURRENCIES,
         fmt.PUBLIC_CURRENCY_ALIASES,
@@ -139,7 +123,6 @@ def write_json_file(path: str | Path, payload: Any) -> Path:
 
 
 def check_relative_path(raw: object, field_name: str) -> str:
-    fmt = _public_format_module()
     try:
         return fmt.check_relative_path(raw, field_name)
     except fmt.PublicFormatError as exc:
@@ -148,7 +131,6 @@ def check_relative_path(raw: object, field_name: str) -> str:
 
 def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
     """Validate UTF-8 well-formed `<svg>` without scripts, event handlers, entities, or HTML."""
-    fmt = _public_format_module()
     try:
         fmt.validate_safe_svg(raw_bytes, label=label)
     except fmt.PublicFormatError as exc:
@@ -232,7 +214,6 @@ def collect_dir_docs_and_media(
 
 
 def parse_semver(version: object) -> tuple[int, int, int]:
-    fmt = _public_format_module()
     try:
         return fmt.parse_semver(version)
     except fmt.PublicFormatError as exc:
@@ -329,26 +310,9 @@ def parse_artifact_id(
     )
 
 
-def contracts_schemas_dir() -> Path:
-    env_dir = os.environ.get("PIES_CONTRACTS_SCHEMA_DIR")
-    if env_dir:
-        candidate = Path(env_dir)
-        if candidate.is_dir():
-            return candidate
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "contracts" / "schemas"
-        if candidate.is_dir():
-            return candidate
-    for fallback in (Path("/app/contracts/schemas"), Path("/tmp/contracts/schemas")):
-        if fallback.is_dir():
-            return fallback
-    raise MarketError("Could not locate single-source contracts/schemas/ directory")
-
-
 @lru_cache(maxsize=32)
 def load_contract_schema(filename: str) -> dict[str, Any]:
-    path = contracts_schemas_dir() / filename
+    path = SCHEMAS_DIR / filename
     if not path.is_file():
         raise MarketError(f"Missing contract schema file: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -364,7 +328,6 @@ def _validate_against_schema(data: Mapping[str, Any], schema_filename: str, labe
 
 
 def normalize_email(email: object) -> str:
-    fmt = _public_format_module()
     try:
         return fmt.normalize_email(email)
     except fmt.PublicFormatError as exc:
@@ -454,7 +417,7 @@ def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any]
 
 def submission_version_label(submission: Mapping[str, Any]) -> str:
     """Return canonical version directory label (`r<N>` for device_model, `<semver>` for plugins)."""
-    return _public_format_module().submission_version_label(submission)
+    return fmt.submission_version_label(submission)
 
 
 def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:

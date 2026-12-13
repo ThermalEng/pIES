@@ -12,6 +12,7 @@ RUN groupadd --gid 10001 pies \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pies
 
 COPY contracts /app/contracts
+ENV PYTHONPATH=/app
 COPY market_gateway /tmp/market_gateway
 
 RUN if [ -n "$PIP_INDEX_URL" ]; then \

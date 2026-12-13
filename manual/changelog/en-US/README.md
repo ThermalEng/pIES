@@ -15,6 +15,10 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.9.0` — Self-Contained Device Prototype Contract, Copy-on-Drop Nodes & Tiered Device Library Management
 
+### 2026-12-13 — Shared Market contract source
+
+The backend, submission gateway and Market tools now import the same format rules and schemas. The standalone Market pins a pIES commit to prevent contract copies from drifting. Public format versions remain unchanged from `1.9.0`.
+
 ### 2026-12-12 — Self-Contained Prototypes, `device_id`-Free Multi-Column Dataset Binding, and Full-Stack Library Alignment (`S1–S4`)
 
 - **When completed**: Completed across four slices under `ADR-0020` on 2026-12-12 (`S1` contract specifications PR #126 → `S2/S3` authoritative backend contracts, official `.device.zip` prototypes, and core plugins PR #127 → `S4` frontend workbench, ecosystem validation routes, MCP/Skill, starter demos, bilingual docs, and Playwright E2E migration), formally delivering **`1.9.0`**.

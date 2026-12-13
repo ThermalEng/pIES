@@ -1,8 +1,7 @@
 """Single-source public format rules shared by pIES Backend, Market Gateway, and pIES-Market.
 
 Zero business or domain dependencies: uses only Python standard library and PyYAML.
-Maintained authoritatively in ``ThermalEng/pIES/contracts/public_format.py`` and
-synced one-way to ``ThermalEng/pIES-Market/contracts/public_format.py``.
+pIES-Market checks out this package at the pIES revision pinned in contracts.ref.
 
 Scope (Public Format Layer):
 - Strict YAML 1.2 Core SafeLoader (forbids anchors, aliases, merge keys, duplicate
