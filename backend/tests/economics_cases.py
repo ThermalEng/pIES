@@ -579,10 +579,13 @@ def optional_generation(*, unconstrained: bool = False) -> dict[str, Any]:
     )
 
 
-def tiered_tariff(first: str, second: str, *, use_amount_constraint: bool = False) -> dict[str, Any]:
+def tiered_tariff(
+    first: str, second: str, *, use_amount_constraint: bool = False, threshold: str = "500", unit: str = "kWh"
+) -> dict[str, Any]:
+    price_unit = f"CNY/{unit}"
     tiers_cfg = [
-        {"up_to": {"value": "500", "unit": "kWh"}, "price": {"value": first, "unit": "CNY/kWh"}},
-        {"up_to": None, "price": {"value": second, "unit": "CNY/kWh"}},
+        {"up_to": {"value": threshold, "unit": unit}, "price": {"value": first, "unit": price_unit}},
+        {"up_to": None, "price": {"value": second, "unit": price_unit}},
     ]
     descriptors, contribs = parse_models(GRID_DEVICE_YAML, GEN_DEVICE_YAML, LOAD_DEVICE_YAML)
     amounts = {}
