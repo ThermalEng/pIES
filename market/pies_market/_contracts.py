@@ -97,6 +97,22 @@ def check_finite_json(value: Any, label: str = "value") -> None:
         raise MarketError(str(exc)) from exc
 
 
+def public_unit_vocabulary() -> tuple[
+    frozenset[str],
+    Mapping[str, str],
+    tuple[str, ...],
+    Mapping[str, Mapping[str, int]],
+]:
+    """Return single-source public unit vocabulary from ``contracts/public_format.py``."""
+    fmt = _public_format_module()
+    return (
+        fmt.PUBLIC_CURRENCIES,
+        fmt.PUBLIC_CURRENCY_ALIASES,
+        fmt.PUBLIC_UNIT_MULTIPLIERS,
+        fmt.PUBLIC_UNIT_DIMS,
+    )
+
+
 def _reject_json_constant(token: str) -> Any:
     raise MarketError(f"Non-finite JSON constant not allowed: {token!r}")
 

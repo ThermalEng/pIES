@@ -13,6 +13,10 @@ Scope (Public Format Layer):
 - Strict SemVer (``MAJOR.MINOR.PATCH``) parser.
 - Safe UTF-8 ``<svg>`` sanitizer (forbids DOCTYPE/ENTITY, scripts, event handlers,
   ``<foreignObject>``, and ``javascript:`` / ``data:text/html`` URIs).
+- Minimal bundled CSV schema-header preflight (``# schema:`` + ``# schema_version:``
+  for ``ies.device-data@1.0.0`` and ``ies.price-series@1.0.0``).
+- Single-source public unit vocabulary (canonical unit IDs, categories, aliases,
+  multiplier prefixes, dimensions, and currencies — conversion math remains in Backend).
 - Email normalization and submission version-label helpers.
 """
 
@@ -23,15 +27,25 @@ import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Any
 
 import yaml
 
 __all__ = [
+    "BUNDLED_CSV_SCHEMAS",
+    "PUBLIC_CURRENCIES",
+    "PUBLIC_CURRENCY_ALIASES",
+    "PUBLIC_UNIT_ALIAS_MAP",
+    "PUBLIC_UNIT_DIMS",
+    "PUBLIC_UNIT_DIM_BY_CATEGORY",
+    "PUBLIC_UNIT_MULTIPLIERS",
+    "PUBLIC_UNIT_VOCABULARY",
     "PublicFormatError",
     "SafeYamlError",
     "StrictYaml12SafeLoader",
     "check_archive_entry_name",
+    "check_bundled_csv_schema_header",
     "check_finite_json",
     "check_relative_path",
     "load_safe_yaml",
@@ -54,6 +68,109 @@ _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
 _SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
+
+BUNDLED_CSV_SCHEMAS: Mapping[str, str] = MappingProxyType(
+    {
+        "ies.device-data": "1.0.0",
+        "ies.price-series": "1.0.0",
+    }
+)
+
+PUBLIC_UNIT_MULTIPLIERS: tuple[str, ...] = ("百", "千", "万", "亿")
+
+PUBLIC_UNIT_DIM_BY_CATEGORY: Mapping[str, str | None] = MappingProxyType(
+    {
+        "energy": "energy",
+        "power": "power",
+        "temperature": "temperature",
+        "currency": "currency",
+        "duration": "time",
+        "angle": "angle",
+        "mass": "mass",
+        "volume": "volume",
+        "voltage": "voltage",
+        "area": "area",
+        "dimensionless": None,
+    }
+)
+
+# Ordered single-source public unit vocabulary: (canonical_unit_id, category, aliases).
+# Order is semantically significant: on alias collisions (e.g. "度" in both kWh and deg),
+# the earlier registration wins (energy semantics take precedence over angle).
+PUBLIC_UNIT_VOCABULARY: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    # Energy
+    ("J", "energy", ("j", "J", "焦耳")),
+    ("kJ", "energy", ("kj", "千焦")),
+    ("MJ", "energy", ("mj", "兆焦")),
+    ("GJ", "energy", ("gj", "吉焦")),
+    ("kWh", "energy", ("kwh", "度", "千瓦时")),
+    ("MWh", "energy", ("mwh",)),
+    ("GWh", "energy", ("gwh",)),
+    ("kcal", "energy", ("kcal",)),
+    # Power
+    ("W", "power", ("w", "瓦")),
+    ("kW", "power", ("kw", "kwp", "kWp", "千瓦")),
+    ("MW", "power", ("mw", "mwp", "MWp", "兆瓦")),
+    ("GW", "power", ("gw", "吉瓦")),
+    # Temperature
+    ("K", "temperature", ("k", "开尔文")),
+    ("C", "temperature", ("c", "℃", "摄氏度", "°c")),
+    ("F", "temperature", ("f", "华氏度")),
+    # Currency
+    ("CNY", "currency", ("元", "人民币")),
+    ("USD", "currency", ("美元",)),
+    # Duration
+    ("s", "duration", ("s", "sec", "秒")),
+    ("min", "duration", ("分钟", "minute", "分")),
+    ("h", "duration", ("时", "hour", "hr", "小时")),
+    ("a", "duration", ("年", "yr", "year")),
+    # Angle
+    ("rad", "angle", ("rad", "弧度")),
+    ("deg", "angle", ("°", "度", "degree")),
+    # Mass
+    ("kg", "mass", ("kg", "公斤", "千克")),
+    ("t", "mass", ("t", "吨")),
+    ("tCO2", "mass", ("tco2", "吨二氧化碳", "tCO₂", "tCO2e")),
+    # Volume
+    ("m³", "volume", ("m3", "立方米", "方")),
+    ("千m³", "volume", ("千立方米",)),
+    # Voltage
+    ("V", "voltage", ("v", "伏")),
+    ("kV", "voltage", ("kv", "千伏")),
+    ("MV", "voltage", ("mv",)),
+    # Area
+    ("m²", "area", ("m2", "平方米", "平米")),
+    # Dimensionless
+    ("-", "dimensionless", ("-", "无量纲", "dimensionless", "1")),
+    ("%", "dimensionless", ("%", "百分比", "percent", "pct")),
+    # Extended duration
+    ("d", "duration", ("d", "天", "日", "day")),
+    ("月", "duration", ("月", "month", "mo")),
+)
+
+_unit_alias_map: dict[str, str] = {}
+_unit_dims: dict[str, Mapping[str, int]] = {}
+_currencies: set[str] = set()
+_currency_aliases: dict[str, str] = {}
+
+for _uid, _category, _aliases in PUBLIC_UNIT_VOCABULARY:
+    _dim_key = PUBLIC_UNIT_DIM_BY_CATEGORY[_category]
+    _dims: Mapping[str, int] = MappingProxyType({} if _dim_key is None else {_dim_key: 1})
+    _tokens = (_uid, *_aliases)
+    for _tok in _tokens:
+        _low = _tok.lower()
+        if _low not in _unit_alias_map:
+            _unit_alias_map[_low] = _uid
+            _unit_dims[_low] = _dims
+    if _category == "currency":
+        _currencies.add(_uid)
+        for _tok in _tokens:
+            _currency_aliases.setdefault(_tok.lower(), _uid)
+
+PUBLIC_UNIT_ALIAS_MAP: Mapping[str, str] = MappingProxyType(_unit_alias_map)
+PUBLIC_UNIT_DIMS: Mapping[str, Mapping[str, int]] = MappingProxyType(_unit_dims)
+PUBLIC_CURRENCIES: frozenset[str] = frozenset(_currencies)
+PUBLIC_CURRENCY_ALIASES: Mapping[str, str] = MappingProxyType(_currency_aliases)
 
 
 class PublicFormatError(ValueError):
@@ -243,6 +360,65 @@ def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
             cleaned_val = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
             if _SVG_UNSAFE_URI_RE.search(cleaned_val):
                 raise PublicFormatError(f"{label} contains forbidden active/scriptable SVG content")
+
+
+def check_bundled_csv_schema_header(
+    raw_bytes: bytes,
+    *,
+    label: str = "csv",
+) -> tuple[str, str]:
+    """Minimal public-format preflight for bundled ``data/*.csv`` schema headers.
+
+    Verifies non-empty UTF-8 text and required leading ``# schema:`` and
+    ``# schema_version:`` comment headers (``ies.device-data@1.0.0`` or
+    ``ies.price-series@1.0.0``, forbidding UTF-8 BOM on ``ies.device-data``).
+    Deep row/unit/economics semantics remain in downstream domain validators.
+    """
+    if not raw_bytes or not raw_bytes.strip():
+        raise PublicFormatError(f"{label}: bundled CSV file is empty")
+    has_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise PublicFormatError(f"{label}: bundled CSV must be valid UTF-8: {exc}") from exc
+
+    meta: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if not stripped.startswith("#"):
+            break
+        body = stripped[1:].strip()
+        if ":" not in body:
+            continue
+        key, _, val = body.partition(":")
+        key = key.strip()
+        if key in ("schema", "schema_version"):
+            if key in meta:
+                raise PublicFormatError(f"{label}: duplicate CSV header key {key!r}")
+            meta[key] = val.strip()
+
+    schema = meta.get("schema")
+    schema_version = meta.get("schema_version")
+    if not schema or not schema_version:
+        raise PublicFormatError(
+            f"{label}: bundled CSV must declare '# schema:' and '# schema_version:' headers"
+        )
+    expected_version = BUNDLED_CSV_SCHEMAS.get(schema)
+    if expected_version is None:
+        raise PublicFormatError(
+            f"{label}: unsupported bundled CSV schema {schema!r} "
+            f"(expected one of {sorted(BUNDLED_CSV_SCHEMAS)!r})"
+        )
+    if schema_version != expected_version:
+        raise PublicFormatError(
+            f"{label}: unsupported schema_version {schema_version!r} for {schema!r} "
+            f"(expected {expected_version!r})"
+        )
+    if schema == "ies.device-data" and has_bom:
+        raise PublicFormatError(f"{label}: UTF-8 BOM is forbidden in ies.device-data")
+    return schema, schema_version
 
 
 def normalize_email(email: object) -> str:

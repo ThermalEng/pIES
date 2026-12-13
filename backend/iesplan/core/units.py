@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from iesplan.core.errors import AppError
+from iesplan.core.yamlmini import _public_format_module
 
 # ---------------------------------------------------------------------------
 # 单位类别(既有六类 + 新增四类 + 无量纲,01 §2.2)
@@ -258,26 +259,26 @@ UNITS: dict[str, UnitSpec] = {
     ),
 }
 
-# 既有单位别名增补(01 §2.2:峰值容量语义 + 温度小写 + 中文全名解析友好)
-_ALIAS_EXTRA: dict[str, tuple[str, ...]] = {
-    "kW": ("kwp", "kWp", "千瓦"),
-    "MW": ("mwp", "MWp", "兆瓦"),
-    "C": ("°c",),
-    "W": ("瓦",),
-    "GW": ("吉瓦",),
-    "J": ("焦耳",),
-    "kJ": ("千焦",),
-    "MJ": ("兆焦",),
-    "GJ": ("吉焦",),
-    "K": ("开尔文",),
-    "F": ("华氏度",),
-    "s": ("秒",),
-    "min": ("分",),
-    "h": ("小时",),
-    "rad": ("弧度",),
+# 单源公开单位词表对齐（contracts/public_format.py 维护权威单位名/分类/别名，
+# 本模块保留 SI 换算系数、仿射偏置与中英展示格式）。
+_PUBLIC_FORMAT = _public_format_module()
+_PUBLIC_UNIT_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
+    _uid: (_cat, _aliases) for _uid, _cat, _aliases in _PUBLIC_FORMAT.PUBLIC_UNIT_VOCABULARY
 }
-for _uid, _extra in _ALIAS_EXTRA.items():
+if set(_PUBLIC_UNIT_MAP) != set(UNITS):
+    raise RuntimeError(
+        "Backend UNITS keys diverge from single-source contracts/public_format.py: "
+        f"missing={sorted(set(_PUBLIC_UNIT_MAP) - set(UNITS))}, "
+        f"extra={sorted(set(UNITS) - set(_PUBLIC_UNIT_MAP))}"
+    )
+if tuple(MULTIPLIERS.keys()) != _PUBLIC_FORMAT.PUBLIC_UNIT_MULTIPLIERS:
+    raise RuntimeError("Backend MULTIPLIERS diverge from single-source contracts/public_format.py")
+for _uid, (_pub_cat, _pub_aliases) in _PUBLIC_UNIT_MAP.items():
     _base = UNITS[_uid]
+    if _base.category != _pub_cat:
+        raise RuntimeError(
+            f"Backend unit {_uid!r} category {_base.category!r} != public contract {_pub_cat!r}"
+        )
     UNITS[_uid] = _u(
         _base.id,
         _base.category,
@@ -287,17 +288,12 @@ for _uid, _extra in _ALIAS_EXTRA.items():
         _base.offset,
         _base.format_zh,
         _base.format_en,
-        aliases=_base.aliases + _extra,
+        aliases=_pub_aliases,
         precision=_base.precision_digits,
     )
 
-# 别名 → 标准单位 id(解析用户输入时归一化,04 §8.2;大小写不敏感)
-# 冲突时"先注册者优先"(如 "度" 同时是 kWh 千瓦时 与 deg 角度 的别名,能量语义优先)。
-ALIAS_MAP: dict[str, str] = {}
-for _uid, _spec in UNITS.items():
-    ALIAS_MAP.setdefault(_uid.lower(), _uid)
-    for _alias in _spec.aliases:
-        ALIAS_MAP.setdefault(_alias.lower(), _uid)
+# 别名 → 标准单位 id(直接复用单源公开词表,04 §8.2;大小写不敏感,先注册者优先)
+ALIAS_MAP: dict[str, str] = dict(_PUBLIC_FORMAT.PUBLIC_UNIT_ALIAS_MAP)
 
 # 单位 id → 注册 id(如 "kWh" → "ies.unit.kwh")
 UNIT_REGISTRY_IDS: dict[str, str] = {_uid: _spec.id for _uid, _spec in UNITS.items()}

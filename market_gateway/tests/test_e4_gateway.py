@@ -1902,3 +1902,56 @@ def test_zero_iesplan_and_database_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 root = node.module.split(".", 1)[0]
                 assert root not in _FORBIDDEN_MODULE_PREFIXES, f"{py_file} imports {node.module}"
+
+
+def test_gateway_preflight_checks_bundled_csv_schema_header(tmp_path: Path) -> None:
+    """Gateway preflight enforces minimal `# schema:` / `# schema_version:` headers on bundled CSVs."""
+    import io
+
+    from pies_market_gateway.contracts import GatewayValidationError, validate_device_zip_preflight
+
+    def _build_zip(csv_bytes: bytes, name: str) -> Path:
+        zip_path = tmp_path / name
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            with zipfile.ZipFile(io.BytesIO(_sample_device_zip()), "r") as base:
+                for info in base.infolist():
+                    zf.writestr(info, base.read(info.filename))
+            zf.writestr("data/sample.csv", csv_bytes)
+        return zip_path
+
+    # Missing `# schema:` header must fail fast at Gateway preflight
+    missing_header_zip = _build_zip(b"step,value\n0,1.0\n", "missing_schema.device.zip")
+    with pytest.raises(GatewayValidationError, match="schema"):
+        validate_device_zip_preflight(missing_header_zip)
+
+    # Unsupported CSV schema must be rejected
+    bad_schema_zip = _build_zip(
+        b"# schema: ies.unknown\n# schema_version: 1.0.0\nstep,value\n0,1.0\n",
+        "bad_schema.device.zip",
+    )
+    with pytest.raises(GatewayValidationError, match="unsupported bundled CSV schema"):
+        validate_device_zip_preflight(bad_schema_zip)
+
+    # UTF-8 BOM on ies.device-data must be rejected
+    bom_zip = _build_zip(
+        b"\xef\xbb\xbf# schema: ies.device-data\n# schema_version: 1.0.0\nstep,p\n0,1.0\n",
+        "bom.device.zip",
+    )
+    with pytest.raises(GatewayValidationError, match="BOM"):
+        validate_device_zip_preflight(bom_zip)
+
+    # Valid ies.device-data@1.0.0 and ies.price-series@1.0.0 headers pass Gateway preflight
+    valid_dev_zip = _build_zip(
+        b"# schema: ies.device-data\n# schema_version: 1.0.0\nstep,p\n0,1.0\n",
+        "valid_dev.device.zip",
+    )
+    assert "data/sample.csv" in validate_device_zip_preflight(valid_dev_zip).bundled_data
+
+    valid_price_zip = _build_zip(
+        (
+            b"# schema: ies.price-series\n# schema_version: 1.0.0\n"
+            b"# resolution: 1h\n# unit: CNY/kWh\nstep,price\n0,0.5\n"
+        ),
+        "valid_price.device.zip",
+    )
+    assert "data/sample.csv" in validate_device_zip_preflight(valid_price_zip).bundled_data

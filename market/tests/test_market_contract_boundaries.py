@@ -347,3 +347,26 @@ def test_historical_plugin_compat_syntax_valid_without_pinning_current_version(
     )
     with pytest.raises(MarketError, match="Invalid compatibility.pies clause"):
         validate_plugin_package(hist_dir)
+
+
+def test_public_unit_vocabulary_parity_accepts_celsius_and_rejects_degc() -> None:
+    """Single-source public unit vocabulary accepts °C/℃/C and rejects unregistered degC."""
+    from pies_market.device_validate import is_known_unit, parse_unit_dims
+
+    assert is_known_unit("°C") is True
+    assert is_known_unit("℃") is True
+    assert is_known_unit("C") is True
+    assert parse_unit_dims("°C") == {"temperature": 1}
+    assert is_known_unit("degC") is False
+
+    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r3/ies.device.heat_pump.device.yaml"
+    base_doc = load_strict_yaml(sample_path, label="heat_pump")
+
+    ok_doc = copy.deepcopy(base_doc)
+    ok_doc["properties"]["rated_temperature"] = {"value": 60, "unit": "°C"}
+    validate_device_model_mapping(ok_doc, allow_user_namespace=False)
+
+    bad_doc = copy.deepcopy(base_doc)
+    bad_doc["properties"]["rated_temperature"] = {"value": 60, "unit": "degC"}
+    with pytest.raises(MarketValidationError, match="degC"):
+        validate_device_model_mapping(bad_doc, allow_user_namespace=False)

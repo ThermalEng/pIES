@@ -299,10 +299,17 @@ class TestInvalidEquations:
         r = build_math_contribution(doc)
         assert r.ok, [d.params.get("detail") for d in r.diagnostics]
 
-    def test_syntax_decimal_rejected(self):
-        # 公共语法契约(equation_grammar)不允许小数/指数字面量(数字只作占位符);
-        # 数值以 property 常量或预定义数据表达,不在方程字面量中
-        for literal in ("0.5", "1e3", "3."):
+    def test_syntax_decimal_allowed_and_invalid_literals_rejected(self):
+        # 公共语法契约(equation_grammar)允许十进制定点小数(如 0.5)，
+        # 仍拒绝科学计数法、尾随小数点或前导小数点等非法字面量
+        valid_doc = _make_document(
+            interfaces={"a": _out("a")},
+            relations=[("r1", "a[t] = 0.5")],
+        )
+        valid_result = build_math_contribution(valid_doc)
+        assert valid_result.ok, [d.params.get("detail") for d in valid_result.diagnostics]
+
+        for literal in ("1e3", "3.", ".5", "1.2.3"):
             doc = _make_document(
                 interfaces={"a": _out("a")},
                 relations=[("r1", f"a[t] = {literal}")],

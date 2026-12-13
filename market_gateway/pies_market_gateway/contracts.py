@@ -292,14 +292,13 @@ def _validate_safe_svg(raw_bytes: bytes, *, label: str) -> None:
 
 
 def _validate_bundled_csv_preflight(bundled_files: Mapping[str, bytes] | None) -> None:
-    """Format-only preflight on bundled `data/*.csv` files (deep semantics run in pIES-Market PR CI)."""
+    """Format-only preflight on bundled `data/*.csv` schema headers."""
+    fmt = _public_format_module()
     for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
-        if not raw_bytes or not raw_bytes.strip():
-            raise GatewayValidationError(f"{rel_path}: bundled CSV file is empty")
         try:
-            raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise GatewayValidationError(f"{rel_path}: bundled CSV must be valid UTF-8: {exc}") from exc
+            fmt.check_bundled_csv_schema_header(raw_bytes, label=rel_path)
+        except fmt.PublicFormatError as exc:
+            raise GatewayValidationError(str(exc)) from exc
 
 
 def validate_device_model_mapping(
