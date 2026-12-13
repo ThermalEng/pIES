@@ -1728,11 +1728,12 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
 
 
 # Fixed expectations from 1.9.0's test_v180_hand_calc_parity. Only inputs are shared with backend.
-def _evaluate_case(tmp_path: Path, inputs: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    # Match the original direct MPS solve. With on_demand_mutex, ies.solver.highs 1.16.1
-    # reports the decreasing tariff case as infeasible for the same MPS.
-    config = replace(_target_campus_config(accel_mode="off", seed=0), precision="high")
+def _evaluate_case(
+    tmp_path: Path, inputs: dict[str, Any], *, accel_mode: str = "off"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    config = replace(_target_campus_config(accel_mode=accel_mode, seed=0), precision="high")
     bundle = generate_highs_bundle(**inputs, config=config)
+    assert ("input/acceleration.json" in bundle.files) == (accel_mode == "on_demand_mutex")
     solution, _ = _solve_bundle(bundle, tmp_path, seed=config.seed)
     assert solution["solver_summary"]["math_status"] == "solved"
     result = evaluate_forward_finance(
@@ -1747,19 +1748,21 @@ def _evaluate_case(tmp_path: Path, inputs: dict[str, Any]) -> tuple[dict[str, An
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "amount_constraint", "quantity", "charge"),
+    ("first", "second", "amount_constraint", "accel_mode", "quantity", "charge"),
     [
-        ("0.5", "1.0", False, 500, 250),
-        ("1.0", "0.4", False, 744, 597.6),
-        ("0.5", "1.0", True, 500, 250),
+        ("0.5", "1.0", False, "off", 500, 250),
+        ("1.0", "0.4", False, "off", 744, 597.6),
+        ("1.0", "0.4", False, "on_demand_mutex", 744, 597.6),
+        ("0.5", "1.0", True, "off", 500, 250),
     ],
-    ids=["increasing", "decreasing", "amount-constraint"],
+    ids=["increasing", "decreasing", "decreasing-accelerated", "amount-constraint"],
 )
 def test_known_january_tiered_bill(
-    tmp_path: Path, first: str, second: str, amount_constraint: bool, quantity: float, charge: float
+    tmp_path: Path, first: str, second: str, amount_constraint: bool, accel_mode: str,
+    quantity: float, charge: float,
 ) -> None:
     inputs = cases.tiered_tariff(first, second, use_amount_constraint=amount_constraint)
-    _, result = _evaluate_case(tmp_path, inputs)
+    _, result = _evaluate_case(tmp_path, inputs, accel_mode=accel_mode)
     assert len(result["monthly_tiered_bills"]) == 12
     bill = result["monthly_tiered_bills"][0]
     assert float(bill["total_quantity"]) == pytest.approx(quantity, abs=1e-3)

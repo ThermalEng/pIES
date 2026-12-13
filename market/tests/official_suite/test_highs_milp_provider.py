@@ -21,12 +21,15 @@ HiGHS CLI 真实执行验证不在本文件（见 Docker 集成探针记录）�
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
+import highspy
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model
 from bundle_testkit import content_bytes, materialized_file
 from device_testkit import validate_assembly_text
+from economics_cases import tiered_tariff
 from iesplan.assembly import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import (
     CalculationConfig,
@@ -104,7 +107,11 @@ def _campus_inputs(*, outputs=("solution", "metrics"), seed=None):
         resources[object_id] = (SAMPLES / rel).read_bytes()
     mat = materialize_non_predictive_series(artifact, resources, operation_years=1)
     assert not mat.pending_predict
-    config = CalculationConfig(
+    return artifact, models, mat, finance, _planning_config(outputs=outputs, seed=seed), _evaluation()
+
+
+def _planning_config(*, outputs=("solution", "metrics"), seed=None):
+    return CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
@@ -113,7 +120,6 @@ def _campus_inputs(*, outputs=("solution", "metrics"), seed=None):
         outputs=list(outputs),
         seed=seed,
     )
-    return artifact, models, mat, finance, config, _evaluation()
 
 
 def _resolved_generate(*args, **kwargs):
@@ -143,6 +149,35 @@ def test_generator_cooperatively_stops_during_model_build(reason: str) -> None:
         provider.generate_with_stop(*inputs, stop=stop)
     assert exc.value.reason == reason
     assert calls >= 3
+
+
+@pytest.mark.parametrize(
+    ("unit", "threshold", "first", "second"),
+    [("kWh", "500", "1.0", "0.4"), ("GWh", "0.0005", "1000000", "400000")],
+    ids=["kWh", "GWh"],
+)
+def test_decreasing_tiered_mps_scale(
+    tmp_path: Path, unit: str, threshold: str, first: str, second: str,
+) -> None:
+    """Inspect the exported model for the same 500 kWh tariff without running the solver."""
+    inputs = tiered_tariff(first, second, threshold=threshold, unit=unit)
+    config = _planning_config(seed=0)
+    provider = build_registry((HIGHS_MILP_PROVIDER,)).resolve(config)
+    bundle = provider.generate(**inputs, config=config)
+    path = tmp_path / "problem.mps"
+    path.write_bytes(materialized_file(bundle, "input/problem.mps"))
+    reader = highspy.Highs()
+    assert reader.readModel(str(path)) == highspy.HighsStatus.kOk
+    lp = reader.getLp()
+    coefficients = [abs(v) for v in lp.a_matrix_.value_ if v]
+    largest_bound = max(abs(v) for v in lp.col_upper_ if math.isfinite(v))
+    largest_value = max(largest_bound, max(coefficients))
+    smallest_coefficient = min(coefficients)
+    # In joules, one ULP of the old Big-M and tier bounds exceeded the feasibility tolerance.
+    _, tolerance = reader.getOptionValue("primal_feasibility_tolerance")
+    assert math.ulp(largest_value) <= tolerance
+    # Large billing units must also preserve the small coefficients in the energy balance.
+    assert smallest_coefficient >= 1e-6
 
 
 def test_campus_generate_full_bundle() -> None:

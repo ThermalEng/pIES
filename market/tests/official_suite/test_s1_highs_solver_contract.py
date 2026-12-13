@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -251,6 +252,63 @@ def test_cli_rejects_invalid_structured_flags_with_exit_2(
     )
     assert proc.returncode == 2
     assert not (tmp_path / "out.sol").exists()
+
+
+@pytest.mark.parametrize(
+    ("demand", "primals", "objective"),
+    [
+        (1, [1, 0], 1),
+        (100_000_001, [100_000_000, 1], 100_000_002),
+        (200_000_001, None, None),
+    ],
+    ids=["one-unit", "second-supplier-required", "over-total-capacity"],
+)
+def test_small_lp_preserves_minimum_demand_with_large_capacities(
+    tmp_path: Path, demand: int, primals: list[int] | None, objective: int | None,
+) -> None:
+    """Preserve a one-unit demand or shortfall at either supplier's capacity boundary."""
+    mps = f"""NAME          DEMAND
+ROWS
+ N  OBJ
+ G  load
+COLUMNS
+    x  OBJ  1  load  1
+    y  OBJ  2  load  1
+RHS
+    RHS1  load  {demand}
+BOUNDS
+ UP BND1 x 100000000
+ UP BND1 y 100000000
+ENDATA
+"""
+    (tmp_path / "problem.mps").write_text(mps, encoding="utf-8")
+    metadata = {
+        "schema": "ies.solver-acceleration",
+        "schema_version": "1.0.0",
+        "num_columns": 2,
+        "num_rows": 1,
+        "technical_mutex_pairs": [],
+        "complementarity_families": [],
+        "non_mutex_integer_cols": {"strategic": [], "step": []},
+    }
+    (tmp_path / "accel.json").write_text(json.dumps(metadata), encoding="utf-8")
+    proc = subprocess.run(
+        [
+            HIGHS_ADAPTER_PATH, "problem.mps", "--solution_file", "result.sol",
+            "--time_limit", "10", "--random_seed", "0",
+            "--acceleration_mode", "on_demand_mutex", "--acceleration_file", "accel.json",
+        ],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = _parse_solution((tmp_path / "result.sol").read_text(encoding="utf-8"))
+    if primals is None:
+        assert result["model_status"] == "HighsModelStatus.kInfeasible", proc.stderr
+        assert result["has_feasible_solution"] == "false"
+        return
+    assert result["model_status"] == "HighsModelStatus.kOptimal", proc.stderr
+    assert result["primals"] == pytest.approx(primals, abs=1e-7)
+    assert float(result["objective_value"]) == pytest.approx(objective, abs=1e-7)
 
 
 def test_remaining_solve_budget_non_renewing_and_post_read_order(
