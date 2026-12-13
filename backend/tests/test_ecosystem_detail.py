@@ -389,6 +389,55 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
         assert len(detail["media"]) == 1
 
 
+def test_published_official_devices_install_from_market(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验收实际发布包，覆盖默认离线套件未收录的官方设备。"""
+    monkeypatch.syspath_prepend(str(MARKET_ROOT))
+    monkeypatch.syspath_prepend(str(MARKET_ROOT.parent / "market_gateway"))
+    from pies_market.build_index import build_market_index
+    from pies_market_gateway.contracts import validate_device_zip_preflight
+
+    dist = tmp_path / "dist"
+    index = build_market_index(MARKET_ROOT, dist)
+    admin = make_user(db, "catalog_admin", role="admin")
+    member = make_user(db, "catalog_member", role="engineer")
+    db.commit()
+    ecosystem_app.update_ecosystem_settings_case(
+        db,
+        admin,
+        market_mode="online",
+        local_upload_requires_approval=True,
+        market_index_url="https://market.example.test/index.json",
+    )
+
+    def fetch(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=(dist / request.url.path.lstrip("/")).read_bytes())
+
+    with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
+        catalog = ecosystem_app.get_market_index_case(db, member, http_client=client)
+        compatible = {(e["id"], e["revision"]) for e in catalog["items"] if e["compatible"]}
+        devices = [
+            e for e in index["artifacts"]
+            if e["kind"] == "device_model" and e["publisher"] == "ies"
+            and (e["id"], e["revision"]) in compatible
+        ]
+        assert devices
+        for entry in devices:
+            device_id, revision = entry["id"], entry["revision"]
+            validate_device_zip_preflight(dist / entry["url"])
+            result = ecosystem_app.install_from_market_case(
+                db,
+                member,
+                artifact_id=device_id,
+                kind="device_model",
+                version_or_revision=revision,
+                http_client=client,
+            )
+            assert result["installed"], device_id
+            assert result["artifact"]["version"] == str(revision), device_id
+
+
 def test_online_market_detail_endpoint(
     db: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

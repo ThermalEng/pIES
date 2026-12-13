@@ -1,6 +1,7 @@
 // 1.8.0 E2E 共享脚手架: 项目/地区财税画像/模型(设备内聚 economics)/冻结/配置走公开 API,
 // 评价确认/提交/结果查看走 UI。不注入前端状态, 不 mock 求解。
 
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import type { APIRequestContext } from '@playwright/test'
 import { cloneAndConfigureDevices, type ClonedDeviceSpec } from './setup/devices'
 import { financeProfile } from './setup/finance'
@@ -152,7 +153,7 @@ function heatPumpExtraCommands(includeElectricLoad: boolean): Array<Record<strin
       id: 'e2e-calc', unit: 'config', type: 'config.patch',
       payload: {
         mode: 'fixed_operation',
-        generator: 'ies.generator.highs_milp@1.3.0',
+        generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
       },
@@ -292,7 +293,7 @@ function pvExportExtraCommands(opts: ScaffoldOptions): Array<Record<string, any>
       id: 'e2e-calc', unit: 'config', type: 'config.patch',
       payload: {
         mode: 'fixed_operation',
-        generator: 'ies.generator.highs_milp@1.3.0',
+        generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
       },
@@ -387,7 +388,7 @@ export async function scaffoldProject(
       schema_version: '1.0.0',
       mode: 'planning',
       predictions: [],
-      generator: 'ies.generator.highs_milp@1.3.0',
+      generator: OFFICIAL_GENERATOR,
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: outputs.includes('solution')

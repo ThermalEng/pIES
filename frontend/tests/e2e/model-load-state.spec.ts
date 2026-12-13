@@ -404,7 +404,7 @@ test.describe('模型页读取状态', () => {
     await page.getByRole('button', { name: /^重试$|^Retry$/ }).click({ timeout: 30_000 })
     await expect(page.getByText(/从左侧选框拖拽设备原型到画布|Drag prototypes from the palette/)).toBeVisible({ timeout: 60_000 })
     await expect(page.getByLabel(/设备原型选框|Device Palette/i)).toBeVisible({ timeout: 30_000 })
-    expect(await page.locator('.mp-palette-item').count()).toBeGreaterThan(0)
+    await expect(page.locator('.mp-palette-item').first()).toBeVisible()
     expect(injectedFailures).toBe(1)
     expect(typesGets).toBeGreaterThanOrEqual(2) // 首次 500 + 用户显式重试真实 GET
     expect(writeReqs).toEqual([])
