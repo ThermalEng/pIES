@@ -93,14 +93,6 @@ def public_currency_vocabulary() -> tuple[frozenset[str], Mapping[str, str]]:
     return fmt.PUBLIC_CURRENCIES, fmt.PUBLIC_CURRENCY_ALIASES
 
 
-def parse_public_unit_dims(unit: str) -> dict[str, int]:
-    """Parse a pure public unit string into dimension exponents via ``contracts.public_format``."""
-    try:
-        return fmt.parse_public_unit_dims(unit)
-    except fmt.PublicFormatError as exc:
-        raise MarketError(str(exc)) from exc
-
-
 def device_tag_limits() -> tuple[int, int]:
     """Return ``(max_tags, max_tag_len)`` directly from ``device-model-1.0.0.schema.json``."""
     return fmt.device_tag_limits()
@@ -502,35 +494,6 @@ def _scan_dir_files(plugin_dir: Path) -> tuple[set[str], set[str]]:
     return files, dirs
 
 
-def validate_plugin_zip_bounds(zip_path: Path, *, artifact_label: str | None = None) -> None:
-    """Enforce compressed size, entry count (incl. explicit dirs), and uncompressed bounds on a plugin ZIP."""
-    label = artifact_label or str(zip_path)
-    zip_size = zip_path.stat().st_size
-    if zip_size > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
-        raise MarketError(
-            f"{label}: plugin ZIP compressed size exceeds limit "
-            f"({zip_size} > {MAX_PLUGIN_ZIP_COMPRESSED_BYTES} bytes)"
-        )
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        infos = zf.infolist()
-        if len(infos) > MAX_PLUGIN_ZIP_ENTRIES:
-            raise MarketError(
-                f"{label}: plugin ZIP exceeds max entries "
-                f"({len(infos)} > {MAX_PLUGIN_ZIP_ENTRIES})"
-            )
-        total_uncompressed = 0
-        for info in infos:
-            if not (info.is_dir() or info.filename.endswith("/")):
-                if info.file_size < 0:
-                    raise MarketError(f"{label}: negative ZIP entry size for {info.filename!r}")
-                total_uncompressed += info.file_size
-                if total_uncompressed > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
-                    raise MarketError(
-                        f"{label}: plugin ZIP uncompressed size exceeds limit "
-                        f"({total_uncompressed} > {MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
-                    )
-
-
 def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]:
     zip_size = zip_path.stat().st_size
     if zip_size > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
@@ -861,7 +824,6 @@ def package_market_artifact(
             require_market_fields=True,
             artifact_label=artifact_id,
         )
-    validate_plugin_zip_bounds(source_path, artifact_label=artifact_id)
     raw_bytes = source_path.read_bytes()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(raw_bytes)
