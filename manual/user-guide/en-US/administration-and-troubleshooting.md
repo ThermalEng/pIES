@@ -27,6 +27,22 @@ Administrator accounts also include full engineer project-ownership capabilities
 ### Version Upgrades and Ecosystem Troubleshooting
 
 - **Upgrade playbook**: Before upgrading to `1.9.0`, drain all `queued`/`running`/`cancelling` tasks, run database migrations (including `v1_9_0_self_contained_prototypes`, which follows the pre-`2.0` single-current-contract policy by cleaning up legacy unmigrated drafts and retired model-template/project-model tables), and rebuild via `docker compose up -d --build`. Historical sealed result evidence (`Evidence`) remains strictly read-only and is never rewritten.
+- **Upgrading official plugins on existing instances (e.g., `ies.generator.highs_milp@1.3.1`)**: Official suite bootstrap runs once on initial deployment; already-initialized instances do not automatically overwrite installed official plugins when rebuilding Docker images so existing user plugin setups stay intact. Upgrade according to your deployment mode:
+
+  | Environment | Upgrade Method |
+  | --- | --- |
+  | Fresh deployment | Automatically installs bundled `1.3.1` |
+  | Online existing instance | Upgrade to `1.3.1` directly from the Market |
+  | Offline existing instance | Extract the official plugin ZIP from the updated image and upload via the existing local upload entry |
+
+  - **Offline existing instance steps**:
+    1. Drain all `queued`/`running`/`cancelling` in-flight tasks before upgrading so old plugin image cleanup cannot disrupt running jobs (historical sealed evidence is never rewritten).
+    2. Rebuild and start the updated containers (`docker compose up -d --build`), then extract the bundled official plugin archive from the backend container:
+       ```bash
+       docker compose cp backend:/app/official-suite/ies.generator.highs_milp-1.3.1.algorithm.zip ./
+       ```
+    3. Import the ZIP through the existing algorithm plugin local upload entry under **Models & Algorithms** (approving in `/admin/ecosystem` if `local_upload_requires_approval` is enabled), and wait for the build and offline self-test to pass.
+    4. Confirm member installation and enabled status, then re-select `ies.generator.highs_milp@1.3.1` in each project's **Calc Config**, save, and re-run computation.
 - **Plugin build or self-test failure (`build_failed`)**: Check diagnostics in the `/custom` local submissions table; contact your administrator to inspect `pip_index_url` or build container logs in `/admin/ecosystem`.
 - **Remote market load error**: Under `online` mode, unreachable `market_index_url` endpoints surface explicit errors with a retry button rather than masking failures as empty catalogs; already-installed local artifacts remain usable.
 

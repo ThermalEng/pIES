@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.9.0` — Self-Contained Device Prototype Contract, Copy-on-Drop Nodes & Tiered Device Library Management
 
+### 2026-12-13 — Official Generator `1.3.1` Doc Sync, Offline Plugin Upgrade Playbook & Finance Triplet Unit Hardening
+
+- **When completed**: 2026-12-13, completing final `1.9.0` wrap-up fixes and regression verification after single-source public format convergence.
+- **What changed**:
+  - Updated live bilingual User Guides (Calc Config, Concepts & Limits) to reference `ies.generator.highs_milp@1.3.1` (scaling monthly tiered tariff variables and bounds in exported MPS models to keep matrix coefficients well-conditioned across billing units and preserve `on_demand_mutex` feasibility), and aligned root `README.md` / `README.en.md` product version status (`1.9.0` repo version / `1.3.0` latest release).
+  - Added explicit online and offline official plugin upgrade steps (including the `docker compose cp` extraction command) for already-initialized instances in the bilingual Administration & Troubleshooting guides without altering one-time cold-start bootstrap behavior.
+  - Tightened `backend/iesplan/finance/triplet.py::_normalized_unit()` to validate pure unit strings via `iesplan.core.unitparse.parse_unit_string` across `Money`, `SeriesMeta`, and `AmountDefinition`, rejecting numeric-prefixed strings (e.g., `0.35元/kW`, `1450 CNY/kW`, `25 °C`) while preserving existing currency, ratio-unit, and general `normalize_unit()` semantics.
+- **What problem it solved**: Aligned live documentation with the shipped `1.3.1` official suite, gave offline existing instances a self-service upgrade procedure, and closed the pure-unit validation gap in finance triplet and assembly money fields.
+- **Release status**: `1.9.0` targeted remediation wrap-up is complete; transitioning to engineering-case-driven product acceptance and polish.
+
 ### 2026-12-13 — Shared Market contract source & single-source public format convergence
 
 The backend, submission gateway, and Market tools now import the same format rules and schemas, converging pure unit string grammar (1–64 chars, no parentheses or numeric prefixes, standalone-only affine `°C`/`F` with `K` for temperature-difference compounds), artifact delivery limits (device ZIP `≤16 MiB` compressed / `≤64 MiB` uncompressed / `≤200` non-dir entries; plugin ZIP `≤50 MiB` compressed / `≤200 MiB` uncompressed / `≤1,000` entries; doc & media limits), device tag limits, version-constraint clause parsing, and bundled CSV schema constants into `contracts/public_format.py`; Market PR validation and index building also share a single-artifact packer without double compression. The standalone Market pins a pIES commit to prevent contract copies from drifting. Public format versions remain unchanged from `1.9.0`.

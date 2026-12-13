@@ -24,11 +24,13 @@ from decimal import Decimal
 import pytest
 
 from iesplan.finance.triplet import (
+    AmountDefinition,
     CapitalTaxCategory,
     EffectiveFinanceConfig,
     FinanceOverrides,
     FinanceProfile,
     FinanceTripletError,
+    Money,
     OperatingTaxCategory,
     SeriesMeta,
     merge_effective,
@@ -644,6 +646,43 @@ def test_effective_deep_immutable():
 # ---------------------------------------------------------------------------
 # SeriesMeta 元数据
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", ["CNY/kW", "元/kW", "1"])
+def test_triplet_unit_fields_accept_valid_pure_units(unit: str):
+    assert Money.from_dict({"value": "1450", "unit": unit}, field="money").unit == unit
+    assert SeriesMeta.from_dict({"resolution": "1h", "point_count": 24, "unit": unit}).unit == unit
+    if unit == "CNY/kW":
+        amt = AmountDefinition.from_dict(
+            {
+                "axis": "scalar",
+                "unit": unit,
+                "constant": {"value": "1", "unit": unit},
+                "terms": {},
+            },
+            currency="CNY",
+            field="amounts.amt_valid",
+        )
+        assert amt.unit == unit
+
+
+@pytest.mark.parametrize("bad_unit", ["0.35元/kW", "1450 CNY/kW", "25 °C"])
+def test_triplet_unit_fields_reject_numeric_prefixed_units(bad_unit: str):
+    with pytest.raises(FinanceTripletError, match="单位无法识别"):
+        Money.from_dict({"value": "1450", "unit": bad_unit}, field="money")
+    with pytest.raises(FinanceTripletError, match="单位无法识别"):
+        SeriesMeta.from_dict({"resolution": "1h", "point_count": 24, "unit": bad_unit})
+    with pytest.raises(FinanceTripletError, match="单位无法识别"):
+        AmountDefinition.from_dict(
+            {
+                "axis": "scalar",
+                "unit": bad_unit,
+                "constant": {"value": "1", "unit": "CNY/kW"},
+                "terms": {},
+            },
+            currency="CNY",
+            field="amounts.amt_bad",
+        )
 
 
 def test_series_meta_rejects_invalid_resolution_or_point_count():
