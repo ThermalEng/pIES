@@ -123,6 +123,8 @@ export default function ArtifactDetailPage() {
   const { kind: rawKind, artifactId: rawArtifactId } = useParams<{ kind: string; artifactId: string }>()
   const [searchParams] = useSearchParams()
   const fromAdmin = searchParams.get('from') === 'admin'
+  const localIdRaw = searchParams.get('local_id')
+  const localIdParam = localIdRaw && /^\d+$/.test(localIdRaw) ? Number.parseInt(localIdRaw, 10) : null
   const decodedId = rawArtifactId ? decodeURIComponent(rawArtifactId) : ''
   const validKind = rawKind && VALID_KINDS.has(rawKind as ArtifactKindDto) ? (rawKind as ArtifactKindDto) : null
   const marketBackHref = fromAdmin
@@ -163,7 +165,7 @@ export default function ArtifactDetailPage() {
       setLocalArtifacts(artifacts)
 
       let mItems: MarketIndexItemDto[] = []
-      if (cfg.market_mode === 'online') {
+      if (!fromAdmin && cfg.market_mode === 'online') {
         try {
           const market = await getMarketIndex()
           mItems = market.items
@@ -173,10 +175,21 @@ export default function ArtifactDetailPage() {
       }
       setMarketItems(mItems)
 
-      const matchedLocal = artifacts.find(
-        (a) => a.kind === validKind && (a.stable_id === decodedId || String(a.id) === decodedId),
-      ) ?? null
+      const matchedLocal = (localIdParam !== null
+        ? artifacts.find((a) => a.kind === validKind && a.id === localIdParam)
+        : undefined)
+        ?? artifacts.find(
+          (a) => a.kind === validKind && (a.stable_id === decodedId || String(a.id) === decodedId),
+        )
+        ?? null
       const stableId = matchedLocal?.stable_id ?? decodedId
+
+      if (fromAdmin) {
+        const lDet = matchedLocal ? await getEcosystemArtifactDetail(matchedLocal.id) : null
+        setLocalDetail(lDet)
+        setMarketDetail(null)
+        return
+      }
 
       const localReady = Boolean(
         matchedLocal && matchedLocal.approval_status === 'approved' && matchedLocal.install_status === 'ready',
@@ -211,14 +224,14 @@ export default function ArtifactDetailPage() {
     } finally {
       setLoading(false)
     }
-  }, [validKind, decodedId])
+  }, [validKind, decodedId, fromAdmin, localIdParam])
 
   useEffect(() => {
     void loadDetail()
   }, [loadDetail])
 
   const entry: UnifiedCatalogEntry | null = useMemo(() => {
-    if (!validKind || !decodedId) return null
+    if (fromAdmin || !validKind || !decodedId) return null
     const merged = mergeCatalogEntries({
       localArtifacts,
       marketItems,
@@ -231,26 +244,35 @@ export default function ArtifactDetailPage() {
           (e.id === decodedId || (e.localArtifact && String(e.localArtifact.id) === decodedId)),
       ) ?? null
     )
-  }, [localArtifacts, marketItems, settings?.market_mode, validKind, decodedId])
+  }, [fromAdmin, localArtifacts, marketItems, settings?.market_mode, validKind, decodedId])
 
   const mergedDocs: ArtifactDocsDto = useMemo(() => {
+    if (fromAdmin) {
+      return { ...(localDetail?.docs ?? {}) }
+    }
     return {
       ...(marketDetail?.docs ?? {}),
       ...(localDetail?.docs ?? {}),
     }
-  }, [localDetail?.docs, marketDetail?.docs])
+  }, [fromAdmin, localDetail?.docs, marketDetail?.docs])
 
   const mediaList: ArtifactMediaItemDto[] = useMemo(() => {
+    if (fromAdmin) {
+      return localDetail?.media ?? []
+    }
     if (localDetail?.media && localDetail.media.length > 0) return localDetail.media
     if (marketDetail?.media && marketDetail.media.length > 0) return marketDetail.media
     return localDetail ? [] : (entry?.media ?? [])
-  }, [localDetail, marketDetail?.media, entry?.media])
+  }, [fromAdmin, localDetail, marketDetail?.media, entry?.media])
 
   const specs: Record<string, unknown> = useMemo(() => {
+    if (fromAdmin) {
+      return localDetail?.specs ?? {}
+    }
     if (localDetail?.specs) return localDetail.specs
     if (marketDetail?.specs) return marketDetail.specs
     return {}
-  }, [localDetail?.specs, marketDetail?.specs])
+  }, [fromAdmin, localDetail?.specs, marketDetail?.specs])
 
   const resolveMarkdownImageSrc = useCallback(
     (rawSrc: string): string | null => {
@@ -369,15 +391,19 @@ export default function ArtifactDetailPage() {
     fallbackLocalMeta.names && typeof fallbackLocalMeta.names === 'object' && !Array.isArray(fallbackLocalMeta.names)
       ? (fallbackLocalMeta.names as Record<string, unknown>)
       : {}
+  const fallbackZh =
+    (typeof fallbackNames['zh-CN'] === 'string' && fallbackNames['zh-CN']) ||
+    (typeof fallbackNames.zh_cn === 'string' && fallbackNames.zh_cn) ||
+    ''
+  const fallbackEn =
+    (typeof fallbackNames['en-US'] === 'string' && fallbackNames['en-US']) ||
+    (typeof fallbackNames.en_us === 'string' && fallbackNames.en_us) ||
+    ''
   const title = entry
     ? locale === 'en'
       ? entry.displayNameEn
       : entry.displayNameZh
-    : (locale === 'en'
-        ? (typeof fallbackNames['en-US'] === 'string' && fallbackNames['en-US']) ||
-          (typeof fallbackNames['zh-CN'] === 'string' && fallbackNames['zh-CN'])
-        : (typeof fallbackNames['zh-CN'] === 'string' && fallbackNames['zh-CN']) ||
-          (typeof fallbackNames['en-US'] === 'string' && fallbackNames['en-US'])) ||
+    : (locale === 'en' ? fallbackEn || fallbackZh : fallbackZh || fallbackEn) ||
       localDetail?.artifact.stable_id ||
       marketDetail?.item.id ||
       decodedId

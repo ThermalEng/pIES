@@ -604,6 +604,7 @@ def import_seed_dataset_case(
     """将已登记设备原型包内的候选种子 CSV 显式导入当前项目（幂等去重并校验分辨率）。"""
     from iesplan import ecosystem as ecosystem_domain
     from iesplan.application import ecosystem as ecosystem_app
+    from iesplan.ecosystem.contracts import EcosystemConflictError
 
     ensure_access(db, user, project_id, "edit")
     project = project_domain.get_project(db, project_id)
@@ -612,6 +613,15 @@ def import_seed_dataset_case(
     record = ecosystem_domain.get_artifact(db, artifact_id)
     if record is None or record.kind != "device_model":
         raise NotFoundError(params={"entity_type": "device_model", "entity_id": artifact_id})
+    if record.approval_status != "approved" or record.install_status != "ready":
+        raise EcosystemConflictError(
+            "仅已审批且状态为 ready 的设备原型包允许导入示例数据",
+            params={
+                "artifact_id": artifact_id,
+                "approval_status": record.approval_status,
+                "install_status": record.install_status,
+            },
+        )
 
     cleaned = seed_path.strip().lstrip("/")
     rel_path = cleaned if cleaned.startswith("data/") else f"data/{cleaned}"

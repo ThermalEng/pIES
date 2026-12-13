@@ -43,8 +43,10 @@ import type {
   ModelDiagnosticDto,
 } from '../contracts'
 import {
+  MAX_PACKAGE_MEDIA_FILES,
   buildDevicePackageZip,
   createEmptyDevicePackageDraft,
+  derivePublicPublisherFromDeviceId,
   inferMediaType,
   normalizeAssetPath,
   normalizeDataPath,
@@ -147,6 +149,8 @@ export function DevicePackageWorkbench({
   const importInputRef = useRef<HTMLInputElement | null>(null)
   const dataInputRef = useRef<HTMLInputElement | null>(null)
   const mediaInputRef = useRef<HTMLInputElement | null>(null)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
 
   const clearValidationState = useCallback(() => {
     setValidateInfo(null)
@@ -275,18 +279,36 @@ export function DevicePackageWorkbench({
   const handleImportFileChange = async (file: File | null) => {
     if (!file) return
     clearValidationState()
-    try {
-      if (file.name.toLowerCase().endsWith('.zip')) {
+    if (file.name.toLowerCase().endsWith('.zip')) {
+      setBusy(true)
+      try {
+        const valRes = await validateDevicePackage(file)
+        if (!valRes.valid) {
+          setValidateInfo(valRes)
+          setDiagnostics(valRes.diagnostics ?? [])
+          setActionError(pt('ies.custom.validation_failed'))
+          return
+        }
         const buf = await file.arrayBuffer()
         const loaded = await readDevicePackageZip(buf)
         onChangeDraft(() => loaded)
+        setValidateInfo(valRes)
+        setDiagnostics(valRes.diagnostics ?? [])
         setActionOk(zh ? `已载入设备包：${file.name}` : `Loaded package: ${file.name}`)
-      } else {
-        const txt = await file.text()
-        const empty = createEmptyDevicePackageDraft(txt)
-        onChangeDraft(() => empty)
-        setActionOk(zh ? `已载入 YAML 定义：${file.name}` : `Loaded YAML: ${file.name}`)
+      } catch (err) {
+        const diags = diagnosticsFromApiError(err)
+        if (diags.length > 0) setDiagnostics(diags)
+        setActionError(errorMessage(err))
+      } finally {
+        setBusy(false)
       }
+      return
+    }
+    try {
+      const txt = await file.text()
+      const empty = createEmptyDevicePackageDraft(txt)
+      onChangeDraft(() => empty)
+      setActionOk(zh ? `已载入 YAML 定义：${file.name}` : `Loaded YAML: ${file.name}`)
     } catch (err) {
       setActionError(errorMessage(err))
     }
@@ -380,45 +402,88 @@ export function DevicePackageWorkbench({
   const handleUploadCsvFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
     clearValidationState()
-    const added: Array<{ path: string; bytes: Uint8Array }> = []
+    const existingPaths = new Set(draftRef.current.dataFiles.map((d) => d.path))
+    const accepted: Array<{ path: string; bytes: Uint8Array }> = []
+    const duplicates: string[] = []
     for (const f of Array.from(files)) {
       const path = normalizeDataPath(f.name)
+      if (existingPaths.has(path)) {
+        duplicates.push(path)
+        continue
+      }
+      existingPaths.add(path)
       const bytes = new Uint8Array(await f.arrayBuffer())
-      added.push({ path, bytes })
+      accepted.push({ path, bytes })
     }
-    onChangeDraft((prev) => {
-      const byPath = new Map(prev.dataFiles.map((d) => [d.path, d]))
-      for (const item of added) byPath.set(item.path, item)
-      return { ...prev, dataFiles: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path)) }
-    })
+    if (accepted.length > 0) {
+      onChangeDraft((prev) => ({
+        ...prev,
+        dataFiles: [...prev.dataFiles, ...accepted].sort((a, b) => a.path.localeCompare(b.path)),
+      }))
+    }
+    if (duplicates.length > 0) {
+      setActionError(
+        zh
+          ? `存在同名数据序列，已跳过（如需替换请先移除原文件）：${duplicates.join('、')}`
+          : `Skipped duplicate data CSV path(s) (remove existing first to replace): ${duplicates.join(', ')}`,
+      )
+    }
   }
 
   const handleUploadMediaFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
     clearValidationState()
-    const added: Array<{ path: string; bytes: Uint8Array; mediaType: string }> = []
+    const existingPaths = new Set(draftRef.current.mediaFiles.map((m) => m.path))
+    const currentCount = draftRef.current.mediaFiles.length
+    const accepted: Array<{ path: string; bytes: Uint8Array; mediaType: string }> = []
+    const duplicates: string[] = []
+    const overflowed: string[] = []
     for (const f of Array.from(files)) {
       const path = normalizeAssetPath(f.name)
-      const bytes = new Uint8Array(await f.arrayBuffer())
-      added.push({ path, bytes, mediaType: inferMediaType(path) })
-    }
-    onChangeDraft((prev) => {
-      const byPath = new Map(prev.mediaFiles.map((m) => [m.path, m]))
-      for (const item of added) {
-        if (byPath.size >= 8 && !byPath.has(item.path)) break
-        byPath.set(item.path, item)
+      if (existingPaths.has(path)) {
+        duplicates.push(path)
+        continue
       }
-      return { ...prev, mediaFiles: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path)) }
-    })
+      if (currentCount + accepted.length >= MAX_PACKAGE_MEDIA_FILES) {
+        overflowed.push(path)
+        continue
+      }
+      existingPaths.add(path)
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      accepted.push({ path, bytes, mediaType: inferMediaType(path) })
+    }
+    if (accepted.length > 0) {
+      onChangeDraft((prev) => ({
+        ...prev,
+        mediaFiles: [...prev.mediaFiles, ...accepted].sort((a, b) => a.path.localeCompare(b.path)),
+      }))
+    }
+    const notices: string[] = []
+    if (duplicates.length > 0) {
+      notices.push(
+        zh
+          ? `存在同名配图，已跳过（如需替换请先移除原图）：${duplicates.join('、')}`
+          : `Skipped duplicate media path(s): ${duplicates.join(', ')}`,
+      )
+    }
+    if (overflowed.length > 0) {
+      notices.push(
+        zh
+          ? `配图数量已达上限（最多 ${MAX_PACKAGE_MEDIA_FILES} 张），已忽略超出文件：${overflowed.join('、')}`
+          : `Media limit reached (max ${MAX_PACKAGE_MEDIA_FILES}); ignored excess file(s): ${overflowed.join(', ')}`,
+      )
+    }
+    if (notices.length > 0) {
+      setActionError(notices.join(zh ? '；' : '; '))
+    }
   }
 
   const yamlIdValid = !deviceForm.deviceId || isValidDeviceId(deviceForm.deviceId)
   const isUserNamespace = deviceForm.deviceId.startsWith('user.')
-  const derivedPublisher = useMemo(() => {
-    const parts = deviceForm.deviceId.split('.')
-    if (parts.length === 3 && parts[0] !== 'user' && parts[0] !== 'ies') return parts[0]
-    return ''
-  }, [deviceForm.deviceId])
+  const derivedPublisher = useMemo(
+    () => derivePublicPublisherFromDeviceId(deviceForm.deviceId),
+    [deviceForm.deviceId],
+  )
 
   const filteredLibraryDevices = useMemo(() => {
     const q = librarySearch.trim().toLowerCase()
@@ -1657,7 +1722,7 @@ export function DevicePackageWorkbench({
                     value={
                       isUserNamespace
                         ? (zh ? '个人空间（投稿时生成公开发布包）' : 'Personal namespace (rewrite on publish)')
-                        : (derivedPublisher || draft.meta.publisher || '—')
+                        : (derivedPublisher || '—')
                     }
                   />
                 </FormField>
@@ -1776,7 +1841,7 @@ export function DevicePackageWorkbench({
           {section === 'media' ? (
             <div className="ies-stack">
               <div className="ies-flex" style={{ justifyContent: 'space-between' }}>
-                <strong>{`${pt('ies.eco.pkg_sec_media')} (${draft.mediaFiles.length}/8)`}</strong>
+                <strong>{`${pt('ies.eco.pkg_sec_media')} (${draft.mediaFiles.length}/${MAX_PACKAGE_MEDIA_FILES})`}</strong>
                 <div>
                   <input
                     ref={mediaInputRef}

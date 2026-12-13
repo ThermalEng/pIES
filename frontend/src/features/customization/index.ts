@@ -44,8 +44,10 @@ export {
 } from './mappers'
 
 export {
+  MAX_PACKAGE_MEDIA_FILES,
   buildDevicePackageZip,
   createEmptyDevicePackageDraft,
+  derivePublicPublisherFromDeviceId,
   extractDeviceIdentityFromYaml,
   inferMediaType,
   normalizeAssetPath,

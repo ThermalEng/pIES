@@ -56,6 +56,8 @@ export interface CsvEntrySummary {
   previewLines: string[]
 }
 
+export const MAX_PACKAGE_MEDIA_FILES = 10
+
 const DEFAULT_COMPAT_PIES = '>=1.9.0,<2.0.0'
 
 const MEDIA_MIME_BY_EXT: Record<string, string> = {
@@ -73,23 +75,41 @@ export function inferMediaType(path: string): string {
   return MEDIA_MIME_BY_EXT[clean.slice(dot)] ?? 'application/octet-stream'
 }
 
+export function derivePublicPublisherFromDeviceId(deviceId: string): string {
+  const parts = deviceId.trim().split('.')
+  if (parts.length === 3 && parts[0] && parts[0] !== 'user') {
+    return parts[0]
+  }
+  return ''
+}
+
 export function sanitizeArchiveFilename(rawName: string): string {
-  const base = rawName.split(/[/\\]/).pop() ?? 'file'
-  const cleaned = base.trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+/, '')
-  return cleaned || 'file'
+  const base = (rawName.split(/[/\\]/).pop() ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[<>:"|?*]/g, '_')
+    .trim()
+  if (!base || base === '.' || base === '..') return 'file'
+  return base
+}
+
+function normalizePackageSubpath(nameOrPath: string, rootPrefix: 'data/' | 'assets/'): string {
+  const normalized = nameOrPath.replace(/\\/g, '/').trim().replace(/^\/+/, '')
+  const rel = normalized.startsWith(rootPrefix) ? normalized.slice(rootPrefix.length) : normalized
+  const rawSegments = rel
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..')
+  const safeSegments = (rawSegments.length > 0 ? rawSegments : ['file']).map(sanitizeArchiveFilename)
+  return `${rootPrefix}${safeSegments.join('/')}`
 }
 
 export function normalizeDataPath(nameOrPath: string): string {
-  const clean = nameOrPath.trim().replace(/^\/+/, '')
-  const rawBase = clean.startsWith('data/') ? clean.slice(5) : clean
-  const base = sanitizeArchiveFilename(rawBase)
-  return `data/${base.toLowerCase().endsWith('.csv') ? base : `${base}.csv`}`
+  const joined = normalizePackageSubpath(nameOrPath, 'data/')
+  return joined.toLowerCase().endsWith('.csv') ? joined : `${joined}.csv`
 }
 
 export function normalizeAssetPath(nameOrPath: string): string {
-  const clean = nameOrPath.trim().replace(/^\/+/, '')
-  const rawBase = clean.startsWith('assets/') ? clean.slice(7) : clean
-  return `assets/${sanitizeArchiveFilename(rawBase)}`
+  return normalizePackageSubpath(nameOrPath, 'assets/')
 }
 
 export function extractDeviceIdentityFromYaml(yamlText: string): {
@@ -121,9 +141,7 @@ export function extractDeviceIdentityFromYaml(yamlText: string): {
 
 export function createEmptyDevicePackageDraft(initialYaml: string): DevicePackageDraft {
   const { deviceId } = extractDeviceIdentityFromYaml(initialYaml)
-  const parts = deviceId.split('.')
-  const inferredPub =
-    parts.length === 3 && parts[0] !== 'user' && parts[0] !== 'ies' ? parts[0] : ''
+  const inferredPub = derivePublicPublisherFromDeviceId(deviceId)
   return {
     yamlText: initialYaml,
     meta: {
@@ -366,10 +384,9 @@ export function buildDevicePackageZip(draft: DevicePackageDraft): {
   if (draft.meta.compatibilityPies.trim()) {
     metaObj.compatibility = { pies: draft.meta.compatibilityPies.trim() }
   }
-  const parts = resolvedId.split('.')
-  if (!resolvedId.startsWith('user.')) {
-    const pub = draft.meta.publisher.trim() || (parts.length === 3 ? parts[0]! : '')
-    if (pub) metaObj.publisher = pub
+  const derivedPub = derivePublicPublisherFromDeviceId(resolvedId)
+  if (derivedPub) {
+    metaObj.publisher = derivedPub
   }
 
   const entries = new Map<string, Uint8Array>()
@@ -438,9 +455,7 @@ export async function readDevicePackageZip(
     typeof compatObj.pies === 'string' && compatObj.pies.trim()
       ? compatObj.pies.trim()
       : DEFAULT_COMPAT_PIES
-  const parts = deviceId.split('.')
-  const inferredPub =
-    parts.length === 3 && parts[0] !== 'user' && parts[0] !== 'ies' ? parts[0]! : ''
+  const inferredPub = derivePublicPublisherFromDeviceId(deviceId)
 
   const dataFiles: DevicePackageDataFile[] = []
   const mediaFiles: DevicePackageMediaFile[] = []
@@ -463,10 +478,7 @@ export async function readDevicePackageZip(
       revision: revNum,
       description: typeof metaRaw.description === 'string' ? metaRaw.description : '',
       license: typeof metaRaw.license === 'string' && metaRaw.license.trim() ? metaRaw.license.trim() : 'MPL-2.0',
-      publisher:
-        typeof metaRaw.publisher === 'string' && metaRaw.publisher.trim()
-          ? metaRaw.publisher.trim()
-          : inferredPub,
+      publisher: inferredPub,
       compatibilityPies: compatPies,
     },
     docs: {

@@ -293,7 +293,7 @@ export default function AdminEcosystemPage() {
                   <TD align="right" className="ies-col-nowrap">
                     <div className="ies-table__actions">
                       <Link
-                        to={`/custom/artifacts/${art.kind}/${encodeURIComponent(art.stable_id)}?from=admin`}
+                        to={`/custom/artifacts/${art.kind}/${encodeURIComponent(art.stable_id)}?from=admin&local_id=${art.id}`}
                         className="ies-btn ies-btn--ghost ies-btn--sm"
                         data-testid="admin-artifact-detail-link"
                       >
@@ -375,7 +375,7 @@ export default function AdminEcosystemPage() {
                     <TD align="right" className="ies-col-nowrap">
                       <div className="ies-table__actions">
                         <Link
-                          to={`/custom/artifacts/${art.kind}/${encodeURIComponent(art.stable_id)}?from=admin`}
+                          to={`/custom/artifacts/${art.kind}/${encodeURIComponent(art.stable_id)}?from=admin&local_id=${art.id}`}
                           className="ies-btn ies-btn--ghost ies-btn--sm"
                           data-testid="admin-catalog-detail-link"
                         >
