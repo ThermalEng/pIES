@@ -719,6 +719,47 @@ def test_demo_heat_pump_edit_reaches_frozen_stage_request(client: TestClient, db
         assert (model_cop["value"], model_cop["unit"]) == (expected_cop, "1")
 
 
+@pytest.mark.parametrize(
+    ("approval", "install"),
+    [("pending", "pending"), ("rejected", "disabled"), ("approved", "disabled")],
+)
+def test_import_seed_requires_approved_ready_without_blocking_admin_download(
+    client: TestClient, db: Session, approval: str, install: str
+) -> None:
+    admin = make_user(db, "seed_admin", role="admin")
+    owner = make_user(db, "seed_owner", role="engineer")
+    headers = login_headers(client, owner)
+    pid = _create_project(client, headers, "Seed approval")
+    artifact = ecosystem_app.import_device_model_case(
+        db, owner, zip_bytes=_pack_custom_device_zip(stable_id="acme.device.seed_gate")
+    )
+    aid = artifact["id"]
+    if approval == "rejected":
+        ecosystem_app.reject_artifact_case(db, admin, aid)
+    elif approval == "approved":
+        ecosystem_app.approve_artifact_case(db, admin, aid)
+        ecosystem_app.uninstall_artifact_image_case(db, admin, aid)
+
+    datasets = f"/api/projects/{pid}/datasets"
+    path = "data/grid_seed.csv"
+    with TestClient(client.app, raise_server_exceptions=False) as err_client:
+        response = err_client.post(
+            f"{datasets}/import-seed", headers=headers, json={"artifact_id": aid, "seed_path": path}
+        )
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "ECO-CONFLICT-001"
+    assert error["params"]["approval_status"] == approval
+    assert error["params"]["install_status"] == install
+    assert client.get(datasets, headers=headers).json()["datasets"] == []
+
+    download = client.get(
+        f"/api/ecosystem/device-models/{aid}/seed-data/{path}", headers=login_headers(client, admin)
+    )
+    assert download.status_code == 200
+    assert b"# dataset_id: v190_seed_load" in download.content
+
+
 def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     client: TestClient, db: Session
 ) -> None:
