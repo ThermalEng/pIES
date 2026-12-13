@@ -125,23 +125,19 @@ def _h(client: TestClient, user) -> dict[str, str]:
 
 def _prepare_project(client: TestClient, db: Session, owner, name: str = "绑定测试项目") -> int:
     """准备可提交计算任务的项目(与 test_tasks_api 同构: 财务/设备/规划/显式计算声明/装配节/固化版本)。"""
-    from test_tasks_api import (  # noqa: E402
-        _bind_and_freeze,
-        _create_project,
-        _declare_assembly_sections,
-        _declare_device_and_planning,
-        _declare_finance,
-        _set_explicit_calc,
+    from task_testkit import (  # noqa: E402
+        bind_and_freeze,
+        create_project,
+        declare_device_and_planning,
+        declare_finance,
+        set_explicit_calc,
     )
 
-    pid = _create_project(client, owner, name)
-    _declare_finance(db, owner, pid)
-    device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
-    revision = _set_explicit_calc(client, pid, owner, revision)
-    revision = _declare_assembly_sections(
-        client, pid, owner, revision, {device_ref: {"type": "none"}}
-    )
-    _bind_and_freeze(client, pid, owner, None, revision=revision)
+    pid = create_project(client, owner, name)
+    declare_finance(db, owner, pid)
+    _, revision = declare_device_and_planning(client, db, owner, pid)
+    revision = set_explicit_calc(client, pid, owner, revision)
+    bind_and_freeze(client, pid, owner, None, revision=revision)
     return pid
 
 
@@ -404,7 +400,6 @@ def test_report_task_rejected(client: TestClient, db: Session) -> None:
 
 
 #: 负荷项目装配实例引用(与装配 slug 规则一致, 均为合法本地 id)。
-_LOAD_INSTANCES = ("grid1", "load1")
 
 
 def _prepare_load_project(
@@ -416,16 +411,15 @@ def _prepare_load_project(
     demands 并入负荷 params(如 {"electricity_demand": 100.0}，或接收真实 dataset_version_id
     的可调用对象); finance_binding 全覆盖三实例(none), tariff 空声明。
     """
-    from test_tasks_api import (  # noqa: E402
-        _bind_and_freeze,
-        _create_project,
-        _declare_assembly_sections,
-        _declare_device_and_planning,
-        _declare_finance,
-        _set_explicit_calc,
+    from task_testkit import (  # noqa: E402
+        bind_and_freeze,
+        create_project,
+        declare_device_and_planning,
+        declare_finance,
+        set_explicit_calc,
     )
 
-    pid = _create_project(client, owner, name)
+    pid = create_project(client, owner, name)
     if callable(demands):
         ds_resp = client.post(
             f"/api/projects/{pid}/datasets",
@@ -442,8 +436,8 @@ def _prepare_load_project(
         resolved_demands = demands(ver_resp.json()["dataset_version"]["id"])
     else:
         resolved_demands = demands
-    _declare_finance(db, owner, pid)
-    device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
+    declare_finance(db, owner, pid)
+    _, revision = declare_device_and_planning(client, db, owner, pid)
     commands = [
         {
             "id": "m-grid1", "unit": "model", "type": "model.upsert_device",
@@ -477,11 +471,8 @@ def _prepare_load_project(
     )
     assert resp.status_code == 200, resp.text
     revision = resp.json()["revision"]
-    revision = _set_explicit_calc(client, pid, owner, revision)
-    instances = {device_ref: {"type": "none"}}
-    instances.update({inst: {"type": "none"} for inst in _LOAD_INSTANCES})
-    revision = _declare_assembly_sections(client, pid, owner, revision, instances)
-    _bind_and_freeze(client, pid, owner, None, revision=revision)
+    revision = set_explicit_calc(client, pid, owner, revision)
+    bind_and_freeze(client, pid, owner, None, revision=revision)
     return pid
 
 
@@ -652,9 +643,9 @@ def test_changed_inputs_with_new_key_yield_new_task_and_snapshot(
         headers=_h(client, owner),
     )
     assert resp.status_code == 200, resp.text
-    from test_tasks_api import _bind_and_freeze  # noqa: E402
+    from task_testkit import bind_and_freeze  # noqa: E402
 
-    _bind_and_freeze(client, pid, owner, None, revision=resp.json()["revision"])
+    bind_and_freeze(client, pid, owner, None, revision=resp.json()["revision"])
     status, second = _submit(client, pid, owner, {"config_revision": rev}, key="evo-2")
     assert status == 201, second
     assert second["task"]["id"] != first["task"]["id"]

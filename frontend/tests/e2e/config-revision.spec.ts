@@ -11,7 +11,9 @@
 import { test, expect } from '@playwright/test'
 import type { APIRequestContext, Page, BrowserContext } from '@playwright/test'
 import { createSession, attachTab, uniqueName, strongPassword } from './fixtures'
-import { buildMinimalModel, createEngineer, loginToken, requestJson, seedAssembly } from './setup/api'
+import { buildMinimalModel } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { seedAssembly } from './setup/assembly'
 
 
 const SAVE_BTN = /保存计算配置|Save calculation config/i

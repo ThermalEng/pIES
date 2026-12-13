@@ -16,7 +16,8 @@ import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 
 /** 记录任务创建 POST（POST /projects/{id}/tasks，排除 /cancel 与 GET；附请求正文供冻结断言）。 */
 function watchTaskCreates(page: Page): Array<{ url: string; body: unknown }> {

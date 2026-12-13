@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { cloneAndConfigureDevices } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
 
 test.describe('系统建模画布：选中设备卡片强调相连连线', () => {
   test('选中卡片时相连连线加粗发光流动、无关连线淡化，切换与取消选择状态同步', async ({ browser }) => {

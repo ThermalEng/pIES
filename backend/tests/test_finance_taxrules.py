@@ -2,7 +2,7 @@
 
 全部经生产 API（FinanceProfile.from_dict / FinanceOverrides.from_dict /
 merge_effective / effective_to_yaml / effective_from_yaml），不用
-yaml.safe_load 自检代替。预期独立手算。纯函数契约测试，无数据库/HTTP。
+yaml.safe_load 自检代替。只核对声明、合并和依赖约束。纯函数契约测试，无数据库/HTTP。
 """
 
 from __future__ import annotations
@@ -378,6 +378,14 @@ def test_surtax_base_xor_and_same_period_dag_cycle_check() -> None:
     with pytest.raises(FinanceTripletError, match="循环引用"):
         FinanceProfile.from_dict(cit_cycle)
 
+    # 有效配置也有独立的公开文件入口，复用同一份循环关系。
+    profile = FinanceProfile.from_dict(_base_profile())
+    overrides = FinanceOverrides.from_dict(_base_overrides(profile), profile=profile)
+    effective = merge_effective(profile, overrides).to_dict()
+    effective["surtaxes"]["cit_feedback"] = cit_cycle["surtaxes"]["cit_feedback"]
+    with pytest.raises(FinanceTripletError, match="循环引用"):
+        EffectiveFinanceConfig.from_dict(effective)
+
     # 跨期滞后(payment_lag > 0) paid 引用不形成同期间环
     lagged = _base_profile()
     lagged["surtaxes"]["lagged_a"] = {
@@ -648,7 +656,7 @@ def test_manual_examples_parse_and_merge(rel_path: str) -> None:
     overrides = FinanceOverrides.from_dict(overrides_doc, profile=profile)
     effective = merge_effective(profile, overrides)
 
-    assert profile.profile_id == "cn-general-industrial"
+    assert effective.profile_id == profile.profile_id == "cn-general-industrial"
     assert profile.currency == "CNY"
     assert profile.price_basis == "tax_inclusive"
     assert set(profile.credit_pools) == {"main_pool"}

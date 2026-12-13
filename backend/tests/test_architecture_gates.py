@@ -312,11 +312,6 @@ def test_gate_db_connection_detection(tmp_path):
 # 含 __init__.py 的顶层包目录去掉 _NON_OWNER_DIRS)。历史上的 TABLE_OWNERS
 # 手工清单已删除, 不得恢复第二份表清单。
 
-#: 稳定允许项: 跨域表访问必须为零。无业务表的共享列基元(bigint_pk/
-#: 正则等)经 iesplan.db 基础设施复用, 不构成跨域业务访问, 故不计入;
-#: 允许集保持为空, 任何新增跨域表访问都会使门禁 8 失败。
-ALLOWED_SHARED_PRIMITIVE_IMPORTS: set[tuple[str, str]] = set()
-
 #: 门禁 8 扫描范围: 各表所有者域的 persistence.py/tables.py。
 #: 非表所有者(application/api/worker/migrations 等)由其他门禁覆盖;
 #: db.py 只提供声明基元与建表入口, 不集中注册领域 metadata, 不参评。
@@ -422,13 +417,36 @@ def test_worker_no_direct_domain_services():
     assert not detected, f"Worker 直接依赖 services(须经 application.worker 边界): {sorted(detected)}"
 
 
-def test_table_ownership_no_new_cross_imports():
-    """架构门禁: 跨表 ORM 访问只允许稳定允许项(见 ALLOWED_SHARED_PRIMITIVE_IMPORTS)。"""
+def test_table_ownership_no_cross_domain_imports():
+    """架构门禁: 各领域只能直接访问自己的表。"""
     detected = _find_cross_model_imports()
-    assert detected == ALLOWED_SHARED_PRIMITIVE_IMPORTS, (
-        f"跨表 ORM 访问变化(新增: {sorted(detected - ALLOWED_SHARED_PRIMITIVE_IMPORTS)}, "
-        f"缺失: {sorted(ALLOWED_SHARED_PRIMITIVE_IMPORTS - detected)})"
+    assert not detected, f"跨域 ORM 访问: {sorted(detected)}"
+
+
+def test_gate_detects_cross_domain_tables_and_allows_shared_primitives(tmp_path: Path):
+    """用独立样例检验扫描器。"""
+    pkg = tmp_path / "iesplan"
+    for name in ("tasks", "audit"):
+        domain = pkg / name
+        domain.mkdir(parents=True)
+        (domain / "__init__.py").touch()
+        (domain / "tables.py").touch()
+
+    persistence = pkg / "tasks" / "persistence.py"
+    persistence.write_text(
+        "from iesplan.db import bigint_pk\nfrom iesplan.tasks.tables import tasks\n",
+        encoding="utf-8",
     )
+    assert not _find_cross_model_imports(pkg)
+
+    (pkg / "tasks" / "tables.py").write_text(
+        "import iesplan.audit.persistence\nfrom iesplan.audit.tables import events\n",
+        encoding="utf-8",
+    )
+    assert _find_cross_model_imports(pkg) == {
+        ("iesplan.tasks.tables", "iesplan.audit.persistence"),
+        ("iesplan.tasks.tables", "iesplan.audit.tables"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -781,15 +799,6 @@ def test_worker_no_compute_penetration():
     """
     detected = _iter_domain_imports(_WORKER_DIR, _COMPUTE_PACKAGES)
     assert not detected, f"Worker 计算穿透: {sorted(detected)}"
-
-
-def test_stable_allowed_items_still_present():
-    """架构门禁 17: 稳定允许项必须仍被对应扫描器命中(消失即失败)。"""
-    detected = _find_cross_model_imports()
-    assert ALLOWED_SHARED_PRIMITIVE_IMPORTS <= detected, (
-        f"稳定允许项已消失(须同步更新 ALLOWED_SHARED_PRIMITIVE_IMPORTS): "
-        f"{sorted(ALLOWED_SHARED_PRIMITIVE_IMPORTS - detected)}"
-    )
 
 
 def _is_application_impl_module_import(

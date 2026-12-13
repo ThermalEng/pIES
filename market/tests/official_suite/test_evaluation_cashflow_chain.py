@@ -17,7 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest  # type: ignore[import-untyped]
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from device_testkit import make_draft_device  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -36,18 +36,18 @@ from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from task_testkit import (  # noqa: E402
+    bind_and_freeze,
+    declare_finance,
+    set_explicit_calc,
+    submit_task,
+)
 from test_full_horizon_solve import (  # noqa: E402
     _craft_full_version,
     _craft_series_version,
     _create_dated_project,
     _full_csv,
     _heat_demand_csv,
-)
-from test_tasks_api import (  # noqa: E402
-    _bind_and_freeze,
-    _h,
-    _set_explicit_calc,
-    _submit_task,
 )
 from worker_testkit import claim_for_direct_run  # noqa: E402
 
@@ -173,11 +173,10 @@ def _prepare_t2_project(
     ``with_existing_hp`` 另加一台存量热泵 hp_old(existing 无建设/运维费),
     按 1.8.0 严格二分不计沉没建设及固定 O&M。"""
     from iesplan.application import configuration as config_cases  # noqa: E402
-    from test_tasks_api import _declare_finance  # noqa: E402
 
     pid = _create_dated_project(client, user, "T2 现金流测试项目", start_year)
     if profile is None:
-        _declare_finance(db, user, pid)
+        declare_finance(db, user, pid)
     else:
         config_cases.register_finance_profile(db, dict(profile), user.id)
         config_cases.set_project_finance_profile(db, pid, profile["profile"]["id"], user.id)
@@ -189,7 +188,7 @@ def _prepare_t2_project(
         )
         if with_heat_load else None
     )
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     commands = [
         {
             "id": "fixture-declare-grid",
@@ -320,12 +319,12 @@ def _prepare_t2_project(
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": view["draft"]["revision"], "commands": commands},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = _set_explicit_calc(client, pid, user, resp.json()["revision"])
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, resp.json()["revision"])
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -350,7 +349,7 @@ def _solve(client, db, engine, plane, pid, user, evaluation, key, expected_revis
         body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}}]),
         expected_revision=expected_revision,
     )
-    status, body = _submit_task(
+    status, body = submit_task(
         client,
         pid,
         user,
@@ -613,7 +612,7 @@ class TestT2CashflowChain:
                 "schedule": {"2": {"value": "40", "unit": "CNY/kW"}},
             },
         ])
-        view = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+        view = client.get(f"/api/projects/{pid}", headers=login_headers(client, owner))
         assert view.status_code == 200, view.text
         upd = client.put(
             f"/api/projects/{pid}/draft",
@@ -623,13 +622,13 @@ class TestT2CashflowChain:
                 "type": "model.upsert_device",
                 "payload": {"name": "hp1", "economics": hp_with_overhaul},
             }]},
-            headers=_h(client, owner),
+            headers=login_headers(client, owner),
         )
         assert upd.status_code == 200, upd.text
-        _bind_and_freeze(client, pid, owner, None, revision=upd.json()["revision"])
+        bind_and_freeze(client, pid, owner, None, revision=upd.json()["revision"])
 
         def change_current_draft_after_freeze():
-            view_now = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+            view_now = client.get(f"/api/projects/{pid}", headers=login_headers(client, owner))
             assert view_now.status_code == 200, view_now.text
             updated = client.put(
                 f"/api/projects/{pid}/draft",
@@ -639,7 +638,7 @@ class TestT2CashflowChain:
                     "type": "model.upsert_device",
                     "payload": {"name": "hp1", "economics": None},
                 }]},
-                headers=_h(client, owner),
+                headers=login_headers(client, owner),
             )
             assert updated.status_code == 200, updated.text
 
@@ -947,7 +946,7 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
 
     # Mutating current draft grid pricing to constant 99 CNY/kWh cannot alter
     # the historical computation's frozen snapshot, monthly map, or retained refs.
-    headers = _h(client, user)
+    headers = login_headers(client, user)
     view_now = client.get(f"/api/projects/{pid}", headers=headers)
     assert view_now.status_code == 200, view_now.text
     updated = client.put(
@@ -973,4 +972,3 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
     assert restored.values == frozen_old.values
     assert restored.source == frozen_old.source
     assert restored.source["months"]["2"] == feb_oid
-

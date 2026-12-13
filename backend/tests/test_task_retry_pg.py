@@ -1,105 +1,55 @@
-"""手动重试 PG 回归: 终态触发器放行授权重试, 其余终态迁出仍阻断。
+"""PostgreSQL 上的任务 HTTP 重试、冻结输入复用和尝试历史。
 
-默认跳过; 设置 IESPLAN_TEST_PG_URL(指向隔离 disposable PG)即运行。
-conftest 把默认引擎钉死在 sqlite, 本文件自建 PG 引擎。每个测试创建唯一
-测试专属 schema(固定前缀 + 随机后缀), 建表与真实生产触发器部署均经该
-schema 的 search_path 落入其中; 结束只删该专属 schema, 从不碰 public 或
-其他既有 schema。任务准备复用 test_tasks_api 的公开辅助, 不复制应用流程。
+设置 IESPLAN_TEST_PG_URL 启用。每个用例经独立 schema 建表，测试结束删除该 schema。
 """
 
 from __future__ import annotations
 
-import os
-import re
-import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
+from auth_helpers import login_headers, make_user
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from task_testkit import (
+    claim_task,
+    complete_task_record,
+    prepare_compute_project,
+    save_calculation_config,
+    submit_task,
+)
 
-PG_URL = os.environ.get("IESPLAN_TEST_PG_URL")
-
-pytestmark = pytest.mark.skipif(not PG_URL, reason="需 IESPLAN_TEST_PG_URL 指向隔离 PG 空库")
-
-#: 本文件专属 schema 前缀(避开 PG 保留的 pg_ 前缀)；每次测试生成唯一后缀，
-#: 清理只删该专属 schema。
-OWN_SCHEMA_PREFIX = "rt_retry_"
-
-
-def _owned_schema() -> str:
-    """生成本测试拥有的 schema 名(固定前缀 + 随机后缀，仅安全字符)。"""
-    name = f"{OWN_SCHEMA_PREFIX}{uuid.uuid4().hex[:8]}"
-    assert re.fullmatch(r"rt_retry_[0-9a-f]{8}", name) is not None
-    return name
-
-
-# 注册全部领域表(create_all 需要被引表; 与组合根加载范围一致)
-import test_tasks_api as T  # noqa: E402
-from auth_helpers import login_headers, make_user  # noqa: E402
-
-import iesplan.audit.persistence  # noqa: E402,F401
-import iesplan.configuration.persistence  # noqa: E402,F401
-import iesplan.dataset.persistence  # noqa: E402,F401
-import iesplan.identity.persistence  # noqa: E402,F401
-import iesplan.package.persistence  # noqa: E402,F401
-import iesplan.project.persistence  # noqa: E402,F401
-import iesplan.results.persistence  # noqa: E402,F401
-import iesplan.storage.persistence  # noqa: E402,F401
-from iesplan import tasks as tasks_domain  # noqa: E402
-from iesplan.api import projects as projects_api  # noqa: E402
-from iesplan.api import tasks as tasks_api  # noqa: E402
-from iesplan.api.config import config_router  # noqa: E402
-from iesplan.api.deps import get_request_db  # noqa: E402
-from iesplan.config import settings  # noqa: E402
-from iesplan.db import Base  # noqa: E402
-from iesplan.main import create_app  # noqa: E402
-from iesplan.tasks import queue  # noqa: E402
-from iesplan.tasks.persistence import CalcSnapshot  # noqa: E402
+from iesplan import tasks as tasks_domain
+from iesplan.api.deps import get_request_db
+from iesplan.application import worker as worker_app
+from iesplan.config import settings
+from iesplan.main import create_app
+from iesplan.tasks import queue
+from iesplan.tasks.persistence import CalcSnapshot
 
 
 @pytest.fixture()
-def pg_client(tmp_path: Path) -> Iterator[tuple[TestClient, Session]]:
-    """每测隔离 PG 客户端：创建唯一专属 schema 并经其 search_path 建表。
-
-    结束只删该专属 schema，从不碰 public 或其他既有 schema；依赖覆盖到同一
-    会话，对象存储指临时目录。
-    """
-    assert PG_URL and PG_URL.startswith("postgresql")
-    schema = _owned_schema()
-    eng = create_engine(str(PG_URL), connect_args={"options": f"-csearch_path={schema}"})
-    with eng.begin() as conn:
-        conn.execute(sa.text(f"CREATE SCHEMA {schema}"))
-    try:
-        Base.metadata.create_all(eng)
-        factory = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
-        db = factory()
-        settings.data_dir = tmp_path
-        queue.force_memory()
-        app = create_app()
-        app.include_router(projects_api.router)
-        app.include_router(tasks_api.router)
-        app.include_router(config_router)
+def pg_client(pg_engine: Engine, tmp_path: Path) -> Iterator[tuple[TestClient, Session]]:
+    """用当前用例独占的 PostgreSQL schema 处理真实 HTTP 请求。"""
+    factory = sessionmaker(bind=pg_engine, autoflush=False, expire_on_commit=False)
+    settings.data_dir = tmp_path
+    queue.force_memory()
+    app = create_app()
+    with factory() as db:
         app.dependency_overrides[get_request_db] = lambda: db
         with TestClient(app, raise_server_exceptions=False) as client:
             yield client, db
-        db.close()
-    finally:
-        # 只删本测试创建的专属 schema。
-        with eng.begin() as conn:
-            conn.execute(sa.text(f"DROP SCHEMA {schema} CASCADE"))
-        eng.dispose()
 
 
 def _submit(client: TestClient, db: Session, user, key: str) -> tuple[int, int, int, str]:
     """提交优化任务，返回(项目 id, 任务 id, 快照 id, 幂等键)。"""
-    pid = T._prepare_project(client, db, user)
-    rev = T._save_config(client, pid, user)
-    code, body = T._submit_task(client, pid, user, config={"config_revision": rev}, idempotency_key=key)
-    assert code in (200, 201), body
+    pid = prepare_compute_project(client, db, user)
+    rev = save_calculation_config(client, pid, user)
+    code, body = submit_task(client, pid, user, config={"config_revision": rev}, idempotency_key=key)
+    assert code == 201, body
     task = body["task"]
     return pid, task["id"], task["calc_snapshot_id"], task["idempotency_key"]
 
@@ -115,9 +65,8 @@ def test_retry_failed_task_pg(pg_client: tuple[TestClient, Session]) -> None:
     owner = make_user(db, "pg_rt_failed")
     headers = login_headers(client, owner)
     pid, task_id, snapshot_id, idem_key = _submit(client, db, owner, "pg-rt-failed")
-    T._claim(db, task_id)
-    T._fail_task(db, task_id)
-    db.commit()
+    claim = claim_task(db, task_id)
+    worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="测试执行失败")
     assert tasks_domain.get_task(db, task_id).status == "failed"
     frozen_before = tasks_domain.get_snapshot(db, snapshot_id)
     assert frozen_before is not None
@@ -138,11 +87,11 @@ def test_retry_failed_task_pg(pg_client: tuple[TestClient, Session]) -> None:
     assert frozen_after.dataset_version_ids == frozen_before.dataset_version_ids
     assert frozen_after.canonical_assembly_text == frozen_before.canonical_assembly_text
 
-    claim = T._claim(db, task_id, "pg-exec-2")
+    claim = claim_task(db, task_id, "pg-exec-2")
     assert claim.attempt_no == 2
     attempts = tasks_domain.list_attempts(db, task_id)
     assert [(a.attempt_no, a.status) for a in attempts] == [(1, "failed"), (2, "running")]
-    T._complete_task(db, task_id, outcome="restricted_results")
+    complete_task_record(db, task_id, outcome="restricted_results")
     db.commit()
     assert tasks_domain.get_task(db, task_id).business_outcome == "restricted_results"
     snapshots = db.execute(select(CalcSnapshot)).scalars().all()
@@ -167,18 +116,11 @@ def test_retry_terminal_states_pg(
     headers = login_headers(client, owner)
     pid, task_id, snapshot_id, idem_key = _submit(client, db, owner, f"pg-rt-{source}")
     if source == "timed_out":
-        # 超时落终态经权威迁移放置(生产尚无任务级超时写入器，迁移本身合法)；
-        # 尝试按约束记失败-超时，不伪造尝试状态枚举。
-        T._claim(db, task_id)
-        task = tasks_domain.get_task(db, task_id)
-        tasks_domain.check_transition(task, "timed_out")
-        T._finish_attempt(db, task, status="failed", stop_reason="timeout")
-        tasks_domain.set_task_status(db, task_id, "timed_out")
-        db.commit()
+        claim = claim_task(db, task_id)
+        worker_app.timeout_attempt(db, claim, message="测试执行超时")
     else:
         resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/cancel", headers=headers)
         assert resp.status_code == 200
-        db.commit()
     assert tasks_domain.get_task(db, task_id).status == source
 
     code, body = _retry(client, pid, task_id, headers)
@@ -187,5 +129,5 @@ def test_retry_terminal_states_pg(
     assert body["task"]["status"] == "queued"
     assert body["task"]["calc_snapshot_id"] == snapshot_id
     assert body["task"]["idempotency_key"] == idem_key
-    claim = T._claim(db, task_id, "pg-exec-2")
+    claim = claim_task(db, task_id, "pg-exec-2")
     assert claim.attempt_no == first_claim_no

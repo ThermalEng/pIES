@@ -8,7 +8,7 @@ import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext, Route } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 async function openVersions(page: Page, projectName: string): Promise<void> {
   await page.getByText(projectName).click({ timeout: 30_000 })

@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext, Route } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 interface Prepared {
   pid: number

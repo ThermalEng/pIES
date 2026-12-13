@@ -997,133 +997,123 @@ def test_ecosystem_api_endpoints_smoke(engine: Engine, db_factory: sessionmaker[
     assert r_forged_plg.status_code == 422
 
 
-@pytest.mark.skipif(
-    not os.environ.get("IESPLAN_TEST_PG_URL"),
-    reason="需 IESPLAN_TEST_PG_URL 指向隔离 PostgreSQL 空库",
-)
-def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: Path) -> None:
-    pg_url = os.environ["IESPLAN_TEST_PG_URL"]
-    pg_engine = create_engine(pg_url, pool_pre_ping=True)
-    try:
-        Base.metadata.create_all(pg_engine)
-        PgSession = sessionmaker(bind=pg_engine, autoflush=False, expire_on_commit=False)
-        with PgSession() as db:
-            from iesplan import storage as storage_domain
+def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: Path, pg_engine) -> None:
+    PgSession = sessionmaker(bind=pg_engine, autoflush=False, expire_on_commit=False)
+    with PgSession() as db:
+        from iesplan import storage as storage_domain
 
-            admin = make_user(db, f"pg_admin_{uuid.uuid4().hex[:6]}", role="admin")
-            member = make_user(db, f"pg_member_{uuid.uuid4().hex[:6]}", role="engineer")
-            proj = project_domain.create_project(
-                db,
-                owner_id=member.id,
-                created_by=member.id,
-                baseline_start_year=2025,
-                name="PG Upgrade Proj",
-            )
-            ver_obj = storage_domain.put_object(
-                db, b"{}", "application/json", "project_version"
-            )
-            ver = project_domain.create_version(
-                db,
-                project_id=proj.id,
-                name="v1",
-                reason="test",
-                content_object_id=ver_obj.id,
-                created_by=member.id,
-            )
-            db.commit()
-
-        # Verify migration idempotency and single active unique constraint on PostgreSQL
-        apply_migrations(pg_engine)
-        apply_migrations(pg_engine)
-
-        insp = sa.inspect(pg_engine)
-        cols = {col["name"] for col in insp.get_columns("local_artifacts")}
-        assert "sha256" not in cols
-        assert {"kind", "stable_id", "version", "install_status", "approval_status"} <= cols
-        uqs = {
-            uq["name"]: list(uq["column_names"])
-            for uq in insp.get_unique_constraints("local_artifacts")
-        }
-        assert uqs.get("uq_local_artifacts_identity") == ["kind", "stable_id"]
-
-        storage_service._blob_store = FileSystemBlobStore()
-        transport = _FakeJobRunnerTransport(
-            stage_root=tmp_path / "pg_stages", plugin_source_root=tmp_path / "pg_builds"
+        admin = make_user(db, f"pg_admin_{uuid.uuid4().hex[:6]}", role="admin")
+        member = make_user(db, f"pg_member_{uuid.uuid4().hex[:6]}", role="engineer")
+        proj = project_domain.create_project(
+            db,
+            owner_id=member.id,
+            created_by=member.id,
+            baseline_start_year=2025,
+            name="PG Upgrade Proj",
         )
-        jr_client = transport.make_client()
-        plugin_id = f"acme.algorithm.pgupg_{uuid.uuid4().hex[:6]}"
+        ver_obj = storage_domain.put_object(
+            db, b"{}", "application/json", "project_version"
+        )
+        ver = project_domain.create_version(
+            db,
+            project_id=proj.id,
+            name="v1",
+            reason="test",
+            content_object_id=ver_obj.id,
+            created_by=member.id,
+        )
+        db.commit()
 
-        with PgSession() as db:
-            zip_v1 = _build_plugin_zip_bytes(plugin_id=plugin_id, version="1.0.0")
-            art = ecosystem_app.upload_plugin_zip_case(
-                db,
-                admin,
-                zip_bytes=zip_v1,
-                job_runner_client=jr_client,
-                session_factory=PgSession,
-                plugin_source_root=tmp_path / "pg_builds",
-                stage_root=tmp_path / "pg_stages",
-            )
-            ecosystem_app.install_artifact_for_user_case(db, member, art["id"], enabled=True)
+    # Verify migration idempotency and single active unique constraint on PostgreSQL
+    apply_migrations(pg_engine)
+    apply_migrations(pg_engine)
 
-            calc_cfg = {
-                "algorithm": art["ref"],
-                "generator": None,
-                "solver": None,
-                "predictions": [],
-                "evaluators": [],
-            }
-            ecosystem_app.verify_submission_ecosystem_artifacts(
-                db, user_id=member.id, calc_config=calc_cfg
-            )
-            snap = tasks_domain.create_snapshot(
-                db,
-                project_version_id=ver.id,
-                dataset_version_ids=[],
-                calc_config_snapshot=calc_cfg,
-                random_seed=7,
-                created_by=member.id,
-                schema_version="1.0.0",
-                result_adapter="",
-                executor="",
-                device_models={},
-                evaluation={"operation_years": 1},
-            )
-            tasks_domain.create_task(
-                db,
-                project_id=proj.id,
-                type="calc",
-                requested_by=member.id,
-                idempotency_key=f"pg-upg-{uuid.uuid4().hex[:6]}",
-                calc_snapshot_id=snap.id,
-            )
-            db.commit()
+    insp = sa.inspect(pg_engine)
+    cols = {col["name"] for col in insp.get_columns("local_artifacts")}
+    assert "sha256" not in cols
+    assert {"kind", "stable_id", "version", "install_status", "approval_status"} <= cols
+    uqs = {
+        uq["name"]: list(uq["column_names"])
+        for uq in insp.get_unique_constraints("local_artifacts")
+    }
+    assert uqs.get("uq_local_artifacts_identity") == ["kind", "stable_id"]
 
-            zip_v2 = _build_plugin_zip_bytes(plugin_id=plugin_id, version="2.0.0")
-            upgraded = ecosystem_app.upload_plugin_zip_case(
-                db,
-                admin,
-                zip_bytes=zip_v2,
-                job_runner_client=jr_client,
-                session_factory=PgSession,
-                plugin_source_root=tmp_path / "pg_builds",
-                stage_root=tmp_path / "pg_stages",
-            )
-            assert upgraded["id"] == art["id"]
-            assert upgraded["version"] == "2.0.0"
-            assert any(c.get("version") == "1.0.0" for c in transport.delete_calls)
-            all_rows = [
-                r
-                for r in ecosystem_domain.list_artifacts(db, kind="algorithm")
-                if r.stable_id == plugin_id
-            ]
-            assert len(all_rows) == 1
-            installs = ecosystem_domain.list_member_installs(db, user_id=member.id, kind="algorithm")
-            matched_inst = [inst for inst in installs if inst.stable_id == plugin_id]
-            assert len(matched_inst) == 1
-            assert matched_inst[0].version == "2.0.0"
-    finally:
-        pg_engine.dispose()
+    storage_service._blob_store = FileSystemBlobStore()
+    transport = _FakeJobRunnerTransport(
+        stage_root=tmp_path / "pg_stages", plugin_source_root=tmp_path / "pg_builds"
+    )
+    jr_client = transport.make_client()
+    plugin_id = f"acme.algorithm.pgupg_{uuid.uuid4().hex[:6]}"
+
+    with PgSession() as db:
+        zip_v1 = _build_plugin_zip_bytes(plugin_id=plugin_id, version="1.0.0")
+        art = ecosystem_app.upload_plugin_zip_case(
+            db,
+            admin,
+            zip_bytes=zip_v1,
+            job_runner_client=jr_client,
+            session_factory=PgSession,
+            plugin_source_root=tmp_path / "pg_builds",
+            stage_root=tmp_path / "pg_stages",
+        )
+        ecosystem_app.install_artifact_for_user_case(db, member, art["id"], enabled=True)
+
+        calc_cfg = {
+            "algorithm": art["ref"],
+            "generator": None,
+            "solver": None,
+            "predictions": [],
+            "evaluators": [],
+        }
+        ecosystem_app.verify_submission_ecosystem_artifacts(
+            db, user_id=member.id, calc_config=calc_cfg
+        )
+        snap = tasks_domain.create_snapshot(
+            db,
+            project_version_id=ver.id,
+            dataset_version_ids=[],
+            calc_config_snapshot=calc_cfg,
+            random_seed=7,
+            created_by=member.id,
+            schema_version="1.0.0",
+            result_adapter="",
+            executor="",
+            device_models={},
+            evaluation={"operation_years": 1},
+        )
+        tasks_domain.create_task(
+            db,
+            project_id=proj.id,
+            type="calc",
+            requested_by=member.id,
+            idempotency_key=f"pg-upg-{uuid.uuid4().hex[:6]}",
+            calc_snapshot_id=snap.id,
+        )
+        db.commit()
+
+        zip_v2 = _build_plugin_zip_bytes(plugin_id=plugin_id, version="2.0.0")
+        upgraded = ecosystem_app.upload_plugin_zip_case(
+            db,
+            admin,
+            zip_bytes=zip_v2,
+            job_runner_client=jr_client,
+            session_factory=PgSession,
+            plugin_source_root=tmp_path / "pg_builds",
+            stage_root=tmp_path / "pg_stages",
+        )
+        assert upgraded["id"] == art["id"]
+        assert upgraded["version"] == "2.0.0"
+        assert any(c.get("version") == "1.0.0" for c in transport.delete_calls)
+        all_rows = [
+            r
+            for r in ecosystem_domain.list_artifacts(db, kind="algorithm")
+            if r.stable_id == plugin_id
+        ]
+        assert len(all_rows) == 1
+        installs = ecosystem_domain.list_member_installs(db, user_id=member.id, kind="algorithm")
+        matched_inst = [inst for inst in installs if inst.stable_id == plugin_id]
+        assert len(matched_inst) == 1
+        assert matched_inst[0].version == "2.0.0"
 
 
 def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
@@ -1763,4 +1753,3 @@ def test_default_ecosystem_urls_and_backfill_migration(db: Session) -> None:
     preserved = ecosystem_domain.get_settings(db)
     assert preserved.market_index_url is None
     assert preserved.submission_gateway_url is None
-

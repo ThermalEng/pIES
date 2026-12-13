@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { APP_URL } from './fixtures/env'
-import { buildMinimalModel, createEngineer, createProject, loginToken } from './setup/api'
+import { buildMinimalModel } from './setup/devices'
+import { createEngineer, createProject, loginToken } from './setup/api'
 
 const themeButton = (page: Page) => page.getByRole('button', { name: /^(深色模式|Dark mode)$/ })
 

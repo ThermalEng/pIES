@@ -11,8 +11,10 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { APIRequestContext, Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { adminToken, cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { adminToken, createEngineer, loginToken, requestJson } from './setup/api'
+import { cloneAndConfigureDevices } from './setup/devices'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
 

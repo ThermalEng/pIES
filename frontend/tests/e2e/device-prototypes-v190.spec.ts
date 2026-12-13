@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 function crc32(buf: Buffer): number {
   let crc = 0xffffffff
@@ -327,6 +327,14 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await extItem.getByRole('button', { name: /克隆到画布|Clone to canvas/i }).click()
     expect((await cloneExtPut).status()).toBe(200)
 
+    // 为后续复制节点留出位置，卸载并重新打开后仍能直接点选外部原型。
+    const externalNode = page.locator('.react-flow__node', { hasText: 'V190 测试自定义负荷' })
+    await externalNode.hover()
+    const box = (await externalNode.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 180, { steps: 12 })
+    await page.mouse.up()
+
     // 2.2 选中电负荷节点 → 三选项卡检查（物理多列绑定、高级解锁、复制节点、另存原型）
     const loadNode = page.locator('.react-flow__node', { hasText: /电负荷|Electric Load/i }).first()
     await expect(loadNode).toBeVisible({ timeout: 10_000 })
@@ -477,6 +485,11 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${extArtifact.id}/uninstall`, undefined, engToken)
     await page.reload({ waitUntil: 'networkidle' })
     await expect(page.locator('.react-flow__node')).toHaveCount(4, { timeout: 15_000 })
+    const external = draftAfterCol.draft.content.model.devices.find(
+      (device: any) => device.source_prototype?.id === customProtoId,
+    )
+    await page.locator('.react-flow__node', { hasText: external.name }).click()
+    await expect(page.getByLabel('rated_power_kw (kW)', { exact: true })).toHaveValue('100')
 
     session.assertNoErrors()
     await context.close()
