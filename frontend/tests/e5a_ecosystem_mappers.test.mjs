@@ -3,6 +3,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { parse as parseYaml } from 'yaml'
 import { createRequire } from 'node:module'
 globalThis.require = createRequire(import.meta.url)
 
@@ -11,6 +12,7 @@ const {
   formatArtifactDiagnostics,
   mergeCatalogEntries,
   parseDeviceFormFromText,
+  patchDeviceFormInText,
   pickLocalizedDoc,
   resolveArtifactLifecycleStatus,
 } = await import('../src/features/customization/index.ts')
@@ -355,6 +357,38 @@ equations:
   assert.equal(reparsed.interfaces.length, 3)
   assert.equal(reparsed.interfaces[1].type, 'bidirectional')
   assert.equal(reparsed.interfaces[2].type, 'blind')
+}
+
+// 4a. Display defaults must not materialize on partial edits. Compare YAML values, not form strings.
+{
+  const source = `schema: ies.device-model
+schema_version: 1.0.0
+device:
+  id: acme.device.load
+  names: {zh-CN: 负荷, en-US: Load}
+  category: load
+properties:
+  code: {value: "001", unit: "1"}
+  flag: {value: "true", unit: "1"}
+  power: {value: 10, unit: kW, valid_range: {minimum: 0}}
+interfaces:
+  draw: {type: in, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: {property_ref: power}}}
+equations: {variables: {}, relations: []}
+`
+  const form = parseDeviceFormFromText(source)
+  assert.equal(form.tier, 'generic')
+  const renamed = patchDeviceFormInText(source, { nameZh: '新负荷' })
+  const expected = parseYaml(source)
+  expected.device.names['zh-CN'] = '新负荷'
+  assert.deepEqual(parseYaml(renamed), expected)
+  assert.equal(parseDeviceFormFromText(patchDeviceFormInText(renamed, { tier: 'specialized' })).tier, 'specialized')
+
+  const properties = form.properties.map(row => row.name === 'power' ? { ...row, value: '20' } : row)
+  expected.properties.power.value = 20
+  assert.deepEqual(parseYaml(patchDeviceFormInText(renamed, { properties })), expected)
+  const full = parseYaml(applyDeviceFormToText(source, { ...form, properties }))
+  assert.deepEqual(full.properties, expected.properties)
+  assert.deepEqual(full.interfaces, expected.interfaces)
 }
 
 // 5. formatArtifactDiagnostics
