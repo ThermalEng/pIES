@@ -245,10 +245,6 @@ export interface MarketIndexItemDto {
   local_artifact_id: number | null
   local_version: string | null
   update_available: boolean
-  category?: string | null
-  tier?: string | null
-  tags?: string[]
-  asset_origin?: string | null
   device_summary?: DeviceSummaryDto | null
 }
 

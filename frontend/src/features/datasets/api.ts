@@ -122,6 +122,18 @@ export async function createSampleDataset(
   return datasetVersionFromServer(body.dataset_version)
 }
 
+/** 从已登记设备原型包导入候选种子 CSV 到当前项目数据集。 */
+export async function importProjectSeedDataset(
+  projectId: number,
+  input: { artifact_id: number; seed_path: string },
+): Promise<DatasetVersion> {
+  const body = await request<DatasetUploadResponseDto>(`/projects/${projectId}/datasets/import-seed`, {
+    method: 'POST',
+    body: input,
+  })
+  return datasetVersionFromServer(body.dataset_version)
+}
+
 export interface DatasetProfileResponse {
   columns: string[]
   column?: string

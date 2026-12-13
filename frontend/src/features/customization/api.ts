@@ -294,27 +294,31 @@ export async function verifyMarketSubmitOtp(input: {
   })
 }
 
-/** 投稿网关第 3 步：上传制品并发起公共市场 PR。 */
+/** 投稿网关第 3 步：上传制品并发起公共市场 PR（打包与投稿解耦，仅传有效字段）。 */
 export async function submitMarketArtifact(input: {
   submission_token: string
   kind: ArtifactKindDto
-  artifact_id: string
-  version_or_revision: string
-  publisher: string
-  license: string
-  description: string
-  readme_markdown: string
   file: File
+  version_or_revision?: string
+  license?: string
+  description?: string
+  readme_markdown?: string
 }): Promise<MarketSubmitResponseDto> {
   const formData = new FormData()
   formData.append('submission_token', input.submission_token)
   formData.append('kind', input.kind)
-  formData.append('artifact_id', input.artifact_id)
-  formData.append('version_or_revision', input.version_or_revision)
-  formData.append('publisher', input.publisher)
-  formData.append('license', input.license)
-  formData.append('description', input.description)
-  formData.append('readme_markdown', input.readme_markdown)
+  if (input.version_or_revision?.trim()) {
+    formData.append('version_or_revision', input.version_or_revision.trim())
+  }
+  if (input.license?.trim()) {
+    formData.append('license', input.license.trim())
+  }
+  if (input.description?.trim()) {
+    formData.append('description', input.description.trim())
+  }
+  if (input.readme_markdown?.trim()) {
+    formData.append('readme_markdown', input.readme_markdown.trim())
+  }
   formData.append('file', input.file)
   return request<MarketSubmitResponseDto>('/ecosystem/market/submit', {
     method: 'POST',

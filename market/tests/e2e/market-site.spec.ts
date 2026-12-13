@@ -1,7 +1,7 @@
 // pIES-Market 纯静态目录页 Playwright E2E 验收:
 // - 消费 build_index 生成产物（./index.json, ies.market-index@1.0.0）
 // - 双种子制品（ies.device.solar_pv_sample + ies.evaluator.sample_carbon）渲染与双语切换
-// - 分类筛选与关键词搜索
+// - 设备分类二级筛选、规格与种子、画廊、双语文档与关键词搜索
 // - 详情弹窗展示 consumes/produces 与安全 textContent README 渲染
 // - 真实离线包下载字节 SHA-256 与页面展示 sha256 一致
 // - ./index.json 返回 500 时显式展示错误告警（不伪装为空列表）
@@ -24,6 +24,7 @@ const CONTENT_TYPES = {
   '.yaml': 'text/yaml; charset=utf-8',
   '.yml': 'text/yaml; charset=utf-8',
   '.zip': 'application/zip',
+  '.svg': 'image/svg+xml',
 }
 
 async function startStaticServer(rootDir) {
@@ -149,14 +150,9 @@ test.describe('pIES-Market static site', () => {
     if (Array.isArray(carbonEntry.produces) && carbonEntry.produces.length > 0) {
       await expect(page.locator('#modal-produces-list')).toContainText(carbonEntry.produces[0])
     }
-    if (carbonEntry.readme_url) {
-      const readmeRes = await page.request.get(`${baseUrl}/${carbonEntry.readme_url}`)
-      expect(readmeRes.ok()).toBe(true)
-      const rawReadme = await readmeRes.text()
-      await expect
-        .poll(() => page.locator('#modal-readme-body').textContent())
-        .toBe(rawReadme)
-    }
+    const readmeRes = await page.request.get(`${baseUrl}/${carbonEntry.readme_zh_url}`)
+    expect(readmeRes.ok()).toBe(true)
+    await expect.poll(() => page.locator('#modal-readme-body').textContent()).toBe(await readmeRes.text())
     await page.locator('#modal-close').click()
     await expect(modal).toBeHidden()
 
@@ -181,6 +177,44 @@ test.describe('pIES-Market static site', () => {
     await expect(solarCard.locator('[data-testid="maintainer-email"]')).toHaveCount(0)
 
     expect(errors).toEqual([])
+  })
+
+  test('filters devices by category and renders r3 specs, artwork and localized documents', async ({ page }) => {
+    await page.goto(baseUrl)
+    const index = await (await page.request.get(`${baseUrl}/index.json`)).json()
+    const pv = index.artifacts.find((a) => a.id === 'ies.device.solar_pv_sample' && a.revision === 3)
+    const card = page.locator(`.market-card[data-artifact-id="${pv.id}"]`).filter({
+      has: page.getByText('r3', { exact: true }),
+    })
+    await page.locator('.market-filter-btn[data-kind="device_model"]').click()
+    await page.locator('[data-category="storage"]').click()
+    await expect(page.locator('.market-card[data-artifact-id="ies.device.battery"]')).toBeVisible()
+    await expect(card).toBeHidden()
+    await page.locator('[data-category="generation"]').click()
+    await expect(card.getByTestId('card-device-summary')).toContainText('rated_capacity_kwp=100kWp')
+    await expect(card.locator('img')).toHaveAttribute('src', pv.media[0].url)
+
+    for (const lang of ['zh', 'en']) {
+      await page.locator(`#lang-${lang}`).click()
+      await card.locator('[data-action="details"]').click()
+      const summary = page.locator('#modal-device-summary')
+      await expect(summary).toContainText('data/typical_solar_1h.data.csv')
+      await expect(summary).toContainText('solar_irradiance(W/m2)')
+      const image = page.locator('#modal-media img')
+      await expect(image).toHaveAttribute('alt', pv.media[0].caption[lang === 'zh' ? 'zh_cn' : 'en_us'])
+      await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      for (const doc of ['readme', 'changelog']) {
+        if (doc === 'changelog') await page.locator('#modal-doc-tab-changelog').click()
+        await expect(page.locator(`#modal-doc-tab-${doc}`)).toHaveAttribute('aria-pressed', 'true')
+        const path = pv[lang === 'zh' ? `${doc}_zh_url` : `${doc}_url`]
+        const response = await page.request.get(`${baseUrl}/${path}`)
+        expect(response.ok()).toBe(true)
+        const body = page.locator('#modal-readme-body')
+        await expect.poll(() => body.textContent()).toBe(await response.text())
+        await expect(body.locator('*')).toHaveCount(0)
+      }
+      await page.locator('#modal-close').click()
+    }
   })
 
   test('renders clickable mailto link when maintainer_email is present', async ({ page }) => {

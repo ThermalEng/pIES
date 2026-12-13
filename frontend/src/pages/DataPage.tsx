@@ -5,12 +5,15 @@ import { readAndDecideHead } from './uploadHeadScan'
 
 import {
   downloadTemplate as downloadDatasetTemplate,
+  importProjectSeedDataset,
   listDatasets,
   listVersions,
   uploadDataset,
   createSampleDataset,
   datasetProfile,
 } from '../features/datasets'
+import { listEcosystemArtifacts } from '../features/customization'
+import type { LocalArtifactDto } from '../features/customization'
 import { downloadBlob } from '../shared/download'
 import { DiagnosticsList } from '../components/DiagnosticsList'
 import { useWorkbench } from './workbench'
@@ -134,6 +137,12 @@ const SOURCE_CATEGORY_LABELS: Record<string, [string, string]> = {
   mcp_upload: ['MCP 上传', 'MCP upload'],
   imported: ['项目包导入', 'Package import'],
   prototype_seed: ['设备原型示例 (prototype_seed)', 'Prototype seed'],
+}
+
+function isPrototypeSeedProvenance(provenance: Record<string, unknown> | null): boolean {
+  if (!provenance) return false
+  if (provenance.source_category === 'prototype_seed') return true
+  return typeof provenance.conversion_note === 'string' && provenance.conversion_note.startsWith('seed:')
 }
 
 function provenanceSummary(provenance: Record<string, unknown> | null, zh: boolean): string {
@@ -927,6 +936,10 @@ export function DataPage() {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [sampleOpen, setSampleOpen] = useState(false)
+  const [seedOpen, setSeedOpen] = useState(false)
+  const [seedDevices, setSeedDevices] = useState<LocalArtifactDto[]>([])
+  const [seedLoadErr, setSeedLoadErr] = useState<string | null>(null)
+  const [seedImportingKey, setSeedImportingKey] = useState<string | null>(null)
   const [versionsTarget, setVersionsTarget] = useState<Dataset | null>(null)
   const [previewTarget, setPreviewTarget] = useState<Dataset | null>(null)
   const [templateBusy, setTemplateBusy] = useState(false)
@@ -1053,6 +1066,29 @@ export function DataPage() {
           <Button variant="secondary" size="sm" icon="plus" onClick={() => setSampleOpen(true)}>
             {pt('ies.data.sample_generate')}
           </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setSeedOpen(true)
+              setSeedLoadErr(null)
+              void listEcosystemArtifacts({ kind: 'device_model' })
+                .then((list) =>
+                  setSeedDevices(
+                    list.filter(
+                      (a) =>
+                        a.approval_status === 'approved'
+                        && a.install_status === 'ready'
+                        && Array.isArray(a.metadata?.seed_datasets)
+                        && a.metadata.seed_datasets.length > 0,
+                    ),
+                  ),
+                )
+                .catch((err) => setSeedLoadErr(errorMessage(err)))
+            }}
+          >
+            {pt('ies.data.import_from_device')}
+          </Button>
           <Button variant="primary" size="md" icon="upload" onClick={() => setUploadOpen(true)}>
             {t('ies.data.upload')}
           </Button>
@@ -1115,7 +1151,14 @@ export function DataPage() {
                       <QualityBadge version={v} />
                     </TD>
                     <TD>
-                      <span>{provenanceSummary(v?.provenance ?? null, zh)}</span>
+                      <div className="ies-stack" style={{ gap: '4px' }}>
+                        {isPrototypeSeedProvenance(v?.provenance ?? null) ? (
+                          <div>
+                            <Badge label={pt('ies.data.seed_badge')} variant="warning" size="sm" />
+                          </div>
+                        ) : null}
+                        <span>{provenanceSummary(v?.provenance ?? null, zh)}</span>
+                      </div>
                     </TD>
                     <TD>{v?.license ?? '—'}</TD>
                     <TD>
@@ -1163,6 +1206,72 @@ export function DataPage() {
         <PreviewDialog key={previewTarget.id} dataset={previewTarget} versions={versions[previewTarget.id] ?? []}
           projectId={pid} onClose={() => setPreviewTarget(null)} />
       ) : null}
+
+      <Dialog
+        open={seedOpen}
+        onClose={() => setSeedOpen(false)}
+        title={pt('ies.data.import_from_device')}
+        size="md"
+      >
+        <div className="ies-stack">
+          {seedLoadErr ? <Alert variant="error" title={seedLoadErr} /> : null}
+          {seedDevices.length === 0 ? (
+            <EmptyState icon="info" title={zh ? '暂无包含示例数据的已就绪设备包' : 'No ready device packages with seed datasets'} />
+          ) : (
+            <div className="ies-stack--sm" style={{ maxHeight: '380px', overflowY: 'auto' }}>
+              {seedDevices.map((art) => {
+                const name = zh
+                  ? art.metadata?.names?.['zh-CN'] || art.stable_id
+                  : art.metadata?.names?.['en-US'] || art.stable_id
+                const seeds = art.metadata?.seed_datasets ?? []
+                return (
+                  <div key={art.id} className="ies-subblock">
+                    <div style={{ fontWeight: 600 }}>{`${name} (${art.stable_id} · r${art.version})`}</div>
+                    {seeds.map((ds) => {
+                      const key = `${art.id}:${ds.path}`
+                      return (
+                        <div key={key} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '6px', gap: '8px' }}>
+                          <span className="ies-mono" style={{ fontSize: '0.8rem' }}>
+                            {`${ds.path} · ${ds.kind ?? '—'} · ${ds.resolution ?? '—'}`}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={seedImportingKey === key}
+                            disabled={seedImportingKey !== null}
+                            onClick={async () => {
+                              setSeedImportingKey(key)
+                              setSeedLoadErr(null)
+                              try {
+                                await importProjectSeedDataset(pid, {
+                                  artifact_id: art.id,
+                                  seed_path: ds.path,
+                                })
+                                setNotice({
+                                  kind: 'success',
+                                  text: zh ? `已导入设备包示例数据：${ds.path}` : `Imported seed dataset: ${ds.path}`,
+                                })
+                                setSeedOpen(false)
+                                setRefreshTick((x) => x + 1)
+                              } catch (err) {
+                                setSeedLoadErr(errorMessage(err))
+                              } finally {
+                                setSeedImportingKey(null)
+                              }
+                            }}
+                          >
+                            {zh ? '导入到项目' : 'Import'}
+                          </Button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </Dialog>
     </div>
   )
 }

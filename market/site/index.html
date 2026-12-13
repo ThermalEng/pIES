@@ -40,6 +40,7 @@
         />
       </div>
       <div id="kind-filters" class="market-filters" role="group" aria-label="Artifact kind filters"></div>
+      <div id="device-category-filters" class="market-filters market-filters--sub" role="group" aria-label="Device category filters" hidden></div>
     </section>
 
     <div class="market-meta-bar">
@@ -76,6 +77,9 @@
         <p id="modal-desc" class="market-modal__desc"></p>
         <dl id="modal-meta" class="market-kv"></dl>
 
+        <div id="modal-media" class="market-modal__media" hidden></div>
+        <div id="modal-device-summary" class="market-modal__device" hidden></div>
+
         <div id="modal-contracts" class="market-modal__contracts" hidden>
           <div class="market-modal__contract-group">
             <h3 id="modal-consumes-title" class="market-modal__subhead"></h3>
@@ -96,7 +100,13 @@
         </div>
 
         <div class="market-modal__readme">
-          <h3 id="modal-readme-title" class="market-modal__subhead">README</h3>
+          <div class="market-doc-head">
+            <div class="market-doc-tabs" role="tablist" aria-label="Documentation tabs">
+              <button type="button" id="modal-doc-tab-readme" class="market-btn market-btn--sm market-btn--toggle" aria-pressed="true">README</button>
+              <button type="button" id="modal-doc-tab-changelog" class="market-btn market-btn--sm market-btn--toggle" aria-pressed="false">CHANGELOG</button>
+            </div>
+            <h3 id="modal-readme-title" class="market-modal__subhead">README</h3>
+          </div>
           <div id="modal-readme-error" class="market-readme-error" hidden></div>
           <pre id="modal-readme-body" class="market-readme-pre"></pre>
         </div>

@@ -9,12 +9,20 @@ Standalone static public market for pIES device models (`ies.device-model@1.0.0`
 
 ## Official Reference Catalog (`artifacts/ies/`)
 
-### Device Models (`ies.device-model@1.0.0`, `revision: 1`)
-- `ies.device.solar_pv_sample` (`r1`): Sample PV component (`solar_irradiance` -> `electric_out`).
-- `ies.device.chp` (`r1`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
-- `ies.device.thermal_storage` (`r1`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
-- `ies.device.absorption_chiller` (`r1`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
-- `ies.device.wind_turbine` (`r1`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`).
+### Device Models (`ies.device-model@1.0.0`, `revision: 3`)
+- `ies.device.pv` (`r3`): Photovoltaic array (`solar_irradiance`, `ambient_temperature` -> `electric_out`, bundled typical solar CSV & default capex/O&M).
+- `ies.device.wind_turbine` (`r3`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`, bundled typical wind CSV & default capex/O&M).
+- `ies.device.solar_pv_sample` (`r3`): Minimal sample PV component (`solar_irradiance` -> `electric_out`).
+- `ies.device.battery` (`r3`): Bidirectional battery energy storage (`electricity`, `soc` with charge/discharge efficiencies & capex/O&M).
+- `ies.device.thermal_storage` (`r3`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
+- `ies.device.chp` (`r3`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
+- `ies.device.gas_boiler` (`r3`): Gas-fired boiler (`gas_in` -> `heat_out`).
+- `ies.device.heat_pump` (`r3`): Water/air-source heat pump (`electricity_in` + `heat_source_in` -> `heat_out`).
+- `ies.device.electric_chiller` (`r3`): Electric vapor-compression chiller (`electricity_in` -> `cool_out`).
+- `ies.device.absorption_chiller` (`r3`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
+- `ies.device.grid_connection` (`r3`): Campus utility grid import/export boundary (`electricity_import` / `electricity_export` with bundled TOU tariff CSV & capacity charge).
+- `ies.device.electric_load` / `heat_load` / `cooling_load` (`r3`): Predefined multi-carrier demand sinks with bundled sample demand curves.
+- `ies.device.power_curve` / `transport_pipe` (`r3`): Specialized power-curve source and thermal transport pipeline.
 
 ### Computation Plugins (`ies.algorithm-plugin@1.0.0`, `1.0.0`)
 - `ies.predictor.seasonal_joint@1.0.0` (`predictor`): Seasonal moving-average multi-target predictor (`ies.stage-input@1.0.0` -> `ies.prediction-output@1.0.0`).

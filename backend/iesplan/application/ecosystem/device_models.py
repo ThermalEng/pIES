@@ -335,6 +335,22 @@ def import_device_model_case(
     }
     if merged_docs:
         metadata["docs"] = merged_docs
+    if isinstance(meta_raw, Mapping):
+        if isinstance(meta_raw.get("description"), str) and meta_raw["description"].strip():
+            metadata["description"] = meta_raw["description"].strip()
+        if isinstance(meta_raw.get("license"), str) and meta_raw["license"].strip():
+            metadata["license"] = meta_raw["license"].strip()
+        if isinstance(meta_raw.get("publisher"), str) and meta_raw["publisher"].strip():
+            metadata["publisher"] = meta_raw["publisher"].strip()
+        raw_compat = meta_raw.get("compatibility")
+        if isinstance(raw_compat, Mapping) and raw_compat:
+            compat_clean = {
+                str(k): str(v)
+                for k, v in raw_compat.items()
+                if isinstance(k, str) and isinstance(v, str) and v.strip()
+            }
+            if compat_clean:
+                metadata["compatibility"] = compat_clean
 
     try:
         existing = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", stable_id)
@@ -560,15 +576,43 @@ def export_device_model_case(
             if isinstance(m, Mapping) and isinstance(m.get("path"), str) and m.get("object_id"):
                 media_files[m["path"]] = get_object(db, str(m["object_id"]))
 
+    meta_yaml: dict[str, Any] = {
+        "schema": "ies.market-artifact-meta",
+        "schema_version": "1.0.0",
+        "kind": "device_model",
+        "id": record.stable_id,
+        "revision": rev_num,
+    }
+    names_out: dict[str, str] = {}
+    if isinstance(doc.device.names.get("zh-CN"), str) and doc.device.names["zh-CN"].strip():
+        names_out["zh_cn"] = doc.device.names["zh-CN"].strip()
+    if isinstance(doc.device.names.get("en-US"), str) and doc.device.names["en-US"].strip():
+        names_out["en_us"] = doc.device.names["en-US"].strip()
+    if names_out:
+        meta_yaml["name"] = names_out
+    if isinstance(meta.get("description"), str) and meta["description"].strip():
+        meta_yaml["description"] = meta["description"].strip()
+    if isinstance(meta.get("license"), str) and meta["license"].strip():
+        meta_yaml["license"] = meta["license"].strip()
+    raw_compat = meta.get("compatibility")
+    if isinstance(raw_compat, Mapping) and raw_compat:
+        compat_out = {
+            str(k): str(v)
+            for k, v in raw_compat.items()
+            if isinstance(k, str) and isinstance(v, str) and v.strip()
+        }
+        if compat_out:
+            meta_yaml["compatibility"] = compat_out
+    if (
+        not record.stable_id.startswith("user.")
+        and isinstance(meta.get("publisher"), str)
+        and meta["publisher"].strip()
+    ):
+        meta_yaml["publisher"] = meta["publisher"].strip()
+
     zip_bytes = pack_device_zip(
         doc,
-        meta_yaml={
-            "schema": "ies.market-artifact-meta",
-            "schema_version": "1.0.0",
-            "kind": "device_model",
-            "id": record.stable_id,
-            "revision": rev_num,
-        },
+        meta_yaml=meta_yaml,
         bundled_data=bundled_data or None,
         readme_files=readme_files or None,
         media_files=media_files or None,

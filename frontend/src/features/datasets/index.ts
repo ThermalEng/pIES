@@ -8,6 +8,7 @@ export {
   listVersions,
   uploadDataset,
   createSampleDataset,
+  importProjectSeedDataset,
   datasetProfile,
 } from './api'
 export type { DatasetProfileResponse, DatasetUploadDetailedInput } from './api'
