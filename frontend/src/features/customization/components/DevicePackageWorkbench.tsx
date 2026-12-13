@@ -55,9 +55,9 @@ import {
 } from '../devicePackageZip'
 import type { DevicePackageDraft } from '../devicePackageZip'
 import {
-  applyDeviceFormToText,
   editEngineeringText,
   parseDeviceFormFromText,
+  patchDeviceFormInText,
 } from '../mappers'
 import type { DeviceBasicFormState } from '../mappers'
 
@@ -181,21 +181,7 @@ export function DevicePackageWorkbench({
 
   const updateDeviceForm = useCallback(
     (patch: Partial<Omit<DeviceBasicFormState, 'valid'>>) => {
-      onChangeDraft((prev) => {
-        const cur = parseDeviceFormFromText(prev.yamlText)
-        const next = {
-          deviceId: patch.deviceId ?? cur.deviceId,
-          nameZh: patch.nameZh ?? cur.nameZh,
-          nameEn: patch.nameEn ?? cur.nameEn,
-          category: patch.category ?? cur.category,
-          tier: patch.tier ?? cur.tier,
-          assetOrigin: patch.assetOrigin ?? cur.assetOrigin,
-          tags: patch.tags ?? cur.tags,
-          properties: patch.properties ?? cur.properties,
-          interfaces: patch.interfaces ?? cur.interfaces,
-        }
-        return { ...prev, yamlText: applyDeviceFormToText(prev.yamlText, next) }
-      })
+      onChangeDraft((prev) => ({ ...prev, yamlText: patchDeviceFormInText(prev.yamlText, patch) }))
       clearValidationState()
     },
     [clearValidationState, onChangeDraft],
@@ -680,7 +666,7 @@ export function DevicePackageWorkbench({
                       <FormField label={zh ? '设备分层 (tier)' : 'Tier'} htmlFor="ies-device-form-tier">
                         <Select
                           id="ies-device-form-tier"
-                          value={deviceForm.tier ?? 'specialized'}
+                          value={deviceForm.tier ?? 'generic'}
                           onChange={(e) => updateDeviceForm({ tier: e.target.value as DeviceTier })}
                         >
                           <option value="generic">{zh ? '通用基础 (generic)' : 'Generic (palette default)'}</option>
@@ -1301,7 +1287,11 @@ export function DevicePackageWorkbench({
                                   />
                                   <Input
                                     value={fixed ? String(fixed.value ?? '') : ''}
-                                    placeholder={zh ? '固定费 CNY' : 'fixed CNY'}
+                                    placeholder={
+                                      zh
+                                        ? `固定费 (${fixed && typeof fixed.unit === 'string' && fixed.unit ? fixed.unit : 'CNY'})`
+                                        : `fixed (${fixed && typeof fixed.unit === 'string' && fixed.unit ? fixed.unit : 'CNY'})`
+                                    }
                                     style={{ width: '110px' }}
                                     onChange={(e) => {
                                       const v = e.target.value.trim()
@@ -1309,7 +1299,9 @@ export function DevicePackageWorkbench({
                                         const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                         const next = { ...list[idx] }
-                                        if (v) next.fixed = { value: v, unit: 'CNY' }
+                                        const curFixed = next.fixed && typeof next.fixed === 'object' ? (next.fixed as Record<string, unknown>) : null
+                                        const curUnit = typeof curFixed?.unit === 'string' && curFixed.unit.trim() ? curFixed.unit : 'CNY'
+                                        if (v) next.fixed = { value: v, unit: curUnit }
                                         else delete next.fixed
                                         list[idx] = next
                                         econ.construction = list
@@ -1538,58 +1530,72 @@ export function DevicePackageWorkbench({
                             tariffPorts.map((port) => {
                               const t = tariffsMap[port.name]
                               const defaultDir = port.type === 'out' ? 'purchase' : 'sale'
+                              const activeDir = t?.direction === 'purchase' || t?.direction === 'sale' ? t.direction : defaultDir
+                              const activeTaxCat = typeof t?.tax_category === 'string' && t.tax_category.trim() ? t.tax_category : 'power_trade'
                               const pricing = t?.pricing && typeof t.pricing === 'object' ? (t.pricing as Record<string, unknown>) : null
                               const pkind = typeof pricing?.kind === 'string' ? pricing.kind : ''
+                              const isAdvancedPricing = Boolean(pkind && pkind !== 'constant' && pkind !== 'time_series')
                               const valObj = pricing?.value && typeof pricing.value === 'object' ? (pricing.value as Record<string, unknown>) : null
                               return (
                                 <div key={port.name} className="ies-subblock">
                                   <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
                                     <strong className="ies-mono">{port.name}</strong>
-                                    <Badge size="sm" variant="neutral" label={defaultDir === 'purchase' ? (zh ? '购入' : 'purchase') : (zh ? '外售' : 'sale')} />
-                                    <Select
-                                      value={pkind}
-                                      onChange={(e) => {
-                                        const nextKind = e.target.value
-                                        mutateYamlDoc((doc) => {
-                                          const econ = (doc.economics && typeof doc.economics === 'object')
-                                            ? ({ ...(doc.economics as Record<string, unknown>) })
-                                            : {}
-                                          const map = (econ.energy_tariffs && typeof econ.energy_tariffs === 'object')
-                                            ? ({ ...(econ.energy_tariffs as Record<string, unknown>) })
-                                            : {}
-                                          if (!nextKind) {
-                                            delete map[port.name]
-                                          } else if (nextKind === 'constant') {
-                                            map[port.name] = {
-                                              direction: defaultDir,
-                                              tax_category: 'power_trade',
-                                              pricing: {
-                                                kind: 'constant',
-                                                value: { value: '0.65', unit: `CNY/${defaultVolumeUnit(port.unit)}` },
-                                              },
+                                    <Badge size="sm" variant="neutral" label={activeDir === 'purchase' ? (zh ? '购入' : 'purchase') : (zh ? '外售' : 'sale')} />
+                                    {isAdvancedPricing ? (
+                                      <>
+                                        <Badge size="sm" variant="info" label={pkind} />
+                                        <span className="ies-text-note">
+                                          {zh
+                                            ? '高阶计价请在右上角「直接编辑 YAML 片段」中修改'
+                                            : 'Use "Edit YAML snippet" above to modify advanced pricing'}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <Select
+                                        value={pkind}
+                                        onChange={(e) => {
+                                          const nextKind = e.target.value
+                                          mutateYamlDoc((doc) => {
+                                            const econ = (doc.economics && typeof doc.economics === 'object')
+                                              ? ({ ...(doc.economics as Record<string, unknown>) })
+                                              : {}
+                                            const map = (econ.energy_tariffs && typeof econ.energy_tariffs === 'object')
+                                              ? ({ ...(econ.energy_tariffs as Record<string, unknown>) })
+                                              : {}
+                                            if (!nextKind) {
+                                              delete map[port.name]
+                                            } else if (nextKind === 'constant') {
+                                              map[port.name] = {
+                                                direction: activeDir,
+                                                tax_category: activeTaxCat,
+                                                pricing: {
+                                                  kind: 'constant',
+                                                  value: { value: '0.65', unit: `CNY/${defaultVolumeUnit(port.unit)}` },
+                                                },
+                                              }
+                                            } else if (nextKind === 'time_series') {
+                                              map[port.name] = {
+                                                direction: activeDir,
+                                                tax_category: activeTaxCat,
+                                                pricing: {
+                                                  kind: 'time_series',
+                                                  mode: 'data_repeat',
+                                                  path: draft.dataFiles[0]?.path ?? '',
+                                                },
+                                              }
                                             }
-                                          } else if (nextKind === 'time_series') {
-                                            map[port.name] = {
-                                              direction: defaultDir,
-                                              tax_category: 'power_trade',
-                                              pricing: {
-                                                kind: 'time_series',
-                                                mode: 'data_repeat',
-                                                path: draft.dataFiles[0]?.path ?? '',
-                                              },
-                                            }
-                                          }
-                                          if (Object.keys(map).length === 0) delete econ.energy_tariffs
-                                          else econ.energy_tariffs = map
-                                          if (Object.keys(econ).length === 0) delete doc.economics
-                                          else doc.economics = econ
-                                        })
-                                      }}
-                                    >
-                                      <option value="">{zh ? '不预设价格' : 'No default tariff'}</option>
-                                      <option value="constant">{zh ? '固定单价 (constant)' : 'constant'}</option>
-                                      <option value="time_series">{zh ? '包内分时价格序列 (time_series)' : 'time_series (bundled CSV)'}</option>
-                                    </Select>
+                                            if (Object.keys(map).length === 0) delete econ.energy_tariffs
+                                            else econ.energy_tariffs = map
+                                            if (Object.keys(econ).length === 0) delete doc.economics
+                                            else doc.economics = econ
+                                          })
+                                        }}
+                                      >
+                                        <option value="">{zh ? '不预设价格' : 'No default tariff'}</option>
+                                        <option value="constant">{zh ? '固定单价 (constant)' : 'constant'}</option>
+                                        <option value="time_series">{zh ? '包内分时价格序列 (time_series)' : 'time_series (bundled CSV)'}</option>
+                                      </Select>
+                                    )}
                                     {pkind === 'constant' && valObj ? (
                                       <>
                                         <Input

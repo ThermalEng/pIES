@@ -367,7 +367,7 @@ export function parseDeviceFormFromText(rawText: string): DeviceBasicFormState {
     const parsedTier =
       device.tier === 'generic' || device.tier === 'specialized'
         ? (device.tier as DeviceTier)
-        : 'specialized'
+        : 'generic'
     const parsedOrigin: DeviceKind =
       doc.asset_origin === 'existing' || doc.asset_origin === 'new' ? doc.asset_origin : 'new'
     const parsedTags = Array.isArray(device.tags)
@@ -418,8 +418,74 @@ export function editEngineeringText(
   return Object.keys(next).length ? next : undefined
 }
 
-/** 将常用基础字段表单回写至 device-model YAML，保留 equations 与 inputs 等其余顶层节。 */
-export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFormState, 'valid'>): string {
+function mergePropertiesToYaml(
+  prevProps: Record<string, unknown>,
+  rows: DeviceFormPropertyRow[],
+): Record<string, unknown> {
+  const nextProps: Record<string, unknown> = {}
+  for (const row of rows) {
+    const key = row.name.trim()
+    if (!key) continue
+    const existing = prevProps[key] && typeof prevProps[key] === 'object' && !Array.isArray(prevProps[key])
+      ? ({ ...(prevProps[key] as Record<string, unknown>) })
+      : {}
+    const hadValue = 'value' in existing && existing.value !== undefined && existing.value !== null
+    // 未改动原值时保留原类型（如 "001"、"true"），避免无意义的标量重推断
+    if (!(hadValue && String(existing.value) === row.value)) {
+      existing.value = parseScalarForYaml(row.value)
+    }
+    const existingUnit = typeof existing.unit === 'string' ? existing.unit : ''
+    if (row.unit !== existingUnit || !('unit' in existing)) {
+      existing.unit = row.unit.trim() || '1'
+    }
+    if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
+    else if ('engineeringSemantics' in row) delete existing.engineering_semantics
+
+    const prevVr = existing.valid_range && typeof existing.valid_range === 'object' && !Array.isArray(existing.valid_range)
+      ? (existing.valid_range as Record<string, unknown>)
+      : null
+    const prevMin = prevVr?.minimum === null || prevVr?.minimum === undefined ? '' : String(prevVr.minimum)
+    const prevMax = prevVr?.maximum === null || prevVr?.maximum === undefined ? '' : String(prevVr.maximum)
+    if (row.min.trim() !== prevMin || row.max.trim() !== prevMax) {
+      if (row.min.trim() !== '' || row.max.trim() !== '') {
+        existing.valid_range = {
+          minimum: row.min.trim() === '' ? null : Number(row.min),
+          maximum: row.max.trim() === '' ? null : Number(row.max),
+        }
+      } else {
+        delete existing.valid_range
+      }
+    }
+    nextProps[key] = existing
+  }
+  return nextProps
+}
+
+function mergeInterfacesToYaml(
+  prevIfaces: Record<string, unknown>,
+  rows: DeviceFormInterfaceRow[],
+): Record<string, unknown> {
+  const nextIfaces: Record<string, unknown> = {}
+  for (const row of rows) {
+    const key = row.name.trim()
+    if (!key) continue
+    const existing = prevIfaces[key] && typeof prevIfaces[key] === 'object' && !Array.isArray(prevIfaces[key])
+      ? ({ ...(prevIfaces[key] as Record<string, unknown>) })
+      : {}
+    existing.type = row.type.trim() || 'blind'
+    existing.carrier = row.carrier.trim() || 'electricity'
+    existing.unit = row.unit.trim() || 'kW'
+    if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
+    else if ('engineeringSemantics' in row) delete existing.engineering_semantics
+    if (!existing.valid_range) {
+      existing.valid_range = { minimum: 0, maximum: null }
+    }
+    nextIfaces[key] = existing
+  }
+  return nextIfaces
+}
+
+function parseDocForFormEdit(rawText: string): Record<string, unknown> {
   let doc: Record<string, unknown> = {}
   try {
     const parsed = parseYaml(rawText) as unknown
@@ -429,9 +495,72 @@ export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFor
   } catch {
     doc = {}
   }
-
   if (!doc.schema) doc.schema = 'ies.device-model'
   if (!doc.schema_version) doc.schema_version = '1.0.0'
+  return doc
+}
+
+/** 仅按补丁改动 device-model YAML 中用户实际编辑的字段，保持未编辑字段原样不动。 */
+export function patchDeviceFormInText(
+  rawText: string,
+  patch: Partial<Omit<DeviceBasicFormState, 'valid'>>,
+): string {
+  const doc = parseDocForFormEdit(rawText)
+  const prevDevice = doc.device && typeof doc.device === 'object' && !Array.isArray(doc.device)
+    ? ({ ...(doc.device as Record<string, unknown>) })
+    : {}
+
+  if ('nameZh' in patch || 'nameEn' in patch) {
+    const prevNames = prevDevice.names && typeof prevDevice.names === 'object' && !Array.isArray(prevDevice.names)
+      ? ({ ...(prevDevice.names as Record<string, unknown>) })
+      : {}
+    if ('nameZh' in patch && patch.nameZh !== undefined) {
+      if (patch.nameZh.trim()) prevNames['zh-CN'] = patch.nameZh
+      else delete prevNames['zh-CN']
+    }
+    if ('nameEn' in patch && patch.nameEn !== undefined) {
+      if (patch.nameEn.trim()) prevNames['en-US'] = patch.nameEn
+      else delete prevNames['en-US']
+    }
+    prevDevice.names = prevNames
+  }
+  if ('deviceId' in patch && patch.deviceId !== undefined) prevDevice.id = patch.deviceId.trim()
+  if ('category' in patch && patch.category !== undefined) prevDevice.category = patch.category
+  if ('tier' in patch && patch.tier !== undefined) prevDevice.tier = patch.tier
+  if ('tags' in patch && patch.tags !== undefined) prevDevice.tags = patch.tags
+  if (
+    'deviceId' in patch ||
+    'nameZh' in patch ||
+    'nameEn' in patch ||
+    'category' in patch ||
+    'tier' in patch ||
+    'tags' in patch
+  ) {
+    doc.device = prevDevice
+  }
+
+  if ('assetOrigin' in patch && patch.assetOrigin !== undefined) {
+    doc.asset_origin = patch.assetOrigin
+  }
+  if ('properties' in patch && patch.properties !== undefined) {
+    const prevProps = doc.properties && typeof doc.properties === 'object' && !Array.isArray(doc.properties)
+      ? (doc.properties as Record<string, unknown>)
+      : {}
+    doc.properties = mergePropertiesToYaml(prevProps, patch.properties)
+  }
+  if ('interfaces' in patch && patch.interfaces !== undefined) {
+    const prevIfaces = doc.interfaces && typeof doc.interfaces === 'object' && !Array.isArray(doc.interfaces)
+      ? (doc.interfaces as Record<string, unknown>)
+      : {}
+    doc.interfaces = mergeInterfacesToYaml(prevIfaces, patch.interfaces)
+  }
+
+  return stringifyYaml(doc, { lineWidth: 0 })
+}
+
+/** 将常用基础字段表单回写至 device-model YAML，保留 equations 与 inputs 等其余顶层节。 */
+export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFormState, 'valid'>): string {
+  const doc = parseDocForFormEdit(rawText)
 
   const prevDevice = doc.device && typeof doc.device === 'object' && !Array.isArray(doc.device)
     ? (doc.device as Record<string, unknown>)
@@ -460,48 +589,12 @@ export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFor
   const prevProps = doc.properties && typeof doc.properties === 'object' && !Array.isArray(doc.properties)
     ? (doc.properties as Record<string, unknown>)
     : {}
-  const nextProps: Record<string, unknown> = {}
-  for (const row of form.properties) {
-    const key = row.name.trim()
-    if (!key) continue
-    const existing = prevProps[key] && typeof prevProps[key] === 'object' && !Array.isArray(prevProps[key])
-      ? ({ ...(prevProps[key] as Record<string, unknown>) })
-      : {}
-    existing.value = parseScalarForYaml(row.value)
-    existing.unit = row.unit.trim() || '1'
-    if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
-    else if ('engineeringSemantics' in row) delete existing.engineering_semantics
-    if (row.min.trim() !== '' || row.max.trim() !== '') {
-      existing.valid_range = {
-        minimum: row.min.trim() === '' ? null : Number(row.min),
-        maximum: row.max.trim() === '' ? null : Number(row.max),
-      }
-    }
-    nextProps[key] = existing
-  }
-  doc.properties = nextProps
+  doc.properties = mergePropertiesToYaml(prevProps, form.properties)
 
   const prevIfaces = doc.interfaces && typeof doc.interfaces === 'object' && !Array.isArray(doc.interfaces)
     ? (doc.interfaces as Record<string, unknown>)
     : {}
-  const nextIfaces: Record<string, unknown> = {}
-  for (const row of form.interfaces) {
-    const key = row.name.trim()
-    if (!key) continue
-    const existing = prevIfaces[key] && typeof prevIfaces[key] === 'object' && !Array.isArray(prevIfaces[key])
-      ? ({ ...(prevIfaces[key] as Record<string, unknown>) })
-      : {}
-    existing.type = row.type.trim() || 'blind'
-    existing.carrier = row.carrier.trim() || 'electricity'
-    existing.unit = row.unit.trim() || 'kW'
-    if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
-    else if ('engineeringSemantics' in row) delete existing.engineering_semantics
-    if (!existing.valid_range) {
-      existing.valid_range = { minimum: 0, maximum: null }
-    }
-    nextIfaces[key] = existing
-  }
-  doc.interfaces = nextIfaces
+  doc.interfaces = mergeInterfacesToYaml(prevIfaces, form.interfaces)
 
   if (!doc.equations || typeof doc.equations !== 'object') {
     doc.equations = { variables: {}, relations: [] }
