@@ -2,15 +2,60 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import httpx
 import pytest
+from auth_helpers import make_user
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
+import iesplan.audit.persistence  # noqa: F401
+import iesplan.ecosystem.persistence  # noqa: F401
+import iesplan.identity.persistence  # noqa: F401
+import iesplan.storage.persistence  # noqa: F401
 from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application.ecosystem import market_remote
 from iesplan.application.ecosystem.compat import check_pies_compatibility
+from iesplan.config import settings as app_settings
+from iesplan.db import Base
 from iesplan.ecosystem import EcosystemValidationError
-from tests.auth_helpers import make_user
+from iesplan.storage import service as storage_service
+from iesplan.storage.adapters.filesystem import FileSystemBlobStore
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    eng = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_state(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    monkeypatch.setattr(app_settings, "data_dir", tmp_path / "data")
+    monkeypatch.setattr(app_settings, "stage_root", tmp_path / "stages")
+    storage_service._blob_store = FileSystemBlobStore()
+    yield
+    with engine.begin() as conn:
+        for table in reversed(Base.metadata.sorted_tables):
+            conn.execute(table.delete())
+
+
+@pytest.fixture()
+def db(engine: Engine) -> Iterator[Session]:
+    with Session(engine, expire_on_commit=False) as session:
+        yield session
 
 
 def test_check_pies_compatibility_accepts_and_rejects_ranges() -> None:
