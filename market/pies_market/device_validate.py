@@ -24,6 +24,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from contracts.public_format import (
+    PUBLIC_UNIT_DIMS,
+    PublicFormatError,
+    parse_public_unit_tokens,
+)
 from jsonschema import Draft202012Validator
 
 from pies_market._common import MarketValidationError
@@ -34,7 +39,6 @@ from pies_market._contracts import (
     MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES,
     MAX_MEDIA_FILES,
     OPTIONAL_DOC_FILENAMES,
-    MarketError,
     SafeYamlError,
     check_finite_json,
     check_relative_path,
@@ -43,7 +47,6 @@ from pies_market._contracts import (
     load_contract_schema,
     load_safe_yaml,
     parse_artifact_id,
-    parse_public_unit_dims,
     public_currency_vocabulary,
     validate_doc_bytes,
     validate_media_entry,
@@ -95,11 +98,16 @@ def _add_dims(left: Mapping[str, int], right: Mapping[str, int], sign: int = 1) 
 
 
 def parse_unit_dims(unit: str) -> dict[str, int]:
-    """Parse a pure unit string into dimension exponents via single-source ``contracts.public_format``."""
+    """Parse a pure unit string via ``contracts.public_format`` and aggregate dimension exponents."""
     try:
-        return parse_public_unit_dims(unit)
-    except MarketError as exc:
+        numerator, denominator = parse_public_unit_tokens(unit)
+    except PublicFormatError as exc:
         raise MarketValidationError(str(exc)) from exc
+    dims: dict[str, int] = {}
+    for sign, tokens in ((1, numerator), (-1, denominator)):
+        for _, uid in tokens:
+            dims = _add_dims(dims, PUBLIC_UNIT_DIMS[uid.lower()], sign)
+    return dims
 
 
 def is_known_unit(unit: str) -> bool:
