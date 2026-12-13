@@ -17,8 +17,10 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from sqlalchemy.orm import Session
 
+from iesplan import __version__
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.application.ecosystem.common import MAX_DOC_BYTES, verify_external_sha256
+from iesplan.application.ecosystem.compat import check_pies_compatibility
 from iesplan.application.ecosystem.device_models import import_device_model_case
 from iesplan.application.ecosystem.integration import augment_stage_registries_for_user
 from iesplan.application.ecosystem.plugins import (
@@ -643,6 +645,14 @@ def install_from_market_case(
             kind=kind,
             version_or_revision=version_or_revision,
         )
+        raw_compat = entry.get("compatibility")
+        if isinstance(raw_compat, Mapping) and raw_compat.get("pies") is not None:
+            check_pies_compatibility(
+                __version__,
+                str(raw_compat["pies"]),
+                target_name="pies",
+                artifact_label=f"制品 {entry['id']!r}",
+            )
         download_url = _resolve_market_item_url(index_url, str(entry["url"]))
         try:
             resp = client.get(download_url)

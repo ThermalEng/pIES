@@ -1,0 +1,273 @@
+"""Focused tests for market contract parity, official immutability, and PR trust lanes."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from pies_market import (
+    MarketValidationError,
+    check_market_pr,
+    export_official_artifacts,
+    load_strict_yaml,
+    validate_device_model_mapping,
+)
+from pies_market._contracts import (
+    MAX_DEVICE_PACKAGE_ENTRIES,
+    MarketError,
+    pack_device_package,
+)
+
+MARKET_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _copy_market(dest: Path) -> Path:
+    return shutil.copytree(MARKET_ROOT, dest, ignore=shutil.ignore_patterns("dist", "__pycache__"))
+
+
+def test_device_equation_grammar_cycle_and_package_limits(tmp_path: Path) -> None:
+    """P1: Market device validator aligns equation grammar, LHS arity, cycles, and package limits."""
+    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r3/ies.device.heat_pump.device.yaml"
+    base_doc = load_strict_yaml(sample_path, label="heat_pump")
+    assert (
+        validate_device_model_mapping(base_doc, allow_user_namespace=False)["device"]["id"]
+        == "ies.device.heat_pump"
+    )
+
+    invalid_exprs = (
+        ("1 = heat_out[t]", "LHS must reference 1 or 2 variables"),
+        ("heat_out[t] + electricity_in[t] + cop = 0", "LHS must reference 1 or 2 variables"),
+        ("heat_out[t] = electricity_in[t] = cop", "single '='"),
+        ("heat_out[t] = ", "empty side"),
+        ("heat_out[t] = abs(electricity_in[t])", "forbids function call"),
+        ("heat_out[t] = electricity_in[t]; 1", "illegal character"),
+        ("heat_out[t] = electricity_in[t+1] * cop", "forbids future reference"),
+        ("heat_out[t] = electricity_in[t-2] * cop", "forbids deep past reference"),
+    )
+    for expr, pattern in invalid_exprs:
+        bad = copy.deepcopy(base_doc)
+        bad["equations"]["relations"][0]["expression"] = expr
+        with pytest.raises(MarketValidationError, match=pattern):
+            validate_device_model_mapping(bad, allow_user_namespace=False)
+
+    cyc = copy.deepcopy(base_doc)
+    cyc["equations"]["variables"] = {"v1": {"unit": "kW"}, "v2": {"unit": "kW"}}
+    cyc["equations"]["relations"].extend(
+        [
+            {"id": "c1", "expression": "v1[t] = v2[t]"},
+            {"id": "c2", "expression": "v2[t] = v1[t]"},
+        ]
+    )
+    with pytest.raises(MarketValidationError, match="circular dependency"):
+        validate_device_model_mapping(cyc, allow_user_namespace=False)
+
+    mkt = _copy_market(tmp_path / "pkg_limit_market")
+    dev_dir = mkt / "artifacts/ies/ies.device.heat_pump/r3"
+    data_dir = dev_dir / "data"
+    data_dir.mkdir(exist_ok=True)
+    csv_body = (
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# source_mode: data_repeat\n"
+        "# resolution: 1h\n"
+        "# unit.val: kW\n"
+        "step,val\n"
+        + "".join(f"{i},1.0\n" for i in range(24))
+    )
+    for i in range(MAX_DEVICE_PACKAGE_ENTRIES):
+        (data_dir / f"extra_{i:03d}.csv").write_text(csv_body, encoding="utf-8")
+    with pytest.raises(MarketValidationError, match="exceeds max entries"):
+        check_market_pr(mkt)
+    with pytest.raises(MarketError, match="exceeds max entries"):
+        pack_device_package(dev_dir, device_id="ies.device.heat_pump", output_path=tmp_path / "out.zip")
+
+
+def test_official_immutability_in_check_pr_and_export(tmp_path: Path) -> None:
+    """P1: Official ies.* published versions are immutable in both check_pr and export_official."""
+    repo = _copy_market(tmp_path / "official_immut_git")
+
+    def git(*args: str) -> None:
+        proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"git {args} failed: {proc.stderr}"
+
+    git("init", "-b", "main")
+    git("config", "user.email", "ci@ies.local")
+    git("config", "user.name", "CI")
+    git("add", ".")
+    git("commit", "-m", "initial")
+
+    git("checkout", "-b", "mutate-official", "main")
+    hp_readme = repo / "artifacts/ies/ies.device.heat_pump/r3/README.md"
+    hp_readme.write_text("# Mutated Official README\n", encoding="utf-8")
+    git("commit", "-am", "mutate official r3")
+    with pytest.raises(MarketValidationError, match="immutable"):
+        check_market_pr(repo, base_ref="main")
+
+    git("checkout", "-b", "delist-official", "main")
+    hp_meta = repo / "artifacts/ies/ies.device.heat_pump/r3/meta.yaml"
+    meta_txt = hp_meta.read_text(encoding="utf-8")
+    if "delisted:" in meta_txt:
+        meta_txt = meta_txt.replace("delisted: false", "delisted: true")
+    else:
+        meta_txt = meta_txt + "delisted: true\n"
+    hp_meta.write_text(meta_txt, encoding="utf-8")
+    git("commit", "-am", "delist official r3")
+    assert check_market_pr(repo, base_ref="main")["ok"] is True
+
+    target = tmp_path / "export_target"
+    first = export_official_artifacts(MARKET_ROOT, target, verify=False, docker_selftest=False)
+    assert first["ok"] is True and first["unchanged_count"] == 0
+    second = export_official_artifacts(MARKET_ROOT, target, verify=False, docker_selftest=False)
+    assert second["ok"] is True and second["unchanged_count"] == first["exported_count"]
+
+    (target / "artifacts/ies/ies.device.heat_pump/r3/README.md").write_text(
+        "# Tampered Target\n", encoding="utf-8"
+    )
+    with pytest.raises(MarketValidationError, match="immutable"):
+        export_official_artifacts(MARKET_ROOT, target, verify=False, docker_selftest=False)
+
+
+def test_pr_trust_boundary_lanes_fork_and_actor_checks(tmp_path: Path) -> None:
+    """P1: Distinguish trusted gateway submission PRs from maintainer direct PRs."""
+    repo = _copy_market(tmp_path / "trust_boundary_git")
+    seed_dev_dir = MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r3"
+    seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
+        "revision: 3", "revision: 1"
+    )
+    seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(
+        encoding="utf-8"
+    )
+
+    def git(*args: str) -> None:
+        proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"git {args} failed: {proc.stderr}"
+
+    git("init", "-b", "main")
+    git("config", "user.email", "ci@ies.local")
+    git("config", "user.name", "CI")
+    git("add", ".")
+    git("commit", "-m", "initial")
+
+    git("checkout", "-b", "submit/acme.device.pump-r1", "main")
+    (repo / "publishers.yaml").write_text(
+        'schema: ies.publishers\nschema_version: "1.0.0"\n'
+        'publishers:\n  acme:\n    email: "vendor@acme.org"\n    status: active\n',
+        encoding="utf-8",
+    )
+    acme_r1 = repo / "artifacts/acme/acme.device.pump/r1"
+    acme_r1.mkdir(parents=True)
+    (acme_r1 / "meta.yaml").write_text(
+        seed_meta_text.replace("ies.device.solar_pv_sample", "acme.device.pump").replace(
+            "publisher: ies", "publisher: acme"
+        ),
+        encoding="utf-8",
+    )
+    (acme_r1 / "acme.device.pump.device.yaml").write_text(
+        seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
+        encoding="utf-8",
+    )
+    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
+    (acme_r1 / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "submit acme pump r1")
+
+    sub_body = (
+        "Automated submission.\n\n```json\n"
+        + json.dumps(
+            {
+                "schema": "ies.market-submission",
+                "schema_version": "1.0.0",
+                "kind": "device_model",
+                "artifact_id": "acme.device.pump",
+                "publisher": "acme",
+                "revision": 1,
+                "maintainer_email": "vendor@acme.org",
+                "package_filename": "acme.device.pump-r1.device.zip",
+                "sha256": "0" * 64,
+            },
+            indent=2,
+        )
+        + "\n```\n"
+    )
+
+    res = check_market_pr(
+        repo,
+        base_ref="main",
+        pr_head_ref="submit/acme.device.pump-r1",
+        pr_body=sub_body,
+        pr_head_repo="ThermalEng/pIES-Market",
+        pr_base_repo="ThermalEng/pIES-Market",
+        pr_author="pies-market-bot",
+        trusted_gateway_actors="pies-market-bot,ThermalEng",
+    )
+    assert res["ok"] is True and res["pr_lane"] == "gateway_submission"
+
+    with pytest.raises(MarketValidationError, match="same repository"):
+        check_market_pr(
+            repo,
+            base_ref="main",
+            pr_head_ref="submit/acme.device.pump-r1",
+            pr_body=sub_body,
+            pr_head_repo="attacker/pIES-Market",
+            pr_base_repo="ThermalEng/pIES-Market",
+        )
+
+    with pytest.raises(MarketValidationError, match="trusted gateway actors"):
+        check_market_pr(
+            repo,
+            base_ref="main",
+            pr_head_ref="submit/acme.device.pump-r1",
+            pr_body=sub_body,
+            pr_head_repo="ThermalEng/pIES-Market",
+            pr_base_repo="ThermalEng/pIES-Market",
+            pr_author="random-user",
+            trusted_gateway_actors="pies-market-bot",
+        )
+
+    with pytest.raises(MarketValidationError, match="canonical pattern"):
+        check_market_pr(
+            repo,
+            base_ref="main",
+            pr_head_ref="submit/wrong-branch-name",
+            pr_body=sub_body,
+            pr_head_repo="ThermalEng/pIES-Market",
+            pr_base_repo="ThermalEng/pIES-Market",
+        )
+
+    with pytest.raises(MarketValidationError, match="External fork PRs"):
+        check_market_pr(
+            repo,
+            base_ref="main",
+            pr_head_ref="feat/manual-upload",
+            pr_body="Manual PR",
+            pr_head_repo="outsider/pIES-Market",
+            pr_base_repo="ThermalEng/pIES-Market",
+            pr_author_association="NONE",
+        )
+    with pytest.raises(MarketValidationError, match="maintainer association"):
+        check_market_pr(
+            repo,
+            base_ref="main",
+            pr_head_ref="feat/manual-upload",
+            pr_body="Manual PR",
+            pr_head_repo="ThermalEng/pIES-Market",
+            pr_base_repo="ThermalEng/pIES-Market",
+            pr_author_association="CONTRIBUTOR",
+        )
+
+    direct_res = check_market_pr(
+        repo,
+        base_ref="main",
+        pr_head_ref="chore/official-update",
+        pr_body="Maintainer update",
+        pr_head_repo="ThermalEng/pIES-Market",
+        pr_base_repo="ThermalEng/pIES-Market",
+        pr_author="ThermalEng",
+        pr_author_association="OWNER",
+    )
+    assert direct_res["ok"] is True and direct_res["pr_lane"] == "maintainer_direct"

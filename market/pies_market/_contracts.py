@@ -37,6 +37,8 @@ _COPY_IGNORE_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 MAX_DOC_BYTES = 256 * 1024
 MAX_MEDIA_FILES = 10
+MAX_DEVICE_PACKAGE_ENTRIES = 200
+MAX_DEVICE_PACKAGE_BYTES = 64 * 1024 * 1024
 MAX_MEDIA_FILE_BYTES = 1024 * 1024
 MEDIA_EXT_TO_TYPE: dict[str, str] = {
     ".svg": "image/svg+xml",
@@ -764,6 +766,15 @@ def pack_device_package(
                 raise MarketError(f"Symlink forbidden in device package: {fp}")
             if fp.is_file():
                 rel_files.append((f"{sub_dir}/{fp.relative_to(root_sub).as_posix()}", fp))
+    if len(rel_files) > MAX_DEVICE_PACKAGE_ENTRIES:
+        raise MarketError(
+            f"Device package exceeds max entries ({MAX_DEVICE_PACKAGE_ENTRIES}): {len(rel_files)}"
+        )
+    total_bytes = sum(fp.stat().st_size for _, fp in rel_files)
+    if total_bytes > MAX_DEVICE_PACKAGE_BYTES:
+        raise MarketError(
+            f"Device package exceeds max uncompressed size ({MAX_DEVICE_PACKAGE_BYTES} bytes): {total_bytes}"
+        )
     return _write_deterministic_zip(Path(output_path), rel_files)
 
 

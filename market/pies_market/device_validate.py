@@ -28,6 +28,8 @@ from jsonschema import Draft202012Validator
 
 from pies_market._common import MarketValidationError
 from pies_market._contracts import (
+    MAX_DEVICE_PACKAGE_BYTES,
+    MAX_DEVICE_PACKAGE_ENTRIES,
     MAX_MEDIA_FILES,
     OPTIONAL_DOC_FILENAMES,
     SafeYamlError,
@@ -56,14 +58,15 @@ DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
 MAX_TAGS = 16
 MAX_TAG_LEN = 32
 
-MAX_ZIP_ENTRIES = 200
-MAX_ZIP_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_ZIP_ENTRIES = MAX_DEVICE_PACKAGE_ENTRIES
+MAX_ZIP_UNCOMPRESSED_BYTES = MAX_DEVICE_PACKAGE_BYTES
 
 _LOCAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 _STEP_INT_RE = re.compile(r"^(?:0|[1-9][0-9]*)$")
-_ATOM_IDENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\s*\[\s*([^\]]+)\s*\])?")
-_TIME_OFFSET_RE = re.compile(r"^t(?:\s*-\s*1)?$")
+_RELATION_SPLIT_RE = re.compile(r"\s*=\s*")
+_IDENT_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_TIME_INDEX_RE = re.compile(r"\[t\s*(?:([-+])\s*([0-9]+))?\]")
 
 _DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
 _CURRENCIES: frozenset[str] = frozenset({"CNY", "USD"})
@@ -586,6 +589,112 @@ def _resolve_numeric_range(
     return bounds[0], bounds[1]
 
 
+def _split_relation(expression: str, relation_id: str) -> tuple[str, str]:
+    """Split `lhs = rhs`, rejecting missing/multiple '=' or empty sides (parity with pIES backend)."""
+    parts = _RELATION_SPLIT_RE.split(expression, maxsplit=1)
+    if len(parts) != 2:
+        raise MarketValidationError(
+            f"equations.relations.{relation_id} must be in 'lhs = rhs' form"
+        )
+    lhs, rhs = (p.strip() for p in parts)
+    if not lhs or not rhs:
+        raise MarketValidationError(
+            f"equations.relations.{relation_id} cannot have an empty side around '='"
+        )
+    if _RELATION_SPLIT_RE.search(rhs):
+        raise MarketValidationError(
+            f"equations.relations.{relation_id} must contain only a single '='"
+        )
+    return lhs, rhs
+
+
+def _reference_atoms(side: str, relation_id: str) -> tuple[tuple[str, ...], tuple[int, ...]]:
+    """Extract identifier atoms and [t]/[t-1] offsets with strict whitelist grammar."""
+    atoms: list[str] = []
+    offsets: list[int] = []
+    pos = 0
+    while pos < len(side):
+        ch = side[pos]
+        if ch.isspace():
+            pos += 1
+            continue
+        if ch.isdigit() or ch in "+-*/^%(),<>=":
+            pos += 1
+            continue
+        m = _IDENT_TOKEN_RE.match(side, pos)
+        if not m:
+            raise MarketValidationError(
+                f"equations.relations.{relation_id} contains illegal character {ch!r}"
+            )
+        name = m.group(0)
+        pos = m.end()
+        if pos < len(side) and side[pos] == "(":
+            raise MarketValidationError(
+                f"equations.relations.{relation_id} forbids function call {name}(...)"
+            )
+        if pos < len(side) and side[pos] == "[":
+            tm = _TIME_INDEX_RE.match(side, pos)
+            if not tm:
+                raise MarketValidationError(
+                    f"equations.relations.{relation_id} invalid time index on {name!r} "
+                    "(only [t] and [t-1] allowed)"
+                )
+            offset = 0
+            if tm.group(1) is not None:
+                offset = int(tm.group(2))
+                if tm.group(1) == "-":
+                    offset = -offset
+                if offset > 0:
+                    raise MarketValidationError(
+                        f"equations.relations.{relation_id} forbids future reference "
+                        f"{name}[t+{offset}] (only [t] and [t-1] allowed)"
+                    )
+                if offset < -1:
+                    raise MarketValidationError(
+                        f"equations.relations.{relation_id} forbids deep past reference "
+                        f"{name}[t{offset}] (only [t] and [t-1] allowed)"
+                    )
+            offsets.append(offset)
+            pos = tm.end()
+        else:
+            offsets.append(0)
+        atoms.append(name)
+    return tuple(atoms), tuple(offsets)
+
+
+def _check_equation_cycles(
+    variable_ids: Mapping[str, Any],
+    edges: list[tuple[str, tuple[str, ...]]],
+) -> None:
+    """Detect circular dependencies among equation variables (ignoring self-loop state transitions)."""
+    graph: dict[str, set[str]] = {vid: set() for vid in variable_ids}
+    for out_var, refs in edges:
+        if out_var in graph:
+            graph[out_var].update(r for r in refs if r in graph and r != out_var)
+    white, gray, black = 0, 1, 2
+    color: dict[str, int] = {vid: white for vid in graph}
+    stack: list[str] = []
+
+    def visit(vid: str) -> None:
+        color[vid] = gray
+        stack.append(vid)
+        for nxt in sorted(graph[vid]):
+            if color[nxt] == gray:
+                idx = stack.index(nxt)
+                cycle = stack[idx:] + [nxt]
+                raise MarketValidationError(
+                    f"equations contain circular dependency: {' -> '.join(cycle)}"
+                )
+            if color[nxt] == white:
+                visit(nxt)
+        stack.pop()
+        color[vid] = black
+
+    for vid in graph:
+        if color[vid] == white:
+            visit(vid)
+
+
 def _validate_structure_and_equations(doc: Mapping[str, Any]) -> None:
     device = doc["device"]
     if device.get("category") not in DEVICE_CATEGORIES:
@@ -665,36 +774,47 @@ def _validate_structure_and_equations(doc: Mapping[str, Any]) -> None:
                 )
             if "expression" in init:
                 expr = str(init["expression"])
+                if not expr.strip():
+                    raise MarketValidationError(
+                        f"equations.variables.{vid}.initial.expression must be non-empty"
+                    )
+                names, _ = _reference_atoms(expr, f"{vid}.initial")
                 if "[" in expr or "]" in expr:
                     raise MarketValidationError(
                         f"equations.variables.{vid}.initial expression cannot index time"
                     )
-                for m in _ATOM_IDENT_RE.finditer(expr):
-                    if m.group(1) not in props:
+                for name in names:
+                    if name not in props:
                         raise MarketValidationError(
-                            f"equations.variables.{vid}.initial references non-property {m.group(1)!r}"
+                            f"equations.variables.{vid}.initial references non-property {name!r}"
                         )
         allowed_syms.add(vid)
 
     seen_rel: set[str] = set()
+    relation_edges: list[tuple[str, tuple[str, ...]]] = []
     for rel in eq.get("relations") or []:
         rid = rel["id"]
+        if not isinstance(rid, str) or not _ID_RE.fullmatch(rid):
+            raise MarketValidationError(f"Invalid equation relation id: {rid!r}")
         if rid in seen_rel:
             raise MarketValidationError(f"Duplicate equation relation id: {rid!r}")
         seen_rel.add(rid)
         expr = str(rel["expression"])
-        if "=" not in expr:
-            raise MarketValidationError(f"equations.relations.{rid} missing '='")
-        for m in _ATOM_IDENT_RE.finditer(expr):
-            name, idx_txt = m.group(1), m.group(2)
+        lhs, rhs = _split_relation(expr, rid)
+        lhs_atoms, _ = _reference_atoms(lhs, rid)
+        rhs_atoms, _ = _reference_atoms(rhs, rid)
+        for name in lhs_atoms + rhs_atoms:
             if name not in allowed_syms:
                 raise MarketValidationError(
                     f"equations.relations.{rid} references undeclared symbol {name!r}"
                 )
-            if idx_txt is not None and not _TIME_OFFSET_RE.fullmatch(idx_txt.strip()):
-                raise MarketValidationError(
-                    f"equations.relations.{rid} invalid time index [{idx_txt}] (only [t] and [t-1] allowed)"
-                )
+        if len(lhs_atoms) not in (1, 2):
+            raise MarketValidationError(
+                f"equations.relations.{rid} LHS must reference 1 or 2 variables (got {len(lhs_atoms)})"
+            )
+        relation_edges.append((lhs_atoms[0], rhs_atoms))
+
+    _check_equation_cycles(variables, relation_edges)
 
 
 def _validate_predefined_and_bundled(
