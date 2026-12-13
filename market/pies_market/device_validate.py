@@ -24,21 +24,30 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from contracts.public_format import (
+    PUBLIC_UNIT_DIMS,
+    PublicFormatError,
+    parse_public_unit_tokens,
+)
 from jsonschema import Draft202012Validator
 
 from pies_market._common import MarketValidationError
 from pies_market._contracts import (
-    MAX_DEVICE_PACKAGE_BYTES,
+    BUNDLED_CSV_SCHEMAS,
     MAX_DEVICE_PACKAGE_ENTRIES,
+    MAX_DEVICE_ZIP_COMPRESSED_BYTES,
+    MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES,
     MAX_MEDIA_FILES,
     OPTIONAL_DOC_FILENAMES,
     SafeYamlError,
     check_finite_json,
     check_relative_path,
     collect_dir_data_files,
+    device_tag_limits,
     load_contract_schema,
     load_safe_yaml,
     parse_artifact_id,
+    public_currency_vocabulary,
     validate_doc_bytes,
     validate_media_entry,
 )
@@ -55,11 +64,11 @@ DEVICE_CATEGORIES: tuple[str, ...] = (
     "network",
 )
 DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
-MAX_TAGS = 16
-MAX_TAG_LEN = 32
+MAX_TAGS, MAX_TAG_LEN = device_tag_limits()
 
 MAX_ZIP_ENTRIES = MAX_DEVICE_PACKAGE_ENTRIES
-MAX_ZIP_UNCOMPRESSED_BYTES = MAX_DEVICE_PACKAGE_BYTES
+MAX_ZIP_COMPRESSED_BYTES = MAX_DEVICE_ZIP_COMPRESSED_BYTES
+MAX_ZIP_UNCOMPRESSED_BYTES = MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
 
 _LOCAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
@@ -70,135 +79,7 @@ _NUMBER_TOKEN_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _TIME_INDEX_RE = re.compile(r"\[t\s*(?:([-+])\s*([0-9]+))?\]")
 
 _DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
-_CURRENCIES: frozenset[str] = frozenset({"CNY", "USD"})
-_CURRENCY_ALIASES: dict[str, str] = {
-    "cny": "CNY",
-    "元": "CNY",
-    "人民币": "CNY",
-    "usd": "USD",
-    "美元": "USD",
-}
-_MULTIPLIERS: tuple[str, ...] = ("百", "千", "万", "亿")
-_UNIT_DIMS: dict[str, dict[str, int]] = {
-    # Energy
-    "j": {"energy": 1},
-    "kj": {"energy": 1},
-    "mj": {"energy": 1},
-    "gj": {"energy": 1},
-    "wh": {"energy": 1},
-    "kwh": {"energy": 1},
-    "mwh": {"energy": 1},
-    "gwh": {"energy": 1},
-    "kcal": {"energy": 1},
-    "焦耳": {"energy": 1},
-    "千焦": {"energy": 1},
-    "兆焦": {"energy": 1},
-    "吉焦": {"energy": 1},
-    "千瓦时": {"energy": 1},
-    "度": {"energy": 1},
-    "兆瓦时": {"energy": 1},
-    "吉瓦时": {"energy": 1},
-    "千卡": {"energy": 1},
-    # Power
-    "w": {"power": 1},
-    "kw": {"power": 1},
-    "mw": {"power": 1},
-    "gw": {"power": 1},
-    "kwp": {"power": 1},
-    "mwp": {"power": 1},
-    "瓦": {"power": 1},
-    "千瓦": {"power": 1},
-    "兆瓦": {"power": 1},
-    "吉瓦": {"power": 1},
-    # Temperature
-    "k": {"temperature": 1},
-    "c": {"temperature": 1},
-    "°c": {"temperature": 1},
-    "℃": {"temperature": 1},
-    "f": {"temperature": 1},
-    "°f": {"temperature": 1},
-    "degc": {"temperature": 1},
-    "开尔文": {"temperature": 1},
-    "摄氏度": {"temperature": 1},
-    "华氏度": {"temperature": 1},
-    # Currency
-    "cny": {"currency": 1},
-    "usd": {"currency": 1},
-    "元": {"currency": 1},
-    "人民币": {"currency": 1},
-    "美元": {"currency": 1},
-    # Time
-    "s": {"time": 1},
-    "sec": {"time": 1},
-    "min": {"time": 1},
-    "minute": {"time": 1},
-    "h": {"time": 1},
-    "hr": {"time": 1},
-    "hour": {"time": 1},
-    "d": {"time": 1},
-    "day": {"time": 1},
-    "a": {"time": 1},
-    "yr": {"time": 1},
-    "year": {"time": 1},
-    "月": {"time": 1},
-    "month": {"time": 1},
-    "mo": {"time": 1},
-    "秒": {"time": 1},
-    "分": {"time": 1},
-    "分钟": {"time": 1},
-    "小时": {"time": 1},
-    "时": {"time": 1},
-    "天": {"time": 1},
-    "日": {"time": 1},
-    "年": {"time": 1},
-    # Angle
-    "rad": {"angle": 1},
-    "deg": {"angle": 1},
-    "°": {"angle": 1},
-    "degree": {"angle": 1},
-    "弧度": {"angle": 1},
-    # Mass
-    "kg": {"mass": 1},
-    "t": {"mass": 1},
-    "tco2": {"mass": 1},
-    "tco₂": {"mass": 1},
-    "tco2e": {"mass": 1},
-    "千克": {"mass": 1},
-    "公斤": {"mass": 1},
-    "吨": {"mass": 1},
-    "吨二氧化碳": {"mass": 1},
-    # Volume
-    "m3": {"volume": 1},
-    "m³": {"volume": 1},
-    "nm3": {"volume": 1},
-    "nm³": {"volume": 1},
-    "千m³": {"volume": 1},
-    "千m3": {"volume": 1},
-    "立方米": {"volume": 1},
-    "千立方米": {"volume": 1},
-    "方": {"volume": 1},
-    # Voltage
-    "v": {"voltage": 1},
-    "kv": {"voltage": 1},
-    "mv": {"voltage": 1},
-    "伏": {"voltage": 1},
-    "千伏": {"voltage": 1},
-    # Area
-    "m2": {"area": 1},
-    "m²": {"area": 1},
-    "平方米": {"area": 1},
-    "平米": {"area": 1},
-    # Dimensionless
-    "1": {},
-    "-": {},
-    "%": {},
-    "pct": {},
-    "percent": {},
-    "百分比": {},
-    "无量纲": {},
-    "dimensionless": {},
-}
-
+_CURRENCIES, _CURRENCY_ALIASES = public_currency_vocabulary()
 
 @lru_cache(maxsize=1)
 def _device_model_validator() -> Draft202012Validator:
@@ -216,36 +97,16 @@ def _add_dims(left: Mapping[str, int], right: Mapping[str, int], sign: int = 1) 
     return out
 
 
-def _lookup_token_dims(token: str) -> dict[str, int]:
-    cleaned = token.strip()
-    if not cleaned:
-        raise MarketValidationError(f"Empty unit token in {token!r}")
-    low = cleaned.lower()
-    if low in _UNIT_DIMS:
-        return dict(_UNIT_DIMS[low])
-    for mult in _MULTIPLIERS:
-        if cleaned.startswith(mult) and len(cleaned) > len(mult):
-            sub = cleaned[len(mult) :].lower()
-            if sub in _UNIT_DIMS:
-                return dict(_UNIT_DIMS[sub])
-    raise MarketValidationError(f"Unknown unit token {token!r}")
-
-
 def parse_unit_dims(unit: str) -> dict[str, int]:
-    """Parse a unit string (`a/b/c` == `a/(b*c)`) into dimension exponents."""
-    s = (unit or "").strip()
-    if not s or "(" in s or ")" in s:
-        raise MarketValidationError(f"Invalid unit string: {unit!r}")
-    segments = s.split("/")
+    """Parse a pure unit string via ``contracts.public_format`` and aggregate dimension exponents."""
+    try:
+        numerator, denominator = parse_public_unit_tokens(unit)
+    except PublicFormatError as exc:
+        raise MarketValidationError(str(exc)) from exc
     dims: dict[str, int] = {}
-    for idx, seg in enumerate(segments):
-        seg_clean = seg.strip()
-        if not seg_clean:
-            raise MarketValidationError(f"Empty segment in unit string: {unit!r}")
-        sign = 1 if idx == 0 else -1
-        for tok in re.split(r"[·*]", seg_clean):
-            tdims = _lookup_token_dims(tok)
-            dims = _add_dims(dims, tdims, sign=sign)
+    for sign, tokens in ((1, numerator), (-1, denominator)):
+        for _, uid in tokens:
+            dims = _add_dims(dims, PUBLIC_UNIT_DIMS[uid.lower()], sign)
     return dims
 
 
@@ -410,7 +271,8 @@ def _parse_price_series_csv(raw_bytes: bytes, *, label: str) -> tuple[str, str, 
     unknown = sorted(set(meta) - set(required))
     if unknown:
         raise MarketValidationError(f"{label}: unknown price metadata keys {unknown!r}")
-    if meta["schema"] != "ies.price-series" or meta["schema_version"] != "1.0.0":
+    expected_price_ver = BUNDLED_CSV_SCHEMAS["ies.price-series"]
+    if meta["schema"] != "ies.price-series" or meta["schema_version"] != expected_price_ver:
         raise MarketValidationError(f"{label}: expected ies.price-series@1.0.0")
     resolution = meta["resolution"]
     if resolution not in _DAY_POINTS:
@@ -497,7 +359,8 @@ def _parse_device_data_csv(
     for req in ("schema", "schema_version", "dataset_id", "source_mode", "resolution"):
         if req not in meta:
             raise MarketValidationError(f"{label}: missing required metadata {req!r}")
-    if meta["schema"] != "ies.device-data" or meta["schema_version"] != "1.0.0":
+    expected_data_ver = BUNDLED_CSV_SCHEMAS["ies.device-data"]
+    if meta["schema"] != "ies.device-data" or meta["schema_version"] != expected_data_ver:
         raise MarketValidationError(f"{label}: expected ies.device-data@1.0.0")
     if not _ID_RE.fullmatch(meta["dataset_id"]):
         raise MarketValidationError(f"{label}: invalid dataset_id {meta['dataset_id']!r}")
@@ -1239,13 +1102,20 @@ def validate_device_zip(
     Returns ``(device_doc, bundled_data, meta_raw, all_entries)``.
     """
     try:
-        raw_stream = (
-            io.BytesIO(zip_source)
-            if isinstance(zip_source, (bytes, bytearray))
-            else Path(zip_source).open("rb")
-        )
+        if isinstance(zip_source, (bytes, bytearray)):
+            compressed_size = len(zip_source)
+            raw_stream = io.BytesIO(zip_source)
+        else:
+            zip_p = Path(zip_source)
+            compressed_size = zip_p.stat().st_size
+            raw_stream = zip_p.open("rb")
     except OSError as exc:
         raise MarketValidationError(f"Cannot read device ZIP archive: {exc}") from exc
+    if compressed_size > MAX_ZIP_COMPRESSED_BYTES:
+        raw_stream.close()
+        raise MarketValidationError(
+            f"Device ZIP compressed size exceeds limit ({compressed_size} > {MAX_ZIP_COMPRESSED_BYTES} bytes)"
+        )
 
     entries: dict[str, bytes] = {}
     with raw_stream:

@@ -17,6 +17,8 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Any
 
+from contracts import public_format
+
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.econ_units import (
     DAY_POINTS,
@@ -36,7 +38,7 @@ from iesplan.core.equation_grammar import (
     split_relation,
 )
 from iesplan.core.pricecsv import is_price_series_csv, parse_price_series_file
-from iesplan.core.units import UnitError, dims_of, is_known_unit, normalize_unit
+from iesplan.core.units import dims_of, normalize_unit
 from iesplan.devices.contracts2 import (
     DEVICE_CATEGORIES,
     DEVICE_TIERS,
@@ -140,9 +142,11 @@ def _is_finite_number(value: object) -> bool:
 
 
 def _unit_known(unit: str) -> bool:
+    """校验纯单位字段（禁止携带数值前缀，如 '25 °C' 或 '0.35元/kWh'）。"""
     try:
-        return bool(is_known_unit(unit))
-    except UnitError:
+        public_format.parse_public_unit_tokens(unit)
+        return True
+    except public_format.PublicFormatError:
         return False
 
 

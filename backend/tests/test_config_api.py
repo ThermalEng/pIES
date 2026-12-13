@@ -135,7 +135,7 @@ def _valid_payload() -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.3.0",
+        "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -410,7 +410,7 @@ def test_save_unified_algorithm_mode_roundtrip_and_checks(
         "outputs": ["solution", "metrics"],
     }
     # 互斥冲突拒绝
-    conflict = {**unified_body, "generator": "ies.generator.highs_milp@1.3.0"}
+    conflict = {**unified_body, "generator": "ies.generator.highs_milp@1.3.1"}
     resp = client.put(
         f"/api/projects/{project.id}/config",
         json={"calculation_config": conflict, "expected_revision": None},

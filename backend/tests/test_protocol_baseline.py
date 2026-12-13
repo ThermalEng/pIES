@@ -155,7 +155,7 @@ def _declare_explicit_calc(
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.3.0",
+                "generator": "ies.generator.highs_milp@1.3.1",
                 "solver": "ies.solver.highs@1.16.1",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
@@ -250,7 +250,7 @@ _CALC_PAYLOAD: dict = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "predictions": [],
-    "generator": "ies.generator.highs_milp@1.3.0",
+    "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],

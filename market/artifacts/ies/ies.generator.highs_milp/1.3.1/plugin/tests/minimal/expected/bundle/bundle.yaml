@@ -1,7 +1,7 @@
 schema: ies.solver-bundle
 schema_version: 1.0.0
 bundle:
-  generator: ies.generator.highs_milp@1.3.0
+  generator: ies.generator.highs_milp@1.3.1
   contract: ies.solver-bundle.mps@1.0.0
 inputs:
 - path: input/problem.mps

@@ -1,5 +1,6 @@
 // 从数据管理页验收标准 step 文件、原始曲线窗口与退役格式提示。
 
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
@@ -38,7 +39,7 @@ test.describe('标准 step 数据', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.3.0',
+        generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],

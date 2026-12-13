@@ -8,19 +8,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import stat
-import xml.etree.ElementTree as ET
+import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import yaml
+from contracts import SCHEMAS_DIR
+from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
 
 CURRENT_PIES_VERSION = "1.9.0"
@@ -35,11 +35,17 @@ _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _COPY_IGNORE_DIRS = frozenset({"__pycache__", ".git", ".pytest_cache"})
 _COPY_IGNORE_SUFFIXES = frozenset({".pyc", ".pyo"})
 
-MAX_DOC_BYTES = 256 * 1024
-MAX_MEDIA_FILES = 10
-MAX_DEVICE_PACKAGE_ENTRIES = 200
-MAX_DEVICE_PACKAGE_BYTES = 64 * 1024 * 1024
-MAX_MEDIA_FILE_BYTES = 1024 * 1024
+MAX_DOC_BYTES = fmt.MAX_ARTIFACT_DOC_BYTES
+MAX_MEDIA_FILES = fmt.MAX_ARTIFACT_MEDIA_FILES
+MAX_MEDIA_FILE_BYTES = fmt.MAX_ARTIFACT_MEDIA_FILE_BYTES
+MAX_DEVICE_ZIP_COMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_COMPRESSED_BYTES
+MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_DEVICE_PACKAGE_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
+MAX_DEVICE_PACKAGE_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_COMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_COMPRESSED_BYTES
+MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_ENTRIES = fmt.MAX_PLUGIN_ZIP_ENTRIES
+BUNDLED_CSV_SCHEMAS = fmt.BUNDLED_CSV_SCHEMAS
 MEDIA_EXT_TO_TYPE: dict[str, str] = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
@@ -53,15 +59,8 @@ OPTIONAL_DOC_FILENAMES: dict[str, str] = {
     "changelog_en": "CHANGELOG.md",
     "changelog_zh": "CHANGELOG.zh-CN.md",
 }
-_SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
-_SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
-
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _PUB_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
-_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 FORBIDDEN_REGISTRY_PUBLISHERS = frozenset({"user", "admin", "system", "official"})
 
 _FIXED_ZIP_TIME = (2020, 1, 1, 0, 0, 0)
@@ -75,103 +74,28 @@ class SafeYamlError(MarketError):
     """Raised on invalid or unsafe YAML input."""
 
 
-_YAML12_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
-_YAML12_INT_RE = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
-_YAML12_FLOAT_RE = re.compile(
-    r"^(?:[-+]?(?:\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.[0-9]*(?:[eE][-+]?[0-9]+)?|"
-    r"[0-9]+[eE][-+]?[0-9]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
-)
-_YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
-
-
-class _StrictSafeLoader(yaml.SafeLoader):
-    """YAML 1.2 Core SafeLoader forbidding anchors, aliases, merge keys, and duplicate keys."""
-
-    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
-        event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent):
-            raise SafeYamlError("YAML aliases are forbidden")
-        if getattr(event, "anchor", None) is not None:
-            raise SafeYamlError("YAML anchors are forbidden")
-        return super().compose_node(parent, index)
-
-    def construct_yaml12_int(self, node: yaml.ScalarNode) -> int:
-        value = self.construct_scalar(node)
-        if value.startswith("0o"):
-            return int(value, 8)
-        if value.startswith("0x"):
-            return int(value, 16)
-        return int(value, 10)
-
-    def construct_yaml12_float(self, node: yaml.ScalarNode) -> float:
-        value = self.construct_scalar(node).lower()
-        if value in (".inf", "+.inf"):
-            return float("inf")
-        if value == "-.inf":
-            return float("-inf")
-        if value == ".nan":
-            return float("nan")
-        return float(value)
-
-
-def _construct_mapping_no_dups(
-    loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False
-) -> dict[Any, Any]:
-    mapping: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
-        if key_node.tag == "tag:yaml.org,2002:merge" or (
-            isinstance(key_node, yaml.ScalarNode) and key_node.value == "<<"
-        ):
-            raise SafeYamlError("YAML merge key '<<' is forbidden")
-        key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
-            raise SafeYamlError(f"Duplicate YAML mapping key: {key!r}")
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_StrictSafeLoader.yaml_implicit_resolvers = {}
-for _first_char in ("~", "n", "N", ""):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:null", _YAML12_NULL_RE, [_first_char])
-for _first_char in ("t", "T", "f", "F"):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:bool", _YAML12_BOOL_RE, [_first_char])
-for _first_char in ("-", "+", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:int", _YAML12_INT_RE, [_first_char])
-for _first_char in ("-", "+", ".", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:float", _YAML12_FLOAT_RE, [_first_char])
-
-_StrictSafeLoader.add_constructor("tag:yaml.org,2002:int", _StrictSafeLoader.construct_yaml12_int)
-_StrictSafeLoader.add_constructor("tag:yaml.org,2002:float", _StrictSafeLoader.construct_yaml12_float)
-_StrictSafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_mapping_no_dups,
-)
-
-
 def load_safe_yaml(text: str) -> Any:
     try:
-        return yaml.load(text, Loader=_StrictSafeLoader)
-    except SafeYamlError:
-        raise
-    except yaml.YAMLError as exc:
+        return fmt.load_safe_yaml(text)
+    except fmt.SafeYamlError as exc:
         raise SafeYamlError(str(exc)) from exc
 
 
 def check_finite_json(value: Any, label: str = "value") -> None:
-    if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise MarketError(f"{label} contains non-finite float: {value!r}")
-        return
-    if isinstance(value, Mapping):
-        for k, v in value.items():
-            check_finite_json(v, f"{label}.{k}")
-        return
-    if isinstance(value, (list, tuple)):
-        for idx, item in enumerate(value):
-            check_finite_json(item, f"{label}[{idx}]")
-        return
+    try:
+        fmt.check_finite_json(value, label)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
+
+
+def public_currency_vocabulary() -> tuple[frozenset[str], Mapping[str, str]]:
+    """Return single-source public currencies and currency aliases from ``contracts.public_format``."""
+    return fmt.PUBLIC_CURRENCIES, fmt.PUBLIC_CURRENCY_ALIASES
+
+
+def device_tag_limits() -> tuple[int, int]:
+    """Return ``(max_tags, max_tag_len)`` directly from ``device-model-1.0.0.schema.json``."""
+    return fmt.device_tag_limits()
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -200,40 +124,18 @@ def write_json_file(path: str | Path, payload: Any) -> Path:
 
 
 def check_relative_path(raw: object, field_name: str) -> str:
-    if not isinstance(raw, str) or not raw.strip() or "\\" in raw:
-        raise MarketError(f"{field_name} must be a safe relative POSIX path: {raw!r}")
-    p = PurePosixPath(raw)
-    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
-        raise MarketError(f"{field_name} must not escape root: {raw!r}")
-    return p.as_posix()
+    try:
+        return fmt.check_relative_path(raw, field_name)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
     """Validate UTF-8 well-formed `<svg>` without scripts, event handlers, entities, or HTML."""
     try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise MarketError(f"{label} must be valid UTF-8: {exc}") from exc
-    if _SVG_PRE_PARSE_RE.search(text):
-        raise MarketError(f"{label} contains forbidden active/scriptable SVG content")
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as exc:
-        raise MarketError(f"{label} is not valid XML: {exc}") from exc
-    tag = root.tag.rsplit("}", 1)[-1].lower()
-    if tag != "svg":
-        raise MarketError(f"{label} root element must be <svg>, got {tag!r}")
-    for elem in root.iter():
-        local_tag = elem.tag.rsplit("}", 1)[-1].lower()
-        if local_tag in _SVG_FORBIDDEN_TAGS:
-            raise MarketError(f"{label} contains forbidden active/scriptable SVG content: <{local_tag}>")
-        for attr_name, attr_val in elem.attrib.items():
-            local_attr = attr_name.rsplit("}", 1)[-1].lower()
-            if local_attr.startswith("on"):
-                raise MarketError(f"{label} contains forbidden active/scriptable SVG content: {local_attr}")
-            cleaned_val = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
-            if _SVG_UNSAFE_URI_RE.search(cleaned_val):
-                raise MarketError(f"{label} contains forbidden active/scriptable SVG content")
+        fmt.validate_safe_svg(raw_bytes, label=label)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_doc_bytes(raw_bytes: bytes, *, label: str) -> str:
@@ -313,29 +215,20 @@ def collect_dir_docs_and_media(
 
 
 def parse_semver(version: object) -> tuple[int, int, int]:
-    if not isinstance(version, str):
-        raise MarketError(f"Invalid semver: {version!r}")
-    match = _SEMVER_RE.fullmatch(version.strip())
-    if not match:
-        raise MarketError(f"Invalid semver: {version!r}")
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    try:
+        return fmt.parse_semver(version)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_version_constraint_syntax(
     constraint: str, *, target_name: str = "pies"
 ) -> tuple[tuple[str, tuple[int, int, int]], ...]:
-    """Validate semver constraint syntax without pinning to a single runtime version."""
-    if not isinstance(constraint, str) or not constraint.strip():
-        raise MarketError(f"compatibility.{target_name} constraint must be non-empty")
-    clauses: list[tuple[str, tuple[int, int, int]]] = []
-    for clause in (part.strip() for part in constraint.split(",")):
-        match = _CLAUSE_RE.fullmatch(clause)
-        if not match:
-            raise MarketError(f"Invalid compatibility.{target_name} clause: {clause!r}")
-        op = match.group(1) or "=="
-        expected = parse_semver(match.group(2))
-        clauses.append((op, expected))
-    return tuple(clauses)
+    """Validate semver constraint syntax via single-source ``contracts.public_format``."""
+    try:
+        return fmt.parse_version_constraint_clauses(constraint, target_name=target_name)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def check_version_constraint(actual_version: str, constraint: str, *, target_name: str) -> None:
@@ -411,26 +304,9 @@ def parse_artifact_id(
     )
 
 
-def contracts_schemas_dir() -> Path:
-    env_dir = os.environ.get("PIES_CONTRACTS_SCHEMA_DIR")
-    if env_dir:
-        candidate = Path(env_dir)
-        if candidate.is_dir():
-            return candidate
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "contracts" / "schemas"
-        if candidate.is_dir():
-            return candidate
-    for fallback in (Path("/app/contracts/schemas"), Path("/tmp/contracts/schemas")):
-        if fallback.is_dir():
-            return fallback
-    raise MarketError("Could not locate single-source contracts/schemas/ directory")
-
-
 @lru_cache(maxsize=32)
 def load_contract_schema(filename: str) -> dict[str, Any]:
-    path = contracts_schemas_dir() / filename
+    path = SCHEMAS_DIR / filename
     if not path.is_file():
         raise MarketError(f"Missing contract schema file: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -446,12 +322,10 @@ def _validate_against_schema(data: Mapping[str, Any], schema_filename: str, labe
 
 
 def normalize_email(email: object) -> str:
-    if not isinstance(email, str):
-        raise MarketError("Email must be a string")
-    cleaned = email.strip().lower()
-    if not cleaned or not _EMAIL_RE.fullmatch(cleaned):
-        raise MarketError(f"Invalid email address: {email!r}")
-    return cleaned
+    try:
+        return fmt.normalize_email(email)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_publishers_registry(pub_data: Mapping[str, Any]) -> dict[str, Any]:
@@ -537,9 +411,7 @@ def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any]
 
 def submission_version_label(submission: Mapping[str, Any]) -> str:
     """Return canonical version directory label (`r<N>` for device_model, `<semver>` for plugins)."""
-    if submission.get("kind") == "device_model":
-        return f"r{submission['revision']}"
-    return str(submission["version"])
+    return fmt.submission_version_label(submission)
 
 
 def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:
@@ -623,11 +495,24 @@ def _scan_dir_files(plugin_dir: Path) -> tuple[set[str], set[str]]:
 
 
 def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]:
+    zip_size = zip_path.stat().st_size
+    if zip_size > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
+        raise MarketError(
+            f"{zip_path}: plugin ZIP compressed size exceeds limit "
+            f"({zip_size} > {MAX_PLUGIN_ZIP_COMPRESSED_BYTES} bytes)"
+        )
     files: set[str] = set()
     dirs: set[str] = set()
     manifest_bytes: bytes | None = None
+    total_uncompressed = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
+        infos = zf.infolist()
+        if len(infos) > MAX_PLUGIN_ZIP_ENTRIES:
+            raise MarketError(
+                f"{zip_path}: plugin ZIP exceeds max entries "
+                f"({len(infos)} > {MAX_PLUGIN_ZIP_ENTRIES})"
+            )
+        for info in infos:
             unix_mode = info.external_attr >> 16
             if stat.S_ISLNK(unix_mode):
                 raise MarketError(f"Symlink forbidden in plugin ZIP: {info.filename}")
@@ -639,6 +524,14 @@ def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]
             if is_dir:
                 dirs.add(rel)
             else:
+                if info.file_size < 0:
+                    raise MarketError(f"{zip_path}: negative ZIP entry size for {rel!r}")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
+                    raise MarketError(
+                        f"{zip_path}: plugin ZIP uncompressed size exceeds limit "
+                        f"({total_uncompressed} > {MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+                    )
                 if PurePosixPath(rel).name in _FORBIDDEN_FILES:
                     raise MarketError(f"Forbidden file in plugin ZIP: {rel}")
                 files.add(rel)
@@ -831,14 +724,24 @@ def pack_device_package(
                 rel_files.append((f"{sub_dir}/{fp.relative_to(root_sub).as_posix()}", fp))
     if len(rel_files) > MAX_DEVICE_PACKAGE_ENTRIES:
         raise MarketError(
-            f"Device package exceeds max entries ({MAX_DEVICE_PACKAGE_ENTRIES}): {len(rel_files)}"
+            f"{device_id}: device package exceeds max entries "
+            f"({len(rel_files)} > {MAX_DEVICE_PACKAGE_ENTRIES})"
         )
     total_bytes = sum(fp.stat().st_size for _, fp in rel_files)
-    if total_bytes > MAX_DEVICE_PACKAGE_BYTES:
+    if total_bytes > MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES:
         raise MarketError(
-            f"Device package exceeds max uncompressed size ({MAX_DEVICE_PACKAGE_BYTES} bytes): {total_bytes}"
+            f"{device_id}: device package uncompressed size exceeds limit "
+            f"({total_bytes} > {MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES} bytes)"
         )
-    return _write_deterministic_zip(Path(output_path), rel_files)
+    dest = Path(output_path)
+    packed = _write_deterministic_zip(dest, rel_files)
+    if packed["size_bytes"] > MAX_DEVICE_ZIP_COMPRESSED_BYTES:
+        dest.unlink(missing_ok=True)
+        raise MarketError(
+            f"{device_id}: device ZIP compressed size exceeds limit "
+            f"({packed['size_bytes']} > {MAX_DEVICE_ZIP_COMPRESSED_BYTES} bytes)"
+        )
+    return packed
 
 
 def pack_plugin_package(
@@ -847,8 +750,10 @@ def pack_plugin_package(
     output_path: str | Path,
     run_validate: bool = True,
     require_market_fields: bool = True,
+    artifact_label: str | None = None,
 ) -> dict[str, Any]:
     src = Path(source_dir)
+    label = artifact_label or str(src)
     if run_validate:
         validate_plugin_package(src, run_tests=False, require_market_fields=require_market_fields)
     dest = Path(output_path)
@@ -864,7 +769,68 @@ def pack_plugin_package(
                 continue
             rel_posix = (rel / fname).as_posix() if rel != Path(".") else fname
             rel_files.append((rel_posix, fp))
-    return _write_deterministic_zip(dest, rel_files)
+    if len(rel_files) > MAX_PLUGIN_ZIP_ENTRIES:
+        raise MarketError(
+            f"{label}: plugin ZIP exceeds max entries "
+            f"({len(rel_files)} > {MAX_PLUGIN_ZIP_ENTRIES})"
+        )
+    total_bytes = sum(fp.stat().st_size for _, fp in rel_files)
+    if total_bytes > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
+        raise MarketError(
+            f"{label}: plugin ZIP uncompressed size exceeds limit "
+            f"({total_bytes} > {MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+        )
+    packed = _write_deterministic_zip(dest, rel_files)
+    if packed["size_bytes"] > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
+        dest.unlink(missing_ok=True)
+        raise MarketError(
+            f"{label}: plugin ZIP compressed size exceeds limit "
+            f"({packed['size_bytes']} > {MAX_PLUGIN_ZIP_COMPRESSED_BYTES} bytes)"
+        )
+    return packed
+
+
+def package_market_artifact(
+    *,
+    kind: str,
+    artifact_id: str,
+    artifact_dir: Path,
+    source_path: Path,
+    output_path: Path,
+    assemble_official_fn: Callable[[Path, Path], Path] | None = None,
+) -> dict[str, Any]:
+    """Single reusable artifact delivery packer shared by ``check_pr`` and ``build_index``."""
+    if kind == "device_model":
+        return pack_device_package(
+            artifact_dir,
+            device_id=artifact_id,
+            output_path=output_path,
+        )
+    if source_path.is_dir():
+        if assemble_official_fn is not None:
+            with tempfile.TemporaryDirectory(prefix="pies-mkt-pack-") as tmp_pack:
+                assembled = assemble_official_fn(artifact_dir, Path(tmp_pack) / "plugin")
+                return pack_plugin_package(
+                    assembled,
+                    output_path=output_path,
+                    run_validate=False,
+                    require_market_fields=True,
+                    artifact_label=artifact_id,
+                )
+        return pack_plugin_package(
+            source_path,
+            output_path=output_path,
+            run_validate=False,
+            require_market_fields=True,
+            artifact_label=artifact_id,
+        )
+    raw_bytes = source_path.read_bytes()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(raw_bytes)
+    return {
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "size_bytes": len(raw_bytes),
+    }
 
 
 def validate_stage_outputs(

@@ -325,7 +325,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "schema": VARIABLE_MAP_SCHEMA,
         "schema_version": VARIABLE_MAP_VERSION,
         "assembly": {"id": "test_presolve", "schema_version": "1.0.0"},
-        "generator": "ies.generator.highs_milp@1.3.0",
+        "generator": "ies.generator.highs_milp@1.3.1",
         "records": RECORDS_PATH,
         "column_count": len(presolved.model.columns),
         "objective_offset": obj_offset,
@@ -355,7 +355,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
     }
     bundle = SolverBundle(
         manifest=SolverBundleManifest(
-            bundle={"generator": "ies.generator.highs_milp@1.3.0", "contract": "ies.solver-bundle.mps@1.0.0"},
+            bundle={"generator": "ies.generator.highs_milp@1.3.1", "contract": "ies.solver-bundle.mps@1.0.0"},
             inputs=[
                 {"path": PROBLEM_PATH, "media_type": "application/mps"},
                 {"path": PARAMETERS_PATH, "media_type": "application/json"},

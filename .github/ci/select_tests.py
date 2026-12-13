@@ -362,6 +362,14 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     for path in changed:
         if path == "__FULL__":
             continue
+        # Exercise the real device ZIP across publication, gateway and installation.
+        if path.startswith(("market/artifacts/ies/ies.device.", "market/pies_market/")) or path in (
+            "contracts/public_format.py", "contracts/schemas/device-model-1.0.0.schema.json",
+            "market_gateway/pies_market_gateway/contracts.py",
+        ):
+            backend.add("test_ecosystem_detail.py")
+        if path.startswith("market/artifacts/ies/") and path.endswith("/plugin/plugin.yaml"):
+            browser.add("offline-demo-closure.spec.ts")
         if path == ".github/ci/test-market.sh":
             market_run = True
         elif path == ".github/ci/test-job-runner.sh":
@@ -791,6 +799,8 @@ def self_test() -> None:
     check("frontend/public/examples/campus-heat-pump.zip", "offline-demo-closure.spec.ts",
           "test_device_prototypes.py")
     check("frontend/public/examples/campus-pv-gas.zip", "offline-demo-closure.spec.ts")
+    check("contracts/public_format.py", "test_ecosystem_detail.py")
+    check("market/artifacts/ies/ies.generator.sample/1.0.0/plugin/plugin.yaml", "offline-demo-closure.spec.ts")
     check("frontend/src/pages/TasksPage.tsx", "queued-task-cancel.spec.ts")
     check("frontend/src/pages/model/canvasModel.ts", "modeling_draft_mapper.test.mjs",
           "project_draft_commands.test.mjs")

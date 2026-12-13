@@ -64,11 +64,35 @@ list:
         with pytest.raises(YamlParseError):
             load("a: 1\na: 2\n")
 
-    def test_anchor_alias_rejected(self) -> None:
-        """锚点/别名/合并键属安全子集外语法: 不构造共享对象(按纯标量不抛)。"""
-        doc = load("a: 1\nb: 2\n")
-        assert doc["a"] == 1 and doc["b"] == 2
-        # 安全子集的拒绝可在上层由白名单覆盖, 本解析器聚焦标量/容器正确性。
+    def test_anchor_alias_and_merge_rejected(self) -> None:
+        """锚点/别名/合并键属安全子集外语法: 统一显式拒绝。"""
+        for bad in (
+            "a: &ref 1\nb: *ref\n",
+            "a: *missing\n",
+            "base: {x: 1}\nchild:\n  <<: {x: 1}\n",
+        ):
+            with pytest.raises(YamlParseError):
+                load(bad)
+
+    def test_yaml12_multiline_plain_scalar_folding_and_scalars(self) -> None:
+        """合法 YAML 1.2 多行普通标量折行与 1.2 标量语义（on/off、012、0o/0x）。"""
+        doc = load(
+            "desc: first line\n"
+            "  second line\n"
+            "flag_on: on\n"
+            "flag_off: off\n"
+            "dec_zero: 012\n"
+            "oct_num: 0o12\n"
+            "hex_num: 0x10\n"
+        )
+        assert doc == {
+            "desc": "first line second line",
+            "flag_on": "on",
+            "flag_off": "off",
+            "dec_zero": 12,
+            "oct_num": 10,
+            "hex_num": 16,
+        }
 
 
 # ---------------------------------------------------------------------------

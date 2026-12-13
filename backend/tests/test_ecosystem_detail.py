@@ -389,6 +389,97 @@ def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
         assert len(detail["media"]) == 1
 
 
+def test_market_and_backend_require_pure_device_units(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一热泵属性分别走发布和导入入口，字段不接受带数值的数量文本。"""
+    monkeypatch.syspath_prepend(str(MARKET_ROOT))
+    from pies_market import MarketValidationError, validate_device_model_mapping
+
+    doc = yaml.safe_load(read_official_device_yaml("ies.device.heat_pump"))
+    field = "properties.heat_transfer_coefficient.unit"
+    for unit in ("kW/K", "kW" + "*1" * 31, "°C", "万元/kWh"):
+        doc["properties"]["heat_transfer_coefficient"] = {"value": 35, "unit": unit}
+        validate_device_model_mapping(doc, allow_user_namespace=False)
+        result = ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))
+        assert result["valid"], (unit, result["diagnostics"])
+
+    for unit in ("kW/°C", "℃/h", "kW/F", "25 °C", "0.35元/kWh", "kWh" + "*1" * 31):
+        doc["properties"]["heat_transfer_coefficient"]["unit"] = unit
+        with pytest.raises(MarketValidationError) as err:
+            validate_device_model_mapping(doc, allow_user_namespace=False)
+        assert field in str(err.value), unit
+        result = ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))
+        assert not result["valid"], unit
+        assert any(field in str(d["params"]) for d in result["diagnostics"]), unit
+
+
+def test_device_unit_cost_rejects_quantity_in_unit_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """单价数值在 value 中，unit 中的第二个数值不能被静默丢弃。"""
+    monkeypatch.syspath_prepend(str(MARKET_ROOT))
+    from pies_market import MarketValidationError, validate_device_model_mapping
+
+    doc = yaml.safe_load(read_official_device_yaml("ies.device.heat_pump"))
+    cost = doc["economics"]["construction"][0]["linear"][0]["unit_cost"]
+    cost.update(value="1450", unit="元/kW")
+    validate_device_model_mapping(doc, allow_user_namespace=False)
+    assert ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))["valid"]
+
+    cost["unit"] = "0.35元/kW"
+    with pytest.raises(MarketValidationError):
+        validate_device_model_mapping(doc, allow_user_namespace=False)
+    result = ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))
+    assert not result["valid"], cost
+    assert any("unit_cost" in str(d["params"]) for d in result["diagnostics"])
+
+
+def test_published_official_devices_install_from_market(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """验收实际发布包，覆盖默认离线套件未收录的官方设备。"""
+    monkeypatch.syspath_prepend(str(MARKET_ROOT))
+    monkeypatch.syspath_prepend(str(MARKET_ROOT.parent / "market_gateway"))
+    from pies_market.build_index import build_market_index
+    from pies_market_gateway.contracts import validate_device_zip_preflight
+
+    dist = tmp_path / "dist"
+    index = build_market_index(MARKET_ROOT, dist)
+    admin = make_user(db, "catalog_admin", role="admin")
+    member = make_user(db, "catalog_member", role="engineer")
+    db.commit()
+    ecosystem_app.update_ecosystem_settings_case(
+        db,
+        admin,
+        market_mode="online",
+        local_upload_requires_approval=True,
+        market_index_url="https://market.example.test/index.json",
+    )
+
+    def fetch(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=(dist / request.url.path.lstrip("/")).read_bytes())
+
+    with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
+        catalog = ecosystem_app.get_market_index_case(db, member, http_client=client)
+        compatible = {(e["id"], e["revision"]) for e in catalog["items"] if e["compatible"]}
+        devices = [
+            e for e in index["artifacts"]
+            if e["kind"] == "device_model" and e["publisher"] == "ies"
+            and (e["id"], e["revision"]) in compatible
+        ]
+        assert devices
+        for entry in devices:
+            device_id, revision = entry["id"], entry["revision"]
+            validate_device_zip_preflight(dist / entry["url"])
+            result = ecosystem_app.install_from_market_case(
+                db,
+                member,
+                artifact_id=device_id,
+                kind="device_model",
+                version_or_revision=revision,
+                http_client=client,
+            )
+            assert result["installed"], device_id
+            assert result["artifact"]["version"] == str(revision), device_id
+
+
 def test_online_market_detail_endpoint(
     db: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

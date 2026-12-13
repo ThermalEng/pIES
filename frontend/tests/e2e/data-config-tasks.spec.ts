@@ -3,6 +3,7 @@
 // 前置: 独立用户、项目与纯技术设备/地区财税预设由 API 造数;
 // 数据生成、系统建模设备数据/价格序列一对多引用与数据页实时展示全部走 UI。
 
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
@@ -30,7 +31,7 @@ test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.3.0',
+        generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],
@@ -159,7 +160,7 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.3.0',
+        generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],

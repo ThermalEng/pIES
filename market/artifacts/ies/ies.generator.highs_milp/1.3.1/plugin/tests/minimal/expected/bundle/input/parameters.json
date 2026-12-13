@@ -4,7 +4,7 @@
     "schema_version": "1.0.0"
   },
   "column_count": 8778,
-  "generator": "ies.generator.highs_milp@1.3.0",
+  "generator": "ies.generator.highs_milp@1.3.1",
   "objective_offset": -180.0,
   "objective_scale": 1.0,
   "objective_unit": "CNY",

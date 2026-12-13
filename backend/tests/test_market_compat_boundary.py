@@ -204,3 +204,20 @@ def test_yamlmini_rejects_anchors_aliases_and_merge_keys() -> None:
         "quoted_anchor": "&anchor",
         "expr": "0.5 * p_in",
     }
+
+
+def test_backend_units_match_single_source_public_vocabulary() -> None:
+    from contracts import public_format as pub
+
+    from iesplan.core import units
+
+    assert set(units.UNITS) == {key for key, _, _ in pub.PUBLIC_UNIT_VOCABULARY}
+    for key, category, aliases in pub.PUBLIC_UNIT_VOCABULARY:
+        spec = units.UNITS[key]
+        assert (spec.category, spec.aliases) == (category, aliases), key
+        assert units.dim_key_of(category) == pub.PUBLIC_UNIT_DIM_BY_CATEGORY[category]
+    assert set(units.MULTIPLIERS) == set(pub.PUBLIC_UNIT_MULTIPLIERS)
+    assert units.ALIAS_MAP == dict(pub.PUBLIC_UNIT_ALIAS_MAP)
+    assert units.lookup("°C").id == "ies.unit.c"
+    with pytest.raises(units.UnitError):
+        units.lookup("degC")

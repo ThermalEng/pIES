@@ -600,6 +600,10 @@ class _DocBuilder:
         self._str(m, "profile_id", f"{field}.profile_id", required=True)
 
     def _check_money_atom_shape(self, value: Any, field: str) -> None:
+        if value is None:
+            key = field.rsplit(".", 1)[-1]
+            self._diag(ASM_SYN_FIELD, field, {"reason": "missing_field", "key": key})
+            return
         m = self._require_map(value, field)
         if m is None:
             return
