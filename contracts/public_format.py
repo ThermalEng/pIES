@@ -64,7 +64,6 @@ __all__ = [
     "device_tag_limits",
     "load_safe_yaml",
     "normalize_email",
-    "parse_public_unit_dims",
     "parse_public_unit_tokens",
     "parse_semver",
     "parse_version_constraint_clauses",
@@ -593,21 +592,6 @@ def parse_public_unit_tokens(
                 )
 
     return tuple(numerator), tuple(denominator)
-
-
-def parse_public_unit_dims(unit_string: str) -> dict[str, int]:
-    """Parse a pure public unit string into dimension exponents."""
-    numerator, denominator = parse_public_unit_tokens(unit_string)
-    dims: dict[str, int] = {}
-    for sign, tokens in ((1, numerator), (-1, denominator)):
-        for _, uid in tokens:
-            for dim_key, exp in PUBLIC_UNIT_DIMS[uid.lower()].items():
-                nv = dims.get(dim_key, 0) + sign * exp
-                if nv == 0:
-                    dims.pop(dim_key, None)
-                else:
-                    dims[dim_key] = nv
-    return dims
 
 
 def parse_version_constraint_clauses(
