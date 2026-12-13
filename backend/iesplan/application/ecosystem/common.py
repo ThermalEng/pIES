@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
+from contracts import public_format
 from sqlalchemy.orm import Session
 
 from iesplan import identity as identity_domain
@@ -35,9 +36,9 @@ _RESERVED_PUBLISHERS: frozenset[str] = frozenset({"ies", "user", "admin", "syste
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
-MAX_DOC_BYTES = 256 * 1024
-MAX_MEDIA_FILES = 10
-MAX_MEDIA_FILE_BYTES = 1024 * 1024
+MAX_DOC_BYTES = public_format.MAX_ARTIFACT_DOC_BYTES
+MAX_MEDIA_FILES = public_format.MAX_ARTIFACT_MEDIA_FILES
+MAX_MEDIA_FILE_BYTES = public_format.MAX_ARTIFACT_MEDIA_FILE_BYTES
 ALLOWED_MEDIA_TYPES: dict[str, str] = {
     ".svg": "image/svg+xml",
     ".png": "image/png",

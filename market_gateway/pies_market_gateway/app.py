@@ -26,6 +26,10 @@ from pies_market_gateway.config import GatewaySettings, load_settings_from_env
 from pies_market_gateway.contracts import (
     MARKET_SUBMISSION_SCHEMA,
     MARKET_SUBMISSION_VERSION,
+    MAX_DEVICE_ZIP_ENTRIES,
+    MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES,
+    MAX_PLUGIN_ZIP_ENTRIES,
+    MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES,
     PLUGIN_KINDS,
     PUBLISHERS_SCHEMA,
     PUBLISHERS_VERSION,
@@ -115,17 +119,30 @@ def _validate_compat_override(raw_json: str) -> dict[str, str]:
         ) from exc
 
 
-def _check_zip_bounds(zip_path: Path, *, max_expanded_bytes: int) -> None:
-    """Enforce ZipSlip path safety and total uncompressed size bounds before preflight reads."""
+def _check_zip_bounds(
+    zip_path: Path,
+    *,
+    max_expanded_bytes: int,
+    max_entries: int,
+    count_dirs: bool = True,
+) -> None:
+    """Enforce ZipSlip path safety, entry count, and uncompressed size bounds in one pass."""
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
+            infos = zf.infolist()
+            entry_count = len(infos) if count_dirs else sum(1 for info in infos if not info.is_dir())
+            if entry_count > max_entries:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"ZIP entry count exceeds limit ({entry_count} > {max_entries})",
+                )
             total_uncompressed = 0
-            for info in zf.infolist():
+            for info in infos:
                 name = info.filename
                 if "\\" in name or name.startswith("/") or ".." in name.split("/"):
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail=f"Unsafe path in plugin ZIP archive: {name!r}",
+                        detail=f"Unsafe path in ZIP archive: {name!r}",
                     )
                 if info.file_size < 0:
                     raise HTTPException(
@@ -146,7 +163,7 @@ def _check_zip_bounds(zip_path: Path, *, max_expanded_bytes: int) -> None:
     except zipfile.BadZipFile as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid plugin ZIP archive: {exc}",
+            detail=f"Invalid ZIP archive: {exc}",
         ) from exc
 
 
@@ -351,7 +368,12 @@ def create_app(
             if kind == "device_model":
                 zip_path = tmp_root / "submission.device.zip"
                 zip_path.write_bytes(raw_bytes)
-                _check_zip_bounds(zip_path, max_expanded_bytes=cfg.max_upload_bytes * 4)
+                _check_zip_bounds(
+                    zip_path,
+                    max_expanded_bytes=min(cfg.max_upload_bytes * 4, MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES),
+                    max_entries=MAX_DEVICE_ZIP_ENTRIES,
+                    count_dirs=False,
+                )
                 try:
                     dev_pkg = validate_device_zip_preflight(zip_path, allow_user_namespace=False)
                 except GatewayValidationError as exc:
@@ -485,7 +507,12 @@ def create_app(
                     )
                 zip_path = tmp_root / "submission.algorithm.zip"
                 zip_path.write_bytes(raw_bytes)
-                _check_zip_bounds(zip_path, max_expanded_bytes=cfg.max_upload_bytes * 4)
+                _check_zip_bounds(
+                    zip_path,
+                    max_expanded_bytes=min(cfg.max_upload_bytes * 4, MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES),
+                    max_entries=MAX_PLUGIN_ZIP_ENTRIES,
+                    count_dirs=True,
+                )
                 try:
                     # Strictly read-only preflight: never import or execute plugin code in gateway.
                     manifest, readme_bytes = validate_plugin_zip_preflight(zip_path)

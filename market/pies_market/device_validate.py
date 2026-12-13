@@ -28,18 +28,23 @@ from jsonschema import Draft202012Validator
 
 from pies_market._common import MarketValidationError
 from pies_market._contracts import (
-    MAX_DEVICE_PACKAGE_BYTES,
+    BUNDLED_CSV_SCHEMAS,
     MAX_DEVICE_PACKAGE_ENTRIES,
+    MAX_DEVICE_ZIP_COMPRESSED_BYTES,
+    MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES,
     MAX_MEDIA_FILES,
     OPTIONAL_DOC_FILENAMES,
+    MarketError,
     SafeYamlError,
     check_finite_json,
     check_relative_path,
     collect_dir_data_files,
+    device_tag_limits,
     load_contract_schema,
     load_safe_yaml,
     parse_artifact_id,
-    public_unit_vocabulary,
+    parse_public_unit_dims,
+    public_currency_vocabulary,
     validate_doc_bytes,
     validate_media_entry,
 )
@@ -56,11 +61,11 @@ DEVICE_CATEGORIES: tuple[str, ...] = (
     "network",
 )
 DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
-MAX_TAGS = 16
-MAX_TAG_LEN = 32
+MAX_TAGS, MAX_TAG_LEN = device_tag_limits()
 
 MAX_ZIP_ENTRIES = MAX_DEVICE_PACKAGE_ENTRIES
-MAX_ZIP_UNCOMPRESSED_BYTES = MAX_DEVICE_PACKAGE_BYTES
+MAX_ZIP_COMPRESSED_BYTES = MAX_DEVICE_ZIP_COMPRESSED_BYTES
+MAX_ZIP_UNCOMPRESSED_BYTES = MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
 
 _LOCAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
@@ -71,7 +76,7 @@ _NUMBER_TOKEN_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _TIME_INDEX_RE = re.compile(r"\[t\s*(?:([-+])\s*([0-9]+))?\]")
 
 _DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
-_CURRENCIES, _CURRENCY_ALIASES, _MULTIPLIERS, _UNIT_DIMS = public_unit_vocabulary()
+_CURRENCIES, _CURRENCY_ALIASES = public_currency_vocabulary()
 
 @lru_cache(maxsize=1)
 def _device_model_validator() -> Draft202012Validator:
@@ -89,37 +94,12 @@ def _add_dims(left: Mapping[str, int], right: Mapping[str, int], sign: int = 1) 
     return out
 
 
-def _lookup_token_dims(token: str) -> dict[str, int]:
-    cleaned = token.strip()
-    if not cleaned:
-        raise MarketValidationError(f"Empty unit token in {token!r}")
-    low = cleaned.lower()
-    if low in _UNIT_DIMS:
-        return dict(_UNIT_DIMS[low])
-    for mult in _MULTIPLIERS:
-        if cleaned.startswith(mult) and len(cleaned) > len(mult):
-            sub = cleaned[len(mult) :].lower()
-            if sub in _UNIT_DIMS:
-                return dict(_UNIT_DIMS[sub])
-    raise MarketValidationError(f"Unknown unit token {token!r}")
-
-
 def parse_unit_dims(unit: str) -> dict[str, int]:
-    """Parse a unit string (`a/b/c` == `a/(b*c)`) into dimension exponents."""
-    s = (unit or "").strip()
-    if not s or "(" in s or ")" in s:
-        raise MarketValidationError(f"Invalid unit string: {unit!r}")
-    segments = s.split("/")
-    dims: dict[str, int] = {}
-    for idx, seg in enumerate(segments):
-        seg_clean = seg.strip()
-        if not seg_clean:
-            raise MarketValidationError(f"Empty segment in unit string: {unit!r}")
-        sign = 1 if idx == 0 else -1
-        for tok in re.split(r"[·*]", seg_clean):
-            tdims = _lookup_token_dims(tok)
-            dims = _add_dims(dims, tdims, sign=sign)
-    return dims
+    """Parse a pure unit string into dimension exponents via single-source ``contracts.public_format``."""
+    try:
+        return parse_public_unit_dims(unit)
+    except MarketError as exc:
+        raise MarketValidationError(str(exc)) from exc
 
 
 def is_known_unit(unit: str) -> bool:
@@ -283,7 +263,8 @@ def _parse_price_series_csv(raw_bytes: bytes, *, label: str) -> tuple[str, str, 
     unknown = sorted(set(meta) - set(required))
     if unknown:
         raise MarketValidationError(f"{label}: unknown price metadata keys {unknown!r}")
-    if meta["schema"] != "ies.price-series" or meta["schema_version"] != "1.0.0":
+    expected_price_ver = BUNDLED_CSV_SCHEMAS["ies.price-series"]
+    if meta["schema"] != "ies.price-series" or meta["schema_version"] != expected_price_ver:
         raise MarketValidationError(f"{label}: expected ies.price-series@1.0.0")
     resolution = meta["resolution"]
     if resolution not in _DAY_POINTS:
@@ -370,7 +351,8 @@ def _parse_device_data_csv(
     for req in ("schema", "schema_version", "dataset_id", "source_mode", "resolution"):
         if req not in meta:
             raise MarketValidationError(f"{label}: missing required metadata {req!r}")
-    if meta["schema"] != "ies.device-data" or meta["schema_version"] != "1.0.0":
+    expected_data_ver = BUNDLED_CSV_SCHEMAS["ies.device-data"]
+    if meta["schema"] != "ies.device-data" or meta["schema_version"] != expected_data_ver:
         raise MarketValidationError(f"{label}: expected ies.device-data@1.0.0")
     if not _ID_RE.fullmatch(meta["dataset_id"]):
         raise MarketValidationError(f"{label}: invalid dataset_id {meta['dataset_id']!r}")
@@ -1112,13 +1094,20 @@ def validate_device_zip(
     Returns ``(device_doc, bundled_data, meta_raw, all_entries)``.
     """
     try:
-        raw_stream = (
-            io.BytesIO(zip_source)
-            if isinstance(zip_source, (bytes, bytearray))
-            else Path(zip_source).open("rb")
-        )
+        if isinstance(zip_source, (bytes, bytearray)):
+            compressed_size = len(zip_source)
+            raw_stream = io.BytesIO(zip_source)
+        else:
+            zip_p = Path(zip_source)
+            compressed_size = zip_p.stat().st_size
+            raw_stream = zip_p.open("rb")
     except OSError as exc:
         raise MarketValidationError(f"Cannot read device ZIP archive: {exc}") from exc
+    if compressed_size > MAX_ZIP_COMPRESSED_BYTES:
+        raw_stream.close()
+        raise MarketValidationError(
+            f"Device ZIP compressed size exceeds limit ({compressed_size} > {MAX_ZIP_COMPRESSED_BYTES} bytes)"
+        )
 
     entries: dict[str, bytes] = {}
     with raw_stream:

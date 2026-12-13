@@ -21,11 +21,13 @@ Scope (Public Format Layer):
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
-from pathlib import PurePosixPath
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
@@ -33,23 +35,39 @@ import yaml
 
 __all__ = [
     "BUNDLED_CSV_SCHEMAS",
+    "MAX_ARTIFACT_DOC_BYTES",
+    "MAX_ARTIFACT_MEDIA_FILES",
+    "MAX_ARTIFACT_MEDIA_FILE_BYTES",
+    "MAX_DEVICE_ZIP_COMPRESSED_BYTES",
+    "MAX_DEVICE_ZIP_ENTRIES",
+    "MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES",
+    "MAX_PLUGIN_ZIP_COMPRESSED_BYTES",
+    "MAX_PLUGIN_ZIP_ENTRIES",
+    "MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES",
+    "PUBLIC_AFFINE_UNITS",
     "PUBLIC_CURRENCIES",
     "PUBLIC_CURRENCY_ALIASES",
     "PUBLIC_UNIT_ALIAS_MAP",
     "PUBLIC_UNIT_DIMS",
     "PUBLIC_UNIT_DIM_BY_CATEGORY",
+    "PUBLIC_UNIT_MAX_LEN",
     "PUBLIC_UNIT_MULTIPLIERS",
     "PUBLIC_UNIT_VOCABULARY",
     "PublicFormatError",
+    "PublicUnitError",
     "SafeYamlError",
     "StrictYaml12SafeLoader",
     "check_archive_entry_name",
     "check_bundled_csv_schema_header",
     "check_finite_json",
     "check_relative_path",
+    "device_tag_limits",
     "load_safe_yaml",
     "normalize_email",
+    "parse_public_unit_dims",
+    "parse_public_unit_tokens",
     "parse_semver",
+    "parse_version_constraint_clauses",
     "submission_version_label",
     "validate_safe_svg",
 ]
@@ -63,6 +81,8 @@ _YAML12_FLOAT_RE = re.compile(
 _YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
 
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
+_UNIT_TOKEN_SEP_RE = re.compile(r"[·*]")
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
@@ -75,7 +95,22 @@ BUNDLED_CSV_SCHEMAS: Mapping[str, str] = MappingProxyType(
     }
 )
 
+# Single-source artifact delivery & package limits (distinct compressed vs uncompressed caps).
+MAX_DEVICE_ZIP_COMPRESSED_BYTES: int = 16 * 1024 * 1024
+MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES: int = 64 * 1024 * 1024
+MAX_DEVICE_ZIP_ENTRIES: int = 200
+
+MAX_PLUGIN_ZIP_COMPRESSED_BYTES: int = 50 * 1024 * 1024
+MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES: int = 200 * 1024 * 1024
+MAX_PLUGIN_ZIP_ENTRIES: int = 1000
+
+MAX_ARTIFACT_DOC_BYTES: int = 256 * 1024
+MAX_ARTIFACT_MEDIA_FILES: int = 10
+MAX_ARTIFACT_MEDIA_FILE_BYTES: int = 1024 * 1024
+
 PUBLIC_UNIT_MULTIPLIERS: tuple[str, ...] = ("百", "千", "万", "亿")
+PUBLIC_AFFINE_UNITS: frozenset[str] = frozenset({"C", "F"})
+PUBLIC_UNIT_MAX_LEN: int = 64
 
 PUBLIC_UNIT_DIM_BY_CATEGORY: Mapping[str, str | None] = MappingProxyType(
     {
@@ -174,6 +209,27 @@ PUBLIC_CURRENCY_ALIASES: Mapping[str, str] = MappingProxyType(_currency_aliases)
 
 class PublicFormatError(ValueError):
     """Base error raised when public format contract rules are violated."""
+
+
+class PublicUnitError(PublicFormatError):
+    """Raised when a pure unit string violates public unit grammar or affine constraints."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = "invalid_unit",
+        token: str = "",
+        position: int = 0,
+        expected: str = "",
+        unit_id: str = "",
+    ) -> None:
+        self.reason = reason
+        self.token = token
+        self.position = position
+        self.expected = expected
+        self.unit_id = unit_id
+        super().__init__(message)
 
 
 class SafeYamlError(PublicFormatError):
@@ -418,6 +474,174 @@ def check_bundled_csv_schema_header(
     if schema == "ies.device-data" and has_bom:
         raise PublicFormatError(f"{label}: UTF-8 BOM is forbidden in ies.device-data")
     return schema, schema_version
+
+
+def _match_public_unit_token(token: str) -> tuple[str, str] | None:
+    """Match a single pure unit token to ``(multiplier_prefix, canonical_unit_id)``."""
+    uid = PUBLIC_UNIT_ALIAS_MAP.get(token.lower())
+    if uid is not None:
+        return ("", uid)
+    for mult in sorted(PUBLIC_UNIT_MULTIPLIERS, key=len, reverse=True):
+        if token.startswith(mult):
+            rest = token[len(mult) :]
+            if not rest:
+                continue
+            uid = PUBLIC_UNIT_ALIAS_MAP.get(rest.lower())
+            if uid is not None:
+                return (mult, uid)
+    return None
+
+
+def parse_public_unit_tokens(
+    unit_string: str,
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]]:
+    """Stateless pure unit string parser returning ``(numerator, denominator)`` token tuples.
+
+    Each item is ``(multiplier_prefix, canonical_unit_id)`` (e.g. ``("万", "m³")`` or
+    ``("", "kW")``). Enforces single-source public unit syntax:
+    - Trimmed length in 1..64; parentheses, empty segments/tokens, and numeric prefixes rejected.
+    - ``a/b/c`` normalized to ``a/(b·c)``; ``·`` and ``*`` multiply tokens within a side.
+    - Full symbol match precedes Chinese multiplier prefix match; alias precedence preserved.
+    - After alias normalization, affine temperature units (``C``, ``F``) may only appear
+      standalone (never in compound units or denominators); ``K`` may combine freely.
+    """
+    if not isinstance(unit_string, str):
+        raise PublicUnitError(
+            f"Unit must be a string, got {type(unit_string).__name__}",
+            reason="invalid_type",
+            expected="非空单位串",
+        )
+    s = unit_string.strip()
+    if not s:
+        raise PublicUnitError("单位串为空", reason="empty", position=0, expected="非空单位串")
+    if len(s) > PUBLIC_UNIT_MAX_LEN:
+        raise PublicUnitError(
+            f"单位串过长({len(s)} 字符)",
+            reason="too_long",
+            position=0,
+            expected=f"长度 ≤ {PUBLIC_UNIT_MAX_LEN}",
+        )
+    if "(" in s or ")" in s:
+        pos = s.find("(") if "(" in s else s.find(")")
+        raise PublicUnitError(
+            f"单位串不允许括号: {s!r}",
+            reason="parentheses",
+            position=pos,
+            expected="无括号",
+        )
+
+    def _parse_side(part: str) -> list[tuple[str, str]]:
+        raw = _UNIT_TOKEN_SEP_RE.split(part)
+        if not part or any(t == "" for t in raw):
+            raise PublicUnitError(
+                f"单位串存在空 token: {part!r}",
+                reason="empty_token",
+                position=0,
+                expected="token 非空",
+            )
+        out: list[tuple[str, str]] = []
+        for token in raw:
+            matched = _match_public_unit_token(token)
+            if matched is None:
+                raise PublicUnitError(
+                    f"无法识别的单位符号: {token!r}",
+                    reason="unknown_token",
+                    token=token,
+                    position=unit_string.find(token),
+                    expected="已注册单位或其别名",
+                )
+            out.append(matched)
+        return out
+
+    parts = s.split("/")
+    if len(parts) == 1:
+        numerator = _parse_side(parts[0])
+        denominator: list[tuple[str, str]] = []
+    else:
+        if any(seg == "" for seg in parts):
+            raise PublicUnitError(
+                f"除法段存在空 token: {s!r}",
+                reason="empty_segment",
+                position=0,
+                expected="token 非空",
+            )
+        numerator = _parse_side(parts[0])
+        denominator = []
+        for segment in parts[1:]:
+            denominator.extend(_parse_side(segment))
+
+    if not numerator:
+        raise PublicUnitError(
+            f"分子为空: {s!r}",
+            reason="empty_numerator",
+            position=0,
+            expected="分子非空",
+        )
+
+    all_tokens = numerator + denominator
+    if len(all_tokens) > 1:
+        for mult, uid in all_tokens:
+            if uid in PUBLIC_AFFINE_UNITS:
+                tok = mult + uid
+                raise PublicUnitError(
+                    f"仿射单位 {uid!r} 禁止进入复合/分母,应独立出现",
+                    reason="affine_compound",
+                    token=tok,
+                    unit_id=uid,
+                    position=unit_string.find(tok),
+                    expected="温度(C/F)独立书写",
+                )
+
+    return tuple(numerator), tuple(denominator)
+
+
+def parse_public_unit_dims(unit_string: str) -> dict[str, int]:
+    """Parse a pure public unit string into dimension exponents."""
+    numerator, denominator = parse_public_unit_tokens(unit_string)
+    dims: dict[str, int] = {}
+    for sign, tokens in ((1, numerator), (-1, denominator)):
+        for _, uid in tokens:
+            for dim_key, exp in PUBLIC_UNIT_DIMS[uid.lower()].items():
+                nv = dims.get(dim_key, 0) + sign * exp
+                if nv == 0:
+                    dims.pop(dim_key, None)
+                else:
+                    dims[dim_key] = nv
+    return dims
+
+
+def parse_version_constraint_clauses(
+    constraint: object,
+    *,
+    target_name: str = "pies",
+) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+    """Parse comma-separated semver range clauses without evaluating against a runtime version."""
+    if not isinstance(constraint, str) or not constraint.strip():
+        raise PublicFormatError(f"compatibility.{target_name} constraint must be a non-empty string")
+    clauses: list[tuple[str, tuple[int, int, int]]] = []
+    for raw_part in constraint.split(","):
+        clause = raw_part.strip()
+        if not clause:
+            raise PublicFormatError(
+                f"compatibility.{target_name} contains empty clause: {constraint!r}"
+            )
+        match = _COMPAT_CLAUSE_RE.fullmatch(clause)
+        if not match:
+            raise PublicFormatError(
+                f"Invalid compatibility.{target_name} clause: {clause!r}"
+            )
+        op = match.group(1) or "=="
+        clauses.append((op, parse_semver(match.group(2))))
+    return tuple(clauses)
+
+
+@lru_cache(maxsize=1)
+def device_tag_limits() -> tuple[int, int]:
+    """Return ``(max_tags, max_tag_length)`` directly from ``device-model-1.0.0.schema.json``."""
+    schema_path = Path(__file__).resolve().parent / "schemas" / "device-model-1.0.0.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    tags_schema = schema["properties"]["device"]["properties"]["tags"]
+    return int(tags_schema["maxItems"]), int(tags_schema["items"]["maxLength"])
 
 
 def normalize_email(email: object) -> str:

@@ -43,17 +43,20 @@ FORBIDDEN_REGISTRY_PUBLISHERS: frozenset[str] = frozenset({"user", "admin", "sys
 
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _PUBLIC_NAMESPACE_RE = re.compile(r"^[0-9a-hjkmnp-tv-z]{12}$")
-_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 _FORBIDDEN_FILENAMES = frozenset({"dockerfile", ".dockerignore"})
 _DEVICE_DOC_NAMES = frozenset(
     {"README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"}
 )
 _MEDIA_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".webp"})
-_MAX_MEDIA_FILES = 10
-_MAX_MEDIA_FILE_BYTES = 1024 * 1024
-_MAX_DOC_BYTES = 256 * 1024
-_MAX_ZIP_ENTRIES = 200
+MAX_DEVICE_ZIP_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
+MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_ENTRIES = fmt.MAX_PLUGIN_ZIP_ENTRIES
+MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+_MAX_MEDIA_FILES = fmt.MAX_ARTIFACT_MEDIA_FILES
+_MAX_MEDIA_FILE_BYTES = fmt.MAX_ARTIFACT_MEDIA_FILE_BYTES
+_MAX_DOC_BYTES = fmt.MAX_ARTIFACT_DOC_BYTES
+_MAX_ZIP_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
 
 
 class GatewayValidationError(Exception):
@@ -155,11 +158,10 @@ def validate_pies_compatibility_map(
     expr = compat.get("pies")
     if not isinstance(expr, str) or not expr.strip():
         raise GatewayValidationError(f"{label}.pies must be a non-empty string")
-    for clause in (part.strip() for part in expr.split(",")):
-        match = _COMPAT_CLAUSE_RE.fullmatch(clause)
-        if not match:
-            raise GatewayValidationError(f"Invalid {label}.pies constraint: {expr!r}")
-        parse_semver(match.group(2))
+    try:
+        fmt.parse_version_constraint_clauses(expr, target_name="pies")
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(f"Invalid {label}.pies constraint: {exc}") from exc
     return {"pies": expr.strip()}
 
 
@@ -428,9 +430,24 @@ def validate_plugin_zip_preflight(zip_path: Path) -> tuple[GatewayPluginManifest
         raise GatewayValidationError(f"Invalid plugin ZIP archive: {exc}") from exc
 
     with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_PLUGIN_ZIP_ENTRIES:
+            raise GatewayValidationError(
+                f"Plugin ZIP exceeds max entry count ({MAX_PLUGIN_ZIP_ENTRIES}): {len(infos)}"
+            )
         file_entries: set[str] = set()
         dir_prefixes: set[str] = set()
-        for info in zf.infolist():
+        total_uncompressed = 0
+        for info in infos:
+            if not info.is_dir():
+                if info.file_size < 0:
+                    raise GatewayValidationError(f"Negative ZIP entry size: {info.filename!r}")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
+                    raise GatewayValidationError(
+                        "Plugin ZIP exceeds max uncompressed size "
+                        f"({MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+                    )
             if info.is_dir() and info.filename.rstrip("/") in {"", "."}:
                 continue
             clean_rel = _check_archive_entry_name(info.filename.rstrip("/"))

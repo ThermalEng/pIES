@@ -125,7 +125,7 @@ properties:
 ```
 
 - `value` MUST be a finite JSON scalar (`number` / `boolean` / `string`, inferred from the value with no separate type tag), acting as the initial default parameter value when cloned onto a project canvas.
-- `unit` MUST be explicitly declared from the common unit vocabulary (`"1"` for dimensionless quantities).
+- `unit` MUST be explicitly declared as a **pure unit string** from the public unit vocabulary (1–64 characters after trimming; `"1"` for dimensionless quantities): multiplication separators `·`/`*`, Chinese multiplier prefixes (`百`/`千`/`万`/`亿`), and chained division (`a/b/c` normalized as `a/(b·c)`) are allowed, with public alias precedence preserved (e.g. `度` resolves to `kWh`); parentheses, empty segments, unknown tokens, and leading numeric values (such as `25 °C` or `0.35元/kWh`, which are quantity expressions rather than pure unit fields) are rejected. Affine temperature units with additive offsets (`°C`/`℃`/`C`/`F`) may only appear standalone; compound units involving temperature differences MUST use Kelvin `K` (e.g. `kW/K` is valid, while `kW/°C`, `°C/h`, and `kW/F` are rejected).
 - `valid_range` defines an optional closed interval `{minimum, maximum}` (omission canonicalizes to `null`; `null` on either side indicates unboundedness).
 - Optimization flags (such as `optimizable`), ad-hoc price tags, and environment variable references inside `properties` are prohibited.
 

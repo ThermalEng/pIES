@@ -28,7 +28,7 @@ A file consists of `# ` metadata headers, one CSV header line, and at least one 
 | `schema` | Fixed to `ies.price-series` |
 | `schema_version` | Fixed to `"1.0.0"` |
 | `resolution` | Sampling interval: `15min` / `30min` / `1h`; MUST match the upload form |
-| `unit` | Price unit (e.g., `CNY/kWh`); MUST match the currency and energy carrier unit of the referencing finance entry |
+| `unit` | Price **pure unit string** (e.g., `CNY/kWh`; follows the public unit grammar, 1–64 chars, no numeric prefixes such as `0.35CNY/kWh`, parentheses, or compound affine temperature units); MUST match the currency and energy carrier unit of the referencing finance entry |
 | Header | Strictly two columns `step,price` (case-sensitive) |
 | `step` column | Contiguous integers incrementing strictly by `+1` starting from `0` |
 | `price` column | Finite decimal fixed-point strings (positive, zero, and negative values allowed; `NaN`/`Infinity` prohibited), preserving exact original precision |

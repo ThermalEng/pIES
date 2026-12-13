@@ -11,8 +11,9 @@ import json
 import os
 import re
 import stat
+import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -34,11 +35,17 @@ _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _COPY_IGNORE_DIRS = frozenset({"__pycache__", ".git", ".pytest_cache"})
 _COPY_IGNORE_SUFFIXES = frozenset({".pyc", ".pyo"})
 
-MAX_DOC_BYTES = 256 * 1024
-MAX_MEDIA_FILES = 10
-MAX_DEVICE_PACKAGE_ENTRIES = 200
-MAX_DEVICE_PACKAGE_BYTES = 64 * 1024 * 1024
-MAX_MEDIA_FILE_BYTES = 1024 * 1024
+MAX_DOC_BYTES = fmt.MAX_ARTIFACT_DOC_BYTES
+MAX_MEDIA_FILES = fmt.MAX_ARTIFACT_MEDIA_FILES
+MAX_MEDIA_FILE_BYTES = fmt.MAX_ARTIFACT_MEDIA_FILE_BYTES
+MAX_DEVICE_ZIP_COMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_COMPRESSED_BYTES
+MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_DEVICE_PACKAGE_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
+MAX_DEVICE_PACKAGE_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_COMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_COMPRESSED_BYTES
+MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_ENTRIES = fmt.MAX_PLUGIN_ZIP_ENTRIES
+BUNDLED_CSV_SCHEMAS = fmt.BUNDLED_CSV_SCHEMAS
 MEDIA_EXT_TO_TYPE: dict[str, str] = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
@@ -52,7 +59,6 @@ OPTIONAL_DOC_FILENAMES: dict[str, str] = {
     "changelog_en": "CHANGELOG.md",
     "changelog_zh": "CHANGELOG.zh-CN.md",
 }
-_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _PUB_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
 FORBIDDEN_REGISTRY_PUBLISHERS = frozenset({"user", "admin", "system", "official"})
@@ -82,19 +88,22 @@ def check_finite_json(value: Any, label: str = "value") -> None:
         raise MarketError(str(exc)) from exc
 
 
-def public_unit_vocabulary() -> tuple[
-    frozenset[str],
-    Mapping[str, str],
-    tuple[str, ...],
-    Mapping[str, Mapping[str, int]],
-]:
-    """Return single-source public unit vocabulary from ``contracts/public_format.py``."""
-    return (
-        fmt.PUBLIC_CURRENCIES,
-        fmt.PUBLIC_CURRENCY_ALIASES,
-        fmt.PUBLIC_UNIT_MULTIPLIERS,
-        fmt.PUBLIC_UNIT_DIMS,
-    )
+def public_currency_vocabulary() -> tuple[frozenset[str], Mapping[str, str]]:
+    """Return single-source public currencies and currency aliases from ``contracts.public_format``."""
+    return fmt.PUBLIC_CURRENCIES, fmt.PUBLIC_CURRENCY_ALIASES
+
+
+def parse_public_unit_dims(unit: str) -> dict[str, int]:
+    """Parse a pure public unit string into dimension exponents via ``contracts.public_format``."""
+    try:
+        return fmt.parse_public_unit_dims(unit)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
+
+
+def device_tag_limits() -> tuple[int, int]:
+    """Return ``(max_tags, max_tag_len)`` directly from ``device-model-1.0.0.schema.json``."""
+    return fmt.device_tag_limits()
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -223,18 +232,11 @@ def parse_semver(version: object) -> tuple[int, int, int]:
 def validate_version_constraint_syntax(
     constraint: str, *, target_name: str = "pies"
 ) -> tuple[tuple[str, tuple[int, int, int]], ...]:
-    """Validate semver constraint syntax without pinning to a single runtime version."""
-    if not isinstance(constraint, str) or not constraint.strip():
-        raise MarketError(f"compatibility.{target_name} constraint must be non-empty")
-    clauses: list[tuple[str, tuple[int, int, int]]] = []
-    for clause in (part.strip() for part in constraint.split(",")):
-        match = _CLAUSE_RE.fullmatch(clause)
-        if not match:
-            raise MarketError(f"Invalid compatibility.{target_name} clause: {clause!r}")
-        op = match.group(1) or "=="
-        expected = parse_semver(match.group(2))
-        clauses.append((op, expected))
-    return tuple(clauses)
+    """Validate semver constraint syntax via single-source ``contracts.public_format``."""
+    try:
+        return fmt.parse_version_constraint_clauses(constraint, target_name=target_name)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def check_version_constraint(actual_version: str, constraint: str, *, target_name: str) -> None:
@@ -500,12 +502,54 @@ def _scan_dir_files(plugin_dir: Path) -> tuple[set[str], set[str]]:
     return files, dirs
 
 
+def validate_plugin_zip_bounds(zip_path: Path, *, artifact_label: str | None = None) -> None:
+    """Enforce compressed size, entry count (incl. explicit dirs), and uncompressed bounds on a plugin ZIP."""
+    label = artifact_label or str(zip_path)
+    zip_size = zip_path.stat().st_size
+    if zip_size > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
+        raise MarketError(
+            f"{label}: plugin ZIP compressed size exceeds limit "
+            f"({zip_size} > {MAX_PLUGIN_ZIP_COMPRESSED_BYTES} bytes)"
+        )
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_PLUGIN_ZIP_ENTRIES:
+            raise MarketError(
+                f"{label}: plugin ZIP exceeds max entries "
+                f"({len(infos)} > {MAX_PLUGIN_ZIP_ENTRIES})"
+            )
+        total_uncompressed = 0
+        for info in infos:
+            if not (info.is_dir() or info.filename.endswith("/")):
+                if info.file_size < 0:
+                    raise MarketError(f"{label}: negative ZIP entry size for {info.filename!r}")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
+                    raise MarketError(
+                        f"{label}: plugin ZIP uncompressed size exceeds limit "
+                        f"({total_uncompressed} > {MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+                    )
+
+
 def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]:
+    zip_size = zip_path.stat().st_size
+    if zip_size > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
+        raise MarketError(
+            f"{zip_path}: plugin ZIP compressed size exceeds limit "
+            f"({zip_size} > {MAX_PLUGIN_ZIP_COMPRESSED_BYTES} bytes)"
+        )
     files: set[str] = set()
     dirs: set[str] = set()
     manifest_bytes: bytes | None = None
+    total_uncompressed = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
+        infos = zf.infolist()
+        if len(infos) > MAX_PLUGIN_ZIP_ENTRIES:
+            raise MarketError(
+                f"{zip_path}: plugin ZIP exceeds max entries "
+                f"({len(infos)} > {MAX_PLUGIN_ZIP_ENTRIES})"
+            )
+        for info in infos:
             unix_mode = info.external_attr >> 16
             if stat.S_ISLNK(unix_mode):
                 raise MarketError(f"Symlink forbidden in plugin ZIP: {info.filename}")
@@ -517,6 +561,14 @@ def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]
             if is_dir:
                 dirs.add(rel)
             else:
+                if info.file_size < 0:
+                    raise MarketError(f"{zip_path}: negative ZIP entry size for {rel!r}")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
+                    raise MarketError(
+                        f"{zip_path}: plugin ZIP uncompressed size exceeds limit "
+                        f"({total_uncompressed} > {MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+                    )
                 if PurePosixPath(rel).name in _FORBIDDEN_FILES:
                     raise MarketError(f"Forbidden file in plugin ZIP: {rel}")
                 files.add(rel)
@@ -709,14 +761,24 @@ def pack_device_package(
                 rel_files.append((f"{sub_dir}/{fp.relative_to(root_sub).as_posix()}", fp))
     if len(rel_files) > MAX_DEVICE_PACKAGE_ENTRIES:
         raise MarketError(
-            f"Device package exceeds max entries ({MAX_DEVICE_PACKAGE_ENTRIES}): {len(rel_files)}"
+            f"{device_id}: device package exceeds max entries "
+            f"({len(rel_files)} > {MAX_DEVICE_PACKAGE_ENTRIES})"
         )
     total_bytes = sum(fp.stat().st_size for _, fp in rel_files)
-    if total_bytes > MAX_DEVICE_PACKAGE_BYTES:
+    if total_bytes > MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES:
         raise MarketError(
-            f"Device package exceeds max uncompressed size ({MAX_DEVICE_PACKAGE_BYTES} bytes): {total_bytes}"
+            f"{device_id}: device package uncompressed size exceeds limit "
+            f"({total_bytes} > {MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES} bytes)"
         )
-    return _write_deterministic_zip(Path(output_path), rel_files)
+    dest = Path(output_path)
+    packed = _write_deterministic_zip(dest, rel_files)
+    if packed["size_bytes"] > MAX_DEVICE_ZIP_COMPRESSED_BYTES:
+        dest.unlink(missing_ok=True)
+        raise MarketError(
+            f"{device_id}: device ZIP compressed size exceeds limit "
+            f"({packed['size_bytes']} > {MAX_DEVICE_ZIP_COMPRESSED_BYTES} bytes)"
+        )
+    return packed
 
 
 def pack_plugin_package(
@@ -725,8 +787,10 @@ def pack_plugin_package(
     output_path: str | Path,
     run_validate: bool = True,
     require_market_fields: bool = True,
+    artifact_label: str | None = None,
 ) -> dict[str, Any]:
     src = Path(source_dir)
+    label = artifact_label or str(src)
     if run_validate:
         validate_plugin_package(src, run_tests=False, require_market_fields=require_market_fields)
     dest = Path(output_path)
@@ -742,7 +806,69 @@ def pack_plugin_package(
                 continue
             rel_posix = (rel / fname).as_posix() if rel != Path(".") else fname
             rel_files.append((rel_posix, fp))
-    return _write_deterministic_zip(dest, rel_files)
+    if len(rel_files) > MAX_PLUGIN_ZIP_ENTRIES:
+        raise MarketError(
+            f"{label}: plugin ZIP exceeds max entries "
+            f"({len(rel_files)} > {MAX_PLUGIN_ZIP_ENTRIES})"
+        )
+    total_bytes = sum(fp.stat().st_size for _, fp in rel_files)
+    if total_bytes > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
+        raise MarketError(
+            f"{label}: plugin ZIP uncompressed size exceeds limit "
+            f"({total_bytes} > {MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+        )
+    packed = _write_deterministic_zip(dest, rel_files)
+    if packed["size_bytes"] > MAX_PLUGIN_ZIP_COMPRESSED_BYTES:
+        dest.unlink(missing_ok=True)
+        raise MarketError(
+            f"{label}: plugin ZIP compressed size exceeds limit "
+            f"({packed['size_bytes']} > {MAX_PLUGIN_ZIP_COMPRESSED_BYTES} bytes)"
+        )
+    return packed
+
+
+def package_market_artifact(
+    *,
+    kind: str,
+    artifact_id: str,
+    artifact_dir: Path,
+    source_path: Path,
+    output_path: Path,
+    assemble_official_fn: Callable[[Path, Path], Path] | None = None,
+) -> dict[str, Any]:
+    """Single reusable artifact delivery packer shared by ``check_pr`` and ``build_index``."""
+    if kind == "device_model":
+        return pack_device_package(
+            artifact_dir,
+            device_id=artifact_id,
+            output_path=output_path,
+        )
+    if source_path.is_dir():
+        if assemble_official_fn is not None:
+            with tempfile.TemporaryDirectory(prefix="pies-mkt-pack-") as tmp_pack:
+                assembled = assemble_official_fn(artifact_dir, Path(tmp_pack) / "plugin")
+                return pack_plugin_package(
+                    assembled,
+                    output_path=output_path,
+                    run_validate=False,
+                    require_market_fields=True,
+                    artifact_label=artifact_id,
+                )
+        return pack_plugin_package(
+            source_path,
+            output_path=output_path,
+            run_validate=False,
+            require_market_fields=True,
+            artifact_label=artifact_id,
+        )
+    validate_plugin_zip_bounds(source_path, artifact_label=artifact_id)
+    raw_bytes = source_path.read_bytes()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(raw_bytes)
+    return {
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "size_bytes": len(raw_bytes),
+    }
 
 
 def validate_stage_outputs(

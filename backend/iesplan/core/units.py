@@ -79,7 +79,7 @@ _DIM_KEY_BY_CATEGORY: Final[dict[str, str]] = {
 MULTIPLIERS: Final[dict[str, float]] = {"百": 1e2, "千": 1e3, "万": 1e4, "亿": 1e8}
 
 #: 仿射单位(含加法偏移;只允许独立出现,禁止进入复合/分母,01 §3.1 约束 3)
-AFFINE_UNITS: Final[frozenset[str]] = frozenset({"C", "F"})
+AFFINE_UNITS: Final[frozenset[str]] = public_format.PUBLIC_AFFINE_UNITS
 
 #: 汇率为非固定换算、禁止自动折算的币种(01 §9.4;to_si/from_si/convert 抛 UnitError)
 NON_CONVERTIBLE_CURRENCIES: Final[frozenset[str]] = frozenset({"USD"})
@@ -160,137 +160,87 @@ def _u(
 
 
 # ---------------------------------------------------------------------------
-# 单位注册表(内置六类,04 §8.1 全部示例单位 + 复合单位)
+# 单位注册表(后端仅维护 SI 换算系数、仿射偏置与中英展示格式;
+# 公开单位名、分类与别名由 contracts.public_format.PUBLIC_UNIT_VOCABULARY 单源提供)
 # ---------------------------------------------------------------------------
-UNITS: dict[str, UnitSpec] = {
-    # 能量(基准 J):04 §8.1 示例
-    "J": _u("ies.unit.j", CATEGORY_ENERGY, "焦耳", "J", 1.0, aliases=("j", "J")),
-    "kJ": _u("ies.unit.kj", CATEGORY_ENERGY, "千焦", "kJ", 1e3, aliases=("kj",)),
-    "MJ": _u("ies.unit.mj", CATEGORY_ENERGY, "兆焦", "MJ", 1e6, aliases=("mj",)),
-    "GJ": _u("ies.unit.gj", CATEGORY_ENERGY, "吉焦", "GJ", 1e9, aliases=("gj",)),
-    "kWh": _u("ies.unit.kwh", CATEGORY_ENERGY, "千瓦时", "kWh", 3.6e6, aliases=("kwh", "度", "千瓦时")),
-    "MWh": _u("ies.unit.mwh", CATEGORY_ENERGY, "兆瓦时", "MWh", 3.6e9, aliases=("mwh",)),
-    "GWh": _u("ies.unit.gwh", CATEGORY_ENERGY, "吉瓦时", "GWh", 3.6e12, aliases=("gwh",)),
-    "kcal": _u("ies.unit.kcal", CATEGORY_ENERGY, "千卡", "kcal", 4186.8, aliases=("kcal",)),
-    # 功率(基准 W):04 §8.1 示例
-    "W": _u("ies.unit.w", CATEGORY_POWER, "瓦", "W", 1.0, aliases=("w",)),
-    "kW": _u("ies.unit.kw", CATEGORY_POWER, "千瓦", "kW", 1e3, aliases=("kw",), precision=1),
-    "MW": _u("ies.unit.mw", CATEGORY_POWER, "兆瓦", "MW", 1e6, aliases=("mw",)),
-    "GW": _u("ies.unit.gw", CATEGORY_POWER, "吉瓦", "GW", 1e9, aliases=("gw",)),
-    # 温度(基准 K):04 §8.1 示例(含仿射偏移)
-    "K": _u("ies.unit.k", CATEGORY_TEMPERATURE, "开尔文", "K", 1.0, aliases=("k",)),
-    "C": _u(
-        "ies.unit.c", CATEGORY_TEMPERATURE, "摄氏度", "°C", 1.0, KELVIN_OFFSET_C, aliases=("c", "℃", "摄氏度")
-    ),
-    "F": _u(
-        "ies.unit.f", CATEGORY_TEMPERATURE, "华氏度", "°F", 5.0 / 9.0, 459.67 * 5.0 / 9.0, aliases=("f",)
-    ),
-    # 金额(基准 CNY):04 §8.1 示例(汇率非固定换算,USD 不自动换算)
-    "CNY": _u("ies.unit.cny", CATEGORY_CURRENCY, "元", "CNY", 1.0, aliases=("元", "人民币"), precision=2),
-    "USD": _u("ies.unit.usd", CATEGORY_CURRENCY, "美元", "USD", 1.0, aliases=("美元",)),
-    # 时长(基准 s):04 §8.1 示例
-    "s": _u("ies.unit.s", CATEGORY_DURATION, "秒", "s", 1.0, aliases=("s", "sec")),
-    "min": _u("ies.unit.min", CATEGORY_DURATION, "分", "min", 60.0, aliases=("分钟", "minute")),
-    "h": _u("ies.unit.h", CATEGORY_DURATION, "小时", "h", 3600.0, aliases=("时", "hour", "hr")),
-    "a": _u(
-        "ies.unit.a",
-        CATEGORY_DURATION,
-        "年",
-        "a",
-        8760.0 * 3600.0,
-        aliases=("年", "yr", "year"),
-        precision=0,
-    ),
-    # 角度(基准 rad):04 §8.1 示例
-    "rad": _u("ies.unit.rad", CATEGORY_ANGLE, "弧度", "rad", 1.0, aliases=("rad",)),
-    "deg": _u(
-        "ies.unit.deg",
-        CATEGORY_ANGLE,
-        "度",
-        "deg",
-        3.141592653589793 / 180.0,
-        aliases=("°", "度", "degree"),
-        precision=1,
-    ),
-    # 质量(基准 kg,01 §2.2)
-    "kg": _u("ies.unit.kg", CATEGORY_MASS, "千克", "kg", 1.0, aliases=("kg", "公斤", "千克")),
-    "t": _u("ies.unit.t", CATEGORY_MASS, "吨", "t", 1e3, aliases=("t", "吨")),
-    "tCO2": _u(
-        "ies.unit.tco2",
-        CATEGORY_MASS,
-        "吨二氧化碳",
-        "tCO2",
-        1e3,
-        aliases=("tco2", "吨二氧化碳", "tCO₂", "tCO2e"),
-    ),
-    # 体积(基准 m³,01 §2.2)
-    "m³": _u("ies.unit.m3", CATEGORY_VOLUME, "立方米", "m³", 1.0, aliases=("m3", "立方米", "方")),
-    "千m³": _u("ies.unit.km3", CATEGORY_VOLUME, "千立方米", "千m³", 1e3, aliases=("千立方米",)),
-    # 电压(基准 V,01 §2.2)
-    "V": _u("ies.unit.v", CATEGORY_VOLTAGE, "伏", "V", 1.0, aliases=("v", "伏")),
-    "kV": _u("ies.unit.kv", CATEGORY_VOLTAGE, "千伏", "kV", 1e3, aliases=("kv", "千伏")),
-    "MV": _u("ies.unit.mv", CATEGORY_VOLTAGE, "兆伏", "MV", 1e6, aliases=("mv",)),
-    # 面积(基准 m²,01 §2.2)
-    "m²": _u("ies.unit.m2", CATEGORY_AREA, "平方米", "m²", 1.0, aliases=("m2", "平方米", "平米")),
-    # 无量纲(基准 1,01 §2.2)
-    "-": _u(
-        "ies.unit.dimless",
-        CATEGORY_DIMENSIONLESS,
-        "无量纲",
-        "-",
-        1.0,
-        aliases=("-", "无量纲", "dimensionless", "1"),
-    ),
-    "%": _u(
-        "ies.unit.pct", CATEGORY_DIMENSIONLESS, "百分比", "%", 0.01, aliases=("%", "百分比", "percent", "pct")
-    ),
-    # 时长增补(01 §2.2)
-    "d": _u(
-        "ies.unit.d", CATEGORY_DURATION, "天", "d", 86400.0,
-        aliases=("d", "天", "日", "day"), precision=0,
-    ),
-    "月": _u(
-        "ies.unit.month",
-        CATEGORY_DURATION,
-        "月",
-        "月",
-        2_592_000.0,
-        aliases=("月", "month", "mo"),
-        precision=0,
-    ),
+_PUBLIC_UNIT_ALIASES: Final[dict[str, tuple[str, ...]]] = {
+    _uid: _aliases for _uid, _, _aliases in public_format.PUBLIC_UNIT_VOCABULARY
 }
 
-# 单源公开单位词表对齐（contracts/public_format.py 维护权威单位名/分类/别名，
-# 本模块保留 SI 换算系数、仿射偏置与中英展示格式）。
-_PUBLIC_UNIT_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
-    _uid: (_cat, _aliases) for _uid, _cat, _aliases in public_format.PUBLIC_UNIT_VOCABULARY
+
+def _spec(
+    key: str,
+    uid: str,
+    category: str,
+    sym_zh: str,
+    sym_en: str,
+    to_si: float = 1.0,
+    offset: float = 0.0,
+    *,
+    precision: int = 2,
+) -> UnitSpec:
+    return _u(
+        uid,
+        category,
+        sym_zh,
+        sym_en,
+        to_si,
+        offset,
+        aliases=_PUBLIC_UNIT_ALIASES[key],
+        precision=precision,
+    )
+
+
+UNITS: dict[str, UnitSpec] = {
+    # 能量(基准 J):04 §8.1 示例
+    "J": _spec("J", "ies.unit.j", CATEGORY_ENERGY, "焦耳", "J", 1.0),
+    "kJ": _spec("kJ", "ies.unit.kj", CATEGORY_ENERGY, "千焦", "kJ", 1e3),
+    "MJ": _spec("MJ", "ies.unit.mj", CATEGORY_ENERGY, "兆焦", "MJ", 1e6),
+    "GJ": _spec("GJ", "ies.unit.gj", CATEGORY_ENERGY, "吉焦", "GJ", 1e9),
+    "kWh": _spec("kWh", "ies.unit.kwh", CATEGORY_ENERGY, "千瓦时", "kWh", 3.6e6),
+    "MWh": _spec("MWh", "ies.unit.mwh", CATEGORY_ENERGY, "兆瓦时", "MWh", 3.6e9),
+    "GWh": _spec("GWh", "ies.unit.gwh", CATEGORY_ENERGY, "吉瓦时", "GWh", 3.6e12),
+    "kcal": _spec("kcal", "ies.unit.kcal", CATEGORY_ENERGY, "千卡", "kcal", 4186.8),
+    # 功率(基准 W):04 §8.1 示例
+    "W": _spec("W", "ies.unit.w", CATEGORY_POWER, "瓦", "W", 1.0),
+    "kW": _spec("kW", "ies.unit.kw", CATEGORY_POWER, "千瓦", "kW", 1e3, precision=1),
+    "MW": _spec("MW", "ies.unit.mw", CATEGORY_POWER, "兆瓦", "MW", 1e6),
+    "GW": _spec("GW", "ies.unit.gw", CATEGORY_POWER, "吉瓦", "GW", 1e9),
+    # 温度(基准 K):04 §8.1 示例(含仿射偏移)
+    "K": _spec("K", "ies.unit.k", CATEGORY_TEMPERATURE, "开尔文", "K", 1.0),
+    "C": _spec("C", "ies.unit.c", CATEGORY_TEMPERATURE, "摄氏度", "°C", 1.0, KELVIN_OFFSET_C),
+    "F": _spec("F", "ies.unit.f", CATEGORY_TEMPERATURE, "华氏度", "°F", 5.0 / 9.0, 459.67 * 5.0 / 9.0),
+    # 金额(基准 CNY):04 §8.1 示例(汇率非固定换算,USD 不自动换算)
+    "CNY": _spec("CNY", "ies.unit.cny", CATEGORY_CURRENCY, "元", "CNY", 1.0, precision=2),
+    "USD": _spec("USD", "ies.unit.usd", CATEGORY_CURRENCY, "美元", "USD", 1.0),
+    # 时长(基准 s):04 §8.1 示例
+    "s": _spec("s", "ies.unit.s", CATEGORY_DURATION, "秒", "s", 1.0),
+    "min": _spec("min", "ies.unit.min", CATEGORY_DURATION, "分", "min", 60.0),
+    "h": _spec("h", "ies.unit.h", CATEGORY_DURATION, "小时", "h", 3600.0),
+    "a": _spec("a", "ies.unit.a", CATEGORY_DURATION, "年", "a", 8760.0 * 3600.0, precision=0),
+    # 角度(基准 rad):04 §8.1 示例
+    "rad": _spec("rad", "ies.unit.rad", CATEGORY_ANGLE, "弧度", "rad", 1.0),
+    "deg": _spec("deg", "ies.unit.deg", CATEGORY_ANGLE, "度", "deg", 3.141592653589793 / 180.0, precision=1),
+    # 质量(基准 kg,01 §2.2)
+    "kg": _spec("kg", "ies.unit.kg", CATEGORY_MASS, "千克", "kg", 1.0),
+    "t": _spec("t", "ies.unit.t", CATEGORY_MASS, "吨", "t", 1e3),
+    "tCO2": _spec("tCO2", "ies.unit.tco2", CATEGORY_MASS, "吨二氧化碳", "tCO2", 1e3),
+    # 体积(基准 m³,01 §2.2)
+    "m³": _spec("m³", "ies.unit.m3", CATEGORY_VOLUME, "立方米", "m³", 1.0),
+    "千m³": _spec("千m³", "ies.unit.km3", CATEGORY_VOLUME, "千立方米", "千m³", 1e3),
+    # 电压(基准 V,01 §2.2)
+    "V": _spec("V", "ies.unit.v", CATEGORY_VOLTAGE, "伏", "V", 1.0),
+    "kV": _spec("kV", "ies.unit.kv", CATEGORY_VOLTAGE, "千伏", "kV", 1e3),
+    "MV": _spec("MV", "ies.unit.mv", CATEGORY_VOLTAGE, "兆伏", "MV", 1e6),
+    # 面积(基准 m²,01 §2.2)
+    "m²": _spec("m²", "ies.unit.m2", CATEGORY_AREA, "平方米", "m²", 1.0),
+    # 无量纲(基准 1,01 §2.2)
+    "-": _spec("-", "ies.unit.dimless", CATEGORY_DIMENSIONLESS, "无量纲", "-", 1.0),
+    "%": _spec("%", "ies.unit.pct", CATEGORY_DIMENSIONLESS, "百分比", "%", 0.01),
+    # 时长增补(01 §2.2)
+    "d": _spec("d", "ies.unit.d", CATEGORY_DURATION, "天", "d", 86400.0, precision=0),
+    "月": _spec("月", "ies.unit.month", CATEGORY_DURATION, "月", "月", 2_592_000.0, precision=0),
 }
-if set(_PUBLIC_UNIT_MAP) != set(UNITS):
-    raise RuntimeError(
-        "Backend UNITS keys diverge from single-source contracts/public_format.py: "
-        f"missing={sorted(set(_PUBLIC_UNIT_MAP) - set(UNITS))}, "
-        f"extra={sorted(set(UNITS) - set(_PUBLIC_UNIT_MAP))}"
-    )
-if tuple(MULTIPLIERS.keys()) != public_format.PUBLIC_UNIT_MULTIPLIERS:
-    raise RuntimeError("Backend MULTIPLIERS diverge from single-source contracts/public_format.py")
-for _uid, (_pub_cat, _pub_aliases) in _PUBLIC_UNIT_MAP.items():
-    _base = UNITS[_uid]
-    if _base.category != _pub_cat:
-        raise RuntimeError(
-            f"Backend unit {_uid!r} category {_base.category!r} != public contract {_pub_cat!r}"
-        )
-    UNITS[_uid] = _u(
-        _base.id,
-        _base.category,
-        _base.symbol_zh,
-        _base.symbol_en,
-        _base.to_si,
-        _base.offset,
-        _base.format_zh,
-        _base.format_en,
-        aliases=_pub_aliases,
-        precision=_base.precision_digits,
-    )
 
 # 别名 → 标准单位 id(直接复用单源公开词表,04 §8.2;大小写不敏感,先注册者优先)
 ALIAS_MAP: dict[str, str] = dict(public_format.PUBLIC_UNIT_ALIAS_MAP)

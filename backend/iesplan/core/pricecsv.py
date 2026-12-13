@@ -11,12 +11,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from contracts import public_format
+
 from iesplan.core.diagnostics import Diagnostic, make_diag
 from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.core.units import UnitError, normalize_unit
 
 SCHEMA_ID = "ies.price-series"
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = public_format.BUNDLED_CSV_SCHEMAS[SCHEMA_ID]
 
 _REQUIRED_META_KEYS = ("schema", "schema_version", "resolution", "unit")
 
@@ -118,8 +120,9 @@ def parse_price_series_file(data: bytes) -> tuple[ParsedPriceFile | None, list[D
     if resolution not in RESOLUTIONS:
         return None, [_diag("PRICE-CSV-004", {"value": resolution, "allowed": sorted(RESOLUTIONS)})]
     try:
+        public_format.parse_public_unit_tokens(meta_lines["unit"])
         unit = normalize_unit(meta_lines["unit"])
-    except UnitError:
+    except (public_format.PublicFormatError, UnitError):
         return None, [_diag("PRICE-CSV-005", {"value": meta_lines["unit"]})]
     if header != ["step", "price"]:
         return None, [_diag("PRICE-CSV-006", {"actual": list(header) if header else []})]

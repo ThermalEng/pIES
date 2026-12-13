@@ -13,7 +13,7 @@
 # source_mode: data_repeat
 # resolution: 1h
 # unit.solar_irradiance: W/m2
-# unit.ambient_temp: degC
+# unit.ambient_temp: °C
 step,solar_irradiance,ambient_temp
 0,0.0,8.4
 1,0.0,7.9
@@ -33,7 +33,7 @@ step,solar_irradiance,ambient_temp
 | `dataset_id` | 是 | 稳定数据集标识 |
 | `source_mode` | 是 | 数据来源模式：`data_repeat`、`data_full` 或 `data_predict`（`constant` 直接在节点绑定内填标量值，无 CSV） |
 | `resolution` | 是 | 采样间隔（`15min`、`30min` 或 `1h`），绑定项目时必须与 `project_baseline.resolution` 一致 |
-| `unit.<column>` | 是 | 每个数据列 `<column>` 的显式单位（来自公共单位词汇），绑定时须与目标 `predefined` 接口 `unit` 量纲兼容 |
+| `unit.<column>` | 是 | 每个数据列 `<column>` 的显式**纯单位串**（遵循设备模型公开单位语法：1–64 字符、禁括号与数值前缀、`°C`/`F` 仅独立使用、温差复合单位使用 `K`），绑定时须与目标 `predefined` 接口 `unit` 量纲兼容 |
 | `prepared` | 否 | 可选，`true` 表示已组装的步序列，同时须声明 `point_count` |
 | `point_count` | 条件必填 | 仅用于 `prepared: true`，须与实际数据行数相等 |
 
