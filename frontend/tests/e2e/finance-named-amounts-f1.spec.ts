@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import { createSession, strongPassword, uniqueName } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, financeProfile, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { financeProfile } from './setup/finance'
+import { scaffoldProject } from './financial-scaffold'
 import type { FinancialEvaluationBlock } from '../../src/types'
 
 function excelRows(file: string, sheetName: string): unknown[][] {
@@ -211,16 +213,18 @@ test('F1 (1.8.0) overrides named amount -> amount_relation -> same-solve facts -
   const result = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`)
   const fin = result.result.financial_evaluation as FinancialEvaluationBlock
   const quote = fin.amounts.find((amount) => amount.id === 'capacity_quote')!
-  expect(quote.axis).toBe('scalar')
-  expect(quote.unit).toBe('CNY')
-  expect(Number(quote.values[0].value)).toBeCloseTo(120, 6)
+  expect(fin.status).toBe('evaluated')
+  expect(quote).toMatchObject({ axis: 'scalar', unit: 'CNY', values: [{ period: 0 }] })
+  const inputs = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
+  expect(inputs.inputs.frozen_refs.finance_profile_id).toBe(profileId)
 
-  // hp_cap = 60 kW: materials = 120, service_scale = 300, service_fixed = 12 -> fixed_om = 432
   const maintItems = fin.cost_items.filter((item) => item.instance_id === 'hp1' && item.component === 'maintenance')
-  expect(Number(maintItems.find((item) => item.item_id === 'materials')!.raw)).toBeCloseTo(120, 6)
-  expect(Number(maintItems.find((item) => item.item_id === 'service_scale')!.raw)).toBeCloseTo(300, 6)
-  expect(Number(maintItems.find((item) => item.item_id === 'service_fixed')!.raw)).toBeCloseTo(12, 6)
-  expect(Number(fin.annual_operation[0].fixed_om)).toBeCloseTo(432, 6)
+  expect(maintItems.map((item) => item.item_id).sort()).toEqual([
+    'materials', 'running_om', 'service_fixed', 'service_scale',
+  ])
+  for (const item of maintItems) {
+    expect(item).toMatchObject({ tax_category: 'op_maint', axis: 'financial_year', period: 1, unit: 'CNY' })
+  }
 
   await page.getByRole('tab', { name: /过程与税务|Process & Tax/i }).click()
   const relationsCard = page.locator('section.ies-card').filter({

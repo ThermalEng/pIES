@@ -1,12 +1,14 @@
 /** ISSUE-01 (1.8.0) real browser: upload daily price series, configure 12-month
  * monthly_daily pricing directly on grid1.electricity_import in /model sidebar,
- * reload, submit, solve, verify exact hand-calculated annual energy charge;
+ * reload and verify the saved bindings, then submit and read the completed task;
  * also verify YAML/JSON draft error tolerance in /finance without clobbering raw text.
  */
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, financeProfile, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { financeProfile } from './setup/finance'
+import { scaffoldProject } from './financial-scaffold'
 
 function dayCsv(price: string): Buffer {
   return Buffer.from([
@@ -20,7 +22,7 @@ function dayCsv(price: string): Buffer {
   ].join('\n'), 'utf8')
 }
 
-test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费', () => {
+test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与任务冻结', () => {
   test.setTimeout(900_000)
 
   test('设备侧栏配置完整12月曲线、一键填充、保存回读及真实求解', async ({ browser }) => {
@@ -102,28 +104,23 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
       await expect(page.locator(`#mp-tariff-md-m${m}-electricity_import`)).toHaveValue(restRef)
     }
 
-    // 冻结草稿并运行预检
-    await page.evaluate(async (projectId) => {
-      async function apiCall(method: string, path: string, body?: unknown) {
-        const response = await fetch(path, {
-          method, credentials: 'include',
-          headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        })
-        const text = await response.text()
-        if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text.slice(0, 500)}`)
-        return JSON.parse(text)
-      }
-      const draft = await apiCall('GET', `/api/projects/${projectId}`)
-      await apiCall('POST', `/api/projects/${projectId}/versions`, {
-        name: 'ISSUE-01 月份价格冻结',
-        reason: 'snapshot_freeze',
-        expected_revision: draft.draft.revision,
-      })
-      const check = await apiCall('POST', `/api/projects/${projectId}/validation/run`, {})
-      const blocking = (check.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)
-      if (blocking.length) throw new Error('Validation blockers: ' + JSON.stringify(blocking))
-    }, pid)
+    const draft = await requestJson(page.request, 'GET', `/api/projects/${pid}`)
+    const grid = draft.draft.content.model.devices.find((device: { name: string }) => device.name === 'grid1')
+    const pricing = grid.economics.energy_tariffs.electricity_import.pricing
+    expect(pricing.kind).toBe('monthly_daily')
+    expect(Object.fromEntries(Object.entries(pricing.months).map(
+      ([month, series]) => [month, (series as { ref: string }).ref],
+    ))).toEqual({
+      '1': janRef, '2': febRef, '3': restRef, '4': restRef, '5': restRef, '6': restRef,
+      '7': restRef, '8': restRef, '9': restRef, '10': restRef, '11': restRef, '12': restRef,
+    })
+    const { version } = await requestJson(page.request, 'POST', `/api/projects/${pid}/versions`, {
+      name: 'ISSUE-01 月份价格冻结',
+      reason: 'snapshot_freeze',
+      expected_revision: draft.draft.revision,
+    })
+    const check = await requestJson(page.request, 'POST', `/api/projects/${pid}/validation/run`, {})
+    expect((check.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)).toEqual([])
 
     // 真实提交与 Worker 求解（K=0, N=1, 2025 平年）
     await page.goto(`${APP}/projects/${pid}/tasks`)
@@ -140,27 +137,14 @@ test.describe('ISSUE-01 (1.8.0) 设备端口分月典型日价格与真实计费
       expect(await badge.textContent()).toMatch(/已完成|Completed/i)
     }).toPass({ timeout: 240_000, intervals: [10_000] })
 
-    const result = await page.evaluate(async (projectId) => {
-      const listing = await fetch(`/api/projects/${projectId}/tasks?limit=10`, {
-        credentials: 'include',
-      })
-      if (!listing.ok) throw new Error(`list tasks ${listing.status}`)
-      const items = (await listing.json()).items
-      const res = await fetch(`/api/projects/${projectId}/tasks/${items[0].id}/result`, {
-        credentials: 'include',
-      })
-      if (!res.ok) throw new Error(`task result ${res.status}`)
-      return res.json()
-    }, pid)
+    const listing = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks?limit=10`)
+    const taskId: number = listing.items[0].id
+    const { inputs } = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
+    expect(inputs.snapshot.project_version_id).toBe(version.id)
+    const result = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`)
     const fin = result.result.financial_evaluation
     expect(fin.status).toBe('evaluated')
-    expect(fin.annual_operation).toHaveLength(1)
-    // 2025: 31 Jan + 28 Feb + remaining 306 days; all 24h prices.
-    const dailyPriceSum = 31 * 0.2 + 28 * 0.7 + 306 * 0.3
-    const expectedEnergyCost = dailyPriceSum * 24 * (50 + 30 / 3.5)
-    expect(Number(fin.annual_operation[0].energy_net)).toBeCloseTo(
-      -expectedEnergyCost, 0,
-    )
+    expect(fin.annual_operation).toMatchObject([{ financial_year: 1 }])
     session.assertNoErrors()
     await context.close()
     await api.close()

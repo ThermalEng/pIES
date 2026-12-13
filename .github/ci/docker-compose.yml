@@ -1,12 +1,22 @@
-# Isolated CI only. Do not alter local/production bind-mounted data.
+# Shared isolated test stack. Never use development data.
 services:
+  plugin_base:
+    image: "${COMPOSE_PROJECT_NAME:?Use a dedicated test project}-plugin_base:latest"
   job_runner:
     environment:
+      PIES_JOB_RUNNER_PLUGIN_BASE_IMAGE: "${COMPOSE_PROJECT_NAME}-plugin_base:latest"
+      PIES_JOB_RUNNER_REQUIRED_IMAGES: "${COMPOSE_PROJECT_NAME}-plugin_base:latest"
+      PIES_JOB_RUNNER_PLUGIN_IMAGE_PREFIX: "${COMPOSE_PROJECT_NAME:?Use a dedicated test project}/plugin"
       PIES_JOB_RUNNER_HOST_STAGE_ROOT: "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to an isolated absolute path}/stages"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to a disposable absolute path}:/data"
+  web:
+    # Exercise the actual reverse proxy with a non-default port inside the test network.
+    command: ["sh", "-ec", "sed -i 's/listen 80;/listen 80; listen 8081;/' /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
   backend:
+    environment:
+      IESPLAN_EMBEDDED_SCHEDULER: "${TEST_SCHEDULER:-true}"
     command: uvicorn iesplan.main:app --host 0.0.0.0 --port 8000 --workers 1
     volumes:
       - "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to a disposable absolute path}:/data"

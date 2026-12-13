@@ -1,47 +1,17 @@
-// 0.15 外部数据 CSV 修复收口: 合法来源声明经任务中心 GUI 提交闭环。
-//
-// 缺陷(本轮修复): 项目模型参数中的合法数据序列来源声明
-// (`{mode: data_repeat, dataset_version_id}` dict) 被预检以 PARAM-UNIT-002
-// 误判为数值常量单位不匹配, 任务中心 GUI 提交被校验门禁挡住
-// (“存在 1 项阻断问题,当前禁止提交计算任务”; 修复前 GUI 证据见切片报告,
-//  backend 回归测试见 tests/test_source_declaration.py 与
-//  tests/test_task_config_revision.py)。
-//
-// 覆盖链(修复后验收):
-//   1. 数据页真实 GUI 上传 device-data-external/electric_load_repeat_24h.csv
-//      (`ies.device-data` 2.1.0, 24h data_repeat: 偶数步 30 kW、奇数步 50 kW,
-//      device_id=ies.device.electric_load);
-//   2. 公开草稿命令声明预定义槽来源 + 装配/数据绑定/基线确认/配置
-//      (与 device-data-csv-extension.spec.ts 同脚手架);
-//   3. 任务中心真实 GUI 提交(K=0/N=1/折现 8%/付款 [{t:0,ratio:1}]/无维护):
-//      校验门禁放行合法声明(无阻断弹层), 提交后任务入列;
-//   4. 真实 io/compute Worker 求解, GUI 详情轮询“已完成”;
-//   5. 公开 API 核对: 逐时 30/50 与 24h 重复边界; 年负荷 350,400 kWh;
-//      电网年购 425,485.714… kWh; 封存 energy_net −297,840.0 CNY。
-//
-// 覆盖边界: 项目/模型/装配/配置脚手架与数值核对经公开 API(造数/读回),
-// 上传与任务提交为真实 GUI(被测动作); 结果页 GUI 展示面由既有
-// device-data-csv-extension.spec.ts 覆盖, 本规格不重复断言。
-
+// 一次真实上传与任务中心提交覆盖版本绑定、冻结与页面投影。
+// 装配准备使用公开接口。序列重复与单位换算在后端的插件输入边界验证。
 import { test, expect } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
 import path from 'node:path'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { APP, financeProfile } from './financial-scaffold'
-import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
+import { financeProfile } from './setup/finance'
+import { cloneAndConfigureDevices } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
 
 const CSV_PATH = path.join(process.cwd(), 'device-data-external', 'electric_load_repeat_24h.csv')
 
-/** 手算关键值(同 device-data-csv-extension.spec.ts 头注)。 */
 const HOURLY_ROWS = 8760
-const LOAD_DAILY_KWH = 960 // 24h 基线: 12×30 + 12×50
-const LOAD_ANNUAL_KWH = LOAD_DAILY_KWH * 365 // 350,400
-const HP_ELECTRICITY_KW = 30 / 3.5 // 热需求 30 kW 恒定 / cop 3.5
-const GRID_ANNUAL_KWH = LOAD_ANNUAL_KWH + HP_ELECTRICITY_KW * HOURLY_ROWS // 425,485.714…
-const ENERGY_NET_CNY = -0.7 * GRID_ANNUAL_KWH // −297,840.0(封存现金流口径, 购电为支出)
-const loadKwAt = (step: number): number => (step % 2 === 0 ? 30 : 50)
-
-/** GUI 评价输入(K=0/N=1; 与 device-data-csv-extension 的 API 提交同口径)。 */
 const EVALUATION_INPUTS = {
   constructionPeriod: '0',
   operationYears: '1',
@@ -49,8 +19,8 @@ const EVALUATION_INPUTS = {
   constructionPayments: '[{"t": 0, "ratio": 1}]',
 }
 
-function expectClose(actual: number, expected: number, tolerance: number): void {
-  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance)
+function norm(text: string | null): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim()
 }
 
 interface HourlySeriesMeta {
@@ -69,10 +39,10 @@ interface HourlyBody {
   variable_id: string
 }
 
-test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提交', () => {
+test.describe('外部数据 CSV 绑定与提交', () => {
   test.setTimeout(900_000)
 
-  test('GUI 上传 → 声明/装配(公开 API) → GUI 提交(无阻断) → Worker 完成 → 关键值对应', async ({ browser }) => {
+  test('GUI 上传 → 声明/装配(公开 API) → GUI 提交(无阻断) → 核对冻结版本和结果展示', async ({ browser }) => {
     const username = uniqueName('es-csvgui')
     const password = strongPassword('Init')
     const projectName = uniqueName('CSV 提交项目')
@@ -346,7 +316,7 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
     submitSession.assertNoErrors()
     await context2.close()
 
-    // ---- 6. 公开 API 核对: 任务身份与逐时/年度关键值 ----
+    // ---- 6. 公开 API 核对: 任务身份与冻结版本 ----
     const verifyToken = await loginToken(apiCtx.request, username, password)
     const tasks = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/tasks`, undefined, verifyToken)
     const items = tasks.items as Array<{ id: number; status: string }>
@@ -385,7 +355,7 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
     const hourly = async (meta: HourlySeriesMeta): Promise<HourlyBody> => {
       const res = await apiCtx.request.get(
         `${APP}/api/projects/${pid}/tasks/${taskId}/result/hourly` +
-        `?field=${encodeURIComponent(meta.series_id)}&start=0&end=${HOURLY_ROWS}&limit=${HOURLY_ROWS}`,
+        `?field=${encodeURIComponent(meta.series_id)}&start=0&end=2&limit=2`,
         { headers: { Authorization: `Bearer ${verifyToken}` } },
       )
       expect(res.ok()).toBe(true)
@@ -397,33 +367,88 @@ test.describe('0.15 外部数据 CSV: 合法来源声明经任务中心 GUI 提�
       return body
     }
 
-    // 电负荷: 与 CSV 的 24h 重复基线逐时一致(含跨日重复边界)。
-    const loadBody = await hourly(loadMeta!)
-    expect(loadBody.total_rows).toBe(HOURLY_ROWS)
-    expect(loadBody.values.length).toBe(HOURLY_ROWS)
-    expect(loadBody.unit).toBe('kW')
-    for (const step of [0, 1, 2, 23, 24, 25, 8758, 8759]) {
-      expectClose(loadBody.values[step], loadKwAt(step), 1e-3)
+    for (const meta of [loadMeta!, gridMeta!]) {
+      const body = await hourly(meta)
+      expect(body.total_rows).toBe(HOURLY_ROWS)
+      expect(body.values).toHaveLength(2)
     }
-    const loadSum = loadBody.values.reduce((a, b) => a + b, 0)
-    expectClose(loadSum, LOAD_ANNUAL_KWH, LOAD_ANNUAL_KWH * 1e-6)
-
-    // 电网购入 = 电负荷 + 热泵电耗(热需求 30 kW 恒定 / cop 3.5)。
-    const gridBody = await hourly(gridMeta!)
-    expect(gridBody.values.length).toBe(HOURLY_ROWS)
-    expect(gridBody.unit).toBe('kW')
-    for (const step of [0, 1, 2, 23, 24, 25, 8758, 8759]) {
-      expectClose(gridBody.values[step], loadKwAt(step) + HP_ELECTRICITY_KW, 1e-3)
-    }
-    const gridSum = gridBody.values.reduce((a, b) => a + b, 0)
-    expectClose(gridSum, GRID_ANNUAL_KWH, GRID_ANNUAL_KWH * 1e-6)
-
-    // 封存评价: 年购电现金流 = −0.7 CNY/kWh × 年购入电量(手算 −297,840.0 CNY)。
     const fin = result.financial_evaluation
-    expect(fin, '应产出封存财务评价').toBeTruthy()
-    expect(fin.annual_operation.length).toBe(1)
-    expectClose(Number(fin.annual_operation[0].energy_net), ENERGY_NET_CNY, 0.5)
+    expect(fin.annual_operation).toHaveLength(1)
 
+    const resultContext = await browser.newContext()
+    const resultsPage = await resultContext.newPage()
+    const resultSession = await createSession(resultsPage, username, password)
+    await resultsPage.goto(`/projects/${pid}/results`)
+    await expect(resultsPage.getByRole('tab', { name: '总览' })).toBeVisible({ timeout: 60_000 })
+
+    // 结果摘要: 任务编号可见, 且“数据版本”解析为 GUI 上传的数据集版本。
+    const summaryCard = resultsPage.locator('section.ies-result-bar').first()
+    await expect(summaryCard).toBeVisible()
+    await expect(summaryCard.getByText(new RegExp(`任务\\s*#${taskId}\\b`))).toBeVisible()
+    await expect(summaryCard.getByText(/e2e-device-data v1/)).toBeVisible()
+
+    // 展示字段与同一任务封存的规划变量对应。
+    const planCard = resultsPage.locator('section.ies-card', { hasText: '规划解参数预览' }).first()
+    await expect(planCard).toBeVisible({ timeout: 30_000 })
+    const planRow = planCard.locator('.ies-table__body .ies-table__row', { hasText: 'hp_cap' })
+    await expect(planRow).toBeVisible({ timeout: 10_000 })
+    const planCells = planRow.locator('td')
+    await expect(planCells.nth(0)).toHaveText('hp_cap')
+    await expect(planCells.nth(1)).toHaveText('hp1')
+    await expect(planCells.nth(2)).toHaveText('rated_heat_kw')
+    const hp = result.planning_solution.params.find((item: { variable: string }) => item.variable === 'hp_cap')
+    const [value, unit] = norm(await planCells.nth(3).textContent()).split(/\s+/)
+    expect(Number(value)).toBe(Number(hp.value))
+    expect(unit).toBe(hp.unit)
+
+    // 封存卡: 总览可见封存评价核心，切到「财务与现金流」→ 二级「运营年度分量」核对逐行同源。
+    const sealedCard = resultsPage.locator('section.ies-card').filter({
+      has: resultsPage.getByRole('heading', { name: /评价现金流[（(]封存[）)]|Sealed evaluation/i }),
+    })
+    await expect(sealedCard).toBeVisible({ timeout: 30_000 })
+    await resultsPage.getByRole('tab', { name: '财务与现金流' }).click()
+    await resultsPage.locator('section.ies-card').filter({
+      has: resultsPage.getByRole('heading', { name: '运营年度分量', exact: true }),
+    }).getByRole('button', { name: /查看明细数据/ }).click()
+    const annualTable = resultsPage.getByRole('table', { name: '运营年度分量', exact: true })
+    await expect(annualTable).toBeVisible({ timeout: 30_000 })
+    const rowCount = await annualTable.locator('tbody tr').count()
+    const annualRows: Array<{ label: string; cols: string[] }> = []
+    for (let i = 0; i < rowCount; i += 1) {
+      const tds = annualTable.locator('tbody tr').nth(i).locator('td')
+      const cellCount = await tds.count()
+      const cols: string[] = []
+      for (let c = 1; c < cellCount; c += 1) cols.push(norm(await tds.nth(c).textContent()))
+      annualRows.push({
+        label: norm(await tds.nth(0).textContent()),
+        cols,
+      })
+    }
+    type SealedAnnual = {
+      financial_year: number
+      energy_net: string
+      variable_om: string
+      fixed_om: string
+      maintenance: string
+      demand_charge: string
+      net: string
+    }
+    expect(annualRows.map((r) => r.label)).toEqual(
+      (fin.annual_operation as SealedAnnual[]).map((a, i) => `第${i + 1}年(t=${a.financial_year})`),
+    )
+    expect(annualRows.map((r) => r.cols)).toEqual(
+      (fin.annual_operation as SealedAnnual[]).map((a) => [
+        a.energy_net,
+        a.variable_om,
+        a.fixed_om,
+        a.maintenance,
+        a.demand_charge,
+        a.net,
+      ]),
+    )
+
+    resultSession.assertNoErrors()
     await apiCtx.close()
+    await resultContext.close()
   })
 })

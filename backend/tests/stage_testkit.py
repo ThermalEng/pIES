@@ -14,16 +14,17 @@ from __future__ import annotations
 
 import atexit
 import csv
-import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,7 +35,6 @@ from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain
 from iesplan.application.worker import ComputeExecutionPlane
 from iesplan.computation import (
-    PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
     GeneratorDescriptor,
     PredictorDescriptor,
@@ -510,74 +510,6 @@ def run_official_finance_evaluator(work_in: Path, work_out: Path) -> None:
     )
 
 
-def stored_parameters(db: Any, files: Mapping[str, Any]) -> dict[str, Any]:
-    """Read `input/parameters.json` and unpack `parameters.jsonl` records for test assertions."""
-    from iesplan.core.content import read_content, text_lines
-    from iesplan.storage import get_object_content
-
-    doc = json.loads(read_content(get_object_content(db, files["input/parameters.json"]["object_id"])))
-    if "records" not in doc or doc["records"] not in files:
-        return doc
-    names: list[str] = []
-    row_names: list[str] = []
-    if "input/problem.mps" in files:
-        in_rows = False
-        in_cols = False
-        for line in text_lines(get_object_content(db, files["input/problem.mps"]["object_id"])):
-            if line == "ROWS":
-                in_rows, in_cols = True, False
-                continue
-            if line == "COLUMNS":
-                in_rows, in_cols = False, True
-                continue
-            if line == "RHS":
-                break
-            if in_rows:
-                parts = line.split()
-                if len(parts) >= 2 and parts[0] != "N":
-                    row_names.append(parts[1])
-            elif in_cols:
-                parts = line.split()
-                if len(parts) >= 2 and parts[0] not in ("INTORG", "INTEND"):
-                    if not names or names[-1] != parts[0]:
-                        names.append(parts[0])
-    doc.setdefault("step_series", [])
-    doc.setdefault("system_series", [])
-    entry: dict[str, Any] | None = None
-    group: dict[str, Any] | None = None
-    rec_content = get_object_content(db, files[doc["records"]]["object_id"])
-    for raw_line in text_lines(rec_content):
-        if not raw_line.strip():
-            continue
-        record = json.loads(raw_line)
-        kind = record[0]
-        if kind == "series":
-            entry = dict(record[1], columns=[], fixed_count=0, affine_count=0)
-        elif kind == "positions" and entry is not None:
-            entry["columns"].extend(names[index] for index in record[1] if index < len(names))
-        elif kind == "fixed_values" and entry is not None:
-            entry["fixed_count"] += len(record[1])
-        elif kind == "affine_values" and entry is not None:
-            entry["affine_count"] += len(record[1])
-        elif kind == "series_end" and entry is not None:
-            doc["system_series" if "block" in entry else "step_series"].append(entry)
-            entry = None
-        elif kind == "sources":
-            doc["model_sources"] = dict(record[1], groups=[])
-        elif kind == "source_group":
-            group = dict(record[1], targets=[], indices=[] if record[2] is None else record[2])
-        elif kind == "targets" and group is not None:
-            pool = names if group["role"].startswith("column:") else row_names
-            group["targets"].extend(pool[pos] for pos in record[1] if pos < len(pool))
-        elif kind == "indices" and group is not None:
-            group["indices"].extend(record[1])
-        elif kind == "source_group_end" and group is not None:
-            doc["model_sources"]["groups"].append(group)
-            group = None
-    doc.pop("records", None)
-    return doc
-
-
 def _run_unpacked_entrypoint(
     plugin_dir: Path,
     entrypoint: Sequence[str] | str,
@@ -610,25 +542,6 @@ def _run_unpacked_entrypoint(
         raise RuntimeError(
             f"Plugin {plugin_dir.name} ({cmd}) failed with code {proc.returncode}:\n{err_detail}"
         )
-
-
-def v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
-    """Convert `HIGHS_SOLUTION_V1` text via the real official `ies.solver.highs` converter."""
-    solver_dir = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF]
-    mod_name = "_stage_testkit_solver_stage"
-    mod = sys.modules.get(mod_name)
-    if mod is None:
-        spec = importlib.util.spec_from_file_location(mod_name, solver_dir / "solver_stage.py")
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[mod_name] = mod
-        spec.loader.exec_module(mod)
-    with tempfile.TemporaryDirectory(prefix="ies-v1-sol-") as td:
-        sol_path = Path(td) / "solution.sol"
-        out_path = Path(td) / "primal_solution.json"
-        sol_path.write_text(sol_text, encoding="utf-8")
-        mod._stream_v1_solution_to_primal_json(sol_path, out_path)
-        return json.loads(out_path.read_text(encoding="utf-8"))
 
 
 def _project_csv_column(csv_path: Path, interface_id: str) -> tuple[float, ...]:
@@ -694,18 +607,19 @@ class MockJobRunnerBackend:
             if path.is_file()
         )
 
-    def _run_stage_worker(self, stage_execution_id: str, body: dict[str, Any]) -> None:
-        stage_id = str(body["stage_id"])
+    def _run_stage_worker(
+        self, st: dict[str, Any], body: dict[str, Any], stop_ev: threading.Event,
+    ) -> None:
+        stage_execution_id = st["stage_execution_id"]
+        stage_id = st["stage_id"]
         workspace_rel = str(body["workspace_rel"])
         work_in = self.stage_root / workspace_rel / "in"
         work_out = self.stage_root / workspace_rel / "out"
         work_out.mkdir(parents=True, exist_ok=True)
-        stop_ev = self._stop_events[stage_execution_id]
 
         override = self._override_for_stage(stage_id)
         if override is not None:
             with self._lock:
-                st = self._stages[stage_execution_id]
                 st["running"] = False
                 st["status"] = "exited"
                 st["exit_code"] = 137 if override in ("cancelled", "fenced", "timed_out", "oom") else 1
@@ -727,7 +641,6 @@ class MockJobRunnerBackend:
                 raise RuntimeError(f"Unknown mock stage kind: {kind!r}")
         except Exception:
             with self._lock:
-                st = self._stages[stage_execution_id]
                 if st["termination_reason"] is None:
                     st["running"] = False
                     st["status"] = "exited"
@@ -737,7 +650,6 @@ class MockJobRunnerBackend:
             return
 
         with self._lock:
-            st = self._stages[stage_execution_id]
             if st["termination_reason"] is None:
                 st["running"] = False
                 st["status"] = "exited"
@@ -909,90 +821,50 @@ class MockJobRunnerBackend:
         work_out: Path,
         stop_ev: threading.Event,
     ) -> None:
-        bundle_dir = work_in / "bundle"
-        manifest = yaml_load((bundle_dir / "bundle.yaml").read_text(encoding="utf-8"))
-        outputs = manifest.get("outputs") or []
-        primal_rel = str(outputs[0]["path"]) if outputs else PRIMAL_SOLUTION_OUTPUT_PATH
-        req_path = work_in / "request.json"
-        req = json.loads(req_path.read_text(encoding="utf-8")) if req_path.is_file() else {}
-        time_limit = str(int(req.get("time_limit_seconds", 60)))
-        seed = str(int(req.get("seed", 0)))
+        if self.solver_argv_override is None:
+            plugin_dir = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF]
+            self._run_solver_process(
+                stage_execution_id, [sys.executable, "solver_stage.py"], plugin_dir, stop_ev,
+                env={**os.environ, "PIES_WORK_IN": str(work_in), "PIES_WORK_OUT": str(work_out)},
+            )
+            return
 
-        if self.solver_argv_override is not None:
-            argv = list(self.solver_argv_override)
-        else:
-            solver_script = get_unpacked_official_plugins()[OFFICIAL_SOLVER_REF] / "ies_highs_solver.py"
-            argv = [
-                sys.executable,
-                str(solver_script),
-                "input/problem.mps",
-                "--solution_file",
-                "output/solution.sol",
-                "--time_limit",
-                time_limit,
-                "--random_seed",
-                seed,
-            ]
-            if (bundle_dir / "input" / "acceleration.json").is_file():
-                argv.extend(
-                    [
-                        "--acceleration_mode",
-                        "on_demand_mutex",
-                        "--acceleration_file",
-                        "input/acceleration.json",
-                    ]
-                )
-
-        run_dir = Path(tempfile.mkdtemp(prefix="ies-test-solve-"))
-        started_at = _utc_now()
-        try:
-            in_dir = bundle_dir / "input"
-            if in_dir.is_dir():
-                (run_dir / "input").symlink_to(in_dir.resolve())
+        # Fault-injection scripts write stage output via the input/ and output/ test workspace.
+        with tempfile.TemporaryDirectory(prefix="ies-test-solve-") as tmp:
+            run_dir = Path(tmp)
+            (run_dir / "input").symlink_to((work_in / "bundle" / "input").resolve())
             (run_dir / "output").symlink_to(work_out.resolve())
+            self._run_solver_process(stage_execution_id, self.solver_argv_override, run_dir, stop_ev)
 
+    def _run_solver_process(
+        self,
+        stage_execution_id: str,
+        argv: list[str],
+        cwd: Path,
+        stop_ev: threading.Event,
+        *,
+        env: dict[str, str] | None = None,
+    ) -> None:
+        with self._lock:
+            if stop_ev.is_set():
+                return
             proc = subprocess.Popen(
                 argv,
-                cwd=run_dir,
+                cwd=cwd,
+                env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
                 start_new_session=True,
             )
-            with self._lock:
-                self._procs[stage_execution_id] = proc
+            self._procs[stage_execution_id] = proc
+        try:
             stdout, stderr = proc.communicate()
-            ended_at = _utc_now()
         finally:
-            shutil.rmtree(run_dir, ignore_errors=True)
             with self._lock:
                 self._procs.pop(stage_execution_id, None)
-
-        if stop_ev.is_set():
-            return
-        (work_out / "solver_meta.json").write_text(
-            json.dumps(
-                {
-                    "exit_code": proc.returncode,
-                    "termination_reason": "exited",
-                    "started_at": started_at,
-                    "ended_at": ended_at,
-                    "stdout": stdout,
-                    "stderr": stderr,
-                    "executable": OFFICIAL_SOLVER_REF,
-                }
-            ),
-            encoding="utf-8",
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"solver exited with code {proc.returncode}: {stderr}")
-        primal_out = work_out / Path(primal_rel).name
-        if not primal_out.is_file():
-            sol_file = work_out / "solution.sol"
-            if not sol_file.is_file():
-                raise RuntimeError("mock solver did not produce solution.sol or primal_solution.json")
-            primal_doc = v1_sol_to_primal_json(sol_file.read_text(encoding="utf-8"))
-            primal_out.write_text(json.dumps(primal_doc), encoding="utf-8")
+        if not stop_ev.is_set() and proc.returncode != 0:
+            raise RuntimeError(f"solver exited with code {proc.returncode}: {stderr or stdout}")
 
     def _exec_evaluate(self, work_in: Path, work_out: Path, body: Mapping[str, Any]) -> None:
         image = str(body.get("image") or "")
@@ -1036,7 +908,8 @@ class MockJobRunnerBackend:
                 if seid in self._stages:
                     payload = self._payload(self._stages[seid], reused=True)
                     return httpx.Response(200, json=payload)
-                self._stop_events[seid] = threading.Event()
+                stop_ev = threading.Event()
+                self._stop_events[seid] = stop_ev
                 st = {
                     "stage_execution_id": seid,
                     "attempt_id": str(body["attempt_id"]),
@@ -1055,11 +928,11 @@ class MockJobRunnerBackend:
                     "reused": False,
                 }
                 self._stages[seid] = st
-            t = threading.Thread(target=self._run_stage_worker, args=(seid, body), daemon=True)
+            t = threading.Thread(target=self._run_stage_worker, args=(st, body, stop_ev), daemon=True)
             t.start()
             t.join(timeout=0.05)
             with self._lock:
-                return httpx.Response(200, json=self._payload(self._stages[seid]))
+                return httpx.Response(200, json=self._payload(st))
         if request.method == "GET" and path.startswith("/v1/stages/"):
             seid = path.split("/")[-1]
             with self._lock:
@@ -1071,19 +944,20 @@ class MockJobRunnerBackend:
             seid = path.split("/")[-2]
             reason = str((body or {}).get("reason") or "cancelled")
             with self._lock:
-                proc = self._procs.get(seid)
-                ev = self._stop_events.get(seid)
                 st = self._stages.get(seid)
-            if st is None:
-                return httpx.Response(404, json={"detail": "not found"})
-            if ev is not None:
-                ev.set()
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
+                if st is None:
+                    return httpx.Response(404, json={"detail": "not found"})
+                self._stop_events[seid].set()
+                proc = self._procs.get(seid)
+            if proc is not None:
+                # The official entrypoint and its HiGHS child share a process group.
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGTERM)
                 try:
                     proc.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    with suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait(timeout=1.0)
             with self._lock:
                 st["running"] = False
@@ -1096,6 +970,7 @@ class MockJobRunnerBackend:
             seid = path.split("/")[-2]
             with self._lock:
                 st = self._stages.pop(seid, None)
+                self._stop_events.pop(seid, None)
             if st is not None:
                 shutil.rmtree(self.stage_root / st["workspace_rel"], ignore_errors=True)
             return httpx.Response(
@@ -1262,59 +1137,3 @@ def build_test_compute_plane(
         session_factory=session_factory,
         stage_descriptor_resolver=resolver,
     )
-
-
-def serve_mock_job_runner(stage_root: Path):
-    """Context manager exposing MockJobRunnerBackend over localhost HTTP for subprocess tests."""
-    from contextlib import contextmanager
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from urllib.parse import parse_qs, urlparse
-
-    gen_reg = build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,))
-    pred_reg = build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,))
-    backend = MockJobRunnerBackend(
-        stage_root=stage_root,
-        generator_registry=gen_reg,
-        predictor_registry=pred_reg,
-    )
-
-    class _Handler(BaseHTTPRequestHandler):
-        def _dispatch(self, method: str) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length > 0 else b""
-            parsed = urlparse(self.path)
-            params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-            req = httpx.Request(
-                method,
-                httpx.URL(f"http://127.0.0.1{parsed.path}", params=params),
-                content=body,
-            )
-            resp = backend.handle(req)
-            self.send_response(resp.status_code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(resp.content)))
-            self.end_headers()
-            self.wfile.write(resp.content)
-
-        def do_GET(self) -> None:  # noqa: N802
-            self._dispatch("GET")
-
-        def do_POST(self) -> None:  # noqa: N802
-            self._dispatch("POST")
-
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            return None
-
-    @contextmanager
-    def _ctx():
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_address[1]}"
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=5)
-
-    return _ctx()

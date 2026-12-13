@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import HIGHS_MILP_PROVIDER, build_project_model  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from device_testkit import make_draft_device, validate_project_export  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -55,20 +55,18 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from task_testkit import (  # noqa: E402
+    CALCULATION_CONFIG,
+    bind_and_freeze,
+    declare_finance,
+    set_explicit_calc,
+    submit_task,
+)
 from test_assembly_artifact import (  # noqa: E402
     _EXPORT_FINANCE,
     _EXPORT_PLANNING,
     _HP_ECONOMICS,
     _finance_snapshots,
-)
-from test_tasks_api import (  # noqa: E402
-    _CONFIG_BODY,
-    _bind_and_freeze,
-    _declare_assembly_sections,
-    _declare_finance,
-    _h,
-    _set_explicit_calc,
-    _submit_task,
 )
 from worker_testkit import claim_for_direct_run  # noqa: E402
 
@@ -300,7 +298,7 @@ def _craft_full_version(
     resp = client.post(
         f"/api/projects/{pid}/datasets",
         json={"name": name, "source_category": "user_upload", "license": "CC-BY-4.0"},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 201, resp.text
     ds_id = resp.json()["dataset"]["id"]
@@ -328,7 +326,7 @@ def _create_dated_project(client: TestClient, user, name: str, start_year: int) 
             "baseline_start_year": start_year,
             "baseline_scenario_mode": "single",
         },
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 201, resp.text
     return resp.json()["project"]["id"]
@@ -340,9 +338,9 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
     from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
 
     pid = _create_dated_project(client, user, "全期求解测试项目", START_YEAR)
-    _declare_finance(db, user, pid)
+    declare_finance(db, user, pid)
     vid = _craft_full_version(db, client, pid, user, "load1全期", raw)
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
     commands = [
         {
@@ -392,22 +390,19 @@ def _prepare_full_project(client: TestClient, db: Session, user, raw: bytes) -> 
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": revision, "commands": commands},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     revision = resp.json()["revision"]
-    device_ref, revision = declare_compute_device(client, pid, _h(client, user))
+    _, revision = declare_compute_device(client, pid, login_headers(client, user))
     planning = dict(PLANNING_BODY)
     planning["objective"] = {
         "sense": "minimize",
         "expression": "grid1__electricity_import__energy_purchase",
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = _set_explicit_calc(client, pid, user, revision)
-    instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}, "load1": {"type": "none"}}
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, revision)
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -468,12 +463,12 @@ class TestFullHorizonTrueSolve:
         pid = _prepare_full_project(client, db, user, raw)
         rev_resp = client.put(
             f"/api/projects/{pid}/config",
-            json={"calculation_config": dict(_CONFIG_BODY), "expected_revision": None},
-            headers=_h(client, user),
+            json={"calculation_config": dict(CALCULATION_CONFIG), "expected_revision": None},
+            headers=login_headers(client, user),
         )
         assert rev_resp.status_code == 200, rev_resp.text
         rev = rev_resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation=_eval_k0(),
             idempotency_key="full-horizon-n2",
@@ -680,13 +675,13 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
     from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
 
     pid = _create_dated_project(client, user, "预测多轮全期测试项目", START_YEAR)
-    _declare_finance(db, user, pid)
+    declare_finance(db, user, pid)
     vids = {}
     for dev, history in (("load1", [48.0, 49.0]), ("load2", [10.0, 11.0])):
         vids[dev] = _craft_history_version(
             db, client, pid, user, f"{dev}历史", _predict_history_csv(history)
         )
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
     commands: list[dict] = []
     commands.append(
@@ -741,19 +736,15 @@ def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
             }
         )
     revision = _draft_put(client, pid, user, revision, commands)
-    device_ref, revision = declare_compute_device(client, pid, _h(client, user))
+    _, revision = declare_compute_device(client, pid, login_headers(client, user))
     planning = dict(PLANNING_BODY)
     planning["objective"] = {
         "sense": "minimize",
         "expression": "grid1__electricity_import__energy_purchase",
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = _set_explicit_calc(client, pid, user, revision)
-    instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}}
-    instances.update({dev: {"type": "none"} for dev in vids})
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, revision)
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -889,7 +880,7 @@ class TestShortPredictionRejected:
             version="1.0.0",
         )
         pid = _prepare_predict_n2(client, db, user)
-        body = dict(_CONFIG_BODY)
+        body = dict(CALCULATION_CONFIG)
         body["predictions"] = [
             {
                 "target": {"instance": dev, "interface": "electricity_demand"},
@@ -948,7 +939,7 @@ def _tou_price_bytes() -> bytes:
 
 def _declare_tou_finance(db: Session, user, pid: int, price_oid: str) -> None:
     """1.8.0 时变电价归属设备实例，此处仅登记通用地区财税 Profile。"""
-    _declare_finance(db, user, pid)
+    declare_finance(db, user, pid)
 
 
 def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> tuple[int, str]:
@@ -971,7 +962,7 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     price_oid = resp["quality_report"]["price_object_id"]
     _declare_tou_finance(db, user, pid, price_oid)
     vid = _craft_full_version(db, client, pid, user, "load1全期", raw)
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
     commands = [
         {
@@ -1046,11 +1037,11 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": revision, "commands": commands},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     revision = resp.json()["revision"]
-    device_ref, revision = declare_compute_device(client, pid, _h(client, user))
+    _, revision = declare_compute_device(client, pid, login_headers(client, user))
     planning = dict(PLANNING_BODY)
     planning["objective"] = {
         "sense": "minimize",
@@ -1060,11 +1051,8 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
         ),
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = _set_explicit_calc(client, pid, user, revision)
-    instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}, "load1": {"type": "none"}}
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, revision)
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid, price_oid
 
 
@@ -1086,12 +1074,12 @@ class TestTimeVaryingPriceTrueSolve:
         pid, price_oid = _prepare_tou_project(client, db, user, raw)
         rev_resp = client.put(
             f"/api/projects/{pid}/config",
-            json={"calculation_config": dict(_CONFIG_BODY), "expected_revision": None},
-            headers=_h(client, user),
+            json={"calculation_config": dict(CALCULATION_CONFIG), "expected_revision": None},
+            headers=login_headers(client, user),
         )
         assert rev_resp.status_code == 200, rev_resp.text
         rev = rev_resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation=_eval_k0(),
             idempotency_key="tou-n2-billing",
@@ -1107,7 +1095,7 @@ class TestTimeVaryingPriceTrueSolve:
         ]
         assert ("snapshot_ref", str(snapshot_id)) in refs
         # 相同输入复用快照：引用幂等，不重复计数。
-        status2, _ = _submit_task(
+        status2, _ = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation=_eval_k0(),
             idempotency_key="tou-n2-billing-reuse",
@@ -1193,7 +1181,7 @@ def _craft_series_version(
     resp = client.post(
         f"/api/projects/{pid}/datasets",
         json={"name": name, "source_category": "user_upload", "license": "CC-BY-4.0"},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 201, resp.text
     ds_id = resp.json()["dataset"]["id"]
@@ -1229,7 +1217,7 @@ def _prepare_build_project(
     from iesplan.application import configuration as config_cases  # noqa: E402
 
     pid = _create_dated_project(client, user, project_name, START_YEAR)
-    _declare_finance(db, user, pid)
+    declare_finance(db, user, pid)
     pv_construction_item: dict = {
         "id": "pv_capex",
         "tax_category": "cap_equip",
@@ -1277,7 +1265,7 @@ def _prepare_build_project(
                     "ambient_temperature", "°C", ANNUAL_TEMP_C),
         "ambient_temperature", "°C",
     )
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
     commands = [
         {
@@ -1362,7 +1350,7 @@ def _prepare_build_project(
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": revision, "commands": commands},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     revision = resp.json()["revision"]
@@ -1386,8 +1374,8 @@ def _prepare_build_project(
         "constraints": {},
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = _set_explicit_calc(client, pid, user, revision)
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, revision)
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -1414,12 +1402,12 @@ class TestFirstYearBuildTrueSolve:
         pid = _prepare_build_project(client, db, user, cap_lower=None)
         rev_resp = client.put(
             f"/api/projects/{pid}/config",
-            json={"calculation_config": dict(_CONFIG_BODY), "expected_revision": None},
-            headers=_h(client, user),
+            json={"calculation_config": dict(CALCULATION_CONFIG), "expected_revision": None},
+            headers=login_headers(client, user),
         )
         assert rev_resp.status_code == 200, rev_resp.text
         rev = rev_resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation=_eval_k0(),
             idempotency_key="build-n2",
@@ -1488,12 +1476,12 @@ class TestMandatoryFixedBuildTrueSolve:
         )
         rev_resp = client.put(
             f"/api/projects/{pid}/config",
-            json={"calculation_config": dict(_CONFIG_BODY), "expected_revision": None},
-            headers=_h(client, user),
+            json={"calculation_config": dict(CALCULATION_CONFIG), "expected_revision": None},
+            headers=login_headers(client, user),
         )
         assert rev_resp.status_code == 200, rev_resp.text
         rev = rev_resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation=_eval_k0(),
             idempotency_key="build-fixed-n2",
@@ -1562,12 +1550,12 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
     from iesplan.application import configuration as config_cases  # noqa: E402
 
     pid = _create_dated_project(client, user, "首年建设热泵测试项目", START_YEAR)
-    _declare_finance(db, user, pid)
+    declare_finance(db, user, pid)
     heat_vid = _craft_series_version(
         db, client, pid, user, "heat2y", _heat_demand_csv(),
         "heat_demand", "kW",
     )
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
     commands = [
         {
@@ -1643,7 +1631,7 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": revision, "commands": commands},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     revision = resp.json()["revision"]
@@ -1663,8 +1651,8 @@ def _prepare_hp_project(client: TestClient, db: Session, user) -> int:
         "constraints": {},
     }
     config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = _set_explicit_calc(client, pid, user, revision)
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, revision)
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid
 
 
@@ -1684,12 +1672,12 @@ class TestFirstYearHeatPumpTrueSolve:
         pid = _prepare_hp_project(client, db, user)
         rev_resp = client.put(
             f"/api/projects/{pid}/config",
-            json={"calculation_config": dict(_CONFIG_BODY), "expected_revision": None},
-            headers=_h(client, user),
+            json={"calculation_config": dict(CALCULATION_CONFIG), "expected_revision": None},
+            headers=login_headers(client, user),
         )
         assert rev_resp.status_code == 200, rev_resp.text
         rev = rev_resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation=_eval_k0(),
             idempotency_key="hp-build-n2",
@@ -1737,12 +1725,12 @@ class TestConstructionPeriodSubmitFreeze:
         pid = _prepare_build_project(client, db, user)
         rev_resp = client.put(
             f"/api/projects/{pid}/config",
-            json={"calculation_config": dict(_CONFIG_BODY), "expected_revision": None},
-            headers=_h(client, user),
+            json={"calculation_config": dict(CALCULATION_CONFIG), "expected_revision": None},
+            headers=login_headers(client, user),
         )
         assert rev_resp.status_code == 200, rev_resp.text
         rev = rev_resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             client, pid, user, config={"config_revision": rev},
             evaluation={
                 "evaluation_years": 3,

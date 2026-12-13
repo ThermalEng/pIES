@@ -5,8 +5,9 @@
 
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { cloneAndConfigureDevices } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
 
 test.describe('Slice 4a: 轻量项目克隆', () => {
   test.setTimeout(300_000)

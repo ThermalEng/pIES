@@ -2,6 +2,7 @@
 # Staged 5-container app startup shared by browser checks and cold-start verification.
 set -euo pipefail
 : "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to an isolated disposable directory}"
+: "${COMPOSE_PROJECT_NAME:?Use a dedicated test project}"
 mkdir -p "$CI_TEST_DATA_DIR"
 compose=(-f docker-compose.yml -f .github/ci/docker-compose.yml)
 if [[ "${CI_DOCKER_CACHE:-false}" == "true" ]]; then
@@ -14,8 +15,10 @@ if [[ "${CI_DOCKER_CACHE:-false}" == "true" ]]; then
     compose+=(-f .github/ci/docker-compose-cache-write.yml)
   fi
 fi
+build=(--build)
+if [[ "${REUSE_TEST_IMAGES:-false}" == true ]]; then build=(--no-build); fi
 # Start healthy DB/Redis/job_runner (triggering the one-shot plugin_base build),
 # then backend (which initializes schema, seeds admin, runs cold-start official suite bootstrap,
 # and starts the embedded scheduler), and finally web.
-docker compose "${compose[@]}" up -d --build --wait postgres redis job_runner backend web
+docker compose "${compose[@]}" up -d "${build[@]}" --wait postgres redis job_runner backend web
 echo "5-container stack healthy (postgres, redis, job_runner, backend, web)"

@@ -8,7 +8,7 @@
   "algorithm": null,
   "evaluators": [
     { "evaluator": "ies.evaluator.finance@1.0.0", "parameters": {} },
-    { "evaluator": "ies.evaluator.finance@1.0.0", "parameters": {} }
+    { "evaluator": "ies.evaluator.finance@1.0.0", "parameters": { "x": 1 } }
   ],
   "precision": "medium",
   "time_limit_seconds": 600,

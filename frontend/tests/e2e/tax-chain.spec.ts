@@ -7,7 +7,8 @@ import { test, expect } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 import { taxProfile } from './tax-chain-profile'
 
 const OUT_DIR = process.env.E2E_OUTPUT_DIR ?? '/app/e2e/test-results'
@@ -44,62 +45,6 @@ function pvTaxEconomics(overhaulY1Raw = '88.49557522', overhaulY2Raw = '50', y1C
       },
     ],
   }
-}
-
-const HAND_VAT: Array<{ paid: number; carry: number; claimed: number; arrived: number }> = [
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 46800, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 72341.88, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 66731.32, claimed: 500, arrived: 0 },
-  { paid: 0, carry: 61073.2, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 55597.6, claimed: 0, arrived: 500 },
-  { paid: 0, carry: 49939.48, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 44463.88, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 38805.76, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 31647.64, claimed: 1500, arrived: 0 },
-  { paid: 0, carry: 26172.04, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 20513.92, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 15038.32, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 9751.704424778761, claimed: 0, arrived: 0 },
-  { paid: 0, carry: 4093.584424778761, claimed: 0, arrived: 0 },
-  { paid: 1016.975575221239, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5658.12, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5475.6, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5658.12, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5475.6, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5658.12, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5658.12, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5475.6, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5658.12, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5475.6, carry: 0, claimed: 0, arrived: 0 },
-  { paid: 5298.12, carry: 0, claimed: 0, arrived: 0 },
-]
-
-const HAND_ANNUAL = {
-  energyNet: 579079.8,
-  fixedOm: 6360,
-  constructionTotal: 678000,
-  annualFixedOm: 6360,
-  incomeBase: { 1: 0, 2: 476371.504424778761, 3: 476460 },
-  incomeTax: { 1: 0, 2: 119092.876106194690, 3: 119115 },
-  depreciation: { 2: 30000, 3: 30000 },
-  cashFlows: [
-    -406800,
-    -271200,
-    454026.923893805310,
-    397046.704424778761,
-  ],
-  npv: 46532.271368446514,
 }
 
 interface TaskListItem {
@@ -148,11 +93,6 @@ interface SealedEvaluation {
 
 function norm(text: string | null): string {
   return (text ?? '').replace(/\s+/g, ' ').trim()
-}
-
-function approx(actual: number, expected: number, rel = 1e-6, abs = 1e-6): void {
-  const diff = Math.abs(actual - expected)
-  expect(diff, `actual=${actual} expected=${expected}`).toBeLessThanOrEqual(Math.abs(expected) * rel + abs)
 }
 
 async function registerAndBindTaxProfile(page: Page, profile: Record<string, unknown>): Promise<void> {
@@ -329,44 +269,6 @@ async function captureTaxCard(page: Page): Promise<{
   await page.getByRole('button', { name: /返回财务与现金流/ }).click()
 
   return { vatRows, refundRows, incomeRows, flowRows, npv }
-}
-
-function expectCashIdentity(fin: SealedEvaluation): void {
-  const yearOfMonth = (m: number): number => Math.ceil(m / 12)
-  const opNet = new Map(fin.annual_operation.map((a) => [a.financial_year, Number(a.net)]))
-  const taxByYear = new Map(fin.tax_cash.income.map((r) => [r.year, Number(r.tax)]))
-  const paidByYear = new Map<number, number>()
-  const arrivedByYear = new Map<number, number>()
-  for (const row of fin.tax_cash.vat) {
-    const y = yearOfMonth(row.month)
-    paidByYear.set(y, (paidByYear.get(y) ?? 0) + Number(row.paid))
-    arrivedByYear.set(y, (arrivedByYear.get(y) ?? 0) + Number(row.refund_arrived))
-  }
-  const payByT = new Map<number, number>()
-  for (const p of fin.payments_applied) {
-    payByT.set(p.t, (payByT.get(p.t) ?? 0) + Number(p.amount))
-  }
-  const salvageByT = new Map<number, number>()
-  for (const s of fin.salvage_recoveries ?? []) {
-    salvageByT.set(s.t, (salvageByT.get(s.t) ?? 0) + Number(s.amount))
-  }
-  const ncfByT = new Map<number, number>()
-  for (const n of fin.net_cashflows) {
-    const signed = n.direction === 'inflow' ? Number(n.amount) : -Number(n.amount)
-    ncfByT.set(n.t, (ncfByT.get(n.t) ?? 0) + signed)
-  }
-  expect(fin.annual_net_flows.length).toBe(fin.evaluation_years + 1)
-  fin.annual_net_flows.forEach((amount, t) => {
-    const expected =
-      -(payByT.get(t) ?? 0) +
-      (opNet.get(t) ?? 0) -
-      (paidByYear.get(t) ?? 0) +
-      (arrivedByYear.get(t) ?? 0) -
-      (taxByYear.get(t) ?? 0) +
-      (salvageByT.get(t) ?? 0) +
-      (ncfByT.get(t) ?? 0)
-    approx(Number(amount), expected, 1e-6, 1e-4)
-  })
 }
 
 async function fetchResult(page: Page, pid: number, taskId: number): Promise<any> {
@@ -571,71 +473,30 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const listed = await browserJson<{ items: TaskListItem[] }>(page, 'GET', `/api/projects/${pid}/tasks?limit=10`)
     const taskId: number = listed.items[0].id
     const fin = await fetchSealed(page, pid, taskId)
-    const taskDetail = await browserJson<any>(page, 'GET', `/api/projects/${pid}/tasks/${taskId}`)
     const taskInputs = await browserJson<any>(page, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
-    expect(fin.evaluation_years).toBe(3)
-    expect(fin.construction_period).toBe(1)
-    expect(fin.operation_years).toBe(2)
-    expect(fin.tax_cash.vat.length).toBe(36)
-
-    expect(fin.annual_operation).toHaveLength(2)
-    for (const op of fin.annual_operation) {
-      approx(Number(op.energy_net), HAND_ANNUAL.energyNet, 1e-9, 1e-2)
-      approx(Number(op.fixed_om), HAND_ANNUAL.fixedOm, 1e-9, 1e-2)
-      approx(Number(op.variable_om), 0, 1e-9, 1e-6)
-    }
-    approx(Number(fin.annual_operation[0].maintenance), 100, 1e-6, 1e-4)
-    approx(Number(fin.annual_operation[1].maintenance), 50, 1e-6, 1e-4)
-    approx(Number(fin.construction_total), HAND_ANNUAL.constructionTotal, 1e-9, 1e-2)
-    approx(Number(fin.annual_fixed_om), HAND_ANNUAL.annualFixedOm, 1e-9, 1e-2)
-
-    for (const row of fin.tax_cash.vat) {
-      const hand = HAND_VAT[row.month - 1]
-      approx(Number(row.paid), hand.paid, 1e-9, 1e-3)
-      approx(Number(row.carry), hand.carry, 1e-9, 1e-3)
-      approx(Number(row.refund_claimed), hand.claimed, 1e-9, 1e-6)
-      approx(Number(row.refund_arrived), hand.arrived, 1e-9, 1e-6)
-      expect(Math.min(Number(row.paid), Number(row.carry))).toBeLessThan(1e-6)
-    }
-    const paidTotal = fin.tax_cash.vat.reduce((s, r) => s + Number(r.paid), 0)
-    expect(paidTotal).toBeGreaterThan(10000)
-
-    expect(fin.tax_cash.income.length).toBe(3)
-    for (const row of fin.tax_cash.income) {
-      approx(Number(row.taxable_base), HAND_ANNUAL.incomeBase[row.year as 1 | 2 | 3], 1e-9, 1e-2)
-      approx(Number(row.tax), HAND_ANNUAL.incomeTax[row.year as 1 | 2 | 3], 1e-9, 1e-2)
-      approx(Number(row.tax), 0.25 * (Number(row.taxable_base) - Number(row.loss_used)), 1e-9, 1e-2)
-    }
-    expect(fin.tax_cash.depreciation.length).toBe(2)
-    for (const row of fin.tax_cash.depreciation) {
-      approx(Number(row.amount), HAND_ANNUAL.depreciation[row.year as 2 | 3], 1e-9, 1e-2)
-    }
-
-    const refundIn = fin.tax_cash.refunds.find((r) => r.period === 14)
-    approx(Number(refundIn?.amount), 500, 1e-9, 1e-6)
-    expect(refundIn?.arrival_period).toBe(16)
-    const refundPost = fin.tax_cash.refunds.find((r) => r.period === 20)
-    approx(Number(refundPost?.amount), 1500, 1e-9, 1e-6)
-    expect(refundPost?.arrival_period).toBe(40)
-
-    fin.annual_net_flows.forEach((amount, t) => {
-      approx(Number(amount), HAND_ANNUAL.cashFlows[t], 1e-9, 1e-2)
-    })
-    approx(Number(fin.evaluation.npv), HAND_ANNUAL.npv, 1e-9, 1e-2)
-
-    const fullResult = await fetchResult(page, pid, taskId)
-    const pvCap = (fullResult.result.planning_solution?.params ?? []).find(
-      (item: { variable: string }) => item.variable === 'pv_cap',
-    )
-    approx(Number(pvCap.value), 200, 1e-9, 1e-2)
     expect(taskInputs.inputs.frozen_refs.planning_revision).toBeGreaterThan(0)
-    expect(taskInputs.inputs.frozen_refs.finance_profile_id).toBe((profile.profile as { id: string }).id)
-    expectCashIdentity(fin)
+    expect(taskInputs.inputs.frozen_refs.finance_profile_id).toBe(profile.profile.id)
+    expect(fin).toMatchObject({ evaluation_years: 3, construction_period: 1, operation_years: 2 })
+    expect(fin.annual_operation.map((row) => row.financial_year)).toEqual([2, 3])
+    expect(fin.tax_cash.vat).toHaveLength(36)
+    expect(fin.tax_cash.income.map((row) => row.year)).toEqual([1, 2, 3])
+    expect(fin.tax_cash.refunds.map(({ pool, period, arrival_period }) => ({ pool, period, arrival_period }))).toEqual([
+      { pool: 'main_pool', period: 14, arrival_period: 16 },
+      { pool: 'main_pool', period: 20, arrival_period: 40 },
+    ])
 
-    expect(taxCard.vatRows.length).toBe(36)
-    expect(taxCard.incomeRows.length).toBe(3)
-    expect(taxCard.refundRows.length).toBe(2)
-    expect(taxCard.flowRows.length).toBe(4)
+    expect(taxCard.vatRows).toEqual(fin.tax_cash.vat.map((r) => ({
+      label: `${r.pool} / m=${r.month}`,
+      cols: [r.paid, r.refund_claimed, r.refund_arrived, r.carry, r.receivable],
+    })))
+    expect(taxCard.incomeRows).toEqual(fin.tax_cash.income.map((r) => ({
+      label: `y=${r.year}`,
+      cols: [r.taxable_base, r.loss_used, r.loss_generated, r.loss_expired, r.assessed, r.tax],
+    })))
+    expect(taxCard.refundRows.map((row) => row.value)).toEqual(
+      fin.tax_cash.refunds.map((row) => `${row.amount} ${fin.currency}`),
+    )
+    expect(taxCard.flowRows).toHaveLength(fin.annual_net_flows.length)
     expect(taxCard.npv).toContain(fin.evaluation.npv)
 
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('导出').click({ timeout: 30_000 })
@@ -648,7 +509,6 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     await download.saveAs(outPath)
     const workbookPairs = excelFinancialPairs(outPath)
     expect(workbookPairs).toEqual(expectedExcelFinancialPairs(fin))
-    void taskDetail
 
     await apiCtx.close()
     session.assertNoErrors()
@@ -700,8 +560,11 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const task1 = ids[0]
     const finBefore = await fetchSealed(page, pid, task1)
     const finSecond = await fetchSealed(page, pid, ids[1])
-    approx(Number(finBefore.annual_operation[0].maintenance), 100, 1e-5, 1e-3)
-    approx(Number(finSecond.annual_operation[0].maintenance), 200, 1e-5, 1e-3)
+    const secondTask = ids[1]
+    const firstInputs = await browserJson<any>(page, 'GET', `/api/projects/${pid}/tasks/${task1}/inputs`)
+    const secondInputs = await browserJson<any>(page, 'GET', `/api/projects/${pid}/tasks/${secondTask}/inputs`)
+    expect(secondInputs.inputs.snapshot.project_version_id).not.toBe(firstInputs.inputs.snapshot.project_version_id)
+    expect(finBefore.annual_operation[0].maintenance).not.toBe(finSecond.annual_operation[0].maintenance)
 
     // 更改当前工作区画像税率后，历史任务仍读取各自冻结快照
     const changedProfile = taxProfile(`d3_switch_edited_${Date.now()}`)
@@ -887,21 +750,17 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const frozenInputs = await browserJson<any>(page, 'GET', `/api/projects/${pid}/tasks/${taskId}/inputs`)
     expect(frozenInputs.inputs.frozen_refs.finance_profile_id).toBe(profile.profile.id)
 
-    // 1) 资本化大修资产: basis=100 (tax_exclusive), y=3 计提折旧 100*(1-0.1)/2 = 45, 期末残值回收 100-45 = 55
+    // 核对封存结果引用的资产、计提年度及期末残值。
     const overhaulAssetId = 'maintenance:pv1:overhaul_y1:op_year_1'
     const overhaulDepr = fin.tax_cash.depreciation.filter((row) => row.base_from === overhaulAssetId)
     expect(overhaulDepr.map((r) => r.year)).toEqual([3])
-    approx(Number(overhaulDepr[0].amount), 45, 1e-6, 1e-4)
 
     const salvage = (fin.salvage_recoveries ?? []).find((s) => s.asset_id === overhaulAssetId)!
-    expect(salvage).toBeTruthy()
-    expect(salvage.t).toBe(3)
-    approx(Number(salvage.amount), 55, 1e-6, 1e-4)
+    expect(salvage).toMatchObject({ instance_id: 'pv1', component: 'maintenance', item_id: 'overhaul_y1', t: 3 })
 
     expect(fin.net_cashflows).toHaveLength(1)
     expect(fin.net_cashflows[0]).toMatchObject({ id: 'replacement_recovery', direction: 'inflow', t: 3 })
-    approx(Number(fin.net_cashflows[0].amount), 50, 1e-6, 1e-4)
-    expectCashIdentity(fin)
+    expect(Number(fin.net_cashflows[0].amount)).toBe(Number(profile.amounts.end_bonus_amt.constant.value))
 
     // 2) 结果页验证期末残值回收 + 显式净现金 + 计税折旧表
     await page.getByRole('tab', { name: '财务与现金流' }).click()

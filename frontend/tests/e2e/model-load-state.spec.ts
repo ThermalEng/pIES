@@ -8,8 +8,9 @@
 
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { cloneAndConfigureDevices, createEngineer, loginToken, buildMinimalModel, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { cloneAndConfigureDevices, buildMinimalModel } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
 
 test.describe('模型页读取状态', () => {
   test.setTimeout(300_000)

@@ -23,7 +23,7 @@ os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
@@ -35,15 +35,13 @@ from stage_testkit import (  # noqa: E402
 from stage_testkit import (  # noqa: E402
     OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF,
 )
-from test_tasks_api import (  # noqa: E402
-    _CONFIG_BODY,
-    _bind_and_freeze,
-    _create_project,
-    _declare_assembly_sections,
-    _declare_finance,
-    _h,
-    _set_explicit_calc,
-    _submit_task,
+from task_testkit import (  # noqa: E402
+    CALCULATION_CONFIG,
+    bind_and_freeze,
+    create_project,
+    declare_finance,
+    set_explicit_calc,
+    submit_task,
 )
 from worker_testkit import claim_for_direct_run  # noqa: E402
 
@@ -476,7 +474,7 @@ def _craft_history_version(
     resp = client.post(
         f"/api/projects/{pid}/datasets",
         json={"name": name, "source_category": "user_upload", "license": "CC-BY-4.0"},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 201, resp.text
     ds_id = resp.json()["dataset"]["id"]
@@ -498,7 +496,7 @@ def _draft_put(client: TestClient, pid: int, user, revision: int, commands: list
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"expected_revision": revision, "commands": commands},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["revision"]
@@ -520,14 +518,14 @@ def _prepare_predict_project(
 
     from iesplan.application import configuration as config_cases  # noqa: E402
 
-    pid = _create_project(client, user, "预测能力测试项目")
-    _declare_finance(db, user, pid)
+    pid = create_project(client, user, "预测能力测试项目")
+    declare_finance(db, user, pid)
     make_version = version_factory or _craft_history_version
     vids: dict[str, int] = {}
     for dev, _tt, history in targets:
         raw = _predict_history_csv(history)
         vids[dev] = make_version(db, client, pid, user, f"{dev}历史", raw)
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
     from device_testkit import make_draft_device
 
@@ -584,17 +582,13 @@ def _prepare_predict_project(
             }
         )
     revision = _draft_put(client, pid, user, revision, commands)
-    device_ref, revision = declare_compute_device(client, pid, _h(client, user))
+    _, revision = declare_compute_device(client, pid, login_headers(client, user))
     # 规划变量须为额定功率类（容量变量会引入生成器不支持的除法）。
     config_cases.save_planning_config(
         db, pid, dict(planning_body or PLANNING_BODY), user.id
     )
-    revision = _set_explicit_calc(client, pid, user, revision)
-    instances = {device_ref: {"type": "none"}, "grid1": {"type": "none"}}
-    instances.update({dev: {"type": "none"} for dev, _tt, _hist in targets})
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, user)).json()
-    revision = _declare_assembly_sections(client, pid, user, view["draft"]["revision"], instances)
-    _bind_and_freeze(client, pid, user, None, revision=revision)
+    revision = set_explicit_calc(client, pid, user, revision)
+    bind_and_freeze(client, pid, user, None, revision=revision)
     return pid, vids
 
 
@@ -602,7 +596,7 @@ def _save_calc(client: TestClient, pid: int, user, body: dict) -> int:
     resp = client.put(
         f"/api/projects/{pid}/config",
         json={"calculation_config": body, "expected_revision": None},
-        headers=_h(client, user),
+        headers=login_headers(client, user),
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["revision"]
@@ -678,7 +672,7 @@ class TestPredictEndToEnd:
         pid, _vids = _prepare_predict_project(
             client, db, user, [("load1", "load", [48.0, 49.0])]
         )
-        body = dict(_CONFIG_BODY)
+        body = dict(CALCULATION_CONFIG)
         body["predictions"] = [
             {
                 "target": {"instance": "load1", "interface": "electricity_demand"},
@@ -687,7 +681,7 @@ class TestPredictEndToEnd:
             }
         ]
         rev = _save_calc(client, pid, user, body)
-        status, resp = _submit_task(
+        status, resp = submit_task(
             client, pid, user, config={"config_revision": rev},
             idempotency_key="predict-e2e-single",
         )
@@ -743,7 +737,7 @@ class TestPredictEndToEnd:
             client, db, user,
             [("load1", "load", [48.0, 49.0]), ("load2", "flex_load", [10.0, 11.0])],
         )
-        body = dict(_CONFIG_BODY)
+        body = dict(CALCULATION_CONFIG)
         body["predictions"] = [
             {
                 "target": {"instance": dev, "interface": "electricity_demand"},
@@ -753,7 +747,7 @@ class TestPredictEndToEnd:
             for dev in ("load1", "load2")
         ]
         rev = _save_calc(client, pid, user, body)
-        status, resp = _submit_task(
+        status, resp = submit_task(
             client, pid, user, config={"config_revision": rev},
             idempotency_key="predict-e2e-multi",
         )
@@ -785,7 +779,7 @@ class TestPredictEndToEnd:
         pid, _vids = _prepare_predict_project(
             client, db, user, [("load1", "load", [48.0])]
         )
-        body = dict(_CONFIG_BODY)
+        body = dict(CALCULATION_CONFIG)
         body["predictions"] = [
             {
                 "target": {"instance": "load1", "interface": "electricity_demand"},
@@ -796,7 +790,7 @@ class TestPredictEndToEnd:
         resp = client.put(
             f"/api/projects/{pid}/config",
             json={"calculation_config": body, "expected_revision": None},
-            headers=_h(client, user),
+            headers=login_headers(client, user),
         )
         assert resp.status_code == 422, resp.text
         assert resp.json()["error"]["code"] == "CONFIG-VAL-001"
@@ -811,11 +805,11 @@ class TestPredictEndToEnd:
         from iesplan.core.errors import AppError  # noqa: E402
 
         user = make_user(db, "predict_owner_9")
-        pid = _create_project(client, user, "参数边界项目")
+        pid = create_project(client, user, "参数边界项目")
         registry = build_predictor_registry((_ParamPredictor(),))
 
         def _body(parameters: dict) -> dict:
-            config = dict(_CONFIG_BODY)
+            config = dict(CALCULATION_CONFIG)
             config["predictions"] = [
                 {
                     "target": {"instance": "load1", "interface": "electricity_demand"},
@@ -842,7 +836,7 @@ class TestPredictEndToEnd:
         )
         assert saved["revision"] == 1
         # 未注册算法同样保存拒绝（不能冒充已校验配置落库）。
-        unknown = dict(_CONFIG_BODY)
+        unknown = dict(CALCULATION_CONFIG)
         unknown["predictions"] = [
             {
                 "target": {"instance": "load1", "interface": "electricity_demand"},

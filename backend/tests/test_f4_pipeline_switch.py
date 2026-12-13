@@ -28,8 +28,8 @@ from stage_testkit import (
     seed_official_stage_plugins,
     seed_test_stage_plugin,
 )
-from test_tasks_api import (
-    _submit_task,
+from task_testkit import (
+    submit_task,
 )
 from test_worker_compute_chain import PLANNING_BODY, _claim, _prepare_with_planning, _run
 
@@ -471,7 +471,7 @@ def _save_and_submit(
     )
     assert put_resp.status_code == 200, put_resp.text
     rev = int(put_resp.json()["revision"])
-    status, body = _submit_task(
+    status, body = submit_task(
         env["client"],
         env["pid"],
         env["user"],
@@ -717,7 +717,7 @@ def test_zero_evaluators_and_infeasible_skip(tmp_path: Path) -> None:
             headers=headers,
         )
         assert put_r.status_code == 200, put_r.text
-        st, sb = _submit_task(
+        st, sb = submit_task(
             env["client"],
             env["pid"],
             env["user"],
@@ -1807,7 +1807,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
             return orig_cleanup(stage_execution_id, force=force)
 
         plane.stage_runner.client.cleanup_stage = _fail_finance_cleanup  # type: ignore[method-assign]
-        sub_c_status, sub_c_body = _submit_task(
+        sub_c_status, sub_c_body = submit_task(
             env["client"],
             env["pid"],
             env["user"],
@@ -1836,7 +1836,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
             return orig_prepare(workspace_rel, spec)
 
         plane.stage_runner._prepare_workspace = _fail_workspace_io  # type: ignore[method-assign]
-        sub_io_status, sub_io_body = _submit_task(
+        sub_io_status, sub_io_body = submit_task(
             env["client"],
             env["pid"],
             env["user"],
@@ -1862,7 +1862,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
             return orig_start(spec)
 
         plane.stage_runner.client.start_stage = _ambiguous_unavailable_start  # type: ignore[method-assign]
-        sub_u_status, sub_u_body = _submit_task(
+        sub_u_status, sub_u_body = submit_task(
             env["client"],
             env["pid"],
             env["user"],
@@ -1890,7 +1890,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
                 "cancelled",
             ),
         ):
-            sub_status, sub_body = _submit_task(
+            sub_status, sub_body = submit_task(
                 env["client"],
                 env["pid"],
                 env["user"],
@@ -1986,7 +1986,7 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
         # Case (b): Submit T_old (fails finance) -> newer T2 completes on same project_version_id ->
         # retrying T_old updates T_old's evidence package, with is_latest=False, keeping T2 as latest.
         fail_finance["should_fail"] = True
-        t_old_status, t_old_body = _submit_task(
+        t_old_status, t_old_body = submit_task(
             env["client"],
             env["pid"],
             env["user"],
@@ -1998,7 +1998,7 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
         assert _run(env["engine"], _claim(env["db"], t_old_id), plane) == "completed"
 
         fail_finance["should_fail"] = False
-        t2_status, t2_body = _submit_task(
+        t2_status, t2_body = submit_task(
             env["client"],
             env["pid"],
             env["user"],

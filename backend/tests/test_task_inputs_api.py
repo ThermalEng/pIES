@@ -7,7 +7,7 @@
 4. 无快照任务返回 snapshot=null（非计算任务，无冻结输入可读）。
 
 - 数据库: SQLite :memory: + 内存队列（沿 test_tasks_api 约定）；
-- 项目准备复用 test_tasks_api 的公开装配 helper（真实提交闸门冻结的快照）。
+- 项目准备复用 task_testkit 的提交夹具（真实提交闸门冻结的快照）。
 """
 
 from __future__ import annotations
@@ -21,17 +21,16 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
 import pytest  # noqa: E402
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
-from test_tasks_api import (  # noqa: E402
-    _h,
-    _prepare_project,
-    _save_config,
-    _submit_task,
+from task_testkit import (  # noqa: E402
+    prepare_compute_project,
+    save_calculation_config,
+    submit_task,
 )
 
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -95,9 +94,9 @@ def _submit(client: TestClient, db: Session, tag: str) -> tuple[int, int, Any]:
 
     owner = make_user(db, f"owner_inputs_{tag}")
     seed_official_stage_plugins(db, [owner])
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key=f"inputs-{tag}"
     )
     assert status == 201, body
@@ -107,7 +106,7 @@ def _submit(client: TestClient, db: Session, tag: str) -> tuple[int, int, Any]:
 def test_inputs_returns_frozen_snapshot(client: TestClient, db: Session) -> None:
     """冻结输入返回提交时冻结的评价/配置/版本引用（非当前草稿）。"""
     pid, task_id, owner = _submit(client, db, "a")
-    resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     payload = resp.json()["inputs"]
     assert payload["task"]["id"] == task_id
@@ -117,7 +116,7 @@ def test_inputs_returns_frozen_snapshot(client: TestClient, db: Session) -> None
     assert snap["dataset_version_ids"] == []
     assert snap["calc_config_snapshot"]["config_ref"]["revision"] >= 1
     frozen_eval = snap["evaluation"]
-    # 默认评价输入（_submit_task 缺省 K=0/E=1/N=1）：冻结值与提交一致，
+    # 默认评价输入（submit_task 缺省 K=0/E=1/N=1）：冻结值与提交一致，
     # 确认人/确认时间由服务端写入快照顶层。
     assert frozen_eval["evaluation_years"] == 1
     assert frozen_eval["construction_period"] == 0
@@ -140,8 +139,8 @@ def test_inputs_cross_project_404(client: TestClient, db: Session) -> None:
     """跨项目读他任务冻结输入 → 404，不泄露。"""
     pid_a, task_id, owner_a = _submit(client, db, "b")
     owner_b = make_user(db, "owner_inputs_b2")
-    pid_b = _prepare_project(client, db, owner_b, name="输入隔离项目B")
-    resp = client.get(f"/api/projects/{pid_b}/tasks/{task_id}/inputs", headers=_h(client, owner_b))
+    pid_b = prepare_compute_project(client, db, owner_b, name="输入隔离项目B")
+    resp = client.get(f"/api/projects/{pid_b}/tasks/{task_id}/inputs", headers=login_headers(client, owner_b))
     assert resp.status_code == 404, resp.text
     assert pid_a != pid_b
 
@@ -149,19 +148,19 @@ def test_inputs_cross_project_404(client: TestClient, db: Session) -> None:
 def test_inputs_unknown_task_404(client: TestClient, db: Session) -> None:
     """未知任务 id → 404。"""
     owner = make_user(db, "owner_inputs_c")
-    pid = _prepare_project(client, db, owner)
-    resp = client.get(f"/api/projects/{pid}/tasks/999999/inputs", headers=_h(client, owner))
+    pid = prepare_compute_project(client, db, owner)
+    resp = client.get(f"/api/projects/{pid}/tasks/999999/inputs", headers=login_headers(client, owner))
     assert resp.status_code == 404, resp.text
 
 
 def test_inputs_task_without_snapshot(client: TestClient, db: Session) -> None:
     """无快照任务（非计算任务）返回 snapshot=null，不伪造冻结输入。"""
     owner = make_user(db, "owner_inputs_d")
-    pid = _prepare_project(client, db, owner)
+    pid = prepare_compute_project(client, db, owner)
     row = Task(project_id=pid, type="calc", status="completed", requested_by=owner.id)
     db.add(row)
     db.commit()
-    resp = client.get(f"/api/projects/{pid}/tasks/{row.id}/inputs", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid}/tasks/{row.id}/inputs", headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     payload = resp.json()["inputs"]
     assert payload["task"]["id"] == row.id

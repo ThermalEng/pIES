@@ -8,7 +8,7 @@
 5. 跨项目/未知任务 404 且不改草稿；无快照任务 400 且不改草稿。
 
 - 数据库: SQLite :memory: + 内存队列（沿 test_tasks_api 约定）；
-- 项目准备复用 test_tasks_api 的公开装配 helper（真实提交闸门冻结的快照）。
+- 项目准备复用 task_testkit 的提交夹具（真实提交闸门冻结的快照）。
 """
 
 from __future__ import annotations
@@ -23,19 +23,18 @@ os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
 import pytest  # noqa: E402
-from auth_helpers import make_user  # noqa: E402
+from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
-from test_tasks_api import (  # noqa: E402
-    _claim,
-    _complete_task,
-    _h,
-    _prepare_project,
-    _save_config,
-    _submit_task,
+from task_testkit import (  # noqa: E402
+    claim_task,
+    complete_task_record,
+    prepare_compute_project,
+    save_calculation_config,
+    submit_task,
 )
 
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -102,9 +101,9 @@ def _setup(client: TestClient, db: Session, tag: str) -> tuple[int, int, Any]:
 
     owner = make_user(db, f"owner_loaddraft_{tag}")
     seed_official_stage_plugins(db, [owner])
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key=f"loaddraft-{tag}"
     )
     assert status == 201, body
@@ -113,20 +112,20 @@ def _setup(client: TestClient, db: Session, tag: str) -> tuple[int, int, Any]:
 
 def _draft_revision(client: TestClient, pid: int, owner: Any) -> int | None:
     """当前草稿 revision；尚无草稿返回 None（与 GET /projects/{id} 缺省语义一致）。"""
-    resp = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid}", headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     draft = resp.json().get("draft")
     return int(draft["revision"]) if isinstance(draft, dict) else None
 
 
 def _versions(client: TestClient, pid: int, owner: Any) -> list[dict[str, Any]]:
-    resp = client.get(f"/api/projects/{pid}/versions", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid}/versions", headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     return list(resp.json()["versions"])
 
 
 def _draft_content(client: TestClient, pid: int, owner: Any) -> dict[str, Any]:
-    resp = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid}", headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     return dict(resp.json()["draft"]["content"])
 
@@ -135,11 +134,11 @@ def _put_draft(
     client: TestClient, pid: int, owner: Any, commands: list[dict[str, Any]]
 ) -> tuple[int, dict[str, Any]]:
     """PUT 草稿语义命令（调用方自带幂等命令 id；返回状态码与响应体）。"""
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, owner))
     assert view.status_code == 200, view.text
     put = client.put(
         f"/api/projects/{pid}/draft",
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
         json={
             "expected_revision": int(view.json()["draft"]["revision"]),
             "commands": commands,
@@ -155,13 +154,13 @@ def test_load_draft_restores_frozen_inputs(client: TestClient, db: Session) -> N
     tasks_before = db.query(Task).filter_by(project_id=pid).count()
 
     inputs_before = client.get(
-        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=login_headers(client, owner)
     ).json()["inputs"]
     snap = inputs_before["snapshot"]
     assert snap is not None
 
     resp = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=login_headers(client, owner)
     )
     assert resp.status_code == 200, resp.text
     payload = resp.json()
@@ -170,7 +169,7 @@ def test_load_draft_restores_frozen_inputs(client: TestClient, db: Session) -> N
     assert first_rev >= 1
     assert payload["config_revision"] is not None
     again = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=login_headers(client, owner)
     )
     assert again.status_code == 200, again.text
     assert int(again.json()["draft"]["revision"]) == first_rev + 1
@@ -189,7 +188,7 @@ def test_load_draft_restores_frozen_inputs(client: TestClient, db: Session) -> N
             for device in expected["model"]["devices"]
         ],
     }
-    view = client.get(f"/api/projects/{pid}", headers=_h(client, owner)).json()
+    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, owner)).json()
     assert view["draft"]["revision"] == first_rev + 1
     working = view["draft"]["content"].pop("task_working_inputs")
     assert view["draft"]["content"] == expected
@@ -206,7 +205,7 @@ def test_load_draft_restores_frozen_inputs(client: TestClient, db: Session) -> N
     assert "task_params" not in working
 
     # 配置正文 = 冻结正文去 task_params/config_ref（两次载入追加了两次）。
-    cfg = client.get(f"/api/projects/{pid}/config", headers=_h(client, owner)).json()
+    cfg = client.get(f"/api/projects/{pid}/config", headers=login_headers(client, owner)).json()
     assert int(cfg["revision"]) == int(again.json()["config_revision"])
     assert "task_params" not in cfg["calculation_config"]
     assert "config_ref" not in cfg["calculation_config"]
@@ -219,7 +218,7 @@ def test_load_draft_restores_frozen_inputs(client: TestClient, db: Session) -> N
     assert db.query(Task).filter_by(project_id=pid).count() == tasks_before
     assert len(_versions(client, pid, owner)) == len(versions_before)
     inputs_after = client.get(
-        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=login_headers(client, owner)
     ).json()["inputs"]
     assert inputs_after["snapshot"]["id"] == snap["id"]
 
@@ -228,16 +227,16 @@ def test_load_draft_roundtrip_through_submit(client: TestClient, db: Session) ->
     """载入后走现有提交流的新任务：冻结引用与原任务一致（指针恢复有效）。"""
     pid, task_id, owner = _setup(client, db, "b")
     refs_before = client.get(
-        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=login_headers(client, owner)
     ).json()["inputs"]["frozen_refs"]
 
     loaded = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=login_headers(client, owner)
     )
     assert loaded.status_code == 200, loaded.text
     versions_mid = len(_versions(client, pid, owner))
 
-    status, body = _submit_task(
+    status, body = submit_task(
         client,
         pid,
         owner,
@@ -246,7 +245,7 @@ def test_load_draft_roundtrip_through_submit(client: TestClient, db: Session) ->
     )
     assert status == 201, body
     refs_after = client.get(
-        f"/api/projects/{pid}/tasks/{body['task']['id']}/inputs", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{body['task']['id']}/inputs", headers=login_headers(client, owner)
     ).json()["inputs"]["frozen_refs"]
     assert refs_after == refs_before
     # 载入本身未新增版本（提交是否固化新版本由现有提交流按草稿变化决定）。
@@ -258,9 +257,9 @@ def test_load_draft_cross_project_404(client: TestClient, db: Session) -> None:
     pid_a, task_id, owner_a = _setup(client, db, "c")
     rev_before = _draft_revision(client, pid_a, owner_a)
     owner_b = make_user(db, "owner_loaddraft_c2")
-    pid_b = _prepare_project(client, db, owner_b, name="载入隔离项目B")
+    pid_b = prepare_compute_project(client, db, owner_b, name="载入隔离项目B")
     resp = client.post(
-        f"/api/projects/{pid_b}/tasks/{task_id}/load-draft", headers=_h(client, owner_b)
+        f"/api/projects/{pid_b}/tasks/{task_id}/load-draft", headers=login_headers(client, owner_b)
     )
     assert resp.status_code == 404, resp.text
     assert pid_a != pid_b
@@ -270,10 +269,10 @@ def test_load_draft_cross_project_404(client: TestClient, db: Session) -> None:
 def test_load_draft_unknown_task_404(client: TestClient, db: Session) -> None:
     """未知任务 id → 404，草稿不动。"""
     owner = make_user(db, "owner_loaddraft_d")
-    pid = _prepare_project(client, db, owner)
+    pid = prepare_compute_project(client, db, owner)
     rev_before = _draft_revision(client, pid, owner)
     resp = client.post(
-        f"/api/projects/{pid}/tasks/999999/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/999999/load-draft", headers=login_headers(client, owner)
     )
     assert resp.status_code == 404, resp.text
     assert _draft_revision(client, pid, owner) == rev_before
@@ -282,14 +281,14 @@ def test_load_draft_unknown_task_404(client: TestClient, db: Session) -> None:
 def test_load_draft_task_without_snapshot_400(client: TestClient, db: Session) -> None:
     """无快照任务（非计算任务）→ 400 可见失败，不改草稿、不建任务/版本。”"""
     owner = make_user(db, "owner_loaddraft_e")
-    pid = _prepare_project(client, db, owner)
+    pid = prepare_compute_project(client, db, owner)
     rev_before = _draft_revision(client, pid, owner)
     versions_before = len(_versions(client, pid, owner))
     row = Task(project_id=pid, type="calc", status="completed", requested_by=owner.id)
     db.add(row)
     db.commit()
     resp = client.post(
-        f"/api/projects/{pid}/tasks/{row.id}/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{row.id}/load-draft", headers=login_headers(client, owner)
     )
     assert resp.status_code == 400, resp.text
     assert _draft_revision(client, pid, owner) == rev_before
@@ -300,8 +299,8 @@ def test_load_draft_task_without_snapshot_400(client: TestClient, db: Session) -
 def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db: Session) -> None:
     """载入写工作输入：评价确认块可编辑态 + 任务级参数整体替换，去确认人/时间。"""
     owner = make_user(db, "owner_loaddraft_f")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
     evaluation = {
         "evaluation_years": 3,
         "construction_period": 1,
@@ -309,7 +308,7 @@ def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db:
         "discount_rate": 0.06,
         "construction_payments": [{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}],
     }
-    status, body = _submit_task(
+    status, body = submit_task(
         client,
         pid,
         owner,
@@ -320,12 +319,12 @@ def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db:
     assert status == 201, body
     task_id = int(body["task"]["id"])
     snap = client.get(
-        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/inputs", headers=login_headers(client, owner)
     ).json()["inputs"]["snapshot"]
     assert snap is not None
 
     loaded = client.post(
-        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{task_id}/load-draft", headers=login_headers(client, owner)
     )
     assert loaded.status_code == 200, loaded.text
     working = _draft_content(client, pid, owner)["task_working_inputs"]
@@ -359,9 +358,9 @@ def test_load_draft_evaluator_retry_restores_source_task_type(client: TestClient
     from iesplan.application.worker import save_evaluator_retry_request
 
     owner = make_user(db, "owner_loaddraft_retry")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client,
         pid,
         owner,
@@ -392,7 +391,7 @@ def test_load_draft_evaluator_retry_restores_source_task_type(client: TestClient
     db.commit()
 
     loaded = client.post(
-        f"/api/projects/{pid}/tasks/{retry_row.id}/load-draft", headers=_h(client, owner)
+        f"/api/projects/{pid}/tasks/{retry_row.id}/load-draft", headers=login_headers(client, owner)
     )
     assert loaded.status_code == 200, loaded.text
     working = _draft_content(client, pid, owner)["task_working_inputs"]
@@ -402,7 +401,7 @@ def test_load_draft_evaluator_retry_restores_source_task_type(client: TestClient
 def test_task_set_working_inputs_command(client: TestClient, db: Session) -> None:
     """task.set_working_inputs：原样暂存（含未完成编辑态）；形态非法 400；版本冻结剥离。"""
     owner = make_user(db, "owner_loaddraft_g")
-    pid = _prepare_project(client, db, owner)
+    pid = prepare_compute_project(client, db, owner)
     rev_before = _draft_revision(client, pid, owner)
 
     working = {
@@ -451,7 +450,7 @@ def test_task_set_working_inputs_command(client: TestClient, db: Session) -> Non
     # 从含工作输入的草稿创建版本：版本内容不带工作暂存（草稿侧副本不冻结）。
     created = client.post(
         f"/api/projects/{pid}/versions",
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
         json={"name": "含工作输入的版本", "description": None},
     )
     assert created.status_code == 201, created.text
@@ -463,7 +462,7 @@ def test_task_set_working_inputs_command(client: TestClient, db: Session) -> Non
 def test_issue06_affine_working_list_keeps_payment_and_term_order(client: TestClient, db: Session) -> None:
     """尚未具备生成器能力时，工作区仍可原样保存有序关联维护草稿。"""
     owner = make_user(db, "owner_issue06_working")
-    pid = _prepare_project(client, db, owner)
+    pid = prepare_compute_project(client, db, owner)
     entries = [
         {"year": 2, "amount": "0", "currency": "CNY", "terms": [
             {"kind": "scale_unit_cost", "instance_id": "bat1", "property": "capacity_kwh",
@@ -485,11 +484,11 @@ def test_issue06_affine_working_list_keeps_payment_and_term_order(client: TestCl
 def test_task_list_completion_fields(client: TestClient, db: Session) -> None:
     """列表完成时刻/最新包读模型：12 个已完成 + 1 个排队中；最早创建者最晚完成。"""
     owner = make_user(db, "owner_loaddraft_h")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
     task_ids: list[int] = []
     for i in range(12):
-        status, body = _submit_task(
+        status, body = submit_task(
             client,
             pid,
             owner,
@@ -500,17 +499,17 @@ def test_task_list_completion_fields(client: TestClient, db: Session) -> None:
         task_ids.append(int(body["task"]["id"]))
     first, rest = task_ids[0], task_ids[1:]
     for tid in rest:
-        assert _claim(db, tid) is not None
-        _complete_task(db, tid, outcome="normal_completion")
+        assert claim_task(db, tid) is not None
+        complete_task_record(db, tid, outcome="normal_completion")
     db.commit()
     time.sleep(1.5)
-    assert _claim(db, first) is not None
-    _complete_task(db, first, outcome="normal_completion")
+    assert claim_task(db, first) is not None
+    complete_task_record(db, first, outcome="normal_completion")
     db.commit()
 
     # 证据包：最早创建者 complete，第 12 个 partial，其余无证据。
     snap_first = (
-        client.get(f"/api/projects/{pid}/tasks/{first}/inputs", headers=_h(client, owner))
+        client.get(f"/api/projects/{pid}/tasks/{first}/inputs", headers=login_headers(client, owner))
         .json()["inputs"]["snapshot"]
     )
     obj1 = put_object(db, b'{"k":1}', "application/json", "eval_results", purpose="test")
@@ -524,7 +523,7 @@ def test_task_list_completion_fields(client: TestClient, db: Session) -> None:
     )
     last = task_ids[-1]
     snap_last = (
-        client.get(f"/api/projects/{pid}/tasks/{last}/inputs", headers=_h(client, owner))
+        client.get(f"/api/projects/{pid}/tasks/{last}/inputs", headers=login_headers(client, owner))
         .json()["inputs"]["snapshot"]
     )
     obj2 = put_object(db, b'{"k":2}', "application/json", "eval_results", purpose="test")
@@ -538,7 +537,7 @@ def test_task_list_completion_fields(client: TestClient, db: Session) -> None:
     )
     db.commit()
 
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="loaddraft-hq"
     )
     assert status == 201, body
@@ -551,7 +550,7 @@ def test_task_list_completion_fields(client: TestClient, db: Session) -> None:
         params: dict[str, Any] = {"limit": 5}
         if cursor is not None:
             params["cursor"] = cursor
-        resp = client.get(f"/api/projects/{pid}/tasks", headers=_h(client, owner), params=params)
+        resp = client.get(f"/api/projects/{pid}/tasks", headers=login_headers(client, owner), params=params)
         assert resp.status_code == 200, resp.text
         page = resp.json()
         for item in page["items"]:

@@ -2,7 +2,8 @@
 import { test, expect } from '@playwright/test'
 import { createSession, strongPassword, uniqueName } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 
 test('任务运行图标旋转、完成进度100%，保留共享资源观测', async ({ browser }, testInfo) => {
   test.setTimeout(420_000)

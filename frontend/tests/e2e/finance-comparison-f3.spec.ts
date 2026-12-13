@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import { createSession, strongPassword, uniqueName } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 import type { FinancialEvaluationBlock } from '../../src/types'
 
 test('F3 exact sealed baseline -> comparison document -> frozen differences and Excel', async ({ browser }, testInfo) => {
@@ -96,8 +97,8 @@ test('F3 exact sealed baseline -> comparison document -> frozen differences and 
   if (comparison.mode !== 'difference') throw new Error('difference not restored')
   expect(comparison.baseline_source).toMatchObject({ kind: 'task_result', task_id: baseline.tid, evidence_id: baseline.view.evidence.id })
   expect(comparison.baseline_net_flows).toEqual(baseline.fin.annual_net_flows)
-  comparison.evaluation_net_flows.forEach(value => expect(Number(value)).toBeCloseTo(0, 4))
-  expect(Number(candidate.fin.evaluation.npv)).toBeCloseTo(0, 4)
+  expect(comparison.comparability).toEqual(visualDoc.comparability)
+  expect(comparison.evaluation_net_flows.map(Number)).toEqual(candidate.fin.evaluation.rows.map(row => Number(row.net)))
   await page.getByRole('tab', { name: /财务与现金流|Financials & Cash Flows/i }).click()
   const comparisonCard = page.locator('section.ies-card').filter({
     has: page.getByRole('heading', { name: /冻结基准与评价口径|Frozen baseline and evaluation scope/i }),
@@ -126,8 +127,12 @@ for p in z.namelist():
     if text and ('Baseline CF[' in text[0] or 'Difference CF[' in text[0] or 'Comparison mode' in text[0]):
       print(' | '.join(text))
 `, file], { encoding: 'utf8' })
-  expect(xml).toContain('Baseline CF[t=0]')
-  expect(xml).toContain('Difference CF[t=1]')
+  comparison.baseline_net_flows.forEach((value, period) => {
+    expect(xml).toContain(`Baseline CF[t=${period}] | ${value} ${candidate.fin.currency}`)
+  })
+  comparison.evaluation_net_flows.forEach((value, period) => {
+    expect(xml).toContain(`Difference CF[t=${period}] | ${value} ${candidate.fin.currency}`)
+  })
   expect(xml).toContain('difference')
 
   // Re-authoring uses the frozen values as declared input, not old server IDs.

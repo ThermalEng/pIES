@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test'
 import { createSession, attachTab, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { financeProfile } from './financial-scaffold'
+import { financeProfile } from './setup/finance'
 
 test('planning editor: new revision, readback, last-write-wins', async ({ browser }) => {
   const username = uniqueName('planning-ui')

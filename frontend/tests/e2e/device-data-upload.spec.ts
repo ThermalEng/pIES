@@ -3,7 +3,8 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { buildMinimalModel, createEngineer, loginToken, requestJson } from './setup/api'
+import { buildMinimalModel } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
 
 const STEP_CSV = [
   '# schema: ies.device-data',

@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 test.describe('D1: 模板下载失败可见', () => {
   test.setTimeout(300_000)

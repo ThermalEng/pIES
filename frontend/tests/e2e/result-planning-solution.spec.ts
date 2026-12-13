@@ -10,8 +10,10 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { cloneAndConfigureDevices, createEngineer, loginToken, patchDeviceNode, requestJson } from './setup/api'
-import { APP, scaffoldProject } from './financial-scaffold'
+import { cloneAndConfigureDevices, patchDeviceNode } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
+import { scaffoldProject } from './financial-scaffold'
 
 interface PlanParam {
   variable: string

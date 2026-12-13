@@ -8,3 +8,7 @@ dist/
 docs/
 docs/archive/design-input/IES-Plan-Design-Input.rpd
 LICENSE
+
+ci-artifacts/
+.pies-ci-*/
+frontend/tests/e2e/test-results/

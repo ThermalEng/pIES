@@ -1,9 +1,4 @@
-"""Worker 租约协议测试(03 §4): 领取/续租/过期/迟到拒绝/双 Worker 竞争/提交/收拢。
-
-- 数据库: SQLite :memory:(StaticPool 共享连接, 见 worker_testkit);
-- 队列: IESPLAN_QUEUE=memory 内存后端(无外部 Redis);
-- 对象存储: settings.data_dir → tmp_path。
-"""
+"""任务尝试的领取、进度、检查点、结果封存和终态。"""
 
 from __future__ import annotations
 
@@ -20,8 +15,10 @@ from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
-from worker_testkit import setup_environment  # noqa: E402
+from worker_testkit import claim_for_direct_run, setup_environment  # noqa: E402
 
+from iesplan import tasks as tasks_domain  # noqa: E402
+from iesplan.application import tasks as tasks_uc  # noqa: E402
 from iesplan.application import worker as worker_app  # noqa: E402
 from iesplan.core.diagnostics import TASK_TIMEOUT  # noqa: E402
 from iesplan.db import Base  # noqa: E402
@@ -82,35 +79,25 @@ def _claim(db: Session, env: dict[str, Any], worker_id: str = "cw-test") -> work
 
 
 def _claim_task(db: Session, task_id: int, worker_id: str = "cw-test") -> worker_app.Claim:
-    """按任务 id 领取并提交事务。"""
-    claim = worker_app.acquire_attempt(db, task_id, worker_id)
+    """按任务 id 领取。"""
+    claim = claim_for_direct_run(db, task_id, worker_id)
     assert claim is not None
-    db.commit()
     return claim
 
 
 def _payload(outcome: str = "normal_completion") -> dict:
-    """最小结果 payload(四维评估完整, 供证据包/评估落库)。"""
+    """供测试封存的结果正文。"""
     return {
         "result_kind": "test_result",
         "status": "ok",
         "solver_status": "OPTIMAL",
-        "assessment": {
-            "dimension_physical": "pass",
-            "dimension_optimality": "pass",
-            "dimension_financial": "pass",
-            "dimension_reliability": "unknown",
-            "overall_score": 85.0,
-            "comment": "测试评估",
-            "detail": {"kind": "test"},
-        },
         "summary": {"ok": True},
         "outcome": outcome,
     }
 
 
 # ---------------------------------------------------------------------------
-# 领取(槽 + 尝试 + 租约 + token)
+# 领取与阶段检查点
 # ---------------------------------------------------------------------------
 
 
@@ -131,9 +118,9 @@ class TestAcquire:
     def test_double_claim_rejected(self, db: Session, env: dict[str, Any]):
         """双 Worker 竞争同一任务: 仅第一个领取成功。"""
         first = _claim(db, env, worker_id="cw-01")
-        assert first is not None
         second = worker_app.acquire_attempt(db, env["task"].id, "cw-02")
         assert second is None
+        assert db.get(Task, first.task_id).attempt_count == 1
 
     def test_checkpoint_persists_bundle_ref(self, db, env):
         from iesplan.computation import (
@@ -179,11 +166,10 @@ class TestAcquire:
             db, "task_checkpoint", claim.attempt_id, "task_attempts",
         )[0]["object_id"] == identity
 
-    def test_claim_non_queued_returns_none(self, db: Session, env: dict[str, Any]):
-        task = env["task"]
-        task.status = "cancelling"
-        db.commit()
-        assert worker_app.acquire_attempt(db, task.id, "cw-01") is None
+    def test_claim_cancelling_task_is_rejected(self, db: Session, env: dict[str, Any]):
+        first = _claim(db, env)
+        assert tasks_uc.cancel_task(db, first.task_id).status == "cancelling"
+        assert worker_app.acquire_attempt(db, first.task_id, "cw-02") is None
 
 
 class TestProgress:
@@ -199,18 +185,17 @@ class TestProgress:
 
 
 # ---------------------------------------------------------------------------
-# 提交(证据包 + 四维评估 + 结果索引)与终态保护
+# 证据包和结果索引的提交
 # ---------------------------------------------------------------------------
 
 
 class TestSubmit:
-    """提交协议: 同事务发布证据包 + 评估 + 索引。"""
+    """证据包与结果索引同事务发布。"""
 
     def test_submit_completes_task_with_evidence(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
         receipt = worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion",
                                       actor_id=env["user"].id)
-        db.commit()
         assert receipt.evidence_package_id is not None
         assert receipt.result_index_id is not None
         task = db.get(Task, env["task"].id)
@@ -234,7 +219,6 @@ class TestSubmit:
     def test_submit_outcome_recorded(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
         worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="restricted_results")
-        db.commit()
         task = db.get(Task, env["task"].id)
         assert task.status == "completed"
         assert task.business_outcome == "restricted_results"
@@ -242,9 +226,7 @@ class TestSubmit:
     def test_completion_wins_race_after_cancel_request(self, db: Session, env: dict[str, Any]):
         """提交事务已开始时取消竞态：完成获胜，信号清除。"""
         claim = _claim(db, env)
-        env["task"].status = "cancelling"
-        queue.set_cancel(env["task"].id, "race")
-        db.commit()
+        tasks_uc.cancel_task(db, env["task"].id)
         worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
         db.expire_all()
         assert db.get(Task, env["task"].id).status == "completed"
@@ -255,27 +237,21 @@ class TestSubmit:
         """提交后尝试已非 running: 再次提交 → TaskStateError。"""
         claim = _claim(db, env)
         worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
-        db.commit()
         with pytest.raises(TaskStateError):
             worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
 
     def test_new_result_flips_old_latest(self, db: Session, env: dict[str, Any]):
-        """新结果发布: 旧 result_index 置 is_latest=false(01 §8.3 同事务)。"""
+        """同一项目版本的新结果发布后，上一条结果保留为历史。"""
         claim = _claim(db, env)
         worker_app.submit_attempt_result(db, claim, payload=_payload(), outcome="normal_completion")
-        db.commit()
         # 同项目版本再提交一个任务(新结果)
-        task2 = Task(
-            project_id=env["project"].id, type="calc", status="queued",
+        task2 = tasks_domain.create_task(
+            db, project_id=env["project"].id, type="calc",
             calc_snapshot_id=env["snapshot"].id, requested_by=env["user"].id,
         )
-        db.add(task2)
-        db.flush()
-        queue.enqueue(task2.id, "compute", task_type="calc", snapshot_id=env["snapshot"].id)
         db.commit()
         claim2 = _claim_task(db, task2.id, worker_id="cw-02")
         worker_app.submit_attempt_result(db, claim2, payload=_payload(), outcome="normal_completion")
-        db.commit()
         latest = db.execute(
             select(ResultIndex).where(
                 ResultIndex.project_version_id == env["version"].id, ResultIndex.is_latest.is_(True)
@@ -298,13 +274,12 @@ class TestSubmit:
 
 
 class TestTerminal:
-    """失败与取消收拢(03 §6.1/§6.3: 尝试/租约/槽/任务同事务)。"""
+    """失败与取消收拢，尝试与任务在同一事务中更新。"""
 
     def test_fail_attempt(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
         worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="求解失败",
                            outcome="no_recommendation")
-        db.commit()
         task = db.get(Task, env["task"].id)
         assert task.status == "failed"
         assert task.business_outcome == "no_recommendation"
@@ -313,10 +288,9 @@ class TestTerminal:
         assert attempt.stop_reason == "TASK-SOLVE-001"
 
     def test_fail_snapshot_missing_outcome(self, db: Session, env: dict[str, Any]):
-        """快照/数据校验失败 → insufficient_evidence(03 §3.2 表)。"""
+        """无法读取运行所需快照时记录 insufficient_evidence。"""
         claim = _claim(db, env)
         worker_app.fail_attempt(db, claim, code="TASK-DATA-001", message="快照缺失")
-        db.commit()
         task = db.get(Task, env["task"].id)
         assert task.status == "failed"
         assert task.business_outcome == "insufficient_evidence"
@@ -325,10 +299,8 @@ class TestTerminal:
         """取消收拢: cancelling → cancelled, business_outcome=None。"""
         claim = _claim(db, env)
         task = env["task"]
-        task.status = "cancelling"  # 模拟 API 已发起取消(权威状态变更)
-        db.commit()
+        tasks_uc.cancel_task(db, task.id)
         worker_app.cancel_attempt(db, claim, outcome=None)
-        db.commit()
         assert task.status == "cancelled"
         assert task.business_outcome is None
         attempt = db.get(TaskAttempt, claim.attempt_id)
@@ -337,7 +309,7 @@ class TestTerminal:
         assert queue.get_cancel(task.id) is None  # 取消信号已清除
 
     def test_cancel_denied_when_running(self, db: Session, env: dict[str, Any]):
-        """取消竞态: 任务未进入 cancelling 时收拢 → TaskStateError(以终态为准)。"""
+        """尚未请求取消的运行中任务不接受取消确认。"""
         claim = _claim(db, env)
         with pytest.raises(TaskStateError):
             worker_app.cancel_attempt(db, claim)

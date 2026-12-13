@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 // 0.14 载能身份收口: 前端载能须与注册表 descriptor 同一身份(electricity,
 // 非 electric), 否则电气连接在画布静默丢失、改名重建连接报 400。

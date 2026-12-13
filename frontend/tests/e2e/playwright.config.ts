@@ -15,8 +15,6 @@ const OUTPUT_DIR = process.env.E2E_OUTPUT_DIR ?? './test-results'
 
 export default defineConfig({
   testDir: '.',
-  // 较长的外部设备全链验收由专用配置单独执行。
-  testIgnore: '**/device-yaml-extension.spec.ts',
   // 前置造数(seed)与场景互相隔离: 每个 spec 文件一个 worker
   fullyParallel: false,
   workers: 1,

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 test.describe('D5: 标准样例数据预览', () => {
   test.setTimeout(300_000)

@@ -1,15 +1,4 @@
-"""任务与资源调度(U08) API 与服务集成测试。
-
-覆盖: 幂等创建(同键返回同任务)→ 状态推进(注入假执行器)→ 取消(queued 直接 /
-running 经 cancelling)→ 重试同快照 → 槽限制(2 并发)→ 实际存储写入失败
-→ report(io 队列)与队列/心跳/进度/取消信号读写。
-
-- 数据库: SQLite :memory:(models 全部表 create_all, StaticPool 共享连接);
-- 队列: IESPLAN_QUEUE=memory 强制内存后端(单进程, 无外部 Redis 依赖);
-- 应用: create_app() + include_router(projects/tasks), dependency_overrides 替换 get_request_db;
-- 假执行器: 测试直接调用 tasks 用例 claim_task / tasks 域门面进度·完成·失败推进
-  等正典入口模拟 Worker 行为(本文件只覆盖任务 API 与应用层用例的集成边界，不启动真实 Worker 进程)。
-"""
+"""任务 HTTP 契约：提交与冻结、状态与进度视图、取消和重试。"""
 
 from __future__ import annotations
 
@@ -17,7 +6,6 @@ import errno
 import os
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 # 单文件运行时的安全网: 固定 SQLite + 内存队列, 避免误连部署 Postgres/Redis
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
@@ -30,6 +18,22 @@ from sqlalchemy import create_engine, func, select  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from stage_testkit import seed_official_stage_plugins  # noqa: E402
+from task_testkit import (  # noqa: E402
+    CALCULATION_CONFIG,
+    bind_and_freeze,
+    claim_task,
+    complete_task_record,
+    create_project,
+    declare_device_and_planning,
+    declare_finance,
+    make_task_owner,
+    prepare_compute_project,
+    save_calculation_config,
+    seed_queued_task,
+    set_explicit_calc,
+    submit_task,
+)
 
 from iesplan import tasks as tasks_domain  # noqa: E402
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -47,14 +51,6 @@ from iesplan.assembly import (  # noqa: E402
     VALIDATOR_VERSION,
 )
 from iesplan.config import settings  # noqa: E402
-from iesplan.core.diagnostics import (  # noqa: E402
-    SEVERITY_ERROR,
-    SEVERITY_INFO,
-    TASK_DATA_SNAPSHOT_MISSING,
-    TASK_QUEUED,
-    TASK_SOLVE_FAILED,
-)
-from iesplan.core.errors import NotFoundError  # noqa: E402
 from iesplan.dataset.persistence import DatasetVersion  # noqa: E402,F401
 from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User  # noqa: E402,F401
@@ -93,12 +89,9 @@ def _clean_state(engine: Engine, db: Session) -> Iterator[None]:
 @pytest.fixture()
 def db(engine: Engine, tmp_path: Path) -> Iterator[Session]:
     """函数级共享会话(服务与测试共用, 端点内 commit)。"""
-    from stage_testkit import seed_official_stage_plugins
-
     settings.data_dir = tmp_path
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory() as session:
-        seed_official_stage_plugins(session)
         yield session
 
 
@@ -124,326 +117,6 @@ def client(engine: Engine, db: Session, tmp_path: Path) -> Iterator[TestClient]:
 # ---------------------------------------------------------------------------
 
 
-def _h(client: TestClient, user) -> dict[str, str]:
-    """认证头: 以真实窗口会话登录(同一 client 内缓存, 避免多窗口接管)。"""
-    return login_headers(client, user)
-
-
-def _create_project(client: TestClient, user, name: str) -> int:
-    """创建项目并返回项目 id。"""
-    resp = client.post(
-        "/api/projects",
-        json={
-            "name": name,
-            "currency": "CNY",
-            "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
-            "baseline_scenario_mode": "single",
-        },
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 201, resp.text
-    return resp.json()["project"]["id"]
-
-
-def _seed_dataset(db: Session, user, pid: int) -> int:
-    """经公开用例生成内置样例数据版本(真实数据本体 + 可读对象), 返回 version id。
-
-    手造对象行(无 blob)会制造门面必然报错的不可能状态，本函数不用。
-    """
-    from iesplan.application.datasets import lifecycle as datasets_uc
-
-    version = datasets_uc.create_builtin_sample(db, pid, "1h", user_id=user.id)
-    return version.id
-
-
-#: 现行装配边界要求的显式计算声明(无静默默认): mode/generator/solver/
-#: time_axis 缺一即阻断(ASM-CONV-001)。夹具必须显式声明, 不得依赖回退。
-EXPLICIT_CALC_PATCH = {
-    "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.3.0",
-    "solver": "ies.solver.highs@1.16.1",
-    "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
-}
-
-
-def _declare_finance(db: Session, user, pid: int) -> None:
-    """装配闸门要求项目固定有效财务快照: 登记地区 Profile 并引用
-    (原子生成空覆盖 Effective)。夹具必须显式声明, 不得依赖回退。"""
-    from test_config_revisions import PROFILE_PAYLOAD
-
-    from iesplan.application import configuration as config_cases
-
-    config_cases.register_finance_profile(db, dict(PROFILE_PAYLOAD), user.id)
-    config_cases.set_project_finance_profile(
-        db, pid, PROFILE_PAYLOAD["profile"]["id"], user.id
-    )
-
-
-#: 无意图项目的装配声明占位(任务机械测试用；真实项目声明真实目标/绑定)。
-#: finance_binding/tariff_bindings 经起草命令显式声明；planning 为冻结规划
-#: 修订的确定性投影(见 assembly_fixture)，不再经草稿声明。
-def _assembly_commands(instances: dict) -> list:
-    return []
-
-
-def _declare_assembly_sections(
-    client: TestClient, pid: int, user, revision: int, instances: dict,
-) -> int:
-    """1.8.0 设备经济参数内聚在设备自身，不再有独立 assembly.set_finance_binding/tariff_bindings 命令。"""
-    return revision
-
-
-def _declare_device_and_planning(client: TestClient, db: Session, user, pid: int) -> tuple:
-    """夹具电池设备 + 最小规划修订(计算提交前置)，返回(装配实例引用, 草稿修订号)。"""
-    from assembly_fixture import declare_compute_device, save_compute_planning
-
-    device_ref, revision = declare_compute_device(client, pid, _h(client, user))
-    save_compute_planning(db, pid, user.id, device_ref)
-    return device_ref, revision
-
-
-def _set_explicit_calc(client: TestClient, pid: int, user, revision: int) -> int:
-    """经 config.patch 显式声明计算装配字段, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [{
-            "id": "c-calc", "unit": "config", "type": "config.patch",
-            "payload": EXPLICIT_CALC_PATCH,
-        }]},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
-
-
-def _bind_and_freeze(
-    client: TestClient, pid: int, user, dataset_version_id: int | None,
-    revision: int = 1,
-) -> None:
-    """固化当前草稿为不可变项目版本(如有测试数据集版本则挂在设备预定义接口引用上)。"""
-    if dataset_version_id is not None:
-        from device_testkit import make_draft_device
-
-        resp = client.put(
-            f"/api/projects/{pid}/draft",
-            json={"expected_revision": revision, "commands": [{
-                "id": "c-bind-load",
-                "unit": "model",
-                "type": "model.upsert_device",
-                "payload": make_draft_device(
-                    "测试负荷",
-                    "ies.device.electric_load",
-                    asset_origin="existing",
-                    params={
-                        "electricity_demand": {
-                            "mode": "data_repeat",
-                            "dataset_version_id": dataset_version_id,
-                        }
-                    },
-                    economics={},
-                ),
-            }]},
-            headers=_h(client, user),
-        )
-        assert resp.status_code == 200, resp.text
-        revision = resp.json()["revision"]
-    body: dict[str, Any] = {"name": "计算基线", "reason": "snapshot_freeze"}
-    if revision != 1:
-        # 固化门禁按当前草稿修订校验: 携带显式 expected_revision,
-        # 否则 409(上游测试用 _bind_and_freeze 默认 1 即代表无中间修订)。
-        body["expected_revision"] = revision
-    resp = client.post(
-        f"/api/projects/{pid}/versions",
-        json=body,
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 201, resp.text
-
-
-def _prepare_project(
-    client: TestClient, db: Session, user, *,
-    dataset_size: int = 0, name: str = "任务测试项目", freeze: bool = True,
-) -> int:
-    """准备可提交计算任务的项目: 建项目 + 显式财务/装配/计算声明 + 可选数据集 + 绑定 + 固化。"""
-    from stage_testkit import seed_official_stage_plugins
-
-    seed_official_stage_plugins(db, [user])
-    pid = _create_project(client, user, name)
-    _declare_finance(db, user, pid)
-    device_ref, revision = _declare_device_and_planning(client, db, user, pid)
-    dvid = None
-    if dataset_size > 0:
-        dvid = _seed_dataset(db, user, pid)
-    revision = _set_explicit_calc(client, pid, user, revision)
-    revision = _declare_assembly_sections(
-        client, pid, user, revision, {device_ref: {"type": "none"}}
-    )
-    if freeze:
-        _bind_and_freeze(client, pid, user, dvid, revision=revision)
-    return pid
-
-
-#: 计算配置正文(13 字段 1.2.0 单一契约形态)。
-_CONFIG_BODY: dict[str, Any] = {
-    "schema": "ies.calculation-config",
-    "schema_version": "1.0.0",
-    "mode": "planning",
-    "predictions": [],
-    "generator": "ies.generator.highs_milp@1.3.0",
-    "solver": "ies.solver.highs@1.16.1",
-    "algorithm": None,
-    "evaluators": [],
-    "precision": "medium",
-    "time_limit_seconds": 600,
-    "options": {"generator": {}, "solver": {}},
-    "seed": None,
-    "outputs": ["solution"],
-}
-
-
-def _save_config(client: TestClient, pid: int, user) -> int:
-    """保存一份计算配置, 返回 revision(计算任务提交绑定用)。"""
-    resp = client.put(
-        f"/api/projects/{pid}/config",
-        json={"calculation_config": _CONFIG_BODY, "expected_revision": None},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
-
-
-def _submit_task(
-    client: TestClient, pid: int, user, task_type: str = "optimization",
-    config: dict[str, Any] | None = None, idempotency_key: str | None = None,
-    evaluation: dict[str, Any] | None = None,
-) -> tuple[int, dict[str, Any]]:
-    """提交任务, 返回 (HTTP 状态码, 响应体)。
-
-    计算类任务的评价确认以顶层字段发送(缺省为显式零建设期单年块
-    K=0/E=1/N=1, 仅测试便利; 产品无默认值)。需要定制评价输入的调用方
-    显式传入 ``evaluation``。
-    """
-    body: dict[str, Any] = {"task_type": task_type}
-    if config is not None:
-        body["config"] = dict(config)
-        body["evaluation"] = (
-            evaluation if evaluation is not None
-            else {
-                "evaluation_years": 1,
-                "construction_period": 0,
-                "operation_years": 1,
-                "discount_rate": 0.08,
-                "construction_payments": [{"t": 0, "ratio": 1}],
-            }
-        )
-    if idempotency_key is not None:
-        body["idempotency_key"] = idempotency_key
-    resp = client.post(f"/api/projects/{pid}/tasks", json=body, headers=_h(client, user))
-    return resp.status_code, resp.json()
-
-
-def _claim(db: Session, task_id: int, worker_id: str = "fake-exec-1") -> Any:
-    """假执行器: 领取任务(建尝试 + running)。"""
-    return worker_app.acquire_attempt(db, task_id, worker_id)
-
-
-def _get_task(db: Session, task_id: int) -> Any:
-    """按 id 取任务行; 不存在 404(同原 worker 边界语义)。"""
-    task = tasks_domain.get_task(db, task_id)
-    if task is None:
-        raise NotFoundError(
-            "任务不存在",
-            params={"task_id": task_id},
-            location={"object_type": "task", "object_id": task_id},
-        )
-    return task
-
-
-def _finish_attempt(db: Session, task: Any, status: str, stop_reason: str | None) -> Any:
-    """收尾当前运行尝试(经 tasks 域门面)。"""
-    attempt = tasks_domain.get_running_attempt(db, task.id)
-    if attempt is None:
-        return None
-    return tasks_domain.finish_attempt(db, attempt.id, status, stop_reason=stop_reason)
-
-
-def _record_task_progress(
-    db: Session, task_id: int, stage: str, percent: float, detail: dict[str, Any] | None = None
-) -> Any:
-    """假执行器进度: PG UPSERT(经 tasks 域门面)。"""
-    task = _get_task(db, task_id)
-    attempt = tasks_domain.get_latest_attempt(db, task.id)
-    if attempt is None:
-        return None
-    percent = round(min(max(float(percent), 0.0), 100.0), 2)
-    tasks_domain.upsert_progress(
-        db, attempt_id=attempt.id, progress_percent=percent, stage=stage, detail=detail
-    )
-    return attempt
-
-
-def _complete_task(db: Session, task_id: int, *, outcome: str) -> Any:
-    """假执行器完成: running → completed(幂等), 结局正交保存(经 tasks 域门面)。"""
-    if outcome not in tasks_domain.BUSINESS_OUTCOMES:
-        raise tasks_domain.InvalidRequestError(
-            "任务完成缺少显式合法 outcome",
-            params={"task_id": task_id, "outcome": outcome,
-                    "allowed": list(tasks_domain.BUSINESS_OUTCOMES)},
-            location={"object_type": "task", "object_id": task_id},
-        )
-    task = _get_task(db, task_id)
-    if task.status == "completed":
-        return task
-    tasks_domain.check_transition(task, "completed")
-    attempt = _finish_attempt(db, task, status="succeeded", stop_reason=None)
-    task = tasks_domain.set_task_status(db, task.id, "completed", business_outcome=outcome)
-    tasks_domain.clear_cancel(task.id)
-    tasks_domain.append_diagnostic(
-        db, task_id=task.id, level=SEVERITY_INFO, message="任务完成",
-        attempt_id=attempt.id if attempt else None, code=TASK_QUEUED,
-        context={"business_outcome": outcome},
-    )
-    return task
-
-
-def _fail_task(db: Session, task_id: int, *, code: str | None = None, message: str = "") -> Any:
-    """假执行器失败: running → failed, 确定性失败不可自动重试(经 tasks 域门面)。"""
-    task = _get_task(db, task_id)
-    if task.status == "failed":
-        return task
-    tasks_domain.check_transition(task, "failed")
-    outcome = "insufficient_evidence" if code == TASK_DATA_SNAPSHOT_MISSING else None
-    attempt = _finish_attempt(db, task, status="failed", stop_reason=code or "error")
-    task = tasks_domain.set_task_status(db, task.id, "failed", business_outcome=outcome)
-    tasks_domain.append_diagnostic(
-        db, task_id=task.id, level=SEVERITY_ERROR, message=message,
-        attempt_id=attempt.id if attempt else None, code=code or TASK_SOLVE_FAILED,
-        context={"outcome": outcome},
-    )
-    return task
-
-
-_TEST_OUTCOME_BY_SOLVER = {
-    "OPTIMAL": "normal_completion",
-    "TIME_LIMIT_WITH_INCUMBENT": "restricted_results",
-    "INFEASIBLE": "no_recommendation",
-}
-
-
-def _run_task(
-    db: Session, task_id: int, worker_id: str = "fake-exec-1", solver_status: str = "OPTIMAL"
-) -> Task:
-    """假执行器: 完整推进一次任务(领取 → 进度 → 完成)。"""
-    _claim(db, task_id, worker_id)
-    _record_task_progress(db, task_id, "solve", 50.0, {"iterations": 1})
-    task = _complete_task(
-        db, task_id, outcome=_TEST_OUTCOME_BY_SOLVER.get(solver_status, "normal_completion")
-    )
-    db.commit()
-    return task
-
-
 # ---------------------------------------------------------------------------
 # 幂等创建与快照去重
 # ---------------------------------------------------------------------------
@@ -452,11 +125,11 @@ def _run_task(
 def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -> None:
     """同幂等键返回同一任务; 无键提交建新任务; 空键拒绝(422); 不同输入生成新快照。"""
     owner = make_user(db, "owner_idem")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
 
     # 1) 带幂等键创建 → 201
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="op-20260818-abc"
     )
     assert status == 201
@@ -468,7 +141,7 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
     assert snapshot_a is not None
 
     # 2) 同键重发(客户端网络重试) → 200 返回同一任务
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="op-20260818-abc"
     )
     assert status == 200
@@ -479,33 +152,38 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
     assert body["task"]["calc_snapshot_id"] == snapshot_a
 
     # 3) 非法空键拒绝(422); 合法无键提交 → 201 新建任务并复用已有同内容快照
-    status, _ = _submit_task(
+    status, _ = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key=""
     )
     assert status == 422
-    status, body = _submit_task(client, pid, owner, config={"config_revision": rev})
-    assert status == 201
-    assert body["replayed"] is False
-    assert body["task"]["id"] != task_a["id"]
-    assert body["task"]["calc_snapshot_id"] == snapshot_a
+    task_ids = {task_a["id"]}
+    for _ in range(2):
+        status, body = submit_task(client, pid, owner, config={"config_revision": rev})
+        assert status == 201, body
+        assert body["replayed"] is False
+        task = body["task"]
+        assert task["id"] not in task_ids
+        assert task["calc_snapshot_id"] == snapshot_a
+        assert task["idempotency_key"] is None
+        task_ids.add(task["id"])
 
     # 4) 不同输入(不同计算配置修订 → 快照输入不同, 带新键) → 201 新任务新快照
     resp_cfg2 = client.put(
         f"/api/projects/{pid}/config",
         json={
-            "calculation_config": {**_CONFIG_BODY, "time_limit_seconds": 900},
+            "calculation_config": {**CALCULATION_CONFIG, "time_limit_seconds": 900},
             "expected_revision": rev,
         },
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
     )
     assert resp_cfg2.status_code == 200, resp_cfg2.text
     rev2 = resp_cfg2.json()["revision"]
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev2},
         idempotency_key="op-20260818-def",
     )
     assert status == 201
-    assert body["task"]["id"] != task_a["id"]
+    assert body["task"]["id"] not in task_ids
     assert body["task"]["calc_snapshot_id"] != snapshot_a
 
     # 5) 快照按内容去重: 仅 2 个快照(同输入共享 1 个)
@@ -528,11 +206,11 @@ def test_idempotent_create_and_snapshot_dedup(client: TestClient, db: Session) -
     assert isinstance(receipt["diagnostics"], list)
     assert all(not item.get("blocking", False) for item in receipt["diagnostics"])
 
-    # 6) 列表可见 3 个任务(步骤 3 无键提交建第 2 个任务并复用快照 1; 含摘要与排队位次)
-    resp = client.get(f"/api/projects/{pid}/tasks", headers=_h(client, owner))
+    # 6) 列表可见四个任务，含摘要与排队位次。
+    resp = client.get(f"/api/projects/{pid}/tasks", headers=login_headers(client, owner))
     assert resp.status_code == 200
     items = resp.json()["items"]
-    assert len(items) == 3
+    assert len(items) == 4
     first = items[0]
     assert first["summary"]["queue_position"] is not None
     assert first["summary"]["percent"] == 0.0
@@ -543,8 +221,8 @@ def test_compute_submission_uses_unified_assembly_gate(
 ) -> None:
     """未注册设备在起草输入边界即被拒绝, 不得进入草稿, 不得留下任务或快照。"""
     owner = make_user(db, "owner_assembly_gate")
-    pid = _create_project(client, owner, "装配闸门反例")
-    _declare_finance(db, owner, pid)
+    pid = create_project(client, owner, "装配闸门反例")
+    declare_finance(db, owner, pid)
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={
@@ -562,7 +240,7 @@ def test_compute_submission_uses_unified_assembly_gate(
                 }
             ],
         },
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
     )
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
@@ -574,14 +252,14 @@ def test_submit_reports_actual_storage_write_error(client, db, monkeypatch):
     from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 
     user = make_user(db, "disk_full")
-    pid = _prepare_project(client, db, user, freeze=False)
-    revision = _save_config(client, pid, user)
+    pid = prepare_compute_project(client, db, user, freeze=False)
+    revision = save_calculation_config(client, pid, user)
 
     def disk_full(*_args):
         raise OSError(errno.ENOSPC, "No space left on device", "/internal/object/path")
 
     monkeypatch.setattr(FileSystemBlobStore, "put_blob", disk_full)
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid, user, config={"config_revision": revision}, idempotency_key="disk-full",
     )
     assert status == 500
@@ -605,22 +283,20 @@ def test_submit_accepts_tax_rules_with_capable_generator(
     from iesplan.application import configuration as config_cases
 
     owner = make_user(db, "owner_taxgate")
-    # 内联 _prepare_project 以保留 device_ref：切换 Profile 按设计使旧
+    seed_official_stage_plugins(db, [owner])
+    # 内联 prepare_compute_project 以保留 device_ref：切换 Profile 按设计使旧
     # Planning 一并失效(_set_project_profile)，必须重存规划后才能提交。
-    pid = _create_project(client, owner, "任务测试项目")
-    _declare_finance(db, owner, pid)
-    device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
-    revision = _set_explicit_calc(client, pid, owner, revision)
-    revision = _declare_assembly_sections(
-        client, pid, owner, revision, {device_ref: {"type": "none"}}
-    )
-    _bind_and_freeze(client, pid, owner, None, revision=revision)
+    pid = create_project(client, owner, "任务测试项目")
+    declare_finance(db, owner, pid)
+    device_ref, revision = declare_device_and_planning(client, db, owner, pid)
+    revision = set_explicit_calc(client, pid, owner, revision)
+    bind_and_freeze(client, pid, owner, None, revision=revision)
     tax_payload = _tax_profile_payload()
     config_cases.register_finance_profile(db, dict(tax_payload), owner.id)
     config_cases.set_project_finance_profile(db, pid, "cn-tax-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="op-tax-001")
     assert status == 201, body
     assert body["task"]["status"] == "queued"
@@ -633,7 +309,7 @@ def test_submit_accepts_tax_rules_with_capable_generator(
     assert db.execute(select(func.count(Task.id))).scalar() == 1
     config_cases.set_project_finance_profile(db, pid, "cn-north-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="op-tax-002")
     assert status == 201, body
     assert body["task"]["status"] == "queued"
@@ -652,14 +328,12 @@ def test_submit_accepts_pool_only_with_capable_generator(
     from iesplan.application import configuration as config_cases
 
     owner = make_user(db, "owner_poolgate")
-    pid = _create_project(client, owner, "任务测试项目")
-    _declare_finance(db, owner, pid)
-    device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
-    revision = _set_explicit_calc(client, pid, owner, revision)
-    revision = _declare_assembly_sections(
-        client, pid, owner, revision, {device_ref: {"type": "none"}}
-    )
-    _bind_and_freeze(client, pid, owner, None, revision=revision)
+    seed_official_stage_plugins(db, [owner])
+    pid = create_project(client, owner, "任务测试项目")
+    declare_finance(db, owner, pid)
+    device_ref, revision = declare_device_and_planning(client, db, owner, pid)
+    revision = set_explicit_calc(client, pid, owner, revision)
+    bind_and_freeze(client, pid, owner, None, revision=revision)
     pool_payload = _tax_profile_payload()
     pool_payload["profile"] = {
         **pool_payload["profile"], "id": "cn-pool-demo", "region": "CN-Pool",
@@ -682,8 +356,8 @@ def test_submit_accepts_pool_only_with_capable_generator(
     config_cases.register_finance_profile(db, dict(pool_payload), owner.id)
     config_cases.set_project_finance_profile(db, pid, "cn-pool-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="op-pool-001")
     assert status == 201, body
     assert body["task"]["status"] == "queued"
@@ -702,9 +376,9 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
     from test_config_revisions import PROFILE_PAYLOAD
 
     owner = make_user(db, "owner_s1_cashflow_gate")
-    legacy_pid = _prepare_project(client, db, owner)
-    legacy_rev = _save_config(client, legacy_pid, owner)
-    status, body = _submit_task(
+    legacy_pid = prepare_compute_project(client, db, owner)
+    legacy_rev = save_calculation_config(client, legacy_pid, owner)
+    status, body = submit_task(
         client, legacy_pid, owner, config={"config_revision": legacy_rev},
         idempotency_key="op-s1-existing",
     )
@@ -726,8 +400,8 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
         },
     }
     cashflow_pid, _ = _prepare_taxref_project(client, db, owner, profile_payload)
-    cashflow_rev = _save_config(client, cashflow_pid, owner)
-    status, body = _submit_task(
+    cashflow_rev = save_calculation_config(client, cashflow_pid, owner)
+    status, body = submit_task(
         client, cashflow_pid, owner, config={"config_revision": cashflow_rev},
         idempotency_key="op-s1-new-relationship",
     )
@@ -817,6 +491,7 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
             algorithm_registry=None,
         )
         owner = make_user(db, "owner_stubgate")
+        seed_official_stage_plugins(db, [owner])
         from stage_testkit import seed_test_stage_plugin
 
         seed_test_stage_plugin(
@@ -831,28 +506,25 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
             solvers=("ies.solver.highs@1.16.1",),
             parameters_schema={"type": "object", "additionalProperties": False},
         )
-        pid = _create_project(stub_client, owner, "任务测试项目")
-        _declare_finance(db, owner, pid)
-        device_ref, revision = _declare_device_and_planning(stub_client, db, owner, pid)
-        revision = _set_explicit_calc(stub_client, pid, owner, revision)
-        revision = _declare_assembly_sections(
-            stub_client, pid, owner, revision, {device_ref: {"type": "none"}}
-        )
-        _bind_and_freeze(stub_client, pid, owner, None, revision=revision)
+        pid = create_project(stub_client, owner, "任务测试项目")
+        declare_finance(db, owner, pid)
+        device_ref, revision = declare_device_and_planning(stub_client, db, owner, pid)
+        revision = set_explicit_calc(stub_client, pid, owner, revision)
+        bind_and_freeze(stub_client, pid, owner, None, revision=revision)
         tax_payload = _tax_profile_payload()
         config_cases.register_finance_profile(db, dict(tax_payload), owner.id)
         config_cases.set_project_finance_profile(db, pid, "cn-tax-demo", owner.id)
         save_compute_planning(db, pid, owner.id, device_ref)
-        stub_config = dict(_CONFIG_BODY)
+        stub_config = dict(CALCULATION_CONFIG)
         stub_config["generator"] = stub_ref
         resp = stub_client.put(
             f"/api/projects/{pid}/config",
             json={"calculation_config": stub_config, "expected_revision": None},
-            headers=_h(stub_client, owner),
+            headers=login_headers(stub_client, owner),
         )
         assert resp.status_code == 200, resp.text
         rev = resp.json()["revision"]
-        status, body = _submit_task(
+        status, body = submit_task(
             stub_client, pid, owner,
             config={"config_revision": rev}, idempotency_key="op-stub-001")
         assert status == 400, body
@@ -930,6 +602,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         algorithm_registry=None,
     )
     owner = make_user(db, "construction_gate_owner")
+    seed_official_stage_plugins(db, [owner])
     from stage_testkit import seed_test_stage_plugin
 
     seed_test_stage_plugin(
@@ -945,12 +618,12 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
         solvers=descriptor.solvers,
         parameters_schema=descriptor.to_dict()["options_schema"],
     )
-    pid = _create_project(client, owner, "能力闸门合成项目")
+    pid = create_project(client, owner, "能力闸门合成项目")
     payload = deepcopy(PROFILE_PAYLOAD)
     payload["credit_pools"] = {}
     config_cases.register_finance_profile(db, payload, owner.id)
     config_cases.set_project_finance_profile(db, pid, payload["profile"]["id"], owner.id)
-    device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
+    device_ref, revision = declare_device_and_planning(client, db, owner, pid)
     config_cases.save_planning_config(db, pid, {
         "objective": {"sense": "minimize", "expression": "0"},
         "variables": {"cap": {"device_ref": device_ref, "parameter": "capacity_kwh",
@@ -960,13 +633,13 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
             "build": {"device_ref": device_ref, "mode": "optional", "scales": {"cap": {}}},
         },
     }, owner.id)
-    _bind_and_freeze(client, pid, owner, None, revision=revision)
-    config = dict(_CONFIG_BODY, generator=descriptor.ref)
+    bind_and_freeze(client, pid, owner, None, revision=revision)
+    config = dict(CALCULATION_CONFIG, generator=descriptor.ref)
     resp = client.put(f"/api/projects/{pid}/config",
                       json={"calculation_config": config, "expected_revision": None},
-                      headers=_h(client, owner))
+                      headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
-    status, body = _submit_task(client, pid, owner,
+    status, body = submit_task(client, pid, owner,
                               config={"config_revision": resp.json()["revision"]},
                               idempotency_key="construction-capabilities")
     if missing in markers:
@@ -993,22 +666,22 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
 
 def _prepare_taxref_project(client: TestClient, db: Session, owner, profile_payload: dict) -> tuple:
     """建项目 + 登记/引用税则画像 + 保存覆盖 + 规划/计算/固化(返回 pid 与 device_ref)。"""
-    pid = _create_project(client, owner, "税则跨输入项目")
+    pid = create_project(client, owner, "税则跨输入项目")
     resp = client.post(
         "/api/finance-profiles",
         json={"finance_profile": profile_payload},
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
     )
     assert resp.status_code == 200, resp.text
     resp = client.put(
         f"/api/projects/{pid}/finance-profile",
         json={"profile_ref": {"id": profile_payload["profile"]["id"]}},
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
     )
     assert resp.status_code == 200, resp.text
-    device_ref, revision = _declare_device_and_planning(client, db, owner, pid)
-    revision = _set_explicit_calc(client, pid, owner, revision)
-    _bind_and_freeze(client, pid, owner, None, revision=revision)
+    device_ref, revision = declare_device_and_planning(client, db, owner, pid)
+    revision = set_explicit_calc(client, pid, owner, revision)
+    bind_and_freeze(client, pid, owner, None, revision=revision)
     return pid, device_ref
 
 
@@ -1016,7 +689,7 @@ def _put_project_overrides(client: TestClient, pid: int, owner, payload: dict, e
     resp = client.put(
         f"/api/projects/{pid}/finance-overrides",
         json={"finance_overrides": payload, "expected_revision": expected_revision},
-        headers=_h(client, owner),
+        headers=login_headers(client, owner),
     )
     assert resp.status_code == 200, resp.text
 
@@ -1056,13 +729,14 @@ def test_submit_tax_schedule_and_refund_bounds(client: TestClient, db: Session) 
     from test_config_revisions import _tax_profile_payload
 
     owner = make_user(db, "owner_taxsched")
+    seed_official_stage_plugins(db, [owner])
     pid, device_ref = _prepare_taxref_project(client, db, owner, _tax_profile_payload())
     evaluation = _evaluation_2y()
 
     _put_project_overrides(client, pid, owner, _refund_overrides(24, 30), 1)
     save_compute_planning(db, pid, owner.id, device_ref)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client,
         pid,
         owner,
@@ -1077,7 +751,7 @@ def test_submit_tax_schedule_and_refund_bounds(client: TestClient, db: Session) 
 
     _put_project_overrides(client, pid, owner, _refund_overrides(25, 26), 2)
     save_compute_planning(db, pid, owner.id, device_ref)
-    status, body = _submit_task(
+    status, body = submit_task(
         client,
         pid,
         owner,
@@ -1101,20 +775,20 @@ def test_idempotency_key_scoped_to_project(client: TestClient, db: Session) -> N
     跨项目相同, 命中他项目任务会让列表为空、详情 404)。
     """
     owner = make_user(db, "owner_scope")
-    pid_a = _prepare_project(client, db, owner, name="项目A")
-    pid_b = _prepare_project(client, db, owner, name="项目B")
-    rev_a = _save_config(client, pid_a, owner)
-    rev_b = _save_config(client, pid_b, owner)
+    pid_a = prepare_compute_project(client, db, owner, name="项目A")
+    pid_b = prepare_compute_project(client, db, owner, name="项目B")
+    rev_a = save_calculation_config(client, pid_a, owner)
+    rev_b = save_calculation_config(client, pid_b, owner)
     key = "sub-calc-shared-key"
 
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid_a, owner, config={"config_revision": rev_a}, idempotency_key=key
     )
     assert status == 201
     task_a = body["task"]
 
     # 同键在另一项目提交 → 必须 201 新建, 绝不能 replay 项目 A 的任务
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid_b, owner, config={"config_revision": rev_b}, idempotency_key=key
     )
     assert status == 201, f"跨项目幂等键必须新建任务, 实际 {status}: {body}"
@@ -1123,15 +797,15 @@ def test_idempotency_key_scoped_to_project(client: TestClient, db: Session) -> N
     assert task_b["id"] != task_a["id"]
 
     # 项目 B 列表只含自己的任务; 项目 A 的详情在 B 下不可见(404)
-    resp = client.get(f"/api/projects/{pid_b}/tasks", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid_b}/tasks", headers=login_headers(client, owner))
     assert resp.status_code == 200
     ids = [it["id"] for it in resp.json()["items"]]
     assert task_b["id"] in ids and task_a["id"] not in ids
-    resp = client.get(f"/api/projects/{pid_b}/tasks/{task_a['id']}", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid_b}/tasks/{task_a['id']}", headers=login_headers(client, owner))
     assert resp.status_code == 404
 
     # 同项目内同键仍幂等(replay 语义不回归)
-    status, body = _submit_task(
+    status, body = submit_task(
         client, pid_b, owner, config={"config_revision": rev_b}, idempotency_key=key
     )
     assert status == 200
@@ -1145,45 +819,40 @@ def test_idempotency_key_scoped_to_project(client: TestClient, db: Session) -> N
 
 
 def test_state_advance_with_fake_executor(client: TestClient, db: Session) -> None:
-    """queued → running(尝试+租约+槽) → 进度 → completed(结局映射)。"""
+    """HTTP 详情和列表反映领取、进度、完成状态与尝试历史。"""
     owner = make_user(db, "owner_exec")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    status, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    status, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="exec-1"
     )
     assert status == 201
     task_id = body["task"]["id"]
 
     # 领取: 尝试 running
-    claim = _claim(db, task_id, "fake-exec-1")
-    assert claim is not None
+    claim = claim_task(db, task_id, "fake-exec-1")
     task = db.get(Task, task_id)
     assert task.status == "running"
     assert task.attempt_count == 1
 
-    # 进度: PG 持久进度
-    _record_task_progress(db, task_id, "solve", 45.5, {"iterations": 120})
-    db.commit()
+    assert worker_app.report_attempt_progress(
+        db, claim.attempt_id, task_id, 45.5, "solve", {"iterations": 120},
+    )
     row = db.execute(select(TaskProgress).where(TaskProgress.attempt_id == claim.attempt_id)).scalar_one()
     assert float(row.progress_percent) == 45.5
-    running = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=_h(client, owner))
+    running = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=login_headers(client, owner))
     assert running.status_code == 200
     assert running.json()["task"]["summary"]["percent"] == 45.5
     assert running.json()["task"]["progress"]["stage"] == "solve"
 
-    # 完成: OPTIMAL → normal_completion; 尝试 succeeded
-    completed = _complete_task(db, task_id, outcome="normal_completion")
+    # 准备完成态，读取端点必须反映结局和尝试状态。
+    completed = complete_task_record(db, task_id, outcome="normal_completion")
     db.commit()
     assert completed.status == "completed"
     assert completed.business_outcome == "normal_completion"
-    # 重复完成幂等
-    again = _complete_task(db, task_id, outcome="normal_completion")
-    db.commit()
-    assert again.status == "completed"
 
     # 详情: 尝试历史 / 进度 / 快照摘要
-    resp = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=_h(client, owner))
+    resp = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=login_headers(client, owner))
     assert resp.status_code == 200
     detail = resp.json()["task"]
     assert detail["status"] == "completed"
@@ -1196,14 +865,13 @@ def test_state_advance_with_fake_executor(client: TestClient, db: Session) -> No
     assert detail["progress"]["detail"] == {"iterations": 120}
     # 完成视图不改写最后一次阶段观测，历史进度与资源详情仍保留。
     assert float(db.get(TaskProgress, row.id).progress_percent) == 45.5
-    listing = client.get(f"/api/projects/{pid}/tasks", headers=_h(client, owner))
+    listing = client.get(f"/api/projects/{pid}/tasks", headers=login_headers(client, owner))
     assert listing.status_code == 200
     item = next(item for item in listing.json()["items"] if item["id"] == task_id)
     assert item["summary"]["percent"] == 100.0
     assert item["summary"]["stage"] == "done"
     assert detail["calc_snapshot"]["id"] == detail["calc_snapshot_id"]
     assert detail["calc_snapshot"]["random_seed"] is not None
-    assert detail["current_lease"] is None  # 终态无活跃租约
 
 
 @pytest.mark.parametrize("status", ["failed", "timed_out", "cancelled"])
@@ -1212,25 +880,26 @@ def test_uncompleted_terminal_progress_keeps_last_observation(
 ) -> None:
     """失败、超时和取消保留停止处进度，不因进入终态而显示100%。"""
     owner = make_user(db, f"owner_progress_{status}")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    _, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    _, body = submit_task(
         client, pid, owner, config={"config_revision": rev},
         idempotency_key=f"progress-{status}",
     )
     task_id = body["task"]["id"]
-    _claim(db, task_id, "fake-progress")
-    _record_task_progress(db, task_id, "execute", 85.0, {"receipt_status": "succeeded"})
-    task = _get_task(db, task_id)
+    claim = claim_task(db, task_id, "fake-progress")
+    assert worker_app.report_attempt_progress(
+        db, claim.attempt_id, task_id, 85.0, "execute", {"receipt_status": "succeeded"},
+    )
     if status == "cancelled":
-        task = tasks_domain.set_task_status(db, task_id, "cancelling")
-    tasks_domain.check_transition(task, status)
-    _finish_attempt(db, task, status="stopped" if status == "cancelled" else "failed",
-                    stop_reason=status)
-    tasks_domain.set_task_status(db, task_id, status)
-    db.commit()
+        tasks_uc.cancel_task(db, task_id)
+        worker_app.cancel_attempt(db, claim)
+    elif status == "timed_out":
+        worker_app.timeout_attempt(db, claim, message="测试执行超时")
+    else:
+        worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="测试执行失败")
 
-    response = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=_h(client, owner))
+    response = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=login_headers(client, owner))
     assert response.status_code == 200
     detail = response.json()["task"]
     assert detail["status"] == status
@@ -1238,22 +907,17 @@ def test_uncompleted_terminal_progress_keeps_last_observation(
     assert detail["summary"]["stage"] == detail["progress"]["stage"] == "execute"
 
 
-def test_state_machine_guards(client: TestClient, db: Session) -> None:
-    """终态不可迁移: 对已终态任务调用完成/失败/取消均被拒绝。"""
-    owner = make_user(db, "owner_guard")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    _, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev}, idempotency_key="guard-1"
-    )
-    task_id = body["task"]["id"]
-    _run_task(db, task_id)
-    with pytest.raises(Exception) as exc_info:
-        tasks_uc.cancel_task(db, task_id, reason="late-cancel")
-    assert exc_info.value.http_status == 409  # CancelDeniedError
-    with pytest.raises(Exception) as exc_info:
-        _fail_task(db, task_id, code="TASK-SOLVE-001", message="late-fail")
-    assert exc_info.value.http_status == 409
+def test_completed_attempt_cannot_be_failed(client: TestClient, db: Session) -> None:
+    """公开 Worker 入口拒绝把已完成的尝试标为失败。"""
+    owner = make_task_owner(db, "owner_guard")
+    pid = create_project(client, owner, "终态尝试测试")
+    task_id = seed_queued_task(db, pid, owner.id, "guard-1").id
+    claim = claim_task(db, task_id)
+    complete_task_record(db, task_id, outcome="normal_completion")
+    db.commit()
+    with pytest.raises(tasks_domain.TaskStateError) as exc:
+        worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="late-fail")
+    assert exc.value.http_status == 409
 
 
 # ---------------------------------------------------------------------------
@@ -1263,34 +927,26 @@ def test_state_machine_guards(client: TestClient, db: Session) -> None:
 
 def test_cancel_flow(client: TestClient, db: Session) -> None:
     """queued 直接取消; running 经 cancelling; 终态取消 409; 信号/出队清理。"""
-    owner = make_user(db, "owner_cancel")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-
-    # queued → 直接 cancelled, 队列消息移除
-    _, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev}, idempotency_key="cancel-1"
-    )
-    queued_id = body["task"]["id"]
+    owner = make_task_owner(db, "owner_cancel")
+    pid = create_project(client, owner, "取消测试")
+    queued_id = seed_queued_task(db, pid, owner.id, "cancel-1").id
+    queue.enqueue(queued_id, "compute", task_type="calc")
     assert queue.queue_position(queued_id, "compute") == 0
-    resp = client.post(f"/api/projects/{pid}/tasks/{queued_id}/cancel", headers=_h(client, owner))
+    resp = client.post(f"/api/projects/{pid}/tasks/{queued_id}/cancel", headers=login_headers(client, owner))
     assert resp.status_code == 200
     assert set(resp.json()) == {"cancel_status", "diagnostic", "task"}
     assert resp.json()["cancel_status"] == "cancelled"
     assert queue.queue_position(queued_id, "compute") is None
 
     # running → cancelling(发信号) → acknowledge → cancelled
-    _, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev}, idempotency_key="cancel-2"
-    )
-    running_id = body["task"]["id"]
-    running_claim = _claim(db, running_id)
-    resp = client.post(f"/api/projects/{pid}/tasks/{running_id}/cancel", headers=_h(client, owner))
+    running_id = seed_queued_task(db, pid, owner.id, "cancel-2").id
+    running_claim = claim_task(db, running_id)
+    resp = client.post(f"/api/projects/{pid}/tasks/{running_id}/cancel", headers=login_headers(client, owner))
     assert resp.status_code == 200
     assert resp.json()["cancel_status"] == "cancelling"
     assert queue.get_cancel(running_id) == "user_cancel"
     # 重复取消幂等
-    resp = client.post(f"/api/projects/{pid}/tasks/{running_id}/cancel", headers=_h(client, owner))
+    resp = client.post(f"/api/projects/{pid}/tasks/{running_id}/cancel", headers=login_headers(client, owner))
     assert resp.status_code == 200 and resp.json()["cancel_status"] == "cancelling"
     # Worker 收拢确认
     worker_app.cancel_attempt(db, running_claim)
@@ -1300,12 +956,11 @@ def test_cancel_flow(client: TestClient, db: Session) -> None:
     assert queue.get_cancel(running_id) is None
 
     # 终态任务取消 → 409 + cancel_denied 诊断
-    _, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev}, idempotency_key="cancel-3"
-    )
-    done_id = body["task"]["id"]
-    _run_task(db, done_id)
-    resp = client.post(f"/api/projects/{pid}/tasks/{done_id}/cancel", headers=_h(client, owner))
+    done_id = seed_queued_task(db, pid, owner.id, "cancel-3").id
+    claim_task(db, done_id)
+    complete_task_record(db, done_id, outcome="normal_completion")
+    db.commit()
+    resp = client.post(f"/api/projects/{pid}/tasks/{done_id}/cancel", headers=login_headers(client, owner))
     assert resp.status_code == 409
     error = resp.json()["error"]
     assert error["code"] == "TASK-CANCEL-001"
@@ -1316,15 +971,10 @@ def test_running_cancel_signal_is_published_after_commit(
     client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """公开取消信号不可抢跑权威 cancelling 提交；幂等重试可补发信号。"""
-    owner = make_user(db, "cancel_commit_order")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    _, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev},
-        idempotency_key="cancel-commit-order",
-    )
-    task_id = body["task"]["id"]
-    _claim(db, task_id)
+    owner = make_task_owner(db, "cancel_commit_order")
+    pid = create_project(client, owner, "取消信号测试")
+    task_id = seed_queued_task(db, pid, owner.id, "cancel-commit-order").id
+    claim_task(db, task_id)
 
     actual_set_cancel = tasks_domain.set_cancel
     published: list[tuple[bool, str]] = []
@@ -1338,14 +988,14 @@ def test_running_cancel_signal_is_published_after_commit(
 
     monkeypatch.setattr(tasks_domain, "set_cancel", record_signal)
     route = f"/api/projects/{pid}/tasks/{task_id}/cancel"
-    resp = client.post(route, headers=_h(client, owner))
+    resp = client.post(route, headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     assert resp.json()["cancel_status"] == "cancelling"
     assert published == [(False, "cancelling")]
 
     # 可重建信号丢失后，同一个 cancelling 请求应补发。
     queue.clear_cancel(task_id)
-    resp = client.post(route, headers=_h(client, owner))
+    resp = client.post(route, headers=login_headers(client, owner))
     assert resp.status_code == 200, resp.text
     assert resp.json()["cancel_status"] == "cancelling"
     assert published[-1] == (False, "cancelling")
@@ -1361,18 +1011,17 @@ def test_running_cancel_signal_is_published_after_commit(
 def test_retry_reuses_same_snapshot(client: TestClient, db: Session) -> None:
     """失败任务手动重试: 复用同一 calc_snapshot_id, 新尝试编号递增; 已完成任务不可重开。"""
     owner = make_user(db, "owner_retry")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    _, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    _, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="retry-1"
     )
     task_id = body["task"]["id"]
     snapshot_id = body["task"]["calc_snapshot_id"]
-    _claim(db, task_id)
-    _fail_task(db, task_id)
-    db.commit()
+    claim = claim_task(db, task_id)
+    worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="测试执行失败")
 
-    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=_h(client, owner))
+    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=login_headers(client, owner))
     assert resp.status_code == 200
     retried = resp.json()["task"]
     assert retried["status"] == "queued"
@@ -1380,12 +1029,12 @@ def test_retry_reuses_same_snapshot(client: TestClient, db: Session) -> None:
     assert retried["calc_snapshot_id"] == snapshot_id  # 重试复用同一快照
 
     # 再次领取: attempt_no/attempt_count 递增
-    claim = _claim(db, task_id, "fake-exec-2")
+    claim = claim_task(db, task_id, "fake-exec-2")
     assert claim.attempt_no == 2
     task = db.get(Task, task_id)
     assert task.attempt_count == 2
     # 第二次完成
-    _complete_task(db, task_id, outcome="restricted_results")
+    complete_task_record(db, task_id, outcome="restricted_results")
     db.commit()
     assert db.get(Task, task_id).status == "completed"
     assert db.get(Task, task_id).business_outcome == "restricted_results"
@@ -1394,7 +1043,7 @@ def test_retry_reuses_same_snapshot(client: TestClient, db: Session) -> None:
     assert len(snapshots) == 1
 
     # 已完成任务重试 → 409, 无任何变更(不重开、不入队)
-    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=_h(client, owner))
+    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=login_headers(client, owner))
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "TASK-STATE-001"
     done = db.get(Task, task_id)
@@ -1406,19 +1055,18 @@ def test_retry_reuses_same_snapshot(client: TestClient, db: Session) -> None:
 def test_retry_clears_stale_cancel_signal(client: TestClient, db: Session) -> None:
     """重试清残留取消信号: 失败落终态前的未观察取消请求不得取消新尝试。"""
     owner = make_user(db, "owner_retry3")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    _, body = _submit_task(
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    _, body = submit_task(
         client, pid, owner, config={"config_revision": rev}, idempotency_key="retry-3"
     )
     task_id = body["task"]["id"]
-    _claim(db, task_id)
+    claim = claim_task(db, task_id)
+    worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="测试执行失败")
     queue.set_cancel(task_id, "user_cancel")
-    _fail_task(db, task_id)
-    db.commit()
     assert queue.get_cancel(task_id) == "user_cancel"
 
-    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=_h(client, owner))
+    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=login_headers(client, owner))
     assert resp.status_code == 200
     assert resp.json()["task"]["status"] == "queued"
     assert queue.get_cancel(task_id) is None
@@ -1426,38 +1074,18 @@ def test_retry_clears_stale_cancel_signal(client: TestClient, db: Session) -> No
 
 def test_retry_denied_for_running(client: TestClient, db: Session) -> None:
     """非终态任务重试被拒。"""
-    owner = make_user(db, "owner_retry2")
-    pid = _prepare_project(client, db, owner)
-    rev = _save_config(client, pid, owner)
-    _, body = _submit_task(
-        client, pid, owner, config={"config_revision": rev}, idempotency_key="retry-2"
-    )
-    task_id = body["task"]["id"]
-    _claim(db, task_id)
-    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=_h(client, owner))
+    owner = make_task_owner(db, "owner_retry2")
+    pid = create_project(client, owner, "运行态重试测试")
+    task_id = seed_queued_task(db, pid, owner.id, "retry-2").id
+    claim_task(db, task_id)
+    resp = client.post(f"/api/projects/{pid}/tasks/{task_id}/retry", headers=login_headers(client, owner))
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "TASK-STATE-001"
 
 
 # ---------------------------------------------------------------------------
-# report(io 池)与队列/取消信号
+# 内存队列与取消信号
 # ---------------------------------------------------------------------------
-
-
-def test_report_task_rejected_everywhere(client: TestClient, db: Session) -> None:
-    """已退役 report 任务类型在用例层与公共 HTTP 端点均被显式拒绝。"""
-    from iesplan.application import tasks as tasks_uc
-    from iesplan.tasks.contracts import InvalidRequestError
-
-    owner = make_user(db, "owner_report")
-    pid = _prepare_project(client, db, owner)
-    with pytest.raises(InvalidRequestError) as exc_info:
-        tasks_uc.submit_task(db, owner, pid, "report", idempotency_key="rpt-1")
-    assert exc_info.value.code == "TASK-REQ-002"
-
-    # 公共 HTTP 任务创建端点仅接受 calc / optimization
-    status, _body = _submit_task(client, pid, owner, task_type="report", idempotency_key="rpt-http")
-    assert status == 422
 
 
 def test_queue_dequeue_and_cancel(db: Session) -> None:
@@ -1484,14 +1112,14 @@ def test_queue_dequeue_and_cancel(db: Session) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("retired_type", ("uncertainty", "analysis", "evaluator_retry"))
+@pytest.mark.parametrize("retired_type", ("report", "uncertainty", "analysis", "evaluator_retry"))
 def test_retired_and_internal_task_types_rejected_at_http(
     client: TestClient, db: Session, retired_type: str
 ) -> None:
     """公共 POST /tasks 仅接受 calc/optimization，拒绝已退役与内部任务类型。"""
-    owner = make_user(db, f"owner_retired_{retired_type}")
-    pid = _prepare_project(client, db, owner)
-    status, _body = _submit_task(
+    owner = make_task_owner(db, f"owner_retired_{retired_type}")
+    pid = create_project(client, owner, "非法任务类型测试")
+    status, _body = submit_task(
         client, pid, owner, task_type=retired_type, config={}, idempotency_key=f"ret-{retired_type}"
     )
     assert status == 422

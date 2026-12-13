@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { APP } from './financial-scaffold'
+import { APP_URL as APP } from './fixtures/env'
 
 test.describe('D2: 版本加载失败可见', () => {
   test.setTimeout(300_000)

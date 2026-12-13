@@ -1,15 +1,4 @@
-"""pIES 1.9.0-S2/S3 comprehensive tests for self-contained device prototypes.
-
-Covers all six 1.9.0 pillars:
-1. Five-stage validation for `.device.yaml` and `.device.zip` + identity mismatch checks.
-2. `# device_id`-free multi-column CSV binding + real HiGHS solve parity (MW vs kW <= 1e-6).
-3. Copy-on-Drop into project drafts, seed/price provenance, dedup, resolution mismatch
-   `unbound_notices`, and catalog upgrade/uninstall isolation.
-4. Unlocked inline node editing, `model.duplicate_device`, and `save-to-library` round-trip.
-5. Member library `preferences` (`in_palette` / `pinned`) and multi-filter `GET /artifacts`.
-6. Zero-device-lock project package export/import round-trip + `v1_9_0_device_prototypes`
-   migration idempotency and historical version/snapshot/evidence immutability.
-"""
+"""Device prototype validation, project use, and library round trips."""
 
 from __future__ import annotations
 
@@ -27,7 +16,6 @@ from typing import Any
 os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
 os.environ.setdefault("IESPLAN_QUEUE", "memory")
 
-import highspy  # noqa: E402
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
 from device_testkit import (  # noqa: E402
@@ -43,10 +31,8 @@ from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 from stage_testkit import (  # noqa: E402
-    OFFICIAL_EVALUATOR_FINANCE_REF,
     OFFICIAL_GENERATOR_REF,
     OFFICIAL_SOLVER_REF,
-    get_unpacked_official_plugins,
     seed_official_stage_plugins,
 )
 from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
@@ -64,13 +50,11 @@ from iesplan.application.tasks.submissions import (  # noqa: E402
     _export_finance_for,
     _project_planning_for,
 )
+from iesplan.application.worker import FrozenSeriesInputs, get_snapshot_record, load_compute_inputs  # noqa: E402
 from iesplan.assembly import validate_project_export  # noqa: E402
-from iesplan.computation import (  # noqa: E402
-    CalculationConfig,
-    materialize_non_predictive_series,
-)
 from iesplan.computation.stage_inputs import build_normalized_stage_input  # noqa: E402
 from iesplan.config import settings  # noqa: E402
+from iesplan.core.content import read_content  # noqa: E402
 from iesplan.core.econ_units import convert_value_to_unit  # noqa: E402
 from iesplan.core.units import UnitError  # noqa: E402
 from iesplan.core.yamlmini import dump as yaml_dump  # noqa: E402
@@ -96,7 +80,7 @@ from iesplan.package import ImportValidationError  # noqa: E402
 from iesplan.project import InvalidRequestError  # noqa: E402
 from iesplan.project.persistence import Draft, ProjectVersion  # noqa: E402
 from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
-from iesplan.storage import get_object, put_object  # noqa: E402
+from iesplan.storage import get_object, get_object_content, put_object  # noqa: E402
 from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
 
 
@@ -142,18 +126,6 @@ def client(engine: Engine, tmp_path: Path) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
-
-
-def _load_stage_modules() -> tuple[Any, Any]:
-    plugins = get_unpacked_official_plugins()
-    for ref in (OFFICIAL_EVALUATOR_FINANCE_REF, OFFICIAL_GENERATOR_REF):
-        path = str(plugins[ref])
-        if path not in sys.path:
-            sys.path.insert(0, path)
-    from forward_evaluator import evaluate_forward_finance
-    from milp.highs_milp import generate_highs_bundle_from_normalized
-
-    return generate_highs_bundle_from_normalized, evaluate_forward_finance
 
 
 def _device_data_csv(
@@ -323,8 +295,8 @@ def _create_project(client: TestClient, hdrs: dict[str, str], name: str, resolut
     return int(resp.json()["project"]["id"])
 
 
-def test_v190_five_stage_device_validation_and_identity_mismatch(db: Session) -> None:
-    """Pillar 1: 5-stage `.device.yaml` and `.device.zip` validation + identity mismatch rejection."""
+def test_five_stage_device_validation_and_identity_mismatch(db: Session) -> None:
+    """Static validation covers both device formats and rejects an identity mismatch."""
     admin = make_user(db, "v190_val_admin", role="admin")
     raw_yaml = yaml_dump(
         {
@@ -390,13 +362,10 @@ def test_v190_five_stage_device_validation_and_identity_mismatch(db: Session) ->
     assert exc_info.value.code == "ECO-MARKET-IDENTITY-MISMATCH"
 
 
-def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
-    client: TestClient, db: Session, tmp_path: Path
-) -> None:
-    """Pillar 2: `# device_id`-free multi-col CSV upload/bind + real HiGHS solve MW vs kW parity <= 1e-6."""
-    owner = make_user(db, "v190_parity_owner")
+def test_selected_device_data_column_reaches_stage_in_port_units(client: TestClient, db: Session) -> None:
+    owner = make_user(db, "device_data_owner")
     hdrs = login_headers(client, owner)
-    pid = _create_project(client, hdrs, "MW-kW Parity")
+    pid = _create_project(client, hdrs, "Device Data Column Selection")
 
     seed_official_stage_plugins(db)
     config_cases.register_finance_profile(db, dict(PROFILE_PAYLOAD), owner.id)
@@ -424,8 +393,8 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
         owner.id,
     )
 
-    mw_vals = [0.05 + 0.01 * (i % 4) for i in range(24)]
-    kw_vals = [round(v * 1000.0, 9) for v in mw_vals]
+    mw_vals = [0.05, 0.06, 0.07, 0.08] * 6
+    kw_vals = [15.0, 20.0, 25.0, 30.0] * 6
     csv_bytes = _device_data_csv(
         resolution="1h",
         columns=[
@@ -447,7 +416,8 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
     )
     assert up_resp.status_code == 201, up_resp.text
     ver_id = up_resp.json()["dataset_version"]["id"]
-    ver_oid = str(dataset_domain.list_files(db, ver_id)[0].object_id)
+    stored_file = dataset_domain.list_files(db, ver_id)[0]
+    ver_oid = str(stored_file.object_id)
 
     rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
     grid_econ = {
@@ -566,7 +536,7 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
     bad_draft = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]
     bad_export = validate_project_export(
         {
-            "name": "parity_bad_temp",
+            "name": "incompatible_device_data_units",
             "model": bad_draft["model"],
             "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
         },
@@ -582,9 +552,10 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
         for d in bad_export.diagnostics
     ), bad_export.diagnostics
 
-    gen_fn, eval_fn = _load_stage_modules()
-    results_by_col: dict[str, tuple[float, float]] = {}
-    for col in ("load_kw", "load_mw"):
+    for col, expected_kw in (
+        ("load_kw", [15.0, 20.0, 25.0, 30.0] * 6),
+        ("load_mw", [50.0, 60.0, 70.0, 80.0] * 6),
+    ):
         rev = _update_col(col, rev)
         ok_val = client.post(f"/api/projects/{pid}/validation/run", headers=hdrs).json()["report"]
         assert not [d for d in ok_val["diagnostics"] if d["blocking"]], ok_val["diagnostics"]
@@ -594,7 +565,7 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
 
         exported = validate_project_export(
             {
-                "name": f"parity_{col}",
+                "name": f"device_data_{col}",
                 "model": draft_content["model"],
                 "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
             },
@@ -612,12 +583,10 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
             "grid1": build_math_contribution(grid_doc).contribution,
             "load1": build_math_contribution(load_doc).contribution,
         }
-        materialized = materialize_non_predictive_series(
-            exported.artifact, {ver_oid: csv_bytes}, operation_years=1
+        materialized = FrozenSeriesInputs(
+            operation_years=1,
+            fixed_resources={ver_oid: get_object_content(db, stored_file.object_id)},
         )
-        assert len(materialized.series) == 1
-        assert materialized.series[0].values[:24] == pytest.approx(tuple(kw_vals), rel=1e-9, abs=1e-9)
-
         evaluation = EvaluationInput(
             evaluation_years=2,
             construction_period=1,
@@ -625,57 +594,135 @@ def test_v190_multicolumn_no_device_id_csv_and_highs_mw_kw_parity(
             discount_rate=0.08,
             construction_payments=(ConstructionPayment(t=0, ratio="1"),),
         )
-        config = CalculationConfig(
-            mode="planning",
-            predictions=(),
-            generator=OFFICIAL_GENERATOR_REF,
-            solver=OFFICIAL_SOLVER_REF,
-            evaluators=(),
-            precision="high",
-            time_limit_seconds=60,
-            options={"generator": {}, "solver": {}},
-            seed=0,
-            outputs=("solution",),
-        )
-        req_payload, _ = build_normalized_stage_input(
+        _, files = build_normalized_stage_input(
             artifact=exported.artifact,
             models=models,
             finance=finance,
             evaluation=evaluation,
             materialized=materialized,
+        )
+        request = json.loads(files["request.json"])
+        assembly = json.loads(request["artifact"]["canonical_text"])
+        binding = assembly["devices"]["load1"]["predefined_interfaces"]["electricity_demand"]
+        assert binding["column"] == col
+        (entry,) = request["series_manifest"]["devices"]
+        assert entry == {
+            "device": "load1",
+            "interface": "electricity_demand",
+            "mode": "data_repeat",
+            "resolution": "1h",
+            "point_count": 8760,
+            "unit": "kW",
+            "source": {"kind": "data_repeat", "object_id": ver_oid},
+            "file": "series/devices/load1__electricity_demand.csv",
+        }
+        header, *values = read_content(files[entry["file"]]).decode().splitlines()
+        assert header == "value"
+        assert len(values) == 8760
+        assert [float(value) for value in values[:25]] == pytest.approx([*expected_kw, expected_kw[0]])
+        assert [float(value) for value in values[-24:]] == pytest.approx(expected_kw)
+
+
+def test_demo_heat_pump_edit_reaches_frozen_stage_request(client: TestClient, db: Session) -> None:
+    owner = make_user(db, "demo_cop_owner")
+    hdrs = login_headers(client, owner)
+    seed_official_stage_plugins(db, [owner])
+    db.commit()
+
+    root = Path(os.environ.get("PIES_REPO_ROOT", Path(__file__).resolve().parents[2]))
+    demo = root / "frontend/public/examples/campus-heat-pump.zip"
+    proposal = client.post(
+        "/api/projects/import",
+        files={"file": (demo.name, demo.read_bytes(), "application/zip")},
+        headers=hdrs,
+    )
+    assert proposal.status_code == 201, proposal.text
+    proposal_id = proposal.json()["proposal"]["id"]
+    imported = client.post(f"/api/projects/import/{proposal_id}/confirm", headers=hdrs)
+    assert imported.status_code == 201, imported.text
+    original_id = imported.json()["project"]["id"]
+
+    cloned = client.post(
+        f"/api/projects/{original_id}/clone", json={"name": "Heat pump COP edit"}, headers=hdrs
+    )
+    assert cloned.status_code == 201, cloned.text
+    cloned_id = cloned.json()["project"]["id"]
+
+    def submit(project_id: int) -> int:
+        saved = client.get(f"/api/projects/{project_id}/config", headers=hdrs)
+        assert saved.status_code == 200, saved.text
+        submitted = client.post(
+            f"/api/projects/{project_id}/tasks",
+            json={
+                "task_type": "calc",
+                "config": {"config_revision": saved.json()["revision"]},
+                "evaluation": {
+                    "evaluation_years": 1,
+                    "construction_period": 0,
+                    "operation_years": 1,
+                    "discount_rate": 0.08,
+                    "construction_payments": [{"t": 0, "ratio": 1}],
+                },
+            },
+            headers=hdrs,
+        )
+        assert submitted.status_code == 201, submitted.text
+        return submitted.json()["task"]["id"]
+
+    baseline_task = submit(cloned_id)
+    view = client.get(f"/api/projects/{cloned_id}", headers=hdrs)
+    assert view.status_code == 200, view.text
+    draft = view.json()["draft"]
+    heat_pump = next(device for device in draft["content"]["model"]["devices"] if device["name"] == "hp1")
+    assert heat_pump["source_prototype"]["id"] == "ies.device.heat_pump"
+    assert (heat_pump["properties"]["cop"]["value"], heat_pump["properties"]["cop"]["unit"]) == (3.5, "1")
+    heat_pump.pop("ref", None)
+    heat_pump.pop("display_name", None)
+    heat_pump["properties"]["cop"]["value"] = 3.8
+    edited = client.put(
+        f"/api/projects/{cloned_id}/draft",
+        json={
+            "expected_revision": draft["revision"],
+            "commands": [
+                {"id": "edit-cop", "unit": "model", "type": "model.upsert_device", "payload": heat_pump}
+            ],
+        },
+        headers=hdrs,
+    )
+    assert edited.status_code == 200, edited.text
+    edited_task = submit(cloned_id)
+    assert edited_task != baseline_task
+
+    for task_id, expected_cop in ((baseline_task, 3.5), (edited_task, 3.8)):
+        task = db.get(Task, task_id)
+        assert task is not None and task.project_id == cloned_id and task.calc_snapshot_id is not None
+        snapshot = get_snapshot_record(db, task.calc_snapshot_id)
+        assert snapshot is not None
+        artifact, models, series, finance, config, evaluation = load_compute_inputs(
+            db, task.project_id, snapshot, materialize_series=False
+        )
+        _, files = build_normalized_stage_input(
+            artifact=artifact,
+            models=models,
+            materialized=series,
+            finance=finance,
             config=config,
-            inline_series=True,
+            evaluation=evaluation,
         )
-        bundle = gen_fn(req_payload, work_in=None)
-        mps_path = tmp_path / f"{col}.mps"
-        mps_path.write_bytes(b"".join(bundle.files["input/problem.mps"].iter_chunks()))
-
-        highs = highspy.Highs()
-        highs.setOptionValue("output_flag", False)
-        highs.readModel(str(mps_path))
-        highs.run()
-        assert highs.getModelStatus() == highspy.HighsModelStatus.kOptimal
-        obj = float(highs.getInfo().objective_function_value)
-        sol = highs.getSolution().col_value
-        col_names = [highs.getLp().col_names_[i] for i in range(len(sol))]
-        total_import = sum(
-            val for cname, val in zip(col_names, sol, strict=True)
-            if cname.startswith("grid1__electricity_import__t")
-        )
-        # Forward evaluator check using same MaterializedSet
-        _ = eval_fn
-        results_by_col[col] = (obj, total_import)
-
-    obj_kw, imp_kw = results_by_col["load_kw"]
-    obj_mw, imp_mw = results_by_col["load_mw"]
-    assert abs(obj_kw - obj_mw) <= 1e-6
-    assert abs(imp_kw - imp_mw) <= 1e-6
+        request = json.loads(files["request.json"])
+        assembly = json.loads(request["artifact"]["canonical_text"])
+        device = assembly["devices"]["hp1"]
+        assert device["source_prototype"]["id"] == "ies.device.heat_pump"
+        cop = device["properties"]["cop"]
+        assert (cop["value"], cop["unit"]) == (expected_cop, "1")
+        model_cop = request["device_models"]["hp1"]["variables"]["cop"]
+        assert (model_cop["value"], model_cop["unit"]) == (expected_cop, "1")
 
 
-def test_v190_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
+def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     client: TestClient, db: Session
 ) -> None:
-    """Pillar 3: Copy-on-Drop, provenance, dedup, mismatch notices, and catalog isolation."""
+    """Copy-on-Drop preserves seed provenance and isolates nodes from later catalog edits."""
     admin = make_user(db, "v190_cod_admin", role="admin")
     user = make_user(db, "v190_cod_user", role="engineer")
     hdrs = login_headers(client, user)
@@ -788,10 +835,10 @@ def test_v190_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     assert feeder_after["economics"]["energy_tariffs"]["power_out"]["pricing"]["ref"] == t_elec["ref"]
 
 
-def test_v190_inline_node_editing_duplicate_and_save_to_library_roundtrip(
+def test_inline_node_editing_duplicate_and_save_to_library_roundtrip(
     client: TestClient, db: Session
 ) -> None:
-    """Pillar 4: Inline node editing, `model.duplicate_device`, and `save-to-library` round-trip."""
+    """An edited and duplicated node can be saved to the device library."""
     user = make_user(db, "v190_edit_user", role="admin")
     hdrs = login_headers(client, user)
     seed_official_devices(db, user.id)
@@ -898,10 +945,10 @@ def test_v190_inline_node_editing_duplicate_and_save_to_library_roundtrip(
     assert recloned_node["properties"]["peak_power_kw"]["value"] == 333
 
 
-def test_v190_library_preferences_and_multifilter_catalog(
+def test_library_preferences_and_multifilter_catalog(
     client: TestClient, db: Session
 ) -> None:
-    """Pillar 5: Preferences (`in_palette` / `pinned`) and multi-filter `GET /artifacts`."""
+    """Member preferences and catalog filters apply to library queries."""
     admin = make_user(db, "v190_cat_admin", role="admin")
     user = make_user(db, "v190_cat_user")
     hdrs = login_headers(client, user)
@@ -965,10 +1012,10 @@ def test_v190_library_preferences_and_multifilter_catalog(
     assert empty == []
 
 
-def test_v190_zero_device_lock_package_roundtrip_and_migration_idempotency(
+def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
     client: TestClient, db: Session, tmp_path: Path
 ) -> None:
-    """Pillar 6: Zero-device-lock package import/export + `v1_9_0_device_prototypes` idempotency."""
+    """A package with inline device nodes imports independently of the source library."""
     author = make_user(db, "v190_pkg_author", role="admin")
     importer = make_user(db, "v190_pkg_importer")
     h_author = login_headers(client, author)
@@ -1255,10 +1302,10 @@ def test_v190_zero_device_lock_package_roundtrip_and_migration_idempotency(
         mig_eng.dispose()
 
 
-def test_v190_codex_1_3_4_tariff_preservation_units_headers_and_asset_origin(
+def test_tariff_preservation_units_headers_and_asset_origin(
     client: TestClient, db: Session
 ) -> None:
-    """Codex #1/#3/#4 + CSV headers: mismatch keeps tariff+cap, strict dims, omitted origin -> new."""
+    """Incompatible seed data leaves the tariff and capacity charge available for rebinding."""
     # Codex #4: omitted asset_origin with omitted or empty economics{} normalizes to "new"
     for extra in ({}, {"economics": {}}):
         raw_omitted = {
@@ -1618,10 +1665,10 @@ def test_v190_codex_1_3_4_tariff_preservation_units_headers_and_asset_origin(
     )
 
 
-def test_v190_codex_5_6_8_zip_revision_yaml_export_save_price_and_no_sha256(
+def test_prototype_zip_revision_and_price_source_contracts(
     client: TestClient, db: Session, tmp_path: Path
 ) -> None:
-    """Codex #5/#6/#8: ZIP roundtrip keeps r3, YAML w/ data rejected, no sha256, data_full price guard."""
+    """Prototype packaging preserves revisions and enforces the source format contracts."""
     admin = make_user(db, "v190_c568_admin", role="admin")
     hdrs = login_headers(client, admin)
 
@@ -2012,10 +2059,10 @@ def test_v190_codex_5_6_8_zip_revision_yaml_export_save_price_and_no_sha256(
     assert all(months_reused[str(m)]["ref"] for m in range(1, 13))
 
 
-def test_v190_codex_7_and_ci_zip_bundle_helpers(
+def test_package_rejects_legacy_and_invalid_inline_devices(
     client: TestClient, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Codex #7: project package rejects files.models / legacy or invalid inline nodes; .device.zip read."""
+    """Project packages reject legacy model lists and invalid inline nodes."""
     owner = make_user(db, "v190_c7_owner", role="admin")
     importer = make_user(db, "v190_c7_importer")
     hdrs = login_headers(client, owner)
@@ -2159,7 +2206,7 @@ def test_v190_codex_7_and_ci_zip_bundle_helpers(
     assert set(unpacked_bundled) == set(pv_bundled)
 
 
-def test_v190_http_validate_device_model_and_package_endpoints(
+def test_http_validate_device_model_and_package_endpoints(
     client: TestClient, db: Session
 ) -> None:
     """HTTP `POST /device-models/validate` & `/validate-package` are static and side-effect free."""
@@ -2220,7 +2267,7 @@ def test_v190_http_validate_device_model_and_package_endpoints(
     assert "acme.device.custom_hp" not in before_ids
 
 
-def test_v190_http_rejects_null_interface_and_property_entries(
+def test_http_rejects_null_interface_and_property_entries(
     client: TestClient, db: Session
 ) -> None:
     """`model.upsert_device` rejects non-mapping interface/property entries at HTTP boundary."""
@@ -2323,7 +2370,7 @@ def test_v190_http_rejects_null_interface_and_property_entries(
     assert "type" not in hp1["interfaces"]["ambient_loss"]
 
 
-def test_v190_save_to_library_revision_independent_of_project_draft(
+def test_save_to_library_revision_independent_of_project_draft(
     client: TestClient, db: Session
 ) -> None:
     """`save-to-library` defaults to revision 1 regardless of draft revision and requires explicit bump."""

@@ -4,8 +4,10 @@
 // Form <-> YAML 切换、保存、刷新回读与清空）均在真实 /model 画布侧栏执行。
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
-import { cloneAndConfigureDevices, createEngineer, loginToken, requestJson } from './setup/api'
-import { APP, financeProfile } from './financial-scaffold'
+import { cloneAndConfigureDevices } from './setup/devices'
+import { createEngineer, loginToken, requestJson } from './setup/api'
+import { APP_URL as APP } from './fixtures/env'
+import { financeProfile } from './setup/finance'
 
 test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + new construction/maintenance + reload + clear', async ({ browser }) => {
   const username = uniqueName('v180-econ')
