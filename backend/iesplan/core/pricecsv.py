@@ -15,7 +15,7 @@ from contracts import public_format
 
 from iesplan.core.diagnostics import Diagnostic, make_diag
 from iesplan.core.timeaxis import RESOLUTIONS
-from iesplan.core.units import UnitError, normalize_unit
+from iesplan.core.unitparse import UnitParseError, parse_unit_string
 
 SCHEMA_ID = "ies.price-series"
 SCHEMA_VERSION = public_format.BUNDLED_CSV_SCHEMAS[SCHEMA_ID]
@@ -120,9 +120,8 @@ def parse_price_series_file(data: bytes) -> tuple[ParsedPriceFile | None, list[D
     if resolution not in RESOLUTIONS:
         return None, [_diag("PRICE-CSV-004", {"value": resolution, "allowed": sorted(RESOLUTIONS)})]
     try:
-        public_format.parse_public_unit_tokens(meta_lines["unit"])
-        unit = normalize_unit(meta_lines["unit"])
-    except (public_format.PublicFormatError, UnitError):
+        unit, _ = parse_unit_string(meta_lines["unit"])
+    except UnitParseError:
         return None, [_diag("PRICE-CSV-005", {"value": meta_lines["unit"]})]
     if header != ["step", "price"]:
         return None, [_diag("PRICE-CSV-006", {"actual": list(header) if header else []})]
