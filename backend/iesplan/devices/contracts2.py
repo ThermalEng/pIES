@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from contracts import public_format
+
 from iesplan.core.econ_units import extract_currency
 from iesplan.core.pricecsv import is_price_series_csv, parse_price_series_file
 
@@ -39,9 +41,8 @@ DEVICE_CATEGORIES: tuple[str, ...] = (
 #: 设备通用度分层
 DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
 
-#: 检索标签约束
-MAX_TAGS = 16
-MAX_TAG_LEN = 32
+#: 检索标签约束（单源读取自 contracts/schemas/device-model-1.0.0.schema.json）
+MAX_TAGS, MAX_TAG_LEN = public_format.device_tag_limits()
 
 #: 接口类型（五类；缺省规范化为 blind）
 INTERFACE_TYPES: tuple[str, ...] = ("in", "out", "bidirectional", "predefined", "blind")

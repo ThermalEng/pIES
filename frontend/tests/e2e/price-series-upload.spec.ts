@@ -9,6 +9,7 @@
 // 可见失败反馈（结果面板与版本详情共用同一局部复制块）。
 // 文件选择用 setInputFiles（无需拖放）；独立用户 + API 前置造数。
 
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { Browser, Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
@@ -48,7 +49,7 @@ async function prepareProject(browser: Browser, tag: string): Promise<{ username
       schema_version: '1.0.0',
       mode: 'planning',
       predictions: [],
-      generator: 'ies.generator.highs_milp@1.3.0',
+      generator: OFFICIAL_GENERATOR,
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: [],

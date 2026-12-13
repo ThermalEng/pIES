@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import json
-import math
-import os
 import re
 import stat
-import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
-import yaml
+from contracts import SCHEMAS_DIR
+from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
@@ -46,41 +41,31 @@ ARTIFACT_KIND_TYPES: Mapping[str, str] = MappingProxyType(
 RESERVED_PUBLISHERS: frozenset[str] = frozenset({"ies", "user", "admin", "system", "official"})
 FORBIDDEN_REGISTRY_PUBLISHERS: frozenset[str] = frozenset({"user", "admin", "system", "official"})
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _PUBLIC_NAMESPACE_RE = re.compile(r"^[0-9a-hjkmnp-tv-z]{12}$")
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 _FORBIDDEN_FILENAMES = frozenset({"dockerfile", ".dockerignore"})
 _DEVICE_DOC_NAMES = frozenset(
     {"README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"}
 )
 _MEDIA_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".webp"})
-_MAX_MEDIA_FILES = 10
-_MAX_MEDIA_FILE_BYTES = 1024 * 1024
-_MAX_DOC_BYTES = 256 * 1024
-_MAX_ZIP_ENTRIES = 200
-_SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
-_SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
-_DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
-_STEP_INT_RE = re.compile(r"^(?:0|[1-9][0-9]*)$")
-_LOCAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-_ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
-_CURRENCIES = {"cny": "CNY", "元": "CNY", "人民币": "CNY", "usd": "USD", "美元": "USD"}
-
-_YAML12_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
-_YAML12_INT_RE = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
-_YAML12_FLOAT_RE = re.compile(
-    r"^(?:[-+]?(?:\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.[0-9]*(?:[eE][-+]?[0-9]+)?|"
-    r"[0-9]+[eE][-+]?[0-9]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
-)
-_YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
+MAX_DEVICE_ZIP_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
+MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_COMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_COMPRESSED_BYTES
+MAX_PLUGIN_ZIP_ENTRIES = fmt.MAX_PLUGIN_ZIP_ENTRIES
+MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+_MAX_MEDIA_FILES = fmt.MAX_ARTIFACT_MEDIA_FILES
+_MAX_MEDIA_FILE_BYTES = fmt.MAX_ARTIFACT_MEDIA_FILE_BYTES
+_MAX_DOC_BYTES = fmt.MAX_ARTIFACT_DOC_BYTES
+_MAX_ZIP_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
 
 
 class GatewayValidationError(Exception):
     """Raised when submission input, manifest, schema, or token validation fails."""
+
+
+class GatewayPayloadTooLargeError(GatewayValidationError):
+    """Raised when a submitted ZIP exceeds expanded uncompressed byte limits (HTTP 413)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,129 +109,25 @@ class GatewayPluginManifest:
     produces: tuple[str, ...]
 
 
-def _contracts_schemas_dir() -> Path:
-    candidates: list[Path] = []
-    if env_dir := os.environ.get("IESPLAN_CONTRACTS_SCHEMA_DIR"):
-        candidates.append(Path(env_dir))
-    if repo_root := os.environ.get("PIES_REPO_ROOT"):
-        candidates.append(Path(repo_root) / "contracts" / "schemas")
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "contracts" / "schemas"
-        if candidate not in candidates:
-            candidates.append(candidate)
-    candidates.append(Path("/app/contracts/schemas"))
-    for path in candidates:
-        if path.is_dir():
-            return path
-    raise GatewayValidationError("Unable to locate single-source contracts/schemas directory")
-
-
 @lru_cache(maxsize=16)
 def load_contract_schema(filename: str) -> dict[str, Any]:
-    path = _contracts_schemas_dir() / filename
+    path = SCHEMAS_DIR / filename
     if not path.is_file():
         raise GatewayValidationError(f"Contract schema missing: {filename}")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-class _Yaml12SafeLoader(yaml.SafeLoader):
-    """SafeLoader configured with YAML 1.2 Core scalars and safe-subset restrictions."""
-
-    yaml_implicit_resolvers: dict[str, list[tuple[str, re.Pattern[str]]]] = {}
-
-    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
-        event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent):
-            raise GatewayValidationError("YAML aliases are forbidden")
-        if getattr(event, "anchor", None) is not None:
-            raise GatewayValidationError("YAML anchors are forbidden")
-        return super().compose_node(parent, index)
-
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        if not isinstance(node, yaml.MappingNode):
-            raise yaml.constructor.ConstructorError(
-                None, None, f"expected a mapping node, but found {node.id}", node.start_mark
-            )
-        seen_keys: set[Any] = set()
-        for key_node, _ in node.value:
-            if key_node.tag == "tag:yaml.org,2002:merge" or (
-                isinstance(key_node, yaml.ScalarNode)
-                and key_node.style is None
-                and key_node.value == "<<"
-            ):
-                raise GatewayValidationError("YAML merge key '<<' is forbidden")
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                is_dup = key in seen_keys
-            except TypeError as exc:
-                raise GatewayValidationError(f"Unhashable YAML mapping key: {key!r}") from exc
-            if is_dup:
-                raise GatewayValidationError(f"Duplicate YAML key: {key!r}")
-            seen_keys.add(key)
-        return super().construct_mapping(node, deep=deep)
-
-
-_Yaml12SafeLoader.add_implicit_resolver(
-    "tag:yaml.org,2002:null", _YAML12_NULL_RE, ["~", "n", "N", ""]
-)
-_Yaml12SafeLoader.add_implicit_resolver("tag:yaml.org,2002:bool", _YAML12_BOOL_RE, list("tTfF"))
-_Yaml12SafeLoader.add_implicit_resolver(
-    "tag:yaml.org,2002:int", _YAML12_INT_RE, list("-+0123456789")
-)
-_Yaml12SafeLoader.add_implicit_resolver(
-    "tag:yaml.org,2002:float", _YAML12_FLOAT_RE, list("-+0123456789.")
-)
-
-
-def _construct_yaml12_int(loader: _Yaml12SafeLoader, node: yaml.ScalarNode) -> int:
-    value = loader.construct_scalar(node)
-    if value.startswith("0x"):
-        return int(value, 16)
-    if value.startswith("0o"):
-        return int(value[2:], 8)
-    return int(value, 10)
-
-
-def _construct_yaml12_float(loader: _Yaml12SafeLoader, node: yaml.ScalarNode) -> float:
-    value = loader.construct_scalar(node).lower()
-    if value in (".inf", "+.inf"):
-        return float("inf")
-    if value == "-.inf":
-        return float("-inf")
-    if value == ".nan":
-        return float("nan")
-    return float(value)
-
-
-def _construct_yaml12_bool(loader: _Yaml12SafeLoader, node: yaml.ScalarNode) -> bool:
-    return loader.construct_scalar(node).lower() == "true"
-
-
-_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:int", _construct_yaml12_int)
-_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:float", _construct_yaml12_float)
-_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:bool", _construct_yaml12_bool)
-
-
 def check_finite_json(value: Any, label: str = "json") -> None:
-    if isinstance(value, float) and not math.isfinite(value):
-        raise GatewayValidationError(f"Non-finite float is forbidden in {label}")
-    if isinstance(value, Mapping):
-        for k, v in value.items():
-            check_finite_json(k, label)
-            check_finite_json(v, label)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            check_finite_json(item, label)
+    try:
+        fmt.check_finite_json(value, label)
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(str(exc)) from exc
 
 
 def load_safe_yaml(text: str) -> Any:
-    """Parse YAML text via YAML 1.2 Core SafeLoader and reject non-finite floats."""
-    if not isinstance(text, str):
-        raise TypeError("YAML input must be a str")
     try:
-        loaded = yaml.load(text, Loader=_Yaml12SafeLoader)
-    except yaml.YAMLError as exc:
+        loaded = fmt.load_safe_yaml(text)
+    except fmt.SafeYamlError as exc:
         raise GatewayValidationError(f"Invalid YAML syntax: {exc}") from exc
     check_finite_json(loaded, "yaml")
     return loaded
@@ -255,21 +136,19 @@ def load_safe_yaml(text: str) -> Any:
 def check_relative_path(raw: Any, label: str = "path") -> str:
     if not isinstance(raw, str) or not raw:
         raise GatewayValidationError(f"{label} must be a non-empty relative path")
-    if raw.startswith("/") or "\\" in raw or _DRIVE_PREFIX_RE.match(raw):
+    if _DRIVE_PREFIX_RE.match(raw):
         raise GatewayValidationError(f"Unsafe {label}: {raw!r}")
-    parts = raw.split("/")
-    if "" in parts or "." in parts or ".." in parts:
-        raise GatewayValidationError(f"Unsafe {label}: {raw!r}")
-    return "/".join(parts)
+    try:
+        return fmt.check_relative_path(raw, label)
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(f"Unsafe {label}: {raw!r}") from exc
 
 
 def parse_semver(version: str) -> tuple[int, int, int]:
-    if not isinstance(version, str):
-        raise GatewayValidationError(f"Version must be a string, got {type(version).__name__}")
-    match = _SEMVER_RE.fullmatch(version.strip())
-    if not match:
-        raise GatewayValidationError(f"Invalid semantic version: {version!r}")
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    try:
+        return fmt.parse_semver(version)
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(str(exc)) from exc
 
 
 def validate_pies_compatibility_map(
@@ -284,24 +163,21 @@ def validate_pies_compatibility_map(
     expr = compat.get("pies")
     if not isinstance(expr, str) or not expr.strip():
         raise GatewayValidationError(f"{label}.pies must be a non-empty string")
-    for clause in (part.strip() for part in expr.split(",")):
-        match = _COMPAT_CLAUSE_RE.fullmatch(clause)
-        if not match:
-            raise GatewayValidationError(f"Invalid {label}.pies constraint: {expr!r}")
-        parse_semver(match.group(2))
+    try:
+        fmt.parse_version_constraint_clauses(expr, target_name="pies")
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(f"Invalid {label}.pies constraint: {exc}") from exc
     return {"pies": expr.strip()}
 
 
 def normalize_email(email: str) -> str:
     """Validate and canonicalize an email address to lowercase trimmed form."""
-    if not isinstance(email, str):
-        raise GatewayValidationError("Email must be a string")
-    cleaned = email.strip().lower()
-    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+    if isinstance(email, str) and any(ord(ch) < 32 for ch in email.strip()):
         raise GatewayValidationError("Email contains invalid whitespace or control characters")
-    if not _EMAIL_RE.fullmatch(cleaned):
-        raise GatewayValidationError(f"Invalid email format: {email!r}")
-    return cleaned
+    try:
+        return fmt.normalize_email(email)
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(str(exc)) from exc
 
 
 def parse_artifact_id(
@@ -378,284 +254,18 @@ def parse_artifact_id(
 
 def _validate_safe_svg(raw_bytes: bytes, *, label: str) -> None:
     try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise GatewayValidationError(f"{label} must be valid UTF-8: {exc}") from exc
-    if _SVG_PRE_PARSE_RE.search(text):
-        raise GatewayValidationError(f"{label} contains forbidden active/scriptable SVG content")
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as exc:
-        raise GatewayValidationError(f"{label} is not valid XML: {exc}") from exc
-    if root.tag.rsplit("}", 1)[-1].lower() != "svg":
-        raise GatewayValidationError(f"{label} root element must be <svg>")
-    for elem in root.iter():
-        if elem.tag.rsplit("}", 1)[-1].lower() in _SVG_FORBIDDEN_TAGS:
-            raise GatewayValidationError(f"{label} contains forbidden SVG element")
-        for attr_name, attr_val in elem.attrib.items():
-            if attr_name.rsplit("}", 1)[-1].lower().startswith("on"):
-                raise GatewayValidationError(f"{label} contains forbidden SVG event handler")
-            cleaned = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
-            if _SVG_UNSAFE_URI_RE.search(cleaned):
-                raise GatewayValidationError(f"{label} contains unsafe SVG URI")
+        fmt.validate_safe_svg(raw_bytes, label=label)
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(str(exc)) from exc
 
 
-def _extract_currency(unit: str) -> str | None:
-    head = (unit or "").strip().split("/", 1)[0].strip().lower()
-    return _CURRENCIES.get(head)
-
-
-def _read_csv_schema_marker(raw_bytes: bytes) -> str | None:
-    try:
-        text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if not stripped.startswith("#"):
-            break
-        body = stripped[1:].strip()
-        if ":" in body:
-            k, _, v = body.partition(":")
-            if k.strip() == "schema":
-                return v.strip()
-    return None
-
-
-def _validate_device_data_csv(
-    raw_bytes: bytes, *, label: str
-) -> tuple[dict[str, str], dict[str, str], tuple[str, ...], int]:
-    try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise GatewayValidationError(f"{label}: invalid UTF-8 ({exc})") from exc
-    if text.startswith("\ufeff"):
-        raise GatewayValidationError(f"{label}: UTF-8 BOM is forbidden")
-    if "\r" in text:
-        raise GatewayValidationError(f"{label}: CRLF line endings are forbidden; use LF")
-    lines = text.split("\n")
-    meta: dict[str, str] = {}
-    units: dict[str, str] = {}
-    header_idx: int | None = None
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            body = stripped[1:].strip()
-            if ":" not in body:
-                raise GatewayValidationError(f"{label}: malformed metadata line {line!r}")
-            key, val = body.split(":", 1)
-            key, val = key.strip(), val.strip()
-            if key == "device_id":
-                raise GatewayValidationError(f"{label}: retired '# device_id:' metadata is forbidden")
-            if key in meta:
-                raise GatewayValidationError(f"{label}: duplicate metadata key {key!r}")
-            meta[key] = val
-            if key.startswith("unit."):
-                col = key[5:]
-                if not col:
-                    raise GatewayValidationError(f"{label}: empty column name in {key!r}")
-                units[col] = val
-            elif key.startswith("note."):
-                continue
-            elif key not in {
-                "schema",
-                "schema_version",
-                "dataset_id",
-                "source_mode",
-                "resolution",
-                "prepared",
-                "point_count",
-            }:
-                raise GatewayValidationError(f"{label}: unknown metadata key {key!r}")
-            continue
-        header_idx = idx
-        break
-    if header_idx is None:
-        raise GatewayValidationError(f"{label}: missing CSV header")
-    for req in ("schema", "schema_version", "dataset_id", "source_mode", "resolution"):
-        if req not in meta:
-            raise GatewayValidationError(f"{label}: missing metadata {req!r}")
-    if meta["schema"] != "ies.device-data" or meta["schema_version"] != "1.0.0":
-        raise GatewayValidationError(f"{label}: expected ies.device-data@1.0.0")
-    if not _ID_RE.fullmatch(meta["dataset_id"]):
-        raise GatewayValidationError(f"{label}: invalid dataset_id {meta['dataset_id']!r}")
-    if meta["source_mode"] not in ("data_repeat", "data_full", "data_predict"):
-        raise GatewayValidationError(f"{label}: invalid source_mode {meta['source_mode']!r}")
-    if meta["resolution"] not in _DAY_POINTS:
-        raise GatewayValidationError(f"{label}: invalid resolution {meta['resolution']!r}")
-    header = tuple(c.strip().lower() for c in next(csv.reader([lines[header_idx]])))
-    if not header or header[0] != "step" or len(set(header)) != len(header):
-        raise GatewayValidationError(f"{label}: invalid CSV header {header!r}")
-    data_cols = header[1:]
-    if not data_cols:
-        raise GatewayValidationError(f"{label}: at least one data column required")
-    for col in data_cols:
-        if not _LOCAL_ID_RE.fullmatch(col) or col not in units or not units[col].strip():
-            raise GatewayValidationError(f"{label}: missing or invalid unit declaration for {col!r}")
-    extra_u = sorted(set(units) - set(data_cols))
-    if extra_u:
-        raise GatewayValidationError(f"{label}: unknown unit declarations {extra_u!r}")
-    row_count = 0
-    for row in csv.reader(io.StringIO("\n".join(lines[header_idx + 1 :]))):
-        if not row or all(not c.strip() for c in row):
-            continue
-        if row[0].lstrip().startswith("#") or len(row) != len(header):
-            raise GatewayValidationError(f"{label}: invalid CSV row at step {row_count}")
-        if not _STEP_INT_RE.fullmatch(row[0].strip()) or int(row[0].strip()) != row_count:
-            raise GatewayValidationError(f"{label}: non-sequential step at row {row_count}")
-        for cell in row[1:]:
-            try:
-                v = float(cell.strip())
-            except ValueError as exc:
-                raise GatewayValidationError(f"{label}: invalid number {cell!r}") from exc
-            if not math.isfinite(v):
-                raise GatewayValidationError(f"{label}: non-finite number {cell!r}")
-        row_count += 1
-    if row_count == 0:
-        raise GatewayValidationError(f"{label}: CSV must contain at least one row")
-    if meta["source_mode"] == "data_repeat":
-        day = _DAY_POINTS[meta["resolution"]]
-        if row_count not in (day, day * 7, day * 365, day * 366):
-            raise GatewayValidationError(f"{label}: invalid data_repeat length {row_count}")
-    return meta, units, data_cols, row_count
-
-
-def _validate_price_series_csv(raw_bytes: bytes, *, label: str) -> tuple[str, str, int]:
-    try:
-        text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise GatewayValidationError(f"{label}: invalid UTF-8 ({exc})") from exc
-    meta: dict[str, str] = {}
-    header: list[str] | None = None
-    rows: list[list[str]] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            if header is not None:
-                raise GatewayValidationError(f"{label}: comments forbidden after CSV header")
-            body = stripped[1:].strip()
-            if ":" not in body:
-                continue
-            key, _, val = body.partition(":")
-            key = key.strip()
-            if key == "device_id":
-                raise GatewayValidationError(f"{label}: retired '# device_id:' metadata is forbidden")
-            if key in meta:
-                raise GatewayValidationError(f"{label}: duplicate metadata {key!r}")
-            meta[key] = val.strip()
-            continue
-        cells = [c.strip() for c in stripped.split(",")]
-        if header is None:
-            header = cells
-        else:
-            rows.append(cells)
-    req = ("schema", "schema_version", "resolution", "unit")
-    if set(meta) != set(req):
-        raise GatewayValidationError(f"{label}: invalid price metadata keys {sorted(meta)!r}")
-    if meta["schema"] != "ies.price-series" or meta["schema_version"] != "1.0.0":
-        raise GatewayValidationError(f"{label}: expected ies.price-series@1.0.0")
-    if meta["resolution"] not in _DAY_POINTS:
-        raise GatewayValidationError(f"{label}: invalid resolution {meta['resolution']!r}")
-    if _extract_currency(meta["unit"]) is None:
-        raise GatewayValidationError(f"{label}: invalid price unit {meta['unit']!r}")
-    if header != ["step", "price"] or not rows:
-        raise GatewayValidationError(f"{label}: expected non-empty step,price CSV")
-    for idx, cells in enumerate(rows):
-        if len(cells) != 2 or not _STEP_INT_RE.fullmatch(cells[0]) or int(cells[0]) != idx:
-            raise GatewayValidationError(f"{label}: invalid step at row {idx}")
-        try:
-            d = Decimal(cells[1])
-        except InvalidOperation as exc:
-            raise GatewayValidationError(f"{label}: invalid decimal price {cells[1]!r}") from exc
-        if not d.is_finite():
-            raise GatewayValidationError(f"{label}: non-finite price {cells[1]!r}")
-    return meta["resolution"], meta["unit"], len(rows)
-
-
-def _validate_device_bundled_refs(
-    doc: Mapping[str, Any],
-    *,
-    bundled_files: Mapping[str, bytes] | None,
-) -> None:
-    ifaces = doc.get("interfaces") or {}
-    for iid, binding in (doc.get("predefined_interfaces") or {}).items():
-        if iid not in ifaces or ifaces[iid].get("type", "blind") != "predefined":
-            raise GatewayValidationError(
-                f"predefined_interfaces.{iid}: interface must exist with type 'predefined'"
-            )
-        mode = binding.get("mode")
-        if "ref" in binding or mode == "data_full":
-            raise GatewayValidationError(f"predefined_interfaces.{iid}: 'ref' and 'data_full' are forbidden")
-        if mode in ("data_repeat", "data_predict"):
-            path_val = str(binding["path"])
-            if not bundled_files or path_val not in bundled_files:
-                raise GatewayValidationError(
-                    f"predefined_interfaces.{iid}.path={path_val!r} missing in data/"
-                )
-            meta, _units, cols, _rc = _validate_device_data_csv(bundled_files[path_val], label=path_val)
-            if meta["source_mode"] != mode:
-                raise GatewayValidationError(
-                    f"predefined_interfaces.{iid}: CSV source_mode {meta['source_mode']!r} != {mode!r}"
-                )
-            exp_col = binding.get("column")
-            if exp_col is not None and exp_col not in cols:
-                raise GatewayValidationError(
-                    f"predefined_interfaces.{iid}.column={exp_col!r} missing in {path_val}"
-                )
-            if exp_col is None and len(cols) > 1 and iid not in cols:
-                raise GatewayValidationError(
-                    f"predefined_interfaces.{iid}: multi-column CSV requires "
-                    f"explicit column or column {iid!r}"
-                )
-
-    econ = doc.get("economics") or {}
-    if econ:
-        tariffs = econ.get("energy_tariffs") or {}
-        for iid, entry in tariffs.items():
-            pricing = entry.get("pricing") or {}
-            pkind = pricing.get("kind")
-            if pkind == "time_series":
-                path_val = str(pricing["path"])
-                if not bundled_files or path_val not in bundled_files:
-                    raise GatewayValidationError(
-                        f"economics.energy_tariffs.{iid}.pricing.path={path_val!r} missing"
-                    )
-                res, _u, count = _validate_price_series_csv(bundled_files[path_val], label=path_val)
-                day = _DAY_POINTS[res]
-                if count not in (day, day * 7, day * 365):
-                    raise GatewayValidationError(f"{path_val}: invalid repeat cycle length {count}")
-            elif pkind == "monthly_daily":
-                for mk, msrc in (pricing.get("months") or {}).items():
-                    path_val = str(msrc["path"])
-                    if not bundled_files or path_val not in bundled_files:
-                        raise GatewayValidationError(
-                            f"economics.energy_tariffs.{iid}.pricing.months.{mk}.path={path_val!r} missing"
-                        )
-                    res, _u, count = _validate_price_series_csv(bundled_files[path_val], label=path_val)
-                    if count != _DAY_POINTS[res]:
-                        raise GatewayValidationError(
-                            f"{path_val}: monthly_daily requires {_DAY_POINTS[res]} rows"
-                        )
-
+def _validate_bundled_csv_preflight(bundled_files: Mapping[str, bytes] | None) -> None:
+    """Format-only preflight on bundled `data/*.csv` schema headers."""
     for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
-        marker = _read_csv_schema_marker(raw_bytes)
-        if marker == "ies.device-data":
-            _validate_device_data_csv(raw_bytes, label=rel_path)
-        elif marker == "ies.price-series":
-            res, _u, count = _validate_price_series_csv(raw_bytes, label=rel_path)
-            day = _DAY_POINTS[res]
-            if count not in (day, day * 7, day * 365):
-                raise GatewayValidationError(f"{rel_path}: seed price length {count} not in repeat cycle")
-        else:
-            raise GatewayValidationError(
-                f"{rel_path}: unrecognized CSV schema (expected ies.device-data or ies.price-series)"
-            )
+        try:
+            fmt.check_bundled_csv_schema_header(raw_bytes, label=rel_path)
+        except fmt.PublicFormatError as exc:
+            raise GatewayValidationError(str(exc)) from exc
 
 
 def validate_device_model_mapping(
@@ -684,7 +294,7 @@ def validate_device_model_mapping(
         kind="device_model",
         allow_user_namespace=allow_user_namespace,
     )
-    _validate_device_bundled_refs(doc, bundled_files=bundled_files)
+    _validate_bundled_csv_preflight(bundled_files)
     return doc
 
 
@@ -692,8 +302,14 @@ def validate_device_zip_preflight(
     zip_path: Path,
     *,
     allow_user_namespace: bool = False,
+    max_expanded_bytes: int | None = None,
 ) -> GatewayDevicePackage:
-    """Read-only preflight validation of a submitted `*.device.zip` archive."""
+    """Read-only single-pass preflight validation of a submitted `*.device.zip` archive."""
+    expanded_limit = (
+        MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+        if max_expanded_bytes is None
+        else min(max_expanded_bytes, MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES)
+    )
     try:
         zf = zipfile.ZipFile(zip_path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
@@ -701,17 +317,35 @@ def validate_device_zip_preflight(
 
     entries: dict[str, bytes] = {}
     with zf:
-        infos = [info for info in zf.infolist() if not info.is_dir()]
-        if len(infos) > _MAX_ZIP_ENTRIES:
+        all_infos = zf.infolist()
+        file_infos = [info for info in all_infos if not info.is_dir()]
+        if len(file_infos) > _MAX_ZIP_ENTRIES:
             raise GatewayValidationError(f"Device ZIP exceeds max entry count ({_MAX_ZIP_ENTRIES})")
-        for info in infos:
+        total_uncompressed = 0
+        for info in all_infos:
+            name = info.filename
+            if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                raise GatewayValidationError(f"Unsafe path in ZIP archive: {name!r}")
+            if info.file_size < 0:
+                raise GatewayValidationError(f"Negative ZIP entry size: {name!r}")
+            if info.is_dir():
+                continue
+            if info.file_size > expanded_limit:
+                raise GatewayPayloadTooLargeError(
+                    f"ZIP entry {name!r} expanded size exceeds limit ({expanded_limit})"
+                )
+            total_uncompressed += info.file_size
+            if total_uncompressed > expanded_limit:
+                raise GatewayPayloadTooLargeError(
+                    f"ZIP total uncompressed size exceeds limit ({expanded_limit})"
+                )
             mode = (info.external_attr >> 16) & 0o170000
             if mode == stat.S_IFLNK:
-                raise GatewayValidationError(f"Symlink forbidden in device ZIP: {info.filename!r}")
-            clean_rel = _check_archive_entry_name(info.filename)
+                raise GatewayValidationError(f"Symlink forbidden in device ZIP: {name!r}")
+            clean_rel = _check_archive_entry_name(name)
             if clean_rel in entries:
                 raise GatewayValidationError(f"Duplicate entry in device ZIP: {clean_rel!r}")
-            entries[clean_rel] = zf.read(info.filename)
+            entries[clean_rel] = zf.read(name)
 
     device_yamls = [name for name in entries if "/" not in name and name.endswith(".device.yaml")]
     if len(device_yamls) != 1:
@@ -809,38 +443,58 @@ def validate_device_zip_preflight(
 
 
 def _check_archive_entry_name(rel_posix: str) -> str:
-    if (
-        not rel_posix
-        or rel_posix.startswith("/")
-        or "\\" in rel_posix
-        or _DRIVE_PREFIX_RE.match(rel_posix)
-    ):
-        raise GatewayValidationError(f"Unsafe path in plugin package: {rel_posix!r}")
-    raw_parts = rel_posix.split("/")
-    if "" in raw_parts or ".." in raw_parts:
-        raise GatewayValidationError(f"Unsafe path in plugin package: {rel_posix!r}")
-    parts = [part for part in raw_parts if part != "."]
-    if not parts:
-        raise GatewayValidationError(f"Empty path segment in plugin package: {rel_posix!r}")
-    if parts[-1].lower() in _FORBIDDEN_FILENAMES:
-        raise GatewayValidationError(f"Forbidden build file in plugin package: {rel_posix!r}")
-    return "/".join(parts)
+    if _DRIVE_PREFIX_RE.match(rel_posix):
+        raise GatewayValidationError(f"Unsafe archive entry path: {rel_posix!r}")
+    try:
+        return fmt.check_archive_entry_name(rel_posix)
+    except fmt.PublicFormatError as exc:
+        raise GatewayValidationError(str(exc)) from exc
 
 
-def validate_plugin_zip_preflight(zip_path: Path) -> tuple[GatewayPluginManifest, bytes | None]:
-    """Read-only preflight validation of a submitted `*.algorithm.zip` archive without code execution."""
+def validate_plugin_zip_preflight(
+    zip_path: Path,
+    *,
+    max_expanded_bytes: int | None = None,
+) -> tuple[GatewayPluginManifest, bytes | None]:
+    """Read-only single-pass preflight validation of a submitted `*.algorithm.zip` archive."""
+    expanded_limit = (
+        MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+        if max_expanded_bytes is None
+        else min(max_expanded_bytes, MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES)
+    )
     try:
         zf = zipfile.ZipFile(zip_path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
         raise GatewayValidationError(f"Invalid plugin ZIP archive: {exc}") from exc
 
     with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_PLUGIN_ZIP_ENTRIES:
+            raise GatewayValidationError(
+                f"Plugin ZIP exceeds max entry count ({MAX_PLUGIN_ZIP_ENTRIES}): {len(infos)}"
+            )
         file_entries: set[str] = set()
         dir_prefixes: set[str] = set()
-        for info in zf.infolist():
-            if info.is_dir() and info.filename.rstrip("/") in {"", "."}:
+        total_uncompressed = 0
+        for info in infos:
+            name = info.filename
+            if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                raise GatewayValidationError(f"Unsafe path in ZIP archive: {name!r}")
+            if info.file_size < 0:
+                raise GatewayValidationError(f"Negative ZIP entry size: {name!r}")
+            if not info.is_dir():
+                if info.file_size > expanded_limit:
+                    raise GatewayPayloadTooLargeError(
+                        f"ZIP entry {name!r} expanded size exceeds limit ({expanded_limit})"
+                    )
+                total_uncompressed += info.file_size
+                if total_uncompressed > expanded_limit:
+                    raise GatewayPayloadTooLargeError(
+                        f"Plugin ZIP exceeds max uncompressed size ({expanded_limit} bytes)"
+                    )
+            if info.is_dir() and name.rstrip("/") in {"", "."}:
                 continue
-            clean_rel = _check_archive_entry_name(info.filename.rstrip("/"))
+            clean_rel = _check_archive_entry_name(name.rstrip("/"))
             if info.is_dir():
                 dir_prefixes.add(clean_rel)
             else:
@@ -1090,7 +744,4 @@ def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any]
 
 
 def submission_version_label(submission: Mapping[str, Any]) -> str:
-    """Return canonical version directory label (`r<N>` for device_model, `<semver>` for plugins)."""
-    if submission.get("kind") == "device_model":
-        return f"r{submission['revision']}"
-    return str(submission["version"])
+    return fmt.submission_version_label(submission)

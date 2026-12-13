@@ -1,10 +1,10 @@
-# HiGHS MILP Bundle Generator (`ies.generator.highs_milp@1.3.0`)
+# HiGHS MILP Bundle Generator (`ies.generator.highs_milp@1.3.1`)
 
 ![Overview Diagram](assets/overview.svg)
 
 ## Overview
 
-Official deterministic MILP/LP bundle generator (v1.3.0) compiling v1.9.0 self-contained device prototypes, device-cohesive economics, regional effective tax rules, and physical network equations into `ies.solver-bundle.mps@1.0.0` with exact provenance.
+Official deterministic MILP/LP bundle generator (v1.3.1) compiling v1.9.0 self-contained device prototypes, device-cohesive economics, regional effective tax rules, and physical network equations into `ies.solver-bundle.mps@1.0.0` with exact provenance.
 
 ## Stage Contracts
 

@@ -13,7 +13,7 @@ Device Data CSV supplies device-agnostic time-series inputs with an explicit sam
 # source_mode: data_repeat
 # resolution: 1h
 # unit.solar_irradiance: W/m2
-# unit.ambient_temp: degC
+# unit.ambient_temp: °C
 step,solar_irradiance,ambient_temp
 0,0.0,8.4
 1,0.0,7.9
@@ -33,7 +33,7 @@ From top to bottom, the file contains `# `-prefixed metadata lines (each key at 
 | `dataset_id` | Yes | Stable dataset identifier |
 | `source_mode` | Yes | Source mode: `data_repeat`, `data_full`, or `data_predict` (`constant` supplies scalar values directly in the node binding with no CSV) |
 | `resolution` | Yes | Sampling interval (`15min`, `30min`, or `1h`); MUST match `project_baseline.resolution` when bound in a project |
-| `unit.<column>` | Yes | Explicit unit for each data column `<column>` (from the common unit vocabulary); MUST be dimensionally compatible with the target `predefined` port `unit` |
+| `unit.<column>` | Yes | Explicit **pure unit string** for each data column `<column>` (follows the public device-model unit grammar: 1–64 chars, no parentheses or numeric prefixes, `°C`/`F` standalone only, use `K` in temperature-difference compounds); MUST be dimensionally compatible with the target `predefined` port `unit` |
 | `prepared` | No | Optional; `true` identifies a prepared step sequence and requires `point_count` |
 | `point_count` | Conditional | Required when `prepared: true`; MUST equal the actual number of data rows |
 

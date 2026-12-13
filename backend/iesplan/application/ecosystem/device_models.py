@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
 
+from contracts import public_format
 from sqlalchemy.orm import Session
 
 from iesplan import __version__
@@ -48,7 +49,7 @@ from iesplan.identity.contracts import UserRecord
 from iesplan.storage import attach, detach, find_refs_by_owner, get_object, put_object
 
 MAX_DEVICE_YAML_BYTES = 2 * 1024 * 1024
-MAX_DEVICE_PACKAGE_BYTES = 16 * 1024 * 1024
+MAX_DEVICE_PACKAGE_BYTES = public_format.MAX_DEVICE_ZIP_COMPRESSED_BYTES
 _DOC_KEYS = frozenset({"readme_en", "readme_zh", "changelog_en", "changelog_zh"})
 _DOC_FILENAME_TO_KEY = {
     "README.md": "readme_en",

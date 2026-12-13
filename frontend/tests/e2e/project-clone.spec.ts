@@ -3,6 +3,7 @@
 // 克隆项目工作状态独立可编辑（修改克隆项目计算配置不影响原项目）、
 // 工作台顶栏克隆并直达新项目。
 
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { cloneAndConfigureDevices } from './setup/devices'
@@ -48,7 +49,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         predictions: [],
-        generator: 'ies.generator.highs_milp@1.3.0',
+        generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
         evaluators: [],

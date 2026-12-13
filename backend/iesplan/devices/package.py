@@ -13,6 +13,8 @@ from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
+from contracts import public_format
+
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import dump as yaml_dump
@@ -20,10 +22,10 @@ from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.contracts2 import DeviceModelDocument, thaw_json, to_dict
 from iesplan.devices.parser2 import parse_device_model_v2
 
-MAX_ZIP_ENTRIES = 200
-MAX_ZIP_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
-MAX_MEDIA_FILES = 10
-MAX_MEDIA_FILE_BYTES = 1024 * 1024
+MAX_ZIP_ENTRIES = public_format.MAX_DEVICE_ZIP_ENTRIES
+MAX_ZIP_UNCOMPRESSED_BYTES = public_format.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_MEDIA_FILES = public_format.MAX_ARTIFACT_MEDIA_FILES
+MAX_MEDIA_FILE_BYTES = public_format.MAX_ARTIFACT_MEDIA_FILE_BYTES
 _FIXED_ZIP_DT = (1980, 1, 1, 0, 0, 0)
 
 _ALLOWLIST_DOC_NAMES = frozenset(

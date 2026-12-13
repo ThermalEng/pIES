@@ -19,8 +19,8 @@ from typing import Any
 
 from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
-    MAX_DEVICE_PACKAGE_BYTES,
     MAX_DEVICE_PACKAGE_ENTRIES,
+    MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES,
     OPTIONAL_DOC_FILENAMES,
     PLUGIN_KINDS,
     MarketError,
@@ -30,6 +30,7 @@ from pies_market._contracts import (
     load_plugin_manifest,
     load_safe_yaml,
     normalize_email,
+    package_market_artifact,
     parse_artifact_id,
     parse_semver,
     read_json_file,
@@ -37,6 +38,7 @@ from pies_market._contracts import (
     validate_plugin_package,
     validate_publishers_registry,
     validate_stage_outputs,
+    validate_version_constraint_syntax,
 )
 from pies_market.device_validate import build_device_summary, validate_device_model_file
 from pies_market.official_suite import assemble_official_plugin, has_official_inject
@@ -58,7 +60,6 @@ _META_COMMON_KEYS = frozenset(
         "delisted",
     }
 )
-_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _DEFAULT_DOCKER_SELFTEST_IMAGE = "pies-plugin-base:latest"
 _MAX_SELFTEST_CPU = 4
 _MAX_SELFTEST_MEMORY_MB = 2048
@@ -110,13 +111,10 @@ def _validate_compatibility(compat: object) -> dict[str, str]:
     for key, expr in compat.items():
         if not isinstance(expr, str) or not expr.strip():
             raise MarketValidationError(f"meta.yaml compatibility.{key} must be a non-empty string")
-        for clause in (part.strip() for part in expr.split(",")):
-            match = _COMPAT_CLAUSE_RE.fullmatch(clause)
-            if not match:
-                raise MarketValidationError(
-                    f"Invalid compatibility.{key} constraint: {expr!r}"
-                )
-            parse_semver(match.group(2))
+        try:
+            validate_version_constraint_syntax(expr, target_name=str(key))
+        except MarketError as exc:
+            raise MarketValidationError(f"Invalid compatibility.{key} constraint: {exc}") from exc
         out[str(key)] = expr
     return out
 
@@ -874,10 +872,10 @@ def scan_and_validate_artifacts(
                                     f"({MAX_DEVICE_PACKAGE_ENTRIES})"
                                 )
                             dev_total_bytes += fp.stat().st_size
-                            if dev_total_bytes > MAX_DEVICE_PACKAGE_BYTES:
+                            if dev_total_bytes > MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES:
                                 raise MarketValidationError(
                                     f"Device directory {ver_dir} exceeds max uncompressed size "
-                                    f"({MAX_DEVICE_PACKAGE_BYTES} bytes)"
+                                    f"({MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES} bytes)"
                                 )
                     bundled_data = collect_dir_data_files(ver_dir)
                     device_doc = validate_device_model_file(
@@ -1042,6 +1040,34 @@ def check_market_pr(
         publishers_doc=publishers_doc,
         active_required_artifact_dirs=active_required_dirs,
     )
+
+    with tempfile.TemporaryDirectory(prefix="pies-mkt-pr-pack-") as tmp_delivery:
+        delivery_root = Path(tmp_delivery)
+        for entry in entries:
+            if entry.delisted:
+                continue
+            if entry.kind == "device_model" or entry.source_path.is_dir():
+                out_name = (
+                    f"{entry.id}-r{entry.revision}.device.zip"
+                    if entry.kind == "device_model"
+                    else f"{entry.id}-{entry.version}.algorithm.zip"
+                )
+                assemble_fn = (
+                    (lambda adir, dest: assemble_official_plugin(adir, dest, market_root=root))
+                    if entry.kind != "device_model" and has_official_inject(entry.artifact_dir)
+                    else None
+                )
+                try:
+                    package_market_artifact(
+                        kind=entry.kind,
+                        artifact_id=entry.id,
+                        artifact_dir=entry.artifact_dir,
+                        source_path=entry.source_path,
+                        output_path=delivery_root / out_name,
+                        assemble_official_fn=assemble_fn,
+                    )
+                except MarketError as exc:
+                    raise MarketValidationError(str(exc)) from exc
 
     resolved_image = docker_image or _default_docker_image()
     docker_tests_run = 0

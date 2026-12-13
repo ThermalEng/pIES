@@ -76,7 +76,7 @@ def _valid_13_config(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.3.0",
+        "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [{"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}}],

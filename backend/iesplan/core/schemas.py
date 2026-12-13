@@ -9,36 +9,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from contracts import SCHEMAS_DIR
+
 _SUMMARY_LINK_RE = re.compile(r"^\s*-\s*\[([^\]]+)\]\(([^)]+\.md)\)\s*$")
 _ALLOWED_MANUAL_LOCALES = frozenset({"zh-CN", "en-US"})
 
 
-def contracts_schemas_dir() -> Path:
-    """Locate the single-source `contracts/schemas/` directory."""
-    candidates: list[Path] = []
-    if env_dir := os.environ.get("IESPLAN_CONTRACTS_SCHEMA_DIR"):
-        candidates.append(Path(env_dir))
-    if repo_root := os.environ.get("PIES_REPO_ROOT"):
-        candidates.append(Path(repo_root) / "contracts" / "schemas")
-    here = Path(__file__).resolve()
-    # Installed in container: /app/contracts/schemas
-    # Source checkout: <repo_root>/contracts/schemas (parents[3] from backend/iesplan/core/schemas.py)
-    for parent in here.parents:
-        candidate = parent / "contracts" / "schemas"
-        if candidate not in candidates:
-            candidates.append(candidate)
-    candidates.append(Path("/app/contracts/schemas"))
-    for path in candidates:
-        if path.is_dir():
-            return path
-    raise FileNotFoundError(
-        "Unable to locate single-source contracts/schemas directory "
-        f"(checked: {[str(p) for p in candidates]})"
-    )
-
-
 def contract_schema_path(filename: str) -> Path:
-    path = contracts_schemas_dir() / filename
+    path = SCHEMAS_DIR / filename
     if not path.is_file():
         raise FileNotFoundError(f"Contract schema missing: {path}")
     return path
@@ -56,7 +34,7 @@ def load_platform_semantics() -> dict[str, Any]:
 
 def list_contract_schemas() -> list[str]:
     """List sorted public contract JSON filenames under `contracts/schemas/`."""
-    return sorted(p.name for p in contracts_schemas_dir().glob("*.json") if p.is_file())
+    return sorted(p.name for p in SCHEMAS_DIR.glob("*.json") if p.is_file())
 
 
 def manual_docs_dir() -> Path | None:

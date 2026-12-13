@@ -2291,10 +2291,16 @@ def _merge_dict_patch(base: Mapping[str, object], patch: Mapping[str, object]) -
     for key, val in patch.items():
         if isinstance(val, Mapping) and isinstance(merged.get(key), Mapping):
             # Money 原子 / TimePoint / AmountReference 整块替换，不做半截字典拼接
-            if {"value", "unit"} <= set(val) or "kind" in val:
+            base_val = merged[key]
+            assert isinstance(base_val, Mapping)
+            if (
+                {"value", "unit"} <= set(base_val)
+                or {"value", "unit"} <= set(val)
+                or "kind" in val
+            ):
                 merged[key] = _thaw(val)
             else:
-                merged[key] = _merge_dict_patch(merged[key], val)  # type: ignore[arg-type]
+                merged[key] = _merge_dict_patch(base_val, val)
         else:
             merged[key] = _thaw(val)
     return merged

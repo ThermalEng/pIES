@@ -7,6 +7,14 @@ Standalone static public market for pIES device models (`ies.device-model@1.0.0`
 - **Read-only PR validation (`pies_market.check_pr`)**: validates `publishers.yaml`, artifact ownership, device YAML schemas, plugin packages (`require_market_fields=True`), and optional `--network=none --read-only` Docker container self-tests against `pies-plugin-base:latest`.
 - **Deterministic static release (`pies_market.build_index`)**: builds `dist/index.json` (`ies.market-index@1.0.0`), deterministic packages under `dist/artifacts/`, and copies the zero-build static browse/download portal `site/` into `dist/`.
 
+## Contract source and builds
+
+The backend image and local Market tests import [the shared package](../contracts/README.md)
+from this checkout. Run `bash .github/ci/test-market.sh` from the pIES root.
+The standalone Market selects the same package by commit in `contracts.ref`.
+Its [PR and Pages workflows](https://github.com/ThermalEng/pIES-Market/tree/main/.github/workflows)
+are maintained in the standalone repository.
+
 ## Official Reference Catalog (`artifacts/ies/`)
 
 ### Device Models (`ies.device-model@1.0.0`, `revision: 3`)

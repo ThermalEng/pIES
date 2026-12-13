@@ -1409,15 +1409,25 @@ def test_zip_entries_and_zipslip(tmp_path: Path) -> None:
             readme_extra="\nContact: support@acme.org\n",
         )
         with zipfile.ZipFile(plugin_zip, "a") as zf:
-            for idx in range(260):
-                zf.writestr(f"assets/item_{idx:03d}.txt", b"ok")
-        r_ok = client.post(
-            "/v1/submissions",
-            headers={"Authorization": f"Bearer {owner_token}"},
-            data={"kind": "evaluator"},
-            files={"file": ("acme.evaluator.extok-1.0.0.algorithm.zip", plugin_zip.read_bytes())},
-        )
+            # 插件限额包含显式目录项。用非媒体文件隔离 assets 数量限制。
+            for idx in range(1000 - len(zf.infolist())):
+                zf.writestr(f"tables/item_{idx:03d}.txt", b"ok")
+
+        def submit_plugin():
+            return client.post(
+                "/v1/submissions",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                data={"kind": "evaluator"},
+                files={"file": ("acme.evaluator.extok-1.0.0.algorithm.zip", plugin_zip.read_bytes())},
+            )
+
+        r_ok = submit_plugin()
         assert r_ok.status_code == 201, r_ok.text
+        with zipfile.ZipFile(plugin_zip, "a") as zf:
+            zf.writestr("tables/", b"")
+        over = submit_plugin()
+        assert over.status_code == 422, over.text
+        assert "1001" in over.json()["detail"] and "1000" in over.json()["detail"]
 
         zipslip = tmp_path / "zipslip.algorithm.zip"
         with zipfile.ZipFile(zipslip, "w") as zf:
@@ -1719,17 +1729,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                         _sample_device_zip(
                             "acme.device.legcsv",
                             extra_files={
-                                "data/legacy.data.csv": (
-                                    b"# schema: ies.device-data\n"
-                                    b"# schema_version: 1.0.0\n"
-                                    b"# dataset_id: leg\n"
-                                    b"# device_id: acme.device.legcsv\n"
-                                    b"# source_mode: data_repeat\n"
-                                    b"# resolution: 1h\n"
-                                    b"# unit.power: kW\n"
-                                    b"step,power\n"
-                                    + b"".join(f"{i},1.0\n".encode() for i in range(24))
-                                )
+                                "data/invalid_utf8.data.csv": b"\xff\xfeinvalid-utf8-csv\n",
                             },
                         ),
                     )
@@ -1912,3 +1912,56 @@ def test_zero_iesplan_and_database_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 root = node.module.split(".", 1)[0]
                 assert root not in _FORBIDDEN_MODULE_PREFIXES, f"{py_file} imports {node.module}"
+
+
+def test_gateway_preflight_checks_bundled_csv_schema_header(tmp_path: Path) -> None:
+    """Gateway preflight enforces minimal `# schema:` / `# schema_version:` headers on bundled CSVs."""
+    import io
+
+    from pies_market_gateway.contracts import GatewayValidationError, validate_device_zip_preflight
+
+    def _build_zip(csv_bytes: bytes, name: str) -> Path:
+        zip_path = tmp_path / name
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            with zipfile.ZipFile(io.BytesIO(_sample_device_zip()), "r") as base:
+                for info in base.infolist():
+                    zf.writestr(info, base.read(info.filename))
+            zf.writestr("data/sample.csv", csv_bytes)
+        return zip_path
+
+    # Missing `# schema:` header must fail fast at Gateway preflight
+    missing_header_zip = _build_zip(b"step,value\n0,1.0\n", "missing_schema.device.zip")
+    with pytest.raises(GatewayValidationError, match="schema"):
+        validate_device_zip_preflight(missing_header_zip)
+
+    # Unsupported CSV schema must be rejected
+    bad_schema_zip = _build_zip(
+        b"# schema: ies.unknown\n# schema_version: 1.0.0\nstep,value\n0,1.0\n",
+        "bad_schema.device.zip",
+    )
+    with pytest.raises(GatewayValidationError, match="unsupported bundled CSV schema"):
+        validate_device_zip_preflight(bad_schema_zip)
+
+    # UTF-8 BOM on ies.device-data must be rejected
+    bom_zip = _build_zip(
+        b"\xef\xbb\xbf# schema: ies.device-data\n# schema_version: 1.0.0\nstep,p\n0,1.0\n",
+        "bom.device.zip",
+    )
+    with pytest.raises(GatewayValidationError, match="BOM"):
+        validate_device_zip_preflight(bom_zip)
+
+    # Valid ies.device-data@1.0.0 and ies.price-series@1.0.0 headers pass Gateway preflight
+    valid_dev_zip = _build_zip(
+        b"# schema: ies.device-data\n# schema_version: 1.0.0\nstep,p\n0,1.0\n",
+        "valid_dev.device.zip",
+    )
+    assert "data/sample.csv" in validate_device_zip_preflight(valid_dev_zip).bundled_data
+
+    valid_price_zip = _build_zip(
+        (
+            b"# schema: ies.price-series\n# schema_version: 1.0.0\n"
+            b"# resolution: 1h\n# unit: CNY/kWh\nstep,price\n0,0.5\n"
+        ),
+        "valid_price.device.zip",
+    )
+    assert "data/sample.csv" in validate_device_zip_preflight(valid_price_zip).bundled_data

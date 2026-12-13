@@ -42,7 +42,7 @@ atexit.register(lambda: shutil.rmtree(_ASSEMBLE_TMP, ignore_errors=True))
 OFFICIAL_PLUGIN_DIRS: dict[str, Path] = {}
 for _name, _rel in (
     ("predictor_naive", "artifacts/ies/ies.predictor.naive/1.0.0"),
-    ("generator_highs_milp", "artifacts/ies/ies.generator.highs_milp/1.3.0"),
+    ("generator_highs_milp", "artifacts/ies/ies.generator.highs_milp/1.3.1"),
     ("solver_highs", "artifacts/ies/ies.solver.highs/1.16.1"),
     ("evaluator_finance", "artifacts/ies/ies.evaluator.finance/1.2.0"),
 ):

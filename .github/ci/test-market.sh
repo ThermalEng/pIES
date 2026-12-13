@@ -17,7 +17,7 @@ fi
 docker run --rm \
   -v "$(command -v docker):/usr/local/bin/docker:ro" \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -v "$PWD/contracts:/src/contracts:ro" \
+  -v "$PWD/contracts:/src/contracts:ro" -e PYTHONPATH=/src \
   -v "$PWD/market:/src/market:ro" \
   -v "$MKT_WORK:/mkt-work" \
   -v "$MKT_DIST:/dist" \
@@ -26,7 +26,7 @@ docker run --rm \
   -e PIES_TEST_HOST_ROOT="$MKT_WORK" \
   -e PIES_RUN_DOCKER_TESTS=1 \
   python:3.12-slim \
-  sh -ec 'apt-get update -qq && apt-get install -qy --no-install-recommends git && cp -a /src/contracts /tmp/contracts && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e ".[dev]" && ruff check . && pytest -vv -ra --ignore=tests/official_suite tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
+  sh -ec 'apt-get update -qq && apt-get install -qy --no-install-recommends git && cp -a /src/market /tmp/market && cd /tmp/market && pip install --no-cache-dir -e ".[dev]" && ruff check . && pytest -vv -ra --ignore=tests/official_suite tests && python -m pies_market.build_index --market-root /tmp/market --out-dir /dist --json'
 docker run --rm \
   --ipc=host \
   -v "$PWD/market:/src/market:ro" \

@@ -20,14 +20,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from contracts import public_format
+
 from iesplan.core.diagnostics import Diagnostic, make_diag
 from iesplan.core.econ_units import convert_value_to_unit
 from iesplan.core.timeaxis import RESOLUTIONS
-from iesplan.core.units import is_known_unit, units_compatible
+from iesplan.core.units import units_compatible
 from iesplan.devices.contracts2 import DeviceModelDocument
 
 SCHEMA_ID = "ies.device-data"
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = public_format.BUNDLED_CSV_SCHEMAS[SCHEMA_ID]
 STEP_COL = "step"
 SOURCE_MODES = ("constant", "data_repeat", "data_full", "data_predict")
 RESOLUTION_VALUES = tuple(RESOLUTIONS)
@@ -340,12 +342,15 @@ def parse_data_file_v2(data: bytes) -> tuple[ParsedDataFile2 | None, list[Diagno
                 field_name=col,
             ))
         u = meta.units.get(col)
-        if u is not None and not is_known_unit(u.strip()):
-            diags.append(_diag(
-                "DATA-COL-006",
-                {"column": col, "actual": u, "expected": "有效已知单位"},
-                field_name=col,
-            ))
+        if u is not None:
+            try:
+                public_format.parse_public_unit_tokens(u.strip())
+            except public_format.PublicFormatError:
+                diags.append(_diag(
+                    "DATA-COL-006",
+                    {"column": col, "actual": u, "expected": "有效已知单位"},
+                    field_name=col,
+                ))
     for extra_col in sorted(set(meta.units) - set(data_cols)):
         diags.append(_diag(
             "DATA-META-002",

@@ -1,4 +1,4 @@
-"""Official GeneratorProvider: ``ies.generator.highs_milp@1.3.0`` (1.9.0 zero-SDK).
+"""Official GeneratorProvider: ``ies.generator.highs_milp@1.3.1`` (1.9.0 zero-SDK).
 
 Consumes normalized flat `/work/in/request.json` + flat numeric `series/*.csv`
 prepared by `backend/iesplan/computation/stage_inputs.py` and emits a complete
@@ -37,7 +37,7 @@ from .presolve import AffineSubstitutions
 from .project import build_project_model_package_from_normalized
 
 GENERATOR_ID = "ies.generator.highs_milp"
-GENERATOR_VERSION = "1.3.0"
+GENERATOR_VERSION = "1.3.1"
 GENERATOR_REF = f"{GENERATOR_ID}@{GENERATOR_VERSION}"
 SOLVER_REF = "ies.solver.highs@1.16.1"
 EXECUTOR_REF = "ies.executor.container@1.0.0"
@@ -546,7 +546,7 @@ def generate_highs_bundle_from_normalized(
     bundle_contract: str = SOLVER_BUNDLE_MPS_CONTRACT,
     stop: StopProbe | None = None,
 ) -> SolverBundle:
-    """Compile normalized flat stage input into a 1.3.0 ``SolverBundle``."""
+    """Compile normalized flat stage input into a 1.3.1 ``SolverBundle``."""
     doc, _ = load_artifact_doc_and_receipt(stage_input["artifact"])
     _check_tariffs(doc)
     _check_stop(stop)

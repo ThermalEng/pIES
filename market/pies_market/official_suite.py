@@ -29,6 +29,7 @@ from pies_market._contracts import (
     default_media_caption,
     pack_device_package,
     pack_plugin_package,
+    parse_semver,
     validate_plugin_package,
     write_json_file,
 )
@@ -244,12 +245,14 @@ def build_official_suite_bundle(
         if not id_dir.is_dir():
             raise MarketValidationError(f"Official suite artifact not found: {stable_id!r}")
         ver_dirs = sorted(p for p in id_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
-        if len(ver_dirs) != 1:
-            raise MarketValidationError(
-                f"Official suite artifact {stable_id!r} must have exactly 1 release dir, "
-                f"found {len(ver_dirs)}"
-            )
-        ver_dir = ver_dirs[0]
+        if not ver_dirs:
+            raise MarketValidationError(f"Official suite artifact {stable_id!r} has no release dir")
+        def _release_sort_key(p: Path) -> tuple[int, tuple[int, ...]]:
+            name = p.name
+            if name.startswith("r") and name[1:].isdigit():
+                return (0, (int(name[1:]),))
+            return (1, parse_semver(name))
+        ver_dir = max(ver_dirs, key=_release_sort_key)
         meta = load_strict_yaml(ver_dir / "meta.yaml", label=f"{stable_id}/meta.yaml")
         kind = str(meta["kind"])
 

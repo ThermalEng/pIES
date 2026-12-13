@@ -1,5 +1,6 @@
 // Basic user operations, not financial acceptance or visual snapshots.
 // Account setup alone uses API; all tested edits and navigation use real UI.
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer } from './setup/api'
@@ -25,7 +26,7 @@ test('calculation settings survive save and browser reload @basic', async ({ bro
     .getByText('计算配置', { exact: true }).click()
   await expect(page.locator('#calc-mode')).toBeEditable()
   await page.locator('#calc-mode').fill('planning')
-  await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.3.0')
+  await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
   await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill('43200')
@@ -39,7 +40,7 @@ test('calculation settings survive save and browser reload @basic', async ({ bro
   expect((await saved).ok()).toBe(true)
   await page.reload()
   await expect(page.locator('#calc-mode')).toHaveValue('planning')
-  await expect(page.locator('#calc-catalog-generator')).toHaveValue('ies.generator.highs_milp@1.3.0')
+  await expect(page.locator('#calc-catalog-generator')).toHaveValue(OFFICIAL_GENERATOR)
   await expect(page.locator('#calc-catalog-solver')).toHaveValue('ies.solver.highs@1.16.1')
   await expect(page.locator('#calc-precision')).toHaveValue('medium')
   await expect(page.locator('#calc-time-limit')).toHaveValue('43200')

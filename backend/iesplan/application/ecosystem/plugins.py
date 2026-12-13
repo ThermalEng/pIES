@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
+from contracts import public_format
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
@@ -61,10 +62,10 @@ from iesplan.storage import attach, detach, find_refs_by_owner, get_object, put_
 logger = logging.getLogger(__name__)
 
 PLUGIN_ARCHIVE_MEDIA_TYPE = "application/zip"
-_MAX_ZIP_BYTES = 50 * 1024 * 1024
+_MAX_ZIP_BYTES = public_format.MAX_PLUGIN_ZIP_COMPRESSED_BYTES
 MAX_PLUGIN_ZIP_BYTES = _MAX_ZIP_BYTES
-_MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
-_MAX_ZIP_ENTRIES = 1000
+_MAX_UNZIPPED_BYTES = public_format.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+_MAX_ZIP_ENTRIES = public_format.MAX_PLUGIN_ZIP_ENTRIES
 _FIXED_ZIP_DATE_TIME = (2020, 1, 1, 0, 0, 0)
 _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")

@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import shutil
 import sys
-import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,8 +17,7 @@ from pies_market._contracts import (
     MARKET_INDEX_VERSION,
     MarketError,
     default_media_caption,
-    pack_device_package,
-    pack_plugin_package,
+    package_market_artifact,
     validate_doc_bytes,
     validate_media_entry,
     write_json_file,
@@ -147,9 +144,11 @@ def build_market_index(
             assert entry.revision is not None
             rel_pkg = f"artifacts/{entry.id}-r{entry.revision}.device.zip"
             dest_pkg = output_root / rel_pkg
-            packed = pack_device_package(
-                entry.artifact_dir,
-                device_id=entry.id,
+            packed = package_market_artifact(
+                kind=entry.kind,
+                artifact_id=entry.id,
+                artifact_dir=entry.artifact_dir,
+                source_path=entry.source_path,
                 output_path=dest_pkg,
             )
 
@@ -181,32 +180,21 @@ def build_market_index(
             assert entry.version is not None
             rel_pkg = f"artifacts/{entry.id}-{entry.version}.algorithm.zip"
             dest_pkg = output_root / rel_pkg
-            if entry.source_path.is_dir():
-                if has_official_inject(entry.artifact_dir):
-                    with tempfile.TemporaryDirectory(prefix="pies-mkt-pack-") as tmp_pack:
-                        assembled = assemble_official_plugin(
-                            entry.artifact_dir, Path(tmp_pack) / "plugin", market_root=root
-                        )
-                        packed = pack_plugin_package(
-                            assembled,
-                            output_path=dest_pkg,
-                            run_validate=False,
-                            require_market_fields=True,
-                        )
-                else:
-                    packed = pack_plugin_package(
-                        entry.source_path,
-                        output_path=dest_pkg,
-                        run_validate=False,
-                        require_market_fields=True,
-                    )
-                digest = packed["sha256"]
-                size_bytes = packed["size_bytes"]
-            else:
-                raw_bytes = entry.source_path.read_bytes()
-                dest_pkg.write_bytes(raw_bytes)
-                digest = hashlib.sha256(raw_bytes).hexdigest()
-                size_bytes = len(raw_bytes)
+            assemble_fn = (
+                (lambda adir, dest: assemble_official_plugin(adir, dest, market_root=root))
+                if entry.source_path.is_dir() and has_official_inject(entry.artifact_dir)
+                else None
+            )
+            packed = package_market_artifact(
+                kind=entry.kind,
+                artifact_id=entry.id,
+                artifact_dir=entry.artifact_dir,
+                source_path=entry.source_path,
+                output_path=dest_pkg,
+                assemble_official_fn=assemble_fn,
+            )
+            digest = packed["sha256"]
+            size_bytes = packed["size_bytes"]
 
             item = {
                 "id": entry.id,

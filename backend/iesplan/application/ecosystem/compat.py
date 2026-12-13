@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import re
+from contracts import public_format
 
 from iesplan.ecosystem import EcosystemValidationError
 
-_SEMVER_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
-_COMPAT_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*([0-9]+\.[0-9]+\.[0-9]+)$")
-
 
 def _parse_semver_triplet(version: str) -> tuple[int, int, int]:
-    match = _SEMVER_RE.fullmatch(version.strip()) if isinstance(version, str) else None
-    if not match:
-        raise EcosystemValidationError(f"非法语义化版本: {version!r}")
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    try:
+        return public_format.parse_semver(version)
+    except public_format.PublicFormatError as exc:
+        raise EcosystemValidationError(f"非法语义化版本: {version!r}") from exc
 
 
 def check_pies_compatibility(
@@ -26,21 +23,15 @@ def check_pies_compatibility(
 ) -> None:
     """校验制品声明的 `compatibility.pies` 版本范围是否兼容当前平台版本。"""
     actual = _parse_semver_triplet(version)
-    if not isinstance(constraint, str) or not constraint.strip():
-        raise EcosystemValidationError(f"compatibility.{target_name} 约束不能为空")
-    for clause in (part.strip() for part in constraint.split(",")):
-        if not clause:
-            raise EcosystemValidationError(
-                f"compatibility.{target_name} 存在空子句: {constraint!r}"
-            )
-        match = _COMPAT_CLAUSE_RE.fullmatch(clause)
-        if not match:
-            raise EcosystemValidationError(
-                f"compatibility.{target_name} 语法非法: {clause!r}",
-                params={"target": target_name, "clause": clause},
-            )
-        op = match.group(1) or "=="
-        expected = _parse_semver_triplet(match.group(2))
+    try:
+        clauses = public_format.parse_version_constraint_clauses(constraint, target_name=target_name)
+    except public_format.PublicFormatError as exc:
+        raise EcosystemValidationError(
+            f"compatibility.{target_name} 语法非法: {exc}",
+            params={"target": target_name, "clause": constraint},
+        ) from exc
+
+    for op, expected in clauses:
         ok = (
             (op == "==" and actual == expected)
             or (op == "!=" and actual != expected)

@@ -217,16 +217,7 @@ def test_atomic_amount_parameter_overrides_and_additions():
     [
         {"year_fee": {"unit": "USD"}},
         {"year_fee": {"constant": _money("1", "USD")}},
-        pytest.param(
-            {"year_fee": {"constant": {"value": "1"}}},
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "Production bug in backend/iesplan/finance/triplet.py:2294: "
-                    "_merge_dict_patch splices partial Money dict onto base Money"
-                ),
-            ),
-        ),
+        {"year_fee": {"constant": {"value": "1"}}},
         {"year_fee": {"terms": {"one": {"source": {"kind": "cost", "path": "x"}}}}},
         {
             "year_fee": {

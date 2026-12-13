@@ -9,7 +9,7 @@ if [[ -z "${BACKEND_TEST_IMAGE:-}" ]]; then
 fi
 docker run --rm -v "$PWD:/repo:ro" -v "$PWD/manual:/manual:ro" \
   -e PIES_REPO_ROOT=/repo -e SHARD_INDEX="${SHARD_INDEX:-1}" \
-  -e PYTHONPATH="/repo/market:/repo/backend:/repo/backend/tests:/repo/market/tests/official_suite" \
+  -e PYTHONPATH="/repo:/repo/market:/repo/backend:/repo/backend/tests:/repo/market/tests/official_suite" \
   -w /repo/market "$image" sh -ec '
     if [ "$SHARD_INDEX" = "1" ]; then
       ruff check --no-cache official_shared artifacts/ies tests/official_suite

@@ -4,6 +4,7 @@
 // 3. 计算配置页(/projects/:id/config): 消费 /api/ecosystem/stage-catalog 与多评价器组装；
 // 4. 在线市场三态与免登录 OTP 投稿向导 + ResultsPage 自描述评价报告与失败评价器重试。
 
+import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
@@ -674,7 +675,7 @@ test.describe('E5a open ecosystem product integration', () => {
         json: {
           generators: [
             {
-              ref: 'ies.generator.highs_milp@1.3.0',
+              ref: OFFICIAL_GENERATOR,
               kind: 'generator',
               source: 'ecosystem',
               modes: ['planning'],
@@ -710,7 +711,7 @@ test.describe('E5a open ecosystem product integration', () => {
       await route.continue()
     })
     await page.goto(`/projects/${project.id}/config`)
-    await page.locator('#calc-catalog-generator').selectOption('ies.generator.highs_milp@1.3.0')
+    await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
     await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()

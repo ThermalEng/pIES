@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
+from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import (
     ALIAS_MAP,
     CATEGORY_CURRENCY,
@@ -150,8 +151,8 @@ def parse_money_atom(
     if not isinstance(raw_unit, str) or not raw_unit.strip():
         return "unit must be non-empty string"
     try:
-        unit = normalize_unit(raw_unit.strip())
-    except UnitError as exc:
+        unit, _ = parse_unit_string(raw_unit.strip())
+    except UnitParseError as exc:
         return f"unknown unit {raw_unit!r}: {exc}"
     return dec, unit
 

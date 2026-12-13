@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import difflib
 import re
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+from contracts import public_format
 
 from iesplan.core.errors import AppError
 from iesplan.core.units import (
@@ -39,6 +41,9 @@ from iesplan.core.units import (
     UnitSpec,
 )
 
+if TYPE_CHECKING:
+    from iesplan.core.units import Quantity
+
 # ---------------------------------------------------------------------------
 # 词法
 # ---------------------------------------------------------------------------
@@ -47,13 +52,6 @@ from iesplan.core.units import (
 NUMBER_RE: Final[re.Pattern[str]] = re.compile(
     r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:[eE][+-]?\d+)?[百千万亿]?"
 )
-
-#: token 内部连乘分隔符(01 §3.1 compound)
-_TOKEN_SEPARATORS: Final[str] = "·*"
-
-#: 单位串最大长度防护(防止病态输入拖慢分词)
-_MAX_UNIT_LEN: Final[int] = 64
-
 
 class UnitParseError(AppError):
     """单位字符串解析失败(01 §3.4:code=PARAM-UNIT-001,现空闲码)。
@@ -88,115 +86,41 @@ def parse_number(text: str) -> float:
 def decompose(unit_string: str) -> tuple[list[tuple[str, str, UnitSpec]], list[tuple[str, str, UnitSpec]]]:
     """单位串 → (分子 [(乘数字符串, 规范 token, UnitSpec)...], 分母 [...]).
 
-    - 全串/单 token 直查优先(含 kWp、千m³ 等别名与复合注册词条);
-    - 每 token 按 MULT?(symbol) 最长匹配分解,分子分母内部用 · 或 * 连乘;
-    - 连续除法:``a/b/c`` 归一为「分子 a / 分母 b·c」(A/(B·C) 语义);
-      分母各段经 _side 分解后全部归入同一分母 token 列表;
-    - 拒绝:括号、空 token、仿射单位进入复合/分母(01 §3.1 约束 5 放宽嵌套除法)。
-
-    异常:
-        UnitParseError: 词法/语法不合法。
+    词法分词、前缀匹配、长度与仿射单位独立约束单源委托给
+    ``contracts.public_format.parse_public_unit_tokens``，
+    本模块仅绑定后端 ``UnitSpec`` 与 ``UnitParseError`` 诊断参数。
     """
-    s = unit_string.strip()
-    if not s:
+    try:
+        num_pairs, den_pairs = public_format.parse_public_unit_tokens(unit_string)
+    except public_format.PublicUnitError as exc:
+        if exc.reason == "unknown_token":
+            suggestions = _suggestions(exc.token)
+        elif exc.reason == "affine_compound":
+            spec = UNITS[exc.unit_id]
+            raise UnitParseError(
+                f"仿射单位 {spec.symbol_en!r} 禁止进入复合/分母,应独立出现",
+                params={
+                    "text": unit_string,
+                    "position": exc.position,
+                    "expected": exc.expected or "温度(C/F)独立书写",
+                    "suggestions": [exc.token],
+                },
+            ) from None
+        else:
+            suggestions = []
         raise UnitParseError(
-            f"单位串为空", params={"text": unit_string, "position": 0, "expected": "非空单位串", "suggestions": []}
-        )
-    if len(s) > _MAX_UNIT_LEN:
-        raise UnitParseError(
-            f"单位串过长({len(s)} 字符)",
+            str(exc),
             params={
                 "text": unit_string,
-                "position": 0,
-                "expected": f"长度 ≤ {_MAX_UNIT_LEN}",
-                "suggestions": [],
+                "position": exc.position,
+                "expected": exc.expected or "已注册单位或复合形态",
+                "suggestions": suggestions,
             },
-        )
-    if "(" in s or ")" in s:
-        pos = s.find("(") if "(" in s else s.find(")")
-        raise UnitParseError(
-            f"单位串不允许括号: {s!r}",
-            params={"text": unit_string, "position": pos, "expected": "无括号", "suggestions": []},
-        )
+        ) from None
 
-    def _side(part: str) -> list[tuple[str, str, UnitSpec]]:
-        raw = re.split(f"[{_TOKEN_SEPARATORS}]", part)
-        # 空 token(连续分隔符/首尾分隔符)拒绝
-        if not part or any(t == "" for t in raw):
-            raise UnitParseError(
-                f"单位串存在空 token: {part!r}",
-                params={"text": unit_string, "position": 0, "expected": "token 非空", "suggestions": []},
-            )
-        result = []
-        for token in raw:
-            match = _match_token(token)
-            if match is None:
-                raise UnitParseError(
-                    f"无法识别的单位符号: {token!r}",
-                    params={
-                        "text": unit_string,
-                        "position": unit_string.find(token),
-                        "expected": "已注册单位或其别名",
-                        "suggestions": _suggestions(token),
-                    },
-                )
-            mult, canon, spec = match
-            result.append((mult, canon, spec))
-        return result
-
-    parts = s.split("/")
-    if len(parts) == 1:
-        numerator = _side(parts[0])
-        denominator: list[tuple[str, str, UnitSpec]] = []
-    else:
-        # 连续除法归一:分子为首段,其余各段 token 全部归入分母(A/(B·C))。
-        if any(p == "" for p in parts):
-            raise UnitParseError(
-                f"除法段存在空 token: {s!r}",
-                params={"text": unit_string, "position": 0, "expected": "token 非空", "suggestions": []},
-            )
-        numerator = _side(parts[0])
-        denominator = []
-        for segment in parts[1:]:
-            denominator.extend(_side(segment))
-    if not numerator:
-        raise UnitParseError(
-            f"分子为空: {s!r}",
-            params={"text": unit_string, "position": 0, "expected": "分子非空", "suggestions": []},
-        )
-    # 仿射单位(C/F)只允许独立出现(01 §3.1 约束 3;宽松化:独立 C 允许,01 §3.3)
-    all_tokens = numerator + denominator
-    affine = [(tok, spec) for _, tok, spec in all_tokens if spec.offset != 0.0]
-    if affine and len(all_tokens) > 1:
-        tok, spec = affine[0]
-        raise UnitParseError(
-            f"仿射单位 {spec.symbol_en!r} 禁止进入复合/分母,应独立出现",
-            params={
-                "text": unit_string,
-                "position": unit_string.find(tok),
-                "expected": "温度(C/F)独立书写",
-                "suggestions": [tok],
-            },
-        )
+    numerator = [(mult, mult + uid, UNITS[uid]) for mult, uid in num_pairs]
+    denominator = [(mult, mult + uid, UNITS[uid]) for mult, uid in den_pairs]
     return numerator, denominator
-
-
-def _match_token(token: str) -> tuple[str, str, UnitSpec] | None:
-    """单个 token → (乘数字符串, 规范 token, UnitSpec);无法识别返回 None。
-
-    查找顺序:整体直查(含注册的乘数词条如 千m³)→ MULT 前缀 + 符号分解。
-    """
-    uid = ALIAS_MAP.get(token.lower())
-    if uid is not None:
-        return ("", uid, UNITS[uid])
-    for mult in sorted(MULTIPLIERS, key=len, reverse=True):
-        if token.startswith(mult):
-            rest = token[len(mult):]
-            uid = ALIAS_MAP.get(rest.lower())
-            if uid is not None:
-                return (mult, mult + uid, UNITS[uid])
-    return None
-
 
 def parse_unit_string(s: str) -> tuple[str, float]:
     """单位串 → (规范形, 组合系数 to_si)。
@@ -251,7 +175,7 @@ def si_unit_of(canonical: str) -> str:
     return f"{num}/{den}"
 
 
-def parse_quantity(text: str, *, context: str | None = None) -> "Quantity":
+def parse_quantity(text: str, *, context: str | None = None) -> Quantity:
     """解析 "数值+单位" 字符串为 Quantity(唯一解析入口,01 §4.3)。
 
     参数:
@@ -271,7 +195,8 @@ def parse_quantity(text: str, *, context: str | None = None) -> "Quantity":
     stripped = text.strip()
     if not stripped:
         raise UnitParseError(
-            f"输入为空", params={"text": text, "position": 0, "expected": "数值或 数值+单位", "suggestions": []}
+            "输入为空",
+            params={"text": text, "position": 0, "expected": "数值或 数值+单位", "suggestions": []}
         )
     match = NUMBER_RE.match(stripped)
     if match is None:
@@ -291,7 +216,7 @@ def parse_quantity(text: str, *, context: str | None = None) -> "Quantity":
     if not rest:
         if context is None:
             raise UnitParseError(
-                f"单位缺失且未提供期望单位(context)",
+                "单位缺失且未提供期望单位(context)",
                 params={
                     "text": text,
                     "position": match.end(),
@@ -306,7 +231,12 @@ def parse_quantity(text: str, *, context: str | None = None) -> "Quantity":
         if context is None:
             raise UnitParseError(
                 f"纯乘数无单位符号: {rest!r},必须带单位符号或 context",
-                params={"text": text, "position": match.end(), "expected": "单位符号或期望单位", "suggestions": []},
+                params={
+                    "text": text,
+                    "position": match.end(),
+                    "expected": "单位符号或期望单位",
+                    "suggestions": [],
+                },
             )
         for ch in rest:
             value *= MULTIPLIERS[ch]

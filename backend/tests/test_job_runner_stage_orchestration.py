@@ -1113,7 +1113,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         assembly_id="a-1",
         calculation_config_id="c-1",
         attempt_id=str(claim.attempt_id),
-        generator_ref="ies.generator.highs_milp@1.3.0",
+        generator_ref="ies.generator.highs_milp@1.3.1",
         solver_ref="ies.solver.highs@1.16.1",
         executor_ref="ies.executor.container@1.0.0",
         executable_ref="ies.solver.highs@1.16.1",
@@ -1211,7 +1211,7 @@ def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -
 
     manifest = SolverBundleManifest(
         bundle={
-            "generator": "ies.generator.highs_milp@1.3.0",
+            "generator": "ies.generator.highs_milp@1.3.1",
             "contract": "ies.solver-bundle.mps@1.0.0",
         },
         inputs=[{"path": "input/problem.mps", "media_type": "text/plain"}],

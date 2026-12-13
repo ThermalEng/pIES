@@ -30,5 +30,5 @@ done
 mkdir -p ci-artifacts/backend
 docker run --rm "${options[@]}" -e IESPLAN_JOB_RUNNER_URL="" -e IESPLAN_EMBEDDED_SCHEDULER=false \
   -v "$PWD:/repo:ro" -v "$PWD/ci-artifacts/backend:/ci-artifacts" -w /repo/backend \
-  -e PIES_REPO_ROOT=/repo "$image" python -m pytest -p no:cacheprovider -vv -ra \
+  -e PIES_REPO_ROOT=/repo -e PYTHONPATH=/repo "$image" python -m pytest -p no:cacheprovider -vv -ra \
   --durations=20 --log-cli-level=WARNING "$@" --junitxml=/ci-artifacts/pytest.xml
