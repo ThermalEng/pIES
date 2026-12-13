@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend/tests"
 E2E_DIR = ROOT / "frontend/tests/e2e"
+OFFICIAL_DIR = ROOT / "market/tests/official_suite"
 EXTERNAL_DEVICE = "device-yaml-extension.spec.ts"
 DEVICE_DATA = "device-data-csv-gui-submit.spec.ts"
 STAGE_CONTRACT = "test_stage_contract_compatibility.py"
@@ -284,15 +285,16 @@ def balanced_shards(items: set[str], lanes: int, weights: dict[str, int],
 
 @cache
 def python_imports(directory: Path) -> dict[str, set[str]]:
-    """Flat pytest helpers and tests can both import other tests."""
+    """Track imports from pytest modules, including the official stage tests."""
     reverse: dict[str, set[str]] = {}
-    for file in directory.glob("*.py"):
+    for file in directory.rglob("*.py"):
+        relative = file.relative_to(directory).as_posix()
         for node in ast.walk(ast.parse(file.read_bytes(), filename=str(file))):
             if isinstance(node, ast.ImportFrom) and node.module:
-                reverse.setdefault(node.module.split(".")[-1] + ".py", set()).add(file.name)
+                reverse.setdefault(node.module.split(".")[-1] + ".py", set()).add(relative)
             elif isinstance(node, ast.Import):
                 for name in node.names:
-                    reverse.setdefault(name.name.split(".")[-1] + ".py", set()).add(file.name)
+                    reverse.setdefault(name.name.split(".")[-1] + ".py", set()).add(relative)
     return reverse
 
 
@@ -331,6 +333,15 @@ def consumers(target: str, reverse: dict[str, set[str]]) -> set[str]:
             reached.add(parent)
             queue.append(parent)
     return reached
+
+
+def official_consumers(sources: set[str]) -> set[str]:
+    # Official tests import backend helpers via the same PYTHONPATH as test-plugins.sh.
+    imports = python_imports(OFFICIAL_DIR)
+    return {"tests/official_suite/" + name
+            for source in sources
+            for name in consumers(source, imports)
+            if Path(name).name.startswith("test_") and (OFFICIAL_DIR / name).is_file()}
 
 
 def pick(changed: list[str], full: bool = False) -> dict[str, str]:
@@ -412,12 +423,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             startup = True
         elif path.startswith("market/tests/official_suite/"):
             if path.rsplit("/", 1)[-1].startswith("test_") and (ROOT / path).is_file():
-                directory = ROOT / "market/tests/official_suite"
-                if (ROOT / path).parent == directory:
-                    names = consumers(Path(path).name, python_imports(directory))
-                    plugin_files.update("tests/official_suite/" + n for n in names if n.startswith("test_"))
-                else:
-                    plugin_files.add(path.removeprefix("market/"))
+                plugin_files.update(official_consumers({path.removeprefix("market/tests/official_suite/")}))
             else:
                 plugins_run = True
         elif path.startswith("market/"):
@@ -453,7 +459,11 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     backend_all = True
                 if affected & {"stage_testkit.py", "device_testkit.py", "worker_testkit.py"}:
                     plugins_run = True
+                else:
+                    plugin_files.update(official_consumers(affected))
             elif path.endswith(".py") or "/fixtures" in path:
+                if path.endswith(".py"):
+                    plugin_files.update(official_consumers({name}))
                 backend_all = True
         elif path == "backend/iesplan/migrations/v1_8_0_device_bound_economics.py":
             backend.update(("test_device_economics_migration.py", "test_device_economics_inputs.py"))
@@ -649,7 +659,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     browser_groups = balanced_shards(browser, browser_count, BROWSER_SECONDS)
     if plugins_run:
         plugin_files = {p.relative_to(ROOT / "market").as_posix()
-                        for p in (ROOT / "market/tests/official_suite").rglob("test_*.py")}
+                        for p in OFFICIAL_DIR.rglob("test_*.py")}
     plugin_groups = balanced_shards(plugin_files, 4, {})
     return {
         "backend_run": str(bool(backend)).lower(),
@@ -725,7 +735,7 @@ def self_test() -> None:
     backend, browser, frontend = inventory()
     full = pick(["__FULL__"])
     official = {f.relative_to(ROOT / "market").as_posix()
-                for f in (ROOT / "market/tests/official_suite").rglob("test_*.py")}
+                for f in OFFICIAL_DIR.rglob("test_*.py")}
     assert set(full["frontend_tests"].split()) == frontend
     for group, field, expected in (("backend", "backend_tests", {"tests/" + f for f in backend}),
                                    ("browser", "browser_specs", browser),
@@ -762,6 +772,9 @@ def self_test() -> None:
           "test_content_pipeline.py")
     check("backend/tests/stage_testkit.py", "test_worker_compute_chain.py", "test_tasks_api.py")
     check("backend/tests/task_testkit.py", "test_tasks_api.py", "test_task_transactions.py")
+    assert {"tests/official_suite/test_full_horizon_solve.py",
+            "tests/official_suite/test_evaluation_cashflow_chain.py"} <= set(
+        pick(["backend/tests/task_testkit.py"])["plugins_tests"].split())
     check("backend/tests/test_package_configs.py", "test_package_import_pg.py")
     check("backend/iesplan/api/ecosystem.py", "test_device_prototypes.py", "device-prototypes-v190.spec.ts")
     check("backend/iesplan/application/projects/lifecycle.py", "test_device_prototypes.py")
