@@ -293,7 +293,6 @@ def _try_equilibrate_model(
     relaxed_bin_cols: Sequence[int] = (),
     hull_pairs: Sequence[tuple[int, int, int, int, int]] = (),
     hull_row_bounds: Mapping[int, tuple[float, float]] | None = None,
-    use_ipm: bool = True,
 ) -> _EquilibratedLpContext | None:
     """Build an exact power-of-2 Ruiz-equilibrated LP or MIP copy when conditioning is poor.
 
@@ -386,33 +385,6 @@ def _try_equilibrate_model(
     fixed_zero = fin_lo & fin_hi & (col_lo == 0.0) & (col_hi == 0.0)
     abs_a = np.abs(a_val)
 
-    # Per-row floor: never scale a nonzero finite RHS below min(|b_r|, 1.0) so HiGHS's
-    # absolute primal tolerance never gets magnified on the original constraints.
-    row_min_pos = np.full(n_row, np.inf, dtype=np.float64)
-    for arr, fin in ((row_lo, fin_rl), (row_hi, fin_ru)):
-        pos = fin & (arr != 0.0)
-        if np.any(pos):
-            row_min_pos[pos] = np.minimum(row_min_pos[pos], np.abs(arr[pos]))
-    row_exp_min = np.full(n_row, -35, dtype=np.int32)
-    has_row_pos = np.isfinite(row_min_pos)
-    if np.any(has_row_pos):
-        row_exp_min[has_row_pos] = np.maximum(
-            -35, np.minimum(0, -np.floor(np.log2(row_min_pos[has_row_pos])).astype(np.int32))
-        )
-
-    # Per-col cap: never scale an active continuous column's nonzero finite bound below min(|d_c|, 1.0).
-    col_min_pos = np.full(n_col, np.inf, dtype=np.float64)
-    for arr, fin in ((col_lo, fin_lo), (col_hi, fin_hi)):
-        pos = fin & (arr != 0.0)
-        if np.any(pos):
-            col_min_pos[pos] = np.minimum(col_min_pos[pos], np.abs(arr[pos]))
-    col_exp_max = np.full(n_col, 35, dtype=np.int32)
-    has_col_pos = np.isfinite(col_min_pos)
-    if np.any(has_col_pos):
-        col_exp_max[has_col_pos] = np.minimum(
-            35, np.maximum(0, np.floor(np.log2(col_min_pos[has_col_pos])).astype(np.int32))
-        )
-
     # Compute a single scalar initial primal shift s0 from median positive finite RHS/bounds.
     # Initializing continuous col_exp = +s0 and row_exp = -s0 leaves continuous matrix entries
     # EXACTLY invariant while normalizing RHS, continuous bounds, and binary Big-M coefficients.
@@ -434,19 +406,8 @@ def _try_equilibrate_model(
     )
     init_shift = max(-25, min(25, init_shift))
 
-    # Cap the matrix initialization shift so small nonzero finite row RHS / continuous lower
-    # bounds are never shrunk into HiGHS's primal feasibility tolerance.
-    scale_init_shift = init_shift
-    if np.any(has_row_pos):
-        scale_init_shift = min(scale_init_shift, int(np.min(-row_exp_min[has_row_pos])))
-    has_col_lo_pos = fin_lo & non_int_active & (col_lo != 0.0)
-    if np.any(has_col_lo_pos):
-        scale_init_shift = min(scale_init_shift, int(np.min(col_exp_max[has_col_lo_pos])))
-
-    col_exp = np.where(
-        non_int_active, np.minimum(scale_init_shift, col_exp_max), 0
-    ).astype(np.int32)
-    row_exp = np.maximum(-scale_init_shift, row_exp_min).astype(np.int32)
+    col_exp = np.where(non_int_active, init_shift, 0).astype(np.int32)
+    row_exp = np.full(n_row, -init_shift, dtype=np.int32)
 
     # Geometric-mean Ruiz equilibration on active nonzeros (excluding fixed-zero columns so
     # relaxed Big-M binaries never distort row scales, and keeping bounded/unbounded columns balanced).
@@ -465,7 +426,7 @@ def _try_equilibrate_model(
         ok_r = np.isfinite(r_min) & (r_max > 0.0)
         if np.any(ok_r):
             dr = -np.round(0.5 * (np.log2(r_min[ok_r]) + np.log2(r_max[ok_r]))).astype(np.int32)
-            row_exp[ok_r] = np.clip(row_exp[ok_r] + dr, row_exp_min[ok_r], 35)
+            row_exp[ok_r] = np.clip(row_exp[ok_r] + dr, -35, 35)
 
         sc = act_abs * np.ldexp(1.0, row_exp[act_rows] + col_exp[act_cols])
         c_max = np.zeros(n_col, dtype=np.float64)
@@ -475,7 +436,7 @@ def _try_equilibrate_model(
         ok_c = np.isfinite(c_min) & (c_max > 0.0) & non_int_active
         if np.any(ok_c):
             dc = -np.round(0.5 * (np.log2(c_min[ok_c]) + np.log2(c_max[ok_c]))).astype(np.int32)
-            col_exp[ok_c] = np.clip(col_exp[ok_c] + dc, -35, col_exp_max[ok_c])
+            col_exp[ok_c] = np.clip(col_exp[ok_c] + dc, -35, 35)
 
     # Center fixed-zero columns by geometric mean so passModel never sees extreme dummy entries.
     fz_nz = (abs_a > 0.0) & fixed_zero[col_of_nz]
@@ -525,15 +486,6 @@ def _try_equilibrate_model(
     nz_cs = np.abs(c_scaled[c_scaled != 0.0])
     obj_exp = int(-round(math.log2(float(np.median(nz_cs))))) if len(nz_cs) else 0
     obj_exp = max(-30, min(30, obj_exp))
-
-    if (
-        not hull_pairs
-        and not dense_free_cols
-        and not np.any(col_exp)
-        and not np.any(row_exp)
-        and (min_cost == 0.0 or (1e-2 <= min_cost and max_cost <= 1e4))
-    ):
-        return None
 
     a_val_s = a_val * np.ldexp(1.0, row_exp[a_idx] + col_exp[col_of_nz])
     hull_cuts = None
@@ -677,7 +629,7 @@ def _try_equilibrate_model(
                 status=f"status={ws_status},equilibrated=true,rss_kib={_max_rss_kib()}",
             )
     else:
-        method = _set_root_lp_solver(scaled_handle) if use_ipm else "simplex"
+        method = _set_root_lp_solver(scaled_handle)
     if max_col_deg > _HIPO_AUGMENTED_MIN_COL_DEG:
         scaled_handle.setOptionValue("hipo_system", "augmented")
     _set_highs_option(scaled_handle, "time_limit", time_limit)
@@ -735,7 +687,6 @@ def _try_equilibrate_lp(
     time_limit: float,
     hull_pairs: Sequence[tuple[int, int, int, int, int]] = (),
     hull_row_bounds: Mapping[int, tuple[float, float]] | None = None,
-    use_ipm: bool = True,
 ) -> _EquilibratedLpContext | None:
     """Backward-compatible wrapper for pure LP exact power-of-2 Ruiz equilibration."""
     return _try_equilibrate_model(
@@ -744,7 +695,6 @@ def _try_equilibrate_lp(
         is_mip=False,
         hull_pairs=hull_pairs,
         hull_row_bounds=hull_row_bounds,
-        use_ipm=use_ipm,
     )
 
 
@@ -2536,8 +2486,8 @@ def _run_lp_polish_incumbent(
             handle.changeColsBounds(n, fix_cols, fix_vals, fix_vals),
             "changeColsBounds(polish)",
         )
-        eq_polish = _try_equilibrate_model(
-            handle, time_limit=budget, is_mip=False, use_ipm=use_ipm
+        eq_polish = (
+            _try_equilibrate_model(handle, time_limit=budget, is_mip=False) if use_ipm else None
         )
         feasible = False
         obj: float | None = None
@@ -2981,14 +2931,14 @@ def _run_on_demand_mutex_recovery(
             eq_ctx: _EquilibratedLpContext | None = None
             if is_pure_lp_round:
                 eager_hull = pairs if total_pairs <= _HULL_MAX_EAGER_PAIRS else ()
-                eq_ctx = _try_equilibrate_model(
-                    handle,
-                    time_limit=solve_budget,
-                    is_mip=False,
-                    hull_pairs=eager_hull,
-                    hull_row_bounds=row_bounds,
-                    use_ipm=use_ipm,
-                )
+                if use_ipm:
+                    eq_ctx = _try_equilibrate_model(
+                        handle,
+                        time_limit=solve_budget,
+                        is_mip=False,
+                        hull_pairs=eager_hull,
+                        hull_row_bounds=row_bounds,
+                    )
                 if eq_ctx is None and eager_hull and hull_count == 0:
                     hull_orig_row, hull_count = _add_mutex_convex_hull_cuts(
                         handle, eager_hull, row_bounds
@@ -3645,15 +3595,18 @@ def _run_structured_milp(
     root_hull_count = 0
     try:
         root_eager_hull = pairs if len(pairs) <= _HULL_MAX_EAGER_PAIRS else ()
-        eq_root = _try_equilibrate_lp(
-            handle,
-            time_limit=root_budget,
-            hull_pairs=root_eager_hull,
-            hull_row_bounds=row_bounds,
-            use_ipm=use_ipm,
+        eq_root = (
+            _try_equilibrate_lp(
+                handle,
+                time_limit=root_budget,
+                hull_pairs=root_eager_hull,
+                hull_row_bounds=row_bounds,
+            )
+            if use_ipm
+            else None
         )
         if eq_root is not None:
-            root_method = "hipo_eq" if use_ipm else "simplex_eq"
+            root_method = "hipo_eq"
             root_status, root_feasible, root_obj, _rb, _rg, root_primals = _run_equilibrated_lp(
                 eq_root, time_limit=root_budget
             )
@@ -3807,9 +3760,7 @@ def _run_structured_milp(
                 else:
                     branch_domain.append("original")
                     use_branch_ipm = num_col >= _IPM_LP_MIN_COLS
-                    eq_br = _try_equilibrate_lp(
-                        handle, time_limit=branch_budget, use_ipm=use_branch_ipm
-                    )
+                    eq_br = _try_equilibrate_lp(handle, time_limit=branch_budget) if use_branch_ipm else None
                     if eq_br is not None:
                         b_status, b_feas, b_obj, b_bb, b_gap, b_primals = _run_equilibrated_lp(
                             eq_br, time_limit=branch_budget
@@ -4452,7 +4403,7 @@ def _run_accelerated_solve(
             return handle, last_status, state
 
         # Pure continuous LP path (no mutex pairs and no integer columns)
-        if plan.has_explicit_int_metadata:
+        if plan.has_explicit_int_metadata and num_col >= _IPM_LP_MIN_COLS:
             solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
             if solve_budget is None:
                 _log_stage("run", "skipped", status="budget_exhausted")
@@ -4469,11 +4420,7 @@ def _run_accelerated_solve(
                     model_num_columns=state.model_num_columns,
                 )
                 return handle, highspy.HighsModelStatus.kTimeLimit, state
-            eq_lp = _try_equilibrate_lp(
-                handle,
-                time_limit=solve_budget,
-                use_ipm=(num_col >= _IPM_LP_MIN_COLS),
-            )
+            eq_lp = _try_equilibrate_lp(handle, time_limit=solve_budget)
             if eq_lp is not None:
                 with _timed_stage("run"):
                     if eq_lp.scaled_handle.run() == highspy.HighsStatus.kError:
