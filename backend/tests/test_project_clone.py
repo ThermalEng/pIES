@@ -68,7 +68,7 @@ CALC_CONFIG_SAMPLE: dict[str, Any] = {
     "schema_version": "1.0.0",
     "mode": "planning",
     "precision": "medium",
-    "generator": "ies.generator.highs_milp@1.3.0",
+    "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "predictions": [],

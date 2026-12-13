@@ -1,5 +1,9 @@
 # Changelog — HiGHS MILP Bundle Generator
 
+## 1.3.1 (v1.9.0)
+
+- Scale monthly tiered tariff variables and bounds in exported MPS models to keep matrix coefficients well-conditioned across billing units (e.g., kWh and GWh) and preserve feasibility under `on_demand_mutex` acceleration.
+
 ## 1.3.0 (v1.9.0)
 
 - Support 1.9.0 self-contained inline device nodes (`source_prototype` without legacy `definition`).

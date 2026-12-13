@@ -1,10 +1,10 @@
-# HiGHS MILP 求解包生成器（`ies.generator.highs_milp@1.3.0`）
+# HiGHS MILP 求解包生成器（`ies.generator.highs_milp@1.3.1`）
 
 ![结构与原理示意图](assets/overview.svg)
 
 ## 功能介绍
 
-官方确定性 MILP/LP 求解包生成器（v1.3.0）：消费 1.9.0 自包含设备原型、设备内聚经济参数、地区通用财税预设合并结果与项目装配方程，生成零人工猜界、带精确财务/工程溯源映射的 `ies.solver-bundle.mps@1.0.0`。
+官方确定性 MILP/LP 求解包生成器（v1.3.1）：消费 1.9.0 自包含设备原型、设备内聚经济参数、地区通用财税预设合并结果与项目装配方程，生成零人工猜界、带精确财务/工程溯源映射的 `ies.solver-bundle.mps@1.0.0`。
 
 ## 阶段契约
 

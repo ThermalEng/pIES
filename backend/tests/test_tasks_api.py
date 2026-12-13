@@ -305,7 +305,7 @@ def test_submit_accepts_tax_rules_with_capable_generator(
     ).scalar_one()
     assert snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert snapshot.executor == "ies.executor.container@1.0.0"
-    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.3.0"
+    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.3.1"
     assert db.execute(select(func.count(Task.id))).scalar() == 1
     config_cases.set_project_finance_profile(db, pid, "cn-north-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
@@ -410,7 +410,7 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
     cashflow_snapshot = db.get(CalcSnapshot, body["task"]["calc_snapshot_id"])
     assert cashflow_snapshot is not None
     assert cashflow_snapshot.schema_version == "1.0.0"  # CalcSnapshot remains independent
-    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.3.0"
+    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.3.1"
     assert cashflow_snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert cashflow_snapshot.canonical_assembly_text
     assert db.execute(select(func.count(Task.id))).scalar() == 2

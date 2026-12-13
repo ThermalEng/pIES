@@ -277,7 +277,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     target_cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.3.0",
+        generator="ies.generator.highs_milp@1.3.1",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
@@ -329,7 +329,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         assembly_id="campus_demo",
         calculation_config_id="f3-cfg-1",
         attempt_id="f3-att-1",
-        generator_ref="ies.generator.highs_milp@1.3.0",
+        generator_ref="ies.generator.highs_milp@1.3.1",
         solver_ref="ies.solver.highs@1.16.1",
         executor_ref=EXECUTOR_REF,
         executable_ref=SOLVER_REF,

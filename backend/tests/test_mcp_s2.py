@@ -167,7 +167,7 @@ def _calc_config_body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.3.0",
+        "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -401,7 +401,7 @@ def _author_computable_project_via_mcp(
                     "payload": {
                         "patch": {
                             "mode": "fixed_operation",
-                            "generator": "ies.generator.highs_milp@1.3.0",
+                            "generator": "ies.generator.highs_milp@1.3.1",
                             "solver": "ies.solver.highs@1.16.1",
                             "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
                         }

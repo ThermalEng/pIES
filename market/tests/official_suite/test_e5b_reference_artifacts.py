@@ -496,7 +496,7 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.3.0",
+        generator="ies.generator.highs_milp@1.3.1",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -573,7 +573,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     cfg = CalculationConfig(
         mode="planning",
         predictions=(),
-        generator="ies.generator.highs_milp@1.3.0",
+        generator="ies.generator.highs_milp@1.3.1",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -798,7 +798,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.3.0"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.3.1"},
                 program_version="1.9.0",
                 extension_versions={},
                 random_seed=7,

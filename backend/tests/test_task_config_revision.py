@@ -148,7 +148,7 @@ def _body(**overrides: Any) -> dict[str, Any]:
         "schema_version": "1.0.0",
         "mode": "planning",
         "predictions": [],
-        "generator": "ies.generator.highs_milp@1.3.0",
+        "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
         "evaluators": [],
@@ -364,7 +364,7 @@ def test_scheduling_config_accepted_without_task_params(
     assert snap is not None
     frozen = dict(snap.calc_config_snapshot)
     assert "task_params" not in frozen
-    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.3.0"
+    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.3.1"
 
 
 def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
@@ -829,7 +829,7 @@ def test_missing_generator_registry_is_server_error() -> None:
     )
     from iesplan.core.errors import AppError  # noqa: E402
 
-    body = _body(generator="ies.generator.highs_milp@1.3.0", solver="ies.solver.highs@1.16.1")
+    body = _body(generator="ies.generator.highs_milp@1.3.1", solver="ies.solver.highs@1.16.1")
     try:
         _resolve_execution_refs(body, None, project_id=1)
     except AppError as exc:
