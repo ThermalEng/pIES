@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -251,6 +252,87 @@ def test_cli_rejects_invalid_structured_flags_with_exit_2(
     )
     assert proc.returncode == 2
     assert not (tmp_path / "out.sol").exists()
+
+
+def _solve_small_accelerated(
+    tmp_path: Path, mps: str, *, columns: int, rows: int, strategic: tuple[int, ...] = (),
+) -> dict[str, object]:
+    (tmp_path / "problem.mps").write_text(mps, encoding="utf-8")
+    metadata = {
+        "schema": "ies.solver-acceleration",
+        "schema_version": "1.0.0",
+        "num_columns": columns,
+        "num_rows": rows,
+        "technical_mutex_pairs": [],
+        "complementarity_families": [],
+        "non_mutex_integer_cols": {"strategic": strategic, "step": []},
+    }
+    (tmp_path / "accel.json").write_text(json.dumps(metadata), encoding="utf-8")
+    proc = subprocess.run(
+        [
+            HIGHS_ADAPTER_PATH, "problem.mps", "--solution_file", "result.sol",
+            "--time_limit", "10", "--random_seed", "0",
+            "--acceleration_mode", "on_demand_mutex", "--acceleration_file", "accel.json",
+        ],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = _parse_solution((tmp_path / "result.sol").read_text(encoding="utf-8"))
+    assert result["model_status"] == "HighsModelStatus.kOptimal", proc.stderr
+    return result
+
+
+@pytest.mark.parametrize("binary", [False, True], ids=["lp", "root-lp"])
+def test_small_ill_conditioned_tiered_lp(tmp_path: Path, binary: bool) -> None:
+    """Retain the unscaled February MPS so generator scaling cannot mask solver regressions."""
+    flag_bound = " BV BND1 flag" if binary else " UP BND1 flag 1"
+    mps = f"""NAME          FEBRUARY
+ROWS
+ N  OBJ
+ L  last
+ G  first
+ E  total
+COLUMNS
+    grid  OBJ  0.0008499999999999998  total  3600
+    q0    OBJ  -2.7777777777777776e-7  first  1
+    q0    total  -1
+    q1    OBJ  -1.1111111111111111e-7  last  1
+    q1    total  -1
+    flag  last  -619200000  first  -1800000000
+RHS
+BOUNDS
+ UP BND1 grid 672000
+ UP BND1 q0 1800000000
+ UP BND1 q1 619200000
+{flag_bound}
+OBJSENSE
+ MAX
+ENDATA
+"""
+    result = _solve_small_accelerated(tmp_path, mps, columns=4, rows=3, strategic=(3,) if binary else ())
+    assert float(result["objective_value"]) == pytest.approx(2.4, abs=1e-7)
+    assert result["primals"] == pytest.approx([672000, 1800000000, 619200000, 1])
+
+
+def test_small_lp_preserves_minimum_demand_with_large_capacities(tmp_path: Path) -> None:
+    """A one-unit demand must survive equilibration even when both suppliers have large limits."""
+    mps = """NAME          DEMAND
+ROWS
+ N  OBJ
+ G  load
+COLUMNS
+    x  OBJ  1  load  1
+    y  OBJ  2  load  1
+RHS
+    RHS1  load  1
+BOUNDS
+ UP BND1 x 100000000
+ UP BND1 y 100000000
+ENDATA
+"""
+    result = _solve_small_accelerated(tmp_path, mps, columns=2, rows=1)
+    assert result["primals"] == pytest.approx([1, 0], abs=1e-7)
+    assert float(result["objective_value"]) == pytest.approx(1.0, abs=1e-7)
 
 
 def test_remaining_solve_budget_non_renewing_and_post_read_order(
