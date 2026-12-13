@@ -675,17 +675,25 @@ export default function CustomizationPage() {
                             ) : null}
                           </div>
                           <div className="ies-table__actions">
-                            {isLocalReady && entry.memberState === 'remote' ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                loading={ecoBusyKey === `remote_install-${entry.key}`}
-                                disabled={ecoBusyKey !== null}
-                                onClick={() => void handleCatalogAction(entry, 'remote_install')}
-                              >
-                                {pt('ies.eco.download_install')}
-                              </Button>
-                            ) : null}
+                            {isLocalReady && entry.memberState === 'remote' ? (() => {
+                              const incompatibleReason = !entry.compatible
+                                ? (entry.compatibility.pies
+                                    ? pt('ies.eco.incompatible_platform', { ver: entry.compatibility.pies })
+                                    : pt('ies.eco.incompatible_platform_generic'))
+                                : undefined
+                              return (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={ecoBusyKey === `remote_install-${entry.key}`}
+                                  disabled={ecoBusyKey !== null || !entry.compatible}
+                                  title={incompatibleReason}
+                                  onClick={() => void handleCatalogAction(entry, 'remote_install')}
+                                >
+                                  {entry.compatible ? pt('ies.eco.download_install') : incompatibleReason}
+                                </Button>
+                              )
+                            })() : null}
                             {isLocalReady && entry.memberState === 'local_uninstalled' && entry.localArtifact ? (
                               <Button
                                 size="sm"
