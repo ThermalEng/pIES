@@ -665,4 +665,112 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   }
 }
 
+// 8. mergeCatalogEntries prefers highest compatible market revision/version over incompatible higher ones
+{
+  const compatMerged = mergeCatalogEntries({
+    localArtifacts: [
+      {
+        id: 201,
+        kind: 'device_model',
+        stable_id: 'acme.device.pump',
+        version: '2',
+        source_origin: 'market',
+        approval_status: 'approved',
+        install_status: 'ready',
+        enabled: true,
+        installed: true,
+        metadata: { names: { 'zh-CN': '水泵', 'en-US': 'Pump' } },
+        diagnostics: null,
+        created_at: null,
+      },
+    ],
+    marketItems: [
+      {
+        id: 'acme.device.pump',
+        kind: 'device_model',
+        revision: 4,
+        version: '4',
+        name: { zh_cn: '水泵', en_us: 'Pump' },
+        description: 'Requires pIES 2.0',
+        publisher: 'acme',
+        license: 'MIT',
+        compatibility: { pies: '>=2.0.0' },
+        compatible: false,
+        sha256: '4'.repeat(64),
+        size_bytes: 1024,
+        member_state: 'local_installed',
+        local_artifact_id: 201,
+        local_version: '2',
+        update_available: false,
+      },
+      {
+        id: 'acme.device.pump',
+        kind: 'device_model',
+        revision: 3,
+        version: '3',
+        name: { zh_cn: '水泵', en_us: 'Pump' },
+        description: 'Compatible with pIES 1.9',
+        publisher: 'acme',
+        license: 'MIT',
+        compatibility: { pies: '>=1.9.0,<2.0.0' },
+        compatible: true,
+        sha256: '3'.repeat(64),
+        size_bytes: 1024,
+        member_state: 'local_installed',
+        local_artifact_id: 201,
+        local_version: '2',
+        update_available: true,
+      },
+      {
+        id: 'acme.device.pump',
+        kind: 'device_model',
+        revision: 2,
+        version: '2',
+        name: { zh_cn: '水泵', en_us: 'Pump' },
+        description: 'Installed r2',
+        publisher: 'acme',
+        license: 'MIT',
+        compatibility: { pies: '>=1.9.0,<2.0.0' },
+        compatible: true,
+        sha256: '2'.repeat(64),
+        size_bytes: 1024,
+        member_state: 'local_installed',
+        local_artifact_id: 201,
+        local_version: '2',
+        update_available: false,
+      },
+      {
+        id: 'acme.device.future_only',
+        kind: 'device_model',
+        revision: 2,
+        version: '2',
+        name: { zh_cn: '未来设备', en_us: 'Future Device' },
+        description: 'Only for pIES 2.0',
+        publisher: 'acme',
+        license: 'MIT',
+        compatibility: { pies: '>=2.0.0' },
+        compatible: false,
+        sha256: '9'.repeat(64),
+        size_bytes: 512,
+        member_state: 'remote',
+        local_artifact_id: null,
+        local_version: null,
+        update_available: false,
+      },
+    ],
+    marketMode: 'online',
+  })
+  const pump = compatMerged.find((e) => e.id === 'acme.device.pump')
+  assert.ok(pump)
+  assert.equal(pump.remoteVersionOrRevision, 'r3')
+  assert.equal(pump.updateAvailable, true)
+  assert.equal(pump.compatible, true)
+
+  const futureOnly = compatMerged.find((e) => e.id === 'acme.device.future_only')
+  assert.ok(futureOnly)
+  assert.equal(futureOnly.remoteVersionOrRevision, 'r2')
+  assert.equal(futureOnly.compatible, false)
+  assert.equal(futureOnly.updateAvailable, false)
+}
+
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

@@ -18,6 +18,8 @@ import math
 import re
 
 _INT_RE = re.compile(r"[+-]?\d+")
+_OCT_INT_RE = re.compile(r"0o[0-7]+")
+_HEX_INT_RE = re.compile(r"0x[0-9a-fA-F]+")
 _FLOAT_RE = re.compile(r"[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?")
 
 
@@ -144,9 +146,11 @@ def _parse_map(
             raise YamlParseError(f"非法缩进: 内容应缩进 {indent} 列", lineno)
         if content.startswith("- "):
             raise YamlParseError("映射中不得出现序列项", lineno)
-        key, sep, val = _split_key_value(content)
+        raw_key, sep, val = _split_key_value(content)
+        if raw_key == "<<":
+            raise YamlParseError("不支持 YAML 合并键 '<<'", lineno)
         # 键按标量语义解析(剥引号; 裸标识符行为不变, 引号键是 YAML 合法形态)
-        key = _parse_scalar(key, lineno)
+        key = _parse_scalar(raw_key, lineno)
         # 空值键("key:" 或 "key: "), 且下一行缩进更深 → 该键的嵌套块
         if (not sep or not val) and not content.startswith("-"):
             nxt = lines[idx + 1] if idx + 1 < len(lines) else None
@@ -259,9 +263,12 @@ def _parse_flow_map(text: str, lineno: int) -> dict:
         raise YamlParseError("流式映射括号未闭合", lineno)
     result: dict = {}
     for part in parts:
-        key, sep, val = _split_key_value(part)
+        raw_key, sep, val = _split_key_value(part)
         if not sep:
             raise YamlParseError(f"流式映射项非法: {part!r}", lineno)
+        if raw_key == "<<":
+            raise YamlParseError("不支持 YAML 合并键 '<<'", lineno)
+        key = _parse_scalar(raw_key, lineno)
         if key in result:
             raise YamlParseError(f"重复键: {key!r}", lineno)
         result[key] = _parse_value(val, lineno)
@@ -322,6 +329,10 @@ def _parse_scalar(text: str, lineno: int) -> object:
             .replace('\\"', '"')
             .replace("\\\\", "\\")
         )
+    if text.startswith("*"):
+        raise YamlParseError(f"不支持 YAML 别名语法: {text!r}", lineno)
+    if text.startswith("&"):
+        raise YamlParseError(f"不支持 YAML 锚点语法: {text!r}", lineno)
     low = text.lower()
     if low in ("null", "~"):
         return None
@@ -330,7 +341,11 @@ def _parse_scalar(text: str, lineno: int) -> object:
     if low == "false":
         return False
     if _INT_RE.fullmatch(text):
-        return int(text)
+        return int(text, 10)
+    if _OCT_INT_RE.fullmatch(text):
+        return int(text, 8)
+    if _HEX_INT_RE.fullmatch(text):
+        return int(text, 16)
     if _FLOAT_RE.fullmatch(text):
         return float(text)
     return text
