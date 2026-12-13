@@ -3,7 +3,7 @@
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import type { EngineeringLocale, EngineeringSemantics } from '../../types'
+import type { DeviceCategory, DeviceKind, DeviceTier, EngineeringLocale, EngineeringSemantics } from '../../types'
 import type {
   ArtifactDocsDto,
   ArtifactKindDto,
@@ -75,6 +75,10 @@ export interface DeviceBasicFormState {
   deviceId: string
   nameZh: string
   nameEn: string
+  category?: DeviceCategory
+  tier?: DeviceTier
+  assetOrigin?: DeviceKind
+  tags?: string[]
   properties: DeviceFormPropertyRow[]
   interfaces: DeviceFormInterfaceRow[]
   valid: boolean
@@ -210,8 +214,8 @@ export function mergeCatalogEntries(params: {
         ? (meta.device_summary ?? activeRemote?.device_summary ?? m.device_summary)
         : m.device_summary) ?? null
       const rawTags = localReady
-        ? (Array.isArray(meta.device_summary?.tags) ? meta.device_summary?.tags : Array.isArray(meta.tags) ? meta.tags : activeRemote?.device_summary?.tags ?? activeRemote?.tags ?? m.device_summary?.tags ?? m.tags)
-        : (m.device_summary?.tags ?? m.tags)
+        ? (Array.isArray(meta.device_summary?.tags) ? meta.device_summary?.tags : Array.isArray(meta.tags) ? meta.tags : activeRemote?.device_summary?.tags ?? m.device_summary?.tags)
+        : m.device_summary?.tags
       const tags = Array.isArray(rawTags) ? rawTags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0) : []
       out.push({
         key,
@@ -355,10 +359,29 @@ export function parseDeviceFormFromText(rawText: string): DeviceBasicFormState {
       }
     })
 
+    const parsedCategory =
+      typeof device.category === 'string' &&
+      ['generation', 'conversion', 'storage', 'boundary', 'load', 'network'].includes(device.category)
+        ? (device.category as DeviceCategory)
+        : 'conversion'
+    const parsedTier =
+      device.tier === 'generic' || device.tier === 'specialized'
+        ? (device.tier as DeviceTier)
+        : 'specialized'
+    const parsedOrigin: DeviceKind =
+      doc.asset_origin === 'existing' || doc.asset_origin === 'new' ? doc.asset_origin : 'new'
+    const parsedTags = Array.isArray(device.tags)
+      ? device.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
+      : []
+
     return {
       deviceId: typeof device.id === 'string' ? device.id : '',
       nameZh: typeof names['zh-CN'] === 'string' ? names['zh-CN'] : '',
       nameEn: typeof names['en-US'] === 'string' ? names['en-US'] : '',
+      category: parsedCategory,
+      tier: parsedTier,
+      assetOrigin: parsedOrigin,
+      tags: parsedTags,
       properties,
       interfaces,
       valid: true,
@@ -426,6 +449,12 @@ export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFor
     ...prevDevice,
     id: form.deviceId.trim(),
     names: nextNames,
+    ...(form.category !== undefined ? { category: form.category } : {}),
+    ...(form.tier !== undefined ? { tier: form.tier } : {}),
+    ...(form.tags !== undefined ? { tags: form.tags } : {}),
+  }
+  if (form.assetOrigin !== undefined) {
+    doc.asset_origin = form.assetOrigin
   }
 
   const prevProps = doc.properties && typeof doc.properties === 'object' && !Array.isArray(doc.properties)

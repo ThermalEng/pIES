@@ -28,7 +28,7 @@ function buildStoredZip(files: Array<{ name: string; content: string | Buffer }>
     const local = Buffer.alloc(30 + nameBuf.length)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(20, 4)
-    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(0x0800, 6) // UTF-8 filenames
     local.writeUInt16LE(0, 8)
     local.writeUInt16LE(0, 10)
     local.writeUInt16LE(0, 12)
@@ -44,7 +44,7 @@ function buildStoredZip(files: Array<{ name: string; content: string | Buffer }>
     central.writeUInt32LE(0x02014b50, 0)
     central.writeUInt16LE(20, 4)
     central.writeUInt16LE(20, 6)
-    central.writeUInt16LE(0, 8)
+    central.writeUInt16LE(0x0800, 8)
     central.writeUInt16LE(0, 10)
     central.writeUInt16LE(0, 12)
     central.writeUInt16LE(0, 14)
@@ -135,7 +135,7 @@ const MULTI_COL_CSV = [
 test.describe('1.9.0 自包含设备原型与分层设备库', () => {
   test.setTimeout(180_000)
 
-  test('/custom 静态校验、多维筛选、置顶与二级详情 seed CSV 下载', async ({ browser }) => {
+  test('/custom 工作台 ZIP 往返、静态校验、多维筛选、置顶与二级详情 seed CSV 下载', async ({ browser }) => {
     const username = uniqueName('es-v190-custom')
     const password = strongPassword('V190')
     const apiCtx = await browser.newContext({ baseURL: APP })
@@ -147,8 +147,9 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     const session = await createSession(page, username, password)
 
     await page.goto('/custom')
-    await expect(page.locator('#ies-custom-yaml')).toBeVisible({ timeout: 15_000 })
-    // P2 #5 & SHA cleanup: no unused expected_sha256 field; blank revision .device.zip preserves manifest revision r3
+    const importPackage = page.getByText(/^(导入设备包|Import Package)$/i)
+    await expect(importPackage).toBeVisible()
+    // 载入仅影响草稿。先导出，清空工作台后重载，再将包内 r3 原样保存到库。
     await expect(page.locator('#ies-eco-import-sha')).toHaveCount(0)
     const zipProtoId = `acme.device.zip_rev3_${Date.now().toString(36)}`
     const zipBuffer = buildStoredZip([
@@ -160,38 +161,85 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
           `id: ${zipProtoId}`,
           'kind: device_model',
           'revision: 3',
+          'license: MIT',
+          'description: V190 round trip',
+          'compatibility: { pies: ">=1.9.0,<1.10.0" }',
         ].join('\n'),
       },
       {
         name: `${zipProtoId}.device.yaml`,
         content: CUSTOM_PROTO_YAML(zipProtoId),
       },
+      { name: 'README.zh-CN.md', content: '# V190 负荷示例' },
+      { name: 'data/sub/成都.data.csv', content: SINGLE_COL_CSV },
+      { name: 'assets/diagrams/原理图.svg', content: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
     ])
-    await page.locator('#ies-eco-import-file').setInputFiles({
+    const choosePackage = async (file: string | { name: string; mimeType: string; buffer: Buffer }) => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), importPackage.click()])
+      await chooser.setFiles(file)
+    }
+    const checkRelease = async (revision: string) => {
+      await expect(page.locator('#ies-device-form-id')).toHaveValue(zipProtoId)
+      await page.getByRole('button', { name: /发布信息|Release Info/i }).click()
+      await expect(page.locator('#ies-editor-rev')).toHaveValue(revision)
+      await expect(page.locator('#ies-pkg-meta-license')).toHaveValue('MIT')
+      await expect(page.locator('#ies-pkg-meta-desc')).toHaveValue('V190 round trip')
+      await expect(page.locator('#ies-pkg-meta-compat')).toHaveValue('>=1.9.0,<1.10.0')
+    }
+    await choosePackage({
       name: `${zipProtoId}.device.zip`,
       mimeType: 'application/zip',
       buffer: zipBuffer,
     })
-    await expect(page.locator('#ies-eco-import-rev')).toHaveValue('')
+    const idInput = page.locator('#ies-device-form-id')
+    await expect(idInput).toHaveValue(zipProtoId)
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: /导出 ZIP|Export ZIP/i }).click()
+    const zip = await download
+    expect(zip.suggestedFilename()).toBe(`${zipProtoId}-r3.device.zip`)
+    await page.getByRole('button', { name: /新建原型|New Prototype/i }).click()
+    await expect(idInput).not.toHaveValue(zipProtoId)
+    const filePath = test.info().outputPath(zip.suggestedFilename())
+    await zip.saveAs(filePath)
+    await choosePackage(filePath)
+    await checkRelease('3')
+    await page.getByRole('button', { name: /说明文档|Documentation/i }).click()
+    await expect(page.locator('#ies-pkg-readme-editor')).toHaveValue('# V190 负荷示例')
     const importZipRespPromise = page.waitForResponse(
       (res) => res.request().method() === 'POST' && res.url().includes('/api/ecosystem/device-models/import-package'),
       { timeout: 15_000 },
     )
-    await page.getByRole('button', { name: /导入设备|Import device/i }).last().click()
+    await page.getByRole('button', { name: /保存到设备库|Save to Library/i }).click()
     const importZipResp = await importZipRespPromise
     expect(importZipResp.status()).toBe(201)
     const importedZipArtifact = await importZipResp.json()
-    expect(String(importedZipArtifact.version)).toBe('3')
+    expect(importedZipArtifact).toMatchObject({
+      stable_id: zipProtoId, version: '3',
+      metadata: {
+        description: 'V190 round trip', license: 'MIT', compatibility: { pies: '>=1.9.0,<1.10.0' },
+        seed_datasets: [{ path: 'data/sub/成都.data.csv', resolution: '1h', point_count: 24 }],
+        media: [{ path: 'assets/diagrams/原理图.svg', media_type: 'image/svg+xml' }],
+      },
+    })
+    // 再读后端导出的压缩包，清空草稿以排除旧值残留。
+    await page.getByRole('button', { name: /新建原型|New Prototype/i }).click()
+    await page.getByRole('button', { name: /从设备库选择|Pick from Library/i }).click()
+    const picker = page.getByRole('dialog')
+    await picker.getByRole('textbox').fill(zipProtoId)
+    await picker.getByRole('button', { name: /载入编辑|Load/i }).click()
+    await checkRelease('4')
 
     // 1.1 非法 YAML 静态校验（无副作用，提示阻断诊断）
+    await page.getByRole('button', { name: /设备定义|Device Definition/i }).click()
+    await page.getByTestId('pkg-toggle-yaml').click()
     await page.locator('#ies-custom-yaml').fill('schema: ies.device-model\nschema_version: "1.0.0"\ndevice:\n  id: bad\n')
     await page.getByRole('button', { name: /^(静态校验|Validate)$/ }).first().click()
-    await expect(page.locator('.ies-diag, .ies-alert--error, [role="alert"]').first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.ies-alert--error')).toBeVisible()
 
     // 1.2 合法 1.9.0 原型静态校验
     await page.locator('#ies-custom-yaml').fill(CUSTOM_PROTO_YAML('user.0123456789ab.device.custom_check'))
     await page.getByRole('button', { name: /^(静态校验|Validate)$/ }).first().click()
-    await expect(page.locator('.ies-alert--success').first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.ies-alert--success')).toContainText('user.0123456789ab.device.custom_check')
 
     // 1.3 切换至「市场与已安装」使用多维筛选与置顶切换，并导出 .device.zip
     await page.getByRole('tab', { name: /市场与已安装|Market & Installed/i }).click()
@@ -234,6 +282,125 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
 
     session.assertNoErrors()
     await context.close()
+  })
+
+  test('工作台阻断清单冲突并保留草稿，改名后按当前发布者打包中文附件', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('es-v190-files'), strongPassword('V190'))
+    const session = await createSession(page, eng.username, eng.password)
+    await page.goto('/custom')
+    const deviceId = `other.device.${uniqueName('load')}`
+    const idInput = page.locator('#ies-device-form-id')
+    await idInput.fill(deviceId)
+    await page.getByRole('button', { name: /发布信息|Release Info/i }).click()
+    await expect(page.locator('.ies-pkg-workbench input[readonly]')).toHaveValue('other')
+    await page.getByRole('button', { name: /设备定义|Device Definition/i }).click()
+    const validation = page.waitForResponse((res) => res.url().endsWith('/device-models/validate-package'))
+    await page.locator('#ies-eco-import-file').setInputFiles({
+      name: 'acme.device.load-r7.device.zip',
+      mimeType: 'application/zip',
+      buffer: buildStoredZip([
+        { name: 'acme.device.load.device.yaml', content: CUSTOM_PROTO_YAML('acme.device.load') },
+        {
+          name: 'meta.yaml',
+          content: 'schema: ies.market-artifact-meta\nschema_version: 1.0.0\nid: acme.device.wrong\nkind: device_model\nrevision: 7\n',
+        },
+      ]),
+    })
+    expect(await (await validation).json()).toMatchObject({
+      valid: false, diagnostics: [{ code: 'SYS-CFG-001', blocking: true, location: { field: 'meta.yaml' } }],
+    })
+    const error = page.locator('.ies-alert--error')
+    await expect(error).toBeVisible()
+    await expect(idInput).toHaveValue(deviceId)
+    await page.getByTestId('pkg-toggle-yaml').click()
+    await page.locator('#ies-custom-yaml').fill(CUSTOM_PROTO_YAML(deviceId))
+
+    await page.getByRole('button', { name: /数据序列|Data Series/i }).click()
+    const csv = (name: string, body: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(body) })
+    const dataUpload = page.locator('#ies-pkg-data-upload')
+    await dataUpload.setInputFiles([csv('成都.data.csv', SINGLE_COL_CSV), csv('北京.data.csv', MULTI_COL_CSV)])
+    await expect(page.getByRole('cell', { name: 'data/成都.data.csv' })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'data/北京.data.csv' })).toBeVisible()
+    await dataUpload.setInputFiles(csv('成都.data.csv', MULTI_COL_CSV))
+    await expect(error).toContainText('data/成都.data.csv')
+
+    await page.getByRole('button', { name: /设备配图|Device Media/i }).click()
+    const images = Array.from({ length: 11 }, (_, i) => ({
+      name: `配图${i + 1}.svg`,
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${i + 1}" height="1"/>`),
+    }))
+    const mediaUpload = page.locator('#ies-pkg-media-upload')
+    await mediaUpload.setInputFiles(images)
+    await expect(error).toContainText('assets/配图11.svg')
+    await expect(page.getByText(/\(10\/10\)/)).toBeVisible()
+    await expect(page.getByRole('img', { name: /^assets\/配图/ })).toHaveCount(10)
+    await mediaUpload.setInputFiles(images[0]!)
+    await expect(error).toContainText(/同名配图|duplicate media/i)
+
+    const saved = page.waitForResponse((res) => res.url().endsWith('/device-models/import-package'))
+    await page.getByRole('button', { name: /保存到设备库|Save to Library/i }).click()
+    const response = await saved
+    expect(response.status()).toBe(201)
+    const artifact = await response.json()
+    expect(artifact).toMatchObject({ stable_id: deviceId, version: '1', metadata: { publisher: 'other' } })
+    const { seed_datasets: seeds, media } = artifact.metadata
+    expect(seeds).toHaveLength(2)
+    expect(seeds).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'data/成都.data.csv', columns: [{ name: 'col_electric_a', unit: 'kW' }] }),
+      expect.objectContaining({
+        path: 'data/北京.data.csv',
+        columns: [{ name: 'col_electric_a', unit: 'kW' }, { name: 'col_electric_b', unit: 'kW' }],
+      }),
+    ]))
+    expect(media.map((m: { path: string }) => m.path).sort()).toEqual(
+      images.slice(0, 10).map((image) => `assets/${image.name}`).sort(),
+    )
+    session.assertNoErrors()
+  })
+
+  test('项目数据页重复导入和画布克隆光伏原型复用同一版本并标明来源', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('es-v190-seed'), strongPassword('V190'))
+    const token = await loginToken(request, eng.username, eng.password)
+    const project = await createProject(request, token, uniqueName('seed'))
+    const session = await createSession(page, eng.username, eng.password)
+    await page.goto(`/projects/${project.id}/data`)
+    const importSolar = async () => {
+      await page.getByRole('button', { name: /从设备包导入示例|Import Seed from Device/i }).click()
+      const pv = page.getByRole('dialog').locator('.ies-subblock').filter({ hasText: 'ies.device.pv · r3' })
+      await expect(pv).toContainText('data/typical_solar_1h.data.csv')
+      const response = page.waitForResponse((res) =>
+        res.request().method() === 'POST' && res.url().endsWith(`/api/projects/${project.id}/datasets/import-seed`),
+      )
+      await pv.getByRole('button', { name: /导入到项目|Import/i }).click()
+      const res = await response
+      expect(res.status()).toBe(201)
+      await expect(page.getByRole('dialog')).toBeHidden()
+      return (await res.json()).dataset_version
+    }
+    const first = await importSolar()
+    expect(first).toMatchObject({
+      version_no: 1, resolution: '1h', units: { solar_irradiance: 'W/m2' },
+      provenance: {
+        source_category: 'prototype_seed',
+        conversion_note: 'seed:ies.device.pv@r3:data/typical_solar_1h.data.csv',
+      },
+    })
+    const row = page.getByRole('row').filter({ hasText: 'ies.device.pv:typical_solar_1h.data.csv' })
+    await expect(row.getByText(/^(原型示例|Prototype seed)$/)).toBeVisible()
+    expect(await importSolar()).toMatchObject({ id: first.id, dataset_id: first.dataset_id, version_no: 1 })
+    await page.reload()
+    await expect(row).toHaveCount(1)
+    await page.goto(`/projects/${project.id}/model`)
+    await page.getByTestId('mp-browse-library').click()
+    await page.getByTestId('drawer-proto-ies.device.pv')
+      .getByRole('button', { name: /克隆到画布|Clone to canvas/i }).click()
+    await page.locator('.react-flow__node').click()
+    const slot = page.getByTestId('mp-source-solar_irradiance')
+    await expect(slot.locator('#mp-source-version-solar_irradiance')).toHaveValue(String(first.id))
+    await expect(slot.getByText(/原型示例数据|Prototype seed data/i)).toBeVisible()
+    await expect(page.getByTestId('mp-candidate-device-seeds')).toContainText(/已导入|Imported/i)
+    session.assertNoErrors()
   })
 
   test('分层选框与设备库 Copy-on-Drop、多列绑定、高级方程解锁、复制节点、另存入库与卸载独立性', async ({ browser }) => {

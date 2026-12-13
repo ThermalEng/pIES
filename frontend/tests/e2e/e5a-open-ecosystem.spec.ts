@@ -140,17 +140,67 @@ test.describe('E5a open ecosystem product integration', () => {
       await expect(engPage).toHaveURL(/\/custom$/)
       await expect(engPage.getByRole('tab', { name: /我的创作\/草稿|My Creations/i })).toHaveAttribute('aria-selected', 'true')
 
-      await engPage.locator('#ies-eco-import-yaml').fill(makeCustomDeviceYaml(deviceId))
-      await engPage.getByRole('button', { name: /导入设备模型|Import device model/i }).nth(1).click()
+      const [chooser] = await Promise.all([
+        engPage.waitForEvent('filechooser'),
+        engPage.getByText(/^(导入设备包|Import Package)$/i).click(),
+      ])
+      await chooser.setFiles({
+        name: `${deviceId}.device.yaml`, mimeType: 'application/yaml', buffer: Buffer.from(makeCustomDeviceYaml(deviceId)),
+      })
+      await expect(engPage.locator('#ies-device-form-id')).toHaveValue(deviceId)
+      await engPage.getByRole('button', { name: /发布信息|Release Info/i }).click()
+      await engPage.locator('#ies-editor-rev').fill('3')
+      await engPage.getByRole('button', { name: /说明文档|Documentation/i }).click()
+      await engPage.locator('#ies-pkg-readme-editor').fill('# Local approval document')
+      const saved = engPage.waitForResponse((res) => res.url().endsWith('/device-models/import-package'))
+      await engPage.getByRole('button', { name: /保存到设备库|Save to Library/i }).click()
+      const local = await (await saved).json()
+      expect(local).toMatchObject({ stable_id: deviceId, version: '3', approval_status: 'pending' })
       await expect(engPage.getByRole('cell', { name: deviceId })).toBeVisible()
 
-      // 3. 管理员审批通过
+      // 3. 管理员处于联网模式，同 ID 远端 r99 不应参与本地 r3 审批详情。
+      const marketRequests: string[] = []
+      await adminPage.route('**/api/ecosystem/settings', async (route) => {
+        const settings = await (await route.fetch()).json()
+        await route.fulfill({ json: { ...settings, market_mode: 'online', market_index_url: 'https://market.example.org/index.json' } })
+      })
+      await adminPage.route('**/api/ecosystem/market/**', async (route) => {
+        const url = route.request().url()
+        marketRequests.push(url)
+        const remote = {
+          id: deviceId, kind: 'device_model', revision: 99, member_state: 'remote',
+          name: { zh_cn: 'Remote r99', en_us: 'Remote r99' }, description: 'Remote description',
+        }
+        await route.fulfill({
+          json: url.endsWith('/index')
+            ? { items: [remote] }
+            : { item: remote, docs: { readme_zh: 'Remote document' }, media: [], specs: {} },
+        })
+      })
       await adminPage.getByRole('button', { name: /刷新|Refresh/i }).click()
       const pendingRow = adminPage.locator(`[data-pending-artifact="${deviceId}"]`)
       await expect(pendingRow).toBeVisible()
+      const detailHref = `/custom/artifacts/device_model/${deviceId}?from=admin&local_id=${local.id}`
+      await pendingRow.getByRole('link', { name: /查看详情|View Detail/i }).click()
+      await expect(adminPage).toHaveURL(detailHref)
+      await expect(adminPage.getByRole('heading', { name: /E5a 测试负荷|E5a Test Load/ })).toBeVisible()
+      await expect(adminPage.getByText('r3', { exact: true })).toBeVisible()
+      await expect(adminPage.getByText('Local approval document', { exact: true })).toBeVisible()
+      await expect(adminPage.getByText(/^(待审批|Pending approval)$/i)).toBeVisible()
+      await adminPage.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+      await expect(adminPage.getByText('rated_power_kw', { exact: true })).toBeVisible()
+      const download = adminPage.waitForEvent('download')
+      await adminPage.getByRole('button', { name: /导出 \.device\.zip|Export \.device\.zip/i }).click()
+      const zip = await download
+      expect(zip.suggestedFilename()).toBe(`${deviceId}-r3.device.zip`)
+      expect(await zip.failure()).toBeNull()
+      expect(marketRequests).toEqual([])
+      await adminPage.getByTestId('artifact-detail-back').click()
+      await expect(adminPage).toHaveURL('/admin/ecosystem')
       await pendingRow.getByRole('button', { name: /^通过$|^Approve$/i }).click()
       await expect(pendingRow).toBeHidden()
-      await expect(adminPage.locator(`[data-admin-artifact="${deviceId}"]`)).toBeVisible()
+      const catalogRow = adminPage.locator(`[data-admin-artifact="${deviceId}"]`)
+      await expect(catalogRow.getByTestId('admin-catalog-detail-link')).toHaveAttribute('href', detailHref)
       adminSess.assertNoErrors()
 
       // 4. 工程师在「市场与已安装」安装该设备模型
@@ -314,6 +364,10 @@ test.describe('E5a open ecosystem product integration', () => {
     const sess = await createSession(page, eng.username, eng.password)
     await page.getByRole('link', { name: /^自定义$|^Custom$/i }).click()
 
+    const personalId = 'user.0123456789ab.device.test_load'
+    await page.getByTestId('pkg-toggle-yaml').click()
+    await page.locator('#ies-custom-yaml').fill(makeCustomDeviceYaml(personalId))
+
     // OTP 投稿向导测试（前置公开邮箱知情勾选 + 创建 PR + 同版本更新 PR 反馈）
     await page.getByRole('button', { name: /投稿到公共市场|Submit to Public Market/i }).click()
     await page.getByPlaceholder('author@example.com').fill('dev@example.com')
@@ -328,10 +382,12 @@ test.describe('E5a open ecosystem product integration', () => {
     })
     await page.getByPlaceholder('6-digit OTP').fill('123456')
     await page.getByRole('button', { name: /验证凭证|Verify OTP/i }).click()
-    await expect(page.locator('#sub-kind')).toBeVisible()
-    // 取消勾选公开同意后必须立即撤销已验证令牌与第 3 步提交区
+    const submitPr = page.getByRole('button', { name: /提交投稿 PR|Submit PR/i })
+    await expect(submitPr).toBeVisible()
+    // 包预览独立于授权，撤销同意应隐藏提交动作并保留包选择区。
     await page.locator('#sub-email-consent').uncheck()
-    await expect(page.locator('#sub-kind')).toBeHidden()
+    await expect(submitPr).toBeHidden()
+    await expect(page.locator('#sub-kind')).toHaveValue('evaluator')
     // 修改邮箱后也必须重置勾选并重新验证
     await page.locator('#sub-email-consent').check()
     await page.getByPlaceholder('author@example.com').fill('dev2@example.com')
@@ -343,11 +399,7 @@ test.describe('E5a open ecosystem product integration', () => {
     await sendOtpBtn.click()
     await page.getByPlaceholder('6-digit OTP').fill('123456')
     await page.getByRole('button', { name: /验证凭证|Verify OTP/i }).click()
-    await page.locator('#sub-kind').selectOption('evaluator')
-    await page.locator('#sub-id').fill('acme.evaluator.carbon')
-    await page.locator('#sub-ver').fill('1.0.0')
-    await page.locator('#sub-pub').fill('acme')
-    await page.locator('#sub-lic').fill('MIT')
+    await expect(submitPr).toBeDisabled()
     await page.locator('#sub-file').setInputFiles({
       name: 'carbon.algorithm.zip',
       mimeType: 'application/zip',
@@ -364,18 +416,34 @@ test.describe('E5a open ecosystem product integration', () => {
         ].join('\n'),
       ),
     })
-    await page.getByRole('button', { name: /提交投稿 PR|Submit PR/i }).click()
+    await submitPr.click()
     await expect(page.getByText(/已创建公共市场 PR #42|Created public market PR #42/i)).toBeVisible()
     await expect(page.getByText('https://github.com/acme/market/pull/42')).toBeVisible()
     // 同版本再次提交 -> 展示更新原有 PR 提示
-    await page.getByRole('button', { name: /提交投稿 PR|Submit PR/i }).click()
+    await submitPr.click()
     await expect(page.getByText(/已更新原有公共市场 PR #42|Updated existing public market PR #42/i)).toBeVisible()
     expect(submittedMultipart).toMatch(/name="kind"[\r\n]+evaluator/)
-    expect(submittedMultipart).toMatch(/name="artifact_id"[\r\n]+acme\.evaluator\.carbon/)
-    expect(submittedMultipart).toMatch(/name="version_or_revision"[\r\n]+1\.0\.0/)
+    expect(submittedMultipart).toMatch(/name="submission_token"[\r\n]+sub-456/)
+    expect(submittedMultipart).not.toMatch(/name="(artifact_id|publisher|version_or_revision|license|description|readme_markdown)"/)
+    expect(submittedMultipart).toContain('filename="carbon.algorithm.zip"')
+    expect(submittedMultipart).toContain('version: "1.0.0"')
     expect(submittedMultipart).toContain('plugin.yaml')
     expect(submittedMultipart).toContain('plugin_id: acme.evaluator.carbon')
+    // 同一弹窗切回工作台，只改写公开发布包，个人草稿保留原 ID。
+    await page.getByRole('button', { name: /当前设备包工作台|Current Workbench Package/i }).click()
+    await expect(submitPr).toBeDisabled()
+    await page.locator('#sub-release-publisher').fill('green')
+    await expect(page.getByRole('dialog').getByText('green.device.test_load', { exact: true })).toBeVisible()
+    const posted = page.waitForResponse((res) => res.url().endsWith('/api/ecosystem/market/submit'))
+    await submitPr.click()
+    await posted
+    expect(submittedMultipart).toMatch(/name="kind"[\r\n]+device_model/)
+    expect(submittedMultipart).toContain('filename="green.device.test_load-r1.device.zip"')
+    expect(submittedMultipart).toContain('green.device.test_load.device.yaml')
+    expect(submittedMultipart).toContain('publisher: green')
+    expect(submittedMultipart).not.toContain(personalId)
     await page.getByRole('dialog').getByRole('button', { name: /关闭|Close/i }).click()
+    await expect(page.locator('#ies-custom-yaml')).toHaveValue(makeCustomDeviceYaml(personalId))
 
     // 在线市场三态: remote -> download -> local_uninstalled + 维护者邮箱展示
     await page.getByRole('tab', { name: /市场与已安装|Market & Installed/i }).click()

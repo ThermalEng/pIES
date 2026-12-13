@@ -382,10 +382,6 @@ def get_market_index_case(
                 "produces": list(entry.get("produces") or ()),
                 **(
                     {
-                        "category": entry.get("category"),
-                        "tier": entry.get("tier"),
-                        "tags": list(entry.get("tags") or ()),
-                        "asset_origin": entry.get("asset_origin"),
                         "device_summary": (
                             dict(entry["device_summary"])
                             if isinstance(entry.get("device_summary"), Mapping)
@@ -578,10 +574,6 @@ def get_market_artifact_detail_case(
     if kind == "device_model":
         dev_summary = entry.get("device_summary")
         dev_extra = {
-            "category": entry.get("category"),
-            "tier": entry.get("tier"),
-            "tags": list(entry.get("tags") or ()),
-            "asset_origin": entry.get("asset_origin"),
             "device_summary": dict(dev_summary) if isinstance(dev_summary, Mapping) else None,
         }
     return {
@@ -839,16 +831,14 @@ def submit_to_market_case(
     kind: str,
     file_bytes: bytes,
     filename: str,
-    artifact_id: str | None = None,
     version_or_revision: str | None = None,
-    publisher: str | None = None,
     license_name: str | None = None,
     description: str | None = None,
     readme_markdown: str | None = None,
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     """无状态代理：持 submission_token 向投稿网关转发制品包与元数据生成市场 PR。"""
-    del user, publisher
+    del user
     settings_rec = _require_online_settings(db)
     gateway_url = _require_gateway_url(settings_rec)
     if kind not in ARTIFACT_KINDS:
@@ -895,7 +885,7 @@ def submit_to_market_case(
             "kind": "device_model",
             "revision": rev_int,
             "description": (description or "").strip(),
-            "license": (license_name or "MIT").strip(),
+            "license": (license_name or "MPL-2.0").strip(),
         }
         submit_bytes = pack_device_zip(
             parsed.document,
@@ -941,6 +931,6 @@ def submit_to_market_case(
         "pr_number": int(data["pr_number"]),
         "pr_url": str(data["pr_url"]),
         "branch": str(data["branch"]),
-        "artifact_id": str(data.get("artifact_id") or (artifact_id or "")),
+        "artifact_id": str(data.get("artifact_id") or ""),
         "kind": kind,
     }

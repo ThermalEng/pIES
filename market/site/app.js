@@ -11,12 +11,22 @@
     'algorithm',
   ];
 
+  const DEVICE_CATEGORIES = [
+    'all',
+    'boundary',
+    'generation',
+    'conversion',
+    'storage',
+    'load',
+    'network',
+  ];
+
   const MESSAGES = {
     zh_cn: {
       pageTitle: 'pIES Market — 公共模型与算法市场',
       subtitle: '独立静态公共设备模型与算法插件目录（只读离线包分发，零后端依赖）',
       searchLabel: '搜索制品',
-      searchPlaceholder: '按 ID、名称、说明或发布者搜索…',
+      searchPlaceholder: '按 ID、名称、说明、标签或发布者搜索…',
       retry: '重试',
       loading: '正在加载市场索引…',
       loadErrorTitle: '市场索引加载失败',
@@ -40,11 +50,28 @@
       consumes: '输入契约 (consumes)',
       produces: '输出契约 (produces)',
       none: '无',
+      portsTitle: '端口规格',
+      propsTitle: '关键技术参数',
+      econTitle: '默认经济参数',
+      seedsTitle: '自带初始数据序列',
+      mediaTitle: '设备配图与示意图',
+      readmeTab: '说明文档 (README)',
+      changelogTab: '更新日志 (CHANGELOG)',
       readmeTitle: '说明文档 (README)',
-      readmeLoading: '正在加载 README…',
-      readmeNone: '该制品未提供 README 文件。',
-      readmeError: 'README 加载失败：{reason}',
+      changelogTitle: '更新日志 (CHANGELOG)',
+      readmeLoading: '正在加载文档…',
+      readmeNone: '该制品未提供对应文档文件。',
+      readmeError: '文档加载失败：{reason}',
       close: '关闭',
+      summaryPorts: '端口',
+      summaryProps: '参数',
+      summaryEconYes: '含默认经济参数',
+      summarySeeds: '{count} 份示例数据',
+      colName: '名称',
+      colType: '类型/方向',
+      colUnit: '单位',
+      colValue: '默认值',
+      colDetails: '明细',
       kinds: {
         all: '全部',
         device_model: '设备模型',
@@ -54,12 +81,29 @@
         evaluator: '评价器',
         algorithm: '一体化算法',
       },
+      categories: {
+        all: '全部分类',
+        boundary: '外部边界',
+        generation: '能量生产',
+        conversion: '能量转换',
+        storage: '能量存储',
+        load: '终端负荷',
+        network: '传输网络',
+      },
+      tiers: {
+        generic: '通用基础',
+        specialized: '专有预制',
+      },
+      origins: {
+        new: '新建 (new)',
+        existing: '存量/边界 (existing)',
+      },
     },
     en_us: {
       pageTitle: 'pIES Market — Public Models & Plugins',
       subtitle: 'Standalone static public catalog for device models and algorithm plugins (read-only offline packages, zero backend)',
       searchLabel: 'Search artifacts',
-      searchPlaceholder: 'Search by ID, name, description, or publisher…',
+      searchPlaceholder: 'Search by ID, name, description, tags, or publisher…',
       retry: 'Retry',
       loading: 'Loading market index…',
       loadErrorTitle: 'Failed to load market index',
@@ -83,11 +127,28 @@
       consumes: 'Consumes',
       produces: 'Produces',
       none: 'None',
+      portsTitle: 'Ports',
+      propsTitle: 'Key Properties',
+      econTitle: 'Default Economics',
+      seedsTitle: 'Bundled Seed Datasets',
+      mediaTitle: 'Diagrams & Media',
+      readmeTab: 'README',
+      changelogTab: 'CHANGELOG',
       readmeTitle: 'README',
-      readmeLoading: 'Loading README…',
-      readmeNone: 'No README provided for this artifact.',
-      readmeError: 'Failed to load README: {reason}',
+      changelogTitle: 'CHANGELOG',
+      readmeLoading: 'Loading document…',
+      readmeNone: 'No document provided for this artifact.',
+      readmeError: 'Failed to load document: {reason}',
       close: 'Close',
+      summaryPorts: 'Ports',
+      summaryProps: 'Props',
+      summaryEconYes: 'Default economics included',
+      summarySeeds: '{count} seed dataset(s)',
+      colName: 'ID',
+      colType: 'Type',
+      colUnit: 'Unit',
+      colValue: 'Default',
+      colDetails: 'Details',
       kinds: {
         all: 'All',
         device_model: 'Device Model',
@@ -97,17 +158,36 @@
         evaluator: 'Evaluator',
         algorithm: 'Algorithm',
       },
+      categories: {
+        all: 'All Categories',
+        boundary: 'Boundary',
+        generation: 'Generation',
+        conversion: 'Conversion',
+        storage: 'Storage',
+        load: 'Load',
+        network: 'Network',
+      },
+      tiers: {
+        generic: 'Generic',
+        specialized: 'Specialized',
+      },
+      origins: {
+        new: 'New',
+        existing: 'Existing / Boundary',
+      },
     },
   };
 
   const state = {
     lang: 'zh_cn',
     kind: 'all',
+    deviceCategory: 'all',
     query: '',
     loading: true,
     error: null,
     index: null,
     activeArtifact: null,
+    modalDocTab: 'readme',
     readmeAbort: null,
   };
 
@@ -118,6 +198,7 @@
     searchLabel: document.getElementById('search-label'),
     searchInput: document.getElementById('search-input'),
     kindFilters: document.getElementById('kind-filters'),
+    deviceCatFilters: document.getElementById('device-category-filters'),
     catalogCount: document.getElementById('catalog-count'),
     catalogUpdated: document.getElementById('catalog-updated'),
     statusAlert: document.getElementById('status-alert'),
@@ -133,6 +214,8 @@
     modalId: document.getElementById('modal-id'),
     modalDesc: document.getElementById('modal-desc'),
     modalMeta: document.getElementById('modal-meta'),
+    modalMedia: document.getElementById('modal-media'),
+    modalDeviceSummary: document.getElementById('modal-device-summary'),
     modalContracts: document.getElementById('modal-contracts'),
     modalConsumesTitle: document.getElementById('modal-consumes-title'),
     modalConsumesList: document.getElementById('modal-consumes-list'),
@@ -140,6 +223,8 @@
     modalProducesList: document.getElementById('modal-produces-list'),
     modalShaValue: document.getElementById('modal-sha-value'),
     modalCopySha: document.getElementById('modal-copy-sha'),
+    modalDocTabReadme: document.getElementById('modal-doc-tab-readme'),
+    modalDocTabChangelog: document.getElementById('modal-doc-tab-changelog'),
     modalReadmeTitle: document.getElementById('modal-readme-title'),
     modalReadmeError: document.getElementById('modal-readme-error'),
     modalReadmeBody: document.getElementById('modal-readme-body'),
@@ -177,6 +262,14 @@
     return node;
   }
 
+  function isSafeRelativeUrl(raw) {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('/') || trimmed.includes('..') || trimmed.includes('\\')) return false;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false;
+    return true;
+  }
+
   function formatBytes(bytes) {
     if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
     if (bytes < 1024) return `${bytes} B`;
@@ -203,6 +296,13 @@
     );
   }
 
+  function localizedFieldLabel(obj, fallback) {
+    if (obj && obj.label && typeof obj.label === 'object') {
+      return obj.label[state.lang] || obj.label.zh_cn || obj.label.en_us || fallback;
+    }
+    return fallback;
+  }
+
   function artifactVersionLabel(item) {
     if (item.kind === 'device_model') {
       return `r${item.revision ?? '?'}`;
@@ -214,6 +314,17 @@
     if (typeof item.url !== 'string' || !item.url) return `${item.id || 'artifact'}`;
     const parts = item.url.split('/');
     return parts[parts.length - 1] || `${item.id}`;
+  }
+
+  function pickDocUrl(item, docTab) {
+    if (docTab === 'changelog') {
+      return state.lang === 'zh_cn'
+        ? (item.changelog_zh_url || item.changelog_url || null)
+        : (item.changelog_url || item.changelog_zh_url || null);
+    }
+    return state.lang === 'zh_cn'
+      ? (item.readme_zh_url || item.readme_url || null)
+      : (item.readme_url || item.readme_zh_url || null);
   }
 
   async function copySha(sha, btn) {
@@ -242,6 +353,10 @@
     const q = state.query.trim().toLowerCase();
     return list.filter((item) => {
       if (state.kind !== 'all' && item.kind !== state.kind) return false;
+      const ds = item.device_summary;
+      if (state.kind === 'device_model' && state.deviceCategory !== 'all') {
+        if (!ds || ds.category !== state.deviceCategory) return false;
+      }
       if (!q) return true;
       const haystacks = [
         item.id,
@@ -250,6 +365,9 @@
         item.description,
         item.publisher,
         item.maintainer_email,
+        ds?.category,
+        ...(Array.isArray(ds?.carriers) ? ds.carriers : []),
+        ...(Array.isArray(ds?.tags) ? ds.tags : []),
       ]
         .filter((v) => typeof v === 'string')
         .map((v) => v.toLowerCase());
@@ -270,9 +388,32 @@
       });
       btn.addEventListener('click', () => {
         state.kind = kind;
+        if (kind !== 'device_model') state.deviceCategory = 'all';
         render();
       });
       dom.kindFilters.appendChild(btn);
+    }
+
+    dom.deviceCatFilters.textContent = '';
+    if (state.kind === 'device_model') {
+      dom.deviceCatFilters.hidden = false;
+      const catLabels = MESSAGES[state.lang].categories;
+      for (const cat of DEVICE_CATEGORIES) {
+        const btn = el('button', {
+          type: 'button',
+          className: 'market-btn market-btn--sm market-filter-btn',
+          'data-category': cat,
+          'aria-pressed': state.deviceCategory === cat ? 'true' : 'false',
+          textContent: catLabels[cat] ?? cat,
+        });
+        btn.addEventListener('click', () => {
+          state.deviceCategory = cat;
+          render();
+        });
+        dom.deviceCatFilters.appendChild(btn);
+      }
+    } else {
+      dom.deviceCatFilters.hidden = true;
     }
   }
 
@@ -300,29 +441,121 @@
     ];
   }
 
+  function formatEconSummaryLines(econSummary) {
+    if (!econSummary || typeof econSummary !== 'object') return [];
+    const parts = [];
+    if (Array.isArray(econSummary.construction)) {
+      for (const c of econSummary.construction) {
+        if (c.fixed) parts.push(`${c.id}: ${c.fixed.value} ${c.fixed.unit}`);
+        if (Array.isArray(c.linear)) {
+          for (const l of c.linear) parts.push(`${l.property}: ${l.unit_cost.value} ${l.unit_cost.unit}`);
+        }
+      }
+    }
+    if (Array.isArray(econSummary.maintenance)) {
+      for (const m of econSummary.maintenance) {
+        if (m.unit_cost) parts.push(`${m.id}: ${m.unit_cost.value} ${m.unit_cost.unit}`);
+      }
+    }
+    if (Array.isArray(econSummary.energy_tariffs)) {
+      for (const tf of econSummary.energy_tariffs) {
+        parts.push(`${tf.interface} (${tf.direction}): ${tf.value ? `${tf.value.value} ${tf.value.unit}` : tf.pricing_kind}`);
+      }
+    }
+    return parts;
+  }
+
   function renderArtifactCard(item) {
     const kindsDict = MESSAGES[state.lang].kinds;
+    const ds = item.kind === 'device_model' ? item.device_summary : null;
     const card = el('article', {
       className: 'market-card',
       'data-artifact-id': item.id,
       'data-kind': item.kind,
     });
 
+    const badges = [
+      el('span', { className: 'market-badge', textContent: kindsDict[item.kind] ?? item.kind }),
+      el('span', {
+        className: 'market-badge market-badge--neutral',
+        textContent: artifactVersionLabel(item),
+      }),
+    ];
+    if (ds?.category) {
+      const catLabel = MESSAGES[state.lang].categories[ds.category] ?? ds.category;
+      badges.push(el('span', { className: 'market-badge market-badge--neutral', textContent: catLabel }));
+    }
+    if (ds?.tier) {
+      const tierLabel = MESSAGES[state.lang].tiers[ds.tier] ?? ds.tier;
+      badges.push(el('span', { className: 'market-badge market-badge--neutral', textContent: tierLabel }));
+    }
+
     const head = el('div', { className: 'market-card__head' }, [
       el('div', null, [
         el('h2', { className: 'market-card__title', textContent: localizedName(item) }),
         el('code', { className: 'market-code', textContent: item.id }),
       ]),
-      el('div', { className: 'market-card__badges' }, [
-        el('span', { className: 'market-badge', textContent: kindsDict[item.kind] ?? item.kind }),
-        el('span', {
-          className: 'market-badge market-badge--neutral',
-          textContent: artifactVersionLabel(item),
-        }),
-      ]),
+      el('div', { className: 'market-card__badges' }, badges),
     ]);
 
-    const desc = el('p', { className: 'market-card__desc', textContent: item.description ?? '' });
+    card.appendChild(head);
+
+    // 首图预览条（仅安全相对路径）
+    if (Array.isArray(item.media) && item.media.length > 0 && isSafeRelativeUrl(item.media[0].url)) {
+      const firstMedia = item.media[0];
+      const cap = (firstMedia.caption && (firstMedia.caption[state.lang] || firstMedia.caption.zh_cn || firstMedia.caption.en_us)) || localizedName(item);
+      card.appendChild(
+        el('div', { className: 'market-card__media' }, [
+          el('img', {
+            src: firstMedia.url,
+            alt: cap,
+            loading: 'lazy',
+          }),
+        ]),
+      );
+    }
+
+    card.appendChild(el('p', { className: 'market-card__desc', textContent: item.description ?? '' }));
+
+    if (ds) {
+      const summaryLines = [];
+      if (Array.isArray(ds.ports) && ds.ports.length > 0) {
+        const portsStr = ds.ports.map((p) => `${p.id}(${p.type}:${p.carrier})`).join(', ');
+        summaryLines.push(el('div', null, [
+          el('strong', { textContent: `${msg('summaryPorts')}：` }),
+          el('span', { textContent: portsStr }),
+        ]));
+      }
+      if (Array.isArray(ds.key_properties) && ds.key_properties.length > 0) {
+        const propsStr = ds.key_properties.slice(0, 3).map((p) => `${p.id}=${p.value ?? ''}${p.unit ? p.unit : ''}`).join(', ');
+        summaryLines.push(el('div', null, [
+          el('strong', { textContent: `${msg('summaryProps')}：` }),
+          el('span', { textContent: propsStr }),
+        ]));
+      }
+      const tagRow = el('div', { className: 'market-tags' });
+      if (ds.has_economics) {
+        const econParts = formatEconSummaryLines(ds.economics_summary);
+        tagRow.appendChild(
+          el('span', {
+            className: 'market-badge',
+            textContent: econParts.length > 0 ? econParts.slice(0, 2).join(' · ') : msg('summaryEconYes'),
+          }),
+        );
+      }
+      if (Array.isArray(ds.seed_datasets) && ds.seed_datasets.length > 0) {
+        tagRow.appendChild(
+          el('span', {
+            className: 'market-badge market-badge--neutral',
+            textContent: msg('summarySeeds', { count: ds.seed_datasets.length }),
+          }),
+        );
+      }
+      if (tagRow.childNodes.length > 0) summaryLines.push(tagRow);
+      if (summaryLines.length > 0) {
+        card.appendChild(el('div', { className: 'market-card__summary', 'data-testid': 'card-device-summary' }, summaryLines));
+      }
+    }
 
     const kv = el('dl', { className: 'market-kv' }, [
       ...renderKvRow(msg('publisher'), item.publisher ?? '—'),
@@ -363,7 +596,7 @@
     });
 
     const actions = el('div', { className: 'market-card__actions' }, [detailsBtn]);
-    if (typeof item.url === 'string' && item.url) {
+    if (typeof item.url === 'string' && item.url && isSafeRelativeUrl(item.url)) {
       const dl = el('a', {
         className: 'market-btn market-btn--primary',
         href: item.url,
@@ -374,8 +607,6 @@
       actions.appendChild(dl);
     }
 
-    card.appendChild(head);
-    card.appendChild(desc);
     card.appendChild(kv);
     card.appendChild(shaRow);
     card.appendChild(actions);
@@ -395,25 +626,136 @@
     }
   }
 
+  function renderSpecTable(titleText, headers, rows) {
+    const table = el('table', { className: 'market-spec-table' }, [
+      el('thead', null, [
+        el('tr', null, headers.map((h) => el('th', { textContent: h }))),
+      ]),
+      el('tbody', null, rows.map((cells) =>
+        el('tr', null, cells.map((c) => el('td', { textContent: c }))),
+      )),
+    ]);
+    return el('div', null, [
+      el('h3', { className: 'market-modal__subhead', textContent: titleText }),
+      table,
+    ]);
+  }
+
+  function renderModalMediaGallery(item) {
+    dom.modalMedia.textContent = '';
+    const safeMedia = Array.isArray(item.media)
+      ? item.media.filter((m) => m && isSafeRelativeUrl(m.url))
+      : [];
+    if (safeMedia.length === 0) {
+      dom.modalMedia.hidden = true;
+      return;
+    }
+    dom.modalMedia.hidden = false;
+    for (const m of safeMedia) {
+      const cap = (m.caption && (m.caption[state.lang] || m.caption.zh_cn || m.caption.en_us)) || m.url;
+      dom.modalMedia.appendChild(
+        el('figure', { className: 'market-media-item', style: 'margin:0' }, [
+          el('img', { src: m.url, alt: cap }),
+          el('figcaption', { className: 'market-media-item__cap', textContent: cap }),
+        ]),
+      );
+    }
+  }
+
+  function renderModalDeviceSummary(item) {
+    dom.modalDeviceSummary.textContent = '';
+    const ds = item.kind === 'device_model' ? item.device_summary : null;
+    if (!ds) {
+      dom.modalDeviceSummary.hidden = true;
+      return;
+    }
+    dom.modalDeviceSummary.hidden = false;
+
+    if (Array.isArray(ds.ports) && ds.ports.length > 0) {
+      dom.modalDeviceSummary.appendChild(
+        renderSpecTable(
+          msg('portsTitle'),
+          [msg('colName'), msg('colType'), msg('colUnit'), msg('colDetails')],
+          ds.ports.map((p) => [
+            p.id,
+            `${p.type} · ${p.carrier}`,
+            p.unit ?? '—',
+            localizedFieldLabel(p, p.id),
+          ]),
+        ),
+      );
+    }
+
+    if (Array.isArray(ds.key_properties) && ds.key_properties.length > 0) {
+      dom.modalDeviceSummary.appendChild(
+        renderSpecTable(
+          msg('propsTitle'),
+          [msg('colName'), msg('colValue'), msg('colUnit'), msg('colDetails')],
+          ds.key_properties.map((p) => [
+            p.id,
+            p.value !== undefined && p.value !== null ? String(p.value) : '—',
+            p.unit ?? '—',
+            localizedFieldLabel(p, p.id),
+          ]),
+        ),
+      );
+    }
+
+    const econLines = formatEconSummaryLines(ds.economics_summary);
+    if (econLines.length > 0) {
+      dom.modalDeviceSummary.appendChild(
+        el('div', null, [
+          el('h3', { className: 'market-modal__subhead', textContent: msg('econTitle') }),
+          el('div', { className: 'market-tags' }, econLines.map((line) =>
+            el('span', { className: 'market-badge market-badge--neutral', textContent: line }),
+          )),
+        ]),
+      );
+    }
+
+    if (Array.isArray(ds.seed_datasets) && ds.seed_datasets.length > 0) {
+      dom.modalDeviceSummary.appendChild(
+        renderSpecTable(
+          msg('seedsTitle'),
+          [msg('colName'), msg('colType'), msg('colDetails')],
+          ds.seed_datasets.map((s) => [
+            s.path,
+            `${s.kind ?? '—'} · ${s.resolution ?? '—'}`,
+            s.columns ? s.columns.map((c) => `${c.name}(${c.unit ?? ''})`).join(', ') : (s.unit ?? `${s.point_count ?? '—'}`),
+          ]),
+        ),
+      );
+    }
+  }
+
   function renderModalContent(item) {
     const kindsDict = MESSAGES[state.lang].kinds;
+    const ds = item.kind === 'device_model' ? item.device_summary : null;
     dom.modalKind.textContent = kindsDict[item.kind] ?? item.kind;
     dom.modalTitle.textContent = localizedName(item);
     dom.modalId.textContent = item.id ?? '';
     dom.modalDesc.textContent = item.description ?? '';
     dom.modalClose.setAttribute('aria-label', msg('close'));
 
-    dom.modalMeta.textContent = '';
-    for (const node of [
+    const metaRows = [
       ...renderKvRow(msg('version'), artifactVersionLabel(item)),
       ...renderKvRow(msg('publisher'), item.publisher ?? '—'),
       ...renderMaintainerRow(item.maintainer_email),
       ...renderKvRow(msg('license'), item.license ?? '—'),
       ...renderKvRow(msg('compatibility'), formatCompatibility(item.compatibility)),
       ...renderKvRow(msg('size'), `${formatBytes(item.size_bytes)} (${item.size_bytes ?? '—'} B)`),
-    ]) {
+    ];
+    if (ds?.asset_origin) {
+      const originLabel = MESSAGES[state.lang].origins[ds.asset_origin] ?? ds.asset_origin;
+      metaRows.push(...renderKvRow('Asset Origin', originLabel));
+    }
+    dom.modalMeta.textContent = '';
+    for (const node of metaRows) {
       dom.modalMeta.appendChild(node);
     }
+
+    renderModalMediaGallery(item);
+    renderModalDeviceSummary(item);
 
     if (item.kind === 'device_model') {
       dom.modalContracts.hidden = true;
@@ -429,7 +771,7 @@
     dom.modalCopySha.textContent = msg('copySha');
     dom.modalCopySha.classList.remove('is-copied');
 
-    if (typeof item.url === 'string' && item.url) {
+    if (typeof item.url === 'string' && item.url && isSafeRelativeUrl(item.url)) {
       dom.modalDownload.href = item.url;
       dom.modalDownload.setAttribute('download', downloadFilename(item));
       dom.modalDownload.hidden = false;
@@ -438,47 +780,58 @@
       dom.modalDownload.hidden = true;
     }
 
-    dom.modalReadmeTitle.textContent = msg('readmeTitle');
+    dom.modalDocTabReadme.textContent = msg('readmeTab');
+    dom.modalDocTabChangelog.textContent = msg('changelogTab');
+    dom.modalDocTabReadme.setAttribute('aria-pressed', state.modalDocTab === 'readme' ? 'true' : 'false');
+    dom.modalDocTabChangelog.setAttribute('aria-pressed', state.modalDocTab === 'changelog' ? 'true' : 'false');
+    dom.modalReadmeTitle.textContent =
+      state.modalDocTab === 'changelog' ? msg('changelogTitle') : msg('readmeTitle');
   }
 
-  function openDetailModal(item) {
+  function loadModalActiveDocument(item) {
     if (state.readmeAbort) {
       state.readmeAbort.abort();
       state.readmeAbort = null;
     }
-    state.activeArtifact = item;
-    renderModalContent(item);
-
     dom.modalReadmeError.hidden = true;
     dom.modalReadmeError.textContent = '';
 
-    if (typeof item.readme_url !== 'string' || !item.readme_url) {
+    const docUrl = pickDocUrl(item, state.modalDocTab);
+    if (typeof docUrl !== 'string' || !docUrl || !isSafeRelativeUrl(docUrl)) {
       dom.modalReadmeBody.textContent = msg('readmeNone');
-    } else {
-      dom.modalReadmeBody.textContent = msg('readmeLoading');
-      const controller = new AbortController();
-      state.readmeAbort = controller;
-      fetch(item.readme_url, { cache: 'no-store', signal: controller.signal })
-        .then(async (res) => {
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-          }
-          return res.text();
-        })
-        .then((text) => {
-          if (state.activeArtifact !== item) return;
-          // 严格使用 textContent，禁止 innerHTML 防止外部 README 注入 XSS
-          dom.modalReadmeBody.textContent = text;
-        })
-        .catch((err) => {
-          if (controller.signal.aborted || state.activeArtifact !== item) return;
-          dom.modalReadmeBody.textContent = '';
-          dom.modalReadmeError.hidden = false;
-          dom.modalReadmeError.textContent = msg('readmeError', {
-            reason: err instanceof Error ? err.message : String(err),
-          });
-        });
+      return;
     }
+
+    dom.modalReadmeBody.textContent = msg('readmeLoading');
+    const controller = new AbortController();
+    state.readmeAbort = controller;
+    fetch(docUrl, { cache: 'no-store', signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return res.text();
+      })
+      .then((text) => {
+        if (state.activeArtifact !== item) return;
+        // 严格使用 textContent，禁止 innerHTML 防止外部 Markdown 注入 XSS
+        dom.modalReadmeBody.textContent = text;
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || state.activeArtifact !== item) return;
+        dom.modalReadmeBody.textContent = '';
+        dom.modalReadmeError.hidden = false;
+        dom.modalReadmeError.textContent = msg('readmeError', {
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      });
+  }
+
+  function openDetailModal(item) {
+    state.activeArtifact = item;
+    state.modalDocTab = 'readme';
+    renderModalContent(item);
+    loadModalActiveDocument(item);
 
     if (typeof dom.modal.showModal === 'function') {
       if (!dom.modal.open) dom.modal.showModal();
@@ -606,10 +959,12 @@
   dom.langZh.addEventListener('click', () => {
     state.lang = 'zh_cn';
     render();
+    if (state.activeArtifact) loadModalActiveDocument(state.activeArtifact);
   });
   dom.langEn.addEventListener('click', () => {
     state.lang = 'en_us';
     render();
+    if (state.activeArtifact) loadModalActiveDocument(state.activeArtifact);
   });
   dom.searchInput.addEventListener('input', (ev) => {
     state.query = ev.target.value;
@@ -617,6 +972,18 @@
   });
   dom.retryBtn.addEventListener('click', () => {
     void loadIndex();
+  });
+  dom.modalDocTabReadme.addEventListener('click', () => {
+    if (!state.activeArtifact) return;
+    state.modalDocTab = 'readme';
+    renderModalContent(state.activeArtifact);
+    loadModalActiveDocument(state.activeArtifact);
+  });
+  dom.modalDocTabChangelog.addEventListener('click', () => {
+    if (!state.activeArtifact) return;
+    state.modalDocTab = 'changelog';
+    renderModalContent(state.activeArtifact);
+    loadModalActiveDocument(state.activeArtifact);
   });
   dom.modalClose.addEventListener('click', closeDetailModal);
   dom.modal.addEventListener('click', (ev) => {
