@@ -58,7 +58,17 @@ def export_official_artifacts(
     else:
         id_dirs = sorted(p for p in src_ies.iterdir() if p.is_dir() and not p.name.startswith("."))
 
+    def _snapshot_tree(root_dir: Path) -> dict[str, bytes]:
+        files: dict[str, bytes] = {}
+        for fp in sorted(root_dir.rglob("*")):
+            if fp.is_symlink():
+                raise MarketValidationError(f"Symlink forbidden in official artifact directory: {fp}")
+            if fp.is_file():
+                files[fp.relative_to(root_dir).as_posix()] = fp.read_bytes()
+        return files
+
     exported: list[dict[str, Any]] = []
+    unchanged_count = 0
     for id_dir in id_dirs:
         art_id = id_dir.name
         dst_id_dir = dst_ies / art_id
@@ -73,52 +83,69 @@ def export_official_artifacts(
             meta = load_strict_yaml(meta_path, label=f"{art_id}/{ver_dir.name}/meta.yaml")
             kind = str(meta["kind"])
             dst_ver_dir = dst_id_dir / ver_dir.name
-            if dst_ver_dir.exists():
-                shutil.rmtree(dst_ver_dir)
-            dst_ver_dir.mkdir(parents=True, exist_ok=True)
 
-            shutil.copy2(meta_path, dst_ver_dir / "meta.yaml")
-            for doc_name in ("README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"):
-                if (ver_dir / doc_name).is_file():
-                    shutil.copy2(ver_dir / doc_name, dst_ver_dir / doc_name)
-            if (ver_dir / "assets").is_dir():
-                shutil.copytree(ver_dir / "assets", dst_ver_dir / "assets", dirs_exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="pies-official-stage-") as stage_tmp:
+                stage_dir = Path(stage_tmp) / ver_dir.name
+                stage_dir.mkdir(parents=True, exist_ok=True)
 
-            if kind == "device_model":
-                dev_yaml = ver_dir / f"{art_id}.device.yaml"
-                if not dev_yaml.is_file():
-                    raise MarketValidationError(f"Missing device YAML: {dev_yaml}")
-                shutil.copy2(dev_yaml, dst_ver_dir / dev_yaml.name)
-                if (ver_dir / "data").is_dir():
-                    shutil.copytree(ver_dir / "data", dst_ver_dir / "data", dirs_exist_ok=True)
-                exported.append(
-                    {
+                shutil.copy2(meta_path, stage_dir / "meta.yaml")
+                for doc_name in ("README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"):
+                    if (ver_dir / doc_name).is_file():
+                        shutil.copy2(ver_dir / doc_name, stage_dir / doc_name)
+                if (ver_dir / "assets").is_dir():
+                    shutil.copytree(ver_dir / "assets", stage_dir / "assets", dirs_exist_ok=True)
+
+                if kind == "device_model":
+                    dev_yaml = ver_dir / f"{art_id}.device.yaml"
+                    if not dev_yaml.is_file():
+                        raise MarketValidationError(f"Missing device YAML: {dev_yaml}")
+                    shutil.copy2(dev_yaml, stage_dir / dev_yaml.name)
+                    if (ver_dir / "data").is_dir():
+                        shutil.copytree(ver_dir / "data", stage_dir / "data", dirs_exist_ok=True)
+                    entry_rec: dict[str, Any] = {
                         "id": art_id,
                         "kind": kind,
                         "revision": int(meta["revision"]),
                         "injected": False,
                     }
-                )
-            else:
-                injected = (ver_dir / OFFICIAL_INJECT_FILENAME).is_file()
-                assemble_official_plugin(
-                    ver_dir,
-                    dst_ver_dir / "plugin",
-                    market_root=src_market,
-                )
-                exported.append(
-                    {
+                else:
+                    injected = (ver_dir / OFFICIAL_INJECT_FILENAME).is_file()
+                    assemble_official_plugin(
+                        ver_dir,
+                        stage_dir / "plugin",
+                        market_root=src_market,
+                    )
+                    entry_rec = {
                         "id": art_id,
                         "kind": kind,
                         "version": str(meta["version"]),
                         "injected": injected,
                     }
-                )
+
+                if dst_ver_dir.exists():
+                    if not dst_ver_dir.is_dir():
+                        raise MarketValidationError(
+                            f"Published official artifact path {art_id}/{ver_dir.name} already exists "
+                            "as a non-directory and is immutable"
+                        )
+                    if _snapshot_tree(stage_dir) != _snapshot_tree(dst_ver_dir):
+                        raise MarketValidationError(
+                            f"Published official artifact version {art_id}/{ver_dir.name} already exists "
+                            "with different content and is immutable; bump revision/version instead"
+                        )
+                    entry_rec["unchanged"] = True
+                    unchanged_count += 1
+                else:
+                    shutil.copytree(stage_dir, dst_ver_dir)
+                    entry_rec["unchanged"] = False
+
+                exported.append(entry_rec)
 
     result: dict[str, Any] = {
         "ok": True,
         "target_dir": str(dst_market),
         "exported_count": len(exported),
+        "unchanged_count": unchanged_count,
         "exported": exported,
     }
 
