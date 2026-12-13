@@ -12,13 +12,15 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pies_market._common import MarketValidationError, load_strict_yaml
 from pies_market._contracts import (
+    MAX_DEVICE_PACKAGE_BYTES,
+    MAX_DEVICE_PACKAGE_ENTRIES,
     OPTIONAL_DOC_FILENAMES,
     PLUGIN_KINDS,
     MarketError,
@@ -62,6 +64,7 @@ _MAX_SELFTEST_CPU = 4
 _MAX_SELFTEST_MEMORY_MB = 2048
 _MAX_SELFTEST_TIMEOUT_SECONDS = 300
 _MAX_SELFTEST_PIDS_LIMIT = 64
+_MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 
 def _default_docker_image() -> str:
@@ -230,6 +233,22 @@ def _load_publishers_on_ref(root: Path, base_ref: str) -> dict[str, Any]:
     return validate_publishers_registry(raw)
 
 
+def _normalize_trusted_actors(raw: Sequence[str] | str | None) -> frozenset[str]:
+    if raw is None:
+        return frozenset()
+    if isinstance(raw, str):
+        parts = raw.split(",")
+    else:
+        parts = list(raw)
+    return frozenset(part.strip().lower() for part in parts if part and part.strip())
+
+
+def _is_external_fork_pr(pr_head_repo: str | None, pr_base_repo: str | None) -> bool:
+    if not pr_head_repo or not pr_base_repo:
+        return False
+    return pr_head_repo.strip().lower() != pr_base_repo.strip().lower()
+
+
 def _validate_submission_pr_diff(
     *,
     root: Path,
@@ -238,11 +257,50 @@ def _validate_submission_pr_diff(
     head_publishers_doc: Mapping[str, Any],
     pr_head_ref: str | None,
     pr_body: str | None,
-) -> None:
+    pr_head_repo: str | None = None,
+    pr_base_repo: str | None = None,
+    pr_author: str | None = None,
+    pr_author_association: str | None = None,
+    trusted_gateway_actors: Sequence[str] | str | None = None,
+) -> str:
     is_submit_branch = bool(pr_head_ref and pr_head_ref.strip().startswith("submit/"))
     submission = extract_submission_metadata_from_pr_body(pr_body)
     if not is_submit_branch and submission is None:
-        return
+        touches_governed = any(
+            rel_path == "publishers.yaml" or rel_path.startswith("artifacts/")
+            for _, rel_path in diff_entries
+        )
+        if touches_governed:
+            if _is_external_fork_pr(pr_head_repo, pr_base_repo):
+                raise MarketValidationError(
+                    "External fork PRs cannot modify publishers.yaml or artifacts/ directly; "
+                    "community submissions must go through the verified submission gateway"
+                )
+            if (
+                pr_author_association
+                and pr_author_association.strip().upper() not in _MAINTAINER_ASSOCIATIONS
+            ):
+                raise MarketValidationError(
+                    "Direct PR modifying publishers.yaml or artifacts/ requires repository "
+                    f"maintainer association ({', '.join(sorted(_MAINTAINER_ASSOCIATIONS))}), "
+                    f"got {pr_author_association!r}; community submissions must go through the "
+                    "verified submission gateway"
+                )
+        return "maintainer_direct"
+
+    if _is_external_fork_pr(pr_head_repo, pr_base_repo):
+        raise MarketValidationError(
+            "Submission PR must originate from the same repository "
+            "(external fork PRs cannot spoof gateway submissions)"
+        )
+    trusted_actors = _normalize_trusted_actors(trusted_gateway_actors)
+    if trusted_actors:
+        author_norm = (pr_author or "").strip().lower()
+        if not author_norm or author_norm not in trusted_actors:
+            raise MarketValidationError(
+                f"Submission PR author {pr_author!r} is not in trusted gateway actors "
+                f"{sorted(trusted_actors)!r}"
+            )
     if submission is None:
         raise MarketValidationError(
             f"Submission PR on branch {pr_head_ref!r} is missing valid "
@@ -254,6 +312,16 @@ def _validate_submission_pr_diff(
         raise MarketValidationError("Official 'ies' namespace cannot be submitted via submission PR")
     sub_id = str(submission["artifact_id"])
     sub_ver = submission_version_label(submission)
+    if pr_head_ref and pr_head_ref.strip():
+        expected_branch = f"submit/{sub_id}-{sub_ver}"
+        if not re.fullmatch(
+            rf"{re.escape(expected_branch)}(?:-resubmit-\d+(?:-[0-9a-f]{{4}})?)?",
+            pr_head_ref.strip(),
+        ):
+            raise MarketValidationError(
+                f"Submission PR branch {pr_head_ref!r} does not match canonical pattern "
+                f"{expected_branch!r}"
+            )
     sub_email = normalize_email(str(submission["maintainer_email"]))
     expected_dir = f"artifacts/{sub_pub}/{sub_id}/{sub_ver}"
     expected_prefix = f"{expected_dir}/"
@@ -333,6 +401,7 @@ def _validate_submission_pr_diff(
                 f"Initial registration email for {sub_pub!r} in publishers.yaml does not match "
                 "submission maintainer_email"
             )
+    return "gateway_submission"
 
 
 def _analyze_pr_diff(
@@ -342,7 +411,12 @@ def _analyze_pr_diff(
     head_publishers_doc: Mapping[str, Any],
     pr_head_ref: str | None = None,
     pr_body: str | None = None,
-) -> set[Path]:
+    pr_head_repo: str | None = None,
+    pr_base_repo: str | None = None,
+    pr_author: str | None = None,
+    pr_author_association: str | None = None,
+    trusted_gateway_actors: Sequence[str] | str | None = None,
+) -> tuple[set[Path], str]:
     proc = subprocess.run(
         ["git", "-C", str(root), "diff", "--name-status", "--no-renames", "-z", f"{base_ref}...HEAD"],
         capture_output=True,
@@ -359,14 +433,12 @@ def _analyze_pr_diff(
         parts = rel_path.split("/")
         if len(parts) < 5 or parts[0] != "artifacts":
             continue
-        publisher = parts[1]
-        if publisher == "ies":
-            continue
         rel_ver_dir = "/".join(parts[:4])
         grouped.setdefault(rel_ver_dir, []).append((status, rel_path))
 
     active_required: set[Path] = set()
     for rel_ver_dir, changes in grouped.items():
+        publisher = rel_ver_dir.split("/")[1]
         rel_meta = f"{rel_ver_dir}/meta.yaml"
         is_delist_only = (
             len(changes) == 1
@@ -382,18 +454,23 @@ def _analyze_pr_diff(
                 "or deleted (use delisted: true in meta.yaml to delist)"
             )
         ver_dir = (root / rel_ver_dir).resolve()
-        if ver_dir.is_dir():
+        if publisher != "ies" and ver_dir.is_dir():
             active_required.add(ver_dir)
 
-    _validate_submission_pr_diff(
+    pr_lane = _validate_submission_pr_diff(
         root=root,
         base_ref=base_ref,
         diff_entries=diff_entries,
         head_publishers_doc=head_publishers_doc,
         pr_head_ref=pr_head_ref,
         pr_body=pr_body,
+        pr_head_repo=pr_head_repo,
+        pr_base_repo=pr_base_repo,
+        pr_author=pr_author,
+        pr_author_association=pr_author_association,
+        trusted_gateway_actors=trusted_gateway_actors,
     )
-    return active_required
+    return active_required, pr_lane
 
 
 def _resolve_plugin_source(artifact_dir: Path, art_id: str, version: str) -> Path:
@@ -784,6 +861,24 @@ def scan_and_validate_artifacts(
                             raise MarketValidationError(
                                 f"Unauthorized entry in device directory {ver_dir}: {child.name!r}"
                             )
+                    dev_file_count = 0
+                    dev_total_bytes = 0
+                    for fp in sorted(ver_dir.rglob("*")):
+                        if fp.is_symlink():
+                            raise MarketValidationError(f"Symlink forbidden in device directory: {fp}")
+                        if fp.is_file():
+                            dev_file_count += 1
+                            if dev_file_count > MAX_DEVICE_PACKAGE_ENTRIES:
+                                raise MarketValidationError(
+                                    f"Device directory {ver_dir} exceeds max entries "
+                                    f"({MAX_DEVICE_PACKAGE_ENTRIES})"
+                                )
+                            dev_total_bytes += fp.stat().st_size
+                            if dev_total_bytes > MAX_DEVICE_PACKAGE_BYTES:
+                                raise MarketValidationError(
+                                    f"Device directory {ver_dir} exceeds max uncompressed size "
+                                    f"({MAX_DEVICE_PACKAGE_BYTES} bytes)"
+                                )
                     bundled_data = collect_dir_data_files(ver_dir)
                     device_doc = validate_device_model_file(
                         source_path, allow_user_namespace=False, bundled_files=bundled_data
@@ -915,23 +1010,33 @@ def check_market_pr(
     base_ref: str | None = None,
     pr_head_ref: str | None = None,
     pr_body: str | None = None,
+    pr_head_repo: str | None = None,
+    pr_base_repo: str | None = None,
+    pr_author: str | None = None,
+    pr_author_association: str | None = None,
+    trusted_gateway_actors: Sequence[str] | str | None = None,
 ) -> dict[str, Any]:
     """Validate an entire market checkout and optionally run `--network=none` Docker self-tests."""
     root = Path(market_root)
     if not root.is_dir():
         raise MarketValidationError(f"Market root does not exist: {root}")
     publishers_doc = _load_and_check_publishers(root)
-    active_required_dirs = (
-        _analyze_pr_diff(
+    if base_ref:
+        active_required_dirs, pr_lane = _analyze_pr_diff(
             root,
             base_ref,
             head_publishers_doc=publishers_doc,
             pr_head_ref=pr_head_ref,
             pr_body=pr_body,
+            pr_head_repo=pr_head_repo,
+            pr_base_repo=pr_base_repo,
+            pr_author=pr_author,
+            pr_author_association=pr_author_association,
+            trusted_gateway_actors=trusted_gateway_actors,
         )
-        if base_ref
-        else None
-    )
+    else:
+        active_required_dirs = None
+        pr_lane = "local_scan"
     entries = scan_and_validate_artifacts(
         root,
         publishers_doc=publishers_doc,
@@ -954,6 +1059,7 @@ def check_market_pr(
         "active_artifacts": sum(1 for item in entries if not item.delisted),
         "delisted_artifacts": sum(1 for item in entries if item.delisted),
         "docker_tests_run": docker_tests_run,
+        "pr_lane": pr_lane,
     }
 
 
@@ -968,6 +1074,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-ref", default=None)
     parser.add_argument("--pr-head-ref", default=None)
     parser.add_argument("--pr-body-file", type=Path, default=None)
+    parser.add_argument("--pr-head-repo", default=None)
+    parser.add_argument("--pr-base-repo", default=None)
+    parser.add_argument("--pr-author", default=None)
+    parser.add_argument("--pr-author-association", default=None)
+    parser.add_argument("--trusted-gateway-actors", default=None)
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -987,6 +1098,11 @@ def main(argv: list[str] | None = None) -> int:
             base_ref=args.base_ref,
             pr_head_ref=args.pr_head_ref,
             pr_body=pr_body,
+            pr_head_repo=args.pr_head_repo,
+            pr_base_repo=args.pr_base_repo,
+            pr_author=args.pr_author,
+            pr_author_association=args.pr_author_association,
+            trusted_gateway_actors=args.trusted_gateway_actors,
         )
         if args.json:
             print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))

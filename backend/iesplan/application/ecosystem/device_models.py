@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.application.ecosystem.common import (
@@ -22,6 +23,7 @@ from iesplan.application.ecosystem.common import (
     store_artifact_media_objects,
     validate_artifact_stable_id,
 )
+from iesplan.application.ecosystem.compat import check_pies_compatibility
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.core.yamlmini import load as yaml_load
@@ -350,6 +352,13 @@ def import_device_model_case(
                 if isinstance(k, str) and isinstance(v, str) and v.strip()
             }
             if compat_clean:
+                if "pies" in compat_clean:
+                    check_pies_compatibility(
+                        __version__,
+                        compat_clean["pies"],
+                        target_name="pies",
+                        artifact_label=f"设备原型 {stable_id!r}",
+                    )
                 metadata["compatibility"] = compat_clean
 
     try:

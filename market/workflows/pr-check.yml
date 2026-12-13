@@ -33,6 +33,11 @@ jobs:
         env:
           MARKET_BASE_REF: origin/${{ github.base_ref || 'main' }}
           PR_HEAD_REF: ${{ github.head_ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_BASE_REPO: ${{ github.repository }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          PIES_MARKET_GATEWAY_ACTORS: ${{ vars.PIES_MARKET_GATEWAY_ACTORS }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           MKT_WORK="$RUNNER_TEMP/pies-market-${{ github.run_id }}"
@@ -49,6 +54,11 @@ jobs:
             -e PIES_RUN_DOCKER_TESTS=1 \
             -e MARKET_BASE_REF="$MARKET_BASE_REF" \
             -e PR_HEAD_REF="$PR_HEAD_REF" \
+            -e PR_HEAD_REPO="$PR_HEAD_REPO" \
+            -e PR_BASE_REPO="$PR_BASE_REPO" \
+            -e PR_AUTHOR="$PR_AUTHOR" \
+            -e PR_AUTHOR_ASSOCIATION="$PR_AUTHOR_ASSOCIATION" \
+            -e PIES_MARKET_GATEWAY_ACTORS="$PIES_MARKET_GATEWAY_ACTORS" \
             python:3.12-slim \
-            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && cp -a /repo /tmp/repo && cd /tmp/repo && git config --global --add safe.directory /tmp/repo && pip install --no-cache-dir ".[dev]" && ruff check pies_market tests && python -m pies_market.check_pr --market-root . --base-ref "$MARKET_BASE_REF" --pr-head-ref "$PR_HEAD_REF" --pr-body-file /mkt-work/pr_body.txt --docker-selftest --json && pytest -vv -ra tests'
+            sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && cp -a /repo /tmp/repo && cd /tmp/repo && git config --global --add safe.directory /tmp/repo && pip install --no-cache-dir ".[dev]" && ruff check pies_market tests && python -m pies_market.check_pr --market-root . --base-ref "$MARKET_BASE_REF" --pr-head-ref "$PR_HEAD_REF" --pr-head-repo "$PR_HEAD_REPO" --pr-base-repo "$PR_BASE_REPO" --pr-author "$PR_AUTHOR" --pr-author-association "$PR_AUTHOR_ASSOCIATION" --trusted-gateway-actors "$PIES_MARKET_GATEWAY_ACTORS" --pr-body-file /mkt-work/pr_body.txt --docker-selftest --json && pytest -vv -ra tests'
           rm -rf "$MKT_WORK" || true
