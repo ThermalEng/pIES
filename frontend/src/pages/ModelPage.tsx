@@ -1872,6 +1872,18 @@ function DeviceSidebar({
     return prototypes.find((p) => p.stable_id === device.sourcePrototype!.id) ?? null
   }, [device.sourcePrototype?.id, prototypes])
 
+  const candidateSeedRevSuffix = useMemo(() => {
+    if (!sourceProto) return ''
+    const nodeRev = device.sourcePrototype?.revision
+    const libRev = sourceProto.version
+    if (nodeRev !== undefined && String(nodeRev) !== String(libRev)) {
+      return locale === 'zh'
+        ? `（节点源于 r${nodeRev}，当前设备库 r${libRev}）`
+        : ` (node from r${nodeRev}; library r${libRev})`
+    }
+    return locale === 'zh' ? `（当前设备库 r${libRev}）` : ` (library r${libRev})`
+  }, [device.sourcePrototype?.revision, locale, sourceProto])
+
   const candidateSeeds = useMemo(() => {
     const raw = sourceProto?.metadata?.seed_datasets ?? sourceProto?.metadata?.device_summary?.seed_datasets
     return Array.isArray(raw) ? raw : []
@@ -2527,7 +2539,9 @@ function DeviceSidebar({
               {sourceProto && candidateSeeds.filter((s) => s.kind !== 'price_series').length > 0 ? (
                 <div className="mp-source" data-testid="mp-candidate-device-seeds">
                   <p className="mp-sidebar__hint" style={{ margin: '0 0 6px' }}>
-                    {locale === 'zh' ? '源设备包候选数据序列（可一键导入后选用）' : 'Candidate seed datasets from source prototype'}
+                    {locale === 'zh'
+                      ? `源设备包候选数据序列${candidateSeedRevSuffix}（可一键导入后选用）`
+                      : `Candidate seed datasets from library${candidateSeedRevSuffix}`}
                   </p>
                   {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
                   {candidateSeeds
@@ -2572,7 +2586,9 @@ function DeviceSidebar({
           {sourceProto && candidateSeeds.filter((s) => s.kind === 'price_series').length > 0 ? (
             <div className="mp-source" style={{ marginBottom: '10px' }} data-testid="mp-candidate-price-seeds">
               <p className="mp-sidebar__hint" style={{ margin: '0 0 6px' }}>
-                {locale === 'zh' ? '源设备包候选价格序列' : 'Candidate price series from source prototype'}
+                {locale === 'zh'
+                  ? `源设备包候选价格序列${candidateSeedRevSuffix}`
+                  : `Candidate price series from library${candidateSeedRevSuffix}`}
               </p>
               {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
               {candidateSeeds

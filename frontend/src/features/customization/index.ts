@@ -35,11 +35,12 @@ export {
 
 export {
   applyDeviceFormToText,
+  editEngineeringText,
   formatArtifactDiagnostics,
   mergeCatalogEntries,
   parseDeviceFormFromText,
+  patchDeviceFormInText,
   pickLocalizedDoc,
-  editEngineeringText,
   resolveArtifactLifecycleStatus,
 } from './mappers'
 

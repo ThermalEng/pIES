@@ -208,8 +208,9 @@ export function MarketSubmitDialog({
     }
   }
 
-  // 计算当前工作台待投稿包与预览
+  // 计算当前工作台待投稿包与预览（仅在弹窗打开且处于工作台模式时按需打包）
   const effectiveWorkbenchPack = useMemo(() => {
+    if (!open || source !== 'workbench') return null
     const targetDraft = wbNeedsPublicRewrite && releasePublisher.trim() && releaseSlug.trim()
       ? rewritePackageForPublicRelease(workbenchDraft, {
           publisher: releasePublisher.trim(),
@@ -221,7 +222,7 @@ export function MarketSubmitDialog({
       : workbenchDraft
     const packed = buildDevicePackageZip(targetDraft)
     return { targetDraft, packed }
-  }, [workbenchDraft, wbNeedsPublicRewrite, releasePublisher, releaseSlug, releaseLicense, releaseDesc])
+  }, [open, source, workbenchDraft, wbNeedsPublicRewrite, releasePublisher, releaseSlug, releaseLicense, releaseDesc])
 
   const workbenchReadyToSubmit = !wbNeedsPublicRewrite || (
     /^[a-z0-9][a-z0-9_-]{0,63}$/.test(releasePublisher.trim())
@@ -258,7 +259,7 @@ export function MarketSubmitDialog({
     let targetKind: ArtifactKindDto = 'device_model'
 
     if (source === 'workbench') {
-      if (!workbenchReadyToSubmit) {
+      if (!workbenchReadyToSubmit || !effectiveWorkbenchPack) {
         setSubError(
           zh
             ? '请先填写合法的公共发布者前缀与设备 slug，生成公开发布包'
@@ -395,30 +396,32 @@ export function MarketSubmitDialog({
                 </Alert>
               ) : null}
 
-              <div className="ies-subblock">
-                <div className="ies-flex ies-flex--wrap" style={{ gap: '8px', alignItems: 'center' }}>
-                  <Badge variant="primary" size="sm" label={effectiveWorkbenchPack.packed.deviceId} />
-                  <Badge variant="neutral" size="sm" label={`r${effectiveWorkbenchPack.packed.revision}`} />
-                  <Badge variant="neutral" size="sm" label={effectiveWorkbenchPack.targetDraft.meta.license || 'MPL-2.0'} />
-                  <span className="ies-text-note">
-                    {`${effectiveWorkbenchPack.packed.filename} · ${formatBytes(effectiveWorkbenchPack.packed.zipBytes.length)}`}
-                  </span>
+              {effectiveWorkbenchPack ? (
+                <div className="ies-subblock">
+                  <div className="ies-flex ies-flex--wrap" style={{ gap: '8px', alignItems: 'center' }}>
+                    <Badge variant="primary" size="sm" label={effectiveWorkbenchPack.packed.deviceId} />
+                    <Badge variant="neutral" size="sm" label={`r${effectiveWorkbenchPack.packed.revision}`} />
+                    <Badge variant="neutral" size="sm" label={effectiveWorkbenchPack.targetDraft.meta.license || 'MPL-2.0'} />
+                    <span className="ies-text-note">
+                      {`${effectiveWorkbenchPack.packed.filename} · ${formatBytes(effectiveWorkbenchPack.packed.zipBytes.length)}`}
+                    </span>
+                  </div>
+                  <div className="ies-custom-card__meta" style={{ marginTop: '6px' }}>
+                    <span>{`${zh ? '数据序列' : 'Data CSV'}: ${effectiveWorkbenchPack.targetDraft.dataFiles.length}`}</span>
+                    <span>{`${zh ? '配图' : 'Media'}: ${effectiveWorkbenchPack.targetDraft.mediaFiles.length}`}</span>
+                    <span>
+                      {`${zh ? '说明文档' : 'Docs'}: ${
+                        effectiveWorkbenchPack.targetDraft.docs.readmeEn || effectiveWorkbenchPack.targetDraft.docs.readmeZh
+                          ? (zh ? '已包含' : 'Included')
+                          : (zh ? '网关将按简介自动生成' : 'Auto-generated')
+                      }`}
+                    </span>
+                    {effectiveWorkbenchPack.targetDraft.meta.description ? (
+                      <span>{effectiveWorkbenchPack.targetDraft.meta.description}</span>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="ies-custom-card__meta" style={{ marginTop: '6px' }}>
-                  <span>{`${zh ? '数据序列' : 'Data CSV'}: ${effectiveWorkbenchPack.targetDraft.dataFiles.length}`}</span>
-                  <span>{`${zh ? '配图' : 'Media'}: ${effectiveWorkbenchPack.targetDraft.mediaFiles.length}`}</span>
-                  <span>
-                    {`${zh ? '说明文档' : 'Docs'}: ${
-                      effectiveWorkbenchPack.targetDraft.docs.readmeEn || effectiveWorkbenchPack.targetDraft.docs.readmeZh
-                        ? (zh ? '已包含' : 'Included')
-                        : (zh ? '网关将按简介自动生成' : 'Auto-generated')
-                    }`}
-                  </span>
-                  {effectiveWorkbenchPack.targetDraft.meta.description ? (
-                    <span>{effectiveWorkbenchPack.targetDraft.meta.description}</span>
-                  ) : null}
-                </div>
-              </div>
+              ) : null}
             </div>
           ) : (
             <div className="ies-stack">
@@ -521,8 +524,8 @@ export function MarketSubmitDialog({
               <span className="ies-text-secondary">
                 {source === 'workbench'
                   ? (zh
-                      ? `即将投稿：${effectiveWorkbenchPack.packed.filename}`
-                      : `Ready to submit: ${effectiveWorkbenchPack.packed.filename}`)
+                      ? `即将投稿：${effectiveWorkbenchPack?.packed.filename ?? ''}`
+                      : `Ready to submit: ${effectiveWorkbenchPack?.packed.filename ?? ''}`)
                   : (uploadFile
                       ? (zh ? `即将投稿：${uploadFile.name}` : `Ready to submit: ${uploadFile.name}`)
                       : (zh ? '请先选择上方制品压缩包' : 'Select a ZIP archive above first'))}
@@ -531,7 +534,7 @@ export function MarketSubmitDialog({
                 variant="primary"
                 size="md"
                 loading={subBusy}
-                disabled={source === 'workbench' ? !workbenchReadyToSubmit : !uploadFile}
+                disabled={source === 'workbench' ? (!workbenchReadyToSubmit || !effectiveWorkbenchPack) : !uploadFile}
                 onClick={() => void handleSubmitPr()}
               >
                 {pt('ies.eco.submit_pr_btn')}
