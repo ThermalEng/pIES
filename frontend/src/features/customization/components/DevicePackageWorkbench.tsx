@@ -150,6 +150,8 @@ export function DevicePackageWorkbench({
   const dataInputRef = useRef<HTMLInputElement | null>(null)
   const mediaInputRef = useRef<HTMLInputElement | null>(null)
   const draftRef = useRef(draft)
+  // 清空固定费后重新输入时沿用原币种（不写入 YAML）
+  const fixedUnitCacheRef = useRef<Record<string, string>>({})
   draftRef.current = draft
 
   const clearValidationState = useCallback(() => {
@@ -257,6 +259,7 @@ export function DevicePackageWorkbench({
 
   // Source handlers
   const handleNewPrototype = () => {
+    fixedUnitCacheRef.current = {}
     onChangeDraft(() => createEmptyDevicePackageDraft(buildYamlSkeleton()))
     clearValidationState()
     setSection('device')
@@ -264,6 +267,7 @@ export function DevicePackageWorkbench({
 
   const handleImportFileChange = async (file: File | null) => {
     if (!file) return
+    fixedUnitCacheRef.current = {}
     clearValidationState()
     if (file.name.toLowerCase().endsWith('.zip')) {
       setBusy(true)
@@ -302,6 +306,7 @@ export function DevicePackageWorkbench({
 
   const handlePickFromLibrary = async (art: LocalArtifactDto) => {
     setLibraryLoadingId(art.id)
+    fixedUnitCacheRef.current = {}
     clearValidationState()
     try {
       const blob = await exportDeviceModelZip(art.id)
@@ -748,7 +753,7 @@ export function DevicePackageWorkbench({
                             style={{ width: '130px' }}
                             onChange={(e) => {
                               const next = [...deviceForm.properties]
-                              next[idx] = { ...row, name: e.target.value }
+                              next[idx] = { ...row, name: e.target.value, previousName: row.name }
                               updateDeviceForm({ properties: next })
                             }}
                           />
@@ -1300,7 +1305,10 @@ export function DevicePackageWorkbench({
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                         const next = { ...list[idx] }
                                         const curFixed = next.fixed && typeof next.fixed === 'object' ? (next.fixed as Record<string, unknown>) : null
-                                        const curUnit = typeof curFixed?.unit === 'string' && curFixed.unit.trim() ? curFixed.unit : 'CNY'
+                                        const cacheKey = typeof next.id === 'string' && next.id.trim() ? next.id.trim() : `#${idx}`
+                                        const liveUnit = typeof curFixed?.unit === 'string' && curFixed.unit.trim() ? curFixed.unit : ''
+                                        if (liveUnit) fixedUnitCacheRef.current[cacheKey] = liveUnit
+                                        const curUnit = liveUnit || fixedUnitCacheRef.current[cacheKey] || 'CNY'
                                         if (v) next.fixed = { value: v, unit: curUnit }
                                         else delete next.fixed
                                         list[idx] = next
@@ -1562,10 +1570,15 @@ export function DevicePackageWorkbench({
                                             const map = (econ.energy_tariffs && typeof econ.energy_tariffs === 'object')
                                               ? ({ ...(econ.energy_tariffs as Record<string, unknown>) })
                                               : {}
+                                            const prevPortTariff: Record<string, unknown> =
+                                              map[port.name] && typeof map[port.name] === 'object' && !Array.isArray(map[port.name])
+                                                ? (map[port.name] as Record<string, unknown>)
+                                                : {}
                                             if (!nextKind) {
                                               delete map[port.name]
                                             } else if (nextKind === 'constant') {
                                               map[port.name] = {
+                                                ...prevPortTariff,
                                                 direction: activeDir,
                                                 tax_category: activeTaxCat,
                                                 pricing: {
@@ -1575,6 +1588,7 @@ export function DevicePackageWorkbench({
                                               }
                                             } else if (nextKind === 'time_series') {
                                               map[port.name] = {
+                                                ...prevPortTariff,
                                                 direction: activeDir,
                                                 tax_category: activeTaxCat,
                                                 pricing: {

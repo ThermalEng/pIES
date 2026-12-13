@@ -61,6 +61,8 @@ export interface DeviceFormPropertyRow {
   min: string
   max: string
   engineeringSemantics?: EngineeringSemantics
+  /** 表单内重命名属性 ID 时的原 ID，用于沿用原 YAML 标量类型与附加字段 */
+  previousName?: string
 }
 
 export interface DeviceFormInterfaceRow {
@@ -426,8 +428,10 @@ function mergePropertiesToYaml(
   for (const row of rows) {
     const key = row.name.trim()
     if (!key) continue
-    const existing = prevProps[key] && typeof prevProps[key] === 'object' && !Array.isArray(prevProps[key])
-      ? ({ ...(prevProps[key] as Record<string, unknown>) })
+    const prevKey = row.previousName?.trim()
+    const sourceKey = prevKey && prevKey !== key && prevProps[prevKey] !== undefined && prevProps[key] === undefined ? prevKey : key
+    const existing = prevProps[sourceKey] && typeof prevProps[sourceKey] === 'object' && !Array.isArray(prevProps[sourceKey])
+      ? ({ ...(prevProps[sourceKey] as Record<string, unknown>) })
       : {}
     const hadValue = 'value' in existing && existing.value !== undefined && existing.value !== null
     // 未改动原值时保留原类型（如 "001"、"true"），避免无意义的标量重推断
