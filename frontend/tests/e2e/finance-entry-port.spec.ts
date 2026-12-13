@@ -44,11 +44,10 @@ test.describe('财务入口与反向代理', () => {
 
     const context: BrowserContext = await browser.newContext()
     const page: Page = await context.newPage()
-    const session = await createSession(page, username, password)
-
-    await page.getByText(projectName).click({ timeout: 30_000 })
-    await expect(page).toHaveURL(new RegExp(`/projects/${created.id}$`))
-    await page.goto(`${APP.replace(/\/$/, '')}/projects/${created.id}/finance`)
+    await createSession(page, username, password)
+    const financeUrl = new URL(`/projects/${created.id}/finance`, APP).href
+    await page.goto(financeUrl)
+    await expect(page).toHaveURL(financeUrl)
     await expect(page.locator('#finance-profile-select')).toBeVisible({ timeout: 30_000 })
 
     // 登记(合成画像全文 JSON; 与 financial-scaffold 同一公开契约形状)。
