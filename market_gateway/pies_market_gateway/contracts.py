@@ -51,6 +51,7 @@ _DEVICE_DOC_NAMES = frozenset(
 _MEDIA_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".webp"})
 MAX_DEVICE_ZIP_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
 MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+MAX_PLUGIN_ZIP_COMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_COMPRESSED_BYTES
 MAX_PLUGIN_ZIP_ENTRIES = fmt.MAX_PLUGIN_ZIP_ENTRIES
 MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES = fmt.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
 _MAX_MEDIA_FILES = fmt.MAX_ARTIFACT_MEDIA_FILES
@@ -61,6 +62,10 @@ _MAX_ZIP_ENTRIES = fmt.MAX_DEVICE_ZIP_ENTRIES
 
 class GatewayValidationError(Exception):
     """Raised when submission input, manifest, schema, or token validation fails."""
+
+
+class GatewayPayloadTooLargeError(GatewayValidationError):
+    """Raised when a submitted ZIP exceeds expanded uncompressed byte limits (HTTP 413)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,8 +302,14 @@ def validate_device_zip_preflight(
     zip_path: Path,
     *,
     allow_user_namespace: bool = False,
+    max_expanded_bytes: int | None = None,
 ) -> GatewayDevicePackage:
-    """Read-only preflight validation of a submitted `*.device.zip` archive."""
+    """Read-only single-pass preflight validation of a submitted `*.device.zip` archive."""
+    expanded_limit = (
+        MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES
+        if max_expanded_bytes is None
+        else min(max_expanded_bytes, MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES)
+    )
     try:
         zf = zipfile.ZipFile(zip_path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
@@ -306,17 +317,35 @@ def validate_device_zip_preflight(
 
     entries: dict[str, bytes] = {}
     with zf:
-        infos = [info for info in zf.infolist() if not info.is_dir()]
-        if len(infos) > _MAX_ZIP_ENTRIES:
+        all_infos = zf.infolist()
+        file_infos = [info for info in all_infos if not info.is_dir()]
+        if len(file_infos) > _MAX_ZIP_ENTRIES:
             raise GatewayValidationError(f"Device ZIP exceeds max entry count ({_MAX_ZIP_ENTRIES})")
-        for info in infos:
+        total_uncompressed = 0
+        for info in all_infos:
+            name = info.filename
+            if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                raise GatewayValidationError(f"Unsafe path in ZIP archive: {name!r}")
+            if info.file_size < 0:
+                raise GatewayValidationError(f"Negative ZIP entry size: {name!r}")
+            if info.is_dir():
+                continue
+            if info.file_size > expanded_limit:
+                raise GatewayPayloadTooLargeError(
+                    f"ZIP entry {name!r} expanded size exceeds limit ({expanded_limit})"
+                )
+            total_uncompressed += info.file_size
+            if total_uncompressed > expanded_limit:
+                raise GatewayPayloadTooLargeError(
+                    f"ZIP total uncompressed size exceeds limit ({expanded_limit})"
+                )
             mode = (info.external_attr >> 16) & 0o170000
             if mode == stat.S_IFLNK:
-                raise GatewayValidationError(f"Symlink forbidden in device ZIP: {info.filename!r}")
-            clean_rel = _check_archive_entry_name(info.filename)
+                raise GatewayValidationError(f"Symlink forbidden in device ZIP: {name!r}")
+            clean_rel = _check_archive_entry_name(name)
             if clean_rel in entries:
                 raise GatewayValidationError(f"Duplicate entry in device ZIP: {clean_rel!r}")
-            entries[clean_rel] = zf.read(info.filename)
+            entries[clean_rel] = zf.read(name)
 
     device_yamls = [name for name in entries if "/" not in name and name.endswith(".device.yaml")]
     if len(device_yamls) != 1:
@@ -422,8 +451,17 @@ def _check_archive_entry_name(rel_posix: str) -> str:
         raise GatewayValidationError(str(exc)) from exc
 
 
-def validate_plugin_zip_preflight(zip_path: Path) -> tuple[GatewayPluginManifest, bytes | None]:
-    """Read-only preflight validation of a submitted `*.algorithm.zip` archive without code execution."""
+def validate_plugin_zip_preflight(
+    zip_path: Path,
+    *,
+    max_expanded_bytes: int | None = None,
+) -> tuple[GatewayPluginManifest, bytes | None]:
+    """Read-only single-pass preflight validation of a submitted `*.algorithm.zip` archive."""
+    expanded_limit = (
+        MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
+        if max_expanded_bytes is None
+        else min(max_expanded_bytes, MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES)
+    )
     try:
         zf = zipfile.ZipFile(zip_path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
@@ -439,18 +477,24 @@ def validate_plugin_zip_preflight(zip_path: Path) -> tuple[GatewayPluginManifest
         dir_prefixes: set[str] = set()
         total_uncompressed = 0
         for info in infos:
+            name = info.filename
+            if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+                raise GatewayValidationError(f"Unsafe path in ZIP archive: {name!r}")
+            if info.file_size < 0:
+                raise GatewayValidationError(f"Negative ZIP entry size: {name!r}")
             if not info.is_dir():
-                if info.file_size < 0:
-                    raise GatewayValidationError(f"Negative ZIP entry size: {info.filename!r}")
-                total_uncompressed += info.file_size
-                if total_uncompressed > MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES:
-                    raise GatewayValidationError(
-                        "Plugin ZIP exceeds max uncompressed size "
-                        f"({MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES} bytes)"
+                if info.file_size > expanded_limit:
+                    raise GatewayPayloadTooLargeError(
+                        f"ZIP entry {name!r} expanded size exceeds limit ({expanded_limit})"
                     )
-            if info.is_dir() and info.filename.rstrip("/") in {"", "."}:
+                total_uncompressed += info.file_size
+                if total_uncompressed > expanded_limit:
+                    raise GatewayPayloadTooLargeError(
+                        f"Plugin ZIP exceeds max uncompressed size ({expanded_limit} bytes)"
+                    )
+            if info.is_dir() and name.rstrip("/") in {"", "."}:
                 continue
-            clean_rel = _check_archive_entry_name(info.filename.rstrip("/"))
+            clean_rel = _check_archive_entry_name(name.rstrip("/"))
             if info.is_dir():
                 dir_prefixes.add(clean_rel)
             else:
