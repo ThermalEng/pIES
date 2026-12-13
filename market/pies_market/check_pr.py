@@ -595,7 +595,7 @@ def _run_docker_plugin_selftest(
                 zf.extractall(plugin_dir)
         _make_world_readable(plugin_dir)
 
-        manifest = load_plugin_manifest(plugin_dir / "plugin.yaml", check_compat=True)
+        manifest = load_plugin_manifest(plugin_dir / "plugin.yaml", check_compat=False)
         run_image = docker_image
         req_rel = manifest["runtime"].get("requirements")
         if req_rel:

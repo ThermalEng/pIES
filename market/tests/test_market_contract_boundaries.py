@@ -271,3 +271,70 @@ def test_pr_trust_boundary_lanes_fork_and_actor_checks(tmp_path: Path) -> None:
         pr_author_association="OWNER",
     )
     assert direct_res["ok"] is True and direct_res["pr_lane"] == "maintainer_direct"
+
+
+def test_yaml12_scalars_on_off_and_leading_zero_int() -> None:
+    """YAML 1.2 Core scalars: unquoted on/off stay str and 012 parses as decimal 12."""
+    from pies_market._contracts import load_safe_yaml
+
+    doc = load_safe_yaml("tags: [on, off, yes, no]\ndec: 012\noct: 0o12\nhex: 0x10\n")
+    assert doc["tags"] == ["on", "off", "yes", "no"]
+    assert all(isinstance(t, str) for t in doc["tags"])
+    assert doc["dec"] == 12
+    assert doc["oct"] == 10
+    assert doc["hex"] == 16
+
+
+def test_equation_decimal_constant_and_variable_valid_range() -> None:
+    """Decimal constants like 0.5 are allowed; variable valid_range minimum > maximum is rejected."""
+    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r3/ies.device.heat_pump.device.yaml"
+    base_doc = load_strict_yaml(sample_path)
+
+    good_doc = copy.deepcopy(base_doc)
+    good_doc["equations"]["relations"][0]["expression"] = "heat_out[t] = 0.5 * electricity_in[t] * cop"
+    validate_device_model_mapping(good_doc)
+
+    bad_dec = copy.deepcopy(base_doc)
+    bad_dec["equations"]["relations"][0]["expression"] = "heat_out[t] = 0.5.3 * electricity_in[t] * cop"
+    with pytest.raises(MarketValidationError, match="illegal character"):
+        validate_device_model_mapping(bad_dec)
+
+    bad_range = copy.deepcopy(base_doc)
+    bad_range["equations"]["variables"] = {
+        "tmp_var": {
+            "unit": "kW",
+            "valid_range": {"minimum": 100, "maximum": 10},
+        }
+    }
+    with pytest.raises(MarketValidationError, match="minimum .* > maximum"):
+        validate_device_model_mapping(bad_range)
+
+
+def test_historical_plugin_compat_syntax_valid_without_pinning_current_version(
+    tmp_path: Path,
+) -> None:
+    """Market registry validation checks compatibility.pies syntax, not CURRENT_PIES_VERSION."""
+    from pies_market._contracts import validate_plugin_package
+
+    seed_plugin = MARKET_ROOT / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.1.0" / "plugin"
+    hist_dir = tmp_path / "hist_plugin"
+    shutil.copytree(seed_plugin, hist_dir)
+    manifest_path = hist_dir / "plugin.yaml"
+    orig_text = manifest_path.read_text(encoding="utf-8")
+    assert ">=1.9.0,<2.0.0" in orig_text
+
+    # Historical plugin targeting older pIES <1.8.0 still passes static registry validation.
+    manifest_path.write_text(
+        orig_text.replace(">=1.9.0,<2.0.0", ">=1.0.0,<1.8.0"),
+        encoding="utf-8",
+    )
+    validated = validate_plugin_package(hist_dir)
+    assert validated["manifest"]["compatibility"]["pies"] == ">=1.0.0,<1.8.0"
+
+    # Malformed syntax is still rejected.
+    manifest_path.write_text(
+        orig_text.replace(">=1.9.0,<2.0.0", "not-a-semver"),
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError, match="Invalid compatibility.pies clause"):
+        validate_plugin_package(hist_dir)

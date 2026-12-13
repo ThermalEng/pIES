@@ -122,3 +122,53 @@ def test_market_install_rejects_incompatible_pies_version_before_download(
         )
     assert exc_info.value.code == "ECO-COMPAT-001"
     assert download_called is False
+
+
+def test_equation_grammar_accepts_decimal_and_rejects_malformed_number() -> None:
+    from iesplan.core.equation_grammar import EquationSyntaxError, reference_atoms
+
+    atoms, _ = reference_atoms("0.5 * p_in + 1.25", "r_dec")
+    assert atoms == ("p_in",)
+
+    with pytest.raises(EquationSyntaxError):
+        reference_atoms("0.5.3 * p_in", "r_bad_dec")
+    with pytest.raises(EquationSyntaxError):
+        reference_atoms("obj.attr", "r_attr")
+
+
+def test_select_market_entry_prefers_highest_compatible_version() -> None:
+    index_doc = {
+        "artifacts": [
+            {
+                "id": "acme.device.pump",
+                "kind": "device_model",
+                "revision": 1,
+                "compatibility": {"pies": ">=1.0.0,<1.8.0"},
+            },
+            {
+                "id": "acme.device.pump",
+                "kind": "device_model",
+                "revision": 2,
+                "compatibility": {"pies": ">=1.9.0,<2.0.0"},
+            },
+            {
+                "id": "acme.device.pump",
+                "kind": "device_model",
+                "revision": 3,
+                "compatibility": {"pies": ">=2.0.0,<3.0.0"},
+            },
+        ]
+    }
+    selected = market_remote._select_market_entry(
+        index_doc,
+        artifact_id="acme.device.pump",
+        kind="device_model",
+        version_or_revision=None,
+    )
+    assert selected["revision"] == 2
+
+    # Incompatible higher revision is not advertised as an available update.
+    class _StubLocal:
+        version = "2"
+
+    assert market_remote._is_update_available(index_doc["artifacts"][2], _StubLocal()) is False

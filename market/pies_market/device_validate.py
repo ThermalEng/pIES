@@ -66,6 +66,7 @@ _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 _STEP_INT_RE = re.compile(r"^(?:0|[1-9][0-9]*)$")
 _RELATION_SPLIT_RE = re.compile(r"\s*=\s*")
 _IDENT_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NUMBER_TOKEN_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _TIME_INDEX_RE = re.compile(r"\[t\s*(?:([-+])\s*([0-9]+))?\]")
 
 _DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
@@ -618,7 +619,18 @@ def _reference_atoms(side: str, relation_id: str) -> tuple[tuple[str, ...], tupl
         if ch.isspace():
             pos += 1
             continue
-        if ch.isdigit() or ch in "+-*/^%(),<>=":
+        if ch.isdigit():
+            nm = _NUMBER_TOKEN_RE.match(side, pos)
+            assert nm is not None
+            end = nm.end()
+            if end < len(side) and (side[end].isalnum() or side[end] in "_."):
+                raise MarketValidationError(
+                    f"equations.relations.{relation_id} numeric literal {nm.group(0)!r} "
+                    f"followed by illegal character {side[end]!r}"
+                )
+            pos = end
+            continue
+        if ch in "+-*/^%(),<>=":
             pos += 1
             continue
         m = _IDENT_TOKEN_RE.match(side, pos)
@@ -766,6 +778,18 @@ def _validate_structure_and_equations(doc: Mapping[str, Any]) -> None:
                     raise MarketValidationError(
                         f"equations.variables.{vid}.valid_range.{side} unknown property_ref {ref_name!r}"
                     )
+            lo_raw = vr.get("minimum")
+            hi_raw = vr.get("maximum")
+            if (
+                isinstance(lo_raw, (int, float))
+                and not isinstance(lo_raw, bool)
+                and isinstance(hi_raw, (int, float))
+                and not isinstance(hi_raw, bool)
+                and float(lo_raw) > float(hi_raw)
+            ):
+                raise MarketValidationError(
+                    f"equations.variables.{vid}.valid_range.minimum ({lo_raw}) > maximum ({hi_raw})"
+                )
         init = vspec.get("initial")
         if isinstance(init, Mapping):
             if "property_ref" in init and init["property_ref"] not in props:
