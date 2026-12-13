@@ -36,7 +36,7 @@
 
 ## 当前 `1.9.0` 边界与限制
 
-- `1.9.0` 在 `1.8.0` 设备内聚经济建模与地区通用财税重构（`ADR-0019`）基础上完成自包含设备原型与 Copy-on-Drop 架构升级（`ADR-0020`），交付官方核心插件套件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.3.0`、`ies.solver.highs@1.16.1`、`ies.evaluator.finance@1.2.0`、`ies.algorithm.economic_dispatch@1.1.0`）、`r3` 自包含官方设备原型包（`.device.zip`）、分层设备库与画布快捷选框管理、无 `# device_id` 耦合的多列数据列绑定、统一 `/custom` 工作区静态校验与 `/admin/ecosystem` 正交治理；
+- `1.9.0` 在 `1.8.0` 设备内聚经济建模与地区通用财税重构（`ADR-0019`）基础上完成自包含设备原型与 Copy-on-Drop 架构升级（`ADR-0020`），交付官方核心插件套件（`ies.predictor.naive@1.0.0`、`ies.generator.highs_milp@1.3.1`、`ies.solver.highs@1.16.1`、`ies.evaluator.finance@1.2.0`、`ies.algorithm.economic_dispatch@1.1.0`）、`r3` 自包含官方设备原型包（`.device.zip`）、分层设备库与画布快捷选框管理、无 `# device_id` 耦合的多列数据列绑定、统一 `/custom` 工作区静态校验与 `/admin/ecosystem` 正交治理；
 - 生态制品遵循 **Plan B 单活动版本策略**：不支持同 ID 多版本并行安装、切换或对历史任务按版本号钉死；`2.0.0` 正式发布前自有契约遵循单一当前契约原则（升级 `1.9.0` 时迁移 `v1_9_0_self_contained_prototypes` 清理遗留草稿及废弃项目模型/模板表，已封存的历史结果证据 `Evidence` 保持只读原貌、绝不重写）；
 - 外部导入校验严格按三分边界处理（市场下载强验 `sha256`，带摘要离线包核验所给 `sha256`，裸离线包仅校验归档与契约），入库后内部不存储或重复计算 `sha256`；
 - 专业结果评价（财务、可靠性、敏感性、碳排与多方案比选等）统一经开放 `evaluator` 插件或外部 MCP / API 扩展，平台核心不内置四维评估引擎；项目包导入暂不提供待处理提案管理列表；
