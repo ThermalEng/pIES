@@ -24,6 +24,9 @@ _RELATION_SPLIT = re.compile(r"\s*=\s*")
 #: 标识符（允许的引用原子）：小写/大写字母开头，含数字与下划线
 _IDENT_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+#: 数字字面量（整数或小数，与 modeling.contract2._tokenize 保持一致）
+_NUMBER_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
 
 class EquationSyntaxError(Exception):
     """方程语法/拓扑非法。"""
@@ -57,7 +60,17 @@ def reference_atoms(side: str, relation_id: str) -> tuple[tuple[str, ...], tuple
         if ch.isspace():
             pos += 1
             continue
-        if ch.isdigit() or ch in "+-*/^%(),<>=":
+        if ch.isdigit():
+            nm = _NUMBER_TOKEN.match(side, pos)
+            assert nm is not None
+            end = nm.end()
+            if end < len(side) and (side[end].isalnum() or side[end] in "_."):
+                raise EquationSyntaxError(
+                    f"relation {relation_id!r} 数字字面量 {nm.group(0)!r} 后跟非法字符 {side[end]!r}"
+                )
+            pos = end
+            continue
+        if ch in "+-*/^%(),<>=":
             pos += 1
             continue
         m = _IDENT_TOKEN.match(side, pos)

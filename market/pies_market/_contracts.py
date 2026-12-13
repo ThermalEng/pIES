@@ -75,8 +75,35 @@ class SafeYamlError(MarketError):
     """Raised on invalid or unsafe YAML input."""
 
 
+_YAML12_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_YAML12_INT_RE = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
+_YAML12_FLOAT_RE = re.compile(
+    r"^(?:[-+]?(?:\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.[0-9]*(?:[eE][-+]?[0-9]+)?|"
+    r"[0-9]+[eE][-+]?[0-9]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
+)
+_YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
+
+
 class _StrictSafeLoader(yaml.SafeLoader):
-    pass
+    """YAML 1.2 Core SafeLoader forbidding merge keys and duplicate mapping keys."""
+
+    def construct_yaml12_int(self, node: yaml.ScalarNode) -> int:
+        value = self.construct_scalar(node)
+        if value.startswith("0o"):
+            return int(value, 8)
+        if value.startswith("0x"):
+            return int(value, 16)
+        return int(value, 10)
+
+    def construct_yaml12_float(self, node: yaml.ScalarNode) -> float:
+        value = self.construct_scalar(node).lower()
+        if value in (".inf", "+.inf"):
+            return float("inf")
+        if value == "-.inf":
+            return float("-inf")
+        if value == ".nan":
+            return float("nan")
+        return float(value)
 
 
 def _construct_mapping_no_dups(
@@ -84,6 +111,10 @@ def _construct_mapping_no_dups(
 ) -> dict[Any, Any]:
     mapping: dict[Any, Any] = {}
     for key_node, value_node in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge" or (
+            isinstance(key_node, yaml.ScalarNode) and key_node.value == "<<"
+        ):
+            raise SafeYamlError("YAML merge key '<<' is forbidden")
         key = loader.construct_object(key_node, deep=deep)
         if key in mapping:
             raise SafeYamlError(f"Duplicate YAML mapping key: {key!r}")
@@ -91,6 +122,18 @@ def _construct_mapping_no_dups(
     return mapping
 
 
+_StrictSafeLoader.yaml_implicit_resolvers = {}
+for _first_char in ("~", "n", "N", ""):
+    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:null", _YAML12_NULL_RE, [_first_char])
+for _first_char in ("t", "T", "f", "F"):
+    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:bool", _YAML12_BOOL_RE, [_first_char])
+for _first_char in ("-", "+", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
+    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:int", _YAML12_INT_RE, [_first_char])
+for _first_char in ("-", "+", ".", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
+    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:float", _YAML12_FLOAT_RE, [_first_char])
+
+_StrictSafeLoader.add_constructor("tag:yaml.org,2002:int", _StrictSafeLoader.construct_yaml12_int)
+_StrictSafeLoader.add_constructor("tag:yaml.org,2002:float", _StrictSafeLoader.construct_yaml12_float)
 _StrictSafeLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
     _construct_mapping_no_dups,
@@ -270,16 +313,26 @@ def parse_semver(version: object) -> tuple[int, int, int]:
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
-def check_version_constraint(actual_version: str, constraint: str, *, target_name: str) -> None:
-    actual = parse_semver(actual_version)
+def validate_version_constraint_syntax(
+    constraint: str, *, target_name: str = "pies"
+) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+    """Validate semver constraint syntax without pinning to a single runtime version."""
     if not isinstance(constraint, str) or not constraint.strip():
         raise MarketError(f"compatibility.{target_name} constraint must be non-empty")
+    clauses: list[tuple[str, tuple[int, int, int]]] = []
     for clause in (part.strip() for part in constraint.split(",")):
         match = _CLAUSE_RE.fullmatch(clause)
         if not match:
             raise MarketError(f"Invalid compatibility.{target_name} clause: {clause!r}")
         op = match.group(1) or "=="
         expected = parse_semver(match.group(2))
+        clauses.append((op, expected))
+    return tuple(clauses)
+
+
+def check_version_constraint(actual_version: str, constraint: str, *, target_name: str) -> None:
+    actual = parse_semver(actual_version)
+    for op, expected in validate_version_constraint_syntax(constraint, target_name=target_name):
         ok = (
             (op == "==" and actual == expected)
             or (op == "!=" and actual != expected)
@@ -520,10 +573,12 @@ def load_plugin_manifest(
     data = dict(raw)
     check_finite_json(data, "plugin.yaml")
     _validate_against_schema(data, "plugin-1.0.0.schema.json", "plugin.yaml")
+    compat_pies = str(data["compatibility"]["pies"])
+    validate_version_constraint_syntax(compat_pies, target_name="pies")
     if check_compat:
         check_version_constraint(
             CURRENT_PIES_VERSION,
-            str(data["compatibility"]["pies"]),
+            compat_pies,
             target_name="pies",
         )
     _check_nested_object_schemas(data["parameters_schema"], "parameters_schema")
@@ -589,7 +644,7 @@ def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]
     data = dict(raw_manifest)
     check_finite_json(data, "plugin.yaml")
     _validate_against_schema(data, "plugin-1.0.0.schema.json", "plugin.yaml")
-    check_version_constraint(CURRENT_PIES_VERSION, str(data["compatibility"]["pies"]), target_name="pies")
+    validate_version_constraint_syntax(str(data["compatibility"]["pies"]), target_name="pies")
     _check_nested_object_schemas(data["parameters_schema"], "parameters_schema")
     return data, files, dirs
 
@@ -604,7 +659,7 @@ def validate_plugin_package(
     path = Path(source)
     if path.is_dir():
         files, dirs = _scan_dir_files(path)
-        manifest = load_plugin_manifest(path / "plugin.yaml", check_compat=True)
+        manifest = load_plugin_manifest(path / "plugin.yaml", check_compat=False)
         for doc_file in OPTIONAL_DOC_FILENAMES.values():
             if doc_file in files:
                 validate_doc_bytes((path / doc_file).read_bytes(), label=doc_file)
