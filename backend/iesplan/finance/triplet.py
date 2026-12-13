@@ -16,7 +16,8 @@ from types import MappingProxyType
 from typing import Final
 
 from iesplan.core.diagnostics import Diagnostic, make_diag
-from iesplan.core.units import UnitError, normalize_unit
+from iesplan.core.unitparse import UnitParseError, parse_unit_string
+from iesplan.core.units import normalize_unit
 from iesplan.finance.monthly_daily import DAY_POINTS
 
 # ---------------------------------------------------------------------------
@@ -108,8 +109,8 @@ def _normalized_unit(unit: object, field: str) -> str:
     if not isinstance(unit, str) or not unit.strip():
         raise FinanceTripletError(f"{field}: 单位必须为非空字符串")
     try:
-        normalize_unit(unit)
-    except UnitError as exc:
+        parse_unit_string(unit)
+    except UnitParseError as exc:
         raise FinanceTripletError(f"{field}: 单位无法识别 {unit!r}: {exc}") from exc
     return unit
 

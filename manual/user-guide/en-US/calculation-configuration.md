@@ -64,9 +64,11 @@ The top of **Calc Config** provides a segmented toggle between **Form editor** a
 The four official `1.9.0` baseline plugins installed offline on first cold start are:
 
 - `ies.predictor.naive@1.0.0` (pre-solve predictor);
-- `ies.generator.highs_milp@1.3.0` (MILP bundle generator consuming self-contained project device nodes directly and supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
+- `ies.generator.highs_milp@1.3.1` (MILP bundle generator consuming self-contained project device nodes directly and supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
 - `ies.solver.highs@1.16.1` (HiGHS mathematical solver);
 - `ies.evaluator.finance@1.2.0` (primary financial evaluator consuming self-contained node facts with full hand-calculation parity).
+
+> Official plugins on already-initialized instances are not overwritten automatically when rebuilding containers; see [Version Upgrades and Ecosystem Troubleshooting](administration-and-troubleshooting.md#version-upgrades-and-ecosystem-troubleshooting) for online and offline steps to upgrade `ies.generator.highs_milp` to `1.3.1` and switch project references.
 
 You can also install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 
