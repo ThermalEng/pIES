@@ -4263,26 +4263,29 @@ class _ProjectBuilder:
                     })
             else:
                 certified = (inst, iface) in envelope_meters
+                min_term_abs = min(abs(c) for c in qty.terms.values())
+                var_scale = min(spec.qty_scale, min_term_abs * 1e6)
                 widths: list[float] = []
                 prev = 0.0
                 for k in range(K - 1):
                     up_k = spec.tiers[k][0]
                     assert up_k is not None
-                    widths.append(up_k - prev)
+                    widths.append((up_k - prev) / var_scale)
                     prev = up_k
                 label = f"devices.{inst}.economics.energy_tariffs.{iface}.pricing.m{month}"
                 q_hi = self.analysis.affine_side(
                     qty, side="max", label=label, relation=operation, period=month,
                     required=not certified,
                 )
-                u_last = None if q_hi is None else max(0.0, q_hi - prev)
+                u_last = None if q_hi is None else max(0.0, (q_hi - prev) / var_scale)
                 q_names: list[str] = []
                 for k in range(K):
                     q_name = f"{inst}__{iface}__tier_m{month}_k{k}"
                     q_up = widths[k] if k < K - 1 else u_last
                     self._declare(q_name, 0.0, q_up, "continuous", None)
                     q_names.append(q_name)
-                sum_row = qty.snapshot()
+                sum_row = _AffineAcc()
+                sum_row.add_scaled(qty, 1.0 / var_scale)
                 for q_name in q_names:
                     sum_row.add_term(q_name, -1.0)
                 self.rows.append(LinearConstraint(
@@ -4337,14 +4340,15 @@ class _ProjectBuilder:
                             name=f"{inst}__{iface}__tier_m{month}__fill_last",
                             expression=last_row.freeze(), sense="le", rhs=0.0,
                         ))
+                q_biz_scale = var_scale / spec.qty_scale
                 for idx in range(K):
-                    p_si = spec.tiers[idx][1]
+                    p_var = spec.tiers[idx][1] * var_scale
                     q_name = q_names[idx]
-                    raw_m.add_term(q_name, p_si)
+                    raw_m.add_term(q_name, p_var)
                     q_biz = _AffineAcc()
-                    q_biz.add_term(q_name, 1.0 / spec.qty_scale)
+                    q_biz.add_term(q_name, q_biz_scale)
                     ch_acc = _AffineAcc()
-                    ch_acc.add_term(q_name, p_si)
+                    ch_acc.add_term(q_name, p_var)
                     tier_entries.append({
                         "tier_index": idx,
                         "quantity": q_biz,

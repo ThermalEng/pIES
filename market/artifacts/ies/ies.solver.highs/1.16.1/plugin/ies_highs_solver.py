@@ -293,6 +293,7 @@ def _try_equilibrate_model(
     relaxed_bin_cols: Sequence[int] = (),
     hull_pairs: Sequence[tuple[int, int, int, int, int]] = (),
     hull_row_bounds: Mapping[int, tuple[float, float]] | None = None,
+    use_ipm: bool = True,
 ) -> _EquilibratedLpContext | None:
     """Build an exact power-of-2 Ruiz-equilibrated LP or MIP copy when conditioning is poor.
 
@@ -629,7 +630,7 @@ def _try_equilibrate_model(
                 status=f"status={ws_status},equilibrated=true,rss_kib={_max_rss_kib()}",
             )
     else:
-        method = _set_root_lp_solver(scaled_handle)
+        method = _set_root_lp_solver(scaled_handle) if use_ipm else "simplex"
     if max_col_deg > _HIPO_AUGMENTED_MIN_COL_DEG:
         scaled_handle.setOptionValue("hipo_system", "augmented")
     _set_highs_option(scaled_handle, "time_limit", time_limit)
@@ -687,6 +688,7 @@ def _try_equilibrate_lp(
     time_limit: float,
     hull_pairs: Sequence[tuple[int, int, int, int, int]] = (),
     hull_row_bounds: Mapping[int, tuple[float, float]] | None = None,
+    use_ipm: bool = True,
 ) -> _EquilibratedLpContext | None:
     """Backward-compatible wrapper for pure LP exact power-of-2 Ruiz equilibration."""
     return _try_equilibrate_model(
@@ -695,6 +697,7 @@ def _try_equilibrate_lp(
         is_mip=False,
         hull_pairs=hull_pairs,
         hull_row_bounds=hull_row_bounds,
+        use_ipm=use_ipm,
     )
 
 
@@ -2486,8 +2489,8 @@ def _run_lp_polish_incumbent(
             handle.changeColsBounds(n, fix_cols, fix_vals, fix_vals),
             "changeColsBounds(polish)",
         )
-        eq_polish = (
-            _try_equilibrate_model(handle, time_limit=budget, is_mip=False) if use_ipm else None
+        eq_polish = _try_equilibrate_model(
+            handle, time_limit=budget, is_mip=False, use_ipm=use_ipm
         )
         feasible = False
         obj: float | None = None
@@ -2931,14 +2934,14 @@ def _run_on_demand_mutex_recovery(
             eq_ctx: _EquilibratedLpContext | None = None
             if is_pure_lp_round:
                 eager_hull = pairs if total_pairs <= _HULL_MAX_EAGER_PAIRS else ()
-                if use_ipm:
-                    eq_ctx = _try_equilibrate_model(
-                        handle,
-                        time_limit=solve_budget,
-                        is_mip=False,
-                        hull_pairs=eager_hull,
-                        hull_row_bounds=row_bounds,
-                    )
+                eq_ctx = _try_equilibrate_model(
+                    handle,
+                    time_limit=solve_budget,
+                    is_mip=False,
+                    hull_pairs=eager_hull,
+                    hull_row_bounds=row_bounds,
+                    use_ipm=use_ipm,
+                )
                 if eq_ctx is None and eager_hull and hull_count == 0:
                     hull_orig_row, hull_count = _add_mutex_convex_hull_cuts(
                         handle, eager_hull, row_bounds
@@ -3595,18 +3598,15 @@ def _run_structured_milp(
     root_hull_count = 0
     try:
         root_eager_hull = pairs if len(pairs) <= _HULL_MAX_EAGER_PAIRS else ()
-        eq_root = (
-            _try_equilibrate_lp(
-                handle,
-                time_limit=root_budget,
-                hull_pairs=root_eager_hull,
-                hull_row_bounds=row_bounds,
-            )
-            if use_ipm
-            else None
+        eq_root = _try_equilibrate_lp(
+            handle,
+            time_limit=root_budget,
+            hull_pairs=root_eager_hull,
+            hull_row_bounds=row_bounds,
+            use_ipm=use_ipm,
         )
         if eq_root is not None:
-            root_method = "hipo_eq"
+            root_method = "hipo_eq" if use_ipm else "simplex_eq"
             root_status, root_feasible, root_obj, _rb, _rg, root_primals = _run_equilibrated_lp(
                 eq_root, time_limit=root_budget
             )
@@ -3760,7 +3760,9 @@ def _run_structured_milp(
                 else:
                     branch_domain.append("original")
                     use_branch_ipm = num_col >= _IPM_LP_MIN_COLS
-                    eq_br = _try_equilibrate_lp(handle, time_limit=branch_budget) if use_branch_ipm else None
+                    eq_br = _try_equilibrate_lp(
+                        handle, time_limit=branch_budget, use_ipm=use_branch_ipm
+                    )
                     if eq_br is not None:
                         b_status, b_feas, b_obj, b_bb, b_gap, b_primals = _run_equilibrated_lp(
                             eq_br, time_limit=branch_budget
@@ -4403,7 +4405,7 @@ def _run_accelerated_solve(
             return handle, last_status, state
 
         # Pure continuous LP path (no mutex pairs and no integer columns)
-        if plan.has_explicit_int_metadata and num_col >= _IPM_LP_MIN_COLS:
+        if plan.has_explicit_int_metadata:
             solve_budget = remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin)
             if solve_budget is None:
                 _log_stage("run", "skipped", status="budget_exhausted")
@@ -4420,7 +4422,11 @@ def _run_accelerated_solve(
                     model_num_columns=state.model_num_columns,
                 )
                 return handle, highspy.HighsModelStatus.kTimeLimit, state
-            eq_lp = _try_equilibrate_lp(handle, time_limit=solve_budget)
+            eq_lp = _try_equilibrate_lp(
+                handle,
+                time_limit=solve_budget,
+                use_ipm=(num_col >= _IPM_LP_MIN_COLS),
+            )
             if eq_lp is not None:
                 with _timed_stage("run"):
                     if eq_lp.scaled_handle.run() == highspy.HighsStatus.kError:
