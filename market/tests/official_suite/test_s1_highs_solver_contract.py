@@ -256,6 +256,7 @@ def test_cli_rejects_invalid_structured_flags_with_exit_2(
 
 def _solve_small_accelerated(
     tmp_path: Path, mps: str, *, columns: int, rows: int, strategic: tuple[int, ...] = (),
+    expected_status: str = "HighsModelStatus.kOptimal",
 ) -> dict[str, object]:
     (tmp_path / "problem.mps").write_text(mps, encoding="utf-8")
     metadata = {
@@ -278,7 +279,7 @@ def _solve_small_accelerated(
     )
     assert proc.returncode == 0, proc.stderr
     result = _parse_solution((tmp_path / "result.sol").read_text(encoding="utf-8"))
-    assert result["model_status"] == "HighsModelStatus.kOptimal", proc.stderr
+    assert result["model_status"] == expected_status, proc.stderr
     return result
 
 
@@ -314,9 +315,20 @@ ENDATA
     assert result["primals"] == pytest.approx([672000, 1800000000, 619200000, 1])
 
 
-def test_small_lp_preserves_minimum_demand_with_large_capacities(tmp_path: Path) -> None:
-    """A one-unit demand must survive equilibration even when both suppliers have large limits."""
-    mps = """NAME          DEMAND
+@pytest.mark.parametrize(
+    ("demand", "primals", "objective"),
+    [
+        (1, [1, 0], 1),
+        (100_000_001, [100_000_000, 1], 100_000_002),
+        (200_000_001, None, None),
+    ],
+    ids=["one-unit", "second-supplier-required", "over-total-capacity"],
+)
+def test_small_lp_preserves_minimum_demand_with_large_capacities(
+    tmp_path: Path, demand: int, primals: list[int] | None, objective: int | None,
+) -> None:
+    """Preserve a one-unit demand or shortfall at either supplier's capacity boundary."""
+    mps = f"""NAME          DEMAND
 ROWS
  N  OBJ
  G  load
@@ -324,15 +336,21 @@ COLUMNS
     x  OBJ  1  load  1
     y  OBJ  2  load  1
 RHS
-    RHS1  load  1
+    RHS1  load  {demand}
 BOUNDS
  UP BND1 x 100000000
  UP BND1 y 100000000
 ENDATA
 """
+    if primals is None:
+        result = _solve_small_accelerated(
+            tmp_path, mps, columns=2, rows=1, expected_status="HighsModelStatus.kInfeasible",
+        )
+        assert result["has_feasible_solution"] == "false"
+        return
     result = _solve_small_accelerated(tmp_path, mps, columns=2, rows=1)
-    assert result["primals"] == pytest.approx([1, 0], abs=1e-7)
-    assert float(result["objective_value"]) == pytest.approx(1.0, abs=1e-7)
+    assert result["primals"] == pytest.approx(primals, abs=1e-7)
+    assert float(result["objective_value"]) == pytest.approx(objective, abs=1e-7)
 
 
 def test_remaining_solve_budget_non_renewing_and_post_read_order(
