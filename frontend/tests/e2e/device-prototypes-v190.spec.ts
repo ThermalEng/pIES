@@ -380,7 +380,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
 
     await yaml.fill(model + `economics:
   construction:
-    - id: equipment
+    - id: equip_1
       tax_category: equip_10y
       fixed: {value: "100", unit: USD}
 `)
@@ -396,12 +396,34 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await toggle.click()
     const fixed = page.getByPlaceholder(/固定费 \(|fixed \(/)
     await fixed.clear()
+    await expect(fixed).toHaveAttribute('placeholder', /\(USD\)$/)
     await toggle.click()
     await expect(yaml).not.toHaveValue(/\bfixed:/)
     await toggle.click()
     await fixed.fill('350')
     await toggle.click()
     await expect(yaml).toHaveValue(/fixed:\s+value: "350"\s+unit: USD/)
+
+    const expectValidPackage = async () => {
+      const validation = page.waitForResponse(res => res.url().endsWith('/device-models/validate-package'))
+      await page.getByRole('button', { name: /^(静态校验|Validate)$/ }).click()
+      expect(await (await validation).json()).toMatchObject({ valid: true, diagnostics: [] })
+    }
+    await expectValidPackage()
+
+    // 删除整行后，自动生成的同名 equip_1 不应继承已删除项的 USD。
+    await toggle.click()
+    const fee = page.locator('.ies-subblock').filter({ has: fixed })
+    await fee.getByRole('button', { name: /^(删除|Remove)$/ }).click()
+    await expect(fixed).toHaveCount(0)
+    await page.getByRole('button', { name: /添加建设费项|Add construction item/i }).click()
+    await expect(fee.getByPlaceholder('id', { exact: true })).toHaveValue('equip_1')
+    await expect(fixed).toHaveAttribute('placeholder', /\(CNY\)$/)
+    await fixed.fill('120')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/unit_cost:\s+value: "1000"\s+unit: CNY\/kW/)
+    await expect(yaml).toHaveValue(/fixed:\s+value: "120"\s+unit: CNY/)
+    await expectValidPackage()
 
     const boundary = model.replace('asset_origin: new', 'asset_origin: existing')
     const tariff = page.locator('.ies-subblock').filter({ has: page.getByText('electricity_in', { exact: true }) })
