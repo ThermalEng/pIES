@@ -7,20 +7,19 @@ Zero `pies_sdk` and zero `backend` dependencies.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
-import math
 import os
 import re
 import stat
-import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any
 
-import yaml
 from jsonschema import Draft202012Validator
 
 CURRENT_PIES_VERSION = "1.9.0"
@@ -53,15 +52,9 @@ OPTIONAL_DOC_FILENAMES: dict[str, str] = {
     "changelog_en": "CHANGELOG.md",
     "changelog_zh": "CHANGELOG.zh-CN.md",
 }
-_SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
-_SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
-
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _PUB_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
-_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 FORBIDDEN_REGISTRY_PUBLISHERS = frozenset({"user", "admin", "system", "official"})
 
 _FIXED_ZIP_TIME = (2020, 1, 1, 0, 0, 0)
@@ -75,103 +68,33 @@ class SafeYamlError(MarketError):
     """Raised on invalid or unsafe YAML input."""
 
 
-_YAML12_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
-_YAML12_INT_RE = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
-_YAML12_FLOAT_RE = re.compile(
-    r"^(?:[-+]?(?:\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+\.[0-9]*(?:[eE][-+]?[0-9]+)?|"
-    r"[0-9]+[eE][-+]?[0-9]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
-)
-_YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
-
-
-class _StrictSafeLoader(yaml.SafeLoader):
-    """YAML 1.2 Core SafeLoader forbidding anchors, aliases, merge keys, and duplicate keys."""
-
-    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
-        event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent):
-            raise SafeYamlError("YAML aliases are forbidden")
-        if getattr(event, "anchor", None) is not None:
-            raise SafeYamlError("YAML anchors are forbidden")
-        return super().compose_node(parent, index)
-
-    def construct_yaml12_int(self, node: yaml.ScalarNode) -> int:
-        value = self.construct_scalar(node)
-        if value.startswith("0o"):
-            return int(value, 8)
-        if value.startswith("0x"):
-            return int(value, 16)
-        return int(value, 10)
-
-    def construct_yaml12_float(self, node: yaml.ScalarNode) -> float:
-        value = self.construct_scalar(node).lower()
-        if value in (".inf", "+.inf"):
-            return float("inf")
-        if value == "-.inf":
-            return float("-inf")
-        if value == ".nan":
-            return float("nan")
-        return float(value)
-
-
-def _construct_mapping_no_dups(
-    loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False
-) -> dict[Any, Any]:
-    mapping: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
-        if key_node.tag == "tag:yaml.org,2002:merge" or (
-            isinstance(key_node, yaml.ScalarNode) and key_node.value == "<<"
-        ):
-            raise SafeYamlError("YAML merge key '<<' is forbidden")
-        key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
-            raise SafeYamlError(f"Duplicate YAML mapping key: {key!r}")
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_StrictSafeLoader.yaml_implicit_resolvers = {}
-for _first_char in ("~", "n", "N", ""):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:null", _YAML12_NULL_RE, [_first_char])
-for _first_char in ("t", "T", "f", "F"):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:bool", _YAML12_BOOL_RE, [_first_char])
-for _first_char in ("-", "+", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:int", _YAML12_INT_RE, [_first_char])
-for _first_char in ("-", "+", ".", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
-    _StrictSafeLoader.add_implicit_resolver("tag:yaml.org,2002:float", _YAML12_FLOAT_RE, [_first_char])
-
-_StrictSafeLoader.add_constructor("tag:yaml.org,2002:int", _StrictSafeLoader.construct_yaml12_int)
-_StrictSafeLoader.add_constructor("tag:yaml.org,2002:float", _StrictSafeLoader.construct_yaml12_float)
-_StrictSafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_mapping_no_dups,
-)
+@lru_cache(maxsize=1)
+def _public_format_module() -> ModuleType:
+    module_path = contracts_schemas_dir().parent / "public_format.py"
+    if not module_path.is_file():
+        raise MarketError(f"Could not locate single-source contracts/public_format.py at {module_path}")
+    spec = importlib.util.spec_from_file_location("_pies_market_public_format", module_path)
+    if spec is None or spec.loader is None:
+        raise MarketError(f"Failed to load contracts/public_format.py from {module_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def load_safe_yaml(text: str) -> Any:
+    fmt = _public_format_module()
     try:
-        return yaml.load(text, Loader=_StrictSafeLoader)
-    except SafeYamlError:
-        raise
-    except yaml.YAMLError as exc:
+        return fmt.load_safe_yaml(text)
+    except fmt.SafeYamlError as exc:
         raise SafeYamlError(str(exc)) from exc
 
 
 def check_finite_json(value: Any, label: str = "value") -> None:
-    if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise MarketError(f"{label} contains non-finite float: {value!r}")
-        return
-    if isinstance(value, Mapping):
-        for k, v in value.items():
-            check_finite_json(v, f"{label}.{k}")
-        return
-    if isinstance(value, (list, tuple)):
-        for idx, item in enumerate(value):
-            check_finite_json(item, f"{label}[{idx}]")
-        return
+    fmt = _public_format_module()
+    try:
+        fmt.check_finite_json(value, label)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -200,40 +123,20 @@ def write_json_file(path: str | Path, payload: Any) -> Path:
 
 
 def check_relative_path(raw: object, field_name: str) -> str:
-    if not isinstance(raw, str) or not raw.strip() or "\\" in raw:
-        raise MarketError(f"{field_name} must be a safe relative POSIX path: {raw!r}")
-    p = PurePosixPath(raw)
-    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
-        raise MarketError(f"{field_name} must not escape root: {raw!r}")
-    return p.as_posix()
+    fmt = _public_format_module()
+    try:
+        return fmt.check_relative_path(raw, field_name)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_safe_svg(raw_bytes: bytes, *, label: str = "svg") -> None:
     """Validate UTF-8 well-formed `<svg>` without scripts, event handlers, entities, or HTML."""
+    fmt = _public_format_module()
     try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise MarketError(f"{label} must be valid UTF-8: {exc}") from exc
-    if _SVG_PRE_PARSE_RE.search(text):
-        raise MarketError(f"{label} contains forbidden active/scriptable SVG content")
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as exc:
-        raise MarketError(f"{label} is not valid XML: {exc}") from exc
-    tag = root.tag.rsplit("}", 1)[-1].lower()
-    if tag != "svg":
-        raise MarketError(f"{label} root element must be <svg>, got {tag!r}")
-    for elem in root.iter():
-        local_tag = elem.tag.rsplit("}", 1)[-1].lower()
-        if local_tag in _SVG_FORBIDDEN_TAGS:
-            raise MarketError(f"{label} contains forbidden active/scriptable SVG content: <{local_tag}>")
-        for attr_name, attr_val in elem.attrib.items():
-            local_attr = attr_name.rsplit("}", 1)[-1].lower()
-            if local_attr.startswith("on"):
-                raise MarketError(f"{label} contains forbidden active/scriptable SVG content: {local_attr}")
-            cleaned_val = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
-            if _SVG_UNSAFE_URI_RE.search(cleaned_val):
-                raise MarketError(f"{label} contains forbidden active/scriptable SVG content")
+        fmt.validate_safe_svg(raw_bytes, label=label)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_doc_bytes(raw_bytes: bytes, *, label: str) -> str:
@@ -313,12 +216,11 @@ def collect_dir_docs_and_media(
 
 
 def parse_semver(version: object) -> tuple[int, int, int]:
-    if not isinstance(version, str):
-        raise MarketError(f"Invalid semver: {version!r}")
-    match = _SEMVER_RE.fullmatch(version.strip())
-    if not match:
-        raise MarketError(f"Invalid semver: {version!r}")
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    fmt = _public_format_module()
+    try:
+        return fmt.parse_semver(version)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_version_constraint_syntax(
@@ -446,12 +348,11 @@ def _validate_against_schema(data: Mapping[str, Any], schema_filename: str, labe
 
 
 def normalize_email(email: object) -> str:
-    if not isinstance(email, str):
-        raise MarketError("Email must be a string")
-    cleaned = email.strip().lower()
-    if not cleaned or not _EMAIL_RE.fullmatch(cleaned):
-        raise MarketError(f"Invalid email address: {email!r}")
-    return cleaned
+    fmt = _public_format_module()
+    try:
+        return fmt.normalize_email(email)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(str(exc)) from exc
 
 
 def validate_publishers_registry(pub_data: Mapping[str, Any]) -> dict[str, Any]:
@@ -537,9 +438,7 @@ def extract_submission_metadata_from_pr_body(body: str | None) -> dict[str, Any]
 
 def submission_version_label(submission: Mapping[str, Any]) -> str:
     """Return canonical version directory label (`r<N>` for device_model, `<semver>` for plugins)."""
-    if submission.get("kind") == "device_model":
-        return f"r{submission['revision']}"
-    return str(submission["version"])
+    return _public_format_module().submission_version_label(submission)
 
 
 def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:

@@ -1719,17 +1719,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                         _sample_device_zip(
                             "acme.device.legcsv",
                             extra_files={
-                                "data/legacy.data.csv": (
-                                    b"# schema: ies.device-data\n"
-                                    b"# schema_version: 1.0.0\n"
-                                    b"# dataset_id: leg\n"
-                                    b"# device_id: acme.device.legcsv\n"
-                                    b"# source_mode: data_repeat\n"
-                                    b"# resolution: 1h\n"
-                                    b"# unit.power: kW\n"
-                                    b"step,power\n"
-                                    + b"".join(f"{i},1.0\n".encode() for i in range(24))
-                                )
+                                "data/invalid_utf8.data.csv": b"\xff\xfeinvalid-utf8-csv\n",
                             },
                         ),
                     )
