@@ -35,6 +35,7 @@ export interface UnifiedCatalogEntry {
   maintainerEmail: string | null
   license: string | null
   compatibility: Record<string, string>
+  compatible: boolean
   consumes: string[]
   produces: string[]
   sha256: string | null
@@ -149,6 +150,19 @@ function isNewerMarketEntry(candidate: MarketIndexItemDto, existing: MarketIndex
   return compareSemverStrings(candidate.version ?? '', existing.version ?? '') > 0
 }
 
+function isMarketEntryCompatible(item: MarketIndexItemDto): boolean {
+  return item.compatible !== false
+}
+
+function isPreferredMarketEntry(candidate: MarketIndexItemDto, existing: MarketIndexItemDto): boolean {
+  const candCompat = isMarketEntryCompatible(candidate)
+  const prevCompat = isMarketEntryCompatible(existing)
+  if (candCompat !== prevCompat) {
+    return candCompat
+  }
+  return isNewerMarketEntry(candidate, existing)
+}
+
 /**
  * 合并本地生态目录与远端市场索引为单一「市场与已安装」列表：
  * - local 模式不消费远端条目，仅展示已审批就绪的本地制品及成员状态；
@@ -180,7 +194,7 @@ export function mergeCatalogEntries(params: {
         exactRemoteByKeyVer.set(`${key}@${mVer}`, m)
       }
       const prev = latestRemoteByKey.get(key)
-      if (!prev || isNewerMarketEntry(m, prev)) {
+      if (!prev || isPreferredMarketEntry(m, prev)) {
         latestRemoteByKey.set(key, m)
       }
     }
@@ -239,6 +253,7 @@ export function mergeCatalogEntries(params: {
             ? (meta.compatibility as Record<string, string>)
             : activeRemote?.compatibility ?? {})
           : (m.compatibility ?? {}),
+        compatible: isMarketEntryCompatible(m),
         consumes: localReady
           ? (Array.isArray(meta.consumes) ? (meta.consumes as string[]) : Array.isArray(activeRemote?.consumes) ? activeRemote!.consumes! : [])
           : (Array.isArray(m.consumes) ? m.consumes : []),
@@ -287,6 +302,7 @@ export function mergeCatalogEntries(params: {
         meta.compatibility && typeof meta.compatibility === 'object' && !Array.isArray(meta.compatibility)
           ? (meta.compatibility as Record<string, string>)
           : {},
+      compatible: true,
       consumes: Array.isArray(meta.consumes) ? (meta.consumes as string[]) : [],
       produces: Array.isArray(meta.produces) ? (meta.produces as string[]) : [],
       sha256: null,

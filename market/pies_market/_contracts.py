@@ -85,7 +85,15 @@ _YAML12_NULL_RE = re.compile(r"^(?:~|null|Null|NULL|)$")
 
 
 class _StrictSafeLoader(yaml.SafeLoader):
-    """YAML 1.2 Core SafeLoader forbidding merge keys and duplicate mapping keys."""
+    """YAML 1.2 Core SafeLoader forbidding anchors, aliases, merge keys, and duplicate keys."""
+
+    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node:
+        event = self.peek_event()
+        if isinstance(event, yaml.AliasEvent):
+            raise SafeYamlError("YAML aliases are forbidden")
+        if getattr(event, "anchor", None) is not None:
+            raise SafeYamlError("YAML anchors are forbidden")
+        return super().compose_node(parent, index)
 
     def construct_yaml12_int(self, node: yaml.ScalarNode) -> int:
         value = self.construct_scalar(node)

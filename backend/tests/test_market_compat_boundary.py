@@ -172,3 +172,35 @@ def test_select_market_entry_prefers_highest_compatible_version() -> None:
         version = "2"
 
     assert market_remote._is_update_available(index_doc["artifacts"][2], _StubLocal()) is False
+
+
+def test_yamlmini_yaml12_integer_bases_and_unquoted_on_off() -> None:
+    from iesplan.core import yamlmini
+
+    parsed = yamlmini.load("tags: [on, off, yes, no]\ndec: 012\noct: 0o12\nhex: 0x10\n")
+    assert parsed == {
+        "tags": ["on", "off", "yes", "no"],
+        "dec": 12,
+        "oct": 10,
+        "hex": 16,
+    }
+
+
+def test_yamlmini_rejects_anchors_aliases_and_merge_keys() -> None:
+    from iesplan.core import yamlmini
+
+    with pytest.raises(yamlmini.YamlParseError):
+        yamlmini.load("ref: *alias\n")
+    with pytest.raises(yamlmini.YamlParseError):
+        yamlmini.load("items: [*alias]\n")
+    with pytest.raises(yamlmini.YamlParseError):
+        yamlmini.load("base: &anchor\n  a: 1\n")
+    with pytest.raises(yamlmini.YamlParseError):
+        yamlmini.load("<<: {a: 1}\n")
+    # Quoted literals and inline multiplication expressions remain valid strings.
+    parsed = yamlmini.load("quoted_alias: '*alias'\nquoted_anchor: '&anchor'\nexpr: 0.5 * p_in\n")
+    assert parsed == {
+        "quoted_alias": "*alias",
+        "quoted_anchor": "&anchor",
+        "expr": "0.5 * p_in",
+    }

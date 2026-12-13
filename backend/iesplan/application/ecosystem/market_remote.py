@@ -400,6 +400,7 @@ def get_market_index_case(
                 "maintainer_email": maintainer_email,
                 "license": str(entry.get("license") or ""),
                 "compatibility": dict(raw_compat) if isinstance(raw_compat, Mapping) else {},
+                "compatible": _is_entry_compatible(entry),
                 "consumes": list(entry.get("consumes") or ()),
                 "produces": list(entry.get("produces") or ()),
                 **(

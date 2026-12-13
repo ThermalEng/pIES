@@ -553,17 +553,25 @@ export default function ArtifactDetailPage() {
 
           {(entry || localArt) ? (
             <div className="ies-table__actions" style={{ alignSelf: 'flex-start' }}>
-              {entry && isLocalReady && memberState === 'remote' ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={busyAction === 'remote_install'}
-                  disabled={busyAction !== null}
-                  onClick={() => void handleAction('remote_install')}
-                >
-                  {pt('ies.eco.download_install')}
-                </Button>
-              ) : null}
+              {entry && isLocalReady && memberState === 'remote' ? (() => {
+                const incompatibleReason = !entry.compatible
+                  ? (entry.compatibility.pies
+                      ? pt('ies.eco.incompatible_platform', { ver: entry.compatibility.pies })
+                      : pt('ies.eco.incompatible_platform_generic'))
+                  : undefined
+                return (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={busyAction === 'remote_install'}
+                    disabled={busyAction !== null || !entry.compatible}
+                    title={incompatibleReason}
+                    onClick={() => void handleAction('remote_install')}
+                  >
+                    {entry.compatible ? pt('ies.eco.download_install') : incompatibleReason}
+                  </Button>
+                )
+              })() : null}
               {entry && isLocalReady && memberState === 'local_uninstalled' && localArt ? (
                 <Button
                   size="sm"

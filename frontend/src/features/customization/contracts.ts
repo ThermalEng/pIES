@@ -232,6 +232,7 @@ export interface MarketIndexItemDto {
   maintainer_email?: string | null
   license: string
   compatibility: Record<string, string>
+  compatible?: boolean
   consumes?: string[]
   produces?: string[]
   sha256: string

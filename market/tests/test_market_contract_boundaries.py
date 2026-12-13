@@ -27,7 +27,11 @@ MARKET_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _copy_market(dest: Path) -> Path:
-    return shutil.copytree(MARKET_ROOT, dest, ignore=shutil.ignore_patterns("dist", "__pycache__"))
+    return shutil.copytree(
+        MARKET_ROOT,
+        dest,
+        ignore=shutil.ignore_patterns(".git", "dist", "__pycache__", ".pytest_cache", ".ruff_cache"),
+    )
 
 
 def test_device_equation_grammar_cycle_and_package_limits(tmp_path: Path) -> None:
@@ -274,8 +278,8 @@ def test_pr_trust_boundary_lanes_fork_and_actor_checks(tmp_path: Path) -> None:
 
 
 def test_yaml12_scalars_on_off_and_leading_zero_int() -> None:
-    """YAML 1.2 Core scalars: unquoted on/off stay str and 012 parses as decimal 12."""
-    from pies_market._contracts import load_safe_yaml
+    """YAML 1.2 Core scalars: on/off stay str, 012/0o12/0x10 parse as int, anchors/aliases rejected."""
+    from pies_market._contracts import SafeYamlError, load_safe_yaml
 
     doc = load_safe_yaml("tags: [on, off, yes, no]\ndec: 012\noct: 0o12\nhex: 0x10\n")
     assert doc["tags"] == ["on", "off", "yes", "no"]
@@ -283,6 +287,11 @@ def test_yaml12_scalars_on_off_and_leading_zero_int() -> None:
     assert doc["dec"] == 12
     assert doc["oct"] == 10
     assert doc["hex"] == 16
+
+    with pytest.raises(SafeYamlError, match="anchors are forbidden"):
+        load_safe_yaml("a: &base\n  x: 1\nb: *base\n")
+    with pytest.raises(SafeYamlError, match="aliases are forbidden"):
+        load_safe_yaml("a: *missing\n")
 
 
 def test_equation_decimal_constant_and_variable_valid_range() -> None:
