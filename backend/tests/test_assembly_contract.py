@@ -337,13 +337,6 @@ class TestSchemaParserAgreement:
             assert not _schema_ok(doc), pricing
             assert not _structure_ok(doc), pricing
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Production bug in backend/iesplan/assembly/parser.py:559-562: "
-            "_check_money_atom_shape returns silently on None without emitting missing_field"
-        ),
-    )
     def test_constant_pricing_missing_value_rejected_by_both(self):
         doc = _campus_tree()
         doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
