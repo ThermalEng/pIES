@@ -11,7 +11,6 @@ import secrets
 import tempfile
 import threading
 import time
-import zipfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,14 +25,12 @@ from pies_market_gateway.config import GatewaySettings, load_settings_from_env
 from pies_market_gateway.contracts import (
     MARKET_SUBMISSION_SCHEMA,
     MARKET_SUBMISSION_VERSION,
-    MAX_DEVICE_ZIP_ENTRIES,
-    MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES,
-    MAX_PLUGIN_ZIP_ENTRIES,
-    MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES,
+    MAX_PLUGIN_ZIP_COMPRESSED_BYTES,
     PLUGIN_KINDS,
     PUBLISHERS_SCHEMA,
     PUBLISHERS_VERSION,
     RESERVED_PUBLISHERS,
+    GatewayPayloadTooLargeError,
     GatewayValidationError,
     ParsedArtifactIdentity,
     normalize_email,
@@ -116,54 +113,6 @@ def _validate_compat_override(raw_json: str) -> dict[str, str]:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
-        ) from exc
-
-
-def _check_zip_bounds(
-    zip_path: Path,
-    *,
-    max_expanded_bytes: int,
-    max_entries: int,
-    count_dirs: bool = True,
-) -> None:
-    """Enforce ZipSlip path safety, entry count, and uncompressed size bounds in one pass."""
-    try:
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            infos = zf.infolist()
-            entry_count = len(infos) if count_dirs else sum(1 for info in infos if not info.is_dir())
-            if entry_count > max_entries:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"ZIP entry count exceeds limit ({entry_count} > {max_entries})",
-                )
-            total_uncompressed = 0
-            for info in infos:
-                name = info.filename
-                if "\\" in name or name.startswith("/") or ".." in name.split("/"):
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail=f"Unsafe path in ZIP archive: {name!r}",
-                    )
-                if info.file_size < 0:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail="ZIP entry has negative size metadata",
-                    )
-                if info.file_size > max_expanded_bytes:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"ZIP entry {name!r} expanded size exceeds limit",
-                    )
-                total_uncompressed += info.file_size
-                if total_uncompressed > max_expanded_bytes:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"ZIP total uncompressed size exceeds limit ({max_expanded_bytes})",
-                    )
-    except zipfile.BadZipFile as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid ZIP archive: {exc}",
         ) from exc
 
 
@@ -351,10 +300,15 @@ def create_app(
         raw_bytes = await file.read()
         if not raw_bytes:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Empty upload file")
-        if len(raw_bytes) > cfg.max_upload_bytes:
+        max_upload = (
+            cfg.max_upload_bytes
+            if kind == "device_model"
+            else min(cfg.max_upload_bytes, MAX_PLUGIN_ZIP_COMPRESSED_BYTES)
+        )
+        if len(raw_bytes) > max_upload:
             raise HTTPException(
                 status_code=413,
-                detail=f"Upload exceeds MAX_UPLOAD_BYTES ({cfg.max_upload_bytes})",
+                detail=f"Upload exceeds limit ({max_upload} bytes)",
             )
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
@@ -368,14 +322,14 @@ def create_app(
             if kind == "device_model":
                 zip_path = tmp_root / "submission.device.zip"
                 zip_path.write_bytes(raw_bytes)
-                _check_zip_bounds(
-                    zip_path,
-                    max_expanded_bytes=min(cfg.max_upload_bytes * 4, MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES),
-                    max_entries=MAX_DEVICE_ZIP_ENTRIES,
-                    count_dirs=False,
-                )
                 try:
-                    dev_pkg = validate_device_zip_preflight(zip_path, allow_user_namespace=False)
+                    dev_pkg = validate_device_zip_preflight(
+                        zip_path,
+                        allow_user_namespace=False,
+                        max_expanded_bytes=cfg.max_upload_bytes * 4,
+                    )
+                except GatewayPayloadTooLargeError as exc:
+                    raise HTTPException(status_code=413, detail=str(exc)) from exc
                 except GatewayValidationError as exc:
                     msg = str(exc).lower()
                     if "forbidden in public market" in msg or "reserved" in msg:
@@ -507,15 +461,14 @@ def create_app(
                     )
                 zip_path = tmp_root / "submission.algorithm.zip"
                 zip_path.write_bytes(raw_bytes)
-                _check_zip_bounds(
-                    zip_path,
-                    max_expanded_bytes=min(cfg.max_upload_bytes * 4, MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES),
-                    max_entries=MAX_PLUGIN_ZIP_ENTRIES,
-                    count_dirs=True,
-                )
                 try:
                     # Strictly read-only preflight: never import or execute plugin code in gateway.
-                    manifest, readme_bytes = validate_plugin_zip_preflight(zip_path)
+                    manifest, readme_bytes = validate_plugin_zip_preflight(
+                        zip_path,
+                        max_expanded_bytes=cfg.max_upload_bytes * 4,
+                    )
+                except GatewayPayloadTooLargeError as exc:
+                    raise HTTPException(status_code=413, detail=str(exc)) from exc
                 except GatewayValidationError as exc:
                     msg = str(exc)
                     if "public market" in msg.lower() or "reserved" in msg.lower():
