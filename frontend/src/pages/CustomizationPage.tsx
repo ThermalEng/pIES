@@ -965,13 +965,15 @@ export default function CustomizationPage() {
       )}
 
       {/* 极简公共市场投稿弹窗（打包与投稿彻底解耦） */}
-      <MarketSubmitDialog
-        open={submitOpen}
-        onClose={() => setSubmitOpen(false)}
-        initialSource={submitSource}
-        initialUploadKind={submitUploadKind}
-        workbenchDraft={pkgDraft}
-      />
+      {submitOpen ? (
+        <MarketSubmitDialog
+          open={submitOpen}
+          onClose={() => setSubmitOpen(false)}
+          initialSource={submitSource}
+          initialUploadKind={submitUploadKind}
+          workbenchDraft={pkgDraft}
+        />
+      ) : null}
     </div>
   )
 }

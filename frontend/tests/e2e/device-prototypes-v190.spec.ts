@@ -359,6 +359,117 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     session.assertNoErrors()
   })
 
+  test('工作台改名保留属性类型、重输保留币种、切换计价保留合同字段，高阶计价只读', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('es-v190-econ'), strongPassword('V190'))
+    const session = await createSession(page, eng.username, eng.password)
+    await page.goto('/custom')
+    const toggle = page.getByTestId('pkg-toggle-yaml')
+    const yaml = page.locator('#ies-custom-yaml')
+    const model = CUSTOM_PROTO_YAML('acme.device.load').replace('  tier: specialized\n', '')
+    await toggle.click()
+    await yaml.fill(model.replace('properties:\n', `properties:
+  code: {value: "001", unit: "1"}
+  flag: {value: "true", unit: "1"}
+`))
+    await toggle.click()
+    await page.getByLabel('prop-name-0', { exact: true }).fill('product_code')
+    await page.getByLabel('prop-name-1', { exact: true }).fill('flag_value')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/product_code:\s+value: "001"/)
+    await expect(yaml).toHaveValue(/flag_value:\s+value: "true"/)
+
+    await yaml.fill(model + `economics:
+  construction:
+    - id: equip_1
+      tax_category: equip_10y
+      fixed: {value: "100", unit: USD}
+`)
+    await toggle.click()
+    await expect(page.locator('#ies-device-form-tier')).toHaveValue('generic')
+    await page.locator('#ies-device-form-zh').fill('测试设备')
+    const economics = page.getByRole('tab', { name: /默认经济参数|Economics/i })
+    await economics.click()
+    await page.getByPlaceholder(/固定费 \(USD\)|fixed \(USD\)/).fill('250')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/fixed:\s+value: "250"\s+unit: USD/)
+    await expect(yaml).not.toHaveValue(/\btier:/)
+    await toggle.click()
+    const fixed = page.getByPlaceholder(/固定费 \(|fixed \(/)
+    await fixed.clear()
+    await expect(fixed).toHaveAttribute('placeholder', /\(USD\)$/)
+    await toggle.click()
+    await expect(yaml).not.toHaveValue(/\bfixed:/)
+    await toggle.click()
+    await fixed.fill('350')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/fixed:\s+value: "350"\s+unit: USD/)
+
+    const expectValidPackage = async () => {
+      const validation = page.waitForResponse(res => res.url().endsWith('/device-models/validate-package'))
+      await page.getByRole('button', { name: /^(静态校验|Validate)$/ }).click()
+      expect(await (await validation).json()).toMatchObject({ valid: true, diagnostics: [] })
+    }
+    await expectValidPackage()
+
+    // 删除整行后，自动生成的同名 equip_1 不应继承已删除项的 USD。
+    await toggle.click()
+    const fee = page.locator('.ies-subblock').filter({ has: fixed })
+    await fee.getByRole('button', { name: /^(删除|Remove)$/ }).click()
+    await expect(fixed).toHaveCount(0)
+    await page.getByRole('button', { name: /添加建设费项|Add construction item/i }).click()
+    await expect(fee.getByPlaceholder('id', { exact: true })).toHaveValue('equip_1')
+    await expect(fixed).toHaveAttribute('placeholder', /\(CNY\)$/)
+    await fixed.fill('120')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/unit_cost:\s+value: "1000"\s+unit: CNY\/kW/)
+    await expect(yaml).toHaveValue(/fixed:\s+value: "120"\s+unit: CNY/)
+    await expectValidPackage()
+
+    const boundary = model.replace('asset_origin: new', 'asset_origin: existing')
+    const tariff = page.locator('.ies-subblock').filter({ has: page.getByText('electricity_in', { exact: true }) })
+    const showPricing = async (pricing: object) => {
+      await yaml.fill(boundary + `economics:
+  energy_tariffs:
+    electricity_in:
+      direction: purchase
+      tax_category: custom_trade
+      aggregation: integrate_positive
+      max_capacity_charge:
+        rate: {value: "38", unit: CNY/kW}
+        tax_category: power_trade
+      pricing: ${JSON.stringify(pricing)}
+`)
+      await toggle.click()
+      await economics.click()
+    }
+    await showPricing({ kind: 'constant', value: { value: '0.65', unit: 'CNY/kWh' } })
+    await expect(tariff.getByText(/^(购入|purchase)$/)).toBeVisible()
+    for (const kind of ['time_series', 'constant']) {
+      await tariff.getByRole('combobox').filter({ has: page.locator('option[value="constant"]') }).selectOption(kind)
+      await toggle.click()
+      await expect(yaml).toHaveValue(new RegExp(`kind: ${kind}\\b`))
+      await expect(yaml).toHaveValue(/direction: purchase/)
+      await expect(yaml).toHaveValue(/tax_category: custom_trade/)
+      await expect(yaml).toHaveValue(/aggregation: integrate_positive/)
+      await expect(yaml).toHaveValue(/max_capacity_charge:\s+rate:\s+value: "38"\s+unit: CNY\/kW\s+tax_category: power_trade/)
+      if (kind === 'time_series') await toggle.click()
+    }
+
+    const tiers = [
+      { up_to: { value: '100', unit: 'kWh' }, price: { value: '0.5', unit: 'CNY/kWh' } },
+      { up_to: null, price: { value: '0.8', unit: 'CNY/kWh' } },
+    ]
+    const months = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { path: 'data/day.price.csv' }]))
+    for (const pricing of [{ kind: 'monthly_tiered', tiers }, { kind: 'monthly_daily', months }]) {
+      await showPricing(pricing)
+      await expect(tariff.getByText(pricing.kind)).toBeVisible()
+      await expect(tariff.getByText(/高阶计价|advanced pricing/i)).toBeVisible()
+      await expect(tariff.getByRole('combobox')).toHaveCount(0)
+      await toggle.click()
+    }
+    session.assertNoErrors()
+  })
+
   test('项目数据页重复导入和画布克隆光伏原型复用同一版本并标明来源', async ({ page, request }) => {
     const eng = await createEngineer(request, uniqueName('es-v190-seed'), strongPassword('V190'))
     const token = await loginToken(request, eng.username, eng.password)
@@ -399,7 +510,39 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     const slot = page.getByTestId('mp-source-solar_irradiance')
     await expect(slot.locator('#mp-source-version-solar_irradiance')).toHaveValue(String(first.id))
     await expect(slot.getByText(/原型示例数据|Prototype seed data/i)).toBeVisible()
-    await expect(page.getByTestId('mp-candidate-device-seeds')).toContainText(/已导入|Imported/i)
+    const seeds = page.getByTestId('mp-candidate-device-seeds')
+    await expect(seeds).toContainText(/已导入|Imported/i)
+    await expect(seeds).toContainText(/（当前设备库 r3）|\(library r3\)/)
+    session.assertNoErrors()
+  })
+
+  test('电价候选标题区分已克隆节点和更新后的设备库版本', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('es-v190-rev'), strongPassword('V190'))
+    const token = await loginToken(request, eng.username, eng.password)
+    const project = await createProject(request, token, uniqueName('rev'))
+    const session = await createSession(page, eng.username, eng.password)
+    await page.goto(`/projects/${project.id}/model`)
+    await page.getByTestId('mp-browse-library').click()
+    await page.getByTestId('drawer-proto-ies.device.grid_connection')
+      .getByRole('button', { name: /克隆到画布|Clone to canvas/i }).click()
+    const economics = page.locator('#mp-device-sidebar-tab-economics')
+    await economics.click()
+    const seeds = page.getByTestId('mp-candidate-price-seeds')
+    await expect(seeds).toContainText(/（当前设备库 r3）|\(library r3\)/)
+
+    // Only the catalog advances. Reload the real persisted r3 node.
+    await page.route('**/api/ecosystem/artifacts?kind=device_model', async route => {
+      const response = await route.fetch()
+      const json = await response.json()
+      const grid = json.items.find((item: { stable_id: string }) => item.stable_id === 'ies.device.grid_connection')
+      grid.version = '4'
+      grid.ref = 'ies.device.grid_connection@4'
+      await route.fulfill({ response, json })
+    })
+    await page.reload()
+    await page.locator('.react-flow__node').click()
+    await economics.click()
+    await expect(seeds).toContainText(/节点源于 r3，当前设备库 r4|node from r3; library r4/)
     session.assertNoErrors()
   })
 

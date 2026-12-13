@@ -364,9 +364,21 @@ test.describe('E5a open ecosystem product integration', () => {
     const sess = await createSession(page, eng.username, eng.password)
     await page.getByRole('link', { name: /^自定义$|^Custom$/i }).click()
 
+    // Observe ZIP member encoding without changing the draft or the encoder's result.
+    const zipProbe = await page.evaluateHandle(() => {
+      const encode = TextEncoder.prototype.encode
+      let count = 0
+      TextEncoder.prototype.encode = function (input) {
+        if (input === 'meta.yaml') count++
+        return encode.call(this, input)
+      }
+      return { count: () => count, restore: () => { TextEncoder.prototype.encode = encode } }
+    })
+    const zipCount = () => zipProbe.evaluate(probe => probe.count())
     const personalId = 'user.0123456789ab.device.test_load'
     await page.getByTestId('pkg-toggle-yaml').click()
     await page.locator('#ies-custom-yaml').fill(makeCustomDeviceYaml(personalId))
+    expect(await zipCount()).toBe(0)
 
     // OTP 投稿向导测试（前置公开邮箱知情勾选 + 创建 PR + 同版本更新 PR 反馈）
     await page.getByRole('button', { name: /投稿到公共市场|Submit to Public Market/i }).click()
@@ -430,7 +442,10 @@ test.describe('E5a open ecosystem product integration', () => {
     expect(submittedMultipart).toContain('plugin.yaml')
     expect(submittedMultipart).toContain('plugin_id: acme.evaluator.carbon')
     // 同一弹窗切回工作台，只改写公开发布包，个人草稿保留原 ID。
+    expect(await zipCount()).toBe(0)
     await page.getByRole('button', { name: /当前设备包工作台|Current Workbench Package/i }).click()
+    await expect.poll(zipCount).toBeGreaterThan(0)
+    await zipProbe.evaluate(probe => probe.restore())
     await expect(submitPr).toBeDisabled()
     await page.locator('#sub-release-publisher').fill('green')
     await expect(page.getByRole('dialog').getByText('green.device.test_load', { exact: true })).toBeVisible()
