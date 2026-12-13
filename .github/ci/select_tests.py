@@ -775,6 +775,9 @@ def self_test() -> None:
     assert {"tests/official_suite/test_full_horizon_solve.py",
             "tests/official_suite/test_evaluation_cashflow_chain.py"} <= set(
         pick(["backend/tests/task_testkit.py"])["plugins_tests"].split())
+    check("backend/tests/economics_cases.py", "test_device_economics_inputs.py")
+    assert "tests/official_suite/test_f3_forward_finance.py" in (
+        pick(["backend/tests/economics_cases.py"])["plugins_tests"].split())
     check("backend/tests/test_package_configs.py", "test_package_import_pg.py")
     check("backend/iesplan/api/ecosystem.py", "test_device_prototypes.py", "device-prototypes-v190.spec.ts")
     check("backend/iesplan/application/projects/lifecycle.py", "test_device_prototypes.py")

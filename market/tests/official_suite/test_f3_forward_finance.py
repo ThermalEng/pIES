@@ -6,10 +6,12 @@ import json
 import math
 import subprocess
 from copy import deepcopy
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import economics_cases as cases
 import pytest
 from _compiler_testkit import evaluate_forward_finance, generate_highs_bundle
 from device_testkit import list_devices, make_inline_device, validate_assembly_doc, validate_assembly_text
@@ -94,8 +96,8 @@ def _assert_eval_close(actual: Any, expected: Any, *, path: str = "root") -> Non
     assert actual == expected, f"{path}: {actual!r} != {expected!r}"
 
 
-def _solve_bundle_with_facts(bundle: Any, tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Solve bundle with official HiGHS CLI and restore both engineering-solution and generator facts."""
+def _solve_bundle(bundle: Any, tmp_path: Path, *, seed: int = 7) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Solve with the official HiGHS CLI and restore the engineering solution."""
     run_dir = tmp_path / "target_run"
     for rel, content in bundle.files.items():
         dest = run_dir / rel
@@ -111,7 +113,7 @@ def _solve_bundle_with_facts(bundle: Any, tmp_path: Path) -> tuple[dict[str, Any
         "--time_limit",
         "60",
         "--random_seed",
-        "7",
+        str(seed),
         "--report_model_columns",
         "true",
     ]
@@ -132,6 +134,11 @@ def _solve_bundle_with_facts(bundle: Any, tmp_path: Path) -> tuple[dict[str, Any
     )
     solution = outcome.load_engineering_solution()
 
+    return solution, primal_payload
+
+
+def _solve_bundle_with_facts(bundle: Any, tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    solution, primal_payload = _solve_bundle(bundle, tmp_path)
     primals = primal_payload["values"]
     expressions: dict[int, float] = {}
     facts_raw: dict[str, Any] = {}
@@ -1718,3 +1725,104 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
     assert actual["construction_units"] == []
     assert Decimal(actual["construction_total"]) == Decimal("50")
     assert Decimal(actual["cash_movements"][0]["gross"]) == Decimal("10")
+
+
+# Fixed expectations from 1.9.0's test_v180_hand_calc_parity. Only inputs are shared with backend.
+def _evaluate_case(tmp_path: Path, inputs: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    # Match the original direct MPS solve. With on_demand_mutex, ies.solver.highs 1.16.1
+    # reports the decreasing tariff case as infeasible for the same MPS.
+    config = replace(_target_campus_config(accel_mode="off", seed=0), precision="high")
+    bundle = generate_highs_bundle(**inputs, config=config)
+    solution, _ = _solve_bundle(bundle, tmp_path, seed=config.seed)
+    assert solution["solver_summary"]["math_status"] == "solved"
+    result = evaluate_forward_finance(
+        solution,
+        artifact=inputs["artifact"],
+        finance=inputs["finance"],
+        evaluation=inputs["evaluation"],
+        materialized=inputs["materialized"],
+        device_models=inputs["models"],
+    )
+    return solution, result
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "amount_constraint", "quantity", "charge"),
+    [
+        ("0.5", "1.0", False, 500, 250),
+        ("1.0", "0.4", False, 744, 597.6),
+        ("0.5", "1.0", True, 500, 250),
+    ],
+    ids=["increasing", "decreasing", "amount-constraint"],
+)
+def test_known_january_tiered_bill(
+    tmp_path: Path, first: str, second: str, amount_constraint: bool, quantity: float, charge: float
+) -> None:
+    inputs = cases.tiered_tariff(first, second, use_amount_constraint=amount_constraint)
+    _, result = _evaluate_case(tmp_path, inputs)
+    assert len(result["monthly_tiered_bills"]) == 12
+    bill = result["monthly_tiered_bills"][0]
+    assert float(bill["total_quantity"]) == pytest.approx(quantity, abs=1e-3)
+    assert float(bill["total_charge"]) == pytest.approx(charge, abs=1e-3)
+
+
+def test_known_signed_spot_price_bill(tmp_path: Path) -> None:
+    _, result = _evaluate_case(tmp_path, cases.signed_spot_price())
+    jan = next(row for row in result["cost_items"] if row["period"] == 1)
+    assert float(jan["raw"]) == pytest.approx(594, abs=1e-4)
+    assert float(jan["gross"]) == pytest.approx(653.4, abs=1e-4)
+    assert float(jan["deductible_input"]) == pytest.approx(59.4, abs=1e-4)
+    assert float(jan["output_tax"]) == 0
+
+
+def test_known_capitalized_overhaul(tmp_path: Path) -> None:
+    _, result = _evaluate_case(tmp_path, cases.capitalized_overhaul())
+    assert result["tax_cash"]["income"] == [
+        {
+            "year": year,
+            "taxable_base": "0",
+            "loss_used": "0",
+            "loss_generated": "0",
+            "loss_expired": "0",
+            "assessed": "0",
+            "tax": "0",
+        }
+        for year in (1, 2)
+    ]
+    salvage = {row["asset_id"]: float(row["amount"]) for row in result["salvage_recoveries"]}
+    assert salvage["construction:gen:equip"] == pytest.approx(2000, abs=1e-3)
+    assert salvage["maintenance:gen:overhaul:op_year_1"] == pytest.approx(1000, abs=1e-3)
+    overhaul = next(
+        row for row in result["tax_cash"]["vat_categories"]
+        if row["tax_category"] == "overhaul_2y" and row["month"] == 12
+    )
+    assert float(overhaul["deductible_input"]) == pytest.approx(200, abs=1e-3)
+
+
+def test_known_year_zero_asset(tmp_path: Path) -> None:
+    _, result = _evaluate_case(tmp_path, cases.year_zero_asset())
+    vat = next(
+        row for row in result["tax_cash"]["vat_categories"]
+        if row["tax_category"] == "op_site_vat" and row["month"] == 1
+    )
+    assert float(vat["deductible_input"]) == pytest.approx(100, abs=1e-4)
+    dep = next(
+        row for row in result["tax_cash"]["depreciation"]
+        if row["base_from"] == "site_asset" and row["year"] == 1
+    )
+    assert float(dep["amount"]) == pytest.approx(500, abs=1e-4)
+
+
+def test_known_optional_storage_not_built(tmp_path: Path) -> None:
+    _, result = _evaluate_case(tmp_path, cases.optional_storage())
+    assert result["construction_units"][0]["built"] is False
+    assert float(result["construction_total"]) == 0
+
+
+def test_known_optional_generation_not_built(tmp_path: Path) -> None:
+    solution, result = _evaluate_case(tmp_path, cases.optional_generation())
+    assert max(solution["series"]["gen.out_e"]["values"]) == 0
+    assert [unit["built"] for unit in result["construction_units"]] == [False, False]
+    assert float(result["construction_total"]) == 0
+    assert float(result["annual_fixed_om"]) == 0
+    assert float(result["evaluation"]["npv"]) == 0
