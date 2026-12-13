@@ -279,8 +279,28 @@ def _fetch_market_index_doc(market_index_url: str, *, client: httpx.Client) -> d
     return _validate_market_index_payload(raw_doc)
 
 
+def _is_entry_compatible(
+    entry: Mapping[str, Any],
+    *,
+    pies_version: str = __version__,
+) -> bool:
+    raw_compat = entry.get("compatibility")
+    if not isinstance(raw_compat, Mapping) or raw_compat.get("pies") is None:
+        return True
+    try:
+        check_pies_compatibility(
+            pies_version,
+            str(raw_compat["pies"]),
+            target_name="pies",
+            artifact_label=f"制品 {entry.get('id', '')!r}",
+        )
+    except EcosystemValidationError:
+        return False
+    return True
+
+
 def _is_update_available(entry: Mapping[str, Any], local: LocalArtifactRecord | None) -> bool:
-    if local is None:
+    if local is None or not _is_entry_compatible(entry):
         return False
     if entry["kind"] == "device_model":
         if not local.version.isdigit():
@@ -463,9 +483,11 @@ def _select_market_entry(
                 "version_or_revision": target,
             },
         )
+    compatible_candidates = [e for e in candidates if _is_entry_compatible(e)]
+    pool = compatible_candidates or candidates
     if kind == "device_model":
-        return max(candidates, key=lambda e: int(e["revision"]))
-    return max(candidates, key=lambda e: _parse_semver_tuple(e["version"], "market.version"))
+        return max(pool, key=lambda e: int(e["revision"]))
+    return max(pool, key=lambda e: _parse_semver_tuple(e["version"], "market.version"))
 
 
 def _fetch_optional_doc_text(client: httpx.Client, url: str) -> str | None:
