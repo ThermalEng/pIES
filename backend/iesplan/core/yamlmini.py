@@ -18,6 +18,8 @@ import math
 import re
 
 _INT_RE = re.compile(r"[+-]?\d+")
+_OCT_INT_RE = re.compile(r"0o[0-7]+")
+_HEX_INT_RE = re.compile(r"0x[0-9a-fA-F]+")
 _FLOAT_RE = re.compile(r"[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?")
 
 
@@ -330,7 +332,11 @@ def _parse_scalar(text: str, lineno: int) -> object:
     if low == "false":
         return False
     if _INT_RE.fullmatch(text):
-        return int(text)
+        return int(text, 10)
+    if _OCT_INT_RE.fullmatch(text):
+        return int(text, 8)
+    if _HEX_INT_RE.fullmatch(text):
+        return int(text, 16)
     if _FLOAT_RE.fullmatch(text):
         return float(text)
     return text

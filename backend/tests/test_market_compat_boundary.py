@@ -172,3 +172,15 @@ def test_select_market_entry_prefers_highest_compatible_version() -> None:
         version = "2"
 
     assert market_remote._is_update_available(index_doc["artifacts"][2], _StubLocal()) is False
+
+
+def test_yamlmini_yaml12_integer_bases_and_unquoted_on_off() -> None:
+    from iesplan.core import yamlmini
+
+    parsed = yamlmini.load("tags: [on, off, yes, no]\ndec: 012\noct: 0o12\nhex: 0x10\n")
+    assert parsed == {
+        "tags": ["on", "off", "yes", "no"],
+        "dec": 12,
+        "oct": 10,
+        "hex": 16,
+    }
