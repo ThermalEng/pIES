@@ -264,19 +264,56 @@ BROWSER_SECONDS = {
     "hourly-r3.spec.ts": 110, "result-switch-failure.spec.ts": 80,
     "evidence-r4.spec.ts": 90,
 }
+# Scheduling estimates from run 49126777339 (PR #137) per-file official_suite logs.
+# Keys match the relative paths emitted by pick() ("tests/official_suite/...").
+OFFICIAL_SECONDS = {
+    "tests/official_suite/test_p1_s3_multiscale.py": 625,
+    "tests/official_suite/test_p1_s3_templates.py": 272,
+    "tests/official_suite/test_income_annual.py": 178,
+    "tests/official_suite/test_demand_envelope.py": 142,
+    "tests/official_suite/test_p1_compiler_s1.py": 122,
+    "tests/official_suite/test_f3_forward_finance.py": 79,
+    "tests/official_suite/test_financial_facts.py": 69,
+    "tests/official_suite/test_highs_milp_provider.py": 67,
+    "tests/official_suite/test_issue04_d2.py": 57,
+    "tests/official_suite/test_computation_chain.py": 55,
+    "tests/official_suite/test_vat_monthly.py": 55,
+    "tests/official_suite/test_compact_bound_storage.py": 54,
+    "tests/official_suite/test_evaluation_cashflow_chain.py": 53,
+    "tests/official_suite/test_f2_solver_restoration.py": 50,
+    "tests/official_suite/test_step_relations_s2.py": 47,
+    "tests/official_suite/test_full_horizon_solve.py": 37,
+    "tests/official_suite/test_stage_d_diagnosis.py": 21,
+    "tests/official_suite/test_s2_on_demand_mutex_solver.py": 19,
+    "tests/official_suite/test_p3_f3_nf_integration.py": 19,
+    "tests/official_suite/test_campus_project_chain.py": 16,
+    "tests/official_suite/test_s2_generator_mutex_export.py": 16,
+    "tests/official_suite/test_npv_objective.py": 16,
+    "tests/official_suite/test_e5b_reference_artifacts.py": 15,
+    "tests/official_suite/test_p1_s4_sources.py": 14,
+    "tests/official_suite/test_battery_planning.py": 13,
+}
+# P1-S3 tracemalloc/wall resource comparison suites (897s combined) target the
+# MILP template compiler and row emitter rather than downstream finance/storage
+# modules. Run them on full suite, generator/modeling/core/computation/contract
+# changes, or direct edits; skip them on unrelated backend subdomain PRs.
+OFFICIAL_BENCHMARK_TESTS = frozenset({
+    "tests/official_suite/test_p1_s3_multiscale.py",
+    "tests/official_suite/test_p1_s3_templates.py",
+})
 
 
 def balanced_shards(items: set[str], lanes: int, weights: dict[str, int],
-                    prefix: str = "") -> list[dict[str, str | int]]:
+                    prefix: str = "", default_weight: int = 25) -> list[dict[str, str | int]]:
     """Stable, lossless longest-processing-time-first file partition."""
     if not items:
         return [{"lane": 1, "tests": ""}]
     groups: list[list[str]] = [[] for _ in range(min(lanes, len(items)))]
     loads = [0] * len(groups)
-    for name in sorted(items, key=lambda n: (-weights.get(n, 25), n)):
+    for name in sorted(items, key=lambda n: (-weights.get(n, default_weight), n)):
         at = min(range(len(groups)), key=lambda idx: (loads[idx], idx))
         groups[at].append(name)
-        loads[at] += weights.get(name, 25)
+        loads[at] += weights.get(name, default_weight)
     result = [{"lane": i + 1, "tests": " ".join(prefix + name for name in sorted(group))}
               for i, group in enumerate(groups)]
     assert sorted(file for group in groups for file in group) == sorted(items)
@@ -356,6 +393,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     job_runner_run = backend_all
     plugin_files: set[str] = set()
     plugins_run = backend_all
+    plugins_core_run = False
     market_run = backend_all
     gateway_run = backend_all
 
@@ -481,8 +519,13 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 (
                     "backend/iesplan/core/",
                     "backend/iesplan/computation/",
-                    "backend/iesplan/finance/",
                     "backend/iesplan/modeling/",
+                )
+            ):
+                plugins_run = True
+            elif path.startswith(
+                (
+                    "backend/iesplan/finance/",
                     "backend/iesplan/assembly/",
                     "backend/iesplan/devices/",
                     "backend/iesplan/results/",
@@ -491,7 +534,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     "backend/iesplan/application/worker/",
                 )
             ):
-                plugins_run = True
+                plugins_core_run = True
             if path == "backend/iesplan/db.py":
                 # PostgreSQL initialization belongs to the cold-start gate.
                 # Keep fast backend contract tests scoped; no 125-file sweep.
@@ -665,10 +708,16 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     backend_groups = balanced_shards(backend, backend_count, BACKEND_SECONDS, "tests/")
     browser_count = 4 if len(browser) >= 20 else 2 if len(browser) >= 2 else 1
     browser_groups = balanced_shards(browser, browser_count, BROWSER_SECONDS)
+    all_official = {p.relative_to(ROOT / "market").as_posix()
+                    for p in OFFICIAL_DIR.rglob("test_*.py")}
     if plugins_run:
-        plugin_files = {p.relative_to(ROOT / "market").as_posix()
-                        for p in OFFICIAL_DIR.rglob("test_*.py")}
-    plugin_groups = balanced_shards(plugin_files, 4, {})
+        plugin_files = all_official
+    elif plugins_core_run:
+        plugin_files.update(all_official - OFFICIAL_BENCHMARK_TESTS)
+    plugin_est = sum(OFFICIAL_SECONDS.get(name, 8) for name in plugin_files)
+    plugin_lanes = (4 if len(plugin_files) >= 8 or plugin_est >= 300
+                    else 2 if len(plugin_files) >= 2 and plugin_est >= 120 else 1)
+    plugin_groups = balanced_shards(plugin_files, plugin_lanes, OFFICIAL_SECONDS, default_weight=8)
     return {
         "backend_run": str(bool(backend)).lower(),
         "backend_tests": " ".join("tests/" + name for name in sorted(backend)),
@@ -834,6 +883,18 @@ def self_test() -> None:
     solo = pick(["market/tests/official_suite/test_campus_project_chain.py"])
     assert solo["market_run"] == solo["gateway_run"] == "false"
     assert json.loads(solo["plugins_shards"])[0]["tests"] == "tests/official_suite/test_campus_project_chain.py"
+    assert len(json.loads(solo["plugins_shards"])) == 1
+    full_plugin_shards = json.loads(full["plugins_shards"])
+    assert len(full_plugin_shards) == 4
+    multiscale_shards = [s for s in full_plugin_shards if "test_p1_s3_multiscale.py" in s["tests"]]
+    assert len(multiscale_shards) == 1 and multiscale_shards[0]["tests"] == "tests/official_suite/test_p1_s3_multiscale.py"
+    finance_plan = pick(["backend/iesplan/finance/triplet.py"])
+    finance_plugins = set(finance_plan["plugins_tests"].split())
+    assert finance_plugins == official - OFFICIAL_BENCHMARK_TESTS
+    assert set(pick(["backend/iesplan/modeling/compiler.py"])["plugins_tests"].split()) == official
+    assert "tests/official_suite/test_p1_s3_multiscale.py" in (
+        pick(["market/tests/official_suite/test_p1_s3_multiscale.py"])["plugins_tests"].split()
+    )
     assert pick(["market_gateway/pyproject.toml"])["gateway_run"] == "true"
     assert pick(["job_runner/Dockerfile"])["job_runner_run"] == "true"
     assert pick(["market/artifacts/ies/example/plugin.py"])["plugins_run"] == "true"
