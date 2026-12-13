@@ -43,6 +43,29 @@ export {
   resolveArtifactLifecycleStatus,
 } from './mappers'
 
+export {
+  buildDevicePackageZip,
+  createEmptyDevicePackageDraft,
+  extractDeviceIdentityFromYaml,
+  inferMediaType,
+  normalizeAssetPath,
+  normalizeDataPath,
+  readDevicePackageZip,
+  rewritePackageForPublicRelease,
+  sanitizeArchiveFilename,
+  summarizeCsvEntry,
+  unzipBytes,
+} from './devicePackageZip'
+
+export type {
+  CsvEntrySummary,
+  DevicePackageDataFile,
+  DevicePackageDocsDraft,
+  DevicePackageDraft,
+  DevicePackageMediaFile,
+  DevicePackageMetaDraft,
+} from './devicePackageZip'
+
 export type {
   ArtifactLifecycleStatus,
   DeviceBasicFormState,

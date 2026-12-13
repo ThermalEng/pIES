@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import {
   adminUninstallArtifactImage,
@@ -291,6 +292,13 @@ export default function AdminEcosystemPage() {
                   <TD className="ies-col-nowrap">{art.source_origin}</TD>
                   <TD align="right" className="ies-col-nowrap">
                     <div className="ies-table__actions">
+                      <Link
+                        to={`/custom/artifacts/${art.kind}/${encodeURIComponent(art.stable_id)}?from=admin`}
+                        className="ies-btn ies-btn--ghost ies-btn--sm"
+                        data-testid="admin-artifact-detail-link"
+                      >
+                        {pt('ies.admin_eco.view_detail')}
+                      </Link>
                       <Button
                         size="sm"
                         variant="secondary"
@@ -366,6 +374,13 @@ export default function AdminEcosystemPage() {
                     </TD>
                     <TD align="right" className="ies-col-nowrap">
                       <div className="ies-table__actions">
+                        <Link
+                          to={`/custom/artifacts/${art.kind}/${encodeURIComponent(art.stable_id)}?from=admin`}
+                          className="ies-btn ies-btn--ghost ies-btn--sm"
+                          data-testid="admin-catalog-detail-link"
+                        >
+                          {pt('ies.admin_eco.view_detail')}
+                        </Link>
                         <Button
                           size="sm"
                           variant="danger-outline"

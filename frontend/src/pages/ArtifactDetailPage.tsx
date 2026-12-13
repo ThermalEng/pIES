@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { SafeMarkdown } from '../components/SafeMarkdown'
 import {
@@ -121,9 +121,18 @@ function formatValidRange(vr: unknown): string {
 export default function ArtifactDetailPage() {
   const { locale } = useI18n()
   const { kind: rawKind, artifactId: rawArtifactId } = useParams<{ kind: string; artifactId: string }>()
+  const [searchParams] = useSearchParams()
+  const fromAdmin = searchParams.get('from') === 'admin'
   const decodedId = rawArtifactId ? decodeURIComponent(rawArtifactId) : ''
   const validKind = rawKind && VALID_KINDS.has(rawKind as ArtifactKindDto) ? (rawKind as ArtifactKindDto) : null
-  const marketBackHref = validKind && validKind !== 'device_model' ? '/custom?tab=market&section=plugins' : '/custom?tab=market'
+  const marketBackHref = fromAdmin
+    ? '/admin/ecosystem'
+    : validKind && validKind !== 'device_model'
+      ? '/custom?tab=market&section=plugins'
+      : '/custom?tab=market'
+  const backLabel = fromAdmin
+    ? (locale === 'zh' ? '返回开放生态与审批管理' : 'Back to Ecosystem Admin')
+    : pt('ies.eco.detail_back')
 
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')
   const [loading, setLoading] = useState(true)
@@ -259,11 +268,12 @@ export default function ArtifactDetailPage() {
   const handleAction = async (
     action: 'remote_install' | 'local_install' | 'enable' | 'disable' | 'uninstall' | 'export' | 'export_zip',
   ) => {
-    if (!entry) return
+    const targetLocal = entry?.localArtifact ?? localDetail?.artifact ?? null
+    if (!entry && !targetLocal) return
     setBusyAction(action)
     setActionError(null)
     try {
-      if (action === 'remote_install') {
+      if (action === 'remote_install' && entry) {
         await installMarketArtifact({
           artifact_id: entry.id,
           kind: entry.kind,
@@ -272,21 +282,21 @@ export default function ArtifactDetailPage() {
               ? Number((entry.remoteVersionOrRevision ?? '').replace(/^r/, '')) || 1
               : entry.remoteVersionOrRevision,
         })
-      } else if (action === 'local_install' && entry.localArtifact) {
-        await installEcosystemArtifact(entry.localArtifact.id)
-      } else if (action === 'enable' && entry.localArtifact) {
-        await setEcosystemArtifactEnabled(entry.localArtifact.id, true)
-      } else if (action === 'disable' && entry.localArtifact) {
-        await setEcosystemArtifactEnabled(entry.localArtifact.id, false)
-      } else if (action === 'uninstall' && entry.localArtifact) {
-        await uninstallMemberArtifact(entry.localArtifact.id)
-      } else if (action === 'export' && entry.localArtifact) {
-        const res = await exportDeviceModel(entry.localArtifact.id)
+      } else if (action === 'local_install' && targetLocal) {
+        await installEcosystemArtifact(targetLocal.id)
+      } else if (action === 'enable' && targetLocal) {
+        await setEcosystemArtifactEnabled(targetLocal.id, true)
+      } else if (action === 'disable' && targetLocal) {
+        await setEcosystemArtifactEnabled(targetLocal.id, false)
+      } else if (action === 'uninstall' && targetLocal) {
+        await uninstallMemberArtifact(targetLocal.id)
+      } else if (action === 'export' && targetLocal) {
+        const res = await exportDeviceModel(targetLocal.id)
         downloadTextFile(res.filename, res.yaml_text)
         return
-      } else if (action === 'export_zip' && entry.localArtifact) {
-        const blob = await exportDeviceModelZip(entry.localArtifact.id)
-        downloadBlob(blob, `${entry.id}-r${entry.localArtifact.version}.device.zip`)
+      } else if (action === 'export_zip' && targetLocal) {
+        const blob = await exportDeviceModelZip(targetLocal.id)
+        downloadBlob(blob, `${targetLocal.stable_id}-r${targetLocal.version}.device.zip`)
         return
       }
       await loadDetail()
@@ -305,7 +315,7 @@ export default function ArtifactDetailPage() {
           title={pt('ies.eco.detail_not_found')}
           action={
             <Link to={marketBackHref} className="ies-btn ies-btn--secondary">
-              ← {pt('ies.eco.detail_back')}
+              ← {backLabel}
             </Link>
           }
         />
@@ -326,7 +336,7 @@ export default function ArtifactDetailPage() {
       <div className="ies-stack">
         <div>
           <Link to={marketBackHref} className="ies-btn ies-btn--ghost ies-btn--sm">
-            ← {pt('ies.eco.detail_back')}
+            ← {backLabel}
           </Link>
         </div>
         <Alert variant="error" title={loadError}>
@@ -346,7 +356,7 @@ export default function ArtifactDetailPage() {
           title={pt('ies.eco.detail_not_found')}
           action={
             <Link to={marketBackHref} className="ies-btn ies-btn--secondary">
-              ← {pt('ies.eco.detail_back')}
+              ← {backLabel}
             </Link>
           }
         />
@@ -354,18 +364,52 @@ export default function ArtifactDetailPage() {
     )
   }
 
+  const fallbackLocalMeta = (localDetail?.artifact.metadata ?? {}) as Record<string, unknown>
+  const fallbackNames =
+    fallbackLocalMeta.names && typeof fallbackLocalMeta.names === 'object' && !Array.isArray(fallbackLocalMeta.names)
+      ? (fallbackLocalMeta.names as Record<string, unknown>)
+      : {}
   const title = entry
     ? locale === 'en'
       ? entry.displayNameEn
       : entry.displayNameZh
-    : localDetail?.artifact.stable_id ?? marketDetail?.item.id ?? decodedId
+    : (locale === 'en'
+        ? (typeof fallbackNames['en-US'] === 'string' && fallbackNames['en-US']) ||
+          (typeof fallbackNames['zh-CN'] === 'string' && fallbackNames['zh-CN'])
+        : (typeof fallbackNames['zh-CN'] === 'string' && fallbackNames['zh-CN']) ||
+          (typeof fallbackNames['en-US'] === 'string' && fallbackNames['en-US'])) ||
+      localDetail?.artifact.stable_id ||
+      marketDetail?.item.id ||
+      decodedId
   const stableId = entry?.id ?? localDetail?.artifact.stable_id ?? marketDetail?.item.id ?? decodedId
-  const verDisplay = entry?.versionOrRevision ?? localDetail?.artifact.version ?? marketDetail?.item.version ?? '—'
-  const description = entry?.description ?? marketDetail?.item.description ?? ''
-  const publisher = entry?.publisher ?? marketDetail?.item.publisher ?? null
-  const maintainerEmail = entry?.maintainerEmail ?? marketDetail?.item.maintainer_email ?? null
-  const license = entry?.license ?? marketDetail?.item.license ?? null
-  const compat = entry?.compatibility ?? marketDetail?.item.compatibility ?? {}
+  const verDisplay = entry?.versionOrRevision
+    ?? (localDetail?.artifact
+        ? localDetail.artifact.kind === 'device_model'
+          ? `r${localDetail.artifact.version}`
+          : localDetail.artifact.version
+        : null)
+    ?? marketDetail?.item.version
+    ?? '—'
+  const description = entry?.description
+    ?? (typeof fallbackLocalMeta.description === 'string' ? fallbackLocalMeta.description : '')
+    ?? marketDetail?.item.description
+    ?? ''
+  const publisher = entry?.publisher
+    ?? (typeof fallbackLocalMeta.publisher === 'string' && fallbackLocalMeta.publisher.trim() ? fallbackLocalMeta.publisher.trim() : null)
+    ?? marketDetail?.item.publisher
+    ?? null
+  const maintainerEmail = entry?.maintainerEmail
+    ?? (typeof fallbackLocalMeta.maintainer_email === 'string' && fallbackLocalMeta.maintainer_email.trim() ? fallbackLocalMeta.maintainer_email.trim() : null)
+    ?? marketDetail?.item.maintainer_email
+    ?? null
+  const license = entry?.license
+    ?? (typeof fallbackLocalMeta.license === 'string' && fallbackLocalMeta.license.trim() ? fallbackLocalMeta.license.trim() : null)
+    ?? marketDetail?.item.license
+    ?? null
+  const compat = entry?.compatibility
+    ?? (fallbackLocalMeta.compatibility && typeof fallbackLocalMeta.compatibility === 'object' && !Array.isArray(fallbackLocalMeta.compatibility)
+        ? (fallbackLocalMeta.compatibility as Record<string, string>)
+        : marketDetail?.item.compatibility ?? {})
 
   const localArt = entry?.localArtifact ?? localDetail?.artifact ?? null
   const localLife = localArt ? resolveArtifactLifecycleStatus(localArt) : null
@@ -425,7 +469,7 @@ export default function ArtifactDetailPage() {
     <div className="ies-stack ies-eco-detail">
       <div>
         <Link to={marketBackHref} className="ies-btn ies-btn--ghost ies-btn--sm" data-testid="artifact-detail-back">
-          ← {pt('ies.eco.detail_back')}
+          ← {backLabel}
         </Link>
       </div>
 
@@ -481,9 +525,9 @@ export default function ArtifactDetailPage() {
             </div>
           </div>
 
-          {entry ? (
+          {(entry || localArt) ? (
             <div className="ies-table__actions" style={{ alignSelf: 'flex-start' }}>
-              {isLocalReady && memberState === 'remote' ? (
+              {entry && isLocalReady && memberState === 'remote' ? (
                 <Button
                   size="sm"
                   variant="primary"
@@ -494,7 +538,7 @@ export default function ArtifactDetailPage() {
                   {pt('ies.eco.download_install')}
                 </Button>
               ) : null}
-              {isLocalReady && memberState === 'local_uninstalled' && localArt ? (
+              {entry && isLocalReady && memberState === 'local_uninstalled' && localArt ? (
                 <Button
                   size="sm"
                   variant="primary"
@@ -505,7 +549,7 @@ export default function ArtifactDetailPage() {
                   {pt('ies.eco.install')}
                 </Button>
               ) : null}
-              {isLocalReady && memberState === 'local_installed' && localArt ? (
+              {entry && isLocalReady && memberState === 'local_installed' && localArt ? (
                 <>
                   <Button
                     size="sm"
@@ -527,7 +571,7 @@ export default function ArtifactDetailPage() {
                   </Button>
                 </>
               ) : null}
-              {isLocalReady && entry.updateAvailable ? (
+              {entry && isLocalReady && entry.updateAvailable ? (
                 <Button
                   size="sm"
                   variant="secondary"

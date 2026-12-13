@@ -52,7 +52,7 @@ import type { PriceSeriesOption, TaxCategoryOption } from '../features/modeling/
 import { listEcosystemArtifacts, setArtifactPreferences } from '../features/customization'
 import type { LocalArtifactDto } from '../features/customization'
 import { getEffectiveFinance } from '../features/finance'
-import { listDatasets, listVersions } from '../features/datasets'
+import { importProjectSeedDataset, listDatasets, listVersions } from '../features/datasets'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type {
   DeviceCategory,
@@ -469,7 +469,21 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setCloneRefreshSeq((n) => n + 1)
         setSaveState('saved')
         setAutosave('saved')
-        showFlash(t('ies.modeling.device_added', { name }))
+        const hasAutoSeedPredef = Object.values(saved.predefined_interfaces ?? {}).some(
+          (b) => b && typeof b === 'object' && 'dataset_version_id' in b,
+        )
+        const hasAutoSeedTariff = Object.values((saved.economics as { energy_tariffs?: Record<string, { pricing?: Record<string, unknown> }> } | undefined)?.energy_tariffs ?? {}).some(
+          (tf) => tf?.pricing && ('ref' in tf.pricing || (tf.pricing.months && typeof tf.pricing.months === 'object')),
+        )
+        if ((hasAutoSeedPredef || hasAutoSeedTariff) && cloneRes.unboundNotices.length === 0) {
+          showFlash(
+            locale === 'zh'
+              ? `已添加「${name}」并自动导入原型示例数据`
+              : `Added ${name} with prototype seed data`,
+          )
+        } else {
+          showFlash(t('ies.modeling.device_added', { name }))
+        }
       } catch (err) {
         setLastError(errorMessage(err))
         setSaveState('error')
@@ -1078,6 +1092,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
                 projectId={projectId}
                 currency={project?.currency ?? 'CNY'}
                 device={selectedDevice}
+                prototypes={prototypes}
                 connections={connections}
                 connectedPorts={selectedConnectedPorts}
                 cloneRefreshSeq={cloneRefreshSeq}
@@ -1135,6 +1150,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         open={saveLibDevice !== null}
         projectId={projectId}
         device={saveLibDevice}
+        prototypes={prototypes}
         onClose={() => setSaveLibDevice(null)}
         onSaved={(art) => {
           setSaveLibDevice(null)
@@ -1544,12 +1560,14 @@ function SaveToLibraryDialog({
   open,
   projectId,
   device,
+  prototypes,
   onClose,
   onSaved,
 }: {
   open: boolean
   projectId: number
   device: LocalDevice | null
+  prototypes: LocalArtifactDto[]
   onClose: () => void
   onSaved: (art: LocalArtifactDto) => void
 }) {
@@ -1567,7 +1585,15 @@ function SaveToLibraryDialog({
   useEffect(() => {
     if (!open || !device) return
     setSlug(sanitizeSlugCandidate(device.name))
-    setCategory('conversion')
+    const srcProto = device.sourcePrototype?.id
+      ? prototypes.find((p) => p.stable_id === device.sourcePrototype!.id)
+      : undefined
+    const rawCat = srcProto?.metadata?.device_summary?.category ?? srcProto?.metadata?.category
+    const inheritedCat: DeviceCategory =
+      typeof rawCat === 'string' && DEVICE_CATEGORIES.includes(rawCat as DeviceCategory)
+        ? (rawCat as DeviceCategory)
+        : 'conversion'
+    setCategory(inheritedCat)
     setTier('specialized')
     setTagsText('')
     setRevisionText('')
@@ -1575,7 +1601,7 @@ function SaveToLibraryDialog({
     setIncludeSeed(false)
     setErrMsg(null)
     setBusy(false)
-  }, [open, device])
+  }, [open, device, prototypes])
 
   const submit = async () => {
     if (!device) return
@@ -1710,12 +1736,15 @@ type DatasetVersionOption = {
   id: number
   label: string
   columns: string[]
+  isSeed: boolean
+  seedNote: string | null
 }
 
 function DeviceSidebar({
   projectId,
   currency,
   device,
+  prototypes,
   connections,
   connectedPorts,
   cloneRefreshSeq,
@@ -1733,6 +1762,7 @@ function DeviceSidebar({
   projectId: number
   currency: string
   device: LocalDevice
+  prototypes: LocalArtifactDto[]
   connections: LocalConnection[]
   connectedPorts: ReadonlySet<string>
   cloneRefreshSeq: number
@@ -1778,6 +1808,8 @@ function DeviceSidebar({
   const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [datasetVersionsReload, setDatasetVersionsReload] = useState(0)
+  const [seedImportBusyPath, setSeedImportBusyPath] = useState<string | null>(null)
+  const [seedImportErr, setSeedImportErr] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -1791,13 +1823,20 @@ function DeviceSidebar({
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
-            const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}`
+            const prov = version.provenance as Record<string, unknown> | null
+            const seedNote =
+              typeof prov?.conversion_note === 'string' && prov.conversion_note.startsWith('seed:')
+                ? prov.conversion_note
+                : null
+            const isSeed = prov?.source_category === 'prototype_seed' || Boolean(seedNote)
+            const seedSuffix = isSeed ? (locale === 'zh' ? ' [原型示例]' : ' [Seed]') : ''
+            const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}${seedSuffix}`
             const colSet = new Set<string>([
               ...Object.keys(version.units ?? {}),
               ...Object.keys(version.fields ?? {}),
             ])
             colSet.delete('step')
-            items.push({ id: version.id, label: verLabel, columns: [...colSet] })
+            items.push({ id: version.id, label: verLabel, columns: [...colSet], isSeed, seedNote })
 
             const oid = version.quality_report?.price_object_id
             if (oid && !seenPriceOids.has(oid)) {
@@ -1826,7 +1865,42 @@ function DeviceSidebar({
     return () => {
       cancelled = true
     }
-  }, [projectId, currency, datasetVersionsReload, cloneRefreshSeq])
+  }, [projectId, currency, locale, datasetVersionsReload, cloneRefreshSeq])
+
+  const sourceProto = useMemo(() => {
+    if (!device.sourcePrototype?.id) return null
+    return prototypes.find((p) => p.stable_id === device.sourcePrototype!.id) ?? null
+  }, [device.sourcePrototype?.id, prototypes])
+
+  const candidateSeeds = useMemo(() => {
+    const raw = sourceProto?.metadata?.seed_datasets ?? sourceProto?.metadata?.device_summary?.seed_datasets
+    return Array.isArray(raw) ? raw : []
+  }, [sourceProto])
+
+  const importedSeedNotes = useMemo(() => {
+    const s = new Set<string>()
+    for (const v of datasetVersions) {
+      if (v.seedNote) s.add(v.seedNote)
+    }
+    return s
+  }, [datasetVersions])
+
+  const handleImportCandidateSeed = async (seedPath: string) => {
+    if (!sourceProto) return
+    setSeedImportBusyPath(seedPath)
+    setSeedImportErr(null)
+    try {
+      await importProjectSeedDataset(projectId, {
+        artifact_id: sourceProto.id,
+        seed_path: seedPath,
+      })
+      setDatasetVersionsReload((n) => n + 1)
+    } catch (err) {
+      setSeedImportErr(errorMessage(err))
+    } finally {
+      setSeedImportBusyPath(null)
+    }
+  }
 
   useEffect(() => {
     const switched = previousDevice.current.editorId !== device.editorId
@@ -2423,6 +2497,15 @@ function DeviceSidebar({
                             {lt('source.column_pick_hint')}
                           </p>
                         ) : null}
+                        {selectedVersion?.isSeed ? (
+                          <div className="ies-flex" style={{ marginTop: '4px', gap: '6px' }}>
+                            <Badge
+                              variant="warning"
+                              size="sm"
+                              label={locale === 'zh' ? '原型示例数据（可按需替换实测）' : 'Prototype seed data'}
+                            />
+                          </div>
+                        ) : null}
                       </>
                     ) : null}
                     {draft.mode === 'data_predict' ? (
@@ -2441,6 +2524,40 @@ function DeviceSidebar({
                   </div>
                 )
               })}
+              {sourceProto && candidateSeeds.filter((s) => s.kind !== 'price_series').length > 0 ? (
+                <div className="mp-source" data-testid="mp-candidate-device-seeds">
+                  <p className="mp-sidebar__hint" style={{ margin: '0 0 6px' }}>
+                    {locale === 'zh' ? '源设备包候选数据序列（可一键导入后选用）' : 'Candidate seed datasets from source prototype'}
+                  </p>
+                  {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
+                  {candidateSeeds
+                    .filter((s) => s.kind !== 'price_series')
+                    .map((ds) => {
+                      const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
+                      const imported = importedSeedNotes.has(expectedNote)
+                      return (
+                        <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
+                          <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
+                            {`${ds.path} (${ds.resolution ?? '—'})`}
+                          </span>
+                          {imported ? (
+                            <Badge variant="success" size="sm" label={locale === 'zh' ? '已导入' : 'Imported'} />
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={seedImportBusyPath === ds.path}
+                              disabled={seedImportBusyPath !== null}
+                              onClick={() => void handleImportCandidateSeed(ds.path)}
+                            >
+                              {locale === 'zh' ? '导入到项目' : 'Import'}
+                            </Button>
+                          )}
+                        </div>
+                      )
+                    })}
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -2452,6 +2569,40 @@ function DeviceSidebar({
           aria-labelledby="mp-device-sidebar-tab-economics"
           hidden={activeTab !== 'economics'}
         >
+          {sourceProto && candidateSeeds.filter((s) => s.kind === 'price_series').length > 0 ? (
+            <div className="mp-source" style={{ marginBottom: '10px' }} data-testid="mp-candidate-price-seeds">
+              <p className="mp-sidebar__hint" style={{ margin: '0 0 6px' }}>
+                {locale === 'zh' ? '源设备包候选价格序列' : 'Candidate price series from source prototype'}
+              </p>
+              {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
+              {candidateSeeds
+                .filter((s) => s.kind === 'price_series')
+                .map((ds) => {
+                  const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
+                  const imported = importedSeedNotes.has(expectedNote)
+                  return (
+                    <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
+                      <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
+                        {`${ds.path} (${ds.resolution ?? '—'}${ds.unit ? ` · ${ds.unit}` : ''})`}
+                      </span>
+                      {imported ? (
+                        <Badge variant="success" size="sm" label={locale === 'zh' ? '已导入' : 'Imported'} />
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={seedImportBusyPath === ds.path}
+                          disabled={seedImportBusyPath !== null}
+                          onClick={() => void handleImportCandidateSeed(ds.path)}
+                        >
+                          {locale === 'zh' ? '导入到项目' : 'Import'}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+            </div>
+          ) : null}
           <DeviceEconomicsEditor
             deviceId={device.id}
             deviceKind={device.kind}

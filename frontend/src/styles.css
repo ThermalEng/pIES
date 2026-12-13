@@ -847,6 +847,7 @@ button {
 
 /* 复选框 */
 .ies-checkbox {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--ies-space-2);
@@ -2703,6 +2704,61 @@ button {
 .ies-custom-revision { border: 1px solid var(--ies-success); background: var(--ies-success-subtle); border-radius: var(--ies-radius-md); padding: 10px 12px; }
 .ies-custom-revision h3 { margin: 0 0 4px; font-size: var(--ies-fs-md); }
 .ies-custom-revision p { margin: 0; font-size: var(--ies-fs-sm); }
+
+/* 设备包编辑器双栏布局 */
+.ies-pkg-workbench {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--ies-space-4);
+  align-items: start;
+}
+.ies-pkg-workbench__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--ies-space-2);
+  background: var(--ies-color-surface-2);
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+}
+.ies-pkg-workbench__nav-title {
+  font-size: var(--ies-fs-xs);
+  font-weight: 600;
+  color: var(--ies-color-text-secondary);
+  padding: 4px 8px 6px;
+}
+.ies-pkg-workbench__nav-item {
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ies-radius-sm);
+  background: transparent;
+  color: var(--ies-color-text);
+  font: inherit;
+  font-size: var(--ies-fs-sm);
+  cursor: pointer;
+}
+.ies-pkg-workbench__nav-item:hover {
+  background: var(--ies-color-surface);
+}
+.ies-pkg-workbench__nav-item.is-active {
+  background: var(--ies-color-surface);
+  border-color: var(--ies-primary);
+  color: var(--ies-primary-text);
+  font-weight: 600;
+}
+.ies-pkg-workbench__body {
+  min-width: 0;
+}
+@media (max-width: 820px) {
+  .ies-pkg-workbench {
+    grid-template-columns: 1fr;
+  }
+  .ies-pkg-workbench__nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
 
 /* ---------------------------------------------------------------------------
  * 页签(Tabs)与分页(Pagination)
