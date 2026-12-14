@@ -63,9 +63,14 @@ test.describe('场景 7: 管理员', () => {
     await topNav.getByText('账号管理').click()
     await expect(page).toHaveURL(/\/admin\/users$/)
 
-    // 7a. 用户管理: 找到目标用户 → 停用
+    // 7a. 用户管理: 管理员行不展示停用/重置密码/删除按钮，普通工程师行正常操作
     const usersCard = page.locator('main').locator('div', { hasText: /用户管理|User management/i }).first()
     await expect(usersCard.getByText(targetUser)).toBeVisible({ timeout: 15_000 })
+    const adminRow = usersCard.locator('tbody tr').filter({
+      has: page.locator('td', { hasText: /^(管理员|Admin)$/ }),
+    })
+    await expect(adminRow).toHaveCount(1, { timeout: 15_000 })
+    await expect(adminRow.getByRole('button')).toHaveCount(0)
     const row = usersCard.locator('tr', { hasText: targetUser })
     await row.getByRole('button', { name: /停用|Deactivate/i }).click()
     await expect(usersCard.getByText(/已停用账号|deactivated/i).first()).toBeVisible({ timeout: 10_000 })
