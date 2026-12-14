@@ -135,7 +135,7 @@ test.describe('D2: 版本加载失败可见', () => {
     // 经项目列表切到 B 会卸载 DataPage 再挂载, 不声称同组件 state 沿用;
     // 本段只验证导航后 B 失败/恢复, 开读清旧 state 见源码, 不夸大浏览器覆盖。
     // 路径: 列表 → B → 数据管理。
-    await page.getByText('项目列表').first().click({ timeout: 30_000 })
+    await page.getByText('项目工作台').first().click({ timeout: 30_000 })
     await page.getByText(projectB).click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/projects\/\d+\/tasks/)
     failBVersion = true

@@ -68,7 +68,7 @@ test('parameter and rename save responses preserve the next input; graph survive
   const saved = () => expect(page.getByText('已保存', { exact: true })).toBeVisible()
   await dropPrototype(page, 'ies.device.battery', canvas, .25, .35)
   const battery = page.getByRole('button', { name: '电池储能: 电池储能', exact: true })
-  await expect(battery).toBeVisible()
+  await expect(battery.getByText('新增', { exact: true })).toBeVisible()
   await saved()
   const capacity = page.getByRole('spinbutton', { name: 'capacity_kwh (kWh)', exact: true })
   const power = page.getByRole('spinbutton', { name: 'rated_power_kw (kW)', exact: true })
@@ -141,6 +141,8 @@ test('parameter and rename save responses preserve the next input; graph survive
       return { asset_origin: device?.asset_origin, capacity: device?.properties?.capacity_kwh?.value }
     }).toEqual({ asset_origin: 'existing', capacity: 1300 })
     await saved()
+    await expect(battery.getByText('存量', { exact: true })).toBeVisible()
+    await expect(page.getByRole('radio', { name: '存量设备', exact: true })).toBeChecked()
   } finally { gate.release(); await gate.clear() }
   // Rename changes the server name-key, but must not replace an ongoing edit.
   gate = await holdSave(page, `/api/projects/${pid}/draft`, 'model.rename_device')

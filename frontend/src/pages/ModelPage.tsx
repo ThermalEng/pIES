@@ -1090,6 +1090,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             {selectedDevice && !readBlocked ? (
               <DeviceSidebar
                 projectId={projectId}
+                projectResolution={project?.project_baseline?.resolution ?? null}
                 currency={project?.currency ?? 'CNY'}
                 device={selectedDevice}
                 prototypes={prototypes}
@@ -1742,6 +1743,7 @@ type DatasetVersionOption = {
 
 function DeviceSidebar({
   projectId,
+  projectResolution,
   currency,
   device,
   prototypes,
@@ -1760,6 +1762,7 @@ function DeviceSidebar({
   onClose,
 }: {
   projectId: number
+  projectResolution: string | null
   currency: string
   device: LocalDevice
   prototypes: LocalArtifactDto[]
@@ -1806,6 +1809,7 @@ function DeviceSidebar({
   // -- 数据集版本 & 多列选项 --
   const [datasetVersions, setDatasetVersions] = useState<DatasetVersionOption[]>([])
   const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
+  const [importedSeedNotes, setImportedSeedNotes] = useState<Set<string>>(() => new Set())
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [datasetVersionsReload, setDatasetVersionsReload] = useState(0)
   const [seedImportBusyPath, setSeedImportBusyPath] = useState<string | null>(null)
@@ -1820,6 +1824,7 @@ function DeviceSidebar({
         const items: DatasetVersionOption[] = []
         const priceOpts: PriceSeriesOption[] = []
         const seenPriceOids = new Set<string>()
+        const seedNotes = new Set<string>()
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
@@ -1828,6 +1833,12 @@ function DeviceSidebar({
               typeof prov?.conversion_note === 'string' && prov.conversion_note.startsWith('seed:')
                 ? prov.conversion_note
                 : null
+            if (seedNote) {
+              seedNotes.add(seedNote)
+            }
+            if (projectResolution && version.resolution && version.resolution !== projectResolution) {
+              continue
+            }
             const isSeed = prov?.source_category === 'prototype_seed' || Boolean(seedNote)
             const seedSuffix = isSeed ? (locale === 'zh' ? ' [原型示例]' : ' [Seed]') : ''
             const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}${seedSuffix}`
@@ -1854,6 +1865,7 @@ function DeviceSidebar({
           }
         }
         if (!cancelled) {
+          setImportedSeedNotes(seedNotes)
           setDatasetVersions(items)
           setPriceSeriesOptions(priceOpts)
           setDatasetVersionsState('ready')
@@ -1865,7 +1877,7 @@ function DeviceSidebar({
     return () => {
       cancelled = true
     }
-  }, [projectId, currency, locale, datasetVersionsReload, cloneRefreshSeq])
+  }, [projectId, projectResolution, currency, locale, datasetVersionsReload, cloneRefreshSeq])
 
   const sourceProto = useMemo(() => {
     if (!device.sourcePrototype?.id) return null
@@ -1888,14 +1900,6 @@ function DeviceSidebar({
     const raw = sourceProto?.metadata?.seed_datasets ?? sourceProto?.metadata?.device_summary?.seed_datasets
     return Array.isArray(raw) ? raw : []
   }, [sourceProto])
-
-  const importedSeedNotes = useMemo(() => {
-    const s = new Set<string>()
-    for (const v of datasetVersions) {
-      if (v.seedNote) s.add(v.seedNote)
-    }
-    return s
-  }, [datasetVersions])
 
   const handleImportCandidateSeed = async (seedPath: string) => {
     if (!sourceProto) return
@@ -2203,7 +2207,7 @@ function DeviceSidebar({
 
   return (
     <section className="mp-sidebar" aria-label={t('ies.modeling.edit_device')}>
-      <header className="mp-sidebar__head">
+      <header className="mp-sidebar__head" data-kind={device.kind}>
         <h3 className="mp-sidebar__title">{t('ies.modeling.edit_device')}</h3>
         <IconButton aria-label={t('ies.common.close')} onClick={onClose}>
           <Icon name="cross" size={14} />
@@ -2259,7 +2263,7 @@ function DeviceSidebar({
               className={`mp-kind-option ${device.kind === 'existing' ? 'mp-kind-option--active mp-kind-option--existing' : ''}`}
               onClick={() => switchKind('existing')}
             >
-              <Icon name="clock" size={13} />
+              <Icon name="lock" size={13} />
               {t('ies.modeling.kind_existing')}
             </button>
             <button
@@ -2273,6 +2277,15 @@ function DeviceSidebar({
               {t('ies.modeling.kind_new')}
             </button>
           </div>
+          <p className={`mp-kind-hint mp-kind-hint--${device.kind}`}>
+            {device.kind === 'existing'
+              ? locale === 'zh'
+                ? '既有设施 · 容量既定（不计新建投资，仅配置能源计价）'
+                : 'Existing asset · Fixed capacity (no CAPEX; energy tariffs only)'
+              : locale === 'zh'
+                ? '待建规划 · 参与选型（可配置建设费、维护费与规划上下限）'
+                : 'New build · Plannable (CAPEX, O&M & sizing bounds)'}
+          </p>
         </div>
       </div>
 
@@ -2549,13 +2562,28 @@ function DeviceSidebar({
                     .map((ds) => {
                       const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
                       const imported = importedSeedNotes.has(expectedNote)
+                      const isMismatched = Boolean(
+                        projectResolution && ds.resolution && ds.resolution !== projectResolution,
+                      )
                       return (
                         <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
                           <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
                             {`${ds.path} (${ds.resolution ?? '—'})`}
                           </span>
                           {imported ? (
-                            <Badge variant="success" size="sm" label={locale === 'zh' ? '已导入' : 'Imported'} />
+                            <Badge
+                              variant={isMismatched ? 'warning' : 'success'}
+                              size="sm"
+                              label={
+                                isMismatched
+                                  ? locale === 'zh'
+                                    ? '已导入（分辨率不匹配，不可绑定）'
+                                    : 'Imported (mismatch, cannot bind)'
+                                  : locale === 'zh'
+                                    ? '已导入'
+                                    : 'Imported'
+                              }
+                            />
                           ) : (
                             <Button
                               size="sm"
@@ -2596,13 +2624,28 @@ function DeviceSidebar({
                 .map((ds) => {
                   const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
                   const imported = importedSeedNotes.has(expectedNote)
+                  const isMismatched = Boolean(
+                    projectResolution && ds.resolution && ds.resolution !== projectResolution,
+                  )
                   return (
                     <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
                       <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
                         {`${ds.path} (${ds.resolution ?? '—'}${ds.unit ? ` · ${ds.unit}` : ''})`}
                       </span>
                       {imported ? (
-                        <Badge variant="success" size="sm" label={locale === 'zh' ? '已导入' : 'Imported'} />
+                        <Badge
+                          variant={isMismatched ? 'warning' : 'success'}
+                          size="sm"
+                          label={
+                            isMismatched
+                              ? locale === 'zh'
+                                ? '已导入（分辨率不匹配，不可绑定）'
+                                : 'Imported (mismatch, cannot bind)'
+                              : locale === 'zh'
+                                ? '已导入'
+                                : 'Imported'
+                          }
+                        />
                       ) : (
                         <Button
                           size="sm"

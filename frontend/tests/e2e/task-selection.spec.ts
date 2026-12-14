@@ -316,7 +316,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     // 已随 Gap 2 删除（清单权威是草稿绑定，无需目录到达补解）。
 
     // 项目切换：B 项目无任务，结果/导出为空态，不泄漏 A 的选择。
-    await page.getByText('项目列表').click({ timeout: 30_000 })
+    await page.getByText('项目工作台').click({ timeout: 30_000 })
     await page.getByText(projectNameB).click({ timeout: 30_000 })
     await expect(page).toHaveURL(/\/projects\/\d+\/tasks$/)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })

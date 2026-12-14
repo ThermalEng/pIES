@@ -73,7 +73,7 @@ export const messagesZh: Record<string, string> = {
   // 导航
   // -------------------------------------------------------------------------
   'ies.nav.app_title': 'pIES',
-  'ies.nav.projects': '项目列表',
+  'ies.nav.projects': '项目工作台',
   'ies.nav.workbench': '工作台',
   'ies.nav.group_model': '建模输入',
   'ies.nav.group_config': '参数设定',
@@ -88,11 +88,11 @@ export const messagesZh: Record<string, string> = {
   'ies.nav.results': '结果分析',
   'ies.nav.exports': '导出',
   'ies.nav.validation': '校验',
-  'ies.nav.custom': '自定义',
+  'ies.nav.custom': '扩展中心',
   'ies.nav.help': '帮助中心',
   'ies.nav.accounts': '账号管理',
   'ies.nav.audit': '审计日志',
-  'ies.nav.admin_ecosystem': '生态治理',
+  'ies.nav.admin_ecosystem': '源与审批',
   'ies.nav.settings': '系统设置',
   'ies.nav.logout': '退出登录',
   'ies.nav.user_menu': '用户菜单',

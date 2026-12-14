@@ -23,6 +23,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Dialog,
   EmptyState,
   FileInput,
@@ -931,6 +932,7 @@ export function DataPage() {
 
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [versions, setVersions] = useState<Record<number, DatasetVersion[]>>({})
+  const [hideMismatchedResolution, setHideMismatchedResolution] = useState(true)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -1027,6 +1029,16 @@ export function DataPage() {
 
   const proj = project as Project
   const effectiveUsage = proj.draft?.dataset_usage
+  const projectResolution = proj.project_baseline.resolution
+  const isDatasetMismatched = (ds: Dataset): boolean => {
+    const v = latestVersion(ds)
+    return Boolean(v?.resolution && projectResolution && v.resolution !== projectResolution)
+  }
+  const allDatasets = datasets ?? []
+  const mismatchedCount = allDatasets.filter(isDatasetMismatched).length
+  const visibleDatasets = hideMismatchedResolution
+    ? allDatasets.filter((ds) => !isDatasetMismatched(ds))
+    : allDatasets
 
   if (loading && !datasets) {
     return (
@@ -1101,7 +1113,25 @@ export function DataPage() {
         </Alert>
       ) : null}
 
-      <Card title={t('ies.data.dataset')} flush actions={<Badge label={String(datasets?.length ?? 0)} variant="neutral" />}>
+      <Card
+        title={t('ies.data.dataset')}
+        flush
+        actions={
+          <div className="ies-flex ies-flex--wrap" style={{ alignItems: 'center', gap: 'var(--ies-space-3)' }}>
+            <Checkbox
+              id="data-hide-mismatched-res"
+              checked={hideMismatchedResolution}
+              onChange={(e) => setHideMismatchedResolution(e.target.checked)}
+              label={
+                zh
+                  ? `隐藏分辨率不匹配的数据${mismatchedCount > 0 ? `（${mismatchedCount}）` : ''}`
+                  : `Hide resolution-mismatched data${mismatchedCount > 0 ? ` (${mismatchedCount})` : ''}`
+              }
+            />
+            <Badge label={String(visibleDatasets.length)} variant="neutral" />
+          </div>
+        }
+      >
         {datasets && datasets.length === 0 ? (
           <EmptyState
             icon="upload"
@@ -1109,6 +1139,20 @@ export function DataPage() {
             action={
               <Button variant="primary" icon="upload" onClick={() => setUploadOpen(true)}>
                 {t('ies.data.upload')}
+              </Button>
+            }
+          />
+        ) : visibleDatasets.length === 0 && mismatchedCount > 0 ? (
+          <EmptyState
+            icon="info"
+            title={
+              zh
+                ? `当前隐藏了 ${mismatchedCount} 项分辨率不匹配的数据（项目分辨率：${projectResolution}）`
+                : `${mismatchedCount} dataset(s) hidden due to resolution mismatch (project: ${projectResolution})`
+            }
+            action={
+              <Button variant="secondary" onClick={() => setHideMismatchedResolution(false)}>
+                {zh ? '显示全部数据' : 'Show all datasets'}
               </Button>
             }
           />
@@ -1126,9 +1170,10 @@ export function DataPage() {
               </TR>
             </THead>
             <TBody>
-              {(datasets ?? []).map((ds) => {
+              {visibleDatasets.map((ds) => {
                 const v = latestVersion(ds)
                 const usageRefs = datasetUsageRefs(effectiveUsage, versions[ds.id] ?? [])
+                const mismatched = isDatasetMismatched(ds)
                 return (
                   <TR key={ds.id}>
                     <TD>
@@ -1137,11 +1182,19 @@ export function DataPage() {
                     </TD>
                     <TD>
                       {v ? (
-                        <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
+                        <div className="ies-flex" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
                           <Badge label={`v${v.version_no}`} variant="primary" size="sm" />
                           <span className="ies-mono">
                             {v.resolution}
                           </span>
+                          {mismatched ? (
+                            <Badge
+                              label={zh ? `分辨率不匹配（需 ${projectResolution}）` : `Mismatch (need ${projectResolution})`}
+                              variant="warning"
+                              icon="warning"
+                              size="sm"
+                            />
+                          ) : null}
                         </div>
                       ) : (
                         <Badge label={pt('ies.data.no_versions')} variant="neutral" size="sm" />

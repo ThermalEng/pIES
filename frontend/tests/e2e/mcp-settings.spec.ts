@@ -22,7 +22,7 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
     const session = await createSession(page, username, password)
 
     // 1. 进入系统设置页并验证官方 Skill 包下载入口与静态分发包
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/系统设置|Settings/i).click()
+    await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i }).getByText(/系统设置|Settings/i).click()
     await expect(page).toHaveURL(/\/settings$/)
 
     const settingsSkillLink = page.getByTestId('mcp-skill-download')

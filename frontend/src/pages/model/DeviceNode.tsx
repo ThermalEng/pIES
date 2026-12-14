@@ -31,9 +31,9 @@ export type DeviceNodeData = {
   onSelect: (deviceId: string) => void
 }
 
-const KIND_BADGE: Record<LocalDevice['kind'], { cls: string; icon: 'plus' | 'clock'; labelKey: string }> = {
+const KIND_BADGE: Record<LocalDevice['kind'], { cls: string; icon: 'plus' | 'lock'; labelKey: string }> = {
   new: { cls: 'mp-node__kind--new', icon: 'plus', labelKey: 'node.kind_new' },
-  existing: { cls: 'mp-node__kind--existing', icon: 'clock', labelKey: 'node.kind_existing' },
+  existing: { cls: 'mp-node__kind--existing', icon: 'lock', labelKey: 'node.kind_existing' },
 }
 
 function handleStyle(index: number, count: number, side: 'in' | 'out'): CSSProperties {

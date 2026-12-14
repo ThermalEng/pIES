@@ -29,7 +29,7 @@ If you need to deploy or upgrade pIES yourself, see [Deployment and Operations](
 3. Enter the **Start year (immutable after creation)** (a Gregorian integer year, e.g., `2026`; the system automatically derives leap years from the Gregorian calendar) and select the **Resolution (immutable after creation)** (e.g., `1h`). **Start year and resolution cannot be changed after creation.**
 4. Click **Confirm**, then open the project from the list to enter the **Workbench**.
 
-The left workbench navigation lists **System Modeling**, **Data**, **Calc Config**, **Validation**, **Tasks**, **Results**, and **Exports** in order (a newly opened project defaults to **Tasks**); the top navigation bar also links to global **Custom** ("Models & Algorithms" dual tabs for templates, local imports, and market plugins) and admin-only **Open Ecosystem** (`/admin/ecosystem`).
+The left workbench navigation lists **System Modeling**, **Data**, **Calc Config**, **Validation**, **Tasks**, **Results**, and **Exports** in order (a newly opened project defaults to **Tasks**); the top navigation bar links to **Project Workspace**, **Extensions** (`/custom`, with "My Creations / Drafts", "Market & Installed", and admin-only "Sources & Approval" tabs), **Accounts** (admin-only), **Settings** (including the admin-only **Audit Log** tab), and **Help Center**.
 
 ## Quick End-to-End Walkthrough
 

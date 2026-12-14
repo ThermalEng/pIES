@@ -634,6 +634,7 @@ def _validate_proto_economics(
                     else:
                         currency = currency or cur_res
             elif pkind == "time_series":
+                path_val = pricing.get("path")
                 if "ref" in pricing or pricing.get("mode") != "data_repeat":
                     diags.append(
                         _diag(
@@ -643,9 +644,18 @@ def _validate_proto_economics(
                             field=pfield,
                         )
                     )
+                elif not isinstance(path_val, str) or not path_val.strip():
+                    diags.append(
+                        _diag(
+                            "SYS-CFG-001",
+                            f"{pfield}.path: 缺少有效的电价 CSV 路径",
+                            file=file,
+                            field=f"{pfield}.path",
+                        )
+                    )
                 else:
                     currency = _validate_proto_price_csv(
-                        pricing["path"],
+                        path_val,
                         field=pfield,
                         bundled_files=bundled_files,
                         port_unit=spec.unit,
@@ -656,7 +666,17 @@ def _validate_proto_economics(
                         diags=diags,
                     )
             elif pkind == "monthly_daily":
-                months = pricing.get("months") or {}
+                months = pricing.get("months")
+                if not isinstance(months, Mapping):
+                    diags.append(
+                        _diag(
+                            "SYS-CFG-001",
+                            f"{pfield}.months: 必须是 1..12 月份映射",
+                            file=file,
+                            field=f"{pfield}.months",
+                        )
+                    )
+                    continue
                 for mk in [str(i) for i in range(1, 13)]:
                     msrc = months.get(mk)
                     if not isinstance(msrc, Mapping) or "ref" in msrc:
@@ -669,8 +689,19 @@ def _validate_proto_economics(
                             )
                         )
                         continue
+                    mpath = msrc.get("path")
+                    if not isinstance(mpath, str) or not mpath.strip():
+                        diags.append(
+                            _diag(
+                                "SYS-CFG-001",
+                                f"{pfield}.months.{mk}.path: 缺少有效的电价 CSV 路径",
+                                file=file,
+                                field=f"{pfield}.months.{mk}.path",
+                            )
+                        )
+                        continue
                     currency = _validate_proto_price_csv(
-                        msrc["path"],
+                        mpath,
                         field=f"{pfield}.months.{mk}",
                         bundled_files=bundled_files,
                         port_unit=spec.unit,

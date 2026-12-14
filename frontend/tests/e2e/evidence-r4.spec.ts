@@ -332,7 +332,7 @@ test.describe('R4: 证据收集失败可见', () => {
     await expect(page.getByText(entryText)).toBeVisible({ timeout: 60_000 })
 
     // 客户端路由切到 B：先到列表，再进 B，再点结果分析。
-    await page.getByText('项目列表').first().click({ timeout: 30_000 })
+    await page.getByText('项目工作台').first().click({ timeout: 30_000 })
     await page.getByText(projectB).click({ timeout: 30_000 })
     // 项目页 index 重定向到任务中心子路由。
     await expect(page).toHaveURL(/\/projects\/\d+\/tasks/)

@@ -1,24 +1,23 @@
 /**
- * 管理员生态治理页(/admin/ecosystem, 默认导出 AdminEcosystemPage, 仅管理员):
+ * 管理员生态治理面板(扩展中心「源与审批」页签, 仅管理员; 由 CustomizationPage 嵌入):
+ * 设置与本地目录由父页统一加载并传入, 审批/拒绝/下架/刷新后通过 onReload 同步父页, 两个页签共用同一份目录。
  * - 正交双开关(market_mode × local_upload_requires_approval)与单源 pip/market/gateway URL 配置;
  * - 待审批队列(审批通过/拒绝原因);
  * - 本地目录与镜像卸载清理(展示 409 ECO-UNINSTALL-IN-USE 在途任务阻止提示)。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import {
   adminUninstallArtifactImage,
   approveEcosystemArtifact,
   formatArtifactDiagnostics,
-  getEcosystemSettings,
-  listEcosystemArtifacts,
   rejectEcosystemArtifact,
   resolveArtifactLifecycleStatus,
   updateEcosystemSettings,
 } from '../features/customization'
-import type { LocalArtifactDto, MarketModeDto } from '../features/customization'
+import type { EcosystemSettingsDto, LocalArtifactDto, MarketModeDto } from '../features/customization'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
@@ -41,11 +40,17 @@ import {
   TR,
 } from '../components/ui'
 
-export default function AdminEcosystemPage() {
+export interface AdminEcosystemPageProps {
+  settings: EcosystemSettingsDto | null
+  artifacts: LocalArtifactDto[]
+  loading: boolean
+  /** 重新加载父页持有的设置与本地目录。 */
+  onReload: () => Promise<void>
+}
+
+export default function AdminEcosystemPage({ settings, artifacts, loading, onReload }: AdminEcosystemPageProps) {
   const { locale } = useI18n()
   const zh = locale === 'zh'
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
@@ -54,35 +59,19 @@ export default function AdminEcosystemPage() {
   const [pipIndexUrl, setPipIndexUrl] = useState('')
   const [marketIndexUrl, setMarketIndexUrl] = useState('')
   const [gatewayUrl, setGatewayUrl] = useState('')
-  const [artifacts, setArtifacts] = useState<LocalArtifactDto[]>([])
 
   const [rejectTarget, setRejectTarget] = useState<LocalArtifactDto | null>(null)
   const [rejectReason, setRejectReason] = useState('')
 
-  const reload = useCallback(async () => {
-    setLoading(true)
-    setLoadError(null)
-    try {
-      const [cfg, items] = await Promise.all([
-        getEcosystemSettings(),
-        listEcosystemArtifacts(),
-      ])
-      setMarketMode(cfg.market_mode)
-      setRequiresApproval(cfg.local_upload_requires_approval)
-      setPipIndexUrl(cfg.pip_index_url ?? '')
-      setMarketIndexUrl(cfg.market_index_url ?? '')
-      setGatewayUrl(cfg.submission_gateway_url ?? '')
-      setArtifacts(items)
-    } catch (err) {
-      setLoadError(errorMessage(err))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
+  // 设置表单随父页重新加载的设置同步
   useEffect(() => {
-    void reload()
-  }, [reload])
+    if (!settings) return
+    setMarketMode(settings.market_mode)
+    setRequiresApproval(settings.local_upload_requires_approval)
+    setPipIndexUrl(settings.pip_index_url ?? '')
+    setMarketIndexUrl(settings.market_index_url ?? '')
+    setGatewayUrl(settings.submission_gateway_url ?? '')
+  }, [settings])
 
   const pendingQueue = useMemo(
     () => artifacts.filter((a) => a.approval_status === 'pending'),
@@ -93,19 +82,15 @@ export default function AdminEcosystemPage() {
     setBusyKey('settings')
     setNotice(null)
     try {
-      const saved = await updateEcosystemSettings({
+      await updateEcosystemSettings({
         market_mode: marketMode,
         local_upload_requires_approval: requiresApproval,
         pip_index_url: pipIndexUrl.trim() || null,
         market_index_url: marketIndexUrl.trim() || null,
         submission_gateway_url: gatewayUrl.trim() || null,
       })
-      setMarketMode(saved.market_mode)
-      setRequiresApproval(saved.local_upload_requires_approval)
-      setPipIndexUrl(saved.pip_index_url ?? '')
-      setMarketIndexUrl(saved.market_index_url ?? '')
-      setGatewayUrl(saved.submission_gateway_url ?? '')
       setNotice({ kind: 'success', text: pt('ies.admin_eco.settings_saved') })
+      await onReload()
     } catch (err) {
       setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
@@ -119,7 +104,7 @@ export default function AdminEcosystemPage() {
     try {
       const res = await approveEcosystemArtifact(art.id)
       setNotice({ kind: 'success', text: pt('ies.admin_eco.approved_ok', { id: res.stable_id }) })
-      await reload()
+      await onReload()
     } catch (err) {
       setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
@@ -136,7 +121,7 @@ export default function AdminEcosystemPage() {
       setNotice({ kind: 'success', text: pt('ies.admin_eco.rejected_ok', { id: res.stable_id }) })
       setRejectTarget(null)
       setRejectReason('')
-      await reload()
+      await onReload()
     } catch (err) {
       setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
@@ -156,7 +141,7 @@ export default function AdminEcosystemPage() {
           status: res.image_status,
         }),
       })
-      await reload()
+      await onReload()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ECO-UNINSTALL-IN-USE') {
         const count = Number(err.params?.inflight_count ?? 0)
@@ -164,7 +149,7 @@ export default function AdminEcosystemPage() {
           kind: 'error',
           text: pt('ies.admin_eco.uninstall_in_use', { id: art.stable_id, count }),
         })
-        await reload()
+        await onReload()
       } else {
         setNotice({ kind: 'error', text: errorMessage(err) })
       }
@@ -173,27 +158,24 @@ export default function AdminEcosystemPage() {
     }
   }
 
-  if (loading && artifacts.length === 0 && !loadError) {
-    return (
+  if (!settings) {
+    return loading ? (
       <div className="ies-page-placeholder">
         <Spinner size="lg" />
       </div>
-    )
+    ) : null
   }
 
   return (
-    <div className="ies-stack ies-admin-page">
+    <div className="ies-stack">
       <div className="ies-page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="ies-page-title">{pt('ies.admin_eco.title')}</h1>
-          <p className="ies-page-subtitle">{pt('ies.admin_eco.desc')}</p>
+          <p className="ies-page-subtitle" style={{ marginTop: 0 }}>{pt('ies.admin_eco.desc')}</p>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => void reload()} loading={loading}>
+        <Button variant="secondary" size="sm" onClick={() => void onReload()} loading={loading}>
           {pt('ies.eco.refresh')}
         </Button>
       </div>
-
-      {loadError ? <Alert variant="error" title={loadError} /> : null}
       {notice ? (
         <Alert
           variant={notice.kind === 'success' ? 'success' : 'error'}

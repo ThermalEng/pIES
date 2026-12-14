@@ -125,21 +125,26 @@ test.describe('E5a open ecosystem product integration', () => {
     try {
       // 1. 管理员开启 local + local_upload_requires_approval=true
       const adminSess = await createSession(adminPage, 'admin', ADMIN_PASS)
-      await adminPage.getByRole('link', { name: /生态治理|Ecosystem/i }).click()
-      await expect(adminPage).toHaveURL(/\/admin\/ecosystem$/)
+      await adminPage.getByRole('link', { name: /^扩展中心$|^Extensions$/i }).click()
+      await expect(adminPage).toHaveURL(/\/custom$/)
+      await adminPage.getByRole('tab', { name: /源与审批|Sources & Approval/i }).click()
+      await expect(adminPage).toHaveURL(/\/custom\?tab=admin$/)
       await adminPage.locator('#eco-market-mode').selectOption('local')
       const approvalBox = adminPage.locator('#eco-approval-switch')
       if (!(await approvalBox.isChecked())) {
         await approvalBox.check()
       }
-      await adminPage.getByRole('button', { name: /保存生态设置|Save ecosystem settings/i }).click()
-      await expect(adminPage.getByText(/生态设置已保存|Ecosystem settings saved/i)).toBeVisible()
+      await adminPage.getByRole('button', { name: /保存扩展设置|Save extension settings/i }).click()
+      await expect(adminPage.getByText(/扩展设置已保存|Extension settings saved/i)).toBeVisible()
 
       // 2. 工程师在 /custom 默认「我的创作/草稿」页签导入 .device.yaml -> 待审批
       const engSess = await createSession(engPage, eng.username, eng.password)
-      await engPage.getByRole('link', { name: /^自定义$|^Custom$/i }).click()
+      await engPage.getByRole('link', { name: /^扩展中心$|^Extensions$/i }).click()
       await expect(engPage).toHaveURL(/\/custom$/)
       await expect(engPage.getByRole('tab', { name: /我的创作\/草稿|My Creations/i })).toHaveAttribute('aria-selected', 'true')
+      await engPage.goto('/custom?tab=admin')
+      await expect(engPage.getByRole('tab', { name: /我的创作\/草稿|My Creations/i })).toHaveAttribute('aria-selected', 'true')
+      await expect(engPage.getByRole('tab', { name: /源与审批|Sources & Approval/i })).toBeHidden()
 
       const [chooser] = await Promise.all([
         engPage.waitForEvent('filechooser'),
@@ -197,7 +202,7 @@ test.describe('E5a open ecosystem product integration', () => {
       expect(await zip.failure()).toBeNull()
       expect(marketRequests).toEqual([])
       await adminPage.getByTestId('artifact-detail-back').click()
-      await expect(adminPage).toHaveURL('/admin/ecosystem')
+      await expect(adminPage).toHaveURL(/\/custom\?tab=admin$/)
       await pendingRow.getByRole('button', { name: /^通过$|^Approve$/i }).click()
       await expect(pendingRow).toBeHidden()
       const catalogRow = adminPage.locator(`[data-admin-artifact="${deviceId}"]`)
@@ -218,6 +223,21 @@ test.describe('E5a open ecosystem product integration', () => {
       await expect(engPage.locator('#calc-catalog-solver')).toBeVisible()
       await expect(engPage.locator('#calc-catalog-algorithm')).toBeVisible()
       engSess.assertNoErrors([{ method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 }])
+
+      // 同一管理员在本地下架设备后，切回市场不应再看到该设备的安装入口。
+      await adminPage.unroute('**/api/ecosystem/settings')
+      await adminPage.goto('/admin/ecosystem')
+      await expect(adminPage).toHaveURL(/\/custom\?tab=admin$/)
+      const marketTab = adminPage.getByRole('tab', { name: /市场与已安装|Market & Installed/i })
+      const adminCard = adminPage.locator(`[data-artifact-key="device_model:${deviceId}"]`)
+      await marketTab.click()
+      await expect(adminCard).toBeVisible()
+      await adminPage.getByRole('tab', { name: /源与审批|Sources & Approval/i }).click()
+      await catalogRow.getByRole('button', { name: /卸载并清理镜像|Uninstall & clean image/i }).click()
+      await expect(catalogRow.getByText(/^(已停用|Disabled)$/)).toBeVisible()
+      await marketTab.click()
+      await expect(adminPage.getByRole('button', { name: /^(刷新|Refresh)$/i })).toBeEnabled()
+      await expect(adminCard).toHaveCount(0)
     } finally {
       await adminCtx.close()
       await engCtx.close()
@@ -363,7 +383,7 @@ test.describe('E5a open ecosystem product integration', () => {
     })
 
     const sess = await createSession(page, eng.username, eng.password)
-    await page.getByRole('link', { name: /^自定义$|^Custom$/i }).click()
+    await page.getByRole('link', { name: /^扩展中心$|^Extensions$/i }).click()
 
     // Observe ZIP member encoding without changing the draft or the encoder's result.
     const zipProbe = await page.evaluateHandle(() => {

@@ -516,6 +516,50 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     session.assertNoErrors()
   })
 
+  test('15min 项目保留光伏 1h 示例，区分已导入与可绑定', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('es-seed-res'), strongPassword('Seed'))
+    const session = await createSession(page, eng.username, eng.password)
+    const name = uniqueName('seed-res')
+    await page.getByRole('button', { name: '新建项目', exact: true }).first().click()
+    await page.getByLabel(/名称/).fill(name)
+    await page.getByLabel(/运行起始年/).fill('2026')
+    await page.getByLabel(/计算分辨率/).selectOption('15min')
+    await page.getByRole('button', { name: '确认', exact: true }).click()
+    const initialConfig = page.waitForResponse((res) =>
+      res.request().method() === 'GET' && /\/api\/projects\/\d+\/config$/.test(res.url()),
+    )
+    await page.getByText(name, { exact: true }).click()
+    // 新建项目落地任务页，尚未保存计算配置，GET /config 按契约返回 404。
+    const config = await initialConfig
+    expect(config.status()).toBe(404)
+    expect((await config.json()).error.code).toBe('RES-MISS-003')
+    const nav = page.getByRole('navigation', { name: '工作台', exact: true })
+    await nav.getByText('系统建模', { exact: true }).click()
+    await page.getByTestId('mp-browse-library').click()
+    await page.getByTestId('drawer-proto-ies.device.pv').getByRole('button', { name: '克隆到画布' }).click()
+    await expect(page.getByText(/solar_irradiance.*1h.*15min/)).toBeVisible()
+    const mode = page.locator('#mp-source-mode-solar_irradiance')
+    await expect(mode).toHaveValue('')
+    await mode.selectOption('data_repeat')
+    await expect(page.locator('#mp-source-version-solar_irradiance')).not.toContainText('typical_solar_1h')
+    await nav.getByText('数据管理', { exact: true }).click()
+    const filter = page.getByRole('checkbox', { name: /隐藏分辨率不匹配的数据/ })
+    await expect(filter).toBeChecked()
+    const row = page.getByRole('row').filter({ hasText: 'typical_solar_1h.data.csv' })
+    await expect(page.getByRole('button', { name: '显示全部数据' })).toBeVisible()
+    await expect(row).toHaveCount(0)
+    await filter.uncheck()
+    await expect(row).toContainText('分辨率不匹配')
+    await expect(row).toContainText('1h')
+    await nav.getByText('系统建模', { exact: true }).click()
+    await page.locator('.react-flow__node').click()
+    await expect(page.getByTestId('mp-candidate-device-seeds')).toContainText('已导入（分辨率不匹配，不可绑定）')
+    const projectId = page.url().match(/\/projects\/(\d+)/)![1]
+    session.assertNoErrors([
+      { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404, times: 1 },
+    ])
+  })
+
   test('电价候选标题区分已克隆节点和更新后的设备库版本', async ({ page, request }) => {
     const eng = await createEngineer(request, uniqueName('es-v190-rev'), strongPassword('V190'))
     const token = await loginToken(request, eng.username, eng.password)

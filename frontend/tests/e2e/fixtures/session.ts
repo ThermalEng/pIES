@@ -16,14 +16,14 @@ export interface SessionInfo {
 }
 
 /** 登录会话: 通过 UI 登录(13.2 从应用公开入口打开页面并通过 UI 登录)。 */
-export async function loginViaUI(page: Page, username: string, password: string): Promise<void> {
-  await page.goto('/login')
+export async function loginViaUI(page: Page, username: string, password: string, bookmark?: string): Promise<void> {
+  await page.goto(bookmark ?? '/login')
   await expect(page.getByRole('heading', { name: /登录|Sign in/i })).toBeVisible()
   await page.getByLabel(/用户名|Username/i).fill(username)
   await page.getByLabel(/^密码|^Password/i).fill(password)
   await page.getByRole('button', { name: /登\s*录|Sign in/i }).click()
-  // 工程师与管理员登录成功后均默认进入本人项目列表(/)
-  await expect(page).toHaveURL(/\/$/)
+  // 从书签进入时保留目标地址，直接登录仍进入本人项目列表。
+  await expect(page).toHaveURL(bookmark ?? /\/$/)
 }
 
 /**

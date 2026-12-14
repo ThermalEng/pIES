@@ -6,6 +6,7 @@ import csv
 import io
 import math
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import PurePosixPath
@@ -626,6 +627,13 @@ def import_seed_dataset_case(
     cleaned = seed_path.strip().lstrip("/")
     rel_path = cleaned if cleaned.startswith("data/") else f"data/{cleaned}"
     csv_bytes, _media = ecosystem_app.get_device_seed_data_case(db, user, artifact_id, rel_path)
+    seed_resolution = project.baseline_resolution
+    for entry in (record.metadata_json or {}).get("bundled_data") or []:
+        if isinstance(entry, Mapping) and entry.get("path") == rel_path:
+            res_val = entry.get("resolution")
+            if isinstance(res_val, str) and res_val.strip():
+                seed_resolution = res_val.strip()
+            break
     conversion_note = f"seed:{record.stable_id}@r{record.version}:{rel_path}"
     try:
         ver = import_seed_dataset_in_transaction(
@@ -633,7 +641,7 @@ def import_seed_dataset_case(
             project_id=project.id,
             user_id=user.id,
             name=f"{record.stable_id}:{PurePosixPath(rel_path).name}",
-            resolution=project.baseline_resolution,
+            resolution=seed_resolution,
             csv_bytes=csv_bytes,
             conversion_note=conversion_note,
         )

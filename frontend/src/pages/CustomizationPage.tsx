@@ -14,7 +14,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
+import AdminEcosystemPage from './AdminEcosystemPage'
 
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -85,7 +86,7 @@ const PLUGIN_KINDS: readonly PluginKindFilter[] = [
   'algorithm',
 ]
 
-type PageTab = 'mine' | 'market'
+type PageTab = 'mine' | 'market' | 'admin'
 
 function downloadTextFile(filename: string, text: string) {
   const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' })
@@ -101,12 +102,22 @@ function downloadTextFile(filename: string, text: string) {
 
 export default function CustomizationPage() {
   const { locale } = useI18n()
+  const { isAdmin } = useOutletContext<{ isAdmin: boolean | null }>() as { isAdmin: boolean | null }
   const [searchParams, setSearchParams] = useSearchParams()
-  const activeTab: PageTab = searchParams.get('tab') === 'market' ? 'market' : 'mine'
+  const rawTab = searchParams.get('tab')
+  const activeTab: PageTab =
+    rawTab === 'market'
+      ? 'market'
+      : rawTab === 'admin' && isAdmin === true
+        ? 'admin'
+        : 'mine'
   const setActiveTab = (next: PageTab) => {
     const updated = new URLSearchParams(searchParams)
     if (next === 'market') {
       updated.set('tab', 'market')
+    } else if (next === 'admin') {
+      updated.set('tab', 'admin')
+      updated.delete('section')
     } else {
       updated.delete('tab')
       updated.delete('section')
@@ -155,9 +166,19 @@ export default function CustomizationPage() {
   const [submitSource, setSubmitSource] = useState<'workbench' | 'upload'>('workbench')
   const [submitUploadKind, setSubmitUploadKind] = useState<ArtifactKindDto>('device_model')
 
-  const reloadEcosystem = useCallback(async () => {
-    setEcoLoading(true)
+  const reloadMarketIndex = useCallback(async () => {
     setMarketError(null)
+    try {
+      const market = await getMarketIndex()
+      setMarketItems(market.items)
+    } catch (err) {
+      setMarketItems([])
+      setMarketError(errorMessage(err))
+    }
+  }, [])
+
+  const reloadLocalEcosystem = useCallback(async () => {
+    setEcoLoading(true)
     try {
       const [cfg, artifacts] = await Promise.all([
         getEcosystemSettings(),
@@ -165,27 +186,40 @@ export default function CustomizationPage() {
       ])
       setSettings(cfg)
       setLocalArtifacts(artifacts)
-      if (cfg.market_mode === 'online') {
-        try {
-          const market = await getMarketIndex()
-          setMarketItems(market.items)
-        } catch (err) {
-          setMarketItems([])
-          setMarketError(errorMessage(err))
-        }
-      } else {
+      if (cfg.market_mode !== 'online') {
         setMarketItems([])
+        setMarketError(null)
       }
+      return cfg
     } catch (err) {
       setEcoActionError(errorMessage(err))
+      return null
     } finally {
       setEcoLoading(false)
     }
   }, [])
 
+  const reloadEcosystem = useCallback(async () => {
+    const cfg = await reloadLocalEcosystem()
+    if (cfg?.market_mode === 'online') {
+      setEcoLoading(true)
+      try {
+        await reloadMarketIndex()
+      } finally {
+        setEcoLoading(false)
+      }
+    }
+  }, [reloadLocalEcosystem, reloadMarketIndex])
+
   useEffect(() => {
-    void reloadEcosystem()
-  }, [reloadEcosystem])
+    void reloadLocalEcosystem()
+  }, [reloadLocalEcosystem])
+
+  useEffect(() => {
+    if (activeTab === 'market' && settings?.market_mode === 'online') {
+      void reloadMarketIndex()
+    }
+  }, [activeTab, settings?.market_mode, reloadMarketIndex])
 
   const handleLoadIntoWorkbench = async (art: LocalArtifactDto) => {
     setEcoBusyKey(`edit-wb-${art.id}`)
@@ -221,7 +255,7 @@ export default function CustomizationPage() {
       setEcoActionOk(pt('ies.eco.upload_ok', { id: created.stable_id, status: created.approval_status }))
       setPluginFile(null)
       setPluginSha('')
-      await reloadEcosystem()
+      await reloadLocalEcosystem()
     } catch (err) {
       setEcoActionError(errorMessage(err))
     } finally {
@@ -401,6 +435,7 @@ export default function CustomizationPage() {
         items={[
           { id: 'mine', label: pt('ies.eco.tab_mine') },
           { id: 'market', label: pt('ies.eco.tab_market') },
+          ...(isAdmin === true ? [{ id: 'admin' as const, label: pt('ies.eco.tab_admin') }] : []),
         ]}
       />
 
@@ -415,7 +450,18 @@ export default function CustomizationPage() {
         </div>
       ) : null}
 
-      {activeTab === 'market' ? (
+      {activeTab === 'admin' && isAdmin === true ? (
+        <div style={{ marginTop: 'var(--ies-space-4)' }}>
+          <AdminEcosystemPage
+            settings={settings}
+            artifacts={localArtifacts}
+            loading={ecoLoading}
+            onReload={async () => {
+              await reloadLocalEcosystem()
+            }}
+          />
+        </div>
+      ) : activeTab === 'market' ? (
         <div className="ies-stack" style={{ marginTop: 'var(--ies-space-4)' }}>
           {settings?.market_mode === 'local' ? (
             <Alert variant="info" title={pt('ies.eco.local_mode_notice')} />
@@ -811,7 +857,7 @@ export default function CustomizationPage() {
             localDevices={localArtifacts.filter((a) => a.kind === 'device_model')}
             canSubmitToMarket={canSubmitToMarket}
             onImportedLocal={async () => {
-              await reloadEcosystem()
+              await reloadLocalEcosystem()
             }}
             onOpenSubmitMarket={() => {
               setSubmitSource('workbench')
