@@ -40,7 +40,7 @@ def list_contract_schemas() -> list[str]:
 def manual_docs_dir() -> Path | None:
     """Locate the published `manual/` directory if packaged or mounted."""
     candidates: list[Path] = []
-    if env_dir := os.environ.get("IESPLAN_MANUAL_DIR"):
+    if env_dir := os.environ.get("PIES_MANUAL_DIR"):
         candidates.append(Path(env_dir))
     if repo_root := os.environ.get("PIES_REPO_ROOT"):
         candidates.append(Path(repo_root) / "manual")

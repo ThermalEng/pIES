@@ -42,9 +42,9 @@ from iesplan.project.persistence import Project  # noqa: E402,F401
 from iesplan.tasks import persistence as tasks_persistence  # noqa: E402,F401
 from iesplan.tasks.persistence import Task  # noqa: E402,F401
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
-os.environ.setdefault("IESPLAN_STORAGE_BACKEND", "local")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
+os.environ.setdefault("PIES_STORAGE_BACKEND", "local")
 
 
 @pytest.fixture(scope="module")

@@ -10,9 +10,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-os.environ["IESPLAN_DB_URL"] = "sqlite+pysqlite://"
-os.environ["IESPLAN_QUEUE"] = "memory"
-os.environ.pop("IESPLAN_OFFICIAL_SUITE_DIR", None)
+os.environ["PIES_DB_URL"] = "sqlite+pysqlite://"
+os.environ["PIES_QUEUE"] = "memory"
+os.environ.pop("PIES_OFFICIAL_SUITE_DIR", None)
 
 
 

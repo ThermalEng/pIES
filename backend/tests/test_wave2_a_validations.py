@@ -12,7 +12,7 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import make_user  # noqa: E402

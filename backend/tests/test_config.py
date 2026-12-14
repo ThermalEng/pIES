@@ -3,7 +3,7 @@
 约定:
 - 非秘密应用运行参数的默认值只在 backend/deploy/pies.toml 维护；
   程序常量、Compose 环境变量与前端均不复制；
-- Settings 是唯一类型化入口：编排/秘密/角色走 IESPLAN_ 环境，
+- Settings 是唯一类型化入口：编排/秘密/角色走 PIES_ 环境，
   应用运行值只从部署文件装配（环境变量不得覆盖）；
 - 缺文件、非法 TOML、未知节/键、缺少必需项一律在构造时明确失败。
 """
@@ -19,32 +19,32 @@ from iesplan.config import (
     Settings,
 )
 
-#: compose 服务环境会注入 IESPLAN_* 变量(如 IESPLAN_DB_URL 指向 postgres),
+#: compose 服务环境会注入 PIES_* 变量(如 PIES_DB_URL 指向 postgres),
 #: 测试默认值前须先清除,保证默认值断言不受部署环境影响。
-_IESPLAN_ENV_PREFIX = "IESPLAN_"
+_PIES_ENV_PREFIX = "PIES_"
 
 
 @pytest.fixture(autouse=True)
 def _no_ambient_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """清除环境中的 IESPLAN_* 变量,保证测试环境的确定性。"""
+    """清除环境中的 PIES_* 变量,保证测试环境的确定性。"""
     import os
 
     for key in list(os.environ):
-        if key.startswith(_IESPLAN_ENV_PREFIX):
+        if key.startswith(_PIES_ENV_PREFIX):
             monkeypatch.delenv(key, raising=False)
 
 
 def test_defaults_from_deploy_file() -> None:
     """应用运行值与部署文件一致；编排/秘密默认值不变。"""
     s = Settings()
-    assert s.db_url == "postgresql+psycopg://iesplan:iesplan_dev_password@localhost:5432/iesplan"
+    assert s.db_url == "postgresql+psycopg://pies:pies_dev_password@localhost:5432/pies"
     assert s.data_dir == Path("/data")
     assert isinstance(s.data_dir, Path)
     assert s.secret_key == "dev-only-secret-change-me"
     assert s.app_url == "http://localhost:8080"
     assert not hasattr(s, "worker_type")
     assert s.session_ttl_minutes == 480
-    assert s.default_admin_password == "iesplan-admin-initial"
+    assert s.default_admin_password == "pies-admin-initial"
     assert s.debug is False
     # 部署文件唯一权威的值
     assert s.compute_slots == 2
@@ -72,14 +72,14 @@ def test_sqlalchemy_url_property() -> None:
 
 def test_env_override_only_for_env_layer(monkeypatch) -> None:
     """编排/秘密/角色仍走环境；应用运行值不受环境变量覆盖。"""
-    monkeypatch.setenv("IESPLAN_DB_URL", "postgresql+psycopg://u:p@db:5432/other")
-    monkeypatch.setenv("IESPLAN_DATA_DIR", "/tmp/ies-data")
-    monkeypatch.setenv("IESPLAN_DEBUG", "true")
-    monkeypatch.setenv("IESPLAN_JOB_RUNNER_URL", "http://job_runner:8090")
-    monkeypatch.setenv("IESPLAN_STAGE_ROOT", "/tmp/ies-stages")
-    monkeypatch.setenv("IESPLAN_EMBEDDED_SCHEDULER", "true")
-    monkeypatch.setenv("IESPLAN_COMPUTE_SLOTS", "8")
-    monkeypatch.setenv("IESPLAN_SOLVER_MAX_TIMEOUT_SECONDS", "60")
+    monkeypatch.setenv("PIES_DB_URL", "postgresql+psycopg://u:p@db:5432/other")
+    monkeypatch.setenv("PIES_DATA_DIR", "/tmp/ies-data")
+    monkeypatch.setenv("PIES_DEBUG", "true")
+    monkeypatch.setenv("PIES_JOB_RUNNER_URL", "http://job_runner:8090")
+    monkeypatch.setenv("PIES_STAGE_ROOT", "/tmp/ies-stages")
+    monkeypatch.setenv("PIES_EMBEDDED_SCHEDULER", "true")
+    monkeypatch.setenv("PIES_COMPUTE_SLOTS", "8")
+    monkeypatch.setenv("PIES_SOLVER_MAX_TIMEOUT_SECONDS", "60")
     s = Settings()
     assert s.db_url == "postgresql+psycopg://u:p@db:5432/other"
     assert s.data_dir == Path("/tmp/ies-data")
@@ -134,14 +134,14 @@ def test_deploy_file_override(tmp_path: Path) -> None:
 
 
 def test_deploy_file_env_path(monkeypatch, tmp_path: Path) -> None:
-    """IESPLAN_DEPLOY_CONFIG_FILE 指向挂载文件（仅路径可走环境）。"""
+    """PIES_DEPLOY_CONFIG_FILE 指向挂载文件（仅路径可走环境）。"""
     text = DEFAULT_DEPLOY_CONFIG_FILE.read_text(encoding="utf-8")
     override = tmp_path / "pies-env.toml"
     override.write_text(
         text.replace("compute_slots = 2", "compute_slots = 4"),
         encoding="utf-8",
     )
-    monkeypatch.setenv("IESPLAN_DEPLOY_CONFIG_FILE", str(override))
+    monkeypatch.setenv("PIES_DEPLOY_CONFIG_FILE", str(override))
     assert Settings().compute_slots == 4
 
 
@@ -179,7 +179,7 @@ def test_invalid_deploy_file_fails(tmp_path: Path) -> None:
 
 
 def test_unnamed_env_not_read(monkeypatch) -> None:
-    """无 IESPLAN_ 前缀的环境变量不影响配置。"""
+    """无 PIES_ 前缀的环境变量不影响配置。"""
     monkeypatch.setenv("DB_URL", "sqlite:///should-not-apply.db")
     monkeypatch.setenv("DEBUG", "true")
     s = Settings()

@@ -8,8 +8,8 @@
 import { chromium, type APIRequestContext, type BrowserContext } from '@playwright/test'
 import { APP_URL } from './fixtures/env'
 
-const ADMIN_INITIAL_PASSWORD = process.env.E2E_ADMIN_INITIAL_PASSWORD ?? 'iesplan-admin-initial'
-const ADMIN_NEW_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
+const ADMIN_INITIAL_PASSWORD = process.env.E2E_ADMIN_INITIAL_PASSWORD ?? 'pies-admin-initial'
+const ADMIN_NEW_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!'
 
 export default async function globalSetup(): Promise<void> {
   const browser = await chromium.launch()

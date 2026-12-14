@@ -21,7 +21,7 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    IESPLAN_OFFICIAL_SUITE_DIR=/app/official-suite
+    PIES_OFFICIAL_SUITE_DIR=/app/official-suite
 
 WORKDIR /app
 
@@ -37,7 +37,7 @@ RUN python -c "import tomllib; p=tomllib.load(open('pyproject.toml','rb')); open
     && pip install --upgrade pip \
     && pip install -r /tmp/pies-deps.txt
 COPY backend/iesplan ./iesplan
-# 统一部署配置默认值（可被挂载文件通过 IESPLAN_DEPLOY_CONFIG_FILE 覆盖）
+# 统一部署配置默认值（可被挂载文件通过 PIES_DEPLOY_CONFIG_FILE 覆盖）
 COPY backend/deploy ./deploy
 RUN pip install --no-deps .
 

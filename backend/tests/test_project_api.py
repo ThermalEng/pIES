@@ -18,7 +18,7 @@ from typing import Any
 
 # 单文件运行时的安全网: 固定 SQLite, 避免 iesplan.main 启动期误连部署 Postgres
 # (全量运行时 iesplan 已被其他测试模块先行导入, 本行不生效但无副作用)
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402

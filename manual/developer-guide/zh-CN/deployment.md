@@ -10,9 +10,9 @@ pIES 的构建、测试、格式化、数据库迁移验证及浏览器端到端
 
 控制面服务及临时容器执行策略共用同一份 TOML 部署配置文件（默认位于 `backend/deploy/pies.toml`，镜像内路径 `/app/deploy/pies.toml`），由组合根在启动时解析为不可变类型化配置：
 
-- **配置覆盖优先级**：代码显式传入 ＞ 环境变量 `IESPLAN_DEPLOY_CONFIG_FILE` 指向的挂载文件 ＞ 包内默认文件；应用运行参数不接受零散环境变量覆盖，避免配置多头维护。
+- **配置覆盖优先级**：代码显式传入 ＞ 环境变量 `PIES_DEPLOY_CONFIG_FILE` 指向的挂载文件 ＞ 包内默认文件；应用运行参数不接受零散环境变量覆盖，避免配置多头维护。
 - **默认值唯一源**：任务并发槽位、超时上限、求解与容器资源策略及新建表单默认初值（前端通过 `GET /api/deployment/defaults` 读取）仅在此文件维护。
-- **敏感信息与编排参数**：数据库凭证、`IESPLAN_SECRET_KEY` 等密钥与容器端口、网络编排仍由环境变量或部署平台注入，禁止提交到仓库默认配置。
+- **敏感信息与编排参数**：数据库凭证、`PIES_SECRET_KEY` 等密钥与容器端口、网络编排仍由环境变量或部署平台注入，禁止提交到仓库默认配置。
 
 ## Docker Compose 部署架构（`1.2.0`）
 
@@ -69,7 +69,7 @@ docker compose up -d --build
 
 生产环境上线前必须核对：
 
-1. 设置高强度且唯一的 `IESPLAN_SECRET_KEY`；
+1. 设置高强度且唯一的 `PIES_SECRET_KEY`；
 2. 注入随机初始管理员密码并在首次登录后修改；
 3. 替换默认数据库凭证，禁止开发默认密码进入生产；
 4. 在可信反向代理层启用 HTTPS，并限制数据库、Redis、对象存储、`job_runner` 及管理端口的外部访问；
@@ -80,7 +80,7 @@ docker compose up -d --build
 项目正式发布前，架构精简（如移除独立 `task_leases` 租约表与启动期数据库触发器）不建设两套数据模型并存或旧库自动改造兼容层：
 
 1. **开发库直接按当前 Schema 重建**：变更表结构后建议先 `docker compose down` 清理旧开发环境卷/库目录，再由单 `backend` 控制面实例冷启动完成建表、迁移与内置身份播种。
-2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.16.1`、`highspy-extras==1.16.1` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `IESPLAN_OFFICIAL_SUITE_DIR` 指向），首次冷启动通过标准导入流程安装 11 种官方基础设备，并经标准构建与断网自检流程安装四个核心计算插件。
+2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.16.1`、`highspy-extras==1.16.1` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `PIES_OFFICIAL_SUITE_DIR` 指向），首次冷启动通过标准导入流程安装 11 种官方基础设备，并经标准构建与断网自检流程安装四个核心计算插件。
 
    从只初始化过四个官方插件的版本升级时，现有成员会在首次启动后获得 11 种基础设备，并保留各自的插件启用状态。
 3. **可选独立公共市场与无状态投稿网关**：若需联网生态或自建团队市场，可单独部署静态市场目录（`market/`）及独立无状态投稿网关（`market_gateway/`）；随后由管理员在 `/admin/ecosystem` 切换 `market_mode = "online"`。

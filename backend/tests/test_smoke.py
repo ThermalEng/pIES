@@ -24,7 +24,7 @@ def test_app_starts_and_healthz_200(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert body["service"] == "iesplan"
+    assert body["service"] == "pies"
     assert body["version"] == __version__
     # 不依赖 DB: 本测试不触碰 /api/readyz
     assert "time" in body

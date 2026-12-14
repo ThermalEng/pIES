@@ -460,7 +460,7 @@ def test_readyz_reports_job_runner_health_and_never_fakes_ok(
         JobRunnerClient as RealJobRunnerClient,
     )
 
-    monkeypatch.setenv("IESPLAN_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PIES_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "job_runner_url", "http://job_runner:8090")
     monkeypatch.setattr(settings, "embedded_scheduler", False)

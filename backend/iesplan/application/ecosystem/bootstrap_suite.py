@@ -1,7 +1,7 @@
 """Cold-start offline official suite bootstrap & default member enablement.
 
 Loads official stage plugins and device models from an offline
-pre-built directory (`IESPLAN_OFFICIAL_SUITE_DIR`, default `/app/official-suite`
+pre-built directory (`PIES_OFFICIAL_SUITE_DIR`, default `/app/official-suite`
 in Docker) through the exact same ecosystem installation pipeline used by
 community artifacts (`upload_plugin_zip_case` / `import_device_model_case`).
 

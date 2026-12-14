@@ -18,7 +18,7 @@ import { createEngineer } from './setup/api'
 // ---------------------------------------------------------------------------
 
 test.describe('场景 7: 管理员', () => {
-  const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
+  const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!'
 
   for (const [path, tab] of [['/settings?tab=audit', '审计日志'], ['/custom?tab=admin', '源与审批']]) {
     test(`从书签登录后返回${tab}`, async ({ page }) => {
@@ -162,7 +162,7 @@ test.describe('场景 8: 帮助中心', () => {
 
 test.describe('场景 9: 帮助深链接', () => {
   test('浏览全部发布章节，管道符正文不阻塞导航和刷新', async ({ page }) => {
-    const session = await createSession(page, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!')
+    const session = await createSession(page, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!')
     await page.goto('/help')
     await expect(page.locator('.ies-help__title')).toBeVisible()
     // 使用真实发布目录，不注入或替换 Markdown；无需创建账号或项目。
@@ -371,7 +371,7 @@ test.describe('场景 11: 视口与键盘', () => {
       userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
     })
     const page: Page = await context.newPage()
-    const session = await createSession(page, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!')
+    const session = await createSession(page, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!')
 
     // 登录后项目列表在移动视口可见(顶部导航可点击)
     await expect(page.getByRole('navigation').first()).toBeVisible()

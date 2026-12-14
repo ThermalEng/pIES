@@ -169,7 +169,7 @@ function check(name, cond, detail = '') {
 
   const healthDto = {
     status: 'ok',
-    service: 'iesplan',
+    service: 'pies',
     version: '0.14.0',
     time: '2026-10-16T12:00:00Z',
     liveness: { ok: true, process: 'alive' },
@@ -280,7 +280,7 @@ function check(name, cond, detail = '') {
   check('API getPublicSettings 响应', pubRes.registration_enabled === true)
 
   // 失败传播断言: 登录 401 失败不应设置会话
-  storage.delete('iesplan.session')
+  storage.delete('pies.session')
   globalThis.fetch = async () => new Response(JSON.stringify({
     error: { code: 'AUTH-VAL-001', message_key: 'ies.diag.auth.invalid_credentials', severity: 'error', blocking: true },
   }), { status: 401, headers: { 'Content-Type': 'application/json' } })
@@ -295,7 +295,7 @@ function check(name, cond, detail = '') {
   check('登录失败不会设置会话标记', hasSession() === false)
 
   // 失败传播断言: 登出 500 失败不应清除会话
-  storage.set('iesplan.session', '1')
+  storage.set('pies.session', '1')
   globalThis.fetch = async () => new Response(JSON.stringify({
     error: { code: 'API-500-001', message_key: 'ies.error.internal', severity: 'error', blocking: true },
   }), { status: 500, headers: { 'Content-Type': 'application/json' } })
@@ -308,7 +308,7 @@ function check(name, cond, detail = '') {
   }
   check('登出失败原样透传 ApiError', logoutErr instanceof ApiError && logoutErr.status === 500)
   check('登出失败不应清除会话(保持原有错误与会话行为)', hasSession() === true)
-  storage.delete('iesplan.session')
+  storage.delete('pies.session')
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +362,7 @@ function check(name, cond, detail = '') {
     }
     if (method === 'GET' && text.endsWith('/api/admin/health')) {
       return new Response(JSON.stringify({
-        status: 'ok', service: 'iesplan', version: '0.14.0', time: '2026-10-16T12:00:00Z',
+        status: 'ok', service: 'pies', version: '0.14.0', time: '2026-10-16T12:00:00Z',
         liveness: { ok: true, process: 'alive' }, readiness: { db: true },
         metrics: { tasks_by_status: {}, projects_by_status: {}, users: 2 }, queue: {},
         storage: { capacity: {}, orphan_count: 0, object_count: 10, ok: true },

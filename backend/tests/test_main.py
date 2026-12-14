@@ -34,7 +34,7 @@ def test_healthz_returns_200(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert body["service"] == "iesplan"
+    assert body["service"] == "pies"
     assert body["version"] == __version__
 
 
@@ -153,7 +153,7 @@ def test_api_root_returns_meta(client: TestClient) -> None:
     resp = client.get("/api")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["name"] == "iesplan"
+    assert body["name"] == "pies"
     assert body["version"] == __version__
     assert body["docs"] == "/docs"
 
