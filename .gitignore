@@ -1,42 +1,47 @@
-# 运行时数据(数据库、对象存储、日志)
+# 运行时数据与本地构建产物
 data/
+/ci-artifacts/
+# 装配契约与官方套件随包发布的样例数据，不属于运行时 data/ 目录
+!backend/iesplan/assembly/samples/data/
+!backend/iesplan/assembly/samples/data/*.csv
+!market/artifacts/ies/**/data/
+!market/artifacts/ies/**/data/*.csv
+
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-.maestro/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
-# Node
+# uv（仅测试 agent 生成，项目不用 uv 管理依赖）
+uv.lock
+
+# Node / 前端构建产物
 node_modules/
 dist/
-# IDE
-.idea/
-.vscode/
-*.swp
-# 本地设置
-.claude/settings.local.json
 frontend/public/help/manifest.json
 frontend/public/skills/pies-mcp-workflow.zip
 frontend/tsconfig.tsbuildinfo
 
-# 工作痕迹(整体不入库,仅本机保留,不得强制加入跟踪)
+# IDE 与编辑器
+.idea/
+.vscode/
+*.swp
+
+# 本机工作痕迹、AI 工具目录与临时 worktree（整体不入库，仅本机保留）
 /docs/
 CLAUDE.md
 AGENTS.md
-
-# uv(仅测试 agent 生成, 项目不用 uv 管理依赖)
-uv.lock
-
-# 装配契约随包发布的样例数据，不属于运行时 data/ 目录
-!backend/iesplan/assembly/samples/data/
-!backend/iesplan/assembly/samples/data/*.csv
-!market/artifacts/ies/**/data/
-!market/artifacts/ies/**/data/*.csv
 /.claude/
+.claude/settings.local.json
+/.codex/
 /.opencode/
-
-/ci-artifacts/
+/.codegraph/
+/.maestro/
+/.muse/
+/.playwright-cli/
+/.worktrees/
+/worktrees/
