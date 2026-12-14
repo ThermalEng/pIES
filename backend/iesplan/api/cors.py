@@ -14,5 +14,5 @@ _DEFAULT_DEV_ORIGINS = (
 
 
 def cors_origin_list() -> list[str]:
-    raw = os.environ.get("IESPLAN_CORS_ORIGINS", "")
+    raw = os.environ.get("PIES_CORS_ORIGINS", "")
     return [origin.strip() for origin in raw.split(",") if origin.strip()] or list(_DEFAULT_DEV_ORIGINS)

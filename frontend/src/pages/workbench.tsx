@@ -103,7 +103,7 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
   // 键沿用任务页既有持久化键, 浏览器关闭后重开恢复同一选择。
   const [selectedTaskId, setSelectedTaskIdState] = useState<number | null>(() => {
     try {
-      const raw = window.localStorage.getItem(`iesplan.tasks.selected.${projectId}`)
+      const raw = window.localStorage.getItem(`pies.tasks.selected.${projectId}`)
       const v = raw ? Number(raw) : NaN
       return Number.isFinite(v) && v > 0 ? v : null
     } catch {
@@ -113,7 +113,7 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
   const setSelectedTaskId = useCallback((taskId: number | null) => {
     setSelectedTaskIdState(taskId)
     try {
-      const key = `iesplan.tasks.selected.${projectId}`
+      const key = `pies.tasks.selected.${projectId}`
       if (taskId) window.localStorage.setItem(key, String(taskId))
       else window.localStorage.removeItem(key)
     } catch {

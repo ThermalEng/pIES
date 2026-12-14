@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://iesplan.dev/schema/device-model/1.0.0",
+  "$id": "ies.device-model/1.0.0",
   "title": "ies.device-model",
   "description": "设备原型 YAML 1.0.0 机器可读 schema（1.9.0 自包含原型契约）。包含 device（含必填 category 与可选 tier/tags）、properties、interfaces、equations，以及可选 default asset_origin、predefined_interfaces、economics 与 extensions；已退役旧版模板 inputs。",
   "type": "object",

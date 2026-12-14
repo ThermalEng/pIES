@@ -10,9 +10,9 @@ Builds, tests, formatting, database migration checks, and browser end-to-end acc
 
 Control-plane services and ephemeral container execution policies share one TOML deployment configuration file (default `backend/deploy/pies.toml`, mounted at `/app/deploy/pies.toml` inside images), parsed by the composition root at startup into an immutable typed config:
 
-- **Override precedence**: Explicit code argument > mounted file at `IESPLAN_DEPLOY_CONFIG_FILE` > built-in package default; runtime parameters do not accept scattered per-field environment overrides to prevent split configuration maintenance.
+- **Override precedence**: Explicit code argument > mounted file at `PIES_DEPLOY_CONFIG_FILE` > built-in package default; runtime parameters do not accept scattered per-field environment overrides to prevent split configuration maintenance.
 - **Single source of defaults**: Task concurrency slots, timeout ceilings, solve and container resource policies, and new-form default values (fetched by the frontend via `GET /api/deployment/defaults`) live solely in this file.
-- **Secrets and orchestration**: Database credentials, secrets such as `IESPLAN_SECRET_KEY`, and container port/network wiring continue via environment variables or orchestrator injection and MUST NOT be committed in default repo configs.
+- **Secrets and orchestration**: Database credentials, secrets such as `PIES_SECRET_KEY`, and container port/network wiring continue via environment variables or orchestrator injection and MUST NOT be committed in default repo configs.
 
 ## Docker Compose Deployment Architecture (`1.2.0`)
 
@@ -69,7 +69,7 @@ Start container → Isolated execution → Natural exit / Cancel / Timeout → C
 
 Before going live in production, verify:
 
-1. Configure a strong, unique `IESPLAN_SECRET_KEY`;
+1. Configure a strong, unique `PIES_SECRET_KEY`;
 2. Inject a randomized initial admin password and rotate it on first sign-in;
 3. Replace all default database credentials so development passwords never enter production;
 4. Enable HTTPS at a trusted reverse proxy and restrict external access to Postgres, Redis, object storage, `job_runner`, and internal admin ports;
@@ -80,7 +80,7 @@ Before going live in production, verify:
 Prior to formal product release, architectural simplifications (such as removing standalone `task_leases` tables and startup database triggers) do not maintain dual schemas or legacy upgrade compatibility layers:
 
 1. **Rebuild development databases cleanly**: When schema models change before release, stop containers, clear obsolete development database volumes/directories, and let a single `backend` control-plane cold start initialize tables, migrations, and built-in identities cleanly.
-2. **Build the plugin base image and start the Docker Compose stack**: Run `docker compose up -d --build` directly from the repository root; the one-shot `plugin_base` service automatically builds `pies-plugin-base:latest` from `docker/Dockerfile.plugin-base` (pre-installed with `numpy`, `highspy==1.16.1`, `highspy-extras==1.16.1`, and `pyyaml`, with zero pIES private SDK or `iesplan` domain code and no preset runner `ENTRYPOINT`), while the `backend` image bundles the offline official suite at `/app/official-suite/` (`IESPLAN_OFFICIAL_SUITE_DIR`) and installs 11 official base device models through the standard import path on first startup. It also installs four core stage plugins through the standard build and offline self-test pipeline.
+2. **Build the plugin base image and start the Docker Compose stack**: Run `docker compose up -d --build` directly from the repository root; the one-shot `plugin_base` service automatically builds `pies-plugin-base:latest` from `docker/Dockerfile.plugin-base` (pre-installed with `numpy`, `highspy==1.16.1`, `highspy-extras==1.16.1`, and `pyyaml`, with zero pIES private SDK or `iesplan` domain code and no preset runner `ENTRYPOINT`), while the `backend` image bundles the offline official suite at `/app/official-suite/` (`PIES_OFFICIAL_SUITE_DIR`) and installs 11 official base device models through the standard import path on first startup. It also installs four core stage plugins through the standard build and offline self-test pipeline.
 
    When upgrading a deployment that initialized the four official plugins, the first startup enables the 11 base devices for existing members and preserves each member's plugin settings.
 3. **Optional standalone `market/` & `market_gateway/` services**: Deploy static `market/` assets and stateless `market_gateway/` independently when online browsing or submissions are needed, then set `market_mode = "online"` under `/admin/ecosystem`.
