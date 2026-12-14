@@ -254,37 +254,41 @@ export default function AdminUsersPage() {
                     <Badge label={roleLabel(u.role)} variant="neutral" size="sm" />
                   </TD>
                   <TD align="right" className="ies-col-nowrap">
-                    <div className="ies-table__actions">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={usersBusy}
-                        onClick={() => void handleToggleUserStatus(u)}
-                      >
-                        {u.status === 'disabled' ? t('ies.admin.enable_user') : t('ies.admin.disable_user')}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={usersBusy}
-                        onClick={() => {
-                          setResetTarget(u)
-                          setResetPassword('')
-                          setResetConfirm('')
-                          setResetError(null)
-                        }}
-                      >
-                        {t('ies.admin.reset_password')}
-                      </Button>
-                      <Button
-                        variant="danger-outline"
-                        size="sm"
-                        disabled={usersBusy}
-                        onClick={() => void handlePreviewDeleteUser(u)}
-                      >
-                        {t('ies.admin.delete_user')}
-                      </Button>
-                    </div>
+                    {u.role === 'admin' ? (
+                      <span className="ies-text-note">—</span>
+                    ) : (
+                      <div className="ies-table__actions">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={usersBusy}
+                          onClick={() => void handleToggleUserStatus(u)}
+                        >
+                          {u.status === 'disabled' ? t('ies.admin.enable_user') : t('ies.admin.disable_user')}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={usersBusy}
+                          onClick={() => {
+                            setResetTarget(u)
+                            setResetPassword('')
+                            setResetConfirm('')
+                            setResetError(null)
+                          }}
+                        >
+                          {t('ies.admin.reset_password')}
+                        </Button>
+                        <Button
+                          variant="danger-outline"
+                          size="sm"
+                          disabled={usersBusy}
+                          onClick={() => void handlePreviewDeleteUser(u)}
+                        >
+                          {t('ies.admin.delete_user')}
+                        </Button>
+                      </div>
+                    )}
                   </TD>
                 </TR>
               ))}
