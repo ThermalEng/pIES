@@ -18,11 +18,11 @@ Administrator accounts also include full engineer project-ownership capabilities
 
 - **Accounts** (**Accounts** in top navigation): View all accounts and deactivate, reactivate, reset passwords for, or delete non-built-in accounts. Resetting a password generates a one-time temporary password and revokes all active sessions for that user. Deleting an account permanently deletes all projects it owns (the confirmation dialog previews the affected project list; export backups beforehand).
 - **Settings** (**Settings** in top navigation): Toggle self-registration on the sign-in page, inspect object storage used space and object count, and inspect component health and current product version.
-- **Open Ecosystem** (**Open Ecosystem** in top navigation, `/admin/ecosystem`, admin-only):
+- **Sources & Approval** (**Extensions** → **Sources & Approval** tab, `/custom?tab=admin`; legacy `/admin/ecosystem` redirects here, admin-only):
   - Manage the **two orthogonal switches**: `market_mode` (`local` offline mode vs `online` public market mode) and `local_upload_requires_approval` (uniformly governing non-admin local `.device.yaml` / `.device.zip` / `.algorithm.zip` imports across both modes to prevent policy bypasses);
   - Configure single-source external URLs: `pip_index_url` (passed solely via `--index-url` during plugin builds when non-empty), `market_index_url` (pre-configured with the official market `https://thermaleng.github.io/pIES-Market/index.json`), and optional `submission_gateway_url` (pre-configured with the official gateway `https://pies-market-gateway-208262182430.asia-northeast1.run.app`; never contacted in `local` mode);
   - Review the pending approval queue (approve to trigger build/self-test, or reject with reason) and inspect, disable, or uninstall local catalog entries with best-effort plugin image cleanup (historical frozen snapshots and sealed evidence remain unaffected).
-- **Audit log** (**Audit log** in top navigation): Read-only cursor-paginated inspection of key system change audit events filtered by action or entity type/ID (inaccessible to standard engineers). *(Online backup/restore and storage reconciliation buttons are not exposed in the GUI; operators perform those procedures on the server side.)*
+- **Audit log** (**Settings** → **Audit Log** tab, `/settings?tab=audit`; legacy `/admin/audit` redirects here, admin-only): Read-only cursor-paginated inspection of key system change audit events filtered by action or entity type/ID (inaccessible to standard engineers). *(Online backup/restore and storage reconciliation buttons are not exposed in the GUI; operators perform those procedures on the server side.)*
 
 ### Version Upgrades and Ecosystem Troubleshooting
 
@@ -41,9 +41,9 @@ Administrator accounts also include full engineer project-ownership capabilities
        ```bash
        docker compose cp backend:/app/official-suite/ies.generator.highs_milp-1.3.1.algorithm.zip ./
        ```
-    3. Import the ZIP through the existing algorithm plugin local upload entry under **Models & Algorithms** (approving in `/admin/ecosystem` if `local_upload_requires_approval` is enabled), and wait for the build and offline self-test to pass.
+    3. Import the ZIP through the existing algorithm plugin local upload entry under **Extensions → My Creations / Drafts** (approving in **Extensions → Sources & Approval** if `local_upload_requires_approval` is enabled), and wait for the build and offline self-test to pass.
     4. Confirm member installation and enabled status, then re-select `ies.generator.highs_milp@1.3.1` in each project's **Calc Config**, save, and re-run computation.
-- **Plugin build or self-test failure (`build_failed`)**: Check diagnostics in the `/custom` local submissions table; contact your administrator to inspect `pip_index_url` or build container logs in `/admin/ecosystem`.
+- **Plugin build or self-test failure (`build_failed`)**: Check diagnostics in the `/custom` local submissions table; contact your administrator to inspect `pip_index_url` or build container logs under **Extensions → Sources & Approval**.
 - **Remote market load error**: Under `online` mode, unreachable `market_index_url` endpoints surface explicit errors with a retry button rather than masking failures as empty catalogs; already-installed local artifacts remain usable.
 
 ## Common Troubleshooting

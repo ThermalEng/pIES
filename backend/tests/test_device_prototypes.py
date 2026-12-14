@@ -362,6 +362,26 @@ def test_five_stage_device_validation_and_identity_mismatch(db: Session) -> None
     assert exc_info.value.code == "ECO-MARKET-IDENTITY-MISMATCH"
 
 
+def test_missing_price_paths_report_the_affected_fields() -> None:
+    raw = _custom_grid_dict(stable_id="acme.device.missing_paths")
+    tariffs = raw["economics"]["energy_tariffs"]
+    del tariffs["power_out"]["pricing"]["path"]
+    months = {str(i): {"path": "data/grid_price.csv"} for i in range(1, 13)}
+    del months["3"]["path"]
+    tariffs["aux_heat_out"]["pricing"] = {"kind": "monthly_daily", "months": months}
+    result = parse_device_model_v2(
+        raw,
+        bundled_files={
+            "data/grid_seed.csv": _device_data_csv(columns=[("sig_kw", "kW", [10.0] * 24)]),
+            "data/grid_price.csv": _price_csv(),
+        },
+    )
+    assert not result.ok
+    fields = {(d.location or {}).get("field") for d in result.diagnostics}
+    assert "economics.energy_tariffs.power_out.pricing.path" in fields
+    assert "economics.energy_tariffs.aux_heat_out.pricing.months.3.path" in fields
+
+
 def test_selected_device_data_column_reaches_stage_in_port_units(client: TestClient, db: Session) -> None:
     owner = make_user(db, "device_data_owner")
     hdrs = login_headers(client, owner)
@@ -760,6 +780,28 @@ def test_import_seed_requires_approved_ready_without_blocking_admin_download(
     assert b"# dataset_id: v190_seed_load" in download.content
 
 
+def test_manual_seed_import_preserves_file_resolution_before_clone(client: TestClient, db: Session) -> None:
+    admin = make_user(db, "seed_manual", role="admin")
+    headers = login_headers(client, admin)
+    pid = _create_project(client, headers, "Manual seed", resolution="15min")
+    artifact = ecosystem_app.import_device_model_case(
+        db, admin,
+        zip_bytes=_pack_custom_device_zip(stable_id="acme.device.manual"),
+        source_origin="offline_import",
+    )
+    for path in ("data/grid_seed.csv", "data/grid_price.csv"):
+        response = client.post(
+            f"/api/projects/{pid}/datasets/import-seed",
+            headers=headers,
+            json={"artifact_id": artifact["id"], "seed_path": path},
+        )
+        assert response.status_code == 201, response.text
+        version = response.json()["dataset_version"]
+        assert version["resolution"] == "1h"
+        assert version["quality_report"]["row_count"] == 24
+        assert version["provenance"]["conversion_note"] == f"seed:acme.device.manual@r1:{path}"
+
+
 def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     client: TestClient, db: Session
 ) -> None:
@@ -859,6 +901,24 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     assert len(notices) == 3  # ambient_signal + 2 energy_tariffs
     assert all(n["reason"] == "resolution_mismatch" for n in notices)
     assert all(n["csv_resolution"] == "15min" and n["project_resolution"] == "1h" for n in notices)
+    # Store the original series once, without silently resampling or binding them.
+    datasets_url = f"/api/projects/{pid}/datasets"
+    after = client.get(datasets_url, headers=hdrs).json()["datasets"]
+    added = {d["dataset"]["id"] for d in after} - {d["dataset"]["id"] for d in ds_list}
+    assert len(added) == 2
+    sources = set()
+    for dataset_id in added:
+        (version,) = client.get(f"{datasets_url}/{dataset_id}", headers=hdrs).json()["versions"]
+        assert version["resolution"] == "15min"
+        assert version["quality_report"]["row_count"] == 96
+        sources.add(version["provenance"]["conversion_note"])
+    assert sources == {f"seed:ies.device.custom_feeder_15m@r1:{n['path']}" for n in notices}
+    devices = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]["model"]["devices"]
+    unbound = next(d for d in devices if d["name"] == "feeder_b")
+    assert "ambient_signal" not in unbound.get("predefined_interfaces", {})
+    for port in ("power_out", "aux_heat_out"):
+        pricing = unbound["economics"]["energy_tariffs"][port]["pricing"]
+        assert "ref" not in pricing and "series_meta" not in pricing
 
     # Upgrade catalog artifact to revision 2 & uninstall from user -> draft feeder_a stays untouched
     zip_v2 = _pack_custom_device_zip(
