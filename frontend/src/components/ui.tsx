@@ -38,6 +38,7 @@ export type IconName =
   | 'warning'
   | 'info'
   | 'clock'
+  | 'lock'
   | 'stop'
   | 'question'
   | 'spinner'
@@ -75,6 +76,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="10" />
       <path d="M12 6v6l4 2" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </>
   ),
   stop: <rect x="5" y="5" width="14" height="14" rx="1" />,

@@ -2203,7 +2203,7 @@ function DeviceSidebar({
 
   return (
     <section className="mp-sidebar" aria-label={t('ies.modeling.edit_device')}>
-      <header className="mp-sidebar__head">
+      <header className="mp-sidebar__head" data-kind={device.kind}>
         <h3 className="mp-sidebar__title">{t('ies.modeling.edit_device')}</h3>
         <IconButton aria-label={t('ies.common.close')} onClick={onClose}>
           <Icon name="cross" size={14} />
@@ -2259,7 +2259,7 @@ function DeviceSidebar({
               className={`mp-kind-option ${device.kind === 'existing' ? 'mp-kind-option--active mp-kind-option--existing' : ''}`}
               onClick={() => switchKind('existing')}
             >
-              <Icon name="clock" size={13} />
+              <Icon name="lock" size={13} />
               {t('ies.modeling.kind_existing')}
             </button>
             <button
@@ -2273,6 +2273,15 @@ function DeviceSidebar({
               {t('ies.modeling.kind_new')}
             </button>
           </div>
+          <p className={`mp-kind-hint mp-kind-hint--${device.kind}`}>
+            {device.kind === 'existing'
+              ? locale === 'zh'
+                ? '既有设施 · 容量既定（不计新建投资，仅配置能源计价）'
+                : 'Existing asset · Fixed capacity (no CAPEX; energy tariffs only)'
+              : locale === 'zh'
+                ? '待建规划 · 参与选型（可配置建设费、维护费与规划上下限）'
+                : 'New build · Plannable (CAPEX, O&M & sizing bounds)'}
+          </p>
         </div>
       </div>
 
