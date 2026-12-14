@@ -429,7 +429,12 @@ export default function CustomizationPage() {
 
       {activeTab === 'admin' && isAdmin === true ? (
         <div style={{ marginTop: 'var(--ies-space-4)' }}>
-          <AdminEcosystemPage embedded onSettingsSaved={() => void reloadEcosystem()} />
+          <AdminEcosystemPage
+            settings={settings}
+            artifacts={localArtifacts}
+            loading={ecoLoading}
+            onReload={reloadEcosystem}
+          />
         </div>
       ) : activeTab === 'market' ? (
         <div className="ies-stack" style={{ marginTop: 'var(--ies-space-4)' }}>

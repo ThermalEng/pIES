@@ -41,9 +41,9 @@ Administrator accounts also include full engineer project-ownership capabilities
        ```bash
        docker compose cp backend:/app/official-suite/ies.generator.highs_milp-1.3.1.algorithm.zip ./
        ```
-    3. Import the ZIP through the existing algorithm plugin local upload entry under **Models & Algorithms** (approving in `/admin/ecosystem` if `local_upload_requires_approval` is enabled), and wait for the build and offline self-test to pass.
+    3. Import the ZIP through the existing algorithm plugin local upload entry under **Extensions → My Creations / Drafts** (approving in **Extensions → Sources & Approval** if `local_upload_requires_approval` is enabled), and wait for the build and offline self-test to pass.
     4. Confirm member installation and enabled status, then re-select `ies.generator.highs_milp@1.3.1` in each project's **Calc Config**, save, and re-run computation.
-- **Plugin build or self-test failure (`build_failed`)**: Check diagnostics in the `/custom` local submissions table; contact your administrator to inspect `pip_index_url` or build container logs in `/admin/ecosystem`.
+- **Plugin build or self-test failure (`build_failed`)**: Check diagnostics in the `/custom` local submissions table; contact your administrator to inspect `pip_index_url` or build container logs under **Extensions → Sources & Approval**.
 - **Remote market load error**: Under `online` mode, unreachable `market_index_url` endpoints surface explicit errors with a retry button rather than masking failures as empty catalogs; already-installed local artifacts remain usable.
 
 ## Common Troubleshooting
