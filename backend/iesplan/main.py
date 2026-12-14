@@ -27,7 +27,7 @@ from iesplan.core.errors import error_envelope as _error_envelope
 
 logger = logging.getLogger(__name__)
 
-APP_NAME = "iesplan"
+APP_NAME = "pies"
 
 # ---------------------------------------------------------------------------
 # 全局异常 → 标准错误信封(与 AppError.to_dict 同构; 构造器权威源在 core.errors)
@@ -157,7 +157,7 @@ def _build_health_router() -> APIRouter:
 def _setup_cors(app: FastAPI) -> None:
     """配置 CORS: 允许同域/本地开发来源携带凭据访问。
 
-    来源列表可用环境变量 IESPLAN_CORS_ORIGINS (逗号分隔) 覆盖。
+    来源列表可用环境变量 PIES_CORS_ORIGINS (逗号分隔) 覆盖。
     """
     from iesplan.api.cors import cors_origin_list
 

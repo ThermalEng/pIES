@@ -1,7 +1,7 @@
 """组合根调度接线与探针隔离行为测试(ADR-0016 五容器收敛)。
 
 覆盖:
-- backend lifespan 按 IESPLAN_EMBEDDED_SCHEDULER 启停 EmbeddedScheduler,
+- backend lifespan 按 PIES_EMBEDDED_SCHEDULER 启停 EmbeddedScheduler,
   并在退出时优雅关闭;
 - 业务模块队列模式收敛为 bootstrap 传入配置(tasks/queue 的 configure_queue_mode;
   默认行为不变);
@@ -26,7 +26,7 @@ from iesplan.main import create_app
 def test_lifespan_starts_and_stops_embedded_scheduler_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """IESPLAN_EMBEDDED_SCHEDULER=true 时 lifespan 经组合根启停调度器。"""
+    """PIES_EMBEDDED_SCHEDULER=true 时 lifespan 经组合根启停调度器。"""
     from iesplan import main as main_mod
     from iesplan.config import settings
 
@@ -61,7 +61,7 @@ def test_lifespan_starts_and_stops_embedded_scheduler_when_enabled(
 def test_lifespan_skips_embedded_scheduler_when_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """IESPLAN_EMBEDDED_SCHEDULER=false 时不启动后台调度器。"""
+    """PIES_EMBEDDED_SCHEDULER=false 时不启动后台调度器。"""
     from iesplan import main as main_mod
     from iesplan.config import settings
 

@@ -1,11 +1,11 @@
 """应用配置：环境层 + 部署文件层，单一类型化入口 ``Settings``。
 
-- 环境层（``IESPLAN_`` 前缀环境变量）：配置文件路径、秘密、容器编排
+- 环境层（``PIES_`` 前缀环境变量）：配置文件路径、秘密、容器编排
   信息（数据库/缓存/对象目录/对外地址/进程角色/认证/调试开关）。
 - 部署文件层（TOML，唯一权威）：API 与各 Worker 的非秘密应用运行参数
   （并发槽、会话空闲期限、求解策略上限、计算表单初值）。
   默认值只在 ``backend/deploy/pies.toml`` 维护，程序内不复制第二份；
-  部署者以挂载文件覆盖（``IESPLAN_DEPLOY_CONFIG_FILE`` 指向挂载路径）。
+  部署者以挂载文件覆盖（``PIES_DEPLOY_CONFIG_FILE`` 指向挂载路径）。
 
 缺文件、非法 TOML、未知节/键或缺少必需项一律在 ``Settings()`` 构造
 （各进程启动入口）明确失败，不回退另一套默认值。文件只在该边界解析
@@ -25,11 +25,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
 
-#: 默认签名密钥(仅限开发环境; 生产必须通过 IESPLAN_SECRET_KEY 覆盖, 见 README)
+#: 默认签名密钥(仅限开发环境; 生产必须通过 PIES_SECRET_KEY 覆盖, 见 README)
 DEFAULT_DEV_SECRET_KEY = "dev-only-secret-change-me"
 
 #: 部署配置文件路径环境变量(未设置时使用包内默认文件)。
-DEPLOY_CONFIG_ENV_VAR = "IESPLAN_DEPLOY_CONFIG_FILE"
+DEPLOY_CONFIG_ENV_VAR = "PIES_DEPLOY_CONFIG_FILE"
 
 #: 包内默认部署配置文件(仓库 backend/deploy/pies.toml，镜像 /app/deploy/pies.toml)。
 DEFAULT_DEPLOY_CONFIG_FILE = Path(__file__).resolve().parent.parent / "deploy" / "pies.toml"
@@ -94,23 +94,23 @@ def _read_deploy_file(path: Path) -> _DeployConfig:
 class Settings(BaseSettings):
     """全局配置模型（唯一类型化入口；应用运行值来自部署文件）。"""
 
-    model_config = SettingsConfigDict(env_prefix="IESPLAN_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="PIES_", extra="ignore")
 
     # --- 环境层：编排 / 秘密 / 进程角色（可由部署环境提供）---
     #: 数据库连接串(SQLAlchemy URL, psycopg 驱动)
-    db_url: str = "postgresql+psycopg://iesplan:iesplan_dev_password@localhost:5432/iesplan"
+    db_url: str = "postgresql+psycopg://pies:pies_dev_password@localhost:5432/pies"
     #: 对象存储根目录(对象落盘位置)
     data_dir: Path = Path("/data")
-    #: 签名密钥(会话令牌、下载授权 HMAC 等; 生产必须通过 IESPLAN_SECRET_KEY
+    #: 签名密钥(会话令牌、下载授权 HMAC 等; 生产必须通过 PIES_SECRET_KEY
     #: 覆盖, 默认值仅限开发环境 —— 启动校验见下方 model_validator(C-04))
     secret_key: str = DEFAULT_DEV_SECRET_KEY
     #: 对外服务地址(用于生成链接)
     app_url: str = "http://localhost:8080"
     #: 首启种子管理员初始密码(仅首次种子使用, 首登后强制改密)
-    default_admin_password: str = "iesplan-admin-initial"
+    default_admin_password: str = "pies-admin-initial"
     #: 外部认证提供方: disabled(内置账号) | oidc(OpenID Connect 单点登录)
     auth_provider: str = "disabled"
-    #: OIDC 提供方配置(仅 auth_provider=oidc 时生效, 经 IESPLAN_ 前缀环境变量覆盖)
+    #: OIDC 提供方配置(仅 auth_provider=oidc 时生效, 经 PIES_ 前缀环境变量覆盖)
     oidc_discovery_url: str = ""
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
@@ -192,12 +192,12 @@ class Settings(BaseSettings):
     def _warn_on_default_secret_key(self) -> Settings:
         """启动校验(C-04): 签名密钥仍为默认开发值时记录 warning 日志。
 
-        不阻断开发环境启动; 生产部署必须通过 IESPLAN_SECRET_KEY 覆盖,
+        不阻断开发环境启动; 生产部署必须通过 PIES_SECRET_KEY 覆盖,
         否则 OIDC state 等签名可被伪造(详见 README 安全部署说明)。
         """
         if self.secret_key == DEFAULT_DEV_SECRET_KEY:
             logger.warning(
-                "IESPLAN_SECRET_KEY 仍为默认开发值(%r), 生产环境必须设置强随机密钥, "
+                "PIES_SECRET_KEY 仍为默认开发值(%r), 生产环境必须设置强随机密钥, "
                 "否则 OIDC state 等签名可被伪造",
                 DEFAULT_DEV_SECRET_KEY,
             )

@@ -13,13 +13,13 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: ${IESPLAN_DB_NAME:-iesplan}
-      POSTGRES_USER: ${IESPLAN_DB_USER:-iesplan}
-      POSTGRES_PASSWORD: ${IESPLAN_DB_PASSWORD:-iesplan_dev_password}
+      POSTGRES_DB: ${PIES_DB_NAME:-pies}
+      POSTGRES_USER: ${PIES_DB_USER:-pies}
+      POSTGRES_PASSWORD: ${PIES_DB_PASSWORD:-pies_dev_password}
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${IESPLAN_DB_USER:-iesplan} -d ${IESPLAN_DB_NAME:-iesplan}"]
+      test: ["CMD-SHELL", "pg_isready -U ${PIES_DB_USER:-pies} -d ${PIES_DB_NAME:-pies}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -74,15 +74,15 @@ services:
     # PostgreSQL initialization additionally takes a transaction advisory lock.
     command: uvicorn iesplan.main:app --host 0.0.0.0 --port 8000 --workers 1
     environment:
-      IESPLAN_DB_URL: postgresql+psycopg://${IESPLAN_DB_USER:-iesplan}:${IESPLAN_DB_PASSWORD:-iesplan_dev_password}@postgres:5432/${IESPLAN_DB_NAME:-iesplan}
-      IESPLAN_REDIS_URL: redis://redis:6379/0
-      IESPLAN_DATA_DIR: /data
-      IESPLAN_SECRET_KEY: ${IESPLAN_SECRET_KEY:-dev-only-secret-change-me}
-      IESPLAN_APP_URL: http://localhost:8080
-      IESPLAN_JOB_RUNNER_URL: http://job_runner:8090
-      IESPLAN_STAGE_ROOT: /data/stages
-      IESPLAN_OFFICIAL_SUITE_DIR: /app/official-suite
-      IESPLAN_EMBEDDED_SCHEDULER: "true"
+      PIES_DB_URL: postgresql+psycopg://${PIES_DB_USER:-pies}:${PIES_DB_PASSWORD:-pies_dev_password}@postgres:5432/${PIES_DB_NAME:-pies}
+      PIES_REDIS_URL: redis://redis:6379/0
+      PIES_DATA_DIR: /data
+      PIES_SECRET_KEY: ${PIES_SECRET_KEY:-dev-only-secret-change-me}
+      PIES_APP_URL: http://localhost:8080
+      PIES_JOB_RUNNER_URL: http://job_runner:8090
+      PIES_STAGE_ROOT: /data/stages
+      PIES_OFFICIAL_SUITE_DIR: /app/official-suite
+      PIES_EMBEDDED_SCHEDULER: "true"
     volumes:
       - ./data:/data
     # RR-P2-13: 应用就绪探针(数据库 + 存储 + 建模注册表 + job_runner 均可用才算 ready)
@@ -106,7 +106,7 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
     ports:
-      - "${IESPLAN_PORT:-8080}:80"
+      - "${PIES_PORT:-8080}:80"
     # RR-P2-13: nginx 静态站点健康检查。busybox wget 不支持 -4 且 localhost
     # 在 alpine 中优先解析 ::1(nginx 只监听 IPv4), 故用 127.0.0.1 直连。
     healthcheck:
@@ -129,7 +129,7 @@ services:
     environment:
       E2E_APP_URL: http://web:80
       # setup 全局首登改密后的管理员新密码(与 tests/e2e/global-setup.ts 一致)
-      E2E_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:-Iesplan-Admin-2026!}
+      E2E_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:-Pies-Admin-2026!}
       E2E_RUN_ID: ${E2E_RUN_ID:-}
     volumes:
       - ./frontend/tests/e2e/test-results:/app/e2e/test-results

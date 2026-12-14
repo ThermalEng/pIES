@@ -59,8 +59,8 @@ from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.tasks.persistence import CalcSnapshot, Task
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 
 @pytest.fixture(scope="module")

@@ -16,7 +16,7 @@ import { cloneAndConfigureDevices } from './setup/devices'
 import { APP_URL as APP } from './fixtures/env'
 import { scaffoldProject } from './financial-scaffold'
 
-const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!'
 
 const EVALUATION = {
   evaluation_years: 1,

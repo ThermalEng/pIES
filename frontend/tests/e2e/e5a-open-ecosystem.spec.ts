@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
 
-const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
+const ADMIN_PASS = process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!'
 
 function crc32(buf: Buffer): number {
   let crc = 0xffffffff

@@ -86,7 +86,7 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
     // 预置清晰无重叠画布布局（拓扑语义仍在服务端草稿，坐标独立于 localStorage）
     await page.evaluate((projectId) => {
       localStorage.setItem(
-        `iesplan.model.layout.${projectId}`,
+        `pies.model.layout.${projectId}`,
         JSON.stringify({
           grid1: { x: 60, y: 140 },
           load1: { x: 420, y: 40 },

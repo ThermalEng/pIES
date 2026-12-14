@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 from types import SimpleNamespace  # noqa: E402
 

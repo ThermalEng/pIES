@@ -598,7 +598,7 @@ def _build_package_zip(
             "format_version": PACKAGE_FORMAT_VERSION,
             "package_type": "project",
             "generated_at": datetime.now(UTC).isoformat(),
-            "exporter": "iesplan",
+            "exporter": "pies",
             "exporter_version": __version__,
             "project": {k: v for k, v in project_meta.items() if k != "id"},
             "files": files_meta,

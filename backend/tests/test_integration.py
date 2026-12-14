@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 # 单文件运行时的安全网: 固定 SQLite, 避免 iesplan.main 启动期误连部署 Postgres
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from device_testkit import seed_official_devices

@@ -1,6 +1,6 @@
 """PostgreSQL 上的任务 HTTP 重试、冻结输入复用和尝试历史。
 
-设置 IESPLAN_TEST_PG_URL 启用。每个用例经独立 schema 建表，测试结束删除该 schema。
+设置 PIES_TEST_PG_URL 启用。每个用例经独立 schema 建表，测试结束删除该 schema。
 """
 
 from __future__ import annotations

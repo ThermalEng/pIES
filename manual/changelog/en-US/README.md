@@ -15,6 +15,18 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.9.0` — Self-Contained Device Prototype Contract, Copy-on-Drop Nodes & Tiered Device Library Management
 
+### 2026-12-14 — Runtime identifiers unified as pIES
+
+- **When completed**: 2026-12-14, during `1.9.0` product acceptance and polish.
+- **What changed**:
+  - The environment variable prefix `IESPLAN_` is now `PIES_` (e.g. `PIES_SECRET_KEY`, `PIES_DB_URL`, `PIES_DEFAULT_ADMIN_PASSWORD`) across backend settings, the Dockerfile, `docker-compose.yml`, the READMEs, and deployment docs.
+  - Defaults renamed: seeded admin initial password `pies-admin-initial`; database name/user/dev password `pies` / `pies` / `pies_dev_password`; E2E default admin post-rotation password `Pies-Admin-2026!`.
+  - Externally visible names unified: service name `pies` in `/api/readyz` and the root endpoint, `pies_` prefix for dataset CSV template filenames, `pies` as project package `exporter`, `ies.device-model/1.0.0` as the device model schema `$id`, `pies.` prefix for frontend local storage keys, and `pies-frontend` as the frontend package name.
+  - The Python package and directory `iesplan` are unchanged (internal implementation identifier only).
+- **What problem it solved**: Removed leftover `iesplan` branding from login passwords, environment variables, API responses, and browser storage.
+- **Upgrade notes**: Existing deployments must rename environment variables to the `PIES_` prefix; the default database name/user changed, so existing deployments must set `PIES_DB_*` explicitly or migrate the database; browser-local preferences (language, theme, session marker) reset, so sign in again once.
+- **Release status**: `1.9.0` remains in product acceptance and polish.
+
 ### 2026-12-14 — Cross-Resolution Prototype Seed Import & Filtering, On-Demand Market Index Fetch
 
 - **When completed**: 2026-12-14, during `1.9.0` product acceptance and polish.

@@ -22,7 +22,7 @@ export type Locale = 'zh' | 'en'
 export type MessageKey = string
 
 /** 语言偏好存储键。 */
-const LOCALE_STORAGE_KEY = 'iesplan.locale'
+const LOCALE_STORAGE_KEY = 'pies.locale'
 
 /** 消息表注册表:语言 -> 键表。 */
 const MESSAGES: Record<Locale, Record<string, string>> = {

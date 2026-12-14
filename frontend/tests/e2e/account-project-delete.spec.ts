@@ -25,7 +25,7 @@ test('项目普通确认删除与管理员预览后删除账号', async ({ brows
 
   const admin = await browser.newContext()
   const adminPage = await admin.newPage()
-  await loginViaUI(adminPage, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!')
+  await loginViaUI(adminPage, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!')
   await adminPage.getByRole('link', { name: '账号管理' }).click()
   await adminPage.getByRole('row').filter({ hasText: username })
     .getByRole('button', { name: '删除账号', exact: true }).click()

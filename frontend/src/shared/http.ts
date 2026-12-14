@@ -5,7 +5,7 @@ import type { ApiErrorBody } from '../types'
 const API_BASE = '/api'
 
 /** 会话标记(登录成功写入;HttpOnly Cookie 无法被 JS 读取,仅作前端路由守卫的 best-effort)。 */
-const SESSION_KEY = 'iesplan.session'
+const SESSION_KEY = 'pies.session'
 
 /**
  * 查询参数(undefined/null/空串自动剔除)。

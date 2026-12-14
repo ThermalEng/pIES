@@ -150,7 +150,7 @@ docker compose up -d --build
 
 ### 2. 登录与体验内置园区算例
 
-- 默认种子管理员账号为 `admin`，初始密码由环境变量 `IESPLAN_DEFAULT_ADMIN_PASSWORD` 指定（首次登录强制要求修改密码）。
+- 默认种子管理员账号为 `admin`，初始密码由环境变量 `PIES_DEFAULT_ADMIN_PASSWORD` 指定（首次登录强制要求修改密码）。
 - 建议使用普通规划账号创建项目，依次体验：**拖拽搭建多能拓扑 → 生成内置 8760h 样例数据 → 引用财务画像并绑定成本/电价 → 运行全项目校验 → 提交 HiGHS 规划任务 → 查看封存结果与导出双语 Excel**。
 
 ### 3. 运行测试与架构门禁（均在 Docker 内）
@@ -165,7 +165,7 @@ docker build --target build -f frontend/Dockerfile -t pies-fe-check . && \
 ```
 
 > [!CAUTION]
-> **生产安全提示**：上线前必须更换默认管理员密码、数据库凭证与 `IESPLAN_SECRET_KEY`，并在反向代理层配置 HTTPS。完整配置项与临时计算容器隔离参数见 [部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
+> **生产安全提示**：上线前必须更换默认管理员密码、数据库凭证与 `PIES_SECRET_KEY`，并在反向代理层配置 HTTPS。完整配置项与临时计算容器隔离参数见 [部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
 
 ---
 

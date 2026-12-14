@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { readBrowserPreference, writeBrowserPreference } from './browserPreferences'
 
 type Theme = 'light' | 'dark'
-const STORAGE_KEY = 'iesplan.theme'
+const STORAGE_KEY = 'pies.theme'
 
 function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme

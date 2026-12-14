@@ -5,9 +5,9 @@
 ``job_runner`` 客户端及可选嵌入式调度器, 输出完整 ``ApplicationContext``
 或明确启动失败。
 
-- ``assemble_api``: 装配数据库、对象存储、计算插件目录及 (配置 ``IESPLAN_JOB_RUNNER_URL`` 时)
+- ``assemble_api``: 装配数据库、对象存储、计算插件目录及 (配置 ``PIES_JOB_RUNNER_URL`` 时)
   ``JobRunnerClient`` 与 ``ContainerStageRunner``;
-- ``assemble_embedded_scheduler``: 在 ``IESPLAN_EMBEDDED_SCHEDULER=true`` 时
+- ``assemble_embedded_scheduler``: 在 ``PIES_EMBEDDED_SCHEDULER=true`` 时
   为 ``backend`` lifespan 装配隔离有界计算/IO/构建执行池。
 
 失败语义: 任一必需依赖装配失败即抛异常(启动失败), 不发布半初始化
@@ -64,9 +64,9 @@ class ApplicationContext:
     algorithm_registry: Any | None = None
     #: 临时计算容器执行策略(来自 pies.toml)
     container_stage_policy: Any | None = None
-    #: job_runner 代理客户端(仅配置 IESPLAN_JOB_RUNNER_URL 时装配)
+    #: job_runner 代理客户端(仅配置 PIES_JOB_RUNNER_URL 时装配)
     job_runner_client: Any | None = None
-    #: 6 步临时容器阶段执行器(仅配置 IESPLAN_JOB_RUNNER_URL 时装配)
+    #: 6 步临时容器阶段执行器(仅配置 PIES_JOB_RUNNER_URL 时装配)
     stage_runner: Any | None = None
 
     def compute_execution_plane(self) -> Any | None:
@@ -306,7 +306,7 @@ def assemble_embedded_scheduler(
     compute: Any = None,
     poll_interval: float = 0.5,
 ) -> Any:
-    """装配嵌入式后台调度器(仅在 IESPLAN_EMBEDDED_SCHEDULER=true 时由 lifespan 启停)。
+    """装配嵌入式后台调度器(仅在 PIES_EMBEDDED_SCHEDULER=true 时由 lifespan 启停)。
 
     计算、IO 与插件构建各自使用独立有界执行池，分别受 pies.toml 中
     compute_slots / io_slots / build_slots 控制，与 HTTP 请求线程完全隔离。
@@ -318,7 +318,7 @@ def assemble_embedded_scheduler(
     if resolved_compute is None and settings.job_runner_url.strip():
         raise RuntimeError(
             "EmbeddedScheduler requires a complete compute execution plane when "
-            "IESPLAN_JOB_RUNNER_URL is configured"
+            "PIES_JOB_RUNNER_URL is configured"
         )
     return EmbeddedScheduler(
         session_factory=context.session_factory,

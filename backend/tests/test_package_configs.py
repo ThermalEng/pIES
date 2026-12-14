@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 # 单文件运行时的安全网: 固定 SQLite, 避免误连部署 Postgres
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402

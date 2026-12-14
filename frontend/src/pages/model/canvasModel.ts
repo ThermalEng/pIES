@@ -268,7 +268,7 @@ export function connectionFromDraft(
   }
 }
 
-const LAYOUT_KEY_PREFIX = 'iesplan.model.layout.'
+const LAYOUT_KEY_PREFIX = 'pies.model.layout.'
 
 export function layoutStorageKey(projectId: number): string {
   return `${LAYOUT_KEY_PREFIX}${projectId}`

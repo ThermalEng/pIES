@@ -1,7 +1,7 @@
 """计算 Worker 真实链端到端(B4)：API 提交闸门 → 领取 → 真实执行 → 证据封存。
 
 - 数据库: SQLite :memory:(StaticPool 共享连接);
-- 队列: IESPLAN_QUEUE=memory 内存后端;
+- 队列: PIES_QUEUE=memory 内存后端;
 - 执行: 组合根真实装配(assemble_compute_worker: 生成器/执行器/适配器
   目录 + Settings 派生策略 + 通用运行时) + 镜像内 HiGHS 适配 executable。
 提交走任务 API 真实闸门(装配校验/冻结/引用解析)，不手造快照行。
@@ -17,8 +17,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from assembly_fixture import declare_compute_device  # noqa: E402

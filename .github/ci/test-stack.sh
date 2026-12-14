@@ -6,7 +6,7 @@ work=$(mktemp -d)
 export CI_TEST_DATA_DIR="$work/data"
 export COMPOSE_PROJECT_NAME="pies-test-${work##*.}"
 COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME,,}
-export IESPLAN_PORT=127.0.0.1:0
+export PIES_PORT=127.0.0.1:0
 compose=(docker compose -f docker-compose.yml -f .github/ci/docker-compose.yml --profile e2e)
 cleanup() {
   if (( $? )); then "${compose[@]}" logs --no-color --tail=150 || true; fi

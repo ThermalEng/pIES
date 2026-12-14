@@ -7,7 +7,7 @@
 - H-05: viewer 取消任务 403;
 - H-07: ZIP Bomb 拒绝(PKG-SIZE-001)。
 
-运行方式: SQLite :memory:(StaticPool 共享连接) + IESPLAN_QUEUE=memory,
+运行方式: SQLite :memory:(StaticPool 共享连接) + PIES_QUEUE=memory,
 create_app() 挂载全部业务路由, dependency_overrides 替换 get_request_db。
 """
 
@@ -16,8 +16,8 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from auth_helpers import make_user  # noqa: E402

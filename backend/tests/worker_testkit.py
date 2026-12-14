@@ -1,7 +1,7 @@
 """Worker 测试共用工具: 迷你环境构建(用户/项目/版本/快照/数据集/任务/队列)。
 
 供 worker 系测试复用:
-- SQLite :memory:(StaticPool 共享连接) + IESPLAN_QUEUE=memory 内存队列;
+- SQLite :memory:(StaticPool 共享连接) + PIES_QUEUE=memory 内存队列;
 - 迷你数据集: 4 行 1h CSV(电负荷 1 kW 峰谷电价), 仅作快照绑定存在性之用,
   Worker 不解释其字段与时间轴;
 - 迷你方案: 电网 + 电池(与项目内容同构的最小设备清单)。
@@ -14,8 +14,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 from sqlalchemy.orm import Session  # noqa: E402
 

@@ -150,7 +150,7 @@ Once healthy (verify via `curl http://localhost:8080/api/readyz`):
 
 ### 2. Sign In and Explore the Built-In Benchmark
 
-- Default seeded admin username is `admin`, with initial password configured via `IESPLAN_DEFAULT_ADMIN_PASSWORD` (mandatory password rotation on first login).
+- Default seeded admin username is `admin`, with initial password configured via `PIES_DEFAULT_ADMIN_PASSWORD` (mandatory password rotation on first login).
 - Create an engineer account and walk through: **Drag & drop multi-energy topology → Generate built-in 8760h sample data → Bind FinanceProfile & tariffs → Run validation precheck → Submit HiGHS optimization → Inspect sealed financials & export bilingual Excel reports**.
 
 ### 3. Run Architecture Gates & Tests (Inside Docker)
@@ -165,7 +165,7 @@ docker build --target build -f frontend/Dockerfile -t pies-fe-check . && \
 ```
 
 > [!CAUTION]
-> **Production Security Notice**: Rotate the default admin password, database credentials, and `IESPLAN_SECRET_KEY` before external exposure, and terminate TLS/HTTPS at a reverse proxy. See the [Deployment & Operations Guide](manual/developer-guide/en-US/deployment.md) for full configuration and ephemeral compute container isolation parameters.
+> **Production Security Notice**: Rotate the default admin password, database credentials, and `PIES_SECRET_KEY` before external exposure, and terminate TLS/HTTPS at a reverse proxy. See the [Deployment & Operations Guide](manual/developer-guide/en-US/deployment.md) for full configuration and ephemeral compute container isolation parameters.
 
 ---
 

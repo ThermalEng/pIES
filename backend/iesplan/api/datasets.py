@@ -156,7 +156,7 @@ def download_template(
     if resolution not in RESOLUTIONS:
         raise http_error(400, "API-REQ-001", "ies.error.invalid_resolution", resolution=resolution)
     content = dataset_ops.get_template(resolution, kind)
-    headers = {"Content-Disposition": f'attachment; filename="iesplan_{kind}_template_{resolution}.csv"'}
+    headers = {"Content-Disposition": f'attachment; filename="pies_{kind}_template_{resolution}.csv"'}
     return Response(content=content, media_type="text/csv; charset=utf-8", headers=headers)
 
 
