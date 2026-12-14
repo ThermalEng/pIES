@@ -205,13 +205,27 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Build backend test image and run official suite shard in Docker
+
+      - name: Set up Docker Buildx for dependency cache
+        uses: docker/setup-buildx-action@v3
+      - name: Expose GitHub Actions cache runtime
+        uses: crazy-max/ghaction-github-runtime@v4
+      - name: Build backend test image (read-only remote cache)
+        run: |
+          docker compose -f docker-compose.yml \
+            -f .github/ci/docker-compose-cache-read.yml build backend
+
+      - name: Run official suite shard in Docker
         env:
           SHARD_INDEX: ${{ matrix.shard.lane }}
           TEST_FILES: ${{ matrix.shard.tests }}
         run: |
           read -r -a tests <<< "$TEST_FILES"
-          bash .github/ci/test-plugins.sh "${tests[@]}"
+          BACKEND_TEST_IMAGE=pies-backend:latest bash .github/ci/test-plugins.sh "${tests[@]}"
+
+      - name: Remove test containers and images
+        if: always()
+        run: docker compose down --remove-orphans --rmi local
 
   market_tests:
     name: Market Tests (Docker)
