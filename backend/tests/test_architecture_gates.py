@@ -1250,9 +1250,9 @@ def _assert_compose_topology(services: dict[str, dict[str, object]]) -> None:
     assert sock_services == ["job_runner"], f"docker.sock 只能挂载于 job_runner, 实际: {sock_services}"
 
     backend_env = services["backend"]["environment"]  # type: ignore[index]
-    assert backend_env.get("IESPLAN_JOB_RUNNER_URL") == "http://job_runner:8090"
-    assert backend_env.get("IESPLAN_STAGE_ROOT") == "/data/stages"
-    assert backend_env.get("IESPLAN_EMBEDDED_SCHEDULER") == "true"
+    assert backend_env.get("PIES_JOB_RUNNER_URL") == "http://job_runner:8090"
+    assert backend_env.get("PIES_STAGE_ROOT") == "/data/stages"
+    assert backend_env.get("PIES_EMBEDDED_SCHEDULER") == "true"
     assert "./data:/data" in services["backend"]["volumes"]  # type: ignore[operator]
     assert "./data:/data" in services["job_runner"]["volumes"]  # type: ignore[operator]
 
@@ -1308,9 +1308,9 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     environment:
-      IESPLAN_JOB_RUNNER_URL: http://job_runner:8090
-      IESPLAN_STAGE_ROOT: /data/stages
-      IESPLAN_EMBEDDED_SCHEDULER: "true"
+      PIES_JOB_RUNNER_URL: http://job_runner:8090
+      PIES_STAGE_ROOT: /data/stages
+      PIES_EMBEDDED_SCHEDULER: "true"
     volumes:
       - ./data:/data
     restart: unless-stopped

@@ -6,7 +6,7 @@
 差异预览 → 逐时分页查询 → 检查任务创建。
 
 - 数据库: SQLite :memory:(models 全部表 create_all, StaticPool 共享连接);
-- 队列: IESPLAN_QUEUE=memory 强制内存后端(单进程, 无外部 Redis 依赖);
+- 队列: PIES_QUEUE=memory 强制内存后端(单进程, 无外部 Redis 依赖);
 - 应用: create_app() + include_router(projects/tasks/results),
   dependency_overrides 替换 get_request_db;
 - 对象存储: settings.data_dir 指向 pytest tmp_path, 证据/逐时对象真实落盘;
@@ -24,8 +24,8 @@ from typing import Any
 from uuid import uuid4
 
 # 单文件运行时的安全网: 固定 SQLite + 内存队列, 避免误连部署 Postgres/Redis
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402

@@ -16,8 +16,8 @@ import os
 from decimal import Decimal
 from types import SimpleNamespace
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 from collections.abc import Iterator  # noqa: E402
 from pathlib import Path  # noqa: E402

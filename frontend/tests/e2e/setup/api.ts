@@ -93,7 +93,7 @@ export async function createEngineer(
  * UI 登录场景之前无需手动登出 —— 新会话确认接管即自然失效旧会话。
  */
 export async function adminToken(ctx: APIRequestContext): Promise<string> {
-  return loginToken(ctx, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!')
+  return loginToken(ctx, 'admin', process.env.E2E_ADMIN_PASSWORD ?? 'Pies-Admin-2026!')
 }
 
 /** 创建项目(所有者 = 指定用户)。 */

@@ -125,7 +125,7 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
         else:
             # Prefer baked offline /app/official-suite zips when present
             suite_dir_candidates = []
-            env_suite = os.environ.get("IESPLAN_OFFICIAL_SUITE_DIR")
+            env_suite = os.environ.get("PIES_OFFICIAL_SUITE_DIR")
             if env_suite:
                 suite_dir_candidates.append(Path(env_suite))
             suite_dir_candidates.append(Path("/app/official-suite"))

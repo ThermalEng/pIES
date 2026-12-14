@@ -16,8 +16,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 # 单文件运行时的安全网: 固定 SQLite + 内存队列, 避免误连部署 Postgres/Redis
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
@@ -66,7 +66,7 @@ def engine() -> Iterator[Engine]:
 
 @pytest.fixture(autouse=True)
 def _clean_state(engine: Engine, db: Session) -> Iterator[None]:
-    # 内存队列由 IESPLAN_QUEUE=memory 固定(模块顶部)，包流程不触队列，无需重置。
+    # 内存队列由 PIES_QUEUE=memory 固定(模块顶部)，包流程不触队列，无需重置。
     yield
     with engine.begin() as conn:
         for table in reversed(Base.metadata.sorted_tables):

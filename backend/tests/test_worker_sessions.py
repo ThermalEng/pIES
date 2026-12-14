@@ -7,7 +7,7 @@ tasks 域公开读取），不涉及尚未实现的 0.8 计算链：
 - 续租在独立会话短事务中提交, 与调用方会话状态隔离。
 
 数据库: 文件 SQLite(默认连接池: 不同会话即不同连接, 真实跨会话语义);
-队列: IESPLAN_QUEUE=memory; 对象存储: settings.data_dir → tmp_path。
+队列: PIES_QUEUE=memory; 对象存储: settings.data_dir → tmp_path。
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-os.environ.setdefault("IESPLAN_DB_URL", "sqlite+pysqlite://")
-os.environ.setdefault("IESPLAN_QUEUE", "memory")
+os.environ.setdefault("PIES_DB_URL", "sqlite+pysqlite://")
+os.environ.setdefault("PIES_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402

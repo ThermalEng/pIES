@@ -23,12 +23,12 @@ for target in "$@"; do
         pg_isready -qh 127.0.0.1 -U postgres && exit 0
         sleep 1
       done; exit 1'
-      options+=(--network "container:$pg" -e IESPLAN_TEST_PG_URL=postgresql+psycopg://postgres:local-test@127.0.0.1/postgres)
+      options+=(--network "container:$pg" -e PIES_TEST_PG_URL=postgresql+psycopg://postgres:local-test@127.0.0.1/postgres)
       break ;;
   esac
 done
 mkdir -p ci-artifacts/backend
-docker run --rm "${options[@]}" -e IESPLAN_JOB_RUNNER_URL="" -e IESPLAN_EMBEDDED_SCHEDULER=false \
+docker run --rm "${options[@]}" -e PIES_JOB_RUNNER_URL="" -e PIES_EMBEDDED_SCHEDULER=false \
   -v "$PWD:/repo:ro" -v "$PWD/ci-artifacts/backend:/ci-artifacts" -w /repo/backend \
   -e PIES_REPO_ROOT=/repo -e PYTHONPATH=/repo "$image" python -m pytest -p no:cacheprovider -vv -ra \
   --durations=20 --log-cli-level=WARNING "$@" --junitxml=/ci-artifacts/pytest.xml

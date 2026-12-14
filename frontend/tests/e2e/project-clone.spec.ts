@@ -72,7 +72,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     // 模拟用户在建模页拖动节点后写入本地画布布局
     await page.evaluate((pid) => {
       window.localStorage.setItem(
-        `iesplan.model.layout.${pid}`,
+        `pies.model.layout.${pid}`,
         JSON.stringify({ '源热泵': { x: 420, y: 260 } }),
       )
     }, sourceId)
@@ -116,7 +116,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
 
     // 校验本地画布节点坐标已随克隆复制到新项目
     const clonedLayout = await page.evaluate((pid) => {
-      const raw = window.localStorage.getItem(`iesplan.model.layout.${pid}`)
+      const raw = window.localStorage.getItem(`pies.model.layout.${pid}`)
       return raw ? JSON.parse(raw) : null
     }, clonedId)
     expect(clonedLayout).toEqual({ '源热泵': { x: 420, y: 260 } })
@@ -152,7 +152,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
     const wbClonedId = Number(page.url().match(/\/projects\/(\d+)/)![1])
     await expect(page.locator('.wb-header__title')).toHaveText(`${clonedName} (副本)`, { timeout: 30_000 })
     const wbClonedLayout = await page.evaluate((pid) => {
-      const raw = window.localStorage.getItem(`iesplan.model.layout.${pid}`)
+      const raw = window.localStorage.getItem(`pies.model.layout.${pid}`)
       return raw ? JSON.parse(raw) : null
     }, wbClonedId)
     expect(wbClonedLayout).toEqual({ '源热泵': { x: 420, y: 260 } })
