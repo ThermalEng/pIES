@@ -2674,6 +2674,52 @@ button {
   width: 100%;
   margin: 0 auto;
 }
+.ies-market-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ies-space-3);
+}
+.ies-market-toolbar__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ies-space-3);
+}
+.ies-market-toolbar__search {
+  flex: 1 1 260px;
+  min-width: min(200px, 100%);
+}
+.ies-market-toolbar .ies-segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.ies-market-toolbar .ies-segmented__btn {
+  white-space: nowrap;
+}
+.ies-market-toolbar__filters {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ies-space-2);
+}
+.ies-market-toolbar__filters .ies-select {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 1239px) {
+  .ies-market-toolbar__filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .ies-market-toolbar__filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .ies-market-toolbar__filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .ies-page-title-row {
   display: flex;
   align-items: flex-start;

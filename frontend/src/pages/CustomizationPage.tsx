@@ -493,17 +493,37 @@ export default function CustomizationPage() {
             className="ies-stack"
           >
             <Card>
-              <div className="ies-form-row" style={{ gap: 'var(--ies-space-3)' }}>
-                <div style={{ flex: '1 1 220px', minWidth: '200px' }}>
-                  <Input
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={pt('ies.eco.search_placeholder')}
-                    aria-label={pt('ies.eco.search_placeholder')}
-                  />
+              <div className="ies-market-toolbar">
+                <div className="ies-market-toolbar__top">
+                  <div className="ies-market-toolbar__search">
+                    <Input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={pt('ies.eco.search_placeholder')}
+                      aria-label={pt('ies.eco.search_placeholder')}
+                    />
+                  </div>
+                  {marketSection === 'plugins' ? (
+                    <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_plugin_kind')}>
+                      {PLUGIN_KINDS.map((kind) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          className={`ies-segmented__btn${pluginKindFilter === kind ? ' is-active' : ''}`}
+                          aria-pressed={pluginKindFilter === kind}
+                          onClick={() => setPluginKindFilter(kind)}
+                        >
+                          {pt(`ies.eco.kind.${kind}`)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
+                    {pt('ies.eco.refresh')}
+                  </Button>
                 </div>
                 {marketSection === 'models' ? (
-                  <div className="ies-form-row" style={{ gap: 'var(--ies-space-2)', flexWrap: 'wrap' }}>
+                  <div className="ies-market-toolbar__filters">
                     <Select
                       aria-label={pt('ies.eco.filter_category')}
                       value={modelCatFilter}
@@ -562,24 +582,7 @@ export default function CustomizationPage() {
                       <option value="no">{pt('ies.eco.no')}</option>
                     </Select>
                   </div>
-                ) : (
-                  <div className="ies-segmented" role="group" aria-label={pt('ies.eco.filter_plugin_kind')}>
-                    {PLUGIN_KINDS.map((kind) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        className={`ies-segmented__btn${pluginKindFilter === kind ? ' is-active' : ''}`}
-                        aria-pressed={pluginKindFilter === kind}
-                        onClick={() => setPluginKindFilter(kind)}
-                      >
-                        {pt(`ies.eco.kind.${kind}`)}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
-                  {pt('ies.eco.refresh')}
-                </Button>
+                ) : null}
               </div>
             </Card>
 
