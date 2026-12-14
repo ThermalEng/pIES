@@ -859,6 +859,24 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     assert len(notices) == 3  # ambient_signal + 2 energy_tariffs
     assert all(n["reason"] == "resolution_mismatch" for n in notices)
     assert all(n["csv_resolution"] == "15min" and n["project_resolution"] == "1h" for n in notices)
+    # Store the original series once, without silently resampling or binding them.
+    datasets_url = f"/api/projects/{pid}/datasets"
+    after = client.get(datasets_url, headers=hdrs).json()["datasets"]
+    added = {d["dataset"]["id"] for d in after} - {d["dataset"]["id"] for d in ds_list}
+    assert len(added) == 2
+    sources = set()
+    for dataset_id in added:
+        (version,) = client.get(f"{datasets_url}/{dataset_id}", headers=hdrs).json()["versions"]
+        assert version["resolution"] == "15min"
+        assert version["quality_report"]["row_count"] == 96
+        sources.add(version["provenance"]["conversion_note"])
+    assert sources == {f"seed:ies.device.custom_feeder_15m@r1:{n['path']}" for n in notices}
+    devices = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]["model"]["devices"]
+    unbound = next(d for d in devices if d["name"] == "feeder_b")
+    assert "ambient_signal" not in unbound.get("predefined_interfaces", {})
+    for port in ("power_out", "aux_heat_out"):
+        pricing = unbound["economics"]["energy_tariffs"][port]["pricing"]
+        assert "ref" not in pricing and "series_meta" not in pricing
 
     # Upgrade catalog artifact to revision 2 & uninstall from user -> draft feeder_a stays untouched
     zip_v2 = _pack_custom_device_zip(
