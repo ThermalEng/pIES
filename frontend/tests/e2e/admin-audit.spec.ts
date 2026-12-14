@@ -373,7 +373,8 @@ test.describe('审计日志只读查看', () => {
     const context = await browser.newContext()
     const page = await context.newPage()
     await createSession(page, userName, password)
-    await page.goto('/settings')
+    await page.goto('/settings?tab=audit')
+    await expect(page.getByLabel(/当前密码|Current password/i)).toBeVisible()
     await expect(page.getByRole('tab', { name: /审计日志|Audit Log/i })).toBeHidden({
       timeout: 10_000,
     })

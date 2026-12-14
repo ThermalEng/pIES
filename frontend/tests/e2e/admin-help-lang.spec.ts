@@ -10,7 +10,7 @@
 
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
-import { createSession, uniqueName, strongPassword } from './fixtures'
+import { createSession, loginViaUI, uniqueName, strongPassword } from './fixtures'
 import { createEngineer } from './setup/api'
 
 // ---------------------------------------------------------------------------
@@ -18,8 +18,16 @@ import { createEngineer } from './setup/api'
 // ---------------------------------------------------------------------------
 
 test.describe('场景 7: 管理员', () => {
+  const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
+
+  for (const [path, tab] of [['/settings?tab=audit', '审计日志'], ['/custom?tab=admin', '源与审批']]) {
+    test(`从书签登录后返回${tab}`, async ({ page }) => {
+      await loginViaUI(page, 'admin', adminPassword, path)
+      await expect(page.getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true')
+    })
+  }
+
   test('停用/启用用户并查看存储健康', async ({ browser }) => {
-    const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? 'Iesplan-Admin-2026!'
     // 独立目标用户
     const targetUser = uniqueName('es-admin-tgt')
     const targetPassword = strongPassword('Init')
@@ -253,11 +261,12 @@ test.describe('场景 10: 语言切换', () => {
     const langBtn = page.getByRole('button', { name: /语言|Language/i })
     await expect(langBtn).toContainText('EN') // zh 下显示 EN
     await langBtn.click()
-    await expect(page.getByText(/Projects/i).first()).toBeVisible()
+    const topNav = page.getByRole('navigation', { name: 'Project Workspace', exact: true })
+    await expect(topNav.getByRole('link', { name: 'Project Workspace', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: /New project/i }).first()).toBeVisible()
 
     // 10b. 帮助中心(界面 en, manifest 已发布 en-US): 应展示英文三个一级入口与英文正文
-    await page.getByRole('navigation', { name: /Projects/i }).getByText('Help Center').click()
+    await topNav.getByRole('link', { name: 'Help Center', exact: true }).click()
     await expect(page).toHaveURL(/\/help\/?$/)
     await expect(page.getByText('User Guide').first()).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText('Developer Guide').first()).toBeVisible()

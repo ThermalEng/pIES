@@ -142,6 +142,9 @@ test.describe('E5a open ecosystem product integration', () => {
       await engPage.getByRole('link', { name: /^扩展中心$|^Extensions$/i }).click()
       await expect(engPage).toHaveURL(/\/custom$/)
       await expect(engPage.getByRole('tab', { name: /我的创作\/草稿|My Creations/i })).toHaveAttribute('aria-selected', 'true')
+      await engPage.goto('/custom?tab=admin')
+      await expect(engPage.getByRole('tab', { name: /我的创作\/草稿|My Creations/i })).toHaveAttribute('aria-selected', 'true')
+      await expect(engPage.getByRole('tab', { name: /源与审批|Sources & Approval/i })).toBeHidden()
 
       const [chooser] = await Promise.all([
         engPage.waitForEvent('filechooser'),
@@ -220,6 +223,21 @@ test.describe('E5a open ecosystem product integration', () => {
       await expect(engPage.locator('#calc-catalog-solver')).toBeVisible()
       await expect(engPage.locator('#calc-catalog-algorithm')).toBeVisible()
       engSess.assertNoErrors([{ method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 }])
+
+      // 同一管理员在本地下架设备后，切回市场不应再看到该设备的安装入口。
+      await adminPage.unroute('**/api/ecosystem/settings')
+      await adminPage.goto('/admin/ecosystem')
+      await expect(adminPage).toHaveURL(/\/custom\?tab=admin$/)
+      const marketTab = adminPage.getByRole('tab', { name: /市场与已安装|Market & Installed/i })
+      const adminCard = adminPage.locator(`[data-artifact-key="device_model:${deviceId}"]`)
+      await marketTab.click()
+      await expect(adminCard).toBeVisible()
+      await adminPage.getByRole('tab', { name: /源与审批|Sources & Approval/i }).click()
+      await catalogRow.getByRole('button', { name: /卸载并清理镜像|Uninstall & clean image/i }).click()
+      await expect(catalogRow.getByText(/^(已停用|Disabled)$/)).toBeVisible()
+      await marketTab.click()
+      await expect(adminPage.getByRole('button', { name: /^(刷新|Refresh)$/i })).toBeEnabled()
+      await expect(adminCard).toHaveCount(0)
     } finally {
       await adminCtx.close()
       await engCtx.close()
