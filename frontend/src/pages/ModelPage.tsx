@@ -1090,6 +1090,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             {selectedDevice && !readBlocked ? (
               <DeviceSidebar
                 projectId={projectId}
+                projectResolution={project?.project_baseline?.resolution ?? null}
                 currency={project?.currency ?? 'CNY'}
                 device={selectedDevice}
                 prototypes={prototypes}
@@ -1742,6 +1743,7 @@ type DatasetVersionOption = {
 
 function DeviceSidebar({
   projectId,
+  projectResolution,
   currency,
   device,
   prototypes,
@@ -1760,6 +1762,7 @@ function DeviceSidebar({
   onClose,
 }: {
   projectId: number
+  projectResolution: string | null
   currency: string
   device: LocalDevice
   prototypes: LocalArtifactDto[]
@@ -1823,6 +1826,9 @@ function DeviceSidebar({
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
+            if (projectResolution && version.resolution && version.resolution !== projectResolution) {
+              continue
+            }
             const prov = version.provenance as Record<string, unknown> | null
             const seedNote =
               typeof prov?.conversion_note === 'string' && prov.conversion_note.startsWith('seed:')
@@ -1865,7 +1871,7 @@ function DeviceSidebar({
     return () => {
       cancelled = true
     }
-  }, [projectId, currency, locale, datasetVersionsReload, cloneRefreshSeq])
+  }, [projectId, projectResolution, currency, locale, datasetVersionsReload, cloneRefreshSeq])
 
   const sourceProto = useMemo(() => {
     if (!device.sourcePrototype?.id) return null
