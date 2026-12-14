@@ -6,6 +6,7 @@ import csv
 import io
 import math
 import secrets
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import PurePosixPath

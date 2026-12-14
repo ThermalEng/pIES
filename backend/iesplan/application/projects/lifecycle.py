@@ -512,7 +512,11 @@ def _apply_clone_prototype_command(
             rel_path=rel_path,
             entry=entry,
         )
-        if imported is not None and entry is not None and entry.get("resolution") == project.baseline_resolution:
+        if (
+            imported is not None
+            and entry is not None
+            and entry.get("resolution") == project.baseline_resolution
+        ):
             vid, _qr = imported
             decl: dict[str, Any] = {"mode": mode, "dataset_version_id": vid}
             if isinstance(binding.get("column"), str) and binding["column"].strip():
@@ -553,7 +557,11 @@ def _apply_clone_prototype_command(
                     entry=entry,
                     cache=imported_prices,
                 )
-                if imported is not None and entry is not None and entry.get("resolution") == project.baseline_resolution:
+                if (
+                    imported is not None
+                    and entry is not None
+                    and entry.get("resolution") == project.baseline_resolution
+                ):
                     _vid, qr = imported
                     pricing["ref"] = qr["price_object_id"]
                     pricing["series_meta"] = {
