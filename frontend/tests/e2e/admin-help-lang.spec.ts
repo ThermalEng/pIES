@@ -33,8 +33,8 @@ test.describe('场景 7: 管理员', () => {
 
     // 管理员兼任工程师(二合一): 默认进入本人项目列表(/), 顶栏同时提供“项目列表”与“账号管理”等管理入口
     await expect(page).toHaveURL(/\/$/)
-    const topNav = page.getByRole('navigation', { name: /项目列表|Projects/i })
-    await expect(topNav.getByRole('link', { name: /项目列表|Projects/i })).toHaveCount(1)
+    const topNav = page.getByRole('navigation', { name: /项目工作台|Project Workspace/i })
+    await expect(topNav.getByRole('link', { name: /项目工作台|Project Workspace/i })).toHaveCount(1)
     await expect(page.getByRole('button', { name: /新建项目|New project/i }).first()).toBeVisible()
 
     // 7a0. 管理员可直接创建并删除本人项目
@@ -69,7 +69,7 @@ test.describe('场景 7: 管理员', () => {
     await expect(usersCard.getByText(/已重新启用|reactivated/i).first()).toBeVisible({ timeout: 10_000 })
 
     // 7c. 存储健康: 在系统设置页查看
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText('系统设置').click()
+    await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i }).getByText('系统设置').click()
     await expect(page).toHaveURL(/\/settings$/)
     const healthCard = page.locator('.ies-settings-grid').locator('div', { hasText: /服务健康|Service health/i }).first()
     await expect(healthCard).toBeVisible({ timeout: 15_000 })
@@ -98,7 +98,7 @@ test.describe('场景 8: 帮助中心', () => {
     const session = await createSession(page, username, password)
 
     // 顶部导航进入帮助中心(规范路由 /help, 无尾斜杠)
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText('帮助中心').click()
+    await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i }).getByText('帮助中心').click()
     await expect(page).toHaveURL(/\/help\/?$/)
     // 三个一级入口: 使用者指南 / 开发者指南 / 更新日志
     await expect(page.getByText('使用者指南').first()).toBeVisible()
@@ -140,7 +140,7 @@ test.describe('场景 8: 帮助中心', () => {
     await expect(page).toHaveURL(urlBefore)
 
     // 返回应用(帮助页无专用返回按钮, 经顶部统一导航的项目列表入口返回)
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/项目列表|Projects/i).click()
+    await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i }).getByText(/项目工作台|Project Workspace/i).click()
     await expect(page).toHaveURL(/\/$/)
 
     session.assertNoErrors()
@@ -194,7 +194,7 @@ test.describe('场景 9: 帮助深链接', () => {
     const session = await createSession(page, username, password)
 
     // 从帮助中心进入一个具体章节拿到 URL
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText('帮助中心').click()
+    await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i }).getByText('帮助中心').click()
     await page.getByText('快速开始').first().click()
     const chapterUrl = page.url()
     // RR-P2-10: 规范 locale 为 zh-CN

@@ -41,7 +41,12 @@ import {
   TR,
 } from '../components/ui'
 
-export default function AdminEcosystemPage() {
+export interface AdminEcosystemPageProps {
+  embedded?: boolean
+  onSettingsSaved?: () => void
+}
+
+export default function AdminEcosystemPage({ embedded = false, onSettingsSaved }: AdminEcosystemPageProps = {}) {
   const { locale } = useI18n()
   const zh = locale === 'zh'
   const [loading, setLoading] = useState(true)
@@ -106,6 +111,7 @@ export default function AdminEcosystemPage() {
       setMarketIndexUrl(saved.market_index_url ?? '')
       setGatewayUrl(saved.submission_gateway_url ?? '')
       setNotice({ kind: 'success', text: pt('ies.admin_eco.settings_saved') })
+      onSettingsSaved?.()
     } catch (err) {
       setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
@@ -120,6 +126,7 @@ export default function AdminEcosystemPage() {
       const res = await approveEcosystemArtifact(art.id)
       setNotice({ kind: 'success', text: pt('ies.admin_eco.approved_ok', { id: res.stable_id }) })
       await reload()
+      onSettingsSaved?.()
     } catch (err) {
       setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
@@ -182,11 +189,17 @@ export default function AdminEcosystemPage() {
   }
 
   return (
-    <div className="ies-stack ies-admin-page">
+    <div className={embedded ? 'ies-stack' : 'ies-stack ies-admin-page'}>
       <div className="ies-page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="ies-page-title">{pt('ies.admin_eco.title')}</h1>
-          <p className="ies-page-subtitle">{pt('ies.admin_eco.desc')}</p>
+          {embedded ? (
+            <p className="ies-page-subtitle" style={{ marginTop: 0 }}>{pt('ies.admin_eco.desc')}</p>
+          ) : (
+            <>
+              <h1 className="ies-page-title">{pt('ies.admin_eco.title')}</h1>
+              <p className="ies-page-subtitle">{pt('ies.admin_eco.desc')}</p>
+            </>
+          )}
         </div>
         <Button variant="secondary" size="sm" onClick={() => void reload()} loading={loading}>
           {pt('ies.eco.refresh')}

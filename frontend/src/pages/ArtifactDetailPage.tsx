@@ -128,12 +128,12 @@ export default function ArtifactDetailPage() {
   const decodedId = rawArtifactId ? decodeURIComponent(rawArtifactId) : ''
   const validKind = rawKind && VALID_KINDS.has(rawKind as ArtifactKindDto) ? (rawKind as ArtifactKindDto) : null
   const marketBackHref = fromAdmin
-    ? '/admin/ecosystem'
+    ? '/custom?tab=admin'
     : validKind && validKind !== 'device_model'
       ? '/custom?tab=market&section=plugins'
       : '/custom?tab=market'
   const backLabel = fromAdmin
-    ? (locale === 'zh' ? '返回开放生态与审批管理' : 'Back to Ecosystem Admin')
+    ? (locale === 'zh' ? '返回源与审批' : 'Back to Sources & Approval')
     : pt('ies.eco.detail_back')
 
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')

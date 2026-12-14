@@ -63,7 +63,7 @@ export const messagesEn: Record<string, string> = {
   // Navigation
   // -------------------------------------------------------------------------
   'ies.nav.app_title': 'pIES',
-  'ies.nav.projects': 'Projects',
+  'ies.nav.projects': 'Project Workspace',
   'ies.nav.workbench': 'Workbench',
   'ies.nav.group_model': 'Inputs',
   'ies.nav.group_config': 'Setup',
@@ -78,11 +78,11 @@ export const messagesEn: Record<string, string> = {
   'ies.nav.results': 'Results',
   'ies.nav.exports': 'Exports',
   'ies.nav.validation': 'Validation',
-  'ies.nav.custom': 'Custom',
+  'ies.nav.custom': 'Extensions',
   'ies.nav.help': 'Help Center',
   'ies.nav.accounts': 'Accounts',
   'ies.nav.audit': 'Audit Log',
-  'ies.nav.admin_ecosystem': 'Ecosystem Admin',
+  'ies.nav.admin_ecosystem': 'Sources & Approval',
   'ies.nav.settings': 'Settings',
   'ies.nav.logout': 'Sign out',
   'ies.nav.user_menu': 'User menu',

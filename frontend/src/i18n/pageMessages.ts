@@ -295,9 +295,10 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.planning.add_constraint': "添加约束",
 
   // E5a: 模型与算法统一页 + 管理后台 + 动态配置/自描述报告
-  'ies.eco.page_title': '模型与算法',
+  'ies.eco.page_title': '扩展中心',
   'ies.eco.tab_mine': '我的创作/草稿',
   'ies.eco.tab_market': '市场与已安装',
+  'ies.eco.tab_admin': '源与审批',
   'ies.eco.mode_local': '本地模式',
   'ies.eco.mode_online': '联网模式',
   'ies.eco.local_mode_notice': '当前处于本地模式：零市场出网请求，仅展示本地已审批就绪条目与已安装状态。',
@@ -458,11 +459,11 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.data.import_from_device': '从设备包导入示例',
   'ies.data.seed_badge': '原型示例',
 
-  'ies.admin_eco.title': '开放生态与审批管理',
+  'ies.admin_eco.title': '源配置与审批管理',
   'ies.admin_eco.desc': '配置实例运行模式与本地上传审批开关、处理待审批队列并执行在途保护镜像卸载。',
   'ies.admin_eco.settings_title': '运行模式与外部源配置',
-  'ies.admin_eco.save_settings': '保存生态设置',
-  'ies.admin_eco.settings_saved': '生态设置已保存',
+  'ies.admin_eco.save_settings': '保存扩展设置',
+  'ies.admin_eco.settings_saved': '扩展设置已保存',
   'ies.admin_eco.market_mode': '市场模式 (market_mode)',
   'ies.admin_eco.approval_switch': '本地上传审批开关',
   'ies.admin_eco.approval_switch_label': '非管理员本地上传或离线导入须经管理员审批 (local_upload_requires_approval)',
@@ -780,9 +781,10 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.planning.add_constraint': "Add constraint",
 
   // E5a: Unified Models & Algorithms + Admin Ecosystem + Dynamic Config / Reports
-  'ies.eco.page_title': 'Models & Algorithms',
+  'ies.eco.page_title': 'Extensions',
   'ies.eco.tab_mine': 'My Creations / Drafts',
   'ies.eco.tab_market': 'Market & Installed',
+  'ies.eco.tab_admin': 'Sources & Approval',
   'ies.eco.mode_local': 'Local Mode',
   'ies.eco.mode_online': 'Online Mode',
   'ies.eco.local_mode_notice': 'Local Mode active: zero outbound market requests; showing approved local artifacts and member install states only.',
@@ -943,11 +945,11 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.data.import_from_device': 'Import Seed from Device',
   'ies.data.seed_badge': 'Prototype seed',
 
-  'ies.admin_eco.title': 'Open Ecosystem Administration',
+  'ies.admin_eco.title': 'Sources & Approval Management',
   'ies.admin_eco.desc': 'Configure market mode and local approval policy, review pending uploads, and safely uninstall plugin images.',
   'ies.admin_eco.settings_title': 'Market Mode & External Sources',
-  'ies.admin_eco.save_settings': 'Save ecosystem settings',
-  'ies.admin_eco.settings_saved': 'Ecosystem settings saved',
+  'ies.admin_eco.save_settings': 'Save extension settings',
+  'ies.admin_eco.settings_saved': 'Extension settings saved',
   'ies.admin_eco.market_mode': 'Market mode (market_mode)',
   'ies.admin_eco.approval_switch': 'Local upload approval',
   'ies.admin_eco.approval_switch_label': 'Require admin approval for non-admin local uploads & offline imports',

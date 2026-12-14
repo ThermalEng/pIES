@@ -60,7 +60,7 @@ test('help chapter can be opened and reloaded @basic', async ({ browser }) => {
   const context = await browser.newContext()
   const page = await context.newPage()
   const session = await createSession(page, username, password)
-  await page.getByRole('navigation', { name: /项目列表|Projects/i })
+  await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i })
     .getByText('帮助中心', { exact: true }).click()
   await page.getByText('快速开始', { exact: true }).first().click()
   await expect(page).toHaveURL(/\/help\/zh-CN\//)

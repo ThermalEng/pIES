@@ -67,8 +67,6 @@ const WorkbenchPage = lazyPage('WorkbenchPage')
 const HelpPage = lazyPage('HelpPage')
 const SettingsPage = lazyPage('SettingsPage')
 const AdminUsersPage = lazyPage('AdminUsersPage')
-const AdminAuditPage = lazyPage('AdminAuditPage')
-const AdminEcosystemPage = lazyPage('AdminEcosystemPage')
 const CustomizationPage = lazyPage('CustomizationPage')
 const ArtifactDetailPage = lazyPage('ArtifactDetailPage')
 
@@ -190,16 +188,6 @@ function AppShell() {
               {t('ies.nav.accounts')}
             </NavLink>
           ) : null}
-          {isAdmin === true ? (
-            <NavLink to="/admin/audit" className="ies-topbar__link">
-              {t('ies.nav.audit')}
-            </NavLink>
-          ) : null}
-          {isAdmin === true ? (
-            <NavLink to="/admin/ecosystem" className="ies-topbar__link">
-              {t('ies.nav.admin_ecosystem')}
-            </NavLink>
-          ) : null}
           <NavLink to="/settings" className="ies-topbar__link">
             {t('ies.nav.settings')}
           </NavLink>
@@ -282,7 +270,7 @@ export default function App() {
             path="/admin"
             element={
               <RequireAdmin>
-                <Navigate to="/admin/ecosystem" replace />
+                <Navigate to="/custom?tab=admin" replace />
               </RequireAdmin>
             }
           />
@@ -290,7 +278,7 @@ export default function App() {
             path="/admin/ecosystem"
             element={
               <RequireAdmin>
-                <AdminEcosystemPage />
+                <Navigate to="/custom?tab=admin" replace />
               </RequireAdmin>
             }
           />
@@ -298,7 +286,7 @@ export default function App() {
             path="/admin/audit"
             element={
               <RequireAdmin>
-                <AdminAuditPage />
+                <Navigate to="/settings?tab=audit" replace />
               </RequireAdmin>
             }
           />

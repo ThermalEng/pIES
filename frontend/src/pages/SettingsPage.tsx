@@ -14,7 +14,8 @@
 
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { useOutletContext, useSearchParams } from 'react-router-dom'
+import { AdminAuditPanel } from '../features/admin-audit'
 
 import {
   buildMcpClientConfigJson,
@@ -32,13 +33,24 @@ import {
 } from '../features/admin'
 import type { StorageStatus } from '../features/admin'
 import { errorMessage, useI18n } from '../i18n'
-import { Alert, Badge, Button, Card, Checkbox, FormField, Input, Select } from '../components/ui'
+import { Alert, Badge, Button, Card, Checkbox, FormField, Input, Select, Tabs } from '../components/ui'
 import { formatBytes } from '../lib/format'
 import type { HealthStatus } from '../types'
+
+type SettingsTab = 'general' | 'audit'
 
 export default function SettingsPage() {
   const { t, locale, setLocale } = useI18n()
   const { isAdmin } = useOutletContext<{ isAdmin: boolean | null }>() as { isAdmin: boolean | null }
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeTab: SettingsTab =
+    searchParams.get('tab') === 'audit' && isAdmin === true ? 'audit' : 'general'
+  const setActiveTab = (next: SettingsTab) => {
+    const updated = new URLSearchParams(searchParams)
+    if (next === 'audit') updated.set('tab', 'audit')
+    else updated.delete('tab')
+    setSearchParams(updated, { replace: true })
+  }
 
   // 修改密码
   const [oldPassword, setOldPassword] = useState('')
@@ -232,6 +244,32 @@ export default function SettingsPage() {
         </div>
       </header>
 
+      {isAdmin === true ? (
+        <div style={{ marginBottom: 'var(--ies-space-4)' }}>
+          <Tabs<SettingsTab>
+            activeId={activeTab}
+            ariaLabel={t('ies.nav.settings')}
+            onChange={setActiveTab}
+            items={[
+              { id: 'general', label: zh ? '常规与运维' : 'General & Ops' },
+              { id: 'audit', label: t('ies.admin.audit') },
+            ]}
+          />
+        </div>
+      ) : null}
+
+      {activeTab === 'audit' && isAdmin === true ? (
+        <div className="ies-admin-page ies-stack">
+          <AdminAuditPanel
+            title={t('ies.admin.audit')}
+            subtitle={
+              zh
+                ? '按时间倒序记录系统关键操作、操作者身份与请求追溯标识（只读）。'
+                : 'Chronological read-only log of system actions, actors, and trace identifiers.'
+            }
+          />
+        </div>
+      ) : (
       <div className="ies-settings-grid">
         <div className="ies-settings-section-label">
           {zh ? '个人偏好与账户安全' : 'Preferences & Account Security'}
@@ -580,6 +618,7 @@ export default function SettingsPage() {
           </>
         ) : null}
       </div>
+      )}
     </div>
   )
 }

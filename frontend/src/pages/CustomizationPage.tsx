@@ -14,7 +14,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
+import AdminEcosystemPage from './AdminEcosystemPage'
 
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
@@ -85,7 +86,7 @@ const PLUGIN_KINDS: readonly PluginKindFilter[] = [
   'algorithm',
 ]
 
-type PageTab = 'mine' | 'market'
+type PageTab = 'mine' | 'market' | 'admin'
 
 function downloadTextFile(filename: string, text: string) {
   const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' })
@@ -101,12 +102,22 @@ function downloadTextFile(filename: string, text: string) {
 
 export default function CustomizationPage() {
   const { locale } = useI18n()
+  const { isAdmin } = useOutletContext<{ isAdmin: boolean | null }>() as { isAdmin: boolean | null }
   const [searchParams, setSearchParams] = useSearchParams()
-  const activeTab: PageTab = searchParams.get('tab') === 'market' ? 'market' : 'mine'
+  const rawTab = searchParams.get('tab')
+  const activeTab: PageTab =
+    rawTab === 'market'
+      ? 'market'
+      : rawTab === 'admin' && isAdmin === true
+        ? 'admin'
+        : 'mine'
   const setActiveTab = (next: PageTab) => {
     const updated = new URLSearchParams(searchParams)
     if (next === 'market') {
       updated.set('tab', 'market')
+    } else if (next === 'admin') {
+      updated.set('tab', 'admin')
+      updated.delete('section')
     } else {
       updated.delete('tab')
       updated.delete('section')
@@ -401,6 +412,7 @@ export default function CustomizationPage() {
         items={[
           { id: 'mine', label: pt('ies.eco.tab_mine') },
           { id: 'market', label: pt('ies.eco.tab_market') },
+          ...(isAdmin === true ? [{ id: 'admin' as const, label: pt('ies.eco.tab_admin') }] : []),
         ]}
       />
 
@@ -415,7 +427,11 @@ export default function CustomizationPage() {
         </div>
       ) : null}
 
-      {activeTab === 'market' ? (
+      {activeTab === 'admin' && isAdmin === true ? (
+        <div style={{ marginTop: 'var(--ies-space-4)' }}>
+          <AdminEcosystemPage embedded onSettingsSaved={() => void reloadEcosystem()} />
+        </div>
+      ) : activeTab === 'market' ? (
         <div className="ies-stack" style={{ marginTop: 'var(--ies-space-4)' }}>
           {settings?.market_mode === 'local' ? (
             <Alert variant="info" title={pt('ies.eco.local_mode_notice')} />

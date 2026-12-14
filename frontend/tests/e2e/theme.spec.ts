@@ -130,7 +130,7 @@ test('外壳、表单弹窗、帮助、画布及连线跟随同一主题，退�
   await expect(edge).toHaveCSS('stroke', 'rgb(22, 93, 204)')
   await themeButton(page).click()
 
-  await page.getByRole('navigation', { name: /项目列表|Projects/ }).getByText('帮助中心', { exact: true }).click()
+  await page.getByRole('navigation', { name: /项目工作台|Project Workspace/ }).getByText('帮助中心', { exact: true }).click()
   await expect(page.locator('.ies-help__title')).toBeVisible()
   await expect(page.locator('.ies-help__content')).toHaveCSS('color', 'rgb(237, 242, 247)')
   await page.getByRole('button', { name: '语言', exact: true }).click()

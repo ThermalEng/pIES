@@ -27,8 +27,10 @@ const EVALUATION = {
 }
 
 async function openAuditPage(page: Page): Promise<void> {
-  await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/审计日志|Audit log/i).click()
-  await expect(page).toHaveURL(/\/admin\/audit$/)
+  await page.getByRole('navigation', { name: /项目工作台|Project Workspace/i }).getByText(/系统设置|Settings/i).click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await page.getByRole('tab', { name: /审计日志|Audit Log/i }).click()
+  await expect(page).toHaveURL(/\/settings\?tab=audit$/)
   await expect(page.getByRole('table')).toBeVisible({ timeout: 30_000 })
 }
 
@@ -335,9 +337,7 @@ test.describe('审计日志只读查看', () => {
     const page = await context.newPage()
     await createSession(page, 'admin', ADMIN_PASSWORD)
     await page.goto('/')
-    await page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/审计日志|Audit log/i).click()
-    await expect(page).toHaveURL(/\/admin\/audit$/)
-    await expect(page.getByRole('table')).toBeVisible({ timeout: 30_000 })
+    await openAuditPage(page)
     // 筛选后下一次查询定向失败(模拟故障, 非业务失败), 错误可见且可重试。
     await page.locator('#audit-filter-action').fill('project.version_created')
     let failOnce = true
@@ -373,8 +373,8 @@ test.describe('审计日志只读查看', () => {
     const context = await browser.newContext()
     const page = await context.newPage()
     await createSession(page, userName, password)
-    await page.goto('/')
-    await expect(page.getByRole('navigation', { name: /项目列表|Projects/i }).getByText(/审计日志|Audit log/i)).toBeHidden({
+    await page.goto('/settings')
+    await expect(page.getByRole('tab', { name: /审计日志|Audit Log/i })).toBeHidden({
       timeout: 10_000,
     })
     await page.goto('/admin/audit')
