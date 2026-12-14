@@ -15,6 +15,17 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.9.0` — Self-Contained Device Prototype Contract, Copy-on-Drop Nodes & Tiered Device Library Management
 
+### 2026-12-14 — Cross-Resolution Prototype Seed Import & Filtering, On-Demand Market Index Fetch
+
+- **When completed**: 2026-12-14, during `1.9.0` product acceptance and polish.
+- **What changed**:
+  - Copy-on-Drop cloning and explicit candidate seed import (`datasets/import-seed`) now uniformly store bundled CSVs at their original resolution with `conversion_note` deduplication; when mismatched with the project baseline resolution, device slots stay unbound with `unbound_notices` and no silent resampling occurs.
+  - System Modeling inspector dropdowns list only resolution-matching dataset and price series, while candidate seed lists collect all imported provenance before filtering and label mismatched imports as **Imported (mismatch, cannot bind)**.
+  - Data Management adds a default-checked **Hide resolution-mismatched data** checkbox (plus a **Show all data** action when all rows are hidden) and displays a **Mismatch** warning badge when revealed.
+  - Extensions **Sources & Approval** refresh and admin actions now reload only local settings and catalog, fetching the remote market index on demand when entering or refreshing **Market & Installed**; `parser2.py` returns structured field diagnostics (200 `valid=false` / 400) instead of 500 when a tariff is missing `path`.
+- **What problem it solved**: Keeps cross-resolution seed data inspectable without risking accidental binding, makes clone vs. manual seed import order-independent, eliminates unnecessary remote market index requests during admin operations, and prevents 500 errors on malformed tariff packages.
+- **Release status**: `1.9.0` remains in product acceptance and polish; the single-path public device package contract is unchanged.
+
 ### 2026-12-14 — Top Navigation & Admin Tab Consolidation
 
 - **When completed**: 2026-12-14, during `1.9.0` product acceptance and polish.

@@ -166,9 +166,19 @@ export default function CustomizationPage() {
   const [submitSource, setSubmitSource] = useState<'workbench' | 'upload'>('workbench')
   const [submitUploadKind, setSubmitUploadKind] = useState<ArtifactKindDto>('device_model')
 
-  const reloadEcosystem = useCallback(async () => {
-    setEcoLoading(true)
+  const reloadMarketIndex = useCallback(async () => {
     setMarketError(null)
+    try {
+      const market = await getMarketIndex()
+      setMarketItems(market.items)
+    } catch (err) {
+      setMarketItems([])
+      setMarketError(errorMessage(err))
+    }
+  }, [])
+
+  const reloadLocalEcosystem = useCallback(async () => {
+    setEcoLoading(true)
     try {
       const [cfg, artifacts] = await Promise.all([
         getEcosystemSettings(),
@@ -176,27 +186,40 @@ export default function CustomizationPage() {
       ])
       setSettings(cfg)
       setLocalArtifacts(artifacts)
-      if (cfg.market_mode === 'online') {
-        try {
-          const market = await getMarketIndex()
-          setMarketItems(market.items)
-        } catch (err) {
-          setMarketItems([])
-          setMarketError(errorMessage(err))
-        }
-      } else {
+      if (cfg.market_mode !== 'online') {
         setMarketItems([])
+        setMarketError(null)
       }
+      return cfg
     } catch (err) {
       setEcoActionError(errorMessage(err))
+      return null
     } finally {
       setEcoLoading(false)
     }
   }, [])
 
+  const reloadEcosystem = useCallback(async () => {
+    const cfg = await reloadLocalEcosystem()
+    if (cfg?.market_mode === 'online') {
+      setEcoLoading(true)
+      try {
+        await reloadMarketIndex()
+      } finally {
+        setEcoLoading(false)
+      }
+    }
+  }, [reloadLocalEcosystem, reloadMarketIndex])
+
   useEffect(() => {
-    void reloadEcosystem()
-  }, [reloadEcosystem])
+    void reloadLocalEcosystem()
+  }, [reloadLocalEcosystem])
+
+  useEffect(() => {
+    if (activeTab === 'market' && settings?.market_mode === 'online') {
+      void reloadMarketIndex()
+    }
+  }, [activeTab, settings?.market_mode, reloadMarketIndex])
 
   const handleLoadIntoWorkbench = async (art: LocalArtifactDto) => {
     setEcoBusyKey(`edit-wb-${art.id}`)
@@ -232,7 +255,7 @@ export default function CustomizationPage() {
       setEcoActionOk(pt('ies.eco.upload_ok', { id: created.stable_id, status: created.approval_status }))
       setPluginFile(null)
       setPluginSha('')
-      await reloadEcosystem()
+      await reloadLocalEcosystem()
     } catch (err) {
       setEcoActionError(errorMessage(err))
     } finally {
@@ -433,7 +456,9 @@ export default function CustomizationPage() {
             settings={settings}
             artifacts={localArtifacts}
             loading={ecoLoading}
-            onReload={reloadEcosystem}
+            onReload={async () => {
+              await reloadLocalEcosystem()
+            }}
           />
         </div>
       ) : activeTab === 'market' ? (
@@ -832,7 +857,7 @@ export default function CustomizationPage() {
             localDevices={localArtifacts.filter((a) => a.kind === 'device_model')}
             canSubmitToMarket={canSubmitToMarket}
             onImportedLocal={async () => {
-              await reloadEcosystem()
+              await reloadLocalEcosystem()
             }}
             onOpenSubmitMarket={() => {
               setSubmitSource('workbench')

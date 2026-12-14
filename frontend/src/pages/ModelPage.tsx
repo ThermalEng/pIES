@@ -1809,6 +1809,7 @@ function DeviceSidebar({
   // -- 数据集版本 & 多列选项 --
   const [datasetVersions, setDatasetVersions] = useState<DatasetVersionOption[]>([])
   const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
+  const [importedSeedNotes, setImportedSeedNotes] = useState<Set<string>>(() => new Set())
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [datasetVersionsReload, setDatasetVersionsReload] = useState(0)
   const [seedImportBusyPath, setSeedImportBusyPath] = useState<string | null>(null)
@@ -1823,17 +1824,21 @@ function DeviceSidebar({
         const items: DatasetVersionOption[] = []
         const priceOpts: PriceSeriesOption[] = []
         const seenPriceOids = new Set<string>()
+        const seedNotes = new Set<string>()
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
-            if (projectResolution && version.resolution && version.resolution !== projectResolution) {
-              continue
-            }
             const prov = version.provenance as Record<string, unknown> | null
             const seedNote =
               typeof prov?.conversion_note === 'string' && prov.conversion_note.startsWith('seed:')
                 ? prov.conversion_note
                 : null
+            if (seedNote) {
+              seedNotes.add(seedNote)
+            }
+            if (projectResolution && version.resolution && version.resolution !== projectResolution) {
+              continue
+            }
             const isSeed = prov?.source_category === 'prototype_seed' || Boolean(seedNote)
             const seedSuffix = isSeed ? (locale === 'zh' ? ' [原型示例]' : ' [Seed]') : ''
             const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}${seedSuffix}`
@@ -1860,6 +1865,7 @@ function DeviceSidebar({
           }
         }
         if (!cancelled) {
+          setImportedSeedNotes(seedNotes)
           setDatasetVersions(items)
           setPriceSeriesOptions(priceOpts)
           setDatasetVersionsState('ready')
@@ -1894,14 +1900,6 @@ function DeviceSidebar({
     const raw = sourceProto?.metadata?.seed_datasets ?? sourceProto?.metadata?.device_summary?.seed_datasets
     return Array.isArray(raw) ? raw : []
   }, [sourceProto])
-
-  const importedSeedNotes = useMemo(() => {
-    const s = new Set<string>()
-    for (const v of datasetVersions) {
-      if (v.seedNote) s.add(v.seedNote)
-    }
-    return s
-  }, [datasetVersions])
 
   const handleImportCandidateSeed = async (seedPath: string) => {
     if (!sourceProto) return
@@ -2564,13 +2562,28 @@ function DeviceSidebar({
                     .map((ds) => {
                       const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
                       const imported = importedSeedNotes.has(expectedNote)
+                      const isMismatched = Boolean(
+                        projectResolution && ds.resolution && ds.resolution !== projectResolution,
+                      )
                       return (
                         <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
                           <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
                             {`${ds.path} (${ds.resolution ?? '—'})`}
                           </span>
                           {imported ? (
-                            <Badge variant="success" size="sm" label={locale === 'zh' ? '已导入' : 'Imported'} />
+                            <Badge
+                              variant={isMismatched ? 'warning' : 'success'}
+                              size="sm"
+                              label={
+                                isMismatched
+                                  ? locale === 'zh'
+                                    ? '已导入（分辨率不匹配，不可绑定）'
+                                    : 'Imported (mismatch, cannot bind)'
+                                  : locale === 'zh'
+                                    ? '已导入'
+                                    : 'Imported'
+                              }
+                            />
                           ) : (
                             <Button
                               size="sm"
@@ -2611,13 +2624,28 @@ function DeviceSidebar({
                 .map((ds) => {
                   const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
                   const imported = importedSeedNotes.has(expectedNote)
+                  const isMismatched = Boolean(
+                    projectResolution && ds.resolution && ds.resolution !== projectResolution,
+                  )
                   return (
                     <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
                       <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
                         {`${ds.path} (${ds.resolution ?? '—'}${ds.unit ? ` · ${ds.unit}` : ''})`}
                       </span>
                       {imported ? (
-                        <Badge variant="success" size="sm" label={locale === 'zh' ? '已导入' : 'Imported'} />
+                        <Badge
+                          variant={isMismatched ? 'warning' : 'success'}
+                          size="sm"
+                          label={
+                            isMismatched
+                              ? locale === 'zh'
+                                ? '已导入（分辨率不匹配，不可绑定）'
+                                : 'Imported (mismatch, cannot bind)'
+                              : locale === 'zh'
+                                ? '已导入'
+                                : 'Imported'
+                          }
+                        />
                       ) : (
                         <Button
                           size="sm"

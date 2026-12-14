@@ -404,34 +404,37 @@ def _import_seed_csv(
     return ver.id, dict(ver.quality_report or {})
 
 
-def _resolve_bundled_entry(
-    by_path: Mapping[str, Mapping[str, Any]],
-    spec: Mapping[str, Any],
-    project_resolution: str,
-) -> tuple[str | None, Mapping[str, Any] | None, bool]:
-    """解析设备包槽位的示例 CSV：优先匹配 paths_by_resolution[project_resolution]，其次单 path。"""
-    by_res = spec.get("paths_by_resolution")
-    if isinstance(by_res, Mapping):
-        cand_path = by_res.get(project_resolution)
-        if isinstance(cand_path, str):
-            entry = by_path.get(cand_path)
-            if entry is not None and entry.get("resolution") == project_resolution and entry.get("object_id"):
-                return cand_path, entry, True
-
-    rel_path = spec.get("path")
-    if isinstance(rel_path, str):
-        entry = by_path.get(rel_path)
-        if entry is not None and entry.get("resolution") == project_resolution and entry.get("object_id"):
-            return rel_path, entry, True
-        return rel_path, entry, False
-
-    if isinstance(by_res, Mapping):
-        for cand_path in by_res.values():
-            if isinstance(cand_path, str):
-                entry = by_path.get(cand_path)
-                if entry is not None:
-                    return cand_path, entry, False
-    return None, None, False
+def _import_bundled_seed_entry(
+    db: Session,
+    *,
+    project: ProjectRecord,
+    user: UserRecord,
+    record: Any,
+    rel_path: str,
+    entry: Mapping[str, Any] | None,
+    cache: dict[str, tuple[int, dict[str, Any]]] | None = None,
+) -> tuple[int, dict[str, Any]] | None:
+    """按设备包附件自身分辨率导入示例 CSV（可选按路径缓存），供各槽位复用。"""
+    if cache is not None and rel_path in cache:
+        return cache[rel_path]
+    if entry is None or not entry.get("object_id"):
+        return None
+    csv_res = entry.get("resolution")
+    if not isinstance(csv_res, str) or not csv_res.strip():
+        return None
+    result = _import_seed_csv(
+        db,
+        project=project,
+        user=user,
+        stable_id=record.stable_id,
+        rev_str=record.version,
+        rel_path=rel_path,
+        object_id=str(entry["object_id"]),
+        resolution=csv_res.strip(),
+    )
+    if cache is not None:
+        cache[rel_path] = result
+    return result
 
 
 def _apply_clone_prototype_command(
@@ -497,21 +500,20 @@ def _apply_clone_prototype_command(
         if not isinstance(binding, Mapping):
             continue
         mode = binding.get("mode")
-        has_source = isinstance(binding.get("path"), str) or isinstance(binding.get("paths_by_resolution"), Mapping)
-        if mode not in ("data_repeat", "data_predict") or not has_source:
+        rel_path = binding.get("path")
+        if mode not in ("data_repeat", "data_predict") or not isinstance(rel_path, str):
             continue
-        rel_path, entry, matched = _resolve_bundled_entry(by_path, binding, project.baseline_resolution)
-        if matched and rel_path is not None and entry is not None:
-            vid, _qr = _import_seed_csv(
-                db,
-                project=project,
-                user=user,
-                stable_id=record.stable_id,
-                rev_str=record.version,
-                rel_path=rel_path,
-                object_id=str(entry["object_id"]),
-                resolution=project.baseline_resolution,
-            )
+        entry = by_path.get(rel_path)
+        imported = _import_bundled_seed_entry(
+            db,
+            project=project,
+            user=user,
+            record=record,
+            rel_path=rel_path,
+            entry=entry,
+        )
+        if imported is not None and entry is not None and entry.get("resolution") == project.baseline_resolution:
+            vid, _qr = imported
             decl: dict[str, Any] = {"mode": mode, "dataset_version_id": vid}
             if isinstance(binding.get("column"), str) and binding["column"].strip():
                 decl["column"] = binding["column"].strip()
@@ -519,23 +521,6 @@ def _apply_clone_prototype_command(
                 decl["target_type"] = binding["target_type"]
             predef[iface_id] = decl
         else:
-            if (
-                rel_path is not None
-                and entry is not None
-                and entry.get("object_id")
-                and isinstance(entry.get("resolution"), str)
-                and entry["resolution"].strip()
-            ):
-                _import_seed_csv(
-                    db,
-                    project=project,
-                    user=user,
-                    stable_id=record.stable_id,
-                    rev_str=record.version,
-                    rel_path=rel_path,
-                    object_id=str(entry["object_id"]),
-                    resolution=str(entry["resolution"]),
-                )
             del predef[iface_id]
             unbound_notices.append(
                 {
@@ -550,31 +535,26 @@ def _apply_clone_prototype_command(
     economics = node.get("economics")
     if isinstance(economics, dict) and isinstance(economics.get("energy_tariffs"), dict):
         tariffs = economics["energy_tariffs"]
-        imported_prices: dict[str, dict[str, Any]] = {}
+        imported_prices: dict[str, tuple[int, dict[str, Any]]] = {}
         for iface_id, tariff in list(tariffs.items()):
             if not isinstance(tariff, dict) or not isinstance(tariff.get("pricing"), dict):
                 continue
             pricing = tariff["pricing"]
             pkind = pricing.get("kind")
-            has_ts_source = isinstance(pricing.get("path"), str) or isinstance(pricing.get("paths_by_resolution"), Mapping)
-            if pkind == "time_series" and has_ts_source:
-                rel_path, entry, matched = _resolve_bundled_entry(by_path, pricing, project.baseline_resolution)
-                if matched and rel_path is not None and entry is not None:
-                    if rel_path not in imported_prices:
-                        _vid, qr = _import_seed_csv(
-                            db,
-                            project=project,
-                            user=user,
-                            stable_id=record.stable_id,
-                            rev_str=record.version,
-                            rel_path=rel_path,
-                            object_id=str(entry["object_id"]),
-                            resolution=project.baseline_resolution,
-                        )
-                        imported_prices[rel_path] = qr
-                    qr = imported_prices[rel_path]
-                    pricing.pop("path", None)
-                    pricing.pop("paths_by_resolution", None)
+            if pkind == "time_series" and isinstance(pricing.get("path"), str):
+                rel_path = pricing.pop("path")
+                entry = by_path.get(rel_path)
+                imported = _import_bundled_seed_entry(
+                    db,
+                    project=project,
+                    user=user,
+                    record=record,
+                    rel_path=rel_path,
+                    entry=entry,
+                    cache=imported_prices,
+                )
+                if imported is not None and entry is not None and entry.get("resolution") == project.baseline_resolution:
+                    _vid, qr = imported
                     pricing["ref"] = qr["price_object_id"]
                     pricing["series_meta"] = {
                         "resolution": qr["resolution"],
@@ -582,27 +562,6 @@ def _apply_clone_prototype_command(
                         "unit": qr["unit"],
                     }
                 else:
-                    if (
-                        rel_path is not None
-                        and entry is not None
-                        and entry.get("object_id")
-                        and isinstance(entry.get("resolution"), str)
-                        and entry["resolution"].strip()
-                        and rel_path not in imported_prices
-                    ):
-                        _vid, qr = _import_seed_csv(
-                            db,
-                            project=project,
-                            user=user,
-                            stable_id=record.stable_id,
-                            rev_str=record.version,
-                            rel_path=rel_path,
-                            object_id=str(entry["object_id"]),
-                            resolution=str(entry["resolution"]),
-                        )
-                        imported_prices[rel_path] = qr
-                    pricing.pop("path", None)
-                    pricing.pop("paths_by_resolution", None)
                     pricing.pop("ref", None)
                     pricing.pop("series_meta", None)
                     unbound_notices.append(
@@ -616,40 +575,39 @@ def _apply_clone_prototype_command(
                     )
             elif pkind == "monthly_daily" and isinstance(pricing.get("months"), dict):
                 months = pricing["months"]
-                resolved_months: list[tuple[dict[str, Any], str | None, Mapping[str, Any] | None, bool]] = []
+                resolved_months: list[tuple[dict[str, Any], str, Mapping[str, Any] | None]] = []
                 all_match = True
                 mismatched_path = None
                 mismatched_res = None
                 for m_entry in months.values():
-                    if not isinstance(m_entry, dict):
+                    if not isinstance(m_entry, dict) or not isinstance(m_entry.get("path"), str):
                         continue
-                    if not (isinstance(m_entry.get("path"), str) or isinstance(m_entry.get("paths_by_resolution"), Mapping)):
-                        continue
-                    r_path, entry, matched = _resolve_bundled_entry(by_path, m_entry, project.baseline_resolution)
-                    resolved_months.append((m_entry, r_path, entry, matched))
+                    r_path = m_entry["path"]
+                    entry = by_path.get(r_path)
+                    resolved_months.append((m_entry, r_path, entry))
+                    matched = (
+                        entry is not None
+                        and entry.get("resolution") == project.baseline_resolution
+                        and bool(entry.get("object_id"))
+                    )
                     if not matched and all_match:
                         all_match = False
                         mismatched_path = r_path
                         mismatched_res = entry.get("resolution") if entry else None
+                for _m_entry, rel_path, entry in resolved_months:
+                    _import_bundled_seed_entry(
+                        db,
+                        project=project,
+                        user=user,
+                        record=record,
+                        rel_path=rel_path,
+                        entry=entry,
+                        cache=imported_prices,
+                    )
                 if all_match:
-                    for m_entry, rel_path, entry, _ in resolved_months:
+                    for m_entry, rel_path, _entry in resolved_months:
                         m_entry.pop("path", None)
-                        m_entry.pop("paths_by_resolution", None)
-                        if rel_path is None or entry is None:
-                            continue
-                        if rel_path not in imported_prices:
-                            _vid, qr = _import_seed_csv(
-                                db,
-                                project=project,
-                                user=user,
-                                stable_id=record.stable_id,
-                                rev_str=record.version,
-                                rel_path=rel_path,
-                                object_id=str(entry["object_id"]),
-                                resolution=project.baseline_resolution,
-                            )
-                            imported_prices[rel_path] = qr
-                        qr = imported_prices[rel_path]
+                        _vid, qr = imported_prices[rel_path]
                         m_entry["ref"] = qr["price_object_id"]
                         m_entry["series_meta"] = {
                             "resolution": qr["resolution"],
@@ -657,26 +615,6 @@ def _apply_clone_prototype_command(
                             "unit": qr["unit"],
                         }
                 else:
-                    for _m_entry, rel_path, entry, _ in resolved_months:
-                        if (
-                            rel_path is not None
-                            and entry is not None
-                            and entry.get("object_id")
-                            and isinstance(entry.get("resolution"), str)
-                            and entry["resolution"].strip()
-                            and rel_path not in imported_prices
-                        ):
-                            _vid, qr = _import_seed_csv(
-                                db,
-                                project=project,
-                                user=user,
-                                stable_id=record.stable_id,
-                                rev_str=record.version,
-                                rel_path=rel_path,
-                                object_id=str(entry["object_id"]),
-                                resolution=str(entry["resolution"]),
-                            )
-                            imported_prices[rel_path] = qr
                     pricing["months"] = {}
                     unbound_notices.append(
                         {
