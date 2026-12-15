@@ -53,6 +53,7 @@ def _eval_input(**overrides) -> dict:
 def _campus_doc_and_finance():
     doc = yaml_load((SAMPLES_DIR / "valid" / "campus.assembly.yaml").read_text("utf-8"))
     fin_doc = yaml_load((SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text("utf-8"))
+    doc["project_baseline"]["operation_years"] = 10  # Maintenance schedules include year 10.
     doc["finance"]["ref"] = {"kind": "object", "object_id": "fin:campus"}
     return doc, EffectiveFinanceConfig.from_dict(fin_doc)
 
@@ -282,7 +283,7 @@ def test_maintenance_duplicate_id_and_existing_device_forbids_maintenance() -> N
 
 def test_public_submit_accepts_five_field_eval_and_rejects_retired_maintenance(client, db) -> None:
     owner = make_user(db, "owner_issue06_gate")
-    pid = _prepare_project(client, db, owner)
+    pid = _prepare_project(client, db, owner, operation_years=2)
     rev = _save_config(client, pid, owner)
 
     def submit(evaluation, key):

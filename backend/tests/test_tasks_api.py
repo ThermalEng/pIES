@@ -403,6 +403,7 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
     cashflow_rev = save_calculation_config(client, cashflow_pid, owner)
     status, body = submit_task(
         client, cashflow_pid, owner, config={"config_revision": cashflow_rev},
+        evaluation=_evaluation_2y(),
         idempotency_key="op-s1-new-relationship",
     )
     assert status == 201, body

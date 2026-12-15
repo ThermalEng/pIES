@@ -43,7 +43,9 @@ def _seed_dataset(db: Session, user, pid: int) -> int:
 
     from iesplan.application.datasets import lifecycle as datasets_uc
     ds = datasets_uc.create_dataset(db, pid, str(uuid4()), user_id=user.id)
-    version = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(mode="data_repeat"), {}, user_id=user.id)
+    version = datasets_uc.upload_dataset_version(
+        db, ds.id, "1h", make_csv(mode="data_repeat"), {}, user_id=user.id
+    )
     return version.id
 
 
@@ -138,13 +140,13 @@ def bind_and_freeze(
 
 def prepare_compute_project(
     client: TestClient, db: Session, user, *,
-    dataset_size: int = 0, name: str = "任务测试项目", freeze: bool = True,
+    dataset_size: int = 0, name: str = "任务测试项目", freeze: bool = True, operation_years: int = 1,
 ) -> int:
     """准备可提交计算任务的项目: 建项目 + 显式财务/装配/计算声明 + 可选数据集 + 绑定 + 固化。"""
     from stage_testkit import seed_official_stage_plugins
 
     seed_official_stage_plugins(db, [user])
-    pid = create_project(client, user, name)
+    pid = create_project(client, user, name, operation_years=operation_years)
     declare_finance(db, user, pid)
     _, revision = declare_device_and_planning(client, db, user, pid)
     dvid = None
