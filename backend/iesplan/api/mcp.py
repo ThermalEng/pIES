@@ -171,6 +171,7 @@ def _dataset_summary(ds: Any) -> dict[str, Any]:
         "description": ds.description,
         "status": ds.status,
         "default_license": ds.default_license,
+        "generator_recipe": ds.generator_recipe,
         "created_by": ds.created_by,
         "created_at": ds.created_at,
         "updated_at": ds.updated_at,
@@ -336,11 +337,20 @@ def _tool_list_project_datasets(
                     if item["latest_version"] is not None
                     else None
                 ),
+                "generation_status": item.get("generation_status", "source"),
             }
             for item in items
         ],
         "total": len(items),
     }
+
+
+def _tool_get_dataset_regeneration_status(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return datasets_app.get_dataset_regeneration_status_case(
+        db, user, project_id=args["project_id"]
+    )
 
 
 def _tool_get_dataset_profile(
@@ -494,8 +504,42 @@ def _tool_create_dataset(
         license=args.get("license"),
         provenance=args.get("provenance"),
         description=args.get("description"),
+        generator_recipe=args.get("generator_recipe"),
     )
     return {"dataset": _dataset_summary(ds)}
+
+
+def _tool_update_dataset_generator_recipe(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    ds = datasets_app.update_dataset_generator_recipe_case(
+        db,
+        user,
+        project_id=args["project_id"],
+        dataset_id=args["dataset_id"],
+        generator_recipe=args["generator_recipe"],
+    )
+    return {"dataset": _dataset_summary(ds)}
+
+
+def _tool_delete_dataset(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    outcome = datasets_app.delete_dataset_case(
+        db,
+        user,
+        project_id=args["project_id"],
+        dataset_id=args["dataset_id"],
+    )
+    return {"dataset_id": args["dataset_id"], "outcome": outcome}
+
+
+def _tool_regenerate_project_datasets(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return datasets_app.trigger_dataset_regeneration_case(
+        db, user, project_id=args["project_id"]
+    )
 
 
 def _tool_upload_dataset_version(
@@ -1099,10 +1143,17 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "list_project_datasets",
-        "List datasets in a project along with each dataset's latest version metadata and "
-        "quality report.",
+        "List datasets in a project along with each dataset's latest version metadata, "
+        "generator_recipe, generation_status, and quality report.",
         _PROJECT_ID_SCHEMA,
         _tool_list_project_datasets,
+    ),
+    _ToolSpec(
+        "get_dataset_regeneration_status",
+        "Read the latest dataset_regeneration task summary and real-time generation_status "
+        "(source / not_generated / stale / up_to_date) for all active project datasets.",
+        _PROJECT_ID_SCHEMA,
+        _tool_get_dataset_regeneration_status,
     ),
     _ToolSpec(
         "get_dataset_profile",
@@ -1251,7 +1302,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "create_dataset",
-        "Create a dataset metadata container inside a project before uploading step CSV versions.",
+        "Create a dataset metadata container inside a project (optionally configured with a "
+        "data_generator generator_recipe without executing containers yet).",
         {
             "type": "object",
             "required": ["project_id", "name"],
@@ -1262,10 +1314,49 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "source_category": {"type": "string", "minLength": 1, "maxLength": 100},
                 "license": {"type": "string", "minLength": 1, "maxLength": 200},
                 "provenance": {"type": "object"},
+                "generator_recipe": {"type": "object"},
             },
             "additionalProperties": False,
         },
         _tool_create_dataset,
+    ),
+    _ToolSpec(
+        "update_dataset_generator_recipe",
+        "Update a dataset's data_generator recipe with static output derivation and DAG "
+        "anti-cycle validation (DATA-DAG-001).",
+        {
+            "type": "object",
+            "required": ["project_id", "dataset_id", "generator_recipe"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "dataset_id": {"type": "integer", "minimum": 1},
+                "generator_recipe": {"type": "object"},
+            },
+            "additionalProperties": False,
+        },
+        _tool_update_dataset_generator_recipe,
+    ),
+    _ToolSpec(
+        "delete_dataset",
+        "Delete an unreferenced dataset (hard-delete if 0 versions, soft-deprecate otherwise; "
+        "rejected with 409 DATA-DAG-002 if referenced by downstream generator recipes).",
+        {
+            "type": "object",
+            "required": ["project_id", "dataset_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "dataset_id": {"type": "integer", "minimum": 1},
+            },
+            "additionalProperties": False,
+        },
+        _tool_delete_dataset,
+    ),
+    _ToolSpec(
+        "regenerate_project_datasets",
+        "Trigger asynchronous project-wide topological regeneration of all active "
+        "data_generator datasets (atomic single-transaction publication).",
+        _PROJECT_ID_SCHEMA,
+        _tool_regenerate_project_datasets,
     ),
     _ToolSpec(
         "upload_dataset_version",

@@ -4,7 +4,7 @@
   const KINDS = [
     'all',
     'device_model',
-    'predictor',
+    'data_generator',
     'generator',
     'solver',
     'evaluator',
@@ -75,8 +75,8 @@
       kinds: {
         all: '全部',
         device_model: '设备模型',
-        predictor: '预测插件',
-        generator: '生成器',
+        data_generator: '数据生成器',
+        generator: '求解包生成器',
         solver: '求解器',
         evaluator: '评价器',
         algorithm: '一体化算法',
@@ -152,8 +152,8 @@
       kinds: {
         all: 'All',
         device_model: 'Device Model',
-        predictor: 'Predictor',
-        generator: 'Generator',
+        data_generator: 'Data Generator',
+        generator: 'Bundle Generator',
         solver: 'Solver',
         evaluator: 'Evaluator',
         algorithm: 'Algorithm',

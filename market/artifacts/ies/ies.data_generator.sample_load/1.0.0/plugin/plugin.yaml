@@ -1,0 +1,136 @@
+schema: ies.algorithm-plugin
+schema_version: '1.0.0'
+plugin_id: ies.data_generator.sample_load
+version: 1.0.0
+kind: data_generator
+name:
+  zh_cn: 典型负荷参数化合成器
+  en_us: Parametric Sample Load Generator
+description: Deterministic parametric electric load curve generator supporting daily/weekly/yearly repeat cycles and full-horizon calendar alignment.
+license: MPL-2.0
+compatibility:
+  pies: '>=1.10.0,<2.0.0'
+consumes:
+- ies.data-generator-input@1.0.0
+produces:
+- ies.device-data@1.0.0
+output_contract:
+  schema: ies.device-data
+  source_mode:
+    from_param: output_mode
+  kind: fixed_columns
+  columns:
+  - name: electricity_demand
+    unit: kW
+runtime:
+  entrypoint:
+  - python3
+  - generate.py
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    output_mode:
+      type: string
+      enum:
+      - data_repeat
+      - data_full
+      default: data_repeat
+      engineering_semantics:
+        label:
+          zh-CN: 输出模式
+          en-US: Output mode
+        description:
+          zh-CN: 选择生成固定循环基线（data_repeat）或覆盖项目全运营期公历总步数的完整序列（data_full）。
+          en-US: Emit a fixed repeat cycle (data_repeat) or a full project-horizon calendar-aligned series (data_full).
+    repeat_span:
+      type: string
+      enum:
+      - day
+      - week
+      - year
+      default: year
+      engineering_semantics:
+        label:
+          zh-CN: 循环周期长度
+          en-US: Repeat cycle span
+        description:
+          zh-CN: 仅在 data_repeat 模式下生效，选择单日、单周或 365 天平年周期。
+          en-US: Used when output_mode is data_repeat (1 day, 1 week, or 365-day year).
+    peak_kw:
+      type: number
+      exclusiveMinimum: 0
+      default: 1000.0
+      engineering_semantics:
+        label:
+          zh-CN: 基准峰值负荷 (kW)
+          en-US: Peak load (kW)
+        description:
+          zh-CN: 典型工作高峰时段的基准负荷水平。
+          en-US: Reference peak electric demand level in kW.
+    base_ratio:
+      type: number
+      minimum: 0
+      maximum: 1
+      default: 0.35
+      engineering_semantics:
+        label:
+          zh-CN: 夜间基荷比例
+          en-US: Base load ratio
+        description:
+          zh-CN: 低谷时段基荷占基准峰值的比例。
+          en-US: Minimum base demand expressed as a fraction of peak_kw.
+    seasonal_amp:
+      type: number
+      minimum: 0
+      maximum: 0.5
+      default: 0.15
+      engineering_semantics:
+        label:
+          zh-CN: 季节波动幅度
+          en-US: Seasonal amplitude
+        description:
+          zh-CN: 夏冬双峰相对全年平均负荷的波动比例。
+          en-US: Fractional seasonal demand variation across the year.
+    weekday_factor:
+      type: number
+      minimum: 0.5
+      maximum: 1.5
+      default: 1.08
+      engineering_semantics:
+        label:
+          zh-CN: 工作日负荷系数
+          en-US: Weekday factor
+        description:
+          zh-CN: 工作日相对周末的负荷倍率。
+          en-US: Multiplier applied on weekdays relative to weekend baseline.
+    annual_growth_rate:
+      type: number
+      minimum: -0.5
+      maximum: 1.0
+      default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 年均负荷增长率
+          en-US: Annual growth rate
+        description:
+          zh-CN: 在 data_full 模式下按运营年逐年复利增长的比例（0 表示无增长）。
+          en-US: Compound annual demand growth applied in data_full mode.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+- id: minimal
+  in: tests/minimal/in
+  expected: tests/minimal/expected
+extensions: {}

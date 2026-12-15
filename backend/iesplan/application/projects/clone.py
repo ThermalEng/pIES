@@ -100,7 +100,7 @@ def _clone_datasets(
     user_id: int,
     referenced_version_ids: set[int],
 ) -> tuple[dict[int, int], dict[int, int]]:
-    """复制项目自有数据集的当前版本元数据，底层数据文件直接共享 StoredObject。"""
+    """按拓扑顺序复制项目自有数据集、生成器配方与版本元数据，底层文件共享 StoredObject。"""
     dataset_id_map: dict[int, int] = {}
     version_id_map: dict[int, int] = {}
     owned_datasets = [
@@ -108,6 +108,38 @@ def _clone_datasets(
         for ds in dataset_domain.list_datasets(db, source_project_id)
         if ds.project_id == source_project_id
     ]
+    versions_by_ds: dict[int, list[Any]] = {
+        ds.id: dataset_domain.list_versions(db, ds.id) for ds in owned_datasets
+    }
+    version_by_id: dict[int, Any] = {
+        ver.id: ver for vlist in versions_by_ds.values() for ver in vlist
+    }
+
+    # 收集需克隆的精确版本集合：各数据集最新版本 + 草稿引用版本 + 生成溯源上游版本闭包
+    needed_vids: set[int] = set(referenced_version_ids)
+    for ds in owned_datasets:
+        vlist = versions_by_ds[ds.id]
+        if vlist and ds.status != "deprecated":
+            needed_vids.add(vlist[0].id)
+
+    queue = list(needed_vids)
+    while queue:
+        vid = queue.pop()
+        ver = version_by_id.get(vid)
+        if ver is None or not isinstance(ver.provenance, dict):
+            continue
+        gen = ver.provenance.get("generator_generation")
+        if not isinstance(gen, dict):
+            continue
+        up_vers = gen.get("upstream_versions")
+        if isinstance(up_vers, dict):
+            for raw_up_vid in up_vers.values():
+                up_vid = int(raw_up_vid)
+                if up_vid in version_by_id and up_vid not in needed_vids:
+                    needed_vids.add(up_vid)
+                    queue.append(up_vid)
+
+    # 1) 先建齐全部目标数据集身份以获得完整 dataset_id_map
     for ds in owned_datasets:
         new_ds = dataset_domain.create_dataset(
             db,
@@ -121,19 +153,34 @@ def _clone_datasets(
             dataset_domain.set_dataset_status(db, new_ds.id, ds.status)
         dataset_id_map[ds.id] = new_ds.id
 
-        all_versions = dataset_domain.list_versions(db, ds.id)
-        if not all_versions:
-            continue
-        latest_id = all_versions[0].id
-        selected = [
-            ver
-            for ver in reversed(all_versions)
-            if ver.id == latest_id or ver.id in referenced_version_ids
-        ]
+    # 2) 按拓扑顺序（源数据集先，生成器按 Kahn 拓扑序）写入重映射配方与版本，确保 upstream_versions 完整映射
+    ds_by_id = {ds.id: ds for ds in owned_datasets}
+    topo_gen_ids = dataset_domain.topological_sort_generators(owned_datasets)
+    topo_gen_set = set(topo_gen_ids)
+    ordered_ds_ids = [ds.id for ds in owned_datasets if ds.id not in topo_gen_set] + topo_gen_ids
+
+    for old_ds_id in ordered_ds_ids:
+        ds = ds_by_id[old_ds_id]
+        new_ds_id = dataset_id_map[old_ds_id]
+        if ds.generator_recipe is not None:
+            remapped_recipe = dataset_domain.remap_generator_recipe(
+                ds.generator_recipe, dataset_id_map
+            )
+            dataset_domain.update_dataset_recipe(db, new_ds_id, remapped_recipe)
+
+        all_versions = versions_by_ds[old_ds_id]
+        selected = [ver for ver in reversed(all_versions) if ver.id in needed_vids]
         for ver in selected:
+            remapped_prov = (
+                dataset_domain.remap_generation_provenance(
+                    ver.provenance, dataset_id_map, version_id_map
+                )
+                if ver.provenance is not None
+                else None
+            )
             new_ver = dataset_domain.create_version(
                 db,
-                dataset_id=new_ds.id,
+                dataset_id=new_ds_id,
                 timeline=ver.timeline,
                 fixed_utc_offset_minutes=ver.fixed_utc_offset_minutes,
                 fields=copy.deepcopy(ver.fields),
@@ -145,11 +192,7 @@ def _clone_datasets(
                     if ver.quality_report is not None
                     else None
                 ),
-                provenance=(
-                    copy.deepcopy(ver.provenance)
-                    if ver.provenance is not None
-                    else None
-                ),
+                provenance=remapped_prov,
                 license=ver.license,
                 created_reason="cloned",
             )
