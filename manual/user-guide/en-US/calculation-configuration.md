@@ -44,35 +44,34 @@ With the official generator, positive/negative VAT and income-tax splits do not 
 
 ---
 
-## 3. Calculation Config (13-Field Contract, Stage Plugin Catalog & Parallel Evaluators)
+## 3. Calculation Config (12-Field Contract, Stage Plugin Catalog & Parallel Evaluators)
 
-Open **Calc Config** to configure solver execution options for the run (**this page does not contain evaluation years or discount rate**, which are confirmed at task submission). Calculation Config uses the **13 required top-level fields** of the unidirectional pipeline contract (including slotted `options` and parallel `evaluators[]`):
+Open **Calc Config** to configure solver execution options for the run (**this page does not contain evaluation years, discount rate, or data-generator recipes**—data synthesis and extrapolation happen in **Data Management**, while evaluation parameters are confirmed at task submission). Calculation Config uses the **12 required top-level fields** of the unidirectional pipeline contract (including slotted `options` and parallel `evaluators[]`):
 
 ### Form Editor and Full YAML Document Dual Views
 
 The top of **Calc Config** provides a segmented toggle between **Form editor** and **Full YAML document** (matching **Planning config**; YAML 1.2 natively accepts pasted JSON, removing duplicated raw advanced fields below the form):
 
 - **Form editor**: The first card configures core parameters (`mode`, `precision`, `time_limit_seconds`, `seed`, and `outputs` checkboxes); the second card loads `/api/ecosystem/stage-catalog`, uniformly listing ready algorithm plugins installed and enabled for the current account (official suite plugins and third-party plugins are treated with full parity):
-  - **Staged (`generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
+  - **Staged (Bundle `generator` + `solver`) or Unified (`algorithm`)**: Mutually exclusive execution modes; picking a plugin renders scalar inputs from `parameters_schema` and syncs them into slotted `options` (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`).
   - **Object and array parameters**: Click **Edit in JSON** to open a two-way synced inline editor in place, or **View in YAML document** to inspect/edit the full YAML; hover over (or focus/click) any annotated parameter path or field label (marked with a subtle dotted underline) to open its two-layer engineering guidance popover.
-  - **Pre-solve predictions (`predictions[]`)**: Pick a `predictor` plugin and enter target `{instance, interface}` identifiers (deduplicated per target and grouped per plugin into joint multi-target prediction runs).
   - **Parallel evaluators (`evaluators[]`)**: Compose `0..N` post-solve evaluation plugins (at most **1** primary financial evaluator producing `ies.financial-evaluation@1.0.0` per task—such as official `ies.evaluator.finance@1.2.0` or a third-party financial evaluator—while generic `ies.evaluation-report@1.0.0` evaluators are unlimited; `[]` skips evaluation and delivers engineering solution & curves directly), each with per-evaluator `parameters`.
-- **Full YAML document**: Edit the complete 13-field CalculationConfig directly (including custom `outputs`, unlisted plugin refs, or raw `options`), syncing bidirectionally with Form editor and supporting direct save.
+- **Full YAML document**: Edit the complete 12-field CalculationConfig directly (including custom `outputs`, unlisted plugin refs, or raw `options`), syncing bidirectionally with Form editor and supporting direct save.
 
-### `1.9.0` Official Baseline & Replaceable Sample Plugins
+### `1.10.0` Official Baseline & Replaceable Sample Plugins
 
-The four official `1.9.0` baseline plugins installed offline on first cold start are:
+The official `1.10.0` plugins installed offline on first cold start include:
 
-- `ies.predictor.naive@1.0.0` (pre-solve predictor);
-- `ies.generator.highs_milp@1.3.1` (MILP bundle generator consuming self-contained project device nodes directly and supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
-- `ies.solver.highs@1.16.1` (HiGHS mathematical solver);
-- `ies.evaluator.finance@1.2.0` (primary financial evaluator consuming self-contained node facts with full hand-calculation parity).
+- **Data generators (`data_generator`, used in Data Management)**: `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, and `ies.data_generator.seasonal_joint@1.0.0`;
+- **Solve & evaluation stage plugins (used in Calc Config)**:
+  - `ies.generator.highs_milp@1.3.1` (MILP bundle generator consuming self-contained project device nodes and frozen dataset versions, supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
+  - `ies.solver.highs@1.16.1` (HiGHS mathematical solver);
+  - `ies.evaluator.finance@1.2.0` (primary financial evaluator consuming self-contained node facts with full hand-calculation parity).
 
-> Official plugins on already-initialized instances are not overwritten automatically when rebuilding containers; see [Version Upgrades and Ecosystem Troubleshooting](administration-and-troubleshooting.md#version-upgrades-and-ecosystem-troubleshooting) for online and offline steps to upgrade `ies.generator.highs_milp` to `1.3.1` and switch project references.
+> Official plugins on already-initialized instances are not overwritten automatically when rebuilding containers; see [Version Upgrades and Ecosystem Troubleshooting](administration-and-troubleshooting.md#version-upgrades-and-ecosystem-troubleshooting) for online and offline upgrade steps.
 
 You can also install official replaceable sample plugins from the market or locally (all running under the zero-SDK pure CLI and file contract):
 
-- `ies.predictor.seasonal_joint` (`predictor`): Joint multi-target seasonal moving-average forecasting;
 - `ies.solver.highspy_ref` (`solver`): External reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.16.1`);
 - `ies.algorithm.economic_dispatch` (`algorithm`): Iterative economic dispatch algorithm emitting `iterations.jsonl` and `solution.json`;
 - `ies.evaluator.carbon_reliability` / `ies.evaluator.sample_carbon` (`evaluator`): Self-describing evaluators emitting carbon and reliability KPIs, charts, and tables (`ies.evaluation-report@1.0.0`).
@@ -80,12 +79,11 @@ You can also install official replaceable sample plugins from the market or loca
 | Field | Guidance |
 |---|---|
 | Mode (`mode`) | E.g., `planning` |
-| Generator / Solver / Algorithm | Either staged `generator` + `solver` (with `algorithm: null`) or unified `algorithm` (with `generator: null`, `solver: null`) |
+| Bundle Generator / Solver / Algorithm | Either staged `generator` + `solver` (with `algorithm: null`) or unified `algorithm` (with `generator: null`, `solver: null`) |
 | Precision (`precision`) | Required: `low`, `medium`, or `high` (no default selection) |
 | Time limit (s) | Solver internal runtime limit (newly created projects prefill the deployment default) |
 | Seed (`seed`) | Leave empty (`null`) or enter an integer seed |
 | Outputs (`outputs`) | Required JSON array (e.g., `["solution", "metrics"]`) |
-| Predictions (`predictions`) | JSON array (may be `[]`) of `{target: {instance, interface}, algorithm, parameters}` entries |
 | Evaluators (`evaluators`) | JSON array (may be `[]`) of `{evaluator, parameters}` entries executed in parallel (at most 1 primary `ies.financial-evaluation@1.0.0` evaluator; generic report evaluators unlimited) |
 | Slotted options (`options`) | Optional JSON object partitioned by stage slot (`{"generator": {...}, "solver": {...}}` or `{"algorithm": {...}}`) |
 

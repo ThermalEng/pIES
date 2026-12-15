@@ -975,7 +975,7 @@ export function DevicePackageWorkbench({
                                   <option value="">{zh ? '不预设来源' : 'Unbound'}</option>
                                   <option value="constant">constant</option>
                                   <option value="data_repeat">data_repeat (CSV)</option>
-                                  <option value="data_predict">data_predict (CSV)</option>
+                                  <option value="data_full">data_full (CSV)</option>
                                 </Select>
                                 {mode === 'constant' ? (
                                   <Input
@@ -992,7 +992,7 @@ export function DevicePackageWorkbench({
                                     }}
                                   />
                                 ) : null}
-                                {mode === 'data_repeat' || mode === 'data_predict' ? (
+                                {mode === 'data_repeat' || mode === 'data_full' ? (
                                   <>
                                     <Select
                                       value={path}

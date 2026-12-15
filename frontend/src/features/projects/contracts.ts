@@ -36,6 +36,7 @@ import type {
 export interface ProjectBaselineDto {
   resolution: string
   start_year: number
+  operation_years: number
   scenario_mode: string
 }
 
@@ -74,6 +75,7 @@ export interface ProjectCreateRequestDto {
   currency: string
   baseline_resolution: string
   baseline_start_year: number
+  baseline_operation_years: number
   baseline_scenario_mode: string
 }
 

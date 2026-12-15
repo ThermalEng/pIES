@@ -62,6 +62,7 @@ export function projectVersionFromServer(v: ProjectVersionDto): ProjectVersion {
     project_baseline: {
       resolution: v.project_baseline.resolution,
       start_year: v.project_baseline.start_year,
+      operation_years: v.project_baseline.operation_years,
       scenario_mode: v.project_baseline.scenario_mode,
     },
     currency: v.currency as ProjectVersion['currency'],

@@ -1839,6 +1839,7 @@ function DeviceSidebar({
             if (projectResolution && version.resolution && version.resolution !== projectResolution) {
               continue
             }
+            const sourceMode = version.quality_report?.source_mode
             const isSeed = prov?.source_category === 'prototype_seed' || Boolean(seedNote)
             const seedSuffix = isSeed ? (locale === 'zh' ? ' [原型示例]' : ' [Seed]') : ''
             const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}${seedSuffix}`
@@ -1847,7 +1848,10 @@ function DeviceSidebar({
               ...Object.keys(version.fields ?? {}),
             ])
             colSet.delete('step')
-            items.push({ id: version.id, label: verLabel, columns: [...colSet], isSeed, seedNote })
+            // data_raw 仅作数据生成器上游，禁止直接绑定到设备 predefined_interfaces
+            if (sourceMode !== 'data_raw') {
+              items.push({ id: version.id, label: verLabel, columns: [...colSet], isSeed, seedNote })
+            }
 
             const oid = version.quality_report?.price_object_id
             if (oid && !seenPriceOids.has(oid)) {
@@ -2032,11 +2036,11 @@ function DeviceSidebar({
   }
 
   // ---- 预定义接口来源（多列共享数据集按 column 精确绑定） ----
-  type SourceDraft = { mode: string; value: string; datasetVersionId: string; column: string; targetType: string }
+  type SourceDraft = { mode: string; value: string; datasetVersionId: string; column: string }
   const draftFromPredefined = (iface: string, predef = device.predefinedInterfaces): SourceDraft => {
     const raw = predef[iface]
     if (typeof raw === 'number') {
-      return { mode: 'constant', value: String(raw), datasetVersionId: '', column: '', targetType: '' }
+      return { mode: 'constant', value: String(raw), datasetVersionId: '', column: '' }
     }
     if (raw !== null && typeof raw === 'object') {
       const obj = raw as Record<string, unknown>
@@ -2046,7 +2050,6 @@ function DeviceSidebar({
           value: obj.value != null ? String(obj.value) : '',
           datasetVersionId: '',
           column: '',
-          targetType: '',
         }
       }
       return {
@@ -2054,10 +2057,9 @@ function DeviceSidebar({
         value: '',
         datasetVersionId: obj.dataset_version_id != null ? String(obj.dataset_version_id) : '',
         column: typeof obj.column === 'string' ? obj.column : '',
-        targetType: typeof obj.target_type === 'string' ? obj.target_type : '',
       }
     }
-    return { mode: '', value: '', datasetVersionId: '', column: '', targetType: '' }
+    return { mode: '', value: '', datasetVersionId: '', column: '' }
   }
 
   const [sourceDrafts, setSourceDrafts] = useState<Record<string, SourceDraft>>({})
@@ -2112,7 +2114,6 @@ function DeviceSidebar({
       dataset_version_id: Number(draft.datasetVersionId),
     }
     if (draft.column.trim()) decl.column = draft.column.trim()
-    if (draft.mode === 'data_predict' && draft.targetType.trim()) decl.target_type = draft.targetType.trim()
     void onPatch((cur) => ({
       predefinedInterfaces: { ...cur.predefinedInterfaces, [iface]: decl },
     })).then(finish)
@@ -2427,7 +2428,6 @@ function DeviceSidebar({
                       <option value="constant">constant</option>
                       <option value="data_repeat">data_repeat</option>
                       <option value="data_full">data_full</option>
-                      <option value="data_predict">data_predict</option>
                     </Select>
                     {draft.mode === 'constant' ? (
                       <Input
@@ -2532,16 +2532,6 @@ function DeviceSidebar({
                           </div>
                         ) : null}
                       </>
-                    ) : null}
-                    {draft.mode === 'data_predict' ? (
-                      <Input
-                        id={`mp-source-target-${portName}`}
-                        type="text"
-                        aria-label={`${portName} ${lt('source.target_type')}`}
-                        value={draft.targetType}
-                        onChange={(event) => patchSource(portName, { targetType: event.target.value })}
-                        onBlur={() => commitSource(portName)}
-                      />
                     ) : null}
                     {sourceErrors[portName] ? (
                       <p className="mp-sidebar__hint" role="alert">{sourceErrors[portName]}</p>

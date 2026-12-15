@@ -4,7 +4,7 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
 
 ## 1. Confirm Live Target Contract First
 
-1. Call `get_project` to confirm `baseline_resolution` (`15min`, `30min`, or `1h`), `baseline_start_year`, and currency.
+1. Call `get_project` to confirm `baseline_resolution` (`15min`, `30min`, or `1h`), `baseline_start_year`, `baseline_operation_years`, and currency.
 2. Call `get_help_doc(doc_id='device-data-csv')` or `get_help_doc(doc_id='price-series-csv')` for the exact header directives and column syntax.
 3. Call `list_enabled_devices` to verify target interface names, physical carriers, expected units, and sign conventions (especially `bidirectional` ports).
 
@@ -27,6 +27,6 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
    - `"Source: plant_2025_meter.xlsx (Sheet: HourlyLoad, cols B-C); converted MW->kW (*1000); filled 2 missing hours on 2025-04-12 by linear interpolation; aligned to 8760 steps."`
 3. Immediately call `get_dataset_profile` and inspect:
    - Integral energy (`kWh`/`MWh`) for power series (not raw numerical sum), peak-sun hours for irradiance, min/max/mean for temperature and price;
-   - Calendar anchor behavior (monthly bars only for calendar-anchored series; relative `data_predict` series remain unanchored);
+   - Calendar anchor behavior (monthly bars only for calendar-anchored series; `data_raw` series serve as upstream inputs to data generators and remain unanchored);
    - Quality hints (zero-value share, peak/valley locations, constant-value runs).
 4. Spot-check native-resolution peak/valley or arbitrary segments via `get_dataset_profile` (using `column`, `window` such as `peak_day` / `peak_week` / `valley_week` / `first_week`, or `start`) instead of dumping all rows into context, then bind the dataset via `update_project_draft`.

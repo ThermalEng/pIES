@@ -48,7 +48,7 @@ type SubmitSource = 'workbench' | 'upload'
 
 const ARTIFACT_KINDS: readonly ArtifactKindDto[] = [
   'device_model',
-  'predictor',
+  'data_generator',
   'generator',
   'solver',
   'evaluator',

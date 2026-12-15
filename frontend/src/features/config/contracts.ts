@@ -5,7 +5,7 @@
  *   GET /api/projects/{pid}/config   最新计算配置 {calculation_config, revision}(未保存 404)
  *   PUT /api/projects/{pid}/config   保存 {calculation_config, expected_revision}(全文唯一校验)
  *
- * 配置正文本体为 13 字段 CalculationConfig(见 CalculationConfigBody, 与
+ * 配置正文本体为 12 字段 CalculationConfig(见 CalculationConfigBody, 与
  * formats/calculation-config.md 同形); 本文件只声明传输信封。
  *
  * 依赖方向: features/config/contracts → ../../types(共享领域类型);
@@ -30,16 +30,18 @@ export interface StageCatalogEntryDto {
   ref: string
   stable_id: string
   version: string
+  name?: { zh_cn?: string; en_us?: string }
   description: string
   consumes: string[]
   produces: string[]
   parameters_schema: Record<string, unknown> | null
+  output_contract?: Record<string, unknown> | null
   source: 'ecosystem'
 }
 
 /** 动态阶段目录(GET /api/ecosystem/stage-catalog)。 */
 export interface StageCatalogDto {
-  predictors: StageCatalogEntryDto[]
+  data_generators: StageCatalogEntryDto[]
   generators: StageCatalogEntryDto[]
   solvers: StageCatalogEntryDto[]
   evaluators: StageCatalogEntryDto[]

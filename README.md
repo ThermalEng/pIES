@@ -183,7 +183,7 @@ docker build --target build -f frontend/Dockerfile -t pies-fe-check . && \
 
 ## 🗺️ 开发状态与开源许可
 
-- 仓库产品版本为 **`1.9.0`**，最近正式发布的版本为 **`1.3.0`**。[版本元数据](backend/pyproject.toml) · [更新日志](manual/changelog/README.md) · [Roadmap](manual/changelog/roadmap.md)
+- 仓库产品版本为 **`1.10.0`**，最近正式发布的版本为 **`1.3.0`**。[版本元数据](backend/pyproject.toml) · [更新日志](manual/changelog/README.md) · [Roadmap](manual/changelog/roadmap.md)
 - 离线示范项目在应用帮助中心提供，也可直接下载 ZIP。[园区热泵供热](frontend/public/examples/campus-heat-pump.zip) · [园区光伏与燃气供热](frontend/public/examples/campus-pv-gas.zip)
 - **开源协议**：本项目基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布。
 

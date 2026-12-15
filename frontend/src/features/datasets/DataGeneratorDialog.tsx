@@ -1,0 +1,736 @@
+/**
+ * 数据生成器插入 / 配方编辑弹窗（1.10.0）。
+ *
+ * - 支持新建数据生成器数据集（POST /projects/{pid}/datasets，仅存配方不执行）
+ *   与编辑已有数据生成器配方（PUT /projects/{pid}/datasets/{id}/generator-recipe）；
+ * - 按选中插件的 parameters_schema 动态渲染标量参数、单列 data_reference 下拉选择、
+ *   以及多列数组（如 seasonal_joint.series_list[]）增删行；
+ * - 下拉引用同时包含源数据集最新版本与上游零版本数据生成器的静态声明输出列，
+ *   按 allowed_modes / unit_compatible_with 过滤，并排除自身与传递下游以防止构造环路；
+ * - 实时展示依据 output_contract 静态推导的输出列与量纲预览。
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+
+import {
+  Alert,
+  Badge,
+  Button,
+  Checkbox,
+  Dialog,
+  FormField,
+  Input,
+  Select,
+} from '../../components/ui'
+import { engineeringText } from '../../components/EngineeringHelp'
+import { DiagnosticsList } from '../../components/DiagnosticsList'
+import { errorMessage, useI18n } from '../../i18n'
+import { ApiError } from '../../types'
+import type {
+  Dataset,
+  DatasetVersion,
+  Diagnostic,
+  EngineeringSemantics,
+  GeneratorRecipe,
+} from '../../types'
+import type { StageCatalogEntryDto } from '../config'
+import { createGeneratorDataset, updateGeneratorRecipe } from './api'
+import {
+  buildDefaultArrayItem,
+  buildDefaultGeneratorParameters,
+  collectSelectableColumns,
+  deriveStaticOutputPreview,
+  findDescendantDatasetIds,
+  readDataReferenceConstraint,
+} from './generatorDag'
+import type { SelectableColumnOption } from './generatorDag'
+
+export interface DataGeneratorDialogProps {
+  projectId: number
+  open: boolean
+  plugins: StageCatalogEntryDto[]
+  datasets: Dataset[]
+  latestVersionByDs: Record<number, DatasetVersion | undefined>
+  editingDataset: Dataset | null
+  onClose: () => void
+  onSaved: (dataset: Dataset, isEdit: boolean) => void
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+function localizedPluginTitle(plugin: StageCatalogEntryDto, zh: boolean): string {
+  const n = plugin.name
+  const primary = zh ? n?.zh_cn : n?.en_us
+  const fallback = zh ? n?.en_us : n?.zh_cn
+  return primary || fallback || plugin.stable_id
+}
+
+function propLabel(name: string, prop: Record<string, unknown>, locale: 'zh' | 'en'): string {
+  const sem = isPlainObject(prop.engineering_semantics)
+    ? (prop.engineering_semantics as EngineeringSemantics)
+    : undefined
+  return engineeringText(sem?.label, locale) ?? (typeof prop.title === 'string' && prop.title ? prop.title : name)
+}
+
+function propHint(prop: Record<string, unknown>, locale: 'zh' | 'en'): string | undefined {
+  const sem = isPlainObject(prop.engineering_semantics)
+    ? (prop.engineering_semantics as EngineeringSemantics)
+    : undefined
+  const semDesc = engineeringText(sem?.description, locale)
+  if (semDesc) return semDesc
+  return typeof prop.description === 'string' && prop.description.trim() ? prop.description : undefined
+}
+
+function refOptionKey(opt: SelectableColumnOption): string {
+  return `${opt.datasetId}::${opt.column}`
+}
+
+function encodeRefValue(val: unknown): string {
+  if (!isPlainObject(val)) return ''
+  const dsId = val.dataset_id
+  const col = val.column
+  if ((typeof dsId === 'number' || (typeof dsId === 'string' && dsId.trim())) && typeof col === 'string' && col.trim()) {
+    return `${dsId}::${col}`
+  }
+  return ''
+}
+
+function decodeRefValue(encoded: string): { dataset_id: number | ''; column: string } {
+  const idx = encoded.indexOf('::')
+  if (idx < 0) return { dataset_id: '', column: '' }
+  const idNum = Number(encoded.slice(0, idx))
+  const col = encoded.slice(idx + 2)
+  return { dataset_id: Number.isInteger(idNum) && idNum >= 1 ? idNum : '', column: col }
+}
+
+function formatRefOptionLabel(opt: SelectableColumnOption, zh: boolean): string {
+  const unitPart = opt.unit ? ` [${opt.unit}]` : ''
+  const modePart = opt.sourceMode ? ` · ${opt.sourceMode}` : ''
+  const pendingPart = !opt.hasVersions ? (zh ? ' (待生成)' : ' (pending)') : ''
+  return `${opt.datasetName} (#${opt.datasetId}) · ${opt.column}${unitPart}${modePart}${pendingPart}`
+}
+
+/** 根据插件 schema 将表单草稿清洗为合法提交参数（转数字/去空可选字符串/校验引用）。 */
+function buildSubmittedParameters(
+  schema: Record<string, unknown> | null | undefined,
+  rawParams: Record<string, unknown>,
+  zh: boolean,
+): { parameters: Record<string, unknown> | null; error: string | null } {
+  if (!schema || !isPlainObject(schema.properties)) {
+    return { parameters: {}, error: null }
+  }
+  const required = new Set(
+    Array.isArray(schema.required) ? schema.required.filter((x): x is string => typeof x === 'string') : [],
+  )
+  const out: Record<string, unknown> = {}
+
+  for (const [key, rawProp] of Object.entries(schema.properties)) {
+    if (!isPlainObject(rawProp)) continue
+    const val = rawParams[key]
+    const label = propLabel(key, rawProp, zh ? 'zh' : 'en')
+
+    if (isPlainObject(rawProp.data_reference)) {
+      if (!isPlainObject(val) || !val.dataset_id || !val.column) {
+        if (required.has(key)) {
+          return {
+            parameters: null,
+            error: zh ? `请为「${label}」选择上游数据列` : `Select an upstream column for "${label}"`,
+          }
+        }
+        continue
+      }
+      const dsId = Number(val.dataset_id)
+      const col = String(val.column).trim()
+      if (!Number.isInteger(dsId) || dsId < 1 || !col) {
+        return {
+          parameters: null,
+          error: zh ? `「${label}」引用的数据列无效` : `Invalid dataset column reference for "${label}"`,
+        }
+      }
+      out[key] = { dataset_id: dsId, column: col }
+      continue
+    }
+
+    if (rawProp.type === 'array' && isPlainObject(rawProp.items)) {
+      const arr = Array.isArray(val) ? val : []
+      const minItems = typeof rawProp.minItems === 'number' ? rawProp.minItems : 0
+      if (arr.length < minItems) {
+        return {
+          parameters: null,
+          error: zh
+            ? `「${label}」至少需要 ${minItems} 项`
+            : `"${label}" requires at least ${minItems} item(s)`,
+        }
+      }
+      const itemSchema = rawProp.items
+      const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
+      const itemReq = new Set(
+        Array.isArray(itemSchema.required)
+          ? itemSchema.required.filter((x): x is string => typeof x === 'string')
+          : [],
+      )
+      const cleanedItems: Record<string, unknown>[] = []
+      for (let i = 0; i < arr.length; i++) {
+        const rawItem = isPlainObject(arr[i]) ? arr[i] : {}
+        const cleanedItem: Record<string, unknown> = {}
+        for (const [subKey, subProp] of Object.entries(itemProps)) {
+          if (!isPlainObject(subProp)) continue
+          const subVal = rawItem[subKey]
+          if (isPlainObject(subProp.data_reference)) {
+            if (!isPlainObject(subVal) || !subVal.dataset_id || !subVal.column) {
+              if (itemReq.has(subKey)) {
+                return {
+                  parameters: null,
+                  error: zh
+                    ? `请为「${label}」第 ${i + 1} 项选择上游数据列`
+                    : `Select an upstream column for item #${i + 1} in "${label}"`,
+                }
+              }
+              continue
+            }
+            const dsId = Number(subVal.dataset_id)
+            const col = String(subVal.column).trim()
+            if (!Number.isInteger(dsId) || dsId < 1 || !col) {
+              return {
+                parameters: null,
+                error: zh
+                  ? `「${label}」第 ${i + 1} 项数据引用无效`
+                  : `Invalid column reference for item #${i + 1} in "${label}"`,
+              }
+            }
+            cleanedItem[subKey] = { dataset_id: dsId, column: col }
+          } else {
+            const parsed = coerceScalar(subProp, subVal, `${label}[${i + 1}].${subKey}`, itemReq.has(subKey), zh)
+            if (parsed.error) return { parameters: null, error: parsed.error }
+            if (parsed.value !== undefined) cleanedItem[subKey] = parsed.value
+          }
+        }
+        cleanedItems.push(cleanedItem)
+      }
+      out[key] = cleanedItems
+      continue
+    }
+
+    const parsed = coerceScalar(rawProp, val, label, required.has(key), zh)
+    if (parsed.error) return { parameters: null, error: parsed.error }
+    if (parsed.value !== undefined) out[key] = parsed.value
+  }
+  return { parameters: out, error: null }
+}
+
+function coerceScalar(
+  prop: Record<string, unknown>,
+  raw: unknown,
+  label: string,
+  required: boolean,
+  zh: boolean,
+): { value: unknown; error: string | null } {
+  const t = prop.type
+  if (t === 'boolean') {
+    if (raw === undefined || raw === null) {
+      return { value: prop.default !== undefined ? Boolean(prop.default) : undefined, error: null }
+    }
+    return { value: Boolean(raw), error: null }
+  }
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    if (required) {
+      return {
+        value: undefined,
+        error: zh ? `请填写「${label}」` : `Please fill in "${label}"`,
+      }
+    }
+    return { value: undefined, error: null }
+  }
+  if (t === 'integer') {
+    const n = Number(String(raw).trim())
+    if (!Number.isInteger(n)) {
+      return {
+        value: undefined,
+        error: zh ? `「${label}」必须为整数` : `"${label}" must be an integer`,
+      }
+    }
+    return { value: n, error: null }
+  }
+  if (t === 'number') {
+    const n = Number(String(raw).trim())
+    if (!Number.isFinite(n)) {
+      return {
+        value: undefined,
+        error: zh ? `「${label}」必须为有限数值` : `"${label}" must be a finite number`,
+      }
+    }
+    return { value: n, error: null }
+  }
+  return { value: String(raw).trim(), error: null }
+}
+
+export function DataGeneratorDialog({
+  projectId,
+  open,
+  plugins,
+  datasets,
+  latestVersionByDs,
+  editingDataset,
+  onClose,
+  onSaved,
+}: DataGeneratorDialogProps) {
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
+  const isEdit = editingDataset !== null
+
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [pluginRef, setPluginRef] = useState('')
+  const [params, setParams] = useState<Record<string, unknown>>({})
+  const [seedText, setSeedText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([])
+
+  const selectedPlugin = useMemo(
+    () => plugins.find((p) => p.ref === pluginRef) ?? null,
+    [plugins, pluginRef],
+  )
+
+  useEffect(() => {
+    if (!open) return
+    setError(null)
+    setDiagnostics([])
+    setBusy(false)
+    if (editingDataset && editingDataset.generator_recipe) {
+      const recipe = editingDataset.generator_recipe
+      setName(editingDataset.name)
+      setDescription(editingDataset.description ?? '')
+      setPluginRef(recipe.plugin_ref)
+      setParams(structuredClone(recipe.parameters ?? {}))
+      setSeedText(recipe.seed !== undefined && recipe.seed !== null ? String(recipe.seed) : '')
+    } else {
+      const firstPlugin = plugins[0] ?? null
+      setName('')
+      setDescription('')
+      setPluginRef(firstPlugin?.ref ?? '')
+      setParams(firstPlugin ? buildDefaultGeneratorParameters(firstPlugin.parameters_schema) : {})
+      setSeedText('')
+    }
+  }, [open, editingDataset, plugins])
+
+  const excludedDatasetIds = useMemo(
+    () => findDescendantDatasetIds(datasets, editingDataset?.id ?? null),
+    [datasets, editingDataset?.id],
+  )
+
+  const allUnfilteredColumns = useMemo(
+    () => collectSelectableColumns(datasets, latestVersionByDs, excludedDatasetIds),
+    [datasets, latestVersionByDs, excludedDatasetIds],
+  )
+
+  const outputPreview = useMemo(
+    () => deriveStaticOutputPreview(selectedPlugin, params, allUnfilteredColumns),
+    [selectedPlugin, params, allUnfilteredColumns],
+  )
+
+  const handlePluginChange = (nextRef: string) => {
+    setPluginRef(nextRef)
+    setError(null)
+    setDiagnostics([])
+    const nextPlugin = plugins.find((p) => p.ref === nextRef)
+    setParams(nextPlugin ? buildDefaultGeneratorParameters(nextPlugin.parameters_schema) : {})
+  }
+
+  const updateParam = (key: string, value: unknown) => {
+    setParams((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const handleSubmit = async () => {
+    setError(null)
+    setDiagnostics([])
+
+    if (!isEdit && !name.trim()) {
+      setError(zh ? '请输入数据集名称' : 'Please enter a dataset name')
+      return
+    }
+    if (!pluginRef) {
+      setError(zh ? '请选择数据生成器插件' : 'Please select a data generator plugin')
+      return
+    }
+    let seedValue: number | null = null
+    if (seedText.trim() !== '') {
+      const parsedSeed = Number(seedText.trim())
+      if (!Number.isInteger(parsedSeed)) {
+        setError(zh ? '随机种子必须为整数' : 'Seed must be an integer')
+        return
+      }
+      seedValue = parsedSeed
+    }
+
+    const built = buildSubmittedParameters(selectedPlugin?.parameters_schema, params, zh)
+    if (built.error || built.parameters === null) {
+      setError(built.error ?? (zh ? '参数校验失败' : 'Parameter validation failed'))
+      return
+    }
+
+    const recipe: GeneratorRecipe = {
+      plugin_ref: pluginRef,
+      parameters: built.parameters,
+      ...(seedValue !== null ? { seed: seedValue } : {}),
+    }
+
+    setBusy(true)
+    try {
+      const saved = isEdit && editingDataset
+        ? await updateGeneratorRecipe(projectId, editingDataset.id, recipe)
+        : await createGeneratorDataset(projectId, {
+            name: name.trim(),
+            description: description.trim() || null,
+            generator_recipe: recipe,
+          })
+      onSaved(saved, isEdit)
+      onClose()
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const rawDiags = err.params?.diagnostics
+        if (Array.isArray(rawDiags) && rawDiags.length > 0) {
+          setDiagnostics(rawDiags as Diagnostic[])
+        }
+      }
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const schemaProps = useMemo(() => {
+    const schema = selectedPlugin?.parameters_schema
+    if (!schema || !isPlainObject(schema.properties)) return []
+    const reqSet = new Set(
+      Array.isArray(schema.required) ? schema.required.filter((x): x is string => typeof x === 'string') : [],
+    )
+    return Object.entries(schema.properties)
+      .filter((entry): entry is [string, Record<string, unknown>] => isPlainObject(entry[1]))
+      .map(([key, prop]) => ({ key, prop, required: reqSet.has(key) }))
+  }, [selectedPlugin])
+
+  const renderScalarInput = (
+    inputId: string,
+    prop: Record<string, unknown>,
+    value: unknown,
+    onChange: (next: unknown) => void,
+    label: string,
+  ) => {
+    if (prop.type === 'boolean') {
+      const checked = typeof value === 'boolean' ? value : Boolean(prop.default)
+      return (
+        <Checkbox
+          id={inputId}
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          label={label}
+        />
+      )
+    }
+    const textVal =
+      value !== undefined && value !== null
+        ? String(value)
+        : prop.default !== undefined && prop.default !== null
+          ? String(prop.default)
+          : ''
+    if (Array.isArray(prop.enum)) {
+      return (
+        <Select id={inputId} value={textVal} onChange={(e) => onChange(e.target.value)}>
+          <option value="">—</option>
+          {prop.enum.map((opt) => (
+            <option key={String(opt)} value={String(opt)}>
+              {String(opt)}
+            </option>
+          ))}
+        </Select>
+      )
+    }
+    return (
+      <Input
+        id={inputId}
+        value={textVal}
+        inputMode={prop.type === 'number' || prop.type === 'integer' ? 'decimal' : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    )
+  }
+
+  const renderDataReferenceSelect = (
+    inputId: string,
+    prop: Record<string, unknown>,
+    value: unknown,
+    onChange: (next: { dataset_id: number | ''; column: string }) => void,
+  ) => {
+    const constraint = readDataReferenceConstraint(prop) ?? undefined
+    const options = collectSelectableColumns(datasets, latestVersionByDs, excludedDatasetIds, constraint)
+    const currentKey = encodeRefValue(value)
+    const hasCurrentInOptions = options.some((opt) => refOptionKey(opt) === currentKey)
+    return (
+      <>
+        <Select
+          id={inputId}
+          value={currentKey}
+          onChange={(e) => onChange(decodeRefValue(e.target.value))}
+        >
+          <option value="">
+            {options.length === 0
+              ? (zh ? '暂无满足条件的上游数据列（请先上传数据或插入上游生成器）' : 'No eligible upstream columns available')
+              : (zh ? '请选择上游数据集与列…' : 'Select upstream dataset & column…')}
+          </option>
+          {currentKey && !hasCurrentInOptions ? (
+            <option value={currentKey}>{currentKey}</option>
+          ) : null}
+          {options.map((opt) => (
+            <option key={refOptionKey(opt)} value={refOptionKey(opt)}>
+              {formatRefOptionLabel(opt, zh)}
+            </option>
+          ))}
+        </Select>
+      </>
+    )
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={
+        isEdit
+          ? (zh ? `编辑数据生成器配方 · ${editingDataset?.name ?? ''}` : `Edit Data Generator Recipe · ${editingDataset?.name ?? ''}`)
+          : (zh ? '插入数据生成器' : 'Insert Data Generator')
+      }
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            {t('ies.common.cancel')}
+          </Button>
+          <Button
+            id="dg-submit-btn"
+            variant="primary"
+            loading={busy}
+            disabled={busy || plugins.length === 0}
+            onClick={() => void handleSubmit()}
+          >
+            {isEdit
+              ? (zh ? '保存配方' : 'Save recipe')
+              : (zh ? '保存生成器（不立即执行）' : 'Save generator (recipe only)')}
+          </Button>
+        </>
+      }
+    >
+      <div className="ies-stack">
+        <Alert variant="info">
+          {zh
+            ? '保存配方仅登记数据生成器与上游依赖关系，不立即启动容器生成。完成配置后请点击顶部「重新生成全部」按依赖拓扑序统一生成不可变版本。'
+            : 'Saving registers the generator recipe and DAG dependencies without running containers immediately. Click "Regenerate All" to execute all generators in topological order.'}
+        </Alert>
+
+        {plugins.length === 0 ? (
+          <Alert variant="warning">
+            {zh
+              ? '当前尚无已启用且就绪的数据生成器插件。请前往「模型与算法」页面安装并启用 data_generator 插件。'
+              : 'No ready and enabled data_generator plugins found. Install and enable one in Models & Algorithms.'}
+          </Alert>
+        ) : (
+          <>
+            <div className="ies-form-grid">
+              {!isEdit ? (
+                <FormField label={t('ies.common.name')} htmlFor="dg-name" required>
+                  <Input
+                    id="dg-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={zh ? '例如：典型电负荷 / 趋势展开负荷' : 'e.g. Base electric load'}
+                  />
+                </FormField>
+              ) : null}
+              <FormField label={zh ? '数据生成器插件' : 'Data generator plugin'} htmlFor="dg-plugin" required>
+                <Select
+                  id="dg-plugin"
+                  value={pluginRef}
+                  onChange={(e) => handlePluginChange(e.target.value)}
+                >
+                  {plugins.map((p) => (
+                    <option key={p.ref} value={p.ref}>
+                      {localizedPluginTitle(p, zh)} ({p.ref})
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+              {!isEdit ? (
+                <FormField label={t('ies.common.description')} htmlFor="dg-desc">
+                  <Input
+                    id="dg-desc"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder={zh ? '可选说明' : 'Optional description'}
+                  />
+                </FormField>
+              ) : null}
+              <FormField
+                label={zh ? '随机种子（可选）' : 'Random seed (optional)'}
+                htmlFor="dg-seed"
+                hint={zh ? '留空按确定性默认执行' : 'Leave empty for default deterministic execution'}
+              >
+                <Input
+                  id="dg-seed"
+                  value={seedText}
+                  inputMode="numeric"
+                  onChange={(e) => setSeedText(e.target.value)}
+                  placeholder="42"
+                />
+              </FormField>
+            </div>
+
+            {selectedPlugin?.description ? (
+              <p className="ies-text-note" style={{ margin: 0 }}>{selectedPlugin.description}</p>
+            ) : null}
+
+            {schemaProps.length > 0 ? (
+              <div className="ies-stack--sm">
+                <h3 className="ies-section-subtitle" style={{ margin: 0 }}>
+                  {zh ? '生成器参数' : 'Generator parameters'}
+                </h3>
+                <div className="ies-form-grid">
+                  {schemaProps.map(({ key, prop, required }) => {
+                    const label = propLabel(key, prop, locale)
+                    const hint = propHint(prop, locale)
+
+                    if (isPlainObject(prop.data_reference)) {
+                      return (
+                        <div key={key} style={{ gridColumn: '1 / -1' }}>
+                          <FormField label={label} htmlFor={`dg-param-${key}`} required={required} hint={hint}>
+                            {renderDataReferenceSelect(
+                              `dg-param-${key}`,
+                              prop,
+                              params[key],
+                              (next) => updateParam(key, next),
+                            )}
+                          </FormField>
+                        </div>
+                      )
+                    }
+
+                    if (prop.type === 'array' && isPlainObject(prop.items)) {
+                      const itemSchema = prop.items
+                      const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
+                      const itemReq = new Set(
+                        Array.isArray(itemSchema.required)
+                          ? itemSchema.required.filter((x): x is string => typeof x === 'string')
+                          : [],
+                      )
+                      const rows = Array.isArray(params[key]) ? (params[key] as Record<string, unknown>[]) : []
+                      const minItems = typeof prop.minItems === 'number' ? prop.minItems : 0
+
+                      return (
+                        <div key={key} className="ies-subblock" style={{ gridColumn: '1 / -1' }}>
+                          <div className="ies-flex ies-flex--between" style={{ marginBottom: '8px' }}>
+                            <div>
+                              <strong>{label}</strong>
+                              {hint ? <div className="ies-text-note">{hint}</div> : null}
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => updateParam(key, [...rows, buildDefaultArrayItem(itemSchema)])}
+                            >
+                              {zh ? '+ 添加一项' : '+ Add item'}
+                            </Button>
+                          </div>
+                          <div className="ies-stack--sm">
+                            {rows.map((row, idx) => (
+                              <div key={idx} className="ies-item-divider" style={{ paddingTop: '8px' }}>
+                                <div className="ies-flex ies-flex--between" style={{ marginBottom: '6px' }}>
+                                  <span className="ies-mono" style={{ fontSize: '0.8rem' }}>#{idx + 1}</span>
+                                  {rows.length > minItems ? (
+                                    <Button
+                                      size="sm"
+                                      variant="danger-outline"
+                                      onClick={() => updateParam(key, rows.filter((_, i) => i !== idx))}
+                                    >
+                                      {zh ? '移除' : 'Remove'}
+                                    </Button>
+                                  ) : null}
+                                </div>
+                                <div className="ies-form-grid">
+                                  {Object.entries(itemProps).map(([subKey, rawSub]) => {
+                                    if (!isPlainObject(rawSub)) return null
+                                    const subId = `dg-param-${key}-${idx}-${subKey}`
+                                    const subLabel = propLabel(subKey, rawSub, locale)
+                                    const patchRow = (nextVal: unknown) => {
+                                      const nextRows = rows.map((r, i) =>
+                                        i === idx ? { ...r, [subKey]: nextVal } : r,
+                                      )
+                                      updateParam(key, nextRows)
+                                    }
+                                    if (isPlainObject(rawSub.data_reference)) {
+                                      return (
+                                        <div key={subKey} style={{ gridColumn: '1 / -1' }}>
+                                          <FormField label={subLabel} htmlFor={subId} required={itemReq.has(subKey)}>
+                                            {renderDataReferenceSelect(subId, rawSub, row[subKey], patchRow)}
+                                          </FormField>
+                                        </div>
+                                      )
+                                    }
+                                    return (
+                                      <FormField key={subKey} label={subLabel} htmlFor={subId} required={itemReq.has(subKey)}>
+                                        {renderScalarInput(subId, rawSub, row[subKey], patchRow, subLabel)}
+                                      </FormField>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    return (
+                      <FormField key={key} label={label} htmlFor={`dg-param-${key}`} required={required} hint={hint}>
+                        {renderScalarInput(`dg-param-${key}`, prop, params[key], (v) => updateParam(key, v), label)}
+                      </FormField>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {outputPreview ? (
+              <div className="ies-subblock" data-testid="dg-output-preview">
+                <div className="ies-flex ies-flex--wrap" style={{ gap: '8px', alignItems: 'center' }}>
+                  <strong>{zh ? '静态输出预览' : 'Static output preview'}</strong>
+                  <Badge size="sm" variant="neutral" label={outputPreview.schema} />
+                  <Badge size="sm" variant="info" label={outputPreview.sourceMode} />
+                </div>
+                <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', marginTop: '8px' }}>
+                  {outputPreview.columns.length > 0 ? (
+                    outputPreview.columns.map((col, i) => (
+                      <Badge
+                        key={`${col.name}-${i}`}
+                        size="sm"
+                        variant="primary"
+                        label={col.unit ? `${col.name} (${col.unit})` : col.name}
+                      />
+                    ))
+                  ) : (
+                    <span className="ies-text-note">
+                      {zh ? '选择上游数据列后自动推导输出列与量纲' : 'Select upstream column(s) to derive output columns'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+
+        {error ? <Alert variant="error">{error}</Alert> : null}
+        {diagnostics.length > 0 ? <DiagnosticsList diagnostics={diagnostics} /> : null}
+      </div>
+    </Dialog>
+  )
+}

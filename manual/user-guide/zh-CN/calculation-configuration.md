@@ -44,35 +44,34 @@
 
 ---
 
-## 三、计算配置（13 字段契约、阶段插件目录与并联评价器）
+## 三、计算配置（12 字段契约、阶段插件目录与并联评价器）
 
-打开**计算配置**页设置本次求解的执行方案（**本页不包含评价年限或折现率**，这些参数在提交任务时确认）。计算配置采用 **13 个必需顶层字段** 的单向流水线契约（含分槽 `options` 与并联 `evaluators[]`）：
+打开**计算配置**页设置本次求解的执行方案（**本页不包含评价年限、折现率或数据生成器配方**——数据加工与外推统一在**数据管理**页通过数据生成器完成，评价年限与折现率在提交任务时确认）。计算配置采用 **12 个必需顶层字段** 的单向流水线契约（含分槽 `options` 与并联 `evaluators[]`）：
 
 ### 表单编辑与完整 YAML 文档双视图
 
 计算配置页顶部提供**表单编辑**与**完整 YAML 文档**双视图切换（与规划配置页保持一致，YAML 1.2 原生兼容直接粘贴 JSON，避免在表单下方重复展示高级参数文本框）：
 
 - **表单编辑**：上半区配置基础计算参数（`mode`、`precision`、`time_limit_seconds`、`seed` 与 `outputs` 勾选）；下半区自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
-  - **分步模式（`generator` + `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方按其声明的 `parameters_schema` 显示标量表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
+  - **分步模式（求解包生成器 `generator` + 求解器 `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方按其声明的 `parameters_schema` 显示标量表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
   - **对象与数组参数**：点击“在 JSON 中编辑”即可就地展开双向同步的行内编辑器，也可点击“在 YAML 文档中查看”切换至完整 YAML 视图；对带细虚线下划线标注的参数路径或字段标签，悬停或聚焦即可查看双层工程说明。
-  - **前置预测（`predictions[]`）**：选择 `predictor` 插件并填写目标 `{instance, interface}` 添加预测条目（系统自动去重同一目标并按插件同层分组联合预测）。
   - **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.2.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
-- **完整 YAML 文档**：用于直接编辑完整 13 字段计算配置（包括自定义 `outputs`、未列于目录的插件精确引用或原始 `options`），双向同步回表单并支持直接保存。
+- **完整 YAML 文档**：用于直接编辑完整 12 字段计算配置（包括自定义 `outputs`、未列于目录的插件精确引用或原始 `options`），双向同步回表单并支持直接保存。
 
-### `1.9.0` 官方基础插件与可替换示例插件
+### `1.10.0` 官方基础插件与可替换示例插件
 
-首次冷启动默认离线安装的四大 `1.9.0` 官方基础插件为：
+首次冷启动默认离线安装的 `1.10.0` 官方基础插件包括：
 
-- `ies.predictor.naive@1.0.0`（前置预测器）；
-- `ies.generator.highs_milp@1.3.1`（MILP 求解包生成器，直接消费自包含项目设备节点，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费与自动期末残值回收）；
-- `ies.solver.highs@1.16.1`（HiGHS 数学求解器）；
-- `ies.evaluator.finance@1.2.0`（主财务评价器，直接消费自包含节点事实，与生成器保持全量手算口径一致）。
+- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@1.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@1.0.0`（分时电价参数化合成器）、`ies.data_generator.naive@1.0.0`（末值携载与趋势展开生成器）、`ies.data_generator.seasonal_joint@1.0.0`（季节性多列联合数据生成器）；
+- **计算与评价阶段插件（在「计算配置」页使用）**：
+  - `ies.generator.highs_milp@1.3.1`（MILP 求解包生成器，直接消费自包含项目设备节点与冻结数据版本，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费与自动期末残值回收）；
+  - `ies.solver.highs@1.16.1`（HiGHS 数学求解器）；
+  - `ies.evaluator.finance@1.2.0`（主财务评价器，直接消费自包含节点事实，与求解包生成器保持全量手算口径一致）。
 
-> 既有实例的官方插件不会在镜像重建时自动覆盖安装；联网或离线环境下如何将 `ies.generator.highs_milp` 升级至 `1.3.1` 并在项目中切换引用，详见[版本升级与开放生态排查](administration-and-troubleshooting.md#版本升级与开放生态排查)。
+> 既有实例的官方插件不会在镜像重建时自动覆盖安装；联网或离线环境下如何升级或安装官方插件，详见[版本升级与开放生态排查](administration-and-troubleshooting.md#版本升级与开放生态排查)。
 
 此外，还可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
 
-- `ies.predictor.seasonal_joint`（`predictor`）：支持多目标联合季节移动平均预测；
 - `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
 - `ies.algorithm.economic_dispatch`（`algorithm`）：带 `iterations.jsonl` 收敛记录的一体化经济调度参考算法；
 - `ies.evaluator.carbon_reliability` / `ies.evaluator.sample_carbon`（`evaluator`）：输出自描述碳排放与供能可靠性指标、图表及明细表的评价插件。
@@ -80,12 +79,11 @@
 | 字段 | 填写说明 |
 |---|---|
 | 计算模式（`mode`） | 例如 `planning` |
-| 生成器 / 求解器 / 一体化算法 | 分步模式选填精确版本引用（`algorithm` 置 `null`）；一体化模式选填 `algorithm`（`generator`/`solver` 置 `null`） |
+| 求解包生成器 / 求解器 / 一体化算法 | 分步模式选填精确版本引用（`algorithm` 置 `null`）；一体化模式选填 `algorithm`（`generator`/`solver` 置 `null`） |
 | 计算精度（`precision`） | 必选：`low`、`medium` 或 `high`（无默认选择） |
 | 时间限制（秒） | 求解器内部运行上限（新建项目默认按部署配置初值填入） |
 | 随机种子（`seed`） | 可留空（提交 `null`）或填整数 |
 | 输出请求（`outputs`） | 必填 JSON 数组（如 `["solution", "metrics"]`） |
-| 前置预测（`predictions`） | JSON 数组（可为 `[]`），每项 `{target: {instance, interface}, algorithm, parameters}` |
 | 并联评价器（`evaluators`） | JSON 数组（可为 `[]`），每项 `{evaluator, parameters}`；单次任务最多 1 个主财务评价器（`ies.financial-evaluation@1.0.0`），通用评价报告插件不限 |
 | 分槽选项（`options`） | 可选 JSON 对象，分步模式按 `{"generator": {...}, "solver": {...}}`、一体化模式按 `{"algorithm": {...}}` 分槽传递 |
 

@@ -183,7 +183,7 @@ docker build --target build -f frontend/Dockerfile -t pies-fe-check . && \
 
 ## 🗺️ Release Status & License
 
-- The product version in this repository is **`1.9.0`**. The latest published release is **`1.3.0`**. [Version metadata](backend/pyproject.toml) · [Changelog](manual/changelog/en-US/README.md) · [Roadmap](manual/changelog/en-US/roadmap.md)
+- The product version in this repository is **`1.10.0`**. The latest published release is **`1.3.0`**. [Version metadata](backend/pyproject.toml) · [Changelog](manual/changelog/en-US/README.md) · [Roadmap](manual/changelog/en-US/roadmap.md)
 - Download the offline demos here or from the in-app Help Center. [Campus Heat Pump](frontend/public/examples/campus-heat-pump.zip) · [Campus PV and Gas Heating](frontend/public/examples/campus-pv-gas.zip)
 - **License**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**.
 
