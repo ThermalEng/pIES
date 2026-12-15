@@ -6,7 +6,7 @@ import {
 
 const column = { name: 'load', unit: 'kW' }
 const source = { dataset_id: 1, column: 'load' }
-const declared_output = { schema: 'ies.device-data', source_mode: 'data_repeat', columns: [column] }
+const declared_output = { resolution: '15min', schema: 'ies.device-data', source_mode: 'data_repeat', columns: [column] }
 const recipe = {
   parameters: { inputs: [{ source }, { source }], ignored: { ...source, dataset_id: 9 } },
   reference_paths: ['inputs.0.source', 'inputs.1.source'],
@@ -22,6 +22,16 @@ assert.deepEqual(findDescendantDatasetIds(datasets, 1), new Set([1, 2, 3]))
 assert.deepEqual(findDescendantDatasetIds(datasets, null), new Set())
 const options = collectSelectableColumns(datasets, {}, new Set())
 assert.equal(options.length, 1)
+assert.equal(options[0].resolution, '15min')
+const latest = { resolution: '1h', units: { load: 'kW' } }
+const legacy = { id: 8, generator_recipe: { declared_output: { ...declared_output, resolution: null } } }
+const selectable = collectSelectableColumns(
+  [datasets[0], legacy, { id: 9 }, { id: 10 }],
+  { 1: latest, 8: latest, 9: { ...latest, resolution: '30min' }, 10: { units: latest.units } },
+  new Set(),
+)
+assert.deepEqual(selectable.map(o => [o.datasetId, o.resolution]),
+  [[1, '15min'], [8, '1h'], [9, '30min'], [10, null]])
 assert.equal(options[0].hasVersions, false)
 assert.equal(options[0].column, 'load')
 assert.deepEqual(collectSelectableColumns(datasets, {}, new Set([1])), [])
