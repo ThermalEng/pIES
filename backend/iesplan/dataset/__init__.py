@@ -36,6 +36,7 @@ from iesplan.dataset.dag import (
     remap_generator_recipe,
     remap_parameters_by_reference_paths,
     topological_sort_generators,
+    topological_sort_versions,
     validate_reference_compatibility,
 )
 from iesplan.dataset.profiling import profile_series
@@ -103,6 +104,7 @@ __all__ = [
     "remap_parameters_by_reference_paths",
     "set_dataset_status",
     "topological_sort_generators",
+    "topological_sort_versions",
     "update_dataset_recipe",
     "validate_reference_compatibility",
     "profile_series",

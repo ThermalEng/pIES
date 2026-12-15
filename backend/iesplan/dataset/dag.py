@@ -790,6 +790,73 @@ def remap_generation_provenance(
     return cloned
 
 
+def topological_sort_versions(
+    items: Iterable[tuple[int, int, int, Mapping[str, Any] | None]],
+) -> list[int]:
+    """按历史 ``upstream_versions`` 与同数据集 ``version_no`` 升序做稳定拓扑排序。
+
+    每项格式为 ``(version_id, dataset_id, version_no, provenance)``。同时满足：
+    1. 跨版本溯源依赖：若版本 ``v`` 的 ``provenance.generator_generation.upstream_versions``
+       引用集合内版本 ``u``，则 ``u`` 先于 ``v``；
+    2. 同数据集版号升序：同一 ``dataset_id`` 下按 ``(version_no, version_id)`` 升序约束
+       相邻版本 ``v_i -> v_{i+1}``，确保按插入顺序分配 ``version_no`` 后保留原新旧次序。
+    """
+    by_vid: dict[int, tuple[int, int, Mapping[str, Any] | None]] = {}
+    by_ds: dict[int, list[int]] = {}
+    for vid, ds_id, v_no, prov in items:
+        by_vid[vid] = (ds_id, v_no, prov)
+        by_ds.setdefault(ds_id, []).append(vid)
+
+    in_degree: dict[int, int] = {vid: 0 for vid in by_vid}
+    dependents: dict[int, set[int]] = {vid: set() for vid in by_vid}
+
+    def _add_edge(src: int, dst: int) -> None:
+        if dst not in dependents[src]:
+            dependents[src].add(dst)
+            in_degree[dst] += 1
+
+    for vid, (_ds_id, _v_no, prov) in by_vid.items():
+        if not isinstance(prov, Mapping):
+            continue
+        gen = prov.get("generator_generation")
+        if not isinstance(gen, Mapping):
+            continue
+        up_vers = gen.get("upstream_versions")
+        if not isinstance(up_vers, Mapping):
+            continue
+        for raw_up_vid in up_vers.values():
+            up_vid = int(raw_up_vid)
+            if up_vid == vid:
+                raise ValueError(f"dataset version #{vid} cannot reference itself")
+            if up_vid in by_vid:
+                _add_edge(up_vid, vid)
+
+    for ds_vids in by_ds.values():
+        ds_vids.sort(key=lambda vid: (by_vid[vid][1], vid))
+        for prev_vid, curr_vid in zip(ds_vids, ds_vids[1:], strict=False):
+            _add_edge(prev_vid, curr_vid)
+
+    def _sort_key(vid: int) -> tuple[int, int, int]:
+        ds_id, v_no, _prov = by_vid[vid]
+        return (ds_id, v_no, vid)
+
+    current = sorted((vid for vid, deg in in_degree.items() if deg == 0), key=_sort_key)
+    ordered: list[int] = []
+    while current:
+        next_level: list[int] = []
+        for vid in current:
+            ordered.append(vid)
+            for dep in dependents[vid]:
+                in_degree[dep] -= 1
+                if in_degree[dep] == 0:
+                    next_level.append(dep)
+        current = sorted(next_level, key=_sort_key)
+
+    if len(ordered) != len(by_vid):
+        raise ValueError("dataset version dependency graph contains a cycle")
+    return ordered
+
+
 __all__ = [
     "DataReferenceSpec",
     "DatasetColumnDescriptor",
@@ -805,5 +872,6 @@ __all__ = [
     "remap_generator_recipe",
     "remap_parameters_by_reference_paths",
     "topological_sort_generators",
+    "topological_sort_versions",
     "validate_reference_compatibility",
 ]
