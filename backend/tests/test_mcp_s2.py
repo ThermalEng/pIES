@@ -515,7 +515,8 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
 
     # 严禁向 MCP 开放项目删除、/admin、改密或 MCP 凭证管理工具
     assert not any(
-        "delete" in name or "admin" in name or "token" in name or "password" in name
+        ("delete" in name and name != "delete_dataset")
+        or "admin" in name or "token" in name or "password" in name
         for name in tools
     )
 
@@ -570,7 +571,10 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
         client,
         token,
         "create_project",
-        {"name": "B64 Check", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_operation_years": 1},
+        {
+            "name": "B64 Check", "baseline_resolution": "1h",
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
+        },
     )
     _, ds = _mcp_call(
         client, token, "create_dataset", {"project_id": proj["project"]["id"], "name": "BadB64"}
@@ -1626,7 +1630,8 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
     assert r_list.status_code == 200
     tool_names = [t["name"] for t in r_list.json()["result"]["tools"]]
     assert not any(
-        "delete" in name or "admin" in name or "token" in name or "password" in name
+        ("delete" in name and name != "delete_dataset")
+        or "admin" in name or "token" in name or "password" in name
         for name in tool_names
     )
     client.cookies.clear()

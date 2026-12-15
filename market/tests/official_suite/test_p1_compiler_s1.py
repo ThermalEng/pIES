@@ -316,7 +316,6 @@ def test_two_instances_planned_initial_and_varying_steps():
         return art, MaterializedSet(
             operation_years=materialized.operation_years,
             series=series,
-            pending_predict=materialized.pending_predict,
             prices=materialized.prices,
         )
 

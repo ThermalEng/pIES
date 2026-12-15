@@ -644,20 +644,7 @@ def test_admin_health_storage_and_audit(client: TestClient, db: Session) -> None
     assert resp.status_code == 200 and resp.json()["items"] == []
 
 
-def test_import_preserves_instance_data_source_binding(
-    client: TestClient, db: Session,
-) -> None:
-    """项目包往返: 设备实例显式来源声明的 dataset_version_id 随导入重映射保持。
-
-    设备实例来源是草稿内容事实(而非模型回执); 导入为数据集版本分配新 id 后,
-    实例声明必须指向新版本, 页面编辑/任务冻结/导出导入继续消费同一事实。
-    """
-    owner = make_user(db, "bind_owner")
-    importer = make_user(db, "bind_importer")
-    pid = _create_project(client, owner)
-    _create_version(client, owner, pid)
-    dvid = _seed_dataset_version(db, pid, tag="bind")
-
+def _bind_load(client, owner, pid, dvid):
     project = client.get(f"/api/projects/{pid}", headers=_h(client, owner))
     revision = project.json()["draft"]["revision"]
     resp = client.put(
@@ -686,6 +673,22 @@ def test_import_preserves_instance_data_source_binding(
         headers=_h(client, owner),
     )
     assert resp.status_code == 200, resp.text
+
+def test_import_preserves_instance_data_source_binding(
+    client: TestClient, db: Session,
+) -> None:
+    """项目包往返: 设备实例显式来源声明的 dataset_version_id 随导入重映射保持。
+
+    设备实例来源是草稿内容事实(而非模型回执); 导入为数据集版本分配新 id 后,
+    实例声明必须指向新版本, 页面编辑/任务冻结/导出导入继续消费同一事实。
+    """
+    owner = make_user(db, "bind_owner")
+    importer = make_user(db, "bind_importer")
+    pid = _create_project(client, owner)
+    _create_version(client, owner, pid)
+    dvid = _seed_dataset_version(db, pid, tag="bind")
+
+    _bind_load(client, owner, pid, dvid)
 
     exported = client.post(f"/api/projects/{pid}/exports/package", headers=_h(client, owner))
     assert exported.status_code == 200, exported.text
@@ -796,3 +799,223 @@ def test_excel_export_writes_conversion_note_as_plain_string(
             for row in wb[sname].iter_rows():
                 for cell in row:
                     assert cell.data_type != "f", f"unexpected formula in {sname}!{cell.coordinate}"
+
+
+def _generated_version(db, ds, upstream=None):
+    from test_dataset_api import make_csv
+
+    raw = make_csv(n=24, mode="data_repeat")
+    obj = put_object(db, raw, "text/csv", source_category="dataset")
+    params = (
+        {"source": {"dataset_id": upstream.dataset_id, "column": "electricity_demand"}}
+        if upstream else {}
+    )
+    snapshot = {
+        "plugin_ref": "acme.data_generator.load@1.0.0",
+        "parameters": params,
+        "seed": 7,
+        "reference_paths": list(params),
+    }
+    ds.generator_recipe = {
+        **snapshot,
+        "declared_output": {
+            "schema": "ies.device-data", "resolution": "1h", "source_mode": "data_repeat",
+            "columns": [{"name": "electricity_demand", "unit": "kW"}],
+        },
+    }
+    snapshot["upstream_versions"] = {str(upstream.dataset_id): upstream.id} if upstream else {}
+    db.flush()
+    versions = db.scalars(select(DatasetVersion).filter_by(dataset_id=ds.id)).all()
+    v = DatasetVersion(
+        dataset_id=ds.id, version_no=len(versions) + 1, timeline="hourly", resolution="1h",
+        fixed_utc_offset_minutes=480, fields={"electricity_demand": {"unit": "kW"}},
+        units={"electricity_demand": "kW"}, provenance={"generator_generation": snapshot},
+        license="CC-BY-4.0", created_by=ds.created_by, created_reason="generated",
+    )
+    db.add(v)
+    db.flush()
+    db.add(DatasetFile(dataset_version_id=v.id, object_id=obj.id, file_kind="data",
+                       format="csv", row_count=24, size_bytes=len(raw)))
+    db.commit()
+    return v
+
+
+@pytest.fixture()
+def generated_project(client, db):
+    owner = make_user(db, "dag_source")
+    pid = _create_project(client, owner)
+    a, b = [Dataset(project_id=pid, created_by=owner.id, name=n, status="published") for n in ("a", "b")]
+    db.add_all([a, b])
+    a1 = _generated_version(db, a)
+    b1 = _generated_version(db, b, a1)
+    _bind_load(client, owner, pid, b1.id)
+    return owner, pid, a, b, a1, b1
+
+
+def _check_generated_copy(db, pid, old_ids):
+    from iesplan import dataset
+
+    records = dataset.list_datasets(db, pid)
+    by_name = {ds.name: ds for ds in records}
+    a, b = by_name["a"], by_name["b"]
+    latest = {ds.id: dataset.get_latest_version(db, ds.id) for ds in records}
+    assert not set(latest).intersection(old_ids)
+    assert dataset.compute_dataset_staleness(records, latest) == {a.id: "up_to_date", b.id: "up_to_date"}
+    assert b.generator_recipe["parameters"]["source"]["dataset_id"] == a.id
+    for v in dataset.list_versions(db, b.id):
+        gen = v.provenance["generator_generation"]
+        assert gen["parameters"]["source"]["dataset_id"] == a.id
+        parent = next(x for x in dataset.list_versions(db, a.id) if x.version_no == v.version_no)
+        assert gen["upstream_versions"] == {str(a.id): parent.id}
+
+
+def test_clone_generated_dag(db, generated_project):
+    from iesplan.application.projects.clone import clone_project
+
+    owner, pid, a, b, *_ = generated_project
+    cloned = clone_project(db, owner, pid)
+    _check_generated_copy(db, cloned.id, {a.id, b.id})
+
+
+def test_clone_pending_recipe_reversal(db, generated_project):
+    from iesplan import dataset
+    from iesplan.application.projects.clone import clone_project
+
+    owner, pid, a, b, *_ = generated_project
+    # B@1 still depends on A@1 while the next generation will run B before A.
+    a.generator_recipe, b.generator_recipe = {
+        **b.generator_recipe, "parameters": {"source": {"dataset_id": b.id, "column": "electricity_demand"}}
+    }, a.generator_recipe
+    db.commit()
+    cloned = clone_project(db, owner, pid)
+    copies = {ds.name: ds for ds in db.scalars(select(Dataset).filter_by(project_id=cloned.id))}
+    versions = {k: db.scalar(select(DatasetVersion).filter_by(dataset_id=v.id)) for k, v in copies.items()}
+    assert copies["a"].generator_recipe["parameters"]["source"]["dataset_id"] == copies["b"].id
+    assert copies["b"].generator_recipe["reference_paths"] == []
+    latest = {copies[name].id: version for name, version in versions.items()}
+    assert dataset.compute_dataset_staleness(copies.values(), latest) == {
+        copies["a"].id: "stale", copies["b"].id: "stale",
+    }
+    assert versions["b"].provenance["generator_generation"]["upstream_versions"] == {
+        str(copies["a"].id): versions["a"].id
+    }
+
+
+def _export_dag(client, owner, pid):
+    url = f"/api/projects/{pid}/exports/package"
+    exported = client.post(url, headers=_h(client, owner))
+    assert exported.status_code == 200, exported.text
+    return client.get(f"{url}/{exported.json()['object_id']}/download", headers=_h(client, owner)).content
+
+
+def test_export_distinguishes_recipe_and_materialized_versions(client, db, generated_project):
+    owner, pid, a, b, a1, b1 = generated_project
+    a2 = _generated_version(db, a)
+    _generated_version(db, b, a2)
+    # Only B@1 is bound. Its recipe needs A@2, its historical snapshot needs A@1.
+    raw = _export_dag(client, owner, pid)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        manifest = json.loads(z.read("manifest.json"))
+    assert set(manifest["files"]["datasets"]) == {
+        f"datasets/{v.dataset_id}/v{v.version_no}/dataset.json" for v in (a1, a2, b1)
+    }
+
+
+def test_generated_package_closures(client, db, generated_project):
+    owner, pid, a, b, a1, b1 = generated_project
+    _create_version(client, owner, pid)
+    url = f"/api/projects/{pid}/exports/package"
+    a2 = _generated_version(db, a)
+    blocked = client.post(url, headers=_h(client, owner))
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["params"]["stale_dataset_ids"] == [b.id]
+    b2 = _generated_version(db, b, a2)
+    _bind_load(client, owner, pid, b2.id)
+    raw = _export_dag(client, owner, pid)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        entries = {p: z.read(p) for p in z.namelist()}
+    manifest = json.loads(entries["manifest.json"])
+    assert set(manifest["files"]["datasets"]) == {
+        f"datasets/{v.dataset_id}/v{v.version_no}/dataset.json" for v in (a1, a2, b1, b2)
+    }
+    importer = make_user(db, "without_plugins")
+    proposal = packages_uc.propose_import(db, importer, raw)
+    imported = packages_uc.confirm_import(db, importer, proposal.id)
+    _check_generated_copy(db, imported.id, {a.id, b.id})
+
+    # Remove the draft's binding to B@2, retaining the historical B@1 and its closure.
+    draft = json.loads(entries["draft.json"])
+    binding = draft["content"]["model"]["devices"][0]["predefined_interfaces"]["electricity_demand"]
+    assert binding["dataset_version_id"] == b2.id
+    binding["dataset_version_id"] = b1.id
+    entries["draft.json"] = json.dumps(draft).encode()
+    orphan = _repack_generated(entries, manifest)
+    with pytest.raises(package_domain.ImportValidationError) as exc:
+        packages_uc.propose_import(db, importer, orphan)
+    assert any("孤立" in r and str(b2.id) in r for r in exc.value.reasons)
+
+
+def _repack_generated(entries, manifest):
+    for obj in manifest["objects"]:
+        obj["size_bytes"] = len(entries[obj["path"]])
+    entries["manifest.json"] = json.dumps(manifest).encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for path, data in entries.items():
+            z.writestr(path, data)
+    return buf.getvalue()
+
+
+def test_import_preserves_latest_after_removing_dependency(client, db, generated_project):
+    from iesplan import dataset
+
+    owner, pid, _, b, *_ = generated_project
+    _create_version(client, owner, pid)
+    b2 = _generated_version(db, b)
+    _bind_load(client, owner, pid, b2.id)
+    raw = _export_dag(client, owner, pid)
+    importer = make_user(db, "no_generators")
+    proposal = packages_uc.propose_import(db, importer, raw)
+    imported = packages_uc.confirm_import(db, importer, proposal.id)
+    records = dataset.list_datasets(db, imported.id)
+    latest = {ds.id: dataset.get_latest_version(db, ds.id) for ds in records}
+    child = next(ds for ds in records if ds.name == "b")
+    assert dataset.compute_dataset_staleness(records, latest)[child.id] == "up_to_date"
+    assert latest[child.id].provenance["generator_generation"]["upstream_versions"] == {}
+
+
+def test_import_rejects_wrong_upstream_owner(client, db, generated_project):
+    owner, pid, a, b, _, b1 = generated_project
+    raw = _export_dag(client, owner, pid)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        entries = {p: z.read(p) for p in z.namelist()}
+    path = f"datasets/{b.id}/v1/dataset.json"
+    meta = json.loads(entries[path])
+    gen = meta["version"]["provenance"]["generator_generation"]
+    gen["upstream_versions"][str(a.id)] = b1.id
+    entries[path] = json.dumps(meta).encode()
+    invalid = _repack_generated(entries, json.loads(entries["manifest.json"]))
+    with pytest.raises(package_domain.ImportValidationError) as exc:
+        packages_uc.propose_import(db, make_user(db, "wrong_owner"), invalid)
+    assert any("归属不匹配" in reason for reason in exc.value.reasons)
+
+
+@pytest.mark.parametrize("self_loop", [True, False])
+def test_import_rejects_historical_cycle(client, db, generated_project, self_loop):
+    owner, pid, a, _, a1, b1 = generated_project
+    raw = _export_dag(client, owner, pid)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        entries = {p: z.read(p) for p in z.namelist()}
+    # Keep current recipes acyclic. Only the historical snapshot closes the loop.
+    parent = a1 if self_loop else b1
+    path = f"datasets/{a.id}/v1/dataset.json"
+    meta = json.loads(entries[path])
+    gen = meta["version"]["provenance"]["generator_generation"]
+    gen["parameters"] = {"source": {"dataset_id": parent.dataset_id, "column": "electricity_demand"}}
+    gen["reference_paths"] = ["source"]
+    gen["upstream_versions"] = {str(parent.dataset_id): parent.id}
+    entries[path] = json.dumps(meta).encode()
+    invalid = _repack_generated(entries, json.loads(entries["manifest.json"]))
+    with pytest.raises(package_domain.ImportValidationError) as exc:
+        packages_uc.propose_import(db, make_user(db, "cyclic_history"), invalid)
+    assert any("历史版本依赖非法" in reason for reason in exc.value.reasons)

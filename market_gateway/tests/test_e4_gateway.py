@@ -1965,3 +1965,20 @@ def test_gateway_preflight_checks_bundled_csv_schema_header(tmp_path: Path) -> N
         "valid_price.device.zip",
     )
     assert "data/sample.csv" in validate_device_zip_preflight(valid_price_zip).bundled_data
+
+
+@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint"])
+def test_data_generator_preflight(tmp_path, slug):
+    import shutil
+
+    from pies_market_gateway.contracts import validate_plugin_zip_preflight
+
+    pid = f"ies.data_generator.{slug}"
+    root = Path(__file__).resolve().parents[2]
+    plugin = root / "market/artifacts/ies" / pid / "1.0.0/plugin"
+    archive = shutil.make_archive(str(tmp_path / pid), "zip", plugin)
+    manifest, _ = validate_plugin_zip_preflight(Path(archive))
+    assert (manifest.kind, manifest.plugin_id, manifest.version) == ("data_generator", pid, "1.0.0")
+    assert manifest.consumes == ("ies.data-generator-input@1.0.0",)
+    schema = "ies.price-series" if slug == "tou_tariff" else "ies.device-data"
+    assert manifest.produces == (f"{schema}@1.0.0",)

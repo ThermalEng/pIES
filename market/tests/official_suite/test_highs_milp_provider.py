@@ -106,7 +106,6 @@ def _campus_inputs(*, outputs=("solution", "metrics"), seed=None):
         rel = object_id[5:] if object_id.startswith("file:") else object_id
         resources[object_id] = (SAMPLES / rel).read_bytes()
     mat = materialize_non_predictive_series(artifact, resources, operation_years=1)
-    assert not mat.pending_predict
     return artifact, models, mat, finance, _planning_config(outputs=outputs, seed=seed), _evaluation()
 
 
@@ -319,7 +318,6 @@ def test_generate_accepts_bound_time_series_with_prices() -> None:
     priced = MaterializedSet(
         operation_years=materialized.operation_years,
         series=materialized.series,
-        pending_predict=materialized.pending_predict,
         prices=(
             MaterializedPriceSeries(
                 price_id="grid__electricity_import",

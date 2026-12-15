@@ -276,7 +276,6 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
 
     target_cfg = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator="ies.generator.highs_milp@1.3.1",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,

@@ -30,7 +30,7 @@ import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
 import pytest
 from _compiler_testkit import generate_highs_bundle
-from _plugin_testkit import read_prediction_output, run_plugin
+from _plugin_testkit import run_plugin
 from device_testkit import list_devices, validate_assembly_doc
 from iesplan import identity as identity_domain
 from iesplan import package as package_domain  # noqa: F401
@@ -78,7 +78,7 @@ _DEVICE_IDS = (
     "ies.device.wind_turbine",
 )
 _PLUGIN_IDS = (
-    "ies.predictor.seasonal_joint",
+    "ies.data_generator.seasonal_joint",
     "ies.solver.highspy_ref",
     "ies.algorithm.economic_dispatch",
     "ies.evaluator.carbon_reliability",
@@ -389,7 +389,7 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "e5b_multi_energy", "name": "E5b Reference Multi-Energy Campus"},
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         "devices": devices,
         "connections": connections,
         "finance": {
@@ -482,7 +482,7 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
     return _v1_sol_to_primal_json(sol_text)
 
 
-def test_release_versions_are_1_5_0() -> None:
+def test_release_versions_match_backend_and_runner() -> None:
     assert iesplan.__version__ in ("1.8.0", "1.9.0")
     _ensure_repo_module_path("job_runner")
     from pies_job_runner.app import create_app as create_jr_app
@@ -495,7 +495,6 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=True)
     cfg = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator="ies.generator.highs_milp@1.3.1",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
@@ -544,7 +543,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
 
     # 1. Validate all 4 reference plugins with require_market_fields=True
     _plugin_versions = {
-        "ies.predictor.seasonal_joint": "1.0.1",
+        "ies.data_generator.seasonal_joint": "1.0.0",
         "ies.solver.highspy_ref": "1.1.0",
         "ies.algorithm.economic_dispatch": "1.1.0",
         "ies.evaluator.carbon_reliability": "1.0.1",
@@ -555,24 +554,11 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         report = validate_plugin_package(plugin_dir, require_market_fields=True)
         assert report["plugin_id"] == pid
 
-    # 2. Execute ies.predictor.seasonal_joint@1.0.1 on 2 targets
-    pred_dir = market_dir / "ies.predictor.seasonal_joint" / "1.0.1" / "plugin"
-    pred_in = tmp_path / "pred_in"
-    pred_out = tmp_path / "pred_out"
-    shutil.copytree(pred_dir / "tests" / "joint_multi_target" / "in", pred_in)
-    run_plugin(manifest_path=pred_dir / "plugin.yaml", work_in=pred_in, work_out=pred_out)
-    pred_payload = read_prediction_output(pred_out)
-    assert {f"{p['instance']}.{p['interface']}" for p in pred_payload["predictions"]} == {
-        "load_1.electricity_demand",
-        "wind_1.wind_capacity_factor",
-    }
-    assert all(len(p["values"]) == 6 for p in pred_payload["predictions"])
 
     # 3. Execute ies.solver.highspy_ref@1.1.0 vs built-in ies.solver.highs@1.16.1 on identical MPS bundle
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator="ies.generator.highs_milp@1.3.1",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
@@ -656,7 +642,6 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         evaluation=evaluation,
         config=CalculationConfig(
             mode="planning",
-            predictions=(),
             generator=None,
             solver=None,
             algorithm="ies.algorithm.economic_dispatch@1.1.0",
@@ -764,6 +749,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
                 created_by=uid,
                 baseline_resolution="1h",
                 baseline_start_year=2026,
+                baseline_operation_years=1,
                 baseline_scenario_mode="single",
             )
             ver_obj = put_object(db, b"{}", "application/json", source_category="project")
@@ -905,3 +891,21 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     assert all(len(s["values"]) == 1000 for s in chart["series"])
     metrics_by_id = {m["id"]: m["value"] for m in large_report["metrics"]}
     assert metrics_by_id["total_grid_import_kwh"] == pytest.approx(10.0 * n)
+
+
+@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint"])
+def test_official_data_generator(tmp_path, slug):
+    from pies_market._contracts import validate_stage_outputs
+    from pies_market.official_suite import assemble_official_plugin
+
+    market = _repo_root() / "market"
+    version = market / "artifacts/ies" / f"ies.data_generator.{slug}" / "1.0.0"
+    plugin = tmp_path / "plugin"
+    assemble_official_plugin(version, plugin, market_root=market)
+    case = plugin / "tests/minimal"
+    out = tmp_path / "out"
+    run_plugin(manifest_path=plugin / "plugin.yaml", work_in=case / "in", work_out=out)
+    schema = "ies.price-series" if slug == "tou_tariff" else "ies.device-data"
+    validate_stage_outputs("data_generator", out, produces=[f"{schema}@1.0.0"])
+    assert [p.name for p in out.iterdir()] == ["output.csv"]
+    assert (out / "output.csv").read_bytes() == (case / "expected/output.csv").read_bytes()

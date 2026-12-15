@@ -70,7 +70,8 @@ def _make_project(session: Session, user, name: str = "测试项目") -> Project
     """创建测试项目(projects.owner_id 记录所有者, 满足项目权限判定; 显式携带基线)。"""
     proj = Project(
         name=name, owner_id=user.id, created_by=user.id,
-        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
+        baseline_resolution="1h", baseline_start_year=2026,
+        baseline_operation_years=1, baseline_scenario_mode="single",
     )
     session.add(proj)
     session.flush()
@@ -762,3 +763,31 @@ def test_draft_price_bindings_advance_together():
         assert item["ref"] == new
         assert item["series_meta"] == {"point_count": 24, "resolution": "1h", "unit": "CNY/kWh"}
     assert daily["months"]["12"] == {"ref": unrelated}
+
+
+def test_generator_mcp_flow(client, recipe_pair):
+    from test_mcp_s2 import _issue_mcp_token, _mcp_call
+
+    _, headers, root, child, pid, _ = recipe_pair
+    _, token = _issue_mcp_token(client, headers, name="DAG", allow_task_submission=True)
+
+    def call(tool, **args):
+        result, body = _mcp_call(client, token, tool, {"project_id": pid, **args})
+        assert not result.get("isError"), body
+        return body
+
+    updated = call(
+        "update_dataset_generator_recipe",
+        dataset_id=root["id"],
+        generator_recipe={"plugin_ref": "acme.load@1.0.0", "parameters": {}, "seed": 42},
+    )
+    assert updated["dataset"]["generator_recipe"]["seed"] == 42
+    deleted = call("delete_dataset", dataset_id=child["id"])
+    assert deleted["dataset_id"] == child["id"]
+    trigger = call("regenerate_project_datasets")
+    status = call("get_dataset_regeneration_status")
+    assert status["latest_task"]["id"] == trigger["task"]["id"]
+    assert status["latest_task"]["type"] == "dataset_regeneration"
+    assert [(d["dataset_id"], d["generation_status"]) for d in status["datasets"]] == [
+        (root["id"], "not_generated")
+    ]

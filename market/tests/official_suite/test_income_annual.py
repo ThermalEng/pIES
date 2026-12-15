@@ -124,7 +124,7 @@ def _gen_doc(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")) -> d
         "project_baseline": {
             "resolution": "1h",
             "start_year": 2026,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 2,
         },
         "devices": {
             "gen1": {
@@ -244,7 +244,6 @@ def _gen_inputs(
     materialized = MaterializedSet(
         operation_years=materialized.operation_years,
         series=materialized.series,
-        pending_predict=materialized.pending_predict,
         prices=prices,
     )
     config = CalculationConfig(
