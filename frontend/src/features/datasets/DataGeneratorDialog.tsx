@@ -112,6 +112,26 @@ function formatRefOptionLabel(opt: SelectableColumnOption, zh: boolean): string 
   return `${opt.datasetName} (#${opt.datasetId}) · ${opt.column}${unitPart}${modePart}${pendingPart}`
 }
 
+function parseDatasetColumnRef(
+  rawVal: unknown,
+  required: boolean,
+  missingError: string,
+  invalidError: string,
+): { value: { dataset_id: number; column: string } | undefined; error: string | null } {
+  if (!isPlainObject(rawVal) || !rawVal.dataset_id || !rawVal.column) {
+    if (required) {
+      return { value: undefined, error: missingError }
+    }
+    return { value: undefined, error: null }
+  }
+  const dsId = Number(rawVal.dataset_id)
+  const col = String(rawVal.column).trim()
+  if (!Number.isInteger(dsId) || dsId < 1 || !col) {
+    return { value: undefined, error: invalidError }
+  }
+  return { value: { dataset_id: dsId, column: col }, error: null }
+}
+
 /** 根据插件 schema 将表单草稿清洗为合法提交参数（转数字/去空可选字符串/校验引用）。 */
 function buildSubmittedParameters(
   schema: Record<string, unknown> | null | undefined,
@@ -132,24 +152,14 @@ function buildSubmittedParameters(
     const label = propLabel(key, rawProp, zh ? 'zh' : 'en')
 
     if (isPlainObject(rawProp.data_reference)) {
-      if (!isPlainObject(val) || !val.dataset_id || !val.column) {
-        if (required.has(key)) {
-          return {
-            parameters: null,
-            error: zh ? `请为「${label}」选择上游数据列` : `Select an upstream column for "${label}"`,
-          }
-        }
-        continue
-      }
-      const dsId = Number(val.dataset_id)
-      const col = String(val.column).trim()
-      if (!Number.isInteger(dsId) || dsId < 1 || !col) {
-        return {
-          parameters: null,
-          error: zh ? `「${label}」引用的数据列无效` : `Invalid dataset column reference for "${label}"`,
-        }
-      }
-      out[key] = { dataset_id: dsId, column: col }
+      const parsed = parseDatasetColumnRef(
+        val,
+        required.has(key),
+        zh ? `请为「${label}」选择上游数据列` : `Select an upstream column for "${label}"`,
+        zh ? `「${label}」引用的数据列无效` : `Invalid dataset column reference for "${label}"`,
+      )
+      if (parsed.error) return { parameters: null, error: parsed.error }
+      if (parsed.value !== undefined) out[key] = parsed.value
       continue
     }
 
@@ -165,6 +175,27 @@ function buildSubmittedParameters(
         }
       }
       const itemSchema = rawProp.items
+      if (isPlainObject(itemSchema.data_reference)) {
+        const cleanedRefs: { dataset_id: number; column: string }[] = []
+        for (let i = 0; i < arr.length; i++) {
+          const parsed = parseDatasetColumnRef(
+            arr[i],
+            true,
+            zh
+              ? `请为「${label}」第 ${i + 1} 项选择上游数据列`
+              : `Select an upstream column for item #${i + 1} in "${label}"`,
+            zh
+              ? `「${label}」第 ${i + 1} 项数据引用无效`
+              : `Invalid column reference for item #${i + 1} in "${label}"`,
+          )
+          if (parsed.error || !parsed.value) {
+            return { parameters: null, error: parsed.error ?? (zh ? '数据引用无效' : 'Invalid column reference') }
+          }
+          cleanedRefs.push(parsed.value)
+        }
+        out[key] = cleanedRefs
+        continue
+      }
       const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
       const itemReq = new Set(
         Array.isArray(itemSchema.required)
@@ -179,28 +210,18 @@ function buildSubmittedParameters(
           if (!isPlainObject(subProp)) continue
           const subVal = rawItem[subKey]
           if (isPlainObject(subProp.data_reference)) {
-            if (!isPlainObject(subVal) || !subVal.dataset_id || !subVal.column) {
-              if (itemReq.has(subKey)) {
-                return {
-                  parameters: null,
-                  error: zh
-                    ? `请为「${label}」第 ${i + 1} 项选择上游数据列`
-                    : `Select an upstream column for item #${i + 1} in "${label}"`,
-                }
-              }
-              continue
-            }
-            const dsId = Number(subVal.dataset_id)
-            const col = String(subVal.column).trim()
-            if (!Number.isInteger(dsId) || dsId < 1 || !col) {
-              return {
-                parameters: null,
-                error: zh
-                  ? `「${label}」第 ${i + 1} 项数据引用无效`
-                  : `Invalid column reference for item #${i + 1} in "${label}"`,
-              }
-            }
-            cleanedItem[subKey] = { dataset_id: dsId, column: col }
+            const parsed = parseDatasetColumnRef(
+              subVal,
+              itemReq.has(subKey),
+              zh
+                ? `请为「${label}」第 ${i + 1} 项选择上游数据列`
+                : `Select an upstream column for item #${i + 1} in "${label}"`,
+              zh
+                ? `「${label}」第 ${i + 1} 项数据引用无效`
+                : `Invalid column reference for item #${i + 1} in "${label}"`,
+            )
+            if (parsed.error) return { parameters: null, error: parsed.error }
+            if (parsed.value !== undefined) cleanedItem[subKey] = parsed.value
           } else {
             const parsed = coerceScalar(subProp, subVal, `${label}[${i + 1}].${subKey}`, itemReq.has(subKey), zh)
             if (parsed.error) return { parameters: null, error: parsed.error }
@@ -617,6 +638,7 @@ export function DataGeneratorDialog({
 
                     if (prop.type === 'array' && isPlainObject(prop.items)) {
                       const itemSchema = prop.items
+                      const isDirectRefArray = isPlainObject(itemSchema.data_reference)
                       const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
                       const itemReq = new Set(
                         Array.isArray(itemSchema.required)
@@ -657,31 +679,51 @@ export function DataGeneratorDialog({
                                   ) : null}
                                 </div>
                                 <div className="ies-form-grid">
-                                  {Object.entries(itemProps).map(([subKey, rawSub]) => {
-                                    if (!isPlainObject(rawSub)) return null
-                                    const subId = `dg-param-${key}-${idx}-${subKey}`
-                                    const subLabel = propLabel(subKey, rawSub, locale)
-                                    const patchRow = (nextVal: unknown) => {
-                                      const nextRows = rows.map((r, i) =>
-                                        i === idx ? { ...r, [subKey]: nextVal } : r,
-                                      )
-                                      updateParam(key, nextRows)
-                                    }
-                                    if (isPlainObject(rawSub.data_reference)) {
-                                      return (
-                                        <div key={subKey} style={{ gridColumn: '1 / -1' }}>
-                                          <FormField label={subLabel} htmlFor={subId} required={itemReq.has(subKey)}>
-                                            {renderDataReferenceSelect(subId, rawSub, row[subKey], patchRow)}
-                                          </FormField>
-                                        </div>
-                                      )
-                                    }
-                                    return (
-                                      <FormField key={subKey} label={subLabel} htmlFor={subId} required={itemReq.has(subKey)}>
-                                        {renderScalarInput(subId, rawSub, row[subKey], patchRow, subLabel)}
+                                  {isDirectRefArray ? (
+                                    <div style={{ gridColumn: '1 / -1' }}>
+                                      <FormField
+                                        label={propLabel(zh ? '上游数据列' : 'Upstream column', itemSchema, locale)}
+                                        htmlFor={`dg-param-${key}-${idx}`}
+                                        required
+                                      >
+                                        {renderDataReferenceSelect(
+                                          `dg-param-${key}-${idx}`,
+                                          itemSchema,
+                                          row,
+                                          (nextVal) => {
+                                            const nextRows = rows.map((r, i) => (i === idx ? nextVal : r))
+                                            updateParam(key, nextRows)
+                                          },
+                                        )}
                                       </FormField>
-                                    )
-                                  })}
+                                    </div>
+                                  ) : (
+                                    Object.entries(itemProps).map(([subKey, rawSub]) => {
+                                      if (!isPlainObject(rawSub)) return null
+                                      const subId = `dg-param-${key}-${idx}-${subKey}`
+                                      const subLabel = propLabel(subKey, rawSub, locale)
+                                      const patchRow = (nextVal: unknown) => {
+                                        const nextRows = rows.map((r, i) =>
+                                          i === idx ? { ...r, [subKey]: nextVal } : r,
+                                        )
+                                        updateParam(key, nextRows)
+                                      }
+                                      if (isPlainObject(rawSub.data_reference)) {
+                                        return (
+                                          <div key={subKey} style={{ gridColumn: '1 / -1' }}>
+                                            <FormField label={subLabel} htmlFor={subId} required={itemReq.has(subKey)}>
+                                              {renderDataReferenceSelect(subId, rawSub, row[subKey], patchRow)}
+                                            </FormField>
+                                          </div>
+                                        )
+                                      }
+                                      return (
+                                        <FormField key={subKey} label={subLabel} htmlFor={subId} required={itemReq.has(subKey)}>
+                                          {renderScalarInput(subId, rawSub, row[subKey], patchRow, subLabel)}
+                                        </FormField>
+                                      )
+                                    })
+                                  )}
                                 </div>
                               </div>
                             ))}
