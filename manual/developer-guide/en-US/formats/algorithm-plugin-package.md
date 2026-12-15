@@ -1,23 +1,78 @@
 # Algorithm Plugin Package
 
-> Contract ID: `ies.algorithm-plugin`; `schema_version`: `"1.0.0"`; Manifest File: `plugin.yaml`; Filename Extension: `*.algorithm.zip`; Effective Product Version: `1.3.0` (framework zero-copy handoffs, runtime engineering-solution restoration, parallel self-describing evaluators & open market distribution)
+> Contract ID: `ies.algorithm-plugin`; `schema_version`: `"1.0.0"`; Manifest File: `plugin.yaml`; Filename Extension: `*.algorithm.zip`; Effective Product Version: `1.10.0` (data generators `data_generator` in Data Management DAG, runtime engineering-solution restoration, parallel self-describing evaluators & open market distribution)
 
-The Algorithm Plugin Package defines the unified packaging and runtime contract for all computable extensions in pIES. **Both official built-in computation stages and local/market third-party plugins follow this exact contract**, executed by `backend` orchestration through the allowlisted proxy `job_runner` along a **strict single-pass unidirectional pipeline** as network-disabled ephemeral containers—ensuring control-plane processes never load or execute user Python code.
+The Algorithm Plugin Package defines the unified packaging and runtime contract for all computable extensions in pIES. **Both official built-in computation stages and local/market third-party plugins follow this exact contract**, executed by `backend` orchestration through the allowlisted proxy `job_runner` as network-disabled ephemeral containers—ensuring control-plane processes never load or execute user Python code.
 
-## Five Plugin Kinds (`kind`) and Framework Unidirectional Handoff Protocol
+## Five Plugin Kinds (`kind`) and Two-Phase Unidirectional Handoff Protocol
 
-The pipeline topology is fixed to:
-`Frozen Input → [predictions[]: grouped per predictor plugin in parallel] → (generator → solver → backend minimal-subprocess engineering restoration | algorithm) → [evaluators[]: 0..N evaluators in parallel] → Sealed Result`.
+The five plugin kinds partition cleanly into two unidirectional execution lifecycles:
 
-**Single-in/single-out pure process containers, backend flat standardization & zero-copy handoffs**: Plugins carry zero pIES proprietary SDK dependencies, executing directly inside working directory `/plugin` via the command argument array declared in `plugin.yaml` `runtime.entrypoint`, reading `/work/in` (overridable via `PIES_WORK_IN`, default `/work/in`) and writing public contract outputs to `/work/out` (overridable via `PIES_WORK_OUT`, default `/work/out`), and **never relay unrelated upstream files**. During stage preparation, `backend` performs full platform-level flat standardization (resolving units to canonical SI values or explicit linear `scale` / `offset` coefficients, parsing declarative equations and planning expressions into canonical JSON expression ASTs, flattening topology networks and effective finance/evaluation facts into canonical JSON, materializing all time series and `monthly_daily` price curves into canonical numeric CSV/arrays, and writing per-stage parameters to `/work/in/parameters.json`), stages cross-stage read-only context via zero-copy hardlinks (`os.link`), authoritatively validates `/work/out` against `contracts/schemas/` after exit, and restores staged primal solutions inside a minimal `backend` child subprocess (`spawn` streaming file I/O, immediately reclaiming memory upon exit):
+- **Data Management Phase (Project Dataset DAG Unified Topological Generation)**: `Source Datasets / Parameters → [data_generator: executed in Kahn topological order] → Immutable DatasetVersion (canonical ies.device-data / ies.price-series CSV)`;
+- **Calculation Task Phase (Pure Single-Pass Solving & Evaluation Pipeline)**: `Frozen Input → (generator → solver → backend minimal-subprocess engineering restoration | algorithm) → [evaluators[]: 0..N evaluators in parallel] → Sealed Result`.
+
+**Single-in/single-out pure process containers, backend flat standardization & zero-copy handoffs**: Plugins carry zero pIES proprietary SDK dependencies, executing directly inside working directory `/plugin` via the command argument array declared in `plugin.yaml` `runtime.entrypoint`, reading `/work/in` (overridable via `PIES_WORK_IN`, default `/work/in`) and writing public contract outputs to `/work/out` (overridable via `PIES_WORK_OUT`, default `/work/out`), and **never relay unrelated upstream files**. During stage preparation, `backend` performs full platform-level flat standardization (resolving units to canonical SI values or explicit linear `scale` / `offset` coefficients, parsing declarative equations and planning expressions into canonical JSON expression ASTs, flattening topology networks and effective finance/evaluation facts into canonical JSON, materializing all time series and `monthly_daily` price curves into canonical numeric CSV/arrays, and writing per-stage parameters to `/work/in/parameters.json`), stages cross-stage read-only context via zero-copy hardlinks (`os.link`), authoritatively validates `/work/out` against `contracts/schemas/` and CSV contracts after exit, and restores staged primal solutions inside a minimal `backend` child subprocess (`spawn` streaming file I/O, immediately reclaiming memory upon exit):
 
 | `kind` | `/work/in` Framework-Staged Read-Only Input | `/work/out` Plugin's Sole Output | Composition & Contract IDs (`consumes` / `produces`) |
 |---|---|---|---|
-| `predictor` | All correlated `targets[]` routed to this plugin, historical series, and per-target `parameters` | `/work/out/prediction.json` and training artifacts | Grouped by selected plugin within the logical prediction stage; targets sharing a plugin run jointly in one pass (preserving shared latent correlations), and the framework merges all predicted series |
-| `generator` | Frozen assembly, full materialized series, frozen finance/evaluation context, and `options.generator` | Solver model files (e.g., `problem.mps`) and universal public `variable_map` (declaring 0-based column indices, target variable identities, and linear unit conversions) | Emits a public bundle contract (e.g., `ies.solver-bundle.mps@1.0.0`) and performs the sole forward conversion from business units to solver internal units |
+| `data_generator` | `context.json` (project baseline `resolution`/`start_year`/`operation_years`/horizon step count, `expected_output`, and `resolved_references`), `parameters.json`, and referenced upstream canonical CSVs (`/work/in/inputs/*.csv`) | `/work/out/output.csv` (canonical single-/multi-column `ies.device-data` CSV or `ies.price-series` CSV) | Consumes `ies.data-generator-input@1.0.0` and produces `ies.device-data@1.0.0` or `ies.price-series@1.0.0`; runs in Data Management along the project dataset dependency DAG, validated via the schema-dispatched authoritative CSV parser and committed atomically by `application` in one transaction as an immutable `DatasetVersion` |
+| `generator` | Frozen assembly, full materialized series, frozen finance/evaluation context, and `options.generator` | Solver model files (e.g., `problem.mps`) and universal public `variable_map` (declaring 0-based column indices, target variable identities, and linear unit conversions) | **Solver Bundle Generator**: consumes `ies.stage-input@1.0.0`, emits a public bundle contract (e.g., `ies.solver-bundle.mps@1.0.0`), and performs the sole forward conversion from business units to solver internal units |
 | `solver` | Solver model files from `generator` and `options.solver` (no finance or assembly files needed) | Solver-neutral canonical primal solution (`primal_solution.json`: unified status enum, objective value, column values strictly in **0-based input model column order**, receipt metadata)—**emitting internally permuted column orders or copying `variable_map`/finance files is prohibited** | Consumes matching `generator` contract and emits `ies.primal-solution@1.0.0`; upon exit, `backend`'s minimal subprocess faithfully restores the canonical engineering solution via `variable_map` (never re-solving third-party solvers), working universally across any compatible `generator × solver` pair |
 | `algorithm` | Frozen assembly, full materialized series/prices, frozen finance/evaluation context, and `options.algorithm` | Business-unit canonical engineering solution (`solution.json`: `ies.engineering-solution@1.0.0`) | Strictly replaces `generator + solver`; emits the **exact same canonical engineering solution schema** produced after staged restoration (`evaluators: []` is valid in both modes) |
 | `evaluator` | Feasible canonical engineering solution (`ies.engineering-solution@1.0.0`) + framework-hardlinked read-only frozen context (`ValidatedAssemblyArtifact`, materialized `prices`, `EffectiveFinanceConfig`, `EvaluationInput`) + this evaluator's `parameters` | Dispatched strictly by `produces`: an evaluator declaring `ies.financial-evaluation@1.0.0` emits `financial_evaluation.json` (with explicit `perspective`); an evaluator declaring `ies.evaluation-report@1.0.0` emits self-describing `evaluation_report.json` (`metrics` / `charts` / `tables`) | Supports `0..N` evaluators running independently in parallel with per-evaluator checkpoints; at most **one** evaluator producing `ies.financial-evaluation@1.0.0` is allowed per task, while `ies.evaluation-report@1.0.0` evaluators are unlimited; an individual evaluator failure preserves the sealed engineering solution and successful evaluation blocks, supporting isolated single-evaluator retry |
+
+### Data Generator (`data_generator`) Static Output Declaration and Column Reference Contract
+
+To decouple recipe authoring from container execution—allowing downstream data generators to select upstream generator output columns with full dimensional filtering before any container runs—every `kind: data_generator` `plugin.yaml` MUST declare a top-level **`output_contract`** and annotate upstream column-reference parameters in `parameters_schema` via **`data_reference`**:
+
+1. **Static output contract `output_contract`**:
+   - **Price series output (`produces: ["ies.price-series@1.0.0"]`)**: Declares `schema: ies.price-series`, `source_mode` (`data_repeat`, `data_full`, or `{from_param: "<param_name>"}`), and `unit` (a pure price unit string such as `"CNY/kWh"` or `{from_param: "<param_name>"}`), statically deriving the single output column `price` and its unit.
+   - **Device data output (`produces: ["ies.device-data@1.0.0"]`)**: Declares `schema: ies.device-data`, `source_mode` (`data_repeat`, `data_full`, `data_raw`, or `{from_param: "<param_name>"}`), and derives the output column list `[{name, unit}]` via one of two mutually exclusive forms:
+     - **`kind: fixed_columns` (fixed output schema for parametric synthesizers or fixed-header transforms)**: Explicitly lists `columns: [{name: "<lower_snake_case>", unit: "<pure_unit_string>"}]`;
+     - **`kind: from_references` (inherited from referenced input columns for single-column extrapolation or multi-column joint transforms)**: Points `source_param: "<param_name>"` to a single column-reference parameter or an array of column-reference items (`{source: {dataset_id, column}, output_column?: "<col>"}`), statically deriving output column names and exact physical units from the referenced upstream columns at recipe save time (duplicate derived column names fail with `400 DATA-VAL-001`).
+2. **Input column reference annotation `data_reference` and dual dataset-identifier semantics**:
+   - Properties (or array `items`) in `parameters_schema` declare `data_reference: {kind: "dataset_column", unit_compatible_with?: "<pure_unit_string>", allowed_modes?: ["data_raw" | "data_repeat" | "data_full" | "price_series"]}`;
+   - **`allowed_modes` union filter semantics** (without adding a separate schema-type field): `"data_raw"`, `"data_repeat"`, and `"data_full"` match `ies.device-data` datasets whose materialized or statically declared `source_mode` equals that mode (exposing their `1..K` data columns), whereas `"price_series"` matches all `ies.price-series` datasets regardless of whether their usage/declared mode is `data_repeat`, `data_full`, or `monthly_daily` (exposing their sole `"price"` column); omitting `allowed_modes` permits all four categories; `unit_compatible_with` filters candidate columns independently by physical dimensionality (omitting it accepts any dimension);
+   - **Distinction between database entity IDs and CSV `# dataset_id` headers**: Runtime parameter values use the logical column reference object `{"dataset_id": <positive_int>, "column": "<column_name>"}` (price series use `"price"`), never pinning a historical `version_no`. Here `dataset_id` is the project-scoped **database entity positive integer ID** (matching the keys of `provenance.generator_generation.upstream_versions`, remapped 1-to-1 to fresh target IDs on project clone and project package import), whereas `# dataset_id` inside an `ies.device-data` file is a **file-level stable lowercase string identifier** (`^[a-z0-9]+([._-][a-z0-9]+)*$`; omitted on `ies.price-series`). Cloning and project package import preserve already-materialized immutable CSV bytes verbatim, so historical CSV `# dataset_id` headers are never required to equal newly allocated database entity IDs.
+3. **Container input `context.json` (`ies.data-generator-input@1.0.0`) and schema-dispatched output verification**:
+   - `backend` writes `/work/in/context.json` containing `target_dataset_id` (the target dataset's positive integer database entity ID), `output_csv_dataset_id` (a valid lowercase string identifier deterministically derived by `backend` for this run, e.g. `dataset_<id>`, used solely for writing and validating `# dataset_id` on `ies.device-data` and unused on `ies.price-series`), `project_baseline` (`{resolution, start_year, operation_years, scenario_mode, step_duration_hours, horizon_point_count}`), `expected_output` (the statically derived `{schema, resolution, source_mode, columns}` where `resolution` equals `project_baseline.resolution`), and `resolved_references` (each carrying the upstream database entity integer `dataset_id`, `column`, unit, row count, read-only `/work/in/inputs/<slot>.csv` path, and actual consumption source: integer `dataset_version_id` with `"source_stage": "persisted"` for an already-published version, or `"source_stage": "current_batch"` and `"dataset_version_id": null` when consuming **an earlier node's staged output within the same topological batch**; plugins read directly from the staged file path and `column` without matching CSV `# dataset_id` against database IDs);
+   - Upon container exit, `backend` validates `/work/out/output.csv` strictly by `expected_output.schema`, aborting and rolling back the entire topological batch on any mismatch:
+     - **`ies.device-data`**: Validated through the canonical [Device Data CSV](device-data-csv.md) parser, requiring `# dataset_id == context.output_csv_dataset_id`, `# resolution == expected_output.resolution`, `# source_mode == expected_output.source_mode`, and exact agreement of column names and `# unit.<col>` with `expected_output.columns` (`data_full` row count equal to `horizon_point_count`, `data_repeat` covering a fixed 1-day/1-week/365-day cycle, `data_raw` $\ge 1$ row);
+     - **`ies.price-series`**: Validated through the canonical [Price Series CSV](price-series-csv.md) parser, permitting solely `# schema: ies.price-series`, `# schema_version: 1.0.0`, `# resolution` (`== expected_output.resolution`), `# unit` (`== expected_output.columns[0].unit`), and header `step,price` (**MUST NOT write `# dataset_id` or `# source_mode`**); row count is checked against the recipe-declared `expected_output.source_mode` (`data_repeat` covering a full day/week/365-day baseline or intraday day, `data_full` equal to `horizon_point_count`).
+
+Complete `/work/out/output.csv` example for a price-series generator (`expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]}`):
+
+```csv
+# schema: ies.price-series
+# schema_version: 1.0.0
+# resolution: 1h
+# unit: CNY/kWh
+step,price
+0,0.3200
+1,0.3200
+2,0.3200
+3,0.3200
+4,0.3200
+5,0.3200
+6,0.3200
+7,0.6800
+8,0.6800
+9,1.0500
+10,1.0500
+11,1.0500
+12,0.6800
+13,0.6800
+14,1.0500
+15,1.0500
+16,1.0500
+17,1.0500
+18,0.6800
+19,0.6800
+20,0.6800
+21,0.6800
+22,0.3200
+23,0.3200
+```
 
 ### Canonical Engineering Solution (`ies.engineering-solution@1.0.0`), Non-Feasible Exemption & Parallel Evaluation Rules
 
@@ -115,14 +170,15 @@ extensions: {}
 | Field | Description and Constraints |
 |---|---|
 | `plugin_id` / `version` | Stable namespaced ID (`ies.*` / `<publisher>.*` / local `user.<public_namespace>.*`) and three-part semantic version; plugin software versions (e.g. `ies.solver.highs@1.16.1`) stay strictly distinct from contract `schema_version` (`1.0.0`) |
-| `kind` | Closed enum: `predictor` / `generator` / `solver` / `evaluator` / `algorithm` |
-| `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=1.3.0,<2.0.0"`); mismatches fail explicitly at install and submission gates |
-| `consumes` / `produces` | Public input/output data contract IDs used by the submission gate to verify stage composition compatibility and evaluator roles (primary financial vs. report block) |
+| `kind` | Closed enum: `data_generator` / `generator` / `solver` / `evaluator` / `algorithm` |
+| `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=1.10.0,<2.0.0"`); mismatches fail explicitly at install and submission/generation gates |
+| `consumes` / `produces` | Public input/output data contract IDs used to verify stage composition compatibility, data-generator output format, and evaluator roles (primary financial vs. report block) |
+| `output_contract` | **Required for `data_generator`** (prohibited on other `kind`s): static output schema declaration (`fixed_columns` / `from_references` for `ies.device-data`, or price unit and `source_mode` for `ies.price-series`) enabling static derivation of output columns and physical units prior to container execution |
 | `capabilities` | Public capability identifiers (unique strings such as `finance.vat`, `finance.frozen_baseline`, `solver.milp`); submission and comparison gates read solely these manifest declarations without inferring capabilities from plugin IDs; declarations represent self-claimed support, not platform correctness endorsement |
-| `modes` / `precisions` / `outputs` | Supported calculation modes (e.g. `planning`), precisions (`low` / `medium` / `high`), and outputs (e.g. `solution`, `metrics`); all three are required for `generator` / `algorithm`, and `outputs` is required for `evaluator` |
-| `composition` | **Optional composition constraints**: `companions`, `solvers` / `evaluators` compatibility lists, and predictor structural properties (`depends_on_solve_result`, `accepts_any_target_type`, `target_types`, `needs_history`) |
+| `modes` / `precisions` / `outputs` | Supported calculation modes (e.g. `planning`), precisions (`low` / `medium` / `high`), and outputs (e.g. `solution`, `metrics`); all three are required for `generator` / `algorithm`, `outputs` is required for `evaluator`, and none are required for `data_generator` |
+| `composition` | **Optional composition constraints**: `companions` (`generator` / `solver` / `evaluator`) and `solvers` / `evaluators` compatibility allowlists |
 | `runtime` | Required `entrypoint` non-empty string command array (e.g. `["python3", "solve.py"]`, executed directly inside `/plugin` with zero shell interpolation, reading `PIES_WORK_IN` default `/work/in` and writing `PIES_WORK_OUT` default `/work/out`), plus optional `language`, `python`, and relative `requirements` path; `pies-plugin-base` (`docker/Dockerfile.plugin-base`) provides a pure generic runtime (`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`) with zero pIES private packages and no preset runner `ENTRYPOINT`, allowing dependency-free plugins to build with `--network=none` |
-| `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`predictions[].parameters`, `options.<kind>`, or `evaluators[].parameters`, materialized at runtime into `/work/in/parameters.json`) |
+| `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`generator_recipe.parameters`, `options.<kind>`, or `evaluators[].parameters`, supporting `engineering_semantics` plus `data_reference` column-reference annotations on `data_generator` properties; materialized at runtime into `/work/in/parameters.json`) |
 | `resources` | Default and maximum resource requests, capped by deployment policy ceilings |
 | `advanced` | **Optional advanced section**: streaming bundle flags and trusted solver binary argument templates (`companions` belongs under top-level `composition.companions`) |
 | `iteration` | **Optional internal-loop interface**: single-container iterative progress reporting (appending NDJSON to `/work/out/iterations.jsonl`) |

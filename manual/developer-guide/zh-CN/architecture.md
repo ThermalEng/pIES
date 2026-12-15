@@ -73,8 +73,8 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | 设备原型库 | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | 分类元数据、`properties/interfaces/equations`、默认经济与自带序列合法，供画布 Copy-on-Drop 克隆 |
 | 方程解析 | 自包含设备节点或系统受限方程 | 公共 AST 与数学贡献 | 变量、关系、单位和接口引用明确 |
 | 装配与检查 | 自包含装配 YAML/项目图、基线、数据绑定、规划配置、`EffectiveFinanceConfig` | 诊断或 `ValidatedAssemblyArtifact` | 内联节点、连接拓扑、数据列量纲、财务绑定和规划输入完整合法 |
-| 序列物化 | 规范装配、项目基线与计算配置 | 全周期连续 `MaterializedSet` | `constant`/`data_repeat`/`data_full`/`data_predict` 对齐到同一全周期 `step` |
-| 计算生成 | 装配产物、设备贡献、物化序列、有效财务快照、`CalculationConfig`、评价确认 | Solver Bundle | 能力匹配，求解输入文件、结构化命令、输出与适配器声明完整 |
+| 序列物化 | 规范装配与项目四字段计算基线 | 全周期连续 `MaterializedSet` | `constant`/`data_repeat`/`data_full`（含已由数据生成器落盘的标准序列）对齐到同一全周期 `step` |
+| 计算生成 | 装配产物、设备贡献、物化序列、有效财务快照、`CalculationConfig`、评价确认 | Solver Bundle | 能力匹配，求解包生成器产出的输入文件、结构化命令、输出与适配器声明完整 |
 | 受控求解 | Solver Bundle、资源与取消上下文 | `ExecutionReceipt` 与原始输出 | 命令在隔离环境执行，退出状态、资源统计和输出完整 |
 | 结果适配 | Bundle、执行回执、原始输出 | `ComputeResult` | 数学状态、业务单位、设备与系统序列、财务事实及版本锁完整 |
 | 评价与封存结果 | 标准工程解、冻结财务与评价确认、并联评价器输出 | 求解状态、现金流评价与自描述评价报告 | 指标口径、状态及证据溯源链完整 |
@@ -95,7 +95,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | [assembly](modules/assembly.md) | 接口网络装配、四阶段校验与 `ValidatedAssemblyArtifact` 签发 | 求解器文件、命令与算法选择 |
 | [generators](modules/generators.md) | 数学降级、单位换算与 Solver Bundle 生成 | 进程启动、数据库访问、任务状态 |
 | [solver runtime](modules/solver-runtime.md) | 受控进程/容器执行、资源隔离、取消与 `ExecutionReceipt` | 设备语义、问题构建、结果解释 |
-| [computation](modules/engines.md) | 计算阶段公共契约、预测调度、结果适配与 `ComputeResult` | HTTP 会话、ORM 与草稿管理 |
+| [computation](modules/engines.md) | 计算阶段公共契约、序列物化、结果适配与 `ComputeResult` | HTTP 会话、ORM 与草稿管理 |
 | [finance](modules/finance.md) | 财务三件套合并、规划财务关系与项目投资现金流评价 | 规划求解调度、界面状态 |
 | results（`backend/iesplan/results/`） | 不可变证据包、结果查询投影与单解采纳 | HTTP 传输、阶段调度 |
 | [storage](modules/storage.md) | 不可变对象读写、Owner 引用生命周期与孤儿清理 | 理解项目版本或数据集业务含义 |

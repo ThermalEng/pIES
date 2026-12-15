@@ -2,7 +2,7 @@
 
 > 代码边界：`backend/iesplan/computation/generators/` 与 `market/artifacts/ies/ies.generator.highs_milp/`；交接格式：[Solver Bundle](../formats/solver-bundle.md)
 
-生成器承担“模型编译器”的角色：接收经装配与上游校验的可信输入，完成数学关系降级、统一上下界推导与唯一一次业务单位到求解内部单位的换算，确定性地生成求解器输入文件、结构化命令、参数记录与结果映射声明，打包发布为 [Solver Bundle](../formats/solver-bundle.md)。
+求解包生成器（`kind: generator`，与「数据管理」阶段的序列数据生成器 `data_generator` 严格区分）承担“数学模型编译器”的角色：接收经装配与上游校验的可信输入，完成数学关系降级、统一上下界推导与唯一一次业务单位到求解内部单位的换算，确定性地生成求解器输入文件、结构化命令、参数记录与结果映射声明，打包发布为 [Solver Bundle](../formats/solver-bundle.md)。
 
 ## 职责与边界
 
@@ -16,12 +16,12 @@
 
 | 输入 | 来源与内容 |
 |---|---|
-| `ValidatedAssemblyArtifact` | 规范装配文本与校验回执（设备实例、连接分区、规划配置、绑定与项目基线） |
+| `ValidatedAssemblyArtifact` | 规范装配文本与校验回执（设备实例、连接分区、规划配置、绑定与含 `operation_years` 的四字段项目基线） |
 | `models` | 按装配实例 ID 映射的设备技术数学贡献 |
 | `materialized` | 全周期连续运营步对齐序列集合 `MaterializedSet` |
 | `finance` | 不可变有效财务快照 `EffectiveFinanceConfig` |
-| `CalculationConfig` | 计算模式、预测配置、生成器/求解器引用、精度、求解选项、种子与输出请求 |
-| `evaluation` | 冻结的显式评价确认（建设/运营年限、折现率、建设付款比例与比较基准） |
+| `CalculationConfig` | 计算模式、求解包生成器/求解器引用、精度、求解选项、种子与输出请求（12 字段） |
+| `evaluation` | 冻结的显式评价确认（建设年限、与项目基线一致的运营年限、折现率、建设付款比例与比较基准） |
 
 ### `GeneratorDescriptor` 与公开能力声明
 
@@ -70,7 +70,7 @@
 
 ### 求解加速结构元数据导出
 
-生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.1.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速)）。
+生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.1.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速官方内置-highs-质量控制)）。
 
 ### 生成阶段协作停止
 

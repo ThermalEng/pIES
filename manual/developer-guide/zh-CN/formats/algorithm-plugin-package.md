@@ -1,23 +1,78 @@
 # 算法插件包
 
-> 契约标识：`ies.algorithm-plugin`；`schema_version`：`"1.0.0"`；清单文件：`plugin.yaml`；文件后缀：`*.algorithm.zip`；生效产品版本：`1.3.0`（框架零拷贝交接、底座自动工程解还原、并联自描述评价与开放市场分发）
+> 契约标识：`ies.algorithm-plugin`；`schema_version`：`"1.0.0"`；清单文件：`plugin.yaml`；文件后缀：`*.algorithm.zip`；生效产品版本：`1.10.0`（数据生成器 `data_generator` 归口数据管理 DAG、底座自动工程解还原、并联自描述评价与开放市场分发）
 
-算法插件包是 pIES 全部可计算扩展的统一打包与运行契约。**官方内置计算环节与本地/市场第三方插件均遵循本同一契约**，由 `backend` 经白名单代理 `job_runner` 按**严格单趟单向流水线**拉起断网临时计算容器执行，确保控制面永不加载或执行用户 Python 源码。
+算法插件包是 pIES 全部可计算扩展的统一打包与运行契约。**官方内置计算环节与本地/市场第三方插件均遵循本同一契约**，由 `backend` 经白名单代理 `job_runner` 拉起断网临时计算容器执行，确保控制面永不加载或执行用户 Python 源码。
 
-## 五类插件种类（`kind`）与框架单向交接协议
+## 五类插件种类（`kind`）与两阶段单向交接协议
 
-流水线拓扑固定为：
-`冻结输入 → [predictions[]: 同层按插件分组执行] → (generator → solver → backend 极简子进程自动还原工程解 | algorithm) → [evaluators[]: 0..N 个评价器并联执行] → 最终封存结果`。
+五类插件按业务生命周期分为两段独立单向执行链：
 
-**单进单出纯进程容器、后端扁平标准化与零拷贝交接**：插件不依赖任何 pIES 私有 SDK，在容器工作目录 `/plugin` 下直接以 `plugin.yaml` 中 `runtime.entrypoint` 声明的命令参数数组启动，只读消费 `/work/in`（支持环境变量 `PIES_WORK_IN` 覆盖，默认 `/work/in`）并向 `/work/out`（支持 `PIES_WORK_OUT` 覆盖，默认 `/work/out`）写出公开契约产物，**绝不承担搬运无关上游文件的职责**。`backend` 在准备阶段输入时统一完成平台级扁平标准化（单位已换算为标准 SI 数值或显式线性系数 `scale` / `offset`、声明式方程与规划表达式已解析为标准 JSON 表达式 AST、拓扑网络与有效财务/评价事实已扁平化为标准 JSON、全部时间序列与 `monthly_daily` 价格曲线已物化为标准数值 CSV/数组、当前插件参数写入 `/work/in/parameters.json`），跨环节只读上下文经硬链接（`os.link`）零拷贝组装进目标 `/work/in`，阶段退出后由 `backend` 依据 `contracts/schemas/` 权威校验 `/work/out`，并在分步模式下由极简子进程（`spawn` 流式文件读写，退出立即释放内存）完成原变量工程解还原：
+- **数据管理阶段（项目级数据集 DAG 整体拓扑生成）**：`源数据集 / 参数 → [data_generator: 按 Kahn 拓扑序依次执行] → 不可变 DatasetVersion（标准 ies.device-data / ies.price-series CSV）`；
+- **计算任务阶段（纯净单趟求解与评价流水线）**：`冻结输入 → (generator → solver → backend 极简子进程自动还原工程解 | algorithm) → [evaluators[]: 0..N 个评价器并联执行] → 最终封存结果`。
+
+**单进单出纯进程容器、后端扁平标准化与零拷贝交接**：插件不依赖任何 pIES 私有 SDK，在容器工作目录 `/plugin` 下直接以 `plugin.yaml` 中 `runtime.entrypoint` 声明的命令参数数组启动，只读消费 `/work/in`（支持环境变量 `PIES_WORK_IN` 覆盖，默认 `/work/in`）并向 `/work/out`（支持 `PIES_WORK_OUT` 覆盖，默认 `/work/out`）写出公开契约产物，**绝不承担搬运无关上游文件的职责**。`backend` 在准备阶段输入时统一完成平台级扁平标准化（单位已换算为标准 SI 数值或显式线性系数 `scale` / `offset`、声明式方程与规划表达式已解析为标准 JSON 表达式 AST、拓扑网络与有效财务/评价事实已扁平化为标准 JSON、全部时间序列与 `monthly_daily` 价格曲线已物化为标准数值 CSV/数组、当前插件参数写入 `/work/in/parameters.json`），跨环节只读上下文经硬链接（`os.link`）零拷贝组装进目标 `/work/in`，阶段退出后由 `backend` 依据 `contracts/schemas/` 及 CSV 契约权威校验 `/work/out`，并在分步模式下由极简子进程（`spawn` 流式文件读写，退出立即释放内存）完成原变量工程解还原：
 
 | `kind` | `/work/in` 框架组装的只读输入 | `/work/out` 插件自身唯一产物 | 组合与契约标识（`consumes` / `produces`） |
 |---|---|---|---|
-| `predictor` | 分配给本插件的全部关联 `targets[]`、历史序列与各目标 `parameters` | `/work/out/prediction.json` 与训练产物 | 同层按所选插件分组执行；同插件多目标单趟同源联合预测（保留负荷与风光共享潜变量相关性），框架合并全部预测序列后送入下一环 |
-| `generator` | 冻结规范装配、完整物化序列、冻结财务/评价上下文与 `options.generator` | 求解模型文件（如 `problem.mps`）与通用公开映射表 `variable_map`（声明 0-based 列位置、目标变量身份与线性单位换算关系） | 产出公开求解包契约（如 `ies.solver-bundle.mps@1.0.0`），执行唯一业务单位到求解内部单位的正向转换 |
+| `data_generator` | `context.json`（含项目基线 `resolution`/`start_year`/`operation_years`/总步数、`expected_output` 与 `resolved_references`）、`parameters.json` 及所引用的上游标准 CSV（`/work/in/inputs/*.csv`） | `/work/out/output.csv`（标准 `ies.device-data` 单列/多列 CSV 或 `ies.price-series` CSV） | 消费 `ies.data-generator-input@1.0.0`，产出 `ies.device-data@1.0.0` 或 `ies.price-series@1.0.0`；归属「数据管理」按项目数据集依赖 DAG 整体拓扑执行，退出后按 `expected_output.schema` 分支经权威 CSV 解析器校验并由 `application` 单事务原子落盘为不可变 `DatasetVersion` |
+| `generator` | 冻结规范装配、完整物化序列、冻结财务/评价上下文与 `options.generator` | 求解模型文件（如 `problem.mps`）与通用公开映射表 `variable_map`（声明 0-based 列位置、目标变量身份与线性单位换算关系） | **求解包生成器**：消费 `ies.stage-input@1.0.0`，产出公开求解包契约（如 `ies.solver-bundle.mps@1.0.0`），执行唯一业务单位到求解内部单位的正向转换 |
 | `solver` | `generator` 产出的求解模型文件与 `options.solver`（无需传入财务或装配文件） | 求解器无关标准原变量解（`primal_solution.json`：统一状态枚举、目标值、严格按输入模型 **0-based 原始列序**排列的列值序列与回执元数据），**禁止输出内部重排后的列序，不搬运 `variable_map` 或财务文件** | 消费匹配 `generator` 契约并产出 `ies.primal-solution@1.0.0`；退出后由 `backend` 极简子进程结合 `variable_map` 忠实还原为标准工程解（不替第三方求解器重验算），通吃任意兼容 `generator × solver` 组合 |
 | `algorithm` | 冻结规范装配、完整物化序列/价格、冻结财务/评价上下文与 `options.algorithm` | 业务单位标准工程解（`solution.json`：`ies.engineering-solution@1.0.0`） | 严格等价替代 `generator + solver`；产出与分步模式还原后**完全同构的标准工程解**（两种模式均支持 `evaluators: []`） |
 | `evaluator` | 已取得可行解的标准工程解（`ies.engineering-solution@1.0.0`）+ 框架硬链接的完整只读冻结上下文（规范装配 `ValidatedAssemblyArtifact`、物化 `prices`、`EffectiveFinanceConfig`、`EvaluationInput`）+ 本评价器 `parameters` | 按 `produces` 声明输出：产出 `ies.financial-evaluation@1.0.0` 的主财务评价器写 `financial_evaluation.json`（含显式评价视角 `perspective`）；产出 `ies.evaluation-report@1.0.0` 的评价器写自描述报告块 `evaluation_report.json`（`metrics` / `charts` / `tables`） | 支持 `0..N` 个评价器并联独立运行与独立检查点，单次任务最多启用 **1 个**产出 `ies.financial-evaluation@1.0.0` 的主财务评价器，通用 `ies.evaluation-report@1.0.0` 评价器数量不限；单个评价器失败不破坏已封存工程解与其他成功评价块，并支持单独重试 |
+
+### 数据生成器（`data_generator`）静态输出列声明与数据列引用契约
+
+为支持配置保存与实际生成解耦（在尚未运行容器前，下游数据生成器即可在下拉框中按量纲绑定上游生成器的输出列引用），`kind: data_generator` 的 `plugin.yaml` 必须声明顶层 **`output_contract`**，并通过 `parameters_schema` 中的 **`data_reference`** 标注上游序列列引用参数：
+
+1. **静态输出契约 `output_contract`**：
+   - **产出价格序列（`produces: ["ies.price-series@1.0.0"]`）**：声明 `schema: ies.price-series`、`source_mode`（`data_repeat`、`data_full` 或 `{from_param: "<参数名>"}`）与 `unit`（纯价格单位串如 `"CNY/kWh"` 或 `{from_param: "<参数名>"}`），系统静态推导其唯一输出列为 `price` 及对应价格单位。
+   - **产出设备数据序列（`produces: ["ies.device-data@1.0.0"]`）**：声明 `schema: ies.device-data`、`source_mode`（`data_repeat`、`data_full`、`data_raw` 或 `{from_param: "<参数名>"}`），并按以下二选一形态静态推导输出列清单 `[{name, unit}]`：
+     - **`kind: fixed_columns`（固定输出列，适用于参数化合成或固定表头转换）**：显式列出 `columns: [{name: "<lower_snake_case>", unit: "<纯单位串>"}]`；
+     - **`kind: from_references`（从所引用的输入列继承，适用于单列外推或多列联合变换）**：通过 `source_param: "<参数名>"` 指向 `parameters_schema` 中的单个列引用参数或列引用数组参数（数组项支持 `{source: {dataset_id, column}, output_column?: "<col>"}`），保存配方时直接从被引用上游列（源数据集列或上游生成器的静态声明列）一对一推导输出列名与物理单位（推导列名重复时以 `400 DATA-VAL-001` 拒绝）。
+2. **输入数据列引用 `data_reference` 与数据集双标识语义**：
+   - 在 `parameters_schema` 的属性（或数组 `items`）中标注 `data_reference: {kind: "dataset_column", unit_compatible_with?: "<纯单位串>", allowed_modes?: ["data_raw" | "data_repeat" | "data_full" | "price_series"]}`；
+   - **`allowed_modes` 联合过滤语义**（不新增独立类型字段）：`"data_raw"` / `"data_repeat"` / `"data_full"` 匹配 `ies.device-data` 数据集的对应 `source_mode`（可选其 `1..K` 个数据列），`"price_series"` 匹配全部 `ies.price-series` 数据集（无论其使用/声明模式为 `data_repeat`、`data_full` 或 `monthly_daily`，可选其唯一 `"price"` 列）；省略 `allowed_modes` 时默认允许上述全部四类；`unit_compatible_with` 独立按物理量纲过滤候选列（省略时接受任意物理量纲）；
+   - **区分数据库实体 ID 与 CSV 文件头 `# dataset_id`**：运行时参数值固定为逻辑列引用对象 `{"dataset_id": <正整数>, "column": "<列名>"}`（价格序列列名固定为 `"price"`），不绑定具体历史 `version_no`。其中 `dataset_id` 为项目内**数据库实体正整数 ID**（同 `provenance.generator_generation.upstream_versions` 的键，项目克隆与项目包导入时 1:1 重映射为目标库新 ID）；而 `ies.device-data` 文件内的 `# dataset_id` 为**文件级稳定小写字符串标识**（`^[a-z0-9]+([._-][a-z0-9]+)*$`，`ies.price-series` 不携带该键）。克隆与导入原样保留既有不可变 CSV 对象字节，不要求历史 CSV 内的 `# dataset_id` 与目标库实体整数 ID 一致。
+3. **容器输入 `context.json`（`ies.data-generator-input@1.0.0`）与按 Schema 分支的输出核对**：
+   - `backend` 向 `/work/in/context.json` 写入 `target_dataset_id`（目标数据集的数据库实体正整数 ID）、`output_csv_dataset_id`（由 `backend` 为本次生成确定性派生的合法小写字符串标识，如 `dataset_<id>`，仅用于 `ies.device-data` 的 `# dataset_id` 写入与核对；`ies.price-series` 不使用）、`project_baseline`（`{resolution, start_year, operation_years, scenario_mode, step_duration_hours, horizon_point_count}`）、`expected_output`（本次配方静态推导出的 `{schema, resolution, source_mode, columns}`，其中 `resolution` 固定等于 `project_baseline.resolution`）以及 `resolved_references`（每项含上游数据库实体正整数 `dataset_id`、`column`、单位、行数、`/work/in/inputs/<slot>.csv` 只读路径及消费来源标记：引用既有已发布版本时提供整数 `dataset_version_id` 与 `"source_stage": "persisted"`，引用**本批拓扑中前序节点刚产出的暂存产物**时 `"source_stage": "current_batch"` 且 `"dataset_version_id": null`；插件直接按只读文件路径与 `column` 取数，不依赖上游 CSV 内的 `# dataset_id` 与数据库 ID 匹配）；
+   - 容器退出后，`backend` 按 `expected_output.schema` 严格分支校验 `/work/out/output.csv`，任一不符即整批拓扑生成中止回滚：
+     - **`ies.device-data`**：经[设备数据 CSV](device-data-csv.md) 权威解析器校验，要求 `# dataset_id` 等于 `context.output_csv_dataset_id`、`# resolution` 等于 `expected_output.resolution`、`# source_mode` 等于 `expected_output.source_mode`，且表头列与 `# unit.<col>` 严格匹配 `expected_output.columns`（`data_full` 行数严格等于 `horizon_point_count`，`data_repeat` 为完整 1 日/1 周/365 天固定周期，`data_raw` 至少 1 行）；
+     - **`ies.price-series`**：经[价格序列 CSV](price-series-csv.md) 权威解析器校验，文件元数据仅允许 `# schema: ies.price-series`、`# schema_version: 1.0.0`、`# resolution`（等于 `expected_output.resolution`）与 `# unit`（等于 `expected_output.columns[0].unit`）以及表头 `step,price`（**不要求也不得写入 `# dataset_id` 或 `# source_mode`**）；序列行数按配方声明的 `expected_output.source_mode` 核对（`data_repeat` 须为完整单日/单周/365 天平年或日内单日，`data_full` 须严格等于 `horizon_point_count`）。
+
+价格序列生成器 `/work/out/output.csv` 完整输出示例（对应 `expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]}`）：
+
+```csv
+# schema: ies.price-series
+# schema_version: 1.0.0
+# resolution: 1h
+# unit: CNY/kWh
+step,price
+0,0.3200
+1,0.3200
+2,0.3200
+3,0.3200
+4,0.3200
+5,0.3200
+6,0.3200
+7,0.6800
+8,0.6800
+9,1.0500
+10,1.0500
+11,1.0500
+12,0.6800
+13,0.6800
+14,1.0500
+15,1.0500
+16,1.0500
+17,1.0500
+18,0.6800
+19,0.6800
+20,0.6800
+21,0.6800
+22,0.3200
+23,0.3200
+```
 
 ### 标准工程解（`ies.engineering-solution@1.0.0`）、无解豁免与并联评价发布规则
 
@@ -115,14 +170,15 @@ extensions: {}
 | 字段 | 说明与约束 |
 |---|---|
 | `plugin_id` / `version` | 稳定命名空间 ID（`ies.*` / `<publisher>.*` / 本地 `user.<public_namespace>.*`）与三段式语义版本；插件自身版本（如 `ies.solver.highs@1.16.1`）与契约 `schema_version`（`1.0.0`）严格独立 |
-| `kind` | 封闭枚举：`predictor` / `generator` / `solver` / `evaluator` / `algorithm` |
-| `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=1.3.0,<2.0.0"`），不满足时在安装与任务提交闸门明确报错拒绝 |
-| `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为提交闸门校验上下游可组合性与评价器角色（主财务 vs 报告块）的权威依据 |
+| `kind` | 封闭枚举：`data_generator` / `generator` / `solver` / `evaluator` / `algorithm` |
+| `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=1.10.0,<2.0.0"`），不满足时在安装与任务提交/数据生成闸门明确报错拒绝 |
+| `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为校验上下游可组合性、数据生成器产出格式及评价器角色（主财务 vs 报告块）的权威依据 |
+| `output_contract` | **`data_generator` 必填**（其他 `kind` 禁止声明）：静态声明产出契约（`ies.device-data` 的 `fixed_columns` / `from_references` 或 `ies.price-series` 的价格单位与 `source_mode`），使未运行容器前即可静态推导出输出列与物理单位 |
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |
-| `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`）；其中 `generator` / `algorithm` 必须显式声明三项，`evaluator` 必须显式声明 `outputs` |
-| `composition` | **可选组合约束段**：声明 `companions`、`solvers` / `evaluators` 兼容白名单，以及预测器结构属性（`depends_on_solve_result`、`accepts_any_target_type`、`target_types`、`needs_history`） |
+| `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`）；其中 `generator` / `algorithm` 必须显式声明三项，`evaluator` 必须显式声明 `outputs`，`data_generator` 不要求 |
+| `composition` | **可选组合约束段**：声明 `companions`（`generator` / `solver` / `evaluator`）及 `solvers` / `evaluators` 兼容白名单 |
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
-| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在 `predictions[].parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（运行期由 `backend` 写入 `/work/in/parameters.json`） |
+| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性上标注 `engineering_semantics` 与 `data_generator` 专用的 `data_reference` 列引用声明；运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
 | `advanced` | **可选高级扩展段**：流式分块声明与受信任二进制求解器参数模板（组合约束 `companions` 归属顶层 `composition.companions`） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |

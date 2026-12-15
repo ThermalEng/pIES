@@ -1,6 +1,6 @@
 # 装配 YAML
 
-> 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`（`1.9.0` 生效目标契约）；推荐文件名：`<assembly-id>.assembly.yaml`
+> 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`（`1.10.0` 生效目标契约）；推荐文件名：`<assembly-id>.assembly.yaml`
 
 装配 YAML 描述完整可校验的系统建模、自包含设备节点、经济绑定与规划输入：项目计算基线、自包含设备节点（内联技术参数、端口、方程、数据源与内聚经济配置 `economics`）、真实端口连接、对不可变地区通用有效财税快照（`EffectiveFinanceConfig`）的精确引用以及规划配置。它不依赖外部全局设备库查找，也不包含计算器运行选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或宿主机路径。配套版本关系见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
 
@@ -18,6 +18,7 @@ project_baseline:
   resolution: 1h
   scenario_mode: single
   start_year: 2026
+  operation_years: 20
 
 devices:
   grid:
@@ -219,7 +220,7 @@ extensions: {}
 | 字段 | 作用 |
 |---|---|
 | `assembly` | 稳定标识 `id` 与人类可读名称 `name` |
-| `project_baseline` | 项目创建时固定的 `resolution`、`scenario_mode`（`single`）与公历 `start_year` |
+| `project_baseline` | 项目创建时固定的 `resolution`、`scenario_mode`（`single`）、公历 `start_year` 与正整数运营年限 `operation_years` |
 | `devices` | 自包含设备节点映射（由设备原型 Copy-on-Drop 克隆或直接内联编写，承载 `properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`、`economics` 及可选只读溯源 `source_prototype`） |
 | `connections` | 真实可连接 `<device>.<interface>` 之间的有向连接 |
 | `system_equations` | 可选系统方程块映射，完整字段见[网络边界与系统方程](network-relations.md) |
@@ -244,12 +245,11 @@ extensions: {}
 | `economics` | 否 | 本节点内聚经济配置（无费用时可省略或写 `{}`），严格按 `asset_origin` 二分 |
 | `extensions` | 否 | 节点级命名空间化扩展区（省略等价于 `{}`） |
 
-- **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；`data_full` 全运营期点数在任务提交边界核对）：
+- **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；已退役 `data_predict` 与 `target_type`，且拒绝将仅作数据生成器输入的 `data_raw` 绑定至设备端口）：
   - `{mode: constant, value}`
   - `{mode: data_repeat, path, column?}`
   - `{mode: data_full, path, column?}`
-  - `{mode: data_predict, path, target_type, column?}`
-  其中可选 `column` 指定目标 [设备数据 CSV](device-data-csv.md) 中的数据列名：省略 `column` 时，单数据列 CSV 自动绑定唯一数据列（无需列名与端口同名），多数据列 CSV 默认按与端口同名的列 `<iface>` 匹配；装配与物化阶段统一校验 `resolution`、`source_mode` 及 `unit.<column>` 与端口 `unit` 的物理量纲兼容性并自动完成单位换算。
+  其中可选 `column` 指定目标 [设备数据 CSV](device-data-csv.md) 中的数据列名：省略 `column` 时，单数据列 CSV 自动绑定唯一数据列（无需列名与端口同名），多数据列 CSV 默认按与端口同名的列 `<iface>` 匹配；装配与物化阶段统一校验 `resolution`、`source_mode`（`data_full` 行数在装配阶段直接对照 `project_baseline` 全运营期总步数核对）及 `unit.<column>` 与端口 `unit` 的物理量纲兼容性并自动完成单位换算。
 
 ## 设备节点内聚经济配置 `economics`
 
@@ -346,7 +346,7 @@ pricing:
 | `kind` | 必填字段 | 计算公式与时间口径 |
 |---|---|---|
 | `annual_constant` | `id, kind, tax_category, unit_cost` 及可选 `property` | **线性因子 × 年度常量**（若省略 `property` 则为非负固定年费，`unit_cost` 单位 `currency/year`；若指定标量 `property`，则每年费用为 $\text{property} \times \text{unit\_cost}$，`unit_cost` 非负且单位匹配 `currency / property_unit / year`），在每个运营年 $j=1..N$ 发生（仅允许绑定 `operating` 费用化科目） |
-| `annual_series` | `id, kind, tax_category, schedule` 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为非空稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（键为正整数运营年十进制字符串 `"1"`..`"N"`，值非负，未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额（单位 `currency`）。支持绑定 `operating`（发生当年费用化）或 `capital`（每次发生独立形成资产 `maintenance:<instance_id>:<id>:op_year_<j>`，自下一运营年 $j+1$ 起按科目折旧年限直线折旧） |
+| `annual_series` | `id, kind, tax_category, schedule` 及可选 `property` | **线性因子 × 运营年时间序列**；`schedule` 为非空稀疏或完整运营年映射 `{"1".."N": {value, unit}}`（其中 $N = \text{project\_baseline.operation\_years}$，键为正整数运营年十进制字符串 `"1"`..`"N"`，超出 $N$ 的年份键在装配第 4 阶段直接拒绝，值非负，未列出的运营年为 `0`，如仅填 `"10"` 与 `"20"` 表达特定年份大修换件）。指定 `property` 时第 $j$ 个运营年费用为 $\text{property} \times \text{schedule}[j]$（单位 `currency / property_unit`），省略 `property` 时直接取本币确定金额（单位 `currency`）。支持绑定 `operating`（发生当年费用化）或 `capital`（每次发生独立形成资产 `maintenance:<instance_id>:<id>:op_year_<j>`，自下一运营年 $j+1$ 起按科目折旧年限直线折旧） |
 | `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **单向非负端口运行量 × 常量单价**（变动维护费）；`interface` 须为本实例非负单向 `in`/`out` 时序端口，`aggregation` 为 `integrate_positive` 或 `sum_positive`，逐运营期累计流量乘非负 `unit_cost`（仅允许绑定 `operating` 费用化科目） |
 
 ## 连接
@@ -359,7 +359,7 @@ pricing:
 
 ## 项目计算基线与财务引用
 
-- **`project_baseline`**：`resolution` 须能整除一天；`start_year` 为公历运行起始年（闰年按公历推导，不设 `leap_year`），与财务口径基准年 `base_year` 相互独立；步长变量 `step_duration` 由 `resolution` 唯一推导。
+- **`project_baseline`**：包含 `resolution`（须能整除一天）、`start_year`（公历运行起始年，闰年按公历逐年推导，不设 `leap_year`，与财务口径基准年 `base_year` 相互独立）、`operation_years`（正整数投产后运营年限 $\ge 1$）与 `scenario_mode`（`single`）四项不可变必填字段；步长变量 `step_duration` 由 `resolution` 唯一推导，全运营期总步数由 `(start_year, operation_years, resolution)` 唯一确定。
 - **`finance` 引用**：`assembly.finance` 仅保存对 `EffectiveFinanceConfig`（地区通用财税规则快照）的对象存储或相对路径引用及来源 `profile_id`，不在装配内联地区税制定义。
 
 ## 规划配置、财务标识符与约束
