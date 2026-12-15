@@ -439,7 +439,7 @@ def check_device_data_row_count(
             return _diag(
                 "DATA-STEP-004", {"expected": meta.point_count, "actual": row_count}, field_name=STEP_COL,
             )
-    elif meta.source_mode == "data_repeat":
+    if meta.source_mode == "data_repeat":
         day, week, year_365 = repeat_cycle_lengths(meta.resolution)
         if row_count not in (day, week, year_365):
             return _diag(

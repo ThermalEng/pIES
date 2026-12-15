@@ -266,36 +266,22 @@ def count_inflight_artifact_refs(
             )
         if matched:
             count += 1
-    if kind == "data_generator":
-        from iesplan.dataset.persistence import Dataset
-
-        regen_project_ids = list(
-            db.execute(
-                select(Task.project_id)
-                .where(
-                    Task.type == "dataset_regeneration",
-                    Task.status.in_(("queued", "running", "cancelling")),
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if regen_project_ids:
-            ds_rows = (
-                db.execute(
-                    select(Dataset.project_id, Dataset.generator_recipe).where(
-                        Dataset.project_id.in_(set(regen_project_ids)),
-                        Dataset.generator_recipe.is_not(None),
-                    )
-                ).all()
-            )
-            projects_using = {
-                int(pid)
-                for pid, recipe in ds_rows
-                if isinstance(recipe, Mapping) and recipe.get("plugin_ref") == ref
-            }
-            count += sum(1 for pid in regen_project_ids if int(pid) in projects_using)
     return count
+
+
+def list_inflight_regeneration_project_ids(db: Session) -> list[int]:
+    """返回仍处于非终态（queued/running/cancelling）的 dataset_regeneration 任务所属项目 ID 列表。"""
+    return [
+        int(pid)
+        for pid in db.execute(
+            select(Task.project_id).where(
+                Task.type == "dataset_regeneration",
+                Task.status.in_(("queued", "running", "cancelling")),
+            )
+        )
+        .scalars()
+        .all()
+    ]
 
 
 # ---------------------------------------------------------------------------

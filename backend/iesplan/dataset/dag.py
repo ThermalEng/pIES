@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import heapq
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -227,7 +226,7 @@ def normalize_and_extract_references(
             for idx, item in enumerate(val):
                 norm_ref, extracted = _normalize_ref_mapping(
                     item,
-                    path=f"{spec.param_name}[{idx}]",
+                    path=f"{spec.param_name}.{idx}",
                     top_param=spec.param_name,
                     spec=spec,
                 )
@@ -242,8 +241,8 @@ def normalize_and_extract_references(
             for idx, item in enumerate(val):
                 if not isinstance(item, Mapping):
                     raise _data_ref_error(
-                        f"{spec.param_name}[{idx}]",
-                        f"{spec.param_name}[{idx}] 须为对象",
+                        f"{spec.param_name}.{idx}",
+                        f"{spec.param_name}.{idx} 须为对象",
                     )
                 item_copy = dict(item)
                 raw_out_col = item_copy.get("output_column")
@@ -255,7 +254,7 @@ def normalize_and_extract_references(
                 if spec.field_name in item_copy and item_copy[spec.field_name] is not None:
                     norm_ref, extracted = _normalize_ref_mapping(
                         item_copy[spec.field_name],
-                        path=f"{spec.param_name}[{idx}].{spec.field_name}",
+                        path=f"{spec.param_name}.{idx}.{spec.field_name}",
                         top_param=spec.param_name,
                         spec=spec,
                         output_column_hint=out_hint,
@@ -499,30 +498,78 @@ def derive_declared_output(
     }
 
 
-def referenced_dataset_ids_from_recipe(recipe: Mapping[str, Any] | None) -> tuple[int, ...]:
-    """从规范化后的 ``generator_recipe`` 提取去重保序的上游数据集 ID 元组。"""
+def _resolve_param_path(parameters: Mapping[str, Any], path: str) -> object | None:
+    """按点分隔/下标路径（如 ``source``、``series_list.0.source``）从 ``parameters`` 取值。"""
+    curr: object = parameters
+    for segment in path.split("."):
+        if isinstance(curr, Mapping):
+            if segment not in curr:
+                return None
+            curr = curr[segment]
+        elif isinstance(curr, (list, tuple)):
+            if not segment.isdigit():
+                return None
+            idx = int(segment)
+            if idx < 0 or idx >= len(curr):
+                return None
+            curr = curr[idx]
+        else:
+            return None
+    return curr
+
+
+def extract_references_from_recipe(
+    recipe: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """根据 S1 契约 ``reference_paths`` 从 ``parameters`` 离线解析引用清单。
+
+    返回保序列表 ``[{"param_path": str, "dataset_id": int, "column": str}, ...]``。
+    """
     if not isinstance(recipe, Mapping):
-        return ()
-    raw_refs = recipe.get("references")
+        return []
+    params = recipe.get("parameters")
+    raw_paths = recipe.get("reference_paths")
+    if not isinstance(params, Mapping) or not isinstance(raw_paths, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for path in raw_paths:
+        if not isinstance(path, str) or not path:
+            continue
+        target = _resolve_param_path(params, path)
+        if not isinstance(target, Mapping):
+            continue
+        raw_ds_id = target.get("dataset_id")
+        ds_id: int | None = None
+        if isinstance(raw_ds_id, int) and not isinstance(raw_ds_id, bool) and raw_ds_id >= 1:
+            ds_id = raw_ds_id
+        elif isinstance(raw_ds_id, str) and _POS_INT_STR_RE.fullmatch(raw_ds_id.strip()):
+            ds_id = int(raw_ds_id.strip())
+        col = target.get("column")
+        if ds_id is not None and isinstance(col, str) and col.strip():
+            out.append(
+                {
+                    "param_path": path,
+                    "dataset_id": ds_id,
+                    "column": col.strip(),
+                }
+            )
+    return out
+
+
+def referenced_dataset_ids_from_recipe(recipe: Mapping[str, Any] | None) -> tuple[int, ...]:
+    """从规范化后的 ``generator_recipe``（按 ``reference_paths``）提取去重保序的上游数据集 ID 元组。"""
     ids: list[int] = []
     seen: set[int] = set()
-    if isinstance(raw_refs, list):
-        for entry in raw_refs:
-            if isinstance(entry, Mapping):
-                ds_id = entry.get("dataset_id")
-                if (
-                    isinstance(ds_id, int)
-                    and not isinstance(ds_id, bool)
-                    and ds_id >= 1
-                    and ds_id not in seen
-                ):
-                    seen.add(ds_id)
-                    ids.append(ds_id)
+    for entry in extract_references_from_recipe(recipe):
+        ds_id = entry["dataset_id"]
+        if ds_id not in seen:
+            seen.add(ds_id)
+            ids.append(ds_id)
     return tuple(ids)
 
 
 def topological_sort_generators(datasets: Iterable[DatasetRecord]) -> list[int]:
-    """对活跃生成器数据集执行确定性 Kahn 拓扑排序（同入度按 ``dataset_id`` 升序）。
+    """对活跃生成器数据集执行确定性按层 Kahn 拓扑排序（同层按 ``dataset_id`` 升序）。
 
     检测自环与环路依赖，发现环路即抛 ``DatasetDagCycleError`` (400 ``DATA-DAG-001``)。
     仅返回带 ``generator_recipe`` 的数据集 ID 列表；依赖源数据集的边不计入内部入度。
@@ -550,16 +597,17 @@ def topological_sort_generators(datasets: Iterable[DatasetRecord]) -> list[int]:
                 dependents[up_id].append(ds_id)
                 in_degree[ds_id] += 1
 
-    heap: list[int] = [ds_id for ds_id, deg in in_degree.items() if deg == 0]
-    heapq.heapify(heap)
+    current_layer = sorted(ds_id for ds_id, deg in in_degree.items() if deg == 0)
     order: list[int] = []
-    while heap:
-        curr = heapq.heappop(heap)
-        order.append(curr)
-        for nxt in dependents[curr]:
-            in_degree[nxt] -= 1
-            if in_degree[nxt] == 0:
-                heapq.heappush(heap, nxt)
+    while current_layer:
+        next_layer: list[int] = []
+        for curr in current_layer:
+            order.append(curr)
+            for nxt in dependents[curr]:
+                in_degree[nxt] -= 1
+                if in_degree[nxt] == 0:
+                    next_layer.append(nxt)
+        current_layer = sorted(next_layer)
 
     if len(order) != len(gen_by_id):
         cycle_nodes = sorted(ds_id for ds_id, deg in in_degree.items() if deg > 0)
@@ -572,10 +620,12 @@ def topological_sort_generators(datasets: Iterable[DatasetRecord]) -> list[int]:
 
 
 def _recipe_fingerprint_fields(recipe: Mapping[str, Any]) -> dict[str, Any]:
+    raw_paths = recipe.get("reference_paths")
     return {
         "plugin_ref": recipe.get("plugin_ref"),
         "parameters": recipe.get("parameters"),
         "seed": recipe.get("seed"),
+        "reference_paths": list(raw_paths) if isinstance(raw_paths, list) else [],
     }
 
 
@@ -618,10 +668,12 @@ def compute_dataset_staleness(
             statuses[ds_id] = "stale"
             continue
 
+        raw_gen_paths = gen_meta.get("reference_paths")
         recorded_recipe = {
             "plugin_ref": gen_meta.get("plugin_ref"),
             "parameters": gen_meta.get("parameters"),
             "seed": gen_meta.get("seed"),
+            "reference_paths": list(raw_gen_paths) if isinstance(raw_gen_paths, list) else None,
         }
         if recorded_recipe != _recipe_fingerprint_fields(recipe):
             statuses[ds_id] = "stale"
@@ -670,6 +722,7 @@ __all__ = [
     "derive_declared_output",
     "describe_dataset_columns",
     "extract_data_reference_specs",
+    "extract_references_from_recipe",
     "normalize_and_extract_references",
     "referenced_dataset_ids_from_recipe",
     "topological_sort_generators",

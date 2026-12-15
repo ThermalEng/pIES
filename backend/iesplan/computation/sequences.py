@@ -1,10 +1,8 @@
 """全周期已物化序列公共契约。
 
 最小确定性物化逻辑：``materialize_non_predictive_series`` 处理
-constant/data_repeat/data_full，data_predict 待完成目标记入
-``MaterializedSet.pending_predict``（保留固定资源身份）；预测训练与
-完整预测序列由 ``materialize_predicted_series`` 经调用方给定的公开
-predictor 完成，同一 ``MaterializedSeries`` 类型进入。
+``constant`` / ``data_repeat`` / ``data_full`` 三种确定性设备数据来源，
+统一输出 ``MaterializedSeries``（1.10.0 运行期已彻底退役预测阶段）。
 
 输入只消费 ``ValidatedAssemblyArtifact``（已签发事实）、调用方按
 canonical 绑定 ``content.object_id``（字符串）显式传入的只读字节，
@@ -40,10 +38,8 @@ class MaterializedSeries:
     """单个预定义接口的全周期计算序列（不可变值对象）。
 
     ``values`` 按 step 0 起连续排列，长度恒等于 ``point_count``；
-    ``source`` 固定追溯（constant 无外部引用，data_repeat/data_full/
-    data_predict 记 object_id）。``mode`` 为 constant、data_repeat、
-    data_full、data_predict 四者之一；本函数只产出前三者，data_predict
-    完成值以同一类型进入（训练与完整预测序列生成不属于本函数）。
+    ``source`` 固定追溯（constant 无外部引用，data_repeat/data_full 记 object_id）。
+    ``mode`` 为 ``constant``、``data_repeat``、``data_full`` 三者之一。
     """
 
     device: str

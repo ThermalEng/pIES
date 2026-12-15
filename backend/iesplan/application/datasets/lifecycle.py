@@ -25,6 +25,7 @@ from iesplan.core.diagnostics import (
 from iesplan.core.errors import ConflictError, NotFoundError, http_error
 from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.dataset import (
+    DATA_MEDIA_TYPE,
     DEFAULT_SOURCE_CATEGORY,
     TIMELINE_MAP,
     DataValidationError,
@@ -57,8 +58,6 @@ from iesplan.storage import (
     put_object as _storage_put_object,
 )
 
-#: 数据对象媒体类型
-DATA_MEDIA_TYPE: str = "text/csv; charset=utf-8"
 #: 来源与转换说明最大长度（自由文本原样保存，不做启发式字符拦截）
 MAX_CONVERSION_NOTE_LENGTH: int = 2000
 
@@ -310,6 +309,7 @@ def _validate_device_data_upload(
     resolution: str,
     *,
     expected_horizon: int | None = None,
+    baseline_resolution: str | None = None,
 ) -> tuple[bytes, dict, dict, dict, list[Diagnostic], int]:
     """校验 ies.device-data 上传字节，返回(规范字节, fields, units, 质量报告, 非阻断诊断, 行数)。
 
@@ -331,6 +331,23 @@ def _validate_device_data_upload(
             severity=SEVERITY_ERROR,
             blocking=True,
             params={"field": "resolution", "value": meta.resolution, "allowed": (resolution,)},
+            location=_field_location("resolution"),
+        ))
+        raise DataValidationError(diags)
+    if (
+        meta.source_mode == "data_full"
+        and baseline_resolution is not None
+        and meta.resolution != baseline_resolution
+    ):
+        diags.append(make_diag(
+            "DATA-META-004",
+            severity=SEVERITY_ERROR,
+            blocking=True,
+            params={
+                "field": "resolution",
+                "value": meta.resolution,
+                "allowed": (baseline_resolution,),
+            },
             location=_field_location("resolution"),
         ))
         raise DataValidationError(diags)
@@ -449,16 +466,23 @@ def _upload_device_data_version(
 ) -> DatasetVersionRecord:
     """Validate and persist this file in the caller’s transaction."""
     expected_horizon: int | None = None
+    baseline_resolution: str | None = None
     if dataset.project_id is not None:
         project = project_domain.get_project(db, dataset.project_id)
         if project is not None:
+            baseline_resolution = project.baseline_resolution
             expected_horizon = horizon_point_count(
-                resolution,
+                project.baseline_resolution,
                 project.baseline_start_year,
                 project.baseline_operation_years,
             )
     canonical, fields_info, units_map, report, _, row_count = (
-        _validate_device_data_upload(data, resolution, expected_horizon=expected_horizon)
+        _validate_device_data_upload(
+            data,
+            resolution,
+            expected_horizon=expected_horizon,
+            baseline_resolution=baseline_resolution,
+        )
     )
     return _commit_version(
         db, dataset, resolution, canonical, row_count, fields_info, units_map, report, meta, user_id,

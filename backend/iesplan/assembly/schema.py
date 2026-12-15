@@ -52,7 +52,7 @@ class AssemblyDevice:
     definition_id 为裸稳定设备 ID(无 @版本钉选)；kind 即 asset_origin；
     properties 为 {prop: {value, unit}} 非时变技术常量覆盖；
     predefined 为 {iface: {mode, ...}} 预定义来源声明(路径/值/目标类型)，
-    data_repeat/data_predict 的文件内容由校验器另行解析确认。
+    data_repeat/data_full 的文件内容由校验器另行解析确认。
     """
 
     id: str

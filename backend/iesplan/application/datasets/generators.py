@@ -13,7 +13,7 @@ from iesplan import ecosystem as ecosystem_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application.projects import ensure_access
-from iesplan.application.tasks.views import task_summary
+from iesplan.application.tasks import task_summary
 from iesplan.computation.contracts.common import check_parameters_against_schema
 from iesplan.core.diagnostics import SEVERITY_ERROR, SEVERITY_INFO, TASK_QUEUED, make_diag
 from iesplan.core.errors import ConflictError, NotFoundError
@@ -191,14 +191,7 @@ def validate_and_prepare_generator_recipe(
                     "plugin_ref": plugin_ref,
                     "parameters": normalized_params,
                     "seed": raw_seed,
-                    "references": [
-                        {
-                            "param_path": r.param_path,
-                            "dataset_id": r.dataset_id,
-                            "column": r.column,
-                        }
-                        for r in extracted_refs
-                    ],
+                    "reference_paths": [r.param_path for r in extracted_refs],
                 },
             )
             if ds.id == self_dataset_id
@@ -234,14 +227,7 @@ def validate_and_prepare_generator_recipe(
         "plugin_ref": plugin_ref,
         "parameters": normalized_params,
         "seed": raw_seed,
-        "references": [
-            {
-                "param_path": ref.param_path,
-                "dataset_id": ref.dataset_id,
-                "column": ref.column,
-            }
-            for ref in extracted_refs
-        ],
+        "reference_paths": [ref.param_path for ref in extracted_refs],
         "declared_output": declared_output,
     }
 
@@ -409,29 +395,37 @@ def trigger_dataset_regeneration_case(
             params={"project_id": project_id},
         )
 
-    # 提交前核对每个生成器插件可用且所有引用的源数据集已具备版本
+    # 提交前按拓扑序核对每个生成器插件可用、上游源版本已存在，且引用模式/列名/量纲仍兼容
+    checked_by_id = dict(active_by_id)
     for ds_id in topo_ids:
-        ds = active_by_id[ds_id]
+        ds = checked_by_id[ds_id]
         recipe = ds.generator_recipe
         assert isinstance(recipe, Mapping)
-        plugin_ref = str(recipe.get("plugin_ref") or "")
-        _require_enabled_data_generator(db, user.id, plugin_ref)
         for up_id in referenced_dataset_ids_from_recipe(recipe):
-            up_ds = active_by_id.get(up_id)
+            up_ds = checked_by_id.get(up_id)
             if up_ds is None:
                 raise _recipe_validation_error(
-                    "references",
+                    "reference_paths",
                     f"生成器数据集 #{ds_id} 引用的上游数据集 #{up_id} 不存在或已废弃",
                     dataset_id=ds_id,
                     upstream_dataset_id=up_id,
                 )
             if up_ds.generator_recipe is None and latest_map.get(up_id) is None:
                 raise _recipe_validation_error(
-                    "references",
+                    "reference_paths",
                     f"生成器数据集 #{ds_id} 引用的源数据集 #{up_id} 尚未上传任何版本",
                     dataset_id=ds_id,
                     upstream_dataset_id=up_id,
                 )
+        prepared = validate_and_prepare_generator_recipe(
+            db,
+            user,
+            project,
+            recipe,
+            self_dataset_id=ds_id,
+            active_override=checked_by_id,
+        )
+        checked_by_id[ds_id] = replace(ds, generator_recipe=prepared)
 
     try:
         task = tasks_domain.create_task(
@@ -450,7 +444,11 @@ def trigger_dataset_regeneration_case(
             message="数据集整体重新生成任务已入队",
             context={"dataset_count": len(topo_ids), "topological_order": topo_ids},
         )
-        tasks_domain.enqueue_task(task.id, POOL_BY_TYPE["dataset_regeneration"])
+        tasks_domain.enqueue(
+            task.id,
+            POOL_BY_TYPE["dataset_regeneration"],
+            priority=task.priority,
+        )
         db.commit()
         return {"task": task_summary(db, task)}
     except Exception:
