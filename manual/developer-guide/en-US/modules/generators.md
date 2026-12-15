@@ -2,7 +2,7 @@
 
 > Code Boundary: `backend/iesplan/computation/generators/` and `market/artifacts/ies/ies.generator.highs_milp/`; Handoff Format: [Solver Bundle](../formats/solver-bundle.md)
 
-Generators act as the "model compiler": accepting trusted inputs already validated by assembly and upstream gates, lowering mathematical relations, deriving unified bounds, applying the sole business-to-solver unit conversion, and deterministically emitting solver input files, structured commands, parameter records, and result mapping declarations packaged as a [Solver Bundle](../formats/solver-bundle.md).
+Solver bundle generators (`kind: generator`, strictly distinct from `data_generator` plugins in Data Management) act as the "mathematical model compiler": accepting trusted inputs already validated by assembly and upstream gates, lowering mathematical relations, deriving unified bounds, applying the sole business-to-solver unit conversion, and deterministically emitting solver input files, structured commands, parameter records, and result mapping declarations packaged as a [Solver Bundle](../formats/solver-bundle.md).
 
 ## Responsibilities and Boundaries
 
@@ -16,12 +16,12 @@ Each generation call directly accepts these six immutable inputs from trusted up
 
 | Input | Origin and Contents |
 |---|---|
-| `ValidatedAssemblyArtifact` | Canonical assembly bytes and validation receipt (device instances, bus partitions, planning config, bindings, project baseline) |
+| `ValidatedAssemblyArtifact` | Canonical assembly bytes and validation receipt (device instances, bus partitions, planning config, bindings, four-field project baseline including `operation_years`) |
 | `models` | Device technical math contributions keyed by assembly instance ID |
 | `materialized` | Full-horizon contiguous step-aligned `MaterializedSet` |
 | `finance` | Immutable effective finance snapshot `EffectiveFinanceConfig` |
-| `CalculationConfig` | Mode, predictions, generator/solver refs, precision, solver options, seed, output requests |
-| `evaluation` | Frozen explicit evaluation confirmation (construction/operation years, discount rate, construction payment schedule, comparison baseline) |
+| `CalculationConfig` | Mode, solver bundle generator/solver refs, precision, solver options, seed, output requests (12 fields) |
+| `evaluation` | Frozen explicit evaluation confirmation (construction period, baseline-locked `operation_years`, discount rate, construction payment schedule, comparison baseline) |
 
 ### `GeneratorDescriptor` and Public Capability Declarations
 

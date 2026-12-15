@@ -41,9 +41,9 @@ Domain Repos     ──→ Persistence Adapters ──→ PostgreSQL
 | [devices](modules/devices.md) | Maintain device technical specs & catalog publishing | Device YAML & Providers | Immutable `DeviceDescriptor` |
 | [modeling](modules/modeling.md) | Parse restricted technical equations & emit math contributions | Device descriptors & equation ASTs | Variables, constraints, state transitions, output mappings |
 | [assembly](modules/assembly.md) | Validate project topology & configs and issue canonical assembly | Project graph, baseline, bindings, configs | Diagnostics or `ValidatedAssemblyArtifact` |
-| [generators](modules/generators.md) | Lower math models, convert units, generate calculation bundle | Assembly artifact, contributions, series, finance, calc & eval inputs | Solver Bundle |
+| [generators](modules/generators.md) | Lower math models, convert units, generate Solver Bundle | Assembly artifact, contributions, series, finance, calc & eval inputs | Solver Bundle |
 | [solver runtime](modules/solver-runtime.md) | Execute controlled solver commands in isolation | Solver Bundle, Attempt context | `ExecutionReceipt` & raw outputs |
-| [computation](modules/engines.md) | Orchestrate series materialization, predictions, and result adaptation | Assembly artifact, Providers, receipts | `ComputeResult` |
+| [computation](modules/engines.md) | Orchestrate series materialization, stage execution, and result adaptation | Assembly artifact, Providers, receipts | `ComputeResult` |
 | [finance](modules/finance.md) | Merge finance triplet, planning financial relations, and project evaluation | Finance config, eval confirmation, same solve | Financial relations, cash flows, evaluation metrics |
 | results (`backend/iesplan/results/`) | Immutable evidence sealing, result projection, and single-solution selection | Canonical engineering solution, parallel evaluator outputs | Sealed result views & single-solution selection records |
 | [storage](modules/storage.md) | Immutable large-object I/O, owner references, and orphan cleanup | Byte streams, media types, Owner | `ObjectHandle` & reference state |

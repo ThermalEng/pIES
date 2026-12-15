@@ -18,17 +18,18 @@ PostgreSQL holds all structured transactional facts and reference indices; large
 
 A project holds its owner, currency, immutable computation baseline, and lifecycle state (`active` / `archived`).
 
-- **Immutable computation baseline**: Resolution, scenario mode (currently `single`), and starting Gregorian year (leap years derived year-by-year from the Gregorian calendar with no separate leap-year setting) are fixed once at project creation and cannot be edited afterward.
+- **Immutable computation baseline**: Resolution (`resolution`), scenario mode (`scenario_mode`, currently `single`), starting Gregorian year (`start_year`, with leap years derived year-by-year from the Gregorian calendar and no separate leap-year setting), and positive integer post-commissioning operating years (`operation_years`) are fixed once at project creation, uniquely determining the full operating-horizon step count from inception and prohibiting in-place modification afterward.
 - **Drafts and versions**: A project draft stores the live system topology, self-contained device nodes (inlining physical parameters, ports, equations, data bindings, and economics), finance configuration pointers, and planning configuration; autosave updates only the draft revision without creating project versions. A project version explicitly seals the draft into an immutable snapshot at a point in time; restoring a historical version derives a new version and resets the working draft to that version while leaving prior versions and tasks untouched.
 - **Self-contained device nodes and Copy-on-Drop cloning**: Dropping a Device Library prototype into a project clones its full definition inline into the project draft node (retiring per-project `_N` private model catalogs), supporting one-click node duplication on the canvas, unlocking "Advanced: Ports & Equations" to tweak a single unit without polluting the global library, and explicit "Save to Device Library" export to capture specialized prefabs.
 - **Loading a task into draft**: Loading inputs from a historical task restores that task's frozen snapshot inputs into the editable draft without automatically launching a new task; only an explicit calculation submission freezes the draft into a new task.
-- **Project package import**: Importing an offline project package (`.zip`) creates a standalone new project owned by the importer. Upload parses structure and stages a proposal (requiring zero global device-prototype pre-installation because project device nodes are self-contained, checking only calculation-config algorithm plugin versions); only explicit user confirmation reconstructs datasets/price series, historical versions, and config dependency mappings within a single database transaction, preserving historical results as imported evidence provenance rather than fabricating local compute tasks.
+- **Project package import**: Importing an offline project package (`.zip`) creates a standalone new project owned by the importer. Upload parses structure and stages a proposal (requiring zero global device-prototype or data-generator pre-installation because project device nodes are self-contained and generated series travel as materialized static CSVs, checking only calculation-config solving and evaluation plugin versions); only explicit user confirmation reconstructs datasets (including generator recipes and remapped dependency IDs), price series, historical versions, and config dependency mappings within a single database transaction, preserving historical results as imported evidence provenance rather than fabricating local compute tasks.
 
-## Datasets and Series Sources
+## Datasets, Data-Generator DAG, and Series Sources
 
-Dataset containers manage immutable data versions created across uploads. Each version records original sampling interval, field definitions, units, quality diagnostics, and object references.
+Project datasets manage immutable data versions (`DatasetVersion`) and partition strictly upon creation into **source datasets** (manually uploaded or prototype-imported `ies.device-data` / `ies.price-series` CSVs; the hardcoded built-in sample endpoint is retired) and **generator datasets** (carrying `generator_recipe: {plugin_ref, parameters}` and produced by `data_generator` plugins as canonical `ies.device-data` or `ies.price-series` CSVs). Each version records original sampling interval, field definitions, physical units, quality diagnostics, provenance, and object references.
 
-External data bindings for predefined device interfaces are declared explicitly under `predefined_interfaces` on assembly nodes, supporting four source modes: `constant`, `data_repeat`, `data_full`, and `data_predict` (datasets are decoupled from `# device_id`, supporting shared reuse across multiple nodes via optional `column` selection and physical dimensional matching). Both import and assembly boundaries strictly validate resolution, contiguous `step` progression, dimensional compatibility, valid value ranges, and mode coverage rules without implicit resampling or interpolation during preprocessing. Full-horizon aligned series are materialized at calculation time from the project baseline and confirmed operating years.
+- **Declarative column-reference DAG, cycle prevention, and unified topological generation**: Generator recipes reference logical project data columns via `{"dataset_id", "column"}` (spanning both source dataset columns and upstream generator output columns statically declared via `output_contract`). Recipe saving is strictly decoupled from container execution: saving a recipe runs Kahn topological cycle detection (rejecting self-loops and cycles with `DATA-DAG-001`) and static column/dimension derivation, while deleting any dataset referenced by a downstream recipe is blocked (`DATA-DAG-002`); per-node regeneration is absent—a single unified asynchronous project trigger executes all generators in deterministic topological order inside network-disabled ephemeral containers under all-or-nothing publication semantics (committing all new `DatasetVersion` records in one database transaction with `provenance.generator_generation` upstream version snapshots and automatically advancing the current editable project draft's port and price bindings to the newly generated versions without touching historical versions or frozen `CalcSnapshot`s). Pending-generation status derives via a pure function comparing active recipes and upstream latest version IDs with zero mutable dirty-flag columns.
+- **Assembly series binding boundary**: External data bindings for predefined device interfaces are declared explicitly under `predefined_interfaces` on assembly nodes, supporting solely three deterministic source modes: `constant`, `data_repeat`, and `data_full` (legacy `data_predict` is retired; `data_raw` reference series serve solely as inputs to data generators in Data Management and are rejected on device ports; datasets remain decoupled from `# device_id` and share across multiple nodes via optional `column` selection and dimensional matching). Import, generation, and assembly boundaries strictly validate resolution, contiguous `step` progression, dimensional compatibility, valid value ranges, and full operating-horizon coverage without implicit resampling or interpolation.
 
 ## Planning, Finance, and Calculation Configuration
 
@@ -36,7 +37,7 @@ Three configuration pillars carry distinct responsibilities and revision histori
 
 - **Planning configuration**: Declares the objective function, planning variables (bound to instance technical parameters and bounds), construction units, and planning/system constraints. Existing devices (`existing`, including dedicated virtual import/export boundary devices when no physical equipment exists) carry only unidirectional port energy tariffs and max-capacity charges with zero construction or maintenance fees; new devices (`new`) carry construction and composable maintenance fees with zero energy tariffs.
 - **Finance triplet**: Comprises regional `FinanceProfile` (reusable regional generic tax policy and `tax_categories` dictionary), project `FinanceOverrides` (sparse overrides on regional rules or optional project-wide cash flows), and deterministic merger output immutable `EffectiveFinanceConfig`. Assembly, planning, and financial evaluation consume the same `EffectiveFinanceConfig` snapshot without dynamically inheriting external rules at runtime.
-- **Calculation configuration**: Defines calculation mode, single-pass `predictions[]`, split or unified solver plugin references, precision, time limit, slotted options, random seed, `outputs`, and parallel post-solve `evaluators[]`. Calculation configuration does not enter `ValidatedAssemblyArtifact`; instead, it freezes alongside the canonical assembly inside `CalcSnapshot` at task submission.
+- **Calculation configuration**: Defines calculation mode, staged (solver bundle generator `generator` + `solver`) or unified (`algorithm`) solver plugin references, precision, time limit, slotted options, random seed, `outputs`, and parallel post-solve `evaluators[]` (12 top-level fields total, excluding any series-generation or prediction entries). Calculation configuration does not enter `ValidatedAssemblyArtifact`; instead, it freezes alongside the canonical assembly inside `CalcSnapshot` at task submission.
 
 ## Device Prototype Library, Algorithm Plugins, and Market Artifacts
 
@@ -49,22 +50,22 @@ The models and algorithms ecosystem combines a layered Device Prototype Library 
 ## Traceability Chain Across Snapshots, Tasks, and Results
 
 ```text
-Project Version + Dataset Versions + Planning / Finance / Calc Config Revisions
-                                    ↓
-                        ValidatedAssemblyArtifact
-                                    ↓
-                              CalcSnapshot
-                                    ↓
-                             Task → Attempt
-                                    ↓
-     Single-Pass Prediction → Materialization → Core Solve → Restoration
-                                    ↓
-                        Parallel Evaluators[]
-                                    ↓
-                      Evidence / Assessment / Export
+Project Version + Materialized Dataset Versions + Planning / Finance / Calc Config Revisions
+                                     ↓
+                         ValidatedAssemblyArtifact
+                                     ↓
+                               CalcSnapshot
+                                     ↓
+                              Task → Attempt
+                                     ↓
+            Materialization → Core Solve → Engineering Restoration
+                                     ↓
+                         Parallel Evaluators[]
+                                     ↓
+                       Evidence / Assessment / Export
 ```
 
-- **Immutable snapshot**: At submission, `CalcSnapshot` seals the canonical assembly artifact, assembly validation receipt, frozen per-instance device math contributions, all three config revisions, prediction/solver dependency versions, confirmed evaluation parameters, and comparison baseline. Task execution and retries read only the snapshot, isolated from later draft changes.
+- **Immutable snapshot**: At submission, `CalcSnapshot` seals the canonical assembly artifact, assembly validation receipt, frozen per-instance device math contributions, materialized dataset versions and price object references, all three config revisions, solving and evaluation plugin dependency versions, confirmed evaluation parameters (with `operation_years` bound strictly to the project baseline), and comparison baseline. If any project data-generator dataset is unmaterialized or pending regeneration, the submission gate blocks immediately. Task execution and retries read only the snapshot, isolated from later draft edits or dataset regenerations.
 - **Separation of technical status and business outcome**: Task completion (`completed`) indicates execution finished; business outcomes MAY still be optimal, restricted feasible (e.g., time limit reached with a feasible incumbent), or no feasible solution / insufficient evidence.
 - **Result selection and Apply scheme**: Selecting a candidate records adoption preference on the task result only; **Apply scheme** is an explicit version operation that writes solved planning parameter values onto device instances on top of the snapshot's source project version, deriving a new project version and making it the current workspace. Before execution, a confirmation prompt shows impact scope while keeping historical evidence and source versions immutable.
 

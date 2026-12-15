@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.price-series`；目标 `schema_version`：`"1.0.0"`；推荐文件名：`<price-id>.price.csv`
 
-价格序列 CSV 专用于交付能源全运营期价格序列或按自然月沿用的日内价格曲线。用户在导入前处理好原始序列，上传入口校验文件自身格式并生成不可变对象引用；序列点数与项目运营期或整天点数的对应核对在任务提交边界完成。
+价格序列 CSV 专用于交付能源全运营期价格序列、循环价格基线或按自然月沿用的日内价格曲线。文件可由人工上传、设备原型包导入或由「数据管理」中的数据生成器（`data_generator`，声明产出 `ies.price-series@1.0.0`）生成，经统一格式校验后写入不可变对象引用；序列点数与项目不可变基线（`start_year`、`operation_years`、`resolution`）或整天点数的对应关系在装配与提交边界核对。
 
 ## 文件结构示例
 
@@ -37,6 +37,6 @@ step,price
 
 1. 上传入口根据 `# schema: ies.price-series` 识别文件，校验合格后写入对象存储并在质量报告返回不透明对象标识 `price_object_id`。
 2. 已建设备端口的 `devices.<id>.economics.energy_tariffs.<port>.pricing` 直接通过相对路径 `path` 或对象引用 `ref`（及 `series_meta`：`resolution`、`point_count`、`unit`）绑定价格序列（详见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)）：
-   - 用于端口分时序列（`time_series`）时，`data_repeat` 须为完整单日、单周或 365 天平年循环基线，`data_full` 实长须等于任务确认的完整运营期点数；
+   - 用于端口分时序列（`time_series`）时，`data_repeat` 须为完整单日、单周或 365 天平年循环基线，`data_full` 实长须严格等于项目计算基线（`start_year`、`operation_years`、`resolution`）确定的全运营期总步数；
    - 用于分月日内价格（`monthly_daily`）时，实长须为完整一天（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点）。
 3. 计价时按已物化序列与同轴能量逐点相乘求和（`Σ price[t] * e[t]`），正/零/负价按价格条目的 `direction`（`purchase` / `sale`）统一决定会计记账符号。

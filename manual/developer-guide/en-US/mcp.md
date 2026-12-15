@@ -50,8 +50,8 @@ MCP preserves an unbroken workflow across discovery, dataset import, model/confi
 | Query platform engineering semantics, public contract schemas, Help Center docs, and regional `FinanceProfile`s | Allowed | Allowed |
 | Query Device Library prototypes (categories/tiers/ports/default economics/seed series) and available stage plugins/`parameters_schema` | Allowed | Allowed |
 | Query project lists, details, version history, task status, and sealed results/windowed step series | Allowed | Allowed |
-| Create projects, lightweight clone (`clone`), and archive/unarchive (`archive`/`unarchive`) | Allowed | Allowed |
-| Create datasets, upload canonical `# device_id`-free `step` CSVs (with `conversion_note`), and query dimension profiles/windows | Allowed | Allowed |
+| Create projects (with four-field immutable baseline `resolution`/`start_year`/`operation_years`/`scenario_mode`), lightweight clone (`clone`), and archive/unarchive (`archive`/`unarchive`) | Allowed | Allowed |
+| Create datasets, upload canonical `# device_id`-free `step` CSVs (including `data_raw` and `conversion_note`), configure `data_generator` dataset recipes (`generator_recipe`), trigger unified project dataset topological generation, and query dimension profiles/windows | Allowed | Allowed |
 | Edit canvas topology and self-contained device node drafts (Copy-on-Drop cloning, inline equation tweaks, Save-to-Library), finance/planning/calc configs, and save project versions | Allowed | Allowed |
 | Run full-project assembly and configuration validation diagnostics | Allowed | Allowed |
 | Apply solved planning parameters to derive a new project version and working draft (`apply-result`) | Allowed | Allowed |

@@ -58,11 +58,11 @@ All error responses share one uniform structure:
 | Status Code | Trigger Condition | Typical Error Code Prefix |
 |---|---|---|
 | `200 / 201 / 204` | Normal success / created / no-content success | — |
-| `400` | Business content validation failed on payload (e.g., insufficient CSV rows, out-of-order timestamps) | `*-VAL-*`, `DATA-VAL-*` |
+| `400` | Business content validation failed on payload (e.g., insufficient CSV rows, out-of-order steps, dataset generator dependency cycle) | `*-VAL-*`, `DATA-VAL-*`, `DATA-DAG-001` |
 | `401` | Unauthenticated or session expired/invalid | `AUTH-*-001` |
 | `403` | Authenticated but unauthorized | `PERM-DENIED-*` |
 | `404` | Resource or route does not exist | `RES-MISS-*`, `API-NF-*` |
-| `409` | State conflict (duplicate operation, name/version collision, missing confirmation) | `*-CONFLICT-*`, `ADMIN-CONFIRM-*` |
+| `409` | State conflict (duplicate operation, name/version collision, missing confirmation, or deleting a dataset referenced by a downstream generator) | `*-CONFLICT-*`, `ADMIN-CONFIRM-*`, `DATA-DAG-002` |
 | `413` | Uploaded file exceeds limit | File-size error code |
 | `422` | Unprocessable structure/schema (type error, missing required field, range violation) | `API-REQ-001`, `CONFIG-VAL-*` |
 | `500` | Unhandled internal exception | `API-500-001` |
@@ -72,7 +72,7 @@ All error responses share one uniform structure:
 ## Units, Time, and Collections
 
 - **Three-tier unit boundary**: Frontend mappers handle form string formatting, percentages, and simple display conversions only; the backend and assembly prove canonical business units and dimensional compatibility; conversion from business units to solver internal units (e.g., SI) happens solely at the `GeneratorProvider` boundary, and conversion back happens solely at `ResultAdapter`. Public expressions support automatic dimensional reduction for `energy = power × time`.
-- **Time baseline**: Projects define no time zone; the `resolution`, `scenario_mode`, and `start_year` fixed at project creation uniquely determine the total point count across the horizon (leap years derived year-by-year from the Gregorian calendar). `data_repeat` repeats a full day, week, or year series as baseline; `data_full` MUST cover the entire operating horizon verbatim; `data_predict` generates full-horizon values from prediction targets. Prior to materialization, all inputs retain their source resolution with contiguous `step` indexing starting at `0`.
+- **Time baseline**: Projects define no time zone; the `resolution`, `scenario_mode`, `start_year`, and positive integer `operation_years` fixed once at project creation uniquely determine the total Gregorian step count across the operating horizon (leap years derived year-by-year from the Gregorian calendar). `data_repeat` repeats a full day, week, or year series as baseline; `data_full` MUST cover the project baseline's full operating horizon verbatim; `data_raw` serves solely in Data Management as an upstream input or intermediate output for `data_generator` plugins (retiring runtime `data_predict` and the hardcoded `/sample` endpoint). Prior to materialization, all inputs retain their source resolution with contiguous `step` indexing starting at `0`.
 - **Collections and large arrays**: Collections requiring deterministic ordering sort by stable business keys; large step-by-step curves are retrieved via a dedicated paginated endpoint rather than unconditionally embedded in summary DTOs.
 
 ### Step Series Reading
@@ -88,17 +88,17 @@ The paginated series endpoint `GET /api/projects/{project_id}/tasks/{task_id}/re
 
 ## Snapshots and Asynchronous Contracts
 
-At computation task submission, `CalcSnapshot@1.0.0` freezes the following independent facts:
+At computation task submission, `CalcSnapshot@1.0.0` freezes the following independent facts (if the pure-function DAG check detects any unmaterialized or pending-regeneration `data_generator` dataset in the project, or if a dataset-generation task is currently running, submission blocks immediately with `400 TASK-REQ-010`; unified project dataset DAG topological generation itself executes as an asynchronous `202` task, running in deterministic topological order and atomically committing all new `DatasetVersion` records while advancing active editable project draft bindings in a single transaction once every generator succeeds):
 
-1. Validated canonical assembly artifact, per-instance frozen device math contributions, bound datasets, and price object references;
-2. Selected saved calculation config revision and exact versions of referenced predictor, generator, solver (or unified algorithm), and parallel evaluator plugins;
+1. Validated canonical assembly artifact, per-instance frozen device math contributions, bound materialized datasets, and price object references;
+2. Selected saved calculation config revision and exact versions of referenced solver bundle generator, solver (or unified algorithm), and parallel evaluator plugins;
 3. **Explicit evaluation confirmation `evaluation`**: Top-level structured submission payload with no defaults on any field:
 
 | Field | Type and Constraints |
 |---|---|
 | `evaluation_years` | Positive integer total financial evaluation years; MUST equal `construction_period + operation_years` |
 | `construction_period` | Non-negative integer years (floats prohibited) |
-| `operation_years` | Positive integer operating years after commissioning |
+| `operation_years` | Positive integer operating years after commissioning; MUST strictly equal the project's immutable `project_baseline.operation_years` (mismatches fail with `400 TASK-REQ-015`) |
 | `discount_rate` | Dimensionless ratio (`0..1`; `0` is valid) |
 | `construction_payments` | Construction payment ratio list `[{t, ratio}]`; `t` is integer year offset `0..construction_period` from construction start; ratios MUST sum to `1.0` in exact decimal arithmetic |
 | `comparison` | Optional evaluation comparison input; omitting is equivalent to `{mode: "absolute"}` |

@@ -26,14 +26,14 @@ Before designing or implementing changes, read the [Architecture Constitution](A
 | Startup assembly, provider registration, and readiness checks | [Composition Root and Bootstrap](modules/bootstrap.md) |
 | Common primitives, diagnostic codes, unit conversion, and time axis | [Core Fundamentals](modules/core.md) |
 | Adding device prototypes or maintaining the layered Device Library catalog | [Device Catalog](modules/devices.md), [Device Model YAML and Prototype Package](formats/device-model-yaml.md) |
-| Authoring or validating generic device/price time-series CSVs | [Device Data CSV](formats/device-data-csv.md), [Price Series CSV](formats/price-series-csv.md) |
+| Authoring, validating generic device/price time-series CSVs, or developing data-generator plugins | [Device Data CSV](formats/device-data-csv.md), [Price Series CSV](formats/price-series-csv.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md) |
 | Restricted technical equation parsing and mathematical contribution lowering | [Technical Equation Modeling](modules/modeling.md) |
 | Self-contained assembly graph validation, inline device economics, port network boundaries, and system equations | [Assembly and Validation](modules/assembly.md), [Assembly YAML](formats/assembly-yaml.md), [Network Boundaries and System Equations](formats/network-relations.md) |
 | Regional generic tax rules, tax categories, named amounts, and project evaluation | [Finance Calculation](modules/finance.md), [Finance YAML](formats/finance-yaml.md), [Named Amounts, Payments, and Assets](formats/finance-relations.md) |
 | Evaluation scope, frozen baselines, and maintenance ownership | [Public Contracts](contracts.md#evaluation-scope-and-frozen-baseline), [Annual Maintenance Sources](contracts.md#annual-maintenance-sources) |
 | Mathematical problem formulation and Solver Bundle generation | [Computation Generators](modules/generators.md), [Solver Bundle](formats/solver-bundle.md) |
 | Isolated execution of solver commands and receipt collection | [Solver Runtime](modules/solver-runtime.md) |
-| Full computation pipeline, prediction algorithms, and result adaptation | [Computation Generation and Solving](modules/engines.md) |
+| Full computation pipeline, series materialization, and result adaptation | [Computation Generation and Solving](modules/engines.md) |
 | Sealed evidence, single-solution selection, and parallel evaluator outputs | [Domain Model and Traceability Chain](domain-model.md), [Public Contracts](contracts.md) |
 | Immutable object storage, reference lifecycle, and orphan cleanup | [Object Storage](modules/storage.md) |
 | Cross-module use-case orchestration and transaction boundaries | [Application Use Cases](modules/application.md) |

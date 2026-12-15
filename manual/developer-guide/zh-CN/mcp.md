@@ -50,8 +50,8 @@ MCP 必须保障“发现 → 数据导入 → 模型与配置草稿编制 → �
 | 查询平台工程语义、公开契约 Schema、帮助文档与地区 `FinanceProfile` | 允许 | 允许 |
 | 查询设备库原型（分类/分层/端口/默认经济/自带序列）、可用阶段插件与 `parameters_schema` | 允许 | 允许 |
 | 查询项目列表、详情、版本历史、任务状态与已封存结果/窗口步序列 | 允许 | 允许 |
-| 新建项目、轻量克隆项目（`clone`）、归档与取消归档（`archive`/`unarchive`） | 允许 | 允许 |
-| 创建数据集、上传标准无 `# device_id` 的 `step` CSV（含 `conversion_note`）、查询量纲概览与代表窗口 | 允许 | 允许 |
+| 新建项目（含四字段不可变基线 `resolution`/`start_year`/`operation_years`/`scenario_mode`）、轻量克隆项目（`clone`）、归档与取消归档（`archive`/`unarchive`） | 允许 | 允许 |
+| 创建数据集、上传标准无 `# device_id` 的 `step` CSV（含 `data_raw` 与 `conversion_note`）、配置数据生成器配方（`generator_recipe`）、触发项目数据集整体拓扑生成、查询量纲概览与代表窗口 | 允许 | 允许 |
 | 编辑画布拓扑与自包含设备节点草稿（Copy-on-Drop 克隆、内联方程微调、另存入库）、财务/规划/计算配置，保存项目版本 | 允许 | 允许 |
 | 执行全项目装配与配置校验诊断 | 允许 | 允许 |
 | 基于已完成规划解回填参数派生新项目版本与草稿（`apply-result`） | 允许 | 允许 |

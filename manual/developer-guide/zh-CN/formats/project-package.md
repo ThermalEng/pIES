@@ -1,8 +1,8 @@
 # 项目包
 
-> 契约标识：`ies.project-package`；目标 `format_version`：`"1.0.0"`（`1.9.0` 生效目标契约）；文件格式：`*.zip`（根含 `manifest.json`）
+> 契约标识：`ies.project-package`；目标 `format_version`：`"1.0.0"`（`1.10.0` 生效目标契约）；文件格式：`*.zip`（根含 `manifest.json`）
 
-项目包是项目的离线交换与归档载体，包含当前工作状态（内联自包含设备节点）、历史版本、财务与规划配置、当前计算配置、数据集与价格序列版本以及历史结果证据。包内不包含账号、密码、会话、权限或宿主机路径。源库内部 ID 仅作为包内映射键，导入确认时在目标库分配新身份。
+项目包是项目的离线交换与归档载体，包含项目元数据（含四字段不可变 `project_baseline`：`resolution`、`start_year`、`operation_years`、`scenario_mode`）、当前工作状态（内联自包含设备节点）、历史版本、财务与规划配置、当前计算配置、数据集与价格序列版本（含可选数据生成器配方 `generator_recipe` 及其上游依赖闭包）以及历史结果证据。包内不包含账号、密码、会话、权限或宿主机路径。源库内部 ID 仅作为包内映射键，导入确认时在目标库分配新身份。
 
 ## ZIP 目录布局
 
@@ -69,16 +69,17 @@ version_configs/{NNNN}/*.yaml   # 各历史版本对应的独立财务与规划�
 
 每个带有 `effective_finance` 或 `planning_config` 引用的历史版本 `versions/NNNN.json`，必须在 `files.version_configs["NNNN"]` 携带对应 YAML 文件（`finance_profile`、`finance_overrides`、`effective_finance`、`planning_config`，无对应配置时保持缺席）。导入时必须依据包内原始 `FinanceProfile` 与 `FinanceOverrides` 重新合并校验财务快照（若目标库已存在同 ID Profile 但内容冲突则拒绝导入），绝不用当前配置或目标库最新 Profile 替代历史版本依赖。
 
-### 数据集与价格对象引用完整性
+### 数据集、数据生成器配方闭包与价格对象引用完整性
 
-- 当前草稿与包内全部历史版本中，凡被设备节点 `predefined_interfaces` 或 `economics.energy_tariffs`（`time_series` 与 `monthly_daily`）引用的数据集版本与价格序列对象，必须在 `files.datasets` 中完整携带对应元数据与 CSV 文件（缺少任一被引用数据/价格文件或包含未引用孤立条目时均在上传校验边界明确拒绝，严禁静默跳过或保留悬空源库引用）。
-- 确认导入时在目标库重建数据集版本与对象存储记录，并将草稿与历史版本中的全部数据及价格引用一对一重映射为目标库新身份。
+- 导出项目包前要求项目内无尚未生成（`0` 版本）或待重新生成的数据生成器数据集，确保导出的离线归档始终携带完整已物化的标准 CSV。
+- 当前草稿、历史版本与证据快照中，凡被设备节点 `predefined_interfaces` 或 `economics.energy_tariffs`（`time_series` 与 `monthly_daily`）引用的数据集版本与价格序列对象，**以及被已导出数据集的 `generator_recipe` 传递引用的上游数据集最新版本（含未被画布直接绑定的 `data_raw` 原始参考序列与中间生成器数据集）**，必须在 `files.datasets` 中完整携带对应元数据（`dataset.json` 保留可选 `generator_recipe`）与 CSV 文件（缺少任一被引用数据/价格文件、配方引用悬空或包含未引用孤立条目时均在上传校验边界明确拒绝，严禁静默跳过或保留悬空源库引用）。
+- 确认导入时在目标库按拓扑依赖顺序重建数据集、版本、对象存储记录与 `generator_recipe`，并将草稿、历史版本以及各 `generator_recipe.parameters` 中的源库 `dataset_id` / 版本与价格引用一对一重映射为目标库新身份。
 
-### 当前计算配置与生态插件依赖（零全局设备库安装锁）
+### 当前计算配置与生态插件依赖（零全局设备库与数据生成器运行锁）
 
-- `files.configs.calculation_config` 可指向包内 `calculation_config.json`，正文遵循 `ies.calculation-config@1.0.0`。确认导入后成为新项目的首个计算配置修订；未携带此文件时计算配置留空。
+- `files.configs.calculation_config` 可指向包内 `calculation_config.json`，正文遵循 12 字段 `ies.calculation-config@1.0.0`。确认导入后成为新项目的首个计算配置修订；未携带此文件时计算配置留空。
 - **设备节点自包含免依赖**：由于项目内所有设备节点的物理方程、端口与经济定义均已随 `draft.json` 和 `versions/NNNN.json` 自包含携带（节点上的 `source_prototype` 仅为只读溯源标签），**导入项目包不再要求目标实例安装或启用任何全局设备库原型**。
-- **算法插件精确依赖检查**：上传提案阶段仅核对 `calculation_config.json` 中显式引用的计算插件精确版本（`predictor` / `generator` / `solver` / `evaluator` / `algorithm` 的 `ID@版本`）。若目标成员尚未安装并启用所需计算插件，`params.reasons` 列出缺失插件 `ID@版本` 并提示前往「模型与算法」页面安装启用后重试；仅出现于历史结果证据中的插件引用不要求安装。
+- **求解与评价插件精确依赖检查（数据生成器免预装锁）**：上传提案阶段仅核对 `calculation_config.json` 中显式引用的求解与评价插件精确版本（`generator` / `solver` / `evaluator` / `algorithm` 的 `ID@版本`）。若目标成员尚未安装并启用所需计算插件，`params.reasons` 列出缺失插件 `ID@版本` 并提示前往「模型与算法」页面安装启用后重试；因生成数据集的静态 CSV 已随包完整携带，**导入项目包并查看曲线或直接提交优化求解不强制目标实例预装 `data_generator` 插件**（仅在编辑生成器配方或触发整体重新生成时核对当前成员已安装启用对应 `data_generator` 的 `ID@版本`）；仅出现于历史结果证据中的插件引用不要求安装。
 
 ## 两阶段导入语义
 
