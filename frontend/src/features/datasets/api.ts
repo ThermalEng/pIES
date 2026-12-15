@@ -6,12 +6,21 @@
  */
 
 import { ApiError } from '../../types'
-import type { Dataset, DatasetVersion, Diagnostic, PageResult } from '../../types'
+import type {
+  Dataset,
+  DatasetGenerationStatus,
+  DatasetVersion,
+  Diagnostic,
+  GeneratorRecipe,
+  PageResult,
+} from '../../types'
 import type { DatasetUploadInput } from '../../types'
 import { request, requestBlob } from '../../shared/http'
 import type {
   DatasetCreateResponseDto,
   DatasetDetailResponseDto,
+  DatasetRegenerationStatusDto,
+  DatasetRegenerationTriggerResponseDto,
   DatasetsListResponseDto,
   DatasetUploadResponseDto,
 } from './contracts'
@@ -26,24 +35,44 @@ export interface DatasetUploadDetailedInput extends DatasetUploadInput {
   conversion_note?: string
 }
 
-/** 数据集列表(项目 ID 必填; 精确 {datasets: [{dataset, latest_version}]} 信封)。 */
+/** 数据集列表(项目 ID 必填; 精确 {datasets: [{dataset, latest_version, generation_status}]} 信封)。 */
 export async function listDatasets(params: {
   project_id: number
   status?: string
   cursor?: string
   limit?: number
 }): Promise<PageResult<Dataset>> {
-  // 数据集按项目挂载(/api/projects/{pid}/datasets); 项目 ID 必填,
-  // 直接调用公开接口, 不做无项目空页伪成功, 不复核 ID。
-  // 空数组与 latest_version=null 均为合法(分别表示无数据集 / 尚无版本), 原样保留。
   const projectId = params.project_id
   const body = await request<DatasetsListResponseDto>(`/projects/${projectId}/datasets`)
   const entries = body.datasets
   return {
-    items: entries.map((e) => e.dataset),
+    items: entries.map((e) => ({
+      ...e.dataset,
+      generation_status: e.generation_status ?? (e.dataset.generator_recipe ? 'not_generated' : 'source'),
+    })),
     next_cursor: null,
     limit: entries.length,
   }
+}
+
+export interface DatasetListItemWithMeta {
+  dataset: Dataset
+  latest_version: DatasetVersion | null
+  generation_status: DatasetGenerationStatus
+}
+
+/** 读取项目数据集列表及最新版本摘要与实时 generation_status。 */
+export async function listDatasetsWithMeta(projectId: number): Promise<DatasetListItemWithMeta[]> {
+  const body = await request<DatasetsListResponseDto>(`/projects/${projectId}/datasets`)
+  return body.datasets.map((entry) => {
+    const status: DatasetGenerationStatus =
+      entry.generation_status ?? (entry.dataset.generator_recipe ? 'not_generated' : 'source')
+    return {
+      dataset: { ...entry.dataset, generation_status: status },
+      latest_version: entry.latest_version ? datasetVersionFromServer(entry.latest_version) : null,
+      generation_status: status,
+    }
+  })
 }
 
 /** 数据集模板下载(后端模板失败不得本地回退伪成功, 由调用方显错)。 */
@@ -106,20 +135,60 @@ export async function listVersions(projectId: number, id: number): Promise<Datas
   return body.versions.map(datasetVersionFromServer)
 }
 
-/**
- * 最新版本字段名(后端无数据行预览端点: 只返回真实字段名;
- * 无版本为空数组, 不设行/行数载体, 不伪造空行冒充真实空数据集)。
- */
-export async function createSampleDataset(
-  projectId: number, name: string, resolution: string, kind: 'device' | 'price',
-): Promise<DatasetVersion> {
-  const base = `/projects/${projectId}/datasets`
-  const { dataset } = await request<DatasetCreateResponseDto>(base, {
-    method: 'POST', body: { name, source_category: 'builtin_sample' },
+/** 创建数据生成器数据集（仅存配方，不立即执行容器生成）。 */
+export async function createGeneratorDataset(
+  projectId: number,
+  input: { name: string; description?: string | null; generator_recipe: GeneratorRecipe },
+): Promise<Dataset> {
+  const body = await request<DatasetCreateResponseDto>(`/projects/${projectId}/datasets`, {
+    method: 'POST',
+    body: {
+      name: input.name,
+      description: input.description ?? null,
+      generator_recipe: input.generator_recipe,
+    },
   })
-  const query = new URLSearchParams({ resolution, kind })
-  const body = await request<DatasetUploadResponseDto>(`${base}/${dataset.id}/sample?${query}`, { method: 'POST' })
-  return datasetVersionFromServer(body.dataset_version)
+  return { ...body.dataset, generation_status: 'not_generated' }
+}
+
+/** 更新数据生成器数据集的配方（含后端 DAG 反环与量纲校验）。 */
+export async function updateGeneratorRecipe(
+  projectId: number,
+  datasetId: number,
+  generatorRecipe: GeneratorRecipe,
+): Promise<Dataset> {
+  const body = await request<DatasetCreateResponseDto>(
+    `/projects/${projectId}/datasets/${datasetId}/generator-recipe`,
+    {
+      method: 'PUT',
+      body: { generator_recipe: generatorRecipe },
+    },
+  )
+  return body.dataset
+}
+
+/** 删除数据集（被下游生成器配方引用时后端返回 409 DATA-DAG-002）。 */
+export async function deleteDataset(projectId: number, datasetId: number): Promise<void> {
+  await request<void>(`/projects/${projectId}/datasets/${datasetId}`, {
+    method: 'DELETE',
+  })
+}
+
+/** 触发项目全部数据生成器数据集的整体拓扑重新生成（202 Accepted）。 */
+export async function regenerateDatasets(
+  projectId: number,
+): Promise<DatasetRegenerationTriggerResponseDto> {
+  return request<DatasetRegenerationTriggerResponseDto>(
+    `/projects/${projectId}/datasets/regenerate`,
+    { method: 'POST' },
+  )
+}
+
+/** 查询项目数据集整体重新生成任务状态与各数据集实时过期状态。 */
+export async function getDatasetRegenerationStatus(
+  projectId: number,
+): Promise<DatasetRegenerationStatusDto> {
+  return request<DatasetRegenerationStatusDto>(`/projects/${projectId}/datasets/regeneration`)
 }
 
 /** 从已登记设备原型包导入候选种子 CSV 到当前项目数据集。 */

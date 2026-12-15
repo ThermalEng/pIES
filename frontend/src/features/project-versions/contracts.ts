@@ -32,6 +32,7 @@ export interface VersionCreateRequestDto {
 export interface VersionBaselineDto {
   resolution: string
   start_year: number
+  operation_years: number
   scenario_mode: string
 }
 

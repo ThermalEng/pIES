@@ -6,12 +6,25 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.9.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.10.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), and self-contained device prototype contract, Copy-on-Drop nodes & tiered device library management (`ADR-0020`) delivered |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), and Data Generator & whole-DAG topological regeneration (`ADR-0021`) delivered |
 | Next development target | `2.0.0` (Public contract freeze, formal compatibility/migration policy, and first general public release) |
-| Limited pilot release version | `1.9.0` |
+| Limited pilot release version | `1.10.0` |
 | First general public release version | `2.0.0` |
+
+## `1.10.0` — Data Generators & Whole-DAG Topological Regeneration (`S1–S4`)
+
+### 2026-12-15 — Retire Runtime Predictors, Introduce Data Generators, 4-Field Project Baseline & Full Workbench Delivery (`S1–S4`)
+
+- **When completed**: 2026-12-15, delivered in four slices per `ADR-0021` (`S1` constitution & contracts PR #144 → `S2` backend core & migration PR #145 → `S3` 4 official `data_generator` plugins, market/gateway, package/clone remapping & MCP tools PR #146 → `S4` frontend workbench, bilingual user guides & Playwright E2E regression).
+- **What changed**:
+  - **4-Field Project Baseline & 12-Field CalculationConfig**: Elevated `operation_years` into the immutable 4-field project baseline; task submission inherits and enforces `evaluation.operation_years == project_baseline.operation_years`. Retired runtime `predictor`, `predictions[]`, `data_predict`, and hardcoded `/sample` endpoints, streamlining `CalculationConfig` to 12 required fields.
+  - **Data Generator DAG & Atomic Topological Regeneration**: Introduced the `data_generator` plugin kind and `data_raw` source mode (upstream generator input only, never bound directly to device ports), static declared output columns, anti-cycle validation (`400 DATA-DAG-001`), downstream delete protection (`409 DATA-DAG-002`), and asynchronous whole-DAG topological regeneration with atomic version publication. `data_repeat` preserves fixed-length modulo semantics while leap-year calendar alignment and annual growth are produced explicitly as `data_full` by data generators.
+  - **4 Official Data Generator Plugins, Packages/Clone & MCP Tools**: Shipped `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, and `ies.data_generator.seasonal_joint@1.0.0`; upgraded project cloning and project packages with two-class transitive upstream closure and historical version topological remapping (zero `data_generator` install lock on import); added 4 MCP tools for generator recipe management and regeneration.
+  - **Frontend Workbench & Bilingual Docs**: Delivered the schema-driven Insert/Edit Data Generator dialog (supporting scalar, single-reference, and multi-column array references with cycle prevention and static output preview), Regenerate All async status polling and staleness banners, safe dataset deletion, and synchronized System Modeling, Calc Config, Tasks, Extensions, User Guides, and MCP Skill.
+- **What problem it solved**: Replaced the ambiguous runtime "predictor" stage with explicit, immutable, reproducible Data Generator DAG versions decoupled from optimization solving.
+- **Release status**: `1.10.0` (`S1–S4`) delivered; next milestone targets **`2.0.0`** per [Roadmap](roadmap.md).
 
 ## `1.9.0` — Self-Contained Device Prototype Contract, Copy-on-Drop Nodes & Tiered Device Library Management
 

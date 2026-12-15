@@ -79,7 +79,7 @@ type PluginKindFilter = 'all' | Exclude<ArtifactKindDto, 'device_model'>
 
 const PLUGIN_KINDS: readonly PluginKindFilter[] = [
   'all',
-  'predictor',
+  'data_generator',
   'generator',
   'solver',
   'evaluator',
