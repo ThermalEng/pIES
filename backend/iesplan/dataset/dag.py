@@ -714,6 +714,149 @@ def compute_dataset_staleness(
     return statuses
 
 
+def remap_parameters_by_reference_paths(
+    parameters: Mapping[str, Any],
+    reference_paths: Iterable[str],
+    dataset_id_map: Mapping[int, int],
+) -> dict[str, Any]:
+    """按点分隔 ``reference_paths`` 将 ``parameters`` 中的源库 ``dataset_id`` 重映射为目标库新 ID。"""
+    remapped = copy.deepcopy(dict(parameters))
+    for path in reference_paths:
+        if not isinstance(path, str) or not path:
+            continue
+        target = _resolve_param_path(remapped, path)
+        if not isinstance(target, dict):
+            continue
+        raw_ds_id = target.get("dataset_id")
+        old_id: int | None = None
+        if isinstance(raw_ds_id, int) and not isinstance(raw_ds_id, bool) and raw_ds_id >= 1:
+            old_id = raw_ds_id
+        elif isinstance(raw_ds_id, str) and _POS_INT_STR_RE.fullmatch(raw_ds_id.strip()):
+            old_id = int(raw_ds_id.strip())
+        if old_id is not None:
+            if old_id not in dataset_id_map:
+                raise KeyError(f"dataset_id {old_id} at {path!r} missing from remap table")
+            target["dataset_id"] = int(dataset_id_map[old_id])
+    return remapped
+
+
+def remap_generator_recipe(
+    recipe: Mapping[str, Any] | None,
+    dataset_id_map: Mapping[int, int],
+) -> dict[str, Any] | None:
+    """深拷贝并按 ``reference_paths`` 重映射 ``generator_recipe`` 中的全部 ``dataset_id``。"""
+    if not isinstance(recipe, Mapping):
+        return None
+    cloned = copy.deepcopy(dict(recipe))
+    params = cloned.get("parameters")
+    ref_paths = cloned.get("reference_paths")
+    if isinstance(params, Mapping) and isinstance(ref_paths, list):
+        cloned["parameters"] = remap_parameters_by_reference_paths(
+            params, ref_paths, dataset_id_map
+        )
+    return cloned
+
+
+def remap_generation_provenance(
+    provenance: Mapping[str, Any] | None,
+    dataset_id_map: Mapping[int, int],
+    version_id_map: Mapping[int, int],
+) -> dict[str, Any] | None:
+    """深拷贝并重映射 ``provenance.generator_generation`` 中的参数引用与 ``upstream_versions``。"""
+    if not isinstance(provenance, Mapping):
+        return None
+    cloned = copy.deepcopy(dict(provenance))
+    gen = cloned.get("generator_generation")
+    if not isinstance(gen, dict):
+        return cloned
+    params = gen.get("parameters")
+    ref_paths = gen.get("reference_paths")
+    if isinstance(params, Mapping) and isinstance(ref_paths, list):
+        gen["parameters"] = remap_parameters_by_reference_paths(
+            params, ref_paths, dataset_id_map
+        )
+    up_vers = gen.get("upstream_versions")
+    if isinstance(up_vers, Mapping):
+        new_up: dict[str, int] = {}
+        for raw_k, raw_v in up_vers.items():
+            old_ds_id = int(raw_k)
+            old_vid = int(raw_v)
+            if old_ds_id not in dataset_id_map:
+                raise KeyError(f"upstream dataset_id {old_ds_id} missing from remap table")
+            if old_vid not in version_id_map:
+                raise KeyError(f"upstream dataset_version_id {old_vid} missing from remap table")
+            new_up[str(dataset_id_map[old_ds_id])] = int(version_id_map[old_vid])
+        gen["upstream_versions"] = new_up
+    return cloned
+
+
+def topological_sort_versions(
+    items: Iterable[tuple[int, int, int, Mapping[str, Any] | None]],
+) -> list[int]:
+    """按历史 ``upstream_versions`` 与同数据集 ``version_no`` 升序做稳定拓扑排序。
+
+    每项格式为 ``(version_id, dataset_id, version_no, provenance)``。同时满足：
+    1. 跨版本溯源依赖：若版本 ``v`` 的 ``provenance.generator_generation.upstream_versions``
+       引用集合内版本 ``u``，则 ``u`` 先于 ``v``；
+    2. 同数据集版号升序：同一 ``dataset_id`` 下按 ``(version_no, version_id)`` 升序约束
+       相邻版本 ``v_i -> v_{i+1}``，确保按插入顺序分配 ``version_no`` 后保留原新旧次序。
+    """
+    by_vid: dict[int, tuple[int, int, Mapping[str, Any] | None]] = {}
+    by_ds: dict[int, list[int]] = {}
+    for vid, ds_id, v_no, prov in items:
+        by_vid[vid] = (ds_id, v_no, prov)
+        by_ds.setdefault(ds_id, []).append(vid)
+
+    in_degree: dict[int, int] = {vid: 0 for vid in by_vid}
+    dependents: dict[int, set[int]] = {vid: set() for vid in by_vid}
+
+    def _add_edge(src: int, dst: int) -> None:
+        if dst not in dependents[src]:
+            dependents[src].add(dst)
+            in_degree[dst] += 1
+
+    for vid, (_ds_id, _v_no, prov) in by_vid.items():
+        if not isinstance(prov, Mapping):
+            continue
+        gen = prov.get("generator_generation")
+        if not isinstance(gen, Mapping):
+            continue
+        up_vers = gen.get("upstream_versions")
+        if not isinstance(up_vers, Mapping):
+            continue
+        for raw_up_vid in up_vers.values():
+            up_vid = int(raw_up_vid)
+            if up_vid == vid:
+                raise ValueError(f"dataset version #{vid} cannot reference itself")
+            if up_vid in by_vid:
+                _add_edge(up_vid, vid)
+
+    for ds_vids in by_ds.values():
+        ds_vids.sort(key=lambda vid: (by_vid[vid][1], vid))
+        for prev_vid, curr_vid in zip(ds_vids, ds_vids[1:], strict=False):
+            _add_edge(prev_vid, curr_vid)
+
+    def _sort_key(vid: int) -> tuple[int, int, int]:
+        ds_id, v_no, _prov = by_vid[vid]
+        return (ds_id, v_no, vid)
+
+    current = sorted((vid for vid, deg in in_degree.items() if deg == 0), key=_sort_key)
+    ordered: list[int] = []
+    while current:
+        next_level: list[int] = []
+        for vid in current:
+            ordered.append(vid)
+            for dep in dependents[vid]:
+                in_degree[dep] -= 1
+                if in_degree[dep] == 0:
+                    next_level.append(dep)
+        current = sorted(next_level, key=_sort_key)
+
+    if len(ordered) != len(by_vid):
+        raise ValueError("dataset version dependency graph contains a cycle")
+    return ordered
+
+
 __all__ = [
     "DataReferenceSpec",
     "DatasetColumnDescriptor",
@@ -725,6 +868,10 @@ __all__ = [
     "extract_references_from_recipe",
     "normalize_and_extract_references",
     "referenced_dataset_ids_from_recipe",
+    "remap_generation_provenance",
+    "remap_generator_recipe",
+    "remap_parameters_by_reference_paths",
     "topological_sort_generators",
+    "topological_sort_versions",
     "validate_reference_compatibility",
 ]

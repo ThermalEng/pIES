@@ -1,0 +1,9 @@
+{
+  "output_mode": "data_repeat",
+  "repeat_span": "day",
+  "unit": "CNY/kWh",
+  "valley_price": 0.32,
+  "flat_price": 0.68,
+  "peak_price": 1.05,
+  "annual_escalation": 0.0
+}

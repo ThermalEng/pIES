@@ -1,0 +1,9 @@
+{
+  "output_mode": "data_repeat",
+  "repeat_span": "day",
+  "peak_kw": 800.0,
+  "base_ratio": 0.35,
+  "seasonal_amp": 0.15,
+  "weekday_factor": 1.08,
+  "annual_growth_rate": 0.0
+}

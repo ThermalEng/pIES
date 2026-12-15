@@ -236,6 +236,57 @@ def _collect_evidence(db: Session, project_id: int) -> list[dict]:
     return out
 
 
+def _expand_dataset_version_closure(
+    db: Session,
+    project_id: int,
+    seed_version_ids: list[int],
+) -> list[int]:
+    """扩展导出数据集版本至完整上游依赖闭包：
+
+    1. 已纳入数据集当前 ``generator_recipe`` 传递引用的上游数据集最新版本；
+    2. 已纳入数据集版本 ``provenance.generator_generation.upstream_versions`` 传递引用的精确历史版本。
+    """
+    seen_vids: set[int] = set()
+    ordered_vids: list[int] = []
+    queue: list[int] = []
+
+    def _enqueue_vid(vid: int) -> None:
+        if vid not in seen_vids:
+            seen_vids.add(vid)
+            ordered_vids.append(vid)
+            queue.append(vid)
+
+    for raw_vid in seed_version_ids:
+        _enqueue_vid(int(raw_vid))
+
+    expanded_recipe_datasets: set[int] = set()
+    while queue:
+        vid = queue.pop(0)
+        ver = dataset_domain.get_version(db, vid)
+        if ver is None:
+            continue
+        # 1) 历史生成溯源精确上游版本闭包
+        prov = ver.provenance
+        if isinstance(prov, Mapping):
+            gen = prov.get("generator_generation")
+            if isinstance(gen, Mapping):
+                up_vers = gen.get("upstream_versions")
+                if isinstance(up_vers, Mapping):
+                    for raw_up_vid in up_vers.values():
+                        _enqueue_vid(int(raw_up_vid))
+        # 2) 当前生成器配方上游最新版本闭包
+        if ver.dataset_id not in expanded_recipe_datasets:
+            expanded_recipe_datasets.add(ver.dataset_id)
+            ds = dataset_domain.get_dataset(db, ver.dataset_id)
+            if ds is not None and ds.project_id == project_id and ds.generator_recipe is not None:
+                for up_ds_id in dataset_domain.referenced_dataset_ids_from_recipe(ds.generator_recipe):
+                    up_latest = dataset_domain.get_latest_version(db, up_ds_id)
+                    if up_latest is not None:
+                        _enqueue_vid(up_latest.id)
+
+    return ordered_vids
+
+
 def _build_package_zip(
     db: Session,
     project: ProjectRecord,
@@ -246,9 +297,31 @@ def _build_package_zip(
 
     版本经 project 域公开门面按 version_no 升序读取, 不直接访问版本表。
     """
+    # 导出前门禁：要求项目内无尚未生成或待重新生成的数据生成器数据集
+    active_datasets = [
+        ds
+        for ds in dataset_domain.list_datasets(db, project.id)
+        if ds.project_id == project.id and ds.status != "deprecated"
+    ]
+    if any(ds.generator_recipe is not None for ds in active_datasets):
+        latest_map = {
+            ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in active_datasets
+        }
+        staleness = dataset_domain.compute_dataset_staleness(active_datasets, latest_map)
+        stale_ids = [
+            ds.id
+            for ds in active_datasets
+            if staleness.get(ds.id) in ("not_generated", "stale")
+        ]
+        if stale_ids:
+            raise ConflictError(
+                "项目存在尚未生成或待重新生成的数据生成器数据集，请先执行整体重新生成后再导出项目包",
+                params={"project_id": project.id, "stale_dataset_ids": stale_ids},
+            )
+
     versions = sorted(project_domain.list_versions(db, project.id), key=lambda v: v.version_no)
 
-    # 数据集版本 id 全集: 草稿/历史版本设备引用 + 证据快照 + 设备计价价格序列
+    # 数据集版本 id 全集: 草稿/历史版本设备引用 + 证据快照 + 设备计价价格序列 + 两类生成器上游闭包
     dataset_ids: list[int] = list(_referenced_dataset_version_ids(draft_content))
     price_oids: list[str] = list(_referenced_price_oids(draft_content))
     version_contents: dict[int, dict] = {}
@@ -266,6 +339,7 @@ def _build_package_zip(
         snapshot = item["snapshot"]
         if snapshot is not None:
             dataset_ids.extend(int(i) for i in (snapshot.dataset_version_ids or []))
+    dataset_ids = _expand_dataset_version_closure(db, project.id, dataset_ids)
     dataset_list = _collect_datasets(db, dataset_ids)
 
     objects_manifest: list[dict[str, Any]] = []
@@ -407,6 +481,11 @@ def _build_package_zip(
                     "description": dataset.description,
                     "status": dataset.status,
                     "default_license": dataset.default_license,
+                    **(
+                        {"generator_recipe": dataset.generator_recipe}
+                        if dataset.generator_recipe is not None
+                        else {}
+                    ),
                 },
                 "version": {
                     "version_no": version.version_no,
@@ -1096,6 +1175,7 @@ def _check_version_dependencies(
         if (
             version_baseline.resolution != baseline.resolution
             or version_baseline.start_year != baseline.start_year
+            or version_baseline.operation_years != baseline.operation_years
             or version_baseline.scenario_mode != baseline.scenario_mode
         ):
             raise ImportValidationError(
@@ -1138,6 +1218,11 @@ def _check_version_dependencies(
         )
     carried_dataset_version_ids: set[int] = set()
     carried_price_oids: set[str] = set()
+    price_oid_to_vid: dict[str, int] = {}
+    carried_metas_by_vid: dict[int, dict[str, Any]] = {}
+    carried_vids_by_ds: dict[int, list[tuple[int, int]]] = {}
+    recipes_by_ds: dict[int, dict[str, Any]] = {}
+
     for meta_path in files_meta.get("datasets") or []:
         if meta_path not in entries:
             raise ImportValidationError([f"包内数据集元数据缺失: {meta_path}"])
@@ -1150,6 +1235,21 @@ def _check_version_dependencies(
         ver_meta = meta.get("version") or {}
         if not isinstance(ver_meta, dict):
             raise ImportValidationError([f"包内数据集版本元数据格式非法: {meta_path}"])
+        ds_meta = meta.get("dataset") or {}
+        if not isinstance(ds_meta, dict):
+            raise ImportValidationError([f"包内数据集元数据 dataset 须为对象: {meta_path}"])
+        raw_recipe = ds_meta.get("generator_recipe")
+        if raw_recipe is not None:
+            if (
+                not isinstance(raw_recipe, dict)
+                or not isinstance(raw_recipe.get("plugin_ref"), str)
+                or not raw_recipe["plugin_ref"].strip()
+                or not isinstance(raw_recipe.get("parameters"), dict)
+                or not isinstance(raw_recipe.get("reference_paths"), list)
+                or not all(isinstance(p, str) and p for p in raw_recipe["reference_paths"])
+                or not isinstance(raw_recipe.get("declared_output"), dict)
+            ):
+                raise ImportValidationError([f"包内数据集 generator_recipe 结构非法: {meta_path}"])
         prov = ver_meta.get("provenance")
         if prov is not None:
             if not isinstance(prov, dict):
@@ -1164,6 +1264,17 @@ def _check_version_dependencies(
                             f"（须为不超过 {MAX_CONVERSION_NOTE_LENGTH} 字符的字符串）: {meta_path}"
                         ]
                     ) from exc
+            gen_prov = prov.get("generator_generation")
+            if gen_prov is not None:
+                if (
+                    not isinstance(gen_prov, dict)
+                    or not isinstance(gen_prov.get("upstream_versions"), dict)
+                    or not isinstance(gen_prov.get("reference_paths"), list)
+                    or not isinstance(gen_prov.get("parameters"), dict)
+                ):
+                    raise ImportValidationError(
+                        [f"包内数据集 provenance.generator_generation 结构非法: {meta_path}"]
+                    )
         base = meta_path.removesuffix("/dataset.json")
         has_data_file = False
         for file_meta in meta.get("files") or []:
@@ -1179,17 +1290,51 @@ def _check_version_dependencies(
                 has_data_file = True
         qr = ver_meta.get("quality_report")
         price_oid = qr.get("price_object_id") if isinstance(qr, dict) else None
+        vid = int(meta["dataset_version_id"])
+        ds_id_raw = meta.get("dataset_id")
         if has_data_file:
-            carried_dataset_version_ids.add(int(meta["dataset_version_id"]))
+            carried_dataset_version_ids.add(vid)
+            carried_metas_by_vid[vid] = meta
+            if isinstance(ds_id_raw, int) and not isinstance(ds_id_raw, bool):
+                ver_no = int(ver_meta.get("version_no") or 0)
+                carried_vids_by_ds.setdefault(ds_id_raw, []).append((ver_no, vid))
+                if raw_recipe is not None:
+                    recipes_by_ds[ds_id_raw] = raw_recipe
         if has_data_file and isinstance(price_oid, str) and price_oid:
             carried_price_oids.add(price_oid)
+            price_oid_to_vid[price_oid] = vid
+
+    # 校验配方 DAG 无环及非悬空引用
+    if recipes_by_ds:
+        synth_records = [
+            dataset_domain.DatasetRecord(
+                id=ds_id,
+                name=f"pkg_{ds_id}",
+                project_id=0,
+                status="published",
+                generator_recipe=recipes_by_ds.get(ds_id),
+            )
+            for ds_id in carried_vids_by_ds
+        ]
+        try:
+            dataset_domain.topological_sort_generators(synth_records)
+        except dataset_domain.DatasetDagCycleError as exc:
+            raise ImportValidationError([f"包内数据生成器配方存在环路依赖: {exc}"]) from exc
+        for ds_id, recipe in recipes_by_ds.items():
+            for up_ds_id in dataset_domain.referenced_dataset_ids_from_recipe(recipe):
+                if up_ds_id not in carried_vids_by_ds:
+                    raise ImportValidationError(
+                        [f"包内数据集 #{ds_id} 的生成器配方引用了缺失的上游数据集 #{up_ds_id}"]
+                    )
 
     # 校验草稿与全部历史版本引用的设备数据集版本与价格序列对象均在包内携带对应数据集数据文件，
     # 确认导入阶段只消费已校验映射，不静默跳过。
+    reachable_vids: set[int] = set()
     for label, content in content_docs:
+        direct_vids = _referenced_dataset_version_ids(content)
         missing_vids = [
             str(vid)
-            for vid in _referenced_dataset_version_ids(content)
+            for vid in direct_vids
             if vid not in carried_dataset_version_ids
         ]
         if missing_vids:
@@ -1199,8 +1344,10 @@ def _check_version_dependencies(
                     f"{', '.join(missing_vids)}"
                 ]
             )
+        reachable_vids.update(direct_vids)
+        direct_oids = _referenced_price_oids(content)
         missing_price_oids = [
-            oid for oid in _referenced_price_oids(content) if oid not in carried_price_oids
+            oid for oid in direct_oids if oid not in carried_price_oids
         ]
         if missing_price_oids:
             raise ImportValidationError(
@@ -1209,6 +1356,109 @@ def _check_version_dependencies(
                     f"{', '.join(missing_price_oids)}"
                 ]
             )
+        for oid in direct_oids:
+            if oid in price_oid_to_vid:
+                reachable_vids.add(price_oid_to_vid[oid])
+
+    for ev_path in files_meta.get("evidence") or []:
+        if ev_path not in entries:
+            continue
+        try:
+            ev_doc = json.loads(entries[ev_path].decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        snap_doc = ev_doc.get("snapshot") if isinstance(ev_doc, dict) else None
+        if isinstance(snap_doc, dict):
+            for raw_vid in snap_doc.get("dataset_version_ids") or []:
+                if isinstance(raw_vid, int) and not isinstance(raw_vid, bool):
+                    reachable_vids.add(raw_vid)
+
+    # 按两类传递上游规则扩展引用闭包，并校验历史溯源 upstream_versions 完整性与无孤立条目
+    latest_vid_by_ds = {
+        ds_id: max(pairs, key=lambda pair: (pair[0], pair[1]))[1]
+        for ds_id, pairs in carried_vids_by_ds.items()
+    }
+    closure_queue = list(reachable_vids)
+    expanded_ds: set[int] = set()
+    while closure_queue:
+        vid = closure_queue.pop(0)
+        meta = carried_metas_by_vid.get(vid)
+        if meta is None:
+            continue
+        ver_meta = meta.get("version") or {}
+        prov = ver_meta.get("provenance") if isinstance(ver_meta, dict) else None
+        gen_prov = prov.get("generator_generation") if isinstance(prov, dict) else None
+        if isinstance(gen_prov, dict):
+            for up_ds_id in dataset_domain.referenced_dataset_ids_from_recipe(gen_prov):
+                if up_ds_id not in carried_vids_by_ds:
+                    raise ImportValidationError(
+                        [f"包内数据集版本 #{vid} 历史溯源引用了缺失的上游数据集 #{up_ds_id}"]
+                    )
+            for raw_k, raw_v in (gen_prov.get("upstream_versions") or {}).items():
+                try:
+                    up_ds_id = int(raw_k)
+                    up_vid = int(raw_v)
+                except (TypeError, ValueError) as exc:
+                    raise ImportValidationError(
+                        [f"包内数据集版本 #{vid} 历史溯源 upstream_versions 格式非法"]
+                    ) from exc
+                if up_ds_id not in carried_vids_by_ds or up_vid not in carried_dataset_version_ids:
+                    raise ImportValidationError(
+                        [
+                            f"包内数据集版本 #{vid} 历史溯源缺少精确上游版本 "
+                            f"dataset={up_ds_id} version_id={up_vid}"
+                        ]
+                    )
+                up_meta = carried_metas_by_vid.get(up_vid) or {}
+                if up_meta.get("dataset_id") != up_ds_id:
+                    raise ImportValidationError(
+                        [
+                            f"包内数据集版本 #{vid} 历史溯源 upstream_versions 归属不匹配: "
+                            f"键声明 dataset={up_ds_id}, 但版本 #{up_vid} 属于 "
+                            f"dataset={up_meta.get('dataset_id')}"
+                        ]
+                    )
+                if up_vid not in reachable_vids:
+                    reachable_vids.add(up_vid)
+                    closure_queue.append(up_vid)
+        ds_id_raw = meta.get("dataset_id")
+        if isinstance(ds_id_raw, int) and ds_id_raw not in expanded_ds:
+            expanded_ds.add(ds_id_raw)
+            recipe = recipes_by_ds.get(ds_id_raw)
+            if recipe is not None:
+                for up_ds_id in dataset_domain.referenced_dataset_ids_from_recipe(recipe):
+                    up_latest_vid = latest_vid_by_ds.get(up_ds_id)
+                    if up_latest_vid is None:
+                        raise ImportValidationError(
+                            [f"包内数据集 #{ds_id_raw} 配方引用了缺失的上游数据集 #{up_ds_id}"]
+                        )
+                    if up_latest_vid not in reachable_vids:
+                        reachable_vids.add(up_latest_vid)
+                        closure_queue.append(up_latest_vid)
+
+    orphan_vids = sorted(carried_dataset_version_ids - reachable_vids)
+    if orphan_vids:
+        raise ImportValidationError(
+            [
+                "项目包包含引用闭包外的孤立数据集版本: "
+                + ", ".join(str(v) for v in orphan_vids)
+            ]
+        )
+
+    try:
+        dataset_domain.topological_sort_versions(
+            (
+                vid,
+                int(meta["dataset_id"]) if isinstance(meta.get("dataset_id"), int) else 0,
+                int((meta.get("version") or {}).get("version_no") or 0),
+                (meta.get("version") or {}).get("provenance")
+                if isinstance(meta.get("version"), dict)
+                else None,
+            )
+            for vid, meta in carried_metas_by_vid.items()
+        )
+    except ValueError as exc:
+        raise ImportValidationError([f"项目包数据集历史版本依赖非法: {exc}"]) from exc
 
 
 def import_proposal(
@@ -1453,22 +1703,22 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         if isinstance(item, dict) and item.get("path") is not None and item.get("object_id") is not None
     }
 
-    # 1) 数据集(同源 dataset 只建一次, 各版本分别重建; 原数据集版本标识 →
-    # 新标识; 价格序列对象 oid 同步重映射到暂存新对象 oid; 数据文件按元数据同目录唯一匹配)
+    # 1) 数据集(两阶段重建：先建齐全部目标数据集身份，再按版本上游依赖拓扑序写入重映射配方与版本)
     dataset_id_map: dict[int, int] = {}
     price_oid_map: dict[str, str] = {}
     new_dataset_by_source: dict[Any, int] = {}
+    source_int_ds_map: dict[int, int] = {}
+    parsed_dataset_entries: list[tuple[str, dict[str, Any]]] = []
+    recipes_by_source_ds: dict[int, dict[str, Any]] = {}
+
     for meta_path in manifest.get("files", {}).get("datasets", []):
         if meta_path not in entries:
             continue
         meta = json.loads(entries[meta_path].decode("utf-8"))
+        parsed_dataset_entries.append((meta_path, meta))
         ds_meta = meta.get("dataset") or {}
-        ver_meta = meta.get("version") or {}
         group_key = meta.get("dataset_id", meta_path)
-        if group_key in new_dataset_by_source:
-            dataset_id = new_dataset_by_source[group_key]
-        else:
-            # 数据集重建经 dataset 域公开门面(状态发布紧随创建, 与旧直写终态一致)。
+        if group_key not in new_dataset_by_source:
             dataset = dataset_domain.create_dataset(
                 db,
                 name=str(ds_meta.get("name") or "导入数据集"),
@@ -1478,14 +1728,56 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                 default_license=ds_meta.get("default_license"),
             )
             dataset = dataset_domain.set_dataset_status(db, dataset.id, "published")
-            dataset_id = dataset.id
-            new_dataset_by_source[group_key] = dataset_id
+            new_dataset_by_source[group_key] = dataset.id
+            if isinstance(group_key, int) and not isinstance(group_key, bool):
+                source_int_ds_map[group_key] = dataset.id
+        if (
+            isinstance(group_key, int)
+            and not isinstance(group_key, bool)
+            and isinstance(ds_meta.get("generator_recipe"), dict)
+        ):
+            recipes_by_source_ds[group_key] = ds_meta["generator_recipe"]
+
+    # 重映射并写入每个数据集的 generator_recipe（不要求目标实例安装 data_generator 插件）
+    for src_ds_id, raw_recipe in recipes_by_source_ds.items():
+        remapped_recipe = dataset_domain.remap_generator_recipe(raw_recipe, source_int_ds_map)
+        dataset_domain.update_dataset_recipe(db, source_int_ds_map[src_ds_id], remapped_recipe)
+
+    # 按历史 upstream_versions 与同数据集 version_no 升序做版本级拓扑排序
+    entry_by_vid: dict[int, tuple[str, dict[str, Any]]] = {}
+    unkeyed_entries: list[tuple[str, dict[str, Any]]] = []
+    for meta_path, meta in parsed_dataset_entries:
+        src_vid = meta.get("dataset_version_id")
+        if isinstance(src_vid, int) and not isinstance(src_vid, bool):
+            entry_by_vid[src_vid] = (meta_path, meta)
+        else:
+            unkeyed_entries.append((meta_path, meta))
+
+    ordered_vids = dataset_domain.topological_sort_versions(
+        (
+            vid,
+            int(meta["dataset_id"]) if isinstance(meta.get("dataset_id"), int) else 0,
+            int((meta.get("version") or {}).get("version_no") or 0),
+            (meta.get("version") or {}).get("provenance")
+            if isinstance(meta.get("version"), dict)
+            else None,
+        )
+        for vid, (_mp, meta) in entry_by_vid.items()
+    )
+    ordered_entries: list[tuple[str, dict[str, Any]]] = [
+        entry_by_vid[vid] for vid in ordered_vids
+    ]
+    ordered_entries.extend(unkeyed_entries)
+
+    for meta_path, meta in ordered_entries:
+        ver_meta = meta.get("version") or {}
+        group_key = meta.get("dataset_id", meta_path)
+        dataset_id = new_dataset_by_source[group_key]
         base = meta_path.removesuffix("/dataset.json")
         matched_files: list[tuple[dict[str, Any], str, int]] = []
         data_object_id: int | None = None
         for file_meta in meta.get("files", []):
             kind = str(file_meta.get("file_kind") or "data")
-            # 边界已保证同目录同 kind 唯一; 此处只消费, 暂存若被篡改则读取错误自然可见。
             match = next(
                 p for p in staged_by_path
                 if p.startswith(base + "/") and p != meta_path
@@ -1506,6 +1798,14 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             new_price_oid = str(object_info(db, data_object_id)["oid"])
             quality_report["price_object_id"] = new_price_oid
             price_oid_map[old_price_oid] = new_price_oid
+        raw_prov = ver_meta.get("provenance")
+        remapped_prov = (
+            dataset_domain.remap_generation_provenance(
+                raw_prov, source_int_ds_map, dataset_id_map
+            )
+            if isinstance(raw_prov, Mapping)
+            else raw_prov
+        )
         version = dataset_domain.create_version(
             db,
             dataset_id=dataset_id,
@@ -1516,7 +1816,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             created_by=user.id,
             resolution=ver_meta.get("resolution"),
             quality_report=quality_report,
-            provenance=ver_meta.get("provenance"),
+            provenance=remapped_prov,
             license=ver_meta.get("license"),
             created_reason="imported",
         )

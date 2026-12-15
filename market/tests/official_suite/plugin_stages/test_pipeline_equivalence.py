@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,6 @@ from _plugin_testkit import (
     StageIOError,
     read_engineering_solution,
     read_financial_evaluation,
-    read_prediction_output,
     read_primal_solution,
     run_plugin,
     validate_solver_bundle_dir,
@@ -28,10 +26,7 @@ from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
     CalculationConfig,
     ExecutionReceipt,
-    MaterializedSeries,
-    MaterializedSet,
     materialize_non_predictive_series,
-    materialize_predicted_series,
 )
 from iesplan.computation.bundle import export_bundle_files
 from iesplan.computation.result_adapters import ResultAdapter
@@ -39,12 +34,6 @@ from iesplan.core.content import read_content
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution
 from milp.highs_milp import EXECUTOR_REF, GENERATOR_REF, SOLVER_REF
-from stage_testkit import (
-    OFFICIAL_NAIVE_PREDICTOR as NAIVE_PREDICTOR,
-)
-from stage_testkit import (
-    OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF,
-)
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
@@ -184,11 +173,9 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
     """1.2.0 campus MILP: generator -> solver -> ResultAdapter -> evaluator_finance parity."""
     artifact, models, resources, finance, evaluation = _load_campus_inputs()
     materialized = materialize_non_predictive_series(artifact, resources, operation_years=1)
-    assert not materialized.pending_predict
 
     config = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
@@ -313,268 +300,12 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
     assert actual_eval == direct_eval
 
 
-def test_four_stage_pipeline_with_grouped_joint_predictor_equivalence(tmp_path: Path) -> None:
-    """Single-pass grouped multi-target predictor -> generator -> solver -> ResultAdapter -> evaluator."""
-    samples_copy = tmp_path / "samples"
-    shutil.copytree(IESPLAN_SAMPLES, samples_copy)
-    for csv_name in ("campus_load.data.csv", "campus_heat.data.csv"):
-        csv_file = samples_copy / "data" / csv_name
-        csv_file.write_text(
-            csv_file.read_text(encoding="utf-8").replace(
-                "# source_mode: data_repeat", "# source_mode: data_predict", 1
-            ),
-            encoding="utf-8",
-        )
-    source_text = (samples_copy / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
-    predict_text = (
-        source_text.replace(
-            "      electricity_demand:\n"
-            "        mode: data_repeat\n"
-            "        path: data/campus_load.data.csv",
-            "      electricity_demand:\n"
-            "        mode: data_predict\n"
-            "        path: data/campus_load.data.csv\n"
-            "        target_type: load",
-            1,
-        ).replace(
-            "      heat_demand:\n"
-            "        mode: data_repeat\n"
-            "        path: data/campus_heat.data.csv",
-            "      heat_demand:\n"
-            "        mode: data_predict\n"
-            "        path: data/campus_heat.data.csv\n"
-            "        target_type: heat_load",
-            1,
-        )
-    )
-    assert predict_text.count("mode: data_predict") == 2
-    artifact, models, resources, finance, evaluation = _load_campus_inputs(
-        assembly_text=predict_text, samples_dir=samples_copy
-    )
-
-    base_mat = materialize_non_predictive_series(artifact, resources, operation_years=1)
-    assert len(base_mat.pending_predict) == 2
-    pending_by_key = {(p["device"], p["interface"]): p for p in base_mat.pending_predict}
-
-    pred_entries = (
-        {
-            "target": {"instance": "elec_load", "interface": "electricity_demand"},
-            "algorithm": NAIVE_PREDICTOR_REF,
-            "parameters": {},
-        },
-        {
-            "target": {"instance": "heat_load", "interface": "heat_demand"},
-            "algorithm": NAIVE_PREDICTOR_REF,
-            "parameters": {},
-        },
-    )
-    config = CalculationConfig(
-        mode="planning",
-        predictions=pred_entries,
-        generator=GENERATOR_REF,
-        solver=SOLVER_REF,
-        algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
-        precision="medium",
-        time_limit_seconds=600,
-        options={"generator": {}, "solver": {}},
-        seed=42,
-        outputs=("solution", "metrics"),
-    )
-
-    predicted_targets = materialize_predicted_series(
-        artifact,
-        resources,
-        config.predictions,
-        lambda ref: NAIVE_PREDICTOR if ref == NAIVE_PREDICTOR_REF else None,  # type: ignore[return-value]
-        config.seed,
-        operation_years=1,
-    )
-    assert len(predicted_targets) == 2
-
-    direct_mat = MaterializedSet(
-        operation_years=base_mat.operation_years,
-        series=base_mat.series
-        + tuple(
-            MaterializedSeries(
-                device=pt.device,
-                interface=pt.interface,
-                mode="data_predict",
-                resolution="1h",
-                point_count=len(pt.values),
-                values=pt.values,
-                source={"kind": "data_predict", "object_id": pt.history_object_id},
-            )
-            for pt in predicted_targets
-        ),
-        pending_predict=(),
-        prices=base_mat.prices,
-    )
-    direct_bundle = HIGHS_MILP_PROVIDER.generate(
-        artifact, models, direct_mat, finance, config, evaluation
-    )
-
-    # Stage 1: single-pass joint predictor_naive over BOTH targets (no `previous` field)
-    pred_in = tmp_path / "pred_in"
-    pred_out = tmp_path / "pred_out"
-    (pred_in / "resources").mkdir(parents=True)
-    elec_pending = pending_by_key[("elec_load", "electricity_demand")]
-    heat_pending = pending_by_key[("heat_load", "heat_demand")]
-    from iesplan.computation.sequences import project_column
-
-    (pred_in / "resources" / "load.csv").write_text(
-        "value\n"
-        + "\n".join(repr(v) for v in project_column(resources[str(elec_pending["object_id"])], "electricity_demand"))
-        + "\n",
-        encoding="utf-8",
-    )
-    (pred_in / "resources" / "heat.csv").write_text(
-        "value\n"
-        + "\n".join(repr(v) for v in project_column(resources[str(heat_pending["object_id"])], "heat_demand"))
-        + "\n",
-        encoding="utf-8",
-    )
-    write_json_file(
-        pred_in / "request.json",
-        {
-            "point_count": 8760,
-            "seed": config.seed,
-            "targets": [
-                {
-                    "instance": "elec_load",
-                    "interface": "electricity_demand",
-                    "target_type": str(elec_pending["target_type"]),
-                    "history_object_id": str(elec_pending["object_id"]),
-                    "history_csv_rel": "resources/load.csv",
-                    "parameters": {},
-                },
-                {
-                    "instance": "heat_load",
-                    "interface": "heat_demand",
-                    "target_type": str(heat_pending["target_type"]),
-                    "history_object_id": str(heat_pending["object_id"]),
-                    "history_csv_rel": "resources/heat.csv",
-                    "parameters": {},
-                },
-            ],
-        },
-    )
-    run_plugin(
-        manifest_path=PLUGINS_ROOT / "predictor_naive" / "plugin.yaml",
-        work_in=pred_in,
-        work_out=pred_out,
-    )
-    validate_stage_outputs("predictor", pred_out)
-    pred_output = read_prediction_output(pred_out)
-    assert len(pred_output.predictions) == 2
-    by_target = {(p["instance"], p["interface"]): p for p in pred_output.predictions}
-    for pt in predicted_targets:
-        p_item = by_target[(pt.device, pt.interface)]
-        assert p_item["values"] == list(pt.values)
-        assert p_item["receipt"] == dict(pt.receipt)
-        assert (pred_out / p_item["artifact_path"]).read_bytes() == pt.artifact
-
-    # Stage 2: generator_highs_milp directly consuming merged /work/in/prediction.json
-    gen_in = tmp_path / "gen_in"
-    gen_out = tmp_path / "gen_out"
-    write_normalized_stage_input(
-        gen_in,
-        artifact=artifact,
-        models=models,
-        materialized=MaterializedSet(
-            operation_years=1,
-            series=(
-                *base_mat.series,
-                *[
-                    MaterializedSeries(
-                        device=pt.device,
-                        interface=pt.interface,
-                        mode="data_predict",
-                        resolution="1h",
-                        point_count=len(pt.values),
-                        values=pt.values,
-                        source={"kind": "data_predict", "object_id": pt.history_object_id},
-                    )
-                    for pt in predicted_targets
-                ],
-            ),
-            prices=base_mat.prices,
-            pending_predict=(),
-        ),
-        finance=finance,
-        evaluation=evaluation,
-        config=config,
-    )
-    (gen_in / "prediction.json").symlink_to(pred_out / "prediction.json")
-    run_plugin(
-        manifest_path=PLUGINS_ROOT / "generator_highs_milp" / "plugin.yaml",
-        work_in=gen_in,
-        work_out=gen_out,
-    )
-    for rel_path, content in export_bundle_files(direct_bundle).items():
-        actual_bytes = (gen_out / "bundle" / rel_path).read_bytes()
-        exp_bytes = read_content(content)
-        if rel_path.endswith(".yaml"):
-            assert yaml.safe_load(actual_bytes) == yaml.safe_load(exp_bytes)
-        else:
-            assert actual_bytes == exp_bytes
-
-    # Stage 3 + ResultAdapter + Stage 4
-    solver_in = tmp_path / "solver_in"
-    solver_out = tmp_path / "solver_out"
-    solver_in.mkdir()
-    (solver_in / "bundle").symlink_to(gen_out / "bundle")
-    run_plugin(
-        manifest_path=PLUGINS_ROOT / "solver_highs" / "plugin.yaml",
-        work_in=solver_in,
-        work_out=solver_out,
-    )
-    primal_bytes = (solver_out / "primal_solution.json").read_bytes()
-    sol_json_out = tmp_path / "pred_solution.json"
-    ResultAdapter().restore_with_outcome(
-        direct_bundle,
-        _stage_receipt(
-            receipt_id="pred-rcpt-1",
-            bundle_id="pred-bnd-1",
-            assembly_id="campus_demo",
-            config_id="cfg-pred-1",
-            attempt_id="att-pred-1",
-            primal_size=len(primal_bytes),
-        ),
-        {PRIMAL_SOLUTION_OUTPUT_PATH: primal_bytes},
-        solution_output_path=sol_json_out,
-    )
-
-    eval_in = tmp_path / "eval_in"
-    eval_out = tmp_path / "eval_out"
-    write_normalized_stage_input(
-        eval_in,
-        artifact=artifact,
-        models=models,
-        materialized=base_mat,
-        finance=finance,
-        evaluation=evaluation,
-        include_planning_compiled=False,
-    )
-    (eval_in / "solution.json").symlink_to(sol_json_out)
-    (eval_in / "prediction.json").symlink_to(pred_out / "prediction.json")
-    run_plugin(
-        manifest_path=PLUGINS_ROOT / "evaluator_finance" / "plugin.yaml",
-        work_in=eval_in,
-        work_out=eval_out,
-    )
-    actual_eval = read_financial_evaluation(eval_out / "financial_evaluation.json")
-    assert actual_eval["status"] == "evaluated"
-    assert actual_eval["evaluation"]["schema"] == "ies.project-evaluation"
-
-
 def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
     """Any compliant 3rd-party MPS solver emitting primal_solution.json replaces solver_highs."""
     artifact, models, resources, finance, evaluation = _load_campus_inputs()
     materialized = materialize_non_predictive_series(artifact, resources, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator=GENERATOR_REF,
         solver="acme.solver.custom_mps@1.0.0",
         algorithm=None,
@@ -726,7 +457,6 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
     materialized = materialize_non_predictive_series(artifact, resources, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,

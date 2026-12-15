@@ -1,0 +1,12 @@
+# schema: ies.device-data
+# schema_version: 1.0.0
+# dataset_id: raw_multi
+# source_mode: data_raw
+# resolution: 1h
+# unit.electricity_demand: kW
+# unit.wind_cf: 1
+step,electricity_demand,wind_cf
+0,100.0,0.40
+1,140.0,0.60
+2,110.0,0.50
+3,150.0,0.70

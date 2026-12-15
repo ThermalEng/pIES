@@ -179,7 +179,7 @@ def _gate_full_artifact(raw: bytes):
         "project_baseline": {
             "resolution": "1h",
             "start_year": START_YEAR,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": YEARS,
         },
     }
     return validate_project_export(
@@ -206,7 +206,6 @@ class TestFullHorizonGate:
         materialized = materialize_non_predictive_series(
             result.artifact, {"obj-full-9": raw}, operation_years=YEARS
         )
-        assert not materialized.pending_predict
         series = [s for s in materialized.series if s.device == "load1"]
         assert len(series) == 1
         assert series[0].mode == "data_full"
@@ -324,6 +323,7 @@ def _create_dated_project(client: TestClient, user, name: str, start_year: int) 
             "currency": "CNY",
             "baseline_resolution": "1h",
             "baseline_start_year": start_year,
+            "baseline_operation_years": YEARS,
             "baseline_scenario_mode": "single",
         },
         headers=login_headers(client, user),
@@ -529,7 +529,7 @@ def _store_doc() -> dict:
         "schema_version": "1.0.0",
         "assembly": {"id": "mini-store", "name": "无序列储能"},
         "project_baseline": {
-            "resolution": "1h", "start_year": START_YEAR, "scenario_mode": "single",
+            "resolution": "1h", "start_year": START_YEAR, "scenario_mode": "single", "operation_years": YEARS,
         },
         "devices": {
             "store1": {
@@ -601,7 +601,7 @@ def _frozen_evaluation():
 class _RecordingGenerator:
     """测试记录型生成器外壳：记录每轮第三项集合时域，委托真实 HiGHS 生成。
 
-    只观测 `materialized`（年限/各序列点数/pending），不改写、不拒收；
+    只观测 `materialized`（年限/各序列点数），不改写、不拒收；
     ref/描述符/可用性全部委托，保证 registry 解析走同一引用。
     """
 
@@ -630,7 +630,6 @@ class _RecordingGenerator:
                 "operation_years": materialized.operation_years,
                 "series_count": len(materialized.series),
                 "point_counts": sorted({s.point_count for s in materialized.series}),
-                "pending": len(materialized.pending_predict),
                 "evaluation": evaluation,
             }
         )
@@ -661,132 +660,6 @@ def test_from_frozen_restores_typed_facts_in_order() -> None:
     assert [(p.t, p.ratio) for p in restored.construction_payments] == [(0, "0.4"), (1, "0.6")]
 
 
-def _prepare_predict_n2(client: TestClient, db: Session, user) -> int:
-    """N=2 预测项目（2023 起始跨闰年）：grid1 + 双 data_predict 负荷。
-
-    复用预测能力测试的域级版本 crafting 与装配流程，只改起始年。
-    """
-    from iesplan.application import configuration as config_cases  # noqa: E402
-    from test_prediction_capability import (  # noqa: E402
-        _craft_history_version,
-        _draft_put,
-        _predict_history_csv,
-    )
-    from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
-
-    pid = _create_dated_project(client, user, "预测多轮全期测试项目", START_YEAR)
-    declare_finance(db, user, pid)
-    vids = {}
-    for dev, history in (("load1", [48.0, 49.0]), ("load2", [10.0, 11.0])):
-        vids[dev] = _craft_history_version(
-            db, client, pid, user, f"{dev}历史", _predict_history_csv(history)
-        )
-    view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
-    revision = view["draft"]["revision"]
-    commands: list[dict] = []
-    commands.append(
-        {
-            "id": "fixture-declare-grid",
-            "unit": "model",
-            "type": "model.upsert_device",
-            "payload": make_draft_device(
-                "grid1",
-                "ies.device.grid_connection",
-                asset_origin="existing",
-                params={"max_import_power_kw": 800, "max_export_power_kw": 200},
-                economics=_grid_const_economics(),
-                position={"x": 0.0, "y": 0.0},
-            ),
-        }
-    )
-    for i, dev in enumerate(vids):
-        commands.append(
-            {
-                "id": f"fixture-declare-{dev}",
-                "unit": "model",
-                "type": "model.upsert_device",
-                "payload": make_draft_device(
-                    dev,
-                    "ies.device.electric_load",
-                    asset_origin="new",
-                    params={
-                        "peak_power_kw": 200,
-                        "electricity_demand": {
-                            "mode": "data_predict",
-                            "dataset_version_id": vids[dev],
-                            "target_type": "load",
-                        },
-                    },
-                    position={"x": 2.0, "y": float(i)},
-                ),
-            }
-        )
-        commands.append(
-            {
-                "id": f"fixture-connect-{dev}",
-                "unit": "model",
-                "type": "model.upsert_connection",
-                "payload": {
-                    "name": f"c-grid-{dev}",
-                    "from_device": "grid1",
-                    "from_port": "electricity_import",
-                    "to_device": dev,
-                    "to_port": "electricity_in",
-                },
-            }
-        )
-    revision = _draft_put(client, pid, user, revision, commands)
-    _, revision = declare_compute_device(client, pid, login_headers(client, user))
-    planning = dict(PLANNING_BODY)
-    planning["objective"] = {
-        "sense": "minimize",
-        "expression": "grid1__electricity_import__energy_purchase",
-    }
-    config_cases.save_planning_config(db, pid, planning, user.id)
-    revision = set_explicit_calc(client, pid, user, revision)
-    bind_and_freeze(client, pid, user, None, revision=revision)
-    return pid
-
-
-class _ShortPredictor:
-    """测试短输出 predictor：只产 24 点，验预测公开输出边界不被伪装完成。"""
-
-    SHORT_REF = "test.predictor.short@1.0.0"
-
-    @property
-    def descriptor(self):
-        from iesplan.computation.predictors import (  # noqa: E402
-            PredictorDescriptor,
-        )
-
-        return PredictorDescriptor(
-            ref=self.SHORT_REF,
-            depends_on_solve_result=False,
-            accepts_any_target_type=True,
-            needs_history=True,
-            description="测试短输出：恒返 24 点",
-        )
-
-    def validate_parameters(self, parameters):
-        return None
-
-    def predict(
-        self, *, device, interface, target_type, history, history_object_id,
-        parameters, seed, point_count, previous=None,
-    ):
-        from iesplan.computation.predictors import PredictedTarget  # noqa: E402
-
-        return PredictedTarget(
-            device=device,
-            interface=interface,
-            target_type=target_type,
-            values=tuple(1.0 for _ in range(24)),
-            history_object_id=history_object_id,
-            artifact=b"{}",
-            receipt={},
-        )
-
-
 class TestGeneratorEmptySeriesHorizon:
     def test_empty_series_builds_two_year_model_and_bundle(self) -> None:
         """Generator 契约级空序列时域证明（非公开项目端到端）。
@@ -808,7 +681,6 @@ class TestGeneratorEmptySeriesHorizon:
             artifact, {}, operation_years=YEARS
         )
         assert materialized.series == ()
-        assert materialized.pending_predict == ()
         assert materialized.operation_years == YEARS
         models = {"store1": _contribution(STORE_YAML)}
         payload = _finance_payload()
@@ -851,72 +723,6 @@ class TestGeneratorEmptySeriesHorizon:
         ]
         assert len(soc_entries) == 1
         assert len(soc_entries[0]["columns"]) == FULL_STEPS
-
-
-class TestShortPredictionRejected:
-    def test_short_predictor_output_fails_task(
-        self, client: TestClient, db: Session, engine: Engine, plane
-    ) -> None:
-        """短预测输出不得伪装完成：24 点输出进 17544 步全期即明确失败。
-
-        拒绝来自权威全期点数与序列自身长度不变式（非新增校验）；
-        失败收拢为 failed 终态，不落成功。
-        """
-        from iesplan.application.tasks.submissions import submit_task  # noqa: E402
-        from iesplan.computation.predictors import (  # noqa: E402
-            build_predictor_registry,
-        )
-        from sqlalchemy import select  # noqa: E402
-        from test_prediction_capability import _save_calc_case  # noqa: E402
-
-        user = make_user(db, "predict_short_owner")
-        from stage_testkit import seed_test_stage_plugin
-
-        seed_test_stage_plugin(
-            db,
-            [user],
-            kind="predictor",
-            plugin_id="test.predictor.short",
-            version="1.0.0",
-        )
-        pid = _prepare_predict_n2(client, db, user)
-        body = dict(CALCULATION_CONFIG)
-        body["predictions"] = [
-            {
-                "target": {"instance": dev, "interface": "electricity_demand"},
-                "algorithm": _ShortPredictor.SHORT_REF,
-                "parameters": {},
-            }
-            for dev in ("load1", "load2")
-        ]
-        pred_registry = build_predictor_registry((_ShortPredictor(),))
-        rev = _save_calc_case(db, user, pid, body, pred_registry)
-        task, _flags = submit_task(
-            db, user, pid, "optimization", config={"config_revision": rev},
-            evaluation=_eval_k0(),
-            idempotency_key="predict-n2-short",
-            generator_registry=plane.generator_registry,
-            solver_registry=plane.solver_registry,
-            evaluator_registry=plane.evaluator_registry,
-            predictor_registry=pred_registry,
-        )
-        from stage_testkit import build_test_compute_plane
-
-        short_plane = build_test_compute_plane(
-            plane.stage_runner.stage_root,
-            generator_registry=plane.generator_registry,
-            predictor_registry=pred_registry,
-        )
-        claim = claim_for_direct_run(db, task.id, "predict-n2-short")
-        assert claim is not None
-        db.commit()
-
-        def factory() -> Session:
-            return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
-
-        assert runner.run_task(factory, claim, worker_id="predict-n2-short", compute=short_plane) == "failed"
-        task_row = db.execute(select(Task).where(Task.id == task.id)).scalar_one()
-        assert task_row.status == "failed"
 
 
 TOU_YEAR1_PRICE = "0.7"

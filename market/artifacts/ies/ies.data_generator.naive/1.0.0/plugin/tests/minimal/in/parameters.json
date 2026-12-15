@@ -1,0 +1,8 @@
+{
+  "source": {"dataset_id": 10, "column": "electricity_demand"},
+  "output_mode": "data_repeat",
+  "repeat_span": "day",
+  "method": "carry_last",
+  "scale": 1.1,
+  "annual_growth_rate": 0.0
+}
