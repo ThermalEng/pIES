@@ -40,6 +40,7 @@ async function prepareProject(browser: Browser, tag: string): Promise<{ username
     name: projectName,
     baseline_resolution: '1h',
     baseline_start_year: 2026,
+    baseline_operation_years: 1,
     baseline_scenario_mode: 'single',
   }, setupToken)
   const projectId = createdProj.project?.id ?? createdProj.id
@@ -48,7 +49,6 @@ async function prepareProject(browser: Browser, tag: string): Promise<{ username
       schema: 'ies.calculation-config',
       schema_version: '1.0.0',
       mode: 'planning',
-      predictions: [],
       generator: OFFICIAL_GENERATOR,
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,

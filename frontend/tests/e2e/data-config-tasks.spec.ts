@@ -1,3 +1,4 @@
+import { addGenerator, regenerate } from "./generator-ui"
 // 数据上传、质量报告与设备引用验收（方案 A：退役手工“绑定到项目”，以设备引用为唯一权威）。
 // 配置保存/提交见 config-revision.spec.ts; 真实求解/结果/导出见 financial-evaluation.spec.ts。
 // 前置: 独立用户、项目与纯技术设备/地区财税预设由 API 造数;
@@ -12,7 +13,7 @@ import { createEngineer, loginToken, requestJson } from './setup/api'
 import { financeProfile } from './setup/finance'
 
 test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
-  test('内置样例生成后默认未引用、无手工绑定按钮', async ({ browser }) => {
+  test('负荷生成器发布版本后默认未引用、无手工绑定按钮', async ({ browser }) => {
     const username = uniqueName('es-data')
     const password = strongPassword('Init')
     const projectName = uniqueName('QA 数据项目')
@@ -23,6 +24,7 @@ test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, setupToken)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${createdProj.project?.id ?? createdProj.id}/config`, {
@@ -30,7 +32,6 @@ test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
-        predictions: [],
         generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
@@ -54,12 +55,8 @@ test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
     await expect(page).toHaveURL(/\/data$/)
 
-    // 4a. 打开"内置样例数据"对话框, 生成 1h 合成数据
-    await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
-    await expect(page.getByText(/生成合成数据|Generate synthetic data/i)).toBeVisible()
-    await page.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
-    await expect(page.getByText(/已通过校验|Validation passed|Good quality/i).first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
+    await addGenerator(page, "sample-load", "sample_load")
+    await regenerate(page, 1)
 
     // 4b. 数据集列表出现，默认显示“未引用”，且不再存在旧版手工“绑定到项目”按钮
     await expect(page.getByText(/样例|sample/i).first()).toBeVisible()
@@ -88,6 +85,7 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, token)
     const projectId = created.project?.id ?? created.id
@@ -159,7 +157,6 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
-        predictions: [],
         generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
@@ -181,24 +178,15 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
     await expect(page).toHaveURL(/\/data$/)
 
-    async function addSample(name: string, kind: 'device' | 'price') {
-      await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
-      const dialog = page.getByRole('dialog')
-      await dialog.locator('#sample-name').fill(name)
-      await dialog.locator('#sample-kind').selectOption(kind)
-      await dialog.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
-      await expect(dialog.getByText(/已通过校验|Validation passed/i).first()).toBeVisible({ timeout: 60_000 })
-      await dialog.getByRole('button', { name: /^确定$|^OK$/i }).click()
-      await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible()
-    }
 
     const row = (name: string) => page.getByRole('row').filter({ hasText: name })
     const unused = /^未引用$|^Unused$/i
     const inUseTwo = /已引用\s*\(2\)|In use\s*\(2\)/i
 
     // 1. 生成电负荷样例与分时电价样例，初始均为“未引用”且无手工绑定按钮
-    await addSample(loadSampleName, 'device')
-    await addSample(priceSampleName, 'price')
+    await addGenerator(page, loadSampleName, "sample_load")
+    await addGenerator(page, priceSampleName, "tou_tariff")
+    await regenerate(page, 2)
     await expect(row(loadSampleName).getByText(unused)).toBeVisible()
     await expect(row(priceSampleName).getByText(unused)).toBeVisible()
     await expect(page.getByRole('button', { name: /绑定到项目|Bind to project/i })).toHaveCount(0)

@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 // S3-B: 应用方案(来源版本基线派生新版本)GUI 真实验收。
 //
 // 场景: 双 heat_pump 实例下界 50/200 kW, 最小化建设费得唯一最优
@@ -138,7 +139,7 @@ test.describe('S3-B: 应用方案写回与派生', () => {
     ])
     const dsList = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets`, undefined, token)
     const dsEntry = dsList.datasets.find((d: { dataset: { name: string } }) => d.dataset.name === 'e2e-sample')
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/datasets/${dsEntry.dataset.id}/sample?resolution=1h`, {}, token)
+    await uploadLoad(apiCtx.request, `/api/projects/${pid}/datasets/${dsEntry.dataset.id}`, token)
     const planning = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/planning-config`, undefined, token)
     await requestJson(apiCtx.request, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: planning.planning_config, expected_revision: planning.revision,

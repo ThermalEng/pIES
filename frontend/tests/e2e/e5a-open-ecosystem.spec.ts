@@ -688,7 +688,7 @@ test.describe('E5a open ecosystem product integration', () => {
     await expect(page.getByRole('tab', { name: /总览|Overview/i })).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('[data-eval-report]')).toHaveCount(0)
 
-    // ConfigPage 动态 stage-catalog: 布尔参数往返勾选(true/false) + {target: {instance, interface}, algorithm} 预测保存载荷校验
+    // ConfigPage 动态目录布尔参数往返与 12 字段保存载荷。
     let capturedConfigPayload: Record<string, unknown> | null = null
     await page.route('**/api/ecosystem/stage-catalog', async (route) => {
       await route.fulfill({
@@ -711,9 +711,7 @@ test.describe('E5a open ecosystem product integration', () => {
             { ref: 'ies.solver.highs@1.16.1', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
           ],
           algorithms: [],
-          predictors: [
-            { ref: 'acme.predictor.wind@1.0.0', kind: 'predictor', source: 'ecosystem', parameters_schema: {} },
-          ],
+          data_generators: [],
           evaluators: [
             { ref: 'ies.evaluator.finance@1.2.0', kind: 'evaluator', source: 'ecosystem', parameters_schema: {} },
           ],
@@ -742,9 +740,7 @@ test.describe('E5a open ecosystem product integration', () => {
     await page.locator('#calc-view-yaml').click()
     await expect(page.locator('#calc-yaml')).toHaveValue(/use_cache:\s*false/)
     await page.locator('#calc-view-form').click()
-    await page.locator('#calc-catalog-predictor-instance').fill('pv1')
-    await page.locator('#calc-catalog-predictor-interface').fill('power_out')
-    await page.getByRole('button', { name: /加入 predictions\[\]|Add to predictions\[\]/i }).click()
+    await expect(page.locator("#calc-catalog-predictor-instance")).toHaveCount(0)
     await page.locator('#calc-mode').fill('planning')
     await page.locator('#calc-precision').selectOption('medium')
     await page.locator('#calc-output-solution').check()
@@ -752,9 +748,8 @@ test.describe('E5a open ecosystem product integration', () => {
     await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
     await expect.poll(() => capturedConfigPayload).not.toBeNull()
     const savedCfg = (capturedConfigPayload as unknown as { calculation_config: Record<string, unknown> }).calculation_config
-    expect(savedCfg.predictions).toEqual([
-      { target: { instance: 'pv1', interface: 'power_out' }, algorithm: 'acme.predictor.wind@1.0.0', parameters: {} },
-    ])
+    expect(savedCfg).not.toHaveProperty("predictions")
+    expect(Object.keys(savedCfg)).toHaveLength(12)
     expect(savedCfg.options).toEqual({ generator: { use_cache: false } })
     sess.assertNoErrors([{ method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 }])
   })

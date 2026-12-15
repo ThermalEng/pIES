@@ -57,6 +57,7 @@ test.describe('外部数据 CSV 绑定与提交', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, setupToken)
     const pid: number = created.project?.id ?? created.id
@@ -74,7 +75,6 @@ test.describe('外部数据 CSV 绑定与提交', () => {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
-        predictions: [],
         generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
@@ -268,7 +268,6 @@ test.describe('外部数据 CSV 绑定与提交', () => {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
-        predictions: [],
         generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
@@ -293,7 +292,7 @@ test.describe('外部数据 CSV 绑定与提交', () => {
     await page2.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await page2.locator('#task-type').selectOption('optimization')
     await page2.locator('#task-construction-period').fill(EVALUATION_INPUTS.constructionPeriod)
-    await page2.locator('#task-operation-years').fill(EVALUATION_INPUTS.operationYears)
+    await expect(page2.locator('#task-operation-years')).toHaveValue(EVALUATION_INPUTS.operationYears)
     await page2.locator('#task-discount-rate').fill(EVALUATION_INPUTS.discountRate)
     await page2.locator('#task-construction-payments').fill(EVALUATION_INPUTS.constructionPayments)
     const submitBtn = page2.getByRole('button', { name: /提交任务|Submit task/i }).last()

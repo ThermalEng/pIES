@@ -13,7 +13,7 @@ test('任务运行图标旋转、完成进度100%，保留共享资源观测', a
   await createEngineer(setup.request, username, password)
   const token = await loginToken(setup.request, username, password)
   const pid = await scaffoldProject(requestJson, setup.request, token,
-    uniqueName('运行资源验收'), uniqueName('resources-finance'))
+    uniqueName('运行资源验收'), uniqueName('resources-finance'), { operationYears: 5 })
   const config = await requestJson(setup.request, 'GET', `/api/projects/${pid}/config`, undefined, token)
   const context = await browser.newContext({ reducedMotion: 'no-preference' })
   const page = await context.newPage()

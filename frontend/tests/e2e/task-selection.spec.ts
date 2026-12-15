@@ -81,7 +81,7 @@ async function submitEvaluationViaUI(page: Page, minimal = false): Promise<void>
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill(minimal ? '0' : '1')
-  await page.locator('#task-operation-years').fill(minimal ? '1' : '2')
+  await expect(page.locator('#task-operation-years')).toHaveValue(minimal ? '1' : '2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill(minimal ? '[{"t": 0, "ratio": 1}]' : '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
   // 数据集版本清单由草稿设备实例引用自动推导;
@@ -169,13 +169,13 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     const soloCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(soloCtx.request, soloUser, soloPass)
     const soloToken = await loginToken(soloCtx.request, soloUser, soloPass)
-    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag)
+    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag, { operationYears: 2 })
     cleanup = { username: soloUser, password: soloPass, projectId: soloPid }
     const pre = await requestJson(soloCtx.request, 'POST', `/api/projects/${soloPid}/validation/run`, {}, soloToken)
     expect((pre.report?.diagnostics ?? []).filter((d: { blocking: boolean }) => d.blocking)).toEqual([])
     // 项目切换隔离用的空项目 B（无任务；同一用户，脚手架走公开 API）。
     const projectNameB = uniqueName('任务选择项目B')
-    await scaffoldProject(requestJson, soloCtx.request, soloToken, projectNameB, `${tag}-b`)
+    await scaffoldProject(requestJson, soloCtx.request, soloToken, projectNameB, `${tag}-b`, { operationYears: 2 })
 
     const context: BrowserContext = await browser.newContext()
     const page: Page = await context.newPage()
@@ -226,8 +226,8 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expectField(page, '#task-construction-payments', '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     // 对话框不再做数据集选择（清单权威是数据页草稿绑定；旧勾选已删除）。
     await expect(page.getByRole('checkbox', { name: 'e2e-sample' })).toHaveCount(0)
-    // 编辑运营年限后取消：水合/编辑均不建任务，工作区编辑不碰快照。
-    await page.locator('#task-operation-years').fill('3')
+    // 编辑折现率后取消：水合/编辑均不建任务，工作区编辑不碰快照。
+    await page.locator("#task-discount-rate").fill("0.09")
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
     expect(creates.length).toBe(1)
@@ -235,39 +235,39 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await clickTaskRow(page, t1.taskId)
     await expect(page.getByText(/E3 · K1 · N2 · r0\.08/).first()).toBeVisible({ timeout: 30_000 })
 
-    // 草稿暂存：编辑已落草稿（先等防抖保存落定），重载页面再打开对话框仍为 N=3。
+    // 草稿暂存：编辑已落草稿（先等防抖保存落定），重载页面再打开对话框仍为 折现率 0.09。
     await expect
-      .poll(async () => (await readDraftWorking(page, soloPid))?.operation_years ?? null, {
+      .poll(async () => (await readDraftWorking(page, soloPid))?.discount_rate ?? null, {
         timeout: 30_000,
       })
-      .toBe('3')
+      .toBe('0.09')
     await page.reload()
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-    await expectField(page, '#task-operation-years', '3')
+    await expectField(page, '#task-discount-rate', '0.09')
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
     expect(creates.length).toBe(1)
 
-    // 重新打开（同任务不重复水合，用户编辑保留为 N=3）并显式提交 T2；提交前仍无新任务。
+    // 重新打开（同任务不重复水合，用户编辑保留为 折现率 0.09）并显式提交 T2；提交前仍无新任务。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-    await expectField(page, '#task-operation-years', '3')
+    await expectField(page, '#task-discount-rate', '0.09')
     expect(creates.length).toBe(1)
     await page.getByRole('dialog').getByRole('button', { name: /提交任务|Submit task/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 60_000 })
     expect(creates.length).toBe(2)
-    // 提交冻结工作区当前输入为新任务：T2 正文含编辑后的 N=3 与 T1 载入付款
+    // 提交冻结工作区当前输入为新任务：T2 正文含编辑后的 折现率 0.09 与 T1 载入付款
     // （未改即沿用），且无 dataset_ids（对话框不再发送）；评价与类型同样来自工作区。
     {
       // 注意：线上正文用 task_type（见 api client create），非表单内的 type。
       const t2body = creates[1].body as Record<string, unknown>
       const t2eval = t2body.evaluation as Record<string, unknown>
       expect(t2body.task_type).toBe('optimization')
-      expect(t2eval.operation_years).toBe(3)
+      expect(t2eval.operation_years).toBe(2)
       expect(t2eval.construction_period).toBe(1)
-      expect(t2eval.discount_rate).toBe(0.08)
+      expect(t2eval.discount_rate).toBe(0.09)
       expect(t2eval.construction_payments).toEqual([
         { t: 0, ratio: 0.6 },
         { t: 1, ratio: 0.4 },
@@ -285,7 +285,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expect(page.getByText(/所选任务尚未完成/).first()).toBeVisible({ timeout: 60_000 })
     await expect(page.getByRole('button', { name: '导出 Excel 报告', exact: true }).first()).toBeDisabled()
 
-    // 任务页切回 T1：先仅点击行验证不覆盖草稿（N 仍为 3），再显式点击“载入快照到工作区”恢复 T1 冻结值（N=2）。
+    // 任务页切回 T1：先仅点击行验证不覆盖草稿（折现率仍为 0.09），再显式点击“载入快照到工作区”恢复 T1 冻结值（N=2）。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
     await expect(taskRows(page)).toHaveCount(3, { timeout: 30_000 }) // 表头行 + 2 个任务
     await clickTaskRow(page, t1.taskId)
@@ -295,10 +295,11 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
       new RegExp(`#${t1.taskId}.*载入工作草稿`),
       { timeout: 60_000 },
     )
-    // 载入后工作区回到 T1 冻结值（N=2），覆盖此前 T2 的 N=3。
+    // 载入后工作区回到 T1 冻结值（N=2），覆盖此前 T2 的 折现率 0.09。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
     await expectField(page, '#task-operation-years', '2')
+    await expectField(page, "#task-discount-rate", "0.08")
     await expectField(page, '#task-construction-period', '1')
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
@@ -354,7 +355,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     const soloCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(soloCtx.request, soloUser, soloPass)
     const soloToken = await loginToken(soloCtx.request, soloUser, soloPass)
-    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag)
+    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag, { operationYears: 2 })
     cleanup = { username: soloUser, password: soloPass, projectId: soloPid }
 
     const context: BrowserContext = await browser.newContext()
@@ -374,7 +375,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await page.locator('#task-type').selectOption('optimization')
     await page.locator('#task-construction-period').fill('1')
-    await page.locator('#task-operation-years').fill('2')
+    await expect(page.locator('#task-operation-years')).toHaveValue('2')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     // 等防抖（700ms）触发、在途 PUT 被路由延迟卡住时再点提交。
@@ -405,7 +406,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     const soloCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(soloCtx.request, soloUser, soloPass)
     const soloToken = await loginToken(soloCtx.request, soloUser, soloPass)
-    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag)
+    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag, { operationYears: 2 })
     cleanup = { username: soloUser, password: soloPass, projectId: soloPid }
 
     const context: BrowserContext = await browser.newContext()
@@ -418,15 +419,15 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     // 空任务列表无表格行：以提交按钮可见作为页面就绪信号。
     await expect(page.getByRole('button', { name: /提交任务|Submit task/i }).first()).toBeVisible({ timeout: 30_000 })
 
-    // 提交 T1(N=2)、T2(N=5)、T3(N=3)：输入互异，服务端草稿可区分载入归属。
+    // 提交 T1(折现率 0.08)、T2(折现率 0.05)、T3(折现率 0.03)：输入互异，服务端草稿可区分载入归属。
     // 三个任务是必要的：提交后全局选择自动跟随最后提交者；要让第二次点击
     // 落在“在途忙态且非当前选择”的分支上，需要第三个任务。T3 取小年限，
     // 使单 worker 求解耗时与常规任务相当，不堵塞后续用例的完成等待。
     await submitEvaluationViaUI(page)
-    for (const n of ['5', '3']) {
+    for (const rate of ["0.05", "0.03"]) {
       await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-      await page.locator('#task-operation-years').fill(n)
+      await page.locator("#task-discount-rate").fill(rate)
       const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
       await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
       await submitBtn.click({ timeout: 30_000 })
@@ -435,27 +436,27 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     expect(creates.length).toBe(3)
     await expect(taskRows(page)).toHaveCount(4, { timeout: 30_000 })
 
-    // 任务 id 与 N 的对应经只读冻结输入确定（GUI 会话，不新建登录）。
+    // 任务 id 与折现率 的对应经只读冻结输入确定（GUI 会话，不新建登录）。
     const rowTexts = await taskRows(page).allTextContents()
     const ids = rowTexts
       .map((t) => /#(\d+)(?!\d)/.exec(t)?.[1])
       .filter((x): x is string => x !== undefined)
       .map(Number)
     expect(ids.length).toBe(3)
-    let tN2 = -1
-    let tN5 = -1
+    let tRate8 = -1
+    let tRate5 = -1
     for (const id of ids) {
       const resp = await page.request.get(`/api/projects/${soloPid}/tasks/${id}/inputs`)
       expect(resp.ok()).toBe(true)
       const body = (await resp.json()) as {
         inputs: { snapshot: { evaluation: Record<string, unknown> } }
       }
-      const n = body.inputs.snapshot.evaluation.operation_years
-      if (n === 2) tN2 = id
-      if (n === 5) tN5 = id
+      const rate = body.inputs.snapshot.evaluation.discount_rate
+      if (rate === 0.08) tRate8 = id
+      if (rate === 0.05) tRate5 = id
     }
-    expect(tN2).toBeGreaterThan(0)
-    expect(tN5).toBeGreaterThan(0)
+    expect(tRate8).toBeGreaterThan(0)
+    expect(tRate5).toBeGreaterThan(0)
 
     // 扣住第一份载入 POST：先选 T1，在途期间再点 T2 行必须被忽略。
     let releaseLoad!: () => void
@@ -475,35 +476,35 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     try {
       // 点击 T1 行仅查看详情，不触发载入；显式点击“载入快照到工作区”后才发出 load-draft，
       // 且在途期间按钮禁用、点 T2 行不会并发发起第二份载入。
-      await clickTaskRow(page, tN2)
-      await expect(page.locator('.ies-task-detail')).toContainText(`#${tN2}`, { timeout: 30_000 })
+      await clickTaskRow(page, tRate8)
+      await expect(page.locator('.ies-task-detail')).toContainText(`#${tRate8}`, { timeout: 30_000 })
       expect(loadPosts.length).toBe(0)
       await page.locator('#task-load-snapshot-btn').click()
       // 第一份载入请求已发出（被扣住）；此时载入忙态。
       await expect.poll(async () => loadPosts.length, { timeout: 30_000 }).toBe(1)
       await expect(page.locator('#task-load-snapshot-btn')).toBeDisabled()
-      await clickTaskRow(page, tN5)
+      await clickTaskRow(page, tRate5)
       // 在途期间不发起第二份载入。
       await page.waitForTimeout(1500)
       expect(loadPosts.length).toBe(1)
       releaseLoad()
       // 第一次载入落定（flash 为落定信号，须指向 T1）。
       await expect(page.getByRole('status').filter({ hasText: /载入工作草稿/ }).last()).toContainText(
-        new RegExp(`#${tN2}.*载入工作草稿`),
+        new RegExp(`#${tRate8}.*载入工作草稿`),
         { timeout: 60_000 },
       )
       expect(loadPosts.length).toBe(1)
-      // 所选 T1 与服务端草稿同属第一次载入：草稿为 T1 冻结值 N=2（非 T2 的 5）。
+      // 所选 T1 与服务端草稿同属第一次载入：草稿为 T1 冻结值 折现率 0.08（非 T2 的 5）。
       // 载入写入的是快照冻结值（数字 2），与对话框保存的文本 '3' 不同类型。
       await expect
-        .poll(async () => (await readDraftWorking(page, soloPid))?.operation_years ?? null, {
+        .poll(async () => (await readDraftWorking(page, soloPid))?.discount_rate ?? null, {
           timeout: 30_000,
         })
-        .toBe(2)
+        .toBe(0.08)
       // 对话框所见即服务端草稿（水合一致，非标签游戏）。
       await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-      await expectField(page, '#task-operation-years', '2')
+      await expectField(page, '#task-discount-rate', '0.08')
       await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
       expect(creates.length).toBe(3)
@@ -525,7 +526,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     const soloCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(soloCtx.request, soloUser, soloPass)
     const soloToken = await loginToken(soloCtx.request, soloUser, soloPass)
-    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag)
+    const soloPid = await scaffoldProject(requestJson, soloCtx.request, soloToken, projectName, tag, { operationYears: 2 })
     cleanup = { username: soloUser, password: soloPass, projectId: soloPid }
 
     const context: BrowserContext = await browser.newContext()
@@ -548,28 +549,28 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     try {
       await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-      await page.locator('#task-operation-years').fill('7')
+      await page.locator("#task-discount-rate").fill("0.07")
       await page.waitForTimeout(300)
       // 无后台防抖保存：仅编辑字段不触发 PUT。
       expect(putBodies.length).toBe(0)
 
-      await page.locator('#task-operation-years').fill('8')
+      await page.locator("#task-discount-rate").fill("0.08")
       await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
       await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
       // 服务端最终为 f2（恰好一份显式落定 PUT，无杂散写入）。
       await expect
-        .poll(async () => (await readDraftWorking(page, soloPid))?.operation_years ?? null, {
+        .poll(async () => (await readDraftWorking(page, soloPid))?.discount_rate ?? null, {
           timeout: 30_000,
         })
-        .toBe('8')
+        .toBe('0.08')
       expect(putBodies.length).toBe(1)
-      expect(putBodies[0]).toContain('"operation_years":"8"')
+      expect(putBodies[0]).toContain('"discount_rate":"0.08"')
       // 重开工作区即见 f2。
       await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
       await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 })
-      await expectField(page, '#task-operation-years', '8')
+      await expectField(page, '#task-discount-rate', '0.08')
       await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
       await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
       expect(creates.length).toBe(0)

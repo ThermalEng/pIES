@@ -26,7 +26,7 @@ async function submitEvaluationViaUI(page: Page): Promise<void> {
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
-  await page.locator('#task-operation-years').fill('2')
+  await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -76,6 +76,7 @@ test.describe('外部设备 YAML 制品', () => {
     await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${artifact.id}/install`, undefined, token)
     // 其余配置复用公开 API 脚手架(无内置电负荷, 由外部设备承担该角色)。
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      operationYears: 2,
       includeElectricLoad: false,
       outputs: ['solution', 'metrics'],
     })

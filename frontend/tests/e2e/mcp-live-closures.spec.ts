@@ -292,7 +292,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(initResp.status()).toBe(200)
       const initJson = await initResp.json()
       expect(initJson.result.serverInfo.name).toBe('pIES')
-      expect(initJson.result.serverInfo.version).toBe('1.9.0')
+      expect(initJson.result.serverInfo.version).toBe('1.10.0')
 
       const notifResp = await mcpRpc(
         request,
@@ -339,6 +339,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         currency: 'CNY',
         baseline_resolution: '1h',
         baseline_start_year: 2026,
+        baseline_operation_years: 1,
         baseline_scenario_mode: 'single',
       })
       expect(projRes.isError, JSON.stringify(projRes.data)).toBe(false)
@@ -679,7 +680,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
             schema: 'ies.calculation-config',
             schema_version: '1.0.0',
             mode: 'planning',
-            predictions: [],
             generator: genRef,
             solver: solverRef,
             algorithm: null,
@@ -908,7 +908,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
             schema: 'ies.calculation-config',
             schema_version: '1.0.0',
             mode: 'planning',
-            predictions: [],
             generator: genRef,
             solver: solverRef,
             algorithm: null,

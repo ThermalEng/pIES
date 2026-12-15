@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 // 任务选择载入工作草稿：选择即把冻结输入载入本项目可编辑草稿。
 //
 // 裁决语义（用户已定；见 load-draft 端点与 workbench selectTaskWithDraft）：
@@ -213,7 +214,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
 
     // ---- API 块 A：脚手架 + 基线读数（GUI 尚未登录，会话独占无冲突）。
     let token = await loginToken(req, soloUser, soloPass)
-    const pid = await scaffoldProject(requestJson, req, token, projectName, tag)
+    const pid = await scaffoldProject(requestJson, req, token, projectName, tag, { operationYears: 2 })
     const dsList = await api(req, 'GET', `/api/projects/${pid}/datasets`, undefined, token)
     const ds1 = (dsList.datasets as Json[]).find((d) => d.dataset?.name === 'e2e-sample')
     const ds1id = Number(ds1.dataset.id)
@@ -226,7 +227,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     })
     await patchDeviceNode(req, pid, token, 'load1', {
       propertyValues: { peak_power_kw: 2500 },
-      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: v1 } },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: v1 } },
       commandId: 'e2e-load1-v1',
     })
     const cfg1 = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
@@ -249,7 +250,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await page.locator('#task-type').selectOption('optimization')
     await page.locator('#task-construction-period').fill('1')
-    await page.locator('#task-operation-years').fill('2')
+    await expect(page.locator('#task-operation-years')).toHaveValue('2')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     // 对话框不再做数据集选择（旧勾选后端从未消费，已删除）。
@@ -299,11 +300,11 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     })
     const ds2 = await api(req, 'POST', `/api/projects/${pid}/datasets`, { name: 'e2e-second' }, token)
     const ds2id = Number(ds2.dataset?.id ?? ds2.id)
-    const sampled2 = await api(req, 'POST', `/api/projects/${pid}/datasets/${ds2id}/sample?resolution=1h`, {}, token)
+    const sampled2 = await uploadLoad(req, `/api/projects/${pid}/datasets/${ds2id}`, token)
     const v2 = Number(sampled2.dataset_version?.id)
     await patchDeviceNode(req, pid, token, 'load1', {
       propertyValues: { peak_power_kw: 2500 },
-      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: v2 } },
       commandId: 'e2e-load1-v2',
     })
     const cfgLive = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
@@ -324,10 +325,10 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     }, token)
     const revDiverged = await draftRevision(req, pid, token)
 
-    // ---- GUI 块 2：T2 提交（评价 K1N3，选择跟随 T2）。
+    // ---- GUI 块 2：T2 提交（评价 K1N2 折现率 0.09，选择跟随 T2）。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await page.locator('#task-operation-years').fill('3')
+    await page.locator("#task-discount-rate").fill("0.09")
     await page.getByRole('dialog').getByRole('button', { name: /提交任务|Submit task/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 60_000 })
     expect(creates.length).toBe(2)
@@ -346,12 +347,12 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     token = await loginToken(req, soloUser, soloPass)
     const versionsAfterT2 = await versionCount(req, pid, token)
     const t2inputs = await taskInputs(req, pid, t2, token)
-    expect(t2inputs.snapshot.evaluation.operation_years).toBe(3)
+    expect(t2inputs.snapshot.evaluation.operation_years).toBe(2)
     expect(t2inputs.snapshot.dataset_version_ids.map(Number)).toEqual([v2])
-    // T2 对话框承接 T1 落草稿的工作输入（仅改 N=3）：其余评价逐值一致
+    // T2 对话框承接 T1 落草稿的工作输入（仅改 折现率 0.09）：其余评价逐值一致
     // （付款比例冻结为定点字符串，见任务契约）。
     expect(t2inputs.snapshot.evaluation.construction_period).toBe(1)
-    expect(t2inputs.snapshot.evaluation.discount_rate).toBe(0.08)
+    expect(t2inputs.snapshot.evaluation.discount_rate).toBe(0.09)
     expect(t2inputs.snapshot.evaluation.construction_payments).toEqual([
       { t: 0, ratio: '0.6' },
       { t: 1, ratio: '0.4' },
@@ -371,7 +372,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
     const afterT1 = await projectView(req, pid, token)
-    // +2 = T2 对话框编辑 N=3 的工作输入落草稿(+1) + 切 T1 载入(+1)；均为草稿修订，
+    // +2 = T2 对话框编辑 折现率 0.09 的工作输入落草稿(+1) + 切 T1 载入(+1)；均为草稿修订，
     // 无任务/版本新增（下断言）。
     expect(Number(afterT1.draft.revision)).toBe(revDiverged + 2)
     expect(hpCop(afterT1.draft.content)).toBe(3.5)
@@ -417,7 +418,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
           name: 'load2',
           assetOrigin: 'new',
           propertyValues: { peak_power_kw: 2500 },
-          predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: v2 } },
+          predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: v2 } },
           position: { x: 2.0, y: 2.0 },
         },
       ],
@@ -441,10 +442,10 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(await versionCount(req, pid, token)).toBe(versionsAfterT2)
     const versionsBeforeT3 = versionsAfterT2
 
-    // ---- GUI 块 5：显式提交 T3（评价 N4）：恰好一个新任务，冻结当时草稿为新版本。
+    // ---- GUI 块 5：显式提交 T3（折现率 0.07）：恰好一个新任务，冻结当时草稿为新版本。
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await page.locator('#task-operation-years').fill('4')
+    await page.locator("#task-discount-rate").fill("0.07")
     await page.getByRole('dialog').getByRole('button', { name: /提交任务|Submit task/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 60_000 })
     expect(creates.length).toBe(3)
@@ -463,12 +464,12 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(await taskIds(req, pid, token)).toEqual([t1, t2, t3])
     expect(await versionCount(req, pid, token)).toBe(versionsBeforeT3 + 1)
     const t3inputs = await taskInputs(req, pid, t3, token)
-    // T3 冻结当时草稿工作区值（T1 载入值 + N=4 编辑 + 编辑后绑定 [v1, v2]）。
+    // T3 冻结当时草稿工作区值（T1 载入值 + 折现率 0.07 编辑 + 编辑后绑定 [v1, v2]）。
     expect(t3inputs.snapshot.evaluation).toMatchObject({
-      evaluation_years: 5,
+      evaluation_years: 3,
       construction_period: 1,
-      operation_years: 4,
-      discount_rate: 0.08,
+      operation_years: 2,
+      discount_rate: 0.07,
       construction_payments: [
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
@@ -499,12 +500,12 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     expect(cfgT2.calculation_config.seed).toBe(7)
     const planT2 = await api(req, 'GET', `/api/projects/${pid}/planning-config`, undefined, token)
     expect(planT2.planning_config.variables.hp_cap.upper_bound).toBe('800')
-    // 草稿工作输入整体替换为 T2 冻结业务值原样（K=1/E=4/N=3）。
+    // 草稿工作输入整体替换为 T2 冻结业务值原样（K=1/E=3/折现率 0.09）。
     expect(afterT2.draft.content.task_working_inputs).toEqual({
       task_type: 'optimization',
       construction_period: 1,
-      operation_years: 3,
-      discount_rate: 0.08,
+      operation_years: 2,
+      discount_rate: 0.09,
       construction_payments: [
         { t: 0, ratio: '0.6' },
         { t: 1, ratio: '0.4' },
@@ -584,14 +585,14 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await guiLoginTasks(page, projectName, soloUser, soloPass, session)
     const revBeforeA2 = (await guiDraft(page, pid)).revision
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await page.locator('#task-operation-years').fill('9')
-    await page.locator('#task-operation-years').fill('8')
+    await page.locator("#task-discount-rate").fill("0.06")
+    await page.locator("#task-discount-rate").fill("0.05")
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 30_000 })
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     await expect
-      .poll(async () => (await guiDraft(page, pid)).working?.operation_years ?? null, { timeout: 60_000 })
-      .toBe('8')
+      .poll(async () => (await guiDraft(page, pid)).working?.discount_rate ?? null, { timeout: 60_000 })
+      .toBe('0.05')
     const viewA2 = await guiDraft(page, pid)
     expect(viewA2.revision).toBe(revBeforeA2 + 1)
     expect(creates.length).toBe(3)

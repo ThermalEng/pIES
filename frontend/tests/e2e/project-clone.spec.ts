@@ -28,6 +28,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
       currency: 'CNY',
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, token)
     const sourceId: number = created.project.id
@@ -48,7 +49,6 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
-        predictions: [],
         generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,
