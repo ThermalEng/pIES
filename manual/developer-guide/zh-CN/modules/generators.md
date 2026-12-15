@@ -70,7 +70,7 @@
 
 ### 求解加速结构元数据导出
 
-生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.1.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速)）。
+生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.1.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速官方内置-highs-质量控制)）。
 
 ### 生成阶段协作停止
 

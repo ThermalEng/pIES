@@ -70,7 +70,7 @@ VAT paid/credit and income profit/generated-loss splits first bound the complete
 
 ### Structural Metadata Export for Solver Acceleration
 
-Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.1.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration)).
+Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.1.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
 
 ### Cooperative Cancellation During Generation
 

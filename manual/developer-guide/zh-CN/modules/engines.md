@@ -26,7 +26,7 @@ ValidatedAssemblyArtifact + CalculationConfig（12 字段）
 
 ## 数据生成器容器阶段与单容器内部循环接口
 
-- **数据集 DAG 拓扑生成（`data_generator`）**：在「数据管理」整体异步重生成任务中，按项目数据集逻辑列引用的 Kahn 拓扑顺序依次为各 `data_generator` 准备只读 `/work/in`（`context.json`、`parameters.json` 与上游最新标准 CSV），校验 `/work/out/output.csv` 与 `output_contract` 静态声明一致后，在全图全部成功时单事务原子提交新 `DatasetVersion`；任务求解流水线不再包含运行期 `predictions[]` 阶段。
+- **数据集 DAG 拓扑生成阶段边界（`data_generator`）**：在「数据管理」整体异步重生成任务中，按项目数据集逻辑列引用的 Kahn 拓扑顺序（同层无依赖节点固定按 `dataset_id` 升序）依次准备各 `data_generator` 只读 `/work/in`（`context.json`、`parameters.json` 与上游最新标准 CSV；对于首次同批生成中引用前序生成器 $A$ 的下游 $B$，将 $A$ 刚通过校验的**批内暂存 CSV** 传入 $B$ 的 `/work/in/inputs/` 并标记 `"source_stage": "current_batch"`、`"dataset_version_id": null`，不提前向数据库写入可见版本）。`computation` 仅负责阶段输入准备与 `/work/out/output.csv` 按 `expected_output` 校验；若任一节点执行或校验失败，整批中止并丢弃暂存产物，数据库无任何可见半截版本；全图全部成功后，交由 `application` 在单一数据库短事务内按拓扑序原子创建全部 `DatasetVersion`（回填真实 `upstream_versions` 溯源快照），并自动将当前可编辑项目草稿的端口数据与电价引用推进至最新版本（若新版本列/量纲变化与原草稿绑定冲突，不阻断数据集发布，由装配校验提示改绑；历史项目版本与已冻结 `CalcSnapshot` 不受影响）。任务求解流水线不再包含运行期 `predictions[]` 阶段。
 - **单容器内部循环接口（`iteration`）**：凡含内部迭代寻优（如元启发式搜索、仿真优化或单求解器内部多轮恢复）的插件，统一在**单个临时计算容器内部**自闭环执行，并通过 `/work/out/iterations.jsonl` 专用通道逐轮追加收敛度量记录（`iteration`、`metric`、`value`、`unit: "1"`），严格受单容器总超时约束。
 
 ## 求解器内建结构加速（官方内置 HiGHS 质量控制）

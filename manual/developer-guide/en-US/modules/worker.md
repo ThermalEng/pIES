@@ -6,8 +6,8 @@
 
 ## Responsibilities and Boundaries
 
-- **Owns**: Pending task claiming and unique `TaskAttempt` ownership management; dispatching per-step network-disabled ephemeral computation containers via the `job_runner` proxy and propagating in-process cancellation/timeout signals; dataset DAG unified topological generation orchestration (running `data_generator` containers in deterministic Kahn topological order and atomically committing all new `DatasetVersion` records in one transaction upon full-DAG success) alongside calculation task stage orchestration (solver bundle generation → solving → minimal-subprocess result restoration & parallel post-solve evaluation / unified algorithm) and persisted stage checkpoints.
-- **Does not own**: Modifying project drafts or re-reading unfrozen configuration; executing solvers or importing user plugin code inside control-plane processes; assembling solver shell commands or interpreting device/assembly semantics; mounting the host Docker socket directly or bypassing short-transaction `application.worker` commands for persistence.
+- **Owns**: Pending task claiming and unique `TaskAttempt` ownership management; dispatching per-step network-disabled ephemeral computation containers via the `job_runner` proxy and propagating in-process cancellation/timeout signals; orchestrating dataset DAG unified topological generation via short-transaction `application.worker` commands (running `data_generator` containers in deterministic Kahn topological order and delegating single-transaction `DatasetVersion` publication and editable draft binding advancement to `application.worker` upon full-DAG success) alongside calculation task stage orchestration (solver bundle generation → solving → minimal-subprocess result restoration & parallel post-solve evaluation / unified algorithm) and persisted stage checkpoints.
+- **Does not own**: Directly mutating project drafts, re-reading unfrozen configuration, or accessing the database outside short-transaction `application.worker` commands; executing solvers or importing user plugin code inside control-plane processes; assembling solver shell commands or interpreting device/assembly semantics; mounting the host Docker socket directly.
 - **Unified computation container boundary**: Built-in and third-party computation steps share the `ies.algorithm-plugin@1.0.0` (`/work/in → /work/out`) contract and run inside independent network-disabled ephemeral containers via `job_runner`; control-plane processes never unpack or import user source code.
 
 ## Execution State Machine and Container Isolation
@@ -17,7 +17,7 @@ DB pending-task scan / in-process wake
   ↓ Claim task (assign unique TaskAttempt)
 backend single-process async scheduling control plane (in-process slots & stop signals; no Docker socket)
   │
-  ├─ [Dataset Generation Job] dataset_regeneration: launch ephemeral data_generator containers in Kahn topological order ──→ atomic single-transaction DatasetVersion commit & draft binding advance on full-DAG success
+  ├─ [Dataset Generation Job] dataset_regeneration: launch ephemeral data_generator containers in Kahn topological order (ascending dataset_id per layer) with in-batch staging ──→ application.worker single-transaction DatasetVersion commit & draft binding advance on full-DAG success
   └─ [Planning Solve Job] calculation:
        ├─ [Stage 1] generated: launch ephemeral generator container via job_runner ──→ commit generated checkpoint
        ├─ [Stage 2] execution: launch ephemeral solver container via job_runner ──→ commit execution checkpoint & clean tempdir

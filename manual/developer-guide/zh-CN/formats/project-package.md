@@ -72,8 +72,8 @@ version_configs/{NNNN}/*.yaml   # 各历史版本对应的独立财务与规划�
 ### 数据集、数据生成器配方闭包与价格对象引用完整性
 
 - 导出项目包前要求项目内无尚未生成（`0` 版本）或待重新生成的数据生成器数据集，确保导出的离线归档始终携带完整已物化的标准 CSV。
-- 当前草稿、历史版本与证据快照中，凡被设备节点 `predefined_interfaces` 或 `economics.energy_tariffs`（`time_series` 与 `monthly_daily`）引用的数据集版本与价格序列对象，**以及被已导出数据集的 `generator_recipe` 传递引用的上游数据集最新版本（含未被画布直接绑定的 `data_raw` 原始参考序列与中间生成器数据集）**，必须在 `files.datasets` 中完整携带对应元数据（`dataset.json` 保留可选 `generator_recipe`）与 CSV 文件（缺少任一被引用数据/价格文件、配方引用悬空或包含未引用孤立条目时均在上传校验边界明确拒绝，严禁静默跳过或保留悬空源库引用）。
-- 确认导入时在目标库按拓扑依赖顺序重建数据集、版本、对象存储记录与 `generator_recipe`，并将草稿、历史版本以及各 `generator_recipe.parameters` 中的源库 `dataset_id` / 版本与价格引用一对一重映射为目标库新身份。
+- 当前草稿、历史版本与证据快照中，凡被设备节点 `predefined_interfaces` 或 `economics.energy_tariffs`（`time_series` 与 `monthly_daily`）引用的数据集版本与价格序列对象，**以及被已导出数据集的 `generator_recipe` 传递引用的上游数据集最新版本（含未被画布直接绑定的 `data_raw` 原始参考序列与中间生成器数据集）**，必须在 `files.datasets` 中完整携带对应元数据（`dataset.json` 保留自描述的 `generator_recipe: {plugin_ref, parameters, seed, reference_paths, declared_output}`，使导入校验与重映射无需读取插件清单即可按 `reference_paths` 精确识别全部列引用路径，不与同形普通参数混淆）与 CSV 文件及版本溯源 `provenance.generator_generation`（缺少任一被引用数据/价格文件、配方引用悬空或包含未引用孤立条目时均在上传校验边界明确拒绝，严禁静默跳过或保留悬空源库引用）。
+- 确认导入时在目标库按拓扑依赖顺序重建数据集、版本、对象存储记录与 `generator_recipe`，并将草稿、历史版本、`generator_recipe.parameters`（按 `reference_paths`）以及各已物化版本 `provenance.generator_generation` 中的 `{parameters（按同一 reference_paths 重写 dataset_id）, upstream_versions（键重映射为目标 dataset_id、值重映射为目标 dataset_version_id）}` 一对一重映射为目标库新身份，确保导入后纯函数直接判定为已同步，无需重新生成即可直接查看曲线或求解。
 
 ### 当前计算配置与生态插件依赖（零全局设备库与数据生成器运行锁）
 

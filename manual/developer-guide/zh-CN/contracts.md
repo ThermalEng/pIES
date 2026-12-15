@@ -108,7 +108,7 @@
 任务结果查询（`GET /projects/{id}/tasks/{task_id}/result`）直接投影同一冻结证据：
 
 - `solver_summary`：包含 `termination_reason`、`math_status`、`has_feasible_solution`、`objective_value`、`objective_unit`、`best_bound` 与 `relative_gap`。
-- `financial_evaluation`：存在可行解且已评价时按[封存评价块](modules/finance.md#封存评价块-financial_evaluation)结构返回，否则为 `null` 并通过 `financial_absence` 明确说明原因（`outcome_not_normal` / `solution_not_requested` / `missing_unknown`）。
+- `financial_evaluation`：存在可行解且已评价时按[封存评价块](modules/finance.md#封存评价块-financial_evaluation-与评价视角perspective)结构返回，否则为 `null` 并通过 `financial_absence` 明确说明原因（`outcome_not_normal` / `solution_not_requested` / `missing_unknown`）。
 
 ### 评价范围与冻结基准
 

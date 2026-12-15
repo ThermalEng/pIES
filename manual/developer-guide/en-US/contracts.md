@@ -108,7 +108,7 @@ The server records `confirmed_by`, `confirmed_at`, and submission channel proven
 Task result queries (`GET /projects/{id}/tasks/{task_id}/result`) project the same sealed evidence directly:
 
 - `solver_summary`: Includes `termination_reason`, `math_status`, `has_feasible_solution`, `objective_value`, `objective_unit`, `best_bound`, and `relative_gap`.
-- `financial_evaluation`: Returns the [sealed evaluation block](modules/finance.md#sealed-evaluation-block-financial_evaluation) when a feasible solution exists and was evaluated; otherwise `null` alongside `financial_absence` (`outcome_not_normal` / `solution_not_requested` / `missing_unknown`).
+- `financial_evaluation`: Returns the [sealed evaluation block](modules/finance.md#sealed-evaluation-block-financial_evaluation-and-perspective-perspective) when a feasible solution exists and was evaluated; otherwise `null` alongside `financial_absence` (`outcome_not_normal` / `solution_not_requested` / `missing_unknown`).
 
 ### Evaluation Scope and Frozen Baseline
 

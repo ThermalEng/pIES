@@ -6,8 +6,8 @@
 
 ## 职责与边界
 
-- **拥有**：待排队任务领取与唯一 `TaskAttempt` 所有权管理；按环节向容器代理 `job_runner` 下发断网临时计算容器启停指令并传递进程内取消/超时信号；数据集 DAG 整体拓扑生成编排（按确定性 Kahn 拓扑序依次执行 `data_generator` 容器并在全图成功后单事务原子落盘 `DatasetVersion`）以及计算任务各阶段编排（求解包生成 → 求解 → 极简子进程结果还原与并联后置评价 / 一体化算法）与已持久化阶段检查点。
-- **不拥有**：修改项目草稿或回读未冻结配置；在控制面进程内直接执行求解或加载用户插件源码；拼接求解器 Shell 命令或解释装配设备语义；直接持有宿主机 Docker Socket 或绕过 `application.worker` 短事务命令操作数据库连接。
+- **拥有**：待排队任务领取与唯一 `TaskAttempt` 所有权管理；按环节向容器代理 `job_runner` 下发断网临时计算容器启停指令并传递进程内取消/超时信号；调用 `application.worker` 短事务命令编排数据集 DAG 整体拓扑生成（按确定性 Kahn 拓扑序依次调度 `data_generator` 容器并在全图成功后由 `application.worker` 单事务原子提交 `DatasetVersion` 与推进可编辑草稿绑定）以及计算任务各阶段编排（求解包生成 → 求解 → 极简子进程结果还原与并联后置评价 / 一体化算法）与已持久化阶段检查点。
+- **不拥有**：直接修改项目草稿、回读未冻结配置或绕过 `application.worker` 短事务命令操作数据库；在控制面进程内直接执行求解或加载用户插件源码；拼接求解器 Shell 命令或解释装配设备语义；直接持有宿主机 Docker Socket。
 - **统一计算容器边界**：内置与第三方计算环节统一按 `ies.algorithm-plugin@1.0.0`（`/work/in → /work/out`）契约通过 `job_runner` 拉起独立断网临时容器执行，控制面自身永不解压或 `import` 用户源码。
 
 ## 执行状态机与容器隔离
@@ -17,7 +17,7 @@
   ↓ 领取任务（分配唯一 TaskAttempt）
 backend 单进程异步调度控制面（进程内槽位与停止信号；不持有 Docker Socket）
   │
-  ├─ [数据生成作业] dataset_regeneration：按 Kahn 拓扑序依次拉起 data_generator 临时容器 ──→ 全图成功后单事务发布 DatasetVersion 与推进草稿引用
+  ├─ [数据生成作业] dataset_regeneration：按 Kahn 拓扑序（同层按 dataset_id 升序）依次拉起 data_generator 临时容器与批内暂存交接 ──→ 全图成功后由 application.worker 单事务发布 DatasetVersion 与推进草稿引用
   └─ [规划求解作业] calculation：
        ├─ [阶段 1] generated：经 job_runner 拉起 generator 临时容器 ──→ 提交 generated 检查点
        ├─ [阶段 2] execution：经 job_runner 拉起 solver 临时容器 ──→ 提交 execution 检查点后清理临时区

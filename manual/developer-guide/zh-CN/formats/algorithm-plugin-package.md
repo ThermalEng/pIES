@@ -15,7 +15,7 @@
 
 | `kind` | `/work/in` 框架组装的只读输入 | `/work/out` 插件自身唯一产物 | 组合与契约标识（`consumes` / `produces`） |
 |---|---|---|---|
-| `data_generator` | `context.json`（含项目基线 `resolution`/`start_year`/`operation_years`/总步数、`expected_output` 与 `resolved_references`）、`parameters.json` 及所引用的上游标准 CSV（`/work/in/inputs/*.csv`） | `/work/out/output.csv`（标准 `ies.device-data` 单列/多列 CSV 或 `ies.price-series` CSV） | 消费 `ies.data-generator-input@1.0.0`，产出 `ies.device-data@1.0.0` 或 `ies.price-series@1.0.0`；归属「数据管理」按项目数据集依赖 DAG 整体拓扑执行，退出后复用权威 CSV 解析器校验并原子落盘为不可变 `DatasetVersion` |
+| `data_generator` | `context.json`（含项目基线 `resolution`/`start_year`/`operation_years`/总步数、`expected_output` 与 `resolved_references`）、`parameters.json` 及所引用的上游标准 CSV（`/work/in/inputs/*.csv`） | `/work/out/output.csv`（标准 `ies.device-data` 单列/多列 CSV 或 `ies.price-series` CSV） | 消费 `ies.data-generator-input@1.0.0`，产出 `ies.device-data@1.0.0` 或 `ies.price-series@1.0.0`；归属「数据管理」按项目数据集依赖 DAG 整体拓扑执行，退出后按 `expected_output.schema` 分支经权威 CSV 解析器校验并由 `application` 单事务原子落盘为不可变 `DatasetVersion` |
 | `generator` | 冻结规范装配、完整物化序列、冻结财务/评价上下文与 `options.generator` | 求解模型文件（如 `problem.mps`）与通用公开映射表 `variable_map`（声明 0-based 列位置、目标变量身份与线性单位换算关系） | **求解包生成器**：消费 `ies.stage-input@1.0.0`，产出公开求解包契约（如 `ies.solver-bundle.mps@1.0.0`），执行唯一业务单位到求解内部单位的正向转换 |
 | `solver` | `generator` 产出的求解模型文件与 `options.solver`（无需传入财务或装配文件） | 求解器无关标准原变量解（`primal_solution.json`：统一状态枚举、目标值、严格按输入模型 **0-based 原始列序**排列的列值序列与回执元数据），**禁止输出内部重排后的列序，不搬运 `variable_map` 或财务文件** | 消费匹配 `generator` 契约并产出 `ies.primal-solution@1.0.0`；退出后由 `backend` 极简子进程结合 `variable_map` 忠实还原为标准工程解（不替第三方求解器重验算），通吃任意兼容 `generator × solver` 组合 |
 | `algorithm` | 冻结规范装配、完整物化序列/价格、冻结财务/评价上下文与 `options.algorithm` | 业务单位标准工程解（`solution.json`：`ies.engineering-solution@1.0.0`） | 严格等价替代 `generator + solver`；产出与分步模式还原后**完全同构的标准工程解**（两种模式均支持 `evaluators: []`） |
@@ -33,9 +33,24 @@
 2. **输入数据列引用 `data_reference`**：
    - 在 `parameters_schema` 的属性（或数组 `items`）中标注 `data_reference: {kind: "dataset_column", unit_compatible_with?: "<纯单位串>", allowed_modes?: ["data_raw" | "data_repeat" | "data_full" | "price_series"]}`；
    - 运行时参数值固定为逻辑列引用对象 `{"dataset_id": <正整数>, "column": "<列名>"}`（价格序列列名固定为 `"price"`），不绑定具体历史 `version_no`；省略 `unit_compatible_with` 时接受任意物理量纲列，指定时由平台量纲引擎校验量纲兼容。
-3. **容器输入 `context.json`（`ies.data-generator-input@1.0.0`）与输出核对**：
-   - `backend` 向 `/work/in/context.json` 写入 `dataset_id`（供写入 CSV `# dataset_id`）、`project_baseline`（`{resolution, start_year, operation_years, scenario_mode, step_duration_hours, horizon_point_count}`）、`expected_output`（本次配方静态推导出的 `{schema, source_mode, columns}`）以及 `resolved_references`（每项指向上游本次实际使用的 `dataset_version_id`、单位、行数与 `/work/in/inputs/<slot>.csv` 只读路径）；
-   - 容器退出后，`backend` 校验 `/work/out/output.csv` 既须通过标准 `ies.device-data` / `ies.price-series` 语法与连续 `step` 校验（`data_full` 行数严格等于 `horizon_point_count`），其实际 `schema`、`resolution`、`source_mode`、列名集合及各列单位亦须与 `expected_output` 完全一致，违者整批拓扑生成失败回滚。
+3. **容器输入 `context.json`（`ies.data-generator-input@1.0.0`）与按 Schema 分支的输出核对**：
+   - `backend` 向 `/work/in/context.json` 写入 `dataset_id`（用于 `ies.device-data` 的 `# dataset_id`）、`project_baseline`（`{resolution, start_year, operation_years, scenario_mode, step_duration_hours, horizon_point_count}`）、`expected_output`（本次配方静态推导出的 `{schema, resolution, source_mode, columns}`，其中 `resolution` 固定等于 `project_baseline.resolution`）以及 `resolved_references`（每项指向上游本次实际消费来源：引用既有已发布版本时提供整数 `dataset_version_id` 与 `"source_stage": "persisted"`，引用**本批拓扑中前序节点刚产出的暂存产物**时 `"source_stage": "current_batch"` 且 `"dataset_version_id": null`，并附带单位、行数与 `/work/in/inputs/<slot>.csv` 只读路径）；
+   - 容器退出后，`backend` 按 `expected_output.schema` 严格分支校验 `/work/out/output.csv`，任一不符即整批拓扑生成中止回滚：
+     - **`ies.device-data`**：经[设备数据 CSV](device-data-csv.md) 权威解析器校验，要求 `# dataset_id` 等于 `context.dataset_id`、`# resolution` 等于 `expected_output.resolution`、`# source_mode` 等于 `expected_output.source_mode`，且表头列与 `# unit.<col>` 严格匹配 `expected_output.columns`（`data_full` 行数严格等于 `horizon_point_count`，`data_repeat` 为完整日/周/年，`data_raw` 至少 1 行）；
+     - **`ies.price-series`**：经[价格序列 CSV](price-series-csv.md) 权威解析器校验，文件元数据仅允许 `# schema: ies.price-series`、`# schema_version: 1.0.0`、`# resolution`（等于 `expected_output.resolution`）与 `# unit`（等于 `expected_output.columns[0].unit`）以及表头 `step,price`（**不要求也不得写入 `# dataset_id` 或 `# source_mode`**）；序列行数按配方声明的 `expected_output.source_mode` 核对（`data_repeat` 须为完整单日/单周/365 天平年或日内单日，`data_full` 须严格等于 `horizon_point_count`）。
+
+```csv
+# 价格序列生成器 /work/out/output.csv 示例（对应 expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]}）
+# schema: ies.price-series
+# schema_version: 1.0.0
+# resolution: 1h
+# unit: CNY/kWh
+step,price
+0,0.3200
+1,0.3200
+...
+23,0.3200
+```
 
 ### 标准工程解（`ies.engineering-solution@1.0.0`）、无解豁免与并联评价发布规则
 
