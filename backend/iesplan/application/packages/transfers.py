@@ -274,11 +274,14 @@ def _expand_dataset_version_closure(
                 if isinstance(up_vers, Mapping):
                     for raw_up_vid in up_vers.values():
                         _enqueue_vid(int(raw_up_vid))
-        # 2) 当前生成器配方上游最新版本闭包
+        # 2) 当前生成器最新物化版本及其配方上游最新版本闭包
         if ver.dataset_id not in expanded_recipe_datasets:
             expanded_recipe_datasets.add(ver.dataset_id)
             ds = dataset_domain.get_dataset(db, ver.dataset_id)
             if ds is not None and ds.project_id == project_id and ds.generator_recipe is not None:
+                ds_latest = dataset_domain.get_latest_version(db, ds.id)
+                if ds_latest is not None:
+                    _enqueue_vid(ds_latest.id)
                 for up_ds_id in dataset_domain.referenced_dataset_ids_from_recipe(ds.generator_recipe):
                     up_latest = dataset_domain.get_latest_version(db, up_ds_id)
                     if up_latest is not None:
@@ -1426,6 +1429,10 @@ def _check_version_dependencies(
             expanded_ds.add(ds_id_raw)
             recipe = recipes_by_ds.get(ds_id_raw)
             if recipe is not None:
+                ds_latest_vid = latest_vid_by_ds.get(ds_id_raw)
+                if ds_latest_vid is not None and ds_latest_vid not in reachable_vids:
+                    reachable_vids.add(ds_latest_vid)
+                    closure_queue.append(ds_latest_vid)
                 for up_ds_id in dataset_domain.referenced_dataset_ids_from_recipe(recipe):
                     up_latest_vid = latest_vid_by_ds.get(up_ds_id)
                     if up_latest_vid is None:

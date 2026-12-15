@@ -14,7 +14,7 @@ import copy
 import json
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -143,6 +143,7 @@ class StagedGeneratedDataset:
     seed: int | None
     reference_paths: tuple[str, ...]
     resources: dict[str, Any]
+    declared_output: dict[str, Any] = field(default_factory=dict)
 
 
 def _validation_error(field: str, detail: str, **params: Any) -> DataValidationError:
@@ -675,6 +676,7 @@ def run_dataset_regeneration_node(
                 seed=node.seed,
                 reference_paths=node.reference_paths,
                 resources=dict(stage_result.resources or {}),
+                declared_output=copy.deepcopy(dict(node.expected_output)),
             )
         )
         return True
@@ -906,6 +908,19 @@ def commit_regeneration_batch(
                 ref_entity_type="dataset_files",
                 purpose="数据生成器版本数据本体",
             )
+            if (
+                item.declared_output
+                and isinstance(ds.generator_recipe, Mapping)
+                and ds.generator_recipe.get("declared_output") != item.declared_output
+            ):
+                dataset_domain.update_dataset_recipe(
+                    db,
+                    ds_id,
+                    {
+                        **dict(ds.generator_recipe),
+                        "declared_output": copy.deepcopy(item.declared_output),
+                    },
+                )
             new_version_ids[ds_id] = version.id
 
         # 同事务推进活跃草稿绑定（历史 ProjectVersion / CalcSnapshot 保持不可变）
