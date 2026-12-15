@@ -36,7 +36,7 @@
 
 ## 当前 `1.10.0` 边界与限制
 
-- `1.10.0` 在 `1.9.0` 自包含设备原型（`ADR-0020`）基础上完成数据生成器与数据集 DAG 重构（`ADR-0021`）：将运营年限上移至项目创建期四字段基线（`resolution` / `start_year` / `operation_years` / `scenario_mode`），退役运行期 `predictor` / `predictions[]` / `data_predict` 与硬编码内置样例入口，以独立的 `data_generator` 插件家族（官方 4 款：`ies.data_generator.sample_load@1.0.0`、`ies.data_generator.tou_tariff@1.0.0`、`ies.data_generator.naive@1.0.0`、`ies.data_generator.seasonal_joint@1.0.0`）、数据集静态 DAG 依赖、异步整体拓扑重新生成与原子版本发布统一承载数据合成与外推；项目包与项目克隆支持两类传递上游闭包与身份重映射，导入项目包无需预装 `data_generator` 插件即可直接求解与浏览；
+- `1.10.0` 在 `1.9.0` 自包含设备原型（`ADR-0020`）基础上完成数据生成器与数据集 DAG 重构（`ADR-0021`）：将运营年限上移至项目创建期四字段基线（`resolution` / `start_year` / `operation_years` / `scenario_mode`），退役运行期 `predictor` / `predictions[]` / `data_predict` 与硬编码内置样例入口，以独立的 `data_generator` 插件家族（官方 5 款：`ies.data_generator.sample_load@1.0.0`、`ies.data_generator.tou_tariff@1.0.0`、`ies.data_generator.naive@1.0.0`、`ies.data_generator.seasonal_joint@1.0.0`、`ies.data_generator.resample@1.0.0`）、数据集静态 DAG 依赖、异步整体拓扑重新生成与原子版本发布统一承载数据合成与外推；项目包与项目克隆支持两类传递上游闭包与身份重映射，导入项目包无需预装 `data_generator` 插件即可直接求解与浏览；
 - 生态制品遵循 **Plan B 单活动版本策略**：不支持同 ID 多版本并行安装、切换或对历史任务按版本号钉死；`2.0.0` 正式发布前自有契约遵循单一当前契约原则（升级 `1.9.0` 时迁移 `v1_9_0_self_contained_prototypes` 清理遗留草稿及废弃项目模型/模板表，已封存的历史结果证据 `Evidence` 保持只读原貌、绝不重写）；
 - 外部导入校验严格按三分边界处理（市场下载强验 `sha256`，带摘要离线包核验所给 `sha256`，裸离线包仅校验归档与契约），入库后内部不存储或重复计算 `sha256`；
 - 专业结果评价（财务、可靠性、敏感性、碳排与多方案比选等）统一经开放 `evaluator` 插件或外部 MCP / API 扩展，平台核心不内置四维评估引擎；项目包导入暂不提供待处理提案管理列表；

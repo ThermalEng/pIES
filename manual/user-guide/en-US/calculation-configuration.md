@@ -62,7 +62,7 @@ The top of **Calc Config** provides a segmented toggle between **Form editor** a
 
 The official `1.10.0` plugins installed offline on first cold start include:
 
-- **Data generators (`data_generator`, used in Data Management)**: `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, and `ies.data_generator.seasonal_joint@1.0.0`;
+- **Data generators (`data_generator`, used in Data Management)**: `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, `ies.data_generator.seasonal_joint@1.0.0`, and `ies.data_generator.resample@1.0.0`;
 - **Solve & evaluation stage plugins (used in Calc Config)**:
   - `ies.generator.highs_milp@1.3.1` (MILP bundle generator consuming self-contained project device nodes and frozen dataset versions, supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
   - `ies.solver.highs@1.16.1` (HiGHS mathematical solver);

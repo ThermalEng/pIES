@@ -4,7 +4,7 @@ Open **Data Management** in the workspace to download device-data or price-serie
 
 ## Insert Data Generators and Regenerate All
 
-1. Click **Insert Data Generator**, enter a dataset name, and choose an enabled `data_generator` plugin (the official suite provides `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, and `ies.data_generator.seasonal_joint@1.0.0`).
+1. Click **Insert Data Generator**, enter a dataset name, and choose an enabled `data_generator` plugin (the official suite provides `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, `ies.data_generator.seasonal_joint@1.0.0`, and cross-resolution resampler `ies.data_generator.resample@1.0.0`).
 2. Configure scalar parameters and upstream dataset column references (you can reference both uploaded source datasets and static declared output columns of not-yet-run upstream generators; self and downstream dependents are excluded to prevent cycles). Saving persists only the recipe without starting containers immediately.
 3. Whenever any generator is **Not generated** or **Stale**, click **Regenerate All** to launch an asynchronous whole-DAG topological regeneration task. All generators execute in isolated containers in topological order and publish new immutable versions atomically; if any node fails, previously published versions remain intact.
 4. Datasets referenced by downstream generator recipes cannot be deleted directly (`409 DATA-DAG-002`); update or remove downstream references first.

@@ -107,9 +107,10 @@ function decodeRefValue(encoded: string): { dataset_id: number | ''; column: str
 
 function formatRefOptionLabel(opt: SelectableColumnOption, zh: boolean): string {
   const unitPart = opt.unit ? ` [${opt.unit}]` : ''
+  const resPart = opt.resolution ? ` · ${opt.resolution}` : ''
   const modePart = opt.sourceMode ? ` · ${opt.sourceMode}` : ''
   const pendingPart = !opt.hasVersions ? (zh ? ' (待生成)' : ' (pending)') : ''
-  return `${opt.datasetName} (#${opt.datasetId}) · ${opt.column}${unitPart}${modePart}${pendingPart}`
+  return `${opt.datasetName} (#${opt.datasetId}) · ${opt.column}${unitPart}${resPart}${modePart}${pendingPart}`
 }
 
 function parseDatasetColumnRef(

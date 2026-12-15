@@ -565,6 +565,7 @@ export interface GeneratorDeclaredColumn {
 
 export interface GeneratorDeclaredOutput {
   schema: 'ies.device-data' | 'ies.price-series' | string
+  resolution?: string | null
   source_mode: DatasetSourceMode | string
   columns: GeneratorDeclaredColumn[]
 }
