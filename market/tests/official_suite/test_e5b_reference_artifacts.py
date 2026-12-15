@@ -893,7 +893,7 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     assert metrics_by_id["total_grid_import_kwh"] == pytest.approx(10.0 * n)
 
 
-@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint"])
+@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint", "resample"])
 def test_official_data_generator(tmp_path, slug):
     from pies_market._contracts import validate_stage_outputs
     from pies_market.official_suite import assemble_official_plugin
@@ -937,3 +937,55 @@ def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_sour
     with pytest.raises(StageIOError, match="ValueError: Resolution mismatch.*1h.*15min"):
         run_plugin(manifest_path=plugin / "plugin.yaml", work_in=work_in, work_out=out)
     assert not (out / "output.csv").exists()
+
+
+@pytest.mark.parametrize(("method", "source", "target", "values", "expected"), [
+    ("linear", "1h", "15min", [4, 12] * 12, [4, 6, 8, 10, 12, 10, 8, 6] * 12),
+    ("split_equal", "1h", "15min", [5, 11] * 12, ([1.25] * 4 + [2.75] * 4) * 12),
+    ("mean", "15min", "1h", [2, 9, 1, 4, 3, 8, 5, 6] * 12, [4, 5.5] * 12),
+    ("sum", "15min", "1h", [2, 9, 1, 4, 3, 8, 5, 6] * 12, [16, 22] * 12),
+    ("max", "15min", "1h", [2, 9, 1, 4, 3, 8, 5, 6] * 12, [9, 8] * 12),
+    ("min", "15min", "1h", [2, 9, 1, 4, 3, 8, 5, 6] * 12, [1, 3] * 12),
+    ("sum", "30min", "30min", [2, 9, 1, 4] * 12, [2, 9, 1, 4] * 12),
+    ("mean", "15min", "1h", [1, 2, 3, 4, 5], None),
+])
+def test_resample_series(tmp_path, method, source, target, values, expected):
+    plugin = _repo_root() / "market/artifacts/ies/ies.data_generator.resample/1.0.0/plugin"
+    work_in = tmp_path / "in"
+    shutil.copytree(plugin / "tests/minimal/in", work_in)
+    context_path = work_in / "context.json"
+    context = json.loads(context_path.read_text())
+    hours = {"1h": 1, "30min": 0.5, "15min": 0.25}[target]
+    context["project_baseline"].update(resolution=target, step_duration_hours=hours,
+                                       horizon_point_count=int(8760 / hours))
+    context["expected_output"]["resolution"] = target
+    ref = context["resolved_references"][0]
+    mode = "data_raw" if expected is None else "data_repeat"
+    unit = "kWh" if method in ("sum", "split_equal") else "kW"
+    ref.update(resolution=source, row_count=len(values), source_mode=mode, unit=unit)
+    context["expected_output"]["columns"][0]["unit"] = unit
+    context_path.write_text(json.dumps(context))
+    csv_path = work_in / "inputs/ref_0.csv"
+    header = csv_path.read_text().splitlines()[:7]
+    header[3:6] = [f"# source_mode: {mode}", f"# resolution: {source}", f"# unit.electricity_demand: {unit}"]
+    csv_path.write_text("\n".join(header) + "\n" + "".join(f"{i},{v}\n" for i, v in enumerate(values)))
+    params_path = work_in / "parameters.json"
+    params = json.loads(params_path.read_text())
+    key = "upsample_method" if method in ("linear", "split_equal") else "downsample_method"
+    params[key] = method
+    params_path.write_text(json.dumps(params))
+    out = tmp_path / "out"
+    output = out / "output.csv"
+    if expected is None:
+        with pytest.raises(StageIOError, match="ValueError: Downsampling.*positive multiple of 4"):
+            run_plugin(manifest_path=plugin / "plugin.yaml", work_in=work_in, work_out=out)
+        assert not output.exists()
+        return
+    run_plugin(manifest_path=plugin / "plugin.yaml", work_in=work_in, work_out=out)
+    lines = output.read_text().splitlines()
+    assert f"# resolution: {target}" in lines
+    assert f"# unit.electricity_demand: {unit}" in lines
+    actual = [float(line.split(",")[1]) for line in lines[7:]]
+    assert actual == expected
+    if method == "split_equal":
+        assert [sum(actual[i:i+4]) for i in range(0, len(actual), 4)] == values
