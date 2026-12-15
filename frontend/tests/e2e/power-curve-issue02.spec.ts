@@ -30,7 +30,7 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   await createEngineer(api.request, username, password)
   const token = await loginToken(api.request, username, password)
   const created = await requestJson(api.request, 'POST', '/api/projects', {
-    name: projectName, baseline_resolution: '1h', baseline_start_year: 2026,
+    name: projectName, baseline_resolution: '1h', baseline_start_year: 2026, baseline_operation_years: 1,
     baseline_scenario_mode: 'single',
   }, token)
   const projectId = created.project.id as number

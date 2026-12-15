@@ -483,7 +483,7 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
 
 
 def test_release_versions_match_backend_and_runner() -> None:
-    assert iesplan.__version__ in ("1.8.0", "1.9.0")
+    assert iesplan.__version__ == "1.10.0"
     _ensure_repo_module_path("job_runner")
     from pies_job_runner.app import create_app as create_jr_app
 

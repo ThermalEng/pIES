@@ -24,7 +24,7 @@ test('从任务中心提交并取消排队任务', async ({ browser }) => {
   const submit = page.getByRole('dialog')
   await submit.locator('#task-type').selectOption('optimization')
   await submit.locator('#task-construction-period').fill('0')
-  await submit.locator('#task-operation-years').fill('1')
+  await expect(submit.locator('#task-operation-years')).toHaveValue('1')
   await submit.locator('#task-discount-rate').fill('0.08')
   await submit.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
 

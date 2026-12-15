@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 // S3-A 规划解读取/参数预览与历史来源接线验收。
 //
 // 场景: 真实 HiGHS 优化求解, 同类型不同实例(hp1/hp2, 均为 heat_pump)
@@ -49,7 +50,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     })
     await patchDeviceNode(apiCtx.request, pid, token, 'load1', {
       propertyValues: { peak_power_kw: 2500 },
-      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', dataset_version_id: sampleVid } },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: sampleVid } },
       commandId: 's3a-load1-sample',
     })
     const put2Rev = await cloneAndConfigureDevices(
@@ -149,7 +150,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
     await page.locator('#task-type').selectOption('optimization')
     await page.locator('#task-construction-period').fill('0')
-    await page.locator('#task-operation-years').fill('1')
+    await expect(page.locator('#task-operation-years')).toHaveValue('1')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
     const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -242,7 +243,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     const dsList = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets`, undefined, token2)
     const dsEntry = dsList.datasets.find((d: { dataset: { name: string } }) => d.dataset.name === 'e2e-sample')
     const dsid: number = dsEntry.dataset.id
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/datasets/${dsid}/sample?resolution=1h`, {}, token2)
+    await uploadLoad(apiCtx.request, `/api/projects/${pid}/datasets/${dsid}`, token2)
 
     const result2 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/tasks/${taskId}/result`, undefined, token2)
     expect(result2.result.planning_solution.refs.calc_snapshot_id).toBe(ps.refs.calc_snapshot_id)

@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 // 1.8.0 E2E 共享脚手架: 项目/地区财税画像/模型(设备内聚 economics)/冻结/配置走公开 API,
 // 评价确认/提交/结果查看走 UI。不注入前端状态, 不 mock 求解。
 
@@ -10,6 +11,7 @@ import { financeProfile } from './setup/finance'
 export type ScaffoldScenario = 'heat_pump' | 'pv_export'
 
 export interface ScaffoldOptions {
+  operationYears?: number
   /** 计算配置 outputs(默认 ['solution'])。 */
   outputs?: string[]
   /** planning.constraints 附加项(默认 {})。 */
@@ -320,6 +322,7 @@ export async function scaffoldProject(
     name: projectName,
     baseline_resolution: '1h',
     baseline_start_year: 2025,
+    baseline_operation_years: opts.operationYears ?? 1,
     baseline_scenario_mode: 'single',
   }, token)
   const pid: number = created.project?.id ?? created.id
@@ -375,9 +378,7 @@ export async function scaffoldProject(
     name: 'e2e-sample',
   }, token)
   const dsid: number = ds.dataset?.id ?? ds.id
-  await requestJson(
-    api, 'POST', `/api/projects/${pid}/datasets/${dsid}/sample?resolution=1h`, {}, token,
-  )
+  await uploadLoad(api, `/api/projects/${pid}/datasets/${dsid}`, token)
   await requestJson(api, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
     assumptions: {},
   }, token)
@@ -387,7 +388,6 @@ export async function scaffoldProject(
       schema: 'ies.calculation-config',
       schema_version: '1.0.0',
       mode: 'planning',
-      predictions: [],
       generator: OFFICIAL_GENERATOR,
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,

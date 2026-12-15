@@ -18,6 +18,7 @@ test('calculation settings survive save and browser reload @basic', async ({ bro
   await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
   await page.getByLabel(/名称|Name/i).fill(name)
   await page.locator('#pp-create-start-year').fill('2026')
+  await page.locator('#pp-create-operation-years').fill('2')
   await page.getByRole('button', { name: /确认|Confirm/i }).click()
   await page.getByText(name, { exact: true }).click()
   await expect(page).toHaveURL(/\/projects\/\d+\/tasks$/)
@@ -37,7 +38,11 @@ test('calculation settings survive save and browser reload @basic', async ({ bro
   const saved = page.waitForResponse(r => r.request().method() === 'PUT' &&
     new URL(r.url()).pathname === `/api/projects/${projectId}/config`)
   await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
-  expect((await saved).ok()).toBe(true)
+  const response = await saved
+  expect(response.ok()).toBe(true)
+  const config = response.request().postDataJSON().calculation_config
+  expect(Object.keys(config)).toHaveLength(12)
+  expect(config).not.toHaveProperty('predictions')
   await page.reload()
   await expect(page.locator('#calc-mode')).toHaveValue('planning')
   await expect(page.locator('#calc-catalog-generator')).toHaveValue(OFFICIAL_GENERATOR)

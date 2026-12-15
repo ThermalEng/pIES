@@ -38,6 +38,10 @@ test.describe('空值门禁(非画布 GUI)', () => {
 
     // 填入合法起始年后可创建
     await dialog.locator('#pp-create-start-year').fill('2026')
+    await expect(dialog.locator('#pp-create-operation-years')).toHaveValue('')
+    await dialog.getByRole('button', { name: /确认|Confirm|OK/i }).click()
+    await expect(dialog.getByText(/请输入正整数运营年限/)).toBeVisible()
+    await dialog.locator('#pp-create-operation-years').fill('2')
     await dialog.getByRole('button', { name: /确认|Confirm|OK/i }).click()
     await expect(page.getByText('项目创建成功')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText(projectName).first()).toBeVisible({ timeout: 10_000 })
@@ -58,6 +62,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userTok)
     const projectId = createdProj.project?.id ?? createdProj.id
@@ -89,14 +94,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await expect(page).toHaveURL(/\/projects\/\d+\/tasks$/)
     await expect(page.getByRole('button', { name: /提交任务|Submit task/i }).first()).toBeVisible()
 
-    // 数据: 生成样例(设备常量需求已就绪, 无需手工绑定到项目)
-    await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
-    await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
-    await page.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
-    await expect(page.getByText(/已通过校验|Validation passed|Good quality/i).first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
-    await expect(page.getByText(/样例|sample/i).first()).toBeVisible({ timeout: 10_000 })
-
     // 配置: 填写全部必填字段并保存(精度由用户明确选择, 无预填默认值)
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()
     await expect(page).toHaveURL(/\/config$/)
@@ -114,13 +111,14 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.locator('#task-construction-period')).toHaveValue('')
-    await expect(dialog.locator('#task-operation-years')).toHaveValue('')
+    await expect(dialog.locator('#task-operation-years')).toHaveValue('1')
+    await expect(dialog.locator("#task-operation-years")).not.toBeEditable()
     await expect(dialog.locator('#task-discount-rate')).toHaveValue('')
     await dialog.getByRole('button', { name: /^提交任务$|^Submit task$/i }).click()
     // 评价非法提示出现, 对话框保持打开, 未产生任务
     await expect(dialog.getByRole('alert').filter({ hasText: /0\.\.1/ }).last()).toBeVisible({ timeout: 10_000 })
     await expect(dialog).toBeVisible()
-    for (const label of [/建设期\(/, /运营年限/, /折现率/, /建设付款比例/]) {
+    for (const label of [/建设期\(/, /折现率/, /建设付款比例/]) {
       const field = dialog.getByLabel(label)
       await expect(field).toHaveValue('')
       await expect(field).toHaveAttribute('aria-invalid', 'true')
@@ -130,12 +128,8 @@ test.describe('空值门禁(非画布 GUI)', () => {
 
     // 折现率留空(0 被静默接受的回归点): 只填年限仍被拒绝
     await dialog.locator('#task-construction-period').fill('0')
-    await dialog.locator('#task-operation-years').fill('1')
     // E depends only on valid K/N, even before the remaining fields are filled.
     await expect(dialog.getByText(/E=K\+N.*[:：]\s*1$/)).toBeVisible()
-    await dialog.locator('#task-operation-years').fill('0')
-    await expect(dialog.getByText(/E=K\+N.*[:：]\s*—$/)).toBeVisible()
-    await dialog.locator('#task-operation-years').fill('1')
     await dialog.getByRole('button', { name: /^提交任务$|^Submit task$/i }).click()
     await expect(dialog.getByRole('alert').filter({ hasText: /0\.\.1/ }).last()).toBeVisible({ timeout: 10_000 })
     expect(taskPosts).toHaveLength(0)
@@ -201,13 +195,13 @@ test.describe('空值门禁(非画布 GUI)', () => {
     expect(submitResponse.status()).toBe(201)
     await expect(page.locator('.ies-table__row').first()).toBeVisible({ timeout: 15_000 })
 
-    // K=1/N=2/E=3 二次提交: 付款 0.6/0.4。
+    // K=1/N=1/E=2 二次提交: 付款 0.6/0.4。
     // 幂等键不得含原始 JSON(引号/空格/超长 → 后端 422), 必须合法且 201;
     // 不同评价输入签名必须与上一次不同(对话框重开换新随机段)。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog2 = page.getByRole('dialog')
     await dialog2.locator('#task-construction-period').fill('1')
-    await dialog2.locator('#task-operation-years').fill('2')
+    await expect(dialog2.locator('#task-operation-years')).toHaveValue('1')
     await dialog2.locator('#task-discount-rate').fill('0.08')
     await dialog2.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     const [submitResponse2] = await Promise.all([
@@ -218,9 +212,9 @@ test.describe('空值门禁(非画布 GUI)', () => {
     ])
     const submitBody2 = submitResponse2.request().postDataJSON() as Record<string, unknown>
     expect(submitBody2.evaluation).toEqual({
-      evaluation_years: 3,
+      evaluation_years: 2,
       construction_period: 1,
-      operation_years: 2,
+      operation_years: 1,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
     })
@@ -229,14 +223,14 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await expect(page.locator('.ies-table__row').nth(1)).toBeVisible({ timeout: 15_000 })
 
     // 数值写法边界('+1'/合法长小数): 接受口径与展示 E 同源, 发出的键仍
-    // 合法且不超 128。展示 E 应为 3(此前正则会显示 '—' 却接受提交)。
+    // 合法且不超 128。展示 E 应为 2(此前正则会显示 '—' 却接受提交)。
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog3 = page.getByRole('dialog')
     await dialog3.locator('#task-construction-period').fill('+1')
-    await dialog3.locator('#task-operation-years').fill('2')
+    await expect(dialog3.locator('#task-operation-years')).toHaveValue('1')
     await dialog3.locator('#task-discount-rate').fill('0.08000000000000000000000001')
     await dialog3.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
-    await expect(dialog3.getByText(/评价年限 E=K\+N.*：3/)).toBeVisible({ timeout: 10_000 })
+    await expect(dialog3.getByText(/评价年限 E=K\+N.*：2/)).toBeVisible({ timeout: 10_000 })
     const [submitResponse3] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
@@ -245,9 +239,9 @@ test.describe('空值门禁(非画布 GUI)', () => {
     ])
     const submitBody3 = submitResponse3.request().postDataJSON() as Record<string, unknown>
     expect(submitBody3.evaluation).toEqual({
-      evaluation_years: 3,
+      evaluation_years: 2,
       construction_period: 1,
-      operation_years: 2,
+      operation_years: 1,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
     })
@@ -259,7 +253,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog4 = page.getByRole('dialog')
     await dialog4.locator('#task-construction-period').fill('1')
-    await dialog4.locator('#task-operation-years').fill('2')
+    await expect(dialog4.locator('#task-operation-years')).toHaveValue('1')
     await dialog4.locator('#task-discount-rate').fill('0.08')
     await dialog4.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     const [submitResponse4] = await Promise.all([
@@ -277,7 +271,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     const dialog5 = page.getByRole('dialog')
     await dialog5.locator('#task-construction-period').fill('1')
-    await dialog5.locator('#task-operation-years').fill('2')
+    await expect(dialog5.locator('#task-operation-years')).toHaveValue('1')
     await dialog5.locator('#task-discount-rate').fill('0.09')
     await dialog5.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
     const [submitResponse5] = await Promise.all([

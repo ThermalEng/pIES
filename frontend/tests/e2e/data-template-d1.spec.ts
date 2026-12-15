@@ -25,6 +25,7 @@ test.describe('D1: 模板下载失败可见', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     const pid: number = created.project?.id ?? created.id

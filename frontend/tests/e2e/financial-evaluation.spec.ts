@@ -347,7 +347,7 @@ async function submitEvaluationViaUI(page: Page, verifyDraft = false): Promise<v
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
-  await page.locator('#task-operation-years').fill('2')
+  await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill(paymentsJson)
   if (verifyDraft) {
@@ -454,6 +454,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      operationYears: 2,
       deviceEconomics: { hp1: HP1_ECONOMICS_WITH_SERIES },
     })
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)
@@ -619,6 +620,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, `zero-${Date.now()}`, {
+      operationYears: 2,
       includeElectricLoad: false,
       deviceEconomics: {
         grid1: {
@@ -705,6 +707,7 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     // 真实公开输入(1.8.0 设备内聚契约): heatload 设为 existing 并在 heat_in 端口配置售热电价
     // (direction: sale, tax_category: op_heat, CNY/kWh); 不建电负荷, 项目为“建热泵售热”正收益场景。
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      operationYears: 2,
       includeElectricLoad: false,
       deviceKinds: { heatload: 'existing' },
       deviceEconomics: {

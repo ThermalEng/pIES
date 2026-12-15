@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 // D2 数据集版本历史失败不能当无版本。
 //
 // 成功路径真实不 mock: 数据集与版本经公开 API 创建/采样,
@@ -27,6 +28,7 @@ test.describe('D2: 版本加载失败可见', () => {
       name: projectA,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     const pidA: number = createdA.project?.id ?? createdA.id
@@ -35,7 +37,7 @@ test.describe('D2: 版本加载失败可见', () => {
       name: dsA1Name,
     }, userToken)
     const dsA1Id: number = dsA1.dataset?.id ?? dsA1.id
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${pidA}/datasets/${dsA1Id}/sample?resolution=1h`, {}, userToken)
+    await uploadLoad(apiCtx.request, `/api/projects/${pidA}/datasets/${dsA1Id}`, userToken)
     const dsA2Name = uniqueName('D2-A2空')
     await requestJson(apiCtx.request, 'POST', `/api/projects/${pidA}/datasets`, {
       name: dsA2Name,
@@ -53,6 +55,7 @@ test.describe('D2: 版本加载失败可见', () => {
       name: projectB,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     const pidB: number = createdB.project?.id ?? createdB.id

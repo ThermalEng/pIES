@@ -72,7 +72,7 @@ test('N3 system document survives editing and feeds same-solve curves and export
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('0')
-  await page.locator('#task-operation-years').fill('1')
+  await expect(page.locator('#task-operation-years')).toHaveValue('1')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
   const submitted = page.waitForResponse((res) => res.url().endsWith(`/api/projects/${pid}/tasks`) && res.request().method() === 'POST')

@@ -14,6 +14,7 @@ test('模型页展示真实 HTTP 异常状态码而非插值占位符', async ({
     name: uniqueName('错误信封'),
     baseline_resolution: '1h',
     baseline_start_year: 2026,
+    baseline_operation_years: 1,
     baseline_scenario_mode: 'single',
   }, token)
   const project = created.project

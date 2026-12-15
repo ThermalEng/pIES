@@ -16,7 +16,7 @@ const {
   pickLocalizedDoc,
   resolveArtifactLifecycleStatus,
 } = await import('../src/features/customization/index.ts')
-const { addPredictionEntry, coerceSchemaFieldValue, extractSchemaFields } = await import('../src/features/config/index.ts')
+const { coerceSchemaFieldValue, extractSchemaFields } = await import('../src/features/config/index.ts')
 const { PAGE_MESSAGES_EN, PAGE_MESSAGES_ZH, pt } = await import('../src/i18n/pageMessages.ts')
 const { messagesEn } = await import('../src/i18n/messages_en.ts')
 const { messagesZh } = await import('../src/i18n/messages_zh.ts')
@@ -75,7 +75,6 @@ for (const key of [
   'ies.admin_eco.uninstall_in_use',
   'ies.config_eco.title',
   'ies.config_eco.add_evaluator',
-  'ies.config_eco.add_predictor',
 ]) {
   assert.ok(PAGE_MESSAGES_ZH[key], `missing zh pageMessage ${key}`)
   assert.ok(PAGE_MESSAGES_EN[key], `missing en pageMessage ${key}`)
@@ -178,7 +177,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
     },
     {
       id: 'acme.wind',
-      kind: 'predictor',
+      kind: "data_generator",
       version: '1.2.0',
       name: { zh_cn: '风电预测', en_us: 'Wind Predictor' },
       description: 'Wind forecasting old',
@@ -194,7 +193,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
     },
     {
       id: 'acme.wind',
-      kind: 'predictor',
+      kind: "data_generator",
       version: '1.10.0',
       name: { zh_cn: '风电预测', en_us: 'Wind Predictor' },
       description: 'Wind forecasting',
@@ -272,7 +271,7 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
       localArtifacts: [
         {
           id: 99,
-          kind: 'predictor',
+          kind: "data_generator",
           stable_id: 'acme.wind',
           version: '1.10.0',
           source_origin: 'market',
@@ -440,28 +439,6 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
     { name: 'acceleration', type: 'json', guidance: [{ path: 'acceleration.mode', semantics: mode }] },
     { name: 'limits', type: 'json', guidance: [{ path: 'limits[].threshold', semantics: threshold }] },
   ])
-}
-
-// 7. addPredictionEntry follows CalculationConfig 1.0.0 {target: {instance, interface}, algorithm, parameters}
-{
-  const list1 = addPredictionEntry([], {
-    instance: 'pv1',
-    interfaceName: 'power_out',
-    algorithm: 'ies.predictor.naive@1.0.0',
-  })
-  assert.deepEqual(list1, [
-    {
-      target: { instance: 'pv1', interface: 'power_out' },
-      algorithm: 'ies.predictor.naive@1.0.0',
-      parameters: {},
-    },
-  ])
-  const dup = addPredictionEntry(list1, {
-    instance: 'pv1',
-    interfaceName: 'power_out',
-    algorithm: 'ies.predictor.other@1.0.0',
-  })
-  assert.equal(dup.length, 1, 'duplicate {instance, interface} target must be ignored')
 }
 
 // 8. pickLocalizedDoc prefers active locale and falls back explicitly

@@ -24,6 +24,7 @@ test.describe('电力载能连接与改名', () => {
     await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
     await page.getByLabel(/名称|Name/i).fill(projectName)
     await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('2')
     await page.getByRole('button', { name: /确认|Confirm/i }).click()
     await expect(page.getByText(projectName)).toBeVisible({ timeout: 30_000 })
     await page.getByText(projectName).click()
