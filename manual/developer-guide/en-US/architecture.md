@@ -73,8 +73,8 @@ Independent Calculation Config ────────────────�
 | Device Prototype Library | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | Classification metadata, `properties`/`interfaces`/`equations`, default economics, and seed series valid for Copy-on-Drop cloning |
 | Equation Parsing | Self-contained device node or system equations | Common AST and mathematical contributions | Variables, relations, units, and interface references unambiguous |
 | Assembly & Validation | Self-contained Assembly YAML/project graph, baseline, data bindings, planning config, `EffectiveFinanceConfig` | Diagnostics or `ValidatedAssemblyArtifact` | Inline nodes, connection topology, column dimensions, finance bindings, and planning inputs complete and valid |
-| Series Materialization | Canonical assembly, project baseline, calculation config | Full-horizon contiguous `MaterializedSet` | `constant`/`data_repeat`/`data_full`/`data_predict` aligned to the same full-horizon `step` axis |
-| Computation Generation | Assembly artifact, device contributions, materialized series, effective finance snapshot, `CalculationConfig`, evaluation confirmation | Solver Bundle | Capabilities matched; solver input files, structured commands, outputs, and adapter declarations complete |
+| Series Materialization | Canonical assembly and four-field project baseline | Full-horizon contiguous `MaterializedSet` | `constant`/`data_repeat`/`data_full` (including materialized data-generator versions) aligned to the same full-horizon `step` axis |
+| Computation Generation | Assembly artifact, device contributions, materialized series, effective finance snapshot, `CalculationConfig`, evaluation confirmation | Solver Bundle | Capabilities matched; solver bundle generator input files, structured commands, outputs, and adapter declarations complete |
 | Controlled Solving | Solver Bundle, resource and cancellation context | `ExecutionReceipt` and raw outputs | Commands execute in isolation; exit status, resource metrics, and outputs intact |
 | Result Adaptation | Bundle, execution receipt, raw outputs | `ComputeResult` | Mathematical status, business units, device/system series, financial facts, and version lock complete |
 | Evaluation & Sealed Results | Canonical engineering solution, frozen finance & evaluation confirmation, parallel evaluator outputs | Sealed solver status, cash-flow evaluation, and self-describing evaluation reports | Metric bases, statuses, and evidence provenance chain intact |
@@ -95,7 +95,7 @@ Independent Calculation Config ────────────────�
 | [assembly](modules/assembly.md) | Interface network assembly, four-stage validation, and issuing `ValidatedAssemblyArtifact` | Solver files, command lines, algorithm selection |
 | [generators](modules/generators.md) | Mathematical lowering, unit conversion, and Solver Bundle generation | Process spawning, database access, task status |
 | [solver runtime](modules/solver-runtime.md) | Controlled process/container execution, resource isolation, cancellation, and `ExecutionReceipt` | Device semantics, problem formulation, result interpretation |
-| [computation](modules/engines.md) | Computation stage public contracts, prediction orchestration, result adaptation, and `ComputeResult` | HTTP sessions, ORM, draft management |
+| [computation](modules/engines.md) | Computation stage public contracts, series materialization, result adaptation, and `ComputeResult` | HTTP sessions, ORM, draft management |
 | [finance](modules/finance.md) | Finance triplet merging, planning financial relations, and project-investment cash-flow evaluation | Solver scheduling, UI state |
 | results (`backend/iesplan/results/`) | Immutable evidence packages, result query projections, and single-solution selection | HTTP transport, stage orchestration |
 | [storage](modules/storage.md) | Immutable object I/O, owner reference lifecycle, and orphan cleanup | Understanding project version or dataset business semantics |

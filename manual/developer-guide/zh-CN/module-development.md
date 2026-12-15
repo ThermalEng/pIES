@@ -41,9 +41,9 @@ HTTP API ──→ 应用用例 ──→ 上述领域模块 / 对象存储
 | [devices](modules/devices.md) | 维护设备技术规格与目录发布 | 设备 YAML 与 Provider | 不可变 `DeviceDescriptor` |
 | [modeling](modules/modeling.md) | 解析受限技术方程并生成数学贡献 | 设备描述、方程 AST | 变量、约束、状态迁移与结果映射 |
 | [assembly](modules/assembly.md) | 校验项目拓扑与配置并签发规范装配 | 项目图、基线、绑定、配置 | 诊断或 `ValidatedAssemblyArtifact` |
-| [generators](modules/generators.md) | 数学模型转换、单位换算与生成计算包 | 装配产物、贡献、序列、财务、计算与评价输入 | Solver Bundle |
+| [generators](modules/generators.md) | 数学模型转换、单位换算与生成求解包 | 装配产物、贡献、序列、财务、计算与评价输入 | Solver Bundle |
 | [solver runtime](modules/solver-runtime.md) | 隔离执行受控求解命令 | Solver Bundle、Attempt 上下文 | `ExecutionReceipt` 与原始输出 |
-| [computation](modules/engines.md) | 编排序列物化、预测调度与结果适配 | 装配产物、Provider 与回执 | `ComputeResult` |
+| [computation](modules/engines.md) | 编排序列物化、阶段执行与结果适配 | 装配产物、Provider 与回执 | `ComputeResult` |
 | [finance](modules/finance.md) | 财务三件套合并、规划财务关系与项目评价 | 财务配置、评价确认、同次解 | 财务关系、现金流与评价指标 |
 | results（`backend/iesplan/results/`） | 不可变证据封装、结果投影与单解采纳 | 标准工程解、并联评价输出 | 封存结果视图与单解采纳记录 |
 | [storage](modules/storage.md) | 不可变大对象读写、Owner 引用与孤儿对象清理 | 字节流、媒体类型、Owner | `ObjectHandle` 与引用状态 |

@@ -58,10 +58,10 @@ maximize NPV_after_tax(x) = Σ(t=0..H) CF[t](x) / (1 + r)^t
 
 ### 建设安排与手算时轴示例
 
-令 `K = construction_period`、`N = operation_years`、`E = K + N`：
+令 `K = construction_period`、`N = operation_years`（严格等于不可变项目计算基线 `project_baseline.operation_years`）、`E = K + N`：
 
 - `t=0` 开工并按 `construction_payments` 在 `t=0..K` 计入建设付款（投产瞬间 `t=K` 无前序运营收益）；
-- `t=K+j`（`j=1..N`）归集第 `j` 个完整运营年的运行净收益；仿真运行步仅覆盖投产后连续 `N` 年（依据项目基线 `start_year` 按公历推导，与价格 `base_year` 无关）。
+- `t=K+j`（`j=1..N`）归集第 `j` 个完整运营年的运行净收益；仿真运行步仅覆盖投产后连续 `N` 年（依据项目基线 `start_year` 与 `operation_years` 按公历推导，与价格 `base_year` 无关）。
 
 **示例**：`K=1`、`N=2`、`E=3`，付款计划 `[{t: 0, ratio: 0.6}, {t: 1, ratio: 0.4}]`，建设总额 `C`，两年运行净额 `R1`、`R2`，则 `CF = [-0.6C, -0.4C, R1, R2]`，长度为 `4`。
 

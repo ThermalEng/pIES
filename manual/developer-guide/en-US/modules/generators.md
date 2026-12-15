@@ -2,7 +2,7 @@
 
 > Code Boundary: `backend/iesplan/computation/generators/` and `market/artifacts/ies/ies.generator.highs_milp/`; Handoff Format: [Solver Bundle](../formats/solver-bundle.md)
 
-Generators act as the "model compiler": accepting trusted inputs already validated by assembly and upstream gates, lowering mathematical relations, deriving unified bounds, applying the sole business-to-solver unit conversion, and deterministically emitting solver input files, structured commands, parameter records, and result mapping declarations packaged as a [Solver Bundle](../formats/solver-bundle.md).
+Solver bundle generators (`kind: generator`, strictly distinct from `data_generator` plugins in Data Management) act as the "mathematical model compiler": accepting trusted inputs already validated by assembly and upstream gates, lowering mathematical relations, deriving unified bounds, applying the sole business-to-solver unit conversion, and deterministically emitting solver input files, structured commands, parameter records, and result mapping declarations packaged as a [Solver Bundle](../formats/solver-bundle.md).
 
 ## Responsibilities and Boundaries
 
@@ -16,12 +16,12 @@ Each generation call directly accepts these six immutable inputs from trusted up
 
 | Input | Origin and Contents |
 |---|---|
-| `ValidatedAssemblyArtifact` | Canonical assembly bytes and validation receipt (device instances, bus partitions, planning config, bindings, project baseline) |
+| `ValidatedAssemblyArtifact` | Canonical assembly bytes and validation receipt (device instances, bus partitions, planning config, bindings, four-field project baseline including `operation_years`) |
 | `models` | Device technical math contributions keyed by assembly instance ID |
 | `materialized` | Full-horizon contiguous step-aligned `MaterializedSet` |
 | `finance` | Immutable effective finance snapshot `EffectiveFinanceConfig` |
-| `CalculationConfig` | Mode, predictions, generator/solver refs, precision, solver options, seed, output requests |
-| `evaluation` | Frozen explicit evaluation confirmation (construction/operation years, discount rate, construction payment schedule, comparison baseline) |
+| `CalculationConfig` | Mode, solver bundle generator/solver refs, precision, solver options, seed, output requests (12 fields) |
+| `evaluation` | Frozen explicit evaluation confirmation (construction period, baseline-locked `operation_years`, discount rate, construction payment schedule, comparison baseline) |
 
 ### `GeneratorDescriptor` and Public Capability Declarations
 
@@ -70,7 +70,7 @@ VAT paid/credit and income profit/generated-loss splits first bound the complete
 
 ### Structural Metadata Export for Solver Acceleration
 
-Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.1.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration)).
+Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.1.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
 
 ### Cooperative Cancellation During Generation
 

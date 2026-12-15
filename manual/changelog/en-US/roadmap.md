@@ -34,6 +34,16 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 
 *(See the [Changelog](README.md) for releases from `0.2.0` through `1.9.0`.)*
 
+## `1.10.0` — Data Generators, Project-Baseline Operating Horizon Promotion, and Dataset DAG Topological Generation
+
+Move time-series synthesis and derivation out of the runtime task pipeline into Data Management while unifying operating years inside the immutable project computation baseline (`ADR-0021`):
+
+- **Data generators (`data_generator`) and pure solving pipeline**: Retire the runtime `predictor` plugin kind, `CalculationConfig.predictions[]` (converging onto 12 top-level fields), `data_predict` in assembly and prototype packages, and the hardcoded Data Management `/sample` endpoint; update the five plugin kinds to `data_generator` (Data Generator), `generator` (Solver Bundle Generator), `solver`, `evaluator`, and `algorithm`, shipping four official data-generator plugins (parametric sample load, TOU tariff synthesis, carry-forward/trend expansion, and seasonal joint multi-column generation) that emit canonical single-/multi-column `ies.device-data` or `ies.price-series` CSVs directly;
+- **Immutable `project_baseline` expanded with `operation_years`**: Fix `resolution`, `start_year`, `operation_years`, and `scenario_mode` once at project creation to determine full operating-horizon step counts from inception across data uploads, data generators, assembly `data_full`/`annual_series` validation, and baseline-locked task submission evaluation confirmations;
+- **Declarative column-reference DAG, cycle prevention, and unified asynchronous topological generation**: Add `data_raw` reference series strictly for data-generator inputs; statically declare or derive output columns and physical units via `plugin.yaml` `output_contract` so downstream generators can bind logical `{"dataset_id", "column"}` references with dimensional filtering, Kahn cycle prevention (`DATA-DAG-001`), and referenced deletion protection (`DATA-DAG-002`) prior to container execution; replace per-node regeneration with a single asynchronous project-wide topological trigger that commits all new `DatasetVersion` records atomically in one transaction upon full-DAG success and advances editable draft bindings automatically, synchronized across project clone, offline project package recipe-closure remapping, and MCP tools.
+
+**Exit Criteria**: The target contracts switch cleanly in one pass across the backend, four official data-generator plugins, workbench UI (project creation baseline, schema-driven Data Management generator modal and unified topological progress, system modeling, calculation config, and task submission), market checks, project packages/cloning, MCP tools, and bilingual User Guides, passing full-stack Docker and Playwright real-browser acceptance.
+
 ## `2.0.0`
 
 First general public release.

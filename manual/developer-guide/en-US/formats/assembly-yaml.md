@@ -1,6 +1,6 @@
 # Assembly YAML
 
-> Contract ID: `ies.assembly`; Target `schema_version`: `"1.0.0"` (`1.9.0` Effective Target Contract); Recommended Filename: `<assembly-id>.assembly.yaml`
+> Contract ID: `ies.assembly`; Target `schema_version`: `"1.0.0"` (`1.10.0` Effective Target Contract); Recommended Filename: `<assembly-id>.assembly.yaml`
 
 Assembly YAML defines the complete verifiable system modeling, self-contained device nodes, economic bindings, and planning inputs: the project computation baseline, self-contained device nodes (inlining technical parameters, ports, equations, data-source bindings, and inline economic definitions `economics`), physical port connections, an exact reference to the immutable regional generic tax snapshot (`EffectiveFinanceConfig`), and planning configuration. It requires no external global device-library lookups and excludes solver runtime options (`generator`/`solver`/precision, which belong to `CalculationConfig`), shell commands, and host paths. Versioning rules appear in [Single Current Contract and Project Package Dependencies](../file-formats.md#single-current-contract-and-project-package-dependencies).
 
@@ -18,6 +18,7 @@ project_baseline:
   resolution: 1h
   scenario_mode: single
   start_year: 2026
+  operation_years: 20
 
 devices:
   grid:
@@ -219,7 +220,7 @@ extensions: {}
 | Field | Purpose |
 |---|---|
 | `assembly` | Stable identifier `id` and human-readable `name` |
-| `project_baseline` | Project-creation `resolution`, `scenario_mode` (`single`), and Gregorian `start_year` |
+| `project_baseline` | Project-creation `resolution`, `scenario_mode` (`single`), Gregorian `start_year`, and positive integer `operation_years` |
 | `devices` | Self-contained device nodes (Copy-on-Drop cloned from device prototypes or authored inline, holding `properties`, `interfaces`, `equations`, `asset_origin`, `predefined_interfaces`, `economics`, and optional read-only provenance `source_prototype`) |
 | `connections` | Directed edges between real connectable `<device>.<interface>` ports |
 | `system_equations` | Optional mapping of system equation blocks; full schema in [Network Boundaries and System Equations](network-relations.md) |
@@ -244,12 +245,11 @@ Every `devices.<instance_id>` (`instance_id` is a stable `lower_snake_case` loca
 | `economics` | No | Inline economic configuration on this node (omitted or `{}` when cost-free), partitioned strictly by `asset_origin` |
 | `extensions` | No | Node-level namespaced extension map (omitting equals `{}`) |
 
-- **Predefined interface bindings and column selection**: **Every** `predefined` port declared on a node MUST declare exactly one of the following discriminated-union sources under `predefined_interfaces` (hand-authored/packaged files use project-relative CSV `path`, whereas persisted workspaces/snapshots use dataset-version object references; full operating-period row count for `data_full` is checked at task submission):
+- **Predefined interface bindings and column selection**: **Every** `predefined` port declared on a node MUST declare exactly one of the following discriminated-union sources under `predefined_interfaces` (hand-authored/packaged files use project-relative CSV `path`, whereas persisted workspaces/snapshots use dataset-version object references; legacy `data_predict` and `target_type` are retired, and `data_raw` series reserved for data-generator inputs are rejected on device ports):
   - `{mode: constant, value}`
   - `{mode: data_repeat, path, column?}`
   - `{mode: data_full, path, column?}`
-  - `{mode: data_predict, path, target_type, column?}`
-  Here optional `column` selects the target data column inside a [Device Data CSV](device-data-csv.md): when `column` is omitted, a 1-data-column CSV binds its sole data column automatically (column name need not match `<iface>`), while a multi-column CSV defaults to the column named `<iface>`; assembly and materialization verify `resolution`, `source_mode`, and physical dimensional compatibility between `unit.<column>` and the port's `unit`, converting units automatically.
+  Here optional `column` selects the target data column inside a [Device Data CSV](device-data-csv.md): when `column` is omitted, a 1-data-column CSV binds its sole data column automatically (column name need not match `<iface>`), while a multi-column CSV defaults to the column named `<iface>`; assembly and materialization verify `resolution`, `source_mode` (`data_full` row count is checked directly at assembly validation against the full horizon step count of `project_baseline`), and physical dimensional compatibility between `unit.<column>` and the port's `unit`, converting units automatically.
 
 ## Device Node Inline Economic Configuration (`economics`)
 
@@ -346,7 +346,7 @@ Instances with `asset_origin: new` **carry only construction and maintenance fee
 | `kind` | Required Fields | Formula and Time Basis |
 |---|---|---|
 | `annual_constant` | `id, kind, tax_category, unit_cost`, optional `property` | **Linear scale factor × annual constant** (non-negative fixed annual fee in `currency/year` when `property` is omitted; $\text{property} \times \text{unit\_cost}$ with non-negative `unit_cost` in `currency / property_unit / year` when `property` is given), incurred every operating year $j=1..N$ (restricted to `operating` expense categories) |
-| `annual_series` | `id, kind, tax_category, schedule`, optional `property` | **Linear scale factor × operating-year time series**; `schedule` is a non-empty sparse or full map from positive integer operating-year strings `"1"`..`"N"` to non-negative `{value, unit}` (unlisted operating years equal `0`, e.g., specifying `"10"` and `"20"` for periodic overhauls). Multiplies by `property` when present (`currency / property_unit`), or acts as fixed currency amounts (`currency`) when `property` is omitted. Accepts either `operating` (expensed in occurrence year) or `capital` (each occurrence forms depreciable asset `maintenance:<instance_id>:<id>:op_year_<j>`, depreciated straight-line starting operating year $j+1$) |
+| `annual_series` | `id, kind, tax_category, schedule`, optional `property` | **Linear scale factor × operating-year time series**; `schedule` is a non-empty sparse or full map from positive integer operating-year strings `"1"`..`"N"` (where $N = \text{project\_baseline.operation\_years}$; year keys exceeding $N$ are rejected directly at Assembly Stage 4) to non-negative `{value, unit}` (unlisted operating years equal `0`, e.g., specifying `"10"` and `"20"` for periodic overhauls). Multiplies by `property` when present (`currency / property_unit`), or acts as fixed currency amounts (`currency`) when `property` is omitted. Accepts either `operating` (expensed in occurrence year) or `capital` (each occurrence forms depreciable asset `maintenance:<instance_id>:<id>:op_year_<j>`, depreciated straight-line starting operating year $j+1$) |
 | `interface_flow` | `id, kind, tax_category, interface, aggregation, unit_cost` | **Unidirectional non-negative port flow × constant unit cost** (variable O&M); `interface` MUST be a non-negative unidirectional `in`/`out` time-series port on this instance with `integrate_positive` or `sum_positive` and non-negative `unit_cost` (restricted to `operating` expense categories) |
 
 ## Connections
@@ -359,7 +359,7 @@ Each `{from, to}` item in `connections` joins two real ports `<device-instance>.
 
 ## Project Computation Baseline and Finance Reference
 
-- **`project_baseline`**: `resolution` MUST divide one day evenly; `start_year` is the Gregorian operating start year (leap years derived from the Gregorian calendar with no `leap_year` flag), independent of the financial `base_year`; `step_duration` derives uniquely from `resolution`.
+- **`project_baseline`**: Comprises four required immutable fields: `resolution` (MUST divide one day evenly), `start_year` (Gregorian operating start year, with leap years derived from the Gregorian calendar and no `leap_year` flag, independent of financial `base_year`), `operation_years` (positive integer post-commissioning operating years $\ge 1$), and `scenario_mode` (`single`); `step_duration` derives uniquely from `resolution`, and full operating-horizon step count derives uniquely from `(start_year, operation_years, resolution)`.
 - **`finance` reference**: `assembly.finance` stores only an object-storage or relative-path reference to `EffectiveFinanceConfig` (regional generic tax rules snapshot) plus source `profile_id`—never inlining regional tax definitions inside assembly.
 
 ## Planning Configuration, Financial Identifiers, and Constraints

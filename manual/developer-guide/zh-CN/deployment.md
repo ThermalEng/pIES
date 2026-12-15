@@ -55,7 +55,7 @@ docker compose up -d --build
 
 ## 临时计算容器隔离与资源观测
 
-- **按文件交接与不可变节点划分容器**：只在需要计算隔离、资源控制或第三方可替换的计算环节（`predictor`、`generator`、`solver`、`evaluator` 及一体化 `algorithm`）建立临时容器边界；设备方程解析、单位换算、装配校验与纯函数库保持为可复用 Python 库，不盲目拆成容器间调用。
+- **按文件交接与不可变节点划分容器**：只在需要计算隔离、资源控制或第三方可替换的计算环节（`data_generator`、`generator`、`solver`、`evaluator` 及一体化 `algorithm`）建立临时容器边界；设备方程解析、单位换算、装配校验与纯函数库保持为可复用 Python 库，不盲目拆成容器间调用。
 - **全步骤断网容器隔离**：计算环节由 `backend` 经 `job_runner` 固定业务接口拉起独立一次性容器执行：默认 `--network=none` 与独立 CPU/内存限额，无数据库/对象存储凭证与宿主机代码目录权限；仅按步骤只读挂载 `/work/in` 冻结输入与可写挂载 `/work/out` 声明输出，容器生命周期严格遵循统一顺序：
 
 ```text
@@ -80,7 +80,7 @@ docker compose up -d --build
 项目正式发布前，架构精简（如移除独立 `task_leases` 租约表与启动期数据库触发器）不建设两套数据模型并存或旧库自动改造兼容层：
 
 1. **开发库直接按当前 Schema 重建**：变更表结构后建议先 `docker compose down` 清理旧开发环境卷/库目录，再由单 `backend` 控制面实例冷启动完成建表、迁移与内置身份播种。
-2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.16.1`、`highspy-extras==1.16.1` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `PIES_OFFICIAL_SUITE_DIR` 指向），首次冷启动通过标准导入流程安装 11 种官方基础设备，并经标准构建与断网自检流程安装四个核心计算插件。
+2. **一键构建插件基础镜像并拉起容器栈**：在仓库根目录直接执行 `docker compose up -d --build`，一次性 `plugin_base` 服务会自动基于 `docker/Dockerfile.plugin-base` 构建通用运行时基础镜像 `pies-plugin-base:latest`（预装 `numpy`、`highspy==1.16.1`、`highspy-extras==1.16.1` 与 `pyyaml`，零 pIES 私有 SDK 或 `iesplan` 领域代码，无预设 runner `ENTRYPOINT`），`backend` 镜像内附构建期离线打包的官方基础套件 `/app/official-suite/`（由 `PIES_OFFICIAL_SUITE_DIR` 指向），首次冷启动通过标准导入流程安装官方基础设备原型，并经标准构建与断网自检流程安装官方基础数据生成器与核心求解、评价插件。
 
    从只初始化过四个官方插件的版本升级时，现有成员会在首次启动后获得 11 种基础设备，并保留各自的插件启用状态。
 3. **可选独立公共市场与无状态投稿网关**：若需联网生态或自建团队市场，可单独部署静态市场目录（`market/`）及独立无状态投稿网关（`market_gateway/`）；随后由管理员在 `/admin/ecosystem` 切换 `market_mode = "online"`。

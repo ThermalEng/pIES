@@ -6,11 +6,11 @@
 
 ## End-to-End Computation Pipeline and Submodule Split
 
-Under the `1.2.0` unidirectional pipeline architecture, prediction (`predictor`), generation (`generator`), solving (`solver`), unified algorithms (`algorithm`), and parallel post-solve evaluation (`evaluator`) follow the unified `/work/in → /work/out` contract and run as per-step network-disabled ephemeral containers orchestrated by `backend` via `job_runner`, with cross-stage read-only context staged via zero-copy hardlinks by the orchestrator:
+Under the `1.10.0` architecture, data generation (`data_generator`) executes in Data Management along the project dataset dependency DAG in topological order to materialize immutable dataset versions ahead of time; during calculation tasks, solver bundle generation (`generator`), solving (`solver`), unified algorithms (`algorithm`), and parallel post-solve evaluation (`evaluator`) follow the unified `/work/in → /work/out` contract and run as per-step network-disabled ephemeral containers orchestrated by `backend` via `job_runner`, with cross-stage read-only context staged via zero-copy hardlinks by the orchestrator:
 
 ```text
-ValidatedAssemblyArtifact + CalculationConfig
-  ↓ Series Materialization (constant / data_repeat / data_full + grouped joint predictions[])
+ValidatedAssemblyArtifact + CalculationConfig (12 fields)
+  ↓ Series Materialization (constant / data_repeat / data_full, including materialized data-generator versions & expanded monthly_daily tariffs)
   ├─ Staged Mode:  GeneratorProvider ──→ SolverRuntime ──→ backend Minimal Subprocess Restores Canonical Engineering Solution
   └─ Unified Mode: Algorithm Container ──────────────────→ Emits Canonical Engineering Solution Directly
                                                                   ↓
@@ -19,14 +19,14 @@ ValidatedAssemblyArtifact + CalculationConfig
 
 | Submodule | Responsibility | Non-Responsibility |
 |---|---|---|
-| Series Materialization & Prediction | Merges static sources and per-plugin grouped single-pass predictions into a full-horizon aligned `MaterializedSet` | Mutating assembly or cross-container loops |
-| [Generators](generators.md) | Math lowering, forward unit conversion, solver input & `variable_map` emission | Accessing databases or network |
+| Series Materialization & Data-Generator Runner | Executes `data_generator` plugins along the Data Management dataset DAG into canonical CSV versions; expands deterministic assembly bindings into a full-horizon aligned `MaterializedSet` at solve time | Mutating assembly or cross-container loops |
+| [Solver Bundle Generators](generators.md) | Math lowering, forward unit conversion, solver input & `variable_map` emission | Accessing databases or network |
 | [Solver Runtime](solver-runtime.md) | Executes solvers via the container proxy inside isolated ephemeral containers to emit 0-based original-column-order primal solutions and `ExecutionReceipt` | Interpreting device semantics, converting units, or relaying business files |
 | Minimal-Subprocess Restoration & Parallel Evaluators | `backend` faithfully restores canonical engineering solutions via `variable_map` in a minimal `spawn` subprocess; runs `0..N` parallel `evaluator` plugins with per-evaluator retry | Re-running core solves, reading live drafts, or certifying unmodified models / third-party solvers |
 
-## Per-Plugin Grouped Prediction and Intra-Container Loop Interface
+## Data-Generator Container Execution and Intra-Container Loop Interface
 
-- **Grouped & joint multi-target prediction**: At config save and task submission, `predictions[].parameters` validates independently against each predictor plugin's `parameters_schema`. At runtime, targets group by selected `predictor` plugin within the logical prediction stage so correlated targets run jointly in one container pass (preserving shared latent weather/solar correlations) before the framework merges all predicted series, with no solver-coupled cross-container outer loop.
+- **Dataset DAG topological generation stage boundary (`data_generator`)**: Within the unified asynchronous Data Management regeneration task, stages execute in Kahn topological order over project dataset column references (with independent nodes in the same layer deterministically ordered by ascending `dataset_id`). For each `data_generator`, `backend` stages read-only `/work/in` (`context.json`, `parameters.json`, and latest upstream canonical CSVs; when downstream node $B$ consumes an earlier node $A$ produced within the same batch before $A$ has a persisted version, $A$'s validated **in-batch staged CSV** is mounted under $B$'s `/work/in/inputs/` with `"source_stage": "current_batch"` and `"dataset_version_id": null` without writing early DB rows). `computation` handles only stage input preparation and `/work/out/output.csv` validation against `expected_output`; on any failure, the batch aborts and discards staged artifacts with zero visible DB versions; once the entire DAG succeeds, `application` commits all `DatasetVersion` records atomically in topological order inside a single short database transaction (backfilling exact `upstream_versions` provenance) and advances active editable project draft port and price bindings to the new versions (column/dimension mismatches against draft bindings do not block dataset publication and are surfaced by assembly validation for rebinding; historical project versions and frozen `CalcSnapshot`s remain untouched). Calculation task pipelines contain no runtime `predictions[]` stage.
 - **Intra-container loop interface (`iteration`)**: Plugins containing internal iterative search (metaheuristics, simulation-optimization, or intra-solver recovery) execute **self-contained inside one ephemeral container**, appending per-round convergence metrics (`iteration`, `metric`, `value`, `unit: "1"`) to `/work/out/iterations.jsonl` under the single container timeout.
 
 ## Solver-Embedded Structural Acceleration (Official Built-In HiGHS Quality Control)

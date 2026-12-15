@@ -26,14 +26,14 @@
 | 启动装配、Provider 注册与就绪检查 | [组合根与启动](modules/bootstrap.md) |
 | 公共基础类型、诊断码、单位换算与时间轴 | [Core 基础能力](modules/core.md) |
 | 新增设备原型或维护分层设备库目录 | [设备目录](modules/devices.md)、[设备模型 YAML 与设备原型包](formats/device-model-yaml.md) |
-| 编写或校验通用设备/价格时序 CSV | [设备数据 CSV](formats/device-data-csv.md)、[价格序列 CSV](formats/price-series-csv.md) |
+| 编写、校验通用设备/价格时序 CSV 或开发数据生成器插件 | [设备数据 CSV](formats/device-data-csv.md)、[价格序列 CSV](formats/price-series-csv.md)、[算法插件包](formats/algorithm-plugin-package.md) |
 | 受限技术方程解析与数学贡献转换 | [技术方程建模](modules/modeling.md) |
 | 自包含装配图校验、设备内聚经济配置、端口网络边界与系统方程 | [装配与检查](modules/assembly.md)、[装配 YAML](formats/assembly-yaml.md)、[网络边界与系统方程](formats/network-relations.md) |
 | 地区通用财税规则、标准财税科目、命名金额与项目评价 | [财务计算](modules/finance.md)、[财务 YAML](formats/finance-yaml.md)、[命名金额、支付与资产](formats/finance-relations.md) |
 | 评估范围、冻结基准与维护费归口说明 | [公共契约](contracts.md#评价范围与冻结基准)、[年度维护金额来源](contracts.md#年度维护金额来源) |
-| 数学问题构建与 Solver Bundle 生成 | [计算生成器](modules/generators.md)、[Solver Bundle](formats/solver-bundle.md) |
+| 数学问题构建与 Solver Bundle 求解包生成 | [计算生成器](modules/generators.md)、[Solver Bundle](formats/solver-bundle.md) |
 | 隔离执行求解命令与回执采集 | [求解运行时](modules/solver-runtime.md) |
-| 计算全链路、预测算法与结果适配 | [计算生成与求解](modules/engines.md) |
+| 计算全链路、序列物化与结果适配 | [计算生成与求解](modules/engines.md) |
 | 封存证据、单解采纳与并联评价输出 | [领域模型与追溯链](domain-model.md)、[公共契约](contracts.md) |
 | 不可变对象存储、引用生命周期与孤儿对象清理 | [对象存储](modules/storage.md) |
 | 跨模块业务编排与事务边界 | [应用用例](modules/application.md) |

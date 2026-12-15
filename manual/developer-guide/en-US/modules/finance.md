@@ -58,10 +58,10 @@ From the complete cash-flow series `CF[0..evaluation_years]` and explicit evalua
 
 ### Construction Schedule and Hand-Calculated Timeline Example
 
-Let `K = construction_period`, `N = operation_years`, `E = K + N`:
+Let `K = construction_period`, `N = operation_years` (strictly equal to the project's immutable `project_baseline.operation_years`), `E = K + N`:
 
 - Construction starts at `t=0` and allocates construction outlays over `t=0..K` per `construction_payments` (`t=K` itself has no preceding operating revenue);
-- `t=K+j` (`j=1..N`) accumulates net operating cash flow of the `j`-th full operating year; simulation steps span solely the contiguous `N` operating years after commissioning (derived from project `start_year` via Gregorian calendar, independent of financial `base_year`).
+- `t=K+j` (`j=1..N`) accumulates net operating cash flow of the `j`-th full operating year; simulation steps span solely the contiguous `N` operating years after commissioning (derived from project `start_year` and `operation_years` via Gregorian calendar, independent of financial `base_year`).
 
 **Example**: With `K=1`, `N=2`, `E=3`, schedule `[{t: 0, ratio: 0.6}, {t: 1, ratio: 0.4}]`, construction total `C`, and two years of operating net `R1`, `R2`, the series is `CF = [-0.6C, -0.4C, R1, R2]` of length `4`.
 

@@ -191,7 +191,7 @@ To deliver ready-to-inspect engineering selection cards and drop-in runnable def
 2. **Permitted seed-series references in prototypes**:
    - Database object `ref` pointers and project-horizon-dependent `data_full` series are prohibited inside device prototypes;
    - **Standalone `<id>.device.yaml`**: having no archive container, `predefined_interfaces` permits only `{mode: "constant", value}` and `energy_tariffs.*.pricing` permits only `constant` and `monthly_tiered` (any `path` reference is rejected with a hint to package as `.device.zip`);
-   - **Prototype package `<id>-r<revision>.device.zip`**: `predefined_interfaces.<iface>` permits `{mode: "constant", value}`, `{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}`, or `{mode: "data_predict", path: "data/<file>.data.csv", target_type: "<type>", column?: "<col>"}` (where `path` resolves to a valid [Device Data CSV](device-data-csv.md) whose selected column is dimensionally compatible with port `unit` and satisfies port `valid_range` after unit conversion); `energy_tariffs.<iface>.pricing` additionally permits `time_series` (`mode: "data_repeat"` only, `path: "data/<file>.price.csv"`) and `monthly_daily` (`"1"`..`"12"` pointing to `"data/<file>.price.csv"` 24/48/96-point daily curves), where price CSVs follow the [Price Series CSV](price-series-csv.md) contract (permitting legitimate negative spot prices, checked for tariff dimensional compatibility and shared currency **without** applying the physical power port's non-negative `valid_range`).
+   - **Prototype package `<id>-r<revision>.device.zip`**: `predefined_interfaces.<iface>` permits `{mode: "constant", value}` or `{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}` (legacy `data_predict` is retired; `path` resolves to a valid [Device Data CSV](device-data-csv.md) whose selected column is dimensionally compatible with port `unit` and satisfies port `valid_range` after unit conversion; unbound candidate attachments under `data/` MAY also include `data_raw` reference CSVs for import into Data Management as data-generator inputs); `energy_tariffs.<iface>.pricing` additionally permits `time_series` (`mode: "data_repeat"` only, `path: "data/<file>.price.csv"`) and `monthly_daily` (`"1"`..`"12"` pointing to `"data/<file>.price.csv"` 24/48/96-point daily curves), where price CSVs follow the [Price Series CSV](price-series-csv.md) contract (permitting legitimate negative spot prices, checked for tariff dimensional compatibility and shared currency **without** applying the physical power port's non-negative `valid_range`).
 
 ## `.device.zip` Prototype Package Layout
 
@@ -208,7 +208,7 @@ The public market distributes device prototypes atomically as `<id>-r<revision>.
 ├── assets/                   # Optional: schematics & figures (sanitized .svg / .png / .jpg / .webp, max 10 files)
 │   └── schematic.svg
 └── data/                     # Optional: bundled seed series library (zero device_id coupling)
-    ├── typical_year.data.csv # ies.device-data@1.0.0 (data_repeat or data_predict)
+    ├── typical_year.data.csv # ies.device-data@1.0.0 (default bindings restricted to data_repeat; candidate library may also include data_raw)
     └── tou_tariff.price.csv  # ies.price-series@1.0.0 (data_repeat or intraday TOU curve)
 ```
 
