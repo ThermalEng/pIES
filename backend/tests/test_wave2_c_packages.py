@@ -112,7 +112,7 @@ def _project(client: TestClient, user, name: str) -> int:
         json={
             "name": name,
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_h(client, user),

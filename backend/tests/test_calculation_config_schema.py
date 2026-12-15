@@ -65,8 +65,7 @@ def test_freezing_preserves_nested_stage_parameters() -> None:
             frozen.options["generator"]["extra"] = 1  # type: ignore[index]
         with pytest.raises(TypeError):
             frozen.evaluators[0]["parameters"]["extra"] = 1  # type: ignore[index]
-        with pytest.raises(TypeError):
-            frozen.predictions[0]["parameters"]["extra"] = 1  # type: ignore[index]
+        assert not hasattr(frozen, "predictions")
 
 
 @pytest.mark.parametrize(
@@ -102,11 +101,11 @@ def test_schema_and_parser_reject_invalid_samples(
 @pytest.mark.parametrize(
     ("directory", "filename", "diagnostic"),
     [
-        (PUBLISHED_INVALID, "duplicate-target.json", r"prediction\.target.*不得重复"),
+        (PUBLISHED_INVALID, "duplicate-target.json", r"predictions"),
         (FIXTURES / "invalid", "duplicate-evaluator-ref.json", r"evaluators.*不得重复"),
     ],
 )
-def test_unique_prediction_targets_and_evaluator_refs(
+def test_retired_predictions_and_evaluator_refs(
     directory: Path, filename: str, diagnostic: str
 ) -> None:
     raw = json.loads((directory / filename).read_bytes())
@@ -138,7 +137,7 @@ def test_config_accepts_supported_precisions(precision: str) -> None:
                     }
                 ]
             },
-            r"predictions/0/algorithm",
+            r"predictions",
         ),
         ({"evaluators": [{"evaluator": "not-a-ref", "parameters": {}}]}, r"evaluators/0/evaluator"),
     ],
@@ -159,8 +158,8 @@ def test_json_parser_rejects_nonfinite_constants(slot: str, value: float) -> Non
 
 def test_mapping_validator_rejects_nonfinite_stage_parameters() -> None:
     raw = json.loads(FULL.read_bytes())
-    raw["predictions"][0]["parameters"]["x"] = float("inf")
-    with pytest.raises(ValueError, match=r"predictions.*非有限"):
+    raw["evaluators"][0]["parameters"]["x"] = float("inf")
+    with pytest.raises(ValueError, match=r"evaluators.*非有限"):
         validate_calculation_config(raw)
 
     raw = json.loads(FULL.read_bytes())

@@ -206,7 +206,7 @@ def _create_project(client: TestClient, user_id: int, name: str = "集成测试�
     """工程师创建项目, 返回 project_id。"""
     resp = client.post(
         "/api/projects",
-        json={"name": name, "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_scenario_mode": "single"},
+        json={"name": name, "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_operation_years": 1, "baseline_scenario_mode": "single"},
         headers=_h(client, user_id),
     )
     assert resp.status_code == 201, resp.text
@@ -274,7 +274,7 @@ def _add_connection(
 
 
 def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) -> tuple[int, int]:
-    """创建数据集并生成内置样例版本, 返回 (dataset_id, dataset_version_id)。"""
+    """创建数据集并上传样例版本, 返回 (dataset_id, dataset_version_id)。"""
     resp = client.post(
         f"/api/projects/{project_id}/datasets",
         json={"name": "上海样例", "description": "集成测试内置样例"},
@@ -282,14 +282,15 @@ def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) ->
     )
     assert resp.status_code == 201, resp.text
     dataset_id = resp.json()["dataset"]["id"]
+    from test_dataset_api import make_csv
     resp = client.post(
-        f"/api/projects/{project_id}/datasets/{dataset_id}/sample",
-        params={"resolution": "1h", "region": "shanghai"},
+        f"/api/projects/{project_id}/datasets/{dataset_id}/versions", data={"resolution": "1h"},
+        files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
         headers=_h(client, user_id),
     )
     assert resp.status_code == 201, resp.text
     version = resp.json()["dataset_version"]
-    assert version["provenance"]["source_category"] == "builtin_sample"
+    assert version["provenance"]["source_category"] == "user_upload"
     assert version["quality_report"]["row_count"] == 8760
     return dataset_id, version["id"]
 
@@ -407,12 +408,11 @@ def _declare_constant_bindings(
     return resp.json()["revision"]
 
 
-#: 合法 13 字段 CalculationConfig(与 test_config_api 同构的最小有效载荷)
+#: 合法 12 字段 CalculationConfig(与 test_config_api 同构的最小有效载荷)
 CALC_PAYLOAD: dict[str, Any] = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "predictions": [],
     "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,

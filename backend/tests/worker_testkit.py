@@ -134,7 +134,7 @@ def fixture_artifact() -> ValidatedAssemblyArtifact:
         "schema_version": SCHEMA_VERSION,
         "assembly": {"id": "fixture", "name": "机械夹具装配"},
         "project_baseline": {
-            "resolution": "1h", "start_year": 2026, "scenario_mode": "single",
+            "resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
         },
         "devices": {
             "d1": {
@@ -185,7 +185,7 @@ def fixture_artifact() -> ValidatedAssemblyArtifact:
         dependencies={
             "devices": dict(_FIXTURE_DEVICE_LOCK),
             "baseline": {
-                "resolution": "1h", "start_year": 2026, "scenario_mode": "single",
+                "resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
             },
             "equations": dict(_FIXTURE_EQUATION_LOCK),
         },
@@ -238,7 +238,7 @@ def setup_environment(
     db.flush()
     project = Project(name=f"测试项目-{_env_seq}-{task_type}", owner_id=user.id,
                       created_by=user.id, status="active",
-                      baseline_resolution="1h", baseline_start_year=2026,
+                      baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1,
                       baseline_scenario_mode="single",
                       )
     db.add(project)
@@ -269,7 +269,7 @@ def setup_environment(
     content_object_id = store_content_object(db, content)
     version = ProjectVersion(
         project_id=project.id, version_no=1, name="v1", reason="snapshot_freeze",
-        baseline_resolution="1h", baseline_start_year=2026,
+        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
         currency="CNY", schema_version=1,
         content_object_id=content_object_id, created_by=user.id,

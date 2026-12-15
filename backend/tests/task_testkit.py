@@ -15,7 +15,7 @@ from iesplan.identity import UserRecord
 from iesplan.tasks import TaskRecord
 
 
-def create_project(client: TestClient, user, name: str) -> int:
+def create_project(client: TestClient, user, name: str, *, operation_years: int = 1) -> int:
     """创建项目并返回项目 id。"""
     resp = client.post(
         "/api/projects",
@@ -23,7 +23,7 @@ def create_project(client: TestClient, user, name: str) -> int:
             "name": name,
             "currency": "CNY",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": operation_years,
             "baseline_scenario_mode": "single",
         },
         headers=login_headers(client, user),
@@ -33,13 +33,17 @@ def create_project(client: TestClient, user, name: str) -> int:
 
 
 def _seed_dataset(db: Session, user, pid: int) -> int:
-    """经公开用例生成内置样例数据版本(真实数据本体 + 可读对象), 返回 version id。
+    """经公开用例上传测试数据版本(真实数据本体 + 可读对象), 返回 version id。
 
     手造对象行(无 blob)会制造门面必然报错的不可能状态，本函数不用。
     """
-    from iesplan.application.datasets import lifecycle as datasets_uc
+    from uuid import uuid4
 
-    version = datasets_uc.create_builtin_sample(db, pid, "1h", user_id=user.id)
+    from test_dataset_api import make_csv
+
+    from iesplan.application.datasets import lifecycle as datasets_uc
+    ds = datasets_uc.create_dataset(db, pid, str(uuid4()), user_id=user.id)
+    version = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(mode="data_repeat"), {}, user_id=user.id)
     return version.id
 
 
@@ -157,7 +161,6 @@ CALCULATION_CONFIG: dict[str, Any] = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "predictions": [],
     "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,

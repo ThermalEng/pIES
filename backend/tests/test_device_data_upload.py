@@ -3,8 +3,6 @@
 - 纯识别：schema 标记命中 / 无标记 / 异构标记。
 - API 负矩阵：每种阻断 400 DATA-VAL-001 + 对应诊断码。
 - API 正向：201 + 版本字段/单位/质量报告 + 数据文件对象即规范 step CSV。
-- 全链：HTTP 上传 → 项目绑定 → 任务提交 → 真实运行 → 证据
-  （单目标；零域级 crafting）。
 - 无标记的旧时间戳文件和异构 schema 在上传时拒绝。
 """
 
@@ -20,22 +18,12 @@ os.environ.setdefault("PIES_QUEUE", "memory")
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine, select  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
-from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF  # noqa: E402
 from task_testkit import (  # noqa: E402
-    CALCULATION_CONFIG,
     create_project,
-    submit_task,
-)
-from test_prediction_capability import (  # noqa: E402
-    _claim,
-    _evidence_payload,
-    _prepare_predict_project,
-    _run,
-    _save_calc,
 )
 
 from iesplan.api import projects as projects_api  # noqa: E402
@@ -47,7 +35,6 @@ from iesplan.db import Base  # noqa: E402
 from iesplan.devices import is_device_data_csv  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
 from iesplan.storage import get_object  # noqa: E402
-from iesplan.tasks.persistence import Task  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -106,18 +93,12 @@ def client(engine: Engine, db: Session, tmp_path: Path) -> Iterator[TestClient]:
         yield test_client
 
 
-@pytest.fixture()
-def plane(tmp_path: Path):
-    from stage_testkit import build_test_compute_plane
-
-    return build_test_compute_plane(tmp_path / "stages")
-
 
 BASE_META = [
     "# schema: ies.device-data",
     "# schema_version: 1.0.0",
-    "# dataset_id: predict_history",
-    "# source_mode: data_predict",
+    "# dataset_id: raw_history",
+    "# source_mode: data_raw",
     "# resolution: 1h",
     "# unit.electricity_demand: kW",
 ]
@@ -187,11 +168,11 @@ class TestDeviceDataUploadRejected:
                 _rows([48.0]), "DATA-META-003", "1h",
             ),
             (
-                [m.replace("data_predict", "bogus") for m in BASE_META],
+                [m.replace("data_raw", "bogus") for m in BASE_META],
                 _rows([48.0]), "DATA-META-004", "1h",
             ),
             (
-                [m.replace("data_predict", "constant") for m in BASE_META],
+                [m.replace("data_raw", "constant") for m in BASE_META],
                 _rows([48.0]), "DATA-META-011", "1h",
             ),
             (
@@ -228,7 +209,7 @@ class TestDeviceDataUploadRejected:
                 BASE_META, _rows([48.0]), "DATA-META-004", "30min",
             ),
             pytest.param(
-                [m.replace("data_predict", "data_repeat") for m in BASE_META],
+                [m.replace("data_raw", "data_repeat") for m in BASE_META],
                 _rows([48.0], 23), "DATA-STEP-006", "1h", id="truncated_repeat",
             ),
             pytest.param(
@@ -276,7 +257,7 @@ class TestDeviceDataUploadRejected:
 class TestDeviceDataUploadAccepted:
     @pytest.mark.parametrize(
         ("source_mode", "row_count", "prepared"),
-        [("data_repeat", 24, False), ("data_repeat", 8784, False), ("data_predict", 24, True)],
+        [("data_repeat", 24, False), ("data_repeat", 8760, False), ("data_raw", 24, True), ("data_raw", 8784, False), ("data_full", 8760, False)],
     )
     def test_complete_file_row_count_is_accepted(
         self, client: TestClient, db: Session, source_mode: str, row_count: int, prepared: bool,
@@ -284,7 +265,7 @@ class TestDeviceDataUploadAccepted:
         user = make_user(db, "dd_complete_file")
         pid = create_project(client, user, "完整点数")
         ds_id = _make_dataset(client, pid, user)
-        meta = [line.replace("data_predict", source_mode) for line in BASE_META]
+        meta = [line.replace("data_raw", source_mode) for line in BASE_META]
         if prepared:
             meta.extend(("# prepared: true", f"# point_count: {row_count}"))
         status, body = _upload(client, pid, user, ds_id, _dd_bytes(meta, _rows([48.0], row_count)))
@@ -338,75 +319,12 @@ class TestDeviceDataUploadAccepted:
         assert "DATA-META-003" in _diag_codes(body)
 
 
-def _upload_history_version(db, client, pid, user, name, raw, store=None):
-    """公开上传工厂（version_factory 钩子）：零域级 crafting。"""
-    resp = client.post(
-        f"/api/projects/{pid}/datasets",
-        json={"name": name, "source_category": "user_upload", "license": "CC-BY-4.0"},
-        headers=login_headers(client, user),
-    )
-    assert resp.status_code == 201, resp.text
-    ds_id = int(resp.json()["dataset"]["id"])
-    status, body = _upload(client, pid, user, ds_id, raw)
-    assert status == 201, body
-    if store is not None:
-        store["dataset_id"] = ds_id
-    return int(body["dataset_version"]["id"])
-
-
-class TestPublicUploadChainEndToEnd:
-    def test_upload_bind_submit_run_evidence(
-        self, client: TestClient, db: Session, engine: Engine, plane
-    ) -> None:
-        """公开全链：HTTP 上传 step 历史 → 绑定 → 提交 → 真实运行 → 证据。
-
-        历史版本零域级 crafting；上传的规范字节被装配实际消费
-        （预测值即上传历史末值 49.0）。
-        """
-        user = make_user(db, "dd_owner_chain")
-        uploaded: dict = {}
-        pid, _vids = _prepare_predict_project(
-            client, db, user, [("load1", "load", [48.0, 49.0])],
-            version_factory=lambda *args: _upload_history_version(
-                *args, store=uploaded
-            ),
-        )
-        body = dict(CALCULATION_CONFIG)
-        body["predictions"] = [
-            {
-                "target": {"instance": "load1", "interface": "electricity_demand"},
-                "algorithm": NAIVE_PREDICTOR_REF,
-                "parameters": {},
-            }
-        ]
-        rev = _save_calc(client, pid, user, body)
-        status, resp = submit_task(
-            client, pid, user, config={"config_revision": rev},
-            evaluation={
-                "evaluation_years": 1, "construction_period": 0,
-                "operation_years": 1, "discount_rate": 0.08,
-                "construction_payments": [{"t": 0, "ratio": 1}],
-            },
-            idempotency_key="dd-e2e-chain",
-        )
-        assert status == 201, resp
-        task_id = int(resp["task"]["id"])
-        claim = _claim(db, task_id)
-        assert _run(engine, claim, plane) == "completed"
-
-        task = db.execute(select(Task).where(Task.id == task_id)).scalar_one()
-        assert task.status == "completed"
-        assert task.business_outcome == "normal_completion"
-        sealed, _evidence = _evidence_payload(db, task_id)
-        prediction = sealed["prediction"]
-        assert prediction["predict_target_count"] == 1
-        assert prediction["prediction_rounds"] == 1
-        receipt = prediction["receipts"][0]
-        series_id = receipt["output_series"]["object_id"]
-        series_lines = get_object(db, series_id).decode("utf-8").splitlines()
-        assert {line.split(",")[1] for line in series_lines[1:]} == {"49.0"}
-        detail = client.get(
-            f"/api/projects/{pid}/datasets/{uploaded['dataset_id']}/versions/1",
-            headers=login_headers(client, user),
-        )
-        assert detail.status_code == 200, detail.text
+@pytest.mark.parametrize("resolution,count", [("1h", 8759), ("30min", 17520)])
+def test_full_upload_uses_project_horizon(client, db, resolution, count):
+    user = make_user(db, "full_upload")
+    pid = create_project(client, user, "全年数据")
+    ds_id = _make_dataset(client, pid, user)
+    meta = [line.replace("data_raw", "data_full").replace("1h", resolution) for line in BASE_META]
+    status, body = _upload(client, pid, user, ds_id, _dd_bytes(meta, _rows([42], count)), resolution)
+    assert status == 400, body
+    assert body["error"]["code"] == "DATA-VAL-001"

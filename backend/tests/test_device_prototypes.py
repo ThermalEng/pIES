@@ -286,7 +286,7 @@ def _create_project(client: TestClient, hdrs: dict[str, str], name: str, resolut
         json={
             "name": name,
             "baseline_resolution": resolution,
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=hdrs,
@@ -526,7 +526,6 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
                 "schema": "ies.calculation-config",
                 "schema_version": "1.0.0",
                 "mode": "planning",
-                "predictions": [],
                 "generator": OFFICIAL_GENERATOR_REF,
                 "solver": OFFICIAL_SOLVER_REF,
                 "algorithm": None,
@@ -558,7 +557,7 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
         {
             "name": "incompatible_device_data_units",
             "model": bad_draft["model"],
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         },
         dataset_contents=_dataset_contents_for(db, pid, bad_draft),
         finance=fin_ref,
@@ -587,7 +586,7 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
             {
                 "name": f"device_data_{col}",
                 "model": draft_content["model"],
-                "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+                "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
             },
             dataset_contents=_dataset_contents_for(db, pid, draft_content),
             finance=fin_ref,
@@ -1203,7 +1202,7 @@ def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
                 name="hist_p",
                 owner_id=mig_uid,
                 created_by=mig_uid,
-                baseline_start_year=2026,
+                baseline_start_year=2026, baseline_operation_years=1,
             )
             old_obj = put_object(
                 seed_sess, json.dumps(legacy_draft).encode("utf-8"), "application/json", "draft"
@@ -1233,7 +1232,7 @@ def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
                 created_by=mig_uid,
                 reason="manual",
                 baseline_resolution="1h",
-                baseline_start_year=2026,
+                baseline_start_year=2026, baseline_operation_years=1,
                 baseline_scenario_mode="single",
                 currency="CNY",
                 schema_version=1,
@@ -1619,7 +1618,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         {
             "name": "unbound_grid",
             "model": reloaded_only_grid1["model"],
-            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single"},
+            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         },
         finance=fin_ref,
         planning=planning_cfg,
@@ -1654,7 +1653,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         {
             "name": "rebound_grid",
             "model": {"devices": [grid1_rebound], "connections": []},
-            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single"},
+            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         },
         finance=fin_ref,
         planning=planning_cfg,
@@ -1751,7 +1750,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         {
             "name": "kwh_mismatch",
             "model": bad_load_draft["model"],
-            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single"},
+            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         },
         dataset_contents=_dataset_contents_for(db, pid, bad_load_draft),
         finance=fin_ref,
@@ -2381,7 +2380,7 @@ def test_http_rejects_null_interface_and_property_entries(
         json={
             "name": "null-iface-proj",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=hdrs,
@@ -2484,7 +2483,7 @@ def test_save_to_library_revision_independent_of_project_draft(
         json={
             "name": "save-rev-proj",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=hdrs,
@@ -2544,3 +2543,21 @@ def test_save_to_library_revision_independent_of_project_draft(
     )
     assert second.status_code == 201, second.text
     assert second.json()["version"] == "2"
+
+
+def test_pv_gas_demo_imports_current_baseline_and_config(client, db):
+    owner = make_user(db, "demo_pv_gas")
+    headers = login_headers(client, owner)
+    seed_official_stage_plugins(db, [owner])
+    db.commit()
+    demo = Path(__file__).resolve().parents[2] / "frontend/public/examples/campus-pv-gas.zip"
+    proposal = client.post("/api/projects/import", headers=headers,
+                           files={"file": (demo.name, demo.read_bytes(), "application/zip")})
+    assert proposal.status_code == 201, proposal.text
+    proposal_id = proposal.json()["proposal"]["id"]
+    imported = client.post(f"/api/projects/import/{proposal_id}/confirm", headers=headers)
+    assert imported.status_code == 201, imported.text
+    project = imported.json()["project"]
+    assert project["project_baseline"]["operation_years"] == 1
+    config = client.get(f"/api/projects/{project['id']}/config", headers=headers).json()["calculation_config"]
+    assert len(config) == 12 and "predictions" not in config

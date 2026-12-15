@@ -180,7 +180,7 @@ def test_delete_user_audits_via_audit_facade(db: Session) -> None:
     )
     project = project_domain.create_project(
         db, name="w2b-proj", owner_id=victim.id, created_by=admin.id,
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
     )
 
     preview = identity_uc.preview_user_delete(db, admin, victim)

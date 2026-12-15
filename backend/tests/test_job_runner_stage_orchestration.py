@@ -561,7 +561,7 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
             description="",
             owner_id=user.id,
             created_by=user.id,
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
         )
         for i in range(3):
             t = tasks_domain.create_task(
@@ -659,7 +659,7 @@ def test_embedded_scheduler_reconcile_on_startup_cleans_leftovers_and_fails_inte
             description="",
             owner_id=user.id,
             created_by=user.id,
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
         )
         task = tasks_domain.create_task(
             db, project_id=proj.id, type="calc", idempotency_key="rec-1", requested_by=user.id
@@ -823,7 +823,7 @@ def test_embedded_scheduler_disables_compute_claim_without_plane_and_fails_fast_
             description="",
             owner_id=user.id,
             created_by=user.id,
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
         )
         calc_task = tasks_domain.create_task(
             db, project_id=proj.id, type="calc", idempotency_key="np-c1", requested_by=user.id
@@ -862,7 +862,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
     from stage_testkit import (
         OFFICIAL_EVALUATOR_FINANCE_REF,
         OFFICIAL_HIGHS_MILP_PROVIDER,
-        OFFICIAL_NAIVE_PREDICTOR,
         OFFICIAL_SOLVER_REF,
         build_test_stage_descriptor_resolver,
         get_official_stage_specs,
@@ -879,7 +878,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         ExecutionReceipt,
         MaterializedSet,
         build_evaluator_registry,
-        build_predictor_registry,
         build_solver_registry,
     )
     from iesplan.computation.generators import build_registry
@@ -900,7 +898,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
             description="",
             owner_id=user.id,
             created_by=user.id,
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
         )
         task = tasks_domain.create_task(
             db, project_id=proj.id, type="calc", idempotency_key="ev-1", requested_by=user.id
@@ -1094,7 +1092,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
     specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
         generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         stage_runner=runner,
@@ -1131,7 +1128,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         evaluation={"evaluation_years": 1},
         random_seed=7,
     )
-    empty_mat = MaterializedSet(operation_years=1, series=(), pending_predict=(), prices=())
+    empty_mat = MaterializedSet(operation_years=1, series=(), prices=())
 
     ev_out = worker_app.run_single_evaluator(
         plane=plane,
@@ -1155,7 +1152,6 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
 
     algo_config = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator=None,
         solver=None,
         algorithm="acme.algorithm.demo@1.0.0",
