@@ -22,7 +22,7 @@ export interface ModelDiagnosticDto {
 
 export type ArtifactKindDto =
   | 'device_model'
-  | 'predictor'
+  | 'data_generator'
   | 'generator'
   | 'solver'
   | 'evaluator'

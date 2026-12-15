@@ -27,6 +27,8 @@ export function qualityFromServer(q: QualityReportDto): QualityReport {
     price_object_id: typeof oid === 'string' && oid ? oid : null,
     row_count: explicitRows,
     unit: typeof q.unit === 'string' && q.unit ? q.unit : null,
+    source_mode: typeof q.source_mode === 'string' && q.source_mode ? q.source_mode : null,
+    schema: typeof q.schema === 'string' && q.schema ? q.schema : null,
   }
 }
 

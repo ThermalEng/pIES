@@ -69,7 +69,8 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
     }
     const created = await requestJson(api.request, 'POST', '/api/projects', {
       name: uniqueName('D3 在途覆盖'), baseline_resolution: '1h',
-      baseline_start_year: 2025, baseline_scenario_mode: 'single',
+      baseline_start_year: 2025,
+      baseline_operation_years: 1, baseline_scenario_mode: 'single',
     }, token)
     const pid: number = created.project.id
     await requestJson(api.request, 'PUT', `/api/projects/${pid}/finance-profile`, {
@@ -222,7 +223,7 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
     await page.locator('#task-type').selectOption('optimization')
     await page.locator('#task-construction-period').fill('0')
-    await page.locator('#task-operation-years').fill('1')
+    await expect(page.locator('#task-operation-years')).toHaveValue('1')
     await page.locator('#task-discount-rate').fill('0.08')
     await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
     await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()

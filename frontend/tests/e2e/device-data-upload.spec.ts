@@ -11,7 +11,7 @@ const STEP_CSV = [
   '# schema: ies.device-data',
   '# schema_version: 1.0.0',
   '# dataset_id: e2e_history',
-  '# source_mode: data_predict',
+  '# source_mode: data_raw',
   '# resolution: 1h',
   '# unit.electricity_demand: kW',
   'step,electricity_demand',
@@ -30,6 +30,7 @@ test.describe('标准 step 数据', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, setupToken)
     const projectId = createdProj.project?.id ?? createdProj.id
@@ -38,7 +39,6 @@ test.describe('标准 step 数据', () => {
         schema: 'ies.calculation-config',
         schema_version: '1.0.0',
         mode: 'planning',
-        predictions: [],
         generator: OFFICIAL_GENERATOR,
         solver: 'ies.solver.highs@1.16.1',
         algorithm: null,

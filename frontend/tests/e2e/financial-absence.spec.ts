@@ -27,7 +27,7 @@ async function submitEvaluationViaUI(page: Page): Promise<void> {
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
-  await page.locator('#task-operation-years').fill('2')
+  await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -65,6 +65,7 @@ test.describe('缺席验收: 未评价不伪装通过', () => {
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      operationYears: 2,
       outputs: ['metrics'],
     })
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)
@@ -116,6 +117,7 @@ test.describe('缺席验收: 未评价不伪装通过', () => {
     const token = await loginToken(apiCtx.request, username, password)
     // 合法公开约束: 容量变量被 pin 到上界 10 倍, 装配通过、求解不可行。
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      operationYears: 2,
       planningConstraints: {
         e2e_inf_pin: { type: 'capacity_limit', expression: 'hp_cap >= 10000 kW' },
       },

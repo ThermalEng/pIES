@@ -63,7 +63,7 @@ import { pt } from '../i18n/pageMessages'
 
 const VALID_KINDS = new Set<ArtifactKindDto>([
   'device_model',
-  'predictor',
+  'data_generator',
   'generator',
   'solver',
   'evaluator',

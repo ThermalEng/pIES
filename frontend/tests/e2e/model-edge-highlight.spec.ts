@@ -15,6 +15,7 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
       name: uniqueName('连线强调项目'),
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, token)
     const pid: number = created.project?.id ?? created.id

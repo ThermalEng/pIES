@@ -583,16 +583,35 @@ def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
     project.create_draft(session, project_id=pid, content_object_id=oid, updated_by=uid)
     session.commit()
     if fail:
+        from dataclasses import replace
+
+        # The first declaration must roll back together with its version if the second insert fails.
+        output = {
+            **a["generator_recipe"]["declared_output"],
+            "columns": [{"name": "electricity_demand", "unit": "W"}],
+        }
+        csv, count, fields, units, report = regen.validate_generator_output_csv(
+            raw.replace(b"kW", b"W"), expected_output=output,
+            output_csv_dataset_id="test_electric_load", expected_horizon=8760,
+        )
+        staged[ids[0]] = replace(
+            staged[ids[0]], canonical_csv=csv, row_count=count, fields=fields, units=units,
+            quality_report=report, declared_output=output,
+        )
         original = dataset.create_version
 
         def inject(*args, **kwargs):
             if kwargs["dataset_id"] == ids[1]:
+                assert dataset.get_dataset(session, ids[0]).generator_recipe["declared_output"] == output
                 raise RuntimeError("second insert")
             return original(*args, **kwargs)
 
         monkeypatch.setattr(dataset, "create_version", inject)
         with pytest.raises(RuntimeError, match="second insert"):
             publish()
+        session.expire_all()
+        root = dataset.get_dataset(session, ids[0])
+        assert root.generator_recipe["declared_output"] == a["generator_recipe"]["declared_output"]
         expected = old
     else:
         expected = publish()
@@ -609,7 +628,7 @@ def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
         assert meta["reference_paths"] == ["source"]
 
 
-@pytest.mark.parametrize("case", ["ok", "bad_csv", "unit_changed"])
+@pytest.mark.parametrize("case", ["ok", "bad_csv", "unit_changed", "compatible_unit"])
 def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
     import json
     from types import SimpleNamespace
@@ -623,7 +642,20 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
     from iesplan.worker.runner import run_task
 
     base, headers, a, b, pid, uid = recipe_pair
-    if case == "unit_changed":
+    if case == "compatible_unit":
+        from iesplan import ecosystem
+
+        # Both generators propagate their source unit instead of declaring fixed kW.
+        plugin = ecosystem.get_artifact_by_identity(session, "data_generator", "acme.load", "1.0.0")
+        contract = {
+            "schema": "ies.device-data", "source_mode": "data_repeat",
+            "kind": "from_references", "source_param": "source",
+        }
+        ecosystem.update_artifact(
+            session, plugin.id, metadata_json={**plugin.metadata_json, "output_contract": contract}
+        )
+        session.commit()
+    if case in ("unit_changed", "compatible_unit"):
         source = create_dataset(session, pid, "source", user_id=uid)
         upload_dataset_version(session, source.id, "1h", make_csv(n=24), {}, user_id=uid)
         recipe = {
@@ -638,11 +670,17 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
     accepted = client.post(base + "/regenerate", headers=headers)
     assert accepted.status_code == 202, accepted.text
     task_id = accepted.json()["task"]["id"]
-    if case == "unit_changed":
+    if case in ("unit_changed", "compatible_unit"):
         # The source changes after enqueue, before the Worker resolves its plan.
         upload_dataset_version(
-            session, source.id, "1h", make_csv(n=24).replace(b"kW", b"kg"), {}, user_id=uid
+            session, source.id, "1h",
+            make_csv(n=24).replace(b"kW", b"W" if case == "compatible_unit" else b"kg"), {}, user_id=uid
         )
+
+    if case == "compatible_unit":
+        for node in (a, b):
+            record = dataset.get_dataset(session, node["id"])
+            assert record.generator_recipe["declared_output"]["columns"][0]["unit"] == "kW"
 
     schema = json.loads(
         (
@@ -661,6 +699,8 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
         raw = make_csv(n=24, mode="data_repeat").replace(
             b"test_electric_load", context["output_csv_dataset_id"].encode()
         )
+        if case == "compatible_unit":
+            raw = raw.replace(b"kW", b"W")
         if case == "bad_csv" and len(calls) == 2:
             raw = b"invalid"
         result = SimpleNamespace(status="succeeded", outputs={"output.csv": MemoryContent(raw)}, resources={})
@@ -673,8 +713,18 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
     assert claim is not None
     status = run_task(factory, claim, worker_id="dag-worker", compute=plane)
     session.expire_all()
-    assert status == ("completed" if case == "ok" else "failed"), (calls, contexts)
-    if case != "ok":
+    success = case in ("ok", "compatible_unit")
+    assert status == ("completed" if success else "failed"), (calls, contexts)
+    if case == "compatible_unit":
+        for node, context in zip((a, b), contexts, strict=True):
+            record = dataset.get_dataset(session, node["id"])
+            latest = dataset.get_latest_version(session, record.id)
+            assert latest.units["electricity_demand"] == "W"
+            declared = record.generator_recipe["declared_output"]
+            assert declared == context["expected_output"]
+            assert declared["columns"] == [{"name": "electricity_demand", "unit": "W"}]
+            assert dataset.describe_dataset_columns(record, latest).columns == {"electricity_demand": "W"}
+    if not success:
         assert all(dataset.get_latest_version(session, n["id"]) is None for n in (a, b))
     if case == "unit_changed":
         assert not calls

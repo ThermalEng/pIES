@@ -2,24 +2,54 @@
  * 数据集 feature 公开入口(页面组合真正需要的请求、类型与纯映射)。
  */
 
+export { DataGeneratorDialog } from './DataGeneratorDialog'
+export type { DataGeneratorDialogProps } from './DataGeneratorDialog'
 export {
   downloadTemplate,
   listDatasets,
+  listDatasetsWithMeta,
   listVersions,
   uploadDataset,
-  createSampleDataset,
+  createGeneratorDataset,
+  updateGeneratorRecipe,
+  deleteDataset,
+  regenerateDatasets,
+  getDatasetRegenerationStatus,
   importProjectSeedDataset,
   datasetProfile,
 } from './api'
-export type { DatasetProfileResponse, DatasetUploadDetailedInput } from './api'
+export type {
+  DatasetListItemWithMeta,
+  DatasetProfileResponse,
+  DatasetUploadDetailedInput,
+} from './api'
 export { datasetVersionFromServer, qualityFromServer } from './mappers'
+export {
+  buildDefaultArrayItem,
+  buildDefaultGeneratorParameters,
+  collectSelectableColumns,
+  deriveStaticOutputPreview,
+  extractRecipeReferencedDatasetIds,
+  findDescendantDatasetIds,
+  readDataReferenceConstraint,
+} from './generatorDag'
+export type {
+  DataReferenceSchemaConstraint,
+  SelectableColumnOption,
+  StaticOutputPreview,
+} from './generatorDag'
 export type {
   DatasetCreateResponseDto,
   DatasetDetailResponseDto,
   DatasetFieldDto,
   DatasetListEntryDto,
+  DatasetRegenerationStatusDto,
+  DatasetRegenerationTaskSummaryDto,
+  DatasetRegenerationTriggerResponseDto,
   DatasetUploadResponseDto,
   DatasetsListResponseDto,
   DatasetVersionDto,
+  GeneratorDatasetCreateRequestDto,
+  GeneratorRecipeUpdateRequestDto,
   QualityReportDto,
 } from './contracts'

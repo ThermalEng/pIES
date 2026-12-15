@@ -40,6 +40,7 @@ test.describe('S1: 项目版本创建/列表/详情', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, token)
     const pid: number = res.project?.id ?? res.id
@@ -116,6 +117,7 @@ test.describe('S1: 项目版本创建/列表/详情', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, token)
     const pid: number = res.project?.id ?? res.id
@@ -199,6 +201,7 @@ test.describe('S1: 项目版本创建/列表/详情', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, token)
     const pid: number = res.project?.id ?? res.id

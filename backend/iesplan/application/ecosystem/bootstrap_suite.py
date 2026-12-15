@@ -45,6 +45,11 @@ OFFICIAL_SUITE_MANIFEST_FILE = "manifest.json"
 
 #: Official core stage plugin IDs enabled by default when ready.
 OFFICIAL_STAGE_PLUGIN_IDS: tuple[str, ...] = (
+    "ies.data_generator.sample_load",
+    "ies.data_generator.tou_tariff",
+    "ies.data_generator.naive",
+    "ies.data_generator.seasonal_joint",
+    "ies.data_generator.resample",
     "ies.generator.highs_milp",
     "ies.solver.highs",
     "ies.evaluator.finance",

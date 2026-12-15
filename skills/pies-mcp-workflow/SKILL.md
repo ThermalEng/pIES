@@ -19,10 +19,11 @@ Before creating models, datasets, configurations, or extensions, query the live 
 
 Follow this sequence when building or modifying a project via MCP:
 
-1. **Create or clone project**: `create_project` (confirm `currency`, `baseline_resolution`, `baseline_start_year`) or `clone_project`. Inspect existing state with `get_project`.
-2. **Prepare & upload canonical datasets**:
+1. **Create or clone project**: `create_project` (confirm `currency`, `baseline_resolution`, `baseline_start_year`, `baseline_operation_years`) or `clone_project`. Inspect existing state with `get_project`.
+2. **Prepare datasets (upload or Data Generators)**:
    - Clean local spreadsheets into canonical `ies.device-data` or `ies.price-series` step CSV files using [`references/excel-cleaning-checklist.md`](references/excel-cleaning-checklist.md).
    - Call `create_dataset` then `upload_dataset_version` with inline `csv_text` or `csv_base64` (never pass local filesystem paths) and a concise verbatim `conversion_note`.
+   - Or insert declarative `data_generator` recipes via `create_dataset(..., generator_recipe=...)` / `update_dataset_generator_recipe`, then call `regenerate_project_datasets` and poll `get_dataset_regeneration_status` to materialize immutable versions in DAG topological order (`delete_dataset` removes unreferenced datasets).
    - Call `get_dataset_profile` (with optional `column`, `window`, and `start`) to verify integral energy, peaks, calendar anchors, native-resolution representative windows, and quality hints before binding.
 3. **Author topology & device economics**:
    - Inspect enabled device prototypes via `list_enabled_devices` (filterable by `category`, `tier`, `carrier`, `has_economics`, `tag`, `in_palette`, `pinned`, `q`; toggle member library flags with `set_artifact_preferences`).
@@ -38,7 +39,7 @@ Follow this sequence when building or modifying a project via MCP:
 5. **Validate until zero blocking diagnostics**:
    - Call `validate_project` and fix every blocking diagnostic before any calculation.
 6. **Compute & decision loop (requires `allow_task_submission=true`)**:
-   - Confirm with the engineer all mandatory top-level `evaluation` inputs (`evaluation_years`, `construction_period`, `operation_years`, `discount_rate`, `construction_payments`, optional `comparison`). Do not pass retired `maintenance_expenses` in `evaluation` (maintenance belongs in `new` devices' `economics.maintenance[]`), and never fabricate engineering-economic assumptions silently.
+   - Confirm with the engineer all mandatory top-level `evaluation` inputs (`evaluation_years`, `construction_period`, `operation_years` matching `project_baseline.operation_years`, `discount_rate`, `construction_payments`, optional `comparison`). Do not pass retired `maintenance_expenses` in `evaluation` (maintenance belongs in `new` devices' `economics.maintenance[]`), and never fabricate engineering-economic assumptions silently.
    - Submit with `submit_task` (pinning the saved `config_revision`), monitor with `get_task_detail`, and inspect sealed outputs (`solver_summary`, `financial_evaluation`, `evaluator_results`, `evaluation_reports`) via `get_task_result` and paginated `get_task_result_series`.
    - Derive follow-up scenarios with `apply_task_result` (allowed on default credentials).
    - Use `cancel_task`, `retry_task`, `retry_task_evaluator`, and `select_task_result` (`adopt` / `reference`) only when authorized and requested.

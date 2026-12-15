@@ -46,6 +46,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   const token = await loginToken(api.request, username, password)
   // Use the project's financial profile as the source of cash movements, assets, and tax settings.
   const pid = await scaffoldProject(requestJson, api.request, token, uniqueName('F2关系'), uniqueName('f2-base'), {
+    operationYears: 2,
     deviceEconomics: { grid1: null, hp1: null },
     planningObjective: { sense: 'maximize', expression: 'system.after_tax_npv' },
   })
@@ -203,7 +204,7 @@ test('F2 (1.8.0) documents -> same-solve payment/asset/tax facts -> Excel and fr
   await page.getByRole('button', { name: /提交任务|Submit task/ }).first().click()
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
-  await page.locator('#task-operation-years').fill('2')
+  await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t":1,"ratio":1}]')
   await page.getByRole('button', { name: /提交任务|Submit task/ }).last().click()

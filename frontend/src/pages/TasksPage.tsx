@@ -618,22 +618,34 @@ export default function TasksPage() {
 
   const draftWorking = project?.draft?.task_working_inputs ?? null
   const draftRevision = project?.draft?.revision ?? 0
+  const baselineOperationYears = project?.project_baseline?.operation_years
   useEffect(() => {
     if (project === null || !mountSynced) {
       setWorkingReady(false)
       return
     }
+    const baselineOpText =
+      typeof baselineOperationYears === 'number' && Number.isInteger(baselineOperationYears)
+        ? String(baselineOperationYears)
+        : ''
     if (dirtyRef.current) {
+      if (baselineOpText && formRef.current.operationYears !== baselineOpText) {
+        const synced = { ...formRef.current, operationYears: baselineOpText }
+        formRef.current = synced
+        setForm(synced)
+      }
       setWorkingReady(true)
       return
     }
-    if (draftWorking !== null && typeof draftWorking === 'object' && !Array.isArray(draftWorking)) {
-      const next = formFromWorking(draftWorking as Record<string, unknown>)
-      formRef.current = next
-      setForm(next)
-    }
+    const baseNext =
+      draftWorking !== null && typeof draftWorking === 'object' && !Array.isArray(draftWorking)
+        ? formFromWorking(draftWorking as Record<string, unknown>)
+        : formRef.current
+    const next = baselineOpText ? { ...baseNext, operationYears: baselineOpText } : baseNext
+    formRef.current = next
+    setForm(next)
     setWorkingReady(true)
-  }, [project, draftRevision, draftWorking, mountSynced])
+  }, [project, draftRevision, draftWorking, baselineOperationYears, mountSynced])
 
   // 挂载即重读项目视图(工作台 Provider 常驻, 子页重进不自动重读)
   useEffect(() => {
@@ -1208,17 +1220,18 @@ export default function TasksPage() {
             label={t('ies.task.operation_years')}
             htmlFor="task-operation-years"
             required
+            hint={t('ies.task.operation_years_from_baseline')}
             error={evaluationError('operationYears', 'operation_years')}
             semantics={domainSemantics(platformSemantics, 'evaluation', 'operation_years')}
           >
             <Input
               id="task-operation-years"
+              readOnly
               invalid={Boolean(evaluationError('operationYears', 'operation_years'))}
               aria-describedby={evaluationError('operationYears', 'operation_years') ? 'task-operation-years-hint' : undefined}
               value={form.operationYears}
               placeholder={t('ies.task.operation_years_example')}
               inputMode="numeric"
-              onChange={(e) => updateForm({ ...form, operationYears: e.target.value })}
             />
           </FormField>
           <p className="ies-form-message" style={{ marginBottom: 'var(--ies-space-2)' }}>

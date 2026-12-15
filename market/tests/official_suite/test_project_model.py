@@ -194,6 +194,7 @@ def _contribution(yaml_text: str):
 
 def _artifact_doc(
     *,
+    operation_years: int = 1,
     bilinear: bool = False,
     tariff_direction: str = "purchase",
     tariff_kind: str = "constant",
@@ -288,7 +289,7 @@ def _artifact_doc(
         "assembly": {"id": "mini", "name": "最小真实装配"},
         "outputs": {"series": [], "metrics": []},
         "project_baseline": {
-            "resolution": "1h", "start_year": 2026, "scenario_mode": "single",
+            "resolution": "1h", "start_year": 2026, "operation_years": operation_years, "scenario_mode": "single",
         },
         "devices": devices,
         "connections": {
@@ -663,7 +664,7 @@ def _island_doc() -> dict:
         "assembly": {"id": "islands", "name": "双电岛共热网"},
         "outputs": {"series": [], "metrics": []},
         "project_baseline": {
-            "resolution": "1h", "start_year": 2026, "scenario_mode": "single",
+            "resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single",
         },
         "devices": devices,
         "connections": {
@@ -947,7 +948,7 @@ def test_single_build_one_year_goal_amount() -> None:
 
 def _static_om_decls(evaluation_years: int):
     """无年度变量输入：额定容量走静态常量路径（供静态年率锁定）。"""
-    doc = _artifact_doc()
+    doc = _artifact_doc(operation_years=evaluation_years)
     doc["planning"] = {"objective": {"sense": "minimize", "expression": "0"}, "variables": {}}
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
@@ -970,7 +971,7 @@ def _static_om_decls(evaluation_years: int):
 
 def test_empty_series_builds_full_two_year_horizon_from_evaluation() -> None:
     """空序列多年时域由评价确认取值：N=2 空序列仍建 17520 步完整模型。"""
-    doc = _artifact_doc()
+    doc = _artifact_doc(operation_years=2)
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )
@@ -1030,7 +1031,7 @@ def _pv_25c_inputs():
         "schema_version": "1.0.0",
         "assembly": {"id": "pv-temp", "name": "PV 温度口径"},
         "project_baseline": {
-            "resolution": "1h", "start_year": 2025, "scenario_mode": "single",
+            "resolution": "1h", "start_year": 2025, "operation_years": 1, "scenario_mode": "single",
         },
         "devices": {
             "pv1": {

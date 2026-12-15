@@ -165,7 +165,7 @@ async function submitEvaluationViaUI(page: Page): Promise<void> {
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
-  await page.locator('#task-operation-years').fill('2')
+  await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -436,6 +436,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
+      operationYears: 2,
       scenario: 'pv_export',
       extraTaxCategories: {
         op_overhaul_deduct: {
@@ -523,6 +524,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, `d3-sw-${Date.now()}`, {
+      operationYears: 2,
       scenario: 'pv_export',
       extraTaxCategories: {
         op_overhaul_deduct: {
@@ -610,7 +612,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const apiCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
-    await scaffoldProject(requestJson, apiCtx.request, token, projectName, `d3-ne-${Date.now()}`)
+    await scaffoldProject(requestJson, apiCtx.request, token, projectName, `d3-ne-${Date.now()}`, { operationYears: 2 })
 
     const context: BrowserContext = await browser.newContext()
     const page: Page = await context.newPage()
@@ -634,7 +636,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const apiCtx = await browser.newContext({ baseURL: APP })
     await createEngineer(apiCtx.request, username, password)
     const token = await loginToken(apiCtx.request, username, password)
-    const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, `d3-err-${Date.now()}`)
+    const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, `d3-err-${Date.now()}`, { operationYears: 2 })
 
     const context: BrowserContext = await browser.newContext()
     const page: Page = await context.newPage()
@@ -687,6 +689,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     const token = await loginToken(apiCtx.request, username, password)
     // pv1 第 1 运营年 (y=2) 大修 100 CNY (tax_exclusive) 绑定 capital 科目 cap_overhaul (VAT 13%, 折旧 2 年, 残值率 10%, 自动残值回收)
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, 's2-base-' + Date.now(), {
+      operationYears: 2,
       scenario: 'pv_export',
       extraTaxCategories: {
         cap_overhaul: {

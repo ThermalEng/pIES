@@ -136,7 +136,7 @@ export interface Project {
   status: ProjectStatus
   owner_id: EntityId
   currency: Currency
-  project_baseline: { resolution: string; start_year: number; scenario_mode: string }
+  project_baseline: { resolution: string; start_year: number; operation_years: number; scenario_mode: string }
   schema_version: number
   current_draft_id: EntityId | null
   current_version_id: EntityId | null
@@ -159,6 +159,8 @@ export interface ProjectCreateInput {
   baseline_resolution: BaselineResolution
   /** 运行起始年(公历整数年, 创建必填; 闰年逐年按公历推导). */
   baseline_start_year: number
+  /** 运营年限(正整数年, 创建必填; 创建后不可修改). */
+  baseline_operation_years: number
   /** 场景模式(当前仅 single). */
   baseline_scenario_mode: 'single'
 }
@@ -235,10 +237,11 @@ export interface ProjectVersion {
   source_draft_id: EntityId | null
   source_draft_revision: number | null
   reason: string
-  /** 版本固化时的项目基线快照(分辨率/起始年/场景; 项目与版本均不声明时区)。 */
+  /** 版本固化时的项目基线快照(分辨率/起始年/运营年限/场景; 项目与版本均不声明时区)。 */
   project_baseline: {
     resolution: string
     start_year: number
+    operation_years: number
     scenario_mode: string
   }
   currency: Currency
@@ -444,14 +447,13 @@ export interface DeviceEquationsSpec {
   relations?: unknown[]
 }
 
-/** 1.9.0 预定义接口实例来源绑定（多列共享数据集按 column 精确绑定）。 */
+/** 1.10.0 预定义接口实例来源绑定（多列共享数据集按 column 精确绑定；不再支持 data_predict）。 */
 export type PredefinedInterfaceBinding =
   | { mode: 'constant'; value: number }
   | {
-      mode: 'data_repeat' | 'data_full' | 'data_predict'
+      mode: 'data_repeat' | 'data_full'
       dataset_version_id: number
       column?: string
-      target_type?: string
     }
 
 /** 1.9.0 自包含设备实例节点（名键; 位置入 layout 节; 彻底脱离原型库依赖）。 */
@@ -552,6 +554,30 @@ export type InterfaceDirection = 'in' | 'out' | 'bidirectional' | 'predefined' |
 
 export type DatasetStatus = 'draft' | 'published' | 'deprecated'
 
+export type DatasetGenerationStatus = 'source' | 'not_generated' | 'stale' | 'up_to_date'
+
+export type DatasetSourceMode = 'data_raw' | 'data_repeat' | 'data_full'
+
+export interface GeneratorDeclaredColumn {
+  name: string
+  unit: string | null
+}
+
+export interface GeneratorDeclaredOutput {
+  schema: 'ies.device-data' | 'ies.price-series' | string
+  resolution?: string | null
+  source_mode: DatasetSourceMode | string
+  columns: GeneratorDeclaredColumn[]
+}
+
+export interface GeneratorRecipe {
+  plugin_ref: string
+  parameters: Record<string, unknown>
+  seed?: number | null
+  reference_paths?: string[]
+  declared_output?: GeneratorDeclaredOutput
+}
+
 export type Timeline = 'hourly' | 'quarter_hourly' | 'daily' | 'monthly' | 'yearly' | 'custom'
 
 export interface Dataset {
@@ -562,6 +588,8 @@ export interface Dataset {
   description: string | null
   status: DatasetStatus
   default_license: string | null
+  generator_recipe?: GeneratorRecipe | null
+  generation_status?: DatasetGenerationStatus
   created_by: EntityId
   created_at: ISO8601
   updated_at: ISO8601 | null
@@ -591,6 +619,8 @@ export interface QualityReport {
   price_object_id: string | null
   row_count?: number | null
   unit?: string | null
+  source_mode?: DatasetSourceMode | string | null
+  schema?: string | null
 }
 
 export interface DatasetVersion {
@@ -624,25 +654,17 @@ export interface DatasetUploadInput {
 // 计算配置(U06, 0.12-A1 起 CalculationConfig revision)
 // ---------------------------------------------------------------------------
 
-/** 预测目标配置项(与后端 CalculationConfig.predictions 元素一致)。 */
-export interface CalculationPrediction {
-  target: { instance: string; interface: string }
-  algorithm: string
-  parameters: Record<string, unknown>
-}
-
 /** 并联后置评价器配置项(与后端 CalculationConfig.evaluators 元素一致)。 */
 export interface CalculationEvaluator {
   evaluator: string
   parameters: Record<string, unknown>
 }
 
-/** 已发布 13 字段 CalculationConfig 全文(见 formats/calculation-config.md)。 */
+/** 已发布 12 字段 CalculationConfig 全文(见 formats/calculation-config.md)。 */
 export interface CalculationConfigBody {
   schema: string
   schema_version: string
   mode: string
-  predictions: CalculationPrediction[]
   generator: string | null
   solver: string | null
   algorithm: string | null
@@ -674,6 +696,7 @@ export type TaskType =
   | 'calc'
   | 'optimization'
   | 'evaluator_retry'
+  | 'dataset_regeneration'
 
 export type TaskStatus =
   | 'queued'

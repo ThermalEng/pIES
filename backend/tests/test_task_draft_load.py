@@ -299,7 +299,7 @@ def test_load_draft_task_without_snapshot_400(client: TestClient, db: Session) -
 def test_load_draft_writes_working_evaluation_and_params(client: TestClient, db: Session) -> None:
     """载入写工作输入：评价确认块可编辑态 + 任务级参数整体替换，去确认人/时间。"""
     owner = make_user(db, "owner_loaddraft_f")
-    pid = prepare_compute_project(client, db, owner)
+    pid = prepare_compute_project(client, db, owner, operation_years=2)
     rev = save_calculation_config(client, pid, owner)
     evaluation = {
         "evaluation_years": 3,

@@ -31,13 +31,12 @@ function check(name, cond, detail = '') {
 const cfg = require('/tmp/b1-config.cjs')
 const val = require('/tmp/b1-validation.cjs')
 
-// 1. 配置信封(13 字段 CalculationConfig)
+// 1. 配置信封(12 字段 CalculationConfig)
 {
   const body = {
     schema: 'ies.calculation-config',
     schema_version: '1.0.0',
     mode: 'planning',
-    predictions: [],
     generator: 'ies.generator.highs_milp@1.1.0',
     solver: 'ies.solver.highs@1.16.1',
     algorithm: null,
@@ -50,7 +49,7 @@ const val = require('/tmp/b1-validation.cjs')
   }
   const c = cfg.configFromServer({ calculation_config: body, revision: 3 }, 4)
   check('配置信封直读', c.project_id === 4 && c.revision === 3 && c.calculation_config === body)
-  check('13字段evaluators透传', Array.isArray(c.calculation_config.evaluators) && c.calculation_config.evaluators.length === 1)
+  check('12字段evaluators透传', Array.isArray(c.calculation_config.evaluators) && c.calculation_config.evaluators.length === 1)
 }
 
 // 2. 校验报告
@@ -83,7 +82,6 @@ const val = require('/tmp/b1-validation.cjs')
     schema: 'ies.calculation-config',
     schema_version: '1.0.0',
     mode: 'planning',
-    predictions: [{ target: { instance: 'pv1', interface: 'power_out' }, algorithm: 'ies.predictor.naive@1.0.0', parameters: { horizon: 24 } }],
     generator: 'ies.generator.highs_milp@1.2.0',
     solver: 'ies.solver.highs@1.16.1',
     algorithm: null,
@@ -96,6 +94,7 @@ const val = require('/tmp/b1-validation.cjs')
   }
   const draft = cfg.calcConfigDraftFromBody(body)
   const yamlText = cfg.calcConfigToYaml(draft)
+  check('YAML 不输出退役预测字段', !yamlText.includes('predictions:'))
   check('YAML 省略固定协议头', !yamlText.includes('schema:') && !yamlText.includes('schema_version:'))
   const parsed = cfg.calcConfigFromYaml(yamlText)
   check('YAML 往返解析成功', parsed.ok === true && parsed.unknownKeys.length === 0)
@@ -110,7 +109,7 @@ const val = require('/tmp/b1-validation.cjs')
       && parsed.draft.solver === 'ies.solver.highs@1.16.1'
       && parsed.draft.outputs.join(',') === 'solution,metrics'
       && parsed.draft.options?.solver?.threads === 2
-      && parsed.draft.predictions.length === 1
+      && !("predictions" in parsed.draft)
       && parsed.draft.evaluators.length === 1,
   )
 
@@ -121,7 +120,6 @@ const val = require('/tmp/b1-validation.cjs')
       ...body.options,
       algorithm: { ratio: 0.5, limit: { value: 10, unit: 'kW' } },
     },
-    predictions: [{ target: { instance: 'pv1', interface: 'power_out' }, algorithm: 'ies.predictor.naive@1.0.0', parameters: { ratio: 0.25 } }],
     evaluators: [{ evaluator: 'ies.evaluator.finance@1.1.0', parameters: { ratio: 0.1 } }],
   }
   const fromJson = cfg.calcConfigFromYaml(JSON.stringify(pluginParamBody))
@@ -133,7 +131,6 @@ const val = require('/tmp/b1-validation.cjs')
       && typeof fromJson.draft.options?.algorithm?.ratio === 'number'
       && fromJson.draft.options?.algorithm?.limit?.value === 10
       && typeof fromJson.draft.options?.algorithm?.limit?.value === 'number'
-      && fromJson.draft.predictions[0]?.parameters?.ratio === 0.25
       && fromJson.draft.evaluators[0]?.parameters?.ratio === 0.1,
   )
   const roundtripPluginYaml = cfg.calcConfigFromYaml(cfg.calcConfigToYaml(fromJson.draft))

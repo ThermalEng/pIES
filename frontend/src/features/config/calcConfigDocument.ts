@@ -21,7 +21,6 @@ export interface CalcConfigFormDraft {
   timeLimit: string
   seed: string
   outputs: string[]
-  predictions: CalculationConfigBody['predictions']
   evaluators: CalculationConfigBody['evaluators']
   options: Record<string, unknown>
 }
@@ -37,7 +36,6 @@ export const KNOWN_CALC_CONFIG_KEYS = new Set([
   'generator',
   'solver',
   'algorithm',
-  'predictions',
   'evaluators',
   'options',
 ])
@@ -52,7 +50,6 @@ export function emptyCalcConfigDraft(timeLimitSeconds?: number): CalcConfigFormD
     timeLimit: timeLimitSeconds !== undefined && Number.isFinite(timeLimitSeconds) ? String(timeLimitSeconds) : '',
     seed: '',
     outputs: [],
-    predictions: [],
     evaluators: [],
     options: {},
   }
@@ -68,7 +65,6 @@ export function calcConfigDraftFromBody(body: CalculationConfigBody): CalcConfig
     timeLimit: Number.isFinite(body.time_limit_seconds) ? String(body.time_limit_seconds) : '',
     seed: typeof body.seed === 'number' && Number.isFinite(body.seed) ? String(body.seed) : '',
     outputs: Array.isArray(body.outputs) ? [...body.outputs] : [],
-    predictions: Array.isArray(body.predictions) ? body.predictions : [],
     evaluators: Array.isArray(body.evaluators) ? body.evaluators : [],
     options: body.options && typeof body.options === 'object' && !Array.isArray(body.options) ? body.options : {},
   }
@@ -95,7 +91,6 @@ export function calcConfigToYaml(draft: CalcConfigFormDraft): string {
     generator: draft.generator.trim() || null,
     solver: draft.solver.trim() || null,
     algorithm: draft.algorithm.trim() || null,
-    predictions: draft.predictions,
     evaluators: draft.evaluators,
     options: draft.options,
   }
@@ -179,14 +174,6 @@ export function calcConfigFromYaml(source: string): CalcConfigYamlParseResult {
     outputs = obj.outputs
   }
 
-  let predictions: CalculationConfigBody['predictions'] = []
-  if (obj.predictions !== undefined && obj.predictions !== null) {
-    if (!Array.isArray(obj.predictions) || !obj.predictions.every((item) => isPlainObject(item))) {
-      return { ok: false, errorKind: 'invalid_field', detail: 'predictions' }
-    }
-    predictions = obj.predictions as unknown as CalculationConfigBody['predictions']
-  }
-
   let evaluators: CalculationConfigBody['evaluators'] = []
   if (obj.evaluators !== undefined && obj.evaluators !== null) {
     if (!Array.isArray(obj.evaluators) || !obj.evaluators.every((item) => isPlainObject(item))) {
@@ -215,7 +202,6 @@ export function calcConfigFromYaml(source: string): CalcConfigYamlParseResult {
       timeLimit: timeRes.text,
       seed: seedRes.text,
       outputs,
-      predictions,
       evaluators,
       options,
     },

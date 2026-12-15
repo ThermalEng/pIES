@@ -1,17 +1,24 @@
 /** 工作台数据管理与标准 step 序列预览。 */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { readAndDecideHead } from './uploadHeadScan'
 
 import {
-  downloadTemplate as downloadDatasetTemplate,
-  importProjectSeedDataset,
-  listDatasets,
-  listVersions,
-  uploadDataset,
-  createSampleDataset,
+  DataGeneratorDialog,
   datasetProfile,
+  deleteDataset,
+  downloadTemplate as downloadDatasetTemplate,
+  extractRecipeReferencedDatasetIds,
+  getDatasetRegenerationStatus,
+  importProjectSeedDataset,
+  listDatasetsWithMeta,
+  listVersions,
+  regenerateDatasets,
+  uploadDataset,
 } from '../features/datasets'
+import type { DatasetRegenerationStatusDto } from '../features/datasets'
+import { getStageCatalog } from '../features/config'
+import type { StageCatalogEntryDto } from '../features/config'
 import { listEcosystemArtifacts } from '../features/customization'
 import type { LocalArtifactDto } from '../features/customization'
 import { downloadBlob } from '../shared/download'
@@ -40,12 +47,17 @@ import {
 } from '../components/ui'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
-import {
-  RESOLUTION_OPTIONS,
-  resolutionOption,
-} from '../lib/datasetCsv'
+import { resolutionOption } from '../lib/datasetCsv'
 import { formatDateTime, formatPercent } from '../lib/format'
-import type { Dataset, DatasetUsageRef, DatasetVersion, Diagnostic, DraftDatasetUsage, Project } from '../types'
+import type {
+  Dataset,
+  DatasetGenerationStatus,
+  DatasetUsageRef,
+  DatasetVersion,
+  Diagnostic,
+  DraftDatasetUsage,
+  Project,
+} from '../types'
 
 interface VersionedUsageRef {
   device: string
@@ -133,11 +145,26 @@ function UsageCell({ refs }: { refs: readonly VersionedUsageRef[] }) {
 }
 
 const SOURCE_CATEGORY_LABELS: Record<string, [string, string]> = {
-  builtin_sample: ['内置样例', 'Built-in sample'],
+  data_generator: ['数据生成器', 'Data generator'],
   user_upload: ['用户上传', 'User upload'],
   mcp_upload: ['MCP 上传', 'MCP upload'],
   imported: ['项目包导入', 'Package import'],
   prototype_seed: ['设备原型示例 (prototype_seed)', 'Prototype seed'],
+}
+
+const INFLIGHT_REGEN_STATUSES = new Set(['queued', 'running', 'cancelling'])
+
+function GenerationStatusBadge({ status }: { status: DatasetGenerationStatus }) {
+  if (status === 'up_to_date') {
+    return <Badge label={pt('ies.data.gen_status.up_to_date')} variant="success" icon="check" size="sm" />
+  }
+  if (status === 'stale') {
+    return <Badge label={pt('ies.data.gen_status.stale')} variant="warning" icon="warning" size="sm" />
+  }
+  if (status === 'not_generated') {
+    return <Badge label={pt('ies.data.gen_status.not_generated')} variant="info" icon="clock" size="sm" />
+  }
+  return <Badge label={pt('ies.data.gen_status.source')} variant="neutral" size="sm" />
 }
 
 function isPrototypeSeedProvenance(provenance: Record<string, unknown> | null): boolean {
@@ -509,123 +536,6 @@ function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProp
 }
 
 // ---------------------------------------------------------------------------
-// 内置样例数据对话框
-// ---------------------------------------------------------------------------
-
-interface SampleDialogProps {
-  projectId?: number
-  projectResolution: string
-  open: boolean
-  onClose: () => void
-  onUploaded: () => void
-}
-
-function SampleDialog({ projectId, projectResolution, open, onClose, onUploaded }: SampleDialogProps) {
-  const { t, locale } = useI18n()
-  const [name, setName] = useState('')
-  const [resolution, setResolution] = useState(projectResolution)
-  const [kind, setKind] = useState<'device' | 'price'>('device')
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<UploadOutcome | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    setName('')
-    setResolution(projectResolution)
-    setKind('device')
-    setBusy(false)
-    setResult(null)
-    setError(null)
-  }, [open, projectResolution])
-
-  async function generate() {
-    setBusy(true)
-    setError(null)
-    try {
-      if (projectId === undefined) return
-      const suggestedName = kind === 'price'
-        ? (locale === 'zh' ? '分时电价样例' : 'Time-of-use tariff sample')
-        : (locale === 'zh' ? '电负荷样例' : 'Electric load sample')
-      const version = await createSampleDataset(projectId, name.trim() || suggestedName, resolution, kind)
-      setResult({ version, diagnostics: [] })
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={pt('ies.data.sample_title')}
-      size="md"
-      footer={
-        result ? (
-          <>
-            <Button variant="secondary" onClick={() => setResult(null)}>
-              {t('ies.data.upload')}
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                onClose()
-                onUploaded()
-              }}
-            >
-              {t('ies.common.ok')}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" onClick={onClose}>
-              {t('ies.common.cancel')}
-            </Button>
-            <Button variant="primary" loading={busy} onClick={() => void generate()} disabled={busy}>
-              {pt('ies.data.sample_upload')}
-            </Button>
-          </>
-        )
-      }
-    >
-      {result ? (
-        <UploadResultPanel result={result} />
-      ) : (
-        <>
-          <Alert variant="info">{pt('ies.data.sample_desc')}</Alert>
-          <div style={{ marginTop: 'var(--ies-space-4)' }}>
-            <FormField label={t('ies.common.name')} htmlFor="sample-name">
-              <Input id="sample-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="园区示例数据" />
-            </FormField>
-            <FormField
-              label={pt('ies.data.resolution')}
-              htmlFor="sample-res"
-            >
-              <Select id="sample-res" value={resolution} onChange={(e) => setResolution(e.target.value)}>
-                {RESOLUTION_OPTIONS.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {pt(`ies.data.resolution_${r.value}`)}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <FormField label={locale === 'zh' ? '序列类型' : 'Series type'} htmlFor="sample-kind">
-              <Select id="sample-kind" value={kind} onChange={(e) => setKind(e.target.value === 'price' ? 'price' : 'device')}>
-                <option value="device">{locale === 'zh' ? '电负荷功率' : 'Electric load power'}</option>
-                <option value="price">{locale === 'zh' ? '分时日电价' : 'Daily time-of-use tariff'}</option>
-              </Select>
-            </FormField>
-          </div>
-          {error ? <Alert variant="error">{error}</Alert> : null}
-        </>
-      )}
-    </Dialog>
-  )
-}
-
-// ---------------------------------------------------------------------------
 // 版本历史与质量报告详情
 // ---------------------------------------------------------------------------
 
@@ -937,7 +847,14 @@ export function DataPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [sampleOpen, setSampleOpen] = useState(false)
+  const [generatorDialogOpen, setGeneratorDialogOpen] = useState(false)
+  const [editingGenerator, setEditingGenerator] = useState<Dataset | null>(null)
+  const [generatorPlugins, setGeneratorPlugins] = useState<StageCatalogEntryDto[]>([])
+  const [regenStatus, setRegenStatus] = useState<DatasetRegenerationStatusDto | null>(null)
+  const [regenSubmitting, setRegenSubmitting] = useState(false)
+  const wasRegeneratingRef = useRef(false)
+  const [deleteTarget, setDeleteTarget] = useState<Dataset | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
   const [seedOpen, setSeedOpen] = useState(false)
   const [seedDevices, setSeedDevices] = useState<LocalArtifactDto[]>([])
   const [seedLoadErr, setSeedLoadErr] = useState<string | null>(null)
@@ -959,6 +876,20 @@ export function DataPage() {
 
   useEffect(() => {
     let cancelled = false
+    getStageCatalog()
+      .then((cat) => {
+        if (!cancelled) setGeneratorPlugins(cat.data_generators ?? [])
+      })
+      .catch(() => {
+        // 插件目录加载失败时保留空数组，用户打开弹窗时可见明确提示
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
     async function load() {
       setLoading(true)
       setLoadError(null)
@@ -966,17 +897,26 @@ export function DataPage() {
       setVersions({})
       setVersionsTarget(null)
       try {
-        const page = await listDatasets({ project_id: pid, limit: 100 })
+        const [metaItems, regen] = await Promise.all([
+          listDatasetsWithMeta(pid),
+          getDatasetRegenerationStatus(pid).catch(() => null),
+        ])
         if (cancelled) return
         const entries = await Promise.all(
-          page.items.map(async (ds) => {
-            const vs = await listVersions(pid, ds.id)
-            return [ds.id, vs] as const
+          metaItems.map(async (item) => {
+            const vs = await listVersions(pid, item.dataset.id)
+            return [item.dataset.id, vs] as const
           }),
         )
         if (cancelled) return
-        setDatasets(page.items)
+        setDatasets(metaItems.map((item) => item.dataset))
         setVersions(Object.fromEntries(entries))
+        if (regen) {
+          setRegenStatus(regen)
+          if (regen.latest_task && INFLIGHT_REGEN_STATUSES.has(regen.latest_task.status)) {
+            wasRegeneratingRef.current = true
+          }
+        }
       } catch (err) {
         if (!cancelled) setLoadError(errorMessage(err))
       } finally {
@@ -989,9 +929,106 @@ export function DataPage() {
     }
   }, [pid, refreshTick])
 
+  const isRegenerating = Boolean(
+    regenStatus?.latest_task && INFLIGHT_REGEN_STATUSES.has(regenStatus.latest_task.status),
+  )
+
+  useEffect(() => {
+    if (!isRegenerating) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      void getDatasetRegenerationStatus(pid)
+        .then((next) => {
+          if (cancelled) return
+          setRegenStatus(next)
+          const st = next.latest_task?.status
+          if (!st || !INFLIGHT_REGEN_STATUSES.has(st)) {
+            if (wasRegeneratingRef.current) {
+              wasRegeneratingRef.current = false
+              if (st === 'completed') {
+                setNotice({
+                  kind: 'success',
+                  text: zh
+                    ? '全部数据生成器已按依赖拓扑序重新生成完毕并原子发布新版本。'
+                    : 'All data generators finished topological regeneration and published new versions.',
+                })
+                setRefreshTick((x) => x + 1)
+                void refreshDetailed()
+              } else {
+                setNotice({
+                  kind: 'error',
+                  text: zh
+                    ? `数据生成器整体重新生成未完成（状态：${st ?? 'unknown'}），原有已发布版本保持不变。`
+                    : `Dataset regeneration did not complete (status: ${st ?? 'unknown'}); existing versions remain intact.`,
+                })
+                setRefreshTick((x) => x + 1)
+              }
+            }
+          }
+        })
+        .catch(() => {
+          // 单次轮询网络抖动不中止下一次检查
+        })
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [isRegenerating, pid, zh, refreshDetailed])
+
+  const latestVersionByDs = useMemo(() => {
+    const out: Record<number, DatasetVersion | undefined> = {}
+    for (const [idStr, vs] of Object.entries(versions)) {
+      if (vs.length > 0) {
+        out[Number(idStr)] = vs.reduce((a, b) => (a.version_no >= b.version_no ? a : b))
+      }
+    }
+    return out
+  }, [versions])
+
   function latestVersion(ds: Dataset): DatasetVersion | undefined {
-    const vs = versions[ds.id] ?? []
-    return vs.length > 0 ? vs.reduce((a, b) => (a.version_no >= b.version_no ? a : b)) : undefined
+    return latestVersionByDs[ds.id]
+  }
+
+  async function handleRegenerateAll() {
+    setRegenSubmitting(true)
+    setNotice(null)
+    try {
+      const res = await regenerateDatasets(pid)
+      wasRegeneratingRef.current = true
+      setRegenStatus((prev) => ({
+        has_stale_generators: prev?.has_stale_generators ?? true,
+        datasets: prev?.datasets ?? [],
+        latest_task: res.task,
+      }))
+      setNotice({
+        kind: 'success',
+        text: zh
+          ? `已提交数据集整体重新生成任务 #${res.task.id}，正在按拓扑顺序执行…`
+          : `Queued dataset regeneration task #${res.task.id}; executing in topological order…`,
+      })
+    } catch (err) {
+      setNotice({ kind: 'error', text: errorMessage(err) })
+    } finally {
+      setRegenSubmitting(false)
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return
+    setDeleteBusy(true)
+    setNotice(null)
+    try {
+      await deleteDataset(pid, deleteTarget.id)
+      setNotice({ kind: 'success', text: pt('ies.data.delete_ok', { name: deleteTarget.name }) })
+      setDeleteTarget(null)
+      setRefreshTick((x) => x + 1)
+    } catch (err) {
+      setNotice({ kind: 'error', text: errorMessage(err) })
+      setDeleteTarget(null)
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
   async function downloadTemplate(kind: 'device' | 'price') {
@@ -1035,6 +1072,11 @@ export function DataPage() {
     return Boolean(v?.resolution && projectResolution && v.resolution !== projectResolution)
   }
   const allDatasets = datasets ?? []
+  const datasetNameById = new Map(allDatasets.map((ds) => [ds.id, ds.name]))
+  const generatorCount = allDatasets.filter((ds) => ds.status !== 'deprecated' && Boolean(ds.generator_recipe)).length
+  const hasStaleGenerators =
+    regenStatus?.has_stale_generators ??
+    allDatasets.some((ds) => ds.generation_status === 'not_generated' || ds.generation_status === 'stale')
   const mismatchedCount = allDatasets.filter(isDatasetMismatched).length
   const visibleDatasets = hideMismatchedResolution
     ? allDatasets.filter((ds) => !isDatasetMismatched(ds))
@@ -1066,6 +1108,11 @@ export function DataPage() {
           <h2 className="ies-page-title">{t('ies.data.title')}</h2>
           <p className="ies-page-subtitle">
             {pt('ies.data.resolution')} · <span className="ies-mono">{proj.project_baseline.resolution}</span>
+            {' · '}
+            <span className="ies-mono">
+              {proj.project_baseline.start_year} · {proj.project_baseline.operation_years}
+              {zh ? ' 年' : ' yr'}
+            </span>
           </p>
         </div>
         <div className="ies-flex ies-flex--wrap">
@@ -1075,8 +1122,27 @@ export function DataPage() {
           <Button variant="secondary" size="sm" icon="download" loading={templateBusy} onClick={() => void downloadTemplate('price')}>
             {pt('ies.data.price_file_mode')} · {t('ies.data.template')}
           </Button>
-          <Button variant="secondary" size="sm" icon="plus" onClick={() => setSampleOpen(true)}>
-            {pt('ies.data.sample_generate')}
+          <Button
+            id="data-insert-generator-btn"
+            variant="secondary"
+            size="sm"
+            icon="plus"
+            onClick={() => {
+              setEditingGenerator(null)
+              setGeneratorDialogOpen(true)
+            }}
+          >
+            {pt('ies.data.insert_generator')}
+          </Button>
+          <Button
+            id="data-regenerate-all-btn"
+            variant={hasStaleGenerators && generatorCount > 0 ? 'primary' : 'secondary'}
+            size="sm"
+            loading={regenSubmitting || isRegenerating}
+            disabled={generatorCount === 0 || regenSubmitting || isRegenerating}
+            onClick={() => void handleRegenerateAll()}
+          >
+            {pt('ies.data.regenerate_all')}
           </Button>
           <Button
             variant="secondary"
@@ -1101,7 +1167,7 @@ export function DataPage() {
           >
             {pt('ies.data.import_from_device')}
           </Button>
-          <Button variant="primary" size="md" icon="upload" onClick={() => setUploadOpen(true)}>
+          <Button id="data-upload-btn" variant="primary" size="md" icon="upload" onClick={() => setUploadOpen(true)}>
             {t('ies.data.upload')}
           </Button>
         </div>
@@ -1110,6 +1176,40 @@ export function DataPage() {
       {notice ? (
         <Alert variant={notice.kind} closable onClose={() => setNotice(null)}>
           {notice.text}
+        </Alert>
+      ) : null}
+
+      {isRegenerating && regenStatus?.latest_task ? (
+        <Alert variant="info" title={zh ? '正在按 DAG 拓扑序重新生成全部数据生成器…' : 'Regenerating all data generators in DAG topological order…'}>
+          <div className="ies-flex ies-flex--wrap" style={{ alignItems: 'center', gap: '8px' }}>
+            <Spinner size="sm" />
+            <span className="ies-mono">
+              #{regenStatus.latest_task.id} · {regenStatus.latest_task.status}
+              {regenStatus.latest_task.summary?.stage ? ` · ${regenStatus.latest_task.summary.stage}` : ''}
+              {typeof regenStatus.latest_task.summary?.percent === 'number'
+                ? ` · ${regenStatus.latest_task.summary.percent}%`
+                : ''}
+            </span>
+          </div>
+        </Alert>
+      ) : hasStaleGenerators && generatorCount > 0 ? (
+        <Alert
+          variant="warning"
+          title={
+            zh
+              ? '存在尚未生成或上游已变更的数据生成器数据集，请点击「重新生成全部」按依赖拓扑序统一生成最新不可变版本。'
+              : 'One or more data generator datasets are not generated or stale. Click "Regenerate All" to generate fresh immutable versions.'
+          }
+        >
+          <Button
+            size="sm"
+            variant="primary"
+            loading={regenSubmitting}
+            disabled={regenSubmitting}
+            onClick={() => void handleRegenerateAll()}
+          >
+            {pt('ies.data.regenerate_all')}
+          </Button>
         </Alert>
       ) : null}
 
@@ -1174,31 +1274,62 @@ export function DataPage() {
                 const v = latestVersion(ds)
                 const usageRefs = datasetUsageRefs(effectiveUsage, versions[ds.id] ?? [])
                 const mismatched = isDatasetMismatched(ds)
+                const isGenerator = Boolean(ds.generator_recipe)
+                const genStatus: DatasetGenerationStatus =
+                  ds.generation_status ?? (isGenerator ? 'not_generated' : 'source')
+                const upstreamIds = extractRecipeReferencedDatasetIds(ds.generator_recipe)
+                const sourceMode = v?.quality_report?.source_mode ?? ds.generator_recipe?.declared_output?.source_mode
+                const declaredCols = ds.generator_recipe?.declared_output?.columns ?? []
                 return (
-                  <TR key={ds.id}>
+                  <TR key={ds.id} data-dataset-id={ds.id}>
                     <TD>
                       <div style={{ fontWeight: 600 }}>{ds.name}</div>
-                      <span className="ies-mono">#{ds.id}</span>
+                      <div className="ies-flex ies-flex--wrap" style={{ gap: '4px', marginTop: '4px', alignItems: 'center' }}>
+                        <span className="ies-mono">#{ds.id}</span>
+                        {isGenerator && ds.generator_recipe ? (
+                          <Badge label={ds.generator_recipe.plugin_ref} variant="info" size="sm" />
+                        ) : null}
+                        {sourceMode ? (
+                          <Badge label={sourceMode} variant="neutral" size="sm" />
+                        ) : null}
+                      </div>
+                      {upstreamIds.length > 0 ? (
+                        <div className="ies-text-note" style={{ marginTop: '4px' }}>
+                          {zh ? '上游依赖：' : 'Depends on: '}
+                          {upstreamIds
+                            .map((uid) => `${datasetNameById.get(uid) ?? `#${uid}`} (#${uid})`)
+                            .join(', ')}
+                        </div>
+                      ) : null}
+                      {!v && declaredCols.length > 0 ? (
+                        <div className="ies-text-note" style={{ marginTop: '2px' }}>
+                          {zh ? '声明列：' : 'Declared columns: '}
+                          {declaredCols.map((c) => (c.unit ? `${c.name} (${c.unit})` : c.name)).join(', ')}
+                        </div>
+                      ) : null}
                     </TD>
                     <TD>
-                      {v ? (
-                        <div className="ies-flex" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
-                          <Badge label={`v${v.version_no}`} variant="primary" size="sm" />
-                          <span className="ies-mono">
-                            {v.resolution}
-                          </span>
-                          {mismatched ? (
-                            <Badge
-                              label={zh ? `分辨率不匹配（需 ${projectResolution}）` : `Mismatch (need ${projectResolution})`}
-                              variant="warning"
-                              icon="warning"
-                              size="sm"
-                            />
-                          ) : null}
+                      <div className="ies-stack" style={{ gap: '4px' }}>
+                        <div className="ies-flex" style={{ flexWrap: 'wrap', alignItems: 'center', gap: '4px' }}>
+                          <GenerationStatusBadge status={genStatus} />
+                          {v ? (
+                            <>
+                              <Badge label={`v${v.version_no}`} variant="primary" size="sm" />
+                              <span className="ies-mono">{v.resolution}</span>
+                              {mismatched ? (
+                                <Badge
+                                  label={zh ? `分辨率不匹配（需 ${projectResolution}）` : `Mismatch (need ${projectResolution})`}
+                                  variant="warning"
+                                  icon="warning"
+                                  size="sm"
+                                />
+                              ) : null}
+                            </>
+                          ) : (
+                            <Badge label={pt('ies.data.no_versions')} variant="neutral" size="sm" />
+                          )}
                         </div>
-                      ) : (
-                        <Badge label={pt('ies.data.no_versions')} variant="neutral" size="sm" />
-                      )}
+                      </div>
                     </TD>
                     <TD>
                       <QualityBadge version={v} />
@@ -1219,11 +1350,37 @@ export function DataPage() {
                     </TD>
                     <TD align="right" className="ies-col-nowrap">
                       <div className="ies-table__actions">
+                        {isGenerator ? (
+                          <Button
+                            data-testid={`data-edit-recipe-${ds.id}`}
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              setEditingGenerator(ds)
+                              setGeneratorDialogOpen(true)
+                            }}
+                          >
+                            {pt('ies.data.edit_recipe')}
+                          </Button>
+                        ) : null}
                         <Button variant="secondary" size="sm" onClick={() => setVersionsTarget(ds)}>
                           {t('ies.data.versions')}
                         </Button>
-                        <Button variant="secondary" size="sm" onClick={() => setPreviewTarget(ds)}>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!v}
+                          onClick={() => setPreviewTarget(ds)}
+                        >
                           {t('ies.data.sample')}
+                        </Button>
+                        <Button
+                          data-testid={`data-delete-${ds.id}`}
+                          variant="danger-outline"
+                          size="sm"
+                          onClick={() => setDeleteTarget(ds)}
+                        >
+                          {pt('ies.data.delete_dataset')}
                         </Button>
                       </div>
                     </TD>
@@ -1241,13 +1398,53 @@ export function DataPage() {
         onClose={() => setUploadOpen(false)}
         onUploaded={() => setRefreshTick((x) => x + 1)}
       />
-      <SampleDialog
+      <DataGeneratorDialog
         projectId={pid}
-        projectResolution={proj.project_baseline.resolution}
-        open={sampleOpen}
-        onClose={() => setSampleOpen(false)}
-        onUploaded={() => setRefreshTick((x) => x + 1)}
+        open={generatorDialogOpen}
+        plugins={generatorPlugins}
+        datasets={allDatasets}
+        latestVersionByDs={latestVersionByDs}
+        editingDataset={editingGenerator}
+        onClose={() => {
+          setGeneratorDialogOpen(false)
+          setEditingGenerator(null)
+        }}
+        onSaved={(saved, isEdit) => {
+          setNotice({
+            kind: 'success',
+            text: isEdit
+              ? (zh ? `已更新数据生成器配方：${saved.name}（请点击「重新生成全部」生效）` : `Updated recipe for ${saved.name}; click "Regenerate All" to apply.`)
+              : (zh ? `已插入数据生成器：${saved.name}（请点击「重新生成全部」生成数据）` : `Inserted data generator ${saved.name}; click "Regenerate All" to generate data.`),
+          })
+          setRefreshTick((x) => x + 1)
+        }}
       />
+      <Dialog
+        open={deleteTarget !== null}
+        onClose={() => { if (!deleteBusy) setDeleteTarget(null) }}
+        title={pt('ies.data.delete_dataset')}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
+              {t('ies.common.cancel')}
+            </Button>
+            <Button
+              id="data-delete-confirm-btn"
+              variant="danger"
+              loading={deleteBusy}
+              disabled={deleteBusy}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {pt('ies.data.delete_dataset')}
+            </Button>
+          </>
+        }
+      >
+        <Alert variant="warning">
+          {pt('ies.data.delete_confirm', { name: deleteTarget?.name ?? '' })}
+        </Alert>
+      </Dialog>
       <VersionsDialog
         dataset={versionsTarget}
         versions={versionsTarget ? versions[versionsTarget.id] ?? [] : []}

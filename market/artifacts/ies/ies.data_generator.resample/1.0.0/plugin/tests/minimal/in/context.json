@@ -1,0 +1,39 @@
+{
+  "schema": "ies.data-generator-input",
+  "schema_version": "1.0.0",
+  "target_dataset_id": 5,
+  "output_csv_dataset_id": "dataset_5",
+  "seed": null,
+  "project_baseline": {
+    "resolution": "15min",
+    "start_year": 2025,
+    "operation_years": 1,
+    "scenario_mode": "single",
+    "step_duration_hours": 0.25,
+    "horizon_point_count": 35040
+  },
+  "expected_output": {
+    "schema": "ies.device-data",
+    "resolution": "15min",
+    "source_mode": "data_repeat",
+    "columns": [
+      {"name": "electricity_demand", "unit": "kW"}
+    ]
+  },
+  "resolved_references": [
+    {
+      "slot": "ref_0",
+      "param_path": "source",
+      "dataset_id": 10,
+      "column": "electricity_demand",
+      "schema": "ies.device-data",
+      "resolution": "1h",
+      "source_mode": "data_repeat",
+      "unit": "kW",
+      "row_count": 24,
+      "source_stage": "persisted",
+      "dataset_version_id": 100,
+      "input_path": "/work/in/inputs/ref_0.csv"
+    }
+  ]
+}

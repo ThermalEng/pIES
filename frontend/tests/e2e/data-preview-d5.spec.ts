@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
@@ -17,6 +18,7 @@ test.describe('D5: 标准样例数据预览', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     const pid: number = created.project?.id ?? created.id
@@ -26,7 +28,7 @@ test.describe('D5: 标准样例数据预览', () => {
       name: dsName,
     }, userToken)
     const dsId: number = ds.dataset?.id ?? ds.id
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/datasets/${dsId}/sample?resolution=1h`, {}, userToken)
+    await uploadLoad(apiCtx.request, `/api/projects/${pid}/datasets/${dsId}`, userToken)
     const detail = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets/${dsId}`, undefined, userToken)
     const ver = (detail.versions ?? [])[0]
     expect(ver?.id).toBeTruthy()
@@ -51,7 +53,7 @@ test.describe('D5: 标准样例数据预览', () => {
     await expect(dialog.getByRole('img', { name: '原分辨率曲线' })).toBeVisible()
     await expect(dialog.getByRole('combobox', { name: '版本' })).toHaveValue(String(ver.version_no))
     await expect(dialog.getByRole('combobox', { name: '数据列' }).locator('option')).toHaveText(fieldNames)
-    await expect(dialog.getByText(`step 0–167 / ${ver.quality_report.row_count}`)).toBeVisible()
+    await expect(dialog.getByText(`step 0–23 / ${ver.quality_report.row_count}`)).toBeVisible()
 
     await apiCtx.close()
     session.assertNoErrors([
