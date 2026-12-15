@@ -1409,6 +1409,15 @@ def _check_version_dependencies(
                             f"dataset={up_ds_id} version_id={up_vid}"
                         ]
                     )
+                up_meta = carried_metas_by_vid.get(up_vid) or {}
+                if up_meta.get("dataset_id") != up_ds_id:
+                    raise ImportValidationError(
+                        [
+                            f"包内数据集版本 #{vid} 历史溯源 upstream_versions 归属不匹配: "
+                            f"键声明 dataset={up_ds_id}, 但版本 #{up_vid} 属于 "
+                            f"dataset={up_meta.get('dataset_id')}"
+                        ]
+                    )
                 if up_vid not in reachable_vids:
                     reachable_vids.add(up_vid)
                     closure_queue.append(up_vid)
@@ -1435,6 +1444,21 @@ def _check_version_dependencies(
                 + ", ".join(str(v) for v in orphan_vids)
             ]
         )
+
+    try:
+        dataset_domain.topological_sort_versions(
+            (
+                vid,
+                int(meta["dataset_id"]) if isinstance(meta.get("dataset_id"), int) else 0,
+                int((meta.get("version") or {}).get("version_no") or 0),
+                (meta.get("version") or {}).get("provenance")
+                if isinstance(meta.get("version"), dict)
+                else None,
+            )
+            for vid, meta in carried_metas_by_vid.items()
+        )
+    except ValueError as exc:
+        raise ImportValidationError([f"项目包数据集历史版本依赖非法: {exc}"]) from exc
 
 
 def import_proposal(
@@ -1719,8 +1743,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         remapped_recipe = dataset_domain.remap_generator_recipe(raw_recipe, source_int_ds_map)
         dataset_domain.update_dataset_recipe(db, source_int_ds_map[src_ds_id], remapped_recipe)
 
-    # 按历史 provenance.generator_generation.upstream_versions 做版本级拓扑排序
-    # （同层按源 dataset_id、version_no 升序）
+    # 按历史 upstream_versions 与同数据集 version_no 升序做版本级拓扑排序
     entry_by_vid: dict[int, tuple[str, dict[str, Any]]] = {}
     unkeyed_entries: list[tuple[str, dict[str, Any]]] = []
     for meta_path, meta in parsed_dataset_entries:
@@ -1730,42 +1753,20 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         else:
             unkeyed_entries.append((meta_path, meta))
 
-    vid_in_degree: dict[int, int] = {vid: 0 for vid in entry_by_vid}
-    vid_dependents: dict[int, list[int]] = {vid: [] for vid in entry_by_vid}
-    for vid, (_mp, meta) in entry_by_vid.items():
-        ver_meta = meta.get("version") or {}
-        prov = ver_meta.get("provenance") if isinstance(ver_meta, dict) else None
-        gen = prov.get("generator_generation") if isinstance(prov, dict) else None
-        if isinstance(gen, dict) and isinstance(gen.get("upstream_versions"), dict):
-            for raw_up_vid in gen["upstream_versions"].values():
-                up_vid = int(raw_up_vid)
-                if up_vid in entry_by_vid and up_vid != vid:
-                    vid_dependents[up_vid].append(vid)
-                    vid_in_degree[vid] += 1
-
-    def _entry_sort_key(vid: int) -> tuple[int, int, int]:
-        _mp, m = entry_by_vid[vid]
-        ds_k = m.get("dataset_id")
-        ds_int = ds_k if isinstance(ds_k, int) else 0
-        v_no = int((m.get("version") or {}).get("version_no") or 0)
-        return (ds_int, v_no, vid)
-
-    curr_vids = sorted(
-        (vid for vid, deg in vid_in_degree.items() if deg == 0), key=_entry_sort_key
+    ordered_vids = dataset_domain.topological_sort_versions(
+        (
+            vid,
+            int(meta["dataset_id"]) if isinstance(meta.get("dataset_id"), int) else 0,
+            int((meta.get("version") or {}).get("version_no") or 0),
+            (meta.get("version") or {}).get("provenance")
+            if isinstance(meta.get("version"), dict)
+            else None,
+        )
+        for vid, (_mp, meta) in entry_by_vid.items()
     )
-    ordered_entries: list[tuple[str, dict[str, Any]]] = []
-    while curr_vids:
-        next_vids: list[int] = []
-        for vid in curr_vids:
-            ordered_entries.append(entry_by_vid[vid])
-            for dep_vid in vid_dependents[vid]:
-                vid_in_degree[dep_vid] -= 1
-                if vid_in_degree[dep_vid] == 0:
-                    next_vids.append(dep_vid)
-        curr_vids = sorted(next_vids, key=_entry_sort_key)
-    for vid, deg in vid_in_degree.items():
-        if deg > 0:
-            ordered_entries.append(entry_by_vid[vid])
+    ordered_entries: list[tuple[str, dict[str, Any]]] = [
+        entry_by_vid[vid] for vid in ordered_vids
+    ]
     ordered_entries.extend(unkeyed_entries)
 
     for meta_path, meta in ordered_entries:
