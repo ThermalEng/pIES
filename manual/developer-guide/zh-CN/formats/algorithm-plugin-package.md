@@ -39,8 +39,9 @@
      - **`ies.device-data`**：经[设备数据 CSV](device-data-csv.md) 权威解析器校验，要求 `# dataset_id` 等于 `context.dataset_id`、`# resolution` 等于 `expected_output.resolution`、`# source_mode` 等于 `expected_output.source_mode`，且表头列与 `# unit.<col>` 严格匹配 `expected_output.columns`（`data_full` 行数严格等于 `horizon_point_count`，`data_repeat` 为完整日/周/年，`data_raw` 至少 1 行）；
      - **`ies.price-series`**：经[价格序列 CSV](price-series-csv.md) 权威解析器校验，文件元数据仅允许 `# schema: ies.price-series`、`# schema_version: 1.0.0`、`# resolution`（等于 `expected_output.resolution`）与 `# unit`（等于 `expected_output.columns[0].unit`）以及表头 `step,price`（**不要求也不得写入 `# dataset_id` 或 `# source_mode`**）；序列行数按配方声明的 `expected_output.source_mode` 核对（`data_repeat` 须为完整单日/单周/365 天平年或日内单日，`data_full` 须严格等于 `horizon_point_count`）。
 
+价格序列生成器 `/work/out/output.csv` 完整输出示例（对应 `expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]}`）：
+
 ```csv
-# 价格序列生成器 /work/out/output.csv 示例（对应 expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]}）
 # schema: ies.price-series
 # schema_version: 1.0.0
 # resolution: 1h
@@ -48,7 +49,27 @@
 step,price
 0,0.3200
 1,0.3200
-...
+2,0.3200
+3,0.3200
+4,0.3200
+5,0.3200
+6,0.3200
+7,0.6800
+8,0.6800
+9,1.0500
+10,1.0500
+11,1.0500
+12,0.6800
+13,0.6800
+14,1.0500
+15,1.0500
+16,1.0500
+17,1.0500
+18,0.6800
+19,0.6800
+20,0.6800
+21,0.6800
+22,0.3200
 23,0.3200
 ```
 

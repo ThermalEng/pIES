@@ -39,8 +39,9 @@ To decouple recipe authoring from container execution—allowing downstream data
      - **`ies.device-data`**: Validated through the canonical [Device Data CSV](device-data-csv.md) parser, requiring `# dataset_id == context.dataset_id`, `# resolution == expected_output.resolution`, `# source_mode == expected_output.source_mode`, and exact agreement of column names and `# unit.<col>` with `expected_output.columns` (`data_full` row count equal to `horizon_point_count`, `data_repeat` covering a full day/week/year, `data_raw` $\ge 1$ row);
      - **`ies.price-series`**: Validated through the canonical [Price Series CSV](price-series-csv.md) parser, permitting solely `# schema: ies.price-series`, `# schema_version: 1.0.0`, `# resolution` (`== expected_output.resolution`), `# unit` (`== expected_output.columns[0].unit`), and header `step,price` (**MUST NOT write `# dataset_id` or `# source_mode`**); row count is checked against the recipe-declared `expected_output.source_mode` (`data_repeat` covering a full day/week/365-day baseline or intraday day, `data_full` equal to `horizon_point_count`).
 
+Complete `/work/out/output.csv` example for a price-series generator (`expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]}`):
+
 ```csv
-# Example /work/out/output.csv for price series (expected_output: {schema: "ies.price-series", resolution: "1h", source_mode: "data_repeat", columns: [{name: "price", unit: "CNY/kWh"}]})
 # schema: ies.price-series
 # schema_version: 1.0.0
 # resolution: 1h
@@ -48,7 +49,27 @@ To decouple recipe authoring from container execution—allowing downstream data
 step,price
 0,0.3200
 1,0.3200
-...
+2,0.3200
+3,0.3200
+4,0.3200
+5,0.3200
+6,0.3200
+7,0.6800
+8,0.6800
+9,1.0500
+10,1.0500
+11,1.0500
+12,0.6800
+13,0.6800
+14,1.0500
+15,1.0500
+16,1.0500
+17,1.0500
+18,0.6800
+19,0.6800
+20,0.6800
+21,0.6800
+22,0.3200
 23,0.3200
 ```
 
