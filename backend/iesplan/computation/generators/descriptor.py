@@ -130,7 +130,7 @@ class GeneratorDescriptor:
             raise TypeError("companions 须为 Mapping")
         normalized_companions: dict[str, str] = {}
         for role, ref in self.companions.items():
-            if role not in ("predictor", "generator", "solver", "evaluator"):
+            if role not in ("generator", "solver", "evaluator"):
                 raise ValueError(f"companions 角色非法: {role!r}")
             normalized_companions[role] = check_provider_ref(ref, f"companions.{role}")
         object.__setattr__(self, "companions", freeze_json_value(normalized_companions))

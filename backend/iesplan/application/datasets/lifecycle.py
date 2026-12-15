@@ -5,19 +5,17 @@ from __future__ import annotations
 import csv
 import io
 import math
-import secrets
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import PurePosixPath
 
-import numpy as np
 from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.projects import ensure_access
+from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import (
     RES_NUM_INVALID,
     SEVERITY_ERROR,
@@ -25,12 +23,12 @@ from iesplan.core.diagnostics import (
     make_diag,
 )
 from iesplan.core.errors import ConflictError, NotFoundError, http_error
-from iesplan.core.timeaxis import RESOLUTIONS, TimeAxis, build_axis
+from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.dataset import (
     DEFAULT_SOURCE_CATEGORY,
-    SAMPLE_LICENSE,
     TIMELINE_MAP,
     DataValidationError,
+    compute_dataset_staleness,
 )
 from iesplan.dataset.contracts import (
     DatasetConflictError,
@@ -129,6 +127,7 @@ def _create_dataset(
     *,
     user_id: int | None = None,
     description: str | None = None,
+    generator_recipe: dict | None = None,
 ) -> DatasetRecord:
     """创建数据集元数据(经 dataset 域 repository，只 flush，不提交)。
 
@@ -146,6 +145,7 @@ def _create_dataset(
             project_id=project_id,
             description=description,
             default_license=license,
+            generator_recipe=generator_recipe,
             # 透传默认溯源(版本创建时若未显式给出则继承)
             source_category=source_category if provenance else None,
             default_provenance=dict(provenance) if provenance else None,
@@ -167,6 +167,7 @@ def create_dataset(
     *,
     user_id: int | None = None,
     description: str | None = None,
+    generator_recipe: dict | None = None,
 ) -> DatasetRecord:
     """事务型创建数据集；application 层统一提交或回滚。"""
     try:
@@ -179,6 +180,7 @@ def create_dataset(
             provenance=provenance,
             user_id=user_id,
             description=description,
+            generator_recipe=generator_recipe,
         )
         db.commit()
         return dataset
@@ -304,7 +306,10 @@ def _commit_version(
 
 
 def _validate_device_data_upload(
-    data: bytes, resolution: str,
+    data: bytes,
+    resolution: str,
+    *,
+    expected_horizon: int | None = None,
 ) -> tuple[bytes, dict, dict, dict, list[Diagnostic], int]:
     """校验 ies.device-data 上传字节，返回(规范字节, fields, units, 质量报告, 非阻断诊断, 行数)。
 
@@ -398,7 +403,9 @@ def _validate_device_data_upload(
         numeric_rows.append(record)
     if any(d.blocking for d in diags):
         raise DataValidationError(diags)
-    count_diag = check_device_data_row_count(meta, len(numeric_rows))
+    count_diag = check_device_data_row_count(
+        meta, len(numeric_rows), expected_horizon=expected_horizon
+    )
     if count_diag is not None:
         raise DataValidationError([*diags, count_diag])
     canonical = canonical_table_bytes_v2(
@@ -441,8 +448,17 @@ def _upload_device_data_version(
     user_id: int | None = None,
 ) -> DatasetVersionRecord:
     """Validate and persist this file in the caller’s transaction."""
+    expected_horizon: int | None = None
+    if dataset.project_id is not None:
+        project = project_domain.get_project(db, dataset.project_id)
+        if project is not None:
+            expected_horizon = horizon_point_count(
+                resolution,
+                project.baseline_start_year,
+                project.baseline_operation_years,
+            )
     canonical, fields_info, units_map, report, _, row_count = (
-        _validate_device_data_upload(data, resolution)
+        _validate_device_data_upload(data, resolution, expected_horizon=expected_horizon)
     )
     return _commit_version(
         db, dataset, resolution, canonical, row_count, fields_info, units_map, report, meta, user_id,
@@ -524,6 +540,11 @@ def _upload_dataset_version(
     if dataset.status == "deprecated":
         raise ConflictError(
             message_key="ies.error.dataset_deprecated",
+            params={"dataset_id": dataset_id},
+        )
+    if dataset.generator_recipe is not None:
+        raise ConflictError(
+            "数据生成器数据集不支持手动上传版本，请通过重新生成生成新版本",
             params={"dataset_id": dataset_id},
         )
 
@@ -758,157 +779,30 @@ def get_dataset_version(
 
 
 def list_datasets_with_latest(db: Session, project_id: int) -> list[dict]:
-    """项目数据集列表, 附带最新版本摘要(创建时间升序; 仅本项目, 不含共享集)。"""
+    """项目活跃数据集列表, 附带最新版本摘要与纯函数过期状态(创建时间升序; 仅本项目, 不含共享/已废弃集)。"""
     datasets = sorted(
-        (d for d in dataset_domain.list_datasets(db, project_id) if d.project_id == project_id),
-        key=lambda d: (d.created_at or "", d.id),
-    )
-    out: list[dict] = []
-    for ds in datasets:
-        out.append({"dataset": ds, "latest_version": dataset_domain.get_latest_version(db, ds.id)})
-    return out
-
-
-# ---------------------------------------------------------------------------
-# 内置样例数据(REQ-DATA-003)
-# ---------------------------------------------------------------------------
-
-
-def _sample_params(region: str) -> dict:
-    """内置样例区域参数(未知区域回退上海)。"""
-    table: dict[str, dict] = {
-        "shanghai": {
-            "t_base": 17.0,
-            "t_amp": 11.0,
-            "ghi_summer": 1000.0,
-            "ghi_winter": 550.0,
-            "name": "上海",
-        },
-        "beijing": {"t_base": 12.5, "t_amp": 15.0, "ghi_summer": 1100.0, "ghi_winter": 420.0, "name": "北京"},
-        "guangzhou": {
-            "t_base": 22.0,
-            "t_amp": 8.0,
-            "ghi_summer": 1050.0,
-            "ghi_winter": 700.0,
-            "name": "广州",
-        },
-    }
-    return table.get(region, table["shanghai"])
-
-
-def _generate_sample_rows(axis: TimeAxis, region: str, rng: np.random.Generator) -> list[dict]:
-    """确定性生成 365 天合成数据(季节 + 日模式, file-formats §设备数据 CSV + domain-model §数据集)。
-
-    含: 电/热/冷负荷、环境温度、水平总辐照、分时电价、电网排放因子。
-    全部计算只依赖 (hour_of_year, day_of_year, season) 与固定顺序的 rng 采样,
-    同一种子结果完全一致。
-    """
-    p = _sample_params(region)
-    n = axis.n
-    hour = axis.hour_of_year % 24
-    doy = axis.day_of_year
-    season = axis.season
-    weekday = (doy % 7) < 5  # 周一至周五
-    wd = np.where(weekday, 1.08, 0.86)
-
-    # 环境温度: 年周期 + 日周期 + 噪声
-    t = (
-        p["t_base"]
-        - p["t_amp"] * np.cos(2 * np.pi * (doy - 15) / 365)
-        + 3.2 * np.sin(2 * np.pi * (hour - 14) / 24)
-        + rng.normal(0.0, 1.2, n)
-    )
-    # 水平总辐照: 日出日落包络 + 云系数(仅白天非零)
-    daylight = np.maximum(0.0, np.sin(np.pi * np.clip((hour - 6.0) / 12.0, 0.0, 1.0))) ** 1.2
-    gmax = np.where(
-        season == 2,
-        p["ghi_summer"],
-        np.where(
-            season == 3,
-            p["ghi_summer"] * 0.85,
-            np.where(season == 1, p["ghi_summer"] * 0.9, p["ghi_winter"]),
-        ),
-    )
-    ghi = np.maximum(0.0, gmax * daylight * (0.75 + 0.25 * rng.uniform(size=n)))
-    # 电负荷: 早晚双峰 + 季节(夏高冬中) + 周内差异
-    hour_curve = (
-        1.15 * np.exp(-((hour - 19.0) ** 2) / (2 * 3.5**2))
-        + 0.90 * np.exp(-((hour - 9.0) ** 2) / (2 * 2.5**2))
-        + 0.55 * np.exp(-((hour - 23.0) ** 2) / 8.0)
-        + 0.45 * np.exp(-((hour - 4.0) ** 2) / 6.0)
-    )
-    season_elec = np.where(season == 2, 1.22, np.where(season == 0, 1.05, 0.90))
-    e_load = np.maximum(0.0, 780.0 * wd * season_elec * hour_curve * (0.96 + 0.08 * rng.uniform(size=n)))
-    # 热负荷: 冬季主导, 早晚高峰
-    winter_w = np.clip(np.cos(2 * np.pi * (doy - 15) / 365) + 0.35, 0.0, 1.3)
-    heat_curve = 0.75 + 0.6 * np.exp(-((hour - 21.0) ** 2) / 10.0) + 0.5 * np.exp(-((hour - 7.0) ** 2) / 8.0)
-    h_load = np.maximum(0.0, 520.0 * winter_w * heat_curve * wd * (0.95 + 0.1 * rng.uniform(size=n)))
-    # 冷负荷: 夏季主导, 午后峰值
-    summer_w = np.clip(np.cos(2 * np.pi * (doy - 205) / 365) + 0.4, 0.0, 1.3)
-    cool_curve = 0.5 + 0.9 * np.exp(-((hour - 15.0) ** 2) / (2 * 3.0**2))
-    c_load = np.maximum(0.0, 460.0 * summer_w * cool_curve * wd * (0.95 + 0.1 * rng.uniform(size=n)))
-    # 分时电价: 峰(10-12/18-21) 谷(23-7) 平; 夏季上浮
-    peak = ((hour >= 10) & (hour < 12)) | ((hour >= 18) & (hour < 21))
-    valley = (hour >= 23) | (hour < 7)
-    price = np.where(valley, 0.30, np.where(peak, 0.95, 0.60))
-    price = price * np.where(season == 2, 1.06, 1.0) * (0.99 + 0.02 * rng.uniform(size=n))
-    # 电网排放因子: 基准 0.581 kgCO₂/kWh, 年周期微调
-    emis = 0.581 * (1 + 0.04 * np.cos(2 * np.pi * (doy - 15) / 365))
-    emis = np.maximum(0.4, emis * (0.99 + 0.02 * rng.uniform(size=n)))
-
-    rows: list[dict] = []
-    for i in range(n):
-        rows.append(
-            {
-                "e_load": float(e_load[i]),
-                "h_load": float(h_load[i]),
-                "c_load": float(c_load[i]),
-                "t_ambient": float(t[i]),
-                "ghi": float(ghi[i]),
-                "electricity_price": float(price[i]),
-                "grid_emission_factor": float(emis[i]),
-            }
-        )
-    return rows
-
-
-def _sample_seed() -> int:
-    """样例种子: 随机不透明数(不做内容摘要派生)。
-
-    同一项目内样例数据集按名称复用, 种子只影响首次生成; 种子进入快照,
-    运行可复现性由快照保证。
-    """
-    return secrets.randbits(64)
-
-
-def _get_or_create_sample_dataset(
-    db: Session, project_id: int, region: str, resolution: str, dataset_id: int | None = None
-) -> DatasetRecord:
-    """查找或创建样例数据集(按项目内唯一名称; 指定 dataset_id 时直接复用)。"""
-    if dataset_id is not None:
-        ds = dataset_domain.get_dataset(db, dataset_id)
-        if ds is not None:
-            return ds
-    name = f"内置样例-{region}-{resolution}"
-    ds = next(
         (
             d
             for d in dataset_domain.list_datasets(db, project_id)
-            if d.project_id == project_id and d.name == name
+            if d.project_id == project_id and d.status != "deprecated"
         ),
-        None,
+        key=lambda d: (d.created_at or "", d.id),
     )
-    if ds is None:
-        ds = _create_dataset(
-            db,
-            project_id,
-            name,
-            source_category="builtin_sample",
-            license=SAMPLE_LICENSE,
-            provenance={"source_category": "builtin_sample", "region": region, "resolution": resolution},
-            description=f"内置合成样例数据({_sample_params(region)['name']}, {resolution})",
-        )
-    return ds
+    latest_map = {ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in datasets}
+    staleness = compute_dataset_staleness(datasets, latest_map)
+    return [
+        {
+            "dataset": ds,
+            "latest_version": latest_map[ds.id],
+            "generation_status": staleness.get(ds.id, "source"),
+        }
+        for ds in datasets
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 标准 CSV 模板
+# ---------------------------------------------------------------------------
 
 
 def _sample_step_csv(resolution: str, values: list[float], *, kind: str) -> bytes:
@@ -936,85 +830,12 @@ def get_template(resolution: str, kind: str = "device") -> bytes:
     return _sample_step_csv(resolution, [0.5 if kind == "price" else 100.0] * per_day, kind=kind)
 
 
-def _create_builtin_sample(
-    db: Session,
-    project_id: int,
-    resolution: str,
-    region: str = "shanghai",
-    *,
-    user_id: int | None = None,
-    dataset_id: int | None = None,
-    kind: str = "device",
-) -> DatasetVersionRecord:
-    """生成并保存内置样例数据版本(REQ-DATA-003, 只 flush，不提交)。
-
-    与上传数据共用同一校验与存储路径; 记录地区/时间范围/分辨率/单位/许可证/溯源。
-    每次新建写入新对象(无内容去重); 种子进入版本溯源, 运行可复现性由快照保证。
-
-    参数:
-        dataset_id: 目标数据集; 为 None 时按 "内置样例-{region}-{resolution}" 查找或创建。
-    """
-    if resolution not in RESOLUTIONS:
-        raise ValueError(f"非法分辨率: {resolution!r},允许值 {sorted(RESOLUTIONS)}")
-    seed = _sample_seed()
-    rng = np.random.default_rng(seed)
-    # 数据时间轴按项目本地年: 本地 2025-01-01 00:00 起点, 即 UTC 2024-12-31 16:00
-    t0_utc = datetime(2024, 12, 31, 16, tzinfo=UTC)
-    axis = build_axis(resolution, utc_offset_minutes=480, t0_utc=t0_utc)
-    rows = _generate_sample_rows(axis, region, rng)
-    column = "electricity_price" if kind == "price" else "e_load"
-    per_day = 1440 // RESOLUTIONS[resolution][1]
-    period = rows[:per_day] if kind == "price" else rows
-    data = _sample_step_csv(resolution, [row[column] for row in period], kind=kind)
-    dataset = _get_or_create_sample_dataset(db, project_id, region, resolution, dataset_id=dataset_id)
-    provenance = {
-        "source_category": "builtin_sample",
-        "generator": "iesplan.application.datasets.lifecycle.create_builtin_sample",
-        "region": region,
-        "region_name": _sample_params(region)["name"],
-        "resolution": resolution,
-        "seed": seed,
-        "description_zh": "内置合成样例数据, 仅用于演示/教学/测试",
-    }
-    meta = {
-        "source_category": "builtin_sample",
-        "license": SAMPLE_LICENSE,
-        "provenance": provenance,
-        "created_reason": "builtin_sample",
-    }
-    return _upload_dataset_version(db, dataset.id, resolution, data, meta, user_id=user_id)
-
-
-def create_builtin_sample(
-    db: Session,
-    project_id: int,
-    resolution: str,
-    region: str = "shanghai",
-    *,
-    user_id: int | None = None,
-    dataset_id: int | None = None,
-    kind: str = "device",
-) -> DatasetVersionRecord:
-    """事务型生成内置样例数据版本；application 层统一提交或回滚。"""
-    try:
-        version = _create_builtin_sample(
-            db, project_id, resolution, region, user_id=user_id, dataset_id=dataset_id, kind=kind
-        )
-        db.commit()
-        return version
-    except Exception:
-        db.rollback()
-        raise
-
-
 __all__ = [
     "DATA_MEDIA_TYPE",
     "DataValidationError",
     "add_object_ref",
-    "create_builtin_sample",
     "create_dataset",
     "create_dataset_case",
-    "create_sample_case",
     "default_user",
     "get_dataset",
     "get_dataset_case",
@@ -1065,9 +886,25 @@ def create_dataset_case(
     license: str | None = None,
     provenance: dict | None = None,
     description: str | None = None,
+    generator_recipe: dict | None = None,
 ) -> DatasetRecord:
-    """创建数据集完整用例: edit 授权 → 创建(提交/回滚由创建步骤拥有)。"""
+    """创建数据集完整用例: edit 授权 → (可选生成器配方校验) → 创建(提交/回滚由创建步骤拥有)。"""
     ensure_access(db, user, project_id, "edit")
+    prepared_recipe: dict | None = None
+    if generator_recipe is not None:
+        from iesplan.application.datasets.generators import validate_and_prepare_generator_recipe
+
+        project = project_domain.get_project(db, project_id)
+        if project is None:
+            raise NotFoundError(params={"entity_type": "project", "entity_id": project_id})
+        if project.status != "active":
+            raise ConflictError(
+                "项目已归档或已删除，不能创建数据生成器数据集",
+                params={"project_id": project_id},
+            )
+        prepared_recipe = validate_and_prepare_generator_recipe(
+            db, user, project, generator_recipe
+        )
     return create_dataset(
         db,
         project_id,
@@ -1076,12 +913,13 @@ def create_dataset_case(
         license=license,
         provenance=provenance,
         description=description,
+        generator_recipe=prepared_recipe,
         user_id=user.id,
     )
 
 
 def list_datasets_case(db: Session, user: UserRecord, *, project_id: int) -> list[dict]:
-    """数据集列表完整用例: view 授权 → 项目存在 → 列表+最新版本。"""
+    """数据集列表完整用例: view 授权 → 项目存在 → 列表+最新版本+实时过期状态。"""
     ensure_access(db, user, project_id, "view")
     require_project(db, project_id)
     return list_datasets_with_latest(db, project_id)
@@ -1090,11 +928,19 @@ def list_datasets_case(db: Session, user: UserRecord, *, project_id: int) -> lis
 def get_dataset_case(
     db: Session, user: UserRecord, *, project_id: int, dataset_id: int
 ) -> dict:
-    """数据集详情完整用例: view 授权 → 归属 → 版本列表+文件摘要(与 HTTP 无关)。"""
+    """数据集详情完整用例: view 授权 → 归属 → 版本列表+文件摘要+实时过期状态(与 HTTP 无关)。"""
     ensure_access(db, user, project_id, "view")
     dataset = _require_project_dataset(db, project_id, dataset_id)
+    active = [
+        d
+        for d in dataset_domain.list_datasets(db, project_id)
+        if d.project_id == project_id and d.status != "deprecated"
+    ]
+    latest_map = {d.id: dataset_domain.get_latest_version(db, d.id) for d in active}
+    staleness = compute_dataset_staleness(active, latest_map)
     return {
         "dataset": dataset,
+        "generation_status": staleness.get(dataset.id, "source"),
         "versions": [
             {"version": v, "files": version_files_summary(db, v.id)}
             for v in list_dataset_versions(db, dataset_id)
@@ -1136,24 +982,6 @@ def get_dataset_version_case(
     ensure_access(db, user, project_id, "view")
     _require_project_dataset(db, project_id, dataset_id)
     return get_dataset_version(db, dataset_id, version_no)
-
-
-def create_sample_case(
-    db: Session,
-    user: UserRecord,
-    *,
-    project_id: int,
-    dataset_id: int,
-    resolution: str,
-    region: str = "shanghai",
-    kind: str = "device",
-) -> DatasetVersionRecord:
-    """内置样例完整用例: edit 授权 → 归属 → 生成保存(提交/回滚由保存步骤拥有)。"""
-    ensure_access(db, user, project_id, "edit")
-    _require_project_dataset(db, project_id, dataset_id)
-    return create_builtin_sample(
-        db, project_id, resolution, region=region, user_id=user.id, dataset_id=dataset_id, kind=kind
-    )
 
 
 def get_dataset_profile_case(

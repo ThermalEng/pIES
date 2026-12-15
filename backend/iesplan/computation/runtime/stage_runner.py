@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 _OUTPUT_READ_CHUNK_BYTES = 65_536
 _TERMINAL_CONTAINER_STATUSES = frozenset(("exited", "dead"))
-_VALID_STAGE_KINDS = frozenset(("predictor", "generator", "solver", "evaluator", "algorithm"))
+_VALID_STAGE_KINDS = frozenset(("data_generator", "generator", "solver", "evaluator", "algorithm"))
 logger = logging.getLogger(__name__)
 
 

@@ -318,6 +318,7 @@ def _clone_project(
         currency=source.currency,
         baseline_resolution=source.baseline_resolution,
         baseline_start_year=source.baseline_start_year,
+        baseline_operation_years=source.baseline_operation_years,
         baseline_scenario_mode=source.baseline_scenario_mode,
         schema_version=source.schema_version,
     )

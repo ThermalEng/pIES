@@ -253,12 +253,7 @@ def count_inflight_artifact_refs(
         if not isinstance(cfg, Mapping):
             continue
         matched = False
-        if kind == "predictor":
-            matched = any(
-                isinstance(entry, Mapping) and entry.get("algorithm") == ref
-                for entry in (cfg.get("predictions") or ())
-            )
-        elif kind == "generator":
+        if kind == "generator":
             matched = cfg.get("generator") == ref
         elif kind == "solver":
             matched = cfg.get("solver") == ref
@@ -271,6 +266,35 @@ def count_inflight_artifact_refs(
             )
         if matched:
             count += 1
+    if kind == "data_generator":
+        from iesplan.dataset.persistence import Dataset
+
+        regen_project_ids = list(
+            db.execute(
+                select(Task.project_id)
+                .where(
+                    Task.type == "dataset_regeneration",
+                    Task.status.in_(("queued", "running", "cancelling")),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if regen_project_ids:
+            ds_rows = (
+                db.execute(
+                    select(Dataset.project_id, Dataset.generator_recipe).where(
+                        Dataset.project_id.in_(set(regen_project_ids)),
+                        Dataset.generator_recipe.is_not(None),
+                    )
+                ).all()
+            )
+            projects_using = {
+                int(pid)
+                for pid, recipe in ds_rows
+                if isinstance(recipe, Mapping) and recipe.get("plugin_ref") == ref
+            }
+            count += sum(1 for pid in regen_project_ids if int(pid) in projects_using)
     return count
 
 
@@ -742,7 +766,7 @@ class Task(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "type IN ('calc','optimization','evaluator_retry')",
+            "type IN ('calc','optimization','evaluator_retry','dataset_regeneration')",
             name="ck_tasks_type",
         ),
         CheckConstraint(

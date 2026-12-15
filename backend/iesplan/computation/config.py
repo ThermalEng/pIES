@@ -249,7 +249,6 @@ def build_evaluator_registry(candidates: Iterable[StagePluginSpec]) -> Evaluator
 
 def build_stage_plugin_map(
     *,
-    predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
@@ -257,30 +256,6 @@ def build_stage_plugin_map(
 ) -> dict[str, StagePluginSpec]:
     """聚合各已发布目录中的插件为统一 ``{ref: StagePluginSpec}`` 兼容检查映射。"""
     specs: dict[str, StagePluginSpec] = {}
-    if predictor_registry is not None:
-        for desc in predictor_registry.snapshot():
-            provider = predictor_registry.get(desc.ref)
-            custom_spec = getattr(provider, "stage_spec", None)
-            if isinstance(custom_spec, StagePluginSpec):
-                specs[desc.ref] = custom_spec
-            else:
-                pid, ver = desc.ref.split("@", 1)
-                specs[desc.ref] = StagePluginSpec(
-                    plugin_id=pid,
-                    version=ver,
-                    kind="predictor",
-                    consumes=("ies.stage-input@1.0.0",),
-                    produces=("ies.prediction-output@1.0.0",),
-                    parameters_schema=(
-                        dict(desc.parameters_schema)
-                        if getattr(desc, "parameters_schema", None) is not None
-                        else {
-                            "type": "object",
-                            "properties": {},
-                            "additionalProperties": False,
-                        }
-                    ),
-                )
     if generator_registry is not None:
         for desc in generator_registry.snapshot():
             specs[desc.ref] = desc.to_stage_spec()
@@ -340,7 +315,7 @@ class AlgorithmDescriptor:
             raise TypeError("companions 须为 Mapping")
         normalized_companions: dict[str, str] = {}
         for role, ref in self.companions.items():
-            if role not in ("predictor", "generator", "solver", "evaluator"):
+            if role not in ("generator", "solver", "evaluator"):
                 raise ValueError(f"companions 角色非法: {role!r}")
             normalized_companions[role] = check_provider_ref(ref, f"companions.{role}")
         object.__setattr__(self, "companions", freeze_json_value(normalized_companions))

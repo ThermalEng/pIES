@@ -325,12 +325,11 @@ def _resolve_execution_refs(
     generator_registry: Any | None,
     project_id: int,
     *,
-    predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
 ) -> tuple[str, str, tuple[str, ...]]:
-    """解析并冻结执行引用并执行提交阶段描述符与阶段契约兼容门禁(13 字段契约)。"""
+    """解析并冻结执行引用并执行提交阶段描述符与阶段契约兼容门禁(12 字段契约)。"""
     from iesplan.computation import CalculationConfig
     from iesplan.computation.config import build_stage_plugin_map
     from iesplan.computation.contracts.compatibility import validate_stage_compatibility
@@ -356,7 +355,6 @@ def _resolve_execution_refs(
     try:
         provider = active_registry.resolve(config)
         plugin_specs = build_stage_plugin_map(
-            predictor_registry=predictor_registry,
             generator_registry=generator_registry,
             solver_registry=solver_registry,
             evaluator_registry=evaluator_registry,
@@ -376,7 +374,6 @@ def _resolve_execution_refs(
             "no-provider": (
                 "evaluators" if ("评价器" in msg or "evaluator" in msg)
                 else "solver" if ("求解器" in msg or "solver" in msg)
-                else "predictions" if ("预测" in msg or "predictor" in msg)
                 else ref_field
             ),
             "incompatible-mode": "mode",
@@ -388,8 +385,6 @@ def _resolve_execution_refs(
         val: Any = (
             [e["evaluator"] for e in config.evaluators]
             if field == "evaluators"
-            else [p["algorithm"] for p in config.predictions]
-            if field == "predictions"
             else getattr(config, field, selected_ref)
         )
         raise InvalidRequestError(
@@ -400,11 +395,7 @@ def _resolve_execution_refs(
         ) from exc
     except ValueError as exc:
         detail = str(exc)
-        err_field = (
-            "evaluators" if "[evaluators/" in detail
-            else "predictions" if "[predictions/" in detail
-            else "options"
-        )
+        err_field = "evaluators" if "[evaluators/" in detail else "options"
         raise InvalidRequestError(
             detail,
             code="TASK-REQ-007",
@@ -450,114 +441,6 @@ def _freeze_device_models(artifact: Any) -> dict[str, Any]:
     return frozen
 
 
-def _prediction_binding_keys(canonical_doc: Mapping[str, Any]) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """装配规范文本中全部 data_predict 绑定 {(实例, 接口): 绑定}。
-
-    只读已签发规范文本的绑定声明（mode/path/target_type），不重跑装配校验，
-    不解释 target_type 取值语义（语义相容由算法 descriptor 在后续切片核对）。
-    """
-    doc = canonical_doc if isinstance(canonical_doc, Mapping) else {}
-    devices = doc.get("devices") or {}
-    bound: dict[tuple[str, str], Mapping[str, Any]] = {}
-    for dev_id in sorted(devices):
-        bindings = (devices[dev_id].get("predefined_interfaces") or {})
-        if not isinstance(bindings, Mapping):
-            continue
-        for iface_id, binding in bindings.items():
-            if isinstance(binding, Mapping) and binding.get("mode") == "data_predict":
-                bound[(str(dev_id), str(iface_id))] = binding
-    return bound
-
-
-def _check_prediction_inputs(
-    canonical_doc: Mapping[str, Any],
-    calc_config: Mapping[str, Any],
-    project_id: int,
-    predictor_registry: Any | None = None,
-) -> int:
-    """预测输入冻结核对(提交闸门：双向匹配 + 算法相容 + 依赖分流)。
-
-    - 配置中每个预测目标必须命中装配的 data_predict 绑定（实例 + 接口），否则 400 TASK-REQ-010；
-    - 装配中每个 data_predict 绑定必须被配置预测覆盖（无算法无法物化），否则 400 TASK-REQ-011；
-    - 任一选中算法声明依赖求解结果（耦合）且 convergence 为空 → 400 TASK-REQ-012；
-      耦合时 convergence.max_iterations（总求解轮数上限，阶段一计第 1 轮）小于 2
-      → 400 TASK-REQ-012（上限为 1 将跳过耦合迭代求解，不允许）；
-    - 无耦合目标（无预测或仅独立）且 convergence 非空 → 400 TASK-REQ-012
-      （收敛配置只属于耦合迭代，不适用不得携带）；
-    - 预测目录可用时：每个预测算法须精确解析，否则 400 TASK-REQ-013；
-      算法不支持该绑定目标类型时 → 400 TASK-REQ-014；
-    - 含预测绑定而预测目录缺席时明确不可用（不猜耦合、不静默绕过）；
-      无预测绑定时不要求目录能力，但 convergence 非空仍按统一规则拒绝。
-    配置正文形态由保存入口冻结，此处直接使用，不重复校验字段形态。
-    返回 data_predict 绑定数。
-    """
-    bound = _prediction_binding_keys(canonical_doc)
-    predictions = calc_config.get("predictions") or []
-    configured = {
-        (str(entry["target"]["instance"]), str(entry["target"]["interface"]))
-        for entry in predictions
-    }
-    for dev_id, iface_id in sorted(set(configured) - set(bound)):
-        raise InvalidRequestError(
-            "计算配置的预测目标在装配中没有 data_predict 绑定",
-            code="TASK-REQ-010",
-            params={"project_id": project_id, "instance": dev_id, "interface": iface_id},
-            location={"object_type": "calculation_config", "object_id": project_id, "field": "predictions"},
-        )
-    for dev_id, iface_id in sorted(set(bound) - set(configured)):
-        raise InvalidRequestError(
-            "装配 data_predict 绑定缺少计算配置的预测算法（无法物化）",
-            code="TASK-REQ-011",
-            params={"project_id": project_id, "instance": dev_id, "interface": iface_id},
-            location={
-                "object_type": "device", "object_id": dev_id,
-                "field": f"predefined_interfaces.{iface_id}",
-            },
-        )
-    if predictor_registry is None:
-        if bound:
-            raise AppError(
-                "预测算法目录未装配，含预测目标的计算任务不可提交",
-                params={"project_id": project_id},
-                location={
-                    "object_type": "calculation_config",
-                    "object_id": project_id, "field": "predictions",
-                },
-            )
-        return len(bound)
-    for entry in predictions:
-        algorithm = entry["algorithm"]
-        try:
-            predictor = predictor_registry.get(algorithm)
-        except ComputationUnavailableError as exc:
-            raise InvalidRequestError(
-                "计算配置引用的预测算法未注册",
-                code="TASK-REQ-013",
-                params={"project_id": project_id, "algorithm": algorithm},
-                location={
-                    "object_type": "calculation_config",
-                    "object_id": project_id, "field": "predictions",
-                },
-            ) from exc
-        dev_id = str(entry["target"]["instance"])
-        iface_id = str(entry["target"]["interface"])
-        target_type = str(bound[(dev_id, iface_id)].get("target_type"))
-        if not predictor.descriptor.supports(target_type):
-            raise InvalidRequestError(
-                "预测算法不支持该装配目标类型",
-                code="TASK-REQ-014",
-                params={
-                    "project_id": project_id, "algorithm": algorithm,
-                    "instance": dev_id, "interface": iface_id, "target_type": target_type,
-                },
-                location={
-                    "object_type": "calculation_config",
-                    "object_id": project_id, "field": "predictions",
-                },
-            )
-    return len(bound)
-
-
 def _assemble_snapshot(
     db: Session,
     project_id: int,
@@ -566,7 +449,6 @@ def _assemble_snapshot(
     user: UserRecord | None = None,
     calculation_config: tuple[dict[str, Any], int] | None = None,
     generator_registry: Any | None = None,
-    predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
@@ -626,7 +508,6 @@ def _assemble_snapshot(
     )
 
     (
-        predictor_registry,
         generator_registry,
         solver_registry,
         evaluator_registry,
@@ -634,7 +515,6 @@ def _assemble_snapshot(
     ) = augment_stage_registries_for_user(
         db,
         user_id=actor.id,
-        predictor_registry=predictor_registry,
         generator_registry=generator_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
@@ -646,7 +526,6 @@ def _assemble_snapshot(
         calc_config,
         generator_registry,
         project_id,
-        predictor_registry=predictor_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,
@@ -713,11 +592,6 @@ def _assemble_snapshot(
     )
     _check_system_capabilities(artifact, selected_ref, generator_capabilities)
     receipt = artifact.receipt.to_dict()
-    # 预测输入冻结核对(B5-1 双向匹配 + B5-2 算法相容): 失败不建快照。
-    _check_prediction_inputs(
-        json.loads(artifact.canonical_text), calc_config, project_id,
-        predictor_registry=predictor_registry,
-    )
     # 快照对实际计费使用的价格对象建 storage owner 引用（与快照同事务；
     # add_ref 幂等，复用路径重复建引用不重复计数）。
     price_oids = _used_price_oids(artifact)
@@ -1686,7 +1560,6 @@ def _submit_task(
     *,
     idempotency_key: str | None = None,
     generator_registry: Any | None = None,
-    predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
@@ -1702,9 +1575,7 @@ def _submit_task(
     返回 (任务记录, 标记): 标记仅含 replay。内部步骤只 flush,
     由顶层 submit_task 提交。
     generator_registry 为组合根已发布的生成器目录(计算任务解析冻结
-    执行引用用; io 任务不消费)。predictor_registry 为组合根已发布的
-    预测算法目录(计算任务核对预测算法相容与依赖分流用; 含预测绑定而
-    缺席时明确不可用, 无预测绑定时不要求)。
+    执行引用用; io 任务不消费)。
     """
     ensure_access(db, user, project_id, "edit")
     project = require_project(db, project_id)
@@ -1751,6 +1622,47 @@ def _submit_task(
 
     snapshot: CalcSnapshotRecord | None = None
     if task_type in COMPUTE_TYPES:
+        # 1a) 数据生成器就绪门禁: 存在在途整体重算任务或任何未生成/过期生成器数据集即 400 TASK-REQ-010 阻断
+        for regen_task in tasks_domain.list_tasks(
+            db, project_id, task_type="dataset_regeneration", limit=20
+        ):
+            if regen_task.status in ("queued", "running", "cancelling"):
+                raise InvalidRequestError(
+                    "项目正在执行数据集重新生成，请待完成后再提交计算任务",
+                    code="TASK-REQ-010",
+                    params={
+                        "project_id": project_id,
+                        "regeneration_task_id": regen_task.id,
+                        "status": regen_task.status,
+                    },
+                    location={"object_type": "project", "object_id": project_id, "field": "datasets"},
+                )
+        active_datasets = [
+            ds
+            for ds in dataset_domain.list_datasets(db, project_id)
+            if ds.project_id == project_id and ds.status != "deprecated"
+        ]
+        if any(ds.generator_recipe is not None for ds in active_datasets):
+            latest_map = {
+                ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in active_datasets
+            }
+            staleness = dataset_domain.compute_dataset_staleness(active_datasets, latest_map)
+            stale_ids = [
+                ds.id
+                for ds in active_datasets
+                if staleness.get(ds.id) in ("not_generated", "stale")
+            ]
+            if stale_ids:
+                raise InvalidRequestError(
+                    "项目存在未生成或已过期的数据生成器数据集，请先执行整体重新生成后再提交计算",
+                    code="TASK-REQ-010",
+                    params={
+                        "project_id": project_id,
+                        "stale_dataset_ids": stale_ids,
+                    },
+                    location={"object_type": "project", "object_id": project_id, "field": "datasets"},
+                )
+
         # 1b) 计算任务必须明确引用本项目已保存 CalculationConfig revision。
         # 精确引用只解析传入号码, 不读最新指针, 不回退草稿/默认/空字典;
         # 查无(未保存/超出现有/跨项目号码) → 404, 缺失或形态非法 → 400。
@@ -1759,6 +1671,16 @@ def _submit_task(
         # TASK-REQ-015; 评价年限含建设期(E==K+N), 折现率 0..1 比例口径,
         # 付款比例十进制求和精确为 1, 维护清单发生年/金额/币种显式)。
         parsed_evaluation = _parse_evaluation_input(evaluation)
+        if parsed_evaluation.operation_years != project.baseline_operation_years:
+            raise InvalidRequestError(
+                "evaluation.operation_years 必须与项目固定计算基线 project_baseline.operation_years 一致",
+                code="TASK-REQ-015",
+                params={
+                    "operation_years": parsed_evaluation.operation_years,
+                    "baseline_operation_years": project.baseline_operation_years,
+                },
+                location={"object_type": "task", "field": "evaluation.operation_years"},
+            )
         from iesplan.finance import ComparisonError, parse_comparison
 
         try:
@@ -1776,7 +1698,7 @@ def _submit_task(
         snapshot = _assemble_snapshot(
             db, project_id, task_type, config=config, user=user,
             calculation_config=pinned, generator_registry=generator_registry,
-            predictor_registry=predictor_registry, solver_registry=solver_registry,
+            solver_registry=solver_registry,
             evaluator_registry=evaluator_registry, algorithm_registry=algorithm_registry,
             evaluation=parsed_evaluation,
             confirmation_channel=confirmation_channel,
@@ -1848,7 +1770,6 @@ def submit_task(
     *,
     idempotency_key: str | None = None,
     generator_registry: Any | None = None,
-    predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
@@ -1861,7 +1782,7 @@ def submit_task(
         result = _submit_task(
             db, user, project_id, task_type,
             config=config, idempotency_key=idempotency_key,
-            generator_registry=generator_registry, predictor_registry=predictor_registry,
+            generator_registry=generator_registry,
             solver_registry=solver_registry, evaluator_registry=evaluator_registry,
             algorithm_registry=algorithm_registry,
             evaluation=evaluation,

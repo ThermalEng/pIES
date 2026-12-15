@@ -13,10 +13,15 @@ from iesplan.computation.contracts.common import (
 from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.computation.protocols import CalculationConfig, check_provider_ref, freeze_json_value
 
-PLUGIN_KINDS = ("predictor", "generator", "solver", "evaluator", "algorithm")
+PLUGIN_KINDS = ("data_generator", "generator", "solver", "evaluator", "algorithm")
 
 STAGE_INPUT_CONTRACT = "ies.stage-input@1.0.0"
-PREDICTION_OUTPUT_CONTRACT = "ies.prediction-output@1.0.0"
+DATA_GENERATOR_INPUT_CONTRACT = "ies.data-generator-input@1.0.0"
+DEVICE_DATA_CONTRACT = "ies.device-data@1.0.0"
+PRICE_SERIES_CONTRACT = "ies.price-series@1.0.0"
+SUPPORTED_DATA_GENERATOR_OUTPUT_CONTRACTS = frozenset(
+    {DEVICE_DATA_CONTRACT, PRICE_SERIES_CONTRACT}
+)
 SOLVER_BUNDLE_MPS_CONTRACT = "ies.solver-bundle.mps@1.0.0"
 PRIMAL_SOLUTION_CONTRACT = "ies.primal-solution@1.0.0"
 ENGINEERING_SOLUTION_CONTRACT = "ies.engineering-solution@1.0.0"
@@ -51,6 +56,7 @@ class StagePluginSpec:
     precisions: tuple[str, ...] = ()
     outputs: tuple[str, ...] = ()
     companions: Mapping[str, str] = field(default_factory=dict)
+    output_contract: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         check_provider_ref(f"{self.plugin_id}@{self.version}", "plugin")
@@ -82,10 +88,14 @@ class StagePluginSpec:
             raise TypeError("companions 须为 Mapping")
         normalized_companions: dict[str, str] = {}
         for role, ref in self.companions.items():
-            if role not in ("predictor", "generator", "solver", "evaluator"):
+            if role not in ("generator", "solver", "evaluator"):
                 raise ValueError(f"companions 角色非法: {role!r}")
             normalized_companions[role] = check_provider_ref(ref, f"companions.{role}")
         object.__setattr__(self, "companions", freeze_json_value(normalized_companions))
+        if self.output_contract is not None:
+            if not isinstance(self.output_contract, Mapping):
+                raise TypeError("output_contract 须为 Mapping")
+            object.__setattr__(self, "output_contract", freeze_json_value(dict(self.output_contract)))
 
     @property
     def ref(self) -> str:
@@ -111,6 +121,7 @@ class StagePluginSpec:
             precisions=tuple(manifest.get("precisions") or ()),
             outputs=tuple(manifest.get("outputs") or ()),
             companions=companions,
+            output_contract=manifest.get("output_contract"),
         )
 
 
@@ -149,14 +160,6 @@ def _check_companions(spec: StagePluginSpec, config: CalculationConfig) -> None:
             f"实际为 {config.solver!r}",
             reason="incompatible-companion",
         )
-    if "predictor" in companions:
-        expected_pred = companions["predictor"]
-        actual_preds = [str(p["algorithm"]) for p in config.predictions]
-        if not actual_preds or any(ref != expected_pred for ref in actual_preds):
-            raise ComputationUnavailableError(
-                f"{spec.ref!r} 要求 companion predictor={expected_pred!r}",
-                reason="incompatible-companion",
-            )
     if "evaluator" in companions:
         expected_eval = companions["evaluator"]
         actual_evals = {str(e["evaluator"]) for e in config.evaluators}
@@ -228,28 +231,7 @@ def validate_stage_compatibility(
     """Verify static consumes/produces compatibility, capabilities, and per-stage parameters_schema."""
     selected_specs: list[StagePluginSpec] = []
 
-    # 1. Resolve predictors and validate each prediction entry's contracts & parameters_schema.
-    for idx, pred in enumerate(config.predictions):
-        pred_ref = str(pred["algorithm"])
-        pred_spec = _resolve_plugin(plugins, pred_ref, "predictor")
-        selected_specs.append(pred_spec)
-        if STAGE_INPUT_CONTRACT not in pred_spec.consumes:
-            raise ComputationUnavailableError(
-                f"预测插件 {pred_ref!r} 须声明消费阶段输入契约 {STAGE_INPUT_CONTRACT!r}",
-                reason="incompatible-contracts",
-            )
-        if PREDICTION_OUTPUT_CONTRACT not in pred_spec.produces:
-            raise ComputationUnavailableError(
-                f"预测插件 {pred_ref!r} 须声明产出 {PREDICTION_OUTPUT_CONTRACT!r}",
-                reason="incompatible-contracts",
-            )
-        check_parameters_against_schema(
-            pred_spec.parameters_schema,
-            pred["parameters"],  # type: ignore[arg-type]
-            location_label=f"predictions/{idx}/parameters",
-        )
-
-    # 2. Resolve core optimization stage (stepped generator+solver vs unified algorithm).
+    # 1. Resolve core optimization stage (stepped generator+solver vs unified algorithm).
     if config.is_unified:
         assert config.algorithm is not None
         core_spec = _resolve_plugin(plugins, config.algorithm, "algorithm")

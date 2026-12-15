@@ -61,6 +61,7 @@ def _row_to_dataset(row: Dataset) -> DatasetRecord:
         description=row.description,
         status=row.status,
         default_license=row.default_license,
+        generator_recipe=dict(row.generator_recipe) if isinstance(row.generator_recipe, dict) else None,
         created_by=row.created_by,
         created_at=_iso(row.created_at),
         updated_at=_iso(row.updated_at),
@@ -122,6 +123,7 @@ def create_dataset(
     project_id: int | None = None,
     description: str | None = None,
     default_license: str | None = None,
+    generator_recipe: dict[str, Any] | None = None,
     source_category: str | None = None,
     default_provenance: dict[str, Any] | None = None,
 ) -> DatasetRecord:
@@ -132,6 +134,7 @@ def create_dataset(
         description=description,
         status="draft",
         default_license=default_license,
+        generator_recipe=dict(generator_recipe) if generator_recipe is not None else None,
         created_by=created_by,
     )
     if source_category is not None:
@@ -146,6 +149,43 @@ def create_dataset(
             "数据集名称重复", params={"name": name, "project_id": project_id}
         ) from exc
     return _row_to_dataset(row)
+
+
+def update_dataset_recipe(
+    db: Session,
+    dataset_id: int,
+    generator_recipe: dict[str, Any] | None,
+) -> DatasetRecord:
+    """更新数据集生成器配方；数据集缺失抛 DatasetNotFoundError。"""
+    row = db.get(Dataset, dataset_id)
+    if row is None:
+        raise DatasetNotFoundError("数据集不存在", params={"dataset_id": dataset_id})
+    row.generator_recipe = dict(generator_recipe) if generator_recipe is not None else None
+    row.updated_at = _now()
+    db.flush()
+    return _row_to_dataset(row)
+
+
+def delete_or_deprecate_dataset(db: Session, dataset_id: int) -> str:
+    """删除未生成版本的数据集，或将已有不可变版本的数据集置为 deprecated。
+
+    返回 ``'deleted'`` 或 ``'deprecated'``。绝不触碰不可变 ``dataset_versions`` / ``dataset_files``。
+    """
+    row = db.get(Dataset, dataset_id)
+    if row is None:
+        raise DatasetNotFoundError("数据集不存在", params={"dataset_id": dataset_id})
+    has_version = db.execute(
+        select(DatasetVersion.id).where(DatasetVersion.dataset_id == dataset_id).limit(1)
+    ).scalar_one_or_none()
+    if has_version is None:
+        db.delete(row)
+        db.flush()
+        return "deleted"
+    row.status = "deprecated"
+    row.generator_recipe = None
+    row.updated_at = _now()
+    db.flush()
+    return "deprecated"
 
 
 def set_dataset_status(db: Session, dataset_id: int, status: str) -> DatasetRecord:
@@ -325,6 +365,7 @@ class Dataset(Base):
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="draft")
     default_license: Mapped[str | None] = mapped_column(Text)
+    generator_recipe: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()

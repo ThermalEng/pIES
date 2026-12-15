@@ -89,6 +89,7 @@ def _create_project(
     *,
     baseline_resolution: str,
     baseline_start_year: int,
+    baseline_operation_years: int,
     baseline_scenario_mode: str,
     description: str | None = None,
     language: str | None = None,
@@ -123,6 +124,7 @@ def _create_project(
         baseline = ProjectBaseline(
             resolution=baseline_resolution,
             start_year=baseline_start_year,
+            operation_years=baseline_operation_years,
             scenario_mode=baseline_scenario_mode,
         )
     except ProjectBaselineError as exc:
@@ -139,6 +141,7 @@ def _create_project(
         currency=currency,
         baseline_resolution=baseline.resolution,
         baseline_start_year=baseline.start_year,
+        baseline_operation_years=baseline.operation_years,
         baseline_scenario_mode=baseline.scenario_mode,
     )
     content_object_id = store_content_object(db, project_domain.initial_content(lang))
@@ -173,6 +176,7 @@ def create_project(
     *,
     baseline_resolution: str,
     baseline_start_year: int,
+    baseline_operation_years: int,
     baseline_scenario_mode: str,
     description: str | None = None,
     language: str | None = None,
@@ -186,6 +190,7 @@ def create_project(
             currency,
             baseline_resolution=baseline_resolution,
             baseline_start_year=baseline_start_year,
+            baseline_operation_years=baseline_operation_years,
             baseline_scenario_mode=baseline_scenario_mode,
             description=description,
             language=language,
@@ -501,7 +506,7 @@ def _apply_clone_prototype_command(
             continue
         mode = binding.get("mode")
         rel_path = binding.get("path")
-        if mode not in ("data_repeat", "data_predict") or not isinstance(rel_path, str):
+        if mode != "data_repeat" or not isinstance(rel_path, str):
             continue
         entry = by_path.get(rel_path)
         imported = _import_bundled_seed_entry(
@@ -521,8 +526,6 @@ def _apply_clone_prototype_command(
             decl: dict[str, Any] = {"mode": mode, "dataset_version_id": vid}
             if isinstance(binding.get("column"), str) and binding["column"].strip():
                 decl["column"] = binding["column"].strip()
-            if mode == "data_predict" and isinstance(binding.get("target_type"), str):
-                decl["target_type"] = binding["target_type"]
             predef[iface_id] = decl
         else:
             del predef[iface_id]
@@ -1201,7 +1204,7 @@ def save_device_to_library_case(
         mode = decl.get("mode")
         if mode == "constant":
             predef_out[str(iface_id)] = {"mode": "constant", "value": decl.get("value")}
-        elif include_seed_data and mode in ("data_repeat", "data_predict"):
+        elif include_seed_data and mode == "data_repeat":
             dvid = decl.get("dataset_version_id")
             if isinstance(dvid, int) and not isinstance(dvid, bool):
                 ver = dataset_domain.get_version(db, dvid)
@@ -1226,8 +1229,6 @@ def save_device_to_library_case(
                 entry: dict[str, Any] = {"mode": mode, "path": rel}
                 if isinstance(decl.get("column"), str) and decl["column"].strip():
                     entry["column"] = decl["column"].strip()
-                if mode == "data_predict" and isinstance(decl.get("target_type"), str):
-                    entry["target_type"] = decl["target_type"]
                 predef_out[str(iface_id)] = entry
 
     econ_out: dict[str, Any] | None = None

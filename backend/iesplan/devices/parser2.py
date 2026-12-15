@@ -373,7 +373,7 @@ def _validate_proto_predefined(
                         field=f"{fld}.value",
                     )
                 )
-        elif mode in ("data_repeat", "data_predict"):
+        elif mode == "data_repeat":
             if "ref" in binding or mode == "data_full":
                 diags.append(
                     _diag(
@@ -443,7 +443,7 @@ def _validate_proto_predefined(
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"{fld}.mode={mode!r} 非法（原型仅允许 constant / data_repeat / data_predict）",
+                    f"{fld}.mode={mode!r} 非法（原型仅允许 constant / data_repeat）",
                     file=file,
                     field=f"{fld}.mode",
                 )

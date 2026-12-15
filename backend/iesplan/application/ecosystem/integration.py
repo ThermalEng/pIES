@@ -21,7 +21,6 @@ from iesplan.computation.config import (
     build_algorithm_registry,
     build_evaluator_registry,
     build_solver_registry,
-    check_parameters_against_schema,
 )
 from iesplan.computation.contracts.compatibility import (
     PLUGIN_KINDS as COMPAT_PLUGIN_KINDS,
@@ -31,32 +30,10 @@ from iesplan.computation.contracts.compatibility import (
 )
 from iesplan.computation.generators.descriptor import GeneratorDescriptor
 from iesplan.computation.generators.registry import GeneratorRegistry, build_registry
-from iesplan.computation.predictors import (
-    PredictorDescriptor,
-    PredictorRegistry,
-    build_predictor_registry,
-)
 from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
 from iesplan.devices import DeviceModelDocument
 from iesplan.ecosystem import PLUGIN_KINDS, LocalArtifactRecord
 from iesplan.tasks import InvalidRequestError
-
-
-@dataclass(frozen=True, slots=True)
-class _MetadataPredictor:
-    descriptor: PredictorDescriptor
-    stage_spec: StagePluginSpec
-
-    def validate_parameters(self, parameters: Mapping[str, object]) -> None:
-        if self.descriptor.parameters_schema is not None:
-            check_parameters_against_schema(
-                self.descriptor.parameters_schema,
-                parameters,
-                location_label="predictions/parameters",
-            )
-
-    def predict(self, **kwargs: Any) -> Any:
-        raise RuntimeError("生态预测插件仅允许在隔离容器阶段内运行，禁止控制面直调")
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +82,7 @@ def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
                 or {"type": "object", "properties": {}, "additionalProperties": False}
             ),
             "composition": dict(meta.get("composition") or {}),
+            "output_contract": meta.get("output_contract"),
         }
     )
 
@@ -172,14 +150,12 @@ def _algorithm_descriptor_from_artifact(record: LocalArtifactRecord) -> Algorith
 def augment_stage_registries_for_user(
     db: Session,
     *,
-    user_id: int,
-    predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
+    user_id: int,
 ) -> tuple[
-    PredictorRegistry | Any | None,
     GeneratorRegistry | Any | None,
     SolverRegistry | Any | None,
     EvaluatorRegistry | Any | None,
@@ -189,7 +165,6 @@ def augment_stage_registries_for_user(
     enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, user_id, kinds=PLUGIN_KINDS)
     if not enabled:
         return (
-            predictor_registry,
             generator_registry,
             solver_registry,
             evaluator_registry,
@@ -200,29 +175,6 @@ def augment_stage_registries_for_user(
     for rec in enabled:
         if rec.kind in by_kind:
             by_kind[rec.kind].append(rec)
-
-    if by_kind["predictor"] and predictor_registry is not None:
-        existing_preds = [
-            predictor_registry.get(desc.ref) for desc in predictor_registry.snapshot()
-        ]
-        existing_refs = {p.descriptor.ref for p in existing_preds}
-        for rec in by_kind["predictor"]:
-            if rec.ref in existing_refs:
-                continue
-            meta = rec.metadata_json
-            composition = meta.get("composition") or {}
-            spec = _stage_spec_from_artifact(rec)
-            desc = PredictorDescriptor(
-                ref=rec.ref,
-                depends_on_solve_result=bool(composition.get("depends_on_solve_result", False)),
-                accepts_any_target_type=bool(composition.get("accepts_any_target_type", True)),
-                target_types=tuple(composition.get("target_types") or ()),
-                needs_history=bool(composition.get("needs_history", True)),
-                description=str(meta.get("description") or ""),
-                parameters_schema=spec.parameters_schema,
-            )
-            existing_preds.append(_MetadataPredictor(desc, stage_spec=spec))
-        predictor_registry = build_predictor_registry(existing_preds)
 
     if by_kind["generator"] and generator_registry is not None:
         existing_gens = [
@@ -267,7 +219,6 @@ def augment_stage_registries_for_user(
         algorithm_registry = build_algorithm_registry(existing_algos)
 
     return (
-        predictor_registry,
         generator_registry,
         solver_registry,
         evaluator_registry,
@@ -285,11 +236,6 @@ def _split_ref(ref: str) -> tuple[str, str] | None:
 def configured_plugin_identities(calc_config: Mapping[str, Any]) -> list[tuple[str, str, str]]:
     """按阶段提取计算配置选中的插件类别、稳定 ID 和版本。"""
     plugin_identities: list[tuple[str, str, str]] = []
-    for entry in calc_config.get("predictions") or ():
-        if isinstance(entry, Mapping) and entry.get("algorithm"):
-            parts = _split_ref(str(entry["algorithm"]))
-            if parts is not None:
-                plugin_identities.append(("predictor", parts[0], parts[1]))
     for kind, key in (("generator", "generator"), ("solver", "solver"), ("algorithm", "algorithm")):
         if calc_config.get(key):
             parts = _split_ref(str(calc_config[key]))
