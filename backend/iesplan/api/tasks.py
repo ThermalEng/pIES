@@ -106,9 +106,6 @@ def create_task_endpoint(
     generator_registry = (
         getattr(bootstrap, "generator_registry", None) if bootstrap is not None else None
     )
-    predictor_registry = (
-        getattr(bootstrap, "predictor_registry", None) if bootstrap is not None else None
-    )
     solver_registry = (
         getattr(bootstrap, "solver_registry", None) if bootstrap is not None else None
     )
@@ -123,7 +120,6 @@ def create_task_endpoint(
         config=payload.config,
         idempotency_key=payload.idempotency_key,
         generator_registry=generator_registry,
-        predictor_registry=predictor_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,

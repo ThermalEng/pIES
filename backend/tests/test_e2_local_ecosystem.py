@@ -4,7 +4,7 @@
 1. 正交开关（market_mode vs local_upload_requires_approval）防绕过与单源 pip_index_url；
 2. 设备模型 ies.device-model@1.0.0 导入/导出、409 防覆盖、Crockford Base32 校验、边界三分 sha256；
 3. 算法插件 ZIP 安全校验、EmbeddedScheduler + JobRunnerClient 构建、双模式 --network=none 自检门禁；
-4. 项目设备选择器、13 字段计算配置、Worker _stage_descriptor 与提交快照集成；
+4. 项目设备选择器、12 字段计算配置、Worker _stage_descriptor 与提交快照集成；
 5. 两阶段无状态并发安全卸载（409 ECO-UNINSTALL-IN-USE）与真实 PostgreSQL 迁移/并发互斥测试。
 """
 
@@ -32,7 +32,6 @@ from sqlalchemy.pool import StaticPool
 from stage_testkit import (
     OFFICIAL_EVALUATOR_FINANCE_REF,
     OFFICIAL_HIGHS_MILP_PROVIDER,
-    OFFICIAL_NAIVE_PREDICTOR,
     OFFICIAL_SOLVER_REF,
     get_official_stage_specs,
 )
@@ -59,7 +58,6 @@ from iesplan.computation.config import (
     build_solver_registry,
 )
 from iesplan.computation.generators import build_registry as build_generator_registry
-from iesplan.computation.predictors import build_predictor_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.config import settings as app_settings
 from iesplan.core.errors import AppError
@@ -590,7 +588,7 @@ def test_device_model_import_export_conflict_and_selector_integration(
         db,
         owner_id=member.id,
         created_by=member.id,
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         name="Selector Proj",
     )
     draft_content = {"devices": {}, "connections": [], "project_models": []}
@@ -609,7 +607,7 @@ def test_device_model_import_export_conflict_and_selector_integration(
         db,
         owner_id=other.id,
         created_by=other.id,
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         name="Other Selector Proj",
     )
     other_obj = storage_domain.put_object(
@@ -650,7 +648,7 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         db,
         owner_id=member.id,
         created_by=member.id,
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         name="Plugin Config Proj",
     )
     db.commit()
@@ -812,7 +810,6 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": None,
         "solver": None,
         "algorithm": "acme.algorithm.custom_opt@1.0.0",
@@ -829,7 +826,6 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         member,
         proj.id,
         calc_cfg,
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
@@ -840,7 +836,6 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
     # 5. Worker resolve_stage_descriptor resolves local plugin container image
     plane = compute_cases.ComputeExecutionPlane(
         generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         stage_runner=None,
         session_factory=db_factory,
     )
@@ -1008,7 +1003,7 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
             db,
             owner_id=member.id,
             created_by=member.id,
-            baseline_start_year=2025,
+            baseline_start_year=2025, baseline_operation_years=1,
             name="PG Upgrade Proj",
         )
         ver_obj = storage_domain.put_object(
@@ -1062,7 +1057,6 @@ def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: P
             "algorithm": art["ref"],
             "generator": None,
             "solver": None,
-            "predictions": [],
             "evaluators": [],
         }
         ecosystem_app.verify_submission_ecosystem_artifacts(
@@ -1127,7 +1121,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         db,
         owner_id=member.id,
         created_by=member.id,
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         name="Generator Projection Proj",
     )
     db.commit()
@@ -1237,7 +1231,6 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": "acme.generator.custom_milp@1.0.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
@@ -1255,7 +1248,6 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
             member,
             proj.id,
             bad_cfg,
-            predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
             generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
             solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
             evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
@@ -1268,7 +1260,6 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         member,
         proj.id,
         ok_cfg,
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         generator_registry=build_generator_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
@@ -1382,7 +1373,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
         member,
         name="Single Active Device Proj",
         baseline_resolution="1h",
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     db.commit()
@@ -1633,7 +1624,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
         owner,
         name="Collab Precheck Proj",
         baseline_resolution="1h",
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     admin_proj = projects_app.create_project(
@@ -1641,7 +1632,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
         admin,
         name="Admin Collab Precheck Proj",
         baseline_resolution="1h",
-        baseline_start_year=2025,
+        baseline_start_year=2025, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     db.commit()

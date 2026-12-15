@@ -485,7 +485,6 @@ def test_submit_rejects_tax_rules_without_provider_capabilities(
     with TestClient(app, raise_server_exceptions=False) as stub_client:
         app.state.bootstrap_context = SimpleNamespace(
             generator_registry=GeneratorRegistry({stub_ref: _StubGen(stub_descriptor)}),
-            predictor_registry=None,
             solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
             evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
             algorithm_registry=None,
@@ -596,7 +595,6 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
 
     client.app.state.bootstrap_context = SimpleNamespace(
         generator_registry=GeneratorRegistry({descriptor.ref: _StubGen(descriptor)}),
-        predictor_registry=None,
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=None,
@@ -666,7 +664,7 @@ def test_submit_construction_capabilities_from_selected_descriptor(client, db, m
 
 def _prepare_taxref_project(client: TestClient, db: Session, owner, profile_payload: dict) -> tuple:
     """建项目 + 登记/引用税则画像 + 保存覆盖 + 规划/计算/固化(返回 pid 与 device_ref)。"""
-    pid = create_project(client, owner, "税则跨输入项目")
+    pid = create_project(client, owner, "税则跨输入项目", operation_years=2)
     resp = client.post(
         "/api/finance-profiles",
         json={"finance_profile": profile_payload},
@@ -1123,3 +1121,27 @@ def test_retired_and_internal_task_types_rejected_at_http(
         client, pid, owner, task_type=retired_type, config={}, idempotency_key=f"ret-{retired_type}"
     )
     assert status == 422
+
+
+def test_unbuilt_generator_blocks_submit(client, db):
+    from iesplan.application.datasets.lifecycle import create_dataset
+    owner = make_user(db, "owner_dag")
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    create_dataset(db, pid, "pending", user_id=owner.id, generator_recipe={
+        "plugin_ref": "acme.load@1.0.0", "parameters": {}, "seed": None, "reference_paths": []})
+    status, body = submit_task(client, pid, owner, config={"config_revision": rev})
+    assert status == 400 and "TASK-REQ-010" in str(body), body
+
+
+def test_inflight_regeneration_blocks_submit(client, db):
+    from iesplan import tasks
+    owner = make_user(db, "regen_busy")
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    regen = tasks.create_task(db, project_id=pid, type="dataset_regeneration", requested_by=owner.id,
+                              calc_snapshot_id=None, max_attempts=1)
+    db.commit()
+    status, body = submit_task(client, pid, owner, config={"config_revision": rev})
+    assert status == 400 and body["error"]["code"] == "TASK-REQ-010"
+    assert body["error"]["params"]["regeneration_task_id"] == regen.id

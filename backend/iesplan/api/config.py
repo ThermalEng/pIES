@@ -57,9 +57,6 @@ def save_config_endpoint(
 ) -> dict:
     """保存 CalculationConfig: 输入校验 422, revision 失配 409。"""
     bootstrap = getattr(request.app.state, "bootstrap_context", None)
-    predictor_registry = (
-        getattr(bootstrap, "predictor_registry", None) if bootstrap is not None else None
-    )
     generator_registry = (
         getattr(bootstrap, "generator_registry", None) if bootstrap is not None else None
     )
@@ -74,7 +71,6 @@ def save_config_endpoint(
     )
     return config_cases.save_calculation_config_case(
         db, user, project_id, body.calculation_config,
-        predictor_registry=predictor_registry,
         generator_registry=generator_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,

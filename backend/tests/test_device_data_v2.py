@@ -48,7 +48,7 @@ def _device_doc() -> DeviceModelDocument:
 
 def _csv_text(
     *,
-    source_mode: str = "data_predict",
+    source_mode: str = "data_raw",
     resolution: str = "1h",
     columns: list[str] | None = None,
     units: dict[str, str] | None = None,
@@ -58,7 +58,7 @@ def _csv_text(
     point_count: int | None = None,
 ) -> str:
     if columns is None:
-        columns = ["ambient_temperature"] if source_mode == "data_predict" else [
+        columns = ["ambient_temperature"] if source_mode == "data_raw" else [
             "fixed_temperature" if source_mode == "constant" else "electric_demand"
         ]
     if units is None:
@@ -208,13 +208,13 @@ class TestPreassemblyCadence:
             assert "DATA-STEP-006" in _codes(result), n
 
     def test_leap_year_baseline_counts(self) -> None:
-        # 基线闰年: 完整年为 8784; 8760(非闰年)拒绝, 日/周点数不变
+        # 重复年固定 365 天，即使基线起始年是闰年。
         wrong = canonicalize_device_data_v2(
-            self._repeat_csv(n=8760), _device_doc(),
+            self._repeat_csv(n=8784), _device_doc(),
             baseline_resolution="1h", baseline_start_year=2024,
         )
         assert "DATA-STEP-006" in _codes(wrong)
-        for n in (24, 168, 8784):
+        for n in (24, 168, 8760):
             ok = canonicalize_device_data_v2(
                 self._repeat_csv(n=n), _device_doc(),
                 baseline_resolution="1h", baseline_start_year=2024,
@@ -242,7 +242,7 @@ class TestPreassemblyCadence:
             self._repeat_csv(resolution="15min", n=35136), _device_doc(),
             baseline_resolution="15min", baseline_start_year=2024,
         )
-        assert not _codes(leap_15)
+        assert "DATA-STEP-006" in _codes(leap_15)
 
     def test_resolution_must_match_project_baseline(self) -> None:
         # 不同采样间隔不在导入时自动对齐: 结构化拒绝(用户导入前自行整理)

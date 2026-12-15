@@ -85,7 +85,7 @@ def seed_project(db: Session) -> Project:
         name="配置测试项目",
         currency="CNY",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
         owner_id=owner.id,
         created_by=owner.id,
@@ -104,7 +104,6 @@ def make_app(db: Session) -> FastAPI:
     specs = get_official_stage_specs()
     application.state.bootstrap_context = SimpleNamespace(
         generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
-        predictor_registry=None,
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         algorithm_registry=None,
@@ -129,12 +128,11 @@ def client(db: Session) -> Iterator[TestClient]:
 
 
 def _valid_payload() -> dict[str, Any]:
-    """合法 13 字段 CalculationConfig(1.2.0 单一契约形态)。"""
+    """合法 12 字段 CalculationConfig(1.2.0 单一契约形态)。"""
     return {
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
@@ -394,7 +392,7 @@ class _SyntheticUnifiedAlgorithm:
 def test_save_unified_algorithm_mode_roundtrip_and_checks(
     client: TestClient, db: Session,
 ) -> None:
-    """一体化算法模式校验互斥字段、mode/evaluators/options 并完整持久化 13 字段。"""
+    """一体化算法模式校验互斥字段、mode/evaluators/options 并完整持久化 12 字段。"""
     project = seed_project(db)
     algo = _SyntheticUnifiedAlgorithm()
     client.app.state.bootstrap_context.algorithm_registry = build_algorithm_registry((algo,))

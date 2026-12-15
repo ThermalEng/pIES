@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ies.data-generator-input/1.0.0",
+  "title": "ies.data-generator-input 1.0.0 Data Generator Context Contract",
+  "description": "Read-only /work/in/context.json payload assembled by backend for a data_generator container run.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "target_dataset_id",
+    "output_csv_dataset_id",
+    "project_baseline",
+    "expected_output",
+    "resolved_references"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "ies.data-generator-input" },
+    "schema_version": { "const": "1.0.0" },
+    "target_dataset_id": { "type": "integer", "minimum": 1 },
+    "output_csv_dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+([._-][a-z0-9]+)*$"
+    },
+    "seed": {
+      "type": ["integer", "null"]
+    },
+    "project_baseline": {
+      "type": "object",
+      "required": [
+        "resolution",
+        "start_year",
+        "operation_years",
+        "scenario_mode",
+        "step_duration_hours",
+        "horizon_point_count"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "resolution": { "enum": ["15min", "30min", "1h"] },
+        "start_year": { "type": "integer" },
+        "operation_years": { "type": "integer", "minimum": 1 },
+        "scenario_mode": { "const": "single" },
+        "step_duration_hours": { "type": "number", "exclusiveMinimum": 0 },
+        "horizon_point_count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "expected_output": {
+      "type": "object",
+      "required": ["schema", "resolution", "source_mode", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "enum": ["ies.device-data", "ies.price-series"] },
+        "resolution": { "enum": ["15min", "30min", "1h"] },
+        "source_mode": { "enum": ["data_repeat", "data_full", "data_raw"] },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "unit"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "unit": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "resolved_references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "slot",
+          "param_path",
+          "dataset_id",
+          "column",
+          "schema",
+          "resolution",
+          "source_mode",
+          "unit",
+          "row_count",
+          "source_stage",
+          "dataset_version_id",
+          "input_path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "slot": { "type": "string", "minLength": 1 },
+          "param_path": { "type": "string", "minLength": 1 },
+          "dataset_id": { "type": "integer", "minimum": 1 },
+          "column": { "type": "string", "minLength": 1 },
+          "schema": { "enum": ["ies.device-data", "ies.price-series"] },
+          "resolution": { "enum": ["15min", "30min", "1h"] },
+          "source_mode": { "enum": ["data_raw", "data_repeat", "data_full", "price_series"] },
+          "unit": { "type": "string", "minLength": 1 },
+          "row_count": { "type": "integer", "minimum": 1 },
+          "source_stage": { "enum": ["persisted", "current_batch"] },
+          "dataset_version_id": { "type": ["integer", "null"], "minimum": 1 },
+          "input_path": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

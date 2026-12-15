@@ -53,7 +53,7 @@ TOP_SECTIONS: tuple[str, ...] = (
 )
 
 _ASSEMBLY_KEYS: tuple[str, ...] = ("id", "name")
-_BASELINE_KEYS: tuple[str, ...] = ("resolution", "start_year", "scenario_mode")
+_BASELINE_KEYS: tuple[str, ...] = ("resolution", "start_year", "operation_years", "scenario_mode")
 #: 设备实例键（1.9.0 自包含节点）
 _DEVICE_KEYS: tuple[str, ...] = (
     "names",
@@ -69,19 +69,17 @@ _DEVICE_KEYS: tuple[str, ...] = (
 #: 存量/新增身份(不得推断，缺失阻断)
 _ASSET_ORIGINS: tuple[str, ...] = ("existing", "new")
 #: 预定义来源模式判别联合
-_PREDEFINED_MODES: tuple[str, ...] = ("constant", "data_repeat", "data_full", "data_predict")
+_PREDEFINED_MODES: tuple[str, ...] = ("constant", "data_repeat", "data_full")
 #: 各模式允许的必填/可选精确键集合
 _PREDEFINED_REQUIRED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
     "data_repeat": frozenset({"mode", "path"}),
     "data_full": frozenset({"mode", "path"}),
-    "data_predict": frozenset({"mode", "path", "target_type"}),
 }
 _PREDEFINED_ALLOWED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
     "data_repeat": frozenset({"mode", "path", "column"}),
     "data_full": frozenset({"mode", "path", "column"}),
-    "data_predict": frozenset({"mode", "path", "target_type", "column"}),
 }
 
 #: finance.ref kind 判别联合(object 精确对象引用 / 包内 relative_file)
@@ -342,6 +340,20 @@ class _DocBuilder:
             self._diag(ASM_SYN_FIELD, f"{field}.start_year", {"reason": "missing_field", "key": "start_year"})
         else:
             self._int(m.get("start_year"), f"{field}.start_year")
+        if "operation_years" not in m:
+            self._diag(
+                ASM_SYN_FIELD,
+                f"{field}.operation_years",
+                {"reason": "missing_field", "key": "operation_years"},
+            )
+        else:
+            op_years = self._int(m.get("operation_years"), f"{field}.operation_years")
+            if op_years is not None and op_years < 1:
+                self._diag(
+                    ASM_SYN_TYPE,
+                    f"{field}.operation_years",
+                    {"reason": "expected_positive_integer", "value": op_years},
+                )
         if "scenario_mode" not in m:
             self._diag(
                 ASM_SYN_FIELD, f"{field}.scenario_mode", {"reason": "missing_field", "key": "scenario_mode"}
@@ -536,14 +548,6 @@ class _DocBuilder:
                 if not path.lower().endswith(".csv"):
                     self._diag(
                         ASM_SYN_TYPE, f"{field}.path", {"reason": "expected_csv_path", "path": path}
-                    )
-            if mode == "data_predict":
-                target = m.get("target_type")
-                if not isinstance(target, str) or not target.strip():
-                    self._diag(
-                        ASM_SYN_TYPE,
-                        f"{field}.target_type",
-                        {"reason": "expected_non_empty_string"},
                     )
 
     def _build_finance(self, value: Any, field: str) -> None:

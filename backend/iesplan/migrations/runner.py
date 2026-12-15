@@ -39,6 +39,10 @@ from iesplan.migrations.v1_9_0_device_prototypes import (
     MIGRATION_VERSION as DEVICE_PROTOTYPES_MIGRATION_VERSION,
 )
 from iesplan.migrations.v1_9_0_device_prototypes import upgrade_device_prototypes
+from iesplan.migrations.v1_10_0_data_generators import (
+    MIGRATION_VERSION as DATA_GENERATORS_MIGRATION_VERSION,
+)
+from iesplan.migrations.v1_10_0_data_generators import upgrade_data_generators
 
 MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (MIGRATION_VERSION, upgrade_calc_configs),
@@ -49,6 +53,7 @@ MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (RETIRE_BUILTIN_ASSESSMENT_MIGRATION_VERSION, upgrade_retire_builtin_assessment),
     (DEVICE_BOUND_ECONOMICS_MIGRATION_VERSION, upgrade_device_bound_economics),
     (DEVICE_PROTOTYPES_MIGRATION_VERSION, upgrade_device_prototypes),
+    (DATA_GENERATORS_MIGRATION_VERSION, upgrade_data_generators),
 )
 
 

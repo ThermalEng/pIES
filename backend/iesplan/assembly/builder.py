@@ -176,6 +176,23 @@ def build_assembly_doc_from_content(
         )
         return BuildDocResult(doc=None, diagnostics=diags)
     start_year = start_year_raw
+    op_years_raw = baseline_raw.get("operation_years")
+    if (
+        not isinstance(op_years_raw, int)
+        or isinstance(op_years_raw, bool)
+        or op_years_raw < 1
+    ):
+        diags.append(
+            make_diag(
+                ASM_CONV_UNMAPPABLE,
+                severity="error",
+                blocking=True,
+                params={"reason": "project_baseline_operation_years_invalid", "value": op_years_raw},
+                location={"object_type": "assembly", "field": "project_baseline.operation_years"},
+            )
+        )
+        return BuildDocResult(doc=None, diagnostics=diags)
+    operation_years = op_years_raw
     scenario_raw = baseline_raw.get("scenario_mode")
     if scenario_raw != "single":
         diags.append(
@@ -343,6 +360,7 @@ def build_assembly_doc_from_content(
         "project_baseline": {
             "resolution": resolution,
             "start_year": start_year,
+            "operation_years": operation_years,
             "scenario_mode": scenario_mode,
         },
         "devices": devices_out,
@@ -430,20 +448,18 @@ def _descriptor_unit(
 _SOURCE_DECL_REQUIRED_KEYS: dict[str, frozenset] = {
     "data_repeat": frozenset({"mode", "dataset_version_id"}),
     "data_full": frozenset({"mode", "dataset_version_id"}),
-    "data_predict": frozenset({"mode", "dataset_version_id", "target_type"}),
 }
 
 
 def parse_predefined_source_declaration(value: Mapping) -> tuple[dict | None, str | None]:
     """来源声明纯解析: 映射 → (绑定声明, None), 形态不符 → (None, reason)。
 
-    接受 ``{"mode": "data_repeat", "dataset_version_id": int, "column"?: str}``、
-    ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}`` 或
-    ``{"mode": "data_predict", "dataset_version_id": int, "target_type": str, "column"?: str}``；
+    接受 ``{"mode": "data_repeat", "dataset_version_id": int, "column"?: str}`` 或
+    ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}``；
     路径由构造器按版本合成(``dataset_export_path``)。
     """
     mode = value.get("mode")
-    if mode not in ("data_repeat", "data_full", "data_predict"):
+    if mode not in ("data_repeat", "data_full"):
         return None, "unknown_source_mode"
     req_keys = _SOURCE_DECL_REQUIRED_KEYS[mode]
     allowed_keys = req_keys | {"column"}
@@ -458,11 +474,6 @@ def parse_predefined_source_declaration(value: Mapping) -> tuple[dict | None, st
         if not isinstance(col, str) or not col.strip():
             return None, "source_column_invalid"
         declared["column"] = col.strip()
-    if mode == "data_predict":
-        target_type = value.get("target_type")
-        if not isinstance(target_type, str) or not target_type:
-            return None, "source_target_type"
-        declared["target_type"] = target_type
     return declared, None
 
 

@@ -62,6 +62,15 @@ class DatasetCreate(BaseModel):
     source_category: str | None = Field(default=None, description="数据来源类别(默认 user_upload)")
     license: str | None = Field(default=None, description="默认许可证")
     provenance: dict | None = Field(default=None, description="默认溯源(版本未显式给出时继承)")
+    generator_recipe: dict | None = Field(
+        default=None, description="可选数据生成器配方(仅存配方，不立即执行)"
+    )
+
+
+class GeneratorRecipeUpdate(BaseModel):
+    """更新数据生成器配方请求。"""
+
+    generator_recipe: dict = Field(description="数据生成器配方")
 
 
 class SeedDatasetImportRequest(BaseModel):
@@ -107,6 +116,7 @@ def _dataset_dict(ds) -> dict:
         "description": ds.description,
         "status": ds.status,
         "default_license": ds.default_license,
+        "generator_recipe": ds.generator_recipe,
         "created_by": ds.created_by,
         "created_at": ds.created_at,
         "updated_at": ds.updated_at,
@@ -171,33 +181,89 @@ def create_dataset(
     body: DatasetCreate,
     db: DbSession,
     user: CurrentUser,
-) -> dict:
+):
     """创建数据集元数据(名称在项目内唯一, 冲突返回 409; 需项目 edit 能力)。"""
-    ds = dataset_ops.create_dataset_case(
-        db,
-        user,
-        project_id=project_id,
-        name=body.name,
-        source_category=body.source_category,
-        license=body.license,
-        provenance=body.provenance,
-        description=body.description,
-    )
+    try:
+        ds = dataset_ops.create_dataset_case(
+            db,
+            user,
+            project_id=project_id,
+            name=body.name,
+            source_category=body.source_category,
+            license=body.license,
+            provenance=body.provenance,
+            description=body.description,
+            generator_recipe=body.generator_recipe,
+        )
+    except DataValidationError as exc:
+        return _validation_response(exc)
     return {"dataset": _dataset_dict(ds)}
 
 
 @router.get("/projects/{project_id}/datasets", summary="数据集列表+最新版本")
 def list_datasets(project_id: int, db: DbSession, user: CurrentUser) -> dict:
-    """项目数据集列表, 每个附带最新版本摘要(含质量报告; 需项目 view 能力)。"""
+    """项目数据集列表, 每个附带最新版本摘要与实时过期状态(含质量报告; 需项目 view 能力)。"""
     items = dataset_ops.list_datasets_case(db, user, project_id=project_id)
     return {
         "datasets": [
             {
                 "dataset": _dataset_dict(item["dataset"]),
                 "latest_version": (_version_dict(item["latest_version"]) if item["latest_version"] else None),
+                "generation_status": item.get("generation_status", "source"),
             }
             for item in items
         ]
+    }
+
+
+@router.post(
+    "/projects/{project_id}/datasets/regenerate",
+    status_code=202,
+    summary="整体拓扑重新生成项目全部数据生成器数据集",
+)
+def regenerate_datasets(project_id: int, db: DbSession, user: CurrentUser):
+    """按 DAG 拓扑序异步重新生成项目内全部数据生成器数据集并原子发布（202 Accepted）。"""
+    try:
+        return dataset_ops.trigger_dataset_regeneration_case(db, user, project_id=project_id)
+    except DataValidationError as exc:
+        return _validation_response(exc)
+
+
+@router.get(
+    "/projects/{project_id}/datasets/regeneration",
+    summary="查询项目数据集整体重新生成任务与实时过期状态",
+)
+def get_dataset_regeneration_status(project_id: int, db: DbSession, user: CurrentUser) -> dict:
+    """查询最近一次重新生成任务状态与各活跃数据集的实时 generation_status。"""
+    return dataset_ops.get_dataset_regeneration_status_case(db, user, project_id=project_id)
+
+
+@router.post(
+    "/projects/{project_id}/datasets/import-seed",
+    status_code=201,
+    summary="从设备原型包导入候选种子 CSV",
+)
+def import_seed_dataset(
+    project_id: int,
+    body: SeedDatasetImportRequest,
+    db: DbSession,
+    user: CurrentUser,
+):
+    """将已登记设备原型包内的 `data/*.csv` 候选序列导入项目（幂等按 conversion_note 去重）。"""
+    try:
+        version = dataset_ops.import_seed_dataset_case(
+            db,
+            user,
+            project_id=project_id,
+            artifact_id=body.artifact_id,
+            seed_path=body.seed_path,
+        )
+    except DataValidationError as exc:
+        return _validation_response(exc)
+    return {
+        "dataset_id": version.dataset_id,
+        "dataset_version": _version_dict(version),
+        "quality_report": version.quality_report,
     }
 
 
@@ -207,11 +273,53 @@ def get_dataset(project_id: int, dataset_id: int, db: DbSession, user: CurrentUs
     result = dataset_ops.get_dataset_case(db, user, project_id=project_id, dataset_id=dataset_id)
     return {
         "dataset": _dataset_dict(result["dataset"]),
+        "generation_status": result.get("generation_status", "source"),
         "versions": [
             {**_version_dict(item["version"]), "files": item["files"]}
             for item in result["versions"]
         ],
     }
+
+
+@router.put(
+    "/projects/{project_id}/datasets/{dataset_id}/generator-recipe",
+    summary="更新数据生成器配方",
+)
+def update_generator_recipe(
+    project_id: int,
+    dataset_id: int,
+    body: GeneratorRecipeUpdate,
+    db: DbSession,
+    user: CurrentUser,
+):
+    """更新指定数据集的生成器配方（含 DAG 反环校验与下游静态输出级联核对）。"""
+    try:
+        ds = dataset_ops.update_dataset_generator_recipe_case(
+            db,
+            user,
+            project_id=project_id,
+            dataset_id=dataset_id,
+            generator_recipe=body.generator_recipe,
+        )
+    except DataValidationError as exc:
+        return _validation_response(exc)
+    return {"dataset": _dataset_dict(ds)}
+
+
+@router.delete(
+    "/projects/{project_id}/datasets/{dataset_id}",
+    status_code=204,
+    summary="删除数据集",
+)
+def delete_dataset(
+    project_id: int,
+    dataset_id: int,
+    db: DbSession,
+    user: CurrentUser,
+) -> Response:
+    """删除数据集（被下游生成器引用时返回 409 DATA-DAG-002）。"""
+    dataset_ops.delete_dataset_case(db, user, project_id=project_id, dataset_id=dataset_id)
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------------------
@@ -308,62 +416,4 @@ def get_profile(
     )
 
 
-# ---------------------------------------------------------------------------
-# 内置样例
-# ---------------------------------------------------------------------------
 
-
-@router.post(
-    "/projects/{project_id}/datasets/{dataset_id}/sample",
-    status_code=201,
-    summary="生成内置样例数据版本",
-)
-def create_sample(
-    project_id: int,
-    dataset_id: int,
-    db: DbSession,
-    user: CurrentUser,
-    resolution: Annotated[str, Query(description="分辨率: 15min | 30min | 1h")] = "1h",
-    region: Annotated[str, Query(description="地区: shanghai | beijing | guangzhou")] = "shanghai",
-    kind: Literal["device", "price"] = "device",
-) -> dict:
-    """为目标数据集生成确定性内置样例数据版本(REQ-DATA-003/004; 需项目 edit 能力)。"""
-    if resolution not in RESOLUTIONS:
-        raise http_error(400, "API-REQ-001", "ies.error.invalid_resolution", resolution=resolution)
-    version = dataset_ops.create_sample_case(
-        db, user, project_id=project_id, dataset_id=dataset_id,
-        resolution=resolution, region=region, kind=kind,
-    )
-    return {
-        "dataset_version": _version_dict(version),
-        "quality_report": version.quality_report,
-    }
-
-
-@router.post(
-    "/projects/{project_id}/datasets/import-seed",
-    status_code=201,
-    summary="从设备原型包导入候选种子 CSV",
-)
-def import_seed_dataset(
-    project_id: int,
-    body: SeedDatasetImportRequest,
-    db: DbSession,
-    user: CurrentUser,
-):
-    """将已登记设备原型包内的 `data/*.csv` 候选序列导入项目（幂等按 conversion_note 去重）。"""
-    try:
-        version = dataset_ops.import_seed_dataset_case(
-            db,
-            user,
-            project_id=project_id,
-            artifact_id=body.artifact_id,
-            seed_path=body.seed_path,
-        )
-    except DataValidationError as exc:
-        return _validation_response(exc)
-    return {
-        "dataset_id": version.dataset_id,
-        "dataset_version": _version_dict(version),
-        "quality_report": version.quality_report,
-    }

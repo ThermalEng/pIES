@@ -21,7 +21,6 @@ from iesplan.api.datasets import _dataset_dict, _version_dict
 from iesplan.api.deps import get_request_db
 from iesplan.application.datasets import (
     add_object_ref,
-    create_builtin_sample,
     put_object,
 )
 from iesplan.config import settings
@@ -71,7 +70,7 @@ def _make_project(session: Session, user, name: str = "测试项目") -> Project
     """创建测试项目(projects.owner_id 记录所有者, 满足项目权限判定; 显式携带基线)。"""
     proj = Project(
         name=name, owner_id=user.id, created_by=user.id,
-        baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
+        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
     )
     session.add(proj)
     session.flush()
@@ -101,12 +100,12 @@ def client(session: Session, data_dir: Path) -> Iterator[TestClient]:
 # ---------------------------------------------------------------------------
 
 
-def make_csv(resolution: str = "1h", n: int = 8760) -> bytes:
+def make_csv(resolution: str = "1h", n: int = 8760, *, mode: str = "data_raw") -> bytes:
     header = [
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: test_electric_load",
-        "# source_mode: data_predict",
+        f"# source_mode: {mode}",
         f"# resolution: {resolution}",
         "# unit.electricity_demand: kW",
         "step,electricity_demand",
@@ -354,8 +353,7 @@ def test_api_unknown_dataset_404(client: TestClient, session: Session) -> None:
     assert resp.status_code == 404
 
 
-def test_api_sample_generation(client: TestClient, session: Session, data_dir: Path) -> None:
-    """内置样例: 201 + 溯源(source_category=builtin_sample) + 质量报告; 每次生成新版本新数据对象。"""
+def test_api_builtin_sample_removed(client: TestClient, session: Session, data_dir: Path) -> None:
     user = make_user(session, "alice")
     proj = _make_project(session, user)
     session.commit()
@@ -365,56 +363,7 @@ def test_api_sample_generation(client: TestClient, session: Session, data_dir: P
         params={"resolution": "1h", "region": "shanghai"},
         headers=login_headers(client, user),
     )
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    version = body["dataset_version"]
-    assert version["version_no"] == 1
-    assert version["provenance"]["source_category"] == "builtin_sample"
-    assert version["provenance"]["region"] == "shanghai"
-    assert version["provenance"]["seed"] is not None
-    assert version["license"] == "CC-BY-4.0"
-    report = body["quality_report"]
-    assert report["schema"] == "ies.device-data"
-    assert report["row_count"] == 8760
-    # 再次生成: 新版本号 + 新数据对象(每次生成写入新对象, 无内容去重)
-    resp2 = client.post(
-        f"/api/projects/{proj.id}/datasets/{ds_id}/sample",
-        params={"resolution": "1h", "region": "shanghai"},
-        headers=login_headers(client, user),
-    )
-    assert resp2.status_code == 201
-    assert resp2.json()["dataset_version"]["version_no"] == 2
-    # 文件引用经版本详情端点读取(样例响应不含 files, 与上传端点一致)
-    v1_detail = client.get(
-        f"/api/projects/{proj.id}/datasets/{ds_id}/versions/1",
-        headers=login_headers(client, user),
-    )
-    v2_detail = client.get(
-        f"/api/projects/{proj.id}/datasets/{ds_id}/versions/2",
-        headers=login_headers(client, user),
-    )
-    assert v1_detail.status_code == 200 and v2_detail.status_code == 200
-    v1_data = [f for f in v1_detail.json()["files"] if f["file_kind"] == "data"]
-    v2_data = [f for f in v2_detail.json()["files"] if f["file_kind"] == "data"]
-    assert len(v1_data) == len(v2_data) == 1
-    assert v2_data[0]["object_id"] != v1_data[0]["object_id"]
-
-
-def test_sample_service_fresh_data_per_version(session: Session, data_dir: Path) -> None:
-    """服务层直接调用: 每次生成新版本写入新数据对象(无内容去重), 行数一致。"""
-    user = make_user(session, "alice")
-    proj = _make_project(session, user)
-    session.commit()
-    v1 = create_builtin_sample(session, proj.id, "1h", region="beijing")
-    v2 = create_builtin_sample(session, proj.id, "1h", region="beijing")
-    assert v1.dataset_id == v2.dataset_id
-    def data_obj(vid: int) -> set[int]:
-        return {
-            f.object_id for f in session.query(DatasetFile).filter_by(dataset_version_id=vid)
-            if f.file_kind == "data"
-        }
-    assert data_obj(v1.id) != set() and data_obj(v2.id) != set()
-    assert data_obj(v1.id).isdisjoint(data_obj(v2.id))
+    assert resp.status_code == 404
 
 
 def test_anonymous_and_xuserid_dataset_401(client: TestClient, session: Session) -> None:
@@ -463,3 +412,353 @@ def test_api_timestamp_serialization_passes_record_strings() -> None:
     vout = _version_dict(version)
     assert vout["created_at"] == "2026-09-29T01:00:00+00:00"
     assert isinstance(vout["created_at"], str)
+
+
+@pytest.fixture
+def recipe_pair(client, session):
+    from iesplan import ecosystem
+
+    user = make_user(session, "dag_owner")
+    project = _make_project(session, user)
+    session.commit()
+    base = f"/api/projects/{project.id}/datasets"
+    headers = login_headers(client, user)
+    schema = {
+        "type": "object",
+        "properties": {
+            "source": {
+                "type": "object",
+                "data_reference": {"kind": "dataset_column", "unit_compatible_with": "kW"},
+            }
+        },
+    }
+    contract = {
+        "schema": "ies.device-data",
+        "source_mode": "data_repeat",
+        "kind": "fixed_columns",
+        "columns": [{"name": "electricity_demand", "unit": "kW"}],
+    }
+    archive = put_object(session, b"fixture", "application/zip")
+    plugin = ecosystem.create_artifact(
+        session,
+        kind="data_generator",
+        stable_id="acme.load",
+        version="1.0.0",
+        source_origin="offline_import",
+        approval_status="approved",
+        install_status="ready",
+        uploaded_by=user.id,
+        object_id=archive.oid,
+        image_ref="acme/load:1.0.0",
+        metadata_json={
+            "parameters_schema": schema,
+            "output_contract": contract,
+            "entrypoint": ["python3", "generate.py"],
+        },
+    )
+    ecosystem.upsert_member_install(session, user_id=user.id, artifact=plugin)
+    session.commit()
+
+    def create(name, params):
+        recipe = {"plugin_ref": "acme.load@1.0.0", "parameters": params, "seed": 7}
+        r = client.post(base, headers=headers, json={"name": name, "generator_recipe": recipe})
+        assert r.status_code == 201, r.text
+        return r.json()["dataset"]
+
+    a = create("root", {})
+    b = create("child", {"source": {"dataset_id": a["id"], "column": "electricity_demand"}})
+    return base, headers, a, b, project.id, user.id
+
+
+def test_recipe_paths(recipe_pair):
+    _, _, a, b, *_ = recipe_pair
+    assert a["generator_recipe"]["reference_paths"] == []
+    assert b["generator_recipe"]["reference_paths"] == ["source"]
+
+
+def test_recipe_crud(client, recipe_pair):
+    base, headers, a, b, *_ = recipe_pair
+    url = f"{base}/{a['id']}"
+    for upstream in (a, b):
+        recipe = {
+            "plugin_ref": "acme.load@1.0.0",
+            "parameters": {"source": {"dataset_id": upstream["id"], "column": "electricity_demand"}},
+        }
+        r = client.put(url + "/generator-recipe", headers=headers, json={"generator_recipe": recipe})
+        assert r.status_code == 400 and "DATA-DAG-001" in r.text, r.text
+    r = client.delete(url, headers=headers)
+    assert r.status_code == 409 and "DATA-DAG-002" in r.text, r.text
+    r = client.put(
+        url + "/generator-recipe",
+        headers=headers,
+        json={"generator_recipe": {"plugin_ref": "acme.load@1.0.0", "parameters": {}, "seed": 9}},
+    )
+    assert r.status_code == 200 and r.json()["dataset"]["generator_recipe"]["seed"] == 9
+    assert client.delete(f"{base}/{b['id']}", headers=headers).status_code == 204
+    assert client.delete(url, headers=headers).status_code == 204
+
+
+def test_regenerate_accepted(client, session, recipe_pair):
+    from iesplan.application.tasks import count_inflight_artifact_refs
+
+    base, headers, *_ = recipe_pair
+    r = client.post(base + "/regenerate", headers=headers)
+    assert r.status_code == 202, r.text
+    assert r.json()["task"]["type"] == "dataset_regeneration"
+    assert count_inflight_artifact_refs(
+        session, kind="data_generator", stable_id="acme.load", version="1.0.0"
+    ) == 1
+    assert client.post(base + "/regenerate", headers=headers).status_code == 409
+
+
+@pytest.mark.parametrize("fail", [True, False])
+def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
+    from iesplan import dataset, project
+    from iesplan.application import worker
+    from iesplan.application.projects import load_content_object, store_content_object
+    from iesplan.application.worker import regeneration_cases as regen
+
+    _, _, a, b, pid, uid = recipe_pair
+    ids = (a["id"], b["id"])
+    raw = make_csv(n=24, mode="data_repeat")
+    staged = {}
+    for item in (a, b):
+        recipe = item["generator_recipe"]
+        csv, count, fields, units, report = regen.validate_generator_output_csv(
+            raw,
+            expected_output=recipe["declared_output"],
+            output_csv_dataset_id="test_electric_load",
+            expected_horizon=8760,
+        )
+        staged[item["id"]] = regen.StagedGeneratedDataset(
+            item["id"],
+            "ies.device-data",
+            "1h",
+            "data_repeat",
+            csv,
+            count,
+            fields,
+            units,
+            report,
+            {ids[0]: ("current_batch", None)} if item is b else {},
+            recipe["plugin_ref"],
+            recipe["parameters"],
+            seed=recipe["seed"],
+            reference_paths=tuple(recipe["reference_paths"]),
+            resources={},
+        )
+
+    def publish():
+        from iesplan import tasks
+
+        task = tasks.create_task(
+            session,
+            project_id=pid,
+            type="dataset_regeneration",
+            requested_by=uid,
+            calc_snapshot_id=None,
+            max_attempts=1,
+        )
+        session.commit()
+        claim = worker.acquire_attempt(session, task.id, "dag-worker")
+        assert claim
+        return regen.commit_regeneration_batch(
+            session, claim, project_id=pid, actor_id=uid, topo_ids=ids, staged=staged
+        )
+
+    old = publish()
+    content = {
+        "model": {
+            "devices": [
+                {
+                    "predefined_interfaces": {
+                        "electricity_demand": {"mode": "data_repeat", "dataset_version_id": old[ids[1]]}
+                    }
+                }
+            ]
+        }
+    }
+    oid = store_content_object(session, content)
+    project.create_draft(session, project_id=pid, content_object_id=oid, updated_by=uid)
+    session.commit()
+    if fail:
+        original = dataset.create_version
+
+        def inject(*args, **kwargs):
+            if kwargs["dataset_id"] == ids[1]:
+                raise RuntimeError("second insert")
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(dataset, "create_version", inject)
+        with pytest.raises(RuntimeError, match="second insert"):
+            publish()
+        expected = old
+    else:
+        expected = publish()
+        assert all(expected[i] != old[i] for i in ids)
+    assert {i: dataset.get_latest_version(session, i).id for i in ids} == expected
+    draft = project.get_current_draft(session, pid)
+    current = load_content_object(session, draft.content_object_id)
+    binding = current["model"]["devices"][0]["predefined_interfaces"]["electricity_demand"]
+    assert binding["dataset_version_id"] == expected[ids[1]]
+    assert load_content_object(session, oid) == content
+    meta = dataset.get_latest_version(session, ids[1]).provenance["generator_generation"]
+    assert meta["upstream_versions"] == {str(ids[0]): expected[ids[0]]}
+    if not fail:
+        assert meta["reference_paths"] == ["source"]
+
+
+@pytest.mark.parametrize("case", ["ok", "bad_csv", "unit_changed"])
+def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
+    import json
+    from types import SimpleNamespace
+
+    from jsonschema import validate
+
+    from iesplan import dataset
+    from iesplan.application import worker
+    from iesplan.application.datasets.lifecycle import create_dataset, upload_dataset_version
+    from iesplan.core.content import MemoryContent, read_content
+    from iesplan.worker.runner import run_task
+
+    base, headers, a, b, pid, uid = recipe_pair
+    if case == "unit_changed":
+        source = create_dataset(session, pid, "source", user_id=uid)
+        upload_dataset_version(session, source.id, "1h", make_csv(n=24), {}, user_id=uid)
+        recipe = {
+            "plugin_ref": "acme.load@1.0.0",
+            "parameters": {"source": {"dataset_id": source.id, "column": "electricity_demand"}},
+        }
+        r = client.put(
+            f"{base}/{a['id']}/generator-recipe", headers=headers, json={"generator_recipe": recipe}
+        )
+        assert r.status_code == 200, r.text
+
+    accepted = client.post(base + "/regenerate", headers=headers)
+    assert accepted.status_code == 202, accepted.text
+    task_id = accepted.json()["task"]["id"]
+    if case == "unit_changed":
+        # The source changes after enqueue, before the Worker resolves its plan.
+        upload_dataset_version(
+            session, source.id, "1h", make_csv(n=24).replace(b"kW", b"kg"), {}, user_id=uid
+        )
+
+    schema = json.loads(
+        (
+            Path(__file__).resolve().parents[2] / "contracts/schemas/data-generator-input-1.0.0.schema.json"
+        ).read_text()
+    )
+    calls = []
+    contexts = []
+    inputs = []
+
+    def run_stage(spec, *, persist, stop):
+        context = json.loads(read_content(spec.input_files["context.json"]))
+        contexts.append(context)
+        calls.append(context["target_dataset_id"])
+        inputs.append(spec.input_files)
+        raw = make_csv(n=24, mode="data_repeat").replace(
+            b"test_electric_load", context["output_csv_dataset_id"].encode()
+        )
+        if case == "bad_csv" and len(calls) == 2:
+            raw = b"invalid"
+        result = SimpleNamespace(status="succeeded", outputs={"output.csv": MemoryContent(raw)}, resources={})
+        persist(result)
+        return result
+
+    factory = sa.orm.sessionmaker(engine)
+    plane = SimpleNamespace(stage_runner=SimpleNamespace(run_stage=run_stage), session_factory=factory)
+    claim = worker.acquire_attempt(session, task_id, "dag-worker")
+    assert claim is not None
+    status = run_task(factory, claim, worker_id="dag-worker", compute=plane)
+    session.expire_all()
+    assert status == ("completed" if case == "ok" else "failed"), (calls, contexts)
+    if case != "ok":
+        assert all(dataset.get_latest_version(session, n["id"]) is None for n in (a, b))
+    if case == "unit_changed":
+        assert not calls
+        rejected = client.post(base + "/regenerate", headers=headers)
+        assert rejected.status_code == 400 and "DATA-VAL-001" in rejected.text, rejected.text
+        return
+    assert calls == [a["id"], b["id"]]
+    for context in contexts:
+        validate(context, schema)
+        assert context["project_baseline"]["horizon_point_count"] == 8760
+    (ref,) = contexts[1]["resolved_references"]
+    assert ref["source_stage"] == "current_batch"
+    assert ref["dataset_version_id"] is None
+    key = ref["input_path"].removeprefix("/work/in/")
+    assert f"# dataset_id: dataset_{a['id']}".encode() in read_content(inputs[1][key])
+
+
+def test_kahn_layer_order_after_recipe_edit(client, session, recipe_pair):
+    from iesplan.dataset import list_datasets, topological_sort_generators
+
+    base, headers, a, b, pid, _ = recipe_pair
+    url = f"{base}/{b['id']}/generator-recipe"
+    r = client.put(
+        url, headers=headers, json={"generator_recipe": {"plugin_ref": "acme.load@1.0.0", "parameters": {}}}
+    )
+    assert r.status_code == 200, r.text
+    r = client.put(
+        f"{base}/{a['id']}/generator-recipe",
+        headers=headers,
+        json={
+            "generator_recipe": {
+                "plugin_ref": "acme.load@1.0.0",
+                "parameters": {"source": {"dataset_id": b["id"], "column": "electricity_demand"}},
+            }
+        },
+    )
+    assert r.status_code == 200, r.text
+    r = client.post(
+        base,
+        headers=headers,
+        json={"name": "independent", "generator_recipe": {"plugin_ref": "acme.load@1.0.0", "parameters": {}}},
+    )
+    assert r.status_code == 201, r.text
+    c = r.json()["dataset"]
+    records = list_datasets(session, pid)
+    assert topological_sort_generators(records) == [b["id"], c["id"], a["id"]]
+
+
+@pytest.mark.parametrize("mode", ["data_repeat", "data_full"])
+def test_prepared_output_still_requires_complete_period(mode):
+    from iesplan.application.worker.regeneration_cases import validate_generator_output_csv
+    from iesplan.dataset.contracts import DataValidationError
+
+    raw = make_csv(n=2).replace(b"data_raw", mode.encode() + b"\n# prepared: true\n# point_count: 2")
+    expected = {
+        "schema": "ies.device-data",
+        "resolution": "1h",
+        "source_mode": mode,
+        "columns": [{"name": "electricity_demand", "unit": "kW"}],
+    }
+    with pytest.raises(DataValidationError):
+        validate_generator_output_csv(
+            raw, expected_output=expected, output_csv_dataset_id="test_electric_load", expected_horizon=8760
+        )
+
+
+def test_draft_price_bindings_advance_together():
+    from iesplan.application.worker.regeneration_cases import _advance_draft_bindings
+
+    old, new, unrelated = "a" * 64, "b" * 64, "c" * 64
+    daily = {
+        "kind": "monthly_daily",
+        "months": {str(month): {"ref": old if month < 12 else unrelated} for month in range(1, 13)},
+    }
+    series = {"kind": "time_series", "mode": "data_repeat", "ref": old}
+    tariffs = {"purchase": {"pricing": daily}, "sale": {"pricing": series}}
+    content = {"model": {"devices": [{"economics": {"energy_tariffs": tariffs}}]}}
+    assert _advance_draft_bindings(
+        content,
+        old_vid_to_ds_id={},
+        new_version_ids={},
+        old_price_oid_to_ds_id={old: 1},
+        new_price_meta={1: (new, 24, "1h", "CNY/kWh")},
+    )
+    for item in [series, *(daily["months"][str(month)] for month in range(1, 12))]:
+        assert item["ref"] == new
+        assert item["series_meta"] == {"point_count": 24, "resolution": "1h", "unit": "CNY/kWh"}
+    assert daily["months"]["12"] == {"ref": unrelated}

@@ -525,11 +525,12 @@ class TaskDiagnosticRecord:
 
 #: 公开提交入口允许的计算任务类型（REST / GUI / MCP 一致）
 SUBMITTABLE_COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization")
-#: 全部任务类型（含系统内部派生的 evaluator_retry 单评价器重试）
+#: 全部任务类型（含系统内部派生的 evaluator_retry 单评价器重试与 dataset_regeneration 数据集拓扑重生成）
 TASK_TYPES: tuple[str, ...] = (
     "calc",
     "optimization",
     "evaluator_retry",
+    "dataset_regeneration",
 )
 #: 计算池任务(必须绑定 calc_snapshot_id)
 COMPUTE_TYPES: tuple[str, ...] = ("calc", "optimization", "evaluator_retry")
@@ -538,6 +539,7 @@ POOL_BY_TYPE: dict[str, str] = {
     "calc": "compute",
     "optimization": "compute",
     "evaluator_retry": "compute",
+    "dataset_regeneration": "compute",
 }
 #: 终态(除授权的手动重试迁出外不可再迁移)
 TERMINAL_STATUSES: tuple[str, ...] = ("completed", "cancelled", "timed_out", "failed")

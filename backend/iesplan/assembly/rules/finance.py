@@ -290,6 +290,8 @@ def _check_existing_economics(
     snapshot: EffectiveFinanceConfig,
     *,
     baseline_resolution: str | None,
+    baseline_start_year: int | None = None,
+    baseline_operation_years: int | None = None,
     planning_variables: Mapping[str, Any],
     package_dir: str | Path | None,
     dataset_contents: Mapping[str, Mapping[str, Any]] | None,
@@ -402,6 +404,25 @@ def _check_existing_economics(
                             pfield,
                             "price_repeat_point_count_invalid",
                             {"allowed": list(allowed), "actual": meta.point_count},
+                            dev_id,
+                        )
+                elif (
+                    pricing.get("mode") == "data_full"
+                    and meta.resolution in DAY_POINTS
+                    and baseline_start_year is not None
+                    and baseline_operation_years is not None
+                ):
+                    from iesplan.core.contracts.baseline import horizon_point_count
+
+                    expected_pts = horizon_point_count(
+                        meta.resolution, baseline_start_year, baseline_operation_years
+                    )
+                    if meta.point_count != expected_pts:
+                        _tar_fail(
+                            diags,
+                            pfield,
+                            "price_full_point_count_invalid",
+                            {"expected": expected_pts, "actual": meta.point_count},
                             dev_id,
                         )
                 _check_price_unit_dims(
@@ -595,6 +616,7 @@ def _check_new_economics(
     descriptor: Any,
     snapshot: EffectiveFinanceConfig,
     *,
+    baseline_operation_years: int | None = None,
     planning_variables: Mapping[str, Any],
     diags: list[Diagnostic],
 ) -> None:
@@ -774,6 +796,15 @@ def _check_new_economics(
                 if not isinstance(yr_key, str) or not yr_key.isdigit() or int(yr_key) <= 0:
                     _cost_fail(diags, sfield, "schedule_year_invalid", {"year": yr_key}, dev_id)
                     continue
+                if baseline_operation_years is not None and int(yr_key) > baseline_operation_years:
+                    _cost_fail(
+                        diags,
+                        sfield,
+                        "schedule_year_exceeds_operation_years",
+                        {"year": int(yr_key), "operation_years": baseline_operation_years},
+                        dev_id,
+                    )
+                    continue
                 try:
                     amt_m = Money.from_dict(raw_amt, field=sfield)
                 except FinanceTripletError as exc:
@@ -859,6 +890,8 @@ def check_device_economics(
     registry: Mapping[str, Any],
     *,
     baseline_resolution: str | None = None,
+    baseline_start_year: int | None = None,
+    baseline_operation_years: int | None = None,
     package_dir: str | Path | None = None,
     dataset_contents: Mapping[str, Mapping[str, Any]] | None = None,
     diags: list[Diagnostic],
@@ -884,6 +917,8 @@ def check_device_economics(
                 descriptor,
                 snapshot,
                 baseline_resolution=baseline_resolution,
+                baseline_start_year=baseline_start_year,
+                baseline_operation_years=baseline_operation_years,
                 planning_variables=planning_variables,
                 package_dir=package_dir,
                 dataset_contents=dataset_contents,
@@ -896,6 +931,7 @@ def check_device_economics(
                 economics,
                 descriptor,
                 snapshot,
+                baseline_operation_years=baseline_operation_years,
                 planning_variables=planning_variables,
                 diags=diags,
             )

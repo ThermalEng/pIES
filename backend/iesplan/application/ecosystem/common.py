@@ -26,7 +26,7 @@ from iesplan.ecosystem import (
 
 _KIND_TO_TYPE_SEGMENT: dict[str, str] = {
     "device_model": "device",
-    "predictor": "predictor",
+    "data_generator": "data_generator",
     "generator": "generator",
     "solver": "solver",
     "evaluator": "evaluator",

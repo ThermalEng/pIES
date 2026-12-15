@@ -1,0 +1,730 @@
+"""数据集 DAG 依赖、引用校验、静态输出推导与纯函数过期判定（无 ORM/Session）。"""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from iesplan.core.diagnostics import SEVERITY_ERROR, make_diag
+from iesplan.core.units import units_compatible
+from iesplan.dataset.contracts import (
+    DatasetDagCycleError,
+    DatasetRecord,
+    DatasetVersionRecord,
+    DataValidationError,
+)
+
+_POS_INT_STR_RE = re.compile(r"^[1-9]\d*$")
+_COLUMN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_ALL_ALLOWED_MODES: tuple[str, ...] = ("data_raw", "data_repeat", "data_full", "price_series")
+
+
+@dataclass(frozen=True, slots=True)
+class DataReferenceSpec:
+    """从插件 ``parameters_schema`` 中提取的单个 ``data_reference`` 槽位声明。"""
+
+    param_name: str
+    kind: str  # "scalar" | "array_ref" | "array_object_field"
+    field_name: str | None
+    allowed_modes: tuple[str, ...]
+    unit_compatible_with: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractedDataReference:
+    """从具体 ``parameters`` 中解析并规范化后的数据集列引用实例。"""
+
+    param_path: str
+    top_param: str
+    dataset_id: int
+    column: str
+    allowed_modes: tuple[str, ...]
+    unit_compatible_with: str | None
+    output_column_hint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetColumnDescriptor:
+    """数据集输出列与模式描述符（用于上游引用校验与静态输出推导）。"""
+
+    dataset_id: int
+    schema: str | None
+    source_mode: str | None
+    resolution: str | None
+    columns: dict[str, str]
+
+
+def _data_ref_error(field: str, detail: str, **extra: Any) -> DataValidationError:
+    return DataValidationError(
+        [
+            make_diag(
+                "DATA-VAL-001",
+                severity=SEVERITY_ERROR,
+                blocking=True,
+                params={"field": field, "detail": detail, **extra},
+                location={"object_type": "generator_recipe", "field": field},
+            )
+        ],
+        message=detail,
+    )
+
+
+def _parse_allowed_modes(raw_spec: Mapping[str, Any]) -> tuple[str, ...]:
+    raw_modes = raw_spec.get("allowed_modes")
+    if isinstance(raw_modes, (list, tuple)) and raw_modes:
+        return tuple(str(m) for m in raw_modes)
+    return _ALL_ALLOWED_MODES
+
+
+def extract_data_reference_specs(parameters_schema: Mapping[str, Any]) -> tuple[DataReferenceSpec, ...]:
+    """提取插件 ``parameters_schema`` 中所有 ``data_reference`` 槽位定义。"""
+    props = parameters_schema.get("properties")
+    if not isinstance(props, Mapping):
+        return ()
+    specs: list[DataReferenceSpec] = []
+    for prop_name in sorted(props):
+        prop_schema = props[prop_name]
+        if not isinstance(prop_schema, Mapping):
+            continue
+        direct = prop_schema.get("data_reference")
+        if isinstance(direct, Mapping) and direct.get("kind") == "dataset_column":
+            specs.append(
+                DataReferenceSpec(
+                    param_name=str(prop_name),
+                    kind="scalar",
+                    field_name=None,
+                    allowed_modes=_parse_allowed_modes(direct),
+                    unit_compatible_with=(
+                        str(direct["unit_compatible_with"])
+                        if isinstance(direct.get("unit_compatible_with"), str)
+                        and direct["unit_compatible_with"]
+                        else None
+                    ),
+                )
+            )
+            continue
+        items = prop_schema.get("items")
+        if not isinstance(items, Mapping):
+            continue
+        item_direct = items.get("data_reference")
+        if isinstance(item_direct, Mapping) and item_direct.get("kind") == "dataset_column":
+            specs.append(
+                DataReferenceSpec(
+                    param_name=str(prop_name),
+                    kind="array_ref",
+                    field_name=None,
+                    allowed_modes=_parse_allowed_modes(item_direct),
+                    unit_compatible_with=(
+                        str(item_direct["unit_compatible_with"])
+                        if isinstance(item_direct.get("unit_compatible_with"), str)
+                        and item_direct["unit_compatible_with"]
+                        else None
+                    ),
+                )
+            )
+            continue
+        item_props = items.get("properties")
+        if isinstance(item_props, Mapping):
+            for field_name in sorted(item_props):
+                field_schema = item_props[field_name]
+                if not isinstance(field_schema, Mapping):
+                    continue
+                nested_ref = field_schema.get("data_reference")
+                if isinstance(nested_ref, Mapping) and nested_ref.get("kind") == "dataset_column":
+                    specs.append(
+                        DataReferenceSpec(
+                            param_name=str(prop_name),
+                            kind="array_object_field",
+                            field_name=str(field_name),
+                            allowed_modes=_parse_allowed_modes(nested_ref),
+                            unit_compatible_with=(
+                                str(nested_ref["unit_compatible_with"])
+                                if isinstance(nested_ref.get("unit_compatible_with"), str)
+                                and nested_ref["unit_compatible_with"]
+                                else None
+                            ),
+                        )
+                    )
+    return tuple(specs)
+
+
+def _normalize_dataset_id(raw: object, field: str) -> int:
+    if isinstance(raw, bool):
+        raise _data_ref_error(field, f"{field}.dataset_id 须为正整数")
+    if isinstance(raw, int):
+        if raw < 1:
+            raise _data_ref_error(field, f"{field}.dataset_id 须为正整数")
+        return raw
+    if isinstance(raw, str) and _POS_INT_STR_RE.fullmatch(raw.strip()):
+        return int(raw.strip())
+    raise _data_ref_error(field, f"{field}.dataset_id 须为正整数或正十进制整数字符串")
+
+
+def _normalize_ref_mapping(
+    raw: object,
+    *,
+    path: str,
+    top_param: str,
+    spec: DataReferenceSpec,
+    output_column_hint: str | None = None,
+) -> tuple[dict[str, Any], ExtractedDataReference]:
+    if not isinstance(raw, Mapping):
+        raise _data_ref_error(path, f"{path} 须为包含 dataset_id 与 column 的引用对象")
+    ds_id = _normalize_dataset_id(raw.get("dataset_id"), path)
+    col = raw.get("column")
+    if not isinstance(col, str) or not col.strip() or col.strip() == "step":
+        raise _data_ref_error(path, f"{path}.column 须为非空数据列名")
+    col_clean = col.strip()
+    normalized = dict(raw)
+    normalized["dataset_id"] = ds_id
+    normalized["column"] = col_clean
+    extracted = ExtractedDataReference(
+        param_path=path,
+        top_param=top_param,
+        dataset_id=ds_id,
+        column=col_clean,
+        allowed_modes=spec.allowed_modes,
+        unit_compatible_with=spec.unit_compatible_with,
+        output_column_hint=output_column_hint,
+    )
+    return normalized, extracted
+
+
+def normalize_and_extract_references(
+    parameters_schema: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[ExtractedDataReference]]:
+    """规范化 ``parameters`` 中所有 ``data_reference`` 的 ``dataset_id`` 并提取引用清单。"""
+    if not isinstance(parameters, Mapping):
+        raise _data_ref_error("parameters", "parameters 须为对象")
+    normalized = copy.deepcopy(dict(parameters))
+    specs = extract_data_reference_specs(parameters_schema)
+    refs: list[ExtractedDataReference] = []
+
+    for spec in specs:
+        if spec.param_name not in normalized:
+            continue
+        val = normalized[spec.param_name]
+        if val is None:
+            continue
+        if spec.kind == "scalar":
+            norm_ref, extracted = _normalize_ref_mapping(
+                val,
+                path=spec.param_name,
+                top_param=spec.param_name,
+                spec=spec,
+            )
+            normalized[spec.param_name] = norm_ref
+            refs.append(extracted)
+        elif spec.kind == "array_ref":
+            if not isinstance(val, list):
+                raise _data_ref_error(spec.param_name, f"{spec.param_name} 须为引用列表")
+            new_list: list[Any] = []
+            for idx, item in enumerate(val):
+                norm_ref, extracted = _normalize_ref_mapping(
+                    item,
+                    path=f"{spec.param_name}.{idx}",
+                    top_param=spec.param_name,
+                    spec=spec,
+                )
+                new_list.append(norm_ref)
+                refs.append(extracted)
+            normalized[spec.param_name] = new_list
+        elif spec.kind == "array_object_field":
+            assert spec.field_name is not None
+            if not isinstance(val, list):
+                raise _data_ref_error(spec.param_name, f"{spec.param_name} 须为对象列表")
+            new_list = []
+            for idx, item in enumerate(val):
+                if not isinstance(item, Mapping):
+                    raise _data_ref_error(
+                        f"{spec.param_name}.{idx}",
+                        f"{spec.param_name}.{idx} 须为对象",
+                    )
+                item_copy = dict(item)
+                raw_out_col = item_copy.get("output_column")
+                out_hint = (
+                    raw_out_col.strip()
+                    if isinstance(raw_out_col, str) and raw_out_col.strip()
+                    else None
+                )
+                if spec.field_name in item_copy and item_copy[spec.field_name] is not None:
+                    norm_ref, extracted = _normalize_ref_mapping(
+                        item_copy[spec.field_name],
+                        path=f"{spec.param_name}.{idx}.{spec.field_name}",
+                        top_param=spec.param_name,
+                        spec=spec,
+                        output_column_hint=out_hint,
+                    )
+                    item_copy[spec.field_name] = norm_ref
+                    refs.append(extracted)
+                new_list.append(item_copy)
+            normalized[spec.param_name] = new_list
+
+    return normalized, refs
+
+
+def describe_dataset_columns(
+    dataset: DatasetRecord,
+    latest_version: DatasetVersionRecord | None,
+) -> DatasetColumnDescriptor:
+    """解析数据集的静态列与量纲描述符（生成器数据集优先读配方 ``declared_output``）。"""
+    recipe = dataset.generator_recipe
+    if isinstance(recipe, Mapping):
+        declared = recipe.get("declared_output")
+        if isinstance(declared, Mapping):
+            cols: dict[str, str] = {}
+            for entry in declared.get("columns") or ():
+                if isinstance(entry, Mapping):
+                    name = entry.get("name")
+                    unit = entry.get("unit")
+                    if isinstance(name, str) and name and isinstance(unit, str) and unit:
+                        cols[name] = unit
+            schema = declared.get("schema")
+            source_mode = declared.get("source_mode")
+            resolution = declared.get("resolution")
+            return DatasetColumnDescriptor(
+                dataset_id=dataset.id,
+                schema=str(schema) if isinstance(schema, str) else None,
+                source_mode=(
+                    "price_series"
+                    if schema == "ies.price-series"
+                    else (str(source_mode) if isinstance(source_mode, str) else None)
+                ),
+                resolution=str(resolution) if isinstance(resolution, str) else None,
+                columns=cols,
+            )
+
+    if latest_version is None:
+        return DatasetColumnDescriptor(
+            dataset_id=dataset.id,
+            schema=None,
+            source_mode=None,
+            resolution=None,
+            columns={},
+        )
+
+    qr = latest_version.quality_report if isinstance(latest_version.quality_report, Mapping) else {}
+    schema = qr.get("schema")
+    resolution = qr.get("resolution") or latest_version.resolution
+    if schema == "ies.price-series":
+        unit = str(qr.get("unit") or (latest_version.units or {}).get("price") or "")
+        return DatasetColumnDescriptor(
+            dataset_id=dataset.id,
+            schema="ies.price-series",
+            source_mode="price_series",
+            resolution=str(resolution) if isinstance(resolution, str) else None,
+            columns={"price": unit} if unit else {},
+        )
+    source_mode = qr.get("source_mode")
+    cols = {
+        str(k): str(v)
+        for k, v in (latest_version.units or {}).items()
+        if k != "step" and isinstance(v, str) and v
+    }
+    return DatasetColumnDescriptor(
+        dataset_id=dataset.id,
+        schema=str(schema) if isinstance(schema, str) else "ies.device-data",
+        source_mode=str(source_mode) if isinstance(source_mode, str) else None,
+        resolution=str(resolution) if isinstance(resolution, str) else None,
+        columns=cols,
+    )
+
+
+def validate_reference_compatibility(
+    ref: ExtractedDataReference,
+    target: DatasetColumnDescriptor,
+) -> None:
+    """校验单条上游列引用满足 ``allowed_modes`` 联合过滤规则与量纲兼容性。"""
+    if target.schema is None or not target.columns:
+        raise _data_ref_error(
+            ref.param_path,
+            f"引用的上游数据集 #{ref.dataset_id} 尚未上传有效版本或缺少静态输出列声明",
+            dataset_id=ref.dataset_id,
+        )
+    if target.schema == "ies.price-series":
+        if "price_series" not in ref.allowed_modes:
+            raise _data_ref_error(
+                ref.param_path,
+                f"参数 {ref.param_path} 不允许引用价格序列数据集 #{ref.dataset_id}",
+                dataset_id=ref.dataset_id,
+                allowed_modes=list(ref.allowed_modes),
+            )
+    else:
+        if target.source_mode not in ref.allowed_modes:
+            raise _data_ref_error(
+                ref.param_path,
+                (
+                    f"上游数据集 #{ref.dataset_id} 的模式 {target.source_mode!r} "
+                    f"不在允许列表 {list(ref.allowed_modes)} 中"
+                ),
+                dataset_id=ref.dataset_id,
+                source_mode=target.source_mode,
+                allowed_modes=list(ref.allowed_modes),
+            )
+    if ref.column not in target.columns:
+        raise _data_ref_error(
+            ref.param_path,
+            f"上游数据集 #{ref.dataset_id} 不包含列 {ref.column!r}",
+            dataset_id=ref.dataset_id,
+            column=ref.column,
+            available_columns=sorted(target.columns),
+        )
+    target_unit = target.columns[ref.column]
+    if ref.unit_compatible_with is not None and not units_compatible(target_unit, ref.unit_compatible_with):
+        raise _data_ref_error(
+            ref.param_path,
+            (
+                f"上游列 {ref.dataset_id}.{ref.column} 的单位 {target_unit!r} "
+                f"与要求量纲 {ref.unit_compatible_with!r} 不兼容"
+            ),
+            dataset_id=ref.dataset_id,
+            column=ref.column,
+            unit=target_unit,
+            expected_unit=ref.unit_compatible_with,
+        )
+
+
+def _resolve_from_param(value: object, parameters: Mapping[str, Any], field: str) -> str:
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, Mapping) and isinstance(value.get("from_param"), str):
+        param_key = value["from_param"]
+        resolved = parameters.get(param_key)
+        if not isinstance(resolved, str) or not resolved.strip():
+            raise _data_ref_error(
+                field,
+                f"输出契约 {field} 引用的参数 {param_key!r} 缺失或非非空字符串",
+            )
+        return resolved.strip()
+    raise _data_ref_error(field, f"输出契约 {field} 定义非法")
+
+
+def derive_declared_output(
+    output_contract: Mapping[str, Any],
+    parameters: Mapping[str, Any],
+    extracted_refs: Iterable[ExtractedDataReference],
+    target_descs: Mapping[int, DatasetColumnDescriptor],
+    *,
+    baseline_resolution: str,
+) -> dict[str, Any]:
+    """根据插件 ``output_contract`` 与配方参数静态推导 ``declared_output``。"""
+    schema = str(output_contract.get("schema") or "")
+    source_mode = _resolve_from_param(
+        output_contract.get("source_mode"), parameters, "output_contract.source_mode"
+    )
+
+    if schema == "ies.price-series":
+        if source_mode not in ("data_repeat", "data_full"):
+            raise _data_ref_error(
+                "output_contract.source_mode",
+                f"价格序列输出不支持 source_mode={source_mode!r}",
+            )
+        unit = _resolve_from_param(output_contract.get("unit"), parameters, "output_contract.unit")
+        return {
+            "schema": "ies.price-series",
+            "resolution": baseline_resolution,
+            "source_mode": source_mode,
+            "columns": [{"name": "price", "unit": unit}],
+        }
+
+    if schema != "ies.device-data":
+        raise _data_ref_error("output_contract.schema", f"未知输出契约 schema: {schema!r}")
+    if source_mode not in ("data_repeat", "data_full", "data_raw"):
+        raise _data_ref_error(
+            "output_contract.source_mode",
+            f"设备数据输出不支持 source_mode={source_mode!r}",
+        )
+
+    kind = str(output_contract.get("kind") or "")
+    columns: list[dict[str, str]] = []
+    seen_names: set[str] = set()
+
+    if kind == "fixed_columns":
+        raw_cols = output_contract.get("columns")
+        if not isinstance(raw_cols, list) or not raw_cols:
+            raise _data_ref_error("output_contract.columns", "fixed_columns 至少需声明 1 列")
+        for entry in raw_cols:
+            if not isinstance(entry, Mapping):
+                raise _data_ref_error("output_contract.columns", "列声明须为对象")
+            name = str(entry.get("name") or "").strip()
+            unit = str(entry.get("unit") or "").strip()
+            if not name or not unit or name == "step" or not _COLUMN_NAME_RE.fullmatch(name):
+                raise _data_ref_error("output_contract.columns", f"输出列声明非法: {entry!r}")
+            if name in seen_names:
+                raise _data_ref_error("output_contract.columns", f"输出列名重复: {name!r}")
+            seen_names.add(name)
+            columns.append({"name": name, "unit": unit})
+    elif kind == "from_references":
+        source_param = str(output_contract.get("source_param") or "")
+        matching_refs = [ref for ref in extracted_refs if ref.top_param == source_param]
+        if not matching_refs:
+            raise _data_ref_error(
+                source_param or "output_contract.source_param",
+                f"from_references 契约要求参数 {source_param!r} 至少提供 1 条上游列引用",
+            )
+        for ref in matching_refs:
+            out_name = ref.output_column_hint or ref.column
+            if not out_name or out_name == "step" or not _COLUMN_NAME_RE.fullmatch(out_name):
+                raise _data_ref_error(
+                    ref.param_path,
+                    f"推导输出列名 {out_name!r} 非法（须匹配 ^[a-z][a-z0-9_]*$ 且不为 step）",
+                )
+            if out_name in seen_names:
+                raise _data_ref_error(
+                    ref.param_path,
+                    f"输出列名重复: {out_name!r}，请通过 output_column 指定唯一列名",
+                    column=out_name,
+                )
+            seen_names.add(out_name)
+            desc = target_descs.get(ref.dataset_id)
+            if desc is None or ref.column not in desc.columns:
+                raise _data_ref_error(
+                    ref.param_path,
+                    f"无法推导上游列 {ref.dataset_id}.{ref.column} 的单位",
+                )
+            columns.append({"name": out_name, "unit": desc.columns[ref.column]})
+    else:
+        raise _data_ref_error("output_contract.kind", f"未知输出契约 kind: {kind!r}")
+
+    return {
+        "schema": "ies.device-data",
+        "resolution": baseline_resolution,
+        "source_mode": source_mode,
+        "columns": columns,
+    }
+
+
+def _resolve_param_path(parameters: Mapping[str, Any], path: str) -> object | None:
+    """按点分隔/下标路径（如 ``source``、``series_list.0.source``）从 ``parameters`` 取值。"""
+    curr: object = parameters
+    for segment in path.split("."):
+        if isinstance(curr, Mapping):
+            if segment not in curr:
+                return None
+            curr = curr[segment]
+        elif isinstance(curr, (list, tuple)):
+            if not segment.isdigit():
+                return None
+            idx = int(segment)
+            if idx < 0 or idx >= len(curr):
+                return None
+            curr = curr[idx]
+        else:
+            return None
+    return curr
+
+
+def extract_references_from_recipe(
+    recipe: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """根据 S1 契约 ``reference_paths`` 从 ``parameters`` 离线解析引用清单。
+
+    返回保序列表 ``[{"param_path": str, "dataset_id": int, "column": str}, ...]``。
+    """
+    if not isinstance(recipe, Mapping):
+        return []
+    params = recipe.get("parameters")
+    raw_paths = recipe.get("reference_paths")
+    if not isinstance(params, Mapping) or not isinstance(raw_paths, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for path in raw_paths:
+        if not isinstance(path, str) or not path:
+            continue
+        target = _resolve_param_path(params, path)
+        if not isinstance(target, Mapping):
+            continue
+        raw_ds_id = target.get("dataset_id")
+        ds_id: int | None = None
+        if isinstance(raw_ds_id, int) and not isinstance(raw_ds_id, bool) and raw_ds_id >= 1:
+            ds_id = raw_ds_id
+        elif isinstance(raw_ds_id, str) and _POS_INT_STR_RE.fullmatch(raw_ds_id.strip()):
+            ds_id = int(raw_ds_id.strip())
+        col = target.get("column")
+        if ds_id is not None and isinstance(col, str) and col.strip():
+            out.append(
+                {
+                    "param_path": path,
+                    "dataset_id": ds_id,
+                    "column": col.strip(),
+                }
+            )
+    return out
+
+
+def referenced_dataset_ids_from_recipe(recipe: Mapping[str, Any] | None) -> tuple[int, ...]:
+    """从规范化后的 ``generator_recipe``（按 ``reference_paths``）提取去重保序的上游数据集 ID 元组。"""
+    ids: list[int] = []
+    seen: set[int] = set()
+    for entry in extract_references_from_recipe(recipe):
+        ds_id = entry["dataset_id"]
+        if ds_id not in seen:
+            seen.add(ds_id)
+            ids.append(ds_id)
+    return tuple(ids)
+
+
+def topological_sort_generators(datasets: Iterable[DatasetRecord]) -> list[int]:
+    """对活跃生成器数据集执行确定性按层 Kahn 拓扑排序（同层按 ``dataset_id`` 升序）。
+
+    检测自环与环路依赖，发现环路即抛 ``DatasetDagCycleError`` (400 ``DATA-DAG-001``)。
+    仅返回带 ``generator_recipe`` 的数据集 ID 列表；依赖源数据集的边不计入内部入度。
+    """
+    gen_by_id: dict[int, DatasetRecord] = {
+        ds.id: ds
+        for ds in datasets
+        if ds.status != "deprecated" and isinstance(ds.generator_recipe, Mapping)
+    }
+    if not gen_by_id:
+        return []
+
+    in_degree: dict[int, int] = {ds_id: 0 for ds_id in gen_by_id}
+    dependents: dict[int, list[int]] = {ds_id: [] for ds_id in gen_by_id}
+
+    for ds_id, ds in gen_by_id.items():
+        for up_id in referenced_dataset_ids_from_recipe(ds.generator_recipe):
+            if up_id == ds_id:
+                raise DatasetDagCycleError(
+                    f"数据生成器数据集 #{ds_id} 存在自环依赖",
+                    params={"cycle_dataset_ids": [ds_id]},
+                    location={"object_type": "dataset", "object_id": ds_id},
+                )
+            if up_id in gen_by_id:
+                dependents[up_id].append(ds_id)
+                in_degree[ds_id] += 1
+
+    current_layer = sorted(ds_id for ds_id, deg in in_degree.items() if deg == 0)
+    order: list[int] = []
+    while current_layer:
+        next_layer: list[int] = []
+        for curr in current_layer:
+            order.append(curr)
+            for nxt in dependents[curr]:
+                in_degree[nxt] -= 1
+                if in_degree[nxt] == 0:
+                    next_layer.append(nxt)
+        current_layer = sorted(next_layer)
+
+    if len(order) != len(gen_by_id):
+        cycle_nodes = sorted(ds_id for ds_id, deg in in_degree.items() if deg > 0)
+        raise DatasetDagCycleError(
+            f"数据生成器依赖存在环路，涉及数据集: {cycle_nodes}",
+            params={"cycle_dataset_ids": cycle_nodes},
+            location={"object_type": "dataset", "object_id": cycle_nodes[0]},
+        )
+    return order
+
+
+def _recipe_fingerprint_fields(recipe: Mapping[str, Any]) -> dict[str, Any]:
+    raw_paths = recipe.get("reference_paths")
+    return {
+        "plugin_ref": recipe.get("plugin_ref"),
+        "parameters": recipe.get("parameters"),
+        "seed": recipe.get("seed"),
+        "reference_paths": list(raw_paths) if isinstance(raw_paths, list) else [],
+    }
+
+
+def compute_dataset_staleness(
+    datasets: Iterable[DatasetRecord],
+    latest_versions: Mapping[int, DatasetVersionRecord | None],
+) -> dict[int, str]:
+    """纯函数实时推导项目内活跃数据集状态（不落库、无脏位状态机）。
+
+    返回值映射 ``{dataset_id: "source" | "not_generated" | "stale" | "up_to_date"}``。
+    """
+    active = [ds for ds in datasets if ds.status != "deprecated"]
+    by_id = {ds.id: ds for ds in active}
+    statuses: dict[int, str] = {}
+
+    for ds in active:
+        if not isinstance(ds.generator_recipe, Mapping):
+            statuses[ds.id] = "source"
+
+    try:
+        topo_ids = topological_sort_generators(active)
+    except DatasetDagCycleError:
+        for ds in active:
+            if ds.id not in statuses:
+                statuses[ds.id] = "stale"
+        return statuses
+
+    for ds_id in topo_ids:
+        ds = by_id[ds_id]
+        recipe = ds.generator_recipe
+        assert isinstance(recipe, Mapping)
+        ver = latest_versions.get(ds_id)
+        if ver is None:
+            statuses[ds_id] = "not_generated"
+            continue
+
+        prov = ver.provenance if isinstance(ver.provenance, Mapping) else None
+        gen_meta = prov.get("generator_generation") if isinstance(prov, Mapping) else None
+        if not isinstance(gen_meta, Mapping):
+            statuses[ds_id] = "stale"
+            continue
+
+        raw_gen_paths = gen_meta.get("reference_paths")
+        recorded_recipe = {
+            "plugin_ref": gen_meta.get("plugin_ref"),
+            "parameters": gen_meta.get("parameters"),
+            "seed": gen_meta.get("seed"),
+            "reference_paths": list(raw_gen_paths) if isinstance(raw_gen_paths, list) else None,
+        }
+        if recorded_recipe != _recipe_fingerprint_fields(recipe):
+            statuses[ds_id] = "stale"
+            continue
+
+        recorded_upstreams = gen_meta.get("upstream_versions")
+        if not isinstance(recorded_upstreams, Mapping):
+            statuses[ds_id] = "stale"
+            continue
+
+        expected_up_ids = referenced_dataset_ids_from_recipe(recipe)
+        if set(str(uid) for uid in expected_up_ids) != set(str(k) for k in recorded_upstreams):
+            statuses[ds_id] = "stale"
+            continue
+
+        is_stale = False
+        for up_id in expected_up_ids:
+            if up_id not in by_id:
+                is_stale = True
+                break
+            up_status = statuses.get(up_id)
+            if up_status in ("not_generated", "stale"):
+                is_stale = True
+                break
+            up_latest = latest_versions.get(up_id)
+            if up_latest is None:
+                is_stale = True
+                break
+            rec_vid = recorded_upstreams.get(str(up_id))
+            if rec_vid is None:
+                rec_vid = recorded_upstreams.get(up_id)
+            if rec_vid != up_latest.id:
+                is_stale = True
+                break
+
+        statuses[ds_id] = "stale" if is_stale else "up_to_date"
+
+    return statuses
+
+
+__all__ = [
+    "DataReferenceSpec",
+    "DatasetColumnDescriptor",
+    "ExtractedDataReference",
+    "compute_dataset_staleness",
+    "derive_declared_output",
+    "describe_dataset_columns",
+    "extract_data_reference_specs",
+    "extract_references_from_recipe",
+    "normalize_and_extract_references",
+    "referenced_dataset_ids_from_recipe",
+    "topological_sort_generators",
+    "validate_reference_compatibility",
+]

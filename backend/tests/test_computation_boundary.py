@@ -298,7 +298,7 @@ def test_unavailable_error_semantics() -> None:
     with pytest.raises(ComputationUnavailableError):
         gen.generate(
             _artifact(), {},
-            MaterializedSet(operation_years=1, series=(), pending_predict=()),
+            MaterializedSet(operation_years=1, series=()),
             _finance(), config, _evaluation(),
         )
 
@@ -401,7 +401,6 @@ def test_config_schema_word_checked() -> None:
         "schema": CALCULATION_CONFIG_SCHEMA,
         "schema_version": CALCULATION_CONFIG_VERSION,
         "mode": "planning",
-        "predictions": [],
         "generator": _GENERATOR,
         "solver": _SOLVER,
         "algorithm": None,

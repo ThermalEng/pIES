@@ -189,7 +189,6 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
 
     allowed_cfg = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator="acme.generator.custom_milp@2.3.4",
         solver="acme.solver.custom@3.4.5",
         algorithm=None,
@@ -204,7 +203,6 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
 
     disallowed_cfg = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator="acme.generator.custom_milp@2.3.4",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
@@ -345,7 +343,6 @@ def test_stage_compatibility_enforces_at_most_one_primary_financial_evaluator() 
     def _cfg(eval_refs: list[str]) -> CalculationConfig:
         return CalculationConfig(
             mode="planning",
-            predictions=(),
             generator=gen.ref,
             solver=sol.ref,
             algorithm=None,
@@ -501,7 +498,6 @@ def test_runner_evaluator_retry_decoupled_from_official_finance_id(
         "evaluation_reports": [],
     }
     cfg = SimpleNamespace(
-        predictions=(),
         evaluators=({"evaluator": equity_ref, "parameters": {}},),
     )
 
@@ -514,7 +510,7 @@ def test_runner_evaluator_retry_decoupled_from_official_finance_id(
             else base_payload
         ),
     )
-    monkeypatch.setattr(worker_app, "complete_materialized", lambda m, _p: m)
+    monkeypatch.setattr(worker_app, "complete_materialized", lambda m: m)
     monkeypatch.setattr(worker_app, "build_attempt_context", lambda *_a: SimpleNamespace())
     monkeypatch.setattr(
         worker_app,

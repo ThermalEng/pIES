@@ -62,12 +62,11 @@ DEFAULT_ASSUMPTIONS: dict = {
 }
 
 
-#: 合法 13 字段 CalculationConfig(与 test_config_api 同构的最小有效载荷)
+#: 合法 12 字段 CalculationConfig(与 test_config_api 同构的最小有效载荷)
 CALC_PAYLOAD: dict = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "predictions": [],
     "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
@@ -161,7 +160,7 @@ def _create_project(factory: sessionmaker, name: str = "校验测试项目") -> 
         engineer = session.get(User, 2)
         project = project_ops.create_project(
             session, engineer, name,
-            baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
+            baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
         )
         session.commit()
         return project.id
@@ -274,19 +273,7 @@ def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> N
     # 1) 设备: 电网 + 负荷(连接不再是完整性条件)
     _declare_device(client, pid, GRID, "电网连接", "cand-grid-1")
     revision = _declare_device(client, pid, ELECTRIC_LOAD, "电负荷", "cand-load-1")
-    # 2) 数据: 内置样例(1h, 上海) + 直接在电负荷设备预定义接口引用(唯一事实源)
-    resp = client.post(
-        f"/api/projects/{pid}/datasets", json={"name": "样例数据"}, headers=_headers(client)
-    )
-    assert resp.status_code == 201, resp.text
-    ds_id = resp.json()["dataset"]["id"]
-    resp = client.post(
-        f"/api/projects/{pid}/datasets/{ds_id}/sample",
-        params={"resolution": "1h"},
-        headers=_headers(client),
-    )
-    assert resp.status_code == 201, resp.text
-    version_id = resp.json()["dataset_version"]["id"]
+    version_id = _create_sample_version(client, pid)
     _bind_load_version(client, pid, version_id, revision)
     # 3) 保存计算配置 revision(消除未保存警告)
     resp = client.put(
@@ -402,12 +389,14 @@ def test_get_latest_validation_report(
 
 def _create_sample_version(client: TestClient, pid: int, name: str = "样例数据") -> int:
     """创建项目数据集并生成 1h 样例版本, 返回版本 id。"""
+    from test_dataset_api import make_csv
     resp = client.post(f"/api/projects/{pid}/datasets", json={"name": name}, headers=_headers(client))
     assert resp.status_code == 201, resp.text
     ds_id = resp.json()["dataset"]["id"]
     resp = client.post(
-        f"/api/projects/{pid}/datasets/{ds_id}/sample",
-        params={"resolution": "1h"},
+        f"/api/projects/{pid}/datasets/{ds_id}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
         headers=_headers(client),
     )
     assert resp.status_code == 201, resp.text
@@ -559,3 +548,14 @@ def test_missing_project_404(client: TestClient) -> None:
     """项目不存在应返回 404(避免泄露存在性细节, 与 U03 行为一致)。"""
     resp = client.post("/api/projects/999999/validation/run", headers=_headers(client))
     assert resp.status_code == 404
+
+def test_unbuilt_generator_blocks_precheck(client, factory):
+    from iesplan.application.datasets.lifecycle import create_dataset
+    pid = _create_project(factory)
+    with factory() as db:
+        create_dataset(db, pid, "pending", user_id=2, generator_recipe={
+            "plugin_ref": "acme.load@1.0.0", "parameters": {}, "seed": None, "reference_paths": []})
+    report = _run_report(client, pid)
+    assert report["blocks_submit"]
+    assert any(d["blocking"] and d["params"].get("generation_status") == "not_generated"
+               for d in report["diagnostics"])

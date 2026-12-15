@@ -46,7 +46,7 @@ def _content(params: dict) -> dict:
             ],
             "connections": [],
         },
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
     }
 
 
@@ -62,17 +62,6 @@ class TestSourceDeclaration:
             "mode": "data_repeat",
             "path": "data/ds7.data.csv",
         }
-
-    def test_predict_dict_declares_path_and_target_type(self, devices) -> None:
-        assert _binding(
-            {
-                "electricity_demand": {
-                    "mode": "data_predict",
-                    "dataset_version_id": 3,
-                    "target_type": "load",
-                }
-            }
-        ) == {"mode": "data_predict", "path": "data/ds3.data.csv", "target_type": "load"}
 
     def test_scalar_constant_unchanged(self, devices) -> None:
         assert _binding({"electricity_demand": 100.0}) == {"mode": "constant", "value": 100.0}
@@ -100,11 +89,12 @@ class TestSourceDeclaration:
 _VALID_DECLS: tuple[dict, ...] = (
     {"mode": "data_repeat", "dataset_version_id": 7},
     {"mode": "data_full", "dataset_version_id": 7},
-    {"mode": "data_predict", "dataset_version_id": 7, "target_type": "load"},
 )
 
 #: 形态不符的声明(与 ``TestSourceDeclaration`` 拒绝集合一致)。
 _MALFORMED_DECLS: tuple[dict, ...] = (
+    {"mode": "data_raw", "dataset_version_id": 7},
+    {"mode": "data_predict", "dataset_version_id": 7, "target_type": "load"},
     {"mode": "data_guess", "dataset_version_id": 7},
     {"mode": "data_repeat", "dataset_version_id": "7"},
     {"mode": "data_repeat", "dataset_version_id": True},
@@ -225,7 +215,7 @@ def _gate_repeat_artifact():
                 },
             ],
         },
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
     }
     result = validate_project_export(
         content,
@@ -255,7 +245,6 @@ class TestGateAndMaterialize:
         materialized = materialize_non_predictive_series(
             artifact, {"obj-repeat-9": raw}, operation_years=1
         )
-        assert not materialized.pending_predict
         series = [s for s in materialized.series if s.device == "load1"]
         assert len(series) == 1
         assert series[0].mode == "data_repeat"
@@ -349,7 +338,7 @@ class TestGateAndMaterialize:
                     },
                 ],
             },
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         }
         result = validate_project_export(
             content,

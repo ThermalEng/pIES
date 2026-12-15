@@ -123,7 +123,7 @@ def _h(client: TestClient, user) -> dict[str, str]:
     return login_headers(client, user)
 
 
-def _prepare_project(client: TestClient, db: Session, owner, name: str = "绑定测试项目") -> int:
+def _prepare_project(client: TestClient, db: Session, owner, name: str = "绑定测试项目", *, operation_years=1) -> int:
     """准备可提交计算任务的项目(与 test_tasks_api 同构: 财务/设备/规划/显式计算声明/装配节/固化版本)。"""
     from task_testkit import (  # noqa: E402
         bind_and_freeze,
@@ -133,7 +133,7 @@ def _prepare_project(client: TestClient, db: Session, owner, name: str = "绑定
         set_explicit_calc,
     )
 
-    pid = create_project(client, owner, name)
+    pid = create_project(client, owner, name, operation_years=operation_years)
     declare_finance(db, owner, pid)
     _, revision = declare_device_and_planning(client, db, owner, pid)
     revision = set_explicit_calc(client, pid, owner, revision)
@@ -142,12 +142,11 @@ def _prepare_project(client: TestClient, db: Session, owner, name: str = "绑定
 
 
 def _body(**overrides: Any) -> dict[str, Any]:
-    """合法计算配置正文(13 字段 1.2.0 单一契约)。"""
+    """合法计算配置正文(12 字段 1.2.0 单一契约)。"""
     payload: dict[str, Any] = {
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
@@ -428,8 +427,10 @@ def _prepare_load_project(
         )
         assert ds_resp.status_code == 201, ds_resp.text
         ds_id = ds_resp.json()["dataset"]["id"]
+        from test_dataset_api import make_csv
         ver_resp = client.post(
-            f"/api/projects/{pid}/datasets/{ds_id}/sample?resolution=1h",
+            f"/api/projects/{pid}/datasets/{ds_id}/versions", data={"resolution": "1h"},
+            files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
             headers=_h(client, owner),
         )
         assert ver_resp.status_code == 201, ver_resp.text
@@ -1079,10 +1080,10 @@ def test_step_duration_shadow_rejected_on_public_planning_save(
     assert restored.to_dict() == current.to_dict()
 
 
-def test_unified_algorithm_submit_freezes_14_field_snapshot(
+def test_unified_algorithm_submit_freezes_algorithm_snapshot(
     client: TestClient, db: Session, factory, monkeypatch,
 ) -> None:
-    """一体化算法配置经公开保存与提交闸门冻结 14 字段快照及 evaluator 引用。"""
+    """一体化算法配置经公开保存与提交闸门冻结一体化计算快照及 evaluator 引用。"""
     from types import SimpleNamespace
 
     from iesplan.computation import AlgorithmDescriptor, build_algorithm_registry
@@ -1132,7 +1133,6 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
         "bootstrap_context",
         SimpleNamespace(
             generator_registry=orig_ctx.generator_registry,
-            predictor_registry=orig_ctx.predictor_registry,
             solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
             evaluator_registry=build_evaluator_registry(
                 (specs[OFFICIAL_EVALUATOR_FINANCE_REF], custom_eval)
@@ -1189,7 +1189,7 @@ def test_unified_algorithm_submit_freezes_14_field_snapshot(
     assert frozen["solver"] is None
 
 
-def test_submission_rejects_legacy_12_field_and_enforces_capabilities(monkeypatch) -> None:
+def test_submission_rejects_missing_fields_and_enforces_capabilities(monkeypatch) -> None:
     """提交边界拒绝缺字段的旧正文（无静默回退），不重跑输入校验，并执行能力门禁。"""
     from stage_testkit import (
         OFFICIAL_EVALUATOR_FINANCE_REF,

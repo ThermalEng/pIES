@@ -62,7 +62,7 @@ def _new_session(engine: Engine) -> Session:
 
 BASELINE = {
     "baseline_resolution": "1h",
-    "baseline_start_year": 2026,
+    "baseline_start_year": 2026, "baseline_operation_years": 1,
     "baseline_scenario_mode": "single",
 }
 
@@ -93,10 +93,12 @@ def test_create_upload_commits(engine: Engine, db_session: Session) -> None:
         assert {f["file_kind"] for f in files} == {"data"}
 
 
-def test_builtin_sample(engine: Engine, db_session: Session) -> None:
+def test_upload_version(engine: Engine, db_session: Session) -> None:
     owner = make_user(db_session, "w2a_ds_owner3")
     pid = _make_project(db_session, owner, "W2A 样例项目")
-    version = datasets_uc.create_builtin_sample(db_session, pid, "1h", user_id=owner.id)
+    from test_dataset_api import make_csv
+    ds = datasets_uc.create_dataset(db_session, pid, "test", user_id=owner.id)
+    version = datasets_uc.upload_dataset_version(db_session, ds.id, "1h", make_csv(), {}, user_id=owner.id)
     assert version.version_no == 1
     with _new_session(engine) as fresh:
         versions = datasets_uc.list_dataset_versions(fresh, version.dataset_id)

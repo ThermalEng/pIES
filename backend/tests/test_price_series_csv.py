@@ -272,6 +272,7 @@ def _artifact_with_tariffs(
     import_pricing: dict | None = None,
     resolution: str = "1h",
     start_year: int = 2026,
+    operation_years: int = 1,
 ) -> SimpleNamespace:
     tariffs: dict = {
         "electricity_import": {
@@ -289,7 +290,8 @@ def _artifact_with_tariffs(
     return SimpleNamespace(
         canonical_text=json.dumps(
             {
-                "project_baseline": {"resolution": resolution, "start_year": start_year},
+                "project_baseline": {"resolution": resolution, "start_year": start_year,
+                                     "scenario_mode": "single", "operation_years": operation_years},
                 "devices": {
                     "grid": {
                         "asset_origin": "existing",
@@ -497,20 +499,15 @@ def test_snapshot_ref_retains_object_after_dataset_detach(db, tmp_path) -> None:
     assert prices[0].values[:2] == (0.4, 0.45)
 
 
-def test_complete_materialized_carries_prices() -> None:
-    from iesplan.application.worker.compute_cases import complete_materialized  # noqa: E402
+def test_materialized_carries_prices() -> None:
     from iesplan.computation import (  # noqa: E402
         MaterializedPriceSeries,
-        MaterializedSeries,
         MaterializedSet,
     )
 
     base = MaterializedSet(
         operation_years=2,
         series=(),
-        pending_predict=(
-            {"device": "d", "interface": "p", "target_type": "t", "object_id": "o"},
-        ),
         prices=(
             MaterializedPriceSeries(
                 price_id="grid__electricity_export",
@@ -522,24 +519,9 @@ def test_complete_materialized_carries_prices() -> None:
             ),
         ),
     )
-    completed = complete_materialized(
-        base,
-        (
-            MaterializedSeries(
-                device="d",
-                interface="p",
-                mode="data_predict",
-                resolution="1h",
-                point_count=2,
-                values=(1.0, 2.0),
-                source={"kind": "data_predict", "object_id": "o"},
-            ),
-        ),
-    )
-    assert completed.pending_predict == ()
+    completed = base
     assert [p.price_id for p in completed.prices] == ["grid__electricity_export"]
     assert completed.prices[0].values == (0.4, 0.45)
-    assert len(completed.series) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -597,7 +579,7 @@ def test_monthly_submit_and_worker_use_frozen_calendar_and_shared_refs(db, tmp_p
     feb = _daily_ref(db, tmp_path, "-0.2")
     refs = {month: jan for month in range(1, 13)}
     refs[2] = feb
-    art = _artifact_with_tariffs(_monthly_pricing(refs))
+    art = _artifact_with_tariffs(_monthly_pricing(refs), operation_years=3)
     assert _used_price_oids(art) == [jan, feb]
     _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 3})
     prices = _materialize_price_series(db, art, operation_years=3)
@@ -713,7 +695,6 @@ def test_worker_and_stage_inputs_convert_mixed_monthly_daily_units(db, tmp_path)
             oid_kwh: MemoryContent(kwh_bytes),
             oid_mwh: MemoryContent(mwh_bytes),
         },
-        predicted_series=(),
         prices=(),
     )
     ev = EvaluationInput(
@@ -782,7 +763,7 @@ def test_data_repeat_accepts_legal_cycles_and_aligns_365d_across_leap_year(db, t
     year_rows = [f"{i / 10000:.4f}" for i in range(8760)]
     oid_365 = _stored_price(db, tmp_path, year_rows, 8760)
     art_leap = _artifact_with_tariffs(
-        _ts_pricing(oid_365, 8760, mode="data_repeat"), start_year=2024
+        _ts_pricing(oid_365, 8760, mode="data_repeat"), start_year=2024, operation_years=2
     )
     _check_submit_coverage(db=db, artifact=art_leap, evaluation={"operation_years": 2})
     prices = _materialize_price_series(db, art_leap, operation_years=2)

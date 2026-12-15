@@ -1,7 +1,7 @@
 from iesplan.dataset.profiling import profile_series
 
 
-def profile(values, unit, *, mode="data_predict", start_year=2024, capacity_factor=False, window="peak_day"):
+def profile(values, unit, *, mode="data_raw", start_year=2024, capacity_factor=False, window="peak_day"):
     return profile_series(
         values, unit=unit, resolution="30min", source_mode=mode, start_year=start_year,
         capacity_factor=capacity_factor, start=None, window=window,

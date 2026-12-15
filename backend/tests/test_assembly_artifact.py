@@ -113,7 +113,7 @@ def _export_baseline(**overrides):
     cfg = {
         "resolution": "1h",
         "start_year": 2026,
-        "scenario_mode": "single",
+        "scenario_mode": "single", "operation_years": 1,
     }
     cfg.update(overrides)
     return cfg
@@ -222,7 +222,7 @@ class TestUnhappyPath:
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "bad", "name": "bad"},
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
             "devices": {
                 "hp1": make_inline_device(
                     "ies.device.heat_pump",
@@ -543,7 +543,7 @@ class TestProjectExport:
         )
 
     def test_project_export_rejects_missing_predefined_mode(self):
-        # 预定义来源缺显式模式字段 → 阻断，不猜测 data_repeat/data_predict
+        # 预定义来源缺显式模式字段 → 阻断，不猜测 data_repeat/data_full
         text = (VALID_DIR / "campus.assembly.yaml").read_text(encoding="utf-8")
         parsed = parse_assembly_doc(text)
         assert parsed.ok, parsed.diagnostics

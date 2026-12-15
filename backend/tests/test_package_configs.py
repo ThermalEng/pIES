@@ -218,7 +218,7 @@ def _create_project(client: TestClient, user, name: str = "配置包项目") -> 
         json={
             "name": name,
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_h(client, user),
@@ -282,7 +282,7 @@ def _build_package(extra_entries: dict[str, bytes], configs_meta: dict) -> bytes
             {
                 "name": "定制包项目",
                 "currency": "CNY",
-                "project_baseline": ProjectBaseline(
+                "project_baseline": ProjectBaseline(operation_years=1,
                     resolution="1h", start_year=2026
                 ).to_dict(),
             },
@@ -309,7 +309,7 @@ def _build_package(extra_entries: dict[str, bytes], configs_meta: dict) -> bytes
         "project": {
             "name": "定制包项目",
             "currency": "CNY",
-            "project_baseline": ProjectBaseline(
+            "project_baseline": ProjectBaseline(operation_years=1,
                 resolution="1h", start_year=2026
             ).to_dict(),
         },
@@ -516,7 +516,7 @@ def test_package_restores_calculation_config_after_enabling_dependencies(
     assert response.status_code == 200, response.text
     config = {
         "schema": "ies.calculation-config", "schema_version": "1.0.0", "mode": "planning",
-        "predictions": [], "generator": OFFICIAL_GENERATOR_REF, "solver": OFFICIAL_SOLVER_REF,
+        "generator": OFFICIAL_GENERATOR_REF, "solver": OFFICIAL_SOLVER_REF,
         "algorithm": None, "evaluators": [], "precision": "medium", "time_limit_seconds": 300,
         "options": {}, "seed": None, "outputs": ["solution"],
     }
@@ -739,12 +739,12 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
     profile, _, _ = _setup_finance(client, owner, pid)  # 覆盖 rev2: 电价 0.75
     _save_planning(client, owner, pid)  # 规划 rev1: 上界 1000
     dsid = _create_dataset(client, owner, pid)
-    dvid1 = _upload_version(client, owner, pid, dsid, make_csv("1h", n=8760))
+    dvid1 = _upload_version(client, owner, pid, dsid, make_csv("1h", n=8760, mode="data_repeat"))
     rev = _bind_version(client, owner, pid, dvid1, 1, "a")
     _create_hist_version(client, owner, pid, "hist-a")
     _put_overrides(client, owner, pid, profile, "0.95", 2)  # 覆盖 rev3(规划指针随之清空)
     _put_planning(client, owner, pid, _planning_payload_with_bound("2000"), None)  # 规划 rev2
-    csv_b = make_csv("1h", n=8760).replace(b",100\n", b",1100\n")
+    csv_b = make_csv("1h", n=8760, mode="data_repeat").replace(b",100\n", b",1100\n")
     dvid2 = _upload_version(client, owner, pid, dsid, csv_b)
     _bind_version(client, owner, pid, dvid2, rev, "b")
     _create_hist_version(client, owner, pid, "hist-b")
@@ -905,7 +905,7 @@ def test_import_rejects_version_without_mapped_deps(client: TestClient, db: Sess
     importer = make_user(db, "nodep_imp")
     entries, configs_meta = _valid_triplet_entries()
     entries["versions/0001.json"] = json.dumps({
-        "version": {"version_no": 1, "name": "v1", "project_baseline": ProjectBaseline(
+        "version": {"version_no": 1, "name": "v1", "project_baseline": ProjectBaseline(operation_years=1,
             resolution="1h", start_year=2026).to_dict()},
         "content": {
             "effective_finance": {"profile_id": "p", "overrides_revision": 1, "revision": 1},

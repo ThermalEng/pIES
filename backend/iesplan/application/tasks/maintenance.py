@@ -25,11 +25,13 @@ application.audits, storage}``；不导入 ORM、不导入领域内部模块。
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
+from iesplan import dataset as dataset_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.storage import storage_stats as _storage_stats
@@ -54,6 +56,36 @@ def enqueue_task(
 ) -> None:
     """任务重排队(解锁后回到 queued；无 DB 写)。"""
     tasks_domain.enqueue(task_id, pool, task_type=task_type, snapshot_id=snapshot_id)
+
+
+def count_inflight_artifact_refs(
+    db: Session,
+    *,
+    kind: str,
+    stable_id: str,
+    version: str,
+) -> int:
+    """跨领域统计在途任务对指定生态制品版本的引用数（只经公开门面组合，不直连他域 ORM）。"""
+    count = tasks_domain.count_inflight_artifact_refs(
+        db, kind=kind, stable_id=stable_id, version=version
+    )
+    if kind == "data_generator":
+        ref = f"{stable_id}@{version}"
+        regen_project_ids = tasks_domain.list_inflight_regeneration_project_ids(db)
+        if regen_project_ids:
+            projects_using: set[int] = set()
+            for pid in set(regen_project_ids):
+                for ds in dataset_domain.list_datasets(db, pid):
+                    if (
+                        ds.project_id == pid
+                        and ds.status != "deprecated"
+                        and isinstance(ds.generator_recipe, Mapping)
+                        and ds.generator_recipe.get("plugin_ref") == ref
+                    ):
+                        projects_using.add(pid)
+                        break
+            count += sum(1 for pid in regen_project_ids if pid in projects_using)
+    return count
 
 
 def storage_stats(db: Session) -> dict[str, Any]:
@@ -99,6 +131,7 @@ def get_diagnostics(db: Session) -> dict[str, Any]:
 
 __all__ = [
     "clear_task_cancel",
+    "count_inflight_artifact_refs",
     "enqueue_task",
     "get_diagnostics",
     "queue_status",

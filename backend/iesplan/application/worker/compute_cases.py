@@ -64,8 +64,6 @@ from iesplan.computation import (
     MaterializedPriceSeries,
     MaterializedSeries,
     MaterializedSet,
-    PredictedTarget,
-    PredictorRegistry,
     SolverBundle,
     SolverBundleManifest,
     StopProbe,
@@ -93,7 +91,6 @@ from iesplan.core.content import (
     json_chunks,
     read_content,
 )
-from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import Diagnostic
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import DeviceMathContribution, contribution_from_dict
@@ -113,7 +110,6 @@ __all__ = [
     "complete_materialized",
     "generate_bundle",
     "load_compute_inputs",
-    "predict_round_stage",
     "restore_core_solution",
     "result_step_series",
     "run_algorithm_stage",
@@ -160,11 +156,10 @@ class EvaluatedStageOutput:
 
 @dataclass(frozen=True, slots=True)
 class FrozenSeriesInputs:
-    """Deferred frozen object handles + predicted series for container-side materialization."""
+    """Deferred frozen object handles for container-side materialization."""
 
     operation_years: int
     fixed_resources: Mapping[str, Content] = field(default_factory=dict)
-    predicted_series: tuple[MaterializedSeries, ...] = ()
     prices: tuple[MaterializedPriceSeries, ...] = ()
 
 
@@ -173,7 +168,6 @@ class ComputeExecutionPlane:
     """容器化计算执行面句柄（组合根装配、调度器/Worker 持有、阶段命令消费）。"""
 
     generator_registry: GeneratorRegistry
-    predictor_registry: PredictorRegistry
     stage_runner: Any
     solver_registry: Any | None = None
     evaluator_registry: Any | None = None
@@ -335,7 +329,6 @@ def load_compute_inputs(
         materialized = MaterializedSet(
             operation_years=materialized.operation_years,
             series=materialized.series,
-            pending_predict=materialized.pending_predict,
             prices=prices,
         )
     return artifact, models, materialized, finance, config, evaluation
@@ -427,27 +420,12 @@ def _materialize_price_series(
 
 
 def complete_materialized(
-    base: MaterializedSet | FrozenSeriesInputs, predicted: tuple[MaterializedSeries, ...]
+    base: MaterializedSet | FrozenSeriesInputs,
+    predicted: tuple[MaterializedSeries, ...] = (),
 ) -> MaterializedSet | FrozenSeriesInputs:
-    """预测产物并入为完成态集合（Generator 第三项输入形态）。
-
-    年限沿用基集合携带的已确认值，不重读快照；预测阶段交付全部
-    ``pending``（提交闸门 TASK-REQ-010/011 保证配置与绑定双向覆盖），
-    此处只构成完成态，不复核。已物化价格区沿基集合透传。
-    """
-    if isinstance(base, FrozenSeriesInputs):
-        return FrozenSeriesInputs(
-            operation_years=base.operation_years,
-            fixed_resources=base.fixed_resources,
-            predicted_series=tuple(predicted),
-            prices=base.prices,
-        )
-    return MaterializedSet(
-        operation_years=base.operation_years,
-        series=tuple(base.series) + tuple(predicted),
-        pending_predict=(),
-        prices=base.prices,
-    )
+    """透传已完成物化集合（1.10.0 运行期无预测阶段）。"""
+    _ = predicted
+    return base
 
 
 def resolve_stage_descriptor(
@@ -510,208 +488,6 @@ def _raise_stage_error(stage: str, stage_result: Any) -> None:
 
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-
-
-def predict_round_stage(
-    *,
-    plane: ComputeExecutionPlane,
-    task_project_id: int,
-    snapshot: Any,
-    claim: Claim,
-    number: int,
-    session_factory: Callable[[], Session],
-    save_checkpoint: Callable[
-        [Session, Claim, int, tuple[MaterializedSeries, ...], tuple[PredictedTarget, ...]],
-        dict[str, dict[str, object]],
-    ],
-    entries: tuple[Mapping[str, object], ...] | None = None,
-    stop: StopProbe | None = None,
-    on_stage_resources: Callable[[Mapping[str, Any]], None] | None = None,
-) -> tuple[
-    tuple[MaterializedSeries, ...],
-    tuple[PredictedTarget, ...],
-    dict[str, dict[str, object]],
-]:
-    """预测阶段单趟容器化执行：读取历史字节 → job_runner 预测阶段 → 检查点落库后清理。"""
-    artifact, resources, config, seed = run_worker_transaction(
-        session_factory, _restore_artifact_resources_config, task_project_id, snapshot
-    )
-    target_entries = tuple(config.predictions or ()) if entries is None else tuple(entries)
-    allow_subset = entries is not None
-    if not target_entries:
-        return (), (), {}
-
-    doc = json.loads(artifact.canonical_text)
-    baseline = doc["project_baseline"]
-    operation_years = int(snapshot.evaluation["operation_years"])
-    point_count = horizon_point_count(baseline["resolution"], baseline["start_year"], operation_years)
-
-    by_target: dict[tuple[str, str], Mapping[str, object]] = {}
-    for entry in target_entries:
-        target = entry["target"]
-        by_target[(str(target["instance"]), str(target["interface"]))] = entry
-
-    grouped: dict[str, tuple[Any, list[dict[str, Any]]]] = {}
-    devices = doc.get("devices") or {}
-    for device_id in sorted(devices):
-        bindings = devices[device_id].get("predefined_interfaces") or {}
-        for interface_id in sorted(bindings):
-            binding = bindings[interface_id]
-            if not isinstance(binding, Mapping) or binding.get("mode") != "data_predict":
-                continue
-            key = (str(device_id), str(interface_id))
-            if key not in by_target:
-                if allow_subset:
-                    continue
-                raise KeyError(key)
-            entry = by_target[key]
-            algo_ref = str(entry["algorithm"])
-            descriptor = _stage_descriptor(
-                plane, algo_ref, kind_label="predictor", session_factory=session_factory
-            )
-            object_id = str(binding["content"]["object_id"])
-            if object_id not in resources:
-                raise ValueError(
-                    "固定资源缺失（必要输入不完整）: "
-                    f"{device_id!r} x {interface_id!r} x object {object_id!r}"
-                )
-            from iesplan.computation.sequences import project_column
-
-            csv_rel = f"history/{device_id}__{interface_id}.csv"
-            col_opt = binding.get("column")
-            iface_unit = ((devices[device_id].get("interfaces") or {}).get(interface_id) or {}).get("unit")
-            vals = project_column(
-                read_content(resources[object_id]),
-                str(interface_id),
-                column=str(col_opt) if col_opt is not None else None,
-                target_unit=str(iface_unit) if iface_unit else None,
-                resolution=str(baseline["resolution"]),
-            )
-            grouped.setdefault(algo_ref, (descriptor, [], {}))
-            grouped[algo_ref][1].append(
-                {
-                    "instance": str(device_id),
-                    "interface": str(interface_id),
-                    "target_type": str(binding["target_type"]),
-                    "history_object_id": object_id,
-                    "history_csv_rel": csv_rel,
-                    "parameters": thaw_json_value(entry.get("parameters") or {}),
-                }
-            )
-            grouped[algo_ref][2][csv_rel] = (
-                "value\n" + "\n".join(repr(float(v)) for v in vals) + "\n"
-            ).encode("utf-8")
-
-    all_predicted: list[PredictedTarget] = []
-    all_series: list[MaterializedSeries] = []
-    saved_artifacts: dict[str, dict[str, object]] = {}
-    sorted_algos = sorted(grouped)
-
-    def _target_sort_key(entry: Any) -> tuple[str, str]:
-        return (entry.device, entry.interface)
-
-    for idx, algo_ref in enumerate(sorted_algos):
-        descriptor, group_targets, group_history_files = grouped[algo_ref]
-        stage_id = f"predict-r{number}" if len(sorted_algos) == 1 else f"predict-r{number}-{idx}"
-        group_params = (
-            group_targets[0]["parameters"] if len(group_targets) == 1 else {}
-        )
-        input_files: dict[str, Content | bytes] = {
-            "request.json": _json_bytes(
-                {
-                    "point_count": point_count,
-                    "seed": seed,
-                    "targets": group_targets,
-                }
-            ),
-            "parameters.json": _json_bytes(group_params),
-            **group_history_files,
-        }
-
-        group_series: list[MaterializedSeries] = []
-        group_predicted: list[PredictedTarget] = []
-        is_last_group = idx == len(sorted_algos) - 1
-
-        def _persist(
-            stage_result: Any,
-            *,
-            is_final: bool = is_last_group,
-        ) -> Any:
-            nonlocal group_series, group_predicted, saved_artifacts
-            if stage_result.status != "succeeded":
-                return None
-            payload = json.loads(read_content(stage_result.outputs["prediction.json"]).decode("utf-8"))
-            parsed_series: list[MaterializedSeries] = []
-            parsed_predicted: list[PredictedTarget] = []
-            for pred in payload["predictions"]:
-                artifact_bytes = read_content(stage_result.outputs[str(pred["artifact_path"])])
-                values = tuple(float(v) for v in pred["values"])
-                parsed_predicted.append(
-                    PredictedTarget(
-                        device=str(pred["instance"]),
-                        interface=str(pred["interface"]),
-                        target_type=str(pred["target_type"]),
-                        values=values,
-                        history_object_id=str(pred.get("history_object_id") or ""),
-                        artifact=artifact_bytes,
-                        artifact_media_type=str(pred.get("artifact_media_type") or "application/json"),
-                        receipt=dict(pred.get("receipt") or {}),
-                    )
-                )
-                parsed_series.append(
-                    MaterializedSeries(
-                        device=str(pred["instance"]),
-                        interface=str(pred["interface"]),
-                        mode="data_predict",
-                        resolution=str(baseline["resolution"]),
-                        point_count=point_count,
-                        values=values,
-                        source={
-                            "kind": "data_predict",
-                            "object_id": str(pred.get("history_object_id") or ""),
-                        },
-                    )
-                )
-            group_series = parsed_series
-            group_predicted = parsed_predicted
-            if is_final:
-                combined_series = tuple(sorted(all_series + parsed_series, key=_target_sort_key))
-                combined_predicted = tuple(
-                    sorted(all_predicted + parsed_predicted, key=_target_sort_key)
-                )
-                saved_artifacts = run_worker_transaction(
-                    session_factory,
-                    save_checkpoint,
-                    claim,
-                    number,
-                    combined_series,
-                    combined_predicted,
-                )
-            return True
-
-        stage_result = plane.stage_runner.run_stage(
-            StageExecutionSpec(
-                attempt_id=str(claim.attempt_id),
-                stage_id=stage_id,
-                image=descriptor.image,
-                command=descriptor.command,
-                input_files=input_files,
-                required_outputs=("prediction.json",),
-                collect_all_outputs=True,
-            ),
-            persist=_persist,
-            stop=stop,
-        )
-        if on_stage_resources is not None and stage_result.resources:
-            on_stage_resources(stage_result.resources)
-        if stage_result.status != "succeeded":
-            _raise_stage_error("predict", stage_result)
-        all_series.extend(group_series)
-        all_predicted.extend(group_predicted)
-
-    final_series = tuple(sorted(all_series, key=lambda item: (item.device, item.interface)))
-    final_predicted = tuple(sorted(all_predicted, key=lambda item: (item.device, item.interface)))
-    return final_series, final_predicted, saved_artifacts
 
 
 def generate_bundle(

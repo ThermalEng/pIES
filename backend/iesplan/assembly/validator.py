@@ -237,11 +237,16 @@ def _run_validation(
     assert snapshot is not None
     baseline = doc.get("project_baseline") or {}
     resolution = baseline.get("resolution")
+    effective_operation_years = (
+        operation_years if operation_years is not None else baseline.get("operation_years")
+    )
     check_device_economics(
         doc,
         snapshot,
         registry,
         baseline_resolution=resolution,
+        baseline_start_year=baseline.get("start_year"),
+        baseline_operation_years=effective_operation_years,
         package_dir=package_dir,
         dataset_contents=dataset_contents,
         diags=diags,
@@ -487,6 +492,9 @@ def _check_predefined(
     baseline = doc.get("project_baseline") or {}
     resolution = baseline.get("resolution")
     start_year = baseline.get("start_year")
+    effective_operation_years = (
+        operation_years if operation_years is not None else baseline.get("operation_years")
+    )
     for dev_id, dev in (doc.get("devices") or {}).items():
         if not isinstance(dev, Mapping):
             continue
@@ -570,7 +578,7 @@ def _check_predefined(
                 resolution,
                 start_year,
                 diags,
-                operation_years=operation_years,
+                operation_years=effective_operation_years,
             ):
                 object_id = payload.get("object_id", "")
                 media_type = payload.get("media_type", "") or "text/csv"
@@ -763,7 +771,7 @@ def _check_csv_binding(
                         return False
         n_rows = int(db_meta.get("row_count", 0))
         if mode == "data_repeat":
-            day, week, year = repeat_cycle_lengths(str(resolution), start_year=int(start_year))
+            day, week, year = repeat_cycle_lengths(str(resolution))
             if n_rows not in (day, week, year):
                 _bind_fail(
                     diags, dev_id, iface_id, "csv_repeat_length",
@@ -881,7 +889,7 @@ def _check_csv_binding(
             )
             return False
     if mode == "data_repeat":
-        day, week, year = repeat_cycle_lengths(str(resolution), start_year=int(start_year))
+        day, week, year = repeat_cycle_lengths(str(resolution))
         if len(steps) not in (day, week, year):
             _bind_fail(
                 diags, dev_id, iface_id, "csv_repeat_length",
@@ -1087,6 +1095,7 @@ def _dependency_lock(doc: dict) -> dict:
         "baseline": {
             "resolution": baseline.get("resolution"),
             "start_year": baseline.get("start_year"),
+            "operation_years": baseline.get("operation_years"),
             "scenario_mode": baseline.get("scenario_mode"),
         },
         "equations": {

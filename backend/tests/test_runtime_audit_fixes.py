@@ -23,7 +23,6 @@ from sqlalchemy.pool import StaticPool
 from stage_testkit import (
     OFFICIAL_EVALUATOR_FINANCE_REF,
     OFFICIAL_HIGHS_MILP_PROVIDER,
-    OFFICIAL_NAIVE_PREDICTOR,
     OFFICIAL_SOLVER_REF,
     build_test_compute_plane,
     build_test_stage_descriptor_resolver,
@@ -45,10 +44,8 @@ from iesplan.computation import (
     AttemptContext,
     CalculationConfig,
     ExecutionReceipt,
-    MaterializedSeries,
     MaterializedSet,
     build_evaluator_registry,
-    build_predictor_registry,
     build_solver_registry,
 )
 from iesplan.computation.generators import build_registry
@@ -145,7 +142,7 @@ def _create_project_and_task(
         description="",
         owner_id=user.id,
         created_by=user.id,
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
     )
     task = tasks_domain.create_task(
         db,
@@ -270,7 +267,6 @@ def test_load_evaluation_and_algorithm_checkpoints_consumed_by_runner(
             "schema": "ies.calculation-config",
             "schema_version": "1.0.0",
             "mode": "planning",
-            "predictions": [],
             "generator": None,
             "solver": None,
             "algorithm": "acme.algorithm.demo@1.0.0",
@@ -303,7 +299,7 @@ def test_load_evaluation_and_algorithm_checkpoints_consumed_by_runner(
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "asm-1"},
-            "project_baseline": {"resolution": "1h", "start_year": 2026},
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single"},
             "devices": {},
         }
         receipt_doc = {
@@ -502,7 +498,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
     with factory() as db:
         user = make_user(db, "frozen_user", role="admin")
         proj = project_domain.create_project(
-            db, name="Frozen", description="", owner_id=user.id, created_by=user.id, baseline_start_year=2026
+            db, name="Frozen", description="", owner_id=user.id, created_by=user.id, baseline_start_year=2026, baseline_operation_years=1
         )
         csv_handle = put_object(db, b"step,e_load\n0,10.0\n1,20.0\n", "text/csv", "dataset_file")
         price_bytes = (
@@ -526,7 +522,6 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
                 "schema": "ies.calculation-config",
                 "schema_version": "1.0.0",
                 "mode": "planning",
-                "predictions": [],
                 "generator": "ies.generator.highs_milp@1.3.1",
                 "solver": "ies.solver.highs@1.16.1",
                 "algorithm": None,
@@ -551,7 +546,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "asm-f"},
-            "project_baseline": {"resolution": "1h", "start_year": 2026},
+            "project_baseline": {"resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single"},
             "devices": {
                 "load1": {
                     "asset_origin": "existing",
@@ -639,18 +634,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
         )
         assert isinstance(deferred, worker_app.FrozenSeriesInputs)
         assert set(deferred.fixed_resources) == {str(csv_handle.id), price_handle.oid}
-        pred_series = (
-            MaterializedSeries(
-                device="d_pred",
-                interface="e_load",
-                mode="data_predict",
-                resolution="1h",
-                point_count=2,
-                values=(1.0, 2.0),
-                source={"kind": "data_predict", "object_id": "999"},
-            ),
-        )
-        completed = worker_app.complete_materialized(deferred, pred_series)
+        completed = worker_app.complete_materialized(deferred)
 
     seen_specs: list[StageExecutionSpec] = []
 
@@ -680,7 +664,6 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
 
     plane = worker_app.ComputeExecutionPlane(
         generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         stage_runner=CaptureStageRunner(tmp_path / "stages"),
         stage_descriptor_resolver=build_test_stage_descriptor_resolver(),
     )
@@ -715,7 +698,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
     req_doc = json.loads(spec.input_files["request.json"].decode("utf-8"))
     assert "materialized" not in req_doc
     assert "frozen_series_inputs" not in req_doc
-    assert len(req_doc["series_manifest"]["devices"]) == 2
+    assert len(req_doc["series_manifest"]["devices"]) == 1
     in_dir = tmp_path / "stages" / f"{claim.attempt_id}--generate-r1" / "in"
     assert (in_dir / "series" / "devices" / "load1__e_load.csv").is_file()
 
@@ -821,7 +804,6 @@ def test_result_json_boundary_requires_valid_schema_and_version(
     specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
         generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         stage_runner=sr,
@@ -837,7 +819,6 @@ def test_result_json_boundary_requires_valid_schema_and_version(
 
     algo_cfg = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator=None,
         solver=None,
         algorithm="acme.algorithm.demo@1.0.0",
@@ -860,7 +841,7 @@ def test_result_json_boundary_requires_valid_schema_and_version(
             claim=claim,
             snapshot=fake_snapshot,
             artifact=SimpleNamespace(canonical_text="{}"),  # type: ignore[arg-type]
-            materialized=MaterializedSet(operation_years=1, series=(), pending_predict=(), prices=()),
+            materialized=MaterializedSet(operation_years=1, series=(), prices=()),
             finance=fake_finance,  # type: ignore[arg-type]
             config=algo_cfg,
             session_factory=factory,
@@ -1068,7 +1049,6 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
     specs = get_official_stage_specs()
     plane = worker_app.ComputeExecutionPlane(
         generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
         evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
         stage_runner=sr,
@@ -1114,7 +1094,7 @@ def test_adapt_result_uses_current_claim_attempt_id_when_reusing_older_receipt(
         snapshot=fake_snapshot,
         artifact=SimpleNamespace(canonical_text="{}"),  # type: ignore[arg-type]
         finance=fake_finance,  # type: ignore[arg-type]
-        materialized=MaterializedSet(operation_years=1, series=(), pending_predict=(), prices=()),
+        materialized=MaterializedSet(operation_years=1, series=(), prices=()),
         receipt_dict=old_receipt.to_dict(),
         session_factory=factory,
         load_checkpoint=load_evaluator_checkpoint,
@@ -1148,7 +1128,6 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
                 "schema": "ies.calculation-config",
                 "schema_version": "1.0.0",
                 "mode": "planning",
-                "predictions": [],
                 "generator": None,
                 "solver": None,
                 "algorithm": "acme.algorithm.demo@1.0.0",
@@ -1198,7 +1177,7 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
                     "schema": "ies.assembly",
                     "schema_version": "1.0.0",
                     "assembly": {"id": "asm-clean"},
-                    "project_baseline": {"resolution": "1h", "start_year": 2026},
+                    "project_baseline": {"resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single"},
                     "devices": {},
                 }
             ),
@@ -1274,7 +1253,6 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
     plane = SimpleNamespace(stage_runner=SimpleNamespace())
     cfg_obj = CalculationConfig(
         mode="planning",
-        predictions=(),
         generator=None,
         solver=None,
         algorithm="acme.algorithm.demo@1.0.0",
@@ -1285,7 +1263,7 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
         seed=None,
         outputs=("solution",),
     )
-    empty_set = MaterializedSet(1, (), (), ())
+    empty_set = MaterializedSet(1, (), ())
     monkeypatch.setattr(
         worker_app,
         "load_compute_inputs",

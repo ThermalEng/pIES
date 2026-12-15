@@ -72,7 +72,7 @@ def _make_project(db: Session, name: str = "slice4-proj"):
         owner_id=7,
         created_by=7,
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
 
@@ -409,13 +409,15 @@ def test_service_dataset_upload_and_version_detail(db: Session, data_dir: Path) 
         datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
 
 
-def test_service_dataset_builtin_sample(db: Session, data_dir: Path) -> None:
+def test_service_dataset_upload_twice(db: Session, data_dir: Path) -> None:
     proj = _make_project(db, "slice4-sample-proj")
     db.commit()
-    v1 = datasets_uc.create_builtin_sample(db, proj.id, "1h", region="beijing")
+    from test_dataset_api import make_csv
+    ds = datasets_uc.create_dataset(db, proj.id, "test")
+    v1 = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(), {"provenance":{"region":"beijing"}})
     assert v1.version_no == 1
     assert v1.provenance is not None and v1.provenance["region"] == "beijing"
-    v2 = datasets_uc.create_builtin_sample(db, proj.id, "1h", region="beijing")
+    v2 = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(), {})
     assert v2.version_no == 2
     items = datasets_uc.list_datasets_with_latest(db, proj.id)
     assert len(items) == 1 and items[0]["latest_version"].version_no == 2

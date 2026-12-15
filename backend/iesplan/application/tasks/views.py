@@ -351,7 +351,6 @@ def submit_task_case(
     *,
     idempotency_key: str | None = None,
     generator_registry: Any | None = None,
-    predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
@@ -369,7 +368,7 @@ def submit_task_case(
     task, flags = submit_task(
         db, user, project_id, task_type,
         config=config, idempotency_key=idempotency_key,
-        generator_registry=generator_registry, predictor_registry=predictor_registry,
+        generator_registry=generator_registry,
         solver_registry=solver_registry, evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,
         evaluation=evaluation,

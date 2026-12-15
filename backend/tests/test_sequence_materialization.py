@@ -7,7 +7,6 @@
 - 多设备/接口与同文件多列的精确选择；
 - 输入输出不可变，调用不修改原对象；
 - 资源按 canonical 绑定 object_id 解析，缺失明确失败，无 path 回退；
-- data_predict 进入待定边界，不被误报为已物化。
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ import pytest
 
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import (
-    MaterializedSeries,
     MaterializedSet,
     materialize_non_predictive_series,
 )
@@ -72,10 +70,10 @@ def _repeat_binding(object_id: str) -> dict:
 def test_constant_point_counts() -> None:
     """constant 按基线展开到完整点数（普通年/闰年 × 三种分辨率代表）。"""
     cases = [
-        ({"resolution": "15min", "start_year": 2026}, 35040),
-        ({"resolution": "30min", "start_year": 2026}, 17520),
-        ({"resolution": "1h", "start_year": 2026}, 8760),
-        ({"resolution": "1h", "start_year": 2024}, 8784),
+        ({"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}, 35040),
+        ({"resolution": "30min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}, 17520),
+        ({"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}, 8760),
+        ({"resolution": "1h", "start_year": 2024, "scenario_mode": "single", "operation_years": 1}, 8784),
     ]
     for baseline, expected in cases:
         result = materialize_non_predictive_series(
@@ -88,12 +86,11 @@ def test_constant_point_counts() -> None:
         assert series.point_count == expected == len(series.values)
         assert set(series.values) == {2.5}
         assert series.resolution == baseline["resolution"]
-        assert result.pending_predict == ()
 
 
 def test_repeat_day_week_year() -> None:
     """日周期重复、周周期尾部截断、年周期恒等。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
+    baseline = {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}
     day = [float(i) for i in range(24)]
     week = [float(i) for i in range(168)]
     year = [float(i % 100) for i in range(8760)]
@@ -117,7 +114,7 @@ def test_repeat_day_week_year() -> None:
 
 def test_multi_device_interface_column_selection() -> None:
     """多设备/接口与同文件多列精确选择；source 追溯 object_id。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
+    baseline = {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}
     resources = {
         "obj-21": _csv_bytes(["pa", "pb"], [[1.0, 2.0], [3.0, 4.0]]),
     }
@@ -145,7 +142,7 @@ def test_multi_device_interface_column_selection() -> None:
 
 def test_immutable_and_caller_mutation_ignored() -> None:
     """载体不可变；调用方事后改写输入不影响已物化结果。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
+    baseline = {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}
     resources = {"obj-31": _csv_bytes(["p"], [[9.0], [8.0]])}
     artifact = _artifact(
         baseline, {"d1": {"predefined_interfaces": {"p": _repeat_binding("obj-31")}}}
@@ -166,7 +163,7 @@ def test_immutable_and_caller_mutation_ignored() -> None:
 
 def test_missing_resource_fails_without_path_fallback() -> None:
     """资源缺失明确失败；path 字段永不用于读取（无 fallback）。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
+    baseline = {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}
     artifact = _artifact(
         baseline, {"d1": {"predefined_interfaces": {"p": _repeat_binding("obj-41")}}}
     )
@@ -174,69 +171,9 @@ def test_missing_resource_fails_without_path_fallback() -> None:
         materialize_non_predictive_series(artifact, {}, operation_years=1)
 
 
-def test_predict_is_pending_not_materialized() -> None:
-    """data_predict 进入待定边界（含资源身份），不被误报为已物化。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
-    devices = {
-        "d1": {
-            "predefined_interfaces": {
-                "pf": {
-                    "mode": "data_predict",
-                    "path": "future.csv",
-                    "target_type": "load",
-                    "content": {"object_id": "obj-51", "media_type": "text/csv"},
-                },
-                "pr": _repeat_binding("obj-52"),
-            }
-        }
-    }
-    resources = {
-        "obj-51": _csv_bytes(["pf"], [[1.0]]),
-        "obj-52": _csv_bytes(["pr"], [[1.0]]),
-    }
-    result = materialize_non_predictive_series(_artifact(baseline, devices), resources, operation_years=1)
-    assert [s.interface for s in result.series] == ["pr"]
-    assert result.pending_predict == (
-        {
-            "device": "d1",
-            "interface": "pf",
-            "target_type": "load",
-            "object_id": "obj-51",
-        },
-    )
-    dumped = result.to_dict()
-    assert dumped["pending_predict"] == [
-        {
-            "device": "d1",
-            "interface": "pf",
-            "target_type": "load",
-            "object_id": "obj-51",
-        }
-    ]
-
-
-def test_predict_missing_resource_fails() -> None:
-    """预测绑定身份缺失同样是必要输入不完整，明确失败。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
-    devices = {
-        "d1": {
-            "predefined_interfaces": {
-                "pf": {
-                    "mode": "data_predict",
-                    "path": "future.csv",
-                    "target_type": "load",
-                    "content": {"object_id": "obj-51", "media_type": "text/csv"},
-                },
-            }
-        }
-    }
-    with pytest.raises(ValueError, match="固定资源缺失"):
-        materialize_non_predictive_series(_artifact(baseline, devices), {}, operation_years=1)
-
-
 def test_quoted_numeric_cells_consumed() -> None:
     """RFC 4180 引号数值单元格可消费（标准库 csv，非 split 解析）。"""
-    baseline = {"resolution": "1h", "start_year": 2026}
+    baseline = {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1}
     raw = (
         CSV_META
         + 'step,p\n0,"48.3"\n1,"46.7"\n'
@@ -246,28 +183,3 @@ def test_quoted_numeric_cells_consumed() -> None:
         _artifact(baseline, devices), {"obj-61": raw}, operation_years=1
     )
     assert list(result.series[0].values)[:2] == [48.3, 46.7]
-
-
-def test_predicted_series_uses_same_materialized_type() -> None:
-    """预测完成值以同一 MaterializedSeries 进入（mode=data_predict）。"""
-    predicted = MaterializedSeries(
-        device="d1",
-        interface="pf",
-        mode="data_predict",
-        resolution="1h",
-        point_count=3,
-        values=(1.0, 2.0, 3.0),
-        source={"kind": "data_predict", "object_id": "obj-51"},
-    )
-    assert predicted.to_dict()["mode"] == "data_predict"
-    assert len(predicted.values) == predicted.point_count == 3
-    with pytest.raises(ValueError, match="未知来源模式"):
-        MaterializedSeries(
-            device="d1",
-            interface="pf",
-            mode="data_guess",
-            resolution="1h",
-            point_count=1,
-            values=(1.0,),
-            source={},
-        )
