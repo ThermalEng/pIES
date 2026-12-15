@@ -41,7 +41,6 @@ atexit.register(lambda: shutil.rmtree(_ASSEMBLE_TMP, ignore_errors=True))
 
 OFFICIAL_PLUGIN_DIRS: dict[str, Path] = {}
 for _name, _rel in (
-    ("predictor_naive", "artifacts/ies/ies.predictor.naive/1.0.0"),
     ("generator_highs_milp", "artifacts/ies/ies.generator.highs_milp/1.3.1"),
     ("solver_highs", "artifacts/ies/ies.solver.highs/1.16.1"),
     ("evaluator_finance", "artifacts/ies/ies.evaluator.finance/1.2.0"),
@@ -54,7 +53,7 @@ OFFICIAL_HIGHS_SOLVER_SCRIPT = OFFICIAL_PLUGIN_DIRS["solver_highs"] / "ies_highs
 os.chmod(OFFICIAL_HIGHS_SOLVER_SCRIPT, 0o755)
 os.environ["PIES_OFFICIAL_HIGHS_SOLVER"] = str(OFFICIAL_HIGHS_SOLVER_SCRIPT)
 
-for _dir_key in ("predictor_naive", "solver_highs", "evaluator_finance", "generator_highs_milp"):
+for _dir_key in ("solver_highs", "evaluator_finance", "generator_highs_milp"):
     _d = str(OFFICIAL_PLUGIN_DIRS[_dir_key])
     if _d not in sys.path:
         sys.path.insert(0, _d)

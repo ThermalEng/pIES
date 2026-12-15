@@ -244,11 +244,6 @@ def iter_variable_map_records(path: Path) -> Iterator[_AttrDict]:
                 yield _wrap_attr(dict(json.loads(line)))
 
 
-def read_prediction_output(path: Path) -> _AttrDict:
-    p = path / "prediction.json" if path.is_dir() else path
-    return _wrap_attr(dict(read_json_file(p)))
-
-
 def read_primal_solution(path: Path) -> _AttrDict:
     p = path / "primal_solution.json" if path.is_dir() else path
     return _wrap_attr(dict(read_json_file(p)))
@@ -282,7 +277,6 @@ __all__ = [
     "read_engineering_solution",
     "read_financial_evaluation",
     "read_json_file",
-    "read_prediction_output",
     "read_primal_solution",
     "read_variable_map_header",
     "resolve_entrypoint",

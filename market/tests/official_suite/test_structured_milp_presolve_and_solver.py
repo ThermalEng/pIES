@@ -2076,7 +2076,7 @@ def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adap
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "presolve_equiv", "name": "Presolve Equivalence"},
-        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "source": {
                 "definition": {"id": models["source"].device_id},

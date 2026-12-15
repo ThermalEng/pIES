@@ -381,7 +381,6 @@ def _inputs(
         result = MaterializedSet(
             operation_years=result.operation_years,
             series=result.series,
-            pending_predict=result.pending_predict,
             prices=prices,
         )
     config = CalculationConfig(
