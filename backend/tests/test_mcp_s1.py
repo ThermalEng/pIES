@@ -209,7 +209,7 @@ def test_mcp_token_lifecycle_bidirectional_isolation_and_revocation(
                 "name": "Should Fail",
                 "currency": "CNY",
                 "baseline_resolution": "1h",
-                "baseline_start_year": 2026,
+                "baseline_start_year": 2026, "baseline_operation_years": 1,
                 "baseline_scenario_mode": "single",
             },
         ),
@@ -305,7 +305,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
             "name": "MCP 发现示范园区",
             "currency": "CNY",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=alice_hdrs,
@@ -321,8 +321,10 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     assert r_ds.status_code == 201, r_ds.text
     dataset_id = r_ds.json()["dataset"]["id"]
 
+    from test_dataset_api import make_csv
     r_sample = client.post(
-        f"/api/projects/{project_id}/datasets/{dataset_id}/sample?resolution=1h&region=shanghai&kind=device",
+        f"/api/projects/{project_id}/datasets/{dataset_id}/versions", data={"resolution": "1h"},
+        files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
         headers=alice_hdrs,
     )
     assert r_sample.status_code == 201, r_sample.text

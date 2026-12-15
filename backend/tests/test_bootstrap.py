@@ -22,12 +22,11 @@ def test_assemble_api_full_context(monkeypatch) -> None:
     assert ctx.session_factory is not None
     assert ctx.storage is not None
     assert ctx.generator_registry is not None
-    assert ctx.predictor_registry is not None
+    assert not hasattr(ctx, "predictor_registry")
     assert ctx.solver_registry is not None
     assert ctx.evaluator_registry is not None
     assert ctx.algorithm_registry is not None
     assert ctx.generator_registry.snapshot() == ()
-    assert ctx.predictor_registry.snapshot() == ()
     assert ctx.solver_registry.snapshot() == ()
     assert ctx.evaluator_registry.snapshot() == ()
     assert ctx.algorithm_registry.snapshot() == ()

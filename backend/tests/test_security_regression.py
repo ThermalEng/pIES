@@ -85,7 +85,7 @@ def _create_project(client: TestClient, owner_token: str, name: str) -> int:
         json={
             "name": name,
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_bearer(owner_token),
@@ -269,7 +269,6 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "schema": "ies.calculation-config",
             "schema_version": "1.0.0",
             "mode": "planning",
-            "predictions": [],
             "generator": "ies.generator.highs_milp@1.3.1",
             "solver": "ies.solver.highs@1.16.1",
             "algorithm": None,

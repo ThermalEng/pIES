@@ -93,7 +93,7 @@ def test_migration_replaces_legacy_draft_and_preserves_project_history(
             owner_id=user.id,
             created_by=user.id,
             baseline_resolution="1h",
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
             baseline_scenario_mode="single",
         )
         legacy_content = project_domain.initial_content("zh-CN")
@@ -127,7 +127,7 @@ def test_migration_replaces_legacy_draft_and_preserves_project_history(
             source_draft_revision=old_draft.revision,
             reason="sealed 1.7 version",
             baseline_resolution="1h",
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
             baseline_scenario_mode="single",
             currency="CNY",
             schema_version=1,
@@ -142,7 +142,7 @@ def test_migration_replaces_legacy_draft_and_preserves_project_history(
             owner_id=user.id,
             created_by=user.id,
             baseline_resolution="1h",
-            baseline_start_year=2026,
+            baseline_start_year=2026, baseline_operation_years=1,
             baseline_scenario_mode="single",
         )
         v18_content = project_domain.initial_content("zh-CN")

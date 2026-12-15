@@ -128,7 +128,7 @@ def _create_project(client: TestClient, token: str, name: str) -> int:
         json={
             "name": name,
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_bearer(token),
@@ -249,7 +249,6 @@ _CALC_PAYLOAD: dict = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "predictions": [],
     "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
@@ -385,7 +384,7 @@ def test_success_wrappers_projects_domain(client: TestClient, db: Session) -> No
         json={
             "name": "包装项目",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_bearer(tok),
@@ -497,7 +496,7 @@ def test_success_wrappers_datasets_auth_admin_domain(client: TestClient, db: Ses
     _assert_wrapper(client.get(f"/api/projects/{pid}/datasets", headers=_bearer(tok)), {"datasets"})
     _assert_wrapper(
         client.get(f"/api/projects/{pid}/datasets/{dataset['id']}", headers=_bearer(tok)),
-        {"dataset", "versions"},
+        {"dataset", "versions", "generation_status"},
     )
 
     # auth(登录响应是 AuthResponse 模型; 登出为 {"ok"})

@@ -166,7 +166,6 @@ def _calc_config_body(**overrides: Any) -> dict[str, Any]:
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
@@ -210,7 +209,7 @@ def _author_computable_project_via_mcp(
             "name": name,
             "currency": "CNY",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
             "description": "Created via MCP S2 test",
         },
@@ -571,7 +570,7 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
         client,
         token,
         "create_project",
-        {"name": "B64 Check", "baseline_resolution": "1h", "baseline_start_year": 2026},
+        {"name": "B64 Check", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_operation_years": 1},
     )
     _, ds = _mcp_call(
         client, token, "create_dataset", {"project_id": proj["project"]["id"], "name": "BadB64"}
@@ -1604,7 +1603,7 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
             "name": "他人隔离工程",
             "currency": "CNY",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         req_id=200,
@@ -1649,7 +1648,7 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
             "name": "管理员单账号工程",
             "currency": "CNY",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         req_id=202,

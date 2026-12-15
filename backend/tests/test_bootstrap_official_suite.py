@@ -160,20 +160,6 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
     suite_dir.mkdir(parents=True, exist_ok=True)
     specs = [
         (
-            "predictor",
-            "ies.predictor.naive",
-            "1.0.0",
-            ["ies.stage-input@1.0.0"],
-            ["ies.prediction-output@1.0.0"],
-            "prediction.json",
-            {
-                "schema": "ies.prediction-output",
-                "schema_version": "1.0.0",
-                "predictions": [],
-                "artifacts": [],
-            },
-        ),
-        (
             "generator",
             "ies.generator.highs_milp",
             "1.3.1",
@@ -461,7 +447,7 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
     )
     assert res["status"] == "initialized"
     assert len(res["installed"]) == len(OFFICIAL_SUITE_IDS)
-    assert len(build_calls) == 4
+    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS)
 
     with sf() as db:
         assert (
@@ -475,8 +461,8 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         assert all(a.source_origin == "offline_import" for a in enabled)
 
         # Admin disables one official plugin for themselves
-        naive = next(a for a in enabled if a.stable_id == "ies.predictor.naive")
-        ecosystem_app.set_member_artifact_enabled_case(db, admin, naive.id, enabled=False)
+        finance = next(a for a in enabled if a.stable_id == "ies.evaluator.finance")
+        ecosystem_app.set_member_artifact_enabled_case(db, admin, finance.id, enabled=False)
 
     # 3. Normal restart must NEVER re-build or re-enable disabled official plugin
     res2 = bootstrap_official_suite(
@@ -487,12 +473,12 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         plugin_source_root=plugin_src_root,
     )
     assert res2["status"] == "already_initialized"
-    assert len(build_calls) == 4  # No extra builds!
+    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS)  # No extra builds!
     with sf() as db:
         admin = identity_app.get_user_by_username(db, "admin")
         assert admin is not None
         enabled_after = ecosystem_domain.list_enabled_artifacts_for_user(db, admin.id)
-        assert "ies.predictor.naive" not in {a.stable_id for a in enabled_after}
+        assert "ies.evaluator.finance" not in {a.stable_id for a in enabled_after}
 
         # 4. Newly created user automatically receives all approved+ready official suite artifacts
         eng = identity_app.create_user(
@@ -552,18 +538,18 @@ def test_plugin_only_installation_adds_devices_without_restoring_disabled_plugin
         member = identity_app.create_user(
             db, "upgrade_eng", "UpgradePass123!", role="engineer", force_password_change=False
         )
-        predictor = ecosystem_domain.get_artifact_by_stable_id(db, "predictor", "ies.predictor.naive")
-        ecosystem_app.set_member_artifact_enabled_case(db, member, predictor.id, enabled=False)
+        finance = ecosystem_domain.get_artifact_by_stable_id(db, "evaluator", "ies.evaluator.finance")
+        ecosystem_app.set_member_artifact_enabled_case(db, member, finance.id, enabled=False)
 
     manifest_path.write_text(json.dumps(full_manifest), encoding="utf-8")
     upgraded = bootstrap_official_suite(sf, **opts)
     assert upgraded["status"] == "initialized"
     assert set(upgraded["installed"]) == {f"{stable_id}@r1" for stable_id in OFFICIAL_DEVICE_IDS}
-    assert len(build_calls) == 4
+    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS)
     assert bootstrap_official_suite(sf, **opts)["status"] == "already_initialized"
     with sf() as db:
         enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, member.id)
-        assert {a.stable_id for a in enabled} == OFFICIAL_SUITE_IDS - {"ies.predictor.naive"}
+        assert {a.stable_id for a in enabled} == OFFICIAL_SUITE_IDS - {"ies.evaluator.finance"}
 
 
 def test_bootstrap_official_suite_retries_build_failed_plugin_on_restart(

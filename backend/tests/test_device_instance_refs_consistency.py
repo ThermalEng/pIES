@@ -49,7 +49,7 @@ def test_project_view_and_assembly_instance_refs_consistent():
         "project_baseline": {
             "resolution": "1h",
             "start_year": 2026,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 1,
         },
         "model": {
             "devices": devices_raw,

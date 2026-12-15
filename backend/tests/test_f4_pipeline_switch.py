@@ -19,7 +19,6 @@ from sqlalchemy.pool import StaticPool
 from stage_testkit import (
     OFFICIAL_EVALUATOR_FINANCE_REF,
     OFFICIAL_HIGHS_MILP_PROVIDER,
-    OFFICIAL_NAIVE_PREDICTOR,
     OFFICIAL_SOLVER_REF,
     build_test_compute_plane,
     build_test_stage_descriptor_resolver,
@@ -49,7 +48,6 @@ from iesplan.computation import (
     StagePluginSpec,
     build_algorithm_registry,
     build_evaluator_registry,
-    build_predictor_registry,
     build_registry,
     build_solver_registry,
 )
@@ -66,16 +64,14 @@ from iesplan.migrations import (
 from iesplan.results import persistence as results_store
 from iesplan.tasks import persistence as tasks_store
 from iesplan.tasks import queue
-from iesplan.tasks.persistence import CalcSnapshot, TaskAttempt
-from iesplan.worker.executors import RunContext
+from iesplan.tasks.persistence import TaskAttempt
 
 
-def _valid_13_config(**overrides: Any) -> dict[str, Any]:
+def _valid_12_config(**overrides: Any) -> dict[str, Any]:
     cfg: dict[str, Any] = {
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": "ies.generator.highs_milp@1.3.1",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
@@ -123,7 +119,7 @@ def _new_test_db(tmp_path: Path) -> tuple[Any, sessionmaker[Session]]:
 
 def test_single_120_contract_and_legacy_modules_removed() -> None:
     """1.2.0 switch removes legacy target_* shims & 1.1.5 result_adapter modules."""
-    assert len(CALCULATION_CONFIG_FIELDS) == 13
+    assert len(CALCULATION_CONFIG_FIELDS) == 12
     assert "convergence" not in CALCULATION_CONFIG_FIELDS
     assert "evaluator" not in CALCULATION_CONFIG_FIELDS
     assert "evaluators" in CALCULATION_CONFIG_FIELDS
@@ -148,14 +144,14 @@ def test_single_120_contract_and_legacy_modules_removed() -> None:
     assert resolver("ies.result-adapter.highs@1.0.0", "evaluator") is None
 
 
-def test_bootstrap_exposes_all_five_registries(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bootstrap_exposes_all_four_registries(monkeypatch: pytest.MonkeyPatch) -> None:
     """bootstrap exposes empty base Generator/Predictor/Solver/Evaluator/Algorithm registries."""
     from iesplan.config import settings
 
     monkeypatch.setattr(settings, "job_runner_url", "")
     ctx = bootstrap.assemble_api()
     assert ctx.generator_registry is not None
-    assert ctx.predictor_registry is not None
+    assert not hasattr(ctx, "predictor_registry")
     assert ctx.solver_registry is not None
     assert ctx.evaluator_registry is not None
     assert ctx.algorithm_registry is not None
@@ -163,7 +159,7 @@ def test_bootstrap_exposes_all_five_registries(monkeypatch: pytest.MonkeyPatch) 
     assert ctx.evaluator_registry.snapshot() == ()
 
 
-def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: Path) -> None:
+def test_config_api_validates_12_field_evaluators_and_slotted_options(tmp_path: Path) -> None:
     """PUT /config rejects convergence, bad evaluator parameters, and invalid slotted options."""
     eng, sf = _new_test_db(tmp_path)
     try:
@@ -172,9 +168,9 @@ def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: 
             owner = db.execute(text("SELECT id FROM users WHERE username='cfguser'")).scalar_one()
             db.execute(
                 text(
-                    "INSERT INTO projects (name, currency, baseline_resolution, baseline_start_year, "
+                    "INSERT INTO projects (name, currency, baseline_resolution, baseline_start_year, baseline_operation_years, "
                     "baseline_scenario_mode, owner_id, created_by) "
-                    "VALUES ('p1', 'CNY', '1h', 2026, 'single', :uid, :uid)"
+                    "VALUES ('p1', 'CNY', '1h', 2026, 1, 'single', :uid, :uid)"
                 ),
                 {"uid": owner},
             )
@@ -183,7 +179,6 @@ def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: 
 
             specs = get_official_stage_specs()
             ctx = SimpleNamespace(
-                predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
                 generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
                 solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF],)),
                 evaluator_registry=build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],)),
@@ -194,7 +189,7 @@ def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: 
             assert login.status_code == 200
 
             # Unknown evaluator rejected with location.field == "evaluators".
-            bad_eval = _valid_13_config(
+            bad_eval = _valid_12_config(
                 evaluators=[{"evaluator": "acme.missing@1.0.0", "parameters": {}}]
             )
             resp = client.put(
@@ -207,7 +202,7 @@ def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: 
 
             # Legacy convergence rejected cleanly.
             with_conv = {
-                **_valid_13_config(),
+                **_valid_12_config(),
                 "convergence": {"tolerance": 0.01, "max_iterations": 5},
             }
             resp2 = client.put(
@@ -216,14 +211,14 @@ def test_config_api_validates_13_field_evaluators_and_slotted_options(tmp_path: 
             )
             assert resp2.status_code == 422
 
-            # Valid 13-field save roundtrips cleanly.
+            # Valid 12-field save roundtrips cleanly.
             ok = client.put(
                 f"/api/projects/{pid}/config",
-                json={"calculation_config": _valid_13_config(), "expected_revision": None},
+                json={"calculation_config": _valid_12_config(), "expected_revision": None},
             )
             assert ok.status_code == 200, ok.text
             assert ok.json()["revision"] == 1
-            assert ok.json()["calculation_config"] == _valid_13_config()
+            assert ok.json()["calculation_config"] == _valid_12_config()
     finally:
         eng.dispose()
 
@@ -239,7 +234,6 @@ def test_convert_calc_config_115_to_120_preserves_intent() -> None:
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "predictions": [],
         "generator": "ies.generator.highs_milp@1.1.0",
         "solver": "ies.solver.highs@1.16.1",
         "algorithm": None,
@@ -293,9 +287,9 @@ def test_migration_drain_gate_and_readonly_history(tmp_path: Path) -> None:
             uid = int(db.execute(text("SELECT id FROM users")).scalar_one())
             db.execute(
                 text(
-                    "INSERT INTO projects (name, currency, baseline_resolution, baseline_start_year, "
+                    "INSERT INTO projects (name, currency, baseline_resolution, baseline_start_year, baseline_operation_years, "
                     "baseline_scenario_mode, owner_id, created_by) "
-                    "VALUES ('pmig', 'CNY', '1h', 2026, 'single', :uid, :uid)"
+                    "VALUES ('pmig', 'CNY', '1h', 2026, 1, 'single', :uid, :uid)"
                 ),
                 {"uid": uid},
             )
@@ -306,9 +300,9 @@ def test_migration_drain_gate_and_readonly_history(tmp_path: Path) -> None:
             db.execute(
                 text(
                     "INSERT INTO project_versions (project_id, version_no, name, created_by, "
-                    "reason, baseline_resolution, baseline_start_year, baseline_scenario_mode, "
+                    "reason, baseline_resolution, baseline_start_year, baseline_operation_years, baseline_scenario_mode, "
                     "schema_version, content_object_id) "
-                    "VALUES (:pid, 1, 'v1', :uid, 'freeze', '1h', 2026, 'single', 1, :oid)"
+                    "VALUES (:pid, 1, 'v1', :uid, 'freeze', '1h', 2026, 1, 'single', 1, :oid)"
                 ),
                 {"pid": pid, "uid": uid, "oid": obj.id},
             )
@@ -317,7 +311,6 @@ def test_migration_drain_gate_and_readonly_history(tmp_path: Path) -> None:
                 "schema": "ies.calculation-config",
                 "schema_version": "1.0.0",
                 "mode": "planning",
-                "predictions": [],
                 "generator": "ies.generator.highs_milp@1.1.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "algorithm": None,
@@ -373,7 +366,7 @@ def test_migration_drain_gate_and_readonly_history(tmp_path: Path) -> None:
         assert MIGRATION_VERSION in applied
         assert apply_migrations(eng) == []
 
-        # Verify calc_configs migrated to 13-field, calc_snapshots untouched!
+        # Verify calc_configs migrated to 12-field, calc_snapshots untouched!
         with eng.begin() as conn:
             cc_raw = json.loads(
                 conn.execute(text("SELECT content FROM calc_configs")).scalar_one()
@@ -415,7 +408,6 @@ def _setup_pipeline_env(
     db = sf()
     specs = get_official_stage_specs()
     ctx = SimpleNamespace(
-        predictor_registry=build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,)),
         generator_registry=build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,)),
         solver_registry=build_solver_registry((specs[OFFICIAL_SOLVER_REF], *extra_solvers)),
         evaluator_registry=build_evaluator_registry(
@@ -542,7 +534,7 @@ def test_parallel_evaluators_partial_failure_single_retry_and_hardlinks(tmp_path
                 "test://acme.evaluator.report@1.0.0": _custom_report_handler,
             },
         )
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             evaluators=[
                 {"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},
                 {"evaluator": report_eval_ref, "parameters": {}},
@@ -674,7 +666,7 @@ def test_zero_evaluators_and_infeasible_skip(tmp_path: Path) -> None:
 
         # 1. Zero evaluators -> financial_absence == "evaluators_empty"
         tid_zero = _save_and_submit(
-            env, _valid_13_config(evaluators=[]), idempotency_key="f4-zero-eval"
+            env, _valid_12_config(evaluators=[]), idempotency_key="f4-zero-eval"
         )
         assert _run(env["engine"], _claim(env["db"], tid_zero), plane) == "completed"
         res_zero = env["client"].get(
@@ -713,7 +705,7 @@ def test_zero_evaluators_and_infeasible_skip(tmp_path: Path) -> None:
         headers = login_headers(env["client"], env["user"])
         put_r = env["client"].put(
             f"/api/projects/{env['pid']}/config",
-            json={"calculation_config": _valid_13_config(), "expected_revision": 1},
+            json={"calculation_config": _valid_12_config(), "expected_revision": 1},
             headers=headers,
         )
         assert put_r.status_code == 200, put_r.text
@@ -805,7 +797,7 @@ def test_unified_algorithm_mode_pipeline_and_checkpoint_recovery(tmp_path: Path)
             extra_descriptors=(algo_stage_desc,),
             evaluator_handlers={"test://acme.algo.unified@1.0.0": _algo_handler},
         )
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             generator=None,
             solver=None,
             algorithm=algo.ref,
@@ -848,7 +840,7 @@ def test_historical_115_evidence_projection(tmp_path: Path) -> None:
     env = _setup_pipeline_env(tmp_path)
     try:
         plane = build_test_compute_plane(tmp_path / "stages_hist")
-        task_id = _save_and_submit(env, _valid_13_config(), idempotency_key="f4-hist-1")
+        task_id = _save_and_submit(env, _valid_12_config(), idempotency_key="f4-hist-1")
         claim = _claim(env["db"], task_id)
         assert _run(env["engine"], claim, plane) == "completed"
 
@@ -902,136 +894,6 @@ def test_historical_115_evidence_projection(tmp_path: Path) -> None:
         assert body["evaluator_results"] == []
         assert body["evaluation_reports"] == []
         assert body["financial_absence"] is None
-    finally:
-        env["db"].close()
-        env["engine"].dispose()
-
-
-def test_grouped_prediction_without_convergence(tmp_path: Path) -> None:
-    """Single-pass grouped prediction works in 1.2.0 with no convergence field."""
-    from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
-    from iesplan.core.content import MemoryContent
-    from iesplan.core.yamlmini import dump as yaml_dump
-
-    env = _setup_pipeline_env(tmp_path)
-    try:
-        plane = build_test_compute_plane(tmp_path / "stages_pred")
-        csv_bytes = b"timestamp,electricity_demand\n2026-01-01 00:00,10.0\n2026-01-01 01:00,14.0\n"
-        with env["sf"]() as db:
-            from iesplan.storage import put_object
-
-            obj1 = put_object(
-                db, csv_bytes, content_type="text/csv", source_category="dataset"
-            )
-            obj2 = put_object(
-                db, csv_bytes, content_type="text/csv", source_category="dataset"
-            )
-            doc = {
-                "schema": "ies.assembly",
-                "schema_version": "1.0.0",
-                "assembly": {"id": "pred_asm"},
-                "project_baseline": {
-                    "resolution": "1h",
-                    "start_year": 2026,
-                    "scenario_mode": "single",
-                },
-                "devices": {
-                    "load1": {
-                        "predefined_interfaces": {
-                            "electricity_demand": {
-                                "mode": "data_predict",
-                                "target_type": "flex_load",
-                                "content": {"object_id": str(obj1.id), "media_type": "text/csv"},
-                            }
-                        }
-                    },
-                    "load2": {
-                        "predefined_interfaces": {
-                            "electricity_demand": {
-                                "mode": "data_predict",
-                                "target_type": "flex_load",
-                                "content": {"object_id": str(obj2.id), "media_type": "text/csv"},
-                            }
-                        }
-                    },
-                },
-            }
-            cfg = _valid_13_config(
-                predictions=[
-                    {
-                        "target": {"instance": "load1", "interface": "electricity_demand"},
-                        "algorithm": "ies.predictor.naive@1.0.0",
-                        "parameters": {},
-                    },
-                    {
-                        "target": {"instance": "load2", "interface": "electricity_demand"},
-                        "algorithm": "ies.predictor.naive@1.0.0",
-                        "parameters": {},
-                    },
-                ]
-            )
-            snap = CalcSnapshot(
-                project_version_id=1,
-                dataset_version_ids=[],
-                calc_config_snapshot={**cfg, "config_ref": {"project_id": env["pid"], "revision": 1}},
-                schema_version="1.0.0",
-                result_adapter="",
-                executor="",
-                extension_versions={},
-                random_seed=7,
-                device_models={},
-                evaluation={
-                    "evaluation_years": 1,
-                    "construction_period": 0,
-                    "operation_years": 1,
-                    "discount_rate": 0.08,
-                    "construction_payments": [],
-                },
-                canonical_assembly_text=json.dumps(doc),
-                assembly_receipt=ValidationReceipt().to_dict(),
-                created_by=env["user"].id,
-            )
-            db.add(snap)
-            db.flush()
-            task = env["db"].query(type(env["db"].get(CalcSnapshot, snap.id)))  # unused
-            from iesplan.tasks.persistence import Task
-
-            t_row = Task(
-                project_id=env["pid"],
-                type="optimization",
-                status="queued",
-                requested_by=env["user"].id,
-                idempotency_key="f4-pred-1",
-                calc_snapshot_id=snap.id,
-            )
-            db.add(t_row)
-            db.commit()
-            claim = _claim(db, t_row.id)
-
-        start_count = 0
-        orig_start = plane.stage_runner.client.start_stage
-
-        def _counting_start(*args: Any, **kwargs: Any) -> Any:
-            nonlocal start_count
-            start_count += 1
-            return orig_start(*args, **kwargs)
-
-        plane.stage_runner.client.start_stage = _counting_start  # type: ignore[method-assign]
-        series, predicted, artifacts = worker_app.predict_round_stage(
-            plane=plane,
-            task_project_id=env["pid"],
-            snapshot=snap,
-            claim=claim,
-            number=1,
-            session_factory=env["sf"],
-            save_checkpoint=worker_app.save_prediction_checkpoint,
-        )
-        # Grouped same-predictor targets run in a single stage invocation!
-        assert start_count == 1
-        assert len(predicted) == 2 and len(series) == 2
-        assert len(artifacts) == 2
-        assert "convergence" not in snap.calc_config_snapshot
-        _ = (ValidatedAssemblyArtifact, ValidationReceipt, MemoryContent, yaml_dump, task, RunContext)
     finally:
         env["db"].close()
         env["engine"].dispose()
@@ -1129,7 +991,7 @@ def test_codex_f4_parameters_slot_third_party_solver_and_metrics_only_evaluators
 
         plane.stage_runner.client.start_stage = _inspect_start  # type: ignore[method-assign]
 
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             solver=custom_solver_ref,
             outputs=["metrics"],
             options={
@@ -1193,7 +1055,7 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
             extra_descriptors=(report_desc,),
             evaluator_handlers={"test://acme.evaluator.bad_proto@1.0.0": _bad_eval_handler},
         )
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             evaluators=[
                 {"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},
                 {"evaluator": report_ref, "parameters": {}},
@@ -1215,173 +1077,6 @@ def test_codex_f4_evaluator_protocol_failure_isolated_from_core_and_siblings(
         assert by_ref[report_ref]["status"] == "failed"
         assert by_ref[report_ref]["contract"] is None
         assert by_ref[report_ref]["error"]["code"] == "EVAL-PROTOCOL-001"
-    finally:
-        env["db"].close()
-        env["engine"].dispose()
-
-
-def test_codex_f4_predictor_group_checkpoint_recovery_and_retry_cleanup(
-    tmp_path: Path,
-) -> None:
-    """Multi-predictor recovery skips checkpointed group via stable algo_ref and cleans up reuse."""
-    from iesplan.application.results import endpoint_cases as results_ep
-    from iesplan.tasks.contracts import TaskConflictError
-
-    env = _setup_pipeline_env(tmp_path)
-    try:
-        from iesplan.assembly import ValidationReceipt
-        from iesplan.computation import build_predictor_registry
-        from iesplan.computation.predictors import PredictorDescriptor
-        from iesplan.core.content import MemoryContent
-        from iesplan.storage import put_object
-
-        NAIVE_PREDICTOR = OFFICIAL_NAIVE_PREDICTOR
-        second_pred_ref = "acme.predictor.second@1.0.0"
-        second_desc = PredictorDescriptor(
-            ref=second_pred_ref,
-            depends_on_solve_result=False,
-            parameters_schema={"type": "object", "additionalProperties": False},
-        )
-        second_stage = StageContainerDescriptor(
-            plugin_id="acme.predictor.second",
-            version="1.0.0",
-            kind="predictor",
-            image="pies-plugin/acme.predictor.second:1.0.0",
-            entrypoint=("python3", "predictor_stage.py"),
-        )
-
-        class _FakeSecondPred:
-            ref = second_pred_ref
-            descriptor = second_desc
-
-            def validate_parameters(self, parameters: Any) -> dict[str, Any]:
-                return dict(parameters or {})
-
-            def available(self) -> bool:
-                return True
-
-            def predict(self, **kwargs: Any) -> Any:
-                return NAIVE_PREDICTOR.predict(**kwargs)
-
-        pred_reg = build_predictor_registry((NAIVE_PREDICTOR, _FakeSecondPred()))
-        plane = build_test_compute_plane(
-            tmp_path / "stages_pred_grp",
-            predictor_registry=pred_reg,
-            extra_descriptors=(second_stage,),
-        )
-
-        with env["sf"]() as db:
-            csv_body = "hour,electricity_demand\n" + "".join(f"{i},1.0\n" for i in range(8760))
-            stored = put_object(db, csv_body.encode("utf-8"), "text/csv", source_category="dataset")
-            doc = {
-                "project_baseline": {"resolution": "1h", "start_year": 2025},
-                "devices": {
-                    "load1": {
-                        "predefined_interfaces": {
-                            "electricity_demand": {
-                                "mode": "data_predict",
-                                "target_type": "flex_load",
-                                "content": {"object_id": str(stored.id), "media_type": "text/csv"},
-                            }
-                        }
-                    },
-                    "load2": {
-                        "predefined_interfaces": {
-                            "electricity_demand": {
-                                "mode": "data_predict",
-                                "target_type": "flex_load",
-                                "content": {"object_id": str(stored.id), "media_type": "text/csv"},
-                            }
-                        }
-                    },
-                },
-            }
-            cfg = _valid_13_config(
-                predictions=[
-                    {
-                        "target": {"instance": "load1", "interface": "electricity_demand"},
-                        "algorithm": NAIVE_PREDICTOR.descriptor.ref,
-                        "parameters": {},
-                    },
-                    {
-                        "target": {"instance": "load2", "interface": "electricity_demand"},
-                        "algorithm": second_pred_ref,
-                        "parameters": {},
-                    },
-                ]
-            )
-            snap = CalcSnapshot(
-                project_version_id=1,
-                dataset_version_ids=[],
-                calc_config_snapshot={**cfg, "config_ref": {"project_id": env["pid"], "revision": 1}},
-                schema_version="1.0.0",
-                result_adapter="",
-                executor="",
-                extension_versions={},
-                random_seed=7,
-                device_models={},
-                evaluation={
-                    "evaluation_years": 1,
-                    "construction_period": 0,
-                    "operation_years": 1,
-                    "discount_rate": 0.08,
-                    "construction_payments": [],
-                },
-                canonical_assembly_text=json.dumps(doc),
-                assembly_receipt=ValidationReceipt().to_dict(),
-                created_by=env["user"].id,
-            )
-            db.add(snap)
-            db.flush()
-            from iesplan.tasks.persistence import Task
-
-            t_row = Task(
-                project_id=env["pid"],
-                type="optimization",
-                status="queued",
-                requested_by=env["user"].id,
-                idempotency_key="f4-pred-grp-1",
-                calc_snapshot_id=snap.id,
-            )
-            db.add(t_row)
-            db.commit()
-            claim = _claim(db, t_row.id)
-
-            from iesplan.computation import MaterializedSeries, PredictedTarget
-
-        started_stages: list[str] = []
-        orig_start = plane.stage_runner.client.start_stage
-
-        def _tracking_start(spec: Any) -> Any:
-            started_stages.append(str(spec.stage_id))
-            return orig_start(spec)
-
-        plane.stage_runner.client.start_stage = _tracking_start  # type: ignore[method-assign]
-        series, predicted, _artifacts = worker_app.predict_round_stage(
-            plane=plane,
-            task_project_id=env["pid"],
-            snapshot=snap,
-            claim=claim,
-            number=1,
-            session_factory=env["sf"],
-            save_checkpoint=worker_app.save_prediction_checkpoint,
-        )
-        assert len(series) == 2 and len(predicted) == 2
-        assert started_stages == ["predict-r1-0", "predict-r1-1"]
-
-        # Verify retry_evaluator rejects conflicting second retry on non-completed task.
-        ev_task_id = _save_and_submit(env, _valid_13_config(), idempotency_key="f4-retry-lock")
-        ev_claim = _claim(env["db"], ev_task_id)
-        with pytest.raises(TaskConflictError):
-            results_ep.retry_evaluator_case(
-                env["db"],
-                env["user"],
-                env["pid"],
-                ev_task_id,
-                evaluator="ies.evaluator.finance@1.2.0",
-                idempotency_key="retry-while-running",
-            )
-        _ = (MemoryContent, ev_claim, MaterializedSeries, PredictedTarget)
     finally:
         env["db"].close()
         env["engine"].dispose()
@@ -1499,7 +1194,7 @@ def test_codex_r2_rejects_malformed_evaluator_outputs_and_contradictory_solution
             extra_descriptors=(bad_stage,),
             evaluator_handlers={f"test://{bad_ref}": _bad_report_handler},
         )
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             evaluators=[
                 {"evaluator": bad_ref, "parameters": {}},
                 {"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},
@@ -1544,7 +1239,7 @@ def test_p1_02_failed_or_cancelled_retry_preserves_completed_source_and_allows_r
             tmp_path / "stages",
             evaluator_handlers={"pies-plugin/ies.evaluator.finance:1.0.0": _finance_handler},
         )
-        source_id = _save_and_submit(env, _valid_13_config(), idempotency_key="p1-02-src")
+        source_id = _save_and_submit(env, _valid_12_config(), idempotency_key="p1-02-src")
         claim1 = _claim(env["db"], source_id)
         assert _run(env["engine"], claim1, plane) == "completed"
 
@@ -1720,7 +1415,7 @@ def test_p2_02_multiple_evaluators_execute_in_parallel(
             extra_descriptors=tuple(descs),
             evaluator_handlers=handlers,
         )
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             evaluators=[{"evaluator": f"{s.plugin_id}@1.0.0", "parameters": {}} for s in specs]
         )
         t1 = _save_and_submit(env, cfg, idempotency_key="p2-02-seq")
@@ -1777,7 +1472,7 @@ def test_p2_03_evaluator_start_failure_isolated_and_control_signals_propagated(
             return orig_start(spec)
 
         plane.stage_runner.client.start_stage = _fail_one_start  # type: ignore[method-assign]
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             evaluators=[
                 {"evaluator": start_err_ref, "parameters": {}},
                 {"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},
@@ -1957,7 +1652,7 @@ def test_evaluator_retry_preserves_newer_version_latest_result_index(tmp_path: P
         headers = login_headers(env["client"], env["user"])
 
         # Case (a): Retrying current latest task T1 promotes T1's new evidence to is_latest=True.
-        t1_id = _save_and_submit(env, _valid_13_config(), idempotency_key="idx-t1")
+        t1_id = _save_and_submit(env, _valid_12_config(), idempotency_key="idx-t1")
         assert _run(env["engine"], _claim(env["db"], t1_id), plane) == "completed"
         with env["sf"]() as db:
             t1_ev1 = results_store.latest_evidence_for_task(db, t1_id)
@@ -2335,7 +2030,7 @@ def test_concurrent_evaluator_retry_rejected_until_previous_retry_finishes(tmp_p
                 "test://acme.evaluator.report@1.0.0": _report_handler,
             },
         )
-        cfg = _valid_13_config(
+        cfg = _valid_12_config(
             evaluators=[
                 {"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},
                 {"evaluator": report_eval_ref, "parameters": {}},

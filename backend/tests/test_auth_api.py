@@ -435,7 +435,7 @@ def test_admin_users_list_and_permission(client: TestClient, db_session: Session
 def _create_project_for(client: TestClient, headers: dict[str, str], name: str) -> int:
     """以窗口凭证创建项目并返回 project_id(测试造数)。"""
     resp = client.post(
-        "/api/projects", json={"name": name, "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_scenario_mode": "single"},
+        "/api/projects", json={"name": name, "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_operation_years": 1, "baseline_scenario_mode": "single"},
         headers=headers,
     )
     assert resp.status_code == 201, resp.text
@@ -509,12 +509,12 @@ def test_admin_delete_user_cascades_projects(client: TestClient, db_session: Ses
 
     # alice 创建两个项目
     p1 = client.post(
-        "/api/projects", json={"name": "级联删除1", "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_scenario_mode": "single"},
+        "/api/projects", json={"name": "级联删除1", "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_operation_years": 1, "baseline_scenario_mode": "single"},
         headers=alice_headers,
     )
     assert p1.status_code == 201
     p2 = client.post(
-        "/api/projects", json={"name": "级联删除2", "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_scenario_mode": "single"},
+        "/api/projects", json={"name": "级联删除2", "currency": "CNY", "baseline_resolution": "1h", "baseline_start_year": 2026, "baseline_operation_years": 1, "baseline_scenario_mode": "single"},
         headers=alice_headers,
     )
     assert p2.status_code == 201

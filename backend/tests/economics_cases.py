@@ -300,7 +300,7 @@ def signed_spot_price() -> dict[str, Any]:
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "neg_spot", "name": "Negative Spot"},
-        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
+        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single", "operation_years": 1},
         "finance": {"profile_id": "neg-spot", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
             "grid": inline_device(
@@ -426,7 +426,7 @@ def optional_generation(*, unconstrained: bool = False) -> dict[str, Any]:
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "opt_bad", "name": "Optional Unconstrained"},
-            "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
+            "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single", "operation_years": 1},
             "finance": {"profile_id": "opt-a", "ref": {"kind": "object", "object_id": "fin-snap"}},
             "devices": {
                 "bad": inline_device(
@@ -484,7 +484,7 @@ def optional_generation(*, unconstrained: bool = False) -> dict[str, Any]:
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "opt_ok", "name": "Optional Valid"},
-            "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
+            "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single", "operation_years": 1},
             "finance": {"profile_id": "opt-a", "ref": {"kind": "object", "object_id": "fin-snap"}},
             "devices": {
                 "gen": inline_device(
@@ -653,7 +653,7 @@ def tiered_tariff(
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "tiered_case", "name": "Tiered"},
-        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
+        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single", "operation_years": 1},
         "finance": {"profile_id": "tiered", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
             "grid": inline_device(
@@ -793,7 +793,7 @@ def capitalized_overhaul() -> dict[str, Any]:
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "cap_ov", "name": "Capitalized Overhaul"},
-        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
+        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single", "operation_years": 1},
         "finance": {"profile_id": "cap-overhaul", "ref": {"kind": "object", "object_id": "fin-snap"}},
         "devices": {
             "gen": inline_device(
@@ -956,7 +956,7 @@ def year_zero_asset() -> dict[str, Any]:
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "y0_vat", "name": "Year 0 VAT Movement"},
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "grid": inline_device(
                 descriptors,
@@ -1115,7 +1115,7 @@ equations:
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "opt_large_storage", "name": "Optional Large Storage"},
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "grid": inline_device(
                 descriptors,

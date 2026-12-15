@@ -71,7 +71,6 @@ CALC_CONFIG_SAMPLE: dict[str, Any] = {
     "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
-    "predictions": [],
     "evaluators": [],
     "options": {"time_limit_s": 300, "mip_gap": 0.01},
     "outputs": ["solution"],
@@ -129,7 +128,7 @@ def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
         "description": "源项目描述",
         "currency": "CNY",
         "baseline_resolution": "1h",
-        "baseline_start_year": 2026,
+        "baseline_start_year": 2026, "baseline_operation_years": 1,
         "baseline_scenario_mode": "single",
         **kw,
     }
@@ -402,7 +401,7 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     assert body["project"]["project_baseline"] == {
         "resolution": "1h",
         "start_year": 2026,
-        "scenario_mode": "single",
+        "scenario_mode": "single", "operation_years": 1,
     }
     assert body["project"]["current_version_id"] is None
     assert body["my_role"] == "owner"

@@ -79,7 +79,7 @@ def _create_project(client: TestClient, user, name: str = "限流项目") -> int
         "/api/projects",
         json={
             "name": name, "currency": "CNY", "baseline_resolution": "1h",
-            "baseline_start_year": 2026, "baseline_scenario_mode": "single",
+            "baseline_start_year": 2026, "baseline_operation_years": 1, "baseline_scenario_mode": "single",
         },
         headers=_login(client, user),
     )

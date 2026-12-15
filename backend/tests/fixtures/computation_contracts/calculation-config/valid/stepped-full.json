@@ -2,18 +2,6 @@
   "schema": "ies.calculation-config",
   "schema_version": "1.0.0",
   "mode": "planning",
-  "predictions": [
-    {
-      "target": { "instance": "pv1", "interface": "power_out" },
-      "algorithm": "ies.predictor.naive@1.0.0",
-      "parameters": {}
-    },
-    {
-      "target": { "instance": "load1", "interface": "demand_in" },
-      "algorithm": "ies.predictor.naive@1.0.0",
-      "parameters": { "window": 24 }
-    }
-  ],
   "generator": "ies.generator.highs_milp@1.1.0",
   "solver": "ies.solver.highs@1.16.1",
   "algorithm": null,

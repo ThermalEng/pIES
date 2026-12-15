@@ -595,7 +595,7 @@ def test_planning_revision_persists_amount_references_and_rejects_bad_units(cont
                 owner,
                 "Amount input",
                 baseline_resolution="1h",
-                baseline_start_year=2026,
+                baseline_start_year=2026, baseline_operation_years=1,
                 baseline_scenario_mode="single",
             )
             revisions.register_finance_profile(session, profile_payload, owner.id)

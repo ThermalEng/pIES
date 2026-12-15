@@ -103,7 +103,7 @@ def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
     body = {
         "name": name,
         "baseline_resolution": "1h",
-        "baseline_start_year": 2026,
+        "baseline_start_year": 2026, "baseline_operation_years": 1,
         "baseline_scenario_mode": "single",
         **kw,
     }
@@ -150,7 +150,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
             "name": "园区综合能源",
             "currency": "CNY",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=owner_h,
@@ -164,7 +164,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert body["project"]["project_baseline"] == {
         "resolution": "1h",
         "start_year": 2026,
-        "scenario_mode": "single",
+        "scenario_mode": "single", "operation_years": 1,
     }
     assert "fixed_utc_offset_minutes" not in body["project"]
     assert body["my_role"] == "owner"
@@ -269,7 +269,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert vcontent["project_baseline"] == {
         "resolution": "1h",
         "start_year": 2026,
-        "scenario_mode": "single",
+        "scenario_mode": "single", "operation_years": 1,
     }
     assert "fixed_utc_offset_minutes" not in vcontent
     assert vcontent["model"]["devices"][0]["name"] == "热泵1"
@@ -747,7 +747,7 @@ def test_admin_can_create_and_list_own_projects_via_api(
         json={
             "name": "管理员自建项目",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=admin_h,
@@ -792,7 +792,7 @@ def test_admin_can_create_project_via_service(db_session: Session) -> None:
         admin,
         name="管理员服务项目",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     assert project.owner_id == admin.id
@@ -800,14 +800,14 @@ def test_admin_can_create_project_via_service(db_session: Session) -> None:
 
 
 def test_engineer_can_create_project(client: TestClient, db_session: Session) -> None:
-    """普通工程师创建项目行为保持不变(显式携带基线三字段)。"""
+    """普通工程师创建项目行为保持不变(显式携带基线四字段)。"""
     owner = make_user(db_session, "engineer_ok")
     resp = client.post(
         "/api/projects",
         json={
             "name": "工程师项目",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_h(client, owner),

@@ -113,7 +113,7 @@ def test_device_costs_and_tax_categories_reach_stage_input(price_basis: str) -> 
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "device_economics", "name": "Device economics"},
-        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single"},
+        "project_baseline": {"start_year": 2025, "resolution": "1h", "scenario_mode": "single", "operation_years": 1},
         "finance": {
             "profile_id": f"device-economics-{price_basis}",
             "ref": {"kind": "object", "object_id": "fin-snap"},
@@ -392,7 +392,7 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "p_csv_test", "name": "Path CSV & MCC Inherit"},
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "grid": inline_device(
                 descriptors,

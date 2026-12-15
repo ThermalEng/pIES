@@ -349,7 +349,6 @@ def env_setup(
         app.state.bootstrap_context = SimpleNamespace(
             job_runner_client=transport.make_client(),
             session_factory=db_factory,
-            predictor_registry=None,
             generator_registry=None,
             solver_registry=None,
             evaluator_registry=None,
