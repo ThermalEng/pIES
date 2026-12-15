@@ -2,13 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ies.calculation-config/1.0.0",
   "title": "ies.calculation-config 1.0.0 计算配置目标契约",
-  "description": "1.2.0 单向流水线 13 字段 CalculationConfig 契约：包含 mode、predictions、互斥组合（generator+solver 或 algorithm）、并联 evaluators[]、precision、time_limit_seconds、分槽 options、seed（禁止布尔值）和 outputs；移除 convergence，无值字段须显式传 null，未知字段与非有限数值一律拒绝。",
+  "description": "1.10.0 单向流水线 12 字段 CalculationConfig 契约：包含 mode、互斥组合（generator+solver 或 algorithm）、并联 evaluators[]、precision、time_limit_seconds、分槽 options、seed（禁止布尔值）和 outputs；移除 predictions 与 convergence，无值字段须显式传 null，未知字段与非有限数值一律拒绝。",
   "type": "object",
   "required": [
     "schema",
     "schema_version",
     "mode",
-    "predictions",
     "generator",
     "solver",
     "algorithm",
@@ -24,28 +23,6 @@
     "schema": { "const": "ies.calculation-config" },
     "schema_version": { "const": "1.0.0" },
     "mode": { "type": "string", "minLength": 1 },
-    "predictions": {
-      "type": "array",
-      "description": "单趟前置预测列表，可空列表，不接受 null；target 不得重复。",
-      "items": {
-        "type": "object",
-        "required": ["target", "algorithm", "parameters"],
-        "additionalProperties": false,
-        "properties": {
-          "target": {
-            "type": "object",
-            "required": ["instance", "interface"],
-            "additionalProperties": false,
-            "properties": {
-              "instance": { "type": "string", "minLength": 1 },
-              "interface": { "type": "string", "minLength": 1 }
-            }
-          },
-          "algorithm": { "$ref": "#/$defs/provider_ref" },
-          "parameters": { "type": "object" }
-        }
-      }
-    },
     "generator": {
       "oneOf": [
         { "$ref": "#/$defs/provider_ref" },

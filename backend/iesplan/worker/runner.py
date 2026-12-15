@@ -96,32 +96,6 @@ def _raise_for_receipt_status(receipt: Any) -> None:
         )
 
 
-def _predict_round(
-    ctx: RunContext, plane: Any, snapshot: Any,
-) -> tuple[tuple, tuple]:
-    """复用已保存预测，否则经容器单趟预测阶段执行并在清理前保存检查点。"""
-    saved = worker_app.run_worker_transaction(
-        ctx.session_factory, worker_app.load_prediction_checkpoint,
-        ctx.claim, 1,
-    )
-    if saved is not None:
-        ctx.prediction_artifacts[1] = saved[2]
-        return saved[:2]
-    series, predicted, artifacts = worker_app.predict_round_stage(
-        plane=plane,
-        task_project_id=ctx.task.project_id,
-        snapshot=snapshot,
-        claim=ctx.claim,
-        number=1,
-        session_factory=ctx.session_factory,
-        save_checkpoint=worker_app.save_prediction_checkpoint,
-        stop=_stop_probe(ctx),
-        on_stage_resources=ctx.update_stage_resources,
-    )
-    ctx.prediction_artifacts[1] = artifacts
-    return series, predicted
-
-
 def _solve_round(
     ctx: RunContext, plane: Any, snapshot: Any, artifact: Any, models: Any,
     materialized: Any, finance: Any, config: Any, evaluation: Any, attempt: Any,
@@ -205,13 +179,6 @@ def _solve_round(
     return bundle, receipt, collected, restored, outcome, sealed
 
 
-def _predicted_series_csv(item: Any) -> bytes:
-    """预测序列确定性 CSV 字节（证据封存用）。"""
-    lines = [f"step,{item.interface}"]
-    lines += [f"{index},{value!r}" for index, value in enumerate(item.values)]
-    return ("\n".join(lines) + "\n").encode("utf-8")
-
-
 def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> tuple[dict, dict | None]:
     """Single-evaluator retry reusing frozen CalcSnapshot and sealed ``ies.engineering-solution@1.0.0``."""
     task = ctx.task
@@ -229,15 +196,7 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
     )
     source_task_id = int(retry_req["source_task_id"])
     ctx.evidence_target_task_id = source_task_id
-    predicted_series: tuple = ()
-    if config.predictions:
-        saved_pred = worker_app.run_worker_transaction(
-            ctx.session_factory, worker_app.load_prediction_checkpoint_for_task,
-            source_task_id, 1,
-        )
-        if saved_pred is not None:
-            predicted_series = saved_pred[0]
-    completed = worker_app.complete_materialized(materialized, predicted_series)
+    completed = worker_app.complete_materialized(materialized)
     attempt = worker_app.build_attempt_context(task, ctx.claim, snapshot)
     base_evidence_id = int(retry_req["base_evidence_id"])
     base_payload = worker_app.run_worker_transaction(
@@ -343,11 +302,7 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
     )
     ctx.checkpoint("materialize")
     ctx.progress(10.0, "materialize", None)
-    predicted: tuple = ()
-    predicted_series: tuple = ()
-    if config.predictions:
-        predicted_series, predicted = _predict_round(ctx, plane, snapshot)
-    completed = worker_app.complete_materialized(materialized, predicted_series)
+    completed = worker_app.complete_materialized(materialized)
     attempt = worker_app.build_attempt_context(task, ctx.claim, snapshot)
 
     if config.algorithm is not None:
@@ -454,28 +409,6 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
         "evaluator_results": evaluator_results,
         "evaluation_reports": evaluation_reports,
     }
-    if predicted:
-        prediction_files = {}
-        receipts = []
-        for item in predicted:
-            artifact_path = f"prediction/{item.device}/{item.interface}/training_artifact.json"
-            ctx.sealed_output_files.setdefault("prediction_files", {})[artifact_path] = (
-                ctx.prediction_artifacts[1][f"{item.device}/{item.interface}"])
-            series_path = f"prediction/{item.device}/{item.interface}/series.csv"
-            prediction_files[series_path] = (_predicted_series_csv(item), "text/csv")
-            entry = dict(item.receipt)
-            entry["artifact_path"] = artifact_path
-            entry["series_path"] = series_path
-            entry["training_artifact"] = None
-            receipts.append(entry)
-        output_files["prediction_files"] = prediction_files
-        payload["prediction"] = {
-            "predict_target_count": len(predicted),
-            "prediction_rounds": 1,
-            "solve_rounds": 1,
-            "phase2_solve_rounds": 0,
-            "receipts": receipts,
-        }
     del bundle, _collected, materialized, completed, models, artifact
     if restored.get("hourly_ref") is not None and restored.get("hourly_meta") is not None:
         payload["hourly_refs"] = [
@@ -510,6 +443,57 @@ def dispatch(
 # ---------------------------------------------------------------------------
 # 一次尝试的完整执行闭环
 # ---------------------------------------------------------------------------
+
+
+def _execute_dataset_regeneration(ctx: RunContext) -> str:
+    """按 DAG 拓扑序执行项目全部数据生成器并在最终单事务中原子发布。"""
+    plane = ctx.compute
+    if plane is None:
+        raise worker_app.ComputationUnavailableError(
+            "计算执行面未装配，数据集重新生成任务不可执行",
+            reason="compute-plane-missing",
+        )
+    task = ctx.task
+    plan = worker_app.run_worker_transaction(
+        ctx.session_factory,
+        lambda db: worker_app.load_regeneration_plan(db, task.project_id, plane=plane),
+    )
+    total = len(plan.topo_ids)
+    staged: dict[int, Any] = {}
+    attempt_key = f"task-{task.id}-attempt-{ctx.claim.attempt_id}"
+    for idx, ds_id in enumerate(plan.topo_ids):
+        ctx.checkpoint(f"data_generator:{ds_id}")
+        node = plan.nodes[ds_id]
+        pct = round((idx / max(total, 1)) * 90.0, 2)
+        ctx.progress(
+            pct,
+            "data_generator",
+            {"dataset_id": ds_id, "plugin_ref": node.plugin_ref, "index": idx + 1, "total": total},
+        )
+        staged[ds_id] = worker_app.run_dataset_regeneration_node(
+            plane,
+            plan,
+            node,
+            staged_so_far=staged,
+            attempt_id=attempt_key,
+            session_factory=ctx.session_factory,
+            stop=_stop_probe(ctx),
+            on_stage_resources=ctx.update_stage_resources,
+        )
+    ctx.checkpoint("publish")
+    ctx.progress(95.0, "publish", {"dataset_count": total})
+    worker_app.run_worker_transaction(
+        ctx.session_factory,
+        lambda db: worker_app.commit_regeneration_batch(
+            db,
+            ctx.claim,
+            project_id=task.project_id,
+            actor_id=task.requested_by,
+            topo_ids=plan.topo_ids,
+            staged=staged,
+        ),
+    )
+    return "completed"
 
 
 def run_task(
@@ -566,6 +550,8 @@ def run_task(
     try:
         ctx.checkpoint("start")
         ctx.progress(0, "start")
+        if task.type == "dataset_regeneration":
+            return _execute_dataset_regeneration(ctx)
         payload, output_files = dispatch(ctx)
         ctx.checkpoint("submit")
         outcome = payload.get("outcome")

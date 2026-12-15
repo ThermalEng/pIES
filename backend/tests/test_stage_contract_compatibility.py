@@ -14,7 +14,6 @@ from iesplan.computation.contracts import (
     ENGINEERING_SOLUTION_CONTRACT,
     EVALUATION_REPORT_CONTRACT,
     FINANCIAL_EVALUATION_CONTRACT,
-    PREDICTION_OUTPUT_CONTRACT,
     PRIMAL_SOLUTION_CONTRACT,
     SOLVER_BUNDLE_MPS_CONTRACT,
     STAGE_INPUT_CONTRACT,
@@ -42,21 +41,6 @@ def _empty_object_schema() -> dict[str, Any]:
 
 
 def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
-    predictor = StagePluginSpec.from_manifest(
-        {
-            "plugin_id": "ies.predictor.naive",
-            "version": "1.0.0",
-            "kind": "predictor",
-            "consumes": [STAGE_INPUT_CONTRACT],
-            "produces": [PREDICTION_OUTPUT_CONTRACT],
-            "parameters_schema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {"window": {"type": "integer", "minimum": 1}},
-            },
-        }
-    )
     generator = StagePluginSpec.from_manifest(
         {
             "plugin_id": "ies.generator.highs_milp",
@@ -142,7 +126,7 @@ def _stepped_plugin_catalog() -> dict[str, StagePluginSpec]:
     )
     return {
         spec.ref: spec
-        for spec in (predictor, generator, solver, finance_eval, carbon_eval, algorithm)
+        for spec in (generator, solver, finance_eval, carbon_eval, algorithm)
     }
 
 
@@ -226,22 +210,6 @@ def test_stage_compatibility_consumes_produces_and_slotted_parameters() -> None:
     with pytest.raises(ValueError, match="evaluators/0/parameters"):
         validate_stage_compatibility(bad_eval_param, catalog)
 
-    # Invalid prediction parameter in predictions[].parameters
-    bad_pred_param = validate_calculation_config(
-        {
-            **stepped_raw,
-            "predictions": [
-                {
-                    "target": {"instance": "pv1", "interface": "power_out"},
-                    "algorithm": "ies.predictor.naive@1.0.0",
-                    "parameters": {"window": 0},
-                }
-            ],
-        }
-    )
-    with pytest.raises(ValueError, match="predictions/0/parameters"):
-        validate_stage_compatibility(bad_pred_param, catalog)
-
     # Companion constraint mismatch
     companion_gen = StagePluginSpec(
         plugin_id="ies.generator.highs_milp",
@@ -269,19 +237,8 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
     stepped_minimal = validate_calculation_config(_load_json(CC_VALID / "stepped-minimal.json"))
     unified_minimal = validate_calculation_config(_load_json(UNIFIED))
 
-    # Empty consumes must NOT bypass stage-input contract check for predictor / generator / algorithm.
+    # Empty consumes must NOT bypass stage-input contract check for generator / algorithm.
     for role_ref, kwargs in (
-        (
-            "ies.predictor.naive@1.0.0",
-            {
-                "plugin_id": "ies.predictor.naive",
-                "version": "1.0.0",
-                "kind": "predictor",
-                "consumes": (),
-                "produces": (PREDICTION_OUTPUT_CONTRACT,),
-                "parameters_schema": _empty_object_schema(),
-            },
-        ),
         (
             "ies.generator.highs_milp@1.1.0",
             {
@@ -317,19 +274,7 @@ def test_stage_compatibility_rejects_missing_capabilities_and_unsupported_contra
             validate_stage_compatibility(cfg, {**catalog, role_ref: bad_spec})
         assert exc_info.value.reason == "incompatible-contracts"
 
-    # Unsupported predictor / generator / evaluator produces contracts must be rejected.
-    bad_pred_out = StagePluginSpec(
-        plugin_id="ies.predictor.naive",
-        version="1.0.0",
-        kind="predictor",
-        consumes=(STAGE_INPUT_CONTRACT,),
-        produces=("acme.unreadable@1.0.0",),
-        parameters_schema=_empty_object_schema(),
-    )
-    with pytest.raises(ComputationUnavailableError) as exc_info:
-        validate_stage_compatibility(stepped_full, {**catalog, bad_pred_out.ref: bad_pred_out})
-    assert exc_info.value.reason == "incompatible-contracts"
-
+    # Unsupported generator / evaluator produces contracts must be rejected.
     bad_eval_out = StagePluginSpec(
         plugin_id="ies.evaluator.finance",
         version="1.0.0",

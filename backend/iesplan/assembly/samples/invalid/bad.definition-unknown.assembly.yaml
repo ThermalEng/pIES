@@ -8,6 +8,7 @@ project_baseline:
   resolution: 1h
   scenario_mode: single
   start_year: 2026
+  operation_years: 1
 devices:
   hp1:
     asset_origin: new

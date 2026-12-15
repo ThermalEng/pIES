@@ -155,7 +155,7 @@ def test_p1_1_mcp_update_project_draft_schema_and_command_location(db: Session) 
         user,
         name="cmd_proj",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     with pytest.raises(AppError) as exc:
@@ -180,7 +180,7 @@ def test_p1_2_validate_project_catches_outputs_and_port_direction(db: Session) -
         user,
         name="val_proj",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     # 先通过正常命令写入两台设备与一条反向连接（electric_load.electricity_in 为 in，不得作为 from_port）
@@ -237,7 +237,7 @@ def test_p1_3_create_dataset_preserves_caller_created_by(db: Session) -> None:
         engineer,
         name="ds_proj",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     ds = datasets_lifecycle.create_dataset_case(
@@ -249,7 +249,7 @@ def test_p1_3_create_dataset_preserves_caller_created_by(db: Session) -> None:
 def test_p2_5_baseline_start_year_rejects_zero_and_out_of_range(
     client: TestClient, db: Session
 ) -> None:
-    """P2-5: baseline_start_year=0 或超出 [1, 9999] 在创建项目边界被明确拒绝。"""
+    """P2-5: baseline_start_year=0, baseline_operation_years=1 或超出 [1, 9999] 在创建项目边界被明确拒绝。"""
     user = make_user(db, "year_user")
     headers = login_headers(client, user)
     resp_zero = client.post(
@@ -257,7 +257,7 @@ def test_p2_5_baseline_start_year_rejects_zero_and_out_of_range(
         json={
             "name": "bad_year_0",
             "baseline_resolution": "1h",
-            "baseline_start_year": 0,
+            "baseline_start_year": 0, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=headers,
@@ -281,7 +281,7 @@ def test_p2_5_baseline_start_year_rejects_zero_and_out_of_range(
         json={
             "name": "good_year_2026",
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=headers,
@@ -313,7 +313,7 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
         user,
         name="bus_proj",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     # 1) out -> out 汇合连接（pv1.electricity_out -> pv2.electricity_out）应被放行，不触发 ASM-EDGE-001/002
@@ -408,7 +408,7 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     user = make_user(db, username="f02_eng", role="engineer")
     proj = projects_lifecycle.create_project(
         db, user, name="pure-constant-proj", currency="CNY",
-        baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
+        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
     )
     projects_lifecycle.update_draft(
         db,
@@ -451,7 +451,7 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     # 若设备缺少预定义接口声明，预检明确报 VALID-DATA-001 定位至该设备接口
     proj2 = projects_lifecycle.create_project(
         db, user, name="missing-predefined-proj", currency="CNY",
-        baseline_resolution="1h", baseline_start_year=2026, baseline_scenario_mode="single",
+        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
     )
     projects_lifecycle.update_draft(
         db,
@@ -501,7 +501,7 @@ def test_admin_can_import_project_package(db: Session) -> None:
         engineer,
         name="待导入样例工程",
         baseline_resolution="1h",
-        baseline_start_year=2026,
+        baseline_start_year=2026, baseline_operation_years=1,
         baseline_scenario_mode="single",
     )
     exported = packages_uc.export_package(db, engineer, src.id)

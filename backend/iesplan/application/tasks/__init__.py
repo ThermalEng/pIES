@@ -6,6 +6,7 @@
 
 from iesplan.application.tasks.maintenance import (
     clear_task_cancel,
+    count_inflight_artifact_refs,
     enqueue_task,
     get_diagnostics,
     queue_status,
@@ -31,6 +32,7 @@ from iesplan.application.tasks.views import (
 __all__ = [
     "cancel_task",
     "clear_task_cancel",
+    "count_inflight_artifact_refs",
     "cancel_user_task",
     "enqueue_task",
     "ensure_task_belongs",

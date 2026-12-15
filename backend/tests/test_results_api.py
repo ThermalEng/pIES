@@ -189,7 +189,7 @@ def _prepare_project(client: TestClient, db: Session, user, name: str = "结果�
         json={
             "name": name,
             "baseline_resolution": "1h",
-            "baseline_start_year": 2026,
+            "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
         },
         headers=_h(client, user),
@@ -212,12 +212,11 @@ def _prepare_project(client: TestClient, db: Session, user, name: str = "结果�
     return pid
 
 
-#: 计算配置正文(13 字段 1.2.0 单一契约形态)。
+#: 计算配置正文(12 字段 1.2.0 单一契约形态)。
 _CONFIG_BODY: dict[str, Any] = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "predictions": [],
     "generator": "ies.generator.highs_milp@1.3.1",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,

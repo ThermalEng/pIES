@@ -136,7 +136,7 @@ def _export_content() -> dict:
         "project_baseline": {
             "resolution": "1h",
             "start_year": 2026,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 1,
         },
     }
 

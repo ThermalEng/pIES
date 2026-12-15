@@ -414,7 +414,7 @@ def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
     from iesplan.core.jsonutil import jsonable
 
     owner = make_user(db, "owner_eval_snap")
-    pid = _prepare_project(client, db, owner, name="评价快照项目")
+    pid = _prepare_project(client, db, owner, name="评价快照项目", operation_years=2)
     rev = _save_config(client, pid, owner)
 
     def _submit_eval(payload, key):
@@ -498,7 +498,7 @@ def test_submit_retired_maintenance_expenses_blocked_015(  # noqa: F811
     from test_task_config_revision import _prepare_project, _save_config
 
     owner = make_user(db, "owner_eval_retired")
-    pid = _prepare_project(client, db, owner, name="退役维护清单项目")
+    pid = _prepare_project(client, db, owner, name="退役维护清单项目", operation_years=2)
     rev = _save_config(client, pid, owner)
     payload = _k1n2()
     payload["maintenance_expenses"] = [{"year": 3, "amount": "1000.00", "currency": "CNY"}]
@@ -527,3 +527,17 @@ def test_snapshot_reuse_identity_includes_confirmer() -> None:
     assert _evaluation_identity(other_user) != _evaluation_identity(base)
     assert _evaluation_identity(other_period) != _evaluation_identity(base)
     assert _evaluation_identity(other_pay) != _evaluation_identity(base)
+
+
+def test_submit_operation_years_must_match_project(client, db):
+    from auth_helpers import make_user
+    from test_task_config_revision import _prepare_project, _save_config
+
+    owner = make_user(db, "owner_horizon")
+    pid = _prepare_project(client, db, owner, operation_years=1)
+    rev = _save_config(client, pid, owner)
+    response = _post(client, pid, owner, {"config_revision": rev}, "years", evaluation=_k1n2())
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "TASK-REQ-015"
+    assert error["params"]["baseline_operation_years"] == 1

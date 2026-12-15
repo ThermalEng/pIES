@@ -31,7 +31,7 @@ from iesplan.devices.contracts2 import DeviceModelDocument
 SCHEMA_ID = "ies.device-data"
 SCHEMA_VERSION = public_format.BUNDLED_CSV_SCHEMAS[SCHEMA_ID]
 STEP_COL = "step"
-SOURCE_MODES = ("constant", "data_repeat", "data_full", "data_predict")
+SOURCE_MODES = ("constant", "data_repeat", "data_full", "data_raw")
 RESOLUTION_VALUES = tuple(RESOLUTIONS)
 MAX_ROWS_PER_DIAG = 5
 
@@ -47,13 +47,14 @@ _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 _COL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
-def repeat_cycle_lengths(resolution: str, *, start_year: int) -> tuple[int, int, int]:
-    """data_repeat 完整日/周/年点数。"""
-    from iesplan.core.contracts import is_leap_year
-
+def repeat_cycle_lengths(
+    resolution: str, *, start_year: int | None = None
+) -> tuple[int, int, int]:
+    """data_repeat 完整日/周/年固定周期点数（固定 1 日 / 7 日 / 365 日，不做闰年特殊分支）。"""
+    _ = start_year
     yearly, _, _ = RESOLUTIONS[resolution]
     day = yearly // 365
-    return day, day * 7, yearly + (day if is_leap_year(start_year) else 0)
+    return day, day * 7, yearly
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,7 @@ class DeviceData2Meta:
     schema_id: str = SCHEMA_ID
     schema_version: str = SCHEMA_VERSION
     dataset_id: str = ""
-    source_mode: str = "data_predict"
+    source_mode: str = "data_raw"
     resolution: str = "1h"
     point_count: int | None = None
     prepared: bool = False
@@ -425,23 +426,36 @@ def _parse_number(value: str) -> float | None:
 
 
 def check_device_data_row_count(
-    meta: DeviceData2Meta, row_count: int, *, baseline_start_year: int | None = None,
+    meta: DeviceData2Meta,
+    row_count: int,
+    *,
+    baseline_start_year: int | None = None,
+    expected_horizon: int | None = None,
 ) -> Diagnostic | None:
-    """Check a parsed file's declared point count or complete repeat cycle."""
+    """Check a parsed file's declared point count, complete repeat cycle, or full horizon."""
+    _ = baseline_start_year
     if meta.prepared:
         if meta.point_count is not None and row_count != meta.point_count:
             return _diag(
                 "DATA-STEP-004", {"expected": meta.point_count, "actual": row_count}, field_name=STEP_COL,
             )
-    elif meta.source_mode == "data_repeat":
-        years = (baseline_start_year,) if baseline_start_year is not None else (2001, 2004)
-        day, week, _ = repeat_cycle_lengths(meta.resolution, start_year=years[0])
-        year_lengths = sorted({repeat_cycle_lengths(meta.resolution, start_year=y)[2] for y in years})
-        if row_count not in (day, week, *year_lengths):
+    if meta.source_mode == "data_repeat":
+        day, week, year_365 = repeat_cycle_lengths(meta.resolution)
+        if row_count not in (day, week, year_365):
             return _diag(
                 "DATA-STEP-006",
-                {"expected": f"完整日 {day} / 完整周 {week} / 完整年 {year_lengths}",
-                 "actual": row_count, "resolution": meta.resolution},
+                {
+                    "expected": f"完整日 {day} / 完整周 {week} / 完整年 {year_365}",
+                    "actual": row_count,
+                    "resolution": meta.resolution,
+                },
+                field_name=STEP_COL,
+            )
+    elif meta.source_mode == "data_full" and expected_horizon is not None:
+        if row_count != expected_horizon:
+            return _diag(
+                "DATA-STEP-004",
+                {"expected": expected_horizon, "actual": row_count},
                 field_name=STEP_COL,
             )
     return None
@@ -472,6 +486,7 @@ def canonicalize_device_data_v2(
     expected_interfaces: list[str] | None = None,
     baseline_resolution: str | None = None,
     baseline_start_year: int | None = None,
+    baseline_operation_years: int | None = None,
     column_bindings: Mapping[str, str | None] | None = None,
 ) -> DeviceData2Result:
     """解析、校验并规范化无 device_id 设备数据 CSV。
@@ -617,7 +632,25 @@ def canonicalize_device_data_v2(
                     "DATA-STEP-003", {"expected": "0..point_count-1",
                                       "actual_start": steps[0], "actual_end": steps[-1]}, field_name=STEP_COL,
                 ))
-        count_diag = check_device_data_row_count(meta, len(steps), baseline_start_year=baseline_start_year)
+        expected_horizon: int | None = None
+        if (
+            not meta.prepared
+            and meta.source_mode == "data_full"
+            and baseline_start_year is not None
+            and baseline_operation_years is not None
+            and meta.resolution in RESOLUTIONS
+        ):
+            from iesplan.core.contracts.baseline import horizon_point_count
+
+            expected_horizon = horizon_point_count(
+                meta.resolution, baseline_start_year, baseline_operation_years
+            )
+        count_diag = check_device_data_row_count(
+            meta,
+            len(steps),
+            baseline_start_year=baseline_start_year,
+            expected_horizon=expected_horizon,
+        )
         if count_diag is not None:
             diags.append(count_diag)
         if expected_rows is not None and len(steps) != expected_rows:

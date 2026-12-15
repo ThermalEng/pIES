@@ -63,7 +63,7 @@ def _new_session(engine: Engine) -> Session:
 
 BASELINE = {
     "baseline_resolution": "1h",
-    "baseline_start_year": 2026,
+    "baseline_start_year": 2026, "baseline_operation_years": 1,
     "baseline_scenario_mode": "single",
 }
 
@@ -214,8 +214,10 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
 
     # 2) 上传真实价格序列并在 grid 直接引用后，无需任何手动 dataset_bindings 即可通过全部数据预检
     ds = dataset_uc.create_dataset_case(db_session, owner, project_id=proj.id, name="分时电价")
-    ver = dataset_uc.create_sample_case(
-        db_session, owner, project_id=proj.id, dataset_id=ds.id, resolution="1h", kind="price"
+    from test_price_series_csv import _hourly_rows, _price_bytes
+    ver = dataset_uc.upload_dataset_version_case(
+        db_session, owner, project_id=proj.id, dataset_id=ds.id, resolution="1h",
+        data=_price_bytes(_hourly_rows(["0.5", "0.7"], 24)), meta={}
     )
     real_oid = (ver.quality_report or {})["price_object_id"]
     projects_uc.update_draft(

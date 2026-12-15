@@ -74,7 +74,7 @@
             "properties": {
               "id": { "$ref": "#/$defs/artifact_id" },
               "kind": {
-                "enum": ["predictor", "generator", "solver", "evaluator", "algorithm"]
+                "enum": ["data_generator", "generator", "solver", "evaluator", "algorithm"]
               },
               "version": { "$ref": "#/$defs/semver" },
               "name": { "$ref": "#/$defs/localized_name" },

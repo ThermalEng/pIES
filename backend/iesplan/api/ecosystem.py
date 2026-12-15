@@ -58,7 +58,7 @@ class ArtifactPreferencesRequest(BaseModel):
 class MarketInstallRequest(BaseModel):
     artifact_id: str = Field(min_length=1, description="市场制品稳定 ID")
     kind: str = Field(
-        description="制品类型：device_model | predictor | generator | solver | evaluator | algorithm"
+        description="制品类型：device_model | data_generator | generator | solver | evaluator | algorithm"
     )
     version_or_revision: str | int | None = Field(default=None, description="可选版本或修订号")
 
@@ -88,14 +88,12 @@ def _stage_registries(request: Request) -> dict[str, Any]:
     bootstrap = getattr(request.app.state, "bootstrap_context", None)
     if bootstrap is None:
         return {
-            "predictor_registry": None,
             "generator_registry": None,
             "solver_registry": None,
             "evaluator_registry": None,
             "algorithm_registry": None,
         }
     return {
-        "predictor_registry": getattr(bootstrap, "predictor_registry", None),
         "generator_registry": getattr(bootstrap, "generator_registry", None),
         "solver_registry": getattr(bootstrap, "solver_registry", None),
         "evaluator_registry": getattr(bootstrap, "evaluator_registry", None),

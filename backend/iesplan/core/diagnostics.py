@@ -155,6 +155,8 @@ NEW_DIAG_CODES: dict[str, str] = {
     "DATA-TIME-006": "时间戳形态与声明 timestamp_mode 不匹配: {value}"
     "(期望模式 {timestamp_mode}, 实际形态 {form})",
     "DATA-ARR-001": "数组长度与时间轴长度不一致",
+    "DATA-DAG-001": "数据集生成器配方依赖图中存在自环或循环依赖: {cycle}",
+    "DATA-DAG-002": "数据集被下游数据生成器配方引用，禁止删除: {dependents}",
     # ies.price-series 1.0.0 价格文件契约: 头/元数据/列/step/数值诊断
     "PRICE-CSV-001": "价格文件无法按 UTF-8 解码: {detail}",
     "PRICE-CSV-002": "ies.price-series schema 标识或版本无法识别: {schema} {schema_version}",
@@ -337,6 +339,8 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
             "DATA-TIME-005": "time_convert_failed",
             "DATA-TIME-006": "time_form_mode_mismatch",
             "DATA-ARR-001": "array_length_mismatch",
+            "DATA-DAG-001": "dag_cycle_detected",
+            "DATA-DAG-002": "dag_delete_blocked",
             "PRICE-CSV-001": "price_csv_undecodable",
             "PRICE-CSV-002": "price_csv_schema_unknown",
             "PRICE-CSV-003": "price_csv_meta_invalid",
@@ -450,6 +454,8 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
             "DATA-TIME-005",
             "DATA-TIME-006",
             "DATA-ARR-001",
+            "DATA-DAG-001",
+            "DATA-DAG-002",
         )
     },
     "PROJ-MDL-004": "ies.fix.proj.model_identity",

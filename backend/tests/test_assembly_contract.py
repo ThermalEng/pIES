@@ -148,14 +148,13 @@ class TestSchemaFile:
             "predefined_interfaces"
         ]["additionalProperties"]
         branches = entry["oneOf"]
-        assert len(branches) == 4
+        assert len(branches) == 3
         assert all(b["additionalProperties"] is False for b in branches)
         by_mode = {b["properties"]["mode"]["const"]: b for b in branches}
-        assert set(by_mode) == {"constant", "data_repeat", "data_full", "data_predict"}
+        assert set(by_mode) == {"constant", "data_repeat", "data_full"}
         assert set(by_mode["constant"]["required"]) == {"mode", "value"}
         assert set(by_mode["data_repeat"]["required"]) == {"mode", "path"}
         assert set(by_mode["data_full"]["required"]) == {"mode", "path"}
-        assert set(by_mode["data_predict"]["required"]) == {"mode", "path", "target_type"}
 
     def test_schema_device_economics_closed_defs(self):
         schema = json.loads((ASSEMBLY_DIR / ASSEMBLY_SCHEMA_PATH).read_text(encoding="utf-8"))
@@ -213,7 +212,7 @@ class TestSchemaFile:
         schema = json.loads((ASSEMBLY_DIR / ASSEMBLY_SCHEMA_PATH).read_text(encoding="utf-8"))
         baseline = schema["properties"]["project_baseline"]
         assert baseline["additionalProperties"] is False
-        assert set(baseline["required"]) == {"resolution", "start_year", "scenario_mode"}
+        assert set(baseline["required"]) == {"resolution", "start_year", "operation_years", "scenario_mode"}
         assert set(baseline["properties"]["resolution"]["enum"]) == {"15min", "30min", "1h"}
         assert baseline["properties"]["start_year"]["type"] == "integer"
         assert baseline["properties"]["scenario_mode"]["const"] == "single"
@@ -292,12 +291,13 @@ class TestSchemaParserAgreement:
         _agree(doc)
         doc = _campus_tree()
         heat = doc["devices"]["heat_load"]["predefined_interfaces"]["heat_demand"]
-        heat["target_type"] = "heat_demand"
-        heat["mode"] = "data_predict"
+        heat["mode"] = "data_full"
         _agree(doc)
 
     def test_predefined_modes_invalid_rejected_by_both(self):
         cases = [
+            {"mode": "data_raw", "path": "data/x.data.csv"},
+            {"mode": "data_predict", "path": "data/x.data.csv", "target_type": "load"},
             {"mode": "constant", "value": 1.0, "path": "data/x.data.csv"},
             {"mode": "data_repeat"},
             {"mode": "data_repeat", "path": "data/x.data.csv", "target_type": "t"},
@@ -434,7 +434,7 @@ class TestSamples:
         assert doc["project_baseline"] == {
             "resolution": "1h",
             "start_year": 2026,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 1,
         }
         assert "resources" not in doc
         assert set(doc["devices"]) == {"grid", "pv1", "bat1", "hp1", "elec_load", "heat_load"}
@@ -886,6 +886,7 @@ class TestFinanceGates:
         from device_testkit import validate_assembly_doc
 
         doc = _campus_tree()
+        doc["project_baseline"]["operation_years"] = 5
         doc["devices"]["bat1"]["economics"]["maintenance"].append(
             {
                 "id": "overhaul",
@@ -1031,7 +1032,8 @@ class TestTariffGates:
         assert doc is None
         assert any(d.code == "ASM-SYN-005" for d in diags)
 
-    def test_time_series_price_passes_and_point_count_not_checked_at_assembly(self):
+    def test_time_series_price_checks_point_count_at_assembly(self):
+        from copy import deepcopy
         from device_testkit import validate_assembly_doc
 
         doc = _campus_tree()
@@ -1041,6 +1043,9 @@ class TestTariffGates:
             "ref": "a" * 64,
             "series_meta": {"resolution": "1h", "point_count": 8759, "unit": "CNY/kWh"},
         }
+        result = validate_assembly_doc(deepcopy(doc), package_dir=SAMPLES_DIR)
+        assert result.artifact is None and any(d.code == "ASM-TAR-001" for d in result.diagnostics)
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["series_meta"]["point_count"] = 8760
         result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
         assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
 
@@ -1267,7 +1272,7 @@ class TestCanonicalization:
 
     def test_baseline_in_canonical_text(self):
         text = _validated_text()
-        assert '"project_baseline":{"resolution":"1h","scenario_mode":"single","start_year":2026}' in text
+        assert '"project_baseline":{"operation_years":1,"resolution":"1h","scenario_mode":"single","start_year":2026}' in text
         assert "time_axis" not in text
         assert "calculation" not in text
         assert "resources" not in text
@@ -1344,7 +1349,7 @@ class TestArtifact:
         assert receipt["dependencies"]["baseline"] == {
             "resolution": "1h",
             "start_year": 2026,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 1,
         }
         assert set(receipt["dependencies"]["equations"]) == {"contract", "ast"}
         # header-only

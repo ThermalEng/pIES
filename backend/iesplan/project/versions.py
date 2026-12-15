@@ -71,6 +71,7 @@ def project_to_dict(project: ProjectRecord) -> dict:
         "project_baseline": {
             "resolution": project.baseline_resolution,
             "start_year": project.baseline_start_year,
+            "operation_years": project.baseline_operation_years,
             "scenario_mode": project.baseline_scenario_mode,
         },
         "schema_version": project.schema_version,
@@ -113,6 +114,7 @@ def version_to_dict(version: ProjectVersionRecord) -> dict:
         "project_baseline": {
             "resolution": version.baseline_resolution,
             "start_year": version.baseline_start_year,
+            "operation_years": version.baseline_operation_years,
             "scenario_mode": version.baseline_scenario_mode,
         },
         "currency": version.currency,
@@ -127,6 +129,7 @@ def build_version_content(
     currency: str,
     baseline_resolution: str,
     baseline_start_year: int,
+    baseline_operation_years: int,
     scenario_mode: str,
     effective_profile_id: str | None = None,
     overrides_revision: int | None = None,
@@ -161,6 +164,7 @@ def build_version_content(
     version_content["project_baseline"] = {
         "resolution": baseline_resolution,
         "start_year": baseline_start_year,
+        "operation_years": baseline_operation_years,
         "scenario_mode": scenario_mode,
     }
     if (

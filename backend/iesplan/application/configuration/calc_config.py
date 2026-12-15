@@ -10,7 +10,7 @@ from iesplan import configuration as configuration_domain
 from iesplan import project as project_domain
 from iesplan.application.ecosystem import augment_stage_registries_for_user
 from iesplan.application.projects import ensure_access
-from iesplan.computation import CalculationConfig, validate_calculation_config
+from iesplan.computation import validate_calculation_config
 from iesplan.computation.config import build_stage_plugin_map
 from iesplan.computation.contracts.compatibility import validate_stage_compatibility
 from iesplan.computation.errors import ComputationUnavailableError
@@ -21,44 +21,6 @@ __all__ = [
     "get_calculation_config_case",
     "save_calculation_config_case",
 ]
-
-
-def _check_predictor_parameters(
-    validated: CalculationConfig,
-    predictor_registry: Any | None,
-    project_id: int,
-) -> None:
-    """逐预测条目解析精确引用并调用算法自身的参数规则（保存输入边界唯一位置）。"""
-    entries = tuple(validated.predictions or ())
-    if not entries:
-        return
-    if predictor_registry is None:
-        raise AppError(
-            "预测算法目录未装配，含预测目标的计算配置不可保存",
-            params={"project_id": project_id},
-            location={
-                "object_type": "calculation_config",
-                "object_id": project_id,
-                "field": "predictions",
-            },
-        )
-    for entry in entries:
-        target = entry["target"]
-        try:
-            predictor = predictor_registry.get(str(entry["algorithm"]))
-        except ComputationUnavailableError as exc:
-            raise ValueError(
-                "预测算法未注册，参数规则无法确认 "
-                f"(algorithm={entry['algorithm']!r}, "
-                f"target={target['instance']!r}x{target['interface']!r})"
-            ) from exc
-        try:
-            predictor.validate_parameters(dict(entry.get("parameters") or {}))
-        except (ValueError, TypeError) as exc:
-            raise ValueError(
-                "预测算法参数不满足该算法输入规则 "
-                f"(algorithm={entry['algorithm']!r}): {exc}"
-            ) from exc
 
 
 def _config_validation_error(
@@ -102,14 +64,10 @@ def _map_unavailable_field(exc: ComputationUnavailableError, *, ref_field: str) 
         return "evaluators"
     if "求解器" in msg or "solver" in msg:
         return "solver"
-    if "预测" in msg or "predictor" in msg:
-        return "predictions"
     return ref_field
 
 
 def _map_value_error_field(detail: str) -> str:
-    if "[predictions/" in detail or "prediction" in detail:
-        return "predictions"
     if "[evaluators/" in detail:
         return "evaluators"
     return "options"
@@ -120,17 +78,15 @@ def save_calculation_config_case(
     user: UserRecord,
     project_id: int,
     calculation_config: dict[str, Any],
-    predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
 ) -> dict[str, Any]:
-    """保存 13 字段计算配置（用户输入入口唯一校验；成功追加不可变 revision）。"""
+    """保存 12 字段计算配置（用户输入入口唯一校验；成功追加不可变 revision）。"""
     ensure_access(db, user, project_id, "edit")
     project_domain.require_project(db, project_id)
     (
-        predictor_registry,
         generator_registry,
         solver_registry,
         evaluator_registry,
@@ -138,7 +94,6 @@ def save_calculation_config_case(
     ) = augment_stage_registries_for_user(
         db,
         user_id=user.id,
-        predictor_registry=predictor_registry,
         generator_registry=generator_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
@@ -146,7 +101,6 @@ def save_calculation_config_case(
     )
     try:
         validated = validate_calculation_config(calculation_config)
-        _check_predictor_parameters(validated, predictor_registry, project_id)
     except (ValueError, TypeError) as exc:
         raise _config_validation_error(
             "计算配置校验失败",
@@ -173,7 +127,6 @@ def save_calculation_config_case(
     try:
         active_registry.resolve(validated)
         plugin_specs = build_stage_plugin_map(
-            predictor_registry=predictor_registry,
             generator_registry=generator_registry,
             solver_registry=solver_registry,
             evaluator_registry=evaluator_registry,
@@ -201,8 +154,6 @@ def save_calculation_config_case(
             display_val: Any = ", ".join(str(e["evaluator"]) for e in validated.evaluators)
         elif field == "outputs":
             display_val = ", ".join(validated.outputs)
-        elif field == "predictions":
-            display_val = ", ".join(str(p["algorithm"]) for p in validated.predictions)
         else:
             display_val = getattr(validated, field, selected_ref)
         raise _config_validation_error(

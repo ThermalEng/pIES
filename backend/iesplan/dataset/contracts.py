@@ -15,6 +15,7 @@ from iesplan.core.errors import AppError, ConflictError, NotFoundError
 TIMELINE_MAP = {"15min": "quarter_hourly", "30min": "custom", "1h": "hourly"}
 SAMPLE_LICENSE = "CC-BY-4.0"
 DEFAULT_SOURCE_CATEGORY = "user_upload"
+DATA_MEDIA_TYPE: str = "text/csv; charset=utf-8"
 
 
 class DataValidationError(AppError):
@@ -38,6 +39,24 @@ class DatasetConflictError(ConflictError):
     """数据集唯一冲突或状态冲突（沿用基类诊断码，不新增码）。"""
 
 
+class DatasetDagCycleError(AppError):
+    """数据生成器配方形成自环或环路依赖（400 DATA-DAG-001）。"""
+
+    code = "DATA-DAG-001"
+    severity = SEVERITY_ERROR
+    message_key = "ies.diag.data.dag_cycle"
+    http_status = 400
+
+
+class DatasetDeleteBlockedError(ConflictError):
+    """数据集被下游数据生成器配方引用，无法删除（409 DATA-DAG-002）。"""
+
+    code = "DATA-DAG-002"
+    severity = SEVERITY_ERROR
+    message_key = "ies.diag.data.delete_blocked"
+    http_status = 409
+
+
 @dataclass(frozen=True, slots=True)
 class DatasetRecord:
     """数据集元数据（datasets 表公开视图）。"""
@@ -48,6 +67,7 @@ class DatasetRecord:
     description: str | None = None
     status: str = "draft"
     default_license: str | None = None
+    generator_recipe: dict[str, Any] | None = None
     created_by: int = 0
     created_at: str | None = None
     updated_at: str | None = None

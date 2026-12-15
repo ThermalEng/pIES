@@ -46,12 +46,11 @@ if TYPE_CHECKING:
 CALCULATION_CONFIG_SCHEMA = "ies.calculation-config"
 CALCULATION_CONFIG_VERSION = "1.0.0"
 
-#: 公开 CalculationConfig 13 字段权威顺序。
+#: 公开 CalculationConfig 12 字段权威顺序。
 CALCULATION_CONFIG_FIELDS = (
     "schema",
     "schema_version",
     "mode",
-    "predictions",
     "generator",
     "solver",
     "algorithm",
@@ -268,12 +267,11 @@ def check_finite_json(value: object, name: str = "value") -> None:
 
 @dataclass(frozen=True, slots=True)
 class CalculationConfig:
-    """公开计算配置(1.2.0 单向流水线 13 字段契约)。"""
+    """公开计算配置(1.10.0 单向流水线 12 字段契约)。"""
 
     schema: str = CALCULATION_CONFIG_SCHEMA
     schema_version: str = CALCULATION_CONFIG_VERSION
     mode: str = ""
-    predictions: tuple[Mapping[str, object], ...] = ()
     generator: str | None = None
     solver: str | None = None
     algorithm: str | None = None
@@ -321,7 +319,6 @@ class CalculationConfig:
         for name in outputs:
             if not isinstance(name, str) or not name:
                 raise ValueError(f"输出请求须为非空字符串: {name!r}")
-        object.__setattr__(self, "predictions", _freeze_predictions(self.predictions))
         object.__setattr__(self, "evaluators", _freeze_evaluators(self.evaluators))
         object.__setattr__(self, "options", _freeze_slotted_options(self.options, is_unified=is_unified))
         object.__setattr__(self, "outputs", outputs)
@@ -340,12 +337,11 @@ class CalculationConfig:
         return value
 
     def to_dict(self) -> dict[str, Any]:
-        """序列化为 13 字段标准顺序 JSON 兼容独立副本。"""
+        """序列化为 12 字段标准顺序 JSON 兼容独立副本。"""
         return {
             "schema": self.schema,
             "schema_version": self.schema_version,
             "mode": self.mode,
-            "predictions": [_thaw_entry(entry) for entry in self.predictions],
             "generator": self.generator,
             "solver": self.solver,
             "algorithm": self.algorithm,
@@ -364,11 +360,6 @@ class CalculationConfig:
         object.__setattr__(instance, "schema", frozen["schema"])
         object.__setattr__(instance, "schema_version", frozen["schema_version"])
         object.__setattr__(instance, "mode", frozen["mode"])
-        object.__setattr__(
-            instance,
-            "predictions",
-            tuple(freeze_json_value(entry) for entry in frozen["predictions"]),
-        )
         object.__setattr__(instance, "generator", frozen["generator"])
         object.__setattr__(instance, "solver", frozen["solver"])
         object.__setattr__(instance, "algorithm", frozen["algorithm"])
@@ -447,48 +438,6 @@ def _thaw_entry(entry: Mapping[str, object]) -> dict[str, Any]:
     return dict(thaw_json_value(entry))
 
 
-def _freeze_prediction_target(target: object) -> Mapping[str, object]:
-    """冻结预测目标（恰为 {instance, interface}，均为非空字符串）。"""
-    if not isinstance(target, Mapping) or set(target) != {"instance", "interface"}:
-        raise ValueError(f"prediction.target 须恰为 instance/interface 二键: {target!r}")
-    for key in ("instance", "interface"):
-        if not isinstance(target[key], str) or not target[key]:
-            raise ValueError(f"prediction.target.{key} 须为非空字符串: {target.get(key)!r}")
-    return freeze_json_value(dict(target))
-
-
-def _freeze_predictions(predictions: object) -> tuple[Mapping[str, object], ...]:
-    """冻结预测配置（列表，可空列表，不接受 None；target 不重复）。"""
-    if predictions is None:
-        raise TypeError("predictions 不得为 None，使用空列表表示无预测")
-    if isinstance(predictions, Mapping) or not isinstance(predictions, (list, tuple)):
-        raise TypeError(f"predictions 须为序列，得到 {type(predictions).__name__}")
-    frozen: list[Mapping[str, object]] = []
-    seen: set[tuple[str, str]] = set()
-    for entry in predictions:
-        if not isinstance(entry, Mapping) or set(entry) != {"target", "algorithm", "parameters"}:
-            raise ValueError(f"prediction 条目须恰为 target/algorithm/parameters 三键: {entry!r}")
-        target = _freeze_prediction_target(entry["target"])
-        check_provider_ref(entry["algorithm"], "prediction.algorithm")
-        if not isinstance(entry["parameters"], Mapping):
-            raise TypeError("prediction.parameters 须为 Mapping")
-        check_finite_json(entry["parameters"], "prediction.parameters")
-        key = (str(target["instance"]), str(target["interface"]))
-        if key in seen:
-            raise ValueError(f"prediction.target 不得重复: {key!r}")
-        seen.add(key)
-        frozen.append(
-            freeze_json_value(
-                {
-                    "target": dict(target),
-                    "algorithm": entry["algorithm"],
-                    "parameters": dict(entry["parameters"]),
-                }
-            )
-        )
-    return tuple(frozen)
-
-
 def _freeze_evaluators(evaluators: object) -> tuple[Mapping[str, object], ...]:
     """冻结并联后置评价器列表（可空列表，不允许 None；evaluator 引用不可重复）。"""
     if evaluators is None:
@@ -533,7 +482,10 @@ def _freeze_slotted_options(options: object, *, is_unified: bool) -> Mapping[str
 
 @dataclass(frozen=True, slots=True)
 class SolverBundleManifest:
-    """1.2.0 契约解耦 SolverBundle manifest（bundle{generator, contract} + inputs + outputs + extensions）。"""
+    """1.2.0 契约解耦 SolverBundle manifest。
+
+    结构: bundle{generator, contract} + inputs + outputs + extensions。
+    """
 
     schema: str = SOLVER_BUNDLE_SCHEMA
     schema_version: str = SOLVER_BUNDLE_VERSION

@@ -22,8 +22,6 @@ from iesplan.computation import (
     AttemptContext,
     ComputeResult,
     ExecutionReceipt,
-    MaterializedSeries,
-    PredictedTarget,
     SolverBundle,
     SolverBundleManifest,
     thaw_json_value,
@@ -409,83 +407,6 @@ def execute_saved_bundle(
         )
         return pre_stop_receipt, {}, {}
     return stage_result.persisted_result
-
-
-def _restore_prediction_data(db: Session, data: Mapping[str, Any]) -> tuple:
-    predicted = tuple(
-        PredictedTarget(
-            **{key: value for key, value in entry.items() if key not in ("artifact", "values")},
-            values=tuple(entry["values"]),
-            artifact=get_object(db, entry["artifact"]["object_id"]),
-        )
-        for entry in data["predicted"]
-    )
-    by_key = {(item.device, item.interface): item.values for item in predicted}
-    series = tuple(
-        MaterializedSeries(
-            **entry,
-            values=by_key[(entry["device"], entry["interface"])],
-        )
-        for entry in data["series"]
-    )
-    return series, predicted, {
-        f"{entry['device']}/{entry['interface']}": entry["artifact"]
-        for entry in data["predicted"]
-    }
-
-
-def load_prediction_checkpoint_for_task(db: Session, task_id: int, number: int) -> tuple | None:
-    checkpoint = _find_for_task(db, task_id, number, "prediction")
-    if checkpoint is None:
-        return None
-    return _restore_prediction_data(db, checkpoint[1]["data"])
-
-
-def load_prediction_checkpoint(db: Session, claim: Claim, number: int) -> tuple | None:
-    return load_prediction_checkpoint_for_task(db, claim.task_id, number)
-
-
-def save_prediction_checkpoint(
-    db: Session, claim: Claim, number: int, series: tuple, predicted: tuple,
-) -> dict:
-    try:
-        artifacts = seal_output_objects(
-            db,
-            {
-                f"{item.device}/{item.interface}": (item.artifact, item.artifact_media_type)
-                for item in predicted
-            },
-            actor_id=None,
-        )
-        rows = [
-            {
-                "device": item.device,
-                "interface": item.interface,
-                "target_type": item.target_type,
-                "values": list(item.values),
-                "history_object_id": item.history_object_id,
-                "artifact_media_type": item.artifact_media_type,
-                "artifact": dict(artifacts[f"{item.device}/{item.interface}"]),
-                "receipt": thaw_json_value(item.receipt),
-            }
-            for item in predicted
-        ]
-        series_rows = [
-            {key: value for key, value in item.to_dict().items() if key != "values"}
-            for item in series
-        ]
-        _publish(
-            db,
-            claim,
-            number,
-            "prediction",
-            {"predicted": rows, "series": series_rows},
-            {"prediction": artifacts},
-        )
-        return {k: dict(v) for k, v in artifacts.items()}
-    except Exception:
-        db.rollback()
-        raise
 
 
 def _evaluated_from_checkpoint(

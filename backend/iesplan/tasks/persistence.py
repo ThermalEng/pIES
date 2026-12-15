@@ -253,12 +253,7 @@ def count_inflight_artifact_refs(
         if not isinstance(cfg, Mapping):
             continue
         matched = False
-        if kind == "predictor":
-            matched = any(
-                isinstance(entry, Mapping) and entry.get("algorithm") == ref
-                for entry in (cfg.get("predictions") or ())
-            )
-        elif kind == "generator":
+        if kind == "generator":
             matched = cfg.get("generator") == ref
         elif kind == "solver":
             matched = cfg.get("solver") == ref
@@ -272,6 +267,21 @@ def count_inflight_artifact_refs(
         if matched:
             count += 1
     return count
+
+
+def list_inflight_regeneration_project_ids(db: Session) -> list[int]:
+    """返回仍处于非终态（queued/running/cancelling）的 dataset_regeneration 任务所属项目 ID 列表。"""
+    return [
+        int(pid)
+        for pid in db.execute(
+            select(Task.project_id).where(
+                Task.type == "dataset_regeneration",
+                Task.status.in_(("queued", "running", "cancelling")),
+            )
+        )
+        .scalars()
+        .all()
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -742,7 +752,7 @@ class Task(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "type IN ('calc','optimization','evaluator_retry')",
+            "type IN ('calc','optimization','evaluator_retry','dataset_regeneration')",
             name="ck_tasks_type",
         ),
         CheckConstraint(

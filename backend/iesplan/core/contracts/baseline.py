@@ -98,7 +98,7 @@ _RESOLUTION_HOURS: Final[dict[str, float]] = {
 #: 基线字段白名单(严格恢复: 未知核心字段拒绝, 宪法 7.1)。
 #: ``leap_year`` 已删除(闰年由起始年推导); 旧字段出现即未知字段拒绝。
 _BASELINE_FIELDS: Final[frozenset[str]] = frozenset(
-    {"resolution", "start_year", "scenario_mode"}
+    {"resolution", "start_year", "operation_years", "scenario_mode"}
 )
 
 #: 基线校验诊断码(登记于 core.diagnostics.NEW_DIAG_CODES)。
@@ -121,6 +121,7 @@ class ProjectBaseline:
 
     resolution: str
     start_year: int
+    operation_years: int
     scenario_mode: str = DEFAULT_SCENARIO_MODE
 
     def __post_init__(self) -> None:
@@ -132,6 +133,14 @@ class ProjectBaseline:
             raise ProjectBaselineError(
                 f"start_year 必须是公历整数年, 实际 {type(self.start_year).__name__}",
             )
+        if (
+            not isinstance(self.operation_years, int)
+            or isinstance(self.operation_years, bool)
+            or self.operation_years < 1
+        ):
+            raise ProjectBaselineError(
+                f"operation_years 必须是正整数, 实际 {self.operation_years!r}",
+            )
         if self.scenario_mode not in SCENARIO_MODES:
             raise ProjectBaselineError(
                 f"非法场景模式: {self.scenario_mode!r}, 允许值 {sorted(SCENARIO_MODES)}",
@@ -139,12 +148,13 @@ class ProjectBaseline:
 
     @property
     def point_count(self) -> int:
-        """起始年单年点数(由 resolution 与起始年公历闰否唯一推导)。
-
-        仅表示起始年一年的点数；评价全期总点数与年度边界由分辨率、
-        起始年与已确认评价年限经 ``horizon_*`` 推导，不以本属性表示。
-        """
+        """起始年单年点数(由 resolution 与起始年公历闰否唯一推导)。"""
         return point_count_for_year(self.resolution, self.start_year)
+
+    @property
+    def horizon_point_count(self) -> int:
+        """全运营周期总点数(由 resolution、start_year 与 operation_years 唯一推导)。"""
+        return horizon_point_count(self.resolution, self.start_year, self.operation_years)
 
     @property
     def initial_step(self) -> int:
@@ -164,6 +174,7 @@ class ProjectBaseline:
             {
                 "resolution": self.resolution,
                 "start_year": self.start_year,
+                "operation_years": self.operation_years,
                 "scenario_mode": self.scenario_mode,
             },
             sort_keys=True,
@@ -178,12 +189,13 @@ class ProjectBaseline:
         return {
             "resolution": self.resolution,
             "start_year": self.start_year,
+            "operation_years": self.operation_years,
             "scenario_mode": self.scenario_mode,
         }
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "ProjectBaseline":
-        """严格恢复: 未知字段拒绝; resolution/start_year 缺失拒绝; 枚举之外拒绝。
+    def from_dict(cls, mapping: object) -> ProjectBaseline:
+        """严格恢复: 未知字段拒绝; resolution/start_year/operation_years 缺失拒绝; 枚举之外拒绝。
 
         scenario_mode 缺失时取默认 'single'(文档化默认值)。
         """
@@ -196,7 +208,7 @@ class ProjectBaseline:
             raise ProjectBaselineError(
                 f"基线存在未知字段: {sorted(unknown)}",
             )
-        missing = {"resolution", "start_year"} - set(mapping)
+        missing = {"resolution", "start_year", "operation_years"} - set(mapping)
         if missing:
             raise ProjectBaselineError(
                 f"基线缺少必需字段: {sorted(missing)}",
@@ -206,9 +218,19 @@ class ProjectBaseline:
             raise ProjectBaselineError(
                 f"start_year 必须是公历整数年, 实际 {type(year_raw).__name__}",
             )
+        op_years_raw = mapping["operation_years"]
+        if (
+            not isinstance(op_years_raw, int)
+            or isinstance(op_years_raw, bool)
+            or op_years_raw < 1
+        ):
+            raise ProjectBaselineError(
+                f"operation_years 必须是正整数, 实际 {op_years_raw!r}",
+            )
         baseline = cls(
             resolution=str(mapping["resolution"]),
             start_year=year_raw,
+            operation_years=op_years_raw,
             scenario_mode=str(mapping.get("scenario_mode", DEFAULT_SCENARIO_MODE)),
         )
         return baseline
@@ -272,6 +294,27 @@ class ProjectBaseline:
                     BASELINE_INVALID,
                     params={"detail": "start_year 必须是公历整数年"},
                     location={"object_type": "project_baseline", "field": "start_year"},
+                )
+            )
+        operation_years = mapping.get("operation_years")
+        if operation_years is None:
+            diags.append(
+                make_diag(
+                    BASELINE_INVALID,
+                    params={"detail": "缺少必需字段: operation_years"},
+                    location={"object_type": "project_baseline", "field": "operation_years"},
+                )
+            )
+        elif (
+            not isinstance(operation_years, int)
+            or isinstance(operation_years, bool)
+            or operation_years < 1
+        ):
+            diags.append(
+                make_diag(
+                    BASELINE_INVALID,
+                    params={"detail": "operation_years 必须是正整数"},
+                    location={"object_type": "project_baseline", "field": "operation_years"},
                 )
             )
         scenario_mode = mapping.get("scenario_mode", DEFAULT_SCENARIO_MODE)

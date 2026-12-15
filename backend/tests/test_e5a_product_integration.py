@@ -48,7 +48,6 @@ from iesplan.computation.config import (
     build_solver_registry,
 )
 from iesplan.computation.generators import build_registry as build_generator_registry
-from iesplan.computation.predictors import build_predictor_registry
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.config import settings as app_settings
 from iesplan.db import Base
@@ -266,7 +265,6 @@ def _make_client(
         app.state.bootstrap_context = SimpleNamespace(
             job_runner_client=job_runner_client,
             session_factory=db_factory,
-            predictor_registry=build_predictor_registry(()),
             generator_registry=build_generator_registry(()),
             solver_registry=build_solver_registry(()),
             evaluator_registry=build_evaluator_registry(()),
@@ -331,12 +329,12 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
 
         # Unapproved pending plugin by member_b must never show up in stage-catalog
         pending_zip = _build_plugin_zip_bytes(
-            plugin_id="beta.predictor.solar",
+            plugin_id="beta.generator.solar",
             version="0.1.0",
-            kind="predictor",
-            description="Pending solar predictor",
+            kind="generator",
+            description="Pending solar generator",
             consumes=["ies.stage-input@1.0.0"],
-            produces=["ies.prediction-output@1.0.0"],
+            produces=["ies.solver-bundle.mps@1.0.0"],
         )
         ecosystem_app.upload_plugin_zip_case(
             db,
@@ -352,10 +350,9 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
         resp_a = client.get("/api/ecosystem/stage-catalog", headers=login_headers(client, member_a))
         assert resp_a.status_code == 200, resp_a.text
         body_a = resp_a.json()
-        assert set(body_a) == {"predictors", "generators", "solvers", "evaluators", "algorithms"}
+        assert set(body_a) == {"data_generators", "generators", "solvers", "evaluators", "algorithms"}
 
-        assert [x["ref"] for x in body_a["predictors"]] == ["ies.predictor.naive@1.0.0"]
-        assert body_a["predictors"][0]["source"] == "ecosystem"
+        assert body_a["data_generators"] == []
         assert body_a["generators"][0]["ref"] == "ies.generator.highs_milp@1.3.1"
         assert body_a["solvers"][0]["ref"] == "ies.solver.highs@1.16.1"
         assert body_a["algorithms"] == []
@@ -841,7 +838,7 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
             json={
                 "name": "E5a 导出验证项目",
                 "baseline_resolution": "1h",
-                "baseline_start_year": 2026,
+                "baseline_start_year": 2026, "baseline_operation_years": 1,
                 "baseline_scenario_mode": "single",
             },
             headers=headers,
@@ -1219,7 +1216,6 @@ def test_async_market_install_enables_member_on_build_completion(
         cat = ecosystem_app.get_stage_catalog_case(
             fresh_db,
             member,
-            predictor_registry=build_predictor_registry(()),
             generator_registry=build_generator_registry(()),
             solver_registry=build_solver_registry(()),
             evaluator_registry=build_evaluator_registry(()),

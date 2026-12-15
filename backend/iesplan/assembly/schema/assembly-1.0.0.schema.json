@@ -351,6 +351,7 @@
       "required": [
         "resolution",
         "start_year",
+        "operation_years",
         "scenario_mode"
       ],
       "properties": {
@@ -366,6 +367,11 @@
         "start_year": {
           "type": "integer",
           "description": "运行起始年,公历整数年"
+        },
+        "operation_years": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "项目运营年限(正整数)"
         },
         "scenario_mode": {
           "type": "string",
@@ -515,32 +521,6 @@
                   "required": [
                     "mode",
                     "path"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "properties": {
-                    "mode": {
-                      "const": "data_predict"
-                    },
-                    "path": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "项目目录内 CSV 相对路径"
-                    },
-                    "target_type": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "column": {
-                      "type": "string",
-                      "minLength": 1
-                    }
-                  },
-                  "required": [
-                    "mode",
-                    "path",
-                    "target_type"
                   ],
                   "additionalProperties": false
                 }

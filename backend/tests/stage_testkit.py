@@ -37,14 +37,11 @@ from iesplan.application.worker import ComputeExecutionPlane
 from iesplan.computation import (
     CalculationConfig,
     GeneratorDescriptor,
-    PredictorDescriptor,
     StagePluginSpec,
     build_algorithm_registry,
     build_evaluator_registry,
-    build_predictor_registry,
     build_registry,
     build_solver_registry,
-    thaw_json_value,
 )
 from iesplan.computation.bundle import manifest_to_yaml_bytes
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
@@ -113,7 +110,6 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
 
             ies_root = repo_root / "market" / "artifacts" / "ies"
             art_map = {
-                OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
                 OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.3.1",
                 OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
                 OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.2.0",
@@ -157,7 +153,6 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
 
                 ies_root = repo_root / "market" / "artifacts" / "ies"
                 art_map = {
-                    OFFICIAL_NAIVE_PREDICTOR_REF: ies_root / "ies.predictor.naive/1.0.0",
                     OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.2.0",
                     OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
                     OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.1.0",
@@ -202,7 +197,6 @@ def get_official_stage_specs() -> dict[str, StagePluginSpec]:
     return {
         ref: _build_stage_spec_from_manifest(_load_official_manifest(ref))
         for ref in (
-            OFFICIAL_NAIVE_PREDICTOR_REF,
             OFFICIAL_GENERATOR_REF,
             OFFICIAL_SOLVER_REF,
             OFFICIAL_EVALUATOR_FINANCE_REF,
@@ -257,94 +251,7 @@ class _TestOfficialGeneratorProvider:
         raise RuntimeError("official generator runs via stage container harness")
 
 
-class _TestOfficialNaivePredictor:
-    """Metadata-only predictor provider for unit tests (actual execution runs unpacked plugin)."""
-
-    @property
-    def descriptor(self) -> PredictorDescriptor:
-        spec = get_official_stage_specs()[OFFICIAL_NAIVE_PREDICTOR_REF]
-        return PredictorDescriptor(
-            ref=OFFICIAL_NAIVE_PREDICTOR_REF,
-            depends_on_solve_result=False,
-            accepts_any_target_type=True,
-            needs_history=True,
-            description="末值携载(全确定性, 种子只追溯不参与计算)",
-            parameters_schema=spec.parameters_schema,
-        )
-
-    @property
-    def stage_spec(self) -> StagePluginSpec:
-        return get_official_stage_specs()[OFFICIAL_NAIVE_PREDICTOR_REF]
-
-    def validate_parameters(self, parameters: Mapping[str, object]) -> None:
-        if not isinstance(parameters, Mapping):
-            raise ValueError("parameters must be a mapping")
-
-    def predict(
-        self,
-        *,
-        device: str,
-        interface: str,
-        target_type: str,
-        history: tuple[float, ...],
-        history_object_id: str,
-        parameters: Mapping[str, object],
-        seed: int | None,
-        point_count: int,
-    ) -> Any:
-        from iesplan.computation import PredictedTarget
-
-        plugin_dir = get_unpacked_official_plugins()[OFFICIAL_NAIVE_PREDICTOR_REF]
-        with tempfile.TemporaryDirectory(prefix="ies-test-naive-") as td:
-            tdp = Path(td)
-            w_in = tdp / "in"
-            w_out = tdp / "out"
-            w_in.mkdir()
-            w_out.mkdir()
-            csv_lines = ["value"] + [repr(float(v)) for v in history]
-            (w_in / "history.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8")
-            (w_in / "request.json").write_text(
-                json.dumps(
-                    {
-                        "point_count": point_count,
-                        "seed": seed,
-                        "targets": [
-                            {
-                                "instance": device,
-                                "interface": interface,
-                                "target_type": target_type,
-                                "history_csv_rel": "history.csv",
-                                "history_object_id": history_object_id,
-                                "parameters": dict(parameters),
-                            }
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            try:
-                _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], w_in, w_out)
-            except RuntimeError as exc:
-                if "ValueError:" in str(exc):
-                    raise ValueError(str(exc)) from exc
-                raise
-            out = json.loads((w_out / "prediction.json").read_text(encoding="utf-8"))
-            entry = out["predictions"][0]
-            art_bytes = (w_out / entry["artifact_path"]).read_bytes()
-            return PredictedTarget(
-                device=entry["instance"],
-                interface=entry["interface"],
-                target_type=entry["target_type"],
-                values=tuple(entry["values"]),
-                history_object_id=entry["history_object_id"],
-                artifact=art_bytes,
-                artifact_media_type=entry["artifact_media_type"],
-                receipt=dict(entry["receipt"]),
-            )
-
-
 OFFICIAL_HIGHS_MILP_PROVIDER = _TestOfficialGeneratorProvider()
-OFFICIAL_NAIVE_PREDICTOR = _TestOfficialNaivePredictor()
 
 
 def seed_official_stage_plugins(
@@ -367,7 +274,6 @@ def seed_official_stage_plugins(
 
     artifacts: dict[str, Any] = {}
     for ref in (
-        OFFICIAL_NAIVE_PREDICTOR_REF,
         OFFICIAL_GENERATOR_REF,
         OFFICIAL_SOLVER_REF,
         OFFICIAL_EVALUATOR_FINANCE_REF,
@@ -574,7 +480,6 @@ class MockJobRunnerBackend:
         *,
         stage_root: Path,
         generator_registry: Any,
-        predictor_registry: Any,
         stage_overrides: Mapping[str, str] | None = None,
         solver_argv_override: list[str] | None = None,
         evaluator_handlers: Mapping[str, Any] | None = None,
@@ -582,7 +487,6 @@ class MockJobRunnerBackend:
     ) -> None:
         self.stage_root = Path(stage_root)
         self.generator_registry = generator_registry
-        self.predictor_registry = predictor_registry
         self.stage_overrides = dict(stage_overrides or {})
         self.solver_argv_override = list(solver_argv_override) if solver_argv_override else None
         self.evaluator_handlers = dict(evaluator_handlers or {})
@@ -629,9 +533,7 @@ class MockJobRunnerBackend:
 
         kind = stage_id.split("-", 1)[0]
         try:
-            if kind == "predict":
-                self._exec_predict(work_in, work_out, body)
-            elif kind == "generate":
+            if kind == "generate":
                 self._exec_generate(work_in, work_out, stop_ev)
             elif kind == "solve":
                 self._exec_solve(stage_execution_id, work_in, work_out, stop_ev)
@@ -656,67 +558,6 @@ class MockJobRunnerBackend:
                 st["exit_code"] = 0
                 st["termination_reason"] = "normal"
                 st["finished_at"] = _utc_now()
-
-    def _exec_predict(self, work_in: Path, work_out: Path, body: Mapping[str, Any]) -> None:
-        image = str(body.get("image") or "")
-        algo_ref = OFFICIAL_NAIVE_PREDICTOR_REF
-        if image.startswith("pies-plugin/") and ":" in image:
-            pid, _, ver = image.removeprefix("pies-plugin/").rpartition(":")
-            algo_ref = f"{pid}@{ver}"
-
-        if algo_ref == OFFICIAL_NAIVE_PREDICTOR_REF:
-            plugin_dir = get_unpacked_official_plugins()[OFFICIAL_NAIVE_PREDICTOR_REF]
-            _run_unpacked_entrypoint(plugin_dir, ["python3", "predictor_stage.py"], work_in, work_out)
-            return
-
-        req = json.loads((work_in / "request.json").read_text(encoding="utf-8"))
-        point_count = int(req["point_count"])
-        seed = req.get("seed")
-        predictor = self.predictor_registry.get(algo_ref)
-        artifacts_dir = work_out / "artifacts"
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
-        predictions = []
-        artifact_paths = []
-        for target in sorted(req["targets"], key=lambda item: (item["instance"], item["interface"])):
-            instance = str(target["instance"])
-            interface = str(target["interface"])
-            history = _project_csv_column(work_in / str(target["history_csv_rel"]), interface)
-            predicted = predictor.predict(
-                device=instance,
-                interface=interface,
-                target_type=str(target["target_type"]),
-                history=history,
-                history_object_id=str(target.get("history_object_id") or ""),
-                parameters=dict(target.get("parameters") or {}),
-                seed=seed,
-                point_count=point_count,
-            )
-            art_rel = f"artifacts/{instance}__{interface}.json"
-            (work_out / art_rel).write_bytes(predicted.artifact)
-            artifact_paths.append(art_rel)
-            predictions.append(
-                {
-                    "instance": predicted.device,
-                    "interface": predicted.interface,
-                    "target_type": predicted.target_type,
-                    "history_object_id": predicted.history_object_id,
-                    "values": list(predicted.values),
-                    "artifact_path": art_rel,
-                    "artifact_media_type": predicted.artifact_media_type,
-                    "receipt": thaw_json_value(predicted.receipt),
-                }
-            )
-        (work_out / "prediction.json").write_text(
-            json.dumps(
-                {
-                    "schema": "ies.prediction-output",
-                    "schema_version": "1.0.0",
-                    "predictions": predictions,
-                    "artifacts": artifact_paths,
-                }
-            ),
-            encoding="utf-8",
-        )
 
     def _exec_generate(
         self,
@@ -777,7 +618,6 @@ class MockJobRunnerBackend:
                     )
                     for e in raw_mat.get("series", ())
                 ),
-                pending_predict=tuple(dict(e) for e in raw_mat.get("pending_predict", ())),
                 prices=tuple(
                     MaterializedPriceSeries(
                         price_id=e["price_id"],
@@ -1005,19 +845,11 @@ class MockJobRunnerBackend:
 def build_test_stage_descriptor_resolver(
     *,
     image_prefix: str = "pies-plugin",
-    predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
     extra_descriptors: tuple[StageContainerDescriptor, ...] = (),
 ) -> Callable[[str, str], StageContainerDescriptor | None]:
     """Return a stage_descriptor_resolver mapping test/official refs to StageContainerDescriptors."""
     by_ref: dict[str, StageContainerDescriptor] = {
-        OFFICIAL_NAIVE_PREDICTOR_REF: StageContainerDescriptor(
-            plugin_id="ies.predictor.naive",
-            version="1.0.0",
-            kind="predictor",
-            image=f"{image_prefix}/ies.predictor.naive:1.0.0",
-            entrypoint=("python3", "predictor_stage.py"),
-        ),
         OFFICIAL_GENERATOR_REF: StageContainerDescriptor(
             plugin_id="ies.generator.highs_milp",
             version="1.0.0",
@@ -1042,17 +874,6 @@ def build_test_stage_descriptor_resolver(
     }
     for desc in extra_descriptors:
         by_ref[desc.ref] = desc
-    if predictor_registry is not None:
-        for d in predictor_registry.snapshot():
-            if d.ref not in by_ref:
-                pid, _, ver = d.ref.rpartition("@")
-                by_ref[d.ref] = StageContainerDescriptor(
-                    plugin_id=pid,
-                    version=ver,
-                    kind="predictor",
-                    image=f"{image_prefix}/{pid}:{ver}",
-                    entrypoint=("python3", "predictor_stage.py"),
-                )
     if generator_registry is not None:
         for d in generator_registry.snapshot():
             if d.ref not in by_ref:
@@ -1075,7 +896,6 @@ def build_test_compute_plane(
     stage_root: Path,
     *,
     generator_registry: Any | None = None,
-    predictor_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
@@ -1091,12 +911,10 @@ def build_test_compute_plane(
 ) -> ComputeExecutionPlane:
     specs = get_official_stage_specs()
     gen_reg = generator_registry or build_registry((OFFICIAL_HIGHS_MILP_PROVIDER,))
-    pred_reg = predictor_registry or build_predictor_registry((OFFICIAL_NAIVE_PREDICTOR,))
     sol_reg = solver_registry or build_solver_registry((specs[OFFICIAL_SOLVER_REF],))
     eval_reg = evaluator_registry or build_evaluator_registry((specs[OFFICIAL_EVALUATOR_FINANCE_REF],))
     algo_reg = algorithm_registry if algorithm_registry is not None else build_algorithm_registry(())
     resolver = stage_descriptor_resolver or build_test_stage_descriptor_resolver(
-        predictor_registry=pred_reg,
         generator_registry=gen_reg,
         extra_descriptors=extra_descriptors,
     )
@@ -1110,7 +928,6 @@ def build_test_compute_plane(
     backend = MockJobRunnerBackend(
         stage_root=stage_root,
         generator_registry=gen_reg,
-        predictor_registry=pred_reg,
         stage_overrides=stage_overrides,
         solver_argv_override=solver_argv_override,
         evaluator_handlers=evaluator_handlers,
@@ -1129,7 +946,6 @@ def build_test_compute_plane(
     )
     return ComputeExecutionPlane(
         generator_registry=gen_reg,
-        predictor_registry=pred_reg,
         stage_runner=runner,
         solver_registry=sol_reg,
         evaluator_registry=eval_reg,

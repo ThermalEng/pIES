@@ -285,7 +285,6 @@ def _plane_with_stub_runtime(plane, status: str):
     return build_test_compute_plane(
         plane.stage_runner.stage_root,
         generator_registry=plane.generator_registry,
-        predictor_registry=plane.predictor_registry,
         stage_overrides={"solve": status},
     )
 
@@ -489,14 +488,9 @@ class TestComputeChainEndToEnd:
         assert fin["construction_units"] == []
         assert {"derived", "vat", "income"} <= fin["tax_cash"].keys()
 
-    def test_prediction_required_fails_with_clear_reason(
+    def test_retired_predictions_rejected_at_save(
         self, client: TestClient, db: Session
     ) -> None:
-        """预测需求明确拒绝: 无装配绑定的 predictions → 提交即 400，不建任务。
-
-        使用生产 naive 精确引用以通过保存入口参数规则；项目无 data_predict
-        绑定，提交闸门按 TASK-REQ-010 拒绝。
-        """
         from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF  # noqa: E402
 
         body = dict(CALCULATION_CONFIG)
@@ -509,13 +503,11 @@ class TestComputeChainEndToEnd:
         ]
         user = make_user(db, "chain_owner_pred")
         pid = _prepare_with_planning(client, db, user, dict(PLANNING_BODY))
-        rev = _save_config_body(client, pid, user, body)
-        status, resp = submit_task(
-            client, pid, user, config={"config_revision": rev},
-            idempotency_key="chain-pred-reject-1",
-        )
-        assert status == 400, resp
-        assert resp["error"]["code"] == "TASK-REQ-010"
+        resp = client.put(f"/api/projects/{pid}/config",
+                          json={"calculation_config": body, "expected_revision": None},
+                          headers=login_headers(client, user))
+        assert resp.status_code == 422 and "predictions" in resp.text, resp.text
+        assert resp.json()["error"]["code"] == "CONFIG-VAL-001"
 
     def test_frozen_provider_mismatch_fails_clearly(
         self, client: TestClient, db: Session, engine: Engine, plane
@@ -540,7 +532,6 @@ class TestComputeChainEndToEnd:
 
         mismatched_plane = worker_app.ComputeExecutionPlane(
             generator_registry=plane.generator_registry,
-            predictor_registry=plane.predictor_registry,
             stage_runner=plane.stage_runner,
             solver_registry=plane.solver_registry,
             evaluator_registry=plane.evaluator_registry,
@@ -845,7 +836,6 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
     controlled = build_test_compute_plane(
         plane.stage_runner.stage_root,
         generator_registry=gen_reg,
-        predictor_registry=plane.predictor_registry,
         extra_descriptors=(probe_desc,),
         solver_argv_override=solver_argv,
         policy=ContainerStagePolicy(
