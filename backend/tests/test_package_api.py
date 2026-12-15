@@ -909,16 +909,60 @@ def _export_dag(client, owner, pid):
 
 
 def test_export_distinguishes_recipe_and_materialized_versions(client, db, generated_project):
+    from stage_testkit import seed_official_stage_plugins
+    from task_testkit import (
+        declare_device_and_planning,
+        declare_finance,
+        save_calculation_config,
+        set_explicit_calc,
+        submit_task,
+    )
+
+    from iesplan import ecosystem
+
     owner, pid, a, b, a1, b1 = generated_project
     a2 = _generated_version(db, a)
-    _generated_version(db, b, a2)
-    # Only B@1 is bound. Its recipe needs A@2, its historical snapshot needs A@1.
+    b2 = _generated_version(db, b, a2)
+    # The draft pins B@1 and its A@1 provenance. Live recipes also need B@2 and A@2.
     raw = _export_dag(client, owner, pid)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        manifest = json.loads(z.read("manifest.json"))
+        entries = {p: z.read(p) for p in z.namelist()}
+    manifest = json.loads(entries["manifest.json"])
     assert set(manifest["files"]["datasets"]) == {
-        f"datasets/{v.dataset_id}/v{v.version_no}/dataset.json" for v in (a1, a2, b1)
+        f"datasets/{v.dataset_id}/v{v.version_no}/dataset.json" for v in (a1, a2, b1, b2)
     }
+    importer = make_user(db, "historical_binding")
+    proposal = packages_uc.propose_import(db, importer, raw)
+    imported = packages_uc.confirm_import(db, importer, proposal.id)
+    db.commit()
+    _check_generated_copy(db, imported.id, {a.id, b.id})
+    draft = projects_lifecycle.get_current_draft_content(db, imported.id)
+    binding = draft["model"]["devices"][0]["predefined_interfaces"]["electricity_demand"]
+    child = db.scalar(select(Dataset).filter_by(project_id=imported.id, name="b"))
+    versions = {v.version_no: v.id for v in db.scalars(select(DatasetVersion).filter_by(dataset_id=child.id))}
+    assert set(versions) == {1, 2}
+    assert binding["dataset_version_id"] == versions[1]
+
+    # Only calculation stages are installed. A stale generator would block this with TASK-REQ-010.
+    seed_official_stage_plugins(db, [importer])
+    assert not ecosystem.list_artifacts(db, kind="data_generator")
+    declare_finance(db, importer, imported.id)
+    _, revision = declare_device_and_planning(client, db, importer, imported.id)
+    set_explicit_calc(client, imported.id, importer, revision)
+    config = save_calculation_config(client, imported.id, importer)
+    status, body = submit_task(client, imported.id, importer, config={"config_revision": config})
+    assert status == 201, body
+
+    # Moving the only binding forward makes the unreferenced historical B@1 an orphan.
+    original = json.loads(entries["draft.json"])
+    old = original["content"]["model"]["devices"][0]["predefined_interfaces"]["electricity_demand"]
+    assert old["dataset_version_id"] == b1.id
+    old["dataset_version_id"] = b2.id
+    entries["draft.json"] = json.dumps(original).encode()
+    orphan = _repack_generated(entries, manifest)
+    with pytest.raises(package_domain.ImportValidationError) as exc:
+        packages_uc.propose_import(db, importer, orphan)
+    assert any("孤立" in r and str(b1.id) in r for r in exc.value.reasons)
 
 
 def test_generated_package_closures(client, db, generated_project):
@@ -942,17 +986,6 @@ def test_generated_package_closures(client, db, generated_project):
     proposal = packages_uc.propose_import(db, importer, raw)
     imported = packages_uc.confirm_import(db, importer, proposal.id)
     _check_generated_copy(db, imported.id, {a.id, b.id})
-
-    # Remove the draft's binding to B@2, retaining the historical B@1 and its closure.
-    draft = json.loads(entries["draft.json"])
-    binding = draft["content"]["model"]["devices"][0]["predefined_interfaces"]["electricity_demand"]
-    assert binding["dataset_version_id"] == b2.id
-    binding["dataset_version_id"] = b1.id
-    entries["draft.json"] = json.dumps(draft).encode()
-    orphan = _repack_generated(entries, manifest)
-    with pytest.raises(package_domain.ImportValidationError) as exc:
-        packages_uc.propose_import(db, importer, orphan)
-    assert any("孤立" in r and str(b2.id) in r for r in exc.value.reasons)
 
 
 def _repack_generated(entries, manifest):

@@ -77,7 +77,8 @@ def _make_minimal_plugin_zip(
     consumes: list[str],
     produces: list[str],
     expected_filename: str,
-    expected_payload: dict[str, Any],
+    expected_payload: dict[str, Any] | str,
+    output_contract_lines: list[str] | None = None,
 ) -> bytes:
     import io
 
@@ -106,6 +107,7 @@ def _make_minimal_plugin_zip(
             *[f"  - {c}" for c in consumes],
             "produces:",
             *[f"  - {p}" for p in produces],
+            *(output_contract_lines or []),
             *(
                 [
                     "modes:",
@@ -143,22 +145,99 @@ def _make_minimal_plugin_zip(
             "",
         ]
     )
+    expected_text = (
+        expected_payload
+        if isinstance(expected_payload, str)
+        else json.dumps(expected_payload, sort_keys=True)
+    )
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("plugin.yaml", yaml_text)
         zf.writestr("README.md", f"# {plugin_id}\n")
         zf.writestr("LICENSE", "MPL-2.0\n")
         zf.writestr("stage.py", "def run(ctx):\n    pass\n")
         zf.writestr("tests/minimal/in/request.json", json.dumps({"ok": True}))
-        zf.writestr(
-            f"tests/minimal/expected/{expected_filename}",
-            json.dumps(expected_payload, sort_keys=True),
-        )
+        zf.writestr(f"tests/minimal/expected/{expected_filename}", expected_text)
     return buf.getvalue()
 
 
-def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, dict[str, Any]]]]:
+def _create_fake_suite_dir(
+    suite_dir: Path,
+) -> tuple[Path, dict[str, tuple[str, dict[str, Any] | str]]]:
     suite_dir.mkdir(parents=True, exist_ok=True)
-    specs = [
+    sample_device_csv = (
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# dataset_id: dataset_1\n"
+        "# source_mode: data_repeat\n"
+        "# resolution: 1h\n"
+        "# unit.electricity_demand: kW\n"
+        "step,electricity_demand\n"
+        + "".join(f"{step},100.0\n" for step in range(24))
+    )
+    sample_price_csv = (
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        "step,price\n"
+        + "".join(f"{step},0.5\n" for step in range(24))
+    )
+    device_data_contract = [
+        "output_contract:",
+        "  schema: ies.device-data",
+        "  source_mode: data_repeat",
+        "  kind: fixed_columns",
+        "  columns:",
+        "    - name: electricity_demand",
+        "      unit: kW",
+    ]
+    price_series_contract = [
+        "output_contract:",
+        "  schema: ies.price-series",
+        "  source_mode: data_repeat",
+        "  unit: CNY/kWh",
+    ]
+    specs: list[tuple[str, str, str, list[str], list[str], str, dict[str, Any] | str, list[str] | None]] = [
+        (
+            "data_generator",
+            "ies.data_generator.sample_load",
+            "1.0.0",
+            ["ies.data-generator-input@1.0.0"],
+            ["ies.device-data@1.0.0"],
+            "output.csv",
+            sample_device_csv,
+            device_data_contract,
+        ),
+        (
+            "data_generator",
+            "ies.data_generator.tou_tariff",
+            "1.0.0",
+            ["ies.data-generator-input@1.0.0"],
+            ["ies.price-series@1.0.0"],
+            "output.csv",
+            sample_price_csv,
+            price_series_contract,
+        ),
+        (
+            "data_generator",
+            "ies.data_generator.naive",
+            "1.0.0",
+            ["ies.data-generator-input@1.0.0"],
+            ["ies.device-data@1.0.0"],
+            "output.csv",
+            sample_device_csv,
+            device_data_contract,
+        ),
+        (
+            "data_generator",
+            "ies.data_generator.seasonal_joint",
+            "1.0.0",
+            ["ies.data-generator-input@1.0.0"],
+            ["ies.device-data@1.0.0"],
+            "output.csv",
+            sample_device_csv,
+            device_data_contract,
+        ),
         (
             "generator",
             "ies.generator.highs_milp",
@@ -183,6 +262,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
                 ],
                 "extensions": {},
             },
+            None,
         ),
         (
             "solver",
@@ -204,6 +284,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
                 "relative_gap": 0,
                 "receipt": {"solver": "ies.solver.highs@1.16.1"},
             },
+            None,
         ),
         (
             "evaluator",
@@ -262,11 +343,12 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
                     "dynamic_status": "not_recovered",
                 },
             },
+            None,
         ),
     ]
     manifest_entries = []
-    expected_by_image: dict[str, tuple[str, dict[str, Any]]] = {}
-    for kind, pid, ver, consumes, produces, exp_rel, exp_body in specs:
+    expected_by_image: dict[str, tuple[str, dict[str, Any] | str]] = {}
+    for kind, pid, ver, consumes, produces, exp_rel, exp_body, output_contract_lines in specs:
         filename = f"{pid}-{ver}.algorithm.zip"
         zbytes = _make_minimal_plugin_zip(
             pid,
@@ -276,6 +358,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
             produces=produces,
             expected_filename=exp_rel,
             expected_payload=exp_body,
+            output_contract_lines=output_contract_lines,
         )
         (suite_dir / filename).write_bytes(zbytes)
         manifest_entries.append({"kind": kind, "id": pid, "version": ver, "file": filename})
@@ -312,7 +395,7 @@ def _create_fake_suite_dir(suite_dir: Path) -> tuple[Path, dict[str, tuple[str, 
 
 def _make_fake_job_runner(
     stage_root: Path,
-    expected_by_image: dict[str, tuple[str, dict[str, Any]]],
+    expected_by_image: dict[str, tuple[str, dict[str, Any] | str]],
     build_calls: list[str],
 ) -> JobRunnerClient:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -339,7 +422,10 @@ def _make_fake_job_runner(
             ws_rel = body.get("workspace_rel") or exec_id
             out_file = stage_root / ws_rel / "out" / rel
             out_file.parent.mkdir(parents=True, exist_ok=True)
-            out_file.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            out_file.write_text(
+                payload if isinstance(payload, str) else json.dumps(payload, sort_keys=True),
+                encoding="utf-8",
+            )
             return httpx.Response(
                 200,
                 json={

@@ -59,6 +59,7 @@ test('parameter and rename save responses preserve the next input; graph survive
   const name = uniqueName('UI canvas')
   await page.getByLabel(/名称/).fill(name)
   await page.getByLabel(/运行起始年/).fill('2026')
+  await page.getByLabel(/运营年限/).fill('1')
   await page.getByRole('button', { name: '确认', exact: true }).click()
   await page.getByText(name, { exact: true }).click()
   const pid = page.url().match(/projects\/(\d+)/)![1]
@@ -372,6 +373,7 @@ async function openSidebarProject(browser: import('@playwright/test').Browser, t
   const project = uniqueName('Sidebar lifecycle')
   await page.getByLabel(/名称/).fill(project)
   await page.getByLabel(/运行起始年/).fill('2026')
+  await page.getByLabel(/运营年限/).fill('1')
   await page.getByRole('button', { name: '确认', exact: true }).click()
   await page.getByText(project, { exact: true }).click()
   const pid = page.url().match(/projects\/(\d+)/)![1]
