@@ -50,6 +50,7 @@ test.describe('场景 7: 管理员', () => {
     await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
     await page.getByLabel(/名称|Name/i).fill(adminProjName)
     await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('2')
     await page.getByRole('button', { name: /确认|Confirm/i }).click()
     await expect(page.getByText(adminProjName)).toBeVisible({ timeout: 10_000 })
     const adminProjRow = page.locator('tr', { hasText: adminProjName })
@@ -342,6 +343,7 @@ test.describe('场景 11: 视口与键盘', () => {
     await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
     await page.getByLabel(/名称|Name/i).fill(projectName)
     await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('2')
     await page.getByRole('button', { name: /确认|Confirm/i }).click()
     await expect(page.getByText(projectName)).toBeVisible()
 

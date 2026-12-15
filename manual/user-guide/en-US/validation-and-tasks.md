@@ -13,7 +13,7 @@ After confirming **Calc Config** is saved, open **Tasks** and click **Submit tas
 
 1. **Select task type**: Calculation / Optimization.
 2. **Enter evaluation confirmation parameters** (all required with no defaults; edits autosave to the draft while composing):
-   - **Construction period (`K`)** and **Operating years (`N`)**: A non-negative integer and positive integer respectively; total evaluation years `E = K + N` are derived automatically.
+   - **Construction period (`K`)** and **Operating years (`N`)**: Construction period is a non-negative integer; operating years are inherited directly from the immutable project baseline (read-only at task submission). Total evaluation years `E = K + N` are derived automatically.
    - **Discount rate**: Decimal value within `0..1` (e.g., `0.08`).
    - **Construction payment ratios**: JSON array such as `[{"t": 0, "ratio": 1}]`, where `t` is the integer year offset from construction start (`0..K`) and ratios sum exactly to `1`.
    - *(Note: Routine O&M, throughput-based variable maintenance, and scheduled periodic overhauls/replacements such as year-10/20 cell swaps now live in each `new` device's `economics.maintenance[]` in [System Modeling](system-modeling.md#2-new-devices-asset_origin-new) rather than as a separate task-submission maintenance list.)*
@@ -50,7 +50,7 @@ Click any row in **Task list** to inspect its stage, attempt count, snapshot ref
 - **Progress and spinner**: Running tasks show a rotating indicator and unify to `100%` upon normal completion; failed, timed-out, or cancelled tasks retain the last stage percentage where they stopped.
 - **Runtime resources**: Displays the Worker container's shared memory hard limit, swap limit, and container-lifetime memory peak for operational troubleshooting (these values reflect container-shared observations, not dedicated per-task reservations).
 - **Load snapshot to workspace**: Clicking a row in the task list only inspects its details and frozen inputs without overwriting your current working draft. To resume tuning from a historical task, click **Load snapshot to workspace** in the task detail header to restore its frozen model topology, device parameters, dataset references and economics, finance/planning/calculation configurations, and evaluation inputs verbatim into the workspace.
-- **Technical status vs. business outcome (unidirectional pipeline)**: Tasks execute a single-pass pipeline (`predictions[]` grouped per `predictor` → generation & solve or unified `algorithm` → bounded subprocess restoration of engineering solution → `0..N` parallel `evaluators[]`). Once core solving succeeds, top-level task outcome reflects only the core solve; isolated evaluator failures are recorded explicitly **without invalidating the sealed engineering solution** (non-feasible core solves skip post-solve evaluators).
+- **Technical status vs. business outcome (unidirectional pipeline)**: Calculation tasks consume frozen deterministic dataset versions and execute a single-pass pipeline (bundle generation & solve or unified `algorithm` → bounded subprocess restoration of engineering solution → `0..N` parallel `evaluators[]`; data synthesis and extrapolation happen upstream in Data Management via data generators). Once core solving succeeds, top-level task outcome reflects only the core solve; isolated evaluator failures are recorded explicitly **without invalidating the sealed engineering solution** (non-feasible core solves skip post-solve evaluators).
 
 ## Cancelling, Retrying, and Failure Troubleshooting
 

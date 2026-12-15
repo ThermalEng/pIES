@@ -299,6 +299,7 @@ test.describe('R4: 证据收集失败可见', () => {
       name: projectB,
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     const pidB: number = createdB.project?.id ?? createdB.id

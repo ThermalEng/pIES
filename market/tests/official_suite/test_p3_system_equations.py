@@ -374,7 +374,7 @@ def test_two_step_energy_accounts_keep_losses_and_leap_year_connection(tmp_path)
             }
         },
     )
-    doc["project_baseline"]["start_year"] = 2027
+    doc["project_baseline"].update(start_year=2027, operation_years=2)
     count = 17544
     data = (
         "# schema: ies.device-data\n# schema_version: 1.0.0\n"

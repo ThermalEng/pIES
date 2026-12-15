@@ -51,6 +51,7 @@ async function scaffoldSource(
     name: projectName,
     baseline_resolution: '1h',
     baseline_start_year: 2025,
+    baseline_operation_years: 1,
     baseline_scenario_mode: 'single',
   }, token)
   const pid: number = created.project?.id ?? created.id
@@ -351,6 +352,7 @@ test.describe('S4-C: 项目包导入 GUI', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2025,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, ownerToken)
     const pid: number = created.project?.id ?? created.id

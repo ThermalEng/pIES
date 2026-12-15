@@ -156,6 +156,7 @@ function DetailDialog({
           <dt>{t('ies.versions.col_baseline')}</dt>
           <dd>
             {detail.version.project_baseline.resolution} · {detail.version.project_baseline.start_year} ·{' '}
+            {detail.version.project_baseline.operation_years}y ·{' '}
             {detail.version.project_baseline.scenario_mode}
           </dd>
           <dt>{t('ies.versions.col_meta')}</dt>

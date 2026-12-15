@@ -245,7 +245,7 @@ constraints:
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click()
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('0')
-  await page.locator('#task-operation-years').fill('1')
+  await expect(page.locator('#task-operation-years')).toHaveValue('1')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
   await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()

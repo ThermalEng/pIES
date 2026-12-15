@@ -81,7 +81,7 @@ globalThis.fetch = async (url, init = {}) => {
           status: 'active',
           owner_id: 7,
           currency: 'CNY',
-          project_baseline: { resolution: '1h', start_year: 2026, scenario_mode: 'single' },
+          project_baseline: { resolution: '1h', start_year: 2026, operation_years: 3, scenario_mode: 'single' },
           schema_version: 1,
           current_draft_id: 501,
           current_version_id: null,
@@ -111,6 +111,7 @@ globalThis.fetch = async (url, init = {}) => {
     cloned.id === 99
       && cloned.name === '园区光储-副本'
       && cloned.status === 'active'
+      && cloned.project_baseline.operation_years === 3
       && cloned.role === 'owner'
       && cloned.current_version_id === null,
   )

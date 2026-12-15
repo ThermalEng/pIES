@@ -14,7 +14,7 @@ test('planning editor: new revision, readback, last-write-wins', async ({ browse
   await createEngineer(apiContext.request, username, password)
   const token = await loginToken(apiContext.request, username, password)
   const created = await requestJson(apiContext.request, 'POST', '/api/projects', {
-    name: projectName, baseline_resolution: '1h', baseline_start_year: 2026, baseline_scenario_mode: 'single',
+    name: projectName, baseline_resolution: '1h', baseline_start_year: 2026, baseline_operation_years: 1, baseline_scenario_mode: 'single',
   }, token)
   const projectId = created.project.id as number
   await requestJson(apiContext.request, 'POST', '/api/finance-profiles', {

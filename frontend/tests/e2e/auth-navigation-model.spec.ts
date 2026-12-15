@@ -127,6 +127,7 @@ test.describe('场景 2: 项目与页面导航 @basic', () => {
     await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
     await page.getByLabel(/名称|Name/i).fill(projectName)
     await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('2')
     await page.getByRole('button', { name: /确认|Confirm/i }).click()
     await expect(page.getByText(projectName)).toBeVisible()
 
@@ -209,6 +210,7 @@ test.describe('场景 3: 建模与连线 @basic', () => {
     await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
     await page.getByLabel(/名称|Name/i).fill(projectName)
     await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('2')
     await page.getByRole('button', { name: /确认|Confirm/i }).click()
     await expect(page.getByText(projectName)).toBeVisible()
     await page.getByText(projectName).click()

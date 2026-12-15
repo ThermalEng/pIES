@@ -18,17 +18,25 @@ def _resolve_input_path(work_in: Path, declared_path: str) -> Path:
     return p if p.is_absolute() else work_in / p
 
 
-def _read_column(csv_path: Path, column: str) -> list[float]:
-    lines = [
-        ln
-        for ln in csv_path.read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.lstrip().startswith("#")
-    ]
+def _read_column(csv_path: Path, column: str) -> tuple[list[float], str | None]:
+    raw_lines = csv_path.read_text(encoding="utf-8").splitlines()
+    csv_resolution: str | None = None
+    lines: list[str] = []
+    for ln in raw_lines:
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            header = stripped[1:].strip()
+            if header.startswith("resolution:"):
+                csv_resolution = header.split(":", 1)[1].strip() or None
+            continue
+        lines.append(ln)
     reader = csv.DictReader(lines)
     values = [float(row[column]) for row in reader]
     if not values:
         raise ValueError(f"Upstream CSV {csv_path} column {column!r} has no rows")
-    return values
+    return values, csv_resolution
 
 
 def _seasonal_profile(
@@ -82,7 +90,14 @@ def main() -> int:
     profiles: list[tuple[str, str, list[float], float, float]] = []
     for idx, (entry, col_spec) in enumerate(zip(series_list, expected_cols, strict=True)):
         ref = ref_by_path[f"series_list.{idx}.source"]
-        hist = _read_column(_resolve_input_path(work_in, str(ref["input_path"])), str(ref["column"]))
+        hist, csv_res = _read_column(_resolve_input_path(work_in, str(ref["input_path"])), str(ref["column"]))
+        ref_res = str(ref.get("resolution") or csv_res or "").strip()
+        if ref_res and ref_res != resolution:
+            raise ValueError(
+                f"Resolution mismatch for upstream reference {ref.get('param_path') or ref.get('column')!r}: "
+                f"input resolution {ref_res!r} != target resolution {resolution!r} "
+                "(resampling is not supported by ies.data_generator.seasonal_joint)"
+            )
         prof = _seasonal_profile(
             hist,
             season_length=season_length,

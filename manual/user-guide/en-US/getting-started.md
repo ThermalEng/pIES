@@ -26,7 +26,7 @@ If you need to deploy or upgrade pIES yourself, see [Deployment and Operations](
 
 1. On the **Projects** page, click **New project**.
 2. Enter the project name and select the settlement currency (all monetary amounts within a project use this currency; automatic currency conversion is not supported).
-3. Enter the **Start year (immutable after creation)** (a Gregorian integer year, e.g., `2026`; the system automatically derives leap years from the Gregorian calendar) and select the **Resolution (immutable after creation)** (e.g., `1h`). **Start year and resolution cannot be changed after creation.**
+3. Enter the **Start year (immutable after creation)** (a Gregorian integer year, e.g., `2026`; the system automatically derives leap years from the Gregorian calendar), **Operating years (immutable after creation)** (a positive integer, e.g., `20`), and select the **Resolution (immutable after creation)** (e.g., `1h`). **Start year, operating years, and resolution cannot be changed after creation.**
 4. Click **Confirm**, then open the project from the list to enter the **Workbench**.
 
 The left workbench navigation lists **System Modeling**, **Data**, **Calc Config**, **Validation**, **Tasks**, **Results**, and **Exports** in order (a newly opened project defaults to **Tasks**); the top navigation bar links to **Project Workspace**, **Extensions** (`/custom`, with "My Creations / Drafts", "Market & Installed", and admin-only "Sources & Approval" tabs), **Accounts** (admin-only), **Settings** (including the admin-only **Audit Log** tab), and **Help Center**.
@@ -36,13 +36,13 @@ The left workbench navigation lists **System Modeling**, **Data**, **Calc Config
 When getting familiar with the interface for the first time, follow this sequence to complete an end-to-end run:
 
 1. In **System Modeling**, drag and configure devices, connect their ports, and configure device-bound economics directly in the device inspector (port energy tariffs and optional max-capacity charges for `existing` devices; construction and maintenance costs for `new` devices).
-2. In **Data**, click **Built-in sample data** to generate a demonstration load and time-of-use price dataset (or upload standard `step` CSVs), then bind device series and price series to their corresponding device ports in **System Modeling**.
+2. In **Data**, upload standard `step` CSVs or click **Insert Data Generator** to add official parametric generators (such as `ies.data_generator.sample_load@1.0.0` and `ies.data_generator.tou_tariff@1.0.0`), click **Regenerate All** to produce immutable dataset versions, and bind the device series and price series to their corresponding device ports in **System Modeling**.
 3. In **Calc Config** (comprising **Finance**, **Planning config**, and **Calc Config**), bind a regional generic **Finance Profile** (with optional **Project overrides**), configure planning objectives and constraints, and save solver and evaluator settings.
 4. In **Validation**, run the project preflight check and confirm there are no blocking errors.
-5. In **Tasks**, confirm the construction period, operating years, discount rate, and construction payment schedule (choosing absolute evaluation or difference comparison as needed) and click **Submit task**.
+5. In **Tasks**, confirm the construction period, discount rate, and construction payment schedule (operating years are inherited from the project baseline; choose absolute evaluation or difference comparison as needed) and click **Submit task**.
 6. After the task completes, inspect the solution, step curves, and financial metrics in **Results**, and download the Excel report in **Exports**.
 
-*(Note: Built-in sample data is for feature demonstration only. For engineering projects, upload real project data and verify all parameters.)*
+*(Note: Data synthesized by parametric generators is ideal for demonstrations and rapid scenario testing. For production engineering studies, upload real measured data and verify all parameters.)*
 
 ## Common Sign-In Issues
 

@@ -108,3 +108,20 @@ def test_price_output_uses_parameter_unit():
         "resolution": "30min",
         "columns": [{"name": "price", "unit": "CNY/kWh"}],
     }
+
+
+@pytest.mark.parametrize("unit, expected", [("kg/h", "t/s"), ("元/MWh", "CNY/kWh"), ("kW/kW", "%")])
+def test_reference_compatible_compound_dimensions(unit, expected):
+    from iesplan.dataset.dag import (
+        DatasetColumnDescriptor,
+        normalize_and_extract_references,
+        validate_reference_compatibility,
+    )
+
+    schema = {"properties": {"source": {
+        "type": "object",
+        "data_reference": {"kind": "dataset_column", "unit_compatible_with": expected},
+    }}}
+    _, (ref,) = normalize_and_extract_references(schema, {"source": {"dataset_id": 7, "column": "value"}})
+    desc = DatasetColumnDescriptor(7, "ies.device-data", "data_repeat", "1h", {"value": unit})
+    validate_reference_compatibility(ref, desc)

@@ -502,7 +502,7 @@ def dims_of(unit: str) -> Counter:
         key = dim_key_of(spec.category)
         if key is not None:
             dims[key] -= 1
-    return dims
+    return Counter({k: v for k, v in dims.items() if v != 0})
 
 
 def assert_same_dims(unit_a: str, unit_b: str) -> None:

@@ -24,6 +24,7 @@ async function createProjectEnterConfig(page: Page, projectName: string): Promis
   await page.getByRole('button', { name: /新建项目|New project/i }).first().click()
   await page.getByLabel(/名称|Name/i).fill(projectName)
   await page.locator('#pp-create-start-year').fill('2026')
+  await page.locator('#pp-create-operation-years').fill('2')
   await page.getByRole('button', { name: /确认|Confirm/i }).click()
   await expect(page.getByText(projectName)).toBeVisible()
   await page.getByText(projectName).click()
@@ -173,6 +174,7 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, setupToken)
     const projectId = createdProj.project?.id ?? createdProj.id
@@ -191,15 +193,6 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await page.getByText(projectName).click()
     await expect(page).toHaveURL(/\/projects\/\d+(\/tasks)?$/)
 
-    // 数据: 内置样例生成(场景 4 同流程; 设备常量需求已就绪, 无需手工绑定到项目)
-    await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('数据管理').click()
-    await expect(page).toHaveURL(/\/data$/)
-    await page.getByRole('button', { name: /内置样例数据|Built-in sample data/i }).click()
-    await page.getByRole('button', { name: /生成并上传|Generate & upload/i }).click()
-    await expect(page.getByText(/已通过校验|Validation passed|Good quality/i).first()).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
-    await expect(page.getByText(/样例|sample/i).first()).toBeVisible({ timeout: 10_000 })
-
     // 配置: GUI 真实填写保存 → v1
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('计算配置').click()
     await expect(page).toHaveURL(/\/config$/)
@@ -214,7 +207,7 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByText(/本次提交将引用已保存配置 revision v1/i)).toBeVisible()
     await dialog.locator('#task-construction-period').fill('0')
-    await dialog.locator('#task-operation-years').fill('1')
+    await expect(dialog.locator('#task-operation-years')).toHaveValue('1')
     await dialog.locator('#task-discount-rate').fill('0.08')
     await dialog.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
     const submitBtn = dialog.getByRole('button', { name: /^提交任务$|^Submit task$/i })

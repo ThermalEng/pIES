@@ -386,6 +386,8 @@ class TestDims:
         ("unit", "dims"),
         [
             ("kW", {"power": 1}),
+            ("kW/kW", {}),
+            ("kW/kW/h", {"time": -1}),
             ("kWh", {"energy": 1}),
             ("CNY/kWh", {"currency": 1, "energy": -1}),
             ("CNY/kW", {"currency": 1, "power": -1}),

@@ -15,6 +15,7 @@ async function setupProject(browser: import('@playwright/test').Browser, tag: st
     name: uniqueName('分块加载'),
     baseline_resolution: '1h',
     baseline_start_year: 2026,
+    baseline_operation_years: 1,
     baseline_scenario_mode: 'single',
   }, token)
   await setup.close()

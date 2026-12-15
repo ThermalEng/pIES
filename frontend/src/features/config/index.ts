@@ -3,7 +3,7 @@
  */
 
 export { getCalcConfig, getDeploymentDefaults, getStageCatalog, saveCalcConfig, getPlanningConfig, savePlanningConfig } from './api'
-export { configFromServer, deploymentDefaultsFromServer, extractSchemaFields, coerceSchemaFieldValue, addPredictionEntry } from './mappers'
+export { configFromServer, deploymentDefaultsFromServer, extractSchemaFields, coerceSchemaFieldValue } from './mappers'
 export { EMPTY_PLANNING, planningDraftToYaml, planningFromYaml, planningToYaml } from './planningDocument'
 export {
   KNOWN_CALC_CONFIG_KEYS,
@@ -14,4 +14,4 @@ export {
 } from './calcConfigDocument'
 export type { CalcConfigFormDraft, CalcConfigYamlParseResult } from './calcConfigDocument'
 export type { ConfigEnvelopeDto, DeploymentDefaultsDto, PlanningConfigBody, PlanningConfigEnvelopeDto, PlanningConstraintDto, PlanningVariableDto, StageCatalogDto, StageCatalogEntryDto } from './contracts'
-export type { SchemaFieldSpec, StructuredSchemaFieldSpec, PredictionEntry } from './mappers'
+export type { SchemaFieldSpec, StructuredSchemaFieldSpec } from './mappers'

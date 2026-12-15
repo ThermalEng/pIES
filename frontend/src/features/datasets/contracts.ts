@@ -13,7 +13,16 @@
  * mappers 只依赖 contracts/types, 不导入 HTTP 层。
  */
 
-import type { Dataset, DatasetFieldType, Diagnostic, Timeline } from '../../types'
+import type {
+  Dataset,
+  DatasetFieldType,
+  DatasetGenerationStatus,
+  DatasetSourceMode,
+  Diagnostic,
+  GeneratorRecipe,
+  TaskStatus,
+  Timeline,
+} from '../../types'
 
 // ---------------------------------------------------------------------------
 // 版本字段条目(与后端三处字段构造对应)
@@ -41,6 +50,8 @@ export interface QualityReportDto {
   price_object_id?: string | null
   row_count?: number | null
   unit?: string | null
+  source_mode?: DatasetSourceMode | string | null
+  schema?: string | null
 }
 
 // ---------------------------------------------------------------------------
@@ -72,6 +83,7 @@ export interface DatasetVersionDto {
 export interface DatasetListEntryDto {
   dataset: Dataset
   latest_version: DatasetVersionDto | null
+  generation_status?: DatasetGenerationStatus
 }
 
 /** 列表响应: 精确 {datasets} 信封, 直接消费具名键。 */
@@ -79,15 +91,64 @@ export interface DatasetsListResponseDto {
   datasets: DatasetListEntryDto[]
 }
 
-/** 详情响应: 精确 {dataset, versions} 信封, 直接消费具名键。 */
+/** 详情响应: 精确 {dataset, generation_status, versions} 信封, 直接消费具名键。 */
 export interface DatasetDetailResponseDto {
   dataset: Dataset
+  generation_status?: DatasetGenerationStatus
   versions: DatasetVersionDto[]
 }
 
 /** 创建元数据响应: 精确 {dataset} 信封。 */
 export interface DatasetCreateResponseDto {
   dataset: Dataset
+}
+
+/** 创建数据生成器数据集请求体。 */
+export interface GeneratorDatasetCreateRequestDto {
+  name: string
+  description?: string | null
+  generator_recipe: GeneratorRecipe
+}
+
+/** 更新数据生成器配方请求体。 */
+export interface GeneratorRecipeUpdateRequestDto {
+  generator_recipe: GeneratorRecipe
+}
+
+/** 重新生成任务摘要（与 backend task_summary 对齐）。 */
+export interface DatasetRegenerationTaskSummaryDto {
+  id: number
+  project_id: number
+  type: string
+  status: TaskStatus
+  business_outcome?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  completed_at?: string | null
+  summary?: {
+    attempt_no: number | null
+    percent: number | null
+    stage: string | null
+    queue_position: number | null
+  } | null
+}
+
+/** POST /api/projects/{pid}/datasets/regenerate 响应（202 Accepted）。 */
+export interface DatasetRegenerationTriggerResponseDto {
+  task: DatasetRegenerationTaskSummaryDto
+}
+
+/** GET /api/projects/{pid}/datasets/regeneration 响应。 */
+export interface DatasetRegenerationStatusDto {
+  latest_task: DatasetRegenerationTaskSummaryDto | null
+  has_stale_generators: boolean
+  datasets: Array<{
+    dataset_id: number
+    name: string
+    is_generator: boolean
+    generation_status: DatasetGenerationStatus
+    latest_version_id: number | null
+  }>
 }
 
 /** 上传响应: 精确 {dataset_version, diagnostics} 信封。 */

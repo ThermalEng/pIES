@@ -32,7 +32,7 @@ async function submitEvaluationViaUI(page: Page): Promise<void> {
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
-  await page.locator('#task-operation-years').fill('2')
+  await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
   await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -70,7 +70,7 @@ async function scaffoldSolvedBase(
   await createEngineer(soloCtx.request, soloUser, soloPass)
   const soloToken = await loginToken(soloCtx.request, soloUser, soloPass)
   const soloPid = await scaffoldProject(
-    requestJson, soloCtx.request, soloToken, projectName, `r7${tag}-hp-${Date.now()}`,
+    requestJson, soloCtx.request, soloToken, projectName, `r7${tag}-hp-${Date.now()}`, { operationYears: 2 },
   )
   const pre = await requestJson(soloCtx.request, 'POST', `/api/projects/${soloPid}/validation/run`, {}, soloToken)
   expect(

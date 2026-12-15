@@ -26,6 +26,7 @@ test.describe('模型页读取状态', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
@@ -149,6 +150,7 @@ test.describe('模型页读取状态', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
@@ -225,6 +227,7 @@ test.describe('模型页读取状态', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
@@ -342,6 +345,7 @@ test.describe('模型页读取状态', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
@@ -436,6 +440,7 @@ test.describe('模型页读取状态', () => {
         name,
         baseline_resolution: '1h',
         baseline_start_year: 2026,
+        baseline_operation_years: 1,
         baseline_scenario_mode: 'single',
       }, userToken)
       // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。

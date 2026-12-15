@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 // QA-E2E-01 前置造数 API 客户端(13.2: 仅用于测试环境前置造数和结束清理,
 // 与被测 UI 动作严格隔离; 每个场景使用独立用户/项目/幂等键)。
 
@@ -108,6 +110,7 @@ export async function createProject(
     description,
     baseline_resolution: '1h',
     baseline_start_year: 2026,
+    baseline_operation_years: 1,
     baseline_scenario_mode: 'single',
   }, userToken)
   return { id: res.project.id, name: res.project.name }
@@ -134,4 +137,18 @@ export async function probeSession(ctx: APIRequestContext): Promise<void> {
   if (!res.ok()) {
     throw new Error(`public-settings 不可用: ${res.status()} ${(await res.text()).slice(0, 300)}`)
   }
+}
+
+/** Create an immutable load version using the public CSV upload endpoint. */
+export async function uploadLoad(ctx: APIRequestContext, path: string, token: string) {
+  const res = await ctx.post(BASE + path + '/versions', {
+    headers: { Authorization: 'Bearer ' + token },
+    multipart: {
+      resolution: '1h',
+      file: { name: 'load.csv', mimeType: 'text/csv',
+        buffer: readFileSync(resolve('device-data-external/electric_load_repeat_24h.csv')) },
+    },
+  })
+  if (!res.ok()) throw new Error(await res.text())
+  return res.json()
 }

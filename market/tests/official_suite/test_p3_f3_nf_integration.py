@@ -44,6 +44,7 @@ from test_project_model import _finance_payload
 def _case(efficiency, unit_price, comparison=None):
     original, documents = _inputs()
     doc = json.loads(original[0].canonical_text)
+    doc["project_baseline"]["operation_years"] = 2
     doc["devices"]["route"]["asset_origin"] = "new"
     doc["devices"]["route"]["properties"]["efficiency"] = {"value": efficiency, "unit": "1"}
     doc["planning"]["variables"]["route_capacity"].update(lower_bound="0", upper_bound="10")

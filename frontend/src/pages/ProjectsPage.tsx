@@ -87,6 +87,8 @@ export default function ProjectsPage() {
   const [createResolution, setCreateResolution] = useState<BaselineResolution>('1h')
   const [createStartYear, setCreateStartYear] = useState('')
   const [createStartYearError, setCreateStartYearError] = useState<string | null>(null)
+  const [createOperationYears, setCreateOperationYears] = useState('')
+  const [createOperationYearsError, setCreateOperationYearsError] = useState<string | null>(null)
   const [createNameError, setCreateNameError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
@@ -237,6 +239,17 @@ export default function ProjectsPage() {
       return
     }
     setCreateStartYearError(null)
+    const opYearsRaw = createOperationYears.trim()
+    if (opYearsRaw === '') {
+      setCreateOperationYearsError(t('ies.project.operation_years_invalid'))
+      return
+    }
+    const operationYears = Number(opYearsRaw)
+    if (!Number.isInteger(operationYears) || operationYears < 1) {
+      setCreateOperationYearsError(t('ies.project.operation_years_invalid'))
+      return
+    }
+    setCreateOperationYearsError(null)
     setCreating(true)
     try {
       await createProject({
@@ -244,6 +257,7 @@ export default function ProjectsPage() {
         currency: createCurrency,
         baseline_resolution: createResolution,
         baseline_start_year: startYear,
+        baseline_operation_years: operationYears,
         baseline_scenario_mode: 'single',
       })
       setCreateOpen(false)
@@ -252,6 +266,8 @@ export default function ProjectsPage() {
       setCreateResolution('1h')
       setCreateStartYear('')
       setCreateStartYearError(null)
+      setCreateOperationYears('')
+      setCreateOperationYearsError(null)
       setNotice({ kind: 'success', text: t('ies.project.create_ok') })
       await loadProjects(false, true)
     } catch (err) {
@@ -542,6 +558,25 @@ export default function ProjectsPage() {
             inputMode="numeric"
             invalid={!!createStartYearError}
             onChange={(event) => setCreateStartYear(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void handleCreateSubmit()
+            }}
+          />
+        </FormField>
+        <FormField
+          label={t('ies.project.baseline_operation_years')}
+          htmlFor="pp-create-operation-years"
+          required
+          hint={t('ies.project.immutable_after_create')}
+          error={createOperationYearsError}
+        >
+          <Input
+            id="pp-create-operation-years"
+            value={createOperationYears}
+            placeholder="20"
+            inputMode="numeric"
+            invalid={!!createOperationYearsError}
+            onChange={(event) => setCreateOperationYears(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') void handleCreateSubmit()
             }}

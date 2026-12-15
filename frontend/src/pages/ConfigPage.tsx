@@ -16,7 +16,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import {
-  addPredictionEntry,
   calcConfigDraftFromBody,
   calcConfigFromYaml,
   calcConfigToYaml,
@@ -30,7 +29,6 @@ import {
 } from '../features/config'
 import type {
   CalcConfigFormDraft,
-  PredictionEntry,
   SchemaFieldSpec,
   StageCatalogDto,
   StageCatalogEntryDto,
@@ -94,7 +92,6 @@ export default function ConfigPage(props: ConfigPageProps) {
   const [timeLimit, setTimeLimit] = useState('')
   const [seed, setSeed] = useState('')
   const [outputs, setOutputs] = useState<string[]>([])
-  const [predictions, setPredictions] = useState<CalculationConfigBody['predictions']>([])
   const [evaluators, setEvaluators] = useState<CalculationConfigBody['evaluators']>([])
   const [options, setOptions] = useState<Record<string, unknown>>({})
 
@@ -104,9 +101,6 @@ export default function ConfigPage(props: ConfigPageProps) {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [stageCatalog, setStageCatalog] = useState<StageCatalogDto | null>(null)
   const [catalogError, setCatalogError] = useState<string | null>(null)
-  const [selectedPredictor, setSelectedPredictor] = useState('')
-  const [predictorInstance, setPredictorInstance] = useState('')
-  const [predictorInterface, setPredictorInterface] = useState('')
   const [selectedEvaluator, setSelectedEvaluator] = useState('')
   const focusYamlRef = useRef(false)
 
@@ -120,7 +114,6 @@ export default function ConfigPage(props: ConfigPageProps) {
       timeLimit,
       seed,
       outputs,
-      predictions,
       evaluators,
       options,
     }
@@ -135,7 +128,6 @@ export default function ConfigPage(props: ConfigPageProps) {
     setTimeLimit(draft.timeLimit)
     setSeed(draft.seed)
     setOutputs(draft.outputs)
-    setPredictions(draft.predictions)
     setEvaluators(draft.evaluators)
     setOptions(draft.options)
   }
@@ -227,7 +219,7 @@ export default function ConfigPage(props: ConfigPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pid])
 
-  /** 组装提交体: 返回 body 或字段错误表（13 字段 CalculationConfig 契约）。 */
+  /** 组装提交体: 返回 body 或字段错误表（12 字段 CalculationConfig 契约）。 */
   function buildBodyFromDraft(
     draft: CalcConfigFormDraft,
     extraRaw?: Record<string, unknown>,
@@ -270,7 +262,6 @@ export default function ConfigPage(props: ConfigPageProps) {
           ? extraRaw.schema_version
           : '1.0.0',
       mode: draft.mode.trim(),
-      predictions: draft.predictions,
       generator: generatorVal,
       solver: solverVal,
       algorithm: algorithmVal,
@@ -383,7 +374,7 @@ export default function ConfigPage(props: ConfigPageProps) {
         setYamlError(msg)
       } else if (err instanceof ApiError && err.status === 422 && err.location?.field) {
         const field = err.location.field.split('.')[0].split('[')[0].split('/')[0]
-        if (['generator', 'solver', 'algorithm', 'evaluators', 'mode', 'precision', 'outputs', 'options', 'predictions', 'seed', 'time_limit_seconds'].includes(field)) {
+        if (['generator', 'solver', 'algorithm', 'evaluators', 'mode', 'precision', 'outputs', 'options', 'seed', 'time_limit_seconds'].includes(field)) {
           setFieldErrors({ [field]: msg })
         }
       }
@@ -609,12 +600,8 @@ export default function ConfigPage(props: ConfigPageProps) {
                   generator={generator}
                   solver={solver}
                   algorithm={algorithm}
-                  predictions={predictions}
                   evaluators={evaluators}
                   options={options}
-                  selectedPredictor={selectedPredictor}
-                  predictorInstance={predictorInstance}
-                  predictorInterface={predictorInterface}
                   selectedEvaluator={selectedEvaluator}
                   onSelectGenerator={(ref) => {
                     setGenerator(ref)
@@ -631,10 +618,6 @@ export default function ConfigPage(props: ConfigPageProps) {
                       setSolver('')
                     }
                   }}
-                  onChangePredictor={setSelectedPredictor}
-                  onChangePredictorInstance={setPredictorInstance}
-                  onChangePredictorInterface={setPredictorInterface}
-                  onChangePredictions={setPredictions}
                   onSelectEvaluator={setSelectedEvaluator}
                   onChangeEvaluators={setEvaluators}
                   onChangeOptions={setOptions}
@@ -954,20 +937,12 @@ function StageCatalogPanel(props: {
   generator: string
   solver: string
   algorithm: string
-  predictions: CalculationConfigBody['predictions']
   evaluators: CalculationConfigBody['evaluators']
   options: Record<string, unknown>
-  selectedPredictor: string
-  predictorInstance: string
-  predictorInterface: string
   selectedEvaluator: string
   onSelectGenerator: (ref: string) => void
   onSelectSolver: (ref: string) => void
   onSelectAlgorithm: (ref: string) => void
-  onChangePredictor: (ref: string) => void
-  onChangePredictorInstance: (instance: string) => void
-  onChangePredictorInterface: (iface: string) => void
-  onChangePredictions: (next: CalculationConfigBody['predictions']) => void
   onSelectEvaluator: (ref: string) => void
   onChangeEvaluators: (next: CalculationConfigBody['evaluators']) => void
   onChangeOptions: (next: Record<string, unknown>) => void
@@ -988,20 +963,12 @@ function StageCatalogPanel(props: {
     generator,
     solver,
     algorithm,
-    predictions,
     evaluators,
     options,
-    selectedPredictor,
-    predictorInstance,
-    predictorInterface,
     selectedEvaluator,
     onSelectGenerator,
     onSelectSolver,
     onSelectAlgorithm,
-    onChangePredictor,
-    onChangePredictorInstance,
-    onChangePredictorInterface,
-    onChangePredictions,
     onSelectEvaluator,
     onChangeEvaluators,
     onChangeOptions,
@@ -1014,7 +981,6 @@ function StageCatalogPanel(props: {
     if (isPlainObject(v)) parsedOptions[k] = v
   }
   const parsedEvaluators = Array.isArray(evaluators) ? evaluators : []
-  const parsedPredictions = (Array.isArray(predictions) ? predictions : []) as PredictionEntry[]
 
   const updateSlotOption = (
     slot: 'generator' | 'solver' | 'algorithm',
@@ -1041,38 +1007,6 @@ function StageCatalogPanel(props: {
   const hasCustomGenerator = Boolean(generator && !genEntry)
   const hasCustomSolver = Boolean(solver && !solEntry)
   const hasCustomAlgorithm = Boolean(algorithm && !algEntry)
-
-  const handleAddPredictor = () => {
-    const predRef = selectedPredictor || catalog.predictors[0]?.ref || ''
-    const next = addPredictionEntry(parsedPredictions, {
-      instance: predictorInstance,
-      interfaceName: predictorInterface,
-      algorithm: predRef,
-    })
-    if (next === parsedPredictions) return
-    onChangePredictions(next as CalculationConfigBody['predictions'])
-    onChangePredictorInstance('')
-    onChangePredictorInterface('')
-  }
-
-  const handleRemovePrediction = (idx: number) => {
-    onChangePredictions(parsedPredictions.filter((_, i) => i !== idx) as CalculationConfigBody['predictions'])
-  }
-
-  const handleUpdatePredictionParam = (
-    idx: number,
-    spec: SchemaFieldSpec | StructuredSchemaFieldSpec,
-    nextVal: unknown,
-  ) => {
-    const next = parsedPredictions.map((item, i) => {
-      if (i !== idx) return item
-      const params = { ...(item.parameters ?? {}) }
-      if (nextVal === undefined) delete params[spec.name]
-      else params[spec.name] = nextVal
-      return { ...item, parameters: params }
-    })
-    onChangePredictions(next as CalculationConfigBody['predictions'])
-  }
 
   const handleAddEvaluator = () => {
     const evalRef = selectedEvaluator || catalog.evaluators[0]?.ref || ''
@@ -1190,93 +1124,6 @@ function StageCatalogPanel(props: {
       })}
       {fieldErrors.options ? (
         <Alert variant="error">{fieldErrors.options}</Alert>
-      ) : null}
-
-      {catalog.predictors.length > 0 ? (
-        <div className="ies-subblock--tight">
-          <div className="ies-form-row--end">
-            <FormField
-              label={pt('ies.config_eco.pick_predictor')}
-              htmlFor="calc-catalog-predictor"
-              semantics={domainSemantics(platformSemantics, 'calculation_config', 'predictions')}
-            >
-              <Select
-                id="calc-catalog-predictor"
-                value={selectedPredictor || catalog.predictors[0]?.ref || ''}
-                onChange={(e) => onChangePredictor(e.target.value)}
-              >
-                {catalog.predictors.map((p) => (
-                  <option key={p.ref} value={p.ref}>
-                    {p.ref}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <FormField label={pt('ies.config_eco.predictor_instance')} htmlFor="calc-catalog-predictor-instance">
-              <Input
-                id="calc-catalog-predictor-instance"
-                value={predictorInstance}
-                onChange={(e) => onChangePredictorInstance(e.target.value)}
-                placeholder="pv1"
-              />
-            </FormField>
-            <FormField label={pt('ies.config_eco.predictor_interface')} htmlFor="calc-catalog-predictor-interface">
-              <Input
-                id="calc-catalog-predictor-interface"
-                value={predictorInterface}
-                onChange={(e) => onChangePredictorInterface(e.target.value)}
-                placeholder="power_out"
-              />
-            </FormField>
-            <Button size="md" variant="secondary" onClick={handleAddPredictor}>
-              {pt('ies.config_eco.add_predictor')}
-            </Button>
-          </div>
-          {fieldErrors.predictions ? (
-            <div className="ies-mt-2">
-              <Alert variant="error">{fieldErrors.predictions}</Alert>
-            </div>
-          ) : null}
-          {parsedPredictions.length > 0 ? (
-            <div className="ies-mt-3">
-              <h3 className="ies-section-subtitle">
-                {pt('ies.config_eco.predictions_list', { count: parsedPredictions.length })}
-              </h3>
-              {parsedPredictions.map((predRow, idx) => {
-                const ref = predRow?.algorithm ?? ''
-                const predSpec = ref ? entryFor(catalog.predictors, ref) : null
-                const targetLabel = predRow?.target
-                  ? `${predRow.target.instance}.${predRow.target.interface}`
-                  : `#${idx + 1}`
-                return (
-                  <div key={`${targetLabel}-${idx}`} className="ies-item-divider">
-                    <div className="ies-flex ies-flex--between ies-flex--wrap">
-                      <div className="ies-flex">
-                        <strong className="ies-mono">{targetLabel}</strong>
-                        <Badge size="sm" variant="neutral" label={ref} />
-                      </div>
-                      <Button size="sm" variant="danger-outline" onClick={() => handleRemovePrediction(idx)}>
-                        {pt('ies.config_eco.remove')}
-                      </Button>
-                    </div>
-                    {predSpec ? (
-                      <div className="ies-mt-2">
-                        <SlotSchemaFields
-                          idPrefix={`calc-pred-${idx}`}
-                          schema={predSpec.parameters_schema}
-                          values={predRow.parameters ?? {}}
-                          onChangeField={(spec, val) => handleUpdatePredictionParam(idx, spec, val)}
-                          onInlineJsonError={onInlineJsonError}
-                          onOpenYaml={onOpenYaml}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })}
-            </div>
-          ) : null}
-        </div>
       ) : null}
 
       {catalog.evaluators.length > 0 ? (

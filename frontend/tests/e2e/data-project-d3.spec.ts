@@ -1,3 +1,4 @@
+import { uploadLoad } from './setup/api'
 // D3 数据页项目主体加载三态: 加载中只转圈、失败只显错+重试、
 // 成功才消费真实项目信息；不猜 ±14h/480，不把 null 当正常项目。
 //
@@ -26,6 +27,7 @@ test.describe('D3: 项目主体加载三态', () => {
       name: projectName,
       baseline_resolution: '1h',
       baseline_start_year: 2026,
+      baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
     const pid: number = created.project?.id ?? created.id
@@ -36,7 +38,7 @@ test.describe('D3: 项目主体加载三态', () => {
       name: dsName,
     }, userToken)
     const dsId: number = ds.dataset?.id ?? ds.id
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/datasets/${dsId}/sample?resolution=1h`, {}, userToken)
+    await uploadLoad(apiCtx.request, `/api/projects/${pid}/datasets/${dsId}`, userToken)
     const detail = await requestJson(apiCtx.request, 'GET', `/api/projects/${pid}/datasets/${dsId}`, undefined, userToken)
     const ver = (detail.versions ?? [])[0]
     expect(ver?.id).toBeTruthy()
