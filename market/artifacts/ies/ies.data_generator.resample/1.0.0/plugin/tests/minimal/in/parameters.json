@@ -1,0 +1,10 @@
+{
+  "source": {
+    "dataset_id": 10,
+    "column": "electricity_demand"
+  },
+  "output_mode": "data_repeat",
+  "repeat_span": "day",
+  "upsample_method": "step_hold",
+  "downsample_method": "mean"
+}

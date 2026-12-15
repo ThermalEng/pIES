@@ -26,6 +26,7 @@ export interface SelectableColumnOption {
   datasetName: string
   column: string
   unit: string | null
+  resolution: string | null
   sourceMode: string | null
   isPriceSeries: boolean
   isGenerator: boolean
@@ -316,18 +317,21 @@ export function collectSelectableColumns(
     const isGenerator = Boolean(ds.generator_recipe)
     let isPriceSeries = false
     let sourceMode: string | null = null
+    let resolution: string | null = null
     let cols: GeneratorDeclaredColumn[] = []
 
     if (ds.generator_recipe?.declared_output) {
       const decl = ds.generator_recipe.declared_output
       isPriceSeries = decl.schema === 'ies.price-series'
       sourceMode = decl.source_mode || null
+      resolution = (typeof decl.resolution === 'string' && decl.resolution) || latest?.resolution || null
       cols = Array.isArray(decl.columns) ? decl.columns : []
     } else if (latest) {
       isPriceSeries =
         Boolean(latest.quality_report?.price_object_id) ||
         latest.quality_report?.schema === 'ies.price-series'
       sourceMode = latest.quality_report?.source_mode ?? 'data_repeat'
+      resolution = latest.resolution || null
       const names = new Set<string>([
         ...Object.keys(latest.units ?? {}),
         ...Object.keys(latest.fields ?? {}),
@@ -351,6 +355,7 @@ export function collectSelectableColumns(
         datasetName: ds.name,
         column: col.name,
         unit: col.unit,
+        resolution,
         sourceMode,
         isPriceSeries,
         isGenerator,
