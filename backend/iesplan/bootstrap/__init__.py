@@ -54,8 +54,6 @@ class ApplicationContext:
     storage: Any | None = None
     #: 已发布的生成器目录(未装配该能力时为 None; 插件通过生态目录按成员动态聚合)
     generator_registry: Any | None = None
-    #: 已发布的预测算法目录(未装配该能力时为 None; 插件通过生态目录按成员动态聚合)
-    predictor_registry: Any | None = None
     #: 已发布的求解器目录(未装配该能力时为 None)
     solver_registry: Any | None = None
     #: 已发布的评价器目录(未装配该能力时为 None)
@@ -70,18 +68,13 @@ class ApplicationContext:
     stage_runner: Any | None = None
 
     def compute_execution_plane(self) -> Any | None:
-        """容器计算执行面句柄：生成器/预测目录与容器阶段执行器齐备才装配。"""
-        if (
-            self.generator_registry is None
-            or self.predictor_registry is None
-            or self.stage_runner is None
-        ):
+        """容器计算执行面句柄：生成器目录与容器阶段执行器齐备才装配。"""
+        if self.generator_registry is None or self.stage_runner is None:
             return None
         from iesplan.application.worker import ComputeExecutionPlane
 
         return ComputeExecutionPlane(
             generator_registry=self.generator_registry,
-            predictor_registry=self.predictor_registry,
             stage_runner=self.stage_runner,
             solver_registry=self.solver_registry,
             evaluator_registry=self.evaluator_registry,
@@ -229,7 +222,6 @@ def _assemble(
         storage = get_blob_store()
     # 3. 阶段插件基线空目录(全部计算插件——含官方基础套件——统一经本地生态表按成员动态聚合)
     generator_registry: Any | None = None
-    predictor_registry: Any | None = None
     solver_registry: Any | None = None
     evaluator_registry: Any | None = None
     algorithm_registry: Any | None = None
@@ -240,10 +232,8 @@ def _assemble(
             build_solver_registry,
         )
         from iesplan.computation.generators import build_registry
-        from iesplan.computation.predictors import build_predictor_registry
 
         generator_registry = build_registry(())
-        predictor_registry = build_predictor_registry(())
         solver_registry = build_solver_registry(())
         evaluator_registry = build_evaluator_registry(())
         algorithm_registry = build_algorithm_registry(())
@@ -268,7 +258,6 @@ def _assemble(
         session_factory=db_module.SessionLocal,
         storage=storage,
         generator_registry=generator_registry,
-        predictor_registry=predictor_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
         algorithm_registry=algorithm_registry,

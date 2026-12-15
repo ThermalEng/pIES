@@ -108,14 +108,12 @@ def _stage_registries(request: Request) -> dict[str, Any]:
     bootstrap = getattr(request.app.state, "bootstrap_context", None)
     if bootstrap is None:
         return {
-            "predictor_registry": None,
             "generator_registry": None,
             "solver_registry": None,
             "evaluator_registry": None,
             "algorithm_registry": None,
         }
     return {
-        "predictor_registry": getattr(bootstrap, "predictor_registry", None),
         "generator_registry": getattr(bootstrap, "generator_registry", None),
         "solver_registry": getattr(bootstrap, "solver_registry", None),
         "evaluator_registry": getattr(bootstrap, "evaluator_registry", None),
@@ -453,6 +451,7 @@ def _tool_create_project(
         currency=args.get("currency", "CNY"),
         baseline_resolution=args["baseline_resolution"],
         baseline_start_year=args["baseline_start_year"],
+        baseline_operation_years=args["baseline_operation_years"],
         baseline_scenario_mode=args.get("baseline_scenario_mode", "single"),
         description=args.get("description"),
     )
@@ -1030,7 +1029,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "list_available_plugins",
-        "List enabled computation stage plugins (predictor, generator, solver, evaluator, "
+        "List enabled computation stage plugins (data_generator, generator, solver, evaluator, "
         "algorithm), capabilities, consumes/produces contracts, and parameters_schema.",
         {"type": "object", "properties": {}, "additionalProperties": False},
         _tool_list_available_plugins,
@@ -1200,15 +1199,21 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     _ToolSpec(
         "create_project",
         "Create a new project with fixed calculation baseline (resolution, start_year, "
-        "scenario_mode) and initial working draft.",
+        "operation_years, scenario_mode) and initial working draft.",
         {
             "type": "object",
-            "required": ["name", "baseline_resolution", "baseline_start_year"],
+            "required": [
+                "name",
+                "baseline_resolution",
+                "baseline_start_year",
+                "baseline_operation_years",
+            ],
             "properties": {
                 "name": {"type": "string", "minLength": 1, "maxLength": 200},
                 "currency": {"type": "string", "enum": ["CNY", "USD"], "default": "CNY"},
                 "baseline_resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
                 "baseline_start_year": {"type": "integer", "minimum": 1, "maximum": 9999},
+                "baseline_operation_years": {"type": "integer", "minimum": 1},
                 "baseline_scenario_mode": {"type": "string", "enum": ["single"], "default": "single"},
                 "description": {"type": "string", "maxLength": 2000},
             },
@@ -1314,9 +1319,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
         "unit='config' for config.patch). Device nodes are self-contained (`asset_origin`, "
         "`properties`, `interfaces`, `equations`, `predefined_interfaces` supporting "
-        "`{mode: 'constant', value}` / `{mode: 'data_repeat'|'data_full', dataset_version_id, column?}` / "
-        "`{mode: 'data_predict', dataset_version_id, target_type, column?}`, and optional "
-        "`economics`; pass economics=null to clear).",
+        "`{mode: 'constant', value}` / `{mode: 'data_repeat'|'data_full', dataset_version_id, column?}`, "
+        "and optional `economics`; pass economics=null to clear).",
         {
             "type": "object",
             "required": ["project_id", "commands"],
@@ -1789,7 +1793,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                     "type": "string",
                     "enum": [
                         "device_model",
-                        "predictor",
+                        "data_generator",
                         "generator",
                         "solver",
                         "evaluator",

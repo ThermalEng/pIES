@@ -310,9 +310,6 @@ def _resolve_materialized_series(
 
     # FrozenSeriesInputs path: materialize fixed resources + prices ONCE in backend.
     fixed_resources: Mapping[str, Content] = getattr(materialized, "fixed_resources", {}) or {}
-    predicted_series: tuple[MaterializedSeries, ...] = tuple(
-        getattr(materialized, "predicted_series", ()) or ()
-    )
     pre_prices: tuple[MaterializedPriceSeries, ...] = tuple(
         getattr(materialized, "prices", ()) or ()
     )
@@ -323,7 +320,7 @@ def _resolve_materialized_series(
     base_mat = materialize_non_predictive_series(
         artifact, raw_bytes, operation_years=evaluation.operation_years
     )
-    all_series = tuple(base_mat.series) + predicted_series
+    all_series = tuple(base_mat.series)
 
     if pre_prices:
         return all_series, pre_prices
@@ -445,7 +442,14 @@ def build_normalized_stage_input(
     baseline = doc["project_baseline"]
     start_year = int(baseline["start_year"])
     resolution = str(baseline["resolution"])
-    step_hours = float(ProjectBaseline(resolution=resolution, start_year=start_year).step_duration)
+    op_years = int(baseline.get("operation_years", evaluation.operation_years))
+    step_hours = float(
+        ProjectBaseline(
+            resolution=resolution,
+            start_year=start_year,
+            operation_years=op_years,
+        ).step_duration
+    )
     step_s = step_hours * 3600.0
     year_s = float(to_si(1.0, "a"))
     point_count = int(horizon_point_count(resolution, start_year, evaluation.operation_years))

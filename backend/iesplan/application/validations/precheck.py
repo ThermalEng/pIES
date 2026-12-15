@@ -852,6 +852,37 @@ def _check_data(
                         )
                     )
 
+    active_datasets = [
+        ds
+        for ds in dataset_domain.list_datasets(db, project.id)
+        if ds.project_id == project.id and ds.status != "deprecated"
+    ]
+    if any(ds.generator_recipe is not None for ds in active_datasets):
+        latest_map = {
+            ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in active_datasets
+        }
+        staleness = dataset_domain.compute_dataset_staleness(active_datasets, latest_map)
+        for ds in active_datasets:
+            gen_status = staleness.get(ds.id)
+            if gen_status in ("not_generated", "stale"):
+                diags.append(
+                    make_diag(
+                        VALID_DATA_VERSION_INVALID,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_id": ds.id,
+                            "dataset_name": ds.name,
+                            "generation_status": gen_status,
+                            "reason_code": "generator_not_up_to_date",
+                        },
+                        location={
+                            "object_type": "dataset",
+                            "object_id": str(ds.id),
+                            "field": "generator_recipe",
+                        },
+                    )
+                )
+
     version_ids = project_domain.referenced_dataset_version_ids(content)
     price_oids = project_domain.referenced_price_oids(content)
     if not version_ids and not price_oids:
@@ -911,6 +942,20 @@ def _check_data(
                 )
                 continue
             blocking_codes = _quality_blocking_codes(report)
+            if report.get("source_mode") == "data_raw":
+                diags.append(
+                    make_diag(
+                        VALID_DATA_VERSION_INVALID,
+                        severity=SEVERITY_ERROR,
+                        params={
+                            "dataset_id": version.dataset_id,
+                            "version_no": version.version_no,
+                            "source_mode": "data_raw",
+                            "reason_code": "data_raw_cannot_bind_device",
+                        },
+                        location=loc,
+                    )
+                )
             if report.get("has_blocking_errors") or blocking_codes:
                 diags.append(
                     make_diag(

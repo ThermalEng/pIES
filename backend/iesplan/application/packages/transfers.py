@@ -294,6 +294,7 @@ def _build_package_zip(
             "project_baseline": {
                 "resolution": project.baseline_resolution,
                 "start_year": project.baseline_start_year,
+                "operation_years": project.baseline_operation_years,
                 "scenario_mode": project.baseline_scenario_mode,
             },
             "schema_version": project.schema_version,
@@ -375,6 +376,7 @@ def _build_package_zip(
                     "project_baseline": {
                         "resolution": version.baseline_resolution,
                         "start_year": version.baseline_start_year,
+                        "operation_years": version.baseline_operation_years,
                         "scenario_mode": version.baseline_scenario_mode,
                     },
                     "currency": version.currency,
@@ -1440,6 +1442,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         currency=snapshot["currency"],
         baseline_resolution=snap_baseline["resolution"],
         baseline_start_year=snap_baseline["start_year"],
+        baseline_operation_years=snap_baseline["operation_years"],
         baseline_scenario_mode=snap_baseline["scenario_mode"],
         schema_version=snapshot["schema_version"],
     )

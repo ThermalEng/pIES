@@ -34,6 +34,7 @@ class ProjectRecord:
     currency: str
     baseline_resolution: str
     baseline_start_year: int
+    baseline_operation_years: int
     baseline_scenario_mode: str
     schema_version: int
     finance_profile_id: int | None = None
@@ -73,6 +74,7 @@ class ProjectVersionRecord:
     version_no: int
     name: str
     baseline_start_year: int
+    baseline_operation_years: int = 20
     description: str | None = None
     created_by: int = 0
     parent_version_id: int | None = None

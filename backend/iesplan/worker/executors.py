@@ -68,7 +68,6 @@ class RunContext:
     snapshot: worker_app.CalcSnapshotRecord | None = None  # 计算类任务快照记录; 网关读出
     compute: worker_app.ComputeExecutionPlane | None = None  # 计算执行面(组合根装配; 无则计算任务不可执行)
     sealed_output_files: dict = field(default_factory=dict)
-    prediction_artifacts: dict = field(default_factory=dict)
     stage_resources: dict[str, Any] = field(default_factory=dict)
     evidence_target_task_id: int | None = None
 

@@ -73,7 +73,7 @@ _CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _TERMINAL_STAGE_STATUSES = frozenset({"exited", "dead"})
 
 _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
-    "predictor": "prediction.json",
+    "data_generator": "output.csv",
     "solver": "primal_solution.json",
     "algorithm": "solution.json",
 }
@@ -560,6 +560,8 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "advanced": dict(manifest.get("advanced") or {}),
         "extensions": dict(manifest.get("extensions") or {}),
     }
+    if manifest.get("output_contract") is not None:
+        meta["output_contract"] = dict(manifest["output_contract"])
     if manifest.get("modes") is not None:
         meta["modes"] = list(manifest["modes"])
     if manifest.get("precisions") is not None:
@@ -665,6 +667,31 @@ def _validate_selftest_output_schema(
     actual_bytes: bytes,
     case_id: str,
 ) -> None:
+    if kind == "data_generator" and rel_out == "output.csv":
+        if "ies.device-data@1.0.0" in produces:
+            from iesplan.devices.datacontract2 import canonicalize_device_data_v2
+
+            res = canonicalize_device_data_v2(actual_bytes)
+            blocking = [d for d in res.diagnostics if d.blocking]
+            if blocking:
+                raise EcosystemValidationError(
+                    f"数据生成器断网自检输出 {rel_out!r} 未通过 ies.device-data 校验 "
+                    f"(用例 {case_id!r}, {blocking[0].code})",
+                    params={"case_id": case_id, "path": rel_out, "code": blocking[0].code},
+                )
+        elif "ies.price-series@1.0.0" in produces:
+            from iesplan.core.pricecsv import parse_price_series_file
+
+            parsed, diags = parse_price_series_file(actual_bytes)
+            blocking = [d for d in diags if d.blocking]
+            if parsed is None or blocking:
+                code = blocking[0].code if blocking else "PRICE-CSV-001"
+                raise EcosystemValidationError(
+                    f"数据生成器断网自检输出 {rel_out!r} 未通过 ies.price-series 校验 "
+                    f"(用例 {case_id!r}, {code})",
+                    params={"case_id": case_id, "path": rel_out, "code": code},
+                )
+        return
     target = _resolve_selftest_output_schema(kind, produces)
     if target is None:
         return
@@ -1584,6 +1611,11 @@ def _build_plugin_detail_specs(record: LocalArtifactRecord) -> dict[str, Any]:
         "precisions": list(meta["precisions"]) if meta.get("precisions") is not None else None,
         "outputs": list(meta["outputs"]) if meta.get("outputs") is not None else None,
         "parameters_schema": dict(meta.get("parameters_schema") or {}),
+        "output_contract": (
+            dict(meta["output_contract"])
+            if isinstance(meta.get("output_contract"), Mapping)
+            else None
+        ),
         "resources": dict(meta.get("resources") or {}),
         "test_count": len(meta.get("tests") or ()),
     }

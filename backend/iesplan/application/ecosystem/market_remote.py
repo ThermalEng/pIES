@@ -91,16 +91,14 @@ def _require_gateway_url(settings_rec: EcosystemSettingsRecord) -> str:
 
 def _require_stage_registries(
     *,
-    predictor_registry: Any | None,
     generator_registry: Any | None,
     solver_registry: Any | None,
     evaluator_registry: Any | None,
     algorithm_registry: Any | None,
-) -> tuple[Any, Any, Any, Any, Any]:
+) -> tuple[Any, Any, Any, Any]:
     missing = [
         name
         for name, val in (
-            ("predictor_registry", predictor_registry),
             ("generator_registry", generator_registry),
             ("solver_registry", solver_registry),
             ("evaluator_registry", evaluator_registry),
@@ -116,7 +114,6 @@ def _require_stage_registries(
             params={"missing": missing},
         )
     return (
-        predictor_registry,
         generator_registry,
         solver_registry,
         evaluator_registry,
@@ -128,15 +125,13 @@ def get_stage_catalog_case(
     db: Session,
     user: UserRecord,
     *,
-    predictor_registry: Any | None = None,
     generator_registry: Any | None = None,
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
 ) -> dict[str, Any]:
     """返回当前成员可见的动态阶段算法目录（所有已安装启用且 ready 的生态插件，含官方套件）。"""
-    base_pred, base_gen, base_solv, base_eval, base_algo = _require_stage_registries(
-        predictor_registry=predictor_registry,
+    base_gen, base_solv, base_eval, base_algo = _require_stage_registries(
         generator_registry=generator_registry,
         solver_registry=solver_registry,
         evaluator_registry=evaluator_registry,
@@ -145,40 +140,55 @@ def get_stage_catalog_case(
     enabled_plugins = ecosystem_domain.list_enabled_artifacts_for_user(db, user.id, kinds=PLUGIN_KINDS)
     eco_by_ref: dict[str, LocalArtifactRecord] = {rec.ref: rec for rec in enabled_plugins}
 
-    aug_pred, aug_gen, aug_solv, aug_eval, aug_algo = augment_stage_registries_for_user(
+    aug_gen, aug_solv, aug_eval, aug_algo = augment_stage_registries_for_user(
         db,
         user_id=user.id,
-        predictor_registry=base_pred,
         generator_registry=base_gen,
         solver_registry=base_solv,
         evaluator_registry=base_eval,
         algorithm_registry=base_algo,
     )
     spec_map = build_stage_plugin_map(
-        predictor_registry=aug_pred,
         generator_registry=aug_gen,
         solver_registry=aug_solv,
         evaluator_registry=aug_eval,
         algorithm_registry=aug_algo,
     )
-    pred_descs: dict[str, str] = {}
-    for desc in aug_pred.snapshot():
-        pred_descs[desc.ref] = str(getattr(desc, "description", "") or "")
 
     buckets: dict[str, list[dict[str, Any]]] = {
-        "predictors": [],
+        "data_generators": [],
         "generators": [],
         "solvers": [],
         "evaluators": [],
         "algorithms": [],
     }
     kind_to_bucket = {
-        "predictor": "predictors",
         "generator": "generators",
         "solver": "solvers",
         "evaluator": "evaluators",
         "algorithm": "algorithms",
     }
+
+    for rec in sorted(
+        (r for r in enabled_plugins if r.kind == "data_generator"),
+        key=lambda r: r.ref,
+    ):
+        meta = rec.metadata_json
+        entry_dg: dict[str, Any] = {
+            "ref": rec.ref,
+            "stable_id": rec.stable_id,
+            "version": rec.version,
+            "name": dict(meta.get("name") or {}),
+            "description": str(meta.get("description") or ""),
+            "consumes": list(meta.get("consumes") or ()),
+            "produces": list(meta.get("produces") or ()),
+            "parameters_schema": dict(meta.get("parameters_schema") or {}),
+            "output_contract": dict(meta.get("output_contract") or {}),
+            "source": "ecosystem",
+        }
+        if "capabilities" in meta:
+            entry_dg["capabilities"] = list(meta.get("capabilities") or ())
+        buckets["data_generators"].append(entry_dg)
 
     for ref in sorted(spec_map):
         spec = spec_map[ref]
@@ -186,12 +196,7 @@ def get_stage_catalog_case(
         if bucket_key is None:
             continue
         eco_rec = eco_by_ref.get(ref)
-        if eco_rec is not None:
-            description = str(eco_rec.metadata_json.get("description") or "")
-        elif spec.kind == "predictor":
-            description = pred_descs.get(ref, "")
-        else:
-            description = ""
+        description = str(eco_rec.metadata_json.get("description") or "") if eco_rec is not None else ""
         entry: dict[str, Any] = {
             "ref": spec.ref,
             "stable_id": spec.plugin_id,

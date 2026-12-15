@@ -133,6 +133,7 @@ def _assemble(
         currency=project.currency,
         baseline_resolution=project.baseline_resolution,
         baseline_start_year=project.baseline_start_year,
+        baseline_operation_years=project.baseline_operation_years,
         scenario_mode=project.baseline_scenario_mode,
         effective_profile_id=eff_id,
         overrides_revision=project.overrides_revision,

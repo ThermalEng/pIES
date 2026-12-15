@@ -57,7 +57,8 @@ def convert_calc_config_115_to_120(content: Mapping[str, Any]) -> dict[str, Any]
     - 原扁平 ``options`` 按模式分别归入 ``options.generator`` 或 ``options.algorithm``。
     """
     if "evaluators" in content and "evaluator" not in content and "convergence" not in content:
-        return validate_calculation_config(content).to_dict()
+        cleaned = {k: v for k, v in content.items() if k != "predictions"}
+        return validate_calculation_config(cleaned).to_dict()
 
     algorithm = content.get("algorithm")
     evaluator = content.get("evaluator")
@@ -84,7 +85,6 @@ def convert_calc_config_115_to_120(content: Mapping[str, Any]) -> dict[str, Any]
         "schema": content["schema"],
         "schema_version": content["schema_version"],
         "mode": content["mode"],
-        "predictions": list(content.get("predictions") or ()),
         "generator": content.get("generator"),
         "solver": content.get("solver"),
         "algorithm": algorithm,

@@ -67,6 +67,7 @@ def _row_to_project(row: Project) -> ProjectRecord:
         currency=row.currency,
         baseline_resolution=row.baseline_resolution,
         baseline_start_year=row.baseline_start_year,
+        baseline_operation_years=row.baseline_operation_years,
         baseline_scenario_mode=row.baseline_scenario_mode,
         schema_version=row.schema_version,
         finance_profile_id=row.finance_profile_id,
@@ -108,6 +109,7 @@ def _row_to_version(row: ProjectVersion) -> ProjectVersionRecord:
         reason=row.reason,
         baseline_resolution=row.baseline_resolution,
         baseline_start_year=row.baseline_start_year,
+        baseline_operation_years=row.baseline_operation_years,
         baseline_scenario_mode=row.baseline_scenario_mode,
         currency=row.currency,
         schema_version=row.schema_version,
@@ -186,6 +188,7 @@ def create_project(
     currency: str = "CNY",
     baseline_resolution: str = "1h",
     baseline_start_year: int,
+    baseline_operation_years: int,
     baseline_scenario_mode: str = "single",
     schema_version: int = 1,
 ) -> ProjectRecord:
@@ -198,6 +201,7 @@ def create_project(
         currency=currency,
         baseline_resolution=baseline_resolution,
         baseline_start_year=baseline_start_year,
+        baseline_operation_years=baseline_operation_years,
         baseline_scenario_mode=baseline_scenario_mode,
         schema_version=schema_version,
         created_by=created_by,
@@ -358,6 +362,7 @@ def create_version(
         reason=reason,
         baseline_resolution=project_row.baseline_resolution,
         baseline_start_year=project_row.baseline_start_year,
+        baseline_operation_years=project_row.baseline_operation_years,
         baseline_scenario_mode=project_row.baseline_scenario_mode,
         currency=project_row.currency,
         schema_version=project_row.schema_version,
@@ -515,6 +520,7 @@ class Project(Base):
     # (宪法 7.5: 计算序列不使用时间戳或时区, 统一从 0 开始的连续 step)。
     baseline_resolution: Mapped[str] = mapped_column(Text, nullable=False)
     baseline_start_year: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    baseline_operation_years: Mapped[int] = mapped_column(BigInteger, nullable=False)
     baseline_scenario_mode: Mapped[str] = mapped_column(Text, nullable=False)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("1"))
     # 当前生效财务三件套/规划配置 revision 指针(0.6.5 条目 1-2):
@@ -545,6 +551,10 @@ class Project(Base):
         CheckConstraint(
             "baseline_resolution IN ('15min','30min','1h')",
             name="ck_projects_baseline_resolution",
+        ),
+        CheckConstraint(
+            "baseline_operation_years >= 1",
+            name="ck_projects_baseline_operation_years",
         ),
         CheckConstraint(
             "baseline_scenario_mode IN ('single')",
@@ -609,6 +619,7 @@ class ProjectVersion(Base):
     # 项目计算基线(版本固化, 自包含; 创建后不可修改)
     baseline_resolution: Mapped[str] = mapped_column(Text, nullable=False)
     baseline_start_year: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    baseline_operation_years: Mapped[int] = mapped_column(BigInteger, nullable=False)
     baseline_scenario_mode: Mapped[str] = mapped_column(Text, nullable=False)
     currency: Mapped[str | None] = mapped_column(Text)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -618,6 +629,10 @@ class ProjectVersion(Base):
         CheckConstraint(
             "baseline_resolution IN ('15min','30min','1h')",
             name="ck_project_versions_baseline_resolution",
+        ),
+        CheckConstraint(
+            "baseline_operation_years >= 1",
+            name="ck_project_versions_baseline_operation_years",
         ),
         CheckConstraint(
             "baseline_scenario_mode IN ('single')",

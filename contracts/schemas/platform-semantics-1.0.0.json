@@ -333,17 +333,6 @@
           "en-US": "Use [\"solution\", \"metrics\"] or [\"solution\"] for normal runs; omitting solution prevents viewing hourly dispatch curves and skips downstream evaluators that require the engineering solution."
         }
       },
-      "predictions": {
-        "label": { "zh-CN": "前置预测配置", "en-US": "Pre-solve Predictions" },
-        "description": {
-          "zh-CN": "有序数组，声明绑定模式为 data_predict 的预定义接口所对应的预测插件与专属参数；同插件多目标自动单趟联合执行，同一 (instance, interface) 禁止重复。",
-          "en-US": "Ordered list pairing each data_predict interface target with its predictor plugin and parameters; targets sharing a predictor execute in a single joint pass and duplicate (instance, interface) targets are rejected."
-        },
-        "impact": {
-          "zh-CN": "仅当画布中有设备的负荷或气象数据选择了“预测生成（data_predict）”时才需要配置；全部使用实测或周期重复数据时保持空数组 [] 即可。",
-          "en-US": "Required only when at least one device port uses data_predict; keep [] when all inputs use constant, repeat, or full-horizon data."
-        }
-      },
       "evaluators": {
         "label": { "zh-CN": "后置并联评价器", "en-US": "Post-solve Parallel Evaluators" },
         "description": {
@@ -471,8 +460,8 @@
           "en-US": "Defines how a device's predefined input interface (load, irradiance, ambient temperature, wind resource) is materialized at freeze time without implicit interpolation or resampling."
         },
         "impact": {
-          "zh-CN": "恒定负荷选 constant；只有 1 天/1 周/1 年典型曲线想用于多年运营选 data_repeat；拥有多年逐点完整数据选 data_full；需先预测再优化选 data_predict。",
-          "en-US": "Pick constant for flat baselines, data_repeat to tile a 1-day/1-week/1-year typical profile across all operating years, data_full for full-horizon records, or data_predict to invoke a predictor plugin."
+          "zh-CN": "恒定负荷选 constant；只有 1 天/1 周/1 年典型曲线想用于多年运营选 data_repeat；拥有多年逐点完整数据（含数据生成器产出的全期序列）选 data_full。",
+          "en-US": "Pick constant for flat baselines, data_repeat to tile a 1-day/1-week/365-day typical profile across all operating years, or data_full for full-horizon records (including generated full-horizon series)."
         },
         "options": {
           "constant": {
@@ -506,17 +495,6 @@
             "impact": {
               "zh-CN": "适用于含负荷逐年增长、组件逐年衰减或多年度气象差异的精细全周期输入。",
               "en-US": "Use when modeling year-over-year load growth, equipment degradation, or multi-year weather variation."
-            }
-          },
-          "data_predict": {
-            "label": { "zh-CN": "预测生成（data_predict）", "en-US": "Forecast Generated (data_predict)" },
-            "description": {
-              "zh-CN": "绑定历史输入序列并声明 target_type，计算前置阶段由所选预测插件训练并输出全运营期预测序列。",
-              "en-US": "Binds historical input data with a declared target_type; the selected predictor plugin runs pre-solve to produce the full-horizon forecast."
-            },
-            "impact": {
-              "zh-CN": "需同时在计算配置页为该接口指定预测插件；适合仅有短期历史表计数据、需自动外推全年/多年负荷的场景。",
-              "en-US": "Pair with a predictor plugin on the Calculation Config page when extrapolating full-horizon curves from historical meter data."
             }
           }
         }

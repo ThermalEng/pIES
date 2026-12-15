@@ -16,7 +16,7 @@ DEFAULT_MARKET_INDEX_URL = "https://thermaleng.github.io/pIES-Market/index.json"
 DEFAULT_SUBMISSION_GATEWAY_URL = (
     "https://pies-market-gateway-208262182430.asia-northeast1.run.app"
 )
-PLUGIN_KINDS: tuple[str, ...] = ("predictor", "generator", "solver", "evaluator", "algorithm")
+PLUGIN_KINDS: tuple[str, ...] = ("data_generator", "generator", "solver", "evaluator", "algorithm")
 ARTIFACT_KINDS: tuple[str, ...] = ("device_model",) + PLUGIN_KINDS
 SOURCE_ORIGINS: tuple[str, ...] = ("local_upload", "offline_import", "online_market")
 APPROVAL_STATUSES: tuple[str, ...] = ("pending", "approved", "rejected")

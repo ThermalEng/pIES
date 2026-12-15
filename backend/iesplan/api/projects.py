@@ -56,6 +56,7 @@ class ProjectCreateRequest(BaseModel):
     currency: Literal["CNY", "USD"] = "CNY"
     baseline_resolution: Literal["15min", "30min", "1h"]
     baseline_start_year: int = Field(ge=1, le=9999)
+    baseline_operation_years: int = Field(ge=1)
     baseline_scenario_mode: Literal["single"]
     description: str | None = Field(default=None, max_length=2000)
 
@@ -146,6 +147,7 @@ def create_project_endpoint(
         currency=payload.currency,
         baseline_resolution=payload.baseline_resolution,
         baseline_start_year=payload.baseline_start_year,
+        baseline_operation_years=payload.baseline_operation_years,
         baseline_scenario_mode=payload.baseline_scenario_mode,
         description=payload.description,
     )
