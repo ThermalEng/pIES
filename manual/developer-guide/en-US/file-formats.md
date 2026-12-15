@@ -62,8 +62,7 @@ Prior to the public `2.0` release, proprietary file contract markers are uniform
 - Frozen historical snapshots and sealed results remain as recorded without forcing current code to re-solve legacy formats.
 - Portable project package dependency requirements:
   - Each dataset version owns dedicated metadata and directory inside the package;
-  - The package MUST self-contain the exact finance triplet, planning configs, referenced dataset and price-series files, and the transitive upstream dataset closure referenced by `generator_recipe` entries required by the current draft and packaged historical versions (whose device nodes are inline and self-contained), matching the exact dependency closure;
-  - On confirmed import, the target database reconstructs fresh identities via the official save path and remaps all internal references without reusing source database IDs or revision numbers.
+  - The exact finance triplet, planning configs, dataset/price-series files, `generator_recipe` and historical-provenance transitive dependency closure, and fresh-identity reconstruction and reference remapping rules on confirmed import are governed solely by [Project Package](formats/project-package.md#dataset-data-generator-recipe-closure-and-price-series-reference-integrity).
 
 ## Frontend Forms and Canonicalization
 
