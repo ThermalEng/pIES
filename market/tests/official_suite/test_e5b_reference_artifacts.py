@@ -30,7 +30,7 @@ import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
 import pytest
 from _compiler_testkit import generate_highs_bundle
-from _plugin_testkit import run_plugin
+from _plugin_testkit import StageIOError, run_plugin
 from device_testkit import list_devices, validate_assembly_doc
 from iesplan import identity as identity_domain
 from iesplan import package as package_domain  # noqa: F401
@@ -909,3 +909,31 @@ def test_official_data_generator(tmp_path, slug):
     validate_stage_outputs("data_generator", out, produces=[f"{schema}@1.0.0"])
     assert [p.name for p in out.iterdir()] == ["output.csv"]
     assert (out / "output.csv").read_bytes() == (case / "expected/output.csv").read_bytes()
+
+
+@pytest.mark.parametrize("slug", ["naive", "seasonal_joint"])
+@pytest.mark.parametrize("resolution_source", ["reference", "csv"])
+def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_source):
+    from pies_market.official_suite import assemble_official_plugin
+
+    market = _repo_root() / "market"
+    plugin = tmp_path / "plugin"
+    assemble_official_plugin(market / "artifacts/ies" / f"ies.data_generator.{slug}" / "1.0.0",
+                             plugin, market_root=market)
+    work_in = plugin / "tests/minimal/in"
+    path = work_in / "context.json"
+    context = json.loads(path.read_text())
+    context["project_baseline"].update(resolution="15min", step_duration_hours=0.25, horizon_point_count=35040)
+    context["expected_output"]["resolution"] = "15min"
+    for ref in context["resolved_references"]:
+        assert ref["resolution"] == "1h"
+        csv_path = work_in / ref["input_path"].removeprefix("/work/in/")
+        if resolution_source == "csv":
+            del ref["resolution"]
+        else:
+            csv_path.write_text(csv_path.read_text().replace("# resolution: 1h\n", ""))
+    path.write_text(json.dumps(context))
+    out = tmp_path / "out"
+    with pytest.raises(StageIOError, match="ValueError: Resolution mismatch.*1h.*15min"):
+        run_plugin(manifest_path=plugin / "plugin.yaml", work_in=work_in, work_out=out)
+    assert not (out / "output.csv").exists()

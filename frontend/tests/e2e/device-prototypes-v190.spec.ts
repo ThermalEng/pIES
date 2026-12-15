@@ -523,6 +523,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.getByRole('button', { name: '新建项目', exact: true }).first().click()
     await page.getByLabel(/名称/).fill(name)
     await page.getByLabel(/运行起始年/).fill('2026')
+    await page.getByLabel(/运营年限/).fill('1')
     await page.getByLabel(/计算分辨率/).selectOption('15min')
     await page.getByRole('button', { name: '确认', exact: true }).click()
     const initialConfig = page.waitForResponse((res) =>
