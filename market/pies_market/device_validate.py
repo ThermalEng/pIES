@@ -364,7 +364,7 @@ def _parse_device_data_csv(
         raise MarketValidationError(f"{label}: expected ies.device-data@1.0.0")
     if not _ID_RE.fullmatch(meta["dataset_id"]):
         raise MarketValidationError(f"{label}: invalid dataset_id {meta['dataset_id']!r}")
-    if meta["source_mode"] not in ("data_repeat", "data_full", "data_predict"):
+    if meta["source_mode"] not in ("data_repeat", "data_full", "data_raw"):
         raise MarketValidationError(f"{label}: invalid source_mode {meta['source_mode']!r}")
     if meta["resolution"] not in _DAY_POINTS:
         raise MarketValidationError(f"{label}: invalid resolution {meta['resolution']!r}")
@@ -727,7 +727,7 @@ def _validate_predefined_and_bundled(
             lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
             if (lo is not None and val < lo) or (hi is not None and val > hi):
                 raise MarketValidationError(f"{fld}.value={val} out of valid_range [{lo}, {hi}]")
-        elif mode in ("data_repeat", "data_predict"):
+        elif mode == "data_repeat":
             path_val = str(binding["path"])
             if bundled_files is None:
                 raise MarketValidationError(

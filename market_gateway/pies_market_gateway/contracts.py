@@ -26,12 +26,12 @@ MARKET_SUBMISSION_VERSION = "1.0.0"
 
 PLUGIN_SCHEMA = "ies.algorithm-plugin"
 PLUGIN_SCHEMA_VERSION = "1.0.0"
-PLUGIN_KINDS: tuple[str, ...] = ("predictor", "generator", "solver", "evaluator", "algorithm")
+PLUGIN_KINDS: tuple[str, ...] = ("data_generator", "generator", "solver", "evaluator", "algorithm")
 
 ARTIFACT_KIND_TYPES: Mapping[str, str] = MappingProxyType(
     {
         "device_model": "device",
-        "predictor": "predictor",
+        "data_generator": "data_generator",
         "generator": "generator",
         "solver": "solver",
         "evaluator": "evaluator",
