@@ -419,6 +419,10 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         "get_project_planning_config",
         "get_project_calculation_config",
         "list_project_datasets",
+        "get_dataset_regeneration_status",
+        "update_dataset_generator_recipe",
+        "delete_dataset",
+        "regenerate_project_datasets",
         "get_dataset_profile",
         "validate_project",
         "list_project_tasks",
@@ -426,7 +430,10 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         "get_task_result",
         "get_task_result_series",
     } <= tool_names
-    assert not any("delete" in name or "admin" in name or "token" in name for name in tool_names)
+    assert not any(
+        ("delete" in name and name != "delete_dataset") or "admin" in name or "token" in name
+        for name in tool_names
+    )
 
     # get_task_result_series 已收敛为单解契约，不暴露 solution_id 且传入时返回 -32602
     series_tool = next(t for t in r_tools.json()["result"]["tools"] if t["name"] == "get_task_result_series")

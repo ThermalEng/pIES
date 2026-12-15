@@ -53,6 +53,7 @@ def _inputs(*, resolution="1h", start_year=2024, rate="12",
             configure=None, operation_years=1, discount_rate=0.0):
     doc = _doc()
     doc["project_baseline"]["resolution"] = resolution
+    doc["project_baseline"]["operation_years"] = operation_years
     doc["project_baseline"]["start_year"] = start_year
     doc["planning"]["objective"] = {"sense": "minimize", "expression": "0 CNY"}
     # Strip default demo economics from heater1/tank1/aux1/grid1 so demand scenarios stay clean.

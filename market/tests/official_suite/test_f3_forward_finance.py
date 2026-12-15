@@ -622,7 +622,7 @@ def _complex_finance_case(
         "project_baseline": {
             "resolution": "1h",
             "start_year": 2025,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 2,
         },
         "devices": {
             "grid": make_inline_device(
@@ -918,7 +918,7 @@ def test_pure_forward_finance_synthetic_solution_without_highs() -> None:
         "project_baseline": {
             "resolution": "1h",
             "start_year": 2025,
-            "scenario_mode": "single",
+            "scenario_mode": "single", "operation_years": 1,
         },
         "devices": {
             "g": {
@@ -1157,7 +1157,7 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "zero_loss_sign_cross", "name": "Zero Loss Sign Cross"},
-        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "grid": make_inline_device(
                 "ies.device.grid_connection",
@@ -1396,7 +1396,7 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "shared_cancel", "name": "Shared Expression Cancellation"},
-        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "grid": make_inline_device(
                 "ies.device.grid_connection",
@@ -1625,7 +1625,7 @@ def test_forward_finance_resolves_standalone_planning_variables_without_construc
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "standalone_pvar_asm", "name": "Standalone Planning Variable Assembly"},
-        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2025, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "grid": make_inline_device(
                 "ies.device.grid_connection",

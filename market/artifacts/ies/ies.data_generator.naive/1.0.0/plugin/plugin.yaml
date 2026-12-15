@@ -1,0 +1,139 @@
+schema: ies.algorithm-plugin
+schema_version: '1.0.0'
+plugin_id: ies.data_generator.naive
+version: 1.0.0
+kind: data_generator
+name:
+  zh_cn: 末值携载与趋势展开生成器
+  en_us: Naive Carry-Forward & Trend Extrapolator
+description: Deterministic single-column data generator expanding an upstream data_raw/data_repeat/data_full column via cycle repeat or last-value carry-forward with scaling and annual growth.
+license: MPL-2.0
+compatibility:
+  pies: '>=1.10.0,<2.0.0'
+consumes:
+- ies.data-generator-input@1.0.0
+produces:
+- ies.device-data@1.0.0
+output_contract:
+  schema: ies.device-data
+  source_mode:
+    from_param: output_mode
+  kind: from_references
+  source_param: source
+runtime:
+  entrypoint:
+  - python3
+  - generate.py
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - source
+  properties:
+    source:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - data_raw
+        - data_repeat
+        - data_full
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 上游数据列
+          en-US: Source data column
+        description:
+          zh-CN: 选择作为输入基线的源数据集或上游生成器输出列。
+          en-US: Upstream source or generator column used as the baseline series.
+    output_mode:
+      type: string
+      enum:
+      - data_full
+      - data_repeat
+      default: data_full
+      engineering_semantics:
+        label:
+          zh-CN: 输出模式
+          en-US: Output mode
+        description:
+          zh-CN: 展开为全运营期序列（data_full）或固定周期循环序列（data_repeat）。
+          en-US: Output full project-horizon series (data_full) or fixed repeat cycle (data_repeat).
+    repeat_span:
+      type: string
+      enum:
+      - day
+      - week
+      - year
+      default: day
+      engineering_semantics:
+        label:
+          zh-CN: 循环周期长度
+          en-US: Repeat cycle span
+        description:
+          zh-CN: 仅在 data_repeat 模式下生效，选择单日、单周或 365 天平年周期。
+          en-US: Used when output_mode is data_repeat (1 day, 1 week, or 365-day year).
+    method:
+      type: string
+      enum:
+      - repeat_cycle
+      - carry_last
+      default: repeat_cycle
+      engineering_semantics:
+        label:
+          zh-CN: 展开方式
+          en-US: Expansion method
+        description:
+          zh-CN: repeat_cycle 按上游序列循环展开；carry_last 携载上游最后一个有限值。
+          en-US: repeat_cycle wraps upstream values modulo source length; carry_last carries forward the last value.
+    scale:
+      type: number
+      minimum: 0
+      default: 1.0
+      engineering_semantics:
+        label:
+          zh-CN: 比例系数
+          en-US: Scale factor
+        description:
+          zh-CN: 应用于输出序列的全局线性倍率。
+          en-US: Constant linear multiplier applied to all output values.
+    annual_growth_rate:
+      type: number
+      minimum: -0.9
+      maximum: 5.0
+      default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 年均增长率
+          en-US: Annual growth rate
+        description:
+          zh-CN: 在 data_full 模式下按运营年逐年复利增长的比例。
+          en-US: Compound annual growth rate applied across operational years in data_full mode.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+- id: minimal
+  in: tests/minimal/in
+  expected: tests/minimal/expected
+extensions: {}

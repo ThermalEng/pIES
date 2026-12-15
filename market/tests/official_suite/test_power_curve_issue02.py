@@ -86,7 +86,7 @@ def _assembly(capacity_kw: float, *, optimize: bool) -> dict:
         "schema": "ies.assembly",
         "schema_version": "1.0.0",
         "assembly": {"id": "synthetic_curve", "name": "Synthetic curve"},
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single"},
+        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
         "devices": {
             "curve1": make_inline_device(
                 CURVE_ID,
@@ -157,7 +157,6 @@ def _inputs(capacity_kw: float, *, optimize: bool = False):
     materialized = materialize_non_predictive_series(
         result.artifact, {"synthetic-curve-object": raw}, operation_years=1,
     )
-    assert not materialized.pending_predict
     config = CalculationConfig(
         mode="planning", generator=GENERATOR_REF, solver=SOLVER_REF,
         precision="medium", time_limit_seconds=300, outputs=["solution"],

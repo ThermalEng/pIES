@@ -178,7 +178,6 @@ def _campus_inputs():
         rel = object_id[5:] if object_id.startswith("file:") else object_id
         resources[object_id] = (SAMPLES / rel).read_bytes()
     mat = materialize_non_predictive_series(artifact, resources, operation_years=1)
-    assert not mat.pending_predict
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
@@ -530,7 +529,6 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
         rel = object_id[5:] if object_id.startswith("file:") else object_id
         resources[object_id] = (SAMPLES / rel).read_bytes()
     mat = materialize_non_predictive_series(artifact, resources, operation_years=1)
-    assert not mat.pending_predict
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,

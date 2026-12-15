@@ -132,8 +132,8 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 25
-    assert res["active_artifacts"] == 25
+    assert res["artifacts_checked"] == 27
+    assert res["active_artifacts"] == 27
     assert res["delisted_artifacts"] == 0
     assert res["docker_tests_run"] == 0
 
@@ -166,7 +166,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     shutil.copytree(seed_dev_dir / "data", acme_dir / "data")
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 26
+    assert check_market_pr(active_market)["artifacts_checked"] == 28
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -192,7 +192,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 26
+    assert check_market_pr(active_market)["artifacts_checked"] == 28
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -483,7 +483,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 25
+    assert len(idx1["artifacts"]) == 27
 
     expected_official_ids = {
         "ies.device.solar_pv_sample",
@@ -491,8 +491,10 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.device.thermal_storage",
         "ies.device.absorption_chiller",
         "ies.device.wind_turbine",
-        "ies.predictor.naive",
-        "ies.predictor.seasonal_joint",
+        "ies.data_generator.sample_load",
+        "ies.data_generator.tou_tariff",
+        "ies.data_generator.naive",
+        "ies.data_generator.seasonal_joint",
         "ies.generator.highs_milp",
         "ies.solver.highs",
         "ies.solver.highspy_ref",
@@ -508,8 +510,8 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert set(by_id) == expected_official_ids
     assert by_id["ies.evaluator.sample_carbon"]["consumes"] == ["ies.engineering-solution@1.0.0"]
     assert by_id["ies.evaluator.sample_carbon"]["produces"] == ["ies.evaluation-report@1.0.0"]
-    assert by_id["ies.predictor.seasonal_joint"]["consumes"] == ["ies.stage-input@1.0.0"]
-    assert by_id["ies.predictor.seasonal_joint"]["produces"] == ["ies.prediction-output@1.0.0"]
+    assert by_id["ies.data_generator.seasonal_joint"]["consumes"] == ["ies.data-generator-input@1.0.0"]
+    assert by_id["ies.data_generator.seasonal_joint"]["produces"] == ["ies.device-data@1.0.0"]
     assert by_id["ies.solver.highspy_ref"]["consumes"] == ["ies.solver-bundle.mps@1.0.0"]
     assert by_id["ies.solver.highspy_ref"]["produces"] == ["ies.primal-solution@1.0.0"]
     assert by_id["ies.algorithm.economic_dispatch"]["consumes"] == ["ies.stage-input@1.0.0"]
@@ -573,7 +575,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 25
+    assert json.loads(chk.stdout)["artifacts_checked"] == 27
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -594,7 +596,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 25
+    assert json.loads(bld.stdout)["artifact_count"] == 27
     assert (out_dir / "index.json").is_file()
 
 
@@ -605,7 +607,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
 def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
     summary = check_market_pr(MARKET_ROOT, docker_selftest=True)
     assert summary["ok"] is True
-    assert summary["docker_tests_run"] == 10
+    assert summary["docker_tests_run"] == 12
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
@@ -984,7 +986,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 25
+    assert summary["exported_count"] == 27
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1461,7 +1463,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     dist = tmp_path / "dist_media"
     idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
     validate_market_index(idx)
-    assert len(idx["artifacts"]) == 25
+    assert len(idx["artifacts"]) == 27
     for entry in idx["artifacts"]:
         assert (dist / entry["readme_url"]).is_file()
         assert (dist / entry["readme_zh_url"]).is_file()
@@ -1474,7 +1476,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 
     suite_dir = tmp_path / "suite_docs"
     manifest = build_official_suite_bundle(MARKET_ROOT, suite_dir)
-    assert len(manifest["artifacts"]) == 15
+    assert len(manifest["artifacts"]) == 18
     for item in manifest["artifacts"]:
         docs = item["docs"]
         for key in ("readme_en", "readme_zh", "changelog_en", "changelog_zh"):
@@ -1492,7 +1494,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     with pytest.raises(MarketError, match="forbidden active/scriptable SVG"):
         check_market_pr(bad_market)
 
-    bad_plugin_dir = bad_market / "artifacts/ies/ies.predictor.naive/1.0.0/plugin"
+    bad_plugin_dir = bad_market / "artifacts/ies/ies.data_generator.naive/1.0.0/plugin"
     (bad_plugin_dir / "assets/overview.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', encoding="utf-8"
     )
@@ -1520,3 +1522,23 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 
 
 
+
+
+@pytest.mark.parametrize(
+    ("slug", "schema", "bad_row", "reason"),
+    [
+        ("tou_tariff", "ies.price-series", "0,nan", "non-finite"),
+        ("naive", "ies.device-data", "1,10", "non-contiguous"),
+        ("seasonal_joint", "ies.device-data", "0,10", "column count"),
+    ],
+)
+def test_generator_output_contract_rejects_bad_rows(tmp_path, slug, schema, bad_row, reason):
+    from pies_market._contracts import validate_stage_outputs
+
+    plugin = MARKET_ROOT / "artifacts/ies" / f"ies.data_generator.{slug}" / "1.0.0/plugin"
+    lines = (plugin / "tests/minimal/expected/output.csv").read_text(encoding="utf-8").splitlines()
+    first = next(i for i, row in enumerate(lines) if row.startswith("0,"))
+    lines[first] = bad_row
+    (tmp_path / "output.csv").write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(MarketError, match=reason):
+        validate_stage_outputs("data_generator", tmp_path, produces=[f"{schema}@1.0.0"])

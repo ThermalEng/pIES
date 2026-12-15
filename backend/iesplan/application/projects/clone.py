@@ -100,7 +100,7 @@ def _clone_datasets(
     user_id: int,
     referenced_version_ids: set[int],
 ) -> tuple[dict[int, int], dict[int, int]]:
-    """复制项目自有数据集的当前版本元数据，底层数据文件直接共享 StoredObject。"""
+    """按拓扑顺序复制项目自有数据集、生成器配方与版本元数据，底层文件共享 StoredObject。"""
     dataset_id_map: dict[int, int] = {}
     version_id_map: dict[int, int] = {}
     owned_datasets = [
@@ -108,6 +108,38 @@ def _clone_datasets(
         for ds in dataset_domain.list_datasets(db, source_project_id)
         if ds.project_id == source_project_id
     ]
+    versions_by_ds: dict[int, list[Any]] = {
+        ds.id: dataset_domain.list_versions(db, ds.id) for ds in owned_datasets
+    }
+    version_by_id: dict[int, Any] = {
+        ver.id: ver for vlist in versions_by_ds.values() for ver in vlist
+    }
+
+    # 收集需克隆的精确版本集合：各数据集最新版本 + 草稿引用版本 + 生成溯源上游版本闭包
+    needed_vids: set[int] = set(referenced_version_ids)
+    for ds in owned_datasets:
+        vlist = versions_by_ds[ds.id]
+        if vlist and ds.status != "deprecated":
+            needed_vids.add(vlist[0].id)
+
+    queue = list(needed_vids)
+    while queue:
+        vid = queue.pop()
+        ver = version_by_id.get(vid)
+        if ver is None or not isinstance(ver.provenance, dict):
+            continue
+        gen = ver.provenance.get("generator_generation")
+        if not isinstance(gen, dict):
+            continue
+        up_vers = gen.get("upstream_versions")
+        if isinstance(up_vers, dict):
+            for raw_up_vid in up_vers.values():
+                up_vid = int(raw_up_vid)
+                if up_vid in version_by_id and up_vid not in needed_vids:
+                    needed_vids.add(up_vid)
+                    queue.append(up_vid)
+
+    # 1) 先建齐全部目标数据集身份以获得完整 dataset_id_map
     for ds in owned_datasets:
         new_ds = dataset_domain.create_dataset(
             db,
@@ -121,57 +153,68 @@ def _clone_datasets(
             dataset_domain.set_dataset_status(db, new_ds.id, ds.status)
         dataset_id_map[ds.id] = new_ds.id
 
-        all_versions = dataset_domain.list_versions(db, ds.id)
-        if not all_versions:
-            continue
-        latest_id = all_versions[0].id
-        selected = [
-            ver
-            for ver in reversed(all_versions)
-            if ver.id == latest_id or ver.id in referenced_version_ids
-        ]
-        for ver in selected:
-            new_ver = dataset_domain.create_version(
-                db,
-                dataset_id=new_ds.id,
-                timeline=ver.timeline,
-                fixed_utc_offset_minutes=ver.fixed_utc_offset_minutes,
-                fields=copy.deepcopy(ver.fields),
-                units=copy.deepcopy(ver.units),
-                created_by=user_id,
-                resolution=ver.resolution,
-                quality_report=(
-                    copy.deepcopy(ver.quality_report)
-                    if ver.quality_report is not None
-                    else None
-                ),
-                provenance=(
-                    copy.deepcopy(ver.provenance)
-                    if ver.provenance is not None
-                    else None
-                ),
-                license=ver.license,
-                created_reason="cloned",
+    # 2) 按完整 dataset_id_map 重写所有当前生成器配方（保持待生成/已生成原状态）
+    for ds in owned_datasets:
+        if ds.generator_recipe is not None:
+            remapped_recipe = dataset_domain.remap_generator_recipe(
+                ds.generator_recipe, dataset_id_map
             )
-            version_id_map[ver.id] = new_ver.id
-            for file_rec in dataset_domain.list_files(db, ver.id):
-                new_file = dataset_domain.add_file(
-                    db,
-                    dataset_version_id=new_ver.id,
-                    object_id=file_rec.object_id,
-                    file_kind=file_rec.file_kind,
-                    format=file_rec.format,
-                    row_count=file_rec.row_count,
-                    size_bytes=file_rec.size_bytes,
-                )
-                attach(
-                    db,
-                    file_rec.object_id,
-                    "dataset_file",
-                    new_file.id,
-                    ref_entity_type="dataset_files",
-                    purpose="数据集版本数据本体",
-                )
+            dataset_domain.update_dataset_recipe(db, dataset_id_map[ds.id], remapped_recipe)
+
+    # 3) 按历史 upstream_versions 与同数据集 version_no 升序拓扑复制所需版本，
+    #    避免当前配方改绑覆盖历史依赖顺序或颠倒同数据集新旧版号
+    selected_versions = [version_by_id[vid] for vid in needed_vids if vid in version_by_id]
+    ordered_vids = dataset_domain.topological_sort_versions(
+        (ver.id, ver.dataset_id, ver.version_no, ver.provenance)
+        for ver in selected_versions
+    )
+    for old_vid in ordered_vids:
+        ver = version_by_id[old_vid]
+        new_ds_id = dataset_id_map[ver.dataset_id]
+        remapped_prov = (
+            dataset_domain.remap_generation_provenance(
+                ver.provenance, dataset_id_map, version_id_map
+            )
+            if ver.provenance is not None
+            else None
+        )
+        new_ver = dataset_domain.create_version(
+            db,
+            dataset_id=new_ds_id,
+            timeline=ver.timeline,
+            fixed_utc_offset_minutes=ver.fixed_utc_offset_minutes,
+            fields=copy.deepcopy(ver.fields),
+            units=copy.deepcopy(ver.units),
+            created_by=user_id,
+            resolution=ver.resolution,
+            quality_report=(
+                copy.deepcopy(ver.quality_report)
+                if ver.quality_report is not None
+                else None
+            ),
+            provenance=remapped_prov,
+            license=ver.license,
+            created_reason="cloned",
+        )
+        version_id_map[ver.id] = new_ver.id
+        for file_rec in dataset_domain.list_files(db, ver.id):
+            new_file = dataset_domain.add_file(
+                db,
+                dataset_version_id=new_ver.id,
+                object_id=file_rec.object_id,
+                file_kind=file_rec.file_kind,
+                format=file_rec.format,
+                row_count=file_rec.row_count,
+                size_bytes=file_rec.size_bytes,
+            )
+            attach(
+                db,
+                file_rec.object_id,
+                "dataset_file",
+                new_file.id,
+                ref_entity_type="dataset_files",
+                purpose="数据集版本数据本体",
+            )
     return dataset_id_map, version_id_map
 
 
