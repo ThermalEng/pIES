@@ -14,16 +14,16 @@ import copy
 import json
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
+from iesplan import ecosystem as ecosystem_domain
 from iesplan import project as project_domain
-from iesplan.application.datasets.lifecycle import DATA_MEDIA_TYPE
 from iesplan.application.ecosystem import resolve_local_stage_descriptor
-from iesplan.application.projects.content_objects import load_content_object, store_content_object
+from iesplan.application.projects import load_content_object, store_content_object
 from iesplan.application.worker.compute_cases import (
     ComputeExecutionPlane,
     StageExecutionError,
@@ -50,11 +50,17 @@ from iesplan.core.diagnostics import (
     make_diag,
 )
 from iesplan.core.timeaxis import RESOLUTIONS
+from iesplan.dataset import DATA_MEDIA_TYPE
 from iesplan.dataset.contracts import DataValidationError
 from iesplan.dataset.dag import (
+    DatasetColumnDescriptor,
+    derive_declared_output,
     describe_dataset_columns,
+    extract_references_from_recipe,
+    normalize_and_extract_references,
     referenced_dataset_ids_from_recipe,
     topological_sort_generators,
+    validate_reference_compatibility,
 )
 from iesplan.devices import (
     DeviceData2Result,
@@ -81,6 +87,7 @@ class RegenerationNodeSpec:
     plugin_ref: str
     parameters: dict[str, Any]
     seed: int | None
+    reference_paths: tuple[str, ...]
     references: tuple[dict[str, Any], ...]
     expected_output: dict[str, Any]
     image: str
@@ -134,6 +141,7 @@ class StagedGeneratedDataset:
     plugin_ref: str
     parameters: dict[str, Any]
     seed: int | None
+    reference_paths: tuple[str, ...]
     resources: dict[str, Any]
 
 
@@ -171,11 +179,13 @@ def load_regeneration_plan(
         raise ValueError(f"项目 #{project_id} 没有活跃的数据生成器数据集")
 
     topo_set = set(topo_ids)
+    latest_map = {ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in active}
+    effective_by_id = dict(by_id)
     nodes: dict[int, RegenerationNodeSpec] = {}
     persisted_sources: dict[int, PersistedSourceSpec] = {}
 
     for ds_id in topo_ids:
-        ds = by_id[ds_id]
+        ds = effective_by_id[ds_id]
         recipe = ds.generator_recipe
         assert isinstance(recipe, Mapping)
         plugin_ref = str(recipe["plugin_ref"])
@@ -190,28 +200,13 @@ def load_regeneration_plan(
             if desc is None:
                 raise ValueError(f"数据生成器插件容器未就绪: {plugin_ref}")
 
-        raw_refs = recipe.get("references") or []
-        refs = tuple(dict(r) for r in raw_refs if isinstance(r, Mapping))
-        expected_output = dict(recipe.get("declared_output") or {})
-        nodes[ds_id] = RegenerationNodeSpec(
-            dataset_id=ds_id,
-            name=ds.name,
-            plugin_ref=plugin_ref,
-            parameters=copy.deepcopy(dict(recipe.get("parameters") or {})),
-            seed=recipe.get("seed"),
-            references=refs,
-            expected_output=expected_output,
-            image=desc.image,
-            command=tuple(desc.command),
-        )
-
         for up_id in referenced_dataset_ids_from_recipe(recipe):
             if up_id in topo_set or up_id in persisted_sources:
                 continue
-            up_ds = by_id.get(up_id)
+            up_ds = effective_by_id.get(up_id)
             if up_ds is None:
                 raise ValueError(f"引用的上游数据集 #{up_id} 不存在或已废弃")
-            ver = dataset_domain.get_latest_version(db, up_id)
+            ver = latest_map.get(up_id)
             if ver is None:
                 raise ValueError(f"引用的上游源数据集 #{up_id} 尚未上传版本")
             data_file = next(
@@ -233,6 +228,81 @@ def load_regeneration_plan(
                 row_count=row_count,
                 object_id=data_file.object_id,
             )
+
+        # 执行前复用静态模式/列名/量纲兼容与输出推导校验，防止上游源版本变更导致不兼容仍发布
+        params_copy = copy.deepcopy(dict(recipe.get("parameters") or {}))
+        expected_output = dict(recipe.get("declared_output") or {})
+        refs_list = extract_references_from_recipe(recipe)
+        ref_paths = tuple(
+            str(p) for p in (recipe.get("reference_paths") or ()) if isinstance(p, str) and p
+        )
+
+        if "@" in plugin_ref:
+            stable_id, plugin_ver = plugin_ref.split("@", 1)
+            art = ecosystem_domain.get_artifact_by_identity(
+                db, "data_generator", stable_id, plugin_ver
+            )
+            meta = art.metadata_json if (art is not None and isinstance(art.metadata_json, Mapping)) else {}
+            parameters_schema = meta.get("parameters_schema")
+            output_contract = meta.get("output_contract")
+            if isinstance(parameters_schema, Mapping) and isinstance(output_contract, Mapping):
+                params_copy, extracted_refs = normalize_and_extract_references(
+                    parameters_schema, params_copy
+                )
+                target_descs: dict[int, DatasetColumnDescriptor] = {}
+                for ext_ref in extracted_refs:
+                    target_ds = effective_by_id.get(ext_ref.dataset_id)
+                    if target_ds is None:
+                        raise _validation_error(
+                            ext_ref.param_path,
+                            f"引用的上游数据集 #{ext_ref.dataset_id} 不存在或已废弃",
+                            dataset_id=ext_ref.dataset_id,
+                        )
+                    target_desc = target_descs.get(ext_ref.dataset_id)
+                    if target_desc is None:
+                        target_desc = describe_dataset_columns(
+                            target_ds, latest_map.get(ext_ref.dataset_id)
+                        )
+                        target_descs[ext_ref.dataset_id] = target_desc
+                    validate_reference_compatibility(ext_ref, target_desc)
+                expected_output = derive_declared_output(
+                    output_contract,
+                    params_copy,
+                    extracted_refs,
+                    target_descs,
+                    baseline_resolution=project.baseline_resolution,
+                )
+                ref_paths = tuple(r.param_path for r in extracted_refs)
+                refs_list = [
+                    {
+                        "param_path": r.param_path,
+                        "dataset_id": r.dataset_id,
+                        "column": r.column,
+                    }
+                    for r in extracted_refs
+                ]
+                effective_by_id[ds_id] = replace(
+                    ds,
+                    generator_recipe={
+                        **dict(recipe),
+                        "parameters": params_copy,
+                        "reference_paths": list(ref_paths),
+                        "declared_output": expected_output,
+                    },
+                )
+
+        nodes[ds_id] = RegenerationNodeSpec(
+            dataset_id=ds_id,
+            name=ds.name,
+            plugin_ref=plugin_ref,
+            parameters=params_copy,
+            seed=recipe.get("seed"),
+            reference_paths=ref_paths,
+            references=tuple(refs_list),
+            expected_output=expected_output,
+            image=desc.image,
+            command=tuple(desc.command),
+        )
 
     step_minutes = RESOLUTIONS[project.baseline_resolution][1]
     horizon = horizon_point_count(
@@ -603,6 +673,7 @@ def run_dataset_regeneration_node(
                 plugin_ref=node.plugin_ref,
                 parameters=node.parameters,
                 seed=node.seed,
+                reference_paths=node.reference_paths,
                 resources=dict(stage_result.resources or {}),
             )
         )
@@ -799,6 +870,7 @@ def commit_regeneration_batch(
                     "plugin_ref": item.plugin_ref,
                     "parameters": item.parameters,
                     "seed": item.seed,
+                    "reference_paths": list(item.reference_paths),
                     "upstream_versions": upstream_versions,
                     "regeneration_task_id": claim.task_id,
                 },

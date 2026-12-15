@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from iesplan.dataset import persistence
 from iesplan.dataset.contracts import (
+    DATA_MEDIA_TYPE,
     DEFAULT_SOURCE_CATEGORY,
     SAMPLE_LICENSE,
     TIMELINE_MAP,
@@ -28,6 +29,7 @@ from iesplan.dataset.dag import (
     derive_declared_output,
     describe_dataset_columns,
     extract_data_reference_specs,
+    extract_references_from_recipe,
     normalize_and_extract_references,
     referenced_dataset_ids_from_recipe,
     topological_sort_generators,
@@ -57,6 +59,7 @@ IMMUTABLE_TABLES = persistence.IMMUTABLE_TABLES
 
 
 __all__ = [
+    "DATA_MEDIA_TYPE",
     "DEFAULT_SOURCE_CATEGORY",
     "SAMPLE_LICENSE",
     "TIMELINE_MAP",
@@ -79,6 +82,7 @@ __all__ = [
     "derive_declared_output",
     "describe_dataset_columns",
     "extract_data_reference_specs",
+    "extract_references_from_recipe",
     "get_dataset",
     "get_latest_version",
     "get_version",
