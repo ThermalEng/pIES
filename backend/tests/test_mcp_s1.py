@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -407,6 +408,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     tool_names = set(tools)
     assert len(tool_names) == len(catalog["result"]["tools"]) == 59
     _measure("tools/list", catalog, 65000)
+    _assert_tool_annotations(catalog["result"]["tools"])
     _assert_command_catalog(client, alice_mcp, tools)
     _assert_input_schemas(tools)
     assert {
@@ -567,8 +569,10 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     r_prompts = _mcp_post(
         client, {"jsonrpc": "2.0", "id": 6, "method": "prompts/list"}, token=alice_mcp
     )
-    prompt_names = {p["name"] for p in r_prompts.json()["result"]["prompts"]}
-    assert {"clean_excel_to_dataset", "model_energy_project", "author_device_or_plugin"} <= prompt_names
+    prompts = r_prompts.json()["result"]["prompts"]
+    assert len(prompts) == 8
+    assert {p["name"]: {a["name"] for a in p["arguments"]} for p in prompts} == PROMPT_ARGS
+    assert all(a["required"] is False for p in prompts for a in p["arguments"])
 
     r_prompt_get = _mcp_post(
         client,
@@ -743,6 +747,47 @@ def _measure(name, value, limit):
     assert len(compact) <= limit
 
 
+def _assert_tool_annotations(tools):
+    # 实施计划 §2.6，独立按四个布尔属性分组，避免从待测注册表导出预期。
+    groups = {
+        (True, False, True, False): """
+            get_platform_semantics list_public_contracts get_public_contract list_help_docs
+            get_help_doc get_draft_command_schema list_enabled_devices list_available_plugins
+            list_finance_profiles get_finance_profile list_projects get_project list_project_datasets
+            get_dataset_regeneration_status get_dataset_profile get_project_finance_profile
+            get_project_finance_overrides get_project_effective_finance get_project_planning_config
+            get_project_calculation_config validate_project list_project_tasks get_task_detail
+            get_task_inputs get_task_result get_task_result_series validate_device_model
+            validate_plugin_package list_local_artifacts get_local_artifact
+        """,
+        (False, False, False, False): """
+            create_project clone_project create_project_version create_dataset upload_dataset_version
+            regenerate_project_datasets save_device_to_library register_finance_profile
+            save_project_planning_config save_project_calculation_config submit_task retry_task
+            retry_task_evaluator import_device_model
+        """,
+        (False, True, False, False): """
+            restore_project_version delete_dataset update_project_draft set_project_finance_profile
+            save_project_finance_overrides clear_project_finance_overrides
+            select_task_result apply_task_result
+        """,
+        (False, False, True, False): """
+            archive_project unarchive_project install_local_artifact set_artifact_preferences
+        """,
+        (False, True, True, False): "update_dataset_generator_recipe cancel_task",
+        (False, False, False, True): "import_plugin_package",
+    }
+    keys = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+    expected = {name: dict(zip(keys, flags, strict=True))
+                for flags, names in groups.items() for name in names.split()}
+    assert {t["name"]: t["annotations"] for t in tools} == expected
+    assert all(isinstance(v, bool) for t in tools for v in t["annotations"].values())
+    prefix = "[Requires allow_task_submission]"
+    assert {t["name"] for t in tools if t["description"].startswith(prefix)} == {
+        "submit_task", "cancel_task", "retry_task", "retry_task_evaluator", "select_task_result",
+    }
+
+
 def _assert_command_catalog(client, token, tools):
     from iesplan.application.projects.lifecycle import _COMMAND_HANDLERS
 
@@ -792,6 +837,132 @@ def test_initialize_guide_matches_credential(client, db, allowed, scope):
     assert scope in guide and "get_draft_command_schema" in guide
     assert "detail" in guide and ("summary" in guide or "summaries" in guide)
     assert len(guide) <= 2000
+    assert all(name in guide for name in PROMPT_ARGS)
+    assert "author_device_or_plugin" not in guide
+
+
+PROMPT_ARGS = {
+    "inspect_project": {"project_id"},
+    "model_energy_project": {"project_id", "goal"},
+    "clean_excel_to_dataset": {"project_id", "dataset_kind"},
+    "configure_planning": {"project_id"},
+    "review_before_submission": {"project_id"},
+    "analyze_task_results": {"project_id", "task_id"},
+    "author_device_model": {"package_format"},
+    "author_algorithm_plugin": {"plugin_kind"},
+}
+
+
+@pytest.fixture
+def prompt(client, db):
+    owner = make_user(db, "prompt_owner")
+    token = client.post(
+        "/api/auth/mcp-tokens", json={"name": "Prompts", "expires_in_days": 1},
+        headers=login_headers(client, owner),
+    ).json()["plaintext_token"]
+
+    def get(name, args, *, invalid=False):
+        reply = _mcp_post(
+            client, {"jsonrpc": "2.0", "id": 9, "method": "prompts/get",
+                     "params": {"name": name, "arguments": args}}, token=token,
+        ).json()
+        assert reply["id"] == 9
+        if invalid:
+            assert "result" not in reply and reply["error"]["code"] == -32602, (name, args, reply)
+            return
+        message = reply["result"]["messages"][0]
+        assert message["role"] == "user" and message["content"]["type"] == "text"
+        return message["content"]["text"]
+
+    return get
+
+
+def test_prompt_argument_errors(prompt):
+    prompt("author_device_or_plugin", {}, invalid=True)
+    prompt("model_energy_project", {"goal": "create", "project_id": "7"}, invalid=True)
+    for name, fields in PROMPT_ARGS.items():
+        prompt(name, {"unknown": 1}, invalid=True)
+        for field in fields:
+            bad = [None, "", False, True, 1.0, 0, -1, "0", "-1", "1.5", "invalid", []]
+            for value in bad:
+                prompt(name, {field: value}, invalid=True)
+
+
+def test_prompt_ids_must_be_entirely_decimal(prompt):
+    prompt("inspect_project", {"project_id": "7\n"}, invalid=True)
+    prompt("analyze_task_results", {"task_id": "23\n"}, invalid=True)
+
+
+def test_prompt_modeling_and_review(prompt):
+    inspect = prompt("inspect_project", {})
+    assert all(k in inspect for k in ("list_projects", "get_project", "read-only", "list_project_tasks",
+                                      "list_project_datasets", "validate_project", "configs_status"))
+    assert "project_id=7" in prompt("inspect_project", {"project_id": "7"})
+    assert "create_project" in prompt("model_energy_project", {"goal": "create"})
+    assert "list_projects" in prompt("model_energy_project", {"goal": "modify"})
+    model = prompt("model_energy_project", {"project_id": 7, "goal": "optimize"})
+    assert "project_id=7" in model and "do not call `create_project`" in model.lower()
+    assert all(k in model for k in ("get_draft_command_schema", "save_project_planning_config",
+                                    "create_project_version", "validate_project", "allow_task_submission",
+                                    "submit_task", "STOP"))
+    planning = prompt("configure_planning", {})
+    assert all(k in planning for k in ("list_projects", "get_project", "ref", "configs_status",
+                                       "get_platform_semantics", "get_project_effective_finance",
+                                       "save_project_planning_config", "schema_version", "validate_project"))
+    review = prompt("review_before_submission", {"project_id": "7"})
+    assert all(k in review for k in ("project_id=7", "validate_project", "get_dataset_regeneration_status",
+                                     "config_revision", "evaluation", "project_baseline.operation_years",
+                                     "construction_payments", "comparison", "allow_task_submission",
+                                     "submit_task", "confirm"))
+    # 付款项是 {t, ratio} 对象，比例才是 JSON number，不能误匹配 operation_years。
+    assert re.search(r"\bratios?\b", review, re.IGNORECASE)
+    assert re.search(r"\bconfig_revision\b", review)
+
+
+def test_prompt_dataset_routes(prompt):
+    default = prompt("clean_excel_to_dataset", {})
+    assert default == prompt("clean_excel_to_dataset", {"dataset_kind": "device"})
+    assert "device-data-csv" in default and "predefined_interfaces" in default
+    assert "price-series-csv" not in default and "energy_tariffs" not in default
+    price = prompt("clean_excel_to_dataset", {"dataset_kind": "price", "project_id": 7})
+    assert all(k in price for k in ("project_id=7", "price-series-csv", "currency", "existing",
+                                    "economics.energy_tariffs", "price_object_id"))
+    assert "device-data-csv" not in price and "predefined_interfaces" not in price
+
+
+def test_prompt_task_target(prompt):
+    name = "analyze_task_results"
+    assert "list_projects" in prompt(name, {})
+    assert "list_project_tasks" in prompt(name, {"project_id": 7})
+    both = prompt(name, {"project_id": "7", "task_id": 23})
+    assert all(k in both for k in ("project_id=7", "task_id=23", "get_task_result", "evidence_status",
+                                   "financial_absence", "selection", "financial_sections",
+                                   "evaluation_reports", "get_task_inputs", "get_task_result_series"))
+    only_task = prompt(name, {"task_id": "23"})
+    assert "list_projects" in only_task and "23" in only_task
+
+
+def test_prompt_plugin_kinds(prompt):
+    for kind in ("data_generator", "generator", "solver", "evaluator", "algorithm"):
+        text = prompt("author_algorithm_plugin", {"plugin_kind": kind})
+        assert all(k in text for k in (kind, "plugin-1.0.0.schema.json", "algorithm-plugin-package",
+                                       "PIES_WORK_IN", "PIES_WORK_OUT", "validate_plugin_package",
+                                       "import_plugin_package", "get_local_artifact",
+                                       "install_local_artifact"))
+        assert "validate_device_model" not in text
+
+
+def test_prompt_device_formats(prompt):
+    name = "author_device_model"
+    yaml = prompt(name, {})
+    assert yaml == prompt(name, {"package_format": "yaml"}) and "yaml_text" in yaml
+    package = prompt(name, {"package_format": "zip"})
+    assert "zip_base64" in package and ".device.yaml" in package
+    for guide in (yaml, package):
+        assert all(k in guide for k in ("device-model-1.0.0.schema.json", "device-model-yaml",
+                                        "validate_device_model", "import_device_model",
+                                        "get_local_artifact", "install_local_artifact"))
+        assert "validate_plugin_package" not in guide and "`ports`" not in guide
 
 
 def _assert_input_schemas(tools):

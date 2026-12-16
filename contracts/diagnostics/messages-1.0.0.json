@@ -1,0 +1,1538 @@
+{
+  "schema": "ies.diagnostic-messages",
+  "schema_version": "1.0.0",
+  "messages": {
+    "ies.diag.actual": {
+      "zh-CN": "实际",
+      "en-US": "Actual"
+    },
+    "ies.diag.asm.bind.invalid": {
+      "zh-CN": "预定义接口的数据绑定配置无效",
+      "en-US": "Invalid predefined interface data binding"
+    },
+    "ies.diag.asm.check_failed": {
+      "zh-CN": "装配预检失败",
+      "en-US": "Assembly precheck failed"
+    },
+    "ies.diag.asm.conv.unmappable": {
+      "zh-CN": "旧项目形态无法映射到当前装配契约",
+      "en-US": "Legacy project structure cannot be mapped to current assembly contract"
+    },
+    "ies.diag.asm.cost_bind.invalid": {
+      "zh-CN": "设备成本项绑定无效",
+      "en-US": "Invalid device cost binding"
+    },
+    "ies.diag.asm.edge.bad_endpoint": {
+      "zh-CN": "连接端点不可连接（predefined 或 blind 接口禁止接入拓扑连线）",
+      "en-US": "Connection endpoint is not connectable (predefined/blind interfaces cannot be wired)"
+    },
+    "ies.diag.asm.edge.bad_sink": {
+      "zh-CN": "连接 {edge} 终点 {to} 方向为 {to_direction}，与输入起点 {from_direction} 冲突",
+      "en-US": "Connection {edge} sink {to} has direction {to_direction}, incompatible with source direction {from_direction}."
+    },
+    "ies.diag.asm.edge.bad_source": {
+      "zh-CN": "连接 {edge} 起点 {from} 方向为 {direction}，须为输出或双向端口",
+      "en-US": "Connection {edge} source {from} has direction {direction}; expected out or bidirectional."
+    },
+    "ies.diag.asm.edge.carrier": {
+      "zh-CN": "连接两端端口的载能介质类型不一致",
+      "en-US": "Connected ports have mismatched energy carriers"
+    },
+    "ies.diag.asm.edge.duplicate": {
+      "zh-CN": "存在重复的端口连接",
+      "en-US": "Duplicate connection between the same endpoints"
+    },
+    "ies.diag.asm.edge.loose_bidi": {
+      "zh-CN": "双向端口直连缺少确定方向约束",
+      "en-US": "Bidirectional ports connected without a determinate flow direction"
+    },
+    "ies.diag.asm.edge.quantity": {
+      "zh-CN": "连接两端端口的物理量不一致",
+      "en-US": "Connected ports have mismatched physical quantities"
+    },
+    "ies.diag.asm.edge.range_conflict": {
+      "zh-CN": "连接两端端口的有效值域区间无交集",
+      "en-US": "Connected ports have disjoint valid value ranges"
+    },
+    "ies.diag.asm.edge.self_loop": {
+      "zh-CN": "连接起点与终点指向同一设备的同一端口（自环）",
+      "en-US": "Connection forms a self-loop on the same device port"
+    },
+    "ies.diag.asm.edge.unit_dim": {
+      "zh-CN": "连接两端端口的单位量纲不可换算",
+      "en-US": "Connected ports have incompatible unit dimensions"
+    },
+    "ies.diag.asm.finance.invalid": {
+      "zh-CN": "装配引用的财务配置快照无效或缺失",
+      "en-US": "Invalid or missing finance snapshot referenced in assembly"
+    },
+    "ies.diag.asm.input.param_range": {
+      "zh-CN": "设备参数值越出允许区间或枚举范围",
+      "en-US": "Device parameter value is out of allowed range or enum"
+    },
+    "ies.diag.asm.input.param_undeclared": {
+      "zh-CN": "设备参数未在设备模型中声明",
+      "en-US": "Parameter is not declared in the device model"
+    },
+    "ies.diag.asm.input.port_unfed": {
+      "zh-CN": "设备输入端口缺少输入连接",
+      "en-US": "Device input port has no incoming connection"
+    },
+    "ies.diag.asm.input.prop_unit_dim": {
+      "zh-CN": "设备属性单位与模型声明量纲不可换算",
+      "en-US": "Device property unit is incompatible with model dimension"
+    },
+    "ies.diag.asm.lock.mismatch": {
+      "zh-CN": "设备实例定义与内容锁不一致",
+      "en-US": "Device instance definition mismatches its descriptor lock"
+    },
+    "ies.diag.asm.out.ref_undefined": {
+      "zh-CN": "输出定义引用了未定义的设备或端口",
+      "en-US": "Output definition references an undefined device or port"
+    },
+    "ies.diag.asm.plan.dim": {
+      "zh-CN": "规划表达式量纲或币种不一致",
+      "en-US": "Planning expression unit dimension or currency mismatch"
+    },
+    "ies.diag.asm.plan.syntax": {
+      "zh-CN": "规划表达式语法错误",
+      "en-US": "Planning expression syntax error"
+    },
+    "ies.diag.asm.plan.undefined_symbol": {
+      "zh-CN": "规划表达式引用了未定义标识符或未产生的分量",
+      "en-US": "Planning expression references an undefined symbol or inactive component"
+    },
+    "ies.diag.asm.ref.model_unregistered": {
+      "zh-CN": "装配引用的设备模型未注册",
+      "en-US": "Assembly references an unregistered device model"
+    },
+    "ies.diag.asm.ref.port_undefined": {
+      "zh-CN": "连接引用的设备端口不存在",
+      "en-US": "Connection references an undefined device port"
+    },
+    "ies.diag.asm.res.invalid": {
+      "zh-CN": "装配引用的资源文件不可读或无效",
+      "en-US": "Assembly resource file is unreadable or invalid"
+    },
+    "ies.diag.asm.solv.dof_info": {
+      "zh-CN": "系统自由度信息提示",
+      "en-US": "System degrees-of-freedom notice"
+    },
+    "ies.diag.asm.solv.infeasible": {
+      "zh-CN": "固定供需约束导致系统必然不可行",
+      "en-US": "Fixed supply/demand constraints make the system infeasible"
+    },
+    "ies.diag.asm.solv.no_sink": {
+      "zh-CN": "系统能量母线缺少能源去向或负荷汇",
+      "en-US": "System energy bus has no demand sink or export"
+    },
+    "ies.diag.asm.solv.no_source": {
+      "zh-CN": "系统能量母线缺少能源供给源",
+      "en-US": "System energy bus has no supply source"
+    },
+    "ies.diag.asm.solv.orphan": {
+      "zh-CN": "存在未接入主网络的孤立设备或母线",
+      "en-US": "Orphan device or bus is disconnected from the network"
+    },
+    "ies.diag.asm.solv.over_constrained": {
+      "zh-CN": "系统存在互斥或过度约束",
+      "en-US": "System is over-constrained or has conflicting fixed bounds"
+    },
+    "ies.diag.asm.syntax.bad_type": {
+      "zh-CN": "装配字段类型非法：{field}",
+      "en-US": "Invalid assembly field type: {field}."
+    },
+    "ies.diag.asm.syntax.forbidden_field": {
+      "zh-CN": "装配文档包含禁止字段",
+      "en-US": "Assembly document contains a forbidden field"
+    },
+    "ies.diag.asm.syntax.missing_field": {
+      "zh-CN": "装配必填字段缺失：{field}",
+      "en-US": "Required assembly field missing: {field}."
+    },
+    "ies.diag.asm.syntax.parse": {
+      "zh-CN": "装配 YAML 解析失败或根节点类型非法",
+      "en-US": "Assembly YAML parse failed or root node type is invalid"
+    },
+    "ies.diag.asm.syntax.path_invalid": {
+      "zh-CN": "装配资源路径非法",
+      "en-US": "Invalid assembly resource path"
+    },
+    "ies.diag.asm.syntax.schema_unknown": {
+      "zh-CN": "装配 schema 标识无法识别",
+      "en-US": "Unrecognized assembly schema identifier"
+    },
+    "ies.diag.asm.syntax.unknown_section": {
+      "zh-CN": "装配文档包含未知顶层章节",
+      "en-US": "Assembly document contains an unknown top-level section"
+    },
+    "ies.diag.asm.syntax.version": {
+      "zh-CN": "装配 schema_version 不受支持",
+      "en-US": "Unsupported assembly schema_version"
+    },
+    "ies.diag.asm.syntax.version_not_pinned": {
+      "zh-CN": "装配模型或插件引用未固定精确版本",
+      "en-US": "Assembly model or plugin reference must pin an exact version"
+    },
+    "ies.diag.asm.tariff.invalid": {
+      "zh-CN": "能源计费绑定配置无效",
+      "en-US": "Invalid energy tariff binding"
+    },
+    "ies.diag.auth.bad_old_password": {
+      "zh-CN": "当前密码不正确",
+      "en-US": "Current password is incorrect"
+    },
+    "ies.diag.auth.bad_request": {
+      "zh-CN": "请求参数错误:{reason}",
+      "en-US": "Invalid request: {reason}"
+    },
+    "ies.diag.auth.email_invalid": {
+      "zh-CN": "邮箱格式无效",
+      "en-US": "Invalid email address"
+    },
+    "ies.diag.auth.email_taken": {
+      "zh-CN": "邮箱已被注册",
+      "en-US": "Email is already registered"
+    },
+    "ies.diag.auth.login_failed": {
+      "zh-CN": "用户名或密码错误",
+      "en-US": "Incorrect username or password."
+    },
+    "ies.diag.auth.mcp_scope_denied": {
+      "zh-CN": "当前 MCP 凭证未开启计算与方案选定授权",
+      "en-US": "This MCP credential does not have compute and scheme selection permission"
+    },
+    "ies.diag.auth.mcp_token_invalid": {
+      "zh-CN": "MCP 凭证无效、已过期或已撤销",
+      "en-US": "MCP credential is invalid, expired, or revoked"
+    },
+    "ies.diag.auth.password_changed": {
+      "zh-CN": "密码已修改",
+      "en-US": "Password changed"
+    },
+    "ies.diag.auth.password_reset": {
+      "zh-CN": "密码已重置,请使用新密码登录",
+      "en-US": "Password has been reset. Sign in with the new password."
+    },
+    "ies.diag.auth.registration_disabled": {
+      "zh-CN": "当前系统未开放注册",
+      "en-US": "Registration is not available on this system"
+    },
+    "ies.diag.auth.required": {
+      "zh-CN": "必填项不能为空",
+      "en-US": "This field is required"
+    },
+    "ies.diag.auth.role_invalid": {
+      "zh-CN": "无效的角色",
+      "en-US": "Invalid role"
+    },
+    "ies.diag.auth.same_password": {
+      "zh-CN": "新密码不能与当前密码相同",
+      "en-US": "New password must differ from the current one"
+    },
+    "ies.diag.auth.session_invalid": {
+      "zh-CN": "会话无效或已过期,请重新登录",
+      "en-US": "Invalid or expired session. Please sign in again."
+    },
+    "ies.diag.auth.user_disabled": {
+      "zh-CN": "账号已停用,请联系管理员",
+      "en-US": "Account disabled. Contact the administrator."
+    },
+    "ies.diag.auth.username_invalid": {
+      "zh-CN": "用户名不符合要求",
+      "en-US": "Invalid username format"
+    },
+    "ies.diag.auth.username_taken": {
+      "zh-CN": "用户名已被占用",
+      "en-US": "Username is already taken"
+    },
+    "ies.diag.auth.weak_password": {
+      "zh-CN": "密码强度不足,请更换",
+      "en-US": "Password is too weak. Choose another one."
+    },
+    "ies.diag.conn.node_no_incoming": {
+      "zh-CN": "设备 {device_name} 缺少汇入连接（若为外部环境驱动的发电设备可忽略）",
+      "en-US": "Device {device_name} has no incoming connection (safe to ignore for exogenous resource generators)."
+    },
+    "ies.diag.conn.node_orphan": {
+      "zh-CN": "设备 {device_name} 未连接到任何节点",
+      "en-US": "Device {device_name} is not connected to any node."
+    },
+    "ies.diag.conn.type_unregistered": {
+      "zh-CN": "设备 {device_id} 的类型 {type_id} 未在注册表中注册",
+      "en-US": "The type {type_id} of device {device_id} is not registered."
+    },
+    "ies.diag.data.array_length_mismatch": {
+      "zh-CN": "数组长度与时间轴长度不一致",
+      "en-US": "Array length does not match timeline length"
+    },
+    "ies.diag.data.col_duplicate": {
+      "zh-CN": "CSV 存在重复列名：{column}",
+      "en-US": "Duplicate CSV column name: {column}"
+    },
+    "ies.diag.data.col_missing": {
+      "zh-CN": "缺少必需列 {col},期望列: {expected}",
+      "en-US": "Missing required column {col}. Expected columns: {expected}."
+    },
+    "ies.diag.data.col_required_missing": {
+      "zh-CN": "CSV 缺少设备必需的预定义接口列：{column}",
+      "en-US": "CSV is missing required predefined interface column: {column}"
+    },
+    "ies.diag.data.col_undeclared": {
+      "zh-CN": "CSV 包含设备模型未声明的列：{column}",
+      "en-US": "CSV contains undeclared column: {column}"
+    },
+    "ies.diag.data.col_unit_declaration_missing": {
+      "zh-CN": "数据列缺少 unit.<column> 单位元数据声明：{column}",
+      "en-US": "Missing unit.<column> metadata declaration for column: {column}"
+    },
+    "ies.diag.data.col_unit_mismatch": {
+      "zh-CN": "列单位与设备声明不一致：{column}（实际 {actual}，期望 {expected}）",
+      "en-US": "Column unit mismatch for {column} (got {actual}, expected {expected})"
+    },
+    "ies.diag.data.col_unit_unknown": {
+      "zh-CN": "无法识别列 {col} 的单位 {unit_text},请选择单位",
+      "en-US": "Cannot recognize the unit {unit_text} of column {col}. Please choose a unit."
+    },
+    "ies.diag.data.dag_cycle": {
+      "zh-CN": "数据生成器配方存在自环或循环依赖，请检查上游数据引用。",
+      "en-US": "Data generator recipe introduces a self-loop or dependency cycle."
+    },
+    "ies.diag.data.dag_cycle_detected": {
+      "zh-CN": "数据集生成器依赖图存在循环依赖",
+      "en-US": "Cycle detected in dataset generator dependency graph"
+    },
+    "ies.diag.data.dag_delete_blocked": {
+      "zh-CN": "数据集被下游数据生成器引用，无法删除",
+      "en-US": "Dataset is referenced by downstream data generators and cannot be deleted"
+    },
+    "ies.diag.data.delete_blocked": {
+      "zh-CN": "该数据集被下游数据生成器配方引用，请先修改或删除下游引用后再删除。",
+      "en-US": "Dataset is referenced by downstream data generator recipe(s); update or remove those references first."
+    },
+    "ies.diag.data.dialect_invalid": {
+      "zh-CN": "CSV 方言不符合契约规范",
+      "en-US": "CSV dialect violates contract rules"
+    },
+    "ies.diag.data.meta_dup_or_missing": {
+      "zh-CN": "CSV 元数据键缺失或重复：{key}",
+      "en-US": "CSV metadata key missing or duplicated: {key}"
+    },
+    "ies.diag.data.meta_enum_invalid": {
+      "zh-CN": "CSV 元数据枚举值非法：{field}={value}",
+      "en-US": "Invalid CSV metadata enum value: {field}={value}"
+    },
+    "ies.diag.data.meta_missing_required": {
+      "zh-CN": "缺少必需的 CSV 元数据：{key}",
+      "en-US": "Required CSV metadata is missing: {key}"
+    },
+    "ies.diag.data.meta_model_mismatch": {
+      "zh-CN": "文件声明的设备模型与目标设备不匹配（声明 {declared}，期望 {expected}）",
+      "en-US": "Declared device model does not match target device (declared {declared}, expected {expected})"
+    },
+    "ies.diag.data.meta_model_unregistered": {
+      "zh-CN": "文件声明的设备模型未注册：{device_model}",
+      "en-US": "Declared device model is not registered: {device_model}"
+    },
+    "ies.diag.data.meta_offset_out_of_range": {
+      "zh-CN": "固定 UTC 偏移越界（允许 -840..840）：{value}",
+      "en-US": "Fixed UTC offset out of range (-840..840): {value}"
+    },
+    "ies.diag.data.meta_offset_required": {
+      "zh-CN": "timestamp_mode=fixed_offset 必须声明固定 UTC 偏移",
+      "en-US": "timestamp_mode=fixed_offset requires an explicit UTC offset"
+    },
+    "ies.diag.data.meta_period_required": {
+      "zh-CN": "series_mode=periodic 必须声明 period（day/week/year）",
+      "en-US": "series_mode=periodic requires period (day/week/year)"
+    },
+    "ies.diag.data.meta_schema_unknown": {
+      "zh-CN": "CSV schema 标识或版本无法识别：{schema} {schema_version}",
+      "en-US": "Unrecognized CSV schema or version: {schema} {schema_version}"
+    },
+    "ies.diag.data.meta_source_mode_mismatch": {
+      "zh-CN": "文件 source_mode ({source_mode}) 与接口声明模式 ({mode}) 不匹配：{column}",
+      "en-US": "File source_mode ({source_mode}) mismatches interface mode ({mode}) for column {column}"
+    },
+    "ies.diag.data.price_csv_data_comment": {
+      "zh-CN": "价格文件数据区不允许注释或元数据行",
+      "en-US": "Comments or metadata lines are not allowed in the price CSV data section"
+    },
+    "ies.diag.data.price_csv_empty": {
+      "zh-CN": "价格文件缺少数据行",
+      "en-US": "Price CSV file contains no data rows"
+    },
+    "ies.diag.data.price_csv_header_invalid": {
+      "zh-CN": "价格文件表头必须为 step,price",
+      "en-US": "Price CSV header must be step,price"
+    },
+    "ies.diag.data.price_csv_meta_invalid": {
+      "zh-CN": "价格文件元数据头非法",
+      "en-US": "Invalid price series metadata header"
+    },
+    "ies.diag.data.price_csv_resolution_invalid": {
+      "zh-CN": "价格文件分辨率非法：{value}",
+      "en-US": "Invalid price series resolution: {value}"
+    },
+    "ies.diag.data.price_csv_schema_unknown": {
+      "zh-CN": "价格文件 schema 或版本无法识别",
+      "en-US": "Unrecognized price series schema or version"
+    },
+    "ies.diag.data.price_csv_step_invalid": {
+      "zh-CN": "价格文件 step 必须从 0 连续递增",
+      "en-US": "Price CSV step must be contiguous starting from 0"
+    },
+    "ies.diag.data.price_csv_undecodable": {
+      "zh-CN": "价格 CSV 文件无法按 UTF-8 解码",
+      "en-US": "Price CSV file cannot be decoded as UTF-8"
+    },
+    "ies.diag.data.price_csv_unit_invalid": {
+      "zh-CN": "价格文件单位缺失或无法解析：{value}",
+      "en-US": "Missing or unparseable price series unit: {value}"
+    },
+    "ies.diag.data.price_csv_value_invalid": {
+      "zh-CN": "价格文件数值必须为有限十进制数",
+      "en-US": "Price CSV value must be a finite decimal number"
+    },
+    "ies.diag.data.repeat_length_invalid": {
+      "zh-CN": "循环序列点数不符合 {resolution} 下的完整周期要求（实际 {actual}）",
+      "en-US": "Repeat series length invalid for resolution {resolution} (got {actual})"
+    },
+    "ies.diag.data.step_count_mismatch": {
+      "zh-CN": "step 点数与期望不匹配（期望 {expected}，实际 {actual}）",
+      "en-US": "step count mismatch (expected {expected}, got {actual})"
+    },
+    "ies.diag.data.step_invalid": {
+      "zh-CN": "step 必须为非负整数：{value}",
+      "en-US": "step must be a non-negative integer: {value}"
+    },
+    "ies.diag.data.step_not_contiguous": {
+      "zh-CN": "计算数据 step 必须从 0 连续递增至 point_count - 1",
+      "en-US": "step values must be contiguous from 0 to point_count - 1"
+    },
+    "ies.diag.data.step_not_contiguous_raw": {
+      "zh-CN": "原始输入 step 必须从 0 开始连续递增，不允许缺口",
+      "en-US": "Raw input steps must start at 0 and be contiguous without gaps"
+    },
+    "ies.diag.data.step_not_monotonic": {
+      "zh-CN": "step 序列未严格递增或存在重复",
+      "en-US": "step values are not strictly increasing or contain duplicates"
+    },
+    "ies.diag.data.time_convert_failed": {
+      "zh-CN": "时间戳无法换算至 UTC",
+      "en-US": "Failed to convert timestamp to UTC"
+    },
+    "ies.diag.data.time_form_mode_mismatch": {
+      "zh-CN": "时间戳格式与声明 timestamp_mode 不匹配：{value}",
+      "en-US": "Timestamp format does not match declared timestamp_mode: {value}"
+    },
+    "ies.diag.data.time_mixed_zone": {
+      "zh-CN": "同一文件混用了带时区与无时区时间戳",
+      "en-US": "Mixed timezone-aware and naive timestamps in the same file"
+    },
+    "ies.diag.data.time_not_aligned": {
+      "zh-CN": "timeline 时间戳与声明分辨率不对齐",
+      "en-US": "Timeline timestamps do not align with declared resolution"
+    },
+    "ies.diag.data.time_not_monotonic": {
+      "zh-CN": "timeline 时间戳未严格递增",
+      "en-US": "Timeline timestamps are not strictly monotonic"
+    },
+    "ies.diag.data.time_period_row_count": {
+      "zh-CN": "周期序列行数与分辨率不匹配",
+      "en-US": "Periodic series row count does not match resolution"
+    },
+    "ies.diag.data.ts_dup": {
+      "zh-CN": "时序列 {series_name} 存在 {count} 处重复时间戳",
+      "en-US": "Time series {series_name} has {count} duplicate timestamps."
+    },
+    "ies.diag.data.ts_gap": {
+      "zh-CN": "时序列 {series_name} 在 {from} 与 {to} 之间存在缺口,已按插值补齐",
+      "en-US": "Time series {series_name} has a gap between {from} and {to}; gaps were filled by interpolation."
+    },
+    "ies.diag.data.ts_leap": {
+      "zh-CN": "时序列 {series_name} 含闰日(2 月 29 日),标准日历不接受 366 天",
+      "en-US": "Time series {series_name} contains a leap day (Feb 29); the standard calendar accepts no 366-day years."
+    },
+    "ies.diag.data.ts_out_of_calendar": {
+      "zh-CN": "时序列时间戳超出标准非闰年日历范围",
+      "en-US": "Time-series timestamps fall outside standard non-leap calendar range"
+    },
+    "ies.diag.data.ts_out_of_order": {
+      "zh-CN": "时序列时间戳未严格递增",
+      "en-US": "Time-series timestamps are not strictly increasing"
+    },
+    "ies.diag.data.ts_row_count": {
+      "zh-CN": "时序列 {series_name} 行数 {count} 与时间轴期望 {expected} 不匹配",
+      "en-US": "Time series {series_name} has {count} rows; the time axis expects {expected}."
+    },
+    "ies.diag.data.ts_step_misaligned": {
+      "zh-CN": "时序列时间戳与声明步长不对齐",
+      "en-US": "Time-series timestamps are misaligned with declared step resolution"
+    },
+    "ies.diag.data.val_missing_not_allowed": {
+      "zh-CN": "列包含不允许的缺失值：{column}",
+      "en-US": "Missing values are not allowed in column: {column}"
+    },
+    "ies.diag.data.val_type_range": {
+      "zh-CN": "列值不符合数据类型或允许范围：{column}",
+      "en-US": "Column value violates expected type or valid range: {column}"
+    },
+    "ies.diag.ecosystem.artifact_not_found": {
+      "zh-CN": "本地制品不存在",
+      "en-US": "Local artifact not found"
+    },
+    "ies.diag.ecosystem.conflict": {
+      "zh-CN": "生态制品版本或状态冲突，请检查版本号或当前状态后重试",
+      "en-US": "Ecosystem artifact version or state conflict; check the version or current state and try again."
+    },
+    "ies.diag.ecosystem.gateway_error": {
+      "zh-CN": "市场投稿网关返回错误",
+      "en-US": "Market submission gateway returned an error"
+    },
+    "ies.diag.ecosystem.market_fetch_failed": {
+      "zh-CN": "拉取制品市场目录失败",
+      "en-US": "Failed to fetch artifact market catalog"
+    },
+    "ies.diag.ecosystem.market_local_mode": {
+      "zh-CN": "当前处于本地离线模式，无法访问远程市场",
+      "en-US": "Remote market is unavailable in local offline mode"
+    },
+    "ies.diag.ecosystem.validation_failed": {
+      "zh-CN": "生态制品校验失败：请检查稳定 ID 命名（ies.<type>.<slug> / <publisher>.<type>.<slug> / user.<ns>.<type>.<slug>）与文件格式",
+      "en-US": "Ecosystem artifact validation failed: check stable ID naming (ies.<type>.<slug>, <publisher>.<type>.<slug>, or user.<ns>.<type>.<slug>) and document format."
+    },
+    "ies.diag.eng.audit_fail": {
+      "zh-CN": "结果审计失败:{reason}",
+      "en-US": "Result audit failed: {reason}"
+    },
+    "ies.diag.eng.demand_charge_not_modeled": {
+      "zh-CN": "需量电费未建模(精度等级过低)",
+      "en-US": "Demand charge is not modeled (precision level too low)."
+    },
+    "ies.diag.eng.no_grid_device": {
+      "zh-CN": "系统中没有电网连接设备,无法计算购售电",
+      "en-US": "No grid connection device in the system; purchase/sale of electricity cannot be computed."
+    },
+    "ies.diag.eng.reverse_feed_forbidden": {
+      "zh-CN": "反向馈电已被禁止,但结果中出现售电",
+      "en-US": "Reverse feed is forbidden, but the result contains sales to the grid."
+    },
+    "ies.diag.eng.shedding": {
+      "zh-CN": "存在负荷削减(削减电量 {energy})",
+      "en-US": "Load shedding occurred (shed energy {energy})."
+    },
+    "ies.diag.eng.solve_infeasible": {
+      "zh-CN": "求解无可行解",
+      "en-US": "The solve is infeasible."
+    },
+    "ies.diag.eng.time_limit_incumbent": {
+      "zh-CN": "达到时限,返回当前最优可行解(间隙 {gap})",
+      "en-US": "Time limit reached; returning the best feasible incumbent (gap {gap})."
+    },
+    "ies.diag.evidence.invalid": {
+      "zh-CN": "计算结果证据包无效或不完整",
+      "en-US": "Computation evidence package is invalid or incomplete"
+    },
+    "ies.diag.expected": {
+      "zh-CN": "期望",
+      "en-US": "Expected"
+    },
+    "ies.diag.generic": {
+      "zh-CN": "诊断 {code}",
+      "en-US": "Diagnostic {code}"
+    },
+    "ies.diag.mod.eq_blind_ref": {
+      "zh-CN": "方程不可引用 blind 接口：{name}",
+      "en-US": "Equation cannot reference blind interface: {name}"
+    },
+    "ies.diag.mod.eq_cycle": {
+      "zh-CN": "设备方程存在循环依赖",
+      "en-US": "Circular dependency detected in device equations"
+    },
+    "ies.diag.mod.eq_output_conflict": {
+      "zh-CN": "设备方程存在关系输出冲突",
+      "en-US": "Conflicting output definitions in device equations"
+    },
+    "ies.diag.mod.eq_property_indexed": {
+      "zh-CN": "非时变属性不可进行时间索引引用：{name}",
+      "en-US": "Time-invariant property cannot be time-indexed: {name}"
+    },
+    "ies.diag.mod.eq_state_no_initial": {
+      "zh-CN": "状态变量缺少初值定义：{name}",
+      "en-US": "State variable is missing an initial value: {name}"
+    },
+    "ies.diag.mod.eq_syntax": {
+      "zh-CN": "设备方程表达式语法非法",
+      "en-US": "Device equation expression syntax is invalid"
+    },
+    "ies.diag.mod.eq_unit_conflict": {
+      "zh-CN": "设备方程存在量纲或单位冲突",
+      "en-US": "Device equation has a unit or dimension conflict"
+    },
+    "ies.diag.mod.eq_unknown_ref": {
+      "zh-CN": "设备方程引用了未声明的标识符：{name}",
+      "en-US": "Device equation references undeclared identifier: {name}"
+    },
+    "ies.diag.obj.corrupt": {
+      "zh-CN": "对象存储内容损坏",
+      "en-US": "Stored object content is corrupted"
+    },
+    "ies.diag.obj.ref_not_found": {
+      "zh-CN": "引用的内容对象不存在",
+      "en-US": "Referenced content object not found"
+    },
+    "ies.diag.obj.write_failed": {
+      "zh-CN": "对象存储写入失败（{reason}）",
+      "en-US": "Object storage write failed ({reason})"
+    },
+    "ies.diag.param.conflict": {
+      "zh-CN": "参数 {p1} 与 {p2} 相互冲突,不能同时满足",
+      "en-US": "Parameters {p1} and {p2} conflict and cannot both hold."
+    },
+    "ies.diag.param.invalid": {
+      "zh-CN": "{detail}",
+      "en-US": "{detail}"
+    },
+    "ies.diag.param.rng_out": {
+      "zh-CN": "参数 {param} 取值 {value} 超出范围 [{min}, {max}]",
+      "en-US": "Parameter {param} value {value} is out of range [{min}, {max}]."
+    },
+    "ies.diag.param.unit_mismatch": {
+      "zh-CN": "参数 {param} 单位不匹配:期望 {expected},实际 {actual}",
+      "en-US": "Unit mismatch for {param}: expected {expected}, got {actual}."
+    },
+    "ies.diag.param.unit_parse": {
+      "zh-CN": "单位表达式无法解析",
+      "en-US": "Unit expression could not be parsed"
+    },
+    "ies.diag.perm.denied": {
+      "zh-CN": "无权限执行操作 {action}",
+      "en-US": "No permission to perform {action}."
+    },
+    "ies.diag.perm.mcp_task_submission_required": {
+      "zh-CN": "当前 MCP 凭证未开启计算与方案选定授权，无法执行此操作",
+      "en-US": "This MCP credential is not authorized for compute submission or scheme selection"
+    },
+    "ies.diag.perm.role_changed": {
+      "zh-CN": "角色已变更为 {role},权限已更新",
+      "en-US": "Role changed to {role}; permissions updated."
+    },
+    "ies.diag.pkg.invalid": {
+      "zh-CN": "上传包结构或格式非法",
+      "en-US": "Uploaded package structure or format is invalid"
+    },
+    "ies.diag.pkg.too_large": {
+      "zh-CN": "上传包体积超过限制",
+      "en-US": "Uploaded package exceeds size limit"
+    },
+    "ies.diag.proj.cmd_format": {
+      "zh-CN": "草稿命令对象格式无效：{detail}",
+      "en-US": "Draft command item must be a valid object: {detail}"
+    },
+    "ies.diag.proj.cmd_payload": {
+      "zh-CN": "草稿命令负载校验失败：{detail}",
+      "en-US": "Draft command payload validation failed: {detail}"
+    },
+    "ies.diag.proj.cmd_scope": {
+      "zh-CN": "草稿命令作用域或项目标识不合法：{detail}",
+      "en-US": "Draft command scope or project_id is invalid: {detail}"
+    },
+    "ies.diag.proj.cmd_type": {
+      "zh-CN": "不支持的草稿命令类型：{detail}",
+      "en-US": "Unsupported draft command type: {detail}"
+    },
+    "ies.diag.proj.cmd_unit": {
+      "zh-CN": "草稿命令 unit 与命令类型前缀不匹配：{detail}",
+      "en-US": "Draft command unit does not match command type prefix: {detail}"
+    },
+    "ies.diag.proj.input_alignment_failed": {
+      "zh-CN": "项目绑定输入序列的分辨率或步数未对齐",
+      "en-US": "Bound input datasets have misaligned resolution or step count"
+    },
+    "ies.diag.proj.model_identity_failed": {
+      "zh-CN": "设备模型最终身份标识校验失败",
+      "en-US": "Device model identity validation failed"
+    },
+    "ies.diag.proj.model_validation_failed": {
+      "zh-CN": "候选设备模型校验失败",
+      "en-US": "Candidate device model validation failed"
+    },
+    "ies.diag.proj.model_yaml_parse": {
+      "zh-CN": "候选设备模型 YAML 解析失败",
+      "en-US": "Candidate device model YAML parse failed"
+    },
+    "ies.diag.raw": {
+      "zh-CN": "诊断: {message}",
+      "en-US": "Diagnostic: {message}"
+    },
+    "ies.diag.res.export_failed": {
+      "zh-CN": "导出失败:{reason}",
+      "en-US": "Export failed: {reason}."
+    },
+    "ies.diag.res.export_ok": {
+      "zh-CN": "报告已导出至 {path}",
+      "en-US": "Report exported to {path}."
+    },
+    "ies.diag.res.invalid_nan": {
+      "zh-CN": "指标 {metric_id} 产生非数值结果,已置空",
+      "en-US": "Metric {metric_id} produced a non-numeric value and was set to null."
+    },
+    "ies.diag.res.metric_missing": {
+      "zh-CN": "指标 {metric_id} 无结果,原因:{reason}",
+      "en-US": "Metric {metric_id} has no result: {reason}."
+    },
+    "ies.diag.res.not_found": {
+      "zh-CN": "结果不存在:{reason}",
+      "en-US": "Result not found: {reason}"
+    },
+    "ies.diag.res.out_of_range": {
+      "zh-CN": "指标 {metric_id} 数值 {value} 超出物理合理区间 [{min}, {max}]",
+      "en-US": "Metric {metric_id} value {value} is outside the physically plausible range [{min}, {max}]."
+    },
+    "ies.diag.res.precision_mismatch": {
+      "zh-CN": "结果 {res_a}(精度 {pa})与 {res_b}(精度 {pb})精度不同,请勿直接比较",
+      "en-US": "Result {res_a} (precision {pa}) and {res_b} (precision {pb}) differ in precision; do not compare directly."
+    },
+    "ies.diag.res.result_ready": {
+      "zh-CN": "结果已生成,共 {count} 项指标",
+      "en-US": "Results ready: {count} metrics computed."
+    },
+    "ies.diag.sec.sandbox_violation": {
+      "zh-CN": "扩展 {ext_id} 声明了超出沙箱边界的能力,已拒绝加载",
+      "en-US": "Extension {ext_id} declares capabilities beyond the sandbox boundary and was rejected."
+    },
+    "ies.diag.store.config_invalid": {
+      "zh-CN": "计算配置 {config} 无效:{reason}",
+      "en-US": "Calculation config {config} is invalid: {reason}."
+    },
+    "ies.diag.store.corrupt": {
+      "zh-CN": "项目文件损坏,已尝试自动修复并生成备份",
+      "en-US": "Project file is corrupted; an automatic repair was attempted and a backup was created."
+    },
+    "ies.diag.store.migration_failed": {
+      "zh-CN": "项目迁移失败:{reason};已保留原始文件",
+      "en-US": "Project migration failed: {reason}. The original file was kept."
+    },
+    "ies.diag.store.migration_needed": {
+      "zh-CN": "项目格式版本 {from} 需升级至 {to},将自动迁移",
+      "en-US": "Project format {from} needs migration to {to}; migration will run automatically."
+    },
+    "ies.diag.store.open_failed": {
+      "zh-CN": "打开项目失败:{reason}",
+      "en-US": "Failed to open project: {reason}."
+    },
+    "ies.diag.store.package_ok": {
+      "zh-CN": "项目包已生成:{path}",
+      "en-US": "Project package created: {path}."
+    },
+    "ies.diag.store.save_conflict": {
+      "zh-CN": "保存冲突:项目已在其他会话中修改,请刷新后合并",
+      "en-US": "Save conflict: the project was modified elsewhere. Refresh and merge."
+    },
+    "ies.diag.store.save_ok": {
+      "zh-CN": "项目已保存(版本 {version})",
+      "en-US": "Project saved (version {version})."
+    },
+    "ies.diag.system.bootstrap_missing": {
+      "zh-CN": "系统初始化基础数据缺失",
+      "en-US": "System bootstrap seed data is missing"
+    },
+    "ies.diag.task.cancel_denied": {
+      "zh-CN": "任务 {task_id} 已完成,无法取消",
+      "en-US": "Task {task_id} has finished and cannot be cancelled."
+    },
+    "ies.diag.task.cancel_ok": {
+      "zh-CN": "任务 {task_id} 已取消",
+      "en-US": "Task {task_id} has been cancelled."
+    },
+    "ies.diag.task.completed": {
+      "zh-CN": "任务 {task_id} 已完成",
+      "en-US": "Task {task_id} completed."
+    },
+    "ies.diag.task.exec_unavailable": {
+      "zh-CN": "任务执行器当前不可用",
+      "en-US": "Task execution backend is currently unavailable"
+    },
+    "ies.diag.task.infeasible": {
+      "zh-CN": "任务 {task_id} 无可行解:请检查容量约束与平衡约束",
+      "en-US": "Task {task_id} is infeasible. Check capacity and balance constraints."
+    },
+    "ies.diag.task.process_exited": {
+      "zh-CN": "任务进程异常退出：{reason}",
+      "en-US": "Task process exited abnormally: {reason}"
+    },
+    "ies.diag.task.progress": {
+      "zh-CN": "任务 {task_id} 进度 {percent}%",
+      "en-US": "Task {task_id} progress: {percent}%."
+    },
+    "ies.diag.task.queued": {
+      "zh-CN": "任务 {task_id} 已加入队列",
+      "en-US": "Task {task_id} is queued."
+    },
+    "ies.diag.task.resource_exhausted": {
+      "zh-CN": "任务资源耗尽：{reason}",
+      "en-US": "Task resources exhausted: {reason}"
+    },
+    "ies.diag.task.running": {
+      "zh-CN": "任务 {task_id} 正在求解(算法 {algo},精度等级 {precision})",
+      "en-US": "Task {task_id} is running ({algo}, precision level {precision})."
+    },
+    "ies.diag.task.snapshot_missing": {
+      "zh-CN": "无法重现任务 {task_id}:计算快照缺失",
+      "en-US": "Cannot reproduce task {task_id}: computation snapshot is missing."
+    },
+    "ies.diag.task.solve_failed": {
+      "zh-CN": "任务 {task_id} 求解失败:{reason}",
+      "en-US": "Task {task_id} failed to solve: {reason}."
+    },
+    "ies.diag.task.state_conflict": {
+      "zh-CN": "任务当前状态不允许此操作",
+      "en-US": "Current task state does not allow this operation"
+    },
+    "ies.diag.task.timeout": {
+      "zh-CN": "任务 {task_id} 超过求解时限 {seconds} 秒",
+      "en-US": "Task {task_id} exceeded the solve time limit of {seconds} seconds."
+    },
+    "ies.diag.tpl.api.device_id_mismatch": {
+      "zh-CN": "device.id 与服务端计算结果不一致",
+      "en-US": "device.id mismatches server-computed identifier"
+    },
+    "ies.diag.tpl.api.namespace_forbidden": {
+      "zh-CN": "禁止客户端提交或覆盖 public_namespace",
+      "en-US": "Client may not submit or override public_namespace"
+    },
+    "ies.diag.tpl.api.slug_conflict": {
+      "zh-CN": "同一用户下 slug 已存在",
+      "en-US": "Slug already exists for this user"
+    },
+    "ies.diag.tpl.api.slug_invalid": {
+      "zh-CN": "slug 格式不合法",
+      "en-US": "Invalid slug format"
+    },
+    "ies.diag.tpl.api.stable_id_invalid": {
+      "zh-CN": "稳定 ID 格式不合法",
+      "en-US": "Invalid stable_id format"
+    },
+    "ies.diag.tpl.template_already_published": {
+      "zh-CN": "已发布模板不可删除",
+      "en-US": "Published template cannot be deleted"
+    },
+    "ies.diag.tpl.template_not_found": {
+      "zh-CN": "模板或模板版本不存在",
+      "en-US": "Template or template revision not found"
+    },
+    "ies.diag.tpl.template_revision_required": {
+      "zh-CN": "模板缺少可发布的草稿内容",
+      "en-US": "Template has no publishable draft content"
+    },
+    "ies.diag.tpl.template_status_invalid": {
+      "zh-CN": "模板当前状态不允许此操作",
+      "en-US": "Template status does not permit this operation"
+    },
+    "ies.diag.tpl.template_validation_failed": {
+      "zh-CN": "模板校验失败",
+      "en-US": "Template validation failed"
+    },
+    "ies.diag.tpl.template_yaml_parse": {
+      "zh-CN": "模板 YAML 解析失败",
+      "en-US": "Template YAML parse failed"
+    },
+    "ies.diag.valid.config_not_saved": {
+      "zh-CN": "计算配置未保存(无默认配置可用)",
+      "en-US": "Calculation config not saved (no defaults available)."
+    },
+    "ies.diag.valid.data_binding_broken": {
+      "zh-CN": "设备引用的数据集版本或价格序列缺失、已删除或不属于本项目",
+      "en-US": "Referenced dataset version or price series is missing, deleted, or from another project."
+    },
+    "ies.diag.valid.data_no_binding": {
+      "zh-CN": "存在未声明数据来源的设备预定义接口",
+      "en-US": "A device predefined interface has no declared data source."
+    },
+    "ies.diag.valid.data_version_invalid": {
+      "zh-CN": "数据集版本存在阻断性质量问题",
+      "en-US": "Referenced dataset version has blocking quality issues."
+    },
+    "ies.diag.valid.model_no_grid": {
+      "zh-CN": "模型缺少电网连接(至少 1 个)",
+      "en-US": "Model has no grid connection (at least 1 required)."
+    },
+    "ies.diag.valid.model_no_load": {
+      "zh-CN": "模型缺少负荷(至少 1 个)",
+      "en-US": "Model has no load (at least 1 required)."
+    },
+    "ies.diag.valid.model_no_supply": {
+      "zh-CN": "有负荷的载体缺少供给设备",
+      "en-US": "A carrier with load has no supplying device."
+    },
+    "ies.diag.valid.ready_not_assemblable": {
+      "zh-CN": "计算快照不可组装",
+      "en-US": "Calc snapshot cannot be assembled."
+    },
+    "ies.diag.valid.report_mismatch": {
+      "zh-CN": "校验报告与当前草稿或配置版本不匹配",
+      "en-US": "Validation report does not match current draft or config revision"
+    },
+    "ies.error.app": {
+      "zh-CN": "应用错误:{reason}",
+      "en-US": "Application error: {reason}"
+    },
+    "ies.error.bad_json": {
+      "zh-CN": "响应数据格式错误",
+      "en-US": "Malformed response data"
+    },
+    "ies.error.data_validation_failed": {
+      "zh-CN": "数据校验未通过,请查看诊断",
+      "en-US": "Data validation failed; see diagnostics."
+    },
+    "ies.error.dataset_deprecated": {
+      "zh-CN": "该数据集接口或格式已弃用",
+      "en-US": "Dataset endpoint or format is deprecated"
+    },
+    "ies.error.db_unavailable": {
+      "zh-CN": "数据库暂不可用,请稍后重试",
+      "en-US": "Database temporarily unavailable. Try again later."
+    },
+    "ies.error.duplicate_name": {
+      "zh-CN": "同名{entity_type}已存在:{name}",
+      "en-US": "A {entity_type} with the same name already exists: {name}"
+    },
+    "ies.error.empty_file": {
+      "zh-CN": "上传文件内容为空",
+      "en-US": "Uploaded file payload is empty"
+    },
+    "ies.error.export_failed_reason": {
+      "zh-CN": "导出失败:{reason}",
+      "en-US": "Export failed: {reason}"
+    },
+    "ies.error.file_too_large": {
+      "zh-CN": "上传文件体积超过上限",
+      "en-US": "Uploaded file exceeds maximum allowed size"
+    },
+    "ies.error.http_exception": {
+      "zh-CN": "请求失败(HTTP {status_code})",
+      "en-US": "Request failed (HTTP {status_code})"
+    },
+    "ies.error.internal": {
+      "zh-CN": "服务器内部错误",
+      "en-US": "Internal server error"
+    },
+    "ies.error.invalid_base64": {
+      "zh-CN": "Base64 内容解码失败",
+      "en-US": "Invalid base64 payload"
+    },
+    "ies.error.invalid_json": {
+      "zh-CN": "JSON 格式无效",
+      "en-US": "Invalid JSON format"
+    },
+    "ies.error.invalid_length": {
+      "zh-CN": "数据长度不符合要求",
+      "en-US": "Invalid data length"
+    },
+    "ies.error.invalid_request": {
+      "zh-CN": "请求参数不合法: 共 {count} 项错误",
+      "en-US": "Invalid request: {count} error(s)"
+    },
+    "ies.error.invalid_resolution": {
+      "zh-CN": "时间分辨率不受支持",
+      "en-US": "Unsupported time resolution"
+    },
+    "ies.error.job_runner_unavailable": {
+      "zh-CN": "计算执行服务（Job Runner）不可用",
+      "en-US": "Job runner service is unavailable"
+    },
+    "ies.error.network": {
+      "zh-CN": "网络连接失败,请检查网络",
+      "en-US": "Network error. Check your connection."
+    },
+    "ies.error.no_hourly_data": {
+      "zh-CN": "任务尚无逐时结果数据(证据包未提交或不含逐时引用)",
+      "en-US": "No hourly result data for this task (evidence package not submitted or without hourly refs)."
+    },
+    "ies.error.operation_failed": {
+      "zh-CN": "操作失败",
+      "en-US": "Operation failed"
+    },
+    "ies.error.operation_failed_with_code": {
+      "zh-CN": "操作失败 ({code})",
+      "en-US": "Operation failed ({code})"
+    },
+    "ies.error.route_not_found": {
+      "zh-CN": "请求的接口不存在",
+      "en-US": "The requested endpoint does not exist"
+    },
+    "ies.error.storage_unavailable": {
+      "zh-CN": "对象存储服务不可用",
+      "en-US": "Object storage service is unavailable"
+    },
+    "ies.error.timeout": {
+      "zh-CN": "请求超时,请稍后重试",
+      "en-US": "Request timed out. Try again later."
+    },
+    "ies.error.unknown": {
+      "zh-CN": "未知错误:{reason}",
+      "en-US": "Unknown error: {reason}"
+    },
+    "ies.expr.code_error": {
+      "zh-CN": "表达式 {expr} 上下文代码错误:{reason}",
+      "en-US": "Expression {expr} context code error: {reason}"
+    },
+    "ies.expr.dim_mismatch": {
+      "zh-CN": "表达式 {expr} 中运算 {op} 两侧量纲不一致:{left} 与 {right}",
+      "en-US": "In expression {expr}, operator {op} has mismatched dimensions: {left} vs {right}."
+    },
+    "ies.expr.forbidden_fn": {
+      "zh-CN": "表达式 {expr} 调用了禁止函数 {fn}",
+      "en-US": "Expression {expr} calls the forbidden function {fn}."
+    },
+    "ies.expr.range_error": {
+      "zh-CN": "表达式 {expr} 运行超出范围:{reason}",
+      "en-US": "Expression {expr} out of range at runtime: {reason}"
+    },
+    "ies.expr.run_error": {
+      "zh-CN": "表达式 {expr} 运行失败:{reason}",
+      "en-US": "Expression {expr} failed at runtime: {reason}"
+    },
+    "ies.expr.syntax_error": {
+      "zh-CN": "表达式语法错误:第 {line} 行第 {col} 列",
+      "en-US": "Expression syntax error at line {line}, column {col}."
+    },
+    "ies.expr.type_error": {
+      "zh-CN": "表达式 {expr} 类型错误:{reason}",
+      "en-US": "Expression {expr} type error: {reason}"
+    },
+    "ies.msg.err.generic": {
+      "zh-CN": "操作失败:{reason}",
+      "en-US": "Operation failed: {reason}"
+    }
+  },
+  "fix_hints": {
+    "ies.fix.api.device_id_mismatch": {
+      "zh-CN": "请移除自定义冲突的 device.id 或使其与服务端推导值一致。",
+      "en-US": "Align device.id with the server-computed identifier.",
+      "agent": "Ensure stable_id follows <namespace>.device.<slug> matching your account namespace."
+    },
+    "ies.fix.api.namespace_forbidden": {
+      "zh-CN": "请勿在请求中手动传入或覆盖 public_namespace。",
+      "en-US": "Do not submit or override public_namespace in client requests.",
+      "agent": "Omit public_namespace; it is assigned automatically by the server."
+    },
+    "ies.fix.api.slug_conflict": {
+      "zh-CN": "该 slug 已被占用，请更换新的 slug 或升级既有版本。",
+      "en-US": "This slug is already in use; choose a different slug or publish a new revision.",
+      "agent": "Pick a unique slug or increment the version of the existing artifact."
+    },
+    "ies.fix.api.slug_invalid": {
+      "zh-CN": "slug 仅允许小写字母、数字、下划线与短横线（1-64 字符）。",
+      "en-US": "Slug must contain only lowercase letters, digits, underscores, and hyphens (1-64 chars).",
+      "agent": "Use a lowercase slug matching ^[a-z0-9][a-z0-9_-]{0,63}$."
+    },
+    "ies.fix.api.stable_id_invalid": {
+      "zh-CN": "请按契约规范提供合法的 stable_id。",
+      "en-US": "Provide a valid stable_id matching the contract format.",
+      "agent": "Check device-model-1.0.0.schema.json or plugin-1.0.0.schema.json for stable_id pattern rules."
+    },
+    "ies.fix.asm.bind.invalid": {
+      "zh-CN": "请检查并修正：预定义接口的数据绑定配置无效。",
+      "en-US": "Inspect and fix: Invalid predefined interface data binding.",
+      "agent": "Fix predefined_interfaces binding (source mode, dataset_version_id, column, or constant value) via model.upsert_device."
+    },
+    "ies.fix.asm.conv.unmappable": {
+      "zh-CN": "请检查并修正：旧项目形态无法映射到当前装配契约。",
+      "en-US": "Inspect and fix: Legacy project structure cannot be mapped to current assembly contract.",
+      "agent": "Update the project draft to the current self-contained device model format."
+    },
+    "ies.fix.asm.cost_bind.invalid": {
+      "zh-CN": "请检查并修正：设备成本项绑定无效。",
+      "en-US": "Inspect and fix: Invalid device cost binding.",
+      "agent": "Check device economics.construction/maintenance fields and driver units via model.upsert_device."
+    },
+    "ies.fix.asm.edge.bad_endpoint": {
+      "zh-CN": "请检查并修正：连接端点不可连接（predefined 或 blind 接口禁止接入拓扑连线）。",
+      "en-US": "Inspect and fix: Connection endpoint is not connectable (predefined/blind interfaces cannot be wired).",
+      "agent": "Do not wire predefined or blind interfaces in connections; bind predefined interfaces in model.upsert_device.predefined_interfaces."
+    },
+    "ies.fix.asm.edge.bad_sink": {
+      "zh-CN": "请检查并修正：连接 {edge} 终点 {to} 方向为 {to_direction}，与输入起点 {from_direction} 冲突。",
+      "en-US": "Inspect and fix: Connection {edge} sink {to} has direction {to_direction}, incompatible with source direction {from_direction}..",
+      "agent": "Connect to an 'in' or 'bidirectional' port; inspect device ports via get_project."
+    },
+    "ies.fix.asm.edge.bad_source": {
+      "zh-CN": "请检查并修正：连接 {edge} 起点 {from} 方向为 {direction}，须为输出或双向端口。",
+      "en-US": "Inspect and fix: Connection {edge} source {from} has direction {direction}; expected out or bidirectional..",
+      "agent": "Connect from an 'out' or 'bidirectional' port; inspect device ports via get_project."
+    },
+    "ies.fix.asm.edge.carrier": {
+      "zh-CN": "请检查并修正：连接两端端口的载能介质类型不一致。",
+      "en-US": "Inspect and fix: Connected ports have mismatched energy carriers.",
+      "agent": "Connect only ports with the same energy carrier (e.g. electricity to electricity)."
+    },
+    "ies.fix.asm.edge.duplicate": {
+      "zh-CN": "请检查并修正：存在重复的端口连接。",
+      "en-US": "Inspect and fix: Duplicate connection between the same endpoints.",
+      "agent": "Remove the duplicate connection via model.remove_connection."
+    },
+    "ies.fix.asm.edge.loose_bidi": {
+      "zh-CN": "请检查并修正：双向端口直连缺少确定方向约束。",
+      "en-US": "Inspect and fix: Bidirectional ports connected without a determinate flow direction.",
+      "agent": "Connect at least one directional source/sink port to the bus."
+    },
+    "ies.fix.asm.edge.quantity": {
+      "zh-CN": "请检查并修正：连接两端端口的物理量不一致。",
+      "en-US": "Inspect and fix: Connected ports have mismatched physical quantities.",
+      "agent": "Connect only ports with matching physical quantities."
+    },
+    "ies.fix.asm.edge.range_conflict": {
+      "zh-CN": "请检查并修正：连接两端端口的有效值域区间无交集。",
+      "en-US": "Inspect and fix: Connected ports have disjoint valid value ranges.",
+      "agent": "Adjust port bounds or device capacities so connected ranges overlap."
+    },
+    "ies.fix.asm.edge.self_loop": {
+      "zh-CN": "请检查并修正：连接起点与终点指向同一设备的同一端口（自环）。",
+      "en-US": "Inspect and fix: Connection forms a self-loop on the same device port.",
+      "agent": "Remove the self-loop connection via model.remove_connection."
+    },
+    "ies.fix.asm.edge.unit_dim": {
+      "zh-CN": "请检查并修正：连接两端端口的单位量纲不可换算。",
+      "en-US": "Inspect and fix: Connected ports have incompatible unit dimensions.",
+      "agent": "Connect only ports with dimensionally compatible units."
+    },
+    "ies.fix.asm.finance.invalid": {
+      "zh-CN": "请检查并修正：装配引用的财务配置快照无效或缺失。",
+      "en-US": "Inspect and fix: Invalid or missing finance snapshot referenced in assembly.",
+      "agent": "Bind a valid finance profile via set_project_finance_profile and ensure effective finance is valid."
+    },
+    "ies.fix.asm.input.param_range": {
+      "zh-CN": "请检查并修正：设备参数值越出允许区间或枚举范围。",
+      "en-US": "Inspect and fix: Device parameter value is out of allowed range or enum.",
+      "agent": "Update the out-of-range device property via model.upsert_device."
+    },
+    "ies.fix.asm.input.param_undeclared": {
+      "zh-CN": "请检查并修正：设备参数未在设备模型中声明。",
+      "en-US": "Inspect and fix: Parameter is not declared in the device model.",
+      "agent": "Remove undeclared parameter keys or declare them in device properties."
+    },
+    "ies.fix.asm.input.port_unfed": {
+      "zh-CN": "请检查并修正：设备输入端口缺少输入连接。",
+      "en-US": "Inspect and fix: Device input port has no incoming connection.",
+      "agent": "Connect a supplying device port to this input port via model.upsert_connection."
+    },
+    "ies.fix.asm.input.prop_unit_dim": {
+      "zh-CN": "请检查并修正：设备属性单位与模型声明量纲不可换算。",
+      "en-US": "Inspect and fix: Device property unit is incompatible with model dimension.",
+      "agent": "Use a unit dimensionally compatible with the device property declaration."
+    },
+    "ies.fix.asm.lock.mismatch": {
+      "zh-CN": "请检查并修正：设备实例定义与内容锁不一致。",
+      "en-US": "Inspect and fix: Device instance definition mismatches its descriptor lock.",
+      "agent": "Re-clone or refresh the device definition so it matches its descriptor lock."
+    },
+    "ies.fix.asm.out.ref_undefined": {
+      "zh-CN": "请检查并修正：输出定义引用了未定义的设备或端口。",
+      "en-US": "Inspect and fix: Output definition references an undefined device or port.",
+      "agent": "Update outputs via assembly.set_system_equations to reference existing device refs and ports."
+    },
+    "ies.fix.asm.plan.dim": {
+      "zh-CN": "请检查并修正：规划表达式量纲或币种不一致。",
+      "en-US": "Inspect and fix: Planning expression unit dimension or currency mismatch.",
+      "agent": "Ensure all terms in the planning expression share compatible units/currency."
+    },
+    "ies.fix.asm.plan.syntax": {
+      "zh-CN": "请检查并修正：规划表达式语法错误。",
+      "en-US": "Inspect and fix: Planning expression syntax error.",
+      "agent": "Fix the planning objective or constraint expression syntax; check get_platform_semantics(domain=\"planning\")."
+    },
+    "ies.fix.asm.plan.undefined_symbol": {
+      "zh-CN": "请检查并修正：规划表达式引用了未定义标识符或未产生的分量。",
+      "en-US": "Inspect and fix: Planning expression references an undefined symbol or inactive component.",
+      "agent": "Use device `ref` (from get_project devices_summary) and valid variable/component names in planning_config."
+    },
+    "ies.fix.asm.ref.model_unregistered": {
+      "zh-CN": "请检查并修正：装配引用的设备模型未注册。",
+      "en-US": "Inspect and fix: Assembly references an unregistered device model.",
+      "agent": "Use an enabled device prototype from list_enabled_devices."
+    },
+    "ies.fix.asm.ref.port_undefined": {
+      "zh-CN": "请检查并修正：连接引用的设备端口不存在。",
+      "en-US": "Inspect and fix: Connection references an undefined device port.",
+      "agent": "Inspect device ports via get_project(project_id, device_name=...) and fix from_port/to_port."
+    },
+    "ies.fix.asm.res.invalid": {
+      "zh-CN": "请检查并修正：装配引用的资源文件不可读或无效。",
+      "en-US": "Inspect and fix: Assembly resource file is unreadable or invalid.",
+      "agent": "Re-upload or re-bind the referenced dataset/resource file."
+    },
+    "ies.fix.asm.solv.dof_info": {
+      "zh-CN": "请检查并修正：系统自由度信息提示。",
+      "en-US": "Inspect and fix: System degrees-of-freedom notice.",
+      "agent": "Informational notice on system degrees of freedom; no action required unless unexpected."
+    },
+    "ies.fix.asm.solv.infeasible": {
+      "zh-CN": "请检查并修正：固定供需约束导致系统必然不可行。",
+      "en-US": "Inspect and fix: Fixed supply/demand constraints make the system infeasible.",
+      "agent": "Add dispatchable capacity or adjust fixed supply/demand bounds so supply can meet demand."
+    },
+    "ies.fix.asm.solv.no_sink": {
+      "zh-CN": "请检查并修正：系统能量母线缺少能源去向或负荷汇。",
+      "en-US": "Inspect and fix: System energy bus has no demand sink or export.",
+      "agent": "Add and connect a load, storage, or export device to this energy bus."
+    },
+    "ies.fix.asm.solv.no_source": {
+      "zh-CN": "请检查并修正：系统能量母线缺少能源供给源。",
+      "en-US": "Inspect and fix: System energy bus has no supply source.",
+      "agent": "Add and connect a supply/generation or grid source device to this energy bus."
+    },
+    "ies.fix.asm.solv.orphan": {
+      "zh-CN": "请检查并修正：存在未接入主网络的孤立设备或母线。",
+      "en-US": "Inspect and fix: Orphan device or bus is disconnected from the network.",
+      "agent": "Connect the orphan device via model.upsert_connection or remove it via model.remove_device."
+    },
+    "ies.fix.asm.solv.over_constrained": {
+      "zh-CN": "请检查并修正：系统存在互斥或过度约束。",
+      "en-US": "Inspect and fix: System is over-constrained or has conflicting fixed bounds.",
+      "agent": "Relax conflicting fixed bounds or allow curtailment/export/storage on the bus."
+    },
+    "ies.fix.asm.syntax.bad_type": {
+      "zh-CN": "请检查并修正：装配字段类型非法：{field}。",
+      "en-US": "Inspect and fix: Invalid assembly field type: {field}..",
+      "agent": "Correct the field value type or enum per get_help_doc(doc_id=\"assembly-yaml\")."
+    },
+    "ies.fix.asm.syntax.forbidden_field": {
+      "zh-CN": "请检查并修正：装配文档包含禁止字段。",
+      "en-US": "Inspect and fix: Assembly document contains a forbidden field.",
+      "agent": "Remove forbidden execution/environment fields from the assembly."
+    },
+    "ies.fix.asm.syntax.missing_field": {
+      "zh-CN": "请检查并修正：装配必填字段缺失：{field}。",
+      "en-US": "Inspect and fix: Required assembly field missing: {field}..",
+      "agent": "Add the missing required field shown in params or location."
+    },
+    "ies.fix.asm.syntax.parse": {
+      "zh-CN": "请检查并修正：装配 YAML 解析失败或根节点类型非法。",
+      "en-US": "Inspect and fix: Assembly YAML parse failed or root node type is invalid.",
+      "agent": "Check YAML 1.2 syntax and ensure the root document is a mapping."
+    },
+    "ies.fix.asm.syntax.path_invalid": {
+      "zh-CN": "请检查并修正：装配资源路径非法。",
+      "en-US": "Inspect and fix: Invalid assembly resource path.",
+      "agent": "Use safe relative POSIX paths without '..' or absolute prefixes."
+    },
+    "ies.fix.asm.syntax.schema_unknown": {
+      "zh-CN": "请检查并修正：装配 schema 标识无法识别。",
+      "en-US": "Inspect and fix: Unrecognized assembly schema identifier.",
+      "agent": "Set schema to \"ies.assembly\"."
+    },
+    "ies.fix.asm.syntax.unknown_section": {
+      "zh-CN": "请检查并修正：装配文档包含未知顶层章节。",
+      "en-US": "Inspect and fix: Assembly document contains an unknown top-level section.",
+      "agent": "Remove unknown top-level keys; inspect assembly-yaml help doc."
+    },
+    "ies.fix.asm.syntax.version": {
+      "zh-CN": "请检查并修正：装配 schema_version 不受支持。",
+      "en-US": "Inspect and fix: Unsupported assembly schema_version.",
+      "agent": "Set schema_version to \"1.0.0\"."
+    },
+    "ies.fix.asm.syntax.version_not_pinned": {
+      "zh-CN": "请检查并修正：装配模型或插件引用未固定精确版本。",
+      "en-US": "Inspect and fix: Assembly model or plugin reference must pin an exact version.",
+      "agent": "Pin exact <id>@<version> references (no latest or ranges)."
+    },
+    "ies.fix.asm.tariff.invalid": {
+      "zh-CN": "请检查并修正：能源计费绑定配置无效。",
+      "en-US": "Inspect and fix: Invalid energy tariff binding.",
+      "agent": "Check existing device economics.energy_tariffs pricing mode, port, carrier, and price_object_id."
+    },
+    "ies.fix.conn.node_no_incoming": {
+      "zh-CN": "若设备依赖太阳辐射等外部环境资源且无需上游连线，可忽略此提示；否则请补全上游能源汇入连接",
+      "en-US": "Ignore if driven by an exogenous resource (e.g. solar); otherwise connect an upstream energy supply port."
+    },
+    "ies.fix.conn.node_orphan": {
+      "zh-CN": "将设备 {device_name} 连接到至少一个节点",
+      "en-US": "Connect device {device_name} to at least one node",
+      "agent": "Connect this device to another device via update_project_draft(model.upsert_connection) or remove it via model.remove_device."
+    },
+    "ies.fix.conn.type_unregistered": {
+      "zh-CN": "选择已注册的设备类型或安装对应扩展",
+      "en-US": "Choose a registered device type or install the extension"
+    },
+    "ies.fix.data.col_missing": {
+      "zh-CN": "补充缺失列 {col}",
+      "en-US": "Add the missing column {col}",
+      "agent": "Add the required column declared by the device's predefined_interfaces and re-upload via upload_dataset_version."
+    },
+    "ies.fix.data.col_unit_unknown": {
+      "zh-CN": "为列 {col} 指定正确的单位",
+      "en-US": "Choose the correct unit for column {col}",
+      "agent": "Declare a valid physical unit in `# unit.<column>: <unit>` header matching the device port/interface."
+    },
+    "ies.fix.data.device_data_contract": {
+      "zh-CN": "请参照 ies.device-data / ies.price-series 契约修正 CSV 元数据头、列名、单位与从 0 连续的 step 序列。",
+      "en-US": "Fix CSV metadata headers, column names, units, and contiguous 0-based steps per ies.device-data / ies.price-series contracts.",
+      "agent": "Call get_help_doc(doc_id=\"device-data-csv\") or get_help_doc(doc_id=\"price-series-csv\") and align resolution, units, and contiguous 0-based steps."
+    },
+    "ies.fix.data.ts_dup": {
+      "zh-CN": "删除重复时间戳行,保留首个",
+      "en-US": "Remove duplicate timestamps, keeping the first"
+    },
+    "ies.fix.data.ts_gap": {
+      "zh-CN": "检查时间序列是否完整,缺失时段已按插值补齐",
+      "en-US": "Check that the time series is complete; missing periods were interpolated"
+    },
+    "ies.fix.data.ts_leap": {
+      "zh-CN": "移除 2 月 29 日数据,标准日历不含闰日",
+      "en-US": "Remove Feb 29 data; the standard calendar has no leap days"
+    },
+    "ies.fix.data.ts_row_count": {
+      "zh-CN": "补充或裁剪数据行数,使其与时间轴长度一致",
+      "en-US": "Add or trim rows so the series matches the time axis length",
+      "agent": "Ensure the CSV has contiguous 0-based steps matching project.project_baseline.resolution and upload a new version via upload_dataset_version."
+    },
+    "ies.fix.expr.code_error": {
+      "zh-CN": "修正表达式上下文代码",
+      "en-US": "Fix the expression context code"
+    },
+    "ies.fix.expr.dim_mismatch": {
+      "zh-CN": "统一运算两端的量纲",
+      "en-US": "Align the dimensions on both sides of the operation"
+    },
+    "ies.fix.expr.forbidden_fn": {
+      "zh-CN": "移除禁止函数 {fn},使用白名单内函数",
+      "en-US": "Remove the forbidden function {fn}; use whitelisted functions"
+    },
+    "ies.fix.expr.range_error": {
+      "zh-CN": "修正表达式取值范围",
+      "en-US": "Fix the expression value range"
+    },
+    "ies.fix.expr.run_error": {
+      "zh-CN": "修正表达式运行错误",
+      "en-US": "Fix the expression runtime error"
+    },
+    "ies.fix.expr.syntax_error": {
+      "zh-CN": "修正表达式语法错误",
+      "en-US": "Fix the expression syntax error"
+    },
+    "ies.fix.expr.type_error": {
+      "zh-CN": "修正表达式中的类型错误",
+      "en-US": "Fix the type error in the expression"
+    },
+    "ies.fix.generic": {
+      "zh-CN": "请检查相关配置后重试",
+      "en-US": "Check the related settings and try again"
+    },
+    "ies.fix.param.conflict": {
+      "zh-CN": "调整 {p1} 或 {p2} 以消除冲突",
+      "en-US": "Adjust {p1} or {p2} to resolve the conflict"
+    },
+    "ies.fix.param.rng_out": {
+      "zh-CN": "调整 {param} 至范围 [{min}, {max}] 内",
+      "en-US": "Set {param} within the range [{min}, {max}]",
+      "agent": "Adjust the device property value within its declared bounds via update_project_draft(model.upsert_device)."
+    },
+    "ies.fix.param.unit_mismatch": {
+      "zh-CN": "统一参数单位与期望单位一致",
+      "en-US": "Align the parameter unit with the expected unit",
+      "agent": "Convert the parameter or series unit to match the declared dimension."
+    },
+    "ies.fix.perm.denied": {
+      "zh-CN": "联系项目所有者或管理员获取权限",
+      "en-US": "Ask the project owner or administrator for access",
+      "agent": "Verify the current user has the required project or administrator role before retrying."
+    },
+    "ies.fix.perm.mcp_task_submission_required": {
+      "zh-CN": "在 MCP 凭证设置中开启计算提交与方案选定授权后重试",
+      "en-US": "Enable compute submission and scheme selection authorization on this MCP credential before retrying",
+      "agent": "Check credential scope in initialize.instructions; compute submission & scheme selection require allow_task_submission=true and explicit user authorization."
+    },
+    "ies.fix.proj.baseline_invalid": {
+      "zh-CN": "请提供合法的四字段项目基线（分辨率、1..9999 公历起始年、正整数运营年限与情景模式）。",
+      "en-US": "Provide a valid 4-field project baseline (resolution, calendar start_year 1..9999, positive operation_years, and scenario_mode).",
+      "agent": "Check get_platform_semantics(domain=\"project\") and pass valid baseline_resolution, integer baseline_start_year (1..9999), positive integer baseline_operation_years, and baseline_scenario_mode."
+    },
+    "ies.fix.proj.cmd_format": {
+      "zh-CN": "commands 数组中的每一项必须是包含 unit、type 与 payload 的对象。",
+      "en-US": "Each element of commands must be an object containing unit, type, and payload.",
+      "agent": "Pass commands as a JSON array of objects: {\"unit\": \"...\", \"type\": \"...\", \"payload\": {...}}."
+    },
+    "ies.fix.proj.cmd_payload": {
+      "zh-CN": "请对照目标草稿命令的 payload 规格补全必填字段或移除不支持的字段。",
+      "en-US": "Check the target draft command payload schema to supply required fields and remove unsupported fields.",
+      "agent": "Call get_draft_command_schema(command_type=\"<type>\") to inspect required fields, payload_schema, and minimal_example before retrying update_project_draft."
+    },
+    "ies.fix.proj.cmd_scope": {
+      "zh-CN": "请确保命令中的 project_id（如填写）与目标项目一致且 unit 为非空合法写入单元。",
+      "en-US": "Ensure command project_id (if provided) matches target project and unit is a valid non-empty write unit.",
+      "agent": "Omit project_id inside command items (or match the tool argument project_id) and set unit to the prefix before '.' in type."
+    },
+    "ies.fix.proj.cmd_type": {
+      "zh-CN": "请从支持的草稿命令列表中选择合法的命令类型。",
+      "en-US": "Use a supported draft command type.",
+      "agent": "Call get_draft_command_schema() with no arguments to list all 14 supported command types."
+    },
+    "ies.fix.proj.cmd_unit": {
+      "zh-CN": "请将命令的 unit 设为 type 前缀（如 model.upsert_device 对应 unit='model'）。",
+      "en-US": "Set command unit to the prefix of command type (e.g., unit='model' for model.upsert_device).",
+      "agent": "Match command unit exactly to type.split('.')[0] (one of model, assembly, layout, config, project, task)."
+    },
+    "ies.fix.proj.create_params": {
+      "zh-CN": "请提供非空项目名称及受支持的币种（CNY 或 USD）。",
+      "en-US": "Provide a non-empty project name and a supported currency (CNY or USD).",
+      "agent": "Pass a non-empty string for name and set currency to \"CNY\" or \"USD\" before retrying create_project."
+    },
+    "ies.fix.proj.device_library_meta": {
+      "zh-CN": "请选择契约允许的设备分类（category）与分层（tier）值后重试。",
+      "en-US": "Choose a supported device category and tier from the allowed values before retrying.",
+      "agent": "Check the allowed list in error.params.allowed and pass a valid category or tier to save_device_to_library."
+    },
+    "ies.fix.proj.finance_profile_ref": {
+      "zh-CN": "请提供来自财务预设列表的有效业务 profile_id 字符串（非数字行 ID）。",
+      "en-US": "Provide a valid business profile_id string from list_finance_profiles (not the numeric row id).",
+      "agent": "Call list_finance_profiles() and pass profile_ref={\"id\": \"<profile_id>\"} using the string profile_id field."
+    },
+    "ies.fix.proj.input_alignment": {
+      "zh-CN": "请确保项目所有绑定的输入数据集与项目基线分辨率一致、点数对齐。",
+      "en-US": "Ensure all bound project input datasets match the project baseline resolution and aligned step counts.",
+      "agent": "Check project.project_baseline via get_project and re-upload or regenerate misaligned datasets to match baseline_resolution."
+    },
+    "ies.fix.proj.model_identity": {
+      "zh-CN": "请修改设备基础标识或名称以满足稳定 ID 命名规则。",
+      "en-US": "Adjust the base device identifier or name to satisfy stable ID naming rules.",
+      "agent": "Use lowercase letters, digits, underscores, or hyphens within the allowed length."
+    },
+    "ies.fix.proj.model_validation": {
+      "zh-CN": "请根据设备模型校验诊断修正端口、属性、方程或经济参数后重试。",
+      "en-US": "Fix device model ports, properties, equations, or economics per validation diagnostics and retry.",
+      "agent": "Call validate_device_model to verify the model YAML/ZIP until valid=true before importing or saving."
+    },
+    "ies.fix.proj.model_yaml": {
+      "zh-CN": "请修正设备模型 YAML 语法（遵循 YAML 1.2 安全子集，无锚点/重复键）。",
+      "en-US": "Fix device model YAML syntax (strict YAML 1.2 safe subset without anchors or duplicate keys).",
+      "agent": "Validate YAML 1.2 syntax and structure against get_public_contract(filename=\"device-model-1.0.0.schema.json\")."
+    },
+    "ies.fix.res.invalid_nan": {
+      "zh-CN": "检查输入数据是否包含缺失或无效值",
+      "en-US": "Check inputs for missing or invalid values"
+    },
+    "ies.fix.res.metric_missing": {
+      "zh-CN": "检查输入数据是否完整后重新运行",
+      "en-US": "Verify inputs are complete and rerun"
+    },
+    "ies.fix.res.not_found": {
+      "zh-CN": "确认结果编号正确,或重新运行任务",
+      "en-US": "Verify the result id, or rerun the task"
+    },
+    "ies.fix.res.out_of_range": {
+      "zh-CN": "检查指标计算与输入数据的合理性",
+      "en-US": "Check the metric computation and input plausibility"
+    },
+    "ies.fix.res.precision_mismatch": {
+      "zh-CN": "使用相同精度等级的结果进行比较",
+      "en-US": "Compare results of the same precision level only"
+    },
+    "ies.fix.sec.sandbox_violation": {
+      "zh-CN": "移除超出沙箱边界的能力声明",
+      "en-US": "Remove capability declarations beyond the sandbox boundary"
+    },
+    "ies.fix.store.config_invalid": {
+      "zh-CN": "修正配置 {config} 后重新校验",
+      "en-US": "Fix config {config} and revalidate"
+    },
+    "ies.fix.store.corrupt": {
+      "zh-CN": "使用自动修复生成的备份继续工作",
+      "en-US": "Continue with the backup created by automatic repair"
+    },
+    "ies.fix.store.migration_failed": {
+      "zh-CN": "联系管理员处理迁移失败的项目",
+      "en-US": "Contact the administrator about the failed migration"
+    },
+    "ies.fix.task.exec_unavailable": {
+      "zh-CN": "请确认计算执行服务（Job Runner）或调度器已启动并正常运行。",
+      "en-US": "Verify that the calculation job runner and scheduler services are running.",
+      "agent": "Report to the user that the compute backend is unavailable; do not retry in a tight loop."
+    },
+    "ies.fix.task.infeasible": {
+      "zh-CN": "检查容量与平衡约束,或增加候选设备",
+      "en-US": "Check capacity and balance constraints, or add candidate devices",
+      "agent": "Inspect device capacities, bounds, and demand balance; add dispatchable supply or relax overly tight constraints."
+    },
+    "ies.fix.task.process_exited": {
+      "zh-CN": "查看进程退出证据及恢复记录；无 OOM 证据时不能认定内存耗尽",
+      "en-US": "Review process-exit evidence and recovery records; do not infer OOM without evidence"
+    },
+    "ies.fix.task.resource_exhausted": {
+      "zh-CN": "调整部署资源后手动重试；复用已提交的阶段产物，未保存的阶段仍需重做",
+      "en-US": "Adjust deployment resources, then retry manually; committed stage assets are reused, unsaved stages must run again"
+    },
+    "ies.fix.task.snapshot_missing": {
+      "zh-CN": "重新运行任务以生成新的计算快照",
+      "en-US": "Rerun the task to generate a new snapshot",
+      "agent": "Create a fresh project version via create_project_version and resubmit."
+    },
+    "ies.fix.task.solve_failed": {
+      "zh-CN": "检查输入与求解器状态后重新运行",
+      "en-US": "Check inputs and solver status, then rerun"
+    },
+    "ies.fix.task.timeout": {
+      "zh-CN": "适当延长求解时限或调整计算配置",
+      "en-US": "Increase the solve time limit or adjust calculation options",
+      "agent": "Increase time_limit_seconds or simplify planning horizon/variables in save_project_calculation_config."
+    },
+    "ies.fix.tpl.already_published": {
+      "zh-CN": "已发布模板不可删除，如需停用请改用禁用或发布新版本。",
+      "en-US": "Published templates cannot be deleted; disable them or publish a new revision instead.",
+      "agent": "Do not delete published templates; adjust visibility/preferences or publish a new revision."
+    },
+    "ies.fix.tpl.not_found": {
+      "zh-CN": "请确认模板 ID 与 revision 是否存在。",
+      "en-US": "Verify that the template ID and revision exist.",
+      "agent": "List available templates or enabled devices to obtain a valid identifier."
+    },
+    "ies.fix.tpl.revision_required": {
+      "zh-CN": "请先保存模板草稿内容，再执行发布操作。",
+      "en-US": "Save template draft content before publishing.",
+      "agent": "Save draft changes first, then publish."
+    },
+    "ies.fix.tpl.status_invalid": {
+      "zh-CN": "请检查模板当前生命周期状态后再执行对应操作。",
+      "en-US": "Check the template's current lifecycle status before performing this action.",
+      "agent": "Inspect the template status and choose an allowed transition."
+    },
+    "ies.fix.tpl.template": {
+      "zh-CN": "请检查模板 YAML 语法与模型结构后重新保存。",
+      "en-US": "Check template YAML syntax and model structure before saving again.",
+      "agent": "Validate the model YAML against device-model-1.0.0.schema.json."
+    },
+    "ies.fix.valid.config_save": {
+      "zh-CN": "前往计算配置页保存当前配置",
+      "en-US": "Open the calculation config page and save the config."
+    },
+    "ies.fix.valid.data_bind": {
+      "zh-CN": "在系统建模设备侧栏为预定义接口配置常量或选择已上传的数据集版本",
+      "en-US": "Set a constant or select an uploaded dataset version for the predefined interface in System Modeling."
+    },
+    "ies.fix.valid.data_fix_binding": {
+      "zh-CN": "在系统建模设备侧栏重新选择本项目有效的数据集版本或价格序列",
+      "en-US": "Re-select a valid dataset version or price series from this project in System Modeling."
+    },
+    "ies.fix.valid.data_fix_version": {
+      "zh-CN": "修复数据集版本质量问题或重新上传",
+      "en-US": "Fix blocking quality issues or re-upload the version."
+    },
+    "ies.fix.valid.model_add_grid": {
+      "zh-CN": "添加至少 1 个电网连接设备",
+      "en-US": "Add at least one grid connection device."
+    },
+    "ies.fix.valid.model_add_load": {
+      "zh-CN": "添加至少 1 个负荷设备(电/热/冷)",
+      "en-US": "Add at least one load device (electric/heat/cooling)."
+    },
+    "ies.fix.valid.model_add_supply": {
+      "zh-CN": "为缺供给的载体添加源设备",
+      "en-US": "Add a supplying device for each carrier with load."
+    },
+    "ies.fix.valid.ready_check": {
+      "zh-CN": "修复项目/草稿使计算快照可组装",
+      "en-US": "Repair project/draft so the calc snapshot can be assembled."
+    }
+  }
+}

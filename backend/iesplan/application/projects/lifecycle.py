@@ -109,9 +109,25 @@ def _create_project(
     """
     name = (name or "").strip()
     if not name:
-        raise InvalidRequestError("项目名称不能为空", code="PROJ-CMD-001")
+        raise InvalidRequestError(
+            "项目名称不能为空",
+            code="PROJ-CMD-001",
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.create_params",
+            params={"detail": "Project name must be a non-empty string"},
+            location={"field": "name"},
+        )
     if currency not in ("CNY", "USD"):
-        raise InvalidRequestError("币种仅支持 CNY/USD", params={"currency": currency})
+        raise InvalidRequestError(
+            "币种仅支持 CNY/USD",
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.create_params",
+            params={
+                "detail": f"Unsupported currency: {currency!r} (allowed: CNY, USD)",
+                "currency": currency,
+            },
+            location={"field": "currency"},
+        )
     if (
         not isinstance(baseline_start_year, int)
         or isinstance(baseline_start_year, bool)
@@ -120,7 +136,13 @@ def _create_project(
         raise InvalidRequestError(
             "项目计算基线必须显式提供有效公历整数年 start_year (1..9999)",
             code="PROJ-BASE-001",
-            params={"baseline_start_year": baseline_start_year},
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.baseline_invalid",
+            params={
+                "detail": "baseline_start_year must be an integer between 1 and 9999",
+                "baseline_start_year": baseline_start_year,
+            },
+            location={"field": "baseline_start_year"},
         )
     try:
         baseline = ProjectBaseline(
@@ -130,7 +152,14 @@ def _create_project(
             scenario_mode=baseline_scenario_mode,
         )
     except ProjectBaselineError as exc:
-        raise InvalidRequestError(str(exc), code="PROJ-BASE-001", params={"baseline": str(exc)}) from exc
+        raise InvalidRequestError(
+            str(exc),
+            code="PROJ-BASE-001",
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.baseline_invalid",
+            params={"detail": str(exc), "baseline": str(exc)},
+            location={"field": "project_baseline"},
+        ) from exc
     lang = language or getattr(user, "locale", None) or "zh-CN"
     # 项目裸行经领域 repository 创建（重名抛 ProjectConflictError，系 ConflictError 子类）；
     # 初始草稿(revision=1)随后补建，与项目创建同事务(所有者以 projects.owner_id 记录)
@@ -264,16 +293,12 @@ def _summarize_device_node(dev: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def get_project_summary_view(
+def _load_project_draft_bundle(
     db: Session,
     user: UserRecord,
     project_id: int,
-    *,
-    include_full_draft: bool = False,
-    include_versions: bool = False,
-    device_name: str | None = None,
-) -> dict[str, Any]:
-    """项目渐进式只读视图（单用例聚合项目元信息、草稿摘要/全量、configs_status 与版本概览）。"""
+) -> tuple[ProjectRecord, Any, dict[str, Any], list[dict[str, Any]]]:
+    """鉴权并读取项目、当前草稿、草稿内容及经 annotate_device_refs 标注的设备列表。"""
     ensure_access(db, user, project_id, "view")
     project = require_project(db, project_id)
     draft = require_current_draft(db, project)
@@ -285,6 +310,20 @@ def get_project_summary_view(
     annotated_devices = annotate_device_refs(raw_devices)
     if isinstance(content.get("model"), dict):
         content["model"]["devices"] = annotated_devices
+    return project, draft, content, annotated_devices
+
+
+def get_project_summary_view(
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    *,
+    include_full_draft: bool = False,
+    include_versions: bool = False,
+    device_name: str | None = None,
+) -> dict[str, Any]:
+    """项目渐进式只读视图（单用例聚合项目元信息、草稿摘要/全量、configs_status 与版本概览）。"""
+    project, draft, content, annotated_devices = _load_project_draft_bundle(db, user, project_id)
 
     if device_name is not None:
         matched = next(
@@ -294,11 +333,16 @@ def get_project_summary_view(
         if matched is None:
             raise NotFoundError(
                 f"Device not found in current draft: {device_name}",
-                params={"project_id": project_id, "device_name": device_name},
+                params={
+                    "reason": f"Device not found in current draft: {device_name}",
+                    "project_id": project_id,
+                    "device_name": device_name,
+                },
                 location={"object_type": "device", "object_id": device_name},
             )
         return {"project_id": project_id, "device": dict(matched)}
 
+    model = content.get("model") if isinstance(content.get("model"), Mapping) else {}
     connections = model.get("connections") if isinstance(model.get("connections"), list) else []
     sys_eq = content.get("system_equations")
     has_system_equations = bool(isinstance(sys_eq, Mapping) and len(sys_eq) > 0)
@@ -349,15 +393,7 @@ def get_project_summary_view(
 
 def get_project_view(db: Session, user: UserRecord, project_id: int) -> dict:
     """项目视图: 项目 + 草稿摘要(含内容) + 版本列表(domain-model §项目聚合)。"""
-    ensure_access(db, user, project_id, "view")
-    project = require_project(db, project_id)
-    draft = require_current_draft(db, project)
-    content = _load_draft_content(db, draft)
-    devices = content.get("model", {}).get("devices", [])
-    if isinstance(devices, list):
-        from iesplan.assembly import annotate_device_refs
-
-        content["model"]["devices"] = annotate_device_refs(devices)
+    project, draft, content, _annotated_devices = _load_project_draft_bundle(db, user, project_id)
     versions = project_domain.list_versions(db, project_id)
     return {
         "project": project_to_dict(project),
@@ -597,58 +633,48 @@ def _apply_clone_prototype_command(
     """Copy-on-Drop：克隆已安装启用设备原型为自包含草稿节点并自动导入分辨率匹配序列。"""
     from iesplan.application import ecosystem as ecosystem_app
 
-    allowed = {"artifact_id", "prototype_id", "name", "asset_origin", "position"}
-    extra = sorted(k for k in payload if k not in allowed)
-    if extra:
-        raise InvalidRequestError(
-            "model.clone_prototype 不接受额外字段",
-            code="PROJ-CMD-005",
-            params={"extra": extra},
-        )
     name = payload.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise InvalidRequestError("model.clone_prototype 缺少设备名称", code="PROJ-CMD-005")
+        raise InvalidRequestError(
+            "model.clone_prototype 缺少设备名称",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "model.clone_prototype requires a non-empty device name"},
+            location={"field": "payload.name"},
+        )
     name = name.strip()
     devices = content["model"]["devices"]
     if any(d.get("name") == name for d in devices):
-        raise InvalidRequestError("设备名称已存在", code="PROJ-CMD-005", params={"name": name})
-
-    artifact_id = payload.get("artifact_id")
-    prototype_id = payload.get("prototype_id")
-    has_artifact_id = "artifact_id" in payload
-    has_prototype_id = "prototype_id" in payload
-    if has_artifact_id == has_prototype_id:
         raise InvalidRequestError(
-            "model.clone_prototype 需要且仅能提供 artifact_id 或 prototype_id 之一",
+            "设备名称已存在",
             code="PROJ-CMD-005",
-            params={
-                "detail": "model.clone_prototype requires exactly one of artifact_id or prototype_id",
-            },
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Device name already exists in draft: {name}", "name": name},
+            location={"field": "payload.name"},
         )
+
     resolved_artifact_id: int | None = None
     resolved_prototype_id: str | None = None
-    if has_artifact_id:
-        if isinstance(artifact_id, bool) or not isinstance(artifact_id, int) or artifact_id < 1:
-            raise InvalidRequestError(
-                "model.clone_prototype 的 artifact_id 必须为正整数",
-                code="PROJ-CMD-005",
-                params={"detail": "artifact_id must be a positive integer", "artifact_id": artifact_id},
-            )
-        resolved_artifact_id = artifact_id
+    if "artifact_id" in payload:
+        resolved_artifact_id = payload["artifact_id"]
     else:
+        prototype_id = payload.get("prototype_id")
         if not isinstance(prototype_id, str) or not prototype_id.strip():
             raise InvalidRequestError(
                 "model.clone_prototype 的 prototype_id 必须为非空字符串",
                 code="PROJ-CMD-005",
+                message_key="ies.diag.proj.cmd_payload",
+                fix_hint_key="ies.fix.proj.cmd_payload",
                 params={
                     "detail": "prototype_id must be a non-empty string",
                     "prototype_id": prototype_id,
                 },
+                location={"field": "payload.prototype_id"},
             )
         resolved_prototype_id = prototype_id.strip()
     asset_origin = payload.get("asset_origin")
-    if asset_origin is not None and asset_origin not in ("existing", "new"):
-        raise InvalidRequestError("设备 asset_origin 仅支持 existing/new", code="PROJ-CMD-005")
 
     record, doc = ecosystem_app.get_enabled_device_prototype(
         db,
@@ -843,7 +869,14 @@ def _update_draft(
             location={"object_type": "project", "object_id": project_id},
         )
     if not isinstance(commands, list):
-        raise InvalidRequestError("commands 必须是数组", code="PROJ-CMD-001")
+        raise InvalidRequestError(
+            "commands 必须是数组",
+            code="PROJ-CMD-001",
+            message_key="ies.diag.proj.cmd_format",
+            fix_hint_key="ies.fix.proj.cmd_format",
+            params={"detail": "commands must be an array"},
+            location={"field": "commands"},
+        )
     draft = require_current_draft(db, project)
     content = _load_draft_content(db, draft)
 
@@ -854,6 +887,9 @@ def _update_draft(
             raise InvalidRequestError(
                 "命令必须是对象",
                 code="PROJ-CMD-004",
+                message_key="ies.diag.proj.cmd_format",
+                fix_hint_key="ies.fix.proj.cmd_format",
+                params={"detail": f"commands[{idx}] must be an object"},
                 location={"field": f"commands[{idx}]"},
             )
         cid = cmd.get("id") if isinstance(cmd.get("id"), str) and cmd.get("id") else None
@@ -862,11 +898,30 @@ def _update_draft(
             if cmd.get("type") == "model.clone_prototype":
                 if cmd.get("unit") != "model":
                     raise InvalidRequestError(
-                        "命令唯一写入单元与命令类型前缀不一致", code="PROJ-CMD-002"
+                        "命令唯一写入单元与命令类型前缀不一致",
+                        code="PROJ-CMD-002",
+                        message_key="ies.diag.proj.cmd_unit",
+                        fix_hint_key="ies.fix.proj.cmd_unit",
+                        params={
+                            "detail": (
+                                f"Command unit {cmd.get('unit')!r} does not match "
+                                "command type prefix 'model'"
+                            ),
+                            "unit": cmd.get("unit"),
+                            "type": "model.clone_prototype",
+                        },
+                        location={"field": f"commands[{idx}].unit"},
                     )
                 payload = cmd.get("payload")
                 if not isinstance(payload, dict):
-                    raise InvalidRequestError("命令负载必须是对象", code="PROJ-CMD-005")
+                    raise InvalidRequestError(
+                        "命令负载必须是对象",
+                        code="PROJ-CMD-005",
+                        message_key="ies.diag.proj.cmd_payload",
+                        fix_hint_key="ies.fix.proj.cmd_payload",
+                        params={"detail": "Command payload must be an object"},
+                        location={"field": f"commands[{idx}].payload"},
+                    )
                 validate_draft_command_payload("model.clone_prototype", payload)
                 result = _apply_clone_prototype_command(db, user, project, content, payload)
             else:
@@ -878,6 +933,12 @@ def _update_draft(
         except InvalidRequestError as exc:
             if exc.location is None:
                 exc.location = {"field": f"commands[{idx}]"}
+            else:
+                loc = dict(exc.location)
+                field_path = loc.get("field")
+                if isinstance(field_path, str) and not field_path.startswith("commands["):
+                    loc["field"] = f"commands[{idx}].{field_path}"
+                exc.location = loc
             raise
         changed = True
         results.append(
@@ -920,56 +981,79 @@ def update_draft(
 
 def _validate_command_scope(cmd: dict, project_id: int, *, command_index: int = 0) -> None:
     """校验命令携带的项目标识与唯一写入单元(架构宪法 §4.9、domain-model §项目聚合)。"""
-    loc = {"field": f"commands[{command_index}]"}
     pid = cmd.get("project_id")
     if pid is not None and pid != project_id:
         raise InvalidRequestError(
             "命令中的项目标识与目标项目不一致",
             code="PROJ-CMD-001",
-            params={"project_id": pid, "expected": project_id},
-            location={**loc, "sub_field": "project_id"},
+            message_key="ies.diag.proj.cmd_scope",
+            fix_hint_key="ies.fix.proj.cmd_scope",
+            params={
+                "detail": f"Command project_id {pid!r} does not match target project {project_id}",
+                "project_id": pid,
+                "expected": project_id,
+            },
+            location={"field": f"commands[{command_index}].project_id"},
         )
     if not isinstance(cmd.get("unit"), str) or not cmd["unit"]:
         raise InvalidRequestError(
             "命令缺少唯一写入单元(unit)",
             code="PROJ-CMD-001",
-            location={**loc, "sub_field": "unit"},
+            message_key="ies.diag.proj.cmd_scope",
+            fix_hint_key="ies.fix.proj.cmd_scope",
+            params={"detail": "Command is missing required non-empty unit"},
+            location={"field": f"commands[{command_index}].unit"},
         )
 
 
 def _apply_command(content: dict, cmd: dict, *, command_index: int = 0) -> dict:
     """按命令类型分派并应用到草稿内容文档(返回 JSON 安全的结果摘要)。"""
-    loc = {"field": f"commands[{command_index}]"}
     ctype = cmd.get("type")
     if not isinstance(ctype, str) or "." not in ctype:
         raise InvalidRequestError(
             "命令类型非法",
             code="PROJ-CMD-002",
-            params={"type": ctype},
-            location={**loc, "sub_field": "type"},
+            message_key="ies.diag.proj.cmd_type",
+            fix_hint_key="ies.fix.proj.cmd_type",
+            params={"detail": f"Invalid command type: {ctype!r}", "type": ctype},
+            location={"field": f"commands[{command_index}].type"},
         )
     prefix, _rest = ctype.split(".", 1)
     if cmd.get("unit") != prefix:
         raise InvalidRequestError(
             "命令唯一写入单元与命令类型前缀不一致",
             code="PROJ-CMD-002",
-            params={"unit": cmd.get("unit"), "type": ctype},
-            location={**loc, "sub_field": "unit"},
+            message_key="ies.diag.proj.cmd_unit",
+            fix_hint_key="ies.fix.proj.cmd_unit",
+            params={
+                "detail": (
+                    f"Command unit {cmd.get('unit')!r} does not match "
+                    f"command type prefix {prefix!r}"
+                ),
+                "unit": cmd.get("unit"),
+                "type": ctype,
+            },
+            location={"field": f"commands[{command_index}].unit"},
         )
     payload = cmd.get("payload")
     if not isinstance(payload, dict):
         raise InvalidRequestError(
             "命令负载必须是对象",
             code="PROJ-CMD-005",
-            location={**loc, "sub_field": "payload"},
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "Command payload must be an object"},
+            location={"field": f"commands[{command_index}].payload"},
         )
     handler = _COMMAND_HANDLERS.get(ctype)
     if handler is None:
         raise InvalidRequestError(
             "不支持的命令类型",
             code="PROJ-CMD-003",
-            params={"type": ctype},
-            location={**loc, "sub_field": "type"},
+            message_key="ies.diag.proj.cmd_type",
+            fix_hint_key="ies.fix.proj.cmd_type",
+            params={"detail": f"Unsupported command type: {ctype!r}", "type": ctype},
+            location={"field": f"commands[{command_index}].type"},
         )
     validate_draft_command_payload(ctype, payload)
     return handler(content, payload)
@@ -979,60 +1063,40 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
     """upsert 自包含设备节点（支持内联编辑属性/端口/方程/预定义接口/经济与布局坐标）。"""
     name = payload.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise InvalidRequestError("model.upsert_device 缺少设备名称", code="PROJ-CMD-005")
-    name = name.strip()
-    allowed = (
-        "name",
-        "asset_origin",
-        "names",
-        "source_prototype",
-        "properties",
-        "interfaces",
-        "equations",
-        "predefined_interfaces",
-        "economics",
-        "extensions",
-        "position",
-    )
-    extra = sorted(k for k in payload if k not in allowed)
-    if extra:
         raise InvalidRequestError(
-            "model.upsert_device 不接受额外字段",
+            "model.upsert_device 缺少设备名称",
             code="PROJ-CMD-005",
-            params={"extra": extra},
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "model.upsert_device requires a non-empty device name"},
+            location={"field": "payload.name"},
         )
-
-    origin = payload.get("asset_origin")
-    if origin is not None and origin not in ("existing", "new"):
-        raise InvalidRequestError("设备 asset_origin 仅支持 existing/new", code="PROJ-CMD-005")
-    resolved_origin = origin
-
-    for dict_field in (
-        "names",
-        "source_prototype",
-        "properties",
-        "interfaces",
-        "equations",
-        "predefined_interfaces",
-        "extensions",
-    ):
-        if dict_field in payload and not isinstance(payload[dict_field], dict):
-            raise InvalidRequestError(
-                f"设备 {dict_field} 必须为对象",
-                code="PROJ-CMD-005",
-                params={"name": name, "field": dict_field},
-            )
+    name = name.strip()
+    resolved_origin = payload.get("asset_origin")
 
     devices = content["model"]["devices"]
     device = next((d for d in devices if d.get("name") == name), None)
     if device is None:
-        if resolved_origin is None or not all(
-            k in payload for k in ("properties", "interfaces", "equations")
-        ):
+        missing = [
+            k
+            for k in ("asset_origin", "properties", "interfaces", "equations")
+            if (resolved_origin is None if k == "asset_origin" else k not in payload)
+        ]
+        if missing:
             raise InvalidRequestError(
                 "新建自包含设备必须提供 asset_origin、properties、interfaces 与 equations",
                 code="PROJ-CMD-005",
-                params={"name": name},
+                message_key="ies.diag.proj.cmd_payload",
+                fix_hint_key="ies.fix.proj.cmd_payload",
+                params={
+                    "detail": (
+                        f"Creating new device {name!r} requires missing fields: "
+                        f"{', '.join(missing)}"
+                    ),
+                    "name": name,
+                    "missing": missing,
+                },
+                location={"field": f"payload.{missing[0]}"},
             )
         device = {"name": name, "predefined_interfaces": {}}
         devices.append(device)
@@ -1056,7 +1120,14 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
                         raise InvalidRequestError(
                             f"设备端口 {iface_key} 定义必须为对象",
                             code="PROJ-CMD-005",
-                            params={"name": name, "field": f"interfaces.{iface_key}"},
+                            message_key="ies.diag.proj.cmd_payload",
+                            fix_hint_key="ies.fix.proj.cmd_payload",
+                            params={
+                                "detail": f"Device interface {iface_key!r} definition must be an object",
+                                "name": name,
+                                "field": f"interfaces.{iface_key}",
+                            },
+                            location={"field": f"payload.interfaces.{iface_key}"},
                         )
             elif dict_field == "properties":
                 for prop_key, prop_spec in value.items():
@@ -1064,7 +1135,14 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
                         raise InvalidRequestError(
                             f"设备参数 {prop_key} 定义必须为对象",
                             code="PROJ-CMD-005",
-                            params={"name": name, "field": f"properties.{prop_key}"},
+                            message_key="ies.diag.proj.cmd_payload",
+                            fix_hint_key="ies.fix.proj.cmd_payload",
+                            params={
+                                "detail": f"Device property {prop_key!r} definition must be an object",
+                                "name": name,
+                                "field": f"properties.{prop_key}",
+                            },
+                            location={"field": f"payload.properties.{prop_key}"},
                         )
             device[dict_field] = copy.deepcopy(value)
 
@@ -1072,12 +1150,6 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
         raw_econ = payload["economics"]
         if raw_econ is None:
             device.pop("economics", None)
-        elif not isinstance(raw_econ, dict):
-            raise InvalidRequestError(
-                "设备 economics 必须为对象或 null",
-                code="PROJ-CMD-005",
-                params={"name": name},
-            )
         else:
             device["economics"] = copy.deepcopy(raw_econ)
 
@@ -1088,23 +1160,47 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
 
 def _cmd_model_duplicate_device(content: dict, payload: dict) -> dict:
     """在当前草稿内无损深拷贝既有自包含设备节点为独立副本（不共用后续变更）。"""
-    allowed = {"source_name", "name", "position"}
-    extra = sorted(k for k in payload if k not in allowed)
-    if extra:
-        raise InvalidRequestError(
-            "model.duplicate_device 不接受额外字段", code="PROJ-CMD-005", params={"extra": extra}
-        )
     source_name = payload.get("source_name")
     name = payload.get("name")
-    if not isinstance(source_name, str) or not source_name or not isinstance(name, str) or not name.strip():
-        raise InvalidRequestError("model.duplicate_device 需要 source_name 与 name", code="PROJ-CMD-005")
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise InvalidRequestError(
+            "model.duplicate_device 需要非空 source_name",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "model.duplicate_device requires a non-empty source_name"},
+            location={"field": "payload.source_name"},
+        )
+    if not isinstance(name, str) or not name.strip():
+        raise InvalidRequestError(
+            "model.duplicate_device 需要非空 name",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "model.duplicate_device requires a non-empty name"},
+            location={"field": "payload.name"},
+        )
     name = name.strip()
     devices = content["model"]["devices"]
     source = next((d for d in devices if d.get("name") == source_name), None)
     if source is None:
-        raise InvalidRequestError("源设备不存在", code="PROJ-CMD-005", params={"source_name": source_name})
+        raise InvalidRequestError(
+            "源设备不存在",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Source device not found in draft: {source_name}", "source_name": source_name},
+            location={"field": "payload.source_name"},
+        )
     if any(d.get("name") == name for d in devices):
-        raise InvalidRequestError("目标设备名称已存在", code="PROJ-CMD-005", params={"name": name})
+        raise InvalidRequestError(
+            "目标设备名称已存在",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Target device name already exists in draft: {name}", "name": name},
+            location={"field": "payload.name"},
+        )
     cloned = copy.deepcopy(source)
     cloned["name"] = name
     devices.append(cloned)
@@ -1116,16 +1212,44 @@ def _cmd_model_duplicate_device(content: dict, payload: dict) -> dict:
 def _cmd_model_rename_device(content: dict, payload: dict) -> dict:
     """原地改名，保留实例参数并同步连接与布局，不重新实例化模板。"""
     name, new_name = payload.get("name"), payload.get("new_name")
-    if set(payload) != {"name", "new_name"} or not all(
-        isinstance(value, str) and value.strip() for value in (name, new_name)
-    ):
-        raise InvalidRequestError("重命名需要 name 和 new_name", code="PROJ-CMD-005")
+    if not isinstance(name, str) or not name.strip():
+        raise InvalidRequestError(
+            "重命名需要非空 name",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "model.rename_device requires a non-empty name"},
+            location={"field": "payload.name"},
+        )
+    if not isinstance(new_name, str) or not new_name.strip():
+        raise InvalidRequestError(
+            "重命名需要非空 new_name",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "model.rename_device requires a non-empty new_name"},
+            location={"field": "payload.new_name"},
+        )
     devices = content["model"]["devices"]
     device = next((item for item in devices if item["name"] == name), None)
     if device is None:
-        raise InvalidRequestError("设备不存在", code="PROJ-CMD-005", params={"name": name})
+        raise InvalidRequestError(
+            "设备不存在",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Device not found in draft: {name}", "name": name},
+            location={"field": "payload.name"},
+        )
     if new_name != name and any(item["name"] == new_name for item in devices):
-        raise InvalidRequestError("设备名称已存在", code="PROJ-CMD-005", params={"name": new_name})
+        raise InvalidRequestError(
+            "设备名称已存在",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Device name already exists in draft: {new_name}", "name": new_name},
+            location={"field": "payload.new_name"},
+        )
     device["name"] = new_name
     for connection in content["model"]["connections"]:
         for endpoint in ("from_device", "to_device"):
@@ -1142,7 +1266,14 @@ def _cmd_model_remove_device(content: dict, payload: dict) -> dict:
     name = payload.get("name")
     devices = content["model"]["devices"]
     if not any(d.get("name") == name for d in devices):
-        raise InvalidRequestError("设备不存在", code="PROJ-CMD-005", params={"name": name})
+        raise InvalidRequestError(
+            "设备不存在",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Device not found in draft: {name}", "name": name},
+            location={"field": "payload.name"},
+        )
     content["model"]["devices"] = [d for d in devices if d.get("name") != name]
     content["model"]["connections"] = [
         c for c in content["model"]["connections"] if name not in (c.get("from_device"), c.get("to_device"))
@@ -1154,20 +1285,20 @@ def _cmd_model_remove_device(content: dict, payload: dict) -> dict:
 
 
 def _cmd_model_upsert_connection(content: dict, payload: dict) -> dict:
-    """upsert 连接(只允许端点与名称；额外字段当场拒绝，不静默丢弃)。"""
+    """upsert 连接(结构与字段白名单已由 draft_commands 校验；此处守卫非空白端点)。"""
     required = ("from_device", "from_port", "to_device", "to_port")
-    if not all(isinstance(payload.get(k), str) and payload[k] for k in required):
+    blank = [k for k in required if not (isinstance(payload.get(k), str) and payload[k].strip())]
+    if blank:
         raise InvalidRequestError(
-            "model.upsert_connection 需要 from_device/from_port/to_device/to_port",
+            "model.upsert_connection 需要非空 from_device/from_port/to_device/to_port",
             code="PROJ-CMD-005",
-        )
-    allowed = ("name", *required)
-    extra = sorted(k for k in payload if k not in allowed)
-    if extra:
-        raise InvalidRequestError(
-            "model.upsert_connection 不接受额外字段",
-            code="PROJ-CMD-005",
-            params={"extra": extra},
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={
+                "detail": f"model.upsert_connection requires non-empty fields: {', '.join(blank)}",
+                "missing": blank,
+            },
+            location={"field": f"payload.{blank[0]}"},
         )
     name = payload.get("name") or (
         f"{payload['from_device']}.{payload['from_port']}->{payload['to_device']}.{payload['to_port']}"
@@ -1187,7 +1318,14 @@ def _cmd_model_remove_connection(content: dict, payload: dict) -> dict:
     name = payload.get("name")
     connections = content["model"]["connections"]
     if not any(c.get("name") == name for c in connections):
-        raise InvalidRequestError("连接不存在", code="PROJ-CMD-005", params={"name": name})
+        raise InvalidRequestError(
+            "连接不存在",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": f"Connection not found in draft: {name}", "name": name},
+            location={"field": "payload.name"},
+        )
     content["model"]["connections"] = [c for c in connections if c.get("name") != name]
     return {"connection": name, "removed": True}
 
@@ -1204,7 +1342,7 @@ def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -
     if not isinstance(predef, dict):
         return
     project_ds_ids: set[int] | None = None
-    for decl in predef.values():
+    for iface_name, decl in predef.items():
         if not isinstance(decl, dict):
             continue
         dvid = decl.get("dataset_version_id")
@@ -1215,7 +1353,13 @@ def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -
             raise InvalidRequestError(
                 "设备引用的数据集版本不存在",
                 code="PROJ-CMD-005",
-                params={"dataset_version_id": dvid},
+                message_key="ies.diag.proj.cmd_payload",
+                fix_hint_key="ies.fix.proj.cmd_payload",
+                params={
+                    "detail": f"Referenced dataset_version_id {dvid} does not exist",
+                    "dataset_version_id": dvid,
+                },
+                location={"field": f"payload.predefined_interfaces.{iface_name}.dataset_version_id"},
             )
         if project_ds_ids is None:
             project_ds_ids = set(dataset_domain.list_dataset_ids(db, project_id))
@@ -1223,7 +1367,17 @@ def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -
             raise InvalidRequestError(
                 "数据集版本不属于本项目，不可引用",
                 code="PROJ-CMD-005",
-                params={"dataset_version_id": dvid, "project_id": project_id},
+                message_key="ies.diag.proj.cmd_payload",
+                fix_hint_key="ies.fix.proj.cmd_payload",
+                params={
+                    "detail": (
+                        f"Referenced dataset_version_id {dvid} does not belong to "
+                        f"project {project_id}"
+                    ),
+                    "dataset_version_id": dvid,
+                    "project_id": project_id,
+                },
+                location={"field": f"payload.predefined_interfaces.{iface_name}.dataset_version_id"},
             )
 
 
@@ -1237,8 +1391,29 @@ def _cmd_config_set_variable(content: dict, payload: dict) -> dict:
     """upsert 规划变量。"""
     name = payload.get("name")
     if not isinstance(name, str) or not name:
-        raise InvalidRequestError("config.set_variable 缺少变量名", code="PROJ-CMD-005")
+        raise InvalidRequestError(
+            "config.set_variable 缺少变量名",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={"detail": "config.set_variable requires a non-empty variable name"},
+            location={"field": "payload.name"},
+        )
     variables = content["calc_config"].setdefault("variables", [])
+    if not isinstance(variables, list):
+        raise InvalidRequestError(
+            "calc_config.variables 必须为数组",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={
+                "detail": (
+                    "Draft calc_config.variables must be a list before calling "
+                    "config.set_variable"
+                )
+            },
+            location={"field": "payload"},
+        )
     variable = next((v for v in variables if v.get("name") == name), None)
     if variable is None:
         variable = {"name": name}
@@ -1249,44 +1424,30 @@ def _cmd_config_set_variable(content: dict, payload: dict) -> dict:
 
 def _cmd_project_set_language(content: dict, payload: dict) -> dict:
     """设置项目语言(版本固化语言，domain-model §项目聚合)。"""
-    lang = payload.get("language")
-    if lang not in ("zh-CN", "en"):
-        raise InvalidRequestError("project.set_language 仅支持 zh-CN/en", code="PROJ-CMD-005")
+    lang = payload["language"]
     content["language"] = lang
     return {"language": lang, "stored": True}
 
 
 def _cmd_project_set_extensions(content: dict, payload: dict) -> dict:
     """更新受控扩展清单(扩展校验由安全域负责, 此处仅登记声明，架构宪法 §16)。"""
-    ext = payload.get("extensions")
-    if not isinstance(ext, dict):
-        raise InvalidRequestError("project.set_extensions 需要 extensions 对象", code="PROJ-CMD-005")
-    merge_patch(content["extensions"], ext)
+    merge_patch(content["extensions"], payload["extensions"])
     return {"stored": True}
 
 
 def _cmd_task_set_working_inputs(content: dict, payload: dict) -> dict:
     """暂存任务提交工作输入(任务对话框可编辑态的草稿侧副本)。
 
-    只做容器形态守卫(working 对象)；数值/评价关系/任务参数由提交边界
-    类型化解析判定(宪法 §2.6：起草阶段不复制提交校验)。未完成的编辑态
-    (空字符串/非法 JSON 文本)如实存放，提交时由边界明确拒绝。
+    只做容器形态守卫(working 对象，由 draft_commands Schema 保证)；数值/评价关系/
+    任务参数由提交边界类型化解析判定(宪法 §2.6：起草阶段不复制提交校验)。未完成的
+    编辑态(空字符串/非法 JSON 文本)如实存放，提交时由边界明确拒绝。
     """
-    working = payload.get("working")
-    if not isinstance(working, dict):
-        raise InvalidRequestError(
-            "task.set_working_inputs 需要 working 对象", code="PROJ-CMD-005"
-        )
-    content["task_working_inputs"] = jsonable(working)
+    content["task_working_inputs"] = jsonable(payload["working"])
     return {"stored": True}
 
 
 def _cmd_assembly_set_system_equations(content: dict, payload: dict) -> dict:
     """Save the complete author document; assembly owns its semantic gate."""
-    if (set(payload) != {"system_equations", "outputs"}
-            or not isinstance(payload["system_equations"], dict)
-            or not isinstance(payload["outputs"], dict)):
-        raise InvalidRequestError("需要 system_equations 与 outputs 对象", code="PROJ-CMD-005")
     content["system_equations"] = payload["system_equations"]
     content["outputs"] = payload["outputs"]
     return {"stored": True}
@@ -1349,12 +1510,43 @@ def save_device_to_library_case(
         raise InvalidRequestError(
             "设备 slug 仅允许小写字母、数字、下划线与短横线（1-64 字符）",
             code="PROJ-CMD-005",
-            params={"slug": slug},
+            message_key="ies.diag.tpl.api.slug_invalid",
+            fix_hint_key="ies.fix.api.slug_invalid",
+            params={
+                "detail": (
+                    f"Invalid device slug {slug!r}: must match lowercase letters, "
+                    "digits, underscores, or hyphens (1-64 chars)"
+                ),
+                "slug": slug,
+            },
+            location={"field": "slug"},
         )
     if category not in DEVICE_CATEGORIES:
-        raise InvalidRequestError(f"不支持的设备分类: {category!r}", code="PROJ-CMD-005")
+        raise InvalidRequestError(
+            f"不支持的设备分类: {category!r}",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.device_library_meta",
+            params={
+                "detail": f"Unsupported device category: {category!r}",
+                "category": category,
+                "allowed": sorted(DEVICE_CATEGORIES),
+            },
+            location={"field": "category"},
+        )
     if tier not in DEVICE_TIERS:
-        raise InvalidRequestError(f"不支持的设备分层: {tier!r}", code="PROJ-CMD-005")
+        raise InvalidRequestError(
+            f"不支持的设备分层: {tier!r}",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.device_library_meta",
+            params={
+                "detail": f"Unsupported device tier: {tier!r}",
+                "tier": tier,
+                "allowed": sorted(DEVICE_TIERS),
+            },
+            location={"field": "tier"},
+        )
 
     ns = user.public_namespace
     if not ns:
@@ -1379,7 +1571,17 @@ def save_device_to_library_case(
                     raise InvalidRequestError(
                         "设备引用的数据集版本不存在或不属于当前项目，无法作为原型示例数据打包",
                         code="PROJ-CMD-005",
-                        params={"interface": str(iface_id), "dataset_version_id": dvid},
+                        message_key="ies.diag.proj.cmd_payload",
+                        fix_hint_key="ies.fix.proj.cmd_payload",
+                        params={
+                            "detail": (
+                                f"Referenced dataset_version_id {dvid} on interface {iface_id!r} "
+                                "does not exist or does not belong to this project"
+                            ),
+                            "interface": str(iface_id),
+                            "dataset_version_id": dvid,
+                        },
+                        location={"field": f"predefined_interfaces.{iface_id}.dataset_version_id"},
                     )
                 data_file = next(
                     (f for f in dataset_domain.list_files(db, dvid) if f.file_kind == "data"),
@@ -1389,7 +1591,17 @@ def save_device_to_library_case(
                     raise InvalidRequestError(
                         "设备引用的数据集版本缺少数据本体，无法作为原型示例数据打包",
                         code="PROJ-CMD-005",
-                        params={"interface": str(iface_id), "dataset_version_id": dvid},
+                        message_key="ies.diag.proj.cmd_payload",
+                        fix_hint_key="ies.fix.proj.cmd_payload",
+                        params={
+                            "detail": (
+                                f"Dataset version {dvid} on interface {iface_id!r} has no data "
+                                "file to bundle as seed data"
+                            ),
+                            "interface": str(iface_id),
+                            "dataset_version_id": dvid,
+                        },
+                        location={"field": f"predefined_interfaces.{iface_id}.dataset_version_id"},
                     )
                 rel = f"data/{iface_id}.data.csv"
                 bundled_data[rel] = get_object(db, data_file.object_id)
@@ -1433,7 +1645,18 @@ def save_device_to_library_case(
                                 "设备原型仅支持携带重复周期 (data_repeat) 价格序列；"
                                 "全运营期 (data_full) 请取消携带示例数据后另存",
                                 code="PROJ-CMD-005",
-                                params={"interface": str(iface_id), "mode": pmode},
+                                message_key="ies.diag.proj.cmd_payload",
+                                fix_hint_key="ies.fix.proj.cmd_payload",
+                                params={
+                                    "detail": (
+                                        f"Tariff on interface {iface_id!r} uses mode {pmode!r}; "
+                                        "only data_repeat price series can be bundled with "
+                                        "include_seed_data=true"
+                                    ),
+                                    "interface": str(iface_id),
+                                    "mode": pmode,
+                                },
+                                location={"field": "include_seed_data"},
                             )
                         resolved = (
                             price_by_oid.get(ref_oid)
@@ -1444,7 +1667,17 @@ def save_device_to_library_case(
                             raise InvalidRequestError(
                                 "设备价格引用的序列数据集不存在或不属于当前项目，无法作为示例数据打包",
                                 code="PROJ-CMD-005",
-                                params={"interface": str(iface_id), "ref": ref_oid},
+                                message_key="ies.diag.proj.cmd_payload",
+                                fix_hint_key="ies.fix.proj.cmd_payload",
+                                params={
+                                    "detail": (
+                                        f"Price series ref {ref_oid!r} on interface {iface_id!r} "
+                                        "does not exist or does not belong to this project"
+                                    ),
+                                    "interface": str(iface_id),
+                                    "ref": ref_oid,
+                                },
+                                location={"field": f"economics.energy_tariffs.{iface_id}.pricing.ref"},
                             )
                         price_ver, file_obj_id = resolved
                         qr_mode = (
@@ -1456,7 +1689,17 @@ def save_device_to_library_case(
                             raise InvalidRequestError(
                                 "全运营期 (data_full) 价格文件不得转为循环原型价格，请取消携带示例数据后另存",
                                 code="PROJ-CMD-005",
-                                params={"interface": str(iface_id), "ref": ref_oid},
+                                message_key="ies.diag.proj.cmd_payload",
+                                fix_hint_key="ies.fix.proj.cmd_payload",
+                                params={
+                                    "detail": (
+                                        f"Price series ref {ref_oid!r} on interface {iface_id!r} "
+                                        "is data_full and cannot be bundled as repeating seed data"
+                                    ),
+                                    "interface": str(iface_id),
+                                    "ref": ref_oid,
+                                },
+                                location={"field": "include_seed_data"},
                             )
                         if ref_oid not in ref_to_rel:
                             rel = f"data/{iface_id}.price.csv"
@@ -1486,10 +1729,23 @@ def save_device_to_library_case(
                                 raise InvalidRequestError(
                                     "设备分月日价格引用不存在或不属于当前项目，无法作为示例数据打包",
                                     code="PROJ-CMD-005",
+                                    message_key="ies.diag.proj.cmd_payload",
+                                    fix_hint_key="ies.fix.proj.cmd_payload",
                                     params={
+                                        "detail": (
+                                            f"Monthly daily price series ref {ref_oid!r} for "
+                                            f"interface {iface_id!r} month {m_key} does not exist "
+                                            "or does not belong to this project"
+                                        ),
                                         "interface": str(iface_id),
                                         "month": str(m_key),
                                         "ref": ref_oid,
+                                    },
+                                    location={
+                                        "field": (
+                                            f"economics.energy_tariffs.{iface_id}"
+                                            f".pricing.months.{m_key}.ref"
+                                        )
                                     },
                                 )
                             _price_ver, file_obj_id = resolved
@@ -1531,7 +1787,14 @@ def save_device_to_library_case(
         parsed = parse_device_model_v2(proto_dict, bundled_files=bundled_data)
         if not parsed.ok or parsed.document is None:
             details = "; ".join(str(d.params.get("detail") or d.code) for d in parsed.diagnostics[:5])
-            raise InvalidRequestError(f"另存设备原型校验失败: {details}", code="PROJ-CMD-005")
+            raise InvalidRequestError(
+                f"另存设备原型校验失败: {details}",
+                code="PROJ-CMD-005",
+                message_key="ies.diag.proj.model_validation_failed",
+                fix_hint_key="ies.fix.proj.model_validation",
+                params={"detail": f"Device prototype validation failed: {details}"},
+                location={"field": "device_name"},
+            )
         zip_bytes = pack_device_zip(
             parsed.document, raw_yaml_bytes=raw_yaml, bundled_data=bundled_data
         )

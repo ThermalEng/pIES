@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from contracts import SCHEMAS_DIR
+from contracts import DIAGNOSTICS_DIR, SCHEMAS_DIR
 
 _SUMMARY_LINK_RE = re.compile(r"^\s*-\s*\[([^\]]+)\]\(([^)]+\.md)\)\s*$")
 _ALLOWED_MANUAL_LOCALES = frozenset({"zh-CN", "en-US"})
@@ -30,6 +30,15 @@ def load_contract_schema(filename: str) -> dict[str, Any]:
 def load_platform_semantics() -> dict[str, Any]:
     """Load single-source platform engineering parameter semantics."""
     return load_contract_schema("platform-semantics-1.0.0.json")
+
+
+@lru_cache(maxsize=4)
+def load_diagnostic_messages() -> dict[str, Any]:
+    """Load single-source diagnostic & fix-hint message catalog (`contracts/diagnostics/`)."""
+    path = DIAGNOSTICS_DIR / "messages-1.0.0.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"Diagnostic message catalog missing: {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def list_contract_schemas() -> list[str]:

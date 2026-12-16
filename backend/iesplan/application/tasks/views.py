@@ -205,7 +205,12 @@ def _sanitize_diag_context(context: dict[str, Any] | None) -> dict[str, Any] | N
 
 
 def task_detail(
-    db: Session, user: UserRecord, project_id: int, task_id: int
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    task_id: int,
+    *,
+    public_diagnostics_only: bool = False,
 ) -> dict[str, Any]:
     """任务详情(尝试/租约/进度/诊断/快照/批量关系; 不暴露 lease_token)。"""
     ensure_access(db, user, project_id, "view")
@@ -256,16 +261,19 @@ def task_detail(
 
     diagnostics = tasks_domain.list_diagnostics(db, task.id)
     # stack_trace 与完整 context 仅对全局管理员返回(受控审计视角);
-    # viewer/owner 一律返回 stack_trace=null, context 仅保留白名单字段
-    is_admin = "admin" in identity_domain.user_roles(db, user.id)
+    # public_diagnostics_only=True（如 /api/mcp）或非管理员一律返回
+    # stack_trace=null 且 context 仅保留白名单字段。
+    expose_internal_diag = (
+        not public_diagnostics_only and "admin" in identity_domain.user_roles(db, user.id)
+    )
     detail["diagnostics"] = [
         {
             "id": d.id,
             "level": d.level,
             "code": d.code,
             "message": d.message,
-            "stack_trace": d.stack_trace if is_admin else None,
-            "context": d.context if is_admin else _sanitize_diag_context(d.context),
+            "stack_trace": d.stack_trace if expose_internal_diag else None,
+            "context": d.context if expose_internal_diag else _sanitize_diag_context(d.context),
             "attempt_id": d.attempt_id,
             "created_at": d.created_at,
         }

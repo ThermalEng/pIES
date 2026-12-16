@@ -167,7 +167,10 @@ def test_p1_1_mcp_update_project_draft_schema_and_command_location(db: Session) 
         )
     assert exc.value.code == "PROJ-CMD-001"
     assert exc.value.location is not None
-    assert exc.value.location["field"] == "commands[0]"
+    assert exc.value.location["field"] == "commands[0].unit"
+    assert exc.value.message_key == "ies.diag.proj.cmd_scope"
+    assert exc.value.fix_hint_key == "ies.fix.proj.cmd_scope"
+    assert "unit" in exc.value.params["detail"]
 
 
 def test_p1_2_validate_project_catches_outputs_and_port_direction(db: Session) -> None:
@@ -392,7 +395,8 @@ def test_codex_p1_out_to_out_bus_merge_allowed_and_handler_cmd_location(db: Sess
             ],
         )
     assert exc.value.code == "PROJ-CMD-005"
-    assert exc.value.location == {"field": "commands[1]"}
+    assert exc.value.location == {"field": "commands[1].payload.name"}
+    assert "does_not_exist" in exc.value.params["detail"]
 
     # 3) _check_outputs 使用可渲染的 ies.diag.asm.* message_key
     diags: list[Any] = []
@@ -408,7 +412,8 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     user = make_user(db, username="f02_eng", role="engineer")
     proj = projects_lifecycle.create_project(
         db, user, name="pure-constant-proj", currency="CNY",
-        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
+        baseline_resolution="1h", baseline_start_year=2026,
+        baseline_operation_years=1, baseline_scenario_mode="single",
     )
     projects_lifecycle.update_draft(
         db,
@@ -451,7 +456,8 @@ def test_f02_f03_f04_constant_source_validation_plugin_catalog_and_traceback_str
     # 若设备缺少预定义接口声明，预检明确报 VALID-DATA-001 定位至该设备接口
     proj2 = projects_lifecycle.create_project(
         db, user, name="missing-predefined-proj", currency="CNY",
-        baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
+        baseline_resolution="1h", baseline_start_year=2026,
+        baseline_operation_years=1, baseline_scenario_mode="single",
     )
     projects_lifecycle.update_draft(
         db,

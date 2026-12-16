@@ -14,8 +14,10 @@ import base64
 import binascii
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -57,6 +59,7 @@ from iesplan.core.schemas import (
     list_contract_schemas,
     list_manual_docs,
     load_contract_schema,
+    load_diagnostic_messages,
     load_platform_semantics,
     read_manual_doc,
 )
@@ -434,7 +437,7 @@ def _artifact_base_fields(art: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _build_initialize_instructions(mcp_token: McpTokenRecord) -> str:
-    """生成紧凑操作指南型 initialize.instructions（S1 增量版，<= 2,000 字符）。"""
+    """生成紧凑操作指南型 initialize.instructions（S2 增量版，<= 2,000 字符）。"""
     compute_scope = (
         "ENABLED (submit/cancel/retry/select tasks permitted with user authorization)"
         if mcp_token.allow_task_submission
@@ -461,8 +464,9 @@ def _build_initialize_instructions(mcp_token: McpTokenRecord) -> str:
         "update_project_draft\n"
         "- Semantics & docs: get_platform_semantics(domain=...), list_public_contracts / "
         "get_public_contract, list_help_docs / get_help_doc\n"
-        "- Workflows: prompts model_energy_project / clean_excel_to_dataset / "
-        "author_device_or_plugin\n"
+        "- Prompts: inspect_project, model_energy_project, clean_excel_to_dataset, "
+        "configure_planning, review_before_submission, analyze_task_results, "
+        "author_device_model, author_algorithm_plugin\n"
         "- Results: list_project_tasks -> get_task_result (summary; expand via "
         "financial_sections / sections / detail='full') & get_task_result_series\n\n"
         "Domains (11): Discover, Catalog, Project, Dataset, Modeling, Finance, "
@@ -470,6 +474,138 @@ def _build_initialize_instructions(mcp_token: McpTokenRecord) -> str:
         "Rules: prefer default summaries; inspect existing state before writing; confirm "
         "material assumptions with the user; submit compute only when user-authorized."
     )
+
+
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_POSITIVE_INT_STR_RE = re.compile(r"[1-9][0-9]*")
+
+
+def _render_template(template: str, params: Mapping[str, Any] | None) -> str | None:
+    """使用正则仅替换 {identifier} 占位符；禁止 str.format()，若残留未解析占位符则返回 None。"""
+    if not isinstance(template, str) or not template:
+        return None
+    unresolved = False
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal unresolved
+        key = match.group(1)
+        if not isinstance(params, Mapping) or key not in params or params[key] is None:
+            unresolved = True
+            return match.group(0)
+        val = params[key]
+        if isinstance(val, (str, int, float, bool)):
+            return str(val)
+        return json.dumps(jsonable(val), ensure_ascii=False)
+
+    rendered = _PLACEHOLDER_RE.sub(_replace, template)
+    if unresolved or not rendered.strip():
+        return None
+    return rendered
+
+
+def _render_diagnostic_message(
+    message_key: str | None,
+    params: Mapping[str, Any] | None,
+    code: str | None = None,
+) -> str:
+    """按单源目录渲染诊断 message；严禁泄露未解析占位符或回退 str(exc)，始终返回非空字符串。"""
+    catalog = load_diagnostic_messages()
+    messages = catalog.get("messages") if isinstance(catalog, Mapping) else None
+    if isinstance(message_key, str) and message_key.strip() and isinstance(messages, Mapping):
+        entry = messages.get(message_key.strip())
+        if isinstance(entry, Mapping):
+            for locale_key in ("en-US", "zh-CN"):
+                tpl = entry.get(locale_key)
+                if isinstance(tpl, str):
+                    rendered = _render_template(tpl, params)
+                    if rendered is not None:
+                        return rendered
+    if isinstance(params, Mapping):
+        detail = params.get("detail")
+        if isinstance(detail, str) and detail.strip():
+            return detail.strip()
+    if isinstance(messages, Mapping):
+        generic = messages.get("ies.msg.err.generic")
+        if isinstance(generic, Mapping):
+            fallback = generic.get("en-US")
+            if isinstance(fallback, str) and fallback.strip() and not _PLACEHOLDER_RE.search(fallback):
+                return fallback.strip()
+    if isinstance(code, str) and code.strip():
+        return code.strip()
+    return "Request failed"
+
+
+def _render_fix_hint(
+    fix_hint_key: str | None,
+    params: Mapping[str, Any] | None,
+) -> str:
+    """按单源目录渲染面向 Agent 的 fix_hint（优先 agent，次选 en-US）；无可用提示时返回空串。"""
+    if not isinstance(fix_hint_key, str) or not fix_hint_key.strip():
+        return ""
+    catalog = load_diagnostic_messages()
+    fix_hints = catalog.get("fix_hints") if isinstance(catalog, Mapping) else None
+    if not isinstance(fix_hints, Mapping):
+        return ""
+    entry = fix_hints.get(fix_hint_key.strip())
+    if not isinstance(entry, Mapping):
+        return ""
+    for channel_key in ("agent", "en-US"):
+        tpl = entry.get(channel_key)
+        if isinstance(tpl, str):
+            rendered = _render_template(tpl, params)
+            if rendered is not None:
+                return rendered
+    return ""
+
+
+def _enrich_diagnostic_record(diag: Mapping[str, Any]) -> dict[str, Any]:
+    """为标准 Diagnostic / 错误信封 / 生态公开校验记录附加可读 message 与 fix_hint。"""
+    out = dict(diag)
+    params = out.get("params") if isinstance(out.get("params"), Mapping) else None
+    msg_key = out.get("message_key")
+    fix_key = out.get("fix_hint_key")
+    code = out.get("code") if isinstance(out.get("code"), str) else ""
+
+    if isinstance(msg_key, str) and msg_key.strip():
+        out["message"] = _render_diagnostic_message(msg_key, params, code)
+        out["fix_hint"] = _render_fix_hint(fix_key if isinstance(fix_key, str) else None, params)
+    else:
+        existing_msg = out.get("message")
+        if isinstance(existing_msg, str) and existing_msg.strip():
+            out["message"] = existing_msg.strip()
+        else:
+            out["message"] = _render_diagnostic_message(None, params, code)
+        out["fix_hint"] = _render_fix_hint(fix_key if isinstance(fix_key, str) else None, params)
+    return out
+
+
+def _enrich_diagnostics_list(items: Any) -> list[Any]:
+    if not isinstance(items, list):
+        return []
+    return [
+        _enrich_diagnostic_record(item) if isinstance(item, Mapping) else item
+        for item in items
+    ]
+
+
+def _enrich_error_envelope(env: Mapping[str, Any]) -> dict[str, Any]:
+    """对 error_envelope() 返回的 {'error': {...}} 内层对象及其嵌套标准诊断附加可读 message 与 fix_hint。"""
+    inner = env.get("error")
+    if isinstance(inner, Mapping):
+        enriched = _enrich_diagnostic_record(inner)
+        params_val = enriched.get("params")
+        if isinstance(params_val, Mapping) and isinstance(params_val.get("diagnostics"), list):
+            enriched_nested = [
+                _enrich_diagnostic_record(item)
+                if isinstance(item, Mapping)
+                and isinstance(item.get("message_key"), str)
+                and item["message_key"].strip()
+                else item
+                for item in params_val["diagnostics"]
+            ]
+            enriched = {**enriched, "params": {**params_val, "diagnostics": enriched_nested}}
+        return {**env, "error": enriched}
+    return _enrich_diagnostic_record(env)
 
 
 # ---------------------------------------------------------------------------
@@ -509,7 +645,11 @@ def _tool_get_platform_semantics(
     if domain not in domains:
         raise NotFoundError(
             f"Unknown semantics domain: {domain}",
-            params={"domain": domain, "available": sorted(domains.keys())},
+            params={
+                "reason": f"Unknown semantics domain: {domain}",
+                "domain": domain,
+                "available": sorted(domains.keys()),
+            },
         )
     domain_fields = domains[domain]
     if field is not None:
@@ -517,6 +657,7 @@ def _tool_get_platform_semantics(
             raise NotFoundError(
                 f"Unknown semantics field: {domain}.{field}",
                 params={
+                    "reason": f"Unknown semantics field: {domain}.{field}",
                     "domain": domain,
                     "field": field,
                     "available": sorted(domain_fields.keys())
@@ -582,7 +723,11 @@ def _tool_get_public_contract(
     if filename not in allowed:
         raise NotFoundError(
             f"Public contract schema not found: {filename}",
-            params={"filename": filename, "available": sorted(allowed)},
+            params={
+                "reason": f"Public contract schema not found: {filename}",
+                "filename": filename,
+                "available": sorted(allowed),
+            },
         )
     return {"filename": filename, "content": load_contract_schema(filename)}
 
@@ -603,7 +748,14 @@ def _tool_get_help_doc(
     try:
         return read_manual_doc(doc_id, locale)
     except FileNotFoundError as exc:
-        raise NotFoundError(str(exc), params={"doc_id": doc_id, "locale": locale}) from exc
+        raise NotFoundError(
+            f"Help document not found: {doc_id} ({locale})",
+            params={
+                "reason": f"Help document not found: {doc_id} ({locale})",
+                "doc_id": doc_id,
+                "locale": locale,
+            },
+        ) from exc
 
 
 def _tool_list_enabled_devices(
@@ -651,6 +803,7 @@ def _tool_list_available_plugins(
         raise NotFoundError(
             f"Plugin not found: {plugin_ref}",
             params={
+                "reason": f"Plugin not found: {plugin_ref}",
                 "plugin_ref": plugin_ref,
                 **({"kind": kind} if kind is not None else {}),
             },
@@ -809,7 +962,13 @@ def _tool_get_dataset_profile(
 def _tool_validate_project(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return validations_app.preview_validation_case(db, user, args["project_id"])
+    res = validations_app.preview_validation_case(db, user, args["project_id"])
+    report = res.get("report")
+    if isinstance(report, Mapping) and isinstance(report.get("diagnostics"), list):
+        report_copy = dict(report)
+        report_copy["diagnostics"] = _enrich_diagnostics_list(report["diagnostics"])
+        return {**res, "report": report_copy}
+    return res
 
 
 def _tool_list_project_tasks(
@@ -830,7 +989,11 @@ def _tool_list_project_tasks(
 def _tool_get_task_detail(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return {"task": tasks_app.task_detail(db, user, args["project_id"], args["task_id"])}
+    return {
+        "task": tasks_app.task_detail(
+            db, user, args["project_id"], args["task_id"], public_diagnostics_only=True
+        )
+    }
 
 
 def _tool_get_task_result(
@@ -1061,10 +1224,21 @@ def _tool_upload_dataset_version(
         data=data_bytes,
         meta=meta,
     )
+    raw_qr = version.quality_report
+    enriched_diags = _enrich_diagnostics_list(
+        raw_qr.get("diagnostics", []) if isinstance(raw_qr, Mapping) else []
+    )
+    quality_report = (
+        {**raw_qr, "diagnostics": enriched_diags}
+        if isinstance(raw_qr, Mapping) and isinstance(raw_qr.get("diagnostics"), list)
+        else raw_qr
+    )
+    ds_ver_summary = _dataset_version_summary(version)
+    ds_ver_summary["quality_report"] = quality_report
     return {
-        "dataset_version": _dataset_version_summary(version),
-        "quality_report": version.quality_report,
-        "diagnostics": (version.quality_report or {}).get("diagnostics", []),
+        "dataset_version": ds_ver_summary,
+        "quality_report": quality_report,
+        "diagnostics": enriched_diags,
     }
 
 
@@ -1314,19 +1488,29 @@ def _tool_validate_device_model(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
     raw, is_zip = _decode_device_payload(args)
-    if is_zip:
-        return ecosystem_app.validate_device_model_case(zip_bytes=raw)
-    return ecosystem_app.validate_device_model_case(yaml_text=raw)
+    res = (
+        ecosystem_app.validate_device_model_case(zip_bytes=raw)
+        if is_zip
+        else ecosystem_app.validate_device_model_case(yaml_text=raw)
+    )
+    if isinstance(res, Mapping) and isinstance(res.get("diagnostics"), list):
+        return {**res, "diagnostics": _enrich_diagnostics_list(res["diagnostics"])}
+    return res
 
 
 def _tool_validate_plugin_package(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    if "zip_base64" in args:
-        return ecosystem_app.validate_plugin_package_case(
+    res = (
+        ecosystem_app.validate_plugin_package_case(
             zip_bytes=_decode_plugin_zip_base64(args["zip_base64"])
         )
-    return ecosystem_app.validate_plugin_package_case(files=args["files"])
+        if "zip_base64" in args
+        else ecosystem_app.validate_plugin_package_case(files=args["files"])
+    )
+    if isinstance(res, Mapping) and isinstance(res.get("diagnostics"), list):
+        return {**res, "diagnostics": _enrich_diagnostics_list(res["diagnostics"])}
+    return res
 
 
 def _tool_import_device_model(
@@ -1472,6 +1656,56 @@ def _tool_save_device_to_library(
 ToolHandler = Callable[[Session, UserRecord, McpTokenRecord, Request, dict[str, Any]], dict[str, Any]]
 
 
+_ANN_READ_ONLY: Mapping[str, bool] = MappingProxyType(
+    {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
+)
+_ANN_CREATE: Mapping[str, bool] = MappingProxyType(
+    {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    }
+)
+_ANN_IDEMPOTENT_WRITE: Mapping[str, bool] = MappingProxyType(
+    {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
+)
+_ANN_DESTRUCTIVE: Mapping[str, bool] = MappingProxyType(
+    {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    }
+)
+_ANN_DESTRUCTIVE_IDEMPOTENT: Mapping[str, bool] = MappingProxyType(
+    {
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
+)
+_ANN_OPEN_WORLD_CREATE: Mapping[str, bool] = MappingProxyType(
+    {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    }
+)
+
+
 @dataclass(frozen=True)
 class _ToolSpec:
     name: str
@@ -1479,6 +1713,7 @@ class _ToolSpec:
     input_schema: dict[str, Any]
     handler: ToolHandler
     requires_task_submission: bool = False
+    annotations: Mapping[str, bool] = _ANN_READ_ONLY
 
 
 _PROJECT_ID_SCHEMA: dict[str, Any] = {
@@ -2647,7 +2882,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     # --- S2 计算调度与方案选定（须 allow_task_submission=True） ---
     _ToolSpec(
         "submit_task",
-        "[Requires allow_task_submission] Submit a formal calc or optimization task. "
+        "Submit a formal calc or optimization task. "
         "Enforces full evaluation confirmation inputs, config_revision pinning, project "
         "permissions, and snapshot freezing with MCP channel provenance.",
         {
@@ -2680,7 +2915,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "cancel_task",
-        "[Requires allow_task_submission] Cancel a queued or running task.",
+        "Cancel a queued or running task.",
         {
             "type": "object",
             "required": ["project_id", "task_id"],
@@ -2696,7 +2931,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "retry_task",
-        "[Requires allow_task_submission] Manually retry a failed, timed-out, or cancelled task "
+        "Manually retry a failed, timed-out, or cancelled task "
         "reusing its frozen snapshot.",
         _TASK_REF_SCHEMA,
         _tool_retry_task,
@@ -2704,7 +2939,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "retry_task_evaluator",
-        "[Requires allow_task_submission] Retry a single failed/timed-out/cancelled evaluator "
+        "Retry a single failed/timed-out/cancelled evaluator "
         "plugin against a completed task's frozen solution.",
         {
             "type": "object",
@@ -2722,7 +2957,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "select_task_result",
-        "[Requires allow_task_submission] Record a formal scheme selection (adopt or reference) "
+        "Record a formal scheme selection (adopt or reference) "
         "for a completed task's candidate solution with MCP channel audit provenance.",
         {
             "type": "object",
@@ -2977,6 +3212,95 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
 )
 
+_TOOL_ANNOTATIONS: dict[str, Mapping[str, bool]] = {
+    # Discover (6)
+    "get_platform_semantics": _ANN_READ_ONLY,
+    "list_public_contracts": _ANN_READ_ONLY,
+    "get_public_contract": _ANN_READ_ONLY,
+    "list_help_docs": _ANN_READ_ONLY,
+    "get_help_doc": _ANN_READ_ONLY,
+    "get_draft_command_schema": _ANN_READ_ONLY,
+    # Catalog (4)
+    "list_enabled_devices": _ANN_READ_ONLY,
+    "list_available_plugins": _ANN_READ_ONLY,
+    "list_finance_profiles": _ANN_READ_ONLY,
+    "get_finance_profile": _ANN_READ_ONLY,
+    # Project (8)
+    "list_projects": _ANN_READ_ONLY,
+    "get_project": _ANN_READ_ONLY,
+    "create_project": _ANN_CREATE,
+    "clone_project": _ANN_CREATE,
+    "create_project_version": _ANN_CREATE,
+    "archive_project": _ANN_IDEMPOTENT_WRITE,
+    "unarchive_project": _ANN_IDEMPOTENT_WRITE,
+    "restore_project_version": _ANN_DESTRUCTIVE,
+    # Dataset (8)
+    "list_project_datasets": _ANN_READ_ONLY,
+    "get_dataset_regeneration_status": _ANN_READ_ONLY,
+    "get_dataset_profile": _ANN_READ_ONLY,
+    "create_dataset": _ANN_CREATE,
+    "upload_dataset_version": _ANN_CREATE,
+    "regenerate_project_datasets": _ANN_CREATE,
+    "update_dataset_generator_recipe": _ANN_DESTRUCTIVE_IDEMPOTENT,
+    "delete_dataset": _ANN_DESTRUCTIVE,
+    # Modeling (2)
+    "update_project_draft": _ANN_DESTRUCTIVE,
+    "save_device_to_library": _ANN_CREATE,
+    # Finance (7)
+    "get_project_finance_profile": _ANN_READ_ONLY,
+    "get_project_finance_overrides": _ANN_READ_ONLY,
+    "get_project_effective_finance": _ANN_READ_ONLY,
+    "register_finance_profile": _ANN_CREATE,
+    "set_project_finance_profile": _ANN_DESTRUCTIVE,
+    "save_project_finance_overrides": _ANN_DESTRUCTIVE,
+    "clear_project_finance_overrides": _ANN_DESTRUCTIVE,
+    # Planning & Calc Config (4)
+    "get_project_planning_config": _ANN_READ_ONLY,
+    "get_project_calculation_config": _ANN_READ_ONLY,
+    "save_project_planning_config": _ANN_CREATE,
+    "save_project_calculation_config": _ANN_CREATE,
+    # Validation (1)
+    "validate_project": _ANN_READ_ONLY,
+    # Computation (6)
+    "list_project_tasks": _ANN_READ_ONLY,
+    "get_task_detail": _ANN_READ_ONLY,
+    "submit_task": _ANN_CREATE,
+    "retry_task": _ANN_CREATE,
+    "retry_task_evaluator": _ANN_CREATE,
+    "cancel_task": _ANN_DESTRUCTIVE_IDEMPOTENT,
+    # Results (5)
+    "get_task_inputs": _ANN_READ_ONLY,
+    "get_task_result": _ANN_READ_ONLY,
+    "get_task_result_series": _ANN_READ_ONLY,
+    "select_task_result": _ANN_DESTRUCTIVE,
+    "apply_task_result": _ANN_DESTRUCTIVE,
+    # Extensions (8)
+    "validate_device_model": _ANN_READ_ONLY,
+    "validate_plugin_package": _ANN_READ_ONLY,
+    "list_local_artifacts": _ANN_READ_ONLY,
+    "get_local_artifact": _ANN_READ_ONLY,
+    "import_device_model": _ANN_CREATE,
+    "import_plugin_package": _ANN_OPEN_WORLD_CREATE,
+    "install_local_artifact": _ANN_IDEMPOTENT_WRITE,
+    "set_artifact_preferences": _ANN_IDEMPOTENT_WRITE,
+}
+
+if set(_TOOL_ANNOTATIONS) != {spec.name for spec in _TOOLS}:
+    raise RuntimeError("MCP _TOOL_ANNOTATIONS must match _TOOLS 1-to-1")
+
+_TOOLS = tuple(
+    replace(
+        spec,
+        description=(
+            f"[Requires allow_task_submission] {spec.description}"
+            if spec.requires_task_submission
+            else spec.description
+        ),
+        annotations=_TOOL_ANNOTATIONS[spec.name],
+    )
+    for spec in _TOOLS
+)
+
 _TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, _ToolSpec]] = {
     spec.name: (Draft202012Validator(spec.input_schema), spec)
     for spec in _TOOLS
@@ -2988,6 +3312,39 @@ _TOOL_ENTRIES: dict[str, tuple[Draft202012Validator, _ToolSpec]] = {
 # ---------------------------------------------------------------------------
 
 _PROMPTS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "inspect_project",
+        "description": (
+            "Read-only inspection workflow for a pIES project: summary topology, "
+            "configuration readiness, datasets, validation diagnostics, and tasks."
+        ),
+        "arguments": [
+            {
+                "name": "project_id",
+                "description": "Target pIES project id (optional; discovers via list_projects if omitted).",
+                "required": False,
+            }
+        ],
+    },
+    {
+        "name": "model_energy_project",
+        "description": (
+            "Guided workflow for creating, modifying, or optimizing an integrated energy "
+            "system project in pIES with summary-first discovery and explicit confirmation gates."
+        ),
+        "arguments": [
+            {
+                "name": "project_id",
+                "description": "Existing pIES project id (optional; cannot be combined with goal='create').",
+                "required": False,
+            },
+            {
+                "name": "goal",
+                "description": "Workflow goal: create, modify, or optimize (optional).",
+                "required": False,
+            },
+        ],
+    },
     {
         "name": "clean_excel_to_dataset",
         "description": (
@@ -3002,74 +3359,316 @@ _PROMPTS: tuple[dict[str, Any], ...] = (
             },
             {
                 "name": "dataset_kind",
-                "description": "device or price (default: device).",
+                "description": "device or price (default: device when omitted).",
                 "required": False,
             },
         ],
     },
     {
-        "name": "model_energy_project",
+        "name": "configure_planning",
         "description": (
-            "Guided workflow for discovering enabled devices, plugins, semantics, and "
-            "validating an integrated energy system project in pIES."
+            "Guided workflow for configuring optimization objectives, planning variables, "
+            "and constraints on a pIES project."
         ),
         "arguments": [
             {
                 "name": "project_id",
-                "description": "Existing pIES project id (optional).",
+                "description": "Target pIES project id (optional; discovers via list_projects if omitted).",
                 "required": False,
             }
         ],
     },
     {
-        "name": "author_device_or_plugin",
+        "name": "review_before_submission",
         "description": (
-            "Guided workflow for authoring a self-contained device prototype (.device.yaml / .device.zip) "
-            "or a zero-SDK process-based algorithm plugin package for pIES."
+            "Pre-submission readiness and confirmation checklist before calling submit_task."
         ),
         "arguments": [
             {
-                "name": "artifact_kind",
-                "description": "device_model or plugin (default: device_model).",
+                "name": "project_id",
+                "description": "Target pIES project id (optional; discovers via list_projects if omitted).",
+                "required": False,
+            }
+        ],
+    },
+    {
+        "name": "analyze_task_results",
+        "description": (
+            "Low-budget workflow for interpreting sealed pIES task results, financial "
+            "evaluations, absence reasons, and paginated step series."
+        ),
+        "arguments": [
+            {
+                "name": "project_id",
+                "description": "Target pIES project id (optional).",
+                "required": False,
+            },
+            {
+                "name": "task_id",
+                "description": "Target pIES task id (optional).",
+                "required": False,
+            },
+        ],
+    },
+    {
+        "name": "author_device_model",
+        "description": (
+            "Contract-first workflow for authoring, validating, and importing a "
+            "self-contained pIES device prototype (.device.yaml or .device.zip)."
+        ),
+        "arguments": [
+            {
+                "name": "package_format",
+                "description": "yaml or zip (default: yaml when omitted).",
+                "required": False,
+            }
+        ],
+    },
+    {
+        "name": "author_algorithm_plugin",
+        "description": (
+            "Contract-first workflow for authoring, validating, and importing a zero-SDK "
+            "process-based pIES algorithm plugin package."
+        ),
+        "arguments": [
+            {
+                "name": "plugin_kind",
+                "description": (
+                    "Optional stage kind: data_generator, generator, solver, evaluator, or algorithm."
+                ),
                 "required": False,
             }
         ],
     },
 )
 
+_PROMPT_GOALS: tuple[str, ...] = ("create", "modify", "optimize")
+_PROMPT_DATASET_KINDS: tuple[str, ...] = ("device", "price")
+_PROMPT_PACKAGE_FORMATS: tuple[str, ...] = ("yaml", "zip")
+
+
+def _reject_undeclared_prompt_args(
+    prompt_name: str, args: Mapping[str, Any], allowed: set[str]
+) -> None:
+    extra = sorted(k for k in args if k not in allowed)
+    if extra:
+        raise ValueError(
+            f"Unknown argument(s) for prompt '{prompt_name}': {', '.join(extra)}"
+        )
+
+
+def _parse_prompt_positive_int(arg_name: str, args: Mapping[str, Any]) -> int | None:
+    if arg_name not in args:
+        return None
+    raw = args[arg_name]
+    if isinstance(raw, bool):
+        raise ValueError(f"Prompt argument '{arg_name}' must be a positive integer")
+    if isinstance(raw, int):
+        if raw >= 1:
+            return raw
+        raise ValueError(f"Prompt argument '{arg_name}' must be a positive integer")
+    if isinstance(raw, str) and _POSITIVE_INT_STR_RE.fullmatch(raw):
+        return int(raw)
+    raise ValueError(f"Prompt argument '{arg_name}' must be a positive integer")
+
+
+def _parse_prompt_enum(
+    arg_name: str,
+    args: Mapping[str, Any],
+    allowed: tuple[str, ...],
+    *,
+    default: str | None = None,
+) -> str | None:
+    if arg_name not in args:
+        return default
+    raw = args[arg_name]
+    if not isinstance(raw, str) or raw not in allowed:
+        raise ValueError(
+            f"Prompt argument '{arg_name}' must be one of {list(allowed)}"
+        )
+    return raw
+
 
 def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    if name == "clean_excel_to_dataset":
-        pid = args.get("project_id")
-        kind = args.get("dataset_kind") or "device"
-        target_hint = f"Target project_id={pid}. " if pid is not None else ""
-        doc_id = "price-series-csv" if kind == "price" else "device-data-csv"
+    if name == "inspect_project":
+        _reject_undeclared_prompt_args(name, args, {"project_id"})
+        pid = _parse_prompt_positive_int("project_id", args)
+        target_step = (
+            f"1. Call `get_project(project_id={pid})` (default summary) to inspect the "
+            "immutable baseline, `devices_summary` (noting `name` vs planning `ref`), "
+            "`connections`, `configs_status`, and `versions_summary`.\n"
+            if pid is not None
+            else "1. Call `list_projects` to identify the target project, then call "
+            "`get_project(project_id=...)` (default summary) to inspect its baseline, "
+            "`devices_summary` (`name` vs `ref`), `connections`, `configs_status`, and "
+            "`versions_summary`.\n"
+        )
         return {
-            "description": "Step-by-step Excel cleaning workflow for pIES step CSV contracts.",
+            "description": "Read-only pIES project inspection and readiness report workflow.",
             "messages": [
                 {
                     "role": "user",
                     "content": {
                         "type": "text",
                         "text": (
-                            f"{target_hint}Clean the local Excel workbook into a canonical pIES "
-                            f"step CSV (`{kind}`):\n"
-                            f"1. Call `get_help_doc(doc_id='{doc_id}')` and `get_project` (if "
-                            "project_id is known) to confirm `baseline_resolution`, "
+                            "Inspect the pIES project in read-only mode (do not modify any state):\n"
+                            f"{target_step}"
+                            "2. As needed, call `list_project_datasets`, `validate_project`, and "
+                            "`list_project_tasks` to check data bindings, blocking diagnostics, "
+                            "and recent task outcomes.\n"
+                            "3. Only expand full device details (`get_project(device_name=...)`) "
+                            "or individual config tools (`get_project_effective_finance`, "
+                            "`get_project_planning_config`, `get_project_calculation_config`) "
+                            "when `configs_status` shows they are present and needed.\n"
+                            "4. Summarize current topology, configuration readiness, and any "
+                            "missing steps or blocking issues."
+                        ),
+                    },
+                }
+            ],
+        }
+
+    if name == "model_energy_project":
+        _reject_undeclared_prompt_args(name, args, {"project_id", "goal"})
+        pid = _parse_prompt_positive_int("project_id", args)
+        goal = _parse_prompt_enum("goal", args, _PROMPT_GOALS)
+        if goal == "create" and pid is not None:
+            raise ValueError(
+                "Prompt 'model_energy_project' cannot combine goal='create' with project_id"
+            )
+        if pid is not None:
+            entry_step = (
+                f"1. Existing target `project_id={pid}` (goal=`{goal or 'modify'}`): "
+                "do NOT call `create_project`. Call `get_project(project_id="
+                f"{pid})` (default summary) first to inspect existing devices, `ref`s, "
+                "`configs_status`, and baseline.\n"
+            )
+        elif goal == "create":
+            entry_step = (
+                "1. Goal is `create`: confirm the immutable 4-field baseline "
+                "(`baseline_resolution`, `baseline_start_year`, `baseline_operation_years`, "
+                "`baseline_scenario_mode`) and currency with the user, then call `create_project`.\n"
+            )
+        elif goal == "modify":
+            entry_step = (
+                "1. Goal is `modify` without `project_id`: call `list_projects` first to "
+                "locate the target project, then inspect `get_project(project_id=...)` "
+                "(default summary) before editing.\n"
+            )
+        else:
+            entry_step = (
+                "1. Decide whether to inspect an existing project (`list_projects` -> "
+                "`get_project`) or create a new project (`create_project` after confirming "
+                "the immutable 4-field baseline).\n"
+            )
+        optimize_note = (
+            "Include planning configuration (`save_project_planning_config`, without "
+            "`schema`/`schema_version`) and optimization solver selection in "
+            "`save_project_calculation_config`."
+            if goal == "optimize"
+            else "Distinguish optimization planning (`save_project_planning_config`) from "
+            "pure dispatch/accounting runs based on the user's request."
+        )
+        return {
+            "description": "Guided integrated energy system modeling workflow with decision gates.",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": (
+                            "Follow pIES engineering modeling order with summary-first discovery:\n"
+                            f"{entry_step}"
+                            "2. Discover catalog via `list_enabled_devices`, `list_available_plugins`, "
+                            "`list_finance_profiles`, and `get_platform_semantics(domain=...)` "
+                            "(default summaries first; expand only targeted items).\n"
+                            "3. Before calling `update_project_draft`, call "
+                            "`get_draft_command_schema(command_type=...)` to verify exact payload "
+                            "fields. Clone prototypes (`model.clone_prototype`), upload/bind "
+                            "datasets (`create_dataset` -> `upload_dataset_version` -> "
+                            "`model.upsert_device` `predefined_interfaces`), wire connections "
+                            "(`model.upsert_connection`), and author device-bound `economics` "
+                            "(`existing` devices set `energy_tariffs`; `new` devices set "
+                            "`economics.construction[]` and `economics.maintenance[]` — never "
+                            "`evaluation.maintenance_expenses`).\n"
+                            "4. Bind a regional FinanceProfile (`set_project_finance_profile`), "
+                            f"apply overrides if needed, and configure calculation. {optimize_note}\n"
+                            "5. Snapshot a version (`create_project_version`) and run "
+                            "`validate_project` until zero blocking diagnostics remain. If the "
+                            "user only asked to model/prepare the project, STOP here. Only call "
+                            "`submit_task` after explicit user authorization and when "
+                            "`allow_task_submission=true`."
+                        ),
+                    },
+                }
+            ],
+        }
+
+    if name == "clean_excel_to_dataset":
+        _reject_undeclared_prompt_args(name, args, {"project_id", "dataset_kind"})
+        pid = _parse_prompt_positive_int("project_id", args)
+        kind = _parse_prompt_enum(
+            "dataset_kind", args, _PROMPT_DATASET_KINDS, default="device"
+        )
+        target_hint = f"Target `project_id={pid}`. " if pid is not None else ""
+        if kind == "price":
+            return {
+                "description": "Step-by-step Excel cleaning workflow for pIES ies.price-series CSV.",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": (
+                                f"{target_hint}Clean the local Excel workbook into a canonical "
+                                "pIES `ies.price-series` CSV:\n"
+                                "1. Call `get_help_doc(doc_id='price-series-csv')` and `get_project` "
+                                "(if `project_id` is known) to confirm `baseline_resolution`, "
+                                "`baseline_start_year`, project `currency`, and required step count.\n"
+                                "2. Verify tariff structure, currency/rate units (e.g., `CNY/kWh`, "
+                                "`CNY/m3`), and whether the series is repeating (`data_repeat`) or "
+                                "full-horizon (`data_full`).\n"
+                                "3. Transform the local workbook into contiguous 0-based `step` rows "
+                                "with explicit `# schema: ies.price-series` / `# schema_version: 1.0.0` "
+                                "headers and unit declarations.\n"
+                                "4. Call `create_dataset` and `upload_dataset_version` (passing "
+                                "`csv_text` or `csv_base64` with a concise verbatim `conversion_note`), "
+                                "then bind the returned `price_object_id` onto `existing` devices' "
+                                "`economics.energy_tariffs` via `update_project_draft` "
+                                "(`model.upsert_device`).\n"
+                                "5. Inspect `get_dataset_profile` to verify price range, peaks, and "
+                                "representative windows."
+                            ),
+                        },
+                    }
+                ],
+            }
+        return {
+            "description": "Step-by-step Excel cleaning workflow for pIES ies.device-data CSV.",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": (
+                            f"{target_hint}Clean the local Excel workbook into a canonical "
+                            "pIES `ies.device-data` CSV:\n"
+                            "1. Call `get_help_doc(doc_id='device-data-csv')` and `get_project` "
+                            "(if `project_id` is known) to confirm `baseline_resolution`, "
                             "`baseline_start_year`, required step count, and units.\n"
-                            "2. Call `list_enabled_devices` to verify target interface names, "
-                            "physical units, and sign conventions.\n"
+                            "2. Call `list_enabled_devices` (or `get_project(device_name=...)`) "
+                            "to verify target predefined interface names, physical port units, "
+                            "and sign conventions.\n"
                             "3. Transform the local workbook into contiguous 0-based `step` rows "
-                            "with explicit `# schema` / `# schema_version: 1.0.0` / unit headers; "
-                            "preserve legitimate negative values (e.g., negative temperatures or "
-                            "bidirectional power).\n"
-                            "4. Call `create_dataset` and `upload_dataset_version` (passing `csv_text` "
-                            "or `csv_base64` with a concise verbatim `conversion_note` summarizing "
-                            "source workbook, sheet, unit conversion, and gap/leap-year handling), "
-                            "then reference the returned `dataset_version_id` (and optional `column`) or "
-                            "`price_object_id` directly on self-contained devices via "
-                            "`update_project_draft` (`model.upsert_device` `predefined_interfaces` / "
-                            "`economics`).\n"
+                            "with explicit `# schema: ies.device-data` / `# schema_version: 1.0.0` "
+                            "/ unit headers; preserve legitimate negative values (e.g., negative "
+                            "temperatures or bidirectional power).\n"
+                            "4. Call `create_dataset` and `upload_dataset_version` (passing "
+                            "`csv_text` or `csv_base64` with a concise verbatim `conversion_note` "
+                            "summarizing source workbook, sheet, unit conversion, and gap/leap-year "
+                            "handling), then bind the returned `dataset_version_id` (and optional "
+                            "`column`) on the device's `predefined_interfaces` via "
+                            "`update_project_draft` (`model.upsert_device`).\n"
                             "5. Inspect `get_dataset_profile` to verify integral energy, peaks, "
                             "and representative windows."
                         ),
@@ -3077,86 +3676,215 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
-    if name == "model_energy_project":
-        pid = args.get("project_id")
-        prefix = f"Inspect project_id={pid} first via `get_project`. " if pid is not None else ""
-        return {
-            "description": "Integrated energy system discovery and validation workflow.",
-            "messages": [
-                {
-                    "role": "user",
-                    "content": {
-                        "type": "text",
-                        "text": (
-                            f"{prefix}Follow pIES engineering modeling order:\n"
-                            "1. Discover available devices & ports via `list_enabled_devices`, "
-                            "plugins & parameter schemas via `list_available_plugins`, and "
-                            "platform parameter semantics via `get_platform_semantics`.\n"
-                            "2. Create or clone a project (`create_project` / `clone_project`), "
-                            "clone enabled prototypes into the draft (`update_project_draft` with "
-                            "`model.clone_prototype`), upload and bind canonical datasets "
-                            "(`create_dataset`, `upload_dataset_version`, `model.upsert_device` "
-                            "`predefined_interfaces`), and inspect dimensional profiles via "
-                            "`get_dataset_profile`.\n"
-                            "3. Author topology and device-bound `economics` via `update_project_draft` "
-                            "(`model.upsert_device` accepts `economics`: `existing` devices take "
-                            "`energy_tariffs` with `constant`/`time_series`/`monthly_daily`/`monthly_tiered` "
-                            "pricing and optional `max_capacity_charge`; `new` devices take "
-                            "`construction[]` and `maintenance[]`). Bind a regional FinanceProfile "
-                            "(`set_project_finance_profile`), save `save_project_finance_overrides`, "
-                            "`save_project_planning_config`, `save_project_calculation_config`, "
-                            "and snapshot a version via `create_project_version`.\n"
-                            "4. Run `validate_project` and resolve every blocking diagnostic. "
-                            "If your MCP credential has compute authorization enabled "
-                            "(`allow_task_submission=true`), submit via `submit_task` with full "
-                            "explicit `evaluation` confirmation inputs (`evaluation_years`, "
-                            "`construction_period`, `operation_years`, `discount_rate`, "
-                            "`construction_payments`, optional `comparison`; note `evaluation` does "
-                            "NOT accept `maintenance_expenses`), then inspect `get_task_result` "
-                            "and `get_task_result_series`."
-                        ),
-                    },
-                }
-            ],
-        }
-    if name == "author_device_or_plugin":
-        kind = args.get("artifact_kind") or "device_model"
-        schema_file = (
-            "device-model-1.0.0.schema.json"
-            if kind == "device_model"
-            else "plugin-1.0.0.schema.json"
+
+    if name == "configure_planning":
+        _reject_undeclared_prompt_args(name, args, {"project_id"})
+        pid = _parse_prompt_positive_int("project_id", args)
+        target_step = (
+            f"1. Call `get_project(project_id={pid})` (default summary) to read "
+            "`devices_summary[].ref` (use `ref`, not raw `name`, for planning references) "
+            "and `configs_status`.\n"
+            if pid is not None
+            else "1. Call `list_projects` to identify the target project, then call "
+            "`get_project(project_id=...)` (default summary) to read `devices_summary[].ref` "
+            "and `configs_status`.\n"
         )
-        doc_id = "device-model-yaml" if kind == "device_model" else "algorithm-plugin-package"
         return {
-            "description": "Contract-first authoring workflow for pIES device models and plugins.",
+            "description": (
+                "Guided workflow for configuring pIES planning objectives, "
+                "variables, and constraints."
+            ),
             "messages": [
                 {
                     "role": "user",
                     "content": {
                         "type": "text",
                         "text": (
-                            f"Author a pIES `{kind}` strictly from live public contracts:\n"
-                            f"1. Read `get_public_contract(filename='{schema_file}')` and "
-                            f"`get_help_doc(doc_id='{doc_id}')`.\n"
-                            "2. Declare device prototype `category`/`tier`/`tags`, optional "
-                            "`asset_origin`/`economics`/`predefined_interfaces` (with `.device.zip` "
-                            "seed `data/*.csv`), and keep plugins zero-SDK pure CLI processes "
-                            "reading `PIES_WORK_IN` (/work/in) and writing `PIES_WORK_OUT` (/work/out).\n"
-                            "3. First run side-effect-free static validation "
-                            "(`validate_device_model` or `validate_plugin_package`) until "
-                            "`valid=true`.\n"
-                            "4. When ready, import into the standard local ecosystem catalog via "
-                            "`import_device_model` or `import_plugin_package` (which inherits "
-                            "`local_upload_requires_approval`, controlled image builds, and "
-                            "`--network=none` offline self-tests), inspect status or build/self-test "
-                            "diagnostics via `list_local_artifacts` / `get_local_artifact`, and "
-                            "install/enable approved `ready` artifacts for the current member via "
-                            "`install_local_artifact` when needed."
+                            "Configure project planning parameters in pIES:\n"
+                            f"{target_step}"
+                            "2. Call `get_platform_semantics(domain='planning')` and "
+                            "`get_project_effective_finance` (if finance profile is bound) to "
+                            "align planning objectives, currency, and device capacity bounds.\n"
+                            "3. Confirm optimization objective(s), decision variables, and "
+                            "engineering/budget constraints with the user.\n"
+                            "4. Call `save_project_planning_config` with the planning body ONLY "
+                            "(do NOT include `schema` or `schema_version` document headers).\n"
+                            "5. Call `validate_project` and resolve any planning or finance "
+                            "compatibility diagnostics."
                         ),
                     },
                 }
             ],
         }
+
+    if name == "review_before_submission":
+        _reject_undeclared_prompt_args(name, args, {"project_id"})
+        pid = _parse_prompt_positive_int("project_id", args)
+        target_hint = (
+            f"for `project_id={pid}`"
+            if pid is not None
+            else "(discover target `project_id` via `list_projects` first)"
+        )
+        return {
+            "description": "Pre-submission checklist and explicit user confirmation gate for submit_task.",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": (
+                            f"Run a pre-submission review {target_hint} before any compute run:\n"
+                            "1. Call `validate_project` and confirm zero blocking diagnostics.\n"
+                            "2. Call `get_dataset_regeneration_status` to confirm no generated "
+                            "datasets are stale.\n"
+                            "3. Call `get_project` (default summary) to verify a saved project "
+                            "version exists (`versions_summary.latest`) and `configs_status` has "
+                            "active `planning_config_revision` / `calculation_config_revision` "
+                            "(use `configs_status.calculation_config_revision`, or the revision "
+                            "returned by `get_project_calculation_config` / "
+                            "`save_project_calculation_config`, as `submit_task` "
+                            "`config.config_revision`).\n"
+                            "4. Confirm every `evaluation` confirmation field with the user: "
+                            "`evaluation_years`, `construction_period`, `operation_years` (must "
+                            "equal `project_baseline.operation_years`), `discount_rate`, "
+                            "`construction_payments` (array of `{t, ratio}` objects where integer "
+                            "`t` is in `0..construction_period` and `ratio` is a JSON number in "
+                            "`[0, 1]` with all `ratio` values summing to 1.0), and optional "
+                            "`comparison` (note: `evaluation` does NOT accept `maintenance_expenses`).\n"
+                            "5. Verify the current MCP credential has `allow_task_submission=true`. "
+                            "Present the review summary to the user and do NOT call `submit_task` "
+                            "until the user explicitly confirms."
+                        ),
+                    },
+                }
+            ],
+        }
+
+    if name == "analyze_task_results":
+        _reject_undeclared_prompt_args(name, args, {"project_id", "task_id"})
+        pid = _parse_prompt_positive_int("project_id", args)
+        tid = _parse_prompt_positive_int("task_id", args)
+        if pid is not None and tid is not None:
+            locate_step = (
+                f"1. Call `get_task_result(project_id={pid}, task_id={tid})` (default summary) "
+                "to inspect `evidence_status`, `solver_summary`, `metrics_summary`, "
+                "`planning_solution`, `financial_absence`, `financial_summary`, "
+                "`evaluation_reports_catalog`, and `hourly_refs_summary`.\n"
+            )
+        elif pid is not None:
+            locate_step = (
+                f"1. Call `list_project_tasks(project_id={pid})` to select the target task, "
+                "then call `get_task_result(project_id=..., task_id=...)` (default summary).\n"
+            )
+        elif tid is not None:
+            locate_step = (
+                f"1. Target `task_id={tid}` is specified without `project_id`: call "
+                "`list_projects` (and `list_project_tasks` as needed) to locate the owning "
+                f"`project_id`, then call `get_task_result(project_id=..., task_id={tid})` "
+                "(default summary).\n"
+            )
+        else:
+            locate_step = (
+                "1. Call `list_projects` and `list_project_tasks` to locate the target "
+                "`project_id` and `task_id`, then call `get_task_result` (default summary).\n"
+            )
+        return {
+            "description": "Low-budget sealed task result interpretation workflow.",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": (
+                            "Analyze sealed pIES task results using progressive disclosure:\n"
+                            f"{locate_step}"
+                            "2. Check `evidence_status` and `financial_absence` before drawing "
+                            "economic conclusions; note that `selection` reflects the project's "
+                            "currently selected scheme and may belong to a different `task_id`.\n"
+                            "3. Expand details only as needed: call `get_task_result` with "
+                            "`financial_sections=[...]` for specific financial tables, "
+                            "`sections=['evaluation_reports']` for full evaluator reports, "
+                            "`get_task_inputs` for frozen inputs, and paginated "
+                            "`get_task_result_series` for hourly/step series.\n"
+                            "4. Report sealed metrics with exact units and clearly distinguish "
+                            "missing/infeasible outputs from zeros."
+                        ),
+                    },
+                }
+            ],
+        }
+
+    if name == "author_device_model":
+        _reject_undeclared_prompt_args(name, args, {"package_format"})
+        pkg_fmt = _parse_prompt_enum(
+            "package_format", args, _PROMPT_PACKAGE_FORMATS, default="yaml"
+        )
+        fmt_note = (
+            "Package as `.device.zip` (containing `<id>.device.yaml` plus seed `data/*.csv` "
+            "for `data_repeat` predefined interfaces or tariffs) and pass `zip_base64`."
+            if pkg_fmt == "zip"
+            else "Author a standalone `.device.yaml` document and pass `yaml_text`."
+        )
+        return {
+            "description": "Contract-first authoring workflow for a self-contained pIES device model.",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": (
+                            f"Author a self-contained pIES device prototype (`{pkg_fmt}`):\n"
+                            "1. Call `get_public_contract(filename='device-model-1.0.0.schema.json')` "
+                            "and `get_help_doc(doc_id='device-model-yaml')`.\n"
+                            f"2. {fmt_note} Declare `category`, `tier`, `tags`, `interfaces`, "
+                            "`properties`, `equations`, and optional `asset_origin` / `economics` / "
+                            "`predefined_interfaces`.\n"
+                            "3. Run side-effect-free `validate_device_model` until `valid=true`.\n"
+                            "4. Import via `import_device_model`, inspect status/diagnostics via "
+                            "`get_local_artifact`, and install/enable when `ready` via "
+                            "`install_local_artifact`."
+                        ),
+                    },
+                }
+            ],
+        }
+
+    if name == "author_algorithm_plugin":
+        _reject_undeclared_prompt_args(name, args, {"plugin_kind"})
+        pkind = _parse_prompt_enum("plugin_kind", args, _PLUGIN_KINDS)
+        kind_hint = (
+            f"Target plugin kind: `{pkind}`. Also read the matching stage contract via "
+            "`list_public_contracts` / `get_public_contract`.\n"
+            if pkind is not None
+            else "Choose the stage kind (`data_generator`, `generator`, `solver`, `evaluator`, "
+            "or `algorithm`) and read its matching stage contract via `list_public_contracts`.\n"
+        )
+        return {
+            "description": "Contract-first authoring workflow for a zero-SDK pIES algorithm plugin.",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": (
+                            "Author a zero-SDK process-based pIES algorithm plugin package:\n"
+                            "1. Call `get_public_contract(filename='plugin-1.0.0.schema.json')` "
+                            "and `get_help_doc(doc_id='algorithm-plugin-package')`.\n"
+                            f"2. {kind_hint}"
+                            "3. Keep the plugin a pure CLI process reading `PIES_WORK_IN` "
+                            "(`/work/in`) and writing `PIES_WORK_OUT` (`/work/out`) without any "
+                            "platform SDK imports.\n"
+                            "4. Run side-effect-free `validate_plugin_package` until `valid=true`.\n"
+                            "5. Import via `import_plugin_package` (controlled build + "
+                            "`--network=none` offline self-test), inspect build/self-test "
+                            "diagnostics via `get_local_artifact`, and install/enable when "
+                            "`ready` via `install_local_artifact`."
+                        ),
+                    },
+                }
+            ],
+        }
+
     raise NotFoundError(f"Unknown MCP prompt: {name}", params={"prompt": name})
 
 
@@ -3262,6 +3990,7 @@ def _dispatch_rpc(
                         "name": spec.name,
                         "description": spec.description,
                         "inputSchema": spec.input_schema,
+                        "annotations": dict(spec.annotations),
                     }
                     for spec in _TOOLS
                 ]
@@ -3306,7 +4035,7 @@ def _dispatch_rpc(
                     "Current MCP credential does not have compute submission and scheme "
                     "selection authorization enabled.",
                     message_key="ies.diag.perm.mcp_task_submission_required",
-                    fix_hint_key="ies.fix.perm.denied",
+                    fix_hint_key="ies.fix.perm.mcp_task_submission_required",
                     params={
                         "tool": tool_name,
                         "mcp_token_id": mcp_token.id,
@@ -3325,15 +4054,18 @@ def _dispatch_rpc(
                 },
             )
         except DataValidationError as exc:
-            err_body = error_envelope(
-                code=exc.code,
-                message_key=exc.message_key,
-                severity=exc.severity,
-                blocking=exc.blocking,
-                params={
-                    "diagnostics": [d.to_dict() for d in exc.diagnostics],
-                    "count": len(exc.diagnostics),
-                },
+            enriched_items = _enrich_diagnostics_list([d.to_dict() for d in exc.diagnostics])
+            err_body = _enrich_error_envelope(
+                error_envelope(
+                    code=exc.code,
+                    message_key=exc.message_key,
+                    severity=exc.severity,
+                    blocking=exc.blocking,
+                    params={
+                        "diagnostics": enriched_items,
+                        "count": len(enriched_items),
+                    },
+                )
             )
             return _jsonrpc_ok(
                 req_id,
@@ -3345,15 +4077,17 @@ def _dispatch_rpc(
                 },
             )
         except AppError as exc:
-            err_body = error_envelope(
-                code=str(getattr(exc, "code", "API-APP-001")),
-                message_key=str(getattr(exc, "message_key", "ies.error.app")),
-                severity=str(getattr(exc, "severity", "error")),
-                blocking=bool(getattr(exc, "blocking", True)),
-                params=getattr(exc, "params", None),
-                location=getattr(exc, "location", None),
-                fix_hint_key=str(getattr(exc, "fix_hint_key", "") or ""),
-                ref_ids=list(getattr(exc, "ref_ids", ()) or ()),
+            err_body = _enrich_error_envelope(
+                error_envelope(
+                    code=str(getattr(exc, "code", "API-APP-001")),
+                    message_key=str(getattr(exc, "message_key", "ies.error.app")),
+                    severity=str(getattr(exc, "severity", "error")),
+                    blocking=bool(getattr(exc, "blocking", True)),
+                    params=getattr(exc, "params", None),
+                    location=getattr(exc, "location", None),
+                    fix_hint_key=str(getattr(exc, "fix_hint_key", "") or ""),
+                    ref_ids=list(getattr(exc, "ref_ids", ()) or ()),
+                )
             )
             return _jsonrpc_ok(
                 req_id,
@@ -3370,6 +4104,8 @@ def _dispatch_rpc(
                 code="API-500-001",
                 message_key="ies.error.internal",
             )
+            err_body["error"]["message"] = "Internal server error"
+            err_body["error"]["fix_hint"] = ""
             return _jsonrpc_ok(
                 req_id,
                 {
@@ -3407,7 +4143,7 @@ def _dispatch_rpc(
             prompt_args = params["arguments"]
         try:
             return _jsonrpc_ok(req_id, _render_prompt(prompt_name.strip(), prompt_args))
-        except NotFoundError as exc:
+        except (NotFoundError, ValueError) as exc:
             return _jsonrpc_err(req_id, -32602, str(exc))
 
     return _jsonrpc_err(req_id, -32601, f"Method not found: {method}")

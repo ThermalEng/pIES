@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -54,12 +55,16 @@ def set_project_profile_case(
 ) -> dict[str, Any]:
     """项目引用已登记 Profile：引用 {id}，原子生成空覆盖 Effective。"""
     ensure_access(db, user, project_id, "edit")
-    profile_id = str(profile_ref.get("id", ""))
-    if not profile_id:
+    profile_id = profile_ref.get("id") if isinstance(profile_ref, Mapping) else None
+    if not isinstance(profile_id, str) or not profile_id.strip():
         raise revisions.InvalidRequestError(
-            "profile_ref 必须包含 {id}",
-            params={"detail": "profile_ref 必须包含 {id}"},
+            "profile_ref 必须包含非空字符串 id",
+            message_key="ies.diag.param.invalid",
+            fix_hint_key="ies.fix.proj.finance_profile_ref",
+            params={"detail": "profile_ref.id must be a non-empty business profile_id string"},
+            location={"field": "profile_ref.id"},
         )
+    profile_id = profile_id.strip()
     overrides_rev, eff_row, effective = revisions.set_project_finance_profile(
         db, project_id, profile_id, user.id
     )
