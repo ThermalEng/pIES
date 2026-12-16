@@ -1,5 +1,6 @@
 # 运行时数据与本地构建产物
 data/
+.env
 /ci-artifacts/
 # 装配契约与官方套件随包发布的样例数据，不属于运行时 data/ 目录
 !backend/iesplan/assembly/samples/data/
