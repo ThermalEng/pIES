@@ -1,9 +1,11 @@
 // Docker-only frontend logic suite. Local and Actions call the same entry.
-import { readdirSync, existsSync } from 'node:fs'
-import { basename } from 'node:path'
+import { readdirSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
-const esbuild = './node_modules/.bin/esbuild'
+const frontendRoot = fileURLToPath(new URL('../', import.meta.url))
+const esbuild = join(frontendRoot, 'node_modules/.bin/esbuild')
 const prereqs = {
   'config_validation_mappers.test.mjs': [
     ['src/features/config/index.ts', '/tmp/b1-config.cjs'],
@@ -21,7 +23,7 @@ const prereqs = {
   ],
 }
 function execute(command, args) {
-  const result = spawnSync(command, args, { stdio: 'inherit', cwd: '/app' })
+  const result = spawnSync(command, args, { stdio: 'inherit', cwd: frontendRoot })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`)
 }
@@ -39,7 +41,7 @@ function bundle(entry, target, format) {
   }
   execute(esbuild, args)
 }
-const available = readdirSync('tests').filter(x => x.endsWith('.test.mjs')).sort()
+const available = readdirSync(join(frontendRoot, 'tests')).filter(x => x.endsWith('.test.mjs')).sort()
 const selected = process.argv.slice(2).length ? [...new Set(process.argv.slice(2))] : available
 if (!selected.length) throw new Error('No frontend logic test selected')
 for (const name of selected) {
