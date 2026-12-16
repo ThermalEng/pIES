@@ -437,12 +437,12 @@ def _artifact_base_fields(art: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _build_initialize_instructions(mcp_token: McpTokenRecord) -> str:
-    """生成紧凑操作指南型 initialize.instructions（S2 增量版，<= 2,000 字符）。"""
+    """生成紧凑操作指南型 initialize.instructions（1.11.0 最终版，<= 2,000 字符）。"""
     compute_scope = (
-        "ENABLED (submit/cancel/retry/select tasks permitted with user authorization)"
+        "ENABLED (submit/cancel/retry/select permitted with user authorization)"
         if mcp_token.allow_task_submission
         else "DISABLED (read, modeling, datasets, configs, validation, apply_task_result, "
-        "and artifact tools allowed; compute submission & scheme selection blocked)"
+        "artifacts allowed; compute submission & scheme selection blocked)"
     )
     return (
         "pIES is an integrated energy system planning platform.\n\n"
@@ -455,15 +455,17 @@ def _build_initialize_instructions(mcp_token: McpTokenRecord) -> str:
         "- Project version -> CalcSnapshot & Task -> sealed results.\n\n"
         f"Credential compute scope: {compute_scope}.\n\n"
         "Start here:\n"
-        "- Inspect projects: list_projects -> get_project (summary includes "
-        "devices_summary.ref and configs_status; expand via detail='full' or selectors)\n"
-        "- Discover catalog: list_enabled_devices & list_available_plugins (summaries by "
-        "default; expand via detail='full' / plugin_ref / get_local_artifact); "
+        "- Guides & manuals: read pies://guide/{start,concepts,modeling,results,extensions} "
+        "and pies://manual/{locale}/{doc_id} (list_help_docs)\n"
+        "- Projects: list_projects -> get_project (summary includes devices_summary.ref "
+        "and configs_status; expand via detail='full' or selectors)\n"
+        "- Catalog: list_enabled_devices & list_available_plugins (summaries by default; "
+        "expand via detail='full' / plugin_ref / get_local_artifact); "
         "list_finance_profiles -> get_finance_profile(profile_id)\n"
-        "- Draft commands: call get_draft_command_schema(command_type=...) before "
+        "- Draft edits: call get_draft_command_schema(command_type=...) before "
         "update_project_draft\n"
-        "- Semantics & docs: get_platform_semantics(domain=...), list_public_contracts / "
-        "get_public_contract, list_help_docs / get_help_doc\n"
+        "- Contracts & semantics: get_platform_semantics(domain=...), "
+        "list_public_contracts / get_public_contract\n"
         "- Prompts: inspect_project, model_energy_project, clean_excel_to_dataset, "
         "configure_planning, review_before_submission, analyze_task_results, "
         "author_device_model, author_algorithm_plugin\n"
@@ -3888,6 +3890,366 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
     raise NotFoundError(f"Unknown MCP prompt: {name}", params={"prompt": name})
 
 
+_TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
+    "list_projects": {
+        "type": "object",
+        "required": ["projects", "total"],
+        "properties": {
+            "projects": {"type": "array", "items": {"type": "object"}},
+            "total": {"type": "integer", "minimum": 0},
+        },
+    },
+    "get_project": {
+        "type": "object",
+        "properties": {
+            "detail": {"type": "string", "enum": ["summary", "full"]},
+            "project_id": {"type": "integer", "minimum": 1},
+            "project": {"type": "object"},
+            "my_role": {"type": "string"},
+            "draft": {"type": "object"},
+            "draft_summary": {"type": "object"},
+            "draft_full": {"type": "object"},
+            "configs_status": {"type": "object"},
+            "versions_summary": {"type": "object"},
+            "versions": {"type": "array", "items": {"type": "object"}},
+            "sections": {"type": "array", "items": {"type": "string"}},
+            "device": {"type": "object"},
+        },
+    },
+    "list_enabled_devices": {
+        "type": "object",
+        "required": ["devices", "count", "detail"],
+        "properties": {
+            "devices": {"type": "array", "items": {"type": "object"}},
+            "count": {"type": "integer", "minimum": 0},
+            "detail": {"type": "string", "enum": ["summary", "full"]},
+        },
+    },
+    "list_available_plugins": {
+        "type": "object",
+        "properties": {
+            "detail": {"type": "string", "enum": ["summary", "full"]},
+            "data_generators": {"type": "array", "items": {"type": "object"}},
+            "generators": {"type": "array", "items": {"type": "object"}},
+            "solvers": {"type": "array", "items": {"type": "object"}},
+            "evaluators": {"type": "array", "items": {"type": "object"}},
+            "algorithms": {"type": "array", "items": {"type": "object"}},
+            "kind": {"type": "string"},
+            "plugin": {"type": "object"},
+        },
+    },
+    "list_finance_profiles": {
+        "type": "object",
+        "required": ["items", "count"],
+        "properties": {
+            "items": {"type": "array", "items": {"type": "object"}},
+            "count": {"type": "integer", "minimum": 0},
+        },
+    },
+    "list_project_datasets": {
+        "type": "object",
+        "required": ["datasets", "total"],
+        "properties": {
+            "datasets": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["dataset", "latest_version", "generation_status"],
+                    "properties": {
+                        "dataset": {"type": "object"},
+                        "latest_version": {"type": ["object", "null"]},
+                        "generation_status": {"type": "string"},
+                    },
+                },
+            },
+            "total": {"type": "integer", "minimum": 0},
+        },
+    },
+    "upload_dataset_version": {
+        "type": "object",
+        "required": ["dataset_version", "quality_report", "diagnostics"],
+        "properties": {
+            "dataset_version": {"type": "object"},
+            "quality_report": {"type": ["object", "null"]},
+            "diagnostics": {"type": "array", "items": {"type": "object"}},
+        },
+    },
+    "update_project_draft": {
+        "type": "object",
+        "required": ["revision", "results"],
+        "properties": {
+            "revision": {"type": "integer", "minimum": 0},
+            "results": {"type": "array", "items": {"type": "object"}},
+        },
+    },
+    "get_draft_command_schema": {
+        "type": "object",
+        "properties": {
+            "commands": {"type": "array", "items": {"type": "object"}},
+            "total": {"type": "integer", "minimum": 0},
+            "type": {"type": "string"},
+            "unit": {"type": "string"},
+            "summary": {"type": "string"},
+            "payload_schema": {"type": "object"},
+            "required_fields": {"type": "array", "items": {"type": "string"}},
+            "field_sources": {"type": "object"},
+            "update_semantics": {"type": "string"},
+            "minimal_example": {"type": "object"},
+            "related_tools": {"type": "array", "items": {"type": "string"}},
+        },
+    },
+    "validate_project": {
+        "type": "object",
+        "required": ["report", "stored"],
+        "properties": {
+            "report": {
+                "type": "object",
+                "required": ["status", "blocks_submit", "diagnostics", "summary"],
+                "properties": {
+                    "status": {"type": "string"},
+                    "blocks_submit": {"type": "boolean"},
+                    "diagnostics": {"type": "array", "items": {"type": "object"}},
+                    "summary": {"type": "object"},
+                },
+            },
+            "stored": {"type": "boolean"},
+        },
+    },
+    "list_project_tasks": {
+        "type": "object",
+        "required": ["items", "next_cursor"],
+        "properties": {
+            "items": {"type": "array", "items": {"type": "object"}},
+            "next_cursor": {"type": ["string", "null"]},
+        },
+    },
+    "submit_task": {
+        "type": "object",
+        "required": ["task", "replayed"],
+        "properties": {
+            "task": {"type": "object"},
+            "replayed": {"type": "boolean"},
+        },
+    },
+    "get_task_result": {
+        "type": "object",
+        "properties": {
+            "detail": {"type": "string", "enum": ["summary", "full"]},
+            "result": {"type": "object"},
+            "project_id": {"type": "integer", "minimum": 1},
+            "task_id": {"type": "integer", "minimum": 1},
+            "task": {"type": "object"},
+            "evidence_status": {"type": "string"},
+            "sections": {"type": "array", "items": {"type": "string"}},
+            "financial_sections": {"type": ["object", "null"]},
+            "financial_absence": {"type": ["object", "null"]},
+        },
+    },
+    "get_task_result_series": {
+        "type": "object",
+        "required": ["field", "start", "end", "values", "next_start", "total_rows"],
+        "properties": {
+            "field": {"type": "string"},
+            "unit": {"type": ["string", "null"]},
+            "start": {"type": "integer", "minimum": 0},
+            "end": {"type": "integer", "minimum": 0},
+            "values": {"type": "array"},
+            "next_start": {"type": ["integer", "null"]},
+            "total_rows": {"type": "integer", "minimum": 0},
+        },
+    },
+}
+
+_GUIDE_RESOURCES: dict[str, dict[str, str]] = {
+    "pies://guide/start": {
+        "name": "pIES MCP Quick Start",
+        "description": "Cold-start orientation, 11 logical domains, intent routing, and diagnostic channels.",
+        "text": (
+            "# pIES MCP Quick Start\n\n"
+            "## 1. Check Credential Scope\n"
+            "- Read `initialize.instructions` first to confirm whether `allow_task_submission` is "
+            "ENABLED or DISABLED.\n"
+            "- Default credentials allow discovery, modeling, datasets, configs, validation, "
+            "`apply_task_result`, and artifact tools; compute submission & scheme selection require "
+            "`allow_task_submission=true` and explicit user confirmation.\n\n"
+            "## 2. Intent Routing (Prompts & Guides)\n"
+            "| User Goal | Entry Prompt | Navigation Guide |\n"
+            "|---|---|---|\n"
+            "| Inspect existing project | `inspect_project` | `pies://guide/concepts` |\n"
+            "| Create/edit/optimize project | `model_energy_project` | `pies://guide/modeling` |\n"
+            "| Clean Excel/CSV into dataset | `clean_excel_to_dataset` | `pies://guide/modeling` |\n"
+            "| Configure planning optimization | `configure_planning` | `pies://guide/modeling` |\n"
+            "| Pre-submit audit | `review_before_submission` | `pies://guide/modeling` |\n"
+            "| Analyze solved results | `analyze_task_results` | `pies://guide/results` |\n"
+            "| Author device prototype | `author_device_model` | `pies://guide/extensions` |\n"
+            "| Author algorithm plugin | `author_algorithm_plugin` | `pies://guide/extensions` |\n\n"
+            "## 3. Core Rules\n"
+            "- **Summary-first**: Prefer default summaries on `get_platform_semantics`, "
+            "`list_enabled_devices`, `list_available_plugins`, `get_project`, `get_task_result`, "
+            "and `get_local_artifact`; expand only needed slices.\n"
+            "- **Zero field-guessing**: Call `get_draft_command_schema(command_type=...)` before "
+            "`update_project_draft`, and fetch authoritative schemas via `list_public_contracts` / "
+            "`get_public_contract` (`pies://contracts/<filename>`).\n"
+            "- **Three diagnostic channels**:\n"
+            "  1. Protocol/schema error (`-32602`): inspect `error.data.errors[].path` & `message`.\n"
+            "  2. Tool business error (`isError: true`): inspect `error.code`, `error.message`, "
+            "`error.location.field`, and `error.fix_hint`.\n"
+            "  3. Project validation (`validate_project`, `isError: false`): inspect "
+            "`report.diagnostics[]` until `blocks_submit == false`.\n\n"
+            "## 4. Authoritative References\n"
+            "- Bilingual manuals: `list_help_docs` or `pies://manual/{locale}/{doc_id}`\n"
+            "- Platform semantics: `get_platform_semantics` or `pies://semantics/platform`\n"
+            "- Public schemas: `list_public_contracts` or `pies://contracts/<filename>`\n"
+        ),
+    },
+    "pies://guide/concepts": {
+        "name": "pIES Core Concepts & Entity Map",
+        "description": (
+            "Core entity relationships, identifier rules, economic dichotomy, and version boundaries."
+        ),
+        "text": (
+            "# pIES Core Concepts & Entity Map\n\n"
+            "## Entity Relationship Map\n"
+            "```text\n"
+            "Device Prototype (Library) --[Copy-on-Drop]--> Device Instance (Project Draft)\n"
+            "Dataset (step CSV / data_generator DAG) -----> Predefined Interfaces & Tariffs\n"
+            "FinanceProfile (Regional) + FinanceOverrides -> EffectiveFinanceConfig\n"
+            "Project (4-field baseline) + Draft + Configs -> Project Version\n"
+            "Project Version + CalculationConfig + evaluation -> CalcSnapshot & Task -> Sealed Results\n"
+            "```\n\n"
+            "## Key Distinctions\n"
+            "- **Project Baseline (immutable 4 fields)**: `resolution` (`15min`/`30min`/`1h`), "
+            "`start_year`, `operation_years`, `scenario_mode`. `evaluation.operation_years` at task "
+            "submission must equal `project_baseline.operation_years`.\n"
+            "- **Device `name` vs `ref`**: Draft commands (`update_project_draft`) and connections "
+            "address instances by `name`; planning variables/constraints and assembly equations "
+            "reference instances by `ref` (available in `get_project` -> `draft.devices_summary[].ref`).\n"
+            "- **Device `asset_origin` economic boundary** (never use retired `kind` alias):\n"
+            "  - `existing`: `energy_tariffs` and optional `max_capacity_charge` only.\n"
+            "  - `new`: `construction[]` and `maintenance[]` only (maintenance belongs here, never "
+            "in `evaluation.maintenance_expenses`).\n"
+            "- **Finance `profile_ref.id`**: Business string `profile_id` from `list_finance_profiles` "
+            "(e.g. `cn_industrial_park_2026`), never the numeric database row id.\n"
+            "- **PlanningConfig vs CalculationConfig**: `PlanningConfig` has no `schema`/`schema_version` "
+            "header (`objective`, `variables`, optional `constraints`, `construction_units`). "
+            "`CalculationConfig` has 12 required top-level fields (`calculation-config-1.0.0.schema.json`).\n"
+            "- **Selection scope**: `selection` in `get_task_result` is the project's active selected "
+            "result and does not necessarily belong to the currently queried `task_id`.\n\n"
+            "## Authoritative References\n"
+            "- `pies://manual/en-US/concepts-and-limits` / `pies://manual/zh-CN/concepts-and-limits`\n"
+            "- `get_platform_semantics(domain=...)` or `pies://semantics/platform`\n"
+        ),
+    },
+    "pies://guide/modeling": {
+        "name": "pIES Modeling & Configuration Workflow",
+        "description": (
+            "Recommended order for project creation, dataset preparation, draft edits, "
+            "configs, and validation."
+        ),
+        "text": (
+            "# pIES Modeling & Configuration Workflow\n\n"
+            "## Recommended Execution Order\n"
+            "1. **Discover**: `list_enabled_devices`, `list_available_plugins`, `list_finance_profiles` "
+            "(use default summaries; expand only selected items).\n"
+            "2. **Project**: `list_projects` / `get_project(project_id)` for existing work, or "
+            "`create_project` / `clone_project` for new work.\n"
+            "3. **Datasets**:\n"
+            "   - Upload canonical 0-based `step` CSV via `create_dataset` + `upload_dataset_version` "
+            "(inline `csv_text`/`csv_base64` only; never pass host paths).\n"
+            "   - Or configure `data_generator` recipes (`create_dataset` / "
+            "`update_dataset_generator_recipe`), then call `regenerate_project_datasets` and poll "
+            "`get_dataset_regeneration_status`.\n"
+            "   - Verify profiles and representative windows via `get_dataset_profile`.\n"
+            "4. **Topology & Economics Draft**:\n"
+            "   - Inspect command contract first via `get_draft_command_schema(command_type=...)`.\n"
+            "   - Apply ordered commands via `update_project_draft` (`model.clone_prototype` requires "
+            "`artifact_id` XOR `prototype_id`; `model.upsert_device` uses `asset_origin`).\n"
+            "5. **Finance, Planning & Calculation Configs**:\n"
+            "   - Bind regional profile (`set_project_finance_profile`), optional overrides "
+            "(`save_project_finance_overrides`), inspect merged `get_project_effective_finance`.\n"
+            "   - Save planning (`save_project_planning_config`, no document header) and calculation "
+            "(`save_project_calculation_config`, 12 required fields with exact `plugin@version` refs).\n"
+            "6. **Snapshot & Validate**: `create_project_version` and `validate_project` until "
+            "`report.blocks_submit == false`.\n"
+            "7. **Optional Compute (`allow_task_submission=true`)**: Confirm `evaluation` parameters "
+            "with the user (see `review_before_submission` prompt) before calling `submit_task`.\n\n"
+            "## Authoritative References\n"
+            "- Manuals: `pies://manual/en-US/system-modeling`, `pies://manual/en-US/data-preparation`, "
+            "`pies://manual/en-US/calculation-configuration` (or `zh-CN`)\n"
+            "- CSV formats: `pies://manual/en-US/device-data-csv`, `pies://manual/en-US/price-series-csv`\n"
+            "- Schemas: `pies://contracts/calculation-config-1.0.0.schema.json`, "
+            "`pies://contracts/finance-profile-1.0.0.schema.json`\n"
+        ),
+    },
+    "pies://guide/results": {
+        "name": "pIES Results & Financial Analysis Guide",
+        "description": (
+            "Low-budget result inspection order, financial_sections drill-down, and series pagination."
+        ),
+        "text": (
+            "# pIES Results & Financial Analysis Guide\n\n"
+            "## Low-Budget Reading Order\n"
+            "1. **Locate task**: `list_project_tasks(project_id)` -> inspect status/logs with "
+            "`get_task_detail(project_id, task_id)`.\n"
+            "2. **Read summary first**: Call `get_task_result(project_id, task_id)` with default "
+            "`detail='summary'` to inspect:\n"
+            "   - `evidence_status`, `solver_summary`, `metrics_summary`, `planning_solution`\n"
+            "   - `financial_summary` & `financial_absence` (check `available_financial_sections` "
+            "and IRR/payback status fields before interpreting numbers)\n"
+            "   - `evaluator_results`, `evaluation_reports_catalog`, `hourly_refs_summary`\n"
+            "   - Project-level `selection` (note: reflects the project's active selection, not "
+            "necessarily the queried `task_id`)\n"
+            "3. **Targeted drill-down**:\n"
+            "   - Financial breakdowns: `get_task_result(..., financial_sections=[...])` using exact "
+            "names from `available_financial_sections`.\n"
+            "   - Evaluator reports: `get_task_result(..., sections=['evaluation_reports'])`.\n"
+            "   - Frozen inputs: `get_task_inputs(project_id, task_id)`.\n"
+            "   - Step time series: `get_task_result_series(project_id, task_id, field=..., start=0, "
+            "limit=...)` using `series_ids` from `hourly_refs_summary`.\n"
+            "4. **Follow-up actions**:\n"
+            "   - Derive a new draft/version from solved sizing: `apply_task_result` (default token).\n"
+            "   - Mark adopted/reference scheme: `select_task_result` (requires `allow_task_submission`).\n\n"
+            "## Authoritative References\n"
+            "- Prompt: `analyze_task_results`\n"
+            "- Manuals: `pies://manual/en-US/results-and-exports` / `pies://manual/zh-CN/results-and-exports`\n"
+        ),
+    },
+    "pies://guide/extensions": {
+        "name": "pIES Extensions: Device Models & Algorithm Plugins",
+        "description": (
+            "Contract-first authoring workflow for self-contained device prototypes and "
+            "zero-SDK plugins."
+        ),
+        "text": (
+            "# pIES Extensions: Device Models & Algorithm Plugins\n\n"
+            "## 1. Self-Contained Device Prototype (`.device.yaml` / `.device.zip`)\n"
+            "1. Read `pies://contracts/device-model-1.0.0.schema.json` and "
+            "`pies://manual/en-US/device-model-yaml`.\n"
+            "2. Validate without side effects via `validate_device_model` until `valid == true`.\n"
+            "3. Import via `import_device_model`; inspect status via `get_local_artifact` and enable "
+            "via `install_local_artifact` (optional `set_artifact_preferences`).\n\n"
+            "## 2. Zero-SDK Process Algorithm Plugin\n"
+            "1. Read `pies://contracts/plugin-1.0.0.schema.json`, target stage output schema, and "
+            "`pies://manual/en-US/algorithm-plugin-package`.\n"
+            "2. Build a pure CLI process reading `PIES_WORK_IN` and writing `PIES_WORK_OUT`, with "
+            "offline `tests` and no `Dockerfile`/`.dockerignore`.\n"
+            "3. Validate statically via `validate_plugin_package` until `valid == true`.\n"
+            "4. Import via `import_plugin_package` (`openWorldHint: true` during controlled build), "
+            "inspect build/self-test diagnostics via `get_local_artifact`, and enable via "
+            "`install_local_artifact`.\n\n"
+            "## Governance Rules\n"
+            "- Inherits `local_upload_requires_approval` (non-admin imports stop at `pending` "
+            "when enabled).\n"
+            "- Single active version per ID: duplicate ready versions return `409`; `build_failed` "
+            "allows re-uploading the same version after fixing.\n\n"
+            "## Authoritative References\n"
+            "- Prompts: `author_device_model`, `author_algorithm_plugin`\n"
+            "- Manuals: `pies://manual/en-US/customization-center` / `pies://manual/zh-CN/customization-center`\n"
+        ),
+    },
+}
+
+
 def _list_resources() -> list[dict[str, Any]]:
     resources: list[dict[str, Any]] = [
         {
@@ -3897,6 +4259,15 @@ def _list_resources() -> list[dict[str, Any]]:
             "mimeType": "application/json",
         }
     ]
+    for uri, guide in _GUIDE_RESOURCES.items():
+        resources.append(
+            {
+                "uri": uri,
+                "name": guide["name"],
+                "description": guide["description"],
+                "mimeType": "text/markdown",
+            }
+        )
     for filename in list_contract_schemas():
         resources.append(
             {
@@ -3909,10 +4280,30 @@ def _list_resources() -> list[dict[str, Any]]:
     return resources
 
 
+def _list_resource_templates() -> list[dict[str, Any]]:
+    return [
+        {
+            "uriTemplate": "pies://manual/{locale}/{doc_id}",
+            "name": "pIES Bilingual Manual Document",
+            "description": (
+                "Read a pIES user or developer guide chapter by locale "
+                "('zh-CN' or 'en-US') and doc_id (discover doc_id via list_help_docs)."
+            ),
+            "mimeType": "text/markdown",
+        }
+    ]
+
+
 def _read_resource(uri: str) -> dict[str, Any]:
     if uri == "pies://semantics/platform":
         text = json.dumps(load_platform_semantics(), ensure_ascii=False, indent=2)
         return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]}
+    if uri in _GUIDE_RESOURCES:
+        return {
+            "contents": [
+                {"uri": uri, "mimeType": "text/markdown", "text": _GUIDE_RESOURCES[uri]["text"]}
+            ]
+        }
     if uri.startswith("pies://contracts/"):
         filename = uri[len("pies://contracts/") :]
         if filename not in set(list_contract_schemas()):
@@ -3982,20 +4373,19 @@ def _dispatch_rpc(
         return _jsonrpc_ok(req_id, {})
 
     if method == "tools/list":
-        return _jsonrpc_ok(
-            req_id,
-            {
-                "tools": [
-                    {
-                        "name": spec.name,
-                        "description": spec.description,
-                        "inputSchema": spec.input_schema,
-                        "annotations": dict(spec.annotations),
-                    }
-                    for spec in _TOOLS
-                ]
-            },
-        )
+        tools_payload: list[dict[str, Any]] = []
+        for spec in _TOOLS:
+            item: dict[str, Any] = {
+                "name": spec.name,
+                "description": spec.description,
+                "inputSchema": spec.input_schema,
+                "annotations": dict(spec.annotations),
+            }
+            output_schema = _TOOL_OUTPUT_SCHEMAS.get(spec.name)
+            if output_schema is not None:
+                item["outputSchema"] = output_schema
+            tools_payload.append(item)
+        return _jsonrpc_ok(req_id, {"tools": tools_payload})
 
     if method == "tools/call":
         tool_name = params.get("name")
@@ -4118,6 +4508,9 @@ def _dispatch_rpc(
 
     if method == "resources/list":
         return _jsonrpc_ok(req_id, {"resources": _list_resources()})
+
+    if method == "resources/templates/list":
+        return _jsonrpc_ok(req_id, {"resourceTemplates": _list_resource_templates()})
 
     if method == "resources/read":
         uri = params.get("uri")
