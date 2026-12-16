@@ -223,6 +223,9 @@ export default function ResultsPage() {
 
   // 导出
   const [exportLang, setExportLang] = useState<Locale>(locale)
+  useEffect(() => {
+    setExportLang(locale)
+  }, [locale])
   const [exportBusy, setExportBusy] = useState<'excel' | 'package' | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportOk, setExportOk] = useState(false)
@@ -774,7 +777,7 @@ export default function ResultsPage() {
               </Button>
               <Button
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 data-testid="result-select-reference"
                 loading={selectBusy === 'reference'}
                 disabled={selectBusy !== null}
