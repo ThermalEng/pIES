@@ -11,7 +11,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DragEvent as ReactDragEvent } from 'react'
+import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -829,8 +829,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     setIssues((prev) => prev.filter((i) => i.id !== id))
   }, [])
 
-  const runValidate = useCallback(async () => {
+  const runValidate = useCallback(async (event?: ReactMouseEvent<HTMLButtonElement>) => {
     if (validatingRef.current) return
+    if (event && event.detail > 1) return
     validatingRef.current = true
     setValidating(true)
     setValidateError(null)
@@ -1002,7 +1003,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             size="sm"
             icon={validating ? undefined : 'check'}
             loading={validating}
-            onClick={() => void runValidate()}
+            onClick={(event) => void runValidate(event)}
             disabled={validating || readBlocked}
           >
             {t('ies.modeling.graph_validate')}
