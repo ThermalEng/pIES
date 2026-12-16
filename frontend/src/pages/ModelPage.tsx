@@ -260,7 +260,8 @@ export default function ModelPage() {
 function ModelCanvas({ projectId }: { projectId: number }) {
   const { t, locale } = useI18n()
   const { project, setAutosave } = useWorkbench()
-  const { screenToFlowPosition, fitView } = useReactFlow()
+  const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow()
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null)
 
   // -- 1.9.0 设备原型目录（与草稿拓扑加载彻底解耦） --
   const [prototypes, setPrototypes] = useState<LocalArtifactDto[]>([])
@@ -294,18 +295,60 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const readBlocked = !graphReady || loading || loadError !== null
 
   const AUTO_FIT_OPTIONS = useMemo(() => ({ padding: 0.14, maxZoom: 1 }) as const, [])
+  const initialFittedRef = useRef(false)
   const previousDeviceCount = useRef(0)
+  useEffect(() => {
+    initialFittedRef.current = false
+  }, [projectId])
   useEffect(() => {
     const previous = previousDeviceCount.current
     const current = devices.length
-    if (previous > 0 && current > previous) {
-      void fitView({ ...AUTO_FIT_OPTIONS, duration: 0 })
+    if (current > 0 && (!initialFittedRef.current || (previous > 0 && current > previous))) {
+      initialFittedRef.current = true
+      const raf = window.requestAnimationFrame(() => {
+        void fitView({ ...AUTO_FIT_OPTIONS, duration: 0 })
+      })
+      previousDeviceCount.current = current
+      return () => window.cancelAnimationFrame(raf)
     }
     previousDeviceCount.current = current
+    return undefined
   }, [devices.length, fitView, AUTO_FIT_OPTIONS])
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!selectedDeviceId) return undefined
+    const raf = window.requestAnimationFrame(() => {
+      const wrap = canvasWrapRef.current
+      if (!wrap) return
+      const nodeEl = Array.from(wrap.querySelectorAll<HTMLElement>('.react-flow__node')).find(
+        (el) => el.getAttribute('data-id') === selectedDeviceId,
+      )
+      if (!nodeEl) return
+      const wrapRect = wrap.getBoundingClientRect()
+      const nodeRect = nodeEl.getBoundingClientRect()
+      const sideEl = wrap.parentElement?.querySelector<HTMLElement>('.mp-side-stack') ?? null
+      const sideRect = sideEl ? sideEl.getBoundingClientRect() : null
+      const visibleRight =
+        sideRect && sideRect.width > 0 && sideRect.left < wrapRect.right
+          ? sideRect.left
+          : wrapRect.right
+      const pad = 24
+      let dx = 0
+      if (nodeRect.right > visibleRight - pad) {
+        dx = -(nodeRect.right - (visibleRight - pad))
+      } else if (nodeRect.left < wrapRect.left + pad) {
+        dx = wrapRect.left + pad - nodeRect.left
+      }
+      if (Math.abs(dx) > 4) {
+        const vp = getViewport()
+        void setViewport({ x: vp.x + dx, y: vp.y, zoom: vp.zoom }, { duration: 200 })
+      }
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [selectedDeviceId, getViewport, setViewport])
 
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [lastError, setLastError] = useState<string | null>(null)
@@ -317,6 +360,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const [unboundNotices, setUnboundNotices] = useState<UnboundSeedNoticeDto[]>([])
   const [validateResult, setValidateResult] = useState<Diagnostic[] | null>(null)
   const [validating, setValidating] = useState(false)
+  const validatingRef = useRef(false)
   const [validateError, setValidateError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const [saveLibDevice, setSaveLibDevice] = useState<LocalDevice | null>(null)
@@ -786,6 +830,8 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   }, [])
 
   const runValidate = useCallback(async () => {
+    if (validatingRef.current) return
+    validatingRef.current = true
     setValidating(true)
     setValidateError(null)
     try {
@@ -795,6 +841,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       setValidateError(errorMessage(err))
       setValidateResult([])
     } finally {
+      validatingRef.current = false
       setValidating(false)
     }
   }, [projectId])
@@ -1023,7 +1070,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             onTogglePin={(item) => void handleTogglePreference(item, { pinned: !item.pinned })}
           />
 
-          <div className="mp-canvas-wrap" onDragOver={handleDragOver} onDrop={handleDrop}>
+          <div className="mp-canvas-wrap" ref={canvasWrapRef} onDragOver={handleDragOver} onDrop={handleDrop}>
             <div className={`mp-canvas ${hasDevices ? 'mp-canvas--has-devices' : ''}`}>
               <ReactFlow
                 nodes={nodes}
@@ -1470,14 +1517,16 @@ function PrototypeLibraryDrawer({
               <div className="ies-flex" style={{ gap: '6px', flexShrink: 0 }}>
                 <Button
                   size="sm"
-                  variant={item.pinned ? 'primary' : 'secondary'}
+                  variant="secondary"
+                  aria-pressed={item.pinned}
                   onClick={() => onTogglePreference(item, { pinned: !item.pinned })}
                 >
                   {item.pinned ? `★ ${lt('panel.unpin_toggle')}` : `☆ ${lt('panel.pin_toggle')}`}
                 </Button>
                 <Button
                   size="sm"
-                  variant={item.in_palette ? 'primary' : 'secondary'}
+                  variant="secondary"
+                  aria-pressed={item.in_palette}
                   onClick={() => onTogglePreference(item, { in_palette: !item.in_palette })}
                 >
                   {item.in_palette ? lt('panel.in_palette_off') : lt('panel.in_palette_on')}
