@@ -311,7 +311,7 @@ export default function ProjectsPage() {
     <div className="ies-content--wide">
       <div className="ies-page-header">
         <h1 className="ies-page-title">{t('ies.nav.projects')}</h1>
-        <div className="ies-flex">
+        <div className="ies-flex ies-flex--wrap">
           <Button variant="primary" icon="plus" onClick={() => setCreateOpen(true)}>
             {t('ies.project.new')}
           </Button>

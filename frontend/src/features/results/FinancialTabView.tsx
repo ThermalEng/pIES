@@ -143,8 +143,8 @@ export function FinancialTabView({
                       </tr>
                     </thead>
                     <tbody>
-                      {evalRows.map((r) => (
-                        <tr key={r.year}>
+                      {evalRows.map((r, idx) => (
+                        <tr key={`${r.year ?? idx}-${idx}`}>
                           <td className="ies-mono">CF[t={r.year}]</td>
                           <td title={String(r.net ?? '')}>{formatSealedDecimal(r.net, 2)}</td>
                           <td title={String(r.discounted ?? '')}>{formatSealedDecimal(r.discounted, 2)}</td>
@@ -198,7 +198,7 @@ export function FinancialTabView({
                     </thead>
                     <tbody>
                       {annualOperation.map((a, idx) => (
-                        <tr key={a.financial_year}>
+                        <tr key={`${a.financial_year ?? idx}-${idx}`}>
                           <td>{t('ies.result.fin_year_row', { j: idx + 1, year: a.financial_year })}</td>
                           <td title={String(a.energy_net ?? '')}>{formatSealedDecimal(a.energy_net, 2)}</td>
                           <td title={String(a.variable_om ?? '')}>{formatSealedDecimal(a.variable_om, 2)}</td>

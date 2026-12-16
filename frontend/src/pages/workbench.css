@@ -736,8 +736,17 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--ies-space-2);
   margin-left: auto;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .ies-result-bar__actions {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
 }
 
 .ies-result-bar__select {

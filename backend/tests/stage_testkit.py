@@ -58,6 +58,7 @@ OFFICIAL_NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
 OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.3.1"
 OFFICIAL_SOLVER_REF = "ies.solver.highs@1.16.1"
 OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.2.0"
+_OFFICIAL_STAGE_REFS = (OFFICIAL_GENERATOR_REF, OFFICIAL_SOLVER_REF, OFFICIAL_EVALUATOR_FINANCE_REF)
 
 _OFFICIAL_SUITE_CACHE: dict[str, Path] | None = None
 _OFFICIAL_SUITE_TMPDIR: Path | None = None
@@ -88,8 +89,16 @@ def _find_repo_root() -> Path | None:
     return None
 
 
+def _find_official_suite_dir() -> Path | None:
+    candidates = []
+    if env_suite := os.environ.get("PIES_OFFICIAL_SUITE_DIR"):
+        candidates.append(Path(env_suite))
+    candidates.append(Path("/app/official-suite"))
+    return next((d for d in candidates if (d / "manifest.json").is_file()), None)
+
+
 def get_unpacked_official_plugins() -> dict[str, Path]:
-    """Return `{ref: unpacked_plugin_dir}` for the 4 official stage plugins."""
+    """Return `{ref: unpacked_plugin_dir}` for the official stage plugins."""
     global _OFFICIAL_SUITE_CACHE, _OFFICIAL_SUITE_TMPDIR
     with _OFFICIAL_LOCK:
         if _OFFICIAL_SUITE_CACHE is not None:
@@ -102,65 +111,34 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
         # When PIES_REPO_ROOT is explicitly mounted, assemble directly from live market sources
         # so edits in the working tree are always tested without stale baked zips.
         repo_root = _find_repo_root()
-        if os.environ.get("PIES_REPO_ROOT") and repo_root is not None:
-            mkt_str = str(repo_root / "market")
+        prefer_source = bool(os.environ.get("PIES_REPO_ROOT")) and repo_root is not None
+        suite_dir = None if prefer_source else _find_official_suite_dir()
+        if suite_dir is not None:
+            manifest = json.loads((suite_dir / "manifest.json").read_text(encoding="utf-8"))
+            for item in manifest["artifacts"]:
+                if item["kind"] == "device_model":
+                    continue
+                ref = f"{item['id']}@{item['version']}"
+                dest = tmp_root / f"{item['id']}-{item['version']}"
+                dest.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(suite_dir / item["file"], "r") as zf:
+                    zf.extractall(dest)
+                unpacked[ref] = dest
+        elif repo_root is not None:
+            market_root = repo_root / "market"
+            mkt_str = str(market_root)
             if mkt_str not in sys.path:
                 sys.path.insert(0, mkt_str)
             from pies_market.official_suite import assemble_official_plugin
 
-            ies_root = repo_root / "market" / "artifacts" / "ies"
-            art_map = {
-                OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.3.1",
-                OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
-                OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.2.0",
-            }
-            for ref, art_dir in art_map.items():
-                dest = tmp_root / ref.replace("@", "-")
-                assemble_official_plugin(art_dir, dest, market_root=repo_root / "market")
+            ies_root = market_root / "artifacts" / "ies"
+            for ref in _OFFICIAL_STAGE_REFS:
+                plugin_id, version = ref.split("@")
+                dest = tmp_root / f"{plugin_id}-{version}"
+                assemble_official_plugin(ies_root / plugin_id / version, dest, market_root=market_root)
                 unpacked[ref] = dest
         else:
-            # Prefer baked offline /app/official-suite zips when present
-            suite_dir_candidates = []
-            env_suite = os.environ.get("PIES_OFFICIAL_SUITE_DIR")
-            if env_suite:
-                suite_dir_candidates.append(Path(env_suite))
-            suite_dir_candidates.append(Path("/app/official-suite"))
-
-            suite_dir = next(
-                (d for d in suite_dir_candidates if (d / "manifest.json").is_file()),
-                None,
-            )
-            if suite_dir is not None:
-                manifest = json.loads((suite_dir / "manifest.json").read_text(encoding="utf-8"))
-                for item in manifest["artifacts"]:
-                    if item["kind"] == "device_model":
-                        continue
-                    ref = f"{item['id']}@{item['version']}"
-                    dest = tmp_root / f"{item['id']}-{item['version']}"
-                    dest.mkdir(parents=True, exist_ok=True)
-                    with zipfile.ZipFile(suite_dir / item["file"], "r") as zf:
-                        zf.extractall(dest)
-                    unpacked[ref] = dest
-            else:
-                if repo_root is None:
-                    raise RuntimeError(
-                        "Official suite not found at /app/official-suite or market/artifacts/ies"
-                    )
-                mkt_str = str(repo_root / "market")
-                if mkt_str not in sys.path:
-                    sys.path.insert(0, mkt_str)
-                from pies_market.official_suite import assemble_official_plugin
-
-                ies_root = repo_root / "market" / "artifacts" / "ies"
-                art_map = {
-                    OFFICIAL_GENERATOR_REF: ies_root / "ies.generator.highs_milp/1.2.0",
-                    OFFICIAL_SOLVER_REF: ies_root / "ies.solver.highs/1.16.1",
-                    OFFICIAL_EVALUATOR_FINANCE_REF: ies_root / "ies.evaluator.finance/1.1.0",
-                }
-                for ref, art_dir in art_map.items():
-                    dest = tmp_root / ref.replace("@", "-")
-                    assemble_official_plugin(art_dir, dest, market_root=repo_root / "market")
-                    unpacked[ref] = dest
+            raise RuntimeError("Official suite not found at /app/official-suite or market/artifacts/ies")
 
         _OFFICIAL_SUITE_CACHE = unpacked
         return dict(unpacked)
@@ -196,11 +174,7 @@ def _build_stage_spec_from_manifest(manifest: Mapping[str, Any]) -> StagePluginS
 def get_official_stage_specs() -> dict[str, StagePluginSpec]:
     return {
         ref: _build_stage_spec_from_manifest(_load_official_manifest(ref))
-        for ref in (
-            OFFICIAL_GENERATOR_REF,
-            OFFICIAL_SOLVER_REF,
-            OFFICIAL_EVALUATOR_FINANCE_REF,
-        )
+        for ref in _OFFICIAL_STAGE_REFS
     }
 
 
@@ -260,7 +234,7 @@ def seed_official_stage_plugins(
     *,
     image_prefix: str = "pies-plugin",
 ) -> dict[str, Any]:
-    """Register the 4 official stage plugins into `local_artifacts` as approved+ready and enable them.
+    """Register the official stage plugins into `local_artifacts` as approved+ready and enable them.
 
     Idempotent: safe to call multiple times in fixtures after creating users.
     """
@@ -273,11 +247,7 @@ def seed_official_stage_plugins(
     uploader_id = target_users[0].id if target_users else 1
 
     artifacts: dict[str, Any] = {}
-    for ref in (
-        OFFICIAL_GENERATOR_REF,
-        OFFICIAL_SOLVER_REF,
-        OFFICIAL_EVALUATOR_FINANCE_REF,
-    ):
+    for ref in _OFFICIAL_STAGE_REFS:
         manifest = _load_official_manifest(ref)
         kind = str(manifest["kind"])
         stable_id = str(manifest["plugin_id"])

@@ -81,6 +81,7 @@
 }
 
 .mp-body {
+  position: relative;
   flex: 1;
   display: flex;
   gap: var(--ies-space-3);
@@ -100,6 +101,7 @@
 }
 
 .mp-palette__head {
+  flex: none;
   padding: var(--ies-space-3);
   border-bottom: 1px solid var(--ies-color-border);
 }
@@ -125,6 +127,7 @@
 
 .mp-palette__list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: var(--ies-space-2) var(--ies-space-2) var(--ies-space-5);
   display: flex;
@@ -922,6 +925,10 @@
 }
 
 .mp-palette__foot {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  background: var(--ies-color-surface);
   padding: var(--ies-space-2);
   border-top: 1px solid var(--ies-color-border);
 }
@@ -938,6 +945,7 @@
   gap: var(--ies-space-2);
   max-height: 55vh;
   overflow-y: auto;
+  padding: 0 2px var(--ies-space-3) 0;
 }
 
 .mp-drawer-item {

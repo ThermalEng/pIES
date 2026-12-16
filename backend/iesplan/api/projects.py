@@ -43,9 +43,10 @@ router = APIRouter(prefix="/api/projects", tags=["projects"])
 class ProjectCreateRequest(BaseModel):
     """创建项目请求体。
 
-    项目计算基线(0.6.5 事项 1)为创建时必填三字段, 缺失或非法一律 422:
+    项目计算基线为创建时必填四字段, 缺失或非法一律 422:
     - baseline_resolution: '15min' | '30min' | '1h'(全项目统一计算分辨率);
     - baseline_start_year: 运行起始年(公历整数年);
+    - baseline_operation_years: 投产后运营年限(正整数年);
     - baseline_scenario_mode: 当前仅 'single'。
     基线创建后不可修改(无任何更新入口); 新项目创建必须显式提供。
     """

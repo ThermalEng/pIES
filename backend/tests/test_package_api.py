@@ -347,6 +347,15 @@ def test_owner_can_export_excel_bilingual_and_fixed_reference(
     vid = _create_version(client, owner, pid)
     dvid = _seed_dataset_version(db, pid, tag="xls")
     ep_id = _seed_evidence(db, pid, vid, dvid, owner.id)
+    invalid = client.post(
+        f"/api/projects/{pid}/exports/excel",
+        json={"evidence_package_id": ep_id, "locale": "en-US"},
+        headers=_h(client, owner),
+    )
+    assert invalid.status_code == 422, invalid.text
+    errors = invalid.json()["error"]["params"]["errors"]
+    assert any(e["loc"] == "body.locale" and e["type"] == "extra_forbidden" for e in errors)
+
     resp = client.post(
         f"/api/projects/{pid}/exports/excel",
         json={"evidence_package_id": ep_id, "lang": "zh"},
