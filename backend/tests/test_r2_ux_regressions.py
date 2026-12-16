@@ -320,19 +320,19 @@ def test_validate_project_catches_planning_unit_word_collision(env):
             {
                 "name": "grid",
                 "device_type": "ies.device.grid_connection",
-                "kind": "existing",
+                "asset_origin": "existing",
                 "params": {"max_import": 1000.0},
             },
             {
                 "name": "hp",
                 "device_type": "ies.device.heat_pump",
-                "kind": "new",
+                "asset_origin": "new",
                 "params": {"rated_heat_capacity": 100.0, "cop": 3.5},
             },
             {
                 "name": "hload",
                 "device_type": "ies.device.heat_load",
-                "kind": "existing",
+                "asset_origin": "existing",
                 "params": {"demand": 50.0},
             },
         ],

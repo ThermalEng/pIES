@@ -235,7 +235,7 @@ def test_compute_submission_uses_unified_assembly_gate(
                     "payload": {
                         "name": "未知设备",
                         "device_type": "ies.device.not_registered",
-                        "kind": "existing",
+                        "asset_origin": "existing",
                     },
                 }
             ],
