@@ -20,11 +20,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from stage_testkit import seed_official_stage_plugins
+from task_testkit import seed_queued_task
 from test_config_revisions import PROFILE_PAYLOAD
 
 from iesplan import audit as audit_domain
 from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
+from iesplan.api import mcp
 from iesplan.api.deps import get_request_db
 from iesplan.application import packages as packages_app
 from iesplan.application import projects as projects_app
@@ -33,6 +35,8 @@ from iesplan.application.datasets.lifecycle import _normalize_upload_provenance
 from iesplan.application.packages.transfers import export_excel
 from iesplan.application.tasks.submissions import _evaluation_identity
 from iesplan.config import settings
+from iesplan.core.errors import AppError, error_envelope
+from iesplan.core.schemas import load_diagnostic_messages
 from iesplan.db import Base
 from iesplan.main import create_app
 from iesplan.package import ImportValidationError
@@ -608,6 +612,22 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
     )
     assert res_bad["isError"] is True
     assert err_bad["error"]["message_key"] == "ies.error.invalid_base64"
+    assert err_bad["error"]["message"] == "Invalid base64 payload"
+    assert err_bad["error"]["fix_hint"] == ""
+
+    # 合法传输但 CSV 业务校验失败，内层 DataValidationError 也需保留并渲染。
+    res, error = _mcp_call(client, token, "upload_dataset_version", {
+        "project_id": proj["project"]["id"], "dataset_id": ds["dataset"]["id"],
+        "resolution": "1h", "csv_text": _price_csv_24h().replace("0,-0.15", "0,bad"),
+    })
+    assert res["isError"] and set(error) == {"error"}
+    inner = error["error"]
+    assert inner["code"] == "DATA-VAL-001" and inner["message"].strip()
+    diagnostics = inner["params"]["diagnostics"]
+    assert inner["params"]["count"] == len(diagnostics) > 0
+    invalid = next(d for d in diagnostics if d["code"] == "PRICE-CSV-008")
+    assert invalid["message"] == "Price CSV value must be a finite decimal number"
+    assert isinstance(invalid["fix_hint"], str)
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +649,8 @@ def test_mcp_s2_blank_project_modeling_and_validation_closure(
     res, val = _mcp_call(client, default_tok, "validate_project", {"project_id": pid})
     assert res["isError"] is False, val
     assert val["stored"] is False
+    for diagnostic in val["report"]["diagnostics"]:
+        assert diagnostic["message"].strip() and isinstance(diagnostic["fix_hint"], str)
     blocking = [
         d
         for d in val["report"]["diagnostics"]
@@ -1650,9 +1672,10 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
     other_pid = other_body["project"]["id"]
 
     # 管理员签发 1 个 MCP 凭证完成项目闭环
+    admin_headers = login_headers(client, admin)
     _, admin_tok = _issue_mcp_token(
         client,
-        login_headers(client, admin),
+        admin_headers,
         name="admin-single-mcp",
         allow_task_submission=True,
     )
@@ -1696,6 +1719,27 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
     admin_pid = cp_body["project"]["id"]
     assert cp_body["project"]["owner_id"] == admin.id
     assert cp_body["my_role"] == "owner"
+
+    # 同一个管理员通过 REST 可审计，MCP 只读公开字段并保留日志正文。
+    task = seed_queued_task(db, admin_pid, admin.id, "admin-failed")
+    tasks_domain.set_task_status(db, task.id, "failed")
+    context = {"stage": "solver", "exit_code": 1, "private_path": "/private/local"}
+    tasks_domain.append_diagnostic(
+        db, task_id=task.id, level="error", code="TASK-SOLVE-002",
+        message="Solver stopped", stack_trace="private trace", context=context,
+    )
+    db.commit()
+    audit = client.get(f"/api/projects/{admin_pid}/tasks/{task.id}", headers=admin_headers)
+    assert audit.status_code == 200, audit.text
+    original = audit.json()["task"]["diagnostics"][0]
+    assert original["stack_trace"] == "private trace" and original["context"] == context
+    res, details = _mcp_call(client, admin_tok, "get_task_detail",
+                             {"project_id": admin_pid, "task_id": task.id})
+    assert not res["isError"] and details["task"]["status"] == "failed"
+    assert details["task"]["diagnostics"] == [
+        {**original, "stack_trace": None, "context": {"stage": "solver", "exit_code": 1}}
+    ]
+    assert res["structuredContent"] == details
 
     res_lp, lp_body = _mcp_call(client, admin_tok, "list_projects", {}, req_id=203)
     assert res_lp["isError"] is False, lp_body
@@ -1843,6 +1887,136 @@ def test_mcp_selector_and_configuration_protocol_errors(client, mcp_project):
         assert res["isError"] and body["error"]["code"] == "RES-MISS-003", body
 
 
+def test_enrich_error_preserves_rest_envelope_and_literal_json():
+    raw = error_envelope(code="PROJ-FIN-001", message_key="ies.diag.param.invalid",
+                         params={"detail": "Missing profile id"}, location={"field": "profile_ref.id"},
+                         fix_hint_key="ies.fix.proj.finance_profile_ref", ref_ids=["project"])
+    rendered = mcp._enrich_error_envelope(raw)
+    assert set(raw) == set(rendered) == {"error"}
+    assert set(raw["error"]) == {
+        "code", "message_key", "severity", "blocking", "params", "location", "fix_hint_key", "ref_ids",
+    }
+    hint = load_diagnostic_messages()["fix_hints"]["ies.fix.proj.finance_profile_ref"]["agent"]
+    assert '{"id": "<profile_id>"}' in hint
+    assert rendered["error"] == {**raw["error"], "message": "Missing profile id", "fix_hint": hint}
+
+
+def test_mcp_interpolation_and_missing_parameters():
+    key = "ies.diag.data.ts_dup"
+    assert mcp._render_diagnostic_message(key, {"series_name": "Load", "count": 3}) == (
+        "Time series Load has 3 duplicate timestamps."
+    )
+    assert mcp._render_diagnostic_message(key, {"detail": "Duplicate steps"}) == "Duplicate steps"
+    assert mcp._render_diagnostic_message(key, {}, "DATA-TS-001") == "DATA-TS-001"
+    assert mcp._render_fix_hint("ies.fix.data.ts_dup", {}) == (
+        load_diagnostic_messages()["fix_hints"]["ies.fix.data.ts_dup"]["en-US"]
+    )
+    assert mcp._render_fix_hint(None, {}) == ""
+
+
+def test_mcp_error_does_not_fall_back_to_exception_text(client, mcp_project, monkeypatch):
+    token, pid = mcp_project
+    for exc in (AppError("private exception", code="SYS-CFG-001"), RuntimeError("private exception")):
+        def fail(*args, error=exc, **kwargs):
+            raise error
+
+        monkeypatch.setattr(mcp.validations_app, "preview_validation_case", fail)
+        result, body = _mcp_call(client, token, "validate_project", {"project_id": pid})
+        assert result["isError"] and "private exception" not in json.dumps(result)
+        error = body["error"]
+        assert error["message"].strip() and error["fix_hint"] == ""
+        if isinstance(exc, RuntimeError):
+            assert (error["code"], error["message_key"], error["message"]) == (
+                "API-500-001", "ies.error.internal", "Internal server error",
+            )
+
+
+def test_mcp_and_rest_draft_error_contract(client, db):
+    user = make_user(db, "shared_errors")
+    headers = login_headers(client, user)
+    _, token = _issue_mcp_token(client, headers, name="errors")
+    project = projects_app.create_project(
+        db, user, name="Error contract", baseline_resolution="1h", baseline_start_year=2026,
+        baseline_operation_years=1, baseline_scenario_mode="single",
+    )
+    commands = [{"type": "model.rename_device", "unit": "model", "payload": {"name": "pv"}}]
+    rest = client.put(f"/api/projects/{project.id}/draft", json={"commands": commands}, headers=headers)
+    assert rest.status_code == 400, rest.text
+    raw = rest.json()["error"]
+    assert set(raw) == {
+        "code", "message_key", "severity", "blocking", "params", "location", "fix_hint_key", "ref_ids",
+    }
+    assert raw["location"]["field"] == "commands[0].payload.new_name"
+    assert raw["params"]["missing"] == ["new_name"]
+    assert isinstance(raw["params"]["detail"], str) and "new_name" in raw["params"]["detail"]
+    assert raw["message_key"] == "ies.diag.proj.cmd_payload"
+    assert raw["fix_hint_key"] == "ies.fix.proj.cmd_payload"
+    result, body = _mcp_call(client, token, "update_project_draft",
+                             {"project_id": project.id, "commands": commands})
+    assert result["isError"] and set(body) == {"error"}
+    public = body["error"]
+    assert public == {**raw, "message": public["message"], "fix_hint": public["fix_hint"]}
+    assert raw["params"]["detail"] in public["message"]
+    assert "get_draft_command_schema" in public["fix_hint"]
+
+
+def test_mcp_upload_warning_is_consistent_across_quality_reports(client, mcp_project):
+    token, pid = mcp_project
+    _, created = _mcp_call(client, token, "create_dataset", {"project_id": pid, "name": "Load BOM"})
+    result, body = _mcp_call(client, token, "upload_dataset_version", {
+        "project_id": pid, "dataset_id": created["dataset"]["id"],
+        "resolution": "1h", "csv_text": "\ufeff" + _device_csv_24h(),
+    })
+    assert not result["isError"] and result["structuredContent"] == body
+    warning, = body["diagnostics"]
+    assert warning["code"] == "DATA-DIAL-001" and warning["blocking"] is False
+    assert "BOM" in warning["params"]["detail"]
+    assert warning["message"].strip() and isinstance(warning["fix_hint"], str)
+    assert body["quality_report"]["diagnostics"] == [warning]
+    assert body["dataset_version"]["quality_report"]["diagnostics"] == [warning]
+
+
+def test_mcp_profile_ref_detail(client, mcp_project):
+    token, pid = mcp_project
+    result, body = _mcp_call(client, token, "set_project_finance_profile",
+                             {"project_id": pid, "profile_ref": {"id": " "}})
+    assert result["isError"]
+    error = body["error"]
+    assert error["location"]["field"] == "profile_ref.id"
+    assert error["message"] == error["params"]["detail"] and "profile_ref.id" in error["message"]
+    assert error["fix_hint_key"] == "ies.fix.proj.finance_profile_ref"
+    assert "list_finance_profiles" in error["fix_hint"]
+
+
+def test_mcp_blank_project_name_has_correction_hint(client, mcp_project):
+    token, _ = mcp_project
+    result, body = _mcp_call(client, token, "create_project", {
+        "name": " ", "baseline_resolution": "1h", "baseline_start_year": 2026,
+        "baseline_operation_years": 1, "baseline_scenario_mode": "single",
+    })
+    assert result["isError"]
+    error = body["error"]
+    assert error["location"]["field"] == "name" and "name" in error["params"]["detail"]
+    assert error["fix_hint_key"] and error["fix_hint"].strip()
+
+
+@pytest.mark.parametrize("command,payload,field", [
+    ("model.rename_device", {"name": "pv", "new_name": " "}, "new_name"),
+    ("model.duplicate_device", {"source_name": "pv", "name": " "}, "name"),
+    ("model.clone_prototype", {"name": "pv", "artifact_id": False}, "artifact_id"),
+    ("model.upsert_device", {"name": "pv", "properties": {"power": 1}}, "properties.power"),
+    ("assembly.set_system_equations", {"system_equations": {}, "outputs": []}, "outputs"),
+])
+def test_mcp_invalid_draft_field(client, mcp_project, command, payload, field):
+    token, pid = mcp_project
+    cmd = {"unit": command.split(".")[0], "type": command, "payload": payload}
+    res, body = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]})
+    assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
+    error = body["error"]
+    assert error["location"]["field"] == f"commands[0].payload.{field}"
+    assert error["params"]["detail"] in error["message"] and error["fix_hint"]
+
+
 def test_mcp_draft_error_channels(client, mcp_project):
     token, pid = mcp_project
     for unit, command, payload, error in (
@@ -1868,6 +2042,19 @@ def test_mcp_draft_error_channels(client, mcp_project):
     assert data["draft"]["revision"] == 1 and data["draft"]["device_count"] == 0
 
 
+def test_clone_rejects_float_artifact_id_before_copy(client, mcp_project):
+    token, pid = mcp_project
+    _, catalog = _mcp_call(client, token, "list_enabled_devices")
+    artifact_id = next(d["id"] for d in catalog["devices"] if d["stable_id"] == "ies.device.battery")
+    cmd = {"unit": "model", "type": "model.clone_prototype",
+           "payload": {"name": "battery", "artifact_id": float(artifact_id)}}
+    result, data = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]})
+    assert result["isError"] and data["error"]["code"] == "PROJ-CMD-005", data
+    assert data["error"]["location"]["field"] == "commands[0].payload.artifact_id"
+    _, project = _mcp_call(client, token, "get_project", {"project_id": pid})
+    assert project["draft"]["device_count"] == 0 and project["draft"]["revision"] == 1
+
+
 @pytest.mark.parametrize("null_key", ["artifact_id", "prototype_id"])
 def test_mcp_clone_xor_rejects_explicit_null_second_selector(client, mcp_project, null_key):
     token, pid = mcp_project
@@ -1878,7 +2065,9 @@ def test_mcp_clone_xor_rejects_explicit_null_second_selector(client, mcp_project
     cmd = {"unit": "model", "type": "model.clone_prototype", "payload": payload}
     res, body = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]})
     assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
-    assert body["error"]["location"]["field"] == "commands[0]"
+    # 两个选择器并传违反 payload 的 XOR，错误属于这一对选择器。
+    assert body["error"]["location"]["field"] == "commands[0].payload"
+    assert body["error"]["params"]["detail"]
     _, project = _mcp_call(client, token, "get_project", {"project_id": pid})
     assert project["draft"]["device_count"] == 0
     assert project["draft"]["revision"] == 1
@@ -1931,7 +2120,9 @@ def test_mcp_closed_payload_rejects_unknown_keys(client, mcp_project, command, p
         client, token, "update_project_draft", {"project_id": pid, "commands": [first, cmd]}
     )
     assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
-    assert body["error"]["location"]["field"] == "commands[1]"
+    assert body["error"]["location"]["field"] == "commands[1].payload.unexpected"
+    assert body["error"]["params"]["extra"] == ["unexpected"]
+    assert "unexpected" in body["error"]["params"]["detail"]
     _, after = _mcp_call(client, token, "get_project", {"project_id": pid, "detail": "full"})
     assert after["draft"] == before["draft"]
 

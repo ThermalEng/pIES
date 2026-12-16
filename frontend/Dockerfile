@@ -5,6 +5,8 @@ WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm install
 COPY frontend/ ./
+# contracts/diagnostics/ 在仓库根(构建上下文), 前端 i18n 与 MCP 共用单源诊断文案目录(1.11.0-S2)
+COPY contracts/diagnostics/ /contracts/diagnostics/
 # manual/ 在仓库根(构建上下文), 帮助中心 manifest 生成器消费(FE-DOC-01)
 COPY manual/ /manual/
 # skills/ 在仓库根(构建上下文), 官方 MCP 协同方法论 Skill 包生成器消费(1.5.0-S3)

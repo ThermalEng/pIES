@@ -16,6 +16,7 @@
  *     node /tmp/error-envelope.mjs'
  */
 
+import catalog from '../../contracts/diagnostics/messages-1.0.0.json'
 import { validateModel } from '../src/features/modeling/index.ts'
 import { retryTask } from '../src/features/tasks/index.ts'
 import { errorMessage, translate } from '../src/i18n/index.ts'
@@ -25,6 +26,13 @@ let failures = 0
 function check(name, cond, detail = '') {
   if (!cond) failures++
   console.log(`[${cond ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}`)
+}
+
+// 主字典逐项消费共享双语文案，不能把 agent 提示展示给页面用户。
+for (const [locale, source] of [['zh', 'zh-CN'], ['en', 'en-US']]) {
+  const entries = Object.entries({ ...catalog.messages, ...catalog.fix_hints })
+  const mismatches = entries.filter(([key, entry]) => translate(key, null, locale) !== entry[source])
+  check(`${locale} 共享诊断与修复提示`, !mismatches.length, mismatches.map(([key]) => key).join(', '))
 }
 
 function envelope() {
