@@ -180,8 +180,34 @@ test.describe('R8: Excel 导出语言', () => {
     await createSession(page, userName, password)
 
     // 结果页: 默认中文导出(位于结果页顶部摘要操作栏)。
+    await page.setViewportSize({ width: 1024, height: 768 })
     await page.goto(`/projects/${pid}/results`)
     await expect(page.getByRole('button', { name: /导出 Excel/i }).first()).toBeEnabled({ timeout: 60_000 })
+    const reference = page.getByRole('button', { name: '设为参考' })
+    await expect(reference).toHaveClass(/\bies-btn--secondary\b/)
+    const reportLanguage = page.locator('#export-lang')
+    await expect(reportLanguage).toHaveValue('zh')
+    await page.getByRole('button', { name: '语言', exact: true }).click()
+    await expect(reportLanguage).toHaveValue('en')
+    const exportCenter = page.getByRole('link', { name: 'Export center' })
+    await expect(exportCenter).toBeInViewport({ ratio: 1 })
+    const actions = (await page.locator('.ies-result-bar__actions').boundingBox())!
+    const link = (await exportCenter.boundingBox())!
+    expect(link.x + link.width).toBeCloseTo(actions.x + actions.width, 1)
+    await page.getByRole('button', { name: 'Language', exact: true }).click()
+    await expect(reportLanguage).toHaveValue('zh')
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const title = page.getByRole('heading', { name: '结果分析', exact: true })
+    await expect(title).toBeVisible()
+    const heading = (await title.boundingBox())!
+    expect(heading.y + heading.height).toBeLessThanOrEqual((await reportLanguage.boundingBox())!.y)
+    expect(await title.evaluate(el => {
+      const text = document.createRange()
+      text.selectNodeContents(el)
+      return text.getClientRects().length
+    })).toBe(1)
+    await page.setViewportSize({ width: 1024, height: 768 })
     const posts = watchExcelPosts(page)
     const zhBuf = await exportAndRead(page, /导出 Excel/i)
     expect(posts.length).toBe(1)
@@ -193,7 +219,7 @@ test.describe('R8: Excel 导出语言', () => {
     expect(zhText).not.toContain(EN_LANG_LINE)
 
     // 结果页: 切换英文导出, 同一证据来源。
-    await page.locator('#export-lang').selectOption('en')
+    await reportLanguage.selectOption('en')
     const enBuf = await exportAndRead(page, /导出 Excel/i)
     expect(posts.length).toBe(2)
     expect(posts[1]?.lang).toBe('en')

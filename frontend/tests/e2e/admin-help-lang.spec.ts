@@ -382,6 +382,24 @@ test.describe('场景 11: 视口与键盘', () => {
 
     // 登录后项目列表在移动视口可见(顶部导航可点击)
     await expect(page.getByRole('navigation').first()).toBeVisible()
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    await page.getByRole('button', { name: '语言', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Import project package' })).toBeInViewport({ ratio: 1 })
+    expect(await overflow()).toBe(0)
+    await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await expect(page.getByTestId('mcp-skill-download')).toBeVisible()
+    expect(await overflow()).toBe(0)
+    const passwords = page.locator('.ies-settings-grid input[type="password"]')
+    await expect(passwords).toHaveCount(3)
+    for (const field of await passwords.all()) {
+      await field.scrollIntoViewIfNeeded()
+      await expect(field).toBeInViewport({ ratio: 1 })
+    }
+    const name = (await page.getByLabel(/Credential name/i).boundingBox())!
+    const expiry = (await page.getByLabel(/Expiration/i).boundingBox())!
+    expect(expiry.y).toBeGreaterThanOrEqual(name.y + name.height)
+    await page.getByRole('button', { name: 'Language', exact: true }).click()
     // 打开帮助中心(移动端布局)
     await page.goto('/help/zh/')
     await expect(page.locator('.ies-help').first()).toBeVisible({ timeout: 10_000 })
