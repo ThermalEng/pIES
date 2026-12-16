@@ -109,9 +109,25 @@ def _mcp_call(
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert "result" in body, body
+    assert "result" in body, (tool_name, body)
     result = body["result"]
     return result, json.loads(result["content"][0]["text"])
+
+
+def _invalid_args(client, token, name, arguments, req_id=1):
+    resp = _mcp_post(
+        client,
+        {"jsonrpc": "2.0", "id": req_id, "method": "tools/call",
+         "params": {"name": name, "arguments": arguments}},
+        token=token,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "result" not in body and body["id"] == req_id, (name, arguments, body)
+    assert body["error"]["code"] == -32602
+    errors = body["error"]["data"]["errors"]
+    assert errors and all(isinstance(e["path"], str) and e["message"] for e in errors)
+    return errors
 
 
 def _issue_mcp_token(
@@ -1003,21 +1019,24 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         assert body["error"]["code"] == "PERM-DENIED-001"
         assert body["error"]["message_key"] == "ies.diag.perm.mcp_task_submission_required"
 
-    # 2) 开启计算授权的凭证：缺失 evaluation 必填字段仍由权威用例按 TASK-REQ-015 拦截（零豁免）
-    res_bad_eval, bad_eval_body = _mcp_call(
-        client,
-        compute_tok,
-        "submit_task",
-        {
-            "project_id": pid,
-            "task_type": "optimization",
-            "config": {"config_revision": rev},
-            "evaluation": {"evaluation_years": 2},
-        },
-        req_id=20,
-    )
-    assert res_bad_eval["isError"] is True
-    assert bad_eval_body["error"]["code"] == "TASK-REQ-015"
+    # 必填字段和数值类型属于协议层。合法结构下的跨字段关系仍由任务用例判定。
+    submit = {"project_id": pid, "task_type": "optimization", "config": {"config_revision": rev}}
+    for evaluation in (
+        {"evaluation_years": 2},
+        {**_valid_evaluation(), "construction_payments": [{"t": 0, "ratio": "1"}]},
+        {**_valid_evaluation(), "discount_rate": 1.01},
+    ):
+        errors = _invalid_args(client, compute_tok, "submit_task", {**submit, "evaluation": evaluation}, 20)
+        assert all(e["path"].startswith("evaluation") for e in errors)
+    for change in (
+        {"evaluation_years": 3},
+        {"construction_payments": [{"t": 0, "ratio": 0.7}]},
+        {"construction_payments": [{"t": 2, "ratio": 1}]},
+    ):
+        res, failure = _mcp_call(
+            client, compute_tok, "submit_task", {**submit, "evaluation": {**_valid_evaluation(), **change}}
+        )
+        assert res["isError"] and failure["error"]["code"] == "TASK-REQ-015", failure
 
     # 3) 完整合法 evaluation 经 MCP 成功提交，冻结快照显式记录 confirmation_channel="mcp_token" + mcp_token_id
     res_sub, sub_body = _mcp_call(
@@ -1037,6 +1056,19 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     mcp_task = sub_body["task"]
     mcp_task_id = mcp_task["id"]
     assert mcp_task["status"] == "queued"
+    result_args = {"project_id": pid, "task_id": mcp_task_id}
+    res, queued = _mcp_call(client, default_tok, "get_task_result", result_args)
+    assert not res["isError"] and queued["detail"] == "summary"
+    summary = queued["result"]
+    assert summary["evidence_status"] == "no_evidence" and summary["evidence"] is None
+    assert summary["financial_summary"] is None and summary["hourly_refs_summary"] is None
+    assert summary["evaluation_reports_catalog"] == []
+    assert summary["financial_absence"] == "outcome_not_normal"
+    _, partial = _mcp_call(
+        client, default_tok, "get_task_result", {**result_args, "financial_sections": ["comparison"]}
+    )
+    assert partial["financial_sections"] is None
+    assert partial["financial_absence"] == summary["financial_absence"]
 
     res_inputs, inputs_body = _mcp_call(
         client,
@@ -1208,6 +1240,11 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     )
     results_app.refresh_result_index(db, mcp_task_id, ev.id)
     db.commit()
+
+    _, failed_eval = _mcp_call(client, default_tok, "get_task_result", result_args)
+    assert failed_eval["result"]["financial_summary"] is None
+    assert failed_eval["result"]["financial_absence"] == "evaluator_failed"
+    assert failed_eval["result"]["evaluator_results"] == evidence_content["evaluator_results"]
 
     # 默认凭证可触发 apply_task_result（回填规划解参数派生新版本）
     res_apply, apply_body = _mcp_call(
@@ -1414,10 +1451,10 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
     assert r_list.status_code == 200
     tools = {t["name"]: t for t in r_list.json()["result"]["tools"]}
 
-    sem_desc = tools["get_platform_semantics"]["inputSchema"]["properties"]["domain"]["description"]
-    assert "economic_bindings" not in sem_desc
-    for valid_domain in ("finance", "planning", "calculation_config", "evaluation", "modeling"):
-        assert valid_domain in sem_desc
+    domain = tools["get_platform_semantics"]["inputSchema"]["properties"]["domain"]
+    expected_domains = ["calculation_config", "evaluation", "finance", "modeling", "planning"]
+    assert sorted(domain["enum"]) == expected_domains
+    assert "economic_bindings" not in domain["description"]
 
     draft_desc = tools["update_project_draft"]["description"]
     assert "economics" in draft_desc and "predefined_interfaces" in draft_desc
@@ -1440,7 +1477,6 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
     assert "energy_tariffs" in prompt_text and "maintenance_expenses" in prompt_text
 
     # 2) get_platform_semantics 仅接受 5 个有效域，已删除的 economic_bindings 返回明确错误
-    expected_domains = ["calculation_config", "evaluation", "finance", "modeling", "planning"]
     for idx, domain_name in enumerate(expected_domains, start=110):
         res_ok, sem_body = _mcp_call(
             client, default_tok, "get_platform_semantics", {"domain": domain_name}, req_id=idx
@@ -1449,11 +1485,10 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
         assert sem_body["domain"] == domain_name
         assert sem_body["fields"]
 
-    res_del, del_body = _mcp_call(
+    errors = _invalid_args(
         client, default_tok, "get_platform_semantics", {"domain": "economic_bindings"}, req_id=120
     )
-    assert res_del["isError"] is True
-    assert del_body["error"]["params"]["available"] == expected_domains
+    assert errors[0]["path"] == "domain"
 
     # 3) 通过 model.upsert_device 在设备实例上内聚编写 existing / new economics 并持久化
     built = _author_computable_project_via_mcp(
@@ -1560,15 +1595,15 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
     assert res_up["isError"] is False, up_body
 
     res_proj, proj_body = _mcp_call(
-        client, default_tok, "get_project", {"project_id": pid}, req_id=123
+        client, default_tok, "get_project", {"project_id": pid, "detail": "full"}, req_id=123
     )
     assert res_proj["isError"] is False, proj_body
     devs_by_name = {d["name"]: d for d in proj_body["draft"]["content"]["model"]["devices"]}
     assert devs_by_name["grid1"]["economics"] == grid_econ
     assert devs_by_name[built["device_name"]]["economics"] == bat_econ
 
-    # 4) MCP submit_task 显式拒绝退役字段 evaluation.maintenance_expenses（TASK-REQ-015）
-    res_rej, rej_body = _mcp_call(
+    # 4) MCP submit_task 显式拒绝退役字段 evaluation.maintenance_expenses（协议结构错误）
+    errors = _invalid_args(
         client,
         compute_tok,
         "submit_task",
@@ -1583,8 +1618,7 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
         },
         req_id=124,
     )
-    assert res_rej["isError"] is True
-    assert rej_body["error"]["code"] == "TASK-REQ-015"
+    assert errors[0]["path"] == "evaluation" and "maintenance_expenses" in errors[0]["message"]
 
 
 def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
@@ -1719,3 +1753,421 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
         req_id=207,
     )
     assert res_other_clone["isError"] is True
+
+
+@pytest.fixture()
+def mcp_project(client, db):
+    user = make_user(db, "s1_ergonomics")
+    _, token = _issue_mcp_token(client, login_headers(client, user), name="S1", allow_task_submission=True)
+    project = projects_app.create_project(
+        db,
+        user=user,
+        name="契约测试",
+        currency="CNY",
+        baseline_resolution="1h",
+        baseline_start_year=2026,
+        baseline_operation_years=1,
+        baseline_scenario_mode="single",
+    )
+    return token, project.id
+
+
+def test_mcp_selector_and_configuration_protocol_errors(client, mcp_project):
+    token, pid = mcp_project
+    task = {"project_id": pid, "task_id": 1}
+    invalid = [
+        ("get_platform_semantics", {"field": "x"}),
+        ("get_platform_semantics", {"domain": "finance", "field": "x", "detail": "full"}),
+        ("list_enabled_devices", {"detail": "compact"}),
+        ("get_local_artifact", {"artifact_id": 1, "detail": "invalid"}),
+        ("list_available_plugins", {"plugin_ref": "x", "detail": "summary"}),
+        ("list_available_plugins", {"kind": "other"}),
+        ("get_draft_command_schema", {"command_type": "model.unknown"}),
+        ("get_task_result", {**task, "detail": "summary", "sections": ["selection"]}),
+        ("get_task_result", {**task, "detail": "full", "financial_sections": ["comparison"]}),
+        ("get_task_result", {**task, "financial_sections": [], "sections": ["selection"]}),
+        ("get_task_result", {**task, "financial_sections": ["evaluation", "evaluation"]}),
+        ("get_task_result", {**task, "financial_sections": ["unknown"]}),
+        ("get_task_result", {**task, "sections": ["financial_evaluation"], "financial_sections": ["assets"]}),
+        ("set_project_finance_profile", {"project_id": pid, "profile_ref": {"id": 1}}),
+        (
+            "create_dataset",
+            {"project_id": pid, "name": "series", "generator_recipe": {"plugin_ref": "x", "seed": True}},
+        ),
+        (
+            "register_finance_profile",
+            {"finance_profile": {k: v for k, v in PROFILE_PAYLOAD.items() if k != "surtaxes"}},
+        ),
+        (
+            "save_project_finance_overrides",
+            {
+                "project_id": pid,
+                "finance_overrides": {
+                    "schema": "ies.finance-overrides",
+                    "schema_version": "1.0.0",
+                    "profile_ref": {"id": "x", "extra": 1},
+                },
+            },
+        ),
+        (
+            "save_project_planning_config",
+            {
+                "project_id": pid,
+                "planning_config": {"schema": "ies.planning-config", "objective": {}, "variables": {"x": {}}},
+            },
+        ),
+        (
+            "save_project_calculation_config",
+            {"project_id": pid, "calculation_config": _calc_config_body(extra=1)},
+        ),
+    ]
+    for selectors in (
+        {"sections": []},
+        {"sections": ["project", "project"]},
+        {"sections": ["unknown"]},
+        {"sections": ["draft_summary", "draft_full"]},
+        {"sections": ["versions"], "detail": "full"},
+        {"device_name": "x", "detail": "summary"},
+        {"device_name": "x", "sections": ["project"]},
+    ):
+        invalid.append(("get_project", {"project_id": pid, **selectors}))
+    for name, args in invalid:
+        _invalid_args(client, token, name, args)
+
+    for name, args in (
+        ("get_project", {"project_id": pid, "device_name": "unknown"}),
+        ("get_platform_semantics", {"domain": "evaluation", "field": "unknown"}),
+        ("list_available_plugins", {"plugin_ref": "unknown@1.0.0"}),
+    ):
+        res, body = _mcp_call(client, token, name, args)
+        assert res["isError"] and body["error"]["code"] == "RES-MISS-003", body
+
+
+def test_mcp_draft_error_channels(client, mcp_project):
+    token, pid = mcp_project
+    for unit, command, payload, error in (
+        ("invalid", "model.upsert_device", {}, -32602),
+        ("model", "model.unknown", {}, -32602),
+        ("config", "project.set_language", {"language": "en"}, "PROJ-CMD-002"),
+        ("model", "model.upsert_device", {"name": "pv", "asset_origin": "new"}, "PROJ-CMD-005"),
+        ("model", "model.clone_prototype", {"name": "x", "artifact_id": False}, "PROJ-CMD-005"),
+        (
+            "model",
+            "model.clone_prototype",
+            {"name": "x", "artifact_id": 1, "prototype_id": "x"},
+            "PROJ-CMD-005",
+        ),
+    ):
+        args = {"project_id": pid, "commands": [{"unit": unit, "type": command, "payload": payload}]}
+        if error == -32602:
+            _invalid_args(client, token, "update_project_draft", args)
+        else:
+            res, body = _mcp_call(client, token, "update_project_draft", args)
+            assert res["isError"] and body["error"]["code"] == error, body
+    _, data = _mcp_call(client, token, "get_project", {"project_id": pid})
+    assert data["draft"]["revision"] == 1 and data["draft"]["device_count"] == 0
+
+
+@pytest.mark.parametrize("null_key", ["artifact_id", "prototype_id"])
+def test_mcp_clone_xor_rejects_explicit_null_second_selector(client, mcp_project, null_key):
+    token, pid = mcp_project
+    _, catalog = _mcp_call(client, token, "list_enabled_devices")
+    device = next(item for item in catalog["devices"] if item["stable_id"] == "ies.device.battery")
+    payload = {"name": "battery", "prototype_id": device["stable_id"], "artifact_id": device["id"]}
+    payload[null_key] = None
+    cmd = {"unit": "model", "type": "model.clone_prototype", "payload": payload}
+    res, body = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]})
+    assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
+    assert body["error"]["location"]["field"] == "commands[0]"
+    _, project = _mcp_call(client, token, "get_project", {"project_id": pid})
+    assert project["draft"]["device_count"] == 0
+    assert project["draft"]["revision"] == 1
+
+
+@pytest.mark.parametrize(
+    "command,payload",
+    [
+        ("model.remove_device", {"name": "one"}),
+        ("model.remove_connection", {"name": "wire"}),
+        ("project.set_language", {"language": "en"}),
+        ("project.set_extensions", {"extensions": {}}),
+        ("task.set_working_inputs", {"working": {}}),
+    ],
+)
+def test_mcp_closed_payload_rejects_unknown_keys(client, mcp_project, command, payload):
+    token, pid = mcp_project
+    if command.startswith("model.remove"):
+        setup = [
+            {
+                "unit": "model",
+                "type": "model.clone_prototype",
+                "payload": {"prototype_id": "ies.device.battery", "name": name},
+            }
+            for name in ("one", "two")
+        ]
+        setup.append(
+            {
+                "unit": "model",
+                "type": "model.upsert_connection",
+                "payload": {
+                    "name": "wire",
+                    "from_device": "one",
+                    "from_port": "out",
+                    "to_device": "two",
+                    "to_port": "in",
+                },
+            }
+        )
+        result, data = _mcp_call(
+            client, token, "update_project_draft", {"project_id": pid, "commands": setup}
+        )
+        assert not result["isError"], data
+    _, before = _mcp_call(client, token, "get_project", {"project_id": pid, "detail": "full"})
+    _, spec = _mcp_call(client, token, "get_draft_command_schema", {"command_type": command})
+    assert spec["payload_schema"]["additionalProperties"] is False
+    cmd = {"unit": spec["unit"], "type": command, "payload": {**payload, "unexpected": 1}}
+    first = {"unit": "layout", "type": "layout.patch", "payload": {"viewport": {"zoom": 2}}}
+    res, body = _mcp_call(
+        client, token, "update_project_draft", {"project_id": pid, "commands": [first, cmd]}
+    )
+    assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
+    assert body["error"]["location"]["field"] == "commands[1]"
+    _, after = _mcp_call(client, token, "get_project", {"project_id": pid, "detail": "full"})
+    assert after["draft"] == before["draft"]
+
+
+@pytest.mark.parametrize(
+    "commands, section, field, expected",
+    [
+        (
+            [
+                (
+                    "model.clone_prototype",
+                    {"name": "bat", "prototype_id": "ies.device.battery", "position": {"x": 1, "y": 2}},
+                ),
+                ("layout.patch", {"positions": None}),
+                ("model.upsert_device", {"name": "bat", "position": {"x": 3, "y": 4}}),
+            ],
+            "layout",
+            "positions",
+            {"bat": {"x": 3, "y": 4}},
+        ),
+        (
+            [
+                ("config.set_variable", {"name": "pv_cap", "lower": 0}),
+                ("config.patch", {"variables": None}),
+                ("config.set_variable", {"name": "bat_cap", "lower": 1}),
+            ],
+            "calc_config",
+            "variables",
+            [{"name": "bat_cap", "lower": 1}],
+        ),
+        (
+            [
+                ("project.set_extensions", {"extensions": {"vendor.custom": {"a": 1, "b": 2, "c": 3}}}),
+                (
+                    "project.set_extensions",
+                    {
+                        "extensions": {
+                            "vendor.custom": {
+                                "a": None,
+                                "c": {"drop": None, "keep": 4},
+                                "new": {"drop": None, "items": [None, 5]},
+                            }
+                        }
+                    },
+                ),
+            ],
+            "extensions",
+            "vendor.custom",
+            {"b": 2, "c": {"keep": 4}, "new": {"items": [None, 5]}},
+        ),
+    ],
+    ids=["layout", "variables", "extensions"],
+)
+def test_mcp_draft_merge_patch_null(client, mcp_project, commands, section, field, expected):
+    """发现目录承诺 RFC 7396 删除语义。清空位置或变量后仍应能继续编辑。"""
+    token, pid = mcp_project
+    for command, payload in commands:
+        cmd = {"unit": command.split(".")[0], "type": command, "payload": payload}
+        res, body = _mcp_call(
+            client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]}
+        )
+        assert not res["isError"], body
+
+    _, project = _mcp_call(client, token, "get_project", {"project_id": pid, "detail": "full"})
+    assert project["draft"]["content"][section][field] == expected
+
+
+def test_mcp_project_config_pointers_and_device_refs(client, mcp_project):
+    token, pid = mcp_project
+
+    def call(tool, **kwargs):
+        res, data = _mcp_call(client, token, tool, {"project_id": pid, **kwargs})
+        assert not res["isError"], data
+        assert res["structuredContent"] == data
+        return data
+
+    def status():
+        selected = call("get_project", sections=["configs_status"])
+        assert set(selected) == {"project_id", "sections", "configs_status"}
+        assert selected["configs_status"] == call("get_project")["configs_status"]
+        return selected["configs_status"]
+
+    assert all(value is None for value in status().values())
+    res, registered = _mcp_call(
+        client, token, "register_finance_profile", {"finance_profile": PROFILE_PAYLOAD}
+    )
+    assert not res["isError"], registered
+    ref = {"id": PROFILE_PAYLOAD["profile"]["id"]}
+    bound = call("set_project_finance_profile", profile_ref=ref)
+    expected = {
+        "finance_profile_id": ref["id"],
+        "finance_overrides_revision": bound["overrides_revision"],
+        "effective_finance_revision": bound["revision"],
+        "planning_config_revision": None,
+        "calculation_config_revision": None,
+    }
+    assert status() == expected
+    assert expected["finance_overrides_revision"] == 1
+    call(
+        "update_project_draft",
+        commands=[
+            {
+                "unit": "model",
+                "type": "model.clone_prototype",
+                "payload": {
+                    "prototype_id": "ies.device.battery",
+                    "asset_origin": "new",
+                    "name": "Storage A",
+                },
+            },
+            {
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "manual",
+                    "asset_origin": "existing",
+                    "properties": {},
+                    "interfaces": {},
+                    "equations": {},
+                },
+            },
+        ],
+    )
+    project = call("get_project")
+    nodes = {dev["name"]: dev for dev in project["draft"]["devices_summary"]}
+    assert nodes["manual"]["source_prototype"] is None
+    assert nodes["Storage A"]["ref"] == "storage_a"
+    device = call("get_project", device_name="Storage A")
+    assert set(device) == {"project_id", "device"}
+    assert device["device"]["ref"] == nodes["Storage A"]["ref"]
+    assert device["device"]["display_name"] == nodes["Storage A"]["display_name"] == "Storage A"
+    assert "capacity_kwh" in device["device"]["properties"]
+    plan = call(
+        "save_project_planning_config",
+        planning_config={
+            "objective": {"sense": "minimize", "expression": "0"},
+            "variables": {
+                "cap": {
+                    "device_ref": nodes["Storage A"]["ref"],
+                    "parameter": "capacity_kwh",
+                    "lower_bound": "0",
+                    "upper_bound": "1000",
+                    "unit": "kWh",
+                }
+            },
+        },
+    )
+    expected["planning_config_revision"] = plan["revision"]
+    assert status() == expected
+    cfg = call("save_project_calculation_config", calculation_config=_calc_config_body())
+    expected["calculation_config_revision"] = cfg["revision"]
+    assert status() == expected
+    version = call("create_project_version", name="current pins")["version"]
+    assert call("get_project")["versions_summary"]["latest"]["id"] == version["id"]
+    saved = call(
+        "save_project_finance_overrides",
+        finance_overrides={
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": ref,
+        },
+    )
+    updated = {
+        **expected,
+        "planning_config_revision": None,
+        "finance_overrides_revision": call("get_project_finance_overrides")["revision"],
+        "effective_finance_revision": saved["revision"],
+    }
+    assert updated["finance_overrides_revision"] > expected["finance_overrides_revision"]
+    assert status() == updated
+    cleared = call("clear_project_finance_overrides")
+    new_revision = call("get_project_finance_overrides")["revision"]
+    assert new_revision > updated["finance_overrides_revision"]
+    assert status() == {
+        **updated,
+        "finance_overrides_revision": new_revision,
+        "effective_finance_revision": cleared["revision"],
+    }
+    call("restore_project_version", version_id=version["id"])
+    assert status() == expected
+    full = call("get_project", detail="full")
+    assert full["configs_status"] == expected
+    assert call("get_project", sections=["versions", "draft_full"]) == {
+        "project_id": pid,
+        "sections": ["versions", "draft_full"],
+        "versions": full["versions"],
+        "draft_full": full["draft"],
+    }
+
+
+def test_mcp_comparison_shape_and_baseline_errors(client, db):
+    user = make_user(db, "comparison_client")
+    _, token = _issue_mcp_token(
+        client, login_headers(client, user), name="comparison", allow_task_submission=True
+    )
+    built = _author_computable_project_via_mcp(client, db, user, token)
+    args = {
+        "project_id": built["project_id"],
+        "task_type": "optimization",
+        "config": {"config_revision": built["config_revision"]},
+    }
+
+    def submission(baseline):
+        comparison = {
+            "mode": "difference",
+            "baseline": baseline,
+            "facts": {},
+            "comparability": {"service_basis": "same load", "differences": "none"},
+        }
+        return {**args, "evaluation": {**_valid_evaluation(), "comparison": comparison}}
+
+    declared = {"kind": "declared", "currency": "CNY", "evaluation_years": 2, "facts": {}}
+    _invalid_args(client, token, "submit_task", submission({**declared, "annual_net_flows": [1, 2, 3]}))
+    for baseline, code in (
+        ({"kind": "task_result", "task_id": 99999, "evidence_id": 1}, "RES-MISS-003"),
+        ({**declared, "annual_net_flows": ["0", "0"]}, "TASK-REQ-015"),
+        ({**declared, "annual_net_flows": ["0"]}, "TASK-REQ-015"),
+    ):
+        params = submission(baseline)
+        res, body = _mcp_call(client, token, "submit_task", params)
+        assert res["isError"] and body["error"]["code"] == code, (baseline, body)
+
+
+def test_mcp_plugin_detail_and_kind_filter(client, mcp_project):
+    token, _ = mcp_project
+    res, summary = _mcp_call(client, token, "list_available_plugins", {"kind": "solver"})
+    assert not res["isError"] and summary["detail"] == "summary"
+    for key in ("generators", "evaluators", "data_generators", "algorithms"):
+        assert summary[key] == []
+    solver = summary["solvers"][0]
+    assert not {"name", "description", "parameters_schema", "output_contract"} & solver.keys()
+    _, full = _mcp_call(client, token, "list_available_plugins", {"kind": "solver", "detail": "full"})
+    _, single = _mcp_call(client, token, "list_available_plugins", {"plugin_ref": solver["ref"]})
+    assert single == {"kind": "solver", "plugin": full["solvers"][0]}
+    assert solver["parameter_names"] == sorted(single["plugin"]["parameters_schema"].get("properties", {}))
+    result, error = _mcp_call(
+        client, token, "list_available_plugins", {"kind": "generator", "plugin_ref": solver["ref"]}
+    )
+    assert result["isError"] and error["error"]["code"] == "RES-MISS-003"

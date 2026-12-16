@@ -9,7 +9,7 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
 - `1.x`：测试期间的功能扩展与迭代（2.0 正式发布前自有契约标记固定为 `1.0.0`）；
 - `2.0.0`：首个面向公众发布的版本（发布前制定兼容与迁移规则）。
 
-## `1.9.0` 已交付基线
+## `1.10.0` 已交付基线
 
 ```text
 第三方攻击面与公共边界（0.2–0.4）
@@ -30,19 +30,20 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
   → 全流程工程案例回归、稳定性修复与长周期 MILP 结构加速（1.7.0）
   → 设备内聚经济建模与地区通用财税配置重构（1.8.0 / ADR-0019）
   → 自包含设备原型契约、Copy-on-Drop 节点与分层设备库管理（1.9.0 / ADR-0020）
+  → 数据生成器、项目基线运营年限上移与数据集依赖 DAG 拓扑生成（1.10.0 / ADR-0021）
 ```
 
-*(注：`0.2.0`～`1.9.0` 的变更记录详见[更新日志](README.md)。)*
+*(注：`0.2.0`～`1.10.0` 的变更记录详见[更新日志](README.md)。)*
 
-## `1.10.0` — 数据生成器、项目基线运营年限上移与数据集依赖 DAG 拓扑生成
+## `1.11.0` — MCP 面向外部 Agent 的信息架构、渐进式披露与自纠正升级
 
-将序列合成与派生从任务运行期流水线回归「数据管理」，并将运营年限统一纳入项目计算基线（`ADR-0021`）：
+在保持数据库表结构、HTTP REST 8 字段错误信封、领域层无文案边界与 MCP 凭证权限隔离不变的前提下（按宪法 `1.28.1` 第 2.2 节与第 18 节的 `2.0` 前 `1.x.0` 单一当前契约演进规则），将 `/api/mcp` 从“功能可用”升级为面向无背景通用外部 Agent 的高可用协同产品：
 
-- **数据生成器（`data_generator`）与纯净求解流水线**：退役运行期 `predictor` 插件类型、`CalculationConfig.predictions[]`（收敛为 12 个顶层字段）、装配与设备原型包中的 `data_predict` 模式，以及「数据管理」硬编码「生成内置样例」接口；五类插件统一为 `data_generator`（数据生成器）、`generator`（求解包生成器）、`solver`、`evaluator` 与 `algorithm`，提供典型负荷参数化合成、分时电价合成、单序列携载/趋势展开与多序列季节性联合四款官方数据生成器插件，直接产出标准单列/多列 `ies.device-data` 或 `ies.price-series` CSV；
-- **不可变项目计算基线纳入 `operation_years`**：创建项目时一次性固定 `resolution`、`start_year`、`operation_years` 与 `scenario_mode` 四字段，自创建起唯一确定全运营期公历总步数，供数据上传、数据生成器、装配 `data_full`/`annual_series` 校验与任务提交评价确认（自动锁定项目基线 `operation_years`）统一消费；
-- **声明态数据列引用 DAG、防环与异步整体拓扑原子生成**：引入仅作数据生成器上游输入的 `data_raw` 原始参考序列；通过 `plugin.yaml` 的 `output_contract` 静态声明或从引用列推导输出列与单位，支持在未执行容器前完成跨生成器逻辑列引用（`{"dataset_id", "column"}`）、物理量纲过滤与 Kahn 拓扑防环校验（`DATA-DAG-001`）及引用删除保护（`DATA-DAG-002`）；取消单节点局部重生成，仅设项目级整体异步拓扑生成入口，按确定性顺序执行并在全图全部成功后单事务原子发布新 `DatasetVersion`、自动推进当前可编辑项目草稿绑定，同步项目克隆、离线项目包配方依赖闭包重映射与 MCP 协同工具。
+- **接入引导、精确参数契约与渐进式披露（`S1`）**：将 `initialize.instructions` 升级为包含核心概念关系、当前凭证计算授权范围、意图入口与写前准则的紧凑操作指南（随切片增量演进）；按权威解析器精确补齐 `profile_ref`、`generator_recipe`、`evaluation`（含 `absolute`/`reference`/`difference` 比较与纯 JSON number 付款比例）、四类配置工具（`PlanningConfig` 不设文档头）及草稿命令枚举的 `inputSchema`，新增基于 `application/projects` 单源规格的只读工具 `get_draft_command_schema`（覆盖全部 14 种草稿命令并退役 `model.upsert_device.kind` 别名）；为 `get_platform_semantics`、`list_enabled_devices`、`list_available_plugins`、`get_project`、`get_task_result`、`get_local_artifact` 全面切换**默认摘要、按需展开**与统一选择器契约（`get_project` 摘要经单一应用读用例提供规划 `ref` 与 `configs_status`），并同步受影响 MCP E2E 断言；
+- **单源诊断渲染、任务日志公开投影、Prompts 重构与工具标注（`S2`）**：建立仓内单源诊断文案目录 `contracts/diagnostics/messages-1.0.0.json` 供前端 i18n（仅复制 `contracts/diagnostics/`）与 `/api/mcp` 共同消费，修复草稿与配置引用应用校验漏传字符串 `params.detail` / 粗粒度 `location` 的缺陷；严格分流标准 `Diagnostic`（含制品静态校验 `valid: false` 公开失败记录）、任务运行日志（保留公开投影字段形状且 `stack_trace` 恒为 `null`、`context` 脱敏）与制品构建诊断，禁止 `str(exc)` 回退；收紧全部 Prompt 参数校验，拆分 `author_device_model` / `author_algorithm_plugin`（移除旧合并名 `author_device_or_plugin`）并补齐共 8 个意图清晰的内置 Prompt；为全部 59 个工具声明准确的 MCP `annotations`；
+- **概念导航资源、精简输出契约与无 Skill 盲测验收（`S3`）**：新增只读导航资源 `pies://guide/{start,concepts,modeling,results,extensions}` 并经 `resources/templates/list` 暴露 `pies://manual/{locale}/{doc_id}`；为高频衔接核心工具补充精简 `outputSchema`；同步官方 Skill 包与中英文文档。
 
-**退出标准**：新契约在后端、四款官方数据生成器插件、前端工作台（新建项目基线、数据管理 Schema 驱动生成器弹窗与整体拓扑生成进度、系统建模、计算配置与任务提交）、市场校验、项目包/克隆、MCP 工具及中英文使用者指南中一次性完整切换，通过 Docker 全栈与 Playwright 真浏览器验收。
+**退出标准**：后端、前端单源诊断目录、官方 Skill 与双语文档完整对齐，通过 Docker 后端/前端逻辑/E2E 回归（保留 REST 8 字段与跨用例导入既有门禁）以及**无 Skill、不阅读源码的外部通用 Agent 盲测验收**（零字段猜测完成发现、建模、纠错与结果解读，默认调用在固定官方套件夹具下满足紧凑 JSON 上下文预算基线）。
 
 ## `2.0.0`
 
