@@ -81,6 +81,7 @@
 }
 
 .mp-body {
+  position: relative;
   flex: 1;
   display: flex;
   gap: var(--ies-space-3);
