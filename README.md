@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20一键安装-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows & Linux One-Click Install" />
     <img src="https://img.shields.io/badge/AI%20Ready-MCP%20直出报告-7c3aed?style=flat-square" alt="AI MCP Ready" />
     <img src="https://img.shields.io/badge/Solver-内置工业级%20HiGHS-1e7d32?style=flat-square" alt="Built-in HiGHS Solver" />
-    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v1.10.0-0891b2?style=flat-square" alt="Version v1.10.0" /></a>
+    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v1.11.0-0891b2?style=flat-square" alt="Version v1.11.0" /></a>
   </p>
 
   <p>
@@ -155,7 +155,7 @@ curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/inst
 | 文档入口 | 适合谁看 / 包含内容 |
 | :--- | :--- |
 | 📖 **[使用者指南](manual/user-guide/README.md)**（[中文](manual/user-guide/zh-CN/README.md) \| [English](manual/user-guide/en-US/README.md)） | **所有工程技术人员必看**：从登录建项目、画布拖放、CSV 数据准备、财务与规划配置、结果解读、Excel 导出到 AI/MCP 接入的完整步骤 |
-| ⏱️ **[更新日志与路线图](manual/changelog/README.md)**（[中文 Roadmap](manual/changelog/roadmap.md) \| [EN Changelog](manual/changelog/en-US/README.md)） | 查看各版本新增功能与后续演进计划（当前仓库版本 **`1.10.0`**，最新正式发布版本 **`1.3.0`**，见[版本元数据](backend/pyproject.toml)） |
+| ⏱️ **[更新日志与路线图](manual/changelog/README.md)**（[中文 Roadmap](manual/changelog/roadmap.md) \| [EN Changelog](manual/changelog/en-US/README.md)） | 查看各版本新增功能与后续演进计划（当前仓库版本 **`1.11.0`**，最新正式发布版本 **`1.3.0`**，见[版本元数据](backend/pyproject.toml)） |
 | 🛠️ **[开发者指南与项目规范](manual/developer-guide/README.md)**（[中文](manual/developer-guide/zh-CN/README.md) \| [EN](manual/developer-guide/en-US/README.md)） | 面向二次开发与插件作者：[架构宪法](manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)、[系统架构](manual/developer-guide/zh-CN/architecture.md)、[部署运维](manual/developer-guide/zh-CN/deployment.md)与[评审/归档索引](docs/README.md) |
 
 - **开源许可**：本项目基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布，可免费用于工程方案测算、科研教学与企业内部部署。

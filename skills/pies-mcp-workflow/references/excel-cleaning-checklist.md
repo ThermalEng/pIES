@@ -4,8 +4,8 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
 
 ## 1. Confirm Live Target Contract First
 
-1. Call `get_project` to confirm `baseline_resolution` (`15min`, `30min`, or `1h`), `baseline_start_year`, `baseline_operation_years`, and currency.
-2. Call `get_help_doc(doc_id='device-data-csv')` or `get_help_doc(doc_id='price-series-csv')` for the exact header directives and column syntax.
+1. Call `get_project` (default summary is sufficient) to confirm `baseline_resolution` (`15min`, `30min`, or `1h`), `baseline_start_year`, `baseline_operation_years`, and currency.
+2. Call `get_help_doc(doc_id='device-data-csv')` or `get_help_doc(doc_id='price-series-csv')` (or read `pies://manual/{locale}/device-data-csv` / `price-series-csv`, or launch the `clean_excel_to_dataset` prompt) for the exact header directives and column syntax.
 3. Call `list_enabled_devices` to verify target interface names, physical carriers, expected units, and sign conventions (especially `bidirectional` ports).
 
 ## 2. Local Spreadsheet Cleaning Checklist

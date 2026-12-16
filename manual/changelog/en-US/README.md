@@ -6,12 +6,24 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.10.0` |
+| Repository product version (`backend/pyproject.toml`) | `1.11.0` |
 | Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), and Data Generator & whole-DAG topological regeneration (`ADR-0021`) delivered |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), and Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`) delivered |
 | Next development target | See [Roadmap](roadmap.md) |
-| Limited pilot release version | `1.10.0` |
+| Limited pilot release version | `1.11.0` |
 | First general public release version | `2.0.0` |
+
+## `1.11.0` — Agent-Ergonomic MCP Information Architecture, Progressive Disclosure, and Self-Correction (`S1–S3`)
+
+### 2026-12-16 — Summary-First Discovery, Single-Source Diagnostics, 8 Prompts, Tool Annotations, Guide Resources & Core `outputSchema` (`S1–S3`)
+
+- **When completed**: 2026-12-16, delivered in three slices (`S1` onboarding instructions, authoritative `inputSchema`, single-source draft command discovery & summary-first reads PR #152 → `S2` single-source diagnostic message catalog, public-only task logs, 8 strictly validated Prompts & 59 tool `annotations` → `S3` 5 navigation resources, `resources/templates/list`, 14 compact `outputSchema`s, Skill/docs synchronization & `1.11.0` version bump).
+- **What changed**:
+  - **Onboarding Guidance, Authoritative Inputs & Single-Source Draft Commands (`S1`)**: Upgraded `initialize.instructions` into a concise operating guide (≤ 2,000 chars) exposing core entity relationships, active credential compute scope, guide resources, and pre-write rules; aligned inline `inputSchema` with backend parsers for `profile_ref`, `generator_recipe`, `evaluation` (`absolute`/`reference`/`difference` comparisons and JSON-number payment ratios), all four configuration tools (`PlanningConfig` headerless), and all 14 draft command enums; added read-only `get_draft_command_schema` backed by `application/projects/draft_commands.py`, retired the `model.upsert_device.kind` alias, and enforced `model.clone_prototype` XOR validation; switched `get_platform_semantics`, `list_enabled_devices`, `list_available_plugins`, `get_project`, `get_task_result`, and `get_local_artifact` to summary-by-default with uniform selectors.
+  - **Single-Source Diagnostic Catalog, Public Task Logs, 8 Prompts & 59 Tool `annotations` (`S2`)**: Consolidated shared messages and MCP agent hints into `contracts/diagnostics/messages-1.0.0.json` for both frontend i18n and `/api/mcp` (preserving the 8-field HTTP REST envelope and prose-free domain diagnostics); enforced three-class diagnostic routing (standard `Diagnostic` rendering, `public_diagnostics_only=True` task logs with `stack_trace: null`, and artifact build diagnostics) while enriching draft/config `params.detail` and exact `location.field`; delivered 8 strictly validated built-in Prompts (splitting `author_device_model` and `author_algorithm_plugin`, retiring `author_device_or_plugin`) and accurate MCP `annotations` across all 59 tools.
+  - **Navigation Resources, Resource Templates, 14 Compact `outputSchema`s & Skill/Doc Sync (`S3`)**: Added 5 read-only `text/markdown` guide resources (`pies://guide/{start,concepts,modeling,results,extensions}`) and `resources/templates/list` exposing `pies://manual/{locale}/{doc_id}`; declared Draft 2020-12 compact `outputSchema` on the 14 high-value chaining tools (keeping compact `tools/list` under the 65,000-char budget); updated the official `pies-mcp-workflow` Skill, bilingual changelogs/roadmaps, and user guides, and bumped the product version to `1.11.0`.
+- **What problem it solved**: Eliminated context bloat, field guessing, opaque error envelopes, and missing tool-safety metadata when general-purpose external Agents collaborate over `/api/mcp` without repository source access or a pre-installed Skill.
+- **Release status**: `1.11.0` (`S1–S3`) delivered; next milestone targets **`2.0.0`** per [Roadmap](roadmap.md).
 
 ## `1.10.0` — Data Generators & Whole-DAG Topological Regeneration (`S1–S4`)
 
