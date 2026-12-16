@@ -1,192 +1,164 @@
 <div align="center">
   <img src="frontend/src/assets/brand/logo-lockup.svg" alt="pIES Logo" width="210" />
 
-  <h1>pIES — Integrated Energy System Planning &amp; Decision Platform</h1>
+  <h1>pIES — Ready-to-Use Integrated Energy System Planning &amp; Financial Workbench</h1>
 
   <p>
-    <strong>Multi-energy topology modeling, 8760-hour co-optimization, and embedded engineering financial evaluation for low-carbon campuses and buildings</strong><br />
-    <em>Transparent Physics · Declarative Constraints · HiGHS MILP Co-Optimization · Single-Source Immutable Evidence &amp; Reports</em>
+    <strong>Drag-and-Drop Multi-Energy Modeling · 8760-Hour Co-Optimization &amp; Lifecycle Finance · AI-Assisted Report Generation</strong><br />
+    <em>Free &amp; Open Source · Zero Coding Required · Local Private Data · One-Command Docker Install</em>
   </p>
 
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-0e5cad.svg?style=flat-square" alt="License: MPL-2.0" /></a>
-    <img src="https://img.shields.io/badge/Docker-Compose%20Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Ready" />
-    <img src="https://img.shields.io/badge/Backend-Python%203.12%20%7C%20FastAPI-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12 FastAPI" />
-    <img src="https://img.shields.io/badge/Frontend-React%2018%20%7C%20TypeScript-0891b2?style=flat-square&logo=react&logoColor=white" alt="React 18 TypeScript" />
-    <img src="https://img.shields.io/badge/Solver-HiGHS%201.7.2%20MILP-1e7d32?style=flat-square" alt="Solver: HiGHS 1.7.2" />
-    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Release-v1.3.0-1e7d32?style=flat-square" alt="Release v1.3.0" /></a>
+    <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20One--Click-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows & Linux One-Click Install" />
+    <img src="https://img.shields.io/badge/AI%20Ready-MCP%20Report%20Workflow-7c3aed?style=flat-square" alt="AI MCP Ready" />
+    <img src="https://img.shields.io/badge/Solver-Built--in%20HiGHS%20MILP-1e7d32?style=flat-square" alt="Built-in HiGHS Solver" />
+    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v1.10.0-0891b2?style=flat-square" alt="Version v1.10.0" /></a>
   </p>
 
   <p>
     <a href="README.md">简体中文</a> · <strong>English</strong> &nbsp;|&nbsp;
-    <a href="#-live-end-to-end-system-tour">Live Tour</a> ·
-    <a href="#-why-pies">Why pIES</a> ·
-    <a href="#-core-engineering-capabilities">Capabilities</a> ·
-    <a href="#-declarative-kernel--open-architecture">Architecture</a> ·
-    <a href="#-3-step-quickstart-docker">Quickstart</a> ·
-    <a href="#-official-documentation-portal">Documentation</a>
+    <a href="#-live-case-study-10-year-campus-pv--storage--heat-pump-optimization">Live Case Study</a> ·
+    <a href="#-why-engineers-switch-to-pies">Why pIES</a> ·
+    <a href="#-pair-with-ai-assistants-for-ready-to-deliver-reports">AI Reports</a> ·
+    <a href="#-one-command-install-windows--linux">One-Click Install</a> ·
+    <a href="#-user-guide--documentation">Documentation</a>
   </p>
 
   <br />
 
-  <img src="frontend/src/assets/brand/pies-hero-flow.svg" alt="pIES animated architecture illustrating multi-energy topology assembly, HiGHS joint optimization, and embedded financial evaluation" width="100%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES v1.10.0 live workflow tour: multi-energy canvas -> 8760h data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
 </div>
 
 ---
 
-## 🎬 Live End-to-End System Tour
+## 💡 Why Engineers Switch to pIES
 
-All walkthrough frames and UI screenshots below are captured directly from a running **pIES v1.6.0** stack on the built-in offline starter project **Campus PV and Gas Heating (`campus-pv-gas.zip`)** (electricity + heat + gas multi-energy topology solved by containerized **HiGHS 1.7.2 MILP** (plugin `ies.solver.highs@1.16.1`) with sealed financial cash flows and engineering dispatch curves):
+Planning a solar + storage + heat pump + boiler campus energy system usually forces an uncomfortable choice: **expensive commercial black boxes you cannot audit, or fragile spreadsheets that break the moment hourly dispatch meets TOU tariffs, taxes, and depreciation**.
 
-<p align="center">
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES v1.6.0 end-to-end workflow tour: multi-energy modeling canvas -> planning configuration -> task traceability -> light results overview & cashflow -> dark engineering curves" width="90%" />
-</p>
+**pIES is a free, local, browser-based engineering workbench built for energy, HVAC, electrical, and consulting engineers**—no software development background required:
 
-### Workbench Gallery (Modeling · Planning · Overview · Dark Engineering Curves)
+| Everyday Pain Point | How pIES Solves It Out of the Box |
+| :--- | :--- |
+| **Disconnected diagrams & cost sheets** | **Drag and wire equipment visually** (PV, battery storage, heat pump, gas boiler, chiller, grid, and loads). Enter CAPEX, O&M, and energy tariffs right on each device while unit consistency and energy balances are checked automatically |
+| **Typical-day guesswork for sizing** | Built-in industrial **HiGHS** optimizer solves full **8760-hour continuous-step** dispatch across 10–25 operation years and automatically finds the most profitable capacity mix |
+| **Tax & financial spreadsheets out of sync** | Time-of-use tariffs, monthly demand charges, VAT credit pools, depreciation, income tax, salvage recovery, and **before/after baseline difference evaluation** are computed in one pass—giving you **NPV, IRR, payback periods, and annual cash flows** |
+| **Days spent cleaning data & writing reports** | Export **Excel workbooks in Chinese or English** directly from sealed results, or **connect your AI assistant via MCP** to clean raw spreadsheets, run multi-scenario comparisons, and draft engineering reports backed by real solver outputs |
+
+---
+
+## 📊 Live Case Study: 10-Year Campus PV + Storage + Heat Pump Optimization
+
+Every screenshot below comes directly from a live **pIES v1.10.0** run of a **10-year industrial campus multi-energy study (87,648 continuous hourly steps)** comparing **① existing utility grid + gas boiler baseline** against **② jointly optimized PV + battery + air-source heat pump** with difference financial evaluation:
+
+> [!TIP]
+> **Verified Solve Highlights**: Optimal sizing **1,200 kWp PV + 1,000 kWh Battery + 269.9 kW Heat Pump** · Total CAPEX **5.31M CNY** · Incremental After-Tax **NPV = +9.50M CNY** · **FIRR = 30.9%** · **Dynamic Payback = 3.94 years** (proven global optimum, Gap = 0.0%).
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="System Modeling canvas: electricity, heat, and gas multi-energy topology with grouped device library" width="100%" /><br />
-      <sub><strong>1. Declarative Multi-Energy Canvas</strong> — Grouped device palette with carrier-coded electricity (blue), heat (vermilion), and gas (gold) ports and wiring</sub>
+      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="Multi-energy drag-and-drop canvas with electricity, heat, and gas equipment" width="100%" /><br />
+      <sub><strong>1. Drag-and-Drop Multi-Energy Canvas</strong> — Carrier-coded electricity (blue), heat (vermilion), and gas (gold) connections with inline device economics</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-planning.png" alt="Planning Config: optimization objective, device decision variables and bounds, and named constraints" width="100%" /><br />
-      <sub><strong>2. Planning Objective, Variables &amp; Constraints</strong> — Lossless form/YAML switching for explicit objectives, decision variable bounds, and named constraints</sub>
+      <img src="frontend/src/assets/brand/showcase-data-preview.png" alt="Hourly load profile preview and quality statistics" width="100%" /><br />
+      <sub><strong>2. Hourly Load &amp; Tariff Inspection</strong> — Upload measured CSVs or synthesize profiles with built-in generators, complete with interactive curves and summary statistics</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="Results Overview (Light): solver certification strip, flat financial KPIs, and full-width cashflow bar chart" width="100%" /><br />
-      <sub><strong>3. Immutable Solve Evidence &amp; Overview (Light)</strong> — Solver certification bar, flat financial KPI strip, and full-width sealed evaluation cashflow chart</sub>
+      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="Financial overview dashboard with NPV, IRR, payback, and 11-year cashflow chart" width="100%" /><br />
+      <sub><strong>3. Financial KPIs &amp; 11-Year Cash Flow</strong> — Instant NPV, IRR, static/dynamic payback, and sealed cash-flow charts with one-click Chinese or English Excel export</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="Engineering Curves (Dark): carrier-coded dispatch trajectories with alternating dashed overlap cues" width="100%" /><br />
-      <sub><strong>4. Engineering Dispatch Curves (Dark Theme)</strong> — Calm 3-step charcoal workspace with lossless step browsing and alternating dashed cues for overlapping series</sub>
+      <img src="frontend/src/assets/brand/showcase-results-planning-sol.png" alt="Proven optimal sizing solution table with Gap 0.0%" width="100%" /><br />
+      <sub><strong>4. Optimal Equipment Sizing</strong> — No manual trial-and-error: inspect proven optimal PV, storage, and heat pump capacities with Gap 0.0% certification</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="Dark-mode 6-day hourly multi-energy power dispatch curves" width="100%" /><br />
+      <sub><strong>5. Hourly Dispatch Curves (Dark Mode)</strong> — Verify real hourly PV generation, valley-charge/peak-discharge battery cycling, heat pump operation, and boiler peaking</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="frontend/src/assets/brand/showcase-ai-mcp.png" alt="MCP credentials and official Skill package download in Settings" width="100%" /><br />
+      <sub><strong>6. AI Assistant Integration (MCP + Skill)</strong> — Issue a scoped MCP credential and download the official Skill pack to let AI automate scenarios and draft reports</sub>
     </td>
   </tr>
 </table>
 
----
-
-## 💡 Why pIES?
-
-As campus and building energy systems evolve from single-carrier supply toward multi-energy integration (*generation–grid–load–storage*), planning teams and researchers often face a dilemma: **commercial black boxes cannot be audited, while manual Excel models cannot jointly co-optimize 8760-hour coupled dispatch and tax cash flows**. pIES bridges graphical modeling, mathematical programming, and engineering economics into a single traceable loop:
-
-| Dimension | Black-Box Tools / Manual Excel | pIES Integrated Loop |
-| :--- | :--- | :--- |
-| **Topology & Units** | Separate electrical/thermal/cooling models prone to unit mismatches | Unified electricity/heat/cooling/gas port topology with strict backend dimensional, directional, and closure gates |
-| **Sizing & Dispatch Coupling** | Typical-day approximations or sequential size-then-simulate workflows missing arbitrage limits | Joint **HiGHS MILP** co-optimization of equipment capacities and full `8760h` (`15/30/60 min`) continuous-step dispatch |
-| **Tariffs & Tax Accounting** | Static flat tariffs and offline spreadsheet depreciation/tax schedules decoupled from dispatch | Regional `FinanceProfile` + project overrides compile into an immutable snapshot; two-part monthly demand peaks, VAT credit pools, and tax depreciation participate directly in the solve |
-| **Auditability & Delivery** | Edits overwrite spreadsheets, causing UI figures and reported Excel totals to drift | Immutable `CalcSnapshot` sealing; UI charts, applied planning revisions, and bilingual Excel exports consume the exact same sealed evidence |
+<details>
+<summary><strong>🧩 Bonus: Modular Built-in Equipment Catalog &amp; Plugin Ecosystem (click to expand)</strong></summary>
+<br />
+<p>pIES ships with 11 ready-to-use equipment prototypes (PV, battery storage, heat pump, gas boiler, electric chiller, utility grid, pipe, and multi-carrier loads) plus 8 data-generator, solver, and financial evaluator plugins—manageable visually in the Extension Center and cleanly extensible whenever specialized equipment or custom algorithms are needed.</p>
+<p align="center">
+  <img src="frontend/src/assets/brand/showcase-ecosystem.png" alt="Extension Center showing built-in device models and algorithm plugins" width="88%" />
+</p>
+</details>
 
 ---
 
-## 🚀 Core Engineering Capabilities
+## 🤖 Pair with AI Assistants for Ready-to-Deliver Reports
 
-1. **High-Fidelity Equipment Catalog & Mixed Assets**: Built-in `pv`, `battery`, `heat_pump`, `gas_boiler`, `electric_chiller`, `grid_connection`, `transport_pipe`, and multi-carrier loads, plus self-contained Copy-on-Drop device prototypes ([Models & Algorithms](manual/developer-guide/en-US/customization-center.md)), node duplication, per-unit equation tuning, and mixed `existing` / `new` sizing.
-2. **8760h Time-Series Validation & Built-In Samples**: Non-leap 365-day CSV ingestion (`step` or fixed UTC offset timestamps) with per-row structural diagnostics and one-click sample dataset generation.
-3. **Full-Lifecycle Finance & Open Evaluator Plugins**: Construction installment schedules (`payments`), periodic renewals (`maintenance_expenses`), static/dynamic payback, NPV, classified FIRR states, and [baseline difference comparisons](manual/user-guide/en-US/results-and-exports.md), extensible in parallel via open evaluator plugins for carbon, reliability, and domain metrics with explicit tax boundaries ([Concepts, Units, and Limits](manual/user-guide/en-US/concepts-and-limits.md)).
-4. **Revision Lineage & Offline Project Packages**: Apply optimal capacities back into immutable project `Revision` snapshots, or export self-contained `.zip` archives with conflict-aware offline import proposals.
+Skip the tedious data wrangling and late-night report formatting. pIES includes a built-in **Streamable HTTP MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** for MCP clients that support Streamable HTTP endpoints and `Authorization: Bearer` headers (such as Claude Desktop, Cursor, or Antigravity):
 
----
-
-## 🔧 Declarative Kernel & Open Architecture
-
-pIES prioritizes **openness over premature optimization, correctness over legacy compatibility, and explicit verifiable boundaries**, keeping extensions, long-term maintenance, and verification decoupled behind static contracts:
-
-```mermaid
-flowchart TB
-    subgraph FE["Frontend · React 18 + TypeScript (@xyflow/react + Native SVG Charts)"]
-        direction LR
-        Pages["app / pages<br/><sub>Routes · Workbench Context</sub>"] --> Features["features/*<br/><sub>contracts · model · mappers · api</sub>"] --> Shared["shared / components<br/><sub>HTTP · i18n · Design Tokens</sub>"]
-    end
-
-    subgraph BE["Backend · Python 3.12 + FastAPI + Embedded Scheduler"]
-        direction LR
-        API["api / scheduler<br/><sub>HTTP Transport · Embedded Scheduling</sub>"] --> App["application<br/><sub>Cross-Module Use Cases</sub>"] --> Domain["domain modules<br/><sub>devices · modeling · assembly<br/>computation · finance · analysis</sub>"] --> Core["core<br/><sub>Stateless Units · Diagnostics · Contracts</sub>"]
-    end
-
-    subgraph Pipe["Computation 3-Stage Boundary"]
-        direction LR
-        Art["ValidatedAssemblyArtifact<br/>+ EffectiveFinanceConfig"] --> Gen["GeneratorProvider<br/><sub>Unit Conversion · Solver Bundle</sub>"] --> Run["SolverRuntime / job_runner<br/><sub>Ephemeral Isolated Container · HiGHS 1.7.2</sub>"] --> Adp["ResultAdapter<br/><sub>Sealed ComputeResult</sub>"]
-    end
-
-    FE -- "OpenAPI / snake_case DTO" --> API
-    Domain -. "Mandatory Validation" .-> Pipe
-```
-
-- **Declarative Equations & Constraints**: Express custom system balances, cross-step storage/ramping dynamics (`step_relation`), and financial component limits (`amount_relation`) declaratively via `system_equations` without modifying the generic solver runtime.
-- **Zero-Trust Validation Boundaries**: Backend services authoritatively validate device YAML, assembly YAML, finance JSON, and calculation configs; the frontend retains unsaved form inputs verbatim upon `409` conflicts or `422` field diagnostics.
-- **Automated Quality Gates**:
-  - Backend [test_architecture_gates.py](backend/tests/test_architecture_gates.py): Pure Python AST checks enforcing strict boundary isolation across `core`, domain modules, `application`, `api`, and `worker`;
-  - Frontend logic suite ([frontend/tests/](frontend/tests/)): 35 pure logic test suites plus offline static Help Center manifest verification.
+1. **Clean messy raw spreadsheets automatically**: Hand client utility bills or multi-sheet load Excel files to your AI assistant—guided by the official pIES Skill, it normalizes units and uploads clean hourly data straight into your project.
+2. **Run sensitivity studies in plain language**: Generate a scoped MCP token in pIES **Settings** (check **"Allow task submission and result selection"** if you want AI to submit calculations; default credentials are read/draft-only) and ask your AI assistant (e.g., *"Compare 600 / 900 / 1,200 kWp PV and a 10% lower tariff on IRR and payback"*).
+3. **Generate polished feasibility & proposal reports**: All numerical KPIs, cash flows, and sizing outputs come directly from pIES's sealed solver results; your AI reads those sealed outputs to draft executive summaries and comparison tables (engineers should still review the AI-drafted text before delivery), paired with pIES's Chinese or English Excel workbook for immediate handoff.
 
 ---
 
-## ⚡ 3-Step Quickstart (Docker)
+## ⚡ One-Command Install (Windows / Linux)
 
-The entire stack runs inside Docker Compose as **5 persistent core containers** (`postgres` + `redis` + `job_runner` + `backend` + `web`) plus a one-shot generic runtime base image build `plugin_base` (`pies-plugin-base:latest`, atop which `backend` installs the offline official plugin suite through the standard isolated build and `--network=none` self-test pipeline on first cold start), with no host Python, Node, or HiGHS dependencies required.
+**Only prerequisite**: **Docker and Docker Compose v2** are installed and running ([Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows, or Docker Engine + Compose plugin on Linux), with **internet access on first install** to build base images and plugins. No Python, Node.js, or solver installation is needed on your host machine.
 
-### 1. Build and Start All Services
+### Windows One-Click Install
+
+- **Option A (Recommended, no Git needed)**: Open **PowerShell**, paste and press Enter:
+  ```powershell
+  (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+  ```
+- **Option B (Double-click)**: Download & unzip this repository, then double-click `scripts\install.bat`.
+
+### Linux / macOS One-Click Install
+
+Open a terminal, paste and press Enter (automatically downloads the package even if `git` is not installed):
 
 ```bash
-git clone https://github.com/ThermalEng/pIES.git
-cd pIES
-docker compose up -d --build
+curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | bash
 ```
 
 > [!NOTE]
-> **Upgrading from `1.1.0`**: `1.1.5` converges the former persistent `io_worker` and `compute_worker` daemons into the `backend` embedded scheduler and ephemeral network-isolated stage containers orchestrated via `job_runner`. When upgrading from `1.1.0`, run with `--remove-orphans` so deprecated worker containers are cleanly removed:
-> ```bash
-> docker compose up -d --build --remove-orphans
-> # Or remove old containers first:
-> # docker compose down --remove-orphans && docker compose up -d --build
-> ```
+> - First launch downloads and builds the local container environment and official calculation plugins (typically **2–5 minutes**); subsequent restarts take only a few seconds.
+> - To use another port instead of `8080`, pass `PIES_PORT=8081` to the installer (Linux: `curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
 
-Once healthy (verify via `curl http://localhost:8080/api/readyz`):
-- **Web Workbench**: `http://localhost:8080`
-- **Built-In Offline Help Center**: `http://localhost:8080/help/` (compiled directly from `manual/` at frontend build time; readable even offline)
+### Start Calculating Immediately
 
-### 2. Sign In and Explore the Built-In Benchmark
-
-- Default seeded admin username is `admin`, with initial password configured via `PIES_DEFAULT_ADMIN_PASSWORD` (mandatory password rotation on first login).
-- Create an engineer account and walk through: **Drag & drop multi-energy topology → Generate built-in 8760h sample data → Bind FinanceProfile & tariffs → Run validation precheck → Submit HiGHS optimization → Inspect sealed financials & export bilingual Excel reports**.
-
-### 3. Run Architecture Gates & Tests (Inside Docker)
-
-```bash
-# Backend architecture gates & unit tests
-docker compose exec backend pytest tests/test_architecture_gates.py
-
-# Frontend production build, Help Center manifest & logic tests
-docker build --target build -f frontend/Dockerfile -t pies-fe-check . && \
-  docker run --rm pies-fe-check node scripts/run-logic-tests.mjs
-```
+- **Web Workbench**: `http://localhost:8080` (automatically opened by the Windows installer)
+- **Offline Built-in Help Center**: `http://localhost:8080/help/`
+- **Initial Admin Sign-In**: username `admin`, initial password `pies-admin-initial` (you will be prompted to set a new password on first login)
+- **Try Ready-Made Offline Examples**: Download and click **Import Project Package** on the project list page:
+  - [Campus PV and Gas Heating (`campus-pv-gas.zip`)](frontend/public/examples/campus-pv-gas.zip)
+  - [Campus Heat Pump (`campus-heat-pump.zip`)](frontend/public/examples/campus-heat-pump.zip)
+- **Daily Stop / Start** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume.
 
 > [!CAUTION]
-> **Production Security Notice**: Rotate the default admin password, database credentials, and `PIES_SECRET_KEY` before external exposure, and terminate TLS/HTTPS at a reverse proxy. See the [Deployment & Operations Guide](manual/developer-guide/en-US/deployment.md) for full configuration and ephemeral compute container isolation parameters.
+> **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment & Operations Guide](manual/developer-guide/en-US/deployment.md).
 
 ---
 
-## 📚 Official Documentation Portal
+## 📚 User Guide & Documentation
 
-[`manual/`](manual/README.md) is the single authoritative source of long-term documentation (also served inside the Web UI Help Center):
+[`manual/`](manual/README.md) is the single authoritative documentation source (also bundled inside the in-app Help Center):
 
-| Section | Contents |
+| Documentation | What You'll Find |
 | :--- | :--- |
-| 📖 **[User Guide](manual/user-guide/README.md)** ([EN](manual/user-guide/en-US/README.md) \| [中文](manual/user-guide/zh-CN/README.md)) | Sign-in & projects, canvas modeling, CSV preparation, financial & planning configs, task troubleshooting, and Excel/package exports |
-| 🛠️ **[Developer Guide](manual/developer-guide/README.md)** ([EN](manual/developer-guide/en-US/README.md) \| [中文](manual/developer-guide/zh-CN/README.md)) | [Architecture Constitution](manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md), [System Architecture](manual/developer-guide/en-US/architecture.md), [File Formats](manual/developer-guide/en-US/file-formats.md), [Frontend Guide](manual/developer-guide/en-US/frontend.md), and [Deployment](manual/developer-guide/en-US/deployment.md) |
-| ⏱️ **[Changelog & Roadmap](manual/changelog/README.md)** ([EN Changelog](manual/changelog/en-US/README.md) \| [EN Roadmap](manual/changelog/en-US/roadmap.md) \| [中文 Roadmap](manual/changelog/roadmap.md)) | Verified release history and upcoming milestones |
+| 📖 **[User Guide](manual/user-guide/README.md)** ([EN](manual/user-guide/en-US/README.md) \| [中文](manual/user-guide/zh-CN/README.md)) | **Essential for all engineers**: step-by-step guides for modeling, CSV preparation, tariffs & finance, optimization results, Excel export, and AI/MCP setup |
+| ⏱️ **[Changelog & Roadmap](manual/changelog/README.md)** ([EN Changelog](manual/changelog/en-US/README.md) \| [EN Roadmap](manual/changelog/en-US/roadmap.md)) | Verified release history and upcoming milestones (repo version **`1.10.0`**, latest published release **`1.3.0`**; see [version metadata](backend/pyproject.toml)) |
+| 🛠️ **[Developer Guide & Specs](manual/developer-guide/README.md)** ([EN](manual/developer-guide/en-US/README.md) \| [中文](manual/developer-guide/zh-CN/README.md)) | For integrators & plugin authors: [Architecture Constitution](manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md), [System Architecture](manual/developer-guide/en-US/architecture.md), [Deployment](manual/developer-guide/en-US/deployment.md), and [Reviews / Archive](docs/README.md) |
 
----
-
-## 🗺️ Release Status & License
-
-- The product version in this repository is **`1.10.0`**. The latest published release is **`1.3.0`**. [Version metadata](backend/pyproject.toml) · [Changelog](manual/changelog/en-US/README.md) · [Roadmap](manual/changelog/en-US/roadmap.md)
-- Download the offline demos here or from the in-app Help Center. [Campus Heat Pump](frontend/public/examples/campus-heat-pump.zip) · [Campus PV and Gas Heating](frontend/public/examples/campus-pv-gas.zip)
-- **License**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**.
+- **License**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**—free for engineering design, academic research, and internal enterprise deployment.
 
 <p align="center">
-  <sub>Copyright © 2026 pIES Contributors · Built for transparent, auditable Integrated Energy System planning.</sub>
+  <sub>Copyright © 2026 pIES Contributors · Transparent, accessible, and reproducible Integrated Energy System planning.</sub>
 </p>
