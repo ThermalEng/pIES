@@ -233,7 +233,7 @@ def build_assembly_doc_from_content(
             )
             continue
         seen_refs.add(dev_id)
-        kind_raw = d.get("kind") or d.get("asset_origin")
+        kind_raw = d.get("asset_origin")
         if kind_raw not in ("existing", "new"):
             diags.append(
                 make_diag(
@@ -241,7 +241,7 @@ def build_assembly_doc_from_content(
                     severity="error",
                     blocking=True,
                     params={"reason": "device_kind_missing", "device": dev_id, "value": kind_raw},
-                    location={"object_type": "device", "object_id": dev_id, "field": "kind"},
+                    location={"object_type": "device", "object_id": dev_id, "field": "asset_origin"},
                 )
             )
             continue

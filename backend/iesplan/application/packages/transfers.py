@@ -1109,7 +1109,7 @@ def _check_package_step_relations(
     registry: dict[str, Any] = {}
     for inst, device in zip(instance_refs, devices, strict=True):
         entry: dict[str, Any] = {
-            "asset_origin": device.get("asset_origin") or device.get("kind"),
+            "asset_origin": device.get("asset_origin"),
             "properties": device.get("properties") or {},
             "interfaces": device.get("interfaces") or {},
             "equations": device.get("equations") or {},

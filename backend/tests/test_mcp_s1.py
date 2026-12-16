@@ -11,6 +11,7 @@ import pytest
 from auth_helpers import login_headers, make_user
 from device_testkit import seed_official_devices
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -401,7 +402,13 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token=alice_mcp
     )
     assert r_tools.status_code == 200
-    tool_names = {t["name"] for t in r_tools.json()["result"]["tools"]}
+    catalog = r_tools.json()
+    tools = {t["name"]: t["inputSchema"] for t in catalog["result"]["tools"]}
+    tool_names = set(tools)
+    assert len(tool_names) == len(catalog["result"]["tools"]) == 59
+    _measure("tools/list", catalog, 65000)
+    _assert_command_catalog(client, alice_mcp, tools)
+    _assert_input_schemas(tools)
     assert {
         "get_platform_semantics",
         "list_public_contracts",
@@ -580,6 +587,28 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     assert f"project_id={project_id}" in r_prompt_get.json()["result"]["messages"][0]["content"]["text"]
 
     # 1. 工程语义与公开契约、帮助文档发现
+    res_index, index = _mcp_tool_call(client, alice_mcp, "get_platform_semantics")
+    assert index["detail"] == "summary" and "semantics" not in index
+    _measure("get_platform_semantics", res_index["structuredContent"], 4000)
+    _, complete = _mcp_tool_call(client, alice_mcp, "get_platform_semantics", {"detail": "full"})
+    domains = complete["semantics"]["domains"]
+    assert set(index["domains"]) == set(domains)
+    for domain, fields in domains.items():
+        entries = index["domains"][domain]
+        assert entries["field_count"] == len(fields)
+        assert {item["key"]: item["label"] for item in entries["fields"]} == {
+            key: value["label"] for key, value in fields.items()
+        }
+    field = next(iter(domains["evaluation"]))
+    _, single = _mcp_tool_call(
+        client, alice_mcp, "get_platform_semantics", {"domain": "evaluation", "field": field}
+    )
+    assert single["definition"] == domains["evaluation"][field]
+    _, compact = _mcp_tool_call(
+        client, alice_mcp, "get_platform_semantics", {"domain": "evaluation", "detail": "summary"}
+    )
+    assert set(compact["fields"]) == set(domains["evaluation"])
+    assert all(set(f) <= {"label", "description"} for f in compact["fields"].values())
     res_sem, sem_data = _mcp_tool_call(
         client, alice_mcp, "get_platform_semantics", {"domain": "evaluation"}
     )
@@ -611,7 +640,18 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     # 2. 已启用设备、可用插件、地区 FinanceProfile 发现
     res_dev, dev_data = _mcp_tool_call(client, alice_mcp, "list_enabled_devices")
     assert res_dev["isError"] is False
-    assert len(dev_data.get("devices") or []) >= 1
+    assert dev_data["count"] == len(dev_data["devices"]) == 11
+    assert dev_data["detail"] == "summary"
+    _measure("list_enabled_devices", res_dev["structuredContent"], 8000)
+    _, full = _mcp_tool_call(client, alice_mcp, "list_enabled_devices", {"detail": "full"})
+    by_id = {item["id"]: item["metadata"]["device_summary"] for item in full["devices"]}
+    for card in dev_data["devices"]:
+        assert "metadata" not in card and "docs" not in card
+        original = by_id[card["id"]]
+        assert card["key_property_names"] == [p["id"] for p in original["key_properties"]]
+        assert card["seed_dataset_count"] == len(original["seed_datasets"])
+    _, empty = _mcp_tool_call(client, alice_mcp, "list_enabled_devices", {"q": "no_such_device_xyz"})
+    assert empty == {"count": 0, "detail": "summary", "devices": []}
 
     res_plug, plug_data = _mcp_tool_call(client, alice_mcp, "list_available_plugins")
     assert res_plug["isError"] is False
@@ -629,7 +669,13 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     res_proj, proj_data = _mcp_tool_call(client, alice_mcp, "get_project", {"project_id": project_id})
     assert res_proj["isError"] is False
     assert proj_data["project"]["id"] == project_id
-    assert "draft" in proj_data
+    assert proj_data["detail"] == "summary"
+    assert "content" not in proj_data["draft"]
+    assert proj_data["versions_summary"] == {"total": 0, "latest": None}
+    assert proj_data["configs_status"] == dict.fromkeys((
+        "finance_profile_id", "finance_overrides_revision", "effective_finance_revision",
+        "planning_config_revision", "calculation_config_revision",
+    ))
     assert "configs" not in proj_data
 
     # 独立配置查询工具在尚未保存时返回权威 404 诊断，不静默折叠为 null
@@ -689,3 +735,105 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     assert res_denied["isError"] is True
     assert "error" in denied_err
     assert denied_err["error"]["code"].startswith(("PERM-", "RES-", "PROJ-"))
+
+
+def _measure(name, value, limit):
+    compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    print(f"{name}: {len(compact)} chars, {len(compact.encode('utf-8'))} bytes")
+    assert len(compact) <= limit
+
+
+def _assert_command_catalog(client, token, tools):
+    from iesplan.application.projects.lifecycle import _COMMAND_HANDLERS
+
+    expected = set(_COMMAND_HANDLERS) | {"model.clone_prototype"}
+    _, index = _mcp_tool_call(client, token, "get_draft_command_schema")
+    assert index["total"] == len(index["commands"]) == len(expected) == 14
+    assert {entry["type"] for entry in index["commands"]} == expected
+    props = tools["update_project_draft"]["properties"]["commands"]["items"]["properties"]
+    assert set(props["type"]["enum"]) == expected
+    assert set(props["unit"]["enum"]) == {name.split(".")[0] for name in expected}
+    assert set(tools["get_draft_command_schema"]["properties"]["command_type"]["enum"]) == expected
+    for schema in tools.values():
+        Draft202012Validator.check_schema(schema)
+    for entry in index["commands"]:
+        _, spec = _mcp_tool_call(
+            client, token, "get_draft_command_schema", {"command_type": entry["type"]}
+        )
+        assert set(entry) == {"unit", "type", "summary", "required_fields"}
+        assert all(spec[key] == val for key, val in entry.items())
+        assert spec["unit"] == spec["type"].split(".")[0]
+        assert spec["update_semantics"] and set(spec["related_tools"]) <= tools.keys()
+        for source in spec["field_sources"].values():
+            assert source["tool"] in tools and source["field"] and source["note"]
+        schema = spec["payload_schema"]
+        assert set(spec["required_fields"]) == set(schema.get("required", []))
+        Draft202012Validator.check_schema(schema)
+        example = spec["minimal_example"]
+        assert example["unit"] == spec["unit"] and example["type"] == spec["type"]
+        Draft202012Validator(schema).validate(example["payload"])
+        Draft202012Validator(tools["update_project_draft"]).validate(
+            {"project_id": 1, "commands": [example]}
+        )
+
+
+@pytest.mark.parametrize("allowed,scope", [(False, "DISABLED"), (True, "ENABLED")])
+def test_initialize_guide_matches_credential(client, db, allowed, scope):
+    owner = make_user(db, "guide_owner")
+    token = client.post(
+        "/api/auth/mcp-tokens",
+        json={"name": "Guide", "expires_in_days": 1, "allow_task_submission": allowed},
+        headers=login_headers(client, owner),
+    ).json()["plaintext_token"]
+    response = _mcp_post(
+        client, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, token=token
+    )
+    guide = response.json()["result"]["instructions"]
+    assert scope in guide and "get_draft_command_schema" in guide
+    assert "detail" in guide and ("summary" in guide or "summaries" in guide)
+    assert len(guide) <= 2000
+
+
+def _assert_input_schemas(tools):
+    def document(tool, key):
+        return tools[tool]["properties"][key]
+
+    def closed(schema, required, optional=()):
+        assert schema["additionalProperties"] is False
+        assert set(schema["required"]) == set(required)
+        assert set(schema["properties"]) == set(required) | set(optional)
+
+    header = {"schema", "schema_version"}
+    sections = {"credit_pools", "tax_categories", "surtaxes", "income_tax", "net_cashflows"}
+    optional = {"amounts", "cash_movements", "assets"}
+    profile = document("register_finance_profile", "finance_profile")
+    closed(profile, header | {"profile"} | sections, optional)
+    closed(profile["properties"]["profile"], {"id", "region", "currency", "base_year", "price_basis"})
+    overrides = document("save_project_finance_overrides", "finance_overrides")
+    closed(overrides, header | {"profile_ref"}, sections | optional)
+    closed(overrides["properties"]["profile_ref"], {"id"})
+    closed(document("save_project_planning_config", "planning_config"),
+           {"objective", "variables"}, {"constraints", "construction_units"})
+    closed(document("save_project_calculation_config", "calculation_config"), header | {
+        "mode", "generator", "solver", "algorithm", "evaluators", "precision",
+        "time_limit_seconds", "options", "seed", "outputs",
+    })
+    for name in ("create_dataset", "update_dataset_generator_recipe"):
+        closed(document(name, "generator_recipe"), {"plugin_ref"}, {"parameters", "seed"})
+    assert set(document("get_task_result", "financial_sections")["items"]["enum"]) == {
+        "evaluation", "comparison", "annual_net_flows", "annual_operation", "cost_items",
+        "monthly_demand", "monthly_tiered_bills", "tax_cash", "salvage_recoveries", "payments_applied",
+        "assets", "cash_movements", "amounts", "net_cashflows", "construction_units",
+    }
+    comparison = document("submit_task", "evaluation")["properties"]["comparison"]
+    validator = Draft202012Validator(comparison)
+    validator.validate({"mode": "absolute"})
+    assert not validator.is_valid({"mode": "absolute", "baseline": {}})
+    declared = {"kind": "declared", "currency": "CNY", "evaluation_years": 1, "facts": {}}
+    for mode, flows in (("reference", None), ("difference", ["-9.00", "10.25"])):
+        common = {
+            "mode": mode, "facts": {}, "comparability": {"service_basis": "load", "differences": "none"}
+        }
+        validator.validate({**common, "baseline": {"kind": "task_result", "task_id": 1, "evidence_id": 1}})
+        validator.validate({**common, "baseline": {**declared, "annual_net_flows": flows}})
+        assert not validator.is_valid({**common, "baseline_task_id": 1})

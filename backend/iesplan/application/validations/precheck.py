@@ -772,7 +772,7 @@ def _check_planning(
     catalog_by_ref: dict[str, DeviceTypeSpec] = {}
     for ref, dev in zip(refs, devices_list, strict=True):
         entry: dict[str, Any] = {
-            "asset_origin": dev.get("asset_origin") or dev.get("kind"),
+            "asset_origin": dev.get("asset_origin"),
             "properties": dev.get("properties") or {},
             "interfaces": dev.get("interfaces") or {},
             "equations": dev.get("equations") or {},

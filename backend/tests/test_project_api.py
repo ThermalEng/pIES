@@ -112,7 +112,9 @@ def _create_project(client: TestClient, user, name: str, **kw: Any) -> int:
     return resp.json()["project"]["id"]
 
 
-def _device_cmd(cid: str, name: str, device_type: str = "ies.device.heat_pump", kind: str = "new") -> dict:
+def _device_cmd(
+    cid: str, name: str, device_type: str = "ies.device.heat_pump", asset_origin: str = "new"
+) -> dict:
     """构造自包含设备 upsert 命令。"""
     from device_testkit import make_draft_device
 
@@ -120,7 +122,7 @@ def _device_cmd(cid: str, name: str, device_type: str = "ies.device.heat_pump", 
         "id": cid,
         "unit": "model",
         "type": "model.upsert_device",
-        "payload": make_draft_device(name, device_type, asset_origin=kind, economics={}),
+        "payload": make_draft_device(name, device_type, asset_origin=asset_origin, economics={}),
     }
 
 
@@ -585,6 +587,7 @@ def test_upsert_connection_legal_shape_passes(
 
 
 @pytest.mark.parametrize("extra", [
+    {"kind": "new"},
     {"model_fidelity": "medium"},
     {"description": "x"},
     {"status": "active"},
@@ -594,8 +597,7 @@ def test_upsert_device_rejects_extra_fields(
 ) -> None:
     """model.upsert_device 额外字段 → 400 PROJ-CMD-005，无状态改变。
 
-    2.0 设备只允许 name/device_type/kind/params/position；无 2.0 去向的
-    旧字段(如 model_fidelity)必须当场拒绝，不静默丢弃。拒绝不推进草稿修订。
+    自包含节点即使已带合法 asset_origin，也不得静默接受旧 kind 或其他额外字段。
     """
     owner = make_user(db_session, "owner_dev_extra")
     owner_h = _h(client, owner)
@@ -687,7 +689,7 @@ def test_upsert_device_params_full_replace_and_strict(client: TestClient, db_ses
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     assert revision() == rev
     # 退役 legacy device_type 拒绝
-    resp = put({"name": "PV2", "device_type": "ies.device.pv", "kind": "new"}, rev)
+    resp = put({"name": "PV2", "device_type": "ies.device.pv", "asset_origin": "new"}, rev)
     assert resp.status_code == 400, resp.text
     assert resp.json()["error"]["code"] == "PROJ-CMD-005"
     assert revision() == rev
@@ -958,3 +960,43 @@ def test_issue04_demand_bindings_draft_receipts_remain_bounded_and_idempotent(
         sizes.append(len(json.dumps(content, ensure_ascii=False)))
         revision = reply["revision"]
     assert sizes[-1] == sizes[0]
+
+
+def test_clone_prototype_requires_exactly_one_typed_selector(client, db_session):
+    owner = make_user(db_session, "clone_selector")
+    pid = _create_project(client, owner, "原型选择器")
+    headers = _h(client, owner)
+    url = f"/api/projects/{pid}"
+    before = client.get(url, headers=headers).json()["draft"]
+    for selectors in (
+        {}, {"artifact_id": 1, "prototype_id": "ies.device.pv"},
+        {"artifact_id": True}, {"artifact_id": 0}, {"artifact_id": "1"},
+        {"prototype_id": "  "}, {"prototype_id": 1},
+    ):
+        cmd = {"type": "model.clone_prototype", "unit": "model", "payload": {"name": "pv", **selectors}}
+        response = client.put(
+            f"{url}/draft", headers=headers,
+            json={"expected_revision": before["revision"], "commands": [cmd]},
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "PROJ-CMD-005"
+    assert client.get(url, headers=headers).json()["draft"] == before
+
+
+def test_assembly_device_origin_has_no_kind_fallback():
+    from device_testkit import build_assembly_doc_from_content, make_draft_device
+
+    node = make_draft_device("pv", "ies.device.pv", asset_origin="new", economics={})
+    node["kind"] = node.pop("asset_origin")
+    result = build_assembly_doc_from_content({
+        "name": "origin",
+        "project_baseline": {
+            "resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single",
+        },
+        "model": {"devices": [node], "connections": []},
+    })
+    assert result.doc is None
+    assert any(
+        d.blocking and d.location["object_id"] == "pv" and d.location["field"] == "asset_origin"
+        for d in result.diagnostics
+    )

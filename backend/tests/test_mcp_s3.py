@@ -612,6 +612,18 @@ def test_import_device_model_inherits_approval_and_single_active_version(
     )
     assert res_get["isError"] is False
     assert body_get["artifact"]["approval_status"] == "pending"
+    assert body_get["detail"] == "summary"
+    assert "device_summary" in body_get["artifact"]
+    assert not {"metadata", "docs", "media", "plugin_summary", "summary"} & body_get["artifact"].keys()
+    assert "specs" not in body_get
+    res_full, full = _mcp_call(
+        client, eng_tok, "get_local_artifact", {"artifact_id": artifact_id, "detail": "full"}
+    )
+    assert not res_full["isError"], full
+    assert set(full) == {"detail", "artifact", "specs"}
+    assert full["specs"]["device_summary"] == body_get["artifact"]["device_summary"]
+    assert full["specs"]["interfaces"] and full["specs"]["equations"]
+    assert not {"metadata", "docs", "device_summary"} & full["artifact"].keys()
 
     # pending 状态制品不可经 install_local_artifact 绕过审批安装
     res_inst_pend, body_inst_pend = _mcp_call(
@@ -716,6 +728,16 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
     )
     assert res_diag["isError"] is False
     assert body_diag["artifact"]["install_status"] == "build_failed"
+    assert "metadata" not in body_diag["artifact"]
+    brief = body_diag["artifact"]["plugin_summary"]
+    res_full, full = _mcp_call(
+        client, admin_tok, "get_local_artifact", {"artifact_id": failed_entry["id"], "detail": "full"}
+    )
+    assert not res_full["isError"], full
+    specs = full["specs"]
+    assert brief["parameter_names"] == sorted(specs["parameters_schema"].get("properties", {}))
+    assert brief["consumes"] == specs["consumes"] and brief["produces"] == specs["produces"]
+    assert full["artifact"]["diagnostics"] == body_diag["artifact"]["diagnostics"]
     assert "自检" in body_diag["artifact"]["diagnostics"]["error"]
 
     # 3. 修复后同版本重传（使用 zip_base64）应允许替换 build_failed 并进入 ready
