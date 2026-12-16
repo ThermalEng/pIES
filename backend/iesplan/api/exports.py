@@ -6,7 +6,7 @@ from itertools import chain
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from starlette.responses import StreamingResponse
 
@@ -36,6 +36,8 @@ def _download_response(content: Content, media_type: str, file_name: str) -> Str
 
 class ExcelExportRequest(BaseModel):
     """Excel 报告导出请求(固定引用证据包, 不重新求解)。"""
+
+    model_config = ConfigDict(extra="forbid")
 
     evidence_package_id: int
     lang: str = Field(default="zh", pattern="^(zh|en)$", description="报告语言(zh 简体中文 / en 英语)")

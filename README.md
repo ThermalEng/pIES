@@ -120,7 +120,7 @@ flowchart TB
 - **零信任猜测边界**：后端统一校验设备 YAML、装配 YAML、财务 JSON 与计算配置；前端只维护展示状态与未提交草稿，状态冲突（409）与字段级诊断（422）均保留现场输入。
 - **开箱即用的自动化质量门禁**：
   - 后端 [test_architecture_gates.py](backend/tests/test_architecture_gates.py)：通过纯 Python AST 静态扫描强制锁死 `core`、领域层、`application`、`api` 与 `worker` 间的所有跨层穿透；
-  - 前端 33 组纯逻辑单元测试（[frontend/tests/](frontend/tests/)）与帮助中心静态清单构建校验。
+  - 前端 35 组纯逻辑单元测试（[frontend/tests/](frontend/tests/)）与帮助中心静态清单构建校验。
 
 ---
 
