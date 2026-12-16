@@ -78,7 +78,8 @@ services:
       PIES_REDIS_URL: redis://redis:6379/0
       PIES_DATA_DIR: /data
       PIES_SECRET_KEY: ${PIES_SECRET_KEY:-dev-only-secret-change-me}
-      PIES_APP_URL: http://localhost:8080
+      PIES_APP_URL: ${PIES_APP_URL:-http://localhost:${PIES_PORT:-8080}}
+      PIES_DEFAULT_ADMIN_PASSWORD: ${PIES_DEFAULT_ADMIN_PASSWORD:-pies-admin-initial}
       PIES_JOB_RUNNER_URL: http://job_runner:8090
       PIES_STAGE_ROOT: /data/stages
       PIES_OFFICIAL_SUITE_DIR: /app/official-suite
