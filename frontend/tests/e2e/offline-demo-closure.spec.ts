@@ -95,6 +95,112 @@ async function submitAndWaitCompleted(
   throw new Error(`Timed out waiting for task ${taskId} on project ${projectId}`)
 }
 
+for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900]]) {
+  test(`热泵示例建模：画布、设备库与校验交互 ${width}×${height}`, async ({ page, request }) => {
+    const username = uniqueName('es-canvas')
+    const password = strongPassword('Demo')
+    await createEngineer(request, username, password)
+    const token = await loginToken(request, username, password)
+    const pid = await importDemoZip(request, token, 'campus-heat-pump.zip')
+    await page.setViewportSize({ width, height })
+    const session = await createSession(page, username, password)
+    await page.goto(`/projects/${pid}/model`)
+
+    // 首次异步加载，未手动点击适应画布或设置布局。
+    const canvas = page.locator('.mp-canvas')
+    const nodes = canvas.locator('.mp-node')
+    await expect(nodes).toHaveCount(4)
+    const bounds = (await canvas.boundingBox())!
+    await expect.poll(() => nodes.evaluateAll((items, view) => items.every(item => {
+      const box = item.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && box.left >= view.x && box.top >= view.y
+        && box.right <= view.x + view.width && box.bottom <= view.y + view.height
+    }), bounds)).toBe(true)
+
+    const palette = page.locator('.mp-palette__list')
+    const lastCard = palette.locator('.mp-palette-item').last()
+    await lastCard.scrollIntoViewIfNeeded()
+    await expect(lastCard).toBeInViewport({ ratio: 1 })
+    const list = (await palette.boundingBox())!
+    const browse = page.getByTestId('mp-browse-library')
+    expect(list.y + list.height).toBeLessThanOrEqual((await browse.boundingBox())!.y)
+    await lastCard.getByRole('button').click({ trial: true })
+    await browse.click()
+    const rows = page.getByTestId(/^drawer-proto-/)
+    const lastRow = rows.last()
+    await lastRow.scrollIntoViewIfNeeded()
+    await expect(lastRow).toBeInViewport({ ratio: 1 })
+    for (const row of await rows.all()) {
+      await expect(row.locator('button.ies-btn--primary')).toHaveText('克隆到画布')
+      await expect(row.locator('button.ies-btn--secondary[aria-pressed]')).toHaveCount(2)
+    }
+    const pumpRow = page.getByTestId('drawer-proto-ies.device.heat_pump')
+    for (const name of [/置顶/, /选框/]) {
+      const toggle = pumpRow.getByRole('button', { name })
+      const before = await toggle.getAttribute('aria-pressed')
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', String(before !== 'true'))
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', before!)
+    }
+    await page.keyboard.press('Escape')
+    await expect(pumpRow).toBeHidden()
+
+    const pump = page.getByRole('button', { name: /热泵.*hp1/ })
+    const initial = (await pump.boundingBox())!
+    await pump.click()
+    const editor = page.getByRole('region', { name: '编辑设备' })
+    await expect(editor).toBeVisible()
+    const drawer = (await editor.boundingBox())!
+    await expect.poll(async () => {
+      const box = (await pump.boundingBox())!
+      return box.x + box.width
+    }).toBeLessThanOrEqual(drawer.x)
+    // 等待平移动画完成并确认选中节点仍可接收指针事件。
+    await pump.click({ trial: true })
+    const moved = (await pump.boundingBox())!
+    expect(moved.x).toBeGreaterThanOrEqual(bounds.x)
+    expect(moved.x + moved.width).toBeLessThanOrEqual(drawer.x)
+    expect(moved.width).toBeCloseTo(initial.width, 1)
+    expect(moved.y).toBeCloseTo(initial.y, 1)
+    await editor.getByRole('button', { name: '关闭' }).click({ timeout: 5000 })
+    await expect(editor).toBeHidden()
+
+    const validate = page.getByRole('button', { name: /校验系统图$/ })
+    const endpoint = `/api/projects/${pid}/validation/run`
+    let posts = 0
+    page.on('request', req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === endpoint) posts++
+    })
+    await validate.dblclick({ delay: 30 })
+    const diagnostics = page.getByRole('region', { name: '校验诊断' })
+    await expect(diagnostics).toBeVisible()
+    await expect(validate).toBeEnabled()
+    await diagnostics.getByRole('button', { name: '关闭' }).click({ timeout: 5000 })
+    await expect(diagnostics).toBeHidden()
+    expect(posts).toBe(1)
+
+    // 允许键盘重新校验。暂缓转发真实请求，稳定观察请求中的禁用态。
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    await page.route(`**${endpoint}`, async route => {
+      await pending
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await validate.press('Enter')
+      await expect(validate).toBeDisabled()
+      await expect(validate).toHaveAttribute('aria-busy', 'true')
+    } finally {
+      release()
+    }
+    await expect(diagnostics).toBeVisible()
+    await expect(validate).toBeEnabled()
+    expect(posts).toBe(2)
+    session.assertNoErrors()
+  })
+}
+
 test.describe('离线示范项目包完整闭环验收', () => {
   test.setTimeout(300_000)
 
