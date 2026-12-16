@@ -120,7 +120,7 @@ flowchart TB
 - **Zero-Trust Validation Boundaries**: Backend services authoritatively validate device YAML, assembly YAML, finance JSON, and calculation configs; the frontend retains unsaved form inputs verbatim upon `409` conflicts or `422` field diagnostics.
 - **Automated Quality Gates**:
   - Backend [test_architecture_gates.py](backend/tests/test_architecture_gates.py): Pure Python AST checks enforcing strict boundary isolation across `core`, domain modules, `application`, `api`, and `worker`;
-  - Frontend logic suite ([frontend/tests/](frontend/tests/)): 33 pure logic test suites plus offline static Help Center manifest verification.
+  - Frontend logic suite ([frontend/tests/](frontend/tests/)): 35 pure logic test suites plus offline static Help Center manifest verification.
 
 ---
 
