@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
+from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
@@ -34,6 +35,7 @@ from iesplan.application.projects.content_objects import (
     merge_patch,
     store_content_object,
 )
+from iesplan.application.projects.draft_commands import validate_draft_command_payload
 from iesplan.core.contracts import ProjectBaseline, ProjectBaselineError
 from iesplan.core.errors import ConflictError, ForbiddenError, NotFoundError
 from iesplan.core.jsonutil import jsonable
@@ -200,6 +202,149 @@ def create_project(
     except Exception:
         db.rollback()
         raise
+
+
+def _build_configs_status(db: Session, project: ProjectRecord) -> dict[str, Any]:
+    """汇总项目财务/规划/计算配置的当前生效指针状态（只读投影，不触发 404）。"""
+    finance_profile_id: str | None = None
+    if project.finance_profile_id is not None:
+        profile_row = configuration_domain.get_profile_row(db, project.finance_profile_id)
+        if profile_row is not None:
+            finance_profile_id = profile_row.profile_id
+    latest_calc = configuration_domain.get_latest_calculation_config(db, project.id)
+    return {
+        "finance_profile_id": finance_profile_id,
+        "finance_overrides_revision": project.overrides_revision,
+        "effective_finance_revision": project.effective_finance_revision,
+        "planning_config_revision": project.planning_revision,
+        "calculation_config_revision": latest_calc.version if latest_calc is not None else None,
+    }
+
+
+def _summarize_device_node(dev: Mapping[str, Any]) -> dict[str, Any]:
+    """从已由装配标注 ref/display_name 的自包含设备节点提取紧凑摘要。"""
+    interfaces = dev.get("interfaces") if isinstance(dev.get("interfaces"), Mapping) else {}
+    carriers = list(
+        dict.fromkeys(
+            str(spec["carrier"])
+            for spec in interfaces.values()
+            if isinstance(spec, Mapping) and spec.get("carrier")
+        )
+    )
+    ports = [
+        {
+            "id": str(iid),
+            "type": spec.get("type"),
+            "carrier": spec.get("carrier"),
+            "unit": spec.get("unit"),
+        }
+        for iid, spec in interfaces.items()
+        if isinstance(spec, Mapping)
+    ]
+    predef = (
+        dev.get("predefined_interfaces")
+        if isinstance(dev.get("predefined_interfaces"), Mapping)
+        else {}
+    )
+    source_proto = (
+        dev.get("source_prototype")
+        if isinstance(dev.get("source_prototype"), Mapping)
+        else None
+    )
+    return {
+        "name": dev.get("name"),
+        "ref": dev.get("ref"),
+        "display_name": dev.get("display_name"),
+        "asset_origin": dev.get("asset_origin"),
+        "source_prototype": dict(source_proto) if source_proto is not None else None,
+        "carriers": carriers,
+        "ports": ports,
+        "has_economics": bool(isinstance(dev.get("economics"), Mapping) and dev["economics"]),
+        "predefined_bindings_count": len(predef),
+    }
+
+
+def get_project_summary_view(
+    db: Session,
+    user: UserRecord,
+    project_id: int,
+    *,
+    include_full_draft: bool = False,
+    include_versions: bool = False,
+    device_name: str | None = None,
+) -> dict[str, Any]:
+    """项目渐进式只读视图（单用例聚合项目元信息、草稿摘要/全量、configs_status 与版本概览）。"""
+    ensure_access(db, user, project_id, "view")
+    project = require_project(db, project_id)
+    draft = require_current_draft(db, project)
+    content = _load_draft_content(db, draft)
+    model = content.get("model") if isinstance(content.get("model"), Mapping) else {}
+    raw_devices = model.get("devices") if isinstance(model.get("devices"), list) else []
+    from iesplan.assembly import annotate_device_refs
+
+    annotated_devices = annotate_device_refs(raw_devices)
+    if isinstance(content.get("model"), dict):
+        content["model"]["devices"] = annotated_devices
+
+    if device_name is not None:
+        matched = next(
+            (d for d in annotated_devices if isinstance(d, Mapping) and d.get("name") == device_name),
+            None,
+        )
+        if matched is None:
+            raise NotFoundError(
+                f"Device not found in current draft: {device_name}",
+                params={"project_id": project_id, "device_name": device_name},
+                location={"object_type": "device", "object_id": device_name},
+            )
+        return {"project_id": project_id, "device": dict(matched)}
+
+    connections = model.get("connections") if isinstance(model.get("connections"), list) else []
+    sys_eq = content.get("system_equations")
+    has_system_equations = bool(isinstance(sys_eq, Mapping) and len(sys_eq) > 0)
+    draft_meta = draft_to_dict(draft)
+    draft_summary = {
+        "id": draft_meta["id"],
+        "revision": draft_meta["revision"],
+        "updated_at": draft_meta["updated_at"],
+        "updated_by": draft_meta["updated_by"],
+        "language": content.get("language"),
+        "device_count": len(annotated_devices),
+        "connection_count": len(connections),
+        "has_system_equations": has_system_equations,
+        "devices_summary": [_summarize_device_node(d) for d in annotated_devices],
+        "connections": list(connections),
+    }
+
+    versions = project_domain.list_versions(db, project_id)
+    latest_version = versions[0] if versions else None
+    versions_summary: dict[str, Any] = {
+        "total": len(versions),
+        "latest": (
+            {
+                "id": latest_version.id,
+                "version_no": latest_version.version_no,
+                "name": latest_version.name,
+                "reason": latest_version.reason,
+                "created_at": latest_version.created_at,
+            }
+            if latest_version is not None
+            else None
+        ),
+    }
+
+    result: dict[str, Any] = {
+        "project": project_to_dict(project),
+        "my_role": get_role(db, user, project_id),
+        "draft_summary": draft_summary,
+        "configs_status": _build_configs_status(db, project),
+        "versions_summary": versions_summary,
+    }
+    if include_full_draft:
+        result["draft_full"] = {**draft_meta, "content": content}
+    if include_versions:
+        result["versions"] = [version_to_dict(v) for v in versions]
+    return result
 
 
 def get_project_view(db: Session, user: UserRecord, project_id: int) -> dict:
@@ -470,10 +615,37 @@ def _apply_clone_prototype_command(
 
     artifact_id = payload.get("artifact_id")
     prototype_id = payload.get("prototype_id")
-    if artifact_id is None and not (isinstance(prototype_id, str) and prototype_id.strip()):
+    has_artifact_id = "artifact_id" in payload
+    has_prototype_id = "prototype_id" in payload
+    if has_artifact_id == has_prototype_id:
         raise InvalidRequestError(
-            "model.clone_prototype 需要 artifact_id 或 prototype_id", code="PROJ-CMD-005"
+            "model.clone_prototype 需要且仅能提供 artifact_id 或 prototype_id 之一",
+            code="PROJ-CMD-005",
+            params={
+                "detail": "model.clone_prototype requires exactly one of artifact_id or prototype_id",
+            },
         )
+    resolved_artifact_id: int | None = None
+    resolved_prototype_id: str | None = None
+    if has_artifact_id:
+        if isinstance(artifact_id, bool) or not isinstance(artifact_id, int) or artifact_id < 1:
+            raise InvalidRequestError(
+                "model.clone_prototype 的 artifact_id 必须为正整数",
+                code="PROJ-CMD-005",
+                params={"detail": "artifact_id must be a positive integer", "artifact_id": artifact_id},
+            )
+        resolved_artifact_id = artifact_id
+    else:
+        if not isinstance(prototype_id, str) or not prototype_id.strip():
+            raise InvalidRequestError(
+                "model.clone_prototype 的 prototype_id 必须为非空字符串",
+                code="PROJ-CMD-005",
+                params={
+                    "detail": "prototype_id must be a non-empty string",
+                    "prototype_id": prototype_id,
+                },
+            )
+        resolved_prototype_id = prototype_id.strip()
     asset_origin = payload.get("asset_origin")
     if asset_origin is not None and asset_origin not in ("existing", "new"):
         raise InvalidRequestError("设备 asset_origin 仅支持 existing/new", code="PROJ-CMD-005")
@@ -481,8 +653,8 @@ def _apply_clone_prototype_command(
     record, doc = ecosystem_app.get_enabled_device_prototype(
         db,
         user.id,
-        artifact_id=int(artifact_id) if artifact_id is not None else None,
-        prototype_id=prototype_id,
+        artifact_id=resolved_artifact_id,
+        prototype_id=resolved_prototype_id,
     )
     rev_int = int(record.version) if record.version.isdigit() else 1
     node = to_assembly_node_dict(
@@ -695,6 +867,7 @@ def _update_draft(
                 payload = cmd.get("payload")
                 if not isinstance(payload, dict):
                     raise InvalidRequestError("命令负载必须是对象", code="PROJ-CMD-005")
+                validate_draft_command_payload("model.clone_prototype", payload)
                 result = _apply_clone_prototype_command(db, user, project, content, payload)
             else:
                 if cmd.get("type") == "model.upsert_device" and isinstance(
@@ -798,6 +971,7 @@ def _apply_command(content: dict, cmd: dict, *, command_index: int = 0) -> dict:
             params={"type": ctype},
             location={**loc, "sub_field": "type"},
         )
+    validate_draft_command_payload(ctype, payload)
     return handler(content, payload)
 
 
@@ -810,7 +984,6 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
     allowed = (
         "name",
         "asset_origin",
-        "kind",
         "names",
         "source_prototype",
         "properties",
@@ -830,14 +1003,9 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
         )
 
     origin = payload.get("asset_origin")
-    kind_alias = payload.get("kind")
     if origin is not None and origin not in ("existing", "new"):
         raise InvalidRequestError("设备 asset_origin 仅支持 existing/new", code="PROJ-CMD-005")
-    if kind_alias is not None and kind_alias not in ("existing", "new"):
-        raise InvalidRequestError("设备 kind 仅支持 existing/new", code="PROJ-CMD-005")
-    if origin is not None and kind_alias is not None and origin != kind_alias:
-        raise InvalidRequestError("设备 asset_origin 与 kind 冲突", code="PROJ-CMD-005")
-    resolved_origin = origin or kind_alias
+    resolved_origin = origin
 
     for dict_field in (
         "names",
@@ -871,7 +1039,6 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
 
     if resolved_origin is not None:
         device["asset_origin"] = resolved_origin
-        device.pop("kind", None)
     for dict_field in (
         "names",
         "source_prototype",
@@ -1071,7 +1238,7 @@ def _cmd_config_set_variable(content: dict, payload: dict) -> dict:
     name = payload.get("name")
     if not isinstance(name, str) or not name:
         raise InvalidRequestError("config.set_variable 缺少变量名", code="PROJ-CMD-005")
-    variables = content["calc_config"]["variables"]
+    variables = content["calc_config"].setdefault("variables", [])
     variable = next((v for v in variables if v.get("name") == name), None)
     if variable is None:
         variable = {"name": name}
@@ -1348,7 +1515,7 @@ def save_device_to_library_case(
             "tier": tier,
             **({"tags": clean_tags} if clean_tags else {}),
         },
-        "asset_origin": device.get("asset_origin") or device.get("kind") or "new",
+        "asset_origin": device.get("asset_origin") or "new",
         "properties": copy.deepcopy(device.get("properties") or {}),
         "interfaces": copy.deepcopy(device.get("interfaces") or {}),
         "equations": copy.deepcopy(device.get("equations") or {"variables": {}, "relations": []}),
@@ -1425,6 +1592,7 @@ __all__ = [
     "get_role",
     "is_admin",
     "create_project",
+    "get_project_summary_view",
     "get_project_view",
     "list_visible_projects",
     "list_all_projects",

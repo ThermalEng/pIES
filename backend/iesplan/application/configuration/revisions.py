@@ -676,7 +676,7 @@ def _save_planning_config(
         catalog = {}
         for ref, device in zip(refs, items, strict=True):
             entry = {
-                "asset_origin": device.get("asset_origin") or device.get("kind"),
+                "asset_origin": device.get("asset_origin"),
                 "properties": device.get("properties") or {},
                 "interfaces": device.get("interfaces") or {},
                 "equations": device.get("equations") or {},

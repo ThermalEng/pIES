@@ -45,7 +45,17 @@ async function mcpCall(
   const body = await resp.json()
   expect(body.result, `tools/call ${name} JSON-RPC result: ${JSON.stringify(body)}`).toBeTruthy()
   const parsed = JSON.parse(body.result.content[0].text)
+  if (!body.result.isError) expect(body.result.structuredContent).toEqual(parsed)
   return { isError: Boolean(body.result.isError), data: parsed }
+}
+
+// 固定园区夹具使用紧凑 JSON，分别记录 Unicode 字符与 UTF-8 字节。
+function measureSummary(name: string, data: unknown, limit: number) {
+  const json = JSON.stringify(data)
+  const chars = Array.from(json).length
+  console.log(name, { chars, bytes: Buffer.byteLength(json, 'utf8') })
+  expect.soft(chars, name).toBeLessThanOrEqual(limit)
+  return chars
 }
 
 async function issueMcpToken(
@@ -304,13 +314,36 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(notifResp.status()).toBe(202)
 
       const listToolsResp = await mcpRpc(request, defaultCred.plaintext, 'tools/list', {}, 2)
-      const toolNames = (await listToolsResp.json()).result.tools.map((t: any) => t.name)
+      const catalog = await listToolsResp.json()
+      measureSummary('tools/list', catalog, 65000)
+      const toolNames = catalog.result.tools.map((t: any) => t.name)
       expect(toolNames).toContain('install_local_artifact')
+      expect(toolNames).toHaveLength(59)
+      expect(toolNames).toContain('get_draft_command_schema')
+      const commands = await mcpCall(request, defaultCred.plaintext, 'get_draft_command_schema')
+      expect(commands.data.total).toBe(14)
 
       const devicesRes = await mcpCall(request, defaultCred.plaintext, 'list_enabled_devices', {}, 3)
       expect(devicesRes.isError).toBe(false)
       const pluginsRes = await mcpCall(request, defaultCred.plaintext, 'list_available_plugins', {}, 4)
       expect(pluginsRes.isError).toBe(false)
+
+      const semantics = await mcpCall(request, defaultCred.plaintext, 'get_platform_semantics')
+      expect(semantics.data.detail).toBe('summary')
+      expect(devicesRes.data.count).toBe(11)
+      const buckets = ['generators', 'solvers', 'algorithms', 'evaluators', 'data_generators']
+      expect(buckets.flatMap(key => pluginsRes.data[key])).toHaveLength(8)
+      const discoveryChars = measureSummary('get_platform_semantics', semantics.data, 4000)
+        + measureSummary('list_enabled_devices', devicesRes.data, 8000)
+        + measureSummary('list_available_plugins', pluginsRes.data, 5000)
+      expect.soft(discoveryChars).toBeLessThanOrEqual(17000)
+      for (const key of buckets) {
+        for (const item of pluginsRes.data[key]) {
+          expect('name' in item).toBe(key === 'data_generators')
+          expect(item).not.toHaveProperty('parameters_schema')
+          expect(item).not.toHaveProperty('output_contract')
+        }
+      }
 
       const genRef = pluginsRes.data.generators.find((p: any) =>
         String(p.ref).startsWith('ies.generator.highs_milp@'),
@@ -410,7 +443,17 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       })
       expect(cloneRes.isError, JSON.stringify(cloneRes.data)).toBe(false)
 
+      const summary = await mcpCall(request, defaultCred.plaintext, 'get_project', {
+        project_id: projectId,
+      })
+      expect(summary.isError, JSON.stringify(summary.data)).toBe(false)
+      expect(summary.data.draft).not.toHaveProperty('content')
+      expect(summary.data.draft.devices_summary).toHaveLength(cloneCommands.length)
+      const grid = summary.data.draft.devices_summary.find((d: any) => d.name === devName('grid_connection'))
+      expect(grid.ref).toBe('mcp_grid_connection')
+      expect(grid.source_prototype).toBeTruthy()
       const projAfterClone = await mcpCall(request, defaultCred.plaintext, 'get_project', {
+        detail: 'full',
         project_id: projectId,
       })
       expect(projAfterClone.isError, JSON.stringify(projAfterClone.data)).toBe(false)
@@ -701,6 +744,10 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       })
       expect(verRes.isError, JSON.stringify(verRes.data)).toBe(false)
       const versionIdA = verRes.data.version.id as number
+      const baseline = await mcpCall(request, defaultCred.plaintext, 'get_project', { project_id: projectId })
+      expect(baseline.data.versions_summary.latest.id).toBe(versionIdA)
+      expect(baseline.data.configs_status.calculation_config_revision).toBe(configRevisionA)
+      measureSummary('get_project', baseline.data, 8000)
 
       const valRes = await mcpCall(request, defaultCred.plaintext, 'validate_project', {
         project_id: projectId,
@@ -738,12 +785,41 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(frozenEval.confirmation_channel).toBe('mcp_token')
       expect(frozenEval.mcp_token_id).toBe(computeCred.id)
 
+      const resultSummary = await mcpCall(request, defaultCred.plaintext, 'get_task_result', {
+        project_id: projectId,
+        task_id: taskIdA,
+      })
+      expect(resultSummary.isError, JSON.stringify(resultSummary.data)).toBe(false)
+      measureSummary('get_task_result', resultSummary.data, 12000)
+      const brief = resultSummary.data.result
+      expect(brief).not.toHaveProperty('financial_evaluation')
+      expect(brief.financial_absence).toBeNull()
+      expect(brief.hourly_refs_summary.rows).toBe(8760)
+      expect(brief.hourly_refs_summary.series_ids).toContain('mcp_grid_connection.electricity_import')
       const resultARes = await mcpCall(request, defaultCred.plaintext, 'get_task_result', {
+        detail: 'full',
         project_id: projectId,
         task_id: taskIdA,
       })
       expect(resultARes.isError, JSON.stringify(resultARes.data)).toBe(false)
       expect(resultARes.data.result.financial_evaluation).toBeTruthy()
+      const fin = resultARes.data.result.financial_evaluation
+      expect(brief.planning_solution).toEqual(resultARes.data.result.planning_solution)
+      expect(brief.financial_summary).toMatchObject({
+        npv: fin.evaluation.npv, irr: fin.evaluation.irr, irr_status: fin.evaluation.irr_status,
+        construction_total: fin.construction_total, annual_fixed_om: fin.annual_fixed_om,
+        comparison_mode: fin.comparison.mode, static_payback_unit: fin.evaluation.static_payback_unit ?? null,
+        dynamic_payback_unit: fin.evaluation.dynamic_payback_unit ?? null,
+        perspective_description: fin.perspective_description ?? null,
+      })
+      expect(brief.financial_summary.available_financial_sections).toHaveLength(15)
+      const slice = await mcpCall(request, defaultCred.plaintext, 'get_task_result', {
+        project_id: projectId, task_id: taskIdA, sections: ['selection'],
+        financial_sections: ['comparison', 'evaluation'],
+      })
+      expect(slice.data.financial_sections).toEqual({ comparison: fin.comparison, evaluation: fin.evaluation })
+      expect(slice.data.selection).toEqual(brief.selection)
+      expect(slice.data).not.toHaveProperty('financial_evaluation')
 
       const seriesRes = await mcpCall(request, defaultCred.plaintext, 'get_task_result_series', {
         project_id: projectId,
@@ -811,6 +887,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(applyRes.data.version.parent_version_id).toBe(versionIdA)
 
       const projAfterApply = await mcpCall(request, defaultCred.plaintext, 'get_project', {
+        detail: 'full',
         project_id: projectId,
       })
       expect(projAfterApply.isError, JSON.stringify(projAfterApply.data)).toBe(false)
@@ -939,6 +1016,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(doneB.business_outcome).toBe('normal_completion')
 
       const resultBRes = await mcpCall(request, defaultCred.plaintext, 'get_task_result', {
+        detail: 'full',
         project_id: projectId,
         task_id: taskIdB,
       })
@@ -950,6 +1028,15 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(customReport.title).toBe('MCP Live Evaluator Report')
       expect(customReport.metrics[0].id).toBe('scaled_series_count')
       expect(customReport.metrics[0].value).toBeGreaterThan(0)
+      const summaryB = await mcpCall(request, defaultCred.plaintext, 'get_task_result', {
+        project_id: projectId, task_id: taskIdB,
+      })
+      expect(summaryB.data.result.selection.id).toBe(selectionId)
+      expect(summaryB.data.result.evaluation_reports_catalog).toContainEqual({
+        evaluator: pluginRef, title: customReport.title, summary: customReport.summary ?? null,
+        metrics_count: customReport.metrics.length, charts_count: customReport.charts.length,
+        tables_count: customReport.tables.length,
+      })
     } finally {
       if (createdArtifactId !== null) {
         await requestJson(

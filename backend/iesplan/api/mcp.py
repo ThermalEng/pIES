@@ -14,7 +14,7 @@ import base64
 import binascii
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -178,6 +178,300 @@ def _dataset_summary(ds: Any) -> dict[str, Any]:
     }
 
 
+_SEMANTICS_DOMAINS: tuple[str, ...] = (
+    "finance",
+    "planning",
+    "calculation_config",
+    "evaluation",
+    "modeling",
+)
+_DETAIL_ENUM: tuple[str, ...] = ("summary", "full")
+_PLUGIN_KINDS: tuple[str, ...] = (
+    "data_generator",
+    "generator",
+    "solver",
+    "evaluator",
+    "algorithm",
+)
+_PLUGIN_KIND_TO_BUCKET: dict[str, str] = {
+    "data_generator": "data_generators",
+    "generator": "generators",
+    "solver": "solvers",
+    "evaluator": "evaluators",
+    "algorithm": "algorithms",
+}
+_PROJECT_SECTIONS: tuple[str, ...] = (
+    "project",
+    "draft_summary",
+    "draft_full",
+    "configs_status",
+    "versions",
+)
+_TASK_RESULT_SECTIONS: tuple[str, ...] = (
+    "solver_summary",
+    "metrics_summary",
+    "planning_solution",
+    "financial_summary",
+    "financial_evaluation",
+    "evaluator_results",
+    "evaluation_reports",
+    "hourly_refs",
+    "selection",
+    "snapshot_refs",
+)
+_FINANCIAL_SECTIONS: tuple[str, ...] = (
+    "evaluation",
+    "comparison",
+    "annual_net_flows",
+    "annual_operation",
+    "cost_items",
+    "monthly_demand",
+    "monthly_tiered_bills",
+    "tax_cash",
+    "salvage_recoveries",
+    "payments_applied",
+    "assets",
+    "cash_movements",
+    "amounts",
+    "net_cashflows",
+    "construction_units",
+)
+_ARTIFACT_BASE_KEYS: tuple[str, ...] = (
+    "id",
+    "kind",
+    "stable_id",
+    "version",
+    "ref",
+    "source_origin",
+    "approval_status",
+    "install_status",
+    "uploaded_by",
+    "approved_by",
+    "approved_at",
+    "image_ref",
+    "diagnostics",
+    "installed",
+    "enabled",
+    "in_palette",
+    "pinned",
+    "created_at",
+    "updated_at",
+)
+
+
+def _summarize_enabled_device(item: Mapping[str, Any]) -> dict[str, Any]:
+    """压缩已启用设备原型卡片，剔除冗长 README/Changelog 与冗余元数据。"""
+    meta = item.get("metadata") if isinstance(item.get("metadata"), Mapping) else {}
+    dev_sum = (
+        meta.get("device_summary")
+        if isinstance(meta.get("device_summary"), Mapping)
+        else {}
+    )
+    raw_names = meta.get("names")
+    if not isinstance(raw_names, Mapping):
+        dev_block = meta.get("device") if isinstance(meta.get("device"), Mapping) else {}
+        raw_names = dev_block.get("names") if isinstance(dev_block.get("names"), Mapping) else {}
+    ports = [
+        {
+            "id": p.get("id"),
+            "type": p.get("type"),
+            "carrier": p.get("carrier"),
+            "unit": p.get("unit"),
+        }
+        for p in (dev_sum.get("ports") or ())
+        if isinstance(p, Mapping)
+    ]
+    key_property_names = [
+        str(p["id"])
+        for p in (dev_sum.get("key_properties") or ())
+        if isinstance(p, Mapping) and p.get("id")
+    ]
+    raw_seeds = dev_sum.get("seed_datasets")
+    if not isinstance(raw_seeds, list):
+        raw_seeds = meta.get("seed_datasets") if isinstance(meta.get("seed_datasets"), list) else []
+    has_econ = (
+        bool(dev_sum["has_economics"])
+        if "has_economics" in dev_sum
+        else bool(meta.get("has_economics"))
+    )
+    return {
+        "id": item.get("id"),
+        "stable_id": item.get("stable_id"),
+        "version": item.get("version"),
+        "ref": item.get("ref"),
+        "names": dict(raw_names),
+        "category": dev_sum.get("category") or meta.get("category"),
+        "tier": dev_sum.get("tier") or meta.get("tier"),
+        "tags": list(dev_sum.get("tags") or meta.get("tags") or ()),
+        "asset_origin": dev_sum.get("asset_origin") or meta.get("asset_origin"),
+        "carriers": list(dev_sum.get("carriers") or ()),
+        "ports": ports,
+        "key_property_names": key_property_names,
+        "has_economics": has_econ,
+        "seed_dataset_count": len(raw_seeds),
+        "in_palette": bool(item.get("in_palette")),
+        "pinned": bool(item.get("pinned")),
+    }
+
+
+def _summarize_plugin_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """压缩阶段插件摘要（省略长 description、parameters_schema 与适用 output_contract）。"""
+    params_schema = (
+        entry.get("parameters_schema")
+        if isinstance(entry.get("parameters_schema"), Mapping)
+        else {}
+    )
+    props = (
+        params_schema.get("properties")
+        if isinstance(params_schema.get("properties"), Mapping)
+        else {}
+    )
+    summary: dict[str, Any] = {
+        "ref": entry.get("ref"),
+        "stable_id": entry.get("stable_id"),
+        "version": entry.get("version"),
+        "consumes": list(entry.get("consumes") or ()),
+        "produces": list(entry.get("produces") or ()),
+        "parameter_names": sorted(str(k) for k in props.keys()),
+    }
+    if "name" in entry:
+        summary["name"] = entry["name"]
+    for opt in ("capabilities", "modes", "precisions", "outputs"):
+        if opt in entry:
+            summary[opt] = list(entry[opt]) if isinstance(entry[opt], (list, tuple)) else entry[opt]
+    return summary
+
+
+def _build_financial_summary(fin: Any) -> dict[str, Any] | None:
+    """从封存 financial_evaluation 原样投影核心经济指标摘要（不复算、保留精度）。"""
+    if not isinstance(fin, Mapping):
+        return None
+    eval_block = fin.get("evaluation") if isinstance(fin.get("evaluation"), Mapping) else {}
+    comp = fin.get("comparison") if isinstance(fin.get("comparison"), Mapping) else {}
+    available = [key for key in _FINANCIAL_SECTIONS if key in fin]
+    return {
+        "status": fin.get("status"),
+        "perspective": fin.get("perspective"),
+        "perspective_description": fin.get("perspective_description", None),
+        "currency": fin.get("currency"),
+        "price_basis": fin.get("price_basis"),
+        "base_year": fin.get("base_year"),
+        "profile_id": fin.get("profile_id"),
+        "evaluation_years": fin.get("evaluation_years"),
+        "construction_period": fin.get("construction_period"),
+        "operation_years": fin.get("operation_years"),
+        "discount_rate": fin.get("discount_rate"),
+        "construction_total": fin.get("construction_total"),
+        "construction_total_unit": fin.get("construction_total_unit"),
+        "annual_fixed_om": fin.get("annual_fixed_om"),
+        "npv": eval_block.get("npv"),
+        "npv_unit": eval_block.get("npv_unit"),
+        "irr": eval_block.get("irr"),
+        "irr_status": eval_block.get("irr_status"),
+        "static_payback": eval_block.get("static_payback"),
+        "static_payback_unit": eval_block.get("static_payback_unit", None),
+        "static_status": eval_block.get("static_status"),
+        "dynamic_payback": eval_block.get("dynamic_payback"),
+        "dynamic_payback_unit": eval_block.get("dynamic_payback_unit", None),
+        "dynamic_status": eval_block.get("dynamic_status"),
+        "comparison_mode": comp.get("mode"),
+        "available_financial_sections": available,
+    }
+
+
+def _build_evaluation_reports_catalog(reports: Any) -> list[dict[str, Any]]:
+    """提取自描述评价报告目录（空集合固定 []）。"""
+    if not isinstance(reports, list):
+        return []
+    catalog: list[dict[str, Any]] = []
+    for report in reports:
+        if not isinstance(report, Mapping):
+            continue
+        metrics = report.get("metrics")
+        charts = report.get("charts")
+        tables = report.get("tables")
+        catalog.append(
+            {
+                "evaluator": report.get("evaluator"),
+                "title": report.get("title"),
+                "summary": report.get("summary", None),
+                "metrics_count": len(metrics) if isinstance(metrics, list) else 0,
+                "charts_count": len(charts) if isinstance(charts, list) else 0,
+                "tables_count": len(tables) if isinstance(tables, list) else 0,
+            }
+        )
+    return catalog
+
+
+def _build_hourly_refs_summary(hourly_refs: Any) -> dict[str, Any] | None:
+    """提取求解步序列目录摘要（缺失步序列固定返回 None）。"""
+    if not isinstance(hourly_refs, list) or not hourly_refs:
+        return None
+    first = hourly_refs[0]
+    if not isinstance(first, Mapping):
+        return None
+    raw_fields = first.get("fields")
+    if isinstance(raw_fields, list):
+        series_ids = [str(item) for item in raw_fields]
+    elif isinstance(first.get("series"), list):
+        series_ids = [
+            str(item["series_id"])
+            for item in first["series"]
+            if isinstance(item, Mapping) and item.get("series_id")
+        ]
+    else:
+        series_ids = []
+    rows = first.get("rows")
+    return {
+        "rows": rows if isinstance(rows, int) and not isinstance(rows, bool) else 0,
+        "series_count": len(series_ids),
+        "series_ids": series_ids,
+    }
+
+
+def _artifact_base_fields(art: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: art.get(key) for key in _ARTIFACT_BASE_KEYS}
+
+
+def _build_initialize_instructions(mcp_token: McpTokenRecord) -> str:
+    """生成紧凑操作指南型 initialize.instructions（S1 增量版，<= 2,000 字符）。"""
+    compute_scope = (
+        "ENABLED (submit/cancel/retry/select tasks permitted with user authorization)"
+        if mcp_token.allow_task_submission
+        else "DISABLED (read, modeling, datasets, configs, validation, apply_task_result, "
+        "and artifact tools allowed; compute submission & scheme selection blocked)"
+    )
+    return (
+        "pIES is an integrated energy system planning platform.\n\n"
+        "Core concepts:\n"
+        "- Project: immutable 4-field baseline (resolution, start_year, operation_years, "
+        "scenario_mode) + editable draft.\n"
+        "- Device prototype vs instance: library templates cloned Copy-on-Drop into a "
+        "project (`name` for draft commands/connections; `ref` for planning/assembly).\n"
+        "- Dataset: 0-based step CSV or data_generator DAG.\n"
+        "- Project version -> CalcSnapshot & Task -> sealed results.\n\n"
+        f"Credential compute scope: {compute_scope}.\n\n"
+        "Start here:\n"
+        "- Inspect projects: list_projects -> get_project (summary includes "
+        "devices_summary.ref and configs_status; expand via detail='full' or selectors)\n"
+        "- Discover catalog: list_enabled_devices & list_available_plugins (summaries by "
+        "default; expand via detail='full' / plugin_ref / get_local_artifact); "
+        "list_finance_profiles -> get_finance_profile(profile_id)\n"
+        "- Draft commands: call get_draft_command_schema(command_type=...) before "
+        "update_project_draft\n"
+        "- Semantics & docs: get_platform_semantics(domain=...), list_public_contracts / "
+        "get_public_contract, list_help_docs / get_help_doc\n"
+        "- Workflows: prompts model_energy_project / clean_excel_to_dataset / "
+        "author_device_or_plugin\n"
+        "- Results: list_project_tasks -> get_task_result (summary; expand via "
+        "financial_sections / sections / detail='full') & get_task_result_series\n\n"
+        "Domains (11): Discover, Catalog, Project, Dataset, Modeling, Finance, "
+        "Planning & Calc Config, Validation, Computation, Results, Extensions.\n\n"
+        "Rules: prefer default summaries; inspect existing state before writing; confirm "
+        "material assumptions with the user; submit compute only when user-authorized."
+    )
+
+
 # ---------------------------------------------------------------------------
 # S1 只读发现工具实现（每个工具仅委托单一 application 公开门面或 core.schemas）
 # ---------------------------------------------------------------------------
@@ -187,21 +481,87 @@ def _tool_get_platform_semantics(
     _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
     data = load_platform_semantics()
-    domain = args.get("domain")
-    if domain is None:
-        return {"semantics": data}
     domains = data.get("domains") or {}
+    domain = args.get("domain")
+    field = args.get("field")
+    detail = args.get("detail")
+
+    if domain is None:
+        if detail == "full":
+            return {"detail": "full", "semantics": data}
+        summary_domains: dict[str, Any] = {}
+        for dkey, dfields in domains.items():
+            entries: list[dict[str, Any]] = []
+            if isinstance(dfields, Mapping):
+                for fkey, fdef in dfields.items():
+                    entry: dict[str, Any] = {"key": fkey}
+                    if isinstance(fdef, Mapping) and "label" in fdef:
+                        entry["label"] = fdef["label"]
+                    entries.append(entry)
+            summary_domains[dkey] = {"field_count": len(entries), "fields": entries}
+        return {
+            "schema": data.get("schema"),
+            "schema_version": data.get("schema_version"),
+            "detail": "summary",
+            "domains": summary_domains,
+        }
+
     if domain not in domains:
         raise NotFoundError(
             f"Unknown semantics domain: {domain}",
             params={"domain": domain, "available": sorted(domains.keys())},
         )
+    domain_fields = domains[domain]
+    if field is not None:
+        if not isinstance(domain_fields, Mapping) or field not in domain_fields:
+            raise NotFoundError(
+                f"Unknown semantics field: {domain}.{field}",
+                params={
+                    "domain": domain,
+                    "field": field,
+                    "available": sorted(domain_fields.keys())
+                    if isinstance(domain_fields, Mapping)
+                    else [],
+                },
+            )
+        return {
+            "schema": data.get("schema"),
+            "schema_version": data.get("schema_version"),
+            "domain": domain,
+            "field": field,
+            "definition": domain_fields[field],
+        }
+
+    if detail == "summary":
+        compact_fields = {
+            fkey: {k: v for k, v in fdef.items() if k in ("label", "description")}
+            if isinstance(fdef, Mapping)
+            else fdef
+            for fkey, fdef in domain_fields.items()
+        }
+        return {
+            "schema": data.get("schema"),
+            "schema_version": data.get("schema_version"),
+            "domain": domain,
+            "detail": "summary",
+            "fields": compact_fields,
+        }
     return {
         "schema": data.get("schema"),
         "schema_version": data.get("schema_version"),
         "domain": domain,
-        "fields": domains[domain],
+        "detail": "full",
+        "fields": domain_fields,
     }
+
+
+def _tool_get_draft_command_schema(
+    _db: Session, _user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    command_type = args.get("command_type")
+    if command_type is None:
+        return projects_app.list_draft_command_schemas()
+    return projects_app.get_draft_command_schema(command_type)
 
 
 def _tool_list_public_contracts(
@@ -266,13 +626,49 @@ def _tool_list_enabled_devices(
     devices = [
         item for item in catalog["items"] if item.get("installed") and item.get("enabled")
     ]
-    return {"devices": devices, "count": len(devices)}
+    detail = args.get("detail", "summary")
+    if detail == "full":
+        return {"devices": devices, "count": len(devices), "detail": "full"}
+    summarized = [_summarize_enabled_device(item) for item in devices]
+    return {"devices": summarized, "count": len(summarized), "detail": "summary"}
 
 
 def _tool_list_available_plugins(
-    db: Session, user: UserRecord, _tok: McpTokenRecord, req: Request, _args: dict[str, Any]
+    db: Session, user: UserRecord, _tok: McpTokenRecord, req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return ecosystem_app.get_stage_catalog_case(db, user, **_stage_registries(req))
+    buckets = ecosystem_app.get_stage_catalog_case(db, user, **_stage_registries(req))
+    kind = args.get("kind")
+    plugin_ref = args.get("plugin_ref")
+    detail = args.get("detail")
+
+    if plugin_ref is not None:
+        search_kinds = (kind,) if kind is not None else _PLUGIN_KINDS
+        for pkind in search_kinds:
+            bkey = _PLUGIN_KIND_TO_BUCKET[pkind]
+            for entry in buckets.get(bkey) or ():
+                if isinstance(entry, Mapping) and entry.get("ref") == plugin_ref:
+                    return {"kind": pkind, "plugin": entry}
+        raise NotFoundError(
+            f"Plugin not found: {plugin_ref}",
+            params={
+                "plugin_ref": plugin_ref,
+                **({"kind": kind} if kind is not None else {}),
+            },
+        )
+
+    resolved_detail = detail or "summary"
+    out: dict[str, Any] = {"detail": resolved_detail}
+    for pkind, bkey in _PLUGIN_KIND_TO_BUCKET.items():
+        raw_items = list(buckets.get(bkey) or ()) if (kind is None or kind == pkind) else []
+        if resolved_detail == "full":
+            out[bkey] = raw_items
+        else:
+            out[bkey] = [
+                _summarize_plugin_entry(entry)
+                for entry in raw_items
+                if isinstance(entry, Mapping)
+            ]
+    return out
 
 
 def _tool_list_finance_profiles(
@@ -297,7 +693,49 @@ def _tool_list_projects(
 def _tool_get_project(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return projects_app.get_project_view(db, user, args["project_id"])
+    project_id = args["project_id"]
+    device_name = args.get("device_name")
+    sections = args.get("sections")
+    detail = args.get("detail")
+
+    if device_name is not None:
+        return projects_app.get_project_summary_view(
+            db, user, project_id, device_name=device_name
+        )
+    if sections is not None:
+        want = set(sections)
+        view = projects_app.get_project_summary_view(
+            db,
+            user,
+            project_id,
+            include_full_draft="draft_full" in want,
+            include_versions="versions" in want,
+        )
+        out: dict[str, Any] = {"project_id": project_id, "sections": list(sections)}
+        for sec in sections:
+            out[sec] = view[sec]
+        return out
+    if detail == "full":
+        view = projects_app.get_project_summary_view(
+            db, user, project_id, include_full_draft=True, include_versions=True
+        )
+        return {
+            "detail": "full",
+            "project": view["project"],
+            "draft": view["draft_full"],
+            "versions": view["versions"],
+            "configs_status": view["configs_status"],
+            "my_role": view["my_role"],
+        }
+    view = projects_app.get_project_summary_view(db, user, project_id)
+    return {
+        "detail": "summary",
+        "project": view["project"],
+        "my_role": view["my_role"],
+        "draft": view["draft_summary"],
+        "configs_status": view["configs_status"],
+        "versions_summary": view["versions_summary"],
+    }
 
 
 def _tool_get_project_finance_profile(
@@ -398,7 +836,63 @@ def _tool_get_task_detail(
 def _tool_get_task_result(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return {"result": results_app.result_view(db, user, args["project_id"], args["task_id"])}
+    full = results_app.result_view(db, user, args["project_id"], args["task_id"])
+    detail = args.get("detail")
+    sections = args.get("sections")
+    financial_sections = args.get("financial_sections")
+
+    if detail == "full":
+        return {"detail": "full", "result": full}
+
+    if sections is not None or financial_sections is not None:
+        out: dict[str, Any] = {
+            "project_id": args["project_id"],
+            "task_id": args["task_id"],
+            "task": full["task"],
+            "evidence_status": full["evidence_status"],
+        }
+        if sections is not None:
+            out["sections"] = list(sections)
+            for sec in sections:
+                if sec == "financial_summary":
+                    out["financial_summary"] = _build_financial_summary(
+                        full.get("financial_evaluation")
+                    )
+                    out["financial_absence"] = full.get("financial_absence")
+                elif sec == "financial_evaluation":
+                    out["financial_evaluation"] = full.get("financial_evaluation")
+                    out["financial_absence"] = full.get("financial_absence")
+                else:
+                    out[sec] = full.get(sec)
+        if financial_sections is not None:
+            fin = full.get("financial_evaluation")
+            out["financial_absence"] = full.get("financial_absence")
+            if isinstance(fin, Mapping):
+                out["financial_sections"] = {key: fin.get(key) for key in financial_sections}
+            else:
+                out["financial_sections"] = None
+        return out
+
+    return {
+        "detail": "summary",
+        "result": {
+            "task": full["task"],
+            "evidence_status": full["evidence_status"],
+            "evidence": full["evidence"],
+            "snapshot_refs": full["snapshot_refs"],
+            "selection": full["selection"],
+            "solver_summary": full["solver_summary"],
+            "metrics_summary": full["metrics_summary"],
+            "planning_solution": full["planning_solution"],
+            "financial_absence": full["financial_absence"],
+            "financial_summary": _build_financial_summary(full.get("financial_evaluation")),
+            "evaluator_results": full["evaluator_results"],
+            "evaluation_reports_catalog": _build_evaluation_reports_catalog(
+                full.get("evaluation_reports")
+            ),
+            "hourly_refs_summary": _build_hourly_refs_summary(full.get("hourly_refs")),
+        },
+    }
 
 
 def _tool_get_task_result_series(
@@ -886,11 +1380,46 @@ def _tool_list_local_artifacts(
 def _tool_get_local_artifact(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
-    return {
-        "artifact": ecosystem_app.get_catalog_artifact_case(
-            db, user, args["artifact_id"]
+    detail = args.get("detail", "summary")
+    if detail == "full":
+        full_view = ecosystem_app.get_artifact_detail_case(db, user, args["artifact_id"])
+        return {
+            "detail": "full",
+            "artifact": _artifact_base_fields(full_view["artifact"]),
+            "specs": full_view["specs"],
+        }
+    art = ecosystem_app.get_catalog_artifact_case(db, user, args["artifact_id"])
+    base = _artifact_base_fields(art)
+    meta = art.get("metadata") if isinstance(art.get("metadata"), Mapping) else {}
+    if art.get("kind") == "device_model":
+        base["device_summary"] = (
+            dict(meta.get("device_summary"))
+            if isinstance(meta.get("device_summary"), Mapping)
+            else {}
         )
-    }
+    else:
+        params_schema = (
+            meta.get("parameters_schema")
+            if isinstance(meta.get("parameters_schema"), Mapping)
+            else {}
+        )
+        props = (
+            params_schema.get("properties")
+            if isinstance(params_schema.get("properties"), Mapping)
+            else {}
+        )
+        plugin_summary: dict[str, Any] = {
+            "consumes": list(meta.get("consumes") or ()),
+            "produces": list(meta.get("produces") or ()),
+            "parameter_names": sorted(str(k) for k in props.keys()),
+        }
+        for opt in ("capabilities", "modes", "precisions", "outputs"):
+            if opt in meta and meta[opt] is not None:
+                plugin_summary[opt] = (
+                    list(meta[opt]) if isinstance(meta[opt], (list, tuple)) else meta[opt]
+                )
+        base["plugin_summary"] = plugin_summary
+    return {"detail": "summary", "artifact": base}
 
 
 def _tool_install_local_artifact(
@@ -976,24 +1505,366 @@ _IDEMPOTENCY_KEY_SCHEMA: dict[str, Any] = {
     "pattern": IDEMPOTENCY_KEY_RE,
 }
 
+_PROFILE_REF_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["id"],
+    "properties": {
+        "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": (
+                "Regional business profile_id string returned by list_finance_profiles "
+                "(e.g. 'cn_industrial_park_2026'), NOT the numeric database row id."
+            ),
+        }
+    },
+    "additionalProperties": False,
+}
+
+_GENERATOR_RECIPE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["plugin_ref"],
+    "properties": {
+        "plugin_ref": {
+            "type": "string",
+            "minLength": 1,
+            "description": (
+                "Enabled data_generator plugin ref (<id>@<version>) from "
+                "list_available_plugins(kind='data_generator')."
+            ),
+        },
+        "parameters": {
+            "type": "object",
+            "description": (
+                "Plugin parameters matching the plugin's parameters_schema; upstream "
+                "dataset column references use {dataset_id, column}."
+            ),
+        },
+        "seed": {
+            "type": ["integer", "null"],
+            "description": "Optional integer RNG seed (booleans rejected).",
+        },
+    },
+    "additionalProperties": False,
+}
+
+_COMPARISON_COMPARABILITY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["service_basis", "differences"],
+    "properties": {
+        "service_basis": {"type": "string", "minLength": 1},
+        "differences": {"type": "string", "minLength": 1},
+    },
+    "additionalProperties": False,
+}
+
+_COMPARISON_TASK_RESULT_BASELINE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["kind", "task_id", "evidence_id"],
+    "properties": {
+        "kind": {"const": "task_result"},
+        "task_id": {"type": "integer", "minimum": 1},
+        "evidence_id": {"type": "integer", "minimum": 1},
+    },
+    "additionalProperties": False,
+}
+
+_COMPARISON_DECLARED_REFERENCE_BASELINE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["kind", "currency", "evaluation_years", "annual_net_flows", "facts"],
+    "properties": {
+        "kind": {"const": "declared"},
+        "currency": {"type": "string", "enum": ["CNY", "USD"]},
+        "evaluation_years": {"type": "integer", "minimum": 1},
+        "annual_net_flows": {"type": "null"},
+        "facts": {"type": "object"},
+    },
+    "additionalProperties": False,
+}
+
+_COMPARISON_DECLARED_DIFFERENCE_BASELINE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["kind", "currency", "evaluation_years", "annual_net_flows", "facts"],
+    "properties": {
+        "kind": {"const": "declared"},
+        "currency": {"type": "string", "enum": ["CNY", "USD"]},
+        "evaluation_years": {"type": "integer", "minimum": 1},
+        "annual_net_flows": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "description": (
+                "Array of E + 1 signed decimal fixed-point amount strings matching "
+                "candidate currency and evaluation_years."
+            ),
+        },
+        "facts": {"type": "object"},
+    },
+    "additionalProperties": False,
+}
+
+_EVALUATION_INPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": [
+        "evaluation_years",
+        "construction_period",
+        "operation_years",
+        "discount_rate",
+        "construction_payments",
+    ],
+    "properties": {
+        "evaluation_years": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Total evaluation horizon (must equal construction_period + operation_years).",
+        },
+        "construction_period": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Non-negative integer construction period in years (0 allowed explicitly).",
+        },
+        "operation_years": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Positive integer operating horizon matching project_baseline.operation_years.",
+        },
+        "discount_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Canonical discount rate in [0, 1].",
+        },
+        "construction_payments": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["t", "ratio"],
+                "properties": {
+                    "t": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Integer payment year in 0..construction_period.",
+                    },
+                    "ratio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Payment share as a JSON number in [0, 1]; all ratios must sum to 1.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+        "comparison": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "required": ["mode"],
+                    "properties": {"mode": {"const": "absolute"}},
+                    "additionalProperties": False,
+                },
+                {
+                    "type": "object",
+                    "required": ["mode", "baseline", "facts", "comparability"],
+                    "properties": {
+                        "mode": {"const": "reference"},
+                        "baseline": {
+                            "oneOf": [
+                                _COMPARISON_TASK_RESULT_BASELINE_SCHEMA,
+                                _COMPARISON_DECLARED_REFERENCE_BASELINE_SCHEMA,
+                            ]
+                        },
+                        "facts": {"type": "object"},
+                        "comparability": _COMPARISON_COMPARABILITY_SCHEMA,
+                    },
+                    "additionalProperties": False,
+                },
+                {
+                    "type": "object",
+                    "required": ["mode", "baseline", "facts", "comparability"],
+                    "properties": {
+                        "mode": {"const": "difference"},
+                        "baseline": {
+                            "oneOf": [
+                                _COMPARISON_TASK_RESULT_BASELINE_SCHEMA,
+                                _COMPARISON_DECLARED_DIFFERENCE_BASELINE_SCHEMA,
+                            ]
+                        },
+                        "facts": {"type": "object"},
+                        "comparability": _COMPARISON_COMPARABILITY_SCHEMA,
+                    },
+                    "additionalProperties": False,
+                },
+            ],
+            "description": (
+                "Optional financial comparison mode (absolute, reference, or difference). "
+                "Omission defaults to absolute."
+            ),
+        },
+    },
+    "additionalProperties": False,
+    "description": (
+        "Mandatory top-level evaluation confirmation inputs (evaluation_years, "
+        "construction_period, operation_years, discount_rate, construction_payments, "
+        "optional comparison; does NOT accept maintenance_expenses, which belongs in "
+        "new devices' economics.maintenance[])."
+    ),
+}
+
+_FINANCE_PROFILE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": [
+        "schema",
+        "schema_version",
+        "profile",
+        "credit_pools",
+        "tax_categories",
+        "surtaxes",
+        "income_tax",
+        "net_cashflows",
+    ],
+    "properties": {
+        "schema": {"const": "ies.finance-profile"},
+        "schema_version": {"const": "1.0.0"},
+        "profile": {
+            "type": "object",
+            "required": ["id", "region", "currency", "base_year", "price_basis"],
+            "properties": {
+                "id": {"type": "string", "minLength": 1},
+                "region": {"type": "string", "minLength": 1},
+                "currency": {"type": "string", "enum": ["CNY", "USD"]},
+                "base_year": {"type": "integer", "minimum": 1900, "maximum": 2999},
+                "price_basis": {"type": "string", "enum": ["tax_inclusive", "tax_exclusive"]},
+            },
+            "additionalProperties": False,
+        },
+        "credit_pools": {"type": "object"},
+        "tax_categories": {"type": "object"},
+        "surtaxes": {"type": "object"},
+        "income_tax": {"type": "object"},
+        "net_cashflows": {"type": "object"},
+        "amounts": {"type": "object"},
+        "cash_movements": {"type": "object"},
+        "assets": {"type": "object"},
+    },
+    "additionalProperties": False,
+    "description": (
+        "Regional generic ies.finance-profile@1.0.0 document. "
+        "See get_help_doc(doc_id='finance-yaml') for detailed section rules."
+    ),
+}
+
+_FINANCE_OVERRIDES_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["schema", "schema_version", "profile_ref"],
+    "properties": {
+        "schema": {"const": "ies.finance-overrides"},
+        "schema_version": {"const": "1.0.0"},
+        "profile_ref": _PROFILE_REF_SCHEMA,
+        "credit_pools": {"type": "object"},
+        "tax_categories": {"type": "object"},
+        "surtaxes": {"type": "object"},
+        "income_tax": {"type": "object"},
+        "net_cashflows": {"type": "object"},
+        "amounts": {"type": "object"},
+        "cash_movements": {"type": "object"},
+        "assets": {"type": "object"},
+    },
+    "additionalProperties": False,
+    "description": (
+        "Project-level sparse ies.finance-overrides@1.0.0 document. "
+        "See get_help_doc(doc_id='finance-yaml') for override rules."
+    ),
+}
+
+_PLANNING_CONFIG_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["objective", "variables"],
+    "properties": {
+        "objective": {"type": "object"},
+        "variables": {"type": "object", "minProperties": 1},
+        "constraints": {"type": "object"},
+        "construction_units": {"type": "object"},
+    },
+    "additionalProperties": False,
+    "description": (
+        "PlanningConfig object (NO schema/schema_version headers). Declares objective, "
+        "non-empty variables, and optional constraints/construction_units; see "
+        "get_help_doc(doc_id='assembly-yaml')."
+    ),
+}
+
+_CALCULATION_CONFIG_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": [
+        "schema",
+        "schema_version",
+        "mode",
+        "generator",
+        "solver",
+        "algorithm",
+        "evaluators",
+        "precision",
+        "time_limit_seconds",
+        "options",
+        "seed",
+        "outputs",
+    ],
+    "properties": {
+        "schema": {"const": "ies.calculation-config"},
+        "schema_version": {"const": "1.0.0"},
+        "mode": {"type": "string", "minLength": 1},
+        "generator": {"type": ["string", "null"]},
+        "solver": {"type": ["string", "null"]},
+        "algorithm": {"type": ["string", "null"]},
+        "evaluators": {"type": "array", "items": {"type": "object"}},
+        "precision": {"type": "string", "enum": ["low", "medium", "high"]},
+        "time_limit_seconds": {"type": "integer", "exclusiveMinimum": 0},
+        "options": {"type": "object"},
+        "seed": {"type": ["integer", "null"]},
+        "outputs": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    },
+    "additionalProperties": False,
+    "description": (
+        "Canonical 12-field ies.calculation-config@1.0.0 object; call "
+        "get_public_contract(filename='calculation-config-1.0.0.schema.json') for full constraints."
+    ),
+}
+
 _TOOLS: tuple[_ToolSpec, ...] = (
     # --- S1 只读发现与查询 ---
     _ToolSpec(
         "get_platform_semantics",
-        "Read single-source platform engineering parameter semantics (units, definitions, "
-        "engineering impacts, and option descriptions).",
+        "Read single-source platform engineering parameter semantics. Without `domain`, "
+        "returns a compact domain/field index by default; pass `domain`, `field`, or "
+        "`detail='full'` to expand full bilingual definitions, impacts, and options.",
         {
             "type": "object",
             "properties": {
                 "domain": {
                     "type": "string",
+                    "enum": list(_SEMANTICS_DOMAINS),
+                    "description": "Optional domain filter.",
+                },
+                "field": {
+                    "type": "string",
                     "minLength": 1,
                     "description": (
-                        "Optional domain filter (finance, planning, "
-                        "calculation_config, evaluation, modeling)."
+                        "Optional parameter key within `domain` (requires `domain`; "
+                        "mutually exclusive with `detail`)."
                     ),
-                }
+                },
+                "detail": {
+                    "type": "string",
+                    "enum": list(_DETAIL_ENUM),
+                    "description": (
+                        "Detail level (`summary` default when `domain` is omitted; "
+                        "`full` default when `domain` is specified)."
+                    ),
+                },
             },
+            "dependentRequired": {"field": ["domain"]},
+            "not": {"required": ["field", "detail"]},
             "additionalProperties": False,
         },
         _tool_get_platform_semantics,
@@ -1042,9 +1913,29 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         _tool_get_help_doc,
     ),
     _ToolSpec(
+        "get_draft_command_schema",
+        "Inspect authoritative draft command schemas for update_project_draft. Without "
+        "`command_type`, lists all 14 supported commands; with `command_type`, returns its "
+        "payload_schema, required_fields, field_sources, update_semantics, minimal_example, "
+        "and related_tools.",
+        {
+            "type": "object",
+            "properties": {
+                "command_type": {
+                    "type": "string",
+                    "enum": list(projects_app.DRAFT_COMMAND_TYPES),
+                    "description": "Optional draft command type to inspect in full.",
+                }
+            },
+            "additionalProperties": False,
+        },
+        _tool_get_draft_command_schema,
+    ),
+    _ToolSpec(
         "list_enabled_devices",
-        "List installed & enabled self-contained device prototypes for the user with rich "
-        "category/tier/carrier/economics/palette/pin filters and device_summary metadata.",
+        "List installed & enabled self-contained device prototypes for the user. Returns compact "
+        "device cards by default (detail='summary'); pass detail='full' for full catalog metadata "
+        "or call get_local_artifact(artifact_id, detail='full') for a single device's full specs.",
         {
             "type": "object",
             "properties": {
@@ -1066,6 +1957,11 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "in_palette": {"type": "boolean"},
                 "pinned": {"type": "boolean"},
                 "q": {"type": "string"},
+                "detail": {
+                    "type": "string",
+                    "enum": list(_DETAIL_ENUM),
+                    "default": "summary",
+                },
             },
             "additionalProperties": False,
         },
@@ -1074,8 +1970,36 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     _ToolSpec(
         "list_available_plugins",
         "List enabled computation stage plugins (data_generator, generator, solver, evaluator, "
-        "algorithm), capabilities, consumes/produces contracts, and parameters_schema.",
-        {"type": "object", "properties": {}, "additionalProperties": False},
+        "algorithm). Returns compact summaries by default (detail='summary'); pass detail='full' "
+        "or `plugin_ref` for full parameters_schema and applicable output_contract.",
+        {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": list(_PLUGIN_KINDS),
+                    "description": "Optional stage kind filter.",
+                },
+                "plugin_ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Optional exact plugin ref (<id>@<version>) to fetch that single "
+                        "plugin's full entry directly (mutually exclusive with detail='summary')."
+                    ),
+                },
+                "detail": {
+                    "type": "string",
+                    "enum": list(_DETAIL_ENUM),
+                    "description": "Detail level (`summary` default when `plugin_ref` is omitted).",
+                },
+            },
+            "not": {
+                "required": ["plugin_ref", "detail"],
+                "properties": {"detail": {"const": "summary"}},
+            },
+            "additionalProperties": False,
+        },
         _tool_list_available_plugins,
     ),
     _ToolSpec(
@@ -1107,8 +2031,59 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "get_project",
-        "Read project metadata, current working draft, and version history.",
-        _PROJECT_ID_SCHEMA,
+        "Read project metadata, draft summary (including devices_summary with planning ref), "
+        "configs_status, and version summary by default (detail='summary'). Pass detail='full', "
+        "`sections`, or `device_name` (mutually exclusive) to expand full draft/versions or "
+        "inspect one self-contained device node.",
+        {
+            "type": "object",
+            "required": ["project_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "detail": {
+                    "type": "string",
+                    "enum": list(_DETAIL_ENUM),
+                    "description": "Summary (default) or full project view.",
+                },
+                "sections": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": True,
+                    "items": {"type": "string", "enum": list(_PROJECT_SECTIONS)},
+                    "description": (
+                        "Optional explicit subset of sections (mutually exclusive with detail "
+                        "and device_name; draft_summary and draft_full cannot both be requested)."
+                    ),
+                },
+                "device_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": (
+                        "Optional exact draft device name to fetch that single self-contained "
+                        "device node in full (mutually exclusive with detail and sections)."
+                    ),
+                },
+            },
+            "allOf": [
+                {"not": {"required": ["detail", "sections"]}},
+                {"not": {"required": ["detail", "device_name"]}},
+                {"not": {"required": ["sections", "device_name"]}},
+                {
+                    "not": {
+                        "required": ["sections"],
+                        "properties": {
+                            "sections": {
+                                "allOf": [
+                                    {"contains": {"const": "draft_summary"}},
+                                    {"contains": {"const": "draft_full"}},
+                                ]
+                            }
+                        },
+                    }
+                },
+            ],
+            "additionalProperties": False,
+        },
         _tool_get_project,
     ),
     _ToolSpec(
@@ -1219,9 +2194,56 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "get_task_result",
-        "Read sealed task results including solver summary, financial evaluation, "
-        "self-describing evaluation reports, and step series catalog.",
-        _TASK_REF_SCHEMA,
+        "Read sealed task results. Returns a compact summary by default (solver_summary, "
+        "metrics_summary, planning_solution, financial_summary, evaluator_results, "
+        "evaluation_reports_catalog, hourly_refs_summary, and project-level selection); pass "
+        "`financial_sections`, `sections`, or `detail='full'` to expand detailed tables/reports.",
+        {
+            "type": "object",
+            "required": ["project_id", "task_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "task_id": {"type": "integer", "minimum": 1},
+                "detail": {
+                    "type": "string",
+                    "enum": list(_DETAIL_ENUM),
+                    "description": "Summary (default) or full sealed result view.",
+                },
+                "sections": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": True,
+                    "items": {"type": "string", "enum": list(_TASK_RESULT_SECTIONS)},
+                    "description": (
+                        "Optional explicit result sections (mutually exclusive with detail; "
+                        "cannot include financial_evaluation together with financial_sections)."
+                    ),
+                },
+                "financial_sections": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": True,
+                    "items": {"type": "string", "enum": list(_FINANCIAL_SECTIONS)},
+                    "description": (
+                        "Optional subset of financial_evaluation detail schedules "
+                        "(mutually exclusive with detail and sections:['financial_evaluation'])."
+                    ),
+                },
+            },
+            "allOf": [
+                {"not": {"required": ["detail", "sections"]}},
+                {"not": {"required": ["detail", "financial_sections"]}},
+                {
+                    "not": {
+                        "required": ["sections", "financial_sections"],
+                        "properties": {
+                            "sections": {"contains": {"const": "financial_evaluation"}}
+                        },
+                    }
+                },
+            ],
+            "additionalProperties": False,
+        },
         _tool_get_task_result,
     ),
     _ToolSpec(
@@ -1314,7 +2336,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "source_category": {"type": "string", "minLength": 1, "maxLength": 100},
                 "license": {"type": "string", "minLength": 1, "maxLength": 200},
                 "provenance": {"type": "object"},
-                "generator_recipe": {"type": "object"},
+                "generator_recipe": _GENERATOR_RECIPE_SCHEMA,
             },
             "additionalProperties": False,
         },
@@ -1330,7 +2352,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
                 "dataset_id": {"type": "integer", "minimum": 1},
-                "generator_recipe": {"type": "object"},
+                "generator_recipe": _GENERATOR_RECIPE_SCHEMA,
             },
             "additionalProperties": False,
         },
@@ -1427,24 +2449,27 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                             "project_id": {"type": "integer", "minimum": 1},
                             "unit": {
                                 "type": "string",
-                                "minLength": 1,
+                                "enum": list(projects_app.DRAFT_COMMAND_UNITS),
                                 "description": (
-                                    "Write unit matching the prefix of `type` before `.` "
-                                    "(e.g. 'model', 'assembly', 'config')."
+                                    "Write unit matching the prefix of `type` before `.`."
                                 ),
                             },
                             "type": {
                                 "type": "string",
-                                "minLength": 1,
+                                "enum": list(projects_app.DRAFT_COMMAND_TYPES),
                                 "description": (
-                                    "Command type (e.g. 'model.clone_prototype', "
-                                    "'model.duplicate_device', 'model.upsert_device', "
-                                    "'model.upsert_connection', 'assembly.set_system_equations')."
+                                    "Semantic draft command type. Call "
+                                    "get_draft_command_schema(command_type=...) to inspect "
+                                    "payload structure and minimal examples."
                                 ),
                             },
                             "payload": {
                                 "type": "object",
-                                "description": "Command-specific JSON payload object.",
+                                "description": (
+                                    "Command-specific JSON payload object. Call "
+                                    "get_draft_command_schema(command_type=...) before "
+                                    "constructing unfamiliar payloads."
+                                ),
                             },
                         },
                     },
@@ -1491,25 +2516,27 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "register_finance_profile",
-        "Register a regional FinanceProfile in the global profile registry.",
+        "Register a regional generic ies.finance-profile@1.0.0 document in the global profile "
+        "registry. Call get_help_doc(doc_id='finance-yaml') for detailed tax/cashflow rules.",
         {
             "type": "object",
             "required": ["finance_profile"],
-            "properties": {"finance_profile": {"type": "object"}},
+            "properties": {"finance_profile": _FINANCE_PROFILE_SCHEMA},
             "additionalProperties": False,
         },
         _tool_register_finance_profile,
     ),
     _ToolSpec(
         "set_project_finance_profile",
-        "Bind or switch a project's regional FinanceProfile by profile_ref ({id}) and "
-        "atomically regenerate EffectiveFinanceConfig.",
+        "Bind or switch a project's regional FinanceProfile by profile_ref ({id}) where `id` "
+        "is the business profile_id string from list_finance_profiles (NOT numeric row id), "
+        "and atomically regenerate EffectiveFinanceConfig.",
         {
             "type": "object",
             "required": ["project_id", "profile_ref"],
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
-                "profile_ref": {"type": "object"},
+                "profile_ref": _PROFILE_REF_SCHEMA,
             },
             "additionalProperties": False,
         },
@@ -1517,13 +2544,14 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "save_project_finance_overrides",
-        "Save project-level FinanceOverrides and deterministically re-merge EffectiveFinanceConfig.",
+        "Save project-level ies.finance-overrides@1.0.0 and deterministically re-merge "
+        "EffectiveFinanceConfig (invalidates saved planning config).",
         {
             "type": "object",
             "required": ["project_id", "finance_overrides"],
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
-                "finance_overrides": {"type": "object"},
+                "finance_overrides": _FINANCE_OVERRIDES_SCHEMA,
             },
             "additionalProperties": False,
         },
@@ -1537,13 +2565,14 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "save_project_planning_config",
-        "Save an immutable PlanningConfig revision for a project.",
+        "Save an immutable PlanningConfig revision for a project (objective, non-empty variables, "
+        "optional constraints/construction_units; NO schema/schema_version headers).",
         {
             "type": "object",
             "required": ["project_id", "planning_config"],
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
-                "planning_config": {"type": "object"},
+                "planning_config": _PLANNING_CONFIG_SCHEMA,
             },
             "additionalProperties": False,
         },
@@ -1551,13 +2580,15 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "save_project_calculation_config",
-        "Validate and save an immutable CalculationConfig revision for a project.",
+        "Validate and save an immutable 12-field ies.calculation-config@1.0.0 revision for a "
+        "project. Call get_public_contract(filename='calculation-config-1.0.0.schema.json') "
+        "for full constraints.",
         {
             "type": "object",
             "required": ["project_id", "calculation_config"],
             "properties": {
                 "project_id": {"type": "integer", "minimum": 1},
-                "calculation_config": {"type": "object"},
+                "calculation_config": _CALCULATION_CONFIG_SCHEMA,
             },
             "additionalProperties": False,
         },
@@ -1639,15 +2670,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                         "scheduling fields (priority, deadline)."
                     ),
                 },
-                "evaluation": {
-                    "type": "object",
-                    "description": (
-                        "Mandatory top-level evaluation confirmation inputs "
-                        "(evaluation_years, construction_period, operation_years, discount_rate, "
-                        "construction_payments, optional comparison; does NOT accept "
-                        "maintenance_expenses, which belongs in new devices' economics.maintenance[])."
-                    ),
-                },
+                "evaluation": _EVALUATION_INPUT_SCHEMA,
                 "idempotency_key": _IDEMPOTENCY_KEY_SCHEMA,
             },
             "additionalProperties": False,
@@ -1902,12 +2925,20 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "get_local_artifact",
-        "Inspect a single local ecosystem artifact by artifact_id, including approval_status, "
-        "install_status, image_ref, and build/offline self-test diagnostics.",
+        "Inspect a single local ecosystem artifact by artifact_id. Returns status, member "
+        "install state, diagnostics, and compact device_summary/plugin_summary by default "
+        "(detail='summary'); pass detail='full' for full technical specs.",
         {
             "type": "object",
             "required": ["artifact_id"],
-            "properties": {"artifact_id": {"type": "integer", "minimum": 1}},
+            "properties": {
+                "artifact_id": {"type": "integer", "minimum": 1},
+                "detail": {
+                    "type": "string",
+                    "enum": list(_DETAIL_ENUM),
+                    "default": "summary",
+                },
+            },
             "additionalProperties": False,
         },
         _tool_get_local_artifact,
@@ -2215,14 +3246,7 @@ def _dispatch_rpc(
                     "prompts": {"listChanged": False},
                 },
                 "serverInfo": {"name": "pIES", "version": __version__},
-                "instructions": (
-                    "pIES stateless MCP adapter. Discover engineering semantics, public schemas, "
-                    "enabled devices/plugins, author projects, upload step datasets via payload, "
-                    "save configs/versions, validate diagnostics, validate/import device models "
-                    "and algorithm plugins via the standard local catalog, and (when "
-                    "allow_task_submission is enabled on the credential) submit/manage compute "
-                    "tasks and scheme selection."
-                ),
+                "instructions": _build_initialize_instructions(mcp_token),
             },
         )
 
