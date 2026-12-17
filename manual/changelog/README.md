@@ -6,12 +6,24 @@
 
 | 口径 | 当前状态 |
 | --- | --- |
-| 仓库产品版本（`backend/pyproject.toml`） | `1.10.0` |
+| 仓库产品版本（`backend/pyproject.toml`） | `1.11.0` |
 | 最新正式发布版本 | `1.3.0`（2026-12-02 完成独立 SDK 退役、核心计算插件与基础设备全量迁入 Market、离线开箱示范项目包与独立 `pIES-Market` 同步发布） |
-| 通用建模与计算升级 | 声明式设备/系统方程、分月电价、自然月需量、嵌入式税务、单向并联评价流水线、开放插件与模型生态、工程语义与量纲画像、MCP 开放协同工作流、全站视觉设计与交互升级、长周期 MILP 结构加速与稳定性回归、设备内聚经济建模与地区通用财税配置重构（`ADR-0019`）、自包含设备原型契约与 Copy-on-Drop 节点（`ADR-0020`），以及数据生成器与数据集 DAG 整体拓扑重构（`ADR-0021`）均已交付 |
+| 通用建模与计算升级 | 声明式设备/系统方程、分月电价、自然月需量、嵌入式税务、单向并联评价流水线、开放插件与模型生态、工程语义与量纲画像、MCP 开放协同工作流、全站视觉设计与交互升级、长周期 MILP 结构加速与稳定性回归、设备内聚经济建模与地区通用财税配置重构（`ADR-0019`）、自包含设备原型契约与 Copy-on-Drop 节点（`ADR-0020`）、数据生成器与数据集 DAG 整体拓扑重构（`ADR-0021`），以及面向外部 Agent 的 MCP 信息架构、渐进式披露与自纠正升级（`1.11.0`）均已交付 |
 | 下一开发目标 | 见 [Roadmap](roadmap.md) |
-| 小范围测试版本 | `1.10.0` |
+| 小范围测试版本 | `1.11.0` |
 | 首个面向公众发布的版本 | `2.0.0` |
+
+## `1.11.0` — MCP 面向外部 Agent 的信息架构、渐进式披露与自纠正升级（`S1–S3`）
+
+### 2026-12-16 — 渐进式摘要、单源诊断目录、8 个内置 Prompts、工具标注、导航资源与核心 `outputSchema` 全栈交付（`S1–S3`）
+
+- **什么时候完成**：2026-12-16，分三个切片（`S1` 接入引导、精确 `inputSchema`、草稿命令单源发现与默认摘要视图 PR #152 → `S2` 仓内单源诊断文案目录、任务日志公开投影、8 个严格校验 Prompts 与 59 工具 `annotations` → `S3` 5 份导航资源、`resources/templates/list`、14 工具精简 `outputSchema`、Skill 与双语文档收口及升版 `1.11.0`）完成交付。
+- **更新了什么**：
+  - **接入引导、精确参数契约与草稿命令单源发现（`S1`）**：将 `initialize.instructions` 升级为含核心概念、当前凭证计算授权范围、导航资源与写前准则的紧凑操作指南（≤ 2,000 字符）；精确对齐 `profile_ref`、`generator_recipe`、`evaluation`（含 `absolute`/`reference`/`difference` 比较与纯数字付款比例）、四类配置文档工具（`PlanningConfig` 无文档头）及 14 种草稿命令枚举；新增只读工具 `get_draft_command_schema`（基于 `application/projects/draft_commands.py` 单一规格源），退役 `model.upsert_device.kind` 别名并收紧 `model.clone_prototype` 互斥校验；对 `get_platform_semantics`、`list_enabled_devices`、`list_available_plugins`、`get_project`、`get_task_result`、`get_local_artifact` 全面切换默认摘要、按需展开与统一选择器契约。
+  - **单源诊断目录、任务日志公开边界、8 个 Prompts 与 59 工具 `annotations`（`S2`）**：建立 `contracts/diagnostics/messages-1.0.0.json` 供前端 i18n 与 `/api/mcp` 共同消费（保留 HTTP REST 8 字段信封与领域层无文案边界）；实现标准 `Diagnostic`、任务运行日志（`public_diagnostics_only=True`，`stack_trace` 恒为 `null`）与制品构建诊断三类严格分流，并修复草稿/配置校验的 `params.detail` 与精确 `location.field`；重构并交付 8 个严格参数校验的内置 Prompts（拆分 `author_device_model` 与 `author_algorithm_plugin`，移除旧合并名 `author_device_or_plugin`）；为全部 59 个工具补充准确的 MCP `annotations`。
+  - **只读导航资源、资源模板、14 工具精简 `outputSchema` 与 Skill/文档同步（`S3`）**：新增 5 份 `text/markdown` 只读导航资源 `pies://guide/{start,concepts,modeling,results,extensions}`，实现 `resources/templates/list` 暴露 `pies://manual/{locale}/{doc_id}`；为 14 个高频衔接核心工具补齐 Draft 2020-12 精简 `outputSchema`（完整 `tools/list` 响应严格控制在 65,000 字符预算内）；同步更新官方 `pies-mcp-workflow` Skill、双语更新日志/路线图与使用者指南，并将产品版本升至 `1.11.0`。
+- **解决了什么问题**：解决通用外部 Agent 在无源码、无预装 Skill 条件下接入 `/api/mcp` 时上下文膨胀、参数盲猜、报错信息缺失具体字段与修复建议以及工具读写/破坏性语义不透明的问题。
+- **版本进展到哪里**：`1.11.0`（`S1–S3`）已全部交付；下一里程碑按 [Roadmap](roadmap.md) 推进 **`2.0.0`**。
 
 ## `1.10.0` — 数据生成器与数据集 DAG 整体拓扑生成重构（`S1–S4`）
 

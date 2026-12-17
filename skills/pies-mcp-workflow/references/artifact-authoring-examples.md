@@ -1,6 +1,6 @@
 # Device Model & Zero-SDK Plugin Authoring Workflow
 
-> **Contract-First Rule**: Always call `get_public_contract` and `get_help_doc` before drafting any `.device.yaml` or `plugin.yaml`. The snippets below illustrate workflow structure only and are not full schema definitions.
+> **Contract-First Rule**: Always call `get_public_contract` and `get_help_doc` (or read `pies://guide/extensions`, `pies://contracts/<filename>`, and `pies://manual/{locale}/{doc_id}`) before drafting any `.device.yaml` or `plugin.yaml`. Use the dedicated `author_device_model` or `author_algorithm_plugin` prompts for guided authoring. The snippets below illustrate workflow structure only and are not full schema definitions.
 
 ## 1. Self-Contained Device Prototype (`.device.yaml` / `.device.zip`)
 
