@@ -251,7 +251,10 @@ def fail_attempt(
                 "尝试已非运行态，拒绝失败收拢",
                 params={"task_id": claim.task_id, "attempt_id": claim.attempt_id},
             )
-        finish_attempt_record(db, claim.attempt_id, status="failed", stop_reason=code)
+        diag_context = {
+            **(context or {}),
+            **({"model_source": model_source} if model_source is not None else {}),
+        }
         task = fail_task(
             db,
             claim.task_id,
@@ -260,19 +263,7 @@ def fail_attempt(
             stack_trace=stack_trace,
             level=level,
             outcome=outcome,
-        )
-        write_diagnostic(
-            db,
-            task.id,
-            claim.attempt_id,
-            level=level,
-            code=code,
-            message=message,
-            context={
-                **(context or {}),
-                "outcome": outcome or task.business_outcome,
-                **({"model_source": model_source} if model_source is not None else {}),
-            },
+            context=diag_context,
         )
         db.commit()
         return task

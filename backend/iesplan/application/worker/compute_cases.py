@@ -108,6 +108,7 @@ __all__ = [
     "build_hourly_files",
     "business_outcome_for",
     "complete_materialized",
+    "format_public_stage_error",
     "generate_bundle",
     "load_compute_inputs",
     "restore_core_solution",
@@ -456,16 +457,53 @@ def resolve_stage_descriptor(
 _stage_descriptor = resolve_stage_descriptor
 
 
+_EXC_MODULE_PREFIX_RE = re.compile(
+    r"(?<!\w)(?:[A-Za-z_][A-Za-z0-9_]*\.)+([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:)"
+)
+
+
+def _clean_exc_line(line: str) -> str:
+    """剥离 Python 内部模块路径前缀（如 pkg.mod.SomeError: -> SomeError:），保留工程错误原因。"""
+    return _EXC_MODULE_PREFIX_RE.sub(r"\1", line.strip())
+
+
+def format_public_stage_error(stderr: str, fallback: str) -> str:
+    """Strip internal Python traceback frames while preserving public stage diagnostics."""
+    cleaned: list[str] = []
+    skip_next_code_line = False
+    for raw_line in stderr.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            skip_next_code_line = False
+            continue
+        if stripped == "Traceback (most recent call last):":
+            skip_next_code_line = False
+            continue
+        if stripped.startswith('File "') and ", line " in stripped:
+            skip_next_code_line = True
+            continue
+        if skip_next_code_line:
+            skip_next_code_line = False
+            if raw_line[:1] in (" ", "\t"):
+                continue
+        if set(stripped) <= {"^", "~"}:
+            continue
+        cleaned.append(stripped)
+    text = "\n".join(cleaned).strip()
+    return text or fallback
+
+
 def _stderr_excerpt(raw: object, *, max_chars: int = 400) -> str:
     if not isinstance(raw, str) or not raw.strip():
         return ""
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    public_text = format_public_stage_error(raw, "")
+    lines = [line.strip() for line in public_text.splitlines() if line.strip()]
     if not lines:
         return ""
-    tail = lines[-1]
+    tail = _clean_exc_line(lines[-1])
     if len(lines) >= 2 and len(tail) < 120:
-        prev = lines[-2]
-        if not prev.startswith("File ") and not prev.startswith("^"):
+        prev = _clean_exc_line(lines[-2])
+        if prev and prev != tail and not prev.startswith(("raise ", "return ", "assert ")):
             tail = f"{prev} | {tail}"
     return tail[-max_chars:]
 
