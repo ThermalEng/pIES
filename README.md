@@ -169,25 +169,41 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 
 ### Windows 一键安装
 
-- **方式 A（推荐，免装 Git）**：按 `Win + X` 打开 **终端 / PowerShell**，复制运行：
+- **方式 A（推荐，免装 Git，脚本由官网 EdgeOne 托管）**：按 `Win + X` 打开 **终端 / PowerShell**，按所在网络环境复制运行：
+
+  **中国大陆（推荐，Gitee 源码 + 国内 Docker/PyPI/npm/Debian 加速源）**：
   ```powershell
-  (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+  $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
-- **方式 B（双击运行）**：下载本仓库 ZIP 并解压后，直接双击 `scripts\install.bat`。
+
+  **国际 / GitHub 官方源**：
+  ```powershell
+  (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+  ```
+- **方式 B（双击运行）**：下载本仓库 ZIP 并解压后，直接双击 `scripts\install.bat`（国内用户可先在 PowerShell 运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Mirror cn`）。
 
 ### Linux / macOS 一键安装
 
-打开终端，复制运行（未安装 `git` 时也会自动下载安装包）：
+打开终端，按所在网络环境复制运行（未安装 `git` 时也会自动下载安装包）：
+
+**中国大陆（推荐，Gitee 源码 + 国内加速源）**：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | bash
+curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```
 
-<!-- TODO(v2.0.0): v2.0.0 正式打 Tag 发布后核对安装脚本 URL 分支/Tag 指向 -->
+**国际 / GitHub 官方源**：
+
+```bash
+curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
+```
+
+<!-- TODO(v2.0.0): v2.0.0 正式打 Tag 发布后核对安装脚本默认拉取标签（--tag v2.0.0） -->
 
 > [!NOTE]
 > - 首次安装会自动联网构建基础镜像与官方计算插件，通常需要 **2–5 分钟**；后续启动仅需几秒。
-> - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_PORT="8081"; (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
+> - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
+> - 无论选择中国大陆源还是国际源，安装完成后访问的官方社区市场（`https://market.pies.maopao.fun/`）与投稿接口（`https://api.pies.maopao.fun`）完全一致。
 
 ### 安装完成后立刻上手
 

@@ -1,14 +1,18 @@
 # pIES 后端镜像 (控制面 API + 调度器 + 离线官方基础套件)
 # 构建上下文为仓库根目录 (docker build -f backend/Dockerfile .)
 
-FROM python:3.12-slim AS official-suite-builder
+ARG DOCKER_REGISTRY=""
+
+FROM ${DOCKER_REGISTRY}python:3.12-slim AS official-suite-builder
+
+ARG PIP_INDEX_URL=""
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /src
-RUN pip install --no-cache-dir "PyYAML>=6.0" "jsonschema>=4.0"
+RUN pip install --no-cache-dir ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} "PyYAML>=6.0" "jsonschema>=4.0"
 COPY contracts ./contracts
 COPY market ./market
 RUN PYTHONPATH="/src:/src/market" \
@@ -16,7 +20,10 @@ RUN PYTHONPATH="/src:/src/market" \
       --market-root /src/market \
       --out-dir /app/official-suite
 
-FROM python:3.12-slim
+FROM ${DOCKER_REGISTRY}python:3.12-slim
+
+ARG DEBIAN_MIRROR=""
+ARG PIP_INDEX_URL=""
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -26,7 +33,13 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # 系统依赖 (psycopg 二进制运行依赖)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ -n "$DEBIAN_MIRROR" ]; then \
+      DEBIAN_MIRROR_TRIMMED="${DEBIAN_MIRROR%/}"; \
+      for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list; do \
+        [ -f "$f" ] && sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR_TRIMMED}|g; s|https://deb.debian.org|${DEBIAN_MIRROR_TRIMMED}|g" "$f"; \
+      done; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -34,8 +47,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Still install the real package wheel with bundled catalogs and schemas.
 COPY backend/pyproject.toml backend/LICENSE ./
 RUN python -c "import tomllib; p=tomllib.load(open('pyproject.toml','rb')); open('/tmp/pies-deps.txt','w').write('\n'.join(p['project']['dependencies']+p['project']['optional-dependencies']['dev']))" \
-    && pip install --upgrade pip \
-    && pip install -r /tmp/pies-deps.txt
+    && pip install ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} --upgrade pip \
+    && pip install ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} -r /tmp/pies-deps.txt
 COPY backend/iesplan ./iesplan
 # 统一部署配置默认值（可被挂载文件通过 PIES_DEPLOY_CONFIG_FILE 覆盖）
 COPY backend/deploy ./deploy

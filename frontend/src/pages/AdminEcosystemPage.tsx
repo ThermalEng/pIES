@@ -236,7 +236,7 @@ export default function AdminEcosystemPage({ settings, artifacts, loading, onRel
                 id="eco-market-url"
                 value={marketIndexUrl}
                 onChange={(e) => setMarketIndexUrl(e.target.value)}
-                placeholder="https://thermaleng.github.io/pIES-Market/index.json"
+                placeholder="https://market.pies.maopao.fun/index.json"
               />
             </FormField>
             <FormField label={zh ? '公共投稿网关地址' : 'Submission Gateway URL'} htmlFor="eco-gateway-url">
@@ -244,7 +244,7 @@ export default function AdminEcosystemPage({ settings, artifacts, loading, onRel
                 id="eco-gateway-url"
                 value={gatewayUrl}
                 onChange={(e) => setGatewayUrl(e.target.value)}
-                placeholder="https://pies-market-gateway-208262182430.asia-northeast1.run.app"
+                placeholder="https://api.pies.maopao.fun"
               />
             </FormField>
           </div>

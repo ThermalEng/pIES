@@ -291,6 +291,75 @@ function isSafeRelativeZipPath(name: string): boolean {
   return true
 }
 
+export function listZipEntryNames(input: ArrayBuffer | Uint8Array): string[] {
+  const raw = input instanceof Uint8Array ? input : new Uint8Array(input)
+  if (raw.length < 22) {
+    throw new Error('Invalid ZIP archive: file too small')
+  }
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+
+  let eocdPos = -1
+  const minPos = Math.max(0, raw.length - 65557)
+  for (let pos = raw.length - 22; pos >= minPos; pos -= 1) {
+    if (view.getUint32(pos, true) === 0x06054b50) {
+      eocdPos = pos
+      break
+    }
+  }
+  if (eocdPos < 0) {
+    throw new Error('Invalid ZIP archive: EOCD header not found')
+  }
+
+  const cdCount = view.getUint16(eocdPos + 10, true)
+  const cdOffset = view.getUint32(eocdPos + 16, true)
+  const dec = new TextDecoder('utf-8')
+  const names: string[] = []
+
+  let ptr = cdOffset
+  for (let i = 0; i < cdCount; i += 1) {
+    if (ptr + 46 > raw.length || view.getUint32(ptr, true) !== 0x02014b50) {
+      throw new Error('Invalid ZIP central directory')
+    }
+    const nameLen = view.getUint16(ptr + 28, true)
+    const extraLen = view.getUint16(ptr + 30, true)
+    const commentLen = view.getUint16(ptr + 32, true)
+    const name = dec.decode(raw.subarray(ptr + 46, ptr + 46 + nameLen))
+    ptr += 46 + nameLen + extraLen + commentLen
+    if (name && !name.endsWith('/')) {
+      names.push(name)
+    }
+  }
+  return names
+}
+
+export async function detectOfflinePackageType(
+  file: File,
+): Promise<'device_model' | 'plugin' | null> {
+  const lower = file.name.trim().toLowerCase()
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) {
+    return 'device_model'
+  }
+  try {
+    const buf = await file.arrayBuffer()
+    const bytes = new Uint8Array(buf)
+    if (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      const names = listZipEntryNames(bytes)
+      const rootNames = names.filter((n) => !n.includes('/'))
+      if (rootNames.includes('plugin.yaml')) {
+        return 'plugin'
+      }
+      if (rootNames.some((n) => n.endsWith('.device.yaml'))) {
+        return 'device_model'
+      }
+    }
+  } catch {
+    // 回退至文件名后缀识别；最终权威校验由后端完成
+  }
+  if (lower.endsWith('.device.zip')) return 'device_model'
+  if (lower.endsWith('.algorithm.zip')) return 'plugin'
+  return null
+}
+
 export async function unzipBytes(input: ArrayBuffer | Uint8Array): Promise<Map<string, Uint8Array>> {
   const raw = input instanceof Uint8Array ? input : new Uint8Array(input)
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)

@@ -1,5 +1,7 @@
 # pIES job_runner 容器代理服务镜像
-FROM python:3.12-slim
+ARG DOCKER_REGISTRY=""
+FROM ${DOCKER_REGISTRY}python:3.12-slim
+ARG PIP_INDEX_URL=""
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -9,7 +11,7 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 RUN python -c "import tomllib; p=tomllib.load(open('pyproject.toml','rb')); open('/tmp/jr-deps.txt','w').write('\n'.join(p['project']['dependencies']))" \
-    && pip install --no-cache-dir -r /tmp/jr-deps.txt \
+    && pip install --no-cache-dir ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} -r /tmp/jr-deps.txt \
     && rm -f /tmp/jr-deps.txt
 
 COPY pies_job_runner ./pies_job_runner

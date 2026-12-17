@@ -1,9 +1,18 @@
 # pIES 前端 (React + Vite 构建, nginx 托管)
 # 构建上下文 = 仓库根(docker-compose 指定 context: ., dockerfile: frontend/Dockerfile)
-FROM node:20-alpine AS build
+ARG DOCKER_REGISTRY=""
+
+FROM ${DOCKER_REGISTRY}node:20-alpine AS build
+ARG NPM_REGISTRY=""
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install
+RUN if [ -n "$NPM_REGISTRY" ]; then \
+      NPM_REGISTRY_TRIMMED="${NPM_REGISTRY%/}"; \
+      npm config set registry "$NPM_REGISTRY_TRIMMED"; \
+      if [ -f package-lock.json ]; then \
+        sed -i "s|https://registry.npmjs.org|${NPM_REGISTRY_TRIMMED}|g" package-lock.json; \
+      fi; \
+    fi && npm install
 COPY frontend/ ./
 # contracts/diagnostics/ 在仓库根(构建上下文), 前端 i18n 与 MCP 共用单源诊断文案目录(1.11.0-S2)
 COPY contracts/diagnostics/ /contracts/diagnostics/
@@ -17,6 +26,6 @@ COPY backend/pyproject.toml /app/backend-pyproject.toml
 ENV PRODUCT_PYPROJECT=/app/backend-pyproject.toml
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM ${DOCKER_REGISTRY}nginx:1.27-alpine
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf

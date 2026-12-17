@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import os
 
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection
@@ -107,16 +108,23 @@ def upgrade_ecosystem(conn: Connection) -> int:
             "ON member_artifact_installs (user_id, kind, enabled)"
         )
     )
+    initial_pip_index_raw = os.environ.get("PIES_PIP_INDEX_URL", "").strip()
+    initial_pip_index_url = (
+        initial_pip_index_raw
+        if initial_pip_index_raw.startswith(("http://", "https://"))
+        else None
+    )
     conn.execute(
         text(
             "INSERT INTO ecosystem_settings "
             "(id, market_mode, local_upload_requires_approval, pip_index_url, "
             "market_index_url, submission_gateway_url, updated_by, updated_at) "
-            "VALUES (1, 'local', TRUE, NULL, :market_index_url, :submission_gateway_url, "
+            "VALUES (1, 'local', TRUE, :pip_index_url, :market_index_url, :submission_gateway_url, "
             "NULL, :updated_at) "
             "ON CONFLICT (id) DO NOTHING"
         ),
         {
+            "pip_index_url": initial_pip_index_url,
             "market_index_url": DEFAULT_MARKET_INDEX_URL,
             "submission_gateway_url": DEFAULT_SUBMISSION_GATEWAY_URL,
             "updated_at": now_iso,

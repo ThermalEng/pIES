@@ -1,22 +1,31 @@
 #!/usr/bin/env bash
 # pIES 一键安装与启动脚本（Linux / macOS，前提：已安装并启动 Docker 与 Docker Compose v2）
 #
-# 远程一键安装：
-#   curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | bash
+# 远程一键安装（中国大陆，推荐，通过 EdgeOne + Gitee + 国内源加速）：
+#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
+#
+# 远程一键安装（国际 / GitHub 官方源）：
+#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 #
 # 自定义端口远程安装：
-#   curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | PIES_PORT=8081 bash
+#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash
 #
 # 本地运行（已下载/克隆仓库后）：
-#   bash scripts/install.sh [--port 8081] [--dir ./pIES]
+#   bash scripts/install.sh [--mirror cn|global] [--port 8081] [--dir ./pIES]
 #
 # 端口优先级：--port 参数 > 环境变量 PIES_PORT > 已有 .env 中 PIES_PORT > 默认 8080
 
 set -euo pipefail
 
-REPO_URL="${PIES_REPO_URL:-https://github.com/ThermalEng/pIES.git}"
-ARCHIVE_BASE="${PIES_ARCHIVE_BASE:-https://github.com/ThermalEng/pIES/archive/refs/heads}"
-BRANCH="${PIES_BRANCH:-master}"
+ENV_MIRROR_RAW="${PIES_MIRROR:-}"
+CLI_MIRROR=""
+ENV_REPO_URL="${PIES_REPO_URL:-}"
+CLI_REPO_URL=""
+ENV_ARCHIVE_BASE="${PIES_ARCHIVE_BASE:-}"
+ENV_BRANCH="${PIES_BRANCH:-}"
+CLI_BRANCH=""
+ENV_TAG="${PIES_TAG:-${PIES_REF:-}}"
+CLI_TAG=""
 INSTALL_DIR="${PIES_INSTALL_DIR:-}"
 ENV_PORT_RAW="${PIES_PORT:-}"
 CLI_PORT=""
@@ -35,26 +44,101 @@ pIES 一键安装脚本（Linux / macOS）
   bash scripts/install.sh [选项]
 
 选项：
-  --dir <路径>     指定安装目录（默认 ./pIES；若已在项目目录内则直接使用当前目录）
-  --port <端口>    指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
-  --branch <分支>  指定代码分支（默认 master）
-  --repo <URL>     指定 Git 仓库地址
-  --no-wait        拉起容器后立即返回，不等待首次初始化就绪
-  -h, --help       显示本帮助
+  --mirror <cn|global>  指定下载与构建镜像配置（cn=中国大陆加速源；global=国际官方源，默认 global）
+  --dir <路径>          指定安装目录（默认 ./pIES；若已在项目目录内则直接使用当前目录）
+  --port <端口>         指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
+  --branch <分支>       指定代码分支（默认 master）
+  --tag <标签>          指定正式发布版本标签（如 v2.0.0；优先于 --branch）
+  --repo <URL>          指定 Git 仓库地址
+  --no-wait             拉起容器后立即返回，不等待首次初始化就绪
+  -h, --help            显示本帮助
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --mirror)  [[ $# -ge 2 ]] || fail "--mirror 需要指定 cn 或 global"; CLI_MIRROR="$2"; shift 2 ;;
     --dir)     [[ $# -ge 2 ]] || fail "--dir 需要指定路径"; INSTALL_DIR="$2"; shift 2 ;;
     --port)    [[ $# -ge 2 ]] || fail "--port 需要指定端口号"; CLI_PORT="$2"; shift 2 ;;
-    --branch)  [[ $# -ge 2 ]] || fail "--branch 需要指定分支名"; BRANCH="$2"; shift 2 ;;
-    --repo)    [[ $# -ge 2 ]] || fail "--repo 需要指定仓库地址"; REPO_URL="$2"; shift 2 ;;
+    --branch)  [[ $# -ge 2 ]] || fail "--branch 需要指定分支名"; CLI_BRANCH="$2"; shift 2 ;;
+    --tag|--ref) [[ $# -ge 2 ]] || fail "$1 需要指定标签或引用名"; CLI_TAG="$2"; shift 2 ;;
+    --repo)    [[ $# -ge 2 ]] || fail "--repo 需要指定仓库地址"; CLI_REPO_URL="$2"; shift 2 ;;
     --no-wait) WAIT_READY=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "未知参数：$1（使用 --help 查看用法）" ;;
   esac
 done
+
+normalize_mirror() {
+  local raw="$1"
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+  case "$raw" in
+    "" ) echo "" ;;
+    cn|china|zh|mainland) echo "cn" ;;
+    global|intl|international|github|official) echo "global" ;;
+    *) fail "不支持的镜像源模式：$1（可选值：cn 或 global）" ;;
+  esac
+}
+
+normalize_registry_prefix() {
+  local reg="$1"
+  if [[ -n "$reg" && "${reg: -1}" != "/" ]]; then
+    printf '%s/' "$reg"
+  else
+    printf '%s' "$reg"
+  fi
+}
+
+MIRROR_EXPLICIT=0
+MIRROR="global"
+if [[ -n "$CLI_MIRROR" ]]; then
+  MIRROR="$(normalize_mirror "$CLI_MIRROR")"
+  MIRROR_EXPLICIT=1
+elif [[ -n "$ENV_MIRROR_RAW" ]]; then
+  MIRROR="$(normalize_mirror "$ENV_MIRROR_RAW")"
+  MIRROR_EXPLICIT=1
+fi
+
+REF_KIND="branch"
+if [[ -n "$CLI_TAG" ]]; then
+  REF="$CLI_TAG"
+  REF_KIND="tag"
+elif [[ -n "$CLI_BRANCH" ]]; then
+  REF="$CLI_BRANCH"
+  REF_KIND="branch"
+elif [[ -n "$ENV_TAG" ]]; then
+  REF="$ENV_TAG"
+  REF_KIND="tag"
+elif [[ -n "$ENV_BRANCH" ]]; then
+  REF="$ENV_BRANCH"
+  REF_KIND="branch"
+else
+  REF="master"
+  REF_KIND="branch"
+fi
+
+if [[ "$MIRROR" == "cn" ]]; then
+  DEFAULT_REPO_URL="https://gitee.com/ThermalEng/pIES.git"
+  DEFAULT_ARCHIVE_BASE="https://gitee.com/ThermalEng/pIES/repository/archive"
+  PROFILE_DOCKER_REGISTRY="docker.m.daocloud.io/library/"
+  PROFILE_PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+  PROFILE_NPM_REGISTRY="https://registry.npmmirror.com"
+  PROFILE_DEBIAN_MIRROR="https://mirrors.tuna.tsinghua.edu.cn"
+else
+  DEFAULT_REPO_URL="https://github.com/ThermalEng/pIES.git"
+  if [[ "$REF_KIND" == "tag" ]]; then
+    DEFAULT_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/tags"
+  else
+    DEFAULT_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/heads"
+  fi
+  PROFILE_DOCKER_REGISTRY=""
+  PROFILE_PIP_INDEX_URL=""
+  PROFILE_NPM_REGISTRY=""
+  PROFILE_DEBIAN_MIRROR=""
+fi
+
+REPO_URL="${CLI_REPO_URL:-${ENV_REPO_URL:-$DEFAULT_REPO_URL}}"
+ARCHIVE_BASE="${ENV_ARCHIVE_BASE:-$DEFAULT_ARCHIVE_BASE}"
 
 validate_port() {
   local p="$1"
@@ -185,11 +269,16 @@ else
   fi
   mkdir -p "$(dirname "$INSTALL_DIR")"
   if command -v git >/dev/null 2>&1; then
-    info "正在从 GitHub 下载 pIES（分支：$BRANCH）到 $INSTALL_DIR ..."
-    git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+    if [[ "$MIRROR" == "cn" ]]; then
+      info "正在从国内镜像下载 pIES（引用：$REF，源：$REPO_URL）到 $INSTALL_DIR ..."
+    else
+      info "正在下载 pIES（引用：$REF，源：$REPO_URL）到 $INSTALL_DIR ..."
+    fi
+    git clone --depth 1 --branch "$REF" "$REPO_URL" "$INSTALL_DIR"
   else
     warn "未检测到 git，将直接下载压缩包..."
-    ARCHIVE_URL="${ARCHIVE_BASE}/${BRANCH}.tar.gz"
+    ARCHIVE_URL="${ARCHIVE_BASE%/}/${REF}.tar.gz"
+    info "正在下载 $ARCHIVE_URL ..."
     TMP_DIR="$(mktemp -d)"
     trap 'rm -rf "$TMP_DIR"' EXIT
     if command -v curl >/dev/null 2>&1; then
@@ -214,6 +303,47 @@ cd "$INSTALL_DIR"
 ABS_INSTALL_DIR="$(pwd)"
 mkdir -p "$ABS_INSTALL_DIR/data/stages"
 
+ENV_FILE="$ABS_INSTALL_DIR/.env"
+EXISTING_DOCKER_REGISTRY="$(get_env_value "$ENV_FILE" "PIES_DOCKER_REGISTRY")"
+EXISTING_PIP_INDEX_URL="$(get_env_value "$ENV_FILE" "PIES_PIP_INDEX_URL")"
+EXISTING_NPM_REGISTRY="$(get_env_value "$ENV_FILE" "PIES_NPM_REGISTRY")"
+EXISTING_DEBIAN_MIRROR="$(get_env_value "$ENV_FILE" "PIES_DEBIAN_MIRROR")"
+
+if [[ -n "${PIES_DOCKER_REGISTRY+x}" ]]; then
+  DOCKER_REGISTRY="$PIES_DOCKER_REGISTRY"
+elif [[ "$MIRROR_EXPLICIT" -eq 1 ]]; then
+  DOCKER_REGISTRY="$PROFILE_DOCKER_REGISTRY"
+else
+  DOCKER_REGISTRY="$EXISTING_DOCKER_REGISTRY"
+fi
+DOCKER_REGISTRY="$(normalize_registry_prefix "$DOCKER_REGISTRY")"
+
+if [[ -n "${PIES_PIP_INDEX_URL+x}" ]]; then
+  PIP_INDEX_URL="$PIES_PIP_INDEX_URL"
+elif [[ "$MIRROR_EXPLICIT" -eq 1 ]]; then
+  PIP_INDEX_URL="$PROFILE_PIP_INDEX_URL"
+else
+  PIP_INDEX_URL="$EXISTING_PIP_INDEX_URL"
+fi
+
+if [[ -n "${PIES_NPM_REGISTRY+x}" ]]; then
+  NPM_REGISTRY="$PIES_NPM_REGISTRY"
+elif [[ "$MIRROR_EXPLICIT" -eq 1 ]]; then
+  NPM_REGISTRY="$PROFILE_NPM_REGISTRY"
+else
+  NPM_REGISTRY="$EXISTING_NPM_REGISTRY"
+fi
+
+if [[ -n "${PIES_DEBIAN_MIRROR+x}" ]]; then
+  DEBIAN_MIRROR="$PIES_DEBIAN_MIRROR"
+elif [[ "$MIRROR_EXPLICIT" -eq 1 ]]; then
+  DEBIAN_MIRROR="$PROFILE_DEBIAN_MIRROR"
+else
+  DEBIAN_MIRROR="$EXISTING_DEBIAN_MIRROR"
+fi
+
+POSTGRES_IMAGE="${DOCKER_REGISTRY}postgres:16-alpine"
+
 detect_existing_pg_db() {
   local pg_dir="$1"
   [[ -d "$pg_dir" ]] || return 1
@@ -221,8 +351,8 @@ detect_existing_pg_db() {
     return 0
   fi
   if [[ ! -r "$pg_dir" || ! -x "$pg_dir" ]]; then
-    if docker image inspect postgres:16-alpine >/dev/null 2>&1; then
-      docker run --rm --network none -v "${pg_dir}:/pgdata:ro" postgres:16-alpine test -f /pgdata/PG_VERSION >/dev/null 2>&1
+    if docker image inspect "$POSTGRES_IMAGE" >/dev/null 2>&1; then
+      docker run --rm --network none -v "${pg_dir}:/pgdata:ro" "$POSTGRES_IMAGE" test -f /pgdata/PG_VERSION >/dev/null 2>&1
       return $?
     fi
     return 0
@@ -237,7 +367,6 @@ is_default_local_app_url() {
 
 # 3. 解析端口与生成/补全 .env 本地部署配置
 info "3/5 检查并生成本地配置文件 (.env)..."
-ENV_FILE="$ABS_INSTALL_DIR/.env"
 HAS_EXISTING_DB=0
 if detect_existing_pg_db "$ABS_INSTALL_DIR/data/postgres"; then
   HAS_EXISTING_DB=1
@@ -289,6 +418,10 @@ PIES_DB_PASSWORD=${DB_PASSWORD}
 PIES_SECRET_KEY=${SECRET_KEY}
 PIES_DEFAULT_ADMIN_PASSWORD=${PIES_DEFAULT_ADMIN_PASSWORD:-pies-admin-initial}
 PIES_JOB_RUNNER_HOST_STAGE_ROOT=${HOST_STAGE_ROOT}
+PIES_DOCKER_REGISTRY=${DOCKER_REGISTRY}
+PIES_PIP_INDEX_URL=${PIP_INDEX_URL}
+PIES_NPM_REGISTRY=${NPM_REGISTRY}
+PIES_DEBIAN_MIRROR=${DEBIAN_MIRROR}
 EOF
     chmod 600 "$ENV_FILE" 2>/dev/null || true
   )
@@ -322,13 +455,33 @@ else
   if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_USER")" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_DB_USER" "${PIES_DB_USER:-pies}"
   fi
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_DOCKER_REGISTRY+x}" ]]; then
+    upsert_env_value "$ENV_FILE" "PIES_DOCKER_REGISTRY" "$DOCKER_REGISTRY"
+  fi
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_PIP_INDEX_URL+x}" ]]; then
+    upsert_env_value "$ENV_FILE" "PIES_PIP_INDEX_URL" "$PIP_INDEX_URL"
+  fi
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_NPM_REGISTRY+x}" ]]; then
+    upsert_env_value "$ENV_FILE" "PIES_NPM_REGISTRY" "$NPM_REGISTRY"
+  fi
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_DEBIAN_MIRROR+x}" ]]; then
+    upsert_env_value "$ENV_FILE" "PIES_DEBIAN_MIRROR" "$DEBIAN_MIRROR"
+  fi
   ok "已同步现有 .env 配置与当前路径（权限 0600，访问端口：${PORT}）。"
 fi
 
-# 统一导出最终生效的端口与路径，避免外部残留环境变量覆盖 .env 导致 Compose 与脚本端口不一致
+# 统一导出最终生效的端口、路径与构建镜像源，避免外部残留环境变量覆盖 .env
 export PIES_PORT="$PORT"
 export PIES_APP_URL="$APP_URL"
 export PIES_JOB_RUNNER_HOST_STAGE_ROOT="$HOST_STAGE_ROOT"
+export PIES_DOCKER_REGISTRY="$DOCKER_REGISTRY"
+export PIES_PIP_INDEX_URL="$PIP_INDEX_URL"
+export PIES_NPM_REGISTRY="$NPM_REGISTRY"
+export PIES_DEBIAN_MIRROR="$DEBIAN_MIRROR"
+
+if [[ -n "$DOCKER_REGISTRY" || -n "$PIP_INDEX_URL" || -n "$NPM_REGISTRY" || -n "$DEBIAN_MIRROR" ]]; then
+  info "已启用构建镜像加速（Docker: ${DOCKER_REGISTRY:-默认} | PyPI: ${PIP_INDEX_URL:-默认} | npm: ${NPM_REGISTRY:-默认} | Debian: ${DEBIAN_MIRROR:-默认}）"
+fi
 
 ENV_ADMIN_PW="$(get_env_value "$ENV_FILE" "PIES_DEFAULT_ADMIN_PASSWORD")"
 INIT_ADMIN_PW="${PIES_DEFAULT_ADMIN_PASSWORD:-${ENV_ADMIN_PW:-pies-admin-initial}}"

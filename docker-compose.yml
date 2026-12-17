@@ -11,7 +11,7 @@ name: pies
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: ${PIES_DOCKER_REGISTRY:-}postgres:16-alpine
     environment:
       POSTGRES_DB: ${PIES_DB_NAME:-pies}
       POSTGRES_USER: ${PIES_DB_USER:-pies}
@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    image: ${PIES_DOCKER_REGISTRY:-}redis:7-alpine
     volumes:
       - ./data/redis:/data
     healthcheck:
@@ -41,11 +41,18 @@ services:
     build:
       context: ./docker
       dockerfile: Dockerfile.plugin-base
+      args:
+        DOCKER_REGISTRY: ${PIES_DOCKER_REGISTRY:-}
+        PIP_INDEX_URL: ${PIES_PIP_INDEX_URL:-}
     command: ["python3", "-c", "pass"]
     restart: "no"
 
   job_runner:
-    build: ./job_runner
+    build:
+      context: ./job_runner
+      args:
+        DOCKER_REGISTRY: ${PIES_DOCKER_REGISTRY:-}
+        PIP_INDEX_URL: ${PIES_PIP_INDEX_URL:-}
     command: uvicorn pies_job_runner.app:app --host 0.0.0.0 --port 8090
     environment:
       PIES_JOB_RUNNER_STAGE_ROOT: /data/stages
@@ -70,6 +77,10 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        DOCKER_REGISTRY: ${PIES_DOCKER_REGISTRY:-}
+        DEBIAN_MIRROR: ${PIES_DEBIAN_MIRROR:-}
+        PIP_INDEX_URL: ${PIES_PIP_INDEX_URL:-}
     # One API/scheduler control-plane process on a cold database.
     # PostgreSQL initialization additionally takes a transaction advisory lock.
     command: uvicorn iesplan.main:app --host 0.0.0.0 --port 8000 --workers 1
@@ -84,6 +95,7 @@ services:
       PIES_STAGE_ROOT: /data/stages
       PIES_OFFICIAL_SUITE_DIR: /app/official-suite
       PIES_EMBEDDED_SCHEDULER: "true"
+      PIES_PIP_INDEX_URL: ${PIES_PIP_INDEX_URL:-}
     volumes:
       - ./data:/data
     # RR-P2-13: 应用就绪探针(数据库 + 存储 + 建模注册表 + job_runner 均可用才算 ready)
@@ -106,6 +118,9 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        DOCKER_REGISTRY: ${PIES_DOCKER_REGISTRY:-}
+        NPM_REGISTRY: ${PIES_NPM_REGISTRY:-}
     ports:
       - "${PIES_PORT:-8080}:80"
     # RR-P2-13: nginx 静态站点健康检查。busybox wget 不支持 -4 且 localhost

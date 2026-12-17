@@ -5,11 +5,11 @@
  * 1. 「我的创作/草稿」(默认打开，保持既有 /custom 与 model-new.spec.ts 选择器兼容):
  *    - 设备模型模板草稿列表/编辑/校验/保存/发布(可再次发布)/启停/删除;
  *    - 常用基础字段表单(device.id / names / properties / interfaces)与 YAML 双向同步(equations 保持 YAML);
- *    - 本地 .device.yaml 导入导出、.algorithm.zip 上传(可选 expected_sha256)与提交状态诊断;
+ *    - 本地 .device.yaml / .device.zip 打包编辑、.algorithm.zip 上传与提交状态诊断;
  *    - 联网且配置投稿网关时提供「公共市场投稿向导」(发 OTP → 验 OTP → 上传投稿 → PR 链接)。
  * 2. 「市场与已安装」:
  *    - 分类筛选 + 搜索 + 混合展示本地目录与联网远端制品及三态(远端 / 本地未安装 / 本地已安装);
- *    - 支持远端下载安装、本地安装、启用/停用、个人卸载、导出 .device.yaml;
+ *    - 支持远端下载安装、离线包直接导入(.device.zip / .device.yaml / .algorithm.zip)、本地安装、启用/停用、个人卸载、导出 .device.yaml / .device.zip;
  *    - 联网读取失败显式报错，绝不伪装为空列表; 本地模式零市场出网请求。
  */
 
@@ -67,6 +67,7 @@ import type {
 } from '../features/customization'
 import { DevicePackageWorkbench } from '../features/customization/components/DevicePackageWorkbench'
 import { MarketSubmitDialog } from '../features/customization/components/MarketSubmitDialog'
+import { OfflineImportDialog } from '../features/customization/components/OfflineImportDialog'
 import { buildYamlSkeleton } from '../features/modeling'
 import { downloadBlob } from '../shared/download'
 import type { DeviceCategory, DeviceTier } from '../types'
@@ -158,8 +159,10 @@ export default function CustomizationPage() {
     createEmptyDevicePackageDraft(INITIAL_DEVICE_SKELETON),
   )
   const [pluginFile, setPluginFile] = useState<File | null>(null)
-  const [pluginSha, setPluginSha] = useState('')
   const [uploadBusy, setUploadBusy] = useState(false)
+
+  // 离线包直接导入弹窗（市场与已安装页签可用）
+  const [offlineImportOpen, setOfflineImportOpen] = useState(false)
 
   // 公共市场投稿弹窗（仅 online + submission_gateway_url 可用）
   const [submitOpen, setSubmitOpen] = useState(false)
@@ -249,12 +252,10 @@ export default function CustomizationPage() {
     try {
       const created = await uploadPluginZip({
         file: pluginFile,
-        expected_sha256: pluginSha.trim() || null,
         source_origin: 'local_upload',
       })
       setEcoActionOk(pt('ies.eco.upload_ok', { id: created.stable_id, status: created.approval_status }))
       setPluginFile(null)
-      setPluginSha('')
       await reloadLocalEcosystem()
     } catch (err) {
       setEcoActionError(errorMessage(err))
@@ -518,9 +519,20 @@ export default function CustomizationPage() {
                       ))}
                     </div>
                   ) : null}
-                  <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
-                    {pt('ies.eco.refresh')}
-                  </Button>
+                  <div className="ies-flex" style={{ gap: '8px' }}>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon="upload"
+                      data-testid="eco-offline-import-btn"
+                      onClick={() => setOfflineImportOpen(true)}
+                    >
+                      {pt('ies.eco.offline_import_btn')}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void reloadEcosystem()} loading={ecoLoading}>
+                      {pt('ies.eco.refresh')}
+                    </Button>
+                  </div>
                 </div>
                 {marketSection === 'models' ? (
                   <div className="ies-market-toolbar__filters">
@@ -898,14 +910,6 @@ export default function CustomizationPage() {
                   onChange={(e) => setPluginFile(e.target.files?.[0] ?? null)}
                 />
               </FormField>
-              <FormField label={pt('ies.eco.expected_sha_optional')} htmlFor="ies-eco-plugin-sha">
-                <Input
-                  id="ies-eco-plugin-sha"
-                  value={pluginSha}
-                  onChange={(e) => setPluginSha(e.target.value)}
-                  placeholder="64-hex sha256"
-                />
-              </FormField>
             </div>
             <div className="ies-card-footer-action">
               <Button
@@ -1020,6 +1024,31 @@ export default function CustomizationPage() {
           </Card>
         </div>
       )}
+
+      {/* 统一离线包导入弹窗（.device.zip / .device.yaml / .algorithm.zip） */}
+      <OfflineImportDialog
+        open={offlineImportOpen}
+        onClose={() => setOfflineImportOpen(false)}
+        defaultKind={marketSection === 'plugins' ? 'plugin' : 'device_model'}
+        requiresApproval={settings?.local_upload_requires_approval}
+        isAdmin={isAdmin === true}
+        onImported={async (created) => {
+          const ver = created.kind === 'device_model' ? `r${created.version}` : created.version
+          const msgKey =
+            created.approval_status === 'pending'
+              ? 'ies.eco.offline_import_ok_pending'
+              : created.install_status === 'ready'
+                ? 'ies.eco.offline_import_ok_ready'
+                : 'ies.eco.offline_import_ok_building'
+          setEcoActionError(null)
+          setEcoActionOk(pt(msgKey, { id: created.stable_id, ver }))
+          if (created.approval_status === 'approved' && created.install_status === 'ready') {
+            setMarketSection(created.kind === 'device_model' ? 'models' : 'plugins')
+          }
+          await reloadEcosystem()
+        }}
+        renderDiagnostics={(diags) => <DiagnosticList diagnostics={diags} />}
+      />
 
       {/* 极简公共市场投稿弹窗（打包与投稿彻底解耦） */}
       {submitOpen ? (

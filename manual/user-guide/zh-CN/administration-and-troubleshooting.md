@@ -20,7 +20,7 @@
 - **系统设置**（顶部“系统设置”）：开启/关闭登录页自助注册、查看对象存储已用空间与对象数量、查看各服务组件健康状态与当前产品版本。
 - **源与审批**（顶部“扩展中心” → “源与审批”页签，`/custom?tab=admin`，旧路径 `/admin/ecosystem` 自动重定向，仅管理员）：
   - 配置**正交双开关**：`market_mode`（`local` 离线本地模式 vs `online` 联网公共市场模式）与 `local_upload_requires_approval`（无论本地还是联网模式，统一控制非管理员本地 `.device.yaml`/`.device.zip`/`.algorithm.zip` 上传是否须经管理员审批，防止绕过）；
-  - 配置单源 `pip_index_url`（非空时插件依赖安装仅使用该 `--index-url`）、`market_index_url`（默认预填官方公共市场 `https://thermaleng.github.io/pIES-Market/index.json`）与可选 `submission_gateway_url`（默认预填官方投稿网关 `https://pies-market-gateway-208262182430.asia-northeast1.run.app`；在 `local` 模式下零出网）；
+  - 配置单源 `pip_index_url`（非空时插件依赖安装仅使用该 `--index-url`）、`market_index_url`（默认预填官方公共市场 `https://market.pies.maopao.fun/index.json`）与可选 `submission_gateway_url`（默认预填官方投稿网关 `https://api.pies.maopao.fun`；在 `local` 模式下零出网）；
   - 处理待审批队列（审批通过触发构建/自检，或填写原因拒绝），以及查看本地制品目录、停用条目或执行本地卸载与镜像清理（不影响已冻结历史快照与已封存证据）。
 - **审计日志**（顶部“系统设置” → “审计日志”页签，`/settings?tab=audit`，旧路径 `/admin/audit` 自动重定向，仅管理员）：按操作类型、对象类型/编号或游标翻页只读检索系统关键变更审计记录（普通工程师无权访问）。*(界面暂不提供在线备份恢复或存储巡检按钮，运维操作请由部署人员在服务端完成。)*
 
