@@ -4020,7 +4020,7 @@ _TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["items", "next_cursor"],
         "properties": {
             "items": {"type": "array", "items": {"type": "object"}},
-            "next_cursor": {"type": ["string", "null"]},
+            "next_cursor": {"type": ["integer", "null"]},
         },
     },
     "submit_task": {
@@ -4042,7 +4042,7 @@ _TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "evidence_status": {"type": "string"},
             "sections": {"type": "array", "items": {"type": "string"}},
             "financial_sections": {"type": ["object", "null"]},
-            "financial_absence": {"type": ["object", "null"]},
+            "financial_absence": {"type": ["string", "null"]},
         },
     },
     "get_task_result_series": {
@@ -4175,10 +4175,10 @@ _GUIDE_RESOURCES: dict[str, dict[str, str]] = {
             "with the user (see `review_before_submission` prompt) before calling `submit_task`.\n\n"
             "## Authoritative References\n"
             "- Manuals: `pies://manual/en-US/system-modeling`, `pies://manual/en-US/data-preparation`, "
-            "`pies://manual/en-US/calculation-configuration` (or `zh-CN`)\n"
+            "`pies://manual/en-US/calculation-configuration`, `pies://manual/en-US/finance-yaml` "
+            "(or `zh-CN`)\n"
             "- CSV formats: `pies://manual/en-US/device-data-csv`, `pies://manual/en-US/price-series-csv`\n"
-            "- Schemas: `pies://contracts/calculation-config-1.0.0.schema.json`, "
-            "`pies://contracts/finance-profile-1.0.0.schema.json`\n"
+            "- Schema: `pies://contracts/calculation-config-1.0.0.schema.json`\n"
         ),
     },
     "pies://guide/results": {
