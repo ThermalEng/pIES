@@ -13,6 +13,7 @@ from auth_helpers import login_headers, make_user
 from device_testkit import seed_official_devices
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
+from mcp_testkit import assert_mcp_output, output_validators
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -101,6 +102,7 @@ def _mcp_tool_call(
     envelope = resp.json()
     assert "result" in envelope, envelope
     result = envelope["result"]
+    assert_mcp_output(client, _mcp_post, token, tool_name, result)
     text_body = result["content"][0]["text"]
     return result, json.loads(text_body)
 
@@ -408,6 +410,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     tool_names = set(tools)
     assert len(tool_names) == len(catalog["result"]["tools"]) == 59
     _measure("tools/list", catalog, 65000)
+    client.output_validators = output_validators(catalog["result"]["tools"])
     _assert_tool_annotations(catalog["result"]["tools"])
     _assert_command_catalog(client, alice_mcp, tools)
     _assert_input_schemas(tools)
@@ -839,6 +842,59 @@ def test_initialize_guide_matches_credential(client, db, allowed, scope):
     assert len(guide) <= 2000
     assert all(name in guide for name in PROMPT_ARGS)
     assert "author_device_or_plugin" not in guide
+    assert "pies://guide/" in guide and "pies://manual/{locale}/{doc_id}" in guide
+
+
+def test_guide_resources_and_manual_template(client, db):
+    owner = make_user(db, "reader")
+    token = client.post(
+        "/api/auth/mcp-tokens", json={"name": "Guide", "expires_in_days": 1},
+        headers=login_headers(client, owner),
+    ).json()["plaintext_token"]
+
+    def rpc(method, **params):
+        payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        return _mcp_post(client, payload, token=token).json()
+
+    templates = rpc("resources/templates/list")["result"]["resourceTemplates"]
+    template = "pies://manual/{locale}/{doc_id}"
+    assert any(t["uriTemplate"] == template and t["mimeType"] == "text/markdown" for t in templates)
+    for locale in ("zh-CN", "en-US"):
+        args = {"locale": locale, "doc_id": "concepts-and-limits"}
+        uri = template.format(**args)
+        _, chapter = _mcp_tool_call(client, token, "get_help_doc", args)
+        assert rpc("resources/read", uri=uri)["result"]["contents"] == [
+            {"uri": uri, "mimeType": "text/markdown", "text": chapter["content"]}
+        ]
+    for uri in ("pies://guide/unknown", "pies://manual/en-US/unknown"):
+        assert rpc("resources/read", uri=uri)["error"]["code"] == -32002
+
+    topics = {
+        "start": set(PROMPT_ARGS),
+        "concepts": {"asset_origin", "ref", "profile_ref.id", "selection"},
+        "modeling": {"get_draft_command_schema", "update_project_draft", "validate_project", "finance-yaml"},
+        "results": {"get_task_result_series", "financial_absence", "selection"},
+        "extensions": {"validate_device_model", "validate_plugin_package"},
+    }
+    resources = rpc("resources/list")["result"]["resources"]
+    guides = {r["uri"]: r for r in resources if r["uri"].startswith("pies://guide/")}
+    assert set(guides) == {f"pies://guide/{topic}" for topic in topics}
+    links = set()
+    for uri, meta in guides.items():
+        [doc] = rpc("resources/read", uri=uri)["result"]["contents"]
+        assert doc["uri"] == uri and doc["mimeType"] == meta["mimeType"] == "text/markdown"
+        assert all(word in doc["text"] for word in topics[uri.rsplit("/", 1)[1]])
+        pattern = r"pies://(?:manual/[\w-]+/|contracts/|guide/|semantics/)[\w.-]+"
+        links.update(re.findall(pattern, doc["text"]))
+    broken = []
+    for uri in sorted(links):
+        body = rpc("resources/read", uri=uri)
+        if "error" in body:
+            broken.append(uri)
+        else:
+            [doc] = body["result"]["contents"]
+            assert doc["uri"] == uri and doc["text"].strip()
+    assert not broken, broken
 
 
 PROMPT_ARGS = {

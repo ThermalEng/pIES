@@ -264,6 +264,38 @@ function readZipEntries(buf) {
       skillMd.includes('list_available_plugins'),
   )
   const excelMd = entries.get('pies-mcp-workflow/references/excel-cleaning-checklist.md') ?? ''
+  const authorMd = entries.get('pies-mcp-workflow/references/artifact-authoring-examples.md') ?? ''
+  check(
+    'Skill 包覆盖五份导航、双语手册模板与按需展开',
+    ['start', 'concepts', 'modeling', 'results', 'extensions'].every(
+      name => skillMd.includes(`pies://guide/${name}`) ||
+        skillMd.includes('pies://guide/{start,concepts,modeling,results,extensions}'),
+    ) && ['pies://manual/{locale}/{doc_id}', 'get_draft_command_schema', 'device_name',
+      'plugin_ref', 'financial_sections', 'outputSchema'].every(key => skillMd.includes(key)),
+  )
+  check(
+    'Skill 和引用文档使用当前八个 Prompt，移除旧的合并入口',
+    ['inspect_project', 'model_energy_project', 'clean_excel_to_dataset', 'configure_planning',
+      'review_before_submission', 'analyze_task_results', 'author_device_model', 'author_algorithm_plugin']
+      .every(name => skillMd.includes(name)) &&
+      excelMd.includes('clean_excel_to_dataset') &&
+      ['author_device_model', 'author_algorithm_plugin'].every(name => authorMd.includes(name)) &&
+      ![skillMd, excelMd, authorMd].some(doc => doc.includes('author_device_or_plugin')),
+  )
+  check(
+    'Skill 区分协议、工具和校验报告的纠错位置',
+    ['-32602', 'error.data.errors[].path', 'error.location.field', 'error.fix_hint',
+      'report.diagnostics[]', 'report.blocks_submit'].every(key => skillMd.includes(key)),
+  )
+  check(
+    'Skill 建项目时使用 create_project 的 baseline_scenario_mode 入参',
+    skillMd.includes('`baseline_scenario_mode`') && !/`create_project`[^\n]*`scenario_mode`/.test(skillMd),
+  )
+  check(
+    'Skill 不将 construction_payments 对象数组误写为 JSON 数值',
+    skillMd.includes('`construction_payments`') && /\{\s*t,\s*ratio\s*\}/.test(skillMd) &&
+      !/JSON[- ]number\s+`construction_payments`/i.test(skillMd),
+  )
   check(
     'excel-cleaning-checklist.md 明确区分 price-series 禁止 # dataset_id 且涵盖 monthly_daily',
     excelMd.includes('monthly_daily') &&
