@@ -169,25 +169,41 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 
 ### Windows One-Click Install
 
-- **Option A (Recommended, no Git needed)**: Open **PowerShell**, paste and run:
+- **Option A (Recommended, no Git needed; hosted on EdgeOne)**: Open **PowerShell**, paste and run for your region:
+
+  **International (GitHub + official upstream registries)**:
   ```powershell
-  (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+  (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
-- **Option B (Double-click)**: Download and unzip this repository, then double-click `scripts\install.bat`.
+
+  **China Mainland (Gitee + China Docker/PyPI/npm/Debian mirrors)**:
+  ```powershell
+  $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+  ```
+- **Option B (Double-click)**: Download and unzip this repository, then double-click `scripts\install.bat` (or run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Mirror cn` for China mirrors).
 
 ### Linux / macOS One-Click Install
 
-Open a terminal, paste and run (automatically downloads the package even if `git` is not installed):
+Open a terminal and run (automatically downloads an archive even if `git` is not installed):
+
+**International (GitHub + official upstream registries)**:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | bash
+curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```
 
-<!-- TODO(v2.0.0): Verify whether one-command installer URLs should target the v2.0.0 release tag/branch once v2.0.0 ships -->
+**China Mainland (Gitee + China mirrors)**:
+
+```bash
+curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
+```
+
+<!-- TODO(v2.0.0): Verify whether one-command installer defaults should pin to --tag v2.0.0 once v2.0.0 ships -->
 
 > [!NOTE]
 > - First launch downloads and builds the container environment and official calculation plugins (typically **2–5 minutes**); subsequent restarts take only a few seconds.
-> - To use another port instead of `8080`, pass `PIES_PORT=8081` (Linux / macOS: `curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
+> - To use another port instead of `8080`, pass `PIES_PORT=8081` (Linux / macOS: `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
+> - Both installation profiles connect to the same unified public market (`https://market.pies.maopao.fun/`) and submission gateway (`https://api.pies.maopao.fun`).
 
 ### Start Calculating Immediately
 

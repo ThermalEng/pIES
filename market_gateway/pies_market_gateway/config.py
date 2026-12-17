@@ -32,7 +32,7 @@ class GatewaySettings:
     github_api_base: str = "https://api.github.com"
     github_webhook_secret: str = ""
     market_pr_check_workflow: str = "Market PR Check"
-    market_public_url: str = "https://thermaleng.github.io/pIES-Market/"
+    market_public_url: str = "https://market.pies.maopao.fun/"
     webhook_budget_seconds: float = 8.5
     smtp_host: str = "localhost"
     smtp_port: int = 1025
@@ -68,8 +68,8 @@ def load_settings_from_env() -> GatewaySettings:
             or "Market PR Check"
         ),
         market_public_url=(
-            os.environ.get("MARKET_PUBLIC_URL", "https://thermaleng.github.io/pIES-Market/").strip()
-            or "https://thermaleng.github.io/pIES-Market/"
+            os.environ.get("MARKET_PUBLIC_URL", "https://market.pies.maopao.fun/").strip()
+            or "https://market.pies.maopao.fun/"
         ),
         webhook_budget_seconds=max(
             2.0, float(os.environ.get("WEBHOOK_BUDGET_SECONDS", "8.5"))

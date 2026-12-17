@@ -179,14 +179,10 @@ export async function downloadDeviceSeedData(artifactId: number, seedPath: strin
 /** 上传算法插件 ZIP。 */
 export async function uploadPluginZip(input: {
   file: File
-  expected_sha256?: string | null
   source_origin?: 'local_upload' | 'offline_import'
 }): Promise<LocalArtifactDto> {
   const formData = new FormData()
   formData.append('file', input.file)
-  if (input.expected_sha256?.trim()) {
-    formData.append('expected_sha256', input.expected_sha256.trim())
-  }
   formData.append('source_origin', input.source_origin ?? 'local_upload')
   return request<LocalArtifactDto>('/ecosystem/plugins/upload', {
     method: 'POST',

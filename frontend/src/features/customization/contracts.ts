@@ -183,7 +183,6 @@ export interface ArtifactListResponseDto {
 /** 本地设备模型导入请求(POST /api/ecosystem/device-models/import)。 */
 export interface DeviceModelImportRequestDto {
   yaml_text: string
-  expected_sha256?: string | null
   revision?: number
   source_origin?: 'local_upload' | 'offline_import'
 }

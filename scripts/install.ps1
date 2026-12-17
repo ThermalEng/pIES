@@ -1,21 +1,26 @@
 ﻿# pIES Windows 一键安装与启动脚本（前提：已安装并启动 Docker Desktop）
 #
-# 远程一键安装（在 PowerShell 中粘贴回车，自动剥离 UTF-8 BOM）：
-#   (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+# 远程一键安装（中国大陆，推荐，通过 EdgeOne + Gitee + 国内源加速）：
+#   $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+#
+# 远程一键安装（国际 / GitHub 官方源）：
+#   (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
 #
 # 自定义端口远程安装：
-#   $env:PIES_PORT="8081"; (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+#   $env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
 #
 # 本地运行（已下载/克隆仓库后）：
-#   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 [-Port 8081] [-InstallDir .\pIES]
+#   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 [-Mirror cn|global] [-Port 8081] [-InstallDir .\pIES]
 #   或直接双击 scripts\install.bat
 #
 # 端口优先级：-Port 参数 > 环境变量 PIES_PORT > 已有 .env 中 PIES_PORT > 默认 8080
 
 param(
+    [string]$Mirror = "",
     [string]$InstallDir = "",
     [int]$Port = 0,
     [string]$Branch = "",
+    [string]$Tag = "",
     [string]$RepoUrl = "",
     [string]$ArchiveBase = "",
     [switch]$NoWait,
@@ -28,10 +33,12 @@ $__piesHasPortArg = $PSBoundParameters.ContainsKey("Port")
 
 function Invoke-PiesInstall {
     param(
+        [string]$MirrorArg,
         [string]$InstallDirArg,
         [int]$PortArg,
         [bool]$HasPortArg,
         [string]$BranchArg,
+        [string]$TagArg,
         [string]$RepoUrlArg,
         [string]$ArchiveBaseArg,
         [bool]$NoWaitFlag,
@@ -105,21 +112,44 @@ function Invoke-PiesInstall {
         [System.IO.File]::WriteAllText($EnvPath, $content, $utf8NoBom)
     }
 
-    function Resolve-DockerHostStageRoot([string]$WindowsDataDir) {
+    function Normalize-MirrorMode([string]$Raw) {
+        if ([string]::IsNullOrWhiteSpace($Raw)) { return "" }
+        switch ($Raw.Trim().ToLowerInvariant()) {
+            "cn"            { return "cn" }
+            "china"         { return "cn" }
+            "zh"            { return "cn" }
+            "mainland"      { return "cn" }
+            "global"        { return "global" }
+            "intl"          { return "global" }
+            "international" { return "global" }
+            "github"        { return "global" }
+            "official"      { return "global" }
+            default { Stop-WithError "不支持的镜像源模式：$Raw（可选值：cn 或 global）" }
+        }
+    }
+
+    function Normalize-RegistryPrefix([string]$Reg) {
+        if ([string]::IsNullOrWhiteSpace($Reg)) { return "" }
+        $trimmed = $Reg.Trim()
+        if (-not $trimmed.EndsWith("/")) { return "$trimmed/" }
+        return $trimmed
+    }
+
+    function Resolve-DockerHostStageRoot([string]$WindowsDataDir, [string]$PostgresImage) {
         # 通过真实 Docker 探测容器按 Destination=="/data" 且 Type=="bind" 精确获取
         # Docker Desktop 引擎侧宿主机挂载路径；退出时使用 docker rm -fv 清理匿名卷。
         $probeName = "pies-path-probe-" + (New-RandomHex 4)
         $resolvedData = $null
         try {
-            $null = & docker image inspect postgres:16-alpine 2>$null
+            $null = & docker image inspect $PostgresImage 2>$null
             if ($LASTEXITCODE -ne 0) {
-                Write-Info "首次拉取基础镜像 postgres:16-alpine 以探测 Docker 挂载路径..."
-                & docker pull postgres:16-alpine | Out-Null
+                Write-Info "首次拉取基础镜像 $PostgresImage 以探测 Docker 挂载路径..."
+                & docker pull $PostgresImage | Out-Null
                 if ($LASTEXITCODE -ne 0) {
-                    Stop-WithError "拉取 postgres:16-alpine 失败，请检查网络连接或 Docker 镜像源配置后重试。"
+                    Stop-WithError "拉取 $PostgresImage 失败，请检查网络连接或 Docker 镜像源配置后重试。"
                 }
             }
-            $null = & docker create --name $probeName -v "${WindowsDataDir}:/data" postgres:16-alpine 2>$null
+            $null = & docker create --name $probeName -v "${WindowsDataDir}:/data" $PostgresImage 2>$null
             if ($LASTEXITCODE -ne 0) {
                 Stop-WithError "无法创建 Docker 挂载探测容器，请确认 Docker Desktop 已启用对目录 $WindowsDataDir 的文件共享权限。"
             }
@@ -142,10 +172,58 @@ function Invoke-PiesInstall {
         return "$resolvedData/stages"
     }
 
+    $MirrorExplicit = $false
+    $MirrorVal = "global"
+    if (-not [string]::IsNullOrWhiteSpace($MirrorArg)) {
+        $MirrorVal = Normalize-MirrorMode $MirrorArg
+        $MirrorExplicit = $true
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:PIES_MIRROR)) {
+        $MirrorVal = Normalize-MirrorMode $env:PIES_MIRROR
+        $MirrorExplicit = $true
+    }
+
+    $RefKind = "branch"
+    $EnvTagVal = if (-not [string]::IsNullOrWhiteSpace($env:PIES_TAG)) { $env:PIES_TAG } else { $env:PIES_REF }
+    if (-not [string]::IsNullOrWhiteSpace($TagArg)) {
+        $RefVal = $TagArg.Trim()
+        $RefKind = "tag"
+    } elseif (-not [string]::IsNullOrWhiteSpace($BranchArg)) {
+        $RefVal = $BranchArg.Trim()
+        $RefKind = "branch"
+    } elseif (-not [string]::IsNullOrWhiteSpace($EnvTagVal)) {
+        $RefVal = $EnvTagVal.Trim()
+        $RefKind = "tag"
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:PIES_BRANCH)) {
+        $RefVal = $env:PIES_BRANCH.Trim()
+        $RefKind = "branch"
+    } else {
+        $RefVal = "master"
+        $RefKind = "branch"
+    }
+
+    if ($MirrorVal -eq "cn") {
+        $DefaultRepoUrl = "https://gitee.com/ThermalEng/pIES.git"
+        $DefaultArchiveBase = "https://gitee.com/ThermalEng/pIES/repository/archive"
+        $ProfileDockerRegistry = "docker.m.daocloud.io/library/"
+        $ProfilePipIndexUrl = "https://pypi.tuna.tsinghua.edu.cn/simple"
+        $ProfileNpmRegistry = "https://registry.npmmirror.com"
+        $ProfileDebianMirror = "https://mirrors.tuna.tsinghua.edu.cn"
+    } else {
+        $DefaultRepoUrl = "https://github.com/ThermalEng/pIES.git"
+        $DefaultArchiveBase = if ($RefKind -eq "tag") {
+            "https://github.com/ThermalEng/pIES/archive/refs/tags"
+        } else {
+            "https://github.com/ThermalEng/pIES/archive/refs/heads"
+        }
+        $ProfileDockerRegistry = ""
+        $ProfilePipIndexUrl = ""
+        $ProfileNpmRegistry = ""
+        $ProfileDebianMirror = ""
+    }
+
     $InstallDirVal = if (-not [string]::IsNullOrWhiteSpace($InstallDirArg)) { $InstallDirArg } else { $env:PIES_INSTALL_DIR }
-    $BranchVal     = if (-not [string]::IsNullOrWhiteSpace($BranchArg))     { $BranchArg }     elseif ($env:PIES_BRANCH)       { $env:PIES_BRANCH }       else { "master" }
-    $RepoUrlVal    = if (-not [string]::IsNullOrWhiteSpace($RepoUrlArg))    { $RepoUrlArg }    elseif ($env:PIES_REPO_URL)     { $env:PIES_REPO_URL }     else { "https://github.com/ThermalEng/pIES.git" }
-    $ArchiveVal    = if (-not [string]::IsNullOrWhiteSpace($ArchiveBaseArg)){ $ArchiveBaseArg }elseif ($env:PIES_ARCHIVE_BASE) { $env:PIES_ARCHIVE_BASE } else { "https://github.com/ThermalEng/pIES/archive/refs/heads" }
+    $RepoUrlVal    = if (-not [string]::IsNullOrWhiteSpace($RepoUrlArg))    { $RepoUrlArg }    elseif ($env:PIES_REPO_URL)     { $env:PIES_REPO_URL }     else { $DefaultRepoUrl }
+    $ArchiveVal    = if (-not [string]::IsNullOrWhiteSpace($ArchiveBaseArg)){ $ArchiveBaseArg }elseif ($env:PIES_ARCHIVE_BASE) { $env:PIES_ARCHIVE_BASE } else { $DefaultArchiveBase }
 
     Write-Host ""
     Write-Host "==========================================" -ForegroundColor Cyan
@@ -209,14 +287,18 @@ function Invoke-PiesInstall {
             Stop-WithError "目标目录 $InstallDirVal 已存在且非空，且不是 pIES 项目目录。请通过 -InstallDir 指定其他目录。"
         }
         if (Get-Command git -ErrorAction SilentlyContinue) {
-            Write-Info "正在从 GitHub 克隆 pIES（分支：$BranchVal）到 $InstallDirVal ..."
-            & git clone --depth 1 --branch $BranchVal $RepoUrlVal $InstallDirVal
+            if ($MirrorVal -eq "cn") {
+                Write-Info "正在从国内镜像克隆 pIES（引用：$RefVal，源：$RepoUrlVal）到 $InstallDirVal ..."
+            } else {
+                Write-Info "正在克隆 pIES（引用：$RefVal，源：$RepoUrlVal）到 $InstallDirVal ..."
+            }
+            & git clone --depth 1 --branch $RefVal $RepoUrlVal $InstallDirVal
             if ($LASTEXITCODE -ne 0) {
                 Stop-WithError "git clone 失败，请检查网络连接或代理设置后重试。"
             }
         } else {
             Write-Warn "未检测到 git，将直接下载 ZIP 压缩包..."
-            $archiveUrl = "$ArchiveVal/$BranchVal.zip"
+            $archiveUrl = "$($ArchiveVal.TrimEnd('/'))/$RefVal.zip"
             $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("pies-install-" + (New-RandomHex 4))
             $zipPath = Join-Path $tmpRoot "pies.zip"
             $extractDir = Join-Path $tmpRoot "extracted"
@@ -252,9 +334,25 @@ function Invoke-PiesInstall {
     Write-Info "3/5 检查并生成本地配置文件 (.env)..."
     $EnvPath = Join-Path $AbsInstallDir ".env"
     $HasExistingDb = Test-Path -LiteralPath (Join-Path $DataDir "postgres\PG_VERSION")
-    $HostStageRoot = Resolve-DockerHostStageRoot $DataDir
-
     $envMap = Read-EnvMap $EnvPath
+
+    $HasEnvDockerReg = Test-Path Env:PIES_DOCKER_REGISTRY
+    $HasEnvPipUrl    = Test-Path Env:PIES_PIP_INDEX_URL
+    $HasEnvNpmReg    = Test-Path Env:PIES_NPM_REGISTRY
+    $HasEnvDebMirror = Test-Path Env:PIES_DEBIAN_MIRROR
+
+    $ResolvedDockerRegistry = Normalize-RegistryPrefix $(
+        if ($HasEnvDockerReg) { $env:PIES_DOCKER_REGISTRY }
+        elseif ($MirrorExplicit) { $ProfileDockerRegistry }
+        elseif ($envMap.Contains("PIES_DOCKER_REGISTRY")) { $envMap["PIES_DOCKER_REGISTRY"] }
+        else { "" }
+    )
+    $ResolvedPipIndexUrl = if ($HasEnvPipUrl) { $env:PIES_PIP_INDEX_URL } elseif ($MirrorExplicit) { $ProfilePipIndexUrl } elseif ($envMap.Contains("PIES_PIP_INDEX_URL")) { $envMap["PIES_PIP_INDEX_URL"] } else { "" }
+    $ResolvedNpmRegistry = if ($HasEnvNpmReg) { $env:PIES_NPM_REGISTRY } elseif ($MirrorExplicit) { $ProfileNpmRegistry } elseif ($envMap.Contains("PIES_NPM_REGISTRY")) { $envMap["PIES_NPM_REGISTRY"] } else { "" }
+    $ResolvedDebianMirror = if ($HasEnvDebMirror) { $env:PIES_DEBIAN_MIRROR } elseif ($MirrorExplicit) { $ProfileDebianMirror } elseif ($envMap.Contains("PIES_DEBIAN_MIRROR")) { $envMap["PIES_DEBIAN_MIRROR"] } else { "" }
+
+    $PostgresProbeImage = "${ResolvedDockerRegistry}postgres:16-alpine"
+    $HostStageRoot = Resolve-DockerHostStageRoot $DataDir $PostgresProbeImage
     $existingPort = $null
     if ($envMap.Contains("PIES_PORT") -and -not [string]::IsNullOrWhiteSpace($envMap["PIES_PORT"])) {
         $parsed = 0
@@ -314,9 +412,29 @@ function Invoke-PiesInstall {
     if (-not $envMap.Contains("PIES_DEFAULT_ADMIN_PASSWORD") -or [string]::IsNullOrWhiteSpace($envMap["PIES_DEFAULT_ADMIN_PASSWORD"])) {
         $envMap["PIES_DEFAULT_ADMIN_PASSWORD"] = if ($env:PIES_DEFAULT_ADMIN_PASSWORD) { $env:PIES_DEFAULT_ADMIN_PASSWORD } else { "pies-admin-initial" }
     }
+    if ($MirrorExplicit -or $HasEnvDockerReg -or -not $envMap.Contains("PIES_DOCKER_REGISTRY")) {
+        $envMap["PIES_DOCKER_REGISTRY"] = $ResolvedDockerRegistry
+    }
+    if ($MirrorExplicit -or $HasEnvPipUrl -or -not $envMap.Contains("PIES_PIP_INDEX_URL")) {
+        $envMap["PIES_PIP_INDEX_URL"] = $ResolvedPipIndexUrl
+    }
+    if ($MirrorExplicit -or $HasEnvNpmReg -or -not $envMap.Contains("PIES_NPM_REGISTRY")) {
+        $envMap["PIES_NPM_REGISTRY"] = $ResolvedNpmRegistry
+    }
+    if ($MirrorExplicit -or $HasEnvDebMirror -or -not $envMap.Contains("PIES_DEBIAN_MIRROR")) {
+        $envMap["PIES_DEBIAN_MIRROR"] = $ResolvedDebianMirror
+    }
 
     Write-EnvFile $EnvPath $envMap
     Write-Ok "已同步本地配置文件 .env 与 Docker 挂载路径（访问端口：$ResolvedPort）。"
+
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedDockerRegistry) -or -not [string]::IsNullOrWhiteSpace($ResolvedPipIndexUrl) -or -not [string]::IsNullOrWhiteSpace($ResolvedNpmRegistry) -or -not [string]::IsNullOrWhiteSpace($ResolvedDebianMirror)) {
+        $dDisp = if ($ResolvedDockerRegistry) { $ResolvedDockerRegistry } else { "默认" }
+        $pDisp = if ($ResolvedPipIndexUrl) { $ResolvedPipIndexUrl } else { "默认" }
+        $nDisp = if ($ResolvedNpmRegistry) { $ResolvedNpmRegistry } else { "默认" }
+        $aDisp = if ($ResolvedDebianMirror) { $ResolvedDebianMirror } else { "默认" }
+        Write-Info "已启用构建镜像加速（Docker: $dDisp | PyPI: $pDisp | npm: $nDisp | Debian: $aDisp）"
+    }
 
     $InitAdminPw = if (-not [string]::IsNullOrWhiteSpace($env:PIES_DEFAULT_ADMIN_PASSWORD)) {
         $env:PIES_DEFAULT_ADMIN_PASSWORD
@@ -326,18 +444,26 @@ function Invoke-PiesInstall {
         "pies-admin-initial"
     }
 
-    # 4. 构建并启动 Docker 容器栈（临时覆盖进程环境变量，确保与最终端口/路径严格一致，结束后恢复）
+    # 4. 构建并启动 Docker 容器栈（临时覆盖进程环境变量，确保与最终端口/路径/镜像源严格一致，结束后恢复）
     Write-Info "4/5 正在构建并启动 pIES 服务（首次启动需要联网构建基础环境与官方计算插件，约 2~5 分钟）..."
     $savedEnv = @{
         "PIES_PORT"                       = $env:PIES_PORT
         "PIES_APP_URL"                    = $env:PIES_APP_URL
         "PIES_JOB_RUNNER_HOST_STAGE_ROOT" = $env:PIES_JOB_RUNNER_HOST_STAGE_ROOT
+        "PIES_DOCKER_REGISTRY"            = $env:PIES_DOCKER_REGISTRY
+        "PIES_PIP_INDEX_URL"              = $env:PIES_PIP_INDEX_URL
+        "PIES_NPM_REGISTRY"               = $env:PIES_NPM_REGISTRY
+        "PIES_DEBIAN_MIRROR"              = $env:PIES_DEBIAN_MIRROR
     }
     Push-Location -LiteralPath $AbsInstallDir
     try {
         $env:PIES_PORT = "$ResolvedPort"
         $env:PIES_APP_URL = $ResolvedAppUrl
         $env:PIES_JOB_RUNNER_HOST_STAGE_ROOT = $HostStageRoot
+        $env:PIES_DOCKER_REGISTRY = $ResolvedDockerRegistry
+        $env:PIES_PIP_INDEX_URL = $ResolvedPipIndexUrl
+        $env:PIES_NPM_REGISTRY = $ResolvedNpmRegistry
+        $env:PIES_DEBIAN_MIRROR = $ResolvedDebianMirror
 
         & docker compose up -d --build --remove-orphans
         if ($LASTEXITCODE -ne 0) {
@@ -416,10 +542,12 @@ function Invoke-PiesInstall {
 }
 
 Invoke-PiesInstall `
+    -MirrorArg $Mirror `
     -InstallDirArg $InstallDir `
     -PortArg $Port `
     -HasPortArg $__piesHasPortArg `
     -BranchArg $Branch `
+    -TagArg $Tag `
     -RepoUrlArg $RepoUrl `
     -ArchiveBaseArg $ArchiveBase `
     -NoWaitFlag ([bool]$NoWait) `

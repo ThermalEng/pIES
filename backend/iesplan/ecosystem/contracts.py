@@ -12,10 +12,8 @@ from typing import Any
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 
 MARKET_MODES: tuple[str, ...] = ("online", "local")
-DEFAULT_MARKET_INDEX_URL = "https://thermaleng.github.io/pIES-Market/index.json"
-DEFAULT_SUBMISSION_GATEWAY_URL = (
-    "https://pies-market-gateway-208262182430.asia-northeast1.run.app"
-)
+DEFAULT_MARKET_INDEX_URL = "https://market.pies.maopao.fun/index.json"
+DEFAULT_SUBMISSION_GATEWAY_URL = "https://api.pies.maopao.fun"
 PLUGIN_KINDS: tuple[str, ...] = ("data_generator", "generator", "solver", "evaluator", "algorithm")
 ARTIFACT_KINDS: tuple[str, ...] = ("device_model",) + PLUGIN_KINDS
 SOURCE_ORIGINS: tuple[str, ...] = ("local_upload", "offline_import", "online_market")
