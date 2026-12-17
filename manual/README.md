@@ -1,6 +1,6 @@
 # pIES 正式文档 / Official Documentation
 
-`manual/` 是产品使用、设计与版本计划的唯一长期正文来源。根目录 [README](../README.md) 是项目总入口；网页“帮助中心 / Help Center”直接发布本目录内容。
+`manual/` 是产品规范、离线帮助与 MCP 知识库的权威正文来源。根目录 [README](../README.md) 是项目总入口；网页「帮助中心 / Help Center」（`/help`）与 MCP `pies://manual/*` 按 [`SUMMARY.zh-CN.md`](SUMMARY.zh-CN.md) / [`SUMMARY.en-US.md`](SUMMARY.en-US.md) 仅发布面向终端用户与生态扩展开发者的规范章节；核心源码架构与后端模块开发手册保留在本仓库 `manual/developer-guide/` 中供贡献者查阅。
 
 ## 三个入口 / Three Official Portals
 

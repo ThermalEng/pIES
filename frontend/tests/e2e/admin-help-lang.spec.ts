@@ -119,26 +119,25 @@ test.describe('场景 8: 帮助中心', () => {
     await expect(page.getByText('开发者指南').first()).toBeVisible()
     await expect(page.getByText('更新日志').first()).toBeVisible()
 
-    // 进入系统架构蓝图(开发者指南下正式章节, 确有代码块与表格;
-    // 快速开始正文无代码块、宪法正文无表格, 不以缺素材断言渲染失败)
-    await page.getByText('系统架构蓝图').first().click()
+    // 进入设备模型 YAML(开发者指南下正式格式章节, 确有代码块与表格)
+    await page.getByText('设备模型 YAML').first().click()
     // RR-P2-10: 规范 locale 为 zh-CN(manual/SUMMARY.zh-CN.md 登记), 不是 zh
-    await expect(page).toHaveURL(/\/help\/zh-CN\/[^/]+/i)
+    await expect(page).toHaveURL(/\/help\/zh-CN\/device-model-yaml$/i)
 
     // Markdown 内容渲染(标题 / 代码块真实内容, 非仅存在性)
     const content = page.locator('.ies-help__content')
     await expect(content).toBeVisible()
     await expect(content.locator('.ies-help__title, .ies-help__h1').first()).toBeVisible({ timeout: 10_000 })
-    const codeBlock = content.locator('pre.ies-help__code').filter({ hasText: 'GeneratorProvider' }).first()
+    const codeBlock = content.locator('pre.ies-help__code').filter({ hasText: 'ies.device-model' }).first()
     await expect(codeBlock).toBeVisible()
-    await expect(codeBlock).toContainText('GeneratorProvider')
+    await expect(codeBlock).toContainText('ies.device-model')
 
     // 按内容定位目标表格，正文新增表格或调整顺序不影响渲染验收。
     const table = content.locator('table.ies-help__table').filter({
-      has: page.getByRole('cell', { name: 'DeviceDescriptor', exact: true }),
+      has: page.getByRole('cell', { name: 'schema_version', exact: true }),
     })
     await expect(table).toBeVisible({ timeout: 10_000 })
-    await expect(table).toContainText('DeviceDescriptor')
+    await expect(table).toContainText('schema_version')
 
     // 章节跳转(下一页)
     const nextBtn = page.getByRole('link', { name: /下一页|Next/i })
@@ -278,37 +277,37 @@ test.describe('场景 10: 语言切换', () => {
     await expect(page.getByText('Developer Guide').first()).toBeVisible()
     await expect(page.getByText('Changelog').first()).toBeVisible()
 
-    // 打开英文系统架构蓝图, 核对 URL、标题、代码块与表格渲染
-    await page.getByText('System Architecture Blueprint').first().click()
-    await expect(page).toHaveURL(/\/help\/en-US\/architecture$/i)
+    // 打开英文设备模型 YAML, 核对 URL、标题、代码块与表格渲染
+    await page.getByText('Device Model YAML').first().click()
+    await expect(page).toHaveURL(/\/help\/en-US\/device-model-yaml$/i)
     const content = page.locator('.ies-help__content')
-    await expect(content.locator('.ies-help__title').first()).toHaveText('System Architecture Blueprint')
-    const codeBlock = content.locator('pre.ies-help__code').filter({ hasText: 'GeneratorProvider' }).first()
+    await expect(content.locator('.ies-help__title').first()).toHaveText('Device Model YAML')
+    const codeBlock = content.locator('pre.ies-help__code').filter({ hasText: 'ies.device-model' }).first()
     await expect(codeBlock).toBeVisible()
     const table = content.locator('table.ies-help__table').filter({
-      has: page.getByRole('cell', { name: 'DeviceDescriptor', exact: true }),
+      has: page.getByRole('cell', { name: 'schema_version', exact: true }),
     })
     await expect(table).toBeVisible()
 
     // 刷新仍保持英文章节
     await page.reload()
-    await expect(page).toHaveURL(/\/help\/en-US\/architecture$/i)
-    await expect(content.locator('.ies-help__title').first()).toHaveText('System Architecture Blueprint')
+    await expect(page).toHaveURL(/\/help\/en-US\/device-model-yaml$/i)
+    await expect(content.locator('.ies-help__title').first()).toHaveText('Device Model YAML')
 
     // 10c. 处于具名语言章节 URL 下直接切换顶部语言，帮助目录与正文应同步切换
     const switchToZh = page.getByRole('button', { name: /语言|Language/i })
     await expect(switchToZh).toContainText('中文')
     await switchToZh.click()
-    await expect(page).toHaveURL(/\/help\/zh-CN\/architecture$/i)
-    await expect(content.locator('.ies-help__title').first()).toHaveText('系统架构蓝图')
+    await expect(page).toHaveURL(/\/help\/zh-CN\/device-model-yaml$/i)
+    await expect(content.locator('.ies-help__title').first()).toHaveText('设备模型 YAML')
     await expect(page.getByText('开发者指南').first()).toBeVisible()
 
     // 切回英文，恢复 en-US 章节
     const switchToEn = page.getByRole('button', { name: /语言|Language/i })
     await expect(switchToEn).toContainText('EN')
     await switchToEn.click()
-    await expect(page).toHaveURL(/\/help\/en-US\/architecture$/i)
-    await expect(content.locator('.ies-help__title').first()).toHaveText('System Architecture Blueprint')
+    await expect(page).toHaveURL(/\/help\/en-US\/device-model-yaml$/i)
+    await expect(content.locator('.ies-help__title').first()).toHaveText('Device Model YAML')
 
     // 英文 Assembly YAML 管道符章节渲染无阻塞
     await page.locator('#help-nav a[href="/help/en-US/assembly-yaml"]').click()
