@@ -20,12 +20,11 @@
 
   <p>
     <a href="README.md">简体中文</a> · <strong>English</strong> &nbsp;|&nbsp;
-    <a href="#-free-easy-to-use-and-flexible">Highlights</a> ·
+    <a href="https://pies.maopao.fun/en/">Website &amp; Docs</a> ·
+    <a href="https://demo.pies.maopao.fun/">Live Demo</a> ·
+    <a href="https://market.pies.maopao.fun/">Market</a> &nbsp;|&nbsp;
     <a href="#-live-case-study-10-year-campus-optimization">Live Case</a> ·
-    <a href="#-direct-ai-connection-report-ready-in-4-hours">AI Connect</a> ·
-    <a href="#-community-ecosystem">Ecosystem</a> ·
-    <a href="#-one-command-install-windows--linux--macos">Install</a> ·
-    <a href="#-user-guide--documentation">Docs</a>
+    <a href="#-one-command-install-windows--linux--macos">Install</a>
   </p>
 
   <br />
@@ -144,8 +143,8 @@ pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **offici
 
 pIES is built on a clean, open extension architecture that is **ready out of the box and customizable at every layer**:
 
-- **Preinstalled Official Suite**: Ships locally with **11 generic device prototypes** (PV, Capacity-normalized Electric Output, Battery Storage, Heat Pump, Gas Boiler, Electric Chiller, Grid Connection, Transport Pipeline, and Electric / Heat / Cooling Loads) plus **8 core plugins** (5 data generators, MILP bundle generator, HiGHS solver, and financial evaluator). Another 9 official reference artifacts—including Gas CHP, Absorption Chiller, Wind Turbine, Thermal Storage, and Carbon/Reliability Evaluators—are available in `pIES-Market` (28 official artifacts total).
-- **Community Market & Shared Presets**: Through the open `pIES-Market` ecosystem, **Extensions** is designed to let engineers **download regional financial/tax presets, provincial TOU tariffs, and common industry energy equipment models in one click**, eliminating repetitive baseline setup.
+- **Preinstalled Official Suite**: Ships locally with **11 generic device prototypes** (PV, Capacity-normalized Electric Output, Battery Storage, Heat Pump, Gas Boiler, Electric Chiller, Grid Connection, Transport Pipeline, and Electric / Heat / Cooling Loads) plus **8 core plugins** (5 data generators, MILP bundle generator, HiGHS solver, and financial evaluator). Another 9 official reference artifacts—including Gas CHP, Absorption Chiller, Wind Turbine, Thermal Storage, and Carbon/Reliability Evaluators—are available in [pIES-Market](https://market.pies.maopao.fun/) (28 official artifacts total).
+- **Community Market & Shared Presets**: Through the open [pIES-Market](https://github.com/ThermalEng/pIES-Market) ecosystem, **Extensions** is designed to let engineers **download regional financial/tax presets, provincial TOU tariffs, and common industry energy equipment models in one click**, eliminating repetitive baseline setup.
 - **Customize Every Component**: Without modifying core source code or depending on any private SDK, users can build and share extensions against open file contracts:
   - **Custom Device Models** (`.device.yaml` / `.device.zip`): Define parameters, ports, physical equations, and default CAPEX/O&M;
   - **Custom Regional Finance & Tax Rules** (`FinanceProfile` / `FinanceOverrides`): Adapt VAT, surtaxes, depreciation, and local subsidies for any province or country;
