@@ -1092,16 +1092,20 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     res, queued = _mcp_call(client, default_tok, "get_task_result", result_args)
     assert not res["isError"] and queued["detail"] == "summary"
     summary = queued["result"]
+    frozen_objective = {"sense": "minimize", "expression": "0"}
+    assert summary["planning_objective"] == frozen_objective
     assert summary["evidence_status"] == "no_evidence" and summary["evidence"] is None
     assert summary["financial_summary"] is None and summary["hourly_refs_summary"] is None
     assert summary["evaluation_reports_catalog"] == []
     assert summary["financial_absence"] == "outcome_not_normal"
     _, full = _mcp_call(client, default_tok, "get_task_result", {**result_args, "detail": "full"})
     assert full["result"]["financial_absence"] == summary["financial_absence"]
+    assert full["result"]["planning_objective"] == frozen_objective
     _, selected = _mcp_call(
         client, default_tok, "get_task_result", {**result_args, "sections": ["selection"]}
     )
     assert selected["selection"] == summary["selection"]
+    assert "planning_objective" not in selected
     _, partial = _mcp_call(
         client, default_tok, "get_task_result", {**result_args, "financial_sections": ["comparison"]}
     )
@@ -1431,6 +1435,16 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     assert ev_diags[0]["context"]["channel"] == "mcp_token"
     assert ev_diags[0]["context"]["mcp_token_id"] == compute2_id
 
+    # 变更当前规划修订后，已完成任务仍展示提交时冻结的目标。
+    _, current = _mcp_call(client, default_tok, "get_project_planning_config", {"project_id": pid})
+    updated = {**current["planning_config"], "objective": {"sense": "maximize", "expression": "1"}}
+    res, saved = _mcp_call(
+        client, default_tok, "save_project_planning_config", {"project_id": pid, "planning_config": updated}
+    )
+    assert not res["isError"] and saved["planning_config"]["objective"] == updated["objective"]
+    _, sealed = _mcp_call(client, default_tok, "get_task_result", result_args)
+    assert sealed["result"]["planning_objective"] == frozen_objective
+
 
 # ---------------------------------------------------------------------------
 # 6. 跨用户权限交集（P_MCP = P_user ∩ P_token）
@@ -1757,6 +1771,28 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
     ]
     assert res["structuredContent"] == details
 
+    _, result = _mcp_call(
+        client, admin_tok, "get_task_result", {"project_id": admin_pid, "task_id": task.id}
+    )
+    assert result["result"]["snapshot_refs"] is None
+    assert result["result"]["planning_objective"] is None
+
+    # 历史阶段日志可能把源码行和带模块名的异常拼在一起。管理员 REST 保留原文。
+    for source in ("raise SolverError(msg)", "model = build_model(data)"):
+        raw = f"阶段 solve 未成功: {source} | plugin.solver.SolverError: 储能容量缺少上界"
+        diag = tasks_domain.append_diagnostic(
+            db, task_id=task.id, level="error", code="TASK-SOLVE-001", message=raw,
+        )
+        db.commit()
+        audit = client.get(f"/api/projects/{admin_pid}/tasks/{task.id}", headers=admin_headers)
+        internal = next(d for d in audit.json()["task"]["diagnostics"] if d["id"] == diag.id)
+        assert internal["message"] == raw
+        _, details = _mcp_call(
+            client, admin_tok, "get_task_detail", {"project_id": admin_pid, "task_id": task.id}
+        )
+        public = next(d for d in details["task"]["diagnostics"] if d["id"] == diag.id)
+        assert public["message"] == "阶段 solve 未成功: SolverError: 储能容量缺少上界"
+
     res_lp, lp_body = _mcp_call(client, admin_tok, "list_projects", {}, req_id=203)
     assert res_lp["isError"] is False, lp_body
     assert [p["id"] for p in lp_body["projects"]] == [admin_pid]
@@ -1830,6 +1866,50 @@ def mcp_project(client, db):
         baseline_scenario_mode="single",
     )
     return token, project.id
+
+
+def test_mcp_clone_example_and_topology_hints(client, mcp_project):
+    from device_testkit import make_draft_device
+
+    token, pid = mcp_project
+    _, spec = _mcp_call(
+        client, token, "get_draft_command_schema", {"command_type": "model.clone_prototype"}
+    )
+    grid = spec["minimal_example"]
+    assert grid["payload"] == {"prototype_id": "ies.device.grid_connection", "name": "grid_1"}
+
+    # 普通光伏和带辅助供电输入的自定义设备都有出线，只有后者缺少汇入连接。
+    load = make_draft_device("load", "ies.device.electric_load")
+    pv = make_draft_device("pv", "ies.device.pv")
+    hybrid = make_draft_device("hybrid", "ies.device.pv")
+    hybrid["interfaces"]["electricity_in"] = load["interfaces"]["electricity_in"]
+    commands = [grid]
+    for node in (load, pv, hybrid):
+        commands.append({"unit": "model", "type": "model.upsert_device", "payload": node})
+    for source in ("pv", "hybrid"):
+        commands.append({
+            "unit": "model", "type": "model.upsert_connection",
+            "payload": {
+                "name": f"{source}_to_load", "from_device": source, "from_port": "electric_out",
+                "to_device": "load", "to_port": "electricity_in",
+            },
+        })
+    res, body = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": commands})
+    assert not res["isError"], body
+    _, body = _mcp_call(client, token, "validate_project", {"project_id": pid})
+    report = body["report"]
+    diagnostics = report["diagnostics"]
+    nodes = [d for d in diagnostics if d["code"] == "CONN-NODE-001"]
+    assert sorted(d["location"]["object_id"] for d in nodes) == ["grid_1", "hybrid"]
+    orphan = next(d for d in nodes if d["location"]["object_id"] == "grid_1")
+    assert orphan["fix_hint_key"] == "ies.fix.conn.node_orphan"
+    incoming = next(d for d in nodes if d["location"]["object_id"] == "hybrid")
+    assert incoming["location"]["field"] == "incoming"
+    assert incoming["message_key"] == "ies.diag.conn.node_no_incoming"
+    assert incoming["fix_hint_key"] == "ies.fix.conn.node_no_incoming"
+    assert "hybrid" in incoming["message"] and "model.upsert_connection" in incoming["fix_hint"]
+    assert report["summary"]["blocking"] == sum(d["blocking"] for d in diagnostics) > 0
+    assert report["summary"]["error"] == 0
 
 
 def test_mcp_task_cursor_round_trip(client, db, mcp_project):
@@ -1922,6 +2002,17 @@ def test_mcp_selector_and_configuration_protocol_errors(client, mcp_project):
     for name, args in invalid:
         _invalid_args(client, token, name, args)
 
+    errors = _invalid_args(client, token, "save_project_planning_config", {
+        "project_id": pid,
+        "planning_config": {
+            "objective": {"sense": "min", "expression": "0"},
+            "variables": {"cap": {"device_ref": "bat", "parameter": "capacity_kwh", "upper_bound": True}},
+        },
+    })
+    assert {e["path"] for e in errors} == {
+        "planning_config.objective.sense", "planning_config.variables.cap.upper_bound",
+    }
+
     for name, args in (
         ("get_project", {"project_id": pid, "device_name": "unknown"}),
         ("get_platform_semantics", {"domain": "evaluation", "field": "unknown"}),
@@ -1956,6 +2047,23 @@ def test_mcp_interpolation_and_missing_parameters():
         load_diagnostic_messages()["fix_hints"]["ies.fix.data.ts_dup"]["en-US"]
     )
     assert mcp._render_fix_hint(None, {}) == ""
+
+
+def test_mcp_validation_hints_use_agent_instructions():
+    hints = load_diagnostic_messages()["fix_hints"]
+    for suffix, action in {
+        "config_save": "save_project_calculation_config",
+        "data_bind": "predefined_interfaces",
+        "data_fix_binding": "list_project_datasets",
+        "data_fix_version": "upload_dataset_version",
+        "model_add_grid": "ies.device.grid_connection",
+        "model_add_load": "list_enabled_devices",
+        "model_add_supply": "model.upsert_connection",
+        "ready_check": "validate_project",
+    }.items():
+        key = f"ies.fix.valid.{suffix}"
+        assert action in hints[key]["agent"]
+        assert mcp._render_fix_hint(key, {}) == hints[key]["agent"]
 
 
 def test_mcp_error_does_not_fall_back_to_exception_text(client, mcp_project, monkeypatch):
@@ -2299,6 +2407,16 @@ def test_mcp_project_config_pointers_and_device_refs(client, mcp_project):
     assert device["device"]["ref"] == nodes["Storage A"]["ref"]
     assert device["device"]["display_name"] == nodes["Storage A"]["display_name"] == "Storage A"
     assert "capacity_kwh" in device["device"]["properties"]
+    # 可选字段省略后会被规范化为 null，读取的配置应可直接回写。
+    binding = {"device_ref": nodes["Storage A"]["ref"], "parameter": "capacity_kwh"}
+    call("save_project_planning_config", planning_config={
+        "objective": {"sense": "minimize", "expression": "0"}, "variables": {"cap": binding},
+    })
+    current = call("get_project_planning_config")["planning_config"]
+    assert current["variables"]["cap"] == {
+        **binding, "lower_bound": None, "upper_bound": None, "unit": None,
+    }
+    assert call("save_project_planning_config", planning_config=current)["planning_config"] == current
     plan = call(
         "save_project_planning_config",
         planning_config={

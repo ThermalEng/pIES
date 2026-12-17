@@ -473,11 +473,16 @@ def _check_topology(
                 )
             )
 
-    # 2) 未连接负荷警告(负荷必须有汇入连接)
+    # 2) 未连接负荷警告(带载能汇入端口的预定义负荷设备必须有汇入连接；
+    #    纯输出型设备如光伏仅有 predefined 环境输入与 out 端口，不得误报)
     for d in devices:
         name = d.get("name")
         spec = specs.get(name)
         if spec is None or not any(i.type == "predefined" for i in spec.interfaces.values()):
+            continue
+        if not any(
+            i.type == "in" and i.carrier in _BALANCE_CARRIERS for i in spec.interfaces.values()
+        ):
             continue
         if name not in touched:
             continue  # 完全无连接 → 已按孤立设备告警
@@ -486,6 +491,8 @@ def _check_topology(
                 make_diag(
                     CONN_NODE_ORPHAN,
                     severity=SEVERITY_WARNING,
+                    message_key="ies.diag.conn.node_no_incoming",
+                    fix_hint_key="ies.fix.conn.node_no_incoming",
                     params={"device_name": name},
                     location={"object_type": "device", "object_id": str(name), "field": "incoming"},
                 )

@@ -13,7 +13,11 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import tasks
-from iesplan.application.worker.compute_cases import EvaluatedStageOutput, seal_output_objects
+from iesplan.application.worker.compute_cases import (
+    EvaluatedStageOutput,
+    format_public_stage_error,
+    seal_output_objects,
+)
 from iesplan.application.worker.lease_cases import Claim
 from iesplan.application.worker.transactions import run_worker_transaction
 from iesplan.computation import (
@@ -178,30 +182,7 @@ def _stage_status_to_receipt_status(status: str, termination_reason: str | None)
     return "process_failed", "exited"
 
 
-def _format_public_stage_error(stderr: str, fallback: str) -> str:
-    """Strip internal Python traceback frames while preserving public stage diagnostics."""
-    cleaned: list[str] = []
-    skip_next_code_line = False
-    for raw_line in stderr.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            skip_next_code_line = False
-            continue
-        if stripped == "Traceback (most recent call last):":
-            skip_next_code_line = False
-            continue
-        if stripped.startswith('File "') and ", line " in stripped:
-            skip_next_code_line = True
-            continue
-        if skip_next_code_line:
-            skip_next_code_line = False
-            if raw_line[:1] in (" ", "\t"):
-                continue
-        if set(stripped) <= {"^", "~"}:
-            continue
-        cleaned.append(stripped)
-    text = "\n".join(cleaned).strip()
-    return text or fallback
+_format_public_stage_error = format_public_stage_error
 
 
 def _build_receipt_from_stage(

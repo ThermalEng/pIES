@@ -168,6 +168,7 @@ def fail_task(
     stack_trace: str | None = None,
     level: str = SEVERITY_ERROR,
     outcome: str | None = None,
+    context: dict[str, Any] | None = None,
 ) -> Any:
     """任务确定性失败收拢。不提交事务。"""
     task = _get_task(db, task_id)
@@ -179,6 +180,7 @@ def fail_task(
     attempt = _finish_attempt(db, task, status="failed", stop_reason=code or "error")
     task = tasks_domain.set_task_status(db, task.id, "failed", business_outcome=outcome)
     tasks_domain.clear_cancel(task.id)
+    diag_context: dict[str, Any] = {**(context or {}), "outcome": outcome}
     _write_task_diagnostic(
         db,
         task.id,
@@ -187,7 +189,7 @@ def fail_task(
         message=message,
         attempt_id=attempt.id if attempt else None,
         stack_trace=stack_trace,
-        context={"outcome": outcome},
+        context=diag_context,
     )
     return task
 

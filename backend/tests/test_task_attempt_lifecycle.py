@@ -278,14 +278,27 @@ class TestTerminal:
 
     def test_fail_attempt(self, db: Session, env: dict[str, Any]):
         claim = _claim(db, env)
-        worker_app.fail_attempt(db, claim, code="TASK-SOLVE-001", message="求解失败",
-                           outcome="no_recommendation")
+        worker_app.fail_attempt(
+            db, claim, code="TASK-SOLVE-001", message="求解失败",
+            outcome="no_recommendation", stack_trace="solver trace",
+            context={"stage": "solve"}, model_source={"device": "bat1"},
+        )
         task = db.get(Task, env["task"].id)
         assert task.status == "failed"
         assert task.business_outcome == "no_recommendation"
         attempt = db.get(TaskAttempt, claim.attempt_id)
         assert attempt.status == "failed"
         assert attempt.stop_reason == "TASK-SOLVE-001"
+        failures = [
+            d for d in tasks_domain.list_diagnostics(db, task.id) if d.code == "TASK-SOLVE-001"
+        ]
+        assert len(failures) == 1
+        failure = failures[0]
+        assert failure.attempt_id == claim.attempt_id
+        assert failure.message == "求解失败" and failure.stack_trace == "solver trace"
+        assert failure.context == {
+            "stage": "solve", "model_source": {"device": "bat1"}, "outcome": "no_recommendation",
+        }
 
     def test_fail_snapshot_missing_outcome(self, db: Session, env: dict[str, Any]):
         """无法读取运行所需快照时记录 insufficient_evidence。"""
@@ -294,6 +307,10 @@ class TestTerminal:
         task = db.get(Task, env["task"].id)
         assert task.status == "failed"
         assert task.business_outcome == "insufficient_evidence"
+        failures = [d for d in tasks_domain.list_diagnostics(db, task.id) if d.code == "TASK-DATA-001"]
+        assert [(d.attempt_id, d.context["outcome"]) for d in failures] == [
+            (claim.attempt_id, "insufficient_evidence")
+        ]
 
     def test_cancel_attempt(self, db: Session, env: dict[str, Any]):
         """取消收拢: cancelling → cancelled, business_outcome=None。"""
