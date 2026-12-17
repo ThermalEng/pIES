@@ -1,164 +1,235 @@
 <div align="center">
   <img src="frontend/src/assets/brand/logo-lockup.svg" alt="pIES Logo" width="210" />
 
-  <h1>pIES — 开箱即用的综合能源系统规划与经济测算工作台</h1>
+  <h1>pIES — 开源综合能源系统规划与经济测算工作台</h1>
 
   <p>
-    <strong>拖拖拽拽搭系统 · 一键算清 8760 小时运行与全周期收益 · 配合 AI 助手直接出方案报告</strong><br />
-    <em>免费开源 · 免写代码 · 本地运行保护数据 · 有 Docker 即可一条命令跑起来</em>
+    <strong>可视化建模 · 8,760 小时全周期寻优与经济测算 · AI 助手直连，4 小时出报告</strong><br />
+    <em>免费开源 · 免写代码 · 本地运行 · 一条命令启动</em>
   </p>
 
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-0e5cad.svg?style=flat-square" alt="License: MPL-2.0" /></a>
-    <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20一键安装-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows & Linux One-Click Install" />
-    <img src="https://img.shields.io/badge/AI%20Ready-MCP%20直出报告-7c3aed?style=flat-square" alt="AI MCP Ready" />
-    <img src="https://img.shields.io/badge/Solver-内置工业级%20HiGHS-1e7d32?style=flat-square" alt="Built-in HiGHS Solver" />
-    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v1.11.0-0891b2?style=flat-square" alt="Version v1.11.0" /></a>
+    <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20一键安装-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
+    <img src="https://img.shields.io/badge/AI%20直连-4%20小时出报告-165dcc?style=flat-square" alt="AI Direct Connect - 4-Hour Report" />
+    <a href="#-社区生态"><img src="https://img.shields.io/badge/社区-最新的设备和计算模型-1b7a34?style=flat-square" alt="社区：最新的设备和计算模型" /></a>
+    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Target Release v2.0.0" /></a>
   </p>
+
+  <!-- TODO(v2.0.0): 待 v2.0.0 正式打 Tag 发布时同步核对版本徽章目标链接与 Release 下载入口 -->
 
   <p>
     <strong>简体中文</strong> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
-    <a href="#-实景效果演示一个-10-年期园区项目全流程实算">效果实拍</a> ·
-    <a href="#-为什么用-pies-代替手工-excel-和黑盒软件">核心优势</a> ·
-    <a href="#-配合-ai-助手从杂乱表格到方案报告一步到位">配 AI 出报告</a> ·
-    <a href="#-一条命令安装windows--linux">一键安装</a> ·
+    <a href="#-免费易用灵活">核心亮点</a> ·
+    <a href="#-实景演示10-年期园区项目全流程实算">效果实拍</a> ·
+    <a href="#-ai-助手直连4-小时出方案报告">AI 直连</a> ·
+    <a href="#-社区生态">社区生态</a> ·
+    <a href="#-一键安装windows--linux--macos">一键安装</a> ·
     <a href="#-使用手册与文档">使用手册</a>
   </p>
 
   <br />
 
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES v1.10.0 实景工作流演示：多能拓扑画布 → 8760h 数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示（基于 v1.10.0+ / v1.11.0 实测基线）：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
 </div>
 
 ---
 
-## 💡 为什么用 pIES 代替手工 Excel 和黑盒软件？
+## 💡 免费、易用、灵活
 
-做园区或建筑的“光储热冷”综合能源方案时，工程师最头疼的往往不是不懂工艺，而是**工具不顺手**：商业软件动辄数万授权且像黑盒一样查不到算法；自己拿 Excel 拼表，电、热、冷、气、峰谷电价、折旧税费一联动就公式满天飞，改一个参数能核对半天。
+pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建模、长周期优化与项目财务测算整合在同一个本地浏览器工作台中：
 
-**pIES 就是为一线能源、暖通、电气与咨询规划技术人员打造的免费本地计算工具**——不需要懂编程，装好就能在浏览器里打开即算：
+- **免费**：基于 MPL-2.0 协议开源免费，无商业授权费用；数据与计算留在本地，安全可控。
+- **易用**：零代码可视化建模，内置工业级优化求解器与完整财税引擎；直连 AI 助手，4 小时即可完成从原始数据到方案报告的全流程。
+- **灵活**：设备模型、财税参数、数据生成器与求解算法全部模块化，按需组合、自由自定义，告别黑盒限制。
 
-| 你平时的痛点 | 用 pIES 怎么轻松解决 |
-| :--- | :--- |
-| **画图与算账两张皮** | 浏览器画布上**直接拖拖拽拽连线**（光伏、储能、热泵、燃气锅炉、电制冷机、电网与各类负荷一应俱全），设备造价、运维费与电价就在侧栏填写，单位换算和能量平衡自动把关 |
-| **典型日估算不准、容量靠拍脑袋** | 内置工业级优化求解器，直接按 **8760 小时连续步长** 联合测算未来 10~25 年运行调度，**一次算出最赚钱的光伏 / 储能 / 热泵装机配比** |
-| **财务测算和税费太繁琐** | 分时电价、两部制需量电费、增值税进项抵扣、直线折旧、企业所得税、期末残值回收以及**改造前后差额对比**全部自动联算，直接给出 **NPV、IRR、静态/动态回收期与逐年现金流** |
-| **数据整理与写汇报占去大半时间** | 既可一键选择导出**中文或英文 Excel 测算表**（图表、台账、现金流完全同源不打架），又能**接上 AI 助手自动整理原始表格、跑多方案对比并直出可研/汇报文稿** |
+<table>
+  <thead>
+    <tr>
+      <th align="center" width="24%">核心亮点</th>
+      <th align="center" width="76%">能力说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="left"><strong>可视化建模与内聚经济</strong></td>
+      <td align="left">在画布中直接选用光伏、储能、热泵、燃气锅炉、电制冷机、电网及各类负荷连线组网；设备造价、运维费与能源价格就在节点侧栏同步填写，单位换算与能量平衡自动校验。</td>
+    </tr>
+    <tr>
+      <td align="left"><strong>8,760 小时全周期寻优</strong></td>
+      <td align="left">内置工业级 HiGHS 求解器，按 8,760 小时连续步长联合优化 10–25 年运行调度与设备容量，直接给出可证明的全局最优装机配置。</td>
+    </tr>
+    <tr>
+      <td align="left"><strong>完整财税与差额评价</strong></td>
+      <td align="left">一体化联算分时电价、自然月最大需量电费、增值税进项留抵、直线折旧、企业所得税、期末残值回收及改造前后差额对比，直接输出 NPV、IRR、静态/动态回收期与逐年现金流。</td>
+    </tr>
+    <tr>
+      <td align="left"><strong>AI 直连与一键出表</strong></td>
+      <td align="left">一键导出中/英文同源 Excel 测算表；直连 AI 助手自动清洗原始表格、批量跑多方案比选，并基于封存计算结果直接起草可研与汇报报告。</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
-## 📊 实景效果演示：一个 10 年期园区项目全流程实算
+## 📊 实景演示：10 年期园区项目全流程实算
 
-以下界面全部截取自 **pIES v1.10.0** 真实运行的 **「低碳示范园区光储热综合能源规划」** 算例（10 年运营期 / 87,648 小时逐时连续步长，完成了 **① 现状纯市电+燃气锅炉基准模拟** 与 **② 光储热联合容量优化 + 差额财务评价** 两次完整计算）：
+以下界面截取自 **pIES `v1.10.0+ / v1.11.0`** 实测基线中运行的 **「低碳示范园区光储热综合能源规划」** 算例（面向 **`v2.0.0`** 对外示范口径，10 年运营期 / 87,648 小时逐时连续步长，包含 **① 现状纯市电 + 燃气锅炉基准模拟** 与 **② 光储热联合容量优化 + 差额财务评价**）：
 
 > [!TIP]
-> **本次实算结果一览**：推荐最优装机 **屋顶光伏 1,200 kWp + 电化学储能 1,000 kWh + 空气源热泵 269.9 kW**；建设总投资 **530.5 万元**，相对现状基准的 **税后净现值 NPV = +949.7 万元**，**内部收益率 IRR = 30.9%**，**动态回收期 3.94 年**（已证明全局最优，Gap = 0.0%）。
+> **实算结果摘要**：最优装机 **屋顶光伏 1,200 kWp + 电化学储能 1,000 kWh + 空气源热泵 269.9 kW**；建设总投资 **530.5 万元**，相对现状基准的 **税后净现值 NPV = +949.7 万元**，**内部收益率 IRR = 30.9%**，**动态回收期 3.94 年**（已证明全局最优，`Gap = 0.0%`）。
 
 <table>
   <tr>
     <td width="50%" align="center">
       <img src="frontend/src/assets/brand/showcase-canvas.png" alt="系统建模多能网络画布：电网、光伏、储能、热泵、燃气锅炉、气源与电热负荷" width="100%" /><br />
-      <sub><strong>1. 拖拽搭多能系统图</strong> — 常用设备即拖即用，电（蓝）/ 热（橙）/ 气（金）流向直观清晰，设备造价与电价直接内聚填写</sub>
+      <sub><strong>1. 可视化多能系统建模</strong> — 常用设备即选即连，电（蓝）/ 热（橙）/ 气（金）流向清晰，设备造价与电价在侧栏内聚填写</sub>
     </td>
     <td width="50%" align="center">
       <img src="frontend/src/assets/brand/showcase-data-preview.png" alt="逐时电负荷数据质量概览与原步曲线预览" width="100%" /><br />
-      <sub><strong>2. 逐时负荷与电价一键体检</strong> — 支持导入真实监测 CSV 或内置生成器合成负荷/分时电价，自动输出逐时曲线与峰谷均值统计</sub>
+      <sub><strong>2. 逐时负荷与电价检查</strong> — 支持导入实测 CSV 或内置数据生成器合成负荷/分时电价，自动输出逐时曲线与峰谷统计</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="结果分析总览：NPV +949.7 万、IRR 30.9%、回收期 3.94 年与 11 年现金流趋势图" width="100%" /><br />
-      <sub><strong>3. 核心财务指标与 11 年现金流</strong> — 自动算出 NPV、IRR、静态/动态回收期与逐年净现金流趋势，支持一键选择导出中文或英文 Excel 报告</sub>
+      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="结果分析总览：NPV +949.7 万元、IRR 30.9%、回收期 3.94 年与 11 年现金流趋势图" width="100%" /><br />
+      <sub><strong>3. 核心财务指标与 11 年现金流</strong> — 自动输出 NPV、IRR、回收期与逐年净现金流趋势，支持一键导出中文或英文 Excel 报告</sub>
     </td>
     <td width="50%" align="center">
       <img src="frontend/src/assets/brand/showcase-results-planning-sol.png" alt="全局最优解证明（Gap 0.0%）与最优装机容量推荐表" width="100%" /><br />
-      <sub><strong>4. 自动给出最优装机配置</strong> — 告别人工反复试凑容量，直接给出光伏 / 储能 / 热泵最优装机与全局最优性证明（Gap 0.0%）</sub>
+      <sub><strong>4. 最优装机配置推荐</strong> — 直接输出光伏、储能与热泵最优装机容量与全局最优性证明（Gap = 0.0%）</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
       <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="深色模式 6 天原步长多能功率调度曲线" width="100%" /><br />
-      <sub><strong>5. 小时级运行调度曲线（支持深色模式）</strong> — 直观检验白天光伏出力、储能低谷充电高峰放电、热泵供热与锅炉调峰的真实波形</sub>
+      <sub><strong>5. 小时级运行调度曲线（支持深色模式）</strong> — 直观检验光伏出力、储能峰谷充放、热泵供热与锅炉调峰的逐时波形</sub>
     </td>
     <td width="50%" align="center">
       <img src="frontend/src/assets/brand/showcase-ai-mcp.png" alt="系统设置中的 MCP 协同凭证与官方 Skill 包下载" width="100%" /><br />
-      <sub><strong>6. 一键对接 AI 助手（MCP + Skill）</strong> — 在设置页生成凭证并下载官方 Skill 包，即可让 AI 替你跑方案、读结果、直出报告</sub>
+      <sub><strong>6. AI 助手直连（MCP + Skill）</strong> — 在「系统设置」生成凭证即可连接 AI 助手，自动清洗数据、跑方案并生成报告</sub>
     </td>
   </tr>
 </table>
 
-<details>
-<summary><strong>🧩 附：开箱预装的模块化设备库与插件生态（点此展开查看实景图）</strong></summary>
-<br />
-<p>pIES 采用模块化设计，出厂即预装 11 种常用能源设备原型（光伏、电池储能、空气源热泵、燃气锅炉、电制冷机、电网连接、管道及各类冷热电负荷）与 8 款数据生成/优化/财务评价插件，在「扩展中心」按需启用，未来需要特殊设备或自定义算法时也能平滑扩展。</p>
+---
+
+## 🤖 AI 助手直连：4 小时出方案报告
+
+pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)），开放 59 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，4 小时完成整套方案交付。
+
+### 如何连接 AI 助手
+
+1. **生成 MCP 凭证**：登录 pIES，进入顶部 **「系统设置」→「MCP 协同凭证」**，填写凭证名称并选择有效期；如需让 AI 直接提交计算与选定方案，勾选 **「允许提交计算任务与选定结果方案」**，点击生成并复制以 `pies_mcp_` 开头的一次性凭证号（默认仅开放读写与建模，项目删除、`/admin` 治理与改密在 MCP 层永久屏蔽）。
+2. **接入 AI 客户端**：
+   - **本机使用（最省心）**：直接把凭证号与本地地址 `http://localhost:8080/api/mcp` 告诉你的 AI 助手（例如：*“帮我连接本地 pIES 的 MCP 服务，地址是 `http://localhost:8080/api/mcp`，Bearer 凭证是 `pies_mcp_...`”*），让 AI 助手自行完成连接配置；按需将官方 [Skill 包](frontend/public/skills/pies-mcp-workflow.zip) 一并导入客户端即可。
+   - **公网或远程服务器部署**：为保护凭证安全，请勿直接把公网凭证明文发进云端对话，建议在 AI 客户端的 MCP 配置文件中**手动连接**：
+     ```json
+     {
+       "mcpServers": {
+         "pies": {
+           "url": "https://<your-pies-domain>/api/mcp",
+           "headers": {
+             "Authorization": "Bearer pies_mcp_<your_token_here>"
+           }
+         }
+       }
+     }
+     ```
+3. **直接提工程需求**：把甲方原始电费单或负荷 Excel 交给 AI 自动整理上传，用自然语言下达多方案比选需求（如 *“对比光伏 600 / 900 / 1,200 kWp 和电价下浮 10% 时的 IRR 与回收期，并整理成汇报摘要”*）。所有关键指标与现金流均直接取自 pIES 只读封存结果，配合导出的 Excel 测算表即可高效交付（交付前请由工程人员复核文字结论）。
+
+---
+
+## 🌐 社区生态
+
+pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持全链路自由扩展与社区共享**：
+
+- **开箱预装基础套件**：本地出厂即预装 **11 款通用设备模型**（光伏、单位装机出力、电池储能、热泵、燃气锅炉、电制冷机、电网连接、传输管道及电/热/冷负荷）与 **8 款官方核心插件**（5 款数据生成器、MILP 构模器、HiGHS 求解器与财务评价器）；`pIES-Market` 另提供 9 款官方扩展制品（含热电联产 CHP、吸收式制冷机、风电、蓄热罐、碳排可靠性评价器等，共计 28 款官方制品）。
+- **社区共享市场（持续共建）**：依托独立开源的 `pIES-Market` 生态，未来在「扩展中心」即可**一键下载全国各省分时电价与地方财会/税制预设，以及各行业常见综合能源设备模型**，减少重复查政策与建基础模型的工作量。
+- **全环节自由自定义**：无需改动主程序源码，也不依赖任何私有 SDK，使用者可以按公开契约自由扩展并分享：
+  - **自定义设备模型**（`.device.yaml` / `.device.zip`）：声明物理参数、端口、数学方程与默认造价运维；
+  - **自定义地区财会与税制数据**（`FinanceProfile` / `FinanceOverrides`）：适配不同省市、园区或海外地区的税率、折旧与补贴规则；
+  - **自定义数据序列生成器、评价器与求解器**（`.algorithm.zip`）：接入自有负荷/气象预测模型、碳排/可靠性评价器，乃至替换为商业或自研优化求解器。
+
 <p align="center">
   <img src="frontend/src/assets/brand/showcase-ecosystem.png" alt="扩展中心：内置设备模型与算法插件一览" width="88%" />
 </p>
-</details>
 
 ---
 
-## 🤖 配合 AI 助手：从杂乱表格到方案报告一步到位
+## ⚡ 一键安装（Windows / Linux / macOS）
 
-很多工程师最怕的不是算，而是**整理甲方给的非标 Excel、做七八组敏感性对比、最后通宵改汇报材料**。pIES 内置标准 **Streamable HTTP MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**，只要你的 AI 客户端支持配置 Streamable HTTP 地址与 `Authorization: Bearer` 请求头（如 Claude Desktop、Cursor、Antigravity 等），就能把繁琐操作交给 AI：
+**唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**，且首次安装需联网构建运行环境。无需在宿主机安装 Python、Node.js 或任何数学求解器。
 
-1. **原始表格自动清洗**：把现场电费单、零散的逐时负荷 Excel 直接丢给 AI，AI 会按规范整理成标准 CSV 并上传校验，不用再手工对齐时间戳和单位；
-2. **自然语言驱动真实计算**：在 pIES「系统设置」生成一枚受控 MCP 凭证并填入 AI 客户端（如需让 AI 提交计算或选定方案，签发时勾选 **「允许提交计算任务与选定结果方案」**，默认凭证仅开放读写与草稿编辑），直接提需求（例如：*“帮我对比光伏装机 600 / 900 / 1200 kWp 和电价下浮 10% 时的 IRR 与回收期”*），AI 自动调用 pIES 求解器完成精确测算；
-3. **同源数据直出方案报告**：所有计算指标、现金流与最优装机结果均来自 pIES 封存求解结果，AI 直接读取这些封存事实为你起草可研说明、方案比选表和汇报摘要（交付前建议由工程人员复核确认文字内容），再附上 pIES 导出的中文或英文 Excel 明细表，即可高效交稿！
-
----
-
-## ⚡ 一条命令安装（Windows / Linux）
-
-**唯一前提**：电脑已安装并启动 **Docker 与 Docker Compose v2**（Windows 用户安装 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 并打开运行即可；Linux 用户安装 Docker Engine 与 Compose 插件即可），且**首次安装需联网**拉取基础镜像与依赖。  
-**无需**在电脑上安装 Python、Node 或任何数学求解器，全部在容器内隔离运行，不污染系统环境。
+> **还没安装 Docker？** 请按你的操作系统参考安装教程（安装完成并启动 Docker 后再执行下方命令）：
+> - **Windows**：[Docker Desktop 官方安装教程](https://docs.docker.com/desktop/setup/install/windows-install/)
+> - **macOS**：[Docker Desktop 官方安装教程](https://docs.docker.com/desktop/setup/install/mac-install/)
+> - **Linux**：[Docker Engine 官方安装教程](https://docs.docker.com/engine/install/)
+> - **中文图文指南**：[《Docker — 从入门到实践》全平台安装教程](https://yeasy.gitbook.io/docker_practice/install)
 
 ### Windows 一键安装
 
-- **方式 A（推荐，免装 Git）**：按 `Win + X` 打开 **终端 / PowerShell**，复制下面一行命令粘贴并回车：
+- **方式 A（推荐，免装 Git）**：按 `Win + X` 打开 **终端 / PowerShell**，复制运行：
   ```powershell
   (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
-- **方式 B（双击运行）**：下载本仓库 ZIP 并解压后，直接双击 `scripts\install.bat` 即可自动完成配置与启动。
+- **方式 B（双击运行）**：下载本仓库 ZIP 并解压后，直接双击 `scripts\install.bat`。
 
 ### Linux / macOS 一键安装
 
-打开终端，复制下面一行命令粘贴并回车（无 `git` 时也会自动下载安装包）：
+打开终端，复制运行（未安装 `git` 时也会自动下载安装包）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | bash
 ```
 
+<!-- TODO(v2.0.0): v2.0.0 正式打 Tag 发布后核对安装脚本 URL 分支/Tag 指向 -->
+
 > [!NOTE]
-> - 首次安装会自动联网构建基础运行环境与内置官方求解插件，通常需要 **2~5 分钟**，脚本会自动等待全部服务就绪；以后再次启动仅需几秒。
-> - 如果本机 `8080` 端口已被占用，可在安装时指定其他端口：Linux 运行 `curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | PIES_PORT=8081 bash`，Windows 运行 `$env:PIES_PORT="8081"; (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
+> - 首次安装会自动联网构建基础镜像与官方计算插件，通常需要 **2–5 分钟**；后续启动仅需几秒。
+> - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.sh | PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_PORT="8081"; (irm https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
 
 ### 安装完成后立刻上手
 
-- **浏览器访问工作台**：`http://localhost:8080`（Windows 一键脚本就绪后会自动帮你打开浏览器）
-- **内置离线帮助中心**：`http://localhost:8080/help/`（断网也能随时查阅完整图文手册）
-- **初始管理员登录**：用户名 `admin`，初始密码 `pies-admin-initial`（首次登录系统会引导设置你的新密码）
-- **1 分钟跑通示例项目**：可直接下载内置离线示范包，在项目列表点击 **「导入项目包」** 即可立即体验计算：
+- **工作台地址**：`http://localhost:8080`（Windows 一键脚本就绪后自动打开浏览器）
+- **内置离线帮助中心**：`http://localhost:8080/help/`
+- **初始管理员账号**：用户名 `admin`，初始密码 `pies-admin-initial`（首次登录会引导修改密码）
+- **1 分钟体验示例项目**：下载离线示范包，在「项目工作台」点击 **「导入项目包」** 即可运行：
   - [园区光伏与燃气供热（`campus-pv-gas.zip`）](frontend/public/examples/campus-pv-gas.zip)
   - [园区热泵供热（`campus-heat-pump.zip`）](frontend/public/examples/campus-heat-pump.zip)
-- **日常启停（在安装目录 `pIES` 下执行）**：停止服务 `docker compose down`（项目数据安全保存在 `data/` 目录不会丢失）；再次启动 `docker compose up -d`。
+- **日常启停（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`。
 
 > [!CAUTION]
-> **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管安装脚本自动生成的 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
+> **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
 
 ---
 
 ## 📚 使用手册与文档
 
-本仓库以 [`manual/`](manual/README.md) 作为唯一长期正式文档来源（与软件内置的离线「帮助中心」完全同步）：
+<table>
+  <thead>
+    <tr>
+      <th align="center" width="34%">文档入口</th>
+      <th align="center" width="66%">包含内容</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="left">📖 <strong><a href="manual/user-guide/README.md">使用者指南</a></strong>（<a href="manual/user-guide/zh-CN/README.md">中文</a> | <a href="manual/user-guide/en-US/README.md">English</a>）</td>
+      <td align="left"><strong>工程技术人员必看</strong>：覆盖建项、可视化建模、CSV 与数据生成器、财税与规划配置、结果解读、Excel 导出与 AI/MCP 接入的完整操作步骤。</td>
+    </tr>
+    <tr>
+      <td align="left">⏱️ <strong><a href="manual/changelog/README.md">更新日志与路线图</a></strong>（<a href="manual/changelog/README.md">中文更新日志</a> | <a href="manual/changelog/roadmap.md">中文路线图</a> | <a href="manual/changelog/en-US/README.md">EN Changelog</a> | <a href="manual/changelog/en-US/roadmap.md">EN Roadmap</a>）</td>
+      <td align="left">查看版本变更记录与后续规划（对外目标版本 <strong><code>v2.0.0</code></strong>，当前实测基线 <strong><code>v1.11.0</code></strong>，见<a href="backend/pyproject.toml">版本元数据</a>）。</td>
+    </tr>
+    <tr>
+      <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">开发者指南与扩展规范</a></strong>（<a href="manual/developer-guide/zh-CN/README.md">中文</a> | <a href="manual/developer-guide/en-US/README.md">English</a>）</td>
+      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>、<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>与<a href="docs/README.md">归档索引</a>。</td>
+    </tr>
+  </tbody>
+</table>
 
-| 文档入口 | 适合谁看 / 包含内容 |
-| :--- | :--- |
-| 📖 **[使用者指南](manual/user-guide/README.md)**（[中文](manual/user-guide/zh-CN/README.md) \| [English](manual/user-guide/en-US/README.md)） | **所有工程技术人员必看**：从登录建项目、画布拖放、CSV 数据准备、财务与规划配置、结果解读、Excel 导出到 AI/MCP 接入的完整步骤 |
-| ⏱️ **[更新日志与路线图](manual/changelog/README.md)**（[中文 Roadmap](manual/changelog/roadmap.md) \| [EN Changelog](manual/changelog/en-US/README.md)） | 查看各版本新增功能与后续演进计划（当前仓库版本 **`1.11.0`**，最新正式发布版本 **`1.3.0`**，见[版本元数据](backend/pyproject.toml)） |
-| 🛠️ **[开发者指南与项目规范](manual/developer-guide/README.md)**（[中文](manual/developer-guide/zh-CN/README.md) \| [EN](manual/developer-guide/en-US/README.md)） | 面向二次开发与插件作者：[架构宪法](manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)、[系统架构](manual/developer-guide/zh-CN/architecture.md)、[部署运维](manual/developer-guide/zh-CN/deployment.md)与[评审/归档索引](docs/README.md) |
-
-- **开源许可**：本项目基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布，可免费用于工程方案测算、科研教学与企业内部部署。
+- **开源许可**：基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布，可免费用于工程方案测算、科研教学与企业内部部署。
 
 <p align="center">
   <sub>Copyright © 2026 pIES Contributors · 让综合能源系统规划与经济测算透明、易用、可复现。</sub>
