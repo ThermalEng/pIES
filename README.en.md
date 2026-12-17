@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20One--Click-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows & Linux One-Click Install" />
     <img src="https://img.shields.io/badge/AI%20Ready-MCP%20Report%20Workflow-7c3aed?style=flat-square" alt="AI MCP Ready" />
     <img src="https://img.shields.io/badge/Solver-Built--in%20HiGHS%20MILP-1e7d32?style=flat-square" alt="Built-in HiGHS Solver" />
-    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v1.10.0-0891b2?style=flat-square" alt="Version v1.10.0" /></a>
+    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v1.11.0-0891b2?style=flat-square" alt="Version v1.11.0" /></a>
   </p>
 
   <p>
@@ -154,7 +154,7 @@ curl -fsSL https://raw.githubusercontent.com/ThermalEng/pIES/master/scripts/inst
 | Documentation | What You'll Find |
 | :--- | :--- |
 | 📖 **[User Guide](manual/user-guide/README.md)** ([EN](manual/user-guide/en-US/README.md) \| [中文](manual/user-guide/zh-CN/README.md)) | **Essential for all engineers**: step-by-step guides for modeling, CSV preparation, tariffs & finance, optimization results, Excel export, and AI/MCP setup |
-| ⏱️ **[Changelog & Roadmap](manual/changelog/README.md)** ([EN Changelog](manual/changelog/en-US/README.md) \| [EN Roadmap](manual/changelog/en-US/roadmap.md)) | Verified release history and upcoming milestones (repo version **`1.10.0`**, latest published release **`1.3.0`**; see [version metadata](backend/pyproject.toml)) |
+| ⏱️ **[Changelog & Roadmap](manual/changelog/README.md)** ([EN Changelog](manual/changelog/en-US/README.md) \| [EN Roadmap](manual/changelog/en-US/roadmap.md)) | Verified release history and upcoming milestones (repo version **`1.11.0`**, latest published release **`1.3.0`**; see [version metadata](backend/pyproject.toml)) |
 | 🛠️ **[Developer Guide & Specs](manual/developer-guide/README.md)** ([EN](manual/developer-guide/en-US/README.md) \| [中文](manual/developer-guide/zh-CN/README.md)) | For integrators & plugin authors: [Architecture Constitution](manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md), [System Architecture](manual/developer-guide/en-US/architecture.md), [Deployment](manual/developer-guide/en-US/deployment.md), and [Reviews / Archive](docs/README.md) |
 
 - **License**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**—free for engineering design, academic research, and internal enterprise deployment.

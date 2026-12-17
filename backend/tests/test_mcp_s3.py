@@ -407,7 +407,7 @@ def test_s3_product_version_and_tool_surface(
     db: Session,
 ) -> None:
     client, _ = env_setup
-    assert iesplan.__version__ == "1.10.0"
+    assert iesplan.__version__ == "1.11.0"
 
     user = make_user(db, "s3_surface", role="engineer", password="Pass1234!")
     token = _issue_mcp_token(client, login_headers(client, user), name="s3")
@@ -427,7 +427,7 @@ def test_s3_product_version_and_tool_surface(
         token=token,
     )
     assert init_resp.status_code == 200
-    assert init_resp.json()["result"]["serverInfo"]["version"] == "1.10.0"
+    assert init_resp.json()["result"]["serverInfo"]["version"] == "1.11.0"
 
     tools_resp = _mcp_post(
         client,
