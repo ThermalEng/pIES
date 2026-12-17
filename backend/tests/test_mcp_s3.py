@@ -456,7 +456,7 @@ def test_s3_product_version_and_tool_surface(
             "jsonrpc": "2.0",
             "id": 3,
             "method": "prompts/get",
-            "params": {"name": "author_device_or_plugin", "arguments": {"artifact_kind": "plugin"}},
+            "params": {"name": "author_algorithm_plugin", "arguments": {"plugin_kind": "solver"}},
         },
         token=token,
     )
@@ -505,6 +505,9 @@ def test_validate_device_model_and_plugin_package_are_side_effect_free(
     assert res_bad["isError"] is False
     assert body_bad["valid"] is False
     assert len(body_bad["diagnostics"]) >= 1
+    for item in body_bad["diagnostics"]:
+        assert item["message_key"] and item["message"].strip()
+        assert isinstance(item["fix_hint"], str)
 
     # 3. 合法插件包（files 与 zip_base64）
     plugin_files = _sample_plugin_files(plugin_id="acme.evaluator.mcp_static", version="1.0.0")
@@ -535,6 +538,8 @@ def test_validate_device_model_and_plugin_package_are_side_effect_free(
     assert res_tr["isError"] is False
     assert body_tr["valid"] is False
     assert "越权" in body_tr["diagnostics"][0]["message"]
+    assert set(body_tr["diagnostics"][0]) == {"code", "message", "params", "fix_hint"}
+    assert body_tr["diagnostics"][0]["fix_hint"] == ""
 
     bad_docker = dict(plugin_files)
     bad_docker["Dockerfile"] = "FROM alpine\n"
@@ -572,6 +577,22 @@ def test_validate_device_model_and_plugin_package_are_side_effect_free(
     assert after_artifacts == before_artifacts
     assert transport.build_calls == []
     assert transport.start_calls == []
+
+
+def test_invalid_device_import_has_same_public_diagnostics_as_validation(env_setup, db):
+    client, _ = env_setup
+    user = make_user(db, "bad_device")
+    token = _issue_mcp_token(client, login_headers(client, user), name="import")
+    args = {"yaml_text": "schema: ies.device-model\nschema_version: '1.0.0'\ndevice: {}\n"}
+    _, preview = _mcp_call(client, token, "validate_device_model", args)
+    result, body = _mcp_call(client, token, "import_device_model", args)
+    assert result["isError"] and preview["valid"] is False
+    diagnostics = body["error"]["params"]["diagnostics"]
+    assert diagnostics and len(diagnostics) == len(preview["diagnostics"])
+    for item, expected in zip(diagnostics, preview["diagnostics"], strict=True):
+        # 两次解析各自记录发生时间，诊断内容和 MCP 文案应一致。
+        assert item["message"].strip() and isinstance(item["fix_hint"], str)
+        assert item == {**expected, "occurred_at": item["occurred_at"]}
 
 
 def test_import_device_model_inherits_approval_and_single_active_version(
@@ -738,6 +759,8 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
     assert brief["parameter_names"] == sorted(specs["parameters_schema"].get("properties", {}))
     assert brief["consumes"] == specs["consumes"] and brief["produces"] == specs["produces"]
     assert full["artifact"]["diagnostics"] == body_diag["artifact"]["diagnostics"]
+    assert failed_entry["diagnostics"] == body_diag["artifact"]["diagnostics"]
+    assert "fix_hint" not in failed_entry["diagnostics"]
     assert "自检" in body_diag["artifact"]["diagnostics"]["error"]
 
     # 3. 修复后同版本重传（使用 zip_base64）应允许替换 build_failed 并进入 ready

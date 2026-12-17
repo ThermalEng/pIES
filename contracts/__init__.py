@@ -3,3 +3,4 @@
 from pathlib import Path
 
 SCHEMAS_DIR = Path(__file__).with_name("schemas")
+DIAGNOSTICS_DIR = Path(__file__).with_name("diagnostics")
