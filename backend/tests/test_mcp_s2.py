@@ -15,6 +15,7 @@ import pytest
 from auth_helpers import login_headers, make_user
 from device_testkit import seed_official_devices
 from fastapi.testclient import TestClient
+from mcp_testkit import assert_mcp_output
 from openpyxl import load_workbook
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -115,6 +116,7 @@ def _mcp_call(
     body = resp.json()
     assert "result" in body, (tool_name, body)
     result = body["result"]
+    assert_mcp_output(client, _mcp_post, token, tool_name, result)
     return result, json.loads(result["content"][0]["text"])
 
 
@@ -888,6 +890,7 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
 
     hourly_payload = {
         "meta": {
+            "units": {"=1+1": "@kW"},
             "series": {
                 "=1+1": {
                     "kind": "device",
@@ -938,7 +941,7 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
                 "produces": ["ies.evaluation-report@1.0.0"],
             }
         ],
-        "hourly_refs": [{"object_id": hourly_obj.id, "rows": 3, "series": ["=1+1"]}],
+        "hourly_refs": [{"object_id": hourly_obj.id, "rows": 3, "series": ["=1+1"], "fields": ["=1+1"]}],
     }
     ev_obj = put_object(
         db,
@@ -957,6 +960,13 @@ def test_excel_export_plain_text_formula_defense(client: TestClient, db: Session
     db.commit()
 
     xlsx_bytes = export_excel(db, alice, pid, evidence.id, lang="zh")
+
+    args = {"project_id": pid, "task_id": task.id, "field": "=1+1", "limit": 2}
+    _, page = _mcp_call(client, default_tok, "get_task_result_series", args)
+    assert page["next_start"] == 2
+    _, tail = _mcp_call(client, default_tok, "get_task_result_series", {**args, "start": page["next_start"]})
+    assert tail["next_start"] is None
+    assert page["values"] + tail["values"] == hourly_payload["data"]["=1+1"]
 
     # 1) 检查底层 OOXML 不存在任何公式节点 <f>
     with zipfile.ZipFile(io.BytesIO(xlsx_bytes), "r") as zf:
@@ -1086,6 +1096,12 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     assert summary["financial_summary"] is None and summary["hourly_refs_summary"] is None
     assert summary["evaluation_reports_catalog"] == []
     assert summary["financial_absence"] == "outcome_not_normal"
+    _, full = _mcp_call(client, default_tok, "get_task_result", {**result_args, "detail": "full"})
+    assert full["result"]["financial_absence"] == summary["financial_absence"]
+    _, selected = _mcp_call(
+        client, default_tok, "get_task_result", {**result_args, "sections": ["selection"]}
+    )
+    assert selected["selection"] == summary["selection"]
     _, partial = _mcp_call(
         client, default_tok, "get_task_result", {**result_args, "financial_sections": ["comparison"]}
     )
@@ -1816,10 +1832,38 @@ def mcp_project(client, db):
     return token, project.id
 
 
+def test_mcp_task_cursor_round_trip(client, db, mcp_project):
+    token, pid = mcp_project
+    _, project = _mcp_call(client, token, "get_project", {"project_id": pid})
+    owner_id = project["project"]["owner_id"]
+    first = seed_queued_task(db, pid, owner_id, "first")
+    last = seed_queued_task(db, pid, owner_id, "last")
+    args = {"project_id": pid, "limit": 1}
+    _, page = _mcp_call(client, token, "list_project_tasks", args)
+    assert page["next_cursor"] == last.id
+    _, tail = _mcp_call(client, token, "list_project_tasks", {**args, "cursor": page["next_cursor"]})
+    assert tail["next_cursor"] is None
+    assert [task["id"] for task in page["items"] + tail["items"]] == [last.id, first.id]
+
+
 def test_mcp_selector_and_configuration_protocol_errors(client, mcp_project):
     token, pid = mcp_project
     task = {"project_id": pid, "task_id": 1}
     invalid = [
+        (
+            "create_project",
+            {
+                "name": "Example", "baseline_resolution": "1h", "baseline_start_year": 2026,
+                "baseline_operation_years": 1, "scenario_mode": "single",
+            },
+        ),
+        (
+            "submit_task",
+            {
+                "project_id": pid, "task_type": "optimization", "config": {"config_revision": 1},
+                "evaluation": {**_valid_evaluation(), "construction_payments": 1.0},
+            },
+        ),
         ("get_platform_semantics", {"field": "x"}),
         ("get_platform_semantics", {"domain": "finance", "field": "x", "detail": "full"}),
         ("list_enabled_devices", {"detail": "compact"}),
