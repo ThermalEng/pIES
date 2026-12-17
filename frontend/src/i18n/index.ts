@@ -33,8 +33,38 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
 /** 当前语言(模块级,供非 React 环境如 lib/format 使用)。 */
 let currentLocale: Locale = 'zh'
 
-function resolveLocale(preferred: string | null): Locale {
-  return preferred === 'en' ? 'en' : 'zh'
+/** 根据浏览器语言偏好列表推导默认语言: 命中 zh* -> zh, en* -> en, 其他非中文语言 -> en, 无浏览器语言信息 -> zh。 */
+export function detectBrowserLocale(
+  languages?: readonly string[] | null,
+  fallbackLanguage?: string | null,
+): Locale {
+  const candidates: string[] = []
+  if (Array.isArray(languages)) {
+    for (const item of languages) {
+      if (typeof item === 'string' && item.trim()) candidates.push(item.trim().toLowerCase())
+    }
+  }
+  if (candidates.length === 0 && typeof fallbackLanguage === 'string' && fallbackLanguage.trim()) {
+    candidates.push(fallbackLanguage.trim().toLowerCase())
+  }
+  for (const tag of candidates) {
+    if (tag.startsWith('zh')) return 'zh'
+    if (tag.startsWith('en')) return 'en'
+  }
+  return candidates.length > 0 ? 'en' : 'zh'
+}
+
+export function resolveLocale(
+  preferred: string | null,
+  languages?: readonly string[] | null,
+  fallbackLanguage?: string | null,
+): Locale {
+  if (preferred === 'zh' || preferred === 'en') return preferred
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined
+  return detectBrowserLocale(
+    languages !== undefined ? languages : nav?.languages,
+    fallbackLanguage !== undefined ? fallbackLanguage : nav?.language,
+  )
 }
 
 /** 读取持久化的语言偏好(缺省 zh)。 */

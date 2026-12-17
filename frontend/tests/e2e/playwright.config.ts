@@ -32,6 +32,7 @@ export default defineConfig({
   outputDir: `${OUTPUT_DIR}/artifacts`,
   use: {
     baseURL: APP_URL,
+    locale: 'zh-CN',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: process.env.E2E_VIDEO === 'on' ? 'on' : 'off',

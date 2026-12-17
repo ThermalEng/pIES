@@ -319,6 +319,40 @@ test.describe('场景 10: 语言切换', () => {
     session.assertNoErrors()
     await context.close()
   })
+
+  test('首次访问按浏览器语言自动选择中英文，手动切换后优先记住用户偏好', async ({ browser }) => {
+    // 1. 英文浏览器首次访问 -> 自动进入英文界面
+    const enContext = await browser.newContext({ locale: 'en-US' })
+    const enPage = await enContext.newPage()
+    await enPage.goto('/login')
+    await expect(enPage.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(enPage.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+
+    // 手动切换为中文并刷新，应持久化记住用户偏好而不是被 en-US 浏览器覆盖
+    await enPage.getByRole('button', { name: /语言|Language/i }).click()
+    await expect(enPage.locator('html')).toHaveAttribute('lang', 'zh-CN')
+    await expect(enPage.getByRole('button', { name: '登 录', exact: true })).toBeVisible()
+    await enPage.reload()
+    await expect(enPage.locator('html')).toHaveAttribute('lang', 'zh-CN')
+    await expect(enPage.getByRole('button', { name: '登 录', exact: true })).toBeVisible()
+    await enContext.close()
+
+    // 2. 中文浏览器首次访问 -> 自动进入中文界面
+    const zhContext = await browser.newContext({ locale: 'zh-CN' })
+    const zhPage = await zhContext.newPage()
+    await zhPage.goto('/login')
+    await expect(zhPage.locator('html')).toHaveAttribute('lang', 'zh-CN')
+    await expect(zhPage.getByRole('button', { name: '登 录', exact: true })).toBeVisible()
+    await zhContext.close()
+
+    // 3. 其他非中文浏览器首次访问 -> 默认回退英文界面
+    const otherContext = await browser.newContext({ locale: 'ja-JP' })
+    const otherPage = await otherContext.newPage()
+    await otherPage.goto('/login')
+    await expect(otherPage.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(otherPage.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+    await otherContext.close()
+  })
 })
 
 // ---------------------------------------------------------------------------
