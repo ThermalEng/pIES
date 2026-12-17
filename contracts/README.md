@@ -14,6 +14,7 @@ installations do not fetch contracts at runtime.
 ## Contents
 
 - `contracts/schemas/` contains the public JSON Schemas and platform semantics. Import `SCHEMAS_DIR` from `contracts` to locate them.
+- `contracts/diagnostics/` contains the single-source bilingual diagnostic & fix-hint message catalog (`messages-1.0.0.json`) shared by the frontend i18n layer and `/api/mcp` diagnostic renderer. Import `DIAGNOSTICS_DIR` from `contracts` to locate it.
 - `contracts/public_format.py`: Zero-business-dependency public format parser and guard library (stdlib + PyYAML only):
   - Strict YAML 1.2 Core SafeLoader (`load_safe_yaml`, forbidding anchors, aliases, merge keys, duplicate keys, and multi-document streams while preserving YAML 1.2 plain scalar line folding and YAML 1.2 scalar typing).
   - Recursive finite-number guard (`check_finite_json`).

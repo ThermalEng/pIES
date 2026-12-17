@@ -11,7 +11,7 @@ import copy
 from collections.abc import Mapping
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, validators
 
 from iesplan.core.errors import NotFoundError
 from iesplan.project import InvalidRequestError
@@ -572,8 +572,17 @@ DRAFT_COMMAND_SPECS_BY_TYPE: dict[str, dict[str, Any]] = {
 
 DRAFT_COMMAND_TYPES: tuple[str, ...] = tuple(spec["type"] for spec in _DRAFT_COMMAND_SPECS_RAW)
 
+_STRICT_INT_TYPE_CHECKER = Draft202012Validator.TYPE_CHECKER.redefine(
+    "integer",
+    lambda _checker, instance: isinstance(instance, int) and not isinstance(instance, bool),
+)
+_StrictDraftCommandValidator = validators.extend(
+    Draft202012Validator,
+    type_checker=_STRICT_INT_TYPE_CHECKER,
+)
+
 _DRAFT_COMMAND_VALIDATORS: dict[str, Draft202012Validator] = {
-    ctype: Draft202012Validator(spec["payload_schema"])
+    ctype: _StrictDraftCommandValidator(spec["payload_schema"])
     for ctype, spec in DRAFT_COMMAND_SPECS_BY_TYPE.items()
 }
 
@@ -590,7 +599,19 @@ def validate_draft_command_payload(command_type: str, payload: Mapping[str, Any]
     loc = ".".join(str(part) for part in first.path)
     detail = f"{loc}: {first.message}" if loc else first.message
     params: dict[str, Any] = {"command_type": command_type, "detail": detail}
-    if first.validator == "additionalProperties":
+    location_field = f"payload.{loc}" if loc else "payload"
+    if first.validator == "required":
+        req_fields = first.validator_value if isinstance(first.validator_value, list) else []
+        target_obj = first.instance if isinstance(first.instance, Mapping) else payload
+        missing = [
+            str(k)
+            for k in req_fields
+            if isinstance(k, str) and k not in target_obj
+        ]
+        if missing:
+            params["missing"] = missing
+            location_field = f"payload.{loc}.{missing[0]}" if loc else f"payload.{missing[0]}"
+    elif first.validator == "additionalProperties":
         allowed = set(
             (DRAFT_COMMAND_SPECS_BY_TYPE[command_type]["payload_schema"].get("properties") or {})
             .keys()
@@ -598,10 +619,15 @@ def validate_draft_command_payload(command_type: str, payload: Mapping[str, Any]
         extra = sorted(k for k in payload if k not in allowed)
         if extra:
             params["extra"] = extra
+            if not loc:
+                location_field = f"payload.{extra[0]}"
     raise InvalidRequestError(
         f"{command_type} payload invalid: {detail}",
         code="PROJ-CMD-005",
+        message_key="ies.diag.proj.cmd_payload",
+        fix_hint_key="ies.fix.proj.cmd_payload",
         params=params,
+        location={"field": location_field},
     )
 
 
@@ -627,7 +653,11 @@ def get_draft_command_schema(command_type: str) -> dict[str, Any]:
     if spec is None:
         raise NotFoundError(
             f"Unknown draft command type: {command_type}",
-            params={"command_type": command_type, "available": list(DRAFT_COMMAND_TYPES)},
+            params={
+                "reason": f"Unknown draft command type: {command_type}",
+                "command_type": command_type,
+                "available": list(DRAFT_COMMAND_TYPES),
+            },
         )
     return copy.deepcopy(spec)
 

@@ -1,12 +1,18 @@
 """诊断模块单元测试:字段齐全、消息键推导、新码登记、序列化、深度不可变。"""
 
 import json
+import re
+from dataclasses import FrozenInstanceError
 
 import pytest
+from contracts import DIAGNOSTICS_DIR
 
+from iesplan.assembly.diags import ASM_FIX_HINT_KEYS, ASM_MESSAGE_KEYS
 from iesplan.core.diagnostics import (
     DATA_TS_DUP,
     DATA_TS_LEAP,
+    DIAG_FIX_HINT_KEYS,
+    DIAG_MESSAGE_KEYS,
     NEW_DIAG_CODES,
     SEVERITY_BLOCKING,
     SEVERITY_ERROR,
@@ -15,6 +21,30 @@ from iesplan.core.diagnostics import (
     Diagnostic,
     make_diag,
 )
+from iesplan.core.schemas import load_diagnostic_messages
+
+
+def test_shared_diagnostic_catalog():
+    def unique_keys(pairs):
+        assert len(pairs) == len(dict(pairs))
+        return dict(pairs)
+
+    raw = (DIAGNOSTICS_DIR / "messages-1.0.0.json").read_text(encoding="utf-8")
+    catalog = load_diagnostic_messages()
+    assert catalog == json.loads(raw, object_pairs_hook=unique_keys)
+    assert catalog["schema"] == "ies.diagnostic-messages" and catalog["schema_version"] == "1.0.0"
+    messages, hints = catalog["messages"], catalog["fix_hints"]
+    assert messages.keys().isdisjoint(hints)
+    assert {"ies.msg.err.generic", "ies.error.invalid_base64", "ies.error.empty_file",
+            "ies.error.file_too_large", "ies.error.data_validation_failed"} <= messages.keys()
+    assert set(DIAG_MESSAGE_KEYS.values()) | set(ASM_MESSAGE_KEYS.values()) <= messages.keys()
+    assert (set(DIAG_FIX_HINT_KEYS.values()) | set(ASM_FIX_HINT_KEYS.values())) - {""} <= hints.keys()
+    for key, entry in (messages | hints).items():
+        assert ("zh-CN" in entry and "en-US" in entry), key
+        assert all(isinstance(s, str) and s.strip() for s in entry.values()), key
+        assert set(re.findall(r"{\w+}", entry["zh-CN"])) == set(re.findall(r"{\w+}", entry["en-US"])), key
+        assert key.startswith("ies.fix.") == (key in hints)
+    assert "ies.diag.no_diagnostics" not in messages  # 页面标签仍归前端所有
 
 
 class TestDiagnostic:
@@ -145,7 +175,7 @@ class TestDiagnosticImmutability:
             "params",
             "ref_ids",
         ):
-            with pytest.raises(Exception):
+            with pytest.raises(FrozenInstanceError):
                 setattr(d, name, None)
 
     def test_params_is_readonly_mapping(self):
