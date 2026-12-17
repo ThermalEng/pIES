@@ -135,6 +135,12 @@ export async function getStorageStatus(): Promise<StorageStatus> {
   return mapStorageStatusDto(res)
 }
 
+/** Read current backend version from public /api/healthz endpoint. */
+export async function getServiceVersion(): Promise<string | null> {
+  const res = await request<{ version?: string }>('/healthz')
+  return typeof res.version === 'string' && res.version.trim() ? res.version.trim() : null
+}
+
 /**
  * 获取运维健康完整视图(管理员)。
  */

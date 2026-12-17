@@ -28,10 +28,12 @@ import type { McpToken, McpTokenCreateResult } from '../features/auth'
 import {
   getAdminHealth,
   getSecuritySettings,
+  getServiceVersion,
   getStorageStatus,
   setRegistrationEnabled,
 } from '../features/admin'
 import type { StorageStatus } from '../features/admin'
+import { BrandMark } from '../components/BrandMark'
 import { errorMessage, useI18n } from '../i18n'
 import { Alert, Badge, Button, Card, Checkbox, FormField, Input, Select, Tabs } from '../components/ui'
 import { formatBytes } from '../lib/format'
@@ -83,6 +85,7 @@ export default function SettingsPage() {
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
   const [healthBusy, setHealthBusy] = useState(false)
+  const [serviceVersion, setServiceVersion] = useState<string | null>(null)
 
   /** 渲染后端诊断文案(共享 errorMessage:ApiError 走 translateError,其余兜底)。 */
   const errorText = (err: unknown): string => errorMessage(err)
@@ -118,6 +121,9 @@ export default function SettingsPage() {
 
   useEffect(() => {
     loadMcpTokens()
+    getServiceVersion()
+      .then((ver) => setServiceVersion(ver))
+      .catch(() => setServiceVersion(null))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -617,6 +623,117 @@ export default function SettingsPage() {
             </div>
           </>
         ) : null}
+
+        <div className="ies-settings-section-label">
+          {zh ? '关于与版权声明' : 'About & Legal'}
+        </div>
+
+        <Card title={zh ? '关于 pIES' : 'About pIES'}>
+          <div className="ies-about-header">
+            <a
+              href={zh ? 'https://pies.maopao.fun/zh/' : 'https://pies.maopao.fun/en/'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ies-about-brand"
+              aria-label="pIES Official Website"
+            >
+              <BrandMark className="ies-about-brand__mark" title="pIES" />
+              <div className="ies-about-brand__meta">
+                <div className="ies-about-brand__title">
+                  <span>pIES</span>
+                  {serviceVersion || health?.version ? (
+                    <Badge
+                      label={`v${serviceVersion ?? health?.version}`}
+                      variant="neutral"
+                      size="sm"
+                    />
+                  ) : null}
+                </div>
+                <p className="ies-about-brand__desc">
+                  {zh
+                    ? '开源综合能源系统规划与经济测算工作台'
+                    : 'Open-Source Integrated Energy System Planning & Financial Workbench'}
+                </p>
+              </div>
+            </a>
+          </div>
+
+          <dl className="ies-kv-grid ies-mt-3">
+            <div className="ies-kv-grid__item">
+              <dt>{zh ? '当前版本' : 'Version'}</dt>
+              <dd className="ies-mono">
+                {serviceVersion || health?.version ? `v${serviceVersion ?? health?.version}` : '—'}
+              </dd>
+            </div>
+            <div className="ies-kv-grid__item">
+              <dt>{zh ? '开源许可证' : 'Open-Source License'}</dt>
+              <dd className="ies-mono">MPL-2.0</dd>
+            </div>
+            <div className="ies-kv-grid__item">
+              <dt>{zh ? '版权声明' : 'Copyright'}</dt>
+              <dd>Copyright © 2026 pIES Contributors</dd>
+            </div>
+            <div className="ies-kv-grid__item">
+              <dt>{zh ? '官方网站' : 'Official Website'}</dt>
+              <dd>
+                <a
+                  href={zh ? 'https://pies.maopao.fun/zh/' : 'https://pies.maopao.fun/en/'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ies-about-link"
+                >
+                  https://pies.maopao.fun
+                </a>
+              </dd>
+            </div>
+            <div className="ies-kv-grid__item">
+              <dt>{zh ? '官方源码' : 'Official Source'}</dt>
+              <dd>
+                <a
+                  href="https://github.com/ThermalEng/pIES"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ies-about-link"
+                >
+                  github.com/ThermalEng/pIES
+                </a>
+              </dd>
+            </div>
+          </dl>
+
+          <div className="ies-about-links">
+            <a
+              href="https://github.com/ThermalEng/pIES/blob/master/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ies-btn ies-btn--secondary ies-btn--sm"
+            >
+              {zh ? 'MPL-2.0 许可证' : 'MPL-2.0 License'}
+            </a>
+            <a
+              href="https://github.com/ThermalEng/pIES/blob/master/NOTICE"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ies-btn ies-btn--secondary ies-btn--sm"
+            >
+              {zh ? '版权与来源声明 (NOTICE)' : 'Copyright Notice (NOTICE)'}
+            </a>
+            <a
+              href={zh ? 'https://pies.maopao.fun/zh/reference/trademarks' : 'https://pies.maopao.fun/en/reference/trademarks'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ies-btn ies-btn--secondary ies-btn--sm"
+            >
+              {zh ? '商标与品牌使用政策' : 'Trademark & Brand Policy'}
+            </a>
+          </div>
+
+          <p className="ies-form-message ies-mt-3">
+            {zh
+              ? '本软件遵循 Mozilla Public License 2.0 (MPL-2.0) 开源发布，允许自由使用、修改与商业集成。pIES 名称及官方 Logo 的商标权不随软件开源授权自动授予，详见商标与品牌使用政策。'
+              : 'Released under the Mozilla Public License 2.0 (MPL-2.0), permitting free use, modification, and commercial integration. Trademark rights in the pIES name and official logos are not granted automatically by the open-source license; see the Trademark & Brand Policy.'}
+          </p>
+        </Card>
       </div>
       )}
     </div>

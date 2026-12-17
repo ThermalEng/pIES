@@ -244,7 +244,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
   </tbody>
 </table>
 
-- **License**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**—free for engineering design, academic research, and internal enterprise deployment.
+- **License &amp; Trademarks**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**—free for engineering design, academic research, commercial integration, and lawful redistribution. See **[NOTICE](NOTICE)** for copyright and origin attribution, and **[TRADEMARKS.md](TRADEMARKS.md)** for brand and logo guidelines (open-source licensing does not automatically grant trademark rights).
 
 <p align="center">
   <sub>Copyright © 2026 pIES Contributors · Transparent, accessible, and reproducible Integrated Energy System planning.</sub>
