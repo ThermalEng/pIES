@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -197,6 +198,25 @@ _DIAG_CONTEXT_ALLOWLIST: frozenset[str] = frozenset(
 )
 
 
+_PUBLIC_DIAG_CODE_BEFORE_EXC_RE = re.compile(
+    r"(:\s+)[^|\n]+?\s*\|\s*(?=(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:)"
+)
+_PUBLIC_DIAG_RAISE_SEGMENT_RE = re.compile(r"\braise\s+[^|\n]*\|\s*")
+_PUBLIC_DIAG_EXC_PREFIX_RE = re.compile(
+    r"(?<!\w)(?:[A-Za-z_][A-Za-z0-9_]*\.)+([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:)"
+)
+
+
+def _sanitize_public_diag_message(message: str) -> str:
+    """公开诊断消息脱敏：移除历史或容器 stderr 夹带的 Python 源码帧片段与内部模块路径前缀。"""
+    if not isinstance(message, str) or not message:
+        return message
+    cleaned = _PUBLIC_DIAG_CODE_BEFORE_EXC_RE.sub(r"\1", message)
+    cleaned = _PUBLIC_DIAG_RAISE_SEGMENT_RE.sub("", cleaned)
+    cleaned = _PUBLIC_DIAG_EXC_PREFIX_RE.sub(r"\1", cleaned)
+    return cleaned
+
+
 def _sanitize_diag_context(context: dict[str, Any] | None) -> dict[str, Any] | None:
     """诊断 context 脱敏: 白名单字段保留, 其余剔除。"""
     if not isinstance(context, dict):
@@ -271,7 +291,7 @@ def task_detail(
             "id": d.id,
             "level": d.level,
             "code": d.code,
-            "message": d.message,
+            "message": d.message if expose_internal_diag else _sanitize_public_diag_message(d.message),
             "stack_trace": d.stack_trace if expose_internal_diag else None,
             "context": d.context if expose_internal_diag else _sanitize_diag_context(d.context),
             "attempt_id": d.attempt_id,

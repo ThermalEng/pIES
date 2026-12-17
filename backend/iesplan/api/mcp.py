@@ -1047,6 +1047,7 @@ def _tool_get_task_result(
             "snapshot_refs": full["snapshot_refs"],
             "selection": full["selection"],
             "solver_summary": full["solver_summary"],
+            "planning_objective": full.get("planning_objective"),
             "metrics_summary": full["metrics_summary"],
             "planning_solution": full["planning_solution"],
             "financial_absence": full["financial_absence"],
@@ -2018,15 +2019,45 @@ _PLANNING_CONFIG_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["objective", "variables"],
     "properties": {
-        "objective": {"type": "object"},
-        "variables": {"type": "object", "minProperties": 1},
-        "constraints": {"type": "object"},
-        "construction_units": {"type": "object"},
+        "objective": {
+            "type": "object",
+            "required": ["sense", "expression"],
+            "properties": {
+                "sense": {"type": "string", "enum": ["minimize", "maximize"]},
+                "expression": {"type": "string", "minLength": 1},
+            },
+            "additionalProperties": False,
+        },
+        "variables": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+                "type": "object",
+                "required": ["device_ref", "parameter"],
+                "properties": {
+                    "device_ref": {"type": "string", "minLength": 1},
+                    "parameter": {"type": "string", "minLength": 1},
+                    "lower_bound": {"type": ["string", "integer", "null"]},
+                    "upper_bound": {"type": ["string", "integer", "null"]},
+                    "unit": {"type": ["string", "null"], "minLength": 1},
+                },
+                "additionalProperties": False,
+            },
+        },
+        "constraints": {
+            "type": "object",
+            "description": "Optional named constraints map ({type, expression, enabled?}).",
+        },
+        "construction_units": {
+            "type": "object",
+            "description": "Optional construction units map ({device_ref, mode, scales}).",
+        },
     },
     "additionalProperties": False,
     "description": (
-        "PlanningConfig object (NO schema/schema_version headers). Declares objective, "
-        "non-empty variables, and optional constraints/construction_units; see "
+        "PlanningConfig object (NO schema/schema_version headers). Declares objective "
+        "({sense, expression}), non-empty variables ({device_ref, parameter, lower_bound?, "
+        "upper_bound?, unit?}), and optional constraints/construction_units; see "
         "get_help_doc(doc_id='assembly-yaml')."
     ),
 }
@@ -2393,7 +2424,9 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     _ToolSpec(
         "validate_project",
         "Run read-only full-project assembly, data binding, finance, planning, and calculation "
-        "config validation and return structured diagnostics.",
+        "config validation and return structured diagnostics. In report.summary, blocking "
+        "counts blocking errors (blocks_submit=true) and error counts non-blocking errors "
+        "(disjoint buckets).",
         _PROJECT_ID_SCHEMA,
         _tool_validate_project,
     ),
@@ -3449,13 +3482,23 @@ _PROMPT_DATASET_KINDS: tuple[str, ...] = ("device", "price")
 _PROMPT_PACKAGE_FORMATS: tuple[str, ...] = ("yaml", "zip")
 
 
+class _PromptArgumentError(ValueError):
+    """MCP prompts/get 参数校验错误（携带结构化 errors 列表，统一返回 -32602）。"""
+
+    def __init__(self, message: str, errors: list[dict[str, str]]) -> None:
+        super().__init__(message)
+        self.errors = errors
+
+
 def _reject_undeclared_prompt_args(
     prompt_name: str, args: Mapping[str, Any], allowed: set[str]
 ) -> None:
     extra = sorted(k for k in args if k not in allowed)
     if extra:
-        raise ValueError(
-            f"Unknown argument(s) for prompt '{prompt_name}': {', '.join(extra)}"
+        msg = f"Unknown argument(s) for prompt '{prompt_name}': {', '.join(extra)}"
+        raise _PromptArgumentError(
+            msg,
+            [{"path": f"arguments.{k}", "message": f"Unknown argument '{k}'"} for k in extra],
         )
 
 
@@ -3463,15 +3506,16 @@ def _parse_prompt_positive_int(arg_name: str, args: Mapping[str, Any]) -> int | 
     if arg_name not in args:
         return None
     raw = args[arg_name]
+    msg = f"Prompt argument '{arg_name}' must be a positive integer"
     if isinstance(raw, bool):
-        raise ValueError(f"Prompt argument '{arg_name}' must be a positive integer")
+        raise _PromptArgumentError(msg, [{"path": f"arguments.{arg_name}", "message": msg}])
     if isinstance(raw, int):
         if raw >= 1:
             return raw
-        raise ValueError(f"Prompt argument '{arg_name}' must be a positive integer")
+        raise _PromptArgumentError(msg, [{"path": f"arguments.{arg_name}", "message": msg}])
     if isinstance(raw, str) and _POSITIVE_INT_STR_RE.fullmatch(raw):
         return int(raw)
-    raise ValueError(f"Prompt argument '{arg_name}' must be a positive integer")
+    raise _PromptArgumentError(msg, [{"path": f"arguments.{arg_name}", "message": msg}])
 
 
 def _parse_prompt_enum(
@@ -3485,9 +3529,8 @@ def _parse_prompt_enum(
         return default
     raw = args[arg_name]
     if not isinstance(raw, str) or raw not in allowed:
-        raise ValueError(
-            f"Prompt argument '{arg_name}' must be one of {list(allowed)}"
-        )
+        msg = f"Prompt argument '{arg_name}' must be one of {list(allowed)}"
+        raise _PromptArgumentError(msg, [{"path": f"arguments.{arg_name}", "message": msg}])
     return raw
 
 
@@ -3535,9 +3578,8 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
         pid = _parse_prompt_positive_int("project_id", args)
         goal = _parse_prompt_enum("goal", args, _PROMPT_GOALS)
         if goal == "create" and pid is not None:
-            raise ValueError(
-                "Prompt 'model_energy_project' cannot combine goal='create' with project_id"
-            )
+            msg = "Prompt 'model_energy_project' cannot combine goal='create' with project_id"
+            raise _PromptArgumentError(msg, [{"path": "arguments.goal", "message": msg}])
         if pid is not None:
             entry_step = (
                 f"1. Existing target `project_id={pid}` (goal=`{goal or 'modify'}`): "
@@ -4341,7 +4383,13 @@ def _dispatch_rpc(
     if params is None:
         params = {}
     if not isinstance(params, dict):
-        return _jsonrpc_err(raw_body.get("id"), -32602, "params must be an object")
+        msg = "params must be an object"
+        return _jsonrpc_err(
+            raw_body.get("id"),
+            -32602,
+            msg,
+            data={"errors": [{"path": "params", "message": msg}]},
+        )
 
     # JSON-RPC Notification（无 id 字段）按 Streamable HTTP 规范返回 202 空响应体
     if "id" not in raw_body:
@@ -4527,17 +4575,31 @@ def _dispatch_rpc(
     if method == "prompts/get":
         prompt_name = params.get("name")
         if not isinstance(prompt_name, str) or not prompt_name.strip():
-            return _jsonrpc_err(req_id, -32602, "Prompt name must be a non-empty string")
+            msg = "Prompt name must be a non-empty string"
+            return _jsonrpc_err(req_id, -32602, msg, data={"errors": [{"path": "name", "message": msg}]})
         if "arguments" not in params:
             prompt_args: dict[str, Any] = {}
         elif not isinstance(params["arguments"], dict):
-            return _jsonrpc_err(req_id, -32602, "Prompt arguments must be an object")
+            msg = "Prompt arguments must be an object"
+            return _jsonrpc_err(
+                req_id, -32602, msg, data={"errors": [{"path": "arguments", "message": msg}]}
+            )
         else:
             prompt_args = params["arguments"]
         try:
             return _jsonrpc_ok(req_id, _render_prompt(prompt_name.strip(), prompt_args))
-        except (NotFoundError, ValueError) as exc:
-            return _jsonrpc_err(req_id, -32602, str(exc))
+        except _PromptArgumentError as exc:
+            return _jsonrpc_err(req_id, -32602, str(exc), data={"errors": exc.errors})
+        except NotFoundError as exc:
+            msg = str(exc)
+            return _jsonrpc_err(
+                req_id, -32602, msg, data={"errors": [{"path": "name", "message": msg}]}
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            return _jsonrpc_err(
+                req_id, -32602, msg, data={"errors": [{"path": "arguments", "message": msg}]}
+            )
 
     return _jsonrpc_err(req_id, -32601, f"Method not found: {method}")
 

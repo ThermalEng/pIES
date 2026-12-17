@@ -352,6 +352,7 @@ def _planning_solution(
     package: EvidencePackageRecord | None,
     content: dict[str, Any],
     snapshot: CalcSnapshotRecord | None,
+    assembly: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """规划解投影: 用调用方已有任务/证据/内容/快照材料直接投影(无新查询)。
 
@@ -371,10 +372,11 @@ def _planning_solution(
     solution = compute_result["outputs"].get("solution")
     if solution is None:
         return None
+    assembly_doc = assembly if assembly is not None else json.loads(snapshot.canonical_assembly_text)
     params = results_domain.planning_solution_params(
         solution["variables"],
         snapshot.assembly_receipt["planning"]["variables"],
-        json.loads(snapshot.canonical_assembly_text)["planning"]["variables"],
+        assembly_doc["planning"]["variables"],
     )
     return {
         "solution_id": SINGLE_SOLUTION_ID,
@@ -734,6 +736,16 @@ def _financial_absence(
     return "missing_unknown"
 
 
+def _frozen_planning_objective(assembly: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """只读投影已冻结规范装配中的规划目标（sense / expression），不回读草稿、不重算。"""
+    if assembly is None:
+        return None
+    objective = (assembly.get("planning") or {}).get("objective")
+    if not objective:
+        return None
+    return {"sense": objective["sense"], "expression": objective["expression"]}
+
+
 def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) -> dict[str, Any]:
     """结果视图: 封存求解状态/并联评价器输出/指标摘要/逐时结果引用/当前选中。
 
@@ -747,6 +759,11 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
     selection = current_selection(db, project_id)
     snapshot_row = (
         tasks_domain.get_snapshot(db, task.calc_snapshot_id) if task.calc_snapshot_id else None
+    )
+    snapshot_assembly = (
+        json.loads(snapshot_row.canonical_assembly_text)
+        if snapshot_row is not None and snapshot_row.canonical_assembly_text
+        else None
     )
     content: dict[str, Any] = {}
     if package is not None:
@@ -775,6 +792,7 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
         ),
         "metrics_summary": content.get("metrics") if content else None,
         "solver_summary": compute["outputs"].get("solver_summary") if compute is not None else None,
+        "planning_objective": _frozen_planning_objective(snapshot_assembly),
         # 已封存财务评价(同一证据内容原样投影, 不重算、不读最新配置)。
         "financial_evaluation": content.get("financial_evaluation") if content else None,
         # 缺块原因(可观察事实, 不猜测): outcome_not_normal=未求解/无可行方案;
@@ -798,7 +816,9 @@ def result_view(db: Session, user: UserRecord, project_id: int, task_id: int) ->
             list(content.get("evaluation_reports") or []) if content else []
         ),
         # 规划解投影(已有材料直接投影; 无解可读即 None, 不伪造)。
-        "planning_solution": _planning_solution(task, package, content, snapshot_row),
+        "planning_solution": _planning_solution(
+            task, package, content, snapshot_row, assembly=snapshot_assembly
+        ),
         # 原快照资源引用(历史来源展示唯一依据; 无快照即 None, 不读当前数据)。
         "snapshot_refs": (
             {

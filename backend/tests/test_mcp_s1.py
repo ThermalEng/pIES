@@ -493,18 +493,20 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     assert r_null_args.status_code == 200
     assert r_null_args.json()["error"]["code"] == -32602
 
-    r_null_prompt_args = _mcp_post(
-        client,
-        {
-            "jsonrpc": "2.0",
-            "id": 205,
-            "method": "prompts/get",
-            "params": {"name": "clean_excel_to_dataset", "arguments": None},
-        },
-        token=alice_mcp,
-    )
-    assert r_null_prompt_args.status_code == 200
-    assert r_null_prompt_args.json()["error"]["code"] == -32602
+    for params, path in (
+        ([], "params"),
+        ({"name": " "}, "name"),
+        ({"name": "clean_excel_to_dataset", "arguments": None}, "arguments"),
+    ):
+        response = _mcp_post(
+            client, {"jsonrpc": "2.0", "id": 205, "method": "prompts/get", "params": params},
+            token=alice_mcp,
+        )
+        assert response.status_code == 200
+        error = response.json()["error"]
+        assert error["code"] == -32602
+        errors = error["data"]["errors"]
+        assert [e["path"] for e in errors] == [path] and errors[0]["message"].strip()
 
     r_extra_arg = _mcp_post(
         client,
@@ -917,14 +919,17 @@ def prompt(client, db):
         headers=login_headers(client, owner),
     ).json()["plaintext_token"]
 
-    def get(name, args, *, invalid=False):
+    def get(name, args, *, error_paths=()):
         reply = _mcp_post(
             client, {"jsonrpc": "2.0", "id": 9, "method": "prompts/get",
                      "params": {"name": name, "arguments": args}}, token=token,
         ).json()
         assert reply["id"] == 9
-        if invalid:
+        if error_paths:
             assert "result" not in reply and reply["error"]["code"] == -32602, (name, args, reply)
+            errors = reply["error"]["data"]["errors"]
+            assert sorted(e["path"] for e in errors) == sorted(error_paths)
+            assert all(e["message"].strip() for e in errors)
             return
         message = reply["result"]["messages"][0]
         assert message["role"] == "user" and message["content"]["type"] == "text"
@@ -934,19 +939,20 @@ def prompt(client, db):
 
 
 def test_prompt_argument_errors(prompt):
-    prompt("author_device_or_plugin", {}, invalid=True)
-    prompt("model_energy_project", {"goal": "create", "project_id": "7"}, invalid=True)
+    prompt("author_device_or_plugin", {}, error_paths=["name"])
+    prompt("model_energy_project", {"goal": "create", "project_id": "7"}, error_paths=["arguments.goal"])
+    prompt("inspect_project", {"x": 1, "y": 2}, error_paths=["arguments.x", "arguments.y"])
     for name, fields in PROMPT_ARGS.items():
-        prompt(name, {"unknown": 1}, invalid=True)
+        prompt(name, {"unknown": 1}, error_paths=["arguments.unknown"])
         for field in fields:
             bad = [None, "", False, True, 1.0, 0, -1, "0", "-1", "1.5", "invalid", []]
             for value in bad:
-                prompt(name, {field: value}, invalid=True)
+                prompt(name, {field: value}, error_paths=[f"arguments.{field}"])
 
 
 def test_prompt_ids_must_be_entirely_decimal(prompt):
-    prompt("inspect_project", {"project_id": "7\n"}, invalid=True)
-    prompt("analyze_task_results", {"task_id": "23\n"}, invalid=True)
+    prompt("inspect_project", {"project_id": "7\n"}, error_paths=["arguments.project_id"])
+    prompt("analyze_task_results", {"task_id": "23\n"}, error_paths=["arguments.task_id"])
 
 
 def test_prompt_modeling_and_review(prompt):
@@ -1039,8 +1045,13 @@ def _assert_input_schemas(tools):
     overrides = document("save_project_finance_overrides", "finance_overrides")
     closed(overrides, header | {"profile_ref"}, sections | optional)
     closed(overrides["properties"]["profile_ref"], {"id"})
-    closed(document("save_project_planning_config", "planning_config"),
-           {"objective", "variables"}, {"constraints", "construction_units"})
+    planning = document("save_project_planning_config", "planning_config")
+    closed(planning, {"objective", "variables"}, {"constraints", "construction_units"})
+    objective = planning["properties"]["objective"]
+    closed(objective, {"sense", "expression"})
+    assert set(objective["properties"]["sense"]["enum"]) == {"minimize", "maximize"}
+    variable = planning["properties"]["variables"]["additionalProperties"]
+    closed(variable, {"device_ref", "parameter"}, {"lower_bound", "upper_bound", "unit"})
     closed(document("save_project_calculation_config", "calculation_config"), header | {
         "mode", "generator", "solver", "algorithm", "evaluators", "precision",
         "time_limit_seconds", "options", "seed", "outputs",
