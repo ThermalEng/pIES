@@ -1,5 +1,7 @@
 # pIES User Guide
 
+> **Built-in Help Center Scope**: This in-app reference ships offline plain-text rules, file format specs, and troubleshooting guides (also serving as the runtime knowledge base for AI assistants via MCP). For illustrated tutorials, downloadable starter cases, and FAQs, visit the project portal and online docs at [ThermalEng/pIES](https://github.com/ThermalEng/pIES).
+
 This guide is designed for planning engineers, energy engineers, and system administrators using pIES for the first time, organized in the order of operations in the graphical user interface (GUI). Page buttons and prompts correspond to the current English interface; for core concepts and version limits, see [Concepts, Units, and Current Limits](concepts-and-limits.md).
 
 ## Chapter Navigation

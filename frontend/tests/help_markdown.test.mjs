@@ -129,12 +129,14 @@ try {
   const zhIds = flattenIds(manifest.trees['zh-CN'])
   const enIds = flattenIds(manifest.trees['en-US'])
   check(
-    '中英文目录同构且含全部章节 (含 price-series-csv 与 mcp)',
-    zhIds.length === 50 &&
-      enIds.length === 50 &&
+    '中英文目录同构且仅含终端用户与扩展开发章节 (含 price-series-csv 与 mcp, 不含核心源码内部文档)',
+    zhIds.length === 30 &&
+      enIds.length === 30 &&
       zhIds.includes('price-series-csv') &&
       zhIds.includes('mcp') &&
       !zhIds.includes('analysis') &&
+      !zhIds.includes('ARCHITECTURE_CONSTITUTION') &&
+      !zhIds.includes('bootstrap') &&
       zhIds.join(',') === enIds.join(','),
     `zh=${zhIds.length}, en=${enIds.length}`,
   )

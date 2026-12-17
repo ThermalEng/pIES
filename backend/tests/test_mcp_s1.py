@@ -639,7 +639,10 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         client, alice_mcp, "list_help_docs", {"locale": "zh-CN"}
     )
     assert res_help_list["isError"] is False
-    assert help_list["total"] >= 50
+    assert help_list["total"] == 30
+    help_doc_ids = {item["id"] for item in help_list["items"]}
+    assert {"mcp", "device-model-yaml", "system-modeling"} <= help_doc_ids
+    assert "ARCHITECTURE_CONSTITUTION" not in help_doc_ids
     res_help, help_doc = _mcp_tool_call(
         client, alice_mcp, "get_help_doc", {"doc_id": "mcp", "locale": "zh-CN"}
     )
