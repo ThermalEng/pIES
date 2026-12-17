@@ -1,0 +1,82 @@
+name: Sync to Gitee Mirror
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-gitee-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Mirror master and release tags to Gitee
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full Git history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Configure SSH for Gitee
+        env:
+          GITEE_SSH_PRIVATE_KEY: ${{ secrets.GITEE_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GITEE_SSH_PRIVATE_KEY" ]; then
+            echo "::error::Missing required secret GITEE_SSH_PRIVATE_KEY"
+            exit 1
+          fi
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$GITEE_SSH_PRIVATE_KEY" > "$HOME/.ssh/gitee_ed25519"
+          chmod 600 "$HOME/.ssh/gitee_ed25519"
+          ssh-keyscan -H -t ed25519,rsa gitee.com >> "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          cat <<'EOF' > "$HOME/.ssh/config"
+          Host gitee.com
+            HostName gitee.com
+            User git
+            IdentityFile ~/.ssh/gitee_ed25519
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Push master branch and release tags to Gitee
+        run: |
+          git remote remove gitee 2>/dev/null || true
+          git remote add gitee git@gitee.com:ThermalEng/pIES.git
+          git fetch origin refs/heads/master:refs/remotes/origin/master --tags
+          git push gitee refs/remotes/origin/master:refs/heads/master
+          git push gitee "refs/tags/v*:refs/tags/v*"
+
+      - name: Verify synced commit SHA and tags
+        run: |
+          LOCAL_SHA="$(git rev-parse refs/remotes/origin/master)"
+          REMOTE_SHA="$(git ls-remote gitee refs/heads/master | awk '{print $1}')"
+          echo "Local master SHA : $LOCAL_SHA"
+          echo "Gitee master SHA : $REMOTE_SHA"
+          if [ "$LOCAL_SHA" != "$REMOTE_SHA" ]; then
+            echo "::error::Gitee master SHA mismatch"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            LOCAL_TAG_SHA="$(git rev-parse "refs/tags/${TAG_NAME}")"
+            REMOTE_TAG_SHA="$(git ls-remote gitee "refs/tags/${TAG_NAME}" | awk '{print $1}')"
+            echo "Local tag ${TAG_NAME} : $LOCAL_TAG_SHA"
+            echo "Gitee tag ${TAG_NAME} : $REMOTE_TAG_SHA"
+            if [ "$LOCAL_TAG_SHA" != "$REMOTE_TAG_SHA" ]; then
+              echo "::error::Gitee tag ${TAG_NAME} mismatch"
+              exit 1
+            fi
+          fi
+          echo "Gitee mirror verified successfully."
