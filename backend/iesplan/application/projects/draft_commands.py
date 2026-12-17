@@ -97,7 +97,7 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
         "minimal_example": {
             "unit": "model",
             "type": "model.clone_prototype",
-            "payload": {"artifact_id": 12, "name": "grid_1"},
+            "payload": {"prototype_id": "ies.device.grid_connection", "name": "grid_1"},
         },
         "related_tools": [
             "list_enabled_devices",

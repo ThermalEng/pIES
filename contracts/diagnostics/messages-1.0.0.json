@@ -1245,7 +1245,8 @@
     },
     "ies.fix.conn.node_no_incoming": {
       "zh-CN": "若设备依赖太阳辐射等外部环境资源且无需上游连线，可忽略此提示；否则请补全上游能源汇入连接",
-      "en-US": "Ignore if driven by an exogenous resource (e.g. solar); otherwise connect an upstream energy supply port."
+      "en-US": "Ignore if driven by an exogenous resource (e.g. solar); otherwise connect an upstream energy supply port.",
+      "agent": "If this device has an energy input port, connect an upstream supply port via update_project_draft(model.upsert_connection)."
     },
     "ies.fix.conn.node_orphan": {
       "zh-CN": "将设备 {device_name} 连接到至少一个节点",
@@ -1504,35 +1505,43 @@
     },
     "ies.fix.valid.config_save": {
       "zh-CN": "前往计算配置页保存当前配置",
-      "en-US": "Open the calculation config page and save the config."
+      "en-US": "Open the calculation config page and save the config.",
+      "agent": "Inspect calculation-config-1.0.0.schema.json via get_public_contract and save the 12-field config via save_project_calculation_config."
     },
     "ies.fix.valid.data_bind": {
       "zh-CN": "在系统建模设备侧栏为预定义接口配置常量或选择已上传的数据集版本",
-      "en-US": "Set a constant or select an uploaded dataset version for the predefined interface in System Modeling."
+      "en-US": "Set a constant or select an uploaded dataset version for the predefined interface in System Modeling.",
+      "agent": "Call update_project_draft(model.upsert_device) to bind predefined_interfaces.<port> to a constant or an uploaded/generated dataset_version_id + column."
     },
     "ies.fix.valid.data_fix_binding": {
       "zh-CN": "在系统建模设备侧栏重新选择本项目有效的数据集版本或价格序列",
-      "en-US": "Re-select a valid dataset version or price series from this project in System Modeling."
+      "en-US": "Re-select a valid dataset version or price series from this project in System Modeling.",
+      "agent": "Call list_project_datasets to find valid dataset_version_id or price_object_id values in this project, then re-bind via update_project_draft(model.upsert_device)."
     },
     "ies.fix.valid.data_fix_version": {
       "zh-CN": "修复数据集版本质量问题或重新上传",
-      "en-US": "Fix blocking quality issues or re-upload the version."
+      "en-US": "Fix blocking quality issues or re-upload the version.",
+      "agent": "Fix the CSV contract/quality issues and upload a new version via upload_dataset_version (or regenerate via regenerate_project_datasets)."
     },
     "ies.fix.valid.model_add_grid": {
       "zh-CN": "添加至少 1 个电网连接设备",
-      "en-US": "Add at least one grid connection device."
+      "en-US": "Add at least one grid connection device.",
+      "agent": "Clone a grid connection prototype (e.g. ies.device.grid_connection) via update_project_draft(model.clone_prototype) and wire it."
     },
     "ies.fix.valid.model_add_load": {
       "zh-CN": "添加至少 1 个负荷设备(电/热/冷)",
-      "en-US": "Add at least one load device (electric/heat/cooling)."
+      "en-US": "Add at least one load device (electric/heat/cooling).",
+      "agent": "Clone at least one load prototype from list_enabled_devices via update_project_draft(model.clone_prototype) and connect it."
     },
     "ies.fix.valid.model_add_supply": {
       "zh-CN": "为缺供给的载体添加源设备",
-      "en-US": "Add a supplying device for each carrier with load."
+      "en-US": "Add a supplying device for each carrier with load.",
+      "agent": "Clone a supplying/conversion prototype for the missing carrier via update_project_draft(model.clone_prototype) and connect it via model.upsert_connection."
     },
     "ies.fix.valid.ready_check": {
       "zh-CN": "修复项目/草稿使计算快照可组装",
-      "en-US": "Repair project/draft so the calc snapshot can be assembled."
+      "en-US": "Repair project/draft so the calc snapshot can be assembled.",
+      "agent": "Fix the accompanying blocking assembly/data/config diagnostics and re-run validate_project until blocks_submit is false."
     }
   }
 }

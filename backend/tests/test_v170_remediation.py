@@ -119,7 +119,11 @@ def test_p0_3_oom_receipt_without_exit_code_137_does_not_raise() -> None:
     assert receipt.exit_code is None
 
 
-def test_p0_5_raise_stage_error_surfaces_stderr_excerpt() -> None:
+@pytest.mark.parametrize(
+    "source",
+    ["", "    raise LoweringUnsupportedError(msg)\n", "    model = build_model(data)\n"],
+)
+def test_p0_5_raise_stage_error_surfaces_stderr_excerpt(source: str) -> None:
     """P0-5: 插件非零退出时 _raise_stage_error 把根因异常文本透出到 detail。"""
     stage_result = SimpleNamespace(
         status="process_failed",
@@ -129,14 +133,15 @@ def test_p0_5_raise_stage_error_surfaces_stderr_excerpt() -> None:
         stderr_tail=(
             "Traceback (most recent call last):\n"
             "  File \"/plugin/milp/project.py\", line 3886, in build\n"
+            f"{source}"
             "milp.linear.LoweringUnsupportedError: VAT 池 'main_pool' 第 13 月缺有限界\n"
         ),
         resources={},
     )
     with pytest.raises(StageExecutionError) as exc:
         _raise_stage_error("generate", stage_result)
-    assert "LoweringUnsupportedError" in exc.value.detail
-    assert "main_pool" in exc.value.detail
+    assert exc.value.detail.endswith(": LoweringUnsupportedError: VAT 池 'main_pool' 第 13 月缺有限界")
+    assert "Traceback" not in exc.value.detail and "/plugin/" not in exc.value.detail
 
 
 def test_p1_1_mcp_update_project_draft_schema_and_command_location(db: Session) -> None:
