@@ -1,0 +1,40 @@
+pIES — Integrated Energy System Planning & Financial Workbench
+================================================================================
+
+Project Name / 项目名称:           pIES
+Copyright / 版权声明:              Copyright © 2026 pIES Contributors
+Official Website / 官方网站:       https://pies.maopao.fun
+Official Source Code / 官方源码:   https://github.com/ThermalEng/pIES
+Open-Source License / 开源许可证:  Mozilla Public License 2.0 (MPL-2.0)
+Trademark Policy / 商标与品牌政策: TRADEMARKS.md
+
+--------------------------------------------------------------------------------
+Scope & Legal Clarification / 声明性质与边界
+--------------------------------------------------------------------------------
+
+This NOTICE file is provided solely for copyright attribution and project
+origin identification. It does NOT add any restrictions to, nor modify the
+rights granted by, the Mozilla Public License 2.0 (MPL-2.0) set forth in the
+accompanying LICENSE file.
+
+All use, modification, commercial integration, and redistribution of pIES
+source code and binaries remain governed solely by MPL-2.0. Use of the pIES
+name and visual logos is governed separately by TRADEMARKS.md.
+
+Independent third-party dependencies, the standalone pIES-Market repository
+(https://github.com/ThermalEng/pIES-Market), and third-party device model
+packages or algorithm plugins remain governed by their own respective licenses
+and copyright notices.
+
+--------------------------------------------------------------------------------
+中文说明
+--------------------------------------------------------------------------------
+
+本 NOTICE 文件仅用于版权署名与原始项目溯源说明，不构成对随附 LICENSE 文件中
+Mozilla Public License 2.0（MPL-2.0）开源许可证的任何新增限制或权利变更。
+
+软件的正常使用、修改、商业集成与再分发均遵循 MPL-2.0；项目名称与 Logo 品牌
+图形的使用规则独立见 TRADEMARKS.md。
+
+第三方开源依赖、独立维护的 pIES-Market 市场仓库以及第三方设备模型包、算法插
+件各自保留其原有的版权声明与独立许可证。

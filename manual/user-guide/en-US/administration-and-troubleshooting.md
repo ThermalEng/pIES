@@ -2,7 +2,7 @@
 
 ## Personal Settings
 
-Click **Settings** in the top navigation to switch the interface language, toggle light/dark mode, change your sign-in password, or manage personal **MCP Credentials**. Changing your password requires entering your current password and confirming the new password twice; after saving, you must sign in again. *(Self-service password recovery is not available in the current GUI; contact an administrator to reset a forgotten password.)*
+Click **Settings** in the top navigation to switch the interface language, toggle light/dark mode, change your sign-in password, manage personal **MCP Credentials**, and inspect the **About pIES** card at the bottom of the page (displaying the official pIES logo, running version, official website, GitHub source repository, copyright notice, MPL-2.0 license, and Trademark & Brand Policy links). Changing your password requires entering your current password and confirming the new password twice; after saving, you must sign in again. *(Self-service password recovery is not available in the current GUI; contact an administrator to reset a forgotten password.)*
 
 ### Managing MCP Credentials
 

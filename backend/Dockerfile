@@ -22,6 +22,12 @@ RUN PYTHONPATH="/src:/src/market" \
 
 FROM ${DOCKER_REGISTRY}python:3.12-slim
 
+LABEL org.opencontainers.image.title="pIES Backend" \
+      org.opencontainers.image.description="pIES Integrated Energy System Planning & Financial Workbench Backend" \
+      org.opencontainers.image.url="https://pies.maopao.fun" \
+      org.opencontainers.image.source="https://github.com/ThermalEng/pIES" \
+      org.opencontainers.image.licenses="MPL-2.0"
+
 ARG DEBIAN_MIRROR=""
 ARG PIP_INDEX_URL=""
 
@@ -61,6 +67,9 @@ COPY manual ./manual
 
 # 离线官方基础套件包（冷启动首启由标准生态链路构建并断网自检）
 COPY --from=official-suite-builder /app/official-suite /app/official-suite
+
+# 许可证、版权来源声明与品牌使用政策
+COPY LICENSE NOTICE TRADEMARKS.md /usr/share/licenses/pies/
 
 COPY backend/tests ./tests
 

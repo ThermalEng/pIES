@@ -1,6 +1,13 @@
 # pIES job_runner 容器代理服务镜像
 ARG DOCKER_REGISTRY=""
 FROM ${DOCKER_REGISTRY}python:3.12-slim
+
+LABEL org.opencontainers.image.title="pIES Job Runner" \
+      org.opencontainers.image.description="pIES Container Orchestration Proxy Service" \
+      org.opencontainers.image.url="https://pies.maopao.fun" \
+      org.opencontainers.image.source="https://github.com/ThermalEng/pIES" \
+      org.opencontainers.image.licenses="MPL-2.0"
+
 ARG PIP_INDEX_URL=""
 
 ENV PYTHONUNBUFFERED=1 \

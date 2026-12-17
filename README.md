@@ -244,7 +244,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
   </tbody>
 </table>
 
-- **开源许可**：基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布，可免费用于工程方案测算、科研教学与企业内部部署。
+- **开源许可与品牌声明**：软件基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布，可免费用于工程方案测算、科研教学、商业集成与合法再分发；版权署名与项目来源见 **[NOTICE](NOTICE)**，名称及 Logo 品牌使用规范见 **[TRADEMARKS.md](TRADEMARKS.md)**（开源授权不等同于商标授权）。
 
 <p align="center">
   <sub>Copyright © 2026 pIES Contributors · 让综合能源系统规划与经济测算透明、易用、可复现。</sub>
