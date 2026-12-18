@@ -120,6 +120,7 @@ export function deviceFromDraft(d: DraftDeviceDto | DraftContentDeviceDto): Devi
     name: d.name,
     ref: d.ref ?? d.name,
     display_name: d.display_name ?? d.name,
+    ...(d.category !== undefined ? { category: d.category } : {}),
     asset_origin: origin,
     kind: origin,
     ...(d.names !== undefined ? { names: d.names } : {}),

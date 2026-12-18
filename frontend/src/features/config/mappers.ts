@@ -10,6 +10,7 @@
 
 import type { CalcConfig, EngineeringSemantics } from '../../types'
 import type { ConfigEnvelopeDto, DeploymentDefaultsDto } from './contracts'
+import { resolveSchemaNode } from './parameterBindings'
 
 /** 后端配置信封 {calculation_config, revision} → 前端 CalcConfig。 */
 export function configFromServer(body: ConfigEnvelopeDto, projectId: number): CalcConfig {
@@ -37,6 +38,7 @@ export interface SchemaFieldSpec {
   required: boolean
   enumValues: string[] | null
   defaultValue: unknown
+  unit?: string
   engineeringSemantics?: EngineeringSemantics
 }
 
@@ -78,11 +80,23 @@ export function extractSchemaFields(
     Array.isArray(schema.required) ? schema.required.filter((x): x is string => typeof x === 'string') : [],
   )
   const fields: Array<SchemaFieldSpec | StructuredSchemaFieldSpec> = []
-  for (const [name, spec] of Object.entries(schema.properties)) {
-    if (!isSchemaObject(spec)) continue
+  for (const [name, rawSpec] of Object.entries(schema.properties)) {
+    const spec = resolveSchemaNode(schema, rawSpec)
+    if (!spec) continue
     const rawType = spec.type
-    if (rawType === 'object' || rawType === 'array' || Array.isArray(rawType)
-      || isSchemaObject(spec.properties) || spec.items !== undefined) {
+    if (
+      rawType === 'object' ||
+      rawType === 'array' ||
+      Array.isArray(rawType) ||
+      isSchemaObject(spec.properties) ||
+      spec.items !== undefined ||
+      isSchemaObject(spec.project_reference) ||
+      isSchemaObject(spec.factor_reference) ||
+      isSchemaObject(spec.data_reference) ||
+      Array.isArray(spec.oneOf) ||
+      Array.isArray(spec.anyOf) ||
+      Array.isArray(spec.allOf)
+    ) {
       fields.push({ name, type: 'json', guidance: collectSchemaGuidance(spec, name) })
       continue
     }
@@ -99,6 +113,7 @@ export function extractSchemaFields(
       required: requiredSet.has(name),
       enumValues,
       defaultValue: spec.default,
+      ...(typeof spec.unit === 'string' && spec.unit.trim() ? { unit: spec.unit.trim() } : {}),
       ...(spec.engineering_semantics ? { engineeringSemantics: spec.engineering_semantics as EngineeringSemantics } : {}),
     })
   }

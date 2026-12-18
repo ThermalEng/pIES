@@ -2,7 +2,26 @@ import assert from 'node:assert/strict'
 import {
   buildDefaultGeneratorParameters, collectSelectableColumns, deriveStaticOutputPreview,
   extractRecipeReferencedDatasetIds, findDescendantDatasetIds, readDataReferenceConstraint,
+  driverUnitDims, factorUnitCompatible, unitsCompatible,
 } from '../src/features/datasets/generatorDag.ts'
+
+assert.deepEqual(driverUnitDims('MW', 'integrate_step'), { energy: 1 })
+assert.deepEqual(driverUnitDims('m³/h', 'integrate_step'), { volume: 1 })
+assert.deepEqual(driverUnitDims('kW', 'sum_step'), { power: 1 })
+assert.equal(unitsCompatible('kgCO₂/kWh', ['tCO2/MWh']), true)
+assert.equal(unitsCompatible('%', ['1']), true)
+assert.equal(unitsCompatible('元/kWh', ['USD/MWh']), false)
+for (const [port, aggregation, factor, product, expected] of [
+  ['kW', 'integrate_step', 'kgCO2/kWh', 'tCO2', true],
+  ['m³/h', 'integrate_step', 'kgCO2/m³', 'kgCO2', true],
+  ['kWh', 'sum_step', 'm³/MWh', 'm³', true],
+  ['kWh', 'integrate_step', 'm³/MWh', 'm³', false],
+  ['kg/h', 'integrate_step', 'GJ/kg', 'MWh', true],
+  ['MW', 'integrate_step', 'CNY/MWh', 'USD', false],
+  ['MW', 'integrate_step', 'USD/MWh', 'USD', true],
+]) {
+  assert.equal(factorUnitCompatible(port, aggregation, factor, product), expected, [port, factor, product].join(' '))
+}
 
 const column = { name: 'load', unit: 'kW' }
 const source = { dataset_id: 1, column: 'load' }

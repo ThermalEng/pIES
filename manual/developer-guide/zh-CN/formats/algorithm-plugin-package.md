@@ -100,7 +100,7 @@ step,price
    - **`data_reference`**：用于 `evaluator` / `algorithm` 时复用 `{"dataset_id": <正整数>, "column": "<列名>"}` 结构，同样禁止引用 `data_raw`（省略 `allowed_modes` 时默认允许 `data_repeat` / `data_full` / `price_series`）。
 4. **运行期单位换算与动态参数序列物化**：
    - 平台准备 `/work/in/request.json` 时，自动将 `parameters` 中携带的单位、绑定数据集列单位、`parameters_schema` 中声明的 `unit` / `unit_compatible_with` / `product_unit_compatible_with` 以及 `indicators[].unit` 对应的线性换算系数统一写入 `unit_conversions`；
-   - 对 `evaluators[].parameters` 与 `options.algorithm` 中引用的动态数据集列（来自 `factor_reference` 或 `data_reference`），平台统一按项目全运营期步长物化为只读 `/work/in/series/parameters/<slot>.csv`（`step,value`），并在 `request.json` 的 `series_manifest.parameters` 中记录 `dataset_id`、`column`、`unit`、`path` 与绑定路径；
+   - 对 `evaluators[].parameters` 与 `options.algorithm` 中引用的动态数据集列（来自 `factor_reference` 或 `data_reference`），平台统一按项目全运营期步长物化为只读 `/work/in/series/parameters/<slot>.csv`（`step,value`），并在 `request.json` 的 `series_manifest.parameters` 中记录 `dataset_id`、`column`、`unit`、`path` 与绑定路径 `param_path`（各层路径段以 `.` 连接，数组元素用 0 起始下标如 `emission_bindings.0.factor`；若字段键名自身含 `.` 或 `\`，按 `\.` / `\\` 转义，例如顶层键 `"peak.rate"` 记为 `peak\.rate`，与嵌套键 `peak.rate` 明确区分）；
    - 评价器直接读取 `request.json` 中的 `time_axis.step_hours` 与 `unit_conversions`，无需再要求用户手工输入 `step_hours`。
 5. **双语自描述评价报告（`ies.evaluation-report@1.0.0`）**：
    - `title`、`summary`、`metrics[].label`、`charts[].{title, x_label, y_label}`、`charts[].series[].label`、`tables[].title`、`tables[].columns[].label` 及 `tables[].rows[][]` 文本单元格同时接受纯字符串与 `{"zh-CN"?: string, "en-US"?: string}` 本地化对象（权威 Schema 见 `contracts/schemas/evaluation-report-1.0.0.schema.json`）；前端结果页与后端 Excel 导出按当前/请求语言统一解析，单语缺失时回退至另一可用语言。

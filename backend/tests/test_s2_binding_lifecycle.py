@@ -27,6 +27,7 @@ from iesplan.computation import (
 )
 from iesplan.computation.contracts.outputs import validate_evaluation_report_doc
 from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
+from iesplan.core.schemas import load_diagnostic_messages
 from iesplan.storage import list_refs
 
 COLUMN = "electricity_demand"
@@ -175,6 +176,14 @@ def test_changed_column_blocks_precheck_and_submission(project):
     assert status == 400, body
     assert body["error"]["code"] == "TASK-REQ-007"
     assert body["error"]["params"]["reason"] == "dataset_column_missing"
+    catalog = load_diagnostic_messages()
+    missing = [
+        key for section, key in (
+            ("messages", diag["message_key"]),
+            ("fix_hints", diag["fix_hint_key"]),
+        ) if key not in catalog[section]
+    ]
+    assert not missing, missing
 
 
 @pytest.mark.parametrize("column", [COLUMN, "price"])

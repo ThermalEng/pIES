@@ -838,6 +838,10 @@
       "zh-CN": "模板 YAML 解析失败",
       "en-US": "Template YAML parse failed"
     },
+    "ies.diag.valid.config_binding_invalid": {
+      "zh-CN": "计算配置中引用的设备、端口、因子单位或数据集列失效或不兼容：{detail}",
+      "en-US": "Calculation config binding (device, port, factor unit, or dataset column) is invalid or incompatible: {detail}"
+    },
     "ies.diag.valid.config_not_saved": {
       "zh-CN": "计算配置未保存(无默认配置可用)",
       "en-US": "Calculation config not saved (no defaults available)."
@@ -1502,6 +1506,11 @@
       "zh-CN": "请检查模板 YAML 语法与模型结构后重新保存。",
       "en-US": "Check template YAML syntax and model structure before saving again.",
       "agent": "Validate the model YAML against device-model-1.0.0.schema.json."
+    },
+    "ies.fix.valid.config_fix_binding": {
+      "zh-CN": "前往计算配置页重新选择当前项目有效的画布设备/端口、兼容因子单位或非 data_raw 数据集列并保存配置",
+      "en-US": "Open Calculation Config, re-select valid project canvas devices/ports, compatible factor units, or non-data_raw dataset columns, and save the config.",
+      "agent": "Inspect draft devices via get_project and active datasets via list_project_datasets, update the invalid evaluator/algorithm parameter bindings, and call save_project_calculation_config."
     },
     "ies.fix.valid.config_save": {
       "zh-CN": "前往计算配置页保存当前配置",

@@ -618,6 +618,10 @@ def get_market_artifact_detail_case(
         dev_extra = {
             "device_summary": dict(dev_summary) if isinstance(dev_summary, Mapping) else None,
         }
+    elif kind == "evaluator" and isinstance(entry.get("indicators"), list):
+        dev_extra = {
+            "indicators": list(entry["indicators"]),
+        }
     return {
         "source": "market",
         "item": {
