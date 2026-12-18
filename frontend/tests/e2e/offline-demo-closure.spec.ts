@@ -156,13 +156,33 @@ for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900]]) {
       const box = (await pump.boundingBox())!
       return box.x + box.width
     }).toBeLessThanOrEqual(drawer.x)
-    // 等待平移动画完成并确认选中节点仍可接收指针事件。
+    // 等待视口动画完成并确认选中节点仍可接收指针事件。
     await pump.click({ trial: true })
     const moved = (await pump.boundingBox())!
     expect(moved.x).toBeGreaterThanOrEqual(bounds.x)
     expect(moved.x + moved.width).toBeLessThanOrEqual(drawer.x)
-    expect(moved.width).toBeCloseTo(initial.width, 1)
-    expect(moved.y).toBeCloseTo(initial.y, 1)
+    if (width === 1024) {
+      // 窄屏下整图适配会低于最小缩放，保留原比例，仅平移选中节点。
+      expect(moved.width).toBeCloseTo(initial.width, 1)
+      expect(moved.y).toBeCloseTo(initial.y, 1)
+    } else {
+      // ccfc4a53：仅平移会把左侧设备推到选框后，整图应等比缩小至可见区域。
+      expect(moved.width).toBeLessThan(initial.width)
+      expect(moved.width / moved.height).toBeCloseTo(initial.width / initial.height, 3)
+      const visibleNodes = await nodes.evaluateAll(items => items.map(item => {
+        const { left, top, right, bottom } = item.getBoundingClientRect()
+        return { left, top, right, bottom }
+      }))
+      expect(visibleNodes).toHaveLength(4)
+      for (const box of visibleNodes) {
+        expect(box.left).toBeGreaterThanOrEqual(bounds.x)
+        expect(box.right).toBeLessThanOrEqual(drawer.x)
+        expect(box.top).toBeGreaterThanOrEqual(bounds.y)
+        expect(box.bottom).toBeLessThanOrEqual(bounds.y + bounds.height)
+        expect(box.right).toBeGreaterThan(box.left)
+        expect(box.bottom).toBeGreaterThan(box.top)
+      }
+    }
     await editor.getByRole('button', { name: '关闭' }).click({ timeout: 5000 })
     await expect(editor).toBeHidden()
 

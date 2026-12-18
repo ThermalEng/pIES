@@ -27,6 +27,31 @@ const {
 const { I18nProvider } = await import('../src/i18n/index.ts')
 const { messagesEn } = await import('../src/i18n/messages_en.ts')
 const { messagesZh } = await import('../src/i18n/messages_zh.ts')
+const { resolveEvaluatorTabs } = await import('../src/features/results/chartMappers.ts')
+const { isLocalizedTextMap, resolveLocalizedText } = await import('../src/shared/localizedText.ts')
+
+const title = { 'zh-CN': '耗水量', 'en-US': 'Water use' }
+for (const text of [title, { zh_cn: '耗水量', en_us: 'Water use' }]) {
+  assert.equal(isLocalizedTextMap(text), true)
+  assert.equal(resolveLocalizedText(text, 'en'), 'Water use')
+  assert.equal(resolveLocalizedText(text, 'zh'), '耗水量')
+}
+assert.equal(resolveLocalizedText({ zh_cn: ' ', en_us: 'Demand' }, 'zh'), 'Demand')
+assert.equal(resolveLocalizedText(null, 'en', 'fallback'), 'fallback')
+for (const invalid of [{}, { zh_cn: ' ' }, { ...title, unit: 'm³' }, ['水']]) {
+  assert.equal(isLocalizedTextMap(invalid), false)
+}
+const localizedReports = [
+  { evaluator: 'example.water@1.0.0', title }, { evaluator: 'legacy', title: 'Legacy' }, { evaluator: 'untitled' },
+]
+const zhTabs = resolveEvaluatorTabs(localizedReports, 'zh')
+const enTabs = resolveEvaluatorTabs(localizedReports, 'en')
+assert.deepEqual(zhTabs.map(t => t.label), ['耗水量', 'Legacy', 'untitled'])
+assert.deepEqual(enTabs.map(t => t.label), ['Water use', 'Legacy', 'untitled'])
+assert.deepEqual(zhTabs.map(t => t.id), enTabs.map(t => t.id))
+for (const key of ['env_card', 'co2', 'emission_boundary', 'factor_version', 'reliability_card', 'rel_note']) {
+  for (const messages of [messagesZh, messagesEn]) assert.equal('ies.result.' + key in messages, false)
+}
 
 // 1. i18n keys exist in both zh & en for F4 config & results
 for (const key of [

@@ -1,7 +1,7 @@
-"""E5b 参考制品库与 1.5.0 版本收口测试。
+"""E5b 参考制品库与发布版本测试。
 
 覆盖：
-1. `iesplan.__version__ == "1.5.0"` 与 `pies_job_runner` `app.version == "1.5.0"`；
+1. 分别核对后端与 Job Runner 的发布版本；
 2. 4 个参考设备模型（chp / thermal_storage / absorption_chiller / wind_turbine）校验与多能互补装配真实求解；
 3. 4 个参考 Python 插件（seasonal_joint / highspy_ref / economic_dispatch / carbon_reliability）
    `pies_market._contracts.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
@@ -483,7 +483,7 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
 
 
 def test_release_versions_match_backend_and_runner() -> None:
-    assert iesplan.__version__ == "1.11.0"
+    assert iesplan.__version__ == "1.12.0"
     _ensure_repo_module_path("job_runner")
     from pies_job_runner.app import create_app as create_jr_app
 

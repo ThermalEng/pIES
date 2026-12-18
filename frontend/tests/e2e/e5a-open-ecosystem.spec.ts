@@ -563,7 +563,11 @@ test.describe('E5a open ecosystem product integration', () => {
             task: { id: 77, type: 'optimization', status: 'completed', business_outcome: 'normal_completion', calc_snapshot_id: 1 },
             evidence_status: 'partial',
             evidence: { id: 770, status: 'partial', object_id: 1, attempt_id: 1, created_at: '2026-11-28T00:01:00Z' },
-            metrics_summary: null,
+            metrics_summary: {
+              'env.co2': { id: 'env.co2', value: 18.4, unit: 'tCO2' },
+              'env.factor_version': { id: 'env.factor_version', value: 'obsolete-v0' },
+              'rel.samples': { id: 'rel.samples', value: 4 },
+            },
             solver_summary: null,
             financial_evaluation: null,
             financial_absence: 'evaluator_failed',
@@ -622,11 +626,20 @@ test.describe('E5a open ecosystem product integration', () => {
                 evaluator: 'acme.evaluator.reliability@1.0.0',
                 schema: 'ies.evaluation-report',
                 schema_version: '1.0.0',
-                title: 'Reliability Self-Describing Report',
-                summary: 'Supply reliability evaluation report',
-                metrics: [{ id: 'lpsp', label: 'LPSP', value: 0.0, unit: '%' }],
-                charts: [],
-                tables: [],
+                title: { 'zh-CN': '供能可靠性报告', 'en-US': 'Reliability Self-Describing Report' },
+                summary: { 'zh-CN': '供能可靠性分析', 'en-US': 'Supply reliability evaluation report' },
+                metrics: [{ id: 'lpsp', label: { 'zh-CN': '缺电概率', 'en-US': 'LPSP' }, value: 0.0, unit: '%' }],
+                charts: [{
+                  id: 'service', chart_type: 'bar',
+                  title: { 'zh-CN': '供能时长', 'en-US': 'Service hours' },
+                  x_label: 'Day', y_label: 'Hours', x_values: ['Mon', 'Tue'],
+                  series: [{ id: 's1', label: { 'zh-CN': '市电', 'en-US': 'Mains' }, values: [24, 24] }],
+                }],
+                tables: [{
+                  id: 'detail', title: { 'zh-CN': '站点明细', 'en-US': 'Site details' },
+                  columns: [{ id: 'site', label: { 'zh-CN': '站点名称', 'en-US': 'Site name' } }],
+                  rows: [[{ 'zh-CN': '北区', 'en-US': 'North' }]],
+                }],
               },
             ],
           },
@@ -649,7 +662,7 @@ test.describe('E5a open ecosystem product integration', () => {
     await page.goto(`/projects/${project.id}/results`)
     // 多评价器各自生成顶层动态页签, 不在概览页纵向堆叠报告正文
     const carbonTab = page.getByRole('tab', { name: 'Carbon Self-Describing Report' })
-    const reliabilityTab = page.getByRole('tab', { name: 'Reliability Self-Describing Report' })
+    const reliabilityTab = page.getByRole('tab', { name: '供能可靠性报告' })
     await expect(carbonTab).toBeVisible()
     await expect(reliabilityTab).toBeVisible()
     await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"]')).toHaveCount(0)
@@ -671,6 +684,16 @@ test.describe('E5a open ecosystem product integration', () => {
     // 切换到第二个评价器动态页签: 仅渲染第二个评价器报告
     await reliabilityTab.click()
     await expect(page).toHaveURL(/tab=eval%3Aacme\.evaluator\.reliability%401\.0\.0/)
+    const report = page.locator('[data-eval-report="acme.evaluator.reliability@1.0.0"]')
+    for (const text of ['供能可靠性分析', '缺电概率', '供能时长', '站点明细', '站点名称', '北区']) {
+      await expect(report).toContainText(text)
+    }
+    await page.getByRole('button', { name: /语言|Language/i }).click()
+    await expect(page.getByRole('tab', { name: 'Reliability Self-Describing Report' })).toHaveAttribute('aria-selected', 'true')
+    for (const text of ['LPSP', 'Service hours', 'Site details', 'Site name', 'North']) {
+      await expect(report).toContainText(text)
+    }
+    await expect(report).not.toContainText('北区')
     await expect(page.getByText('Supply reliability evaluation report')).toBeVisible()
     await expect(page.locator('[data-eval-report="acme.evaluator.reliability@1.0.0"]')).toBeVisible()
     await expect(page.locator('[data-eval-report="acme.evaluator.carbon@1.0.0"]')).toHaveCount(0)
@@ -682,6 +705,12 @@ test.describe('E5a open ecosystem product integration', () => {
       'true',
     )
     await expect(page.getByText('Supply reliability evaluation report')).toBeVisible()
+
+    await page.getByRole('button', { name: /语言|Language/i }).click()
+    await expect(reliabilityTab).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('tab', { name: '工程与曲线' }).click()
+    await expect(page.getByText(/所选任务无计算步曲线数据/)).toBeVisible()
+    await expect(page.getByText(/排放因子版本|可靠性指标$|obsolete-v0/)).toHaveCount(0)
 
     // 访问不存在的评价器页签时平滑回落至总览页，不展示残留报告正文
     await page.goto(`/projects/${project.id}/results?tab=eval:acme.evaluator.missing@1.0.0`)
