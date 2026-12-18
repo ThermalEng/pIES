@@ -16,10 +16,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import {
+  PluginIndicatorsPreview,
+  PluginParameterFields,
+  PluginParameterPresetsBar,
   calcConfigDraftFromBody,
   calcConfigFromYaml,
   calcConfigToYaml,
-  coerceSchemaFieldValue,
   emptyCalcConfigDraft,
   extractSchemaFields,
   getCalcConfig,
@@ -29,18 +31,20 @@ import {
 } from '../features/config'
 import type {
   CalcConfigFormDraft,
+  ProjectBindingContext,
   SchemaFieldSpec,
   StageCatalogDto,
   StageCatalogEntryDto,
   StructuredSchemaFieldSpec,
 } from '../features/config'
+import { listDatasetsWithMeta } from '../features/datasets'
+import { getModel } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
-import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
-import type { CalculationConfigBody } from '../types'
+import type { CalculationConfigBody, Dataset, DatasetVersion, Device } from '../types'
 
 export interface ConfigPageProps {
   projectId?: number
@@ -101,6 +105,10 @@ export default function ConfigPage(props: ConfigPageProps) {
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [stageCatalog, setStageCatalog] = useState<StageCatalogDto | null>(null)
   const [catalogError, setCatalogError] = useState<string | null>(null)
+  const [projectDevices, setProjectDevices] = useState<Device[]>([])
+  const [projectDatasets, setProjectDatasets] = useState<Dataset[]>([])
+  const [latestVersionByDs, setLatestVersionByDs] = useState<Record<number, DatasetVersion | undefined>>({})
+  const [bindingContextError, setBindingContextError] = useState<string | null>(null)
   const [selectedEvaluator, setSelectedEvaluator] = useState('')
   const focusYamlRef = useRef(false)
 
@@ -213,6 +221,23 @@ export default function ConfigPage(props: ConfigPageProps) {
       .catch((catErr) => {
         if (!cancelled) setCatalogError(errorMessage(catErr))
       })
+    Promise.all([getModel(projectIdNum), listDatasetsWithMeta(projectIdNum)])
+      .then(([modelRes, dsItems]) => {
+        if (cancelled) return
+        setProjectDevices(modelRes.model.devices)
+        const dsList: Dataset[] = []
+        const latestMap: Record<number, DatasetVersion | undefined> = {}
+        for (const item of dsItems) {
+          dsList.push(item.dataset)
+          if (item.latest_version) latestMap[item.dataset.id] = item.latest_version
+        }
+        setProjectDatasets(dsList)
+        setLatestVersionByDs(latestMap)
+        setBindingContextError(null)
+      })
+      .catch((ctxErr) => {
+        if (!cancelled) setBindingContextError(errorMessage(ctxErr))
+      })
     return () => {
       cancelled = true
     }
@@ -286,8 +311,8 @@ export default function ConfigPage(props: ConfigPageProps) {
         setNotice({
           kind: 'error',
           text: zh
-            ? `请先修正行内 JSON 参数错误后再切换视图：${inlineErrs[0]}`
-            : `Fix inline JSON parameter errors before switching views: ${inlineErrs[0]}`,
+            ? `请先修正参数输入错误后再切换视图：${inlineErrs[0]}`
+            : `Fix parameter input errors before switching views: ${inlineErrs[0]}`,
         })
         return
       }
@@ -351,8 +376,8 @@ export default function ConfigPage(props: ConfigPageProps) {
         setNotice({
           kind: 'error',
           text: zh
-            ? `请先修正行内 JSON 参数错误后再保存：${inlineErrs[0]}`
-            : `Fix inline JSON parameter errors before saving: ${inlineErrs[0]}`,
+            ? `请先修正参数输入错误后再保存：${inlineErrs[0]}`
+            : `Fix parameter input errors before saving: ${inlineErrs[0]}`,
         })
         return
       }
@@ -592,9 +617,22 @@ export default function ConfigPage(props: ConfigPageProps) {
                   </div>
                 </div>
               ) : null}
+              {bindingContextError ? (
+                <div className="ies-mt-2">
+                  <Alert
+                    variant="warning"
+                    title={pt('ies.config_eco.context_load_warn', { reason: bindingContextError })}
+                  />
+                </div>
+              ) : null}
               {stageCatalog ? (
                 <StageCatalogPanel
                   catalog={stageCatalog}
+                  projectContext={{
+                    devices: projectDevices,
+                    datasets: projectDatasets,
+                    latestVersionByDs,
+                  }}
                   platformSemantics={platformSemantics}
                   fieldErrors={fieldErrors}
                   generator={generator}
@@ -637,301 +675,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function getRawPropertySchema(schema: Record<string, unknown> | null, name: string): Record<string, unknown> | null {
-  if (!schema || !isPlainObject(schema.properties)) return null
-  const prop = schema.properties[name]
-  return isPlainObject(prop) ? prop : null
-}
-
-function placeholderFromSchema(rawPropSchema: Record<string, unknown> | null): string {
-  if (!rawPropSchema) return '{}'
-  if (rawPropSchema.default !== undefined) return JSON.stringify(rawPropSchema.default, null, 2)
-  if (rawPropSchema.type === 'array' || rawPropSchema.items !== undefined) return '[]'
-  if (isPlainObject(rawPropSchema.properties)) {
-    const sample: Record<string, unknown> = {}
-    for (const [key, child] of Object.entries(rawPropSchema.properties)) {
-      if (isPlainObject(child) && child.default !== undefined) {
-        sample[key] = child.default
-      }
-    }
-    if (Object.keys(sample).length > 0) return JSON.stringify(sample, null, 2)
-  }
-  return '{}'
-}
-
-function InlineJsonSchemaField({
-  idPrefix,
-  spec,
-  rawPropSchema,
-  value,
-  onChangeField,
-  onInlineError,
-  onOpenYaml,
-}: {
-  idPrefix: string
-  spec: StructuredSchemaFieldSpec
-  rawPropSchema: Record<string, unknown> | null
-  value: unknown
-  onChangeField: (spec: StructuredSchemaFieldSpec, nextVal: unknown) => void
-  onInlineError: (fieldKey: string, error: string | null) => void
-  onOpenYaml: () => void
-}) {
-  const { t, locale } = useI18n()
-  const fieldKey = `${idPrefix}-${spec.name}`
-  const editorId = `${fieldKey}-json`
-  const externalSerialized = value === undefined ? '' : JSON.stringify(value, null, 2)
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState(externalSerialized)
-  const [parseError, setParseError] = useState<string | null>(null)
-  const lastExternalRef = useRef(externalSerialized)
-
-  useEffect(() => {
-    if (externalSerialized !== lastExternalRef.current) {
-      lastExternalRef.current = externalSerialized
-      setDraft(externalSerialized)
-      setParseError(null)
-      onInlineError(fieldKey, null)
-    }
-  }, [externalSerialized, fieldKey, onInlineError])
-
-  useEffect(() => () => onInlineError(fieldKey, null), [fieldKey, onInlineError])
-
-  useEffect(() => {
-    if (open) {
-      document.getElementById(editorId)?.focus()
-    }
-  }, [open, editorId])
-
-  const rootGuide = spec.guidance.find((g) => g.path === spec.name)
-  const subGuides = spec.guidance.filter((g) => g.path !== spec.name)
-  const rootLabel = rootGuide ? engineeringText(rootGuide.semantics.label, locale) : undefined
-  const ariaLabel = rootLabel ? `${spec.name} (${rootLabel}) JSON` : `${spec.name} JSON`
-  const placeholder = placeholderFromSchema(rawPropSchema)
-
-  const handleDraftChange = (nextText: string) => {
-    setDraft(nextText)
-    const trimmed = nextText.trim()
-    if (!trimmed) {
-      lastExternalRef.current = ''
-      setParseError(null)
-      onInlineError(fieldKey, null)
-      onChangeField(spec, undefined)
-      return
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(trimmed) as unknown
-    } catch {
-      const msg = pt('ies.config.invalid_json')
-      setParseError(msg)
-      onInlineError(fieldKey, `${spec.name}: ${msg}`)
-      return
-    }
-    if (rawPropSchema?.type === 'object' && !isPlainObject(parsed)) {
-      const msg = t('ies.config.invalid_json_object')
-      setParseError(msg)
-      onInlineError(fieldKey, `${spec.name}: ${msg}`)
-      return
-    }
-    if (rawPropSchema?.type === 'array' && !Array.isArray(parsed)) {
-      const msg = t('ies.config.invalid_json_array')
-      setParseError(msg)
-      onInlineError(fieldKey, `${spec.name}: ${msg}`)
-      return
-    }
-    lastExternalRef.current = JSON.stringify(parsed, null, 2)
-    setParseError(null)
-    onInlineError(fieldKey, null)
-    onChangeField(spec, parsed)
-  }
-
-  return (
-    <div className="ies-json-field-inline">
-      <div className="ies-json-field-inline__head">
-        {rootGuide ? (
-          <EngineeringHelp name={spec.name} semantics={rootGuide.semantics}>
-            <code className="ies-mono">{spec.name}</code>
-            {rootLabel ? ` · ${rootLabel}` : ''}
-          </EngineeringHelp>
-        ) : (
-          <code className="ies-mono">{spec.name}</code>
-        )}
-        <a
-          href="#calc-yaml"
-          className="ies-inline-link"
-          aria-expanded={open}
-          aria-controls={open ? editorId : undefined}
-          onClick={(e) => {
-            e.preventDefault()
-            setOpen((prev) => {
-              const next = !prev
-              if (next && !parseError) setDraft(externalSerialized)
-              return next
-            })
-          }}
-        >
-          {open
-            ? (locale === 'zh' ? '收起 JSON 编辑' : 'Hide JSON editor')
-            : (locale === 'zh' ? '在 JSON 中编辑' : 'Edit in JSON')}
-        </a>
-      </div>
-      {subGuides.map(({ path, semantics }) => {
-        const textLabel = engineeringText(semantics.label, locale)
-        return (
-          <div className="ies-flex ies-text-note" key={path}>
-            <EngineeringHelp name={path} semantics={semantics}>
-              <code className="ies-mono">{path}</code>
-              {textLabel ? ` · ${textLabel}` : ''}
-            </EngineeringHelp>
-          </div>
-        )
-      })}
-      {open ? (
-        <div className="ies-json-field-inline__editor">
-          <Textarea
-            id={editorId}
-            className="ies-code-textarea"
-            aria-label={ariaLabel}
-            value={draft}
-            onChange={(e) => handleDraftChange(e.target.value)}
-            rows={Math.min(10, Math.max(3, draft ? draft.split('\n').length + 1 : 3))}
-            placeholder={placeholder}
-            invalid={!!parseError}
-          />
-          <div className="ies-json-field-inline__footer">
-            <span className="ies-form-message">
-              {locale === 'zh'
-                ? '编辑内容实时同步至完整 YAML 配置；清空可恢复默认。'
-                : 'Changes sync live to full YAML config; clear to restore default.'}
-            </span>
-            <a
-              href="#calc-yaml"
-              className="ies-inline-link"
-              onClick={(e) => {
-                e.preventDefault()
-                onOpenYaml()
-              }}
-            >
-              {locale === 'zh' ? '在 YAML 文档中查看' : 'View in YAML document'}
-            </a>
-          </div>
-        </div>
-      ) : null}
-      {parseError ? (
-        <p className="ies-form-message ies-form-message--error" role="alert">
-          {parseError}
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
-function SlotSchemaFields({
-  idPrefix,
-  schema,
-  values,
-  onChangeField,
-  onInlineJsonError,
-  onOpenYaml,
-}: {
-  idPrefix: string
-  schema: Record<string, unknown> | null
-  values: Record<string, unknown>
-  onChangeField: (spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => void
-  onInlineJsonError: (fieldKey: string, error: string | null) => void
-  onOpenYaml: () => void
-}) {
-  const { locale } = useI18n()
-  const fields = extractSchemaFields(schema)
-  if (fields.length === 0) return null
-  const isCompactSingle = fields.length <= 2 && fields.every((f) => f.type !== 'json')
-  return (
-    <div className={isCompactSingle ? 'ies-form-grid--bounded' : 'ies-form-grid'}>
-      {fields.map((spec) => {
-        if (spec.type === 'json') {
-          return (
-            <InlineJsonSchemaField
-              key={spec.name}
-              idPrefix={idPrefix}
-              spec={spec}
-              rawPropSchema={getRawPropertySchema(schema, spec.name)}
-              value={values[spec.name]}
-              onChangeField={onChangeField}
-              onInlineError={onInlineJsonError}
-              onOpenYaml={onOpenYaml}
-            />
-          )
-        }
-        const current = values[spec.name]
-        const inputId = `${idPrefix}-${spec.name}`
-        const title = engineeringText(spec.engineeringSemantics?.label, locale) ?? spec.title
-        const plainHint = spec.engineeringSemantics ? undefined : (spec.description || undefined)
-        if (spec.type === 'boolean') {
-          const checked = typeof current === 'boolean' ? current : Boolean(spec.defaultValue)
-          return (
-            <FormField key={spec.name} label={title} htmlFor={inputId} hint={plainHint} semantics={spec.engineeringSemantics}>
-              <Checkbox
-                id={inputId}
-                checked={checked}
-                onChange={(e) => onChangeField(spec, e.target.checked)}
-                label={title}
-              />
-            </FormField>
-          )
-        }
-        const textVal = current !== undefined && current !== null
-          ? String(current)
-          : spec.defaultValue !== undefined && spec.defaultValue !== null
-            ? String(spec.defaultValue)
-            : ''
-        if (spec.enumValues) {
-          return (
-            <FormField
-              key={spec.name}
-              label={title}
-              htmlFor={inputId}
-              required={spec.required}
-              hint={plainHint}
-              semantics={spec.engineeringSemantics}
-              activeOption={textVal}
-            >
-              <Select
-                id={inputId}
-                value={textVal}
-                onChange={(e) => onChangeField(spec, coerceSchemaFieldValue(spec, e.target.value))}
-              >
-                <option value="">—</option>
-                {spec.enumValues.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </Select>
-            </FormField>
-          )
-        }
-        return (
-          <FormField
-            key={spec.name}
-            label={title}
-            htmlFor={inputId}
-            required={spec.required}
-            hint={plainHint}
-            semantics={spec.engineeringSemantics}
-          >
-            <Input
-              id={inputId}
-              value={textVal}
-              inputMode={spec.type === 'number' || spec.type === 'integer' ? 'decimal' : undefined}
-              onChange={(e) => onChangeField(spec, coerceSchemaFieldValue(spec, e.target.value))}
-            />
-          </FormField>
-        )
-      })}
-    </div>
-  )
-}
-
 function StageCatalogPanel(props: {
   catalog: StageCatalogDto
+  projectContext: ProjectBindingContext
   platformSemantics: ReturnType<typeof usePlatformSemantics>['domains']
   fieldErrors: Record<string, string>
   generator: string
@@ -958,6 +704,7 @@ function StageCatalogPanel(props: {
   }
   const {
     catalog,
+    projectContext,
     platformSemantics,
     fieldErrors,
     generator,
@@ -995,7 +742,26 @@ function StageCatalogPanel(props: {
     onChangeOptions(nextOptions)
   }
 
+  const replaceSlotOptions = (
+    slot: 'generator' | 'solver' | 'algorithm',
+    nextSlotObj: Record<string, unknown>,
+  ) => {
+    onChangeOptions({ ...options, [slot]: nextSlotObj })
+  }
+
+  const handleReplaceEvaluatorParams = (
+    idx: number,
+    nextParams: Record<string, unknown>,
+  ) => {
+    const next = parsedEvaluators.map((item, i) =>
+      i === idx ? { ...item, parameters: nextParams } : item,
+    )
+    onChangeEvaluators(next)
+  }
+
   const entryFor = (list: StageCatalogEntryDto[], ref: string) => list.find((e) => e.ref === ref) ?? null
+  const previewEvalRef = selectedEvaluator || catalog.evaluators[0]?.ref || ''
+  const previewEvalSpec = previewEvalRef ? entryFor(catalog.evaluators, previewEvalRef) : null
   const activeSlots: Array<{ slot: 'generator' | 'solver' | 'algorithm'; entry: StageCatalogEntryDto }> = []
   const genEntry = generator ? entryFor(catalog.generators, generator) : null
   const solEntry = solver ? entryFor(catalog.solvers, solver) : null
@@ -1105,16 +871,28 @@ function StageCatalogPanel(props: {
       </div>
 
       {activeSlots.map(({ slot, entry }) => {
-        if (extractSchemaFields(entry.parameters_schema).length === 0) return null
+        const hasFields = extractSchemaFields(entry.parameters_schema).length > 0
+        const hasPresets = slot === 'algorithm' && Boolean(entry.parameter_presets?.length)
+        if (!hasFields && !hasPresets) return null
         return (
           <div key={slot} className="ies-subblock--tight">
             <h3 className="ies-section-subtitle">
               {pt('ies.config_eco.slot_params', { slot, ref: entry.ref })}
             </h3>
-            <SlotSchemaFields
+            {slot === 'algorithm' ? (
+              <PluginParameterPresetsBar
+                idPrefix={`calc-slot-${slot}`}
+                presets={entry.parameter_presets}
+                currentValues={parsedOptions[slot] ?? {}}
+                onApplyValues={(nextVals) => replaceSlotOptions(slot, nextVals)}
+              />
+            ) : null}
+            <PluginParameterFields
               idPrefix={`calc-slot-${slot}`}
               schema={entry.parameters_schema}
               values={parsedOptions[slot] ?? {}}
+              projectContext={slot === 'algorithm' ? projectContext : undefined}
+              factorPresets={slot === 'algorithm' ? entry.factor_presets : undefined}
               onChangeField={(spec, val) => updateSlotOption(slot, spec, val)}
               onInlineJsonError={onInlineJsonError}
               onOpenYaml={onOpenYaml}
@@ -1150,6 +928,9 @@ function StageCatalogPanel(props: {
               {pt('ies.config_eco.add_evaluator')}
             </Button>
           </div>
+          {previewEvalSpec?.indicators && previewEvalSpec.indicators.length > 0 ? (
+            <PluginIndicatorsPreview indicators={previewEvalSpec.indicators} compact />
+          ) : null}
           {fieldErrors.evaluators ? (
             <div className="ies-mt-2">
               <Alert variant="error">{fieldErrors.evaluators}</Alert>
@@ -1176,14 +957,25 @@ function StageCatalogPanel(props: {
                     </div>
                     {evSpec ? (
                       <div className="ies-mt-2">
-                        <SlotSchemaFields
+                        <PluginIndicatorsPreview indicators={evSpec.indicators} />
+                        <PluginParameterPresetsBar
                           idPrefix={`calc-eval-${idx}`}
-                          schema={evSpec.parameters_schema}
-                          values={evRow.parameters ?? {}}
-                          onChangeField={(spec, val) => handleUpdateEvaluatorParam(idx, spec, val)}
-                          onInlineJsonError={onInlineJsonError}
-                          onOpenYaml={onOpenYaml}
+                          presets={evSpec.parameter_presets}
+                          currentValues={evRow.parameters ?? {}}
+                          onApplyValues={(nextVals) => handleReplaceEvaluatorParams(idx, nextVals)}
                         />
+                        <div className="ies-mt-2">
+                          <PluginParameterFields
+                            idPrefix={`calc-eval-${idx}`}
+                            schema={evSpec.parameters_schema}
+                            values={evRow.parameters ?? {}}
+                            projectContext={projectContext}
+                            factorPresets={evSpec.factor_presets}
+                            onChangeField={(spec, val) => handleUpdateEvaluatorParam(idx, spec, val)}
+                            onInlineJsonError={onInlineJsonError}
+                            onOpenYaml={onOpenYaml}
+                          />
+                        </div>
                       </div>
                     ) : null}
                   </div>

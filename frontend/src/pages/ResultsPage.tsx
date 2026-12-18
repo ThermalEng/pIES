@@ -595,8 +595,8 @@ export default function ResultsPage() {
   )
 
   const evaluatorTabs = useMemo(
-    () => resolveEvaluatorTabs(evaluationReports),
-    [evaluationReports],
+    () => resolveEvaluatorTabs(evaluationReports, locale),
+    [evaluationReports, locale],
   )
 
   const evaluatorTabByRef = useMemo(() => {

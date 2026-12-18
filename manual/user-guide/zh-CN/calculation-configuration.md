@@ -53,9 +53,12 @@
 计算配置页顶部提供**表单编辑**与**完整 YAML 文档**双视图切换（与规划配置页保持一致，YAML 1.2 原生兼容直接粘贴 JSON，避免在表单下方重复展示高级参数文本框）：
 
 - **表单编辑**：上半区配置基础计算参数（`mode`、`precision`、`time_limit_seconds`、`seed` 与 `outputs` 勾选）；下半区自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
-  - **分步模式（求解包生成器 `generator` + 求解器 `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方按其声明的 `parameters_schema` 显示标量表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
-  - **对象与数组参数**：点击“在 JSON 中编辑”即可就地展开双向同步的行内编辑器，也可点击“在 YAML 文档中查看”切换至完整 YAML 视图；对带细虚线下划线标注的参数路径或字段标签，悬停或聚焦即可查看双层工程说明。
-  - **并联评价器（`evaluators[]`）**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.2.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`。
+  - **分步模式（求解包生成器 `generator` + 求解器 `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方按其声明的 `parameters_schema` 渲染标量输入（带 `unit` 物理单位标注）与结构化绑定表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
+  - **对象与数组参数**：对未声明绑定标注的通用对象/数组参数，点击“在 JSON 中编辑”即可就地展开双向同步的行内编辑器，也可点击“在 YAML 文档中查看”切换至完整 YAML 视图；对带细虚线下划线标注的参数路径或字段标签，悬停或聚焦即可查看双层工程说明。
+  - **并联评价器（`evaluators[]`）与通用 Schema 驱动绑定**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.2.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`：
+    - **运行前指标透明预览**：若评价器声明了静态 `indicators[]`，选定或添加评价器后页面直接展示其将产出的指标名称与物理单位（只读展示，不设逐指标开关或阈值）。
+    - **参数预设与参考因子预设（Copy-on-Pick 值拷贝）**：若插件声明了 `parameter_presets[]` 或 `factor_presets[]`，可一键将预设值直接拷贝到当前项目配置；配置中仅保存具体数值与单位，不保留指向插件预设的运行期引用，插件后续升级不会改变已保存项目配置。
+    - **画布实体、端口与动态因子绑定**：若插件在 `parameters_schema` 中声明了 `project_reference`、`factor_reference` 或 `data_reference`（`evaluator` / `algorithm` 通用），表单自动按约束筛选当前项目画布中的设备/端口，并支持在**常数值**与**动态项目数据集列**（支持 `data_repeat` / `data_full` / `price_series`，严禁引用 `data_raw`）间切换，按端口与目标乘积量纲自动过滤兼容列；仍被引用的数据集受删除保护（`409 DATA-DAG-002`），并在项目克隆与离线包导出/导入时自动闭环重映射。
 - **完整 YAML 文档**：用于直接编辑完整 12 字段计算配置（包括自定义 `outputs`、未列于目录的插件精确引用或原始 `options`），双向同步回表单并支持直接保存。
 
 ### `1.10.0` 官方基础插件与可替换示例插件
@@ -74,7 +77,7 @@
 
 - `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
 - `ies.algorithm.economic_dispatch`（`algorithm`）：带 `iterations.jsonl` 收敛记录的一体化经济调度参考算法；
-- `ies.evaluator.carbon_reliability` / `ies.evaluator.sample_carbon`（`evaluator`）：输出自描述碳排放与供能可靠性指标、图表及明细表的评价插件。
+- `ies.evaluator.carbon_reliability@1.1.0` / `ies.evaluator.sample_carbon@1.1.0`（`evaluator`）：声明输出指标目录与参考因子预设，支持按端口绑定常数或逐时动态排放因子并输出双语自描述评价报告（`ies.evaluation-report@1.0.0`）。
 
 | 字段 | 填写说明 |
 |---|---|

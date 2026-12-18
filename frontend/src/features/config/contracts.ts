@@ -13,6 +13,7 @@
  */
 
 import type { CalculationConfigBody } from '../../types'
+import type { LocalizedTextValue } from '../../shared/localizedText'
 
 /** 计算配置信封(读写共用; revision 为自有链乐观锁, 首次保存为 null 仅见于请求)。 */
 export interface ConfigEnvelopeDto {
@@ -23,6 +24,32 @@ export interface ConfigEnvelopeDto {
 /** 统一部署公开初值(与后端 /deployment/defaults 同形)。 */
 export interface DeploymentDefaultsDto {
   calculation_defaults: { time_limit_seconds: number }
+}
+
+/** 评价器静态声明输出指标（只读透明展示，ADR-0022 G4 选项 A）。 */
+export interface PluginIndicatorDto {
+  id: string
+  label: LocalizedTextValue
+  unit: string
+  description?: LocalizedTextValue
+}
+
+/** 插件内建静态参考因子预设（Copy-on-Pick 值拷贝，ADR-0022 G2）。 */
+export interface PluginFactorPresetDto {
+  id: string
+  label: LocalizedTextValue
+  carrier?: string
+  value: number
+  unit: string
+  basis?: LocalizedTextValue
+}
+
+/** 插件内建静态参数预设（Copy-on-Pick 值拷贝，ADR-0022 G2）。 */
+export interface PluginParameterPresetDto {
+  id: string
+  label: LocalizedTextValue
+  description?: LocalizedTextValue
+  values: Record<string, unknown>
 }
 
 /** 阶段插件目录条目(GET /api/ecosystem/stage-catalog)。 */
@@ -36,6 +63,9 @@ export interface StageCatalogEntryDto {
   produces: string[]
   parameters_schema: Record<string, unknown> | null
   output_contract?: Record<string, unknown> | null
+  indicators?: PluginIndicatorDto[]
+  factor_presets?: PluginFactorPresetDto[]
+  parameter_presets?: PluginParameterPresetDto[]
   source: 'ecosystem'
 }
 

@@ -9,7 +9,7 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 - `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
 - `2.0.0`: First general public release (compatibility and migration policy established prior to release).
 
-## Delivered Baseline Through `1.11.0`
+## Delivered Baseline Through `1.12.0`
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -32,20 +32,10 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Self-contained device prototype contract, Copy-on-Drop nodes & tiered device library management (1.9.0 / ADR-0020)
   → Data generators, project-baseline operating horizon promotion & dataset DAG topological generation (1.10.0 / ADR-0021)
   → Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (1.11.0 / S1–S3)
+  → Evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (1.12.0 / ADR-0022)
 ```
 
-*(See the [Changelog](README.md) for releases from `0.2.0` through `1.11.0`.)*
-
-## `1.12.0` — Evaluator Indicators, Built-in Reference Factor Presets & Calculation-Config Entity/Factor Bindings (`ADR-0022` / `S1–S4`)
-
-Keep device models, modeling canvas, finance configs, planning configs, and data generators untouched while closing the structured domain-factor configuration and pre-run transparency loop on evaluators and `CalculationConfig`:
-
-- **`S1` (Constitution & Single-Source Public Contracts)**: Archive `ADR-0022`, update the Architecture Constitution to `1.29.0`, add `kgCO2` to the single-source public unit vocabulary, extend the `1.0.0` `plugin`, `evaluation-report` (bilingual localized text), and `market-index` (evaluator `indicators` summary) schemas, and sync bilingual developer guides;
-- **`S2` (Backend Validation, Materialization & Lifecycle Closure)**: Implement `project_reference` / `factor_reference` / `data_reference` cross-entity and product-dimension validation, save/precheck/submission gates, dataset deletion protection (`409 DATA-DAG-002`), clone/package dataset closure & `dataset_id` remapping, runtime `unit_conversions` injection & `/work/in/series/parameters/*.csv` materialization, and bilingual report validation & Excel export;
-- **`S3` (Official Carbon Evaluators `1.1.0`, Market & MCP)**: Upgrade `ies.evaluator.carbon_reliability@1.1.0` and `ies.evaluator.sample_carbon@1.1.0` (declaring `indicators`, `factor_presets`, `emission_bindings[]`, reading `time_axis.step_hours` directly, and emitting bilingual reports), and update `pIES-Market` index/site/gateway, MCP endpoints, and the official Skill;
-- **`S4` (Frontend Workbench, Bilingual Results & `0.x` Cleanup)**: Deliver evaluator indicator badges, Copy-on-Pick preset pickers, and structured device/port + constant/dataset-column factor tables in Calculation Config, display indicators & presets in Customization Center, render localized evaluation reports while removing dead `0.x` `env.co2` / `rel.*` cards, sync bilingual user guides, and pass Docker Playwright E2E acceptance.
-
-**Exit Criteria**: Slices `S1–S4` pass Docker verification and Codex review; official carbon evaluators pass full real-browser E2E acceptance for both constant and dynamic-series factor bindings with consistent bilingual rendering.
+*(See the [Changelog](README.md) for releases from `0.2.0` through `1.12.0`.)*
 
 ## `2.0.0`
 
