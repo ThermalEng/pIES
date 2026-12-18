@@ -224,6 +224,7 @@ UNITS: dict[str, UnitSpec] = {
     # 质量(基准 kg,01 §2.2)
     "kg": _spec("kg", "ies.unit.kg", CATEGORY_MASS, "千克", "kg", 1.0),
     "t": _spec("t", "ies.unit.t", CATEGORY_MASS, "吨", "t", 1e3),
+    "kgCO2": _spec("kgCO2", "ies.unit.kgco2", CATEGORY_MASS, "千克二氧化碳", "kgCO2", 1.0),
     "tCO2": _spec("tCO2", "ies.unit.tco2", CATEGORY_MASS, "吨二氧化碳", "tCO2", 1e3),
     # 体积(基准 m³,01 §2.2)
     "m³": _spec("m³", "ies.unit.m3", CATEGORY_VOLUME, "立方米", "m³", 1.0),
