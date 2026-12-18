@@ -1,17 +1,17 @@
 <div align="center">
   <img src="frontend/src/assets/brand/logo-lockup.svg" alt="pIES Logo" width="210" />
 
-  <h1>pIES — Open-Source Integrated Energy System Planning &amp; Financial Workbench</h1>
+  <h1>pIES — Next-Gen General IES Computing Platform</h1>
 
   <p>
-    <strong>Visual Modeling · 8,760-Hour Lifecycle Optimization &amp; Finance · Direct AI Connection, Report Ready in 4 Hours</strong><br />
+    <strong>Visual Modeling · Lifecycle Optimization · Direct AI-Assisted Reporting</strong><br />
     <em>Free &amp; Open Source · Zero Coding Required · Local Execution · One-Command Startup</em>
   </p>
 
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-0e5cad.svg?style=flat-square" alt="License: MPL-2.0" /></a>
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20One--Click-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
-    <img src="https://img.shields.io/badge/AI%20Ready-4--Hour%20Report-165dcc?style=flat-square" alt="AI Direct Connect - 4-Hour Report" />
+    <img src="https://img.shields.io/badge/AI%20Assistant-Direct%20Reporting-165dcc?style=flat-square" alt="AI Assistant Direct Reporting" />
     <a href="#-community-ecosystem"><img src="https://img.shields.io/badge/Community-Latest%20Devices%20%26%20Compute%20Models-1b7a34?style=flat-square" alt="Community: Latest Devices & Compute Models" /></a>
     <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Version v2.0.0" /></a>
   </p>
@@ -36,8 +36,8 @@
 
 Built for frontline energy, HVAC, electrical, and consulting engineers, pIES brings multi-energy modeling, long-horizon optimization, and lifecycle financial analysis into one local browser workbench:
 
-- **Free**: Open-source under MPL-2.0 with zero commercial license fees; models, data, and computation stay locally under your control.
-- **Easy to Use**: Zero-code visual modeling with a built-in industrial solver and full tax-finance engine; connect your AI assistant to go from raw data to a feasibility report in 4 hours.
+- **Free**: Open-source under MPL-2.0 with zero commercial license fees; core models, datasets, and solver runs stay inside local containers, with explicit scoped-token boundaries when connecting external AI assistants.
+- **Easy to Use**: Zero-code visual modeling with a built-in industrial solver and full tax-finance engine; connect your AI assistant to clean raw spreadsheets, run multi-scenario studies, and draft reports directly from sealed results.
 - **Flexible**: Equipment models, regional tax/finance presets, data generators, and solvers are completely modular—combine or customize any component without black-box lock-in.
 
 <table>
@@ -53,8 +53,8 @@ Built for frontline energy, HVAC, electrical, and consulting engineers, pIES bri
       <td align="left">Wire PV, battery storage, heat pumps, gas boilers, electric chillers, utility grids, and loads directly on the canvas; configure CAPEX, O&amp;M, and energy tariffs in the side inspector with automatic unit and energy-balance checks.</td>
     </tr>
     <tr>
-      <td align="left"><strong>8,760-Hour Lifecycle Optimization</strong></td>
-      <td align="left">Built-in industrial HiGHS solver co-optimizes hourly dispatch and equipment capacities across 10–25 operation years, returning a proven global optimal sizing mix.</td>
+      <td align="left"><strong>Multi-Year Lifecycle Optimization</strong></td>
+      <td align="left">Built-in industrial HiGHS solver co-optimizes continuous hourly or half-hourly dispatch and equipment capacities across 10–25 operation years, with configurable optimality tolerances and auditable Gap certificates.</td>
     </tr>
     <tr>
       <td align="left"><strong>Full Tax &amp; Difference Evaluation</strong></td>
@@ -111,9 +111,9 @@ Every screenshot below comes from a live run of our **10-year industrial campus 
 
 ---
 
-## 🤖 Direct AI Connection: Report Ready in 4 Hours
+## 🤖 Direct AI Assistant: From Raw Data to Report
 
-pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)), exposing 59 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting end-to-end in 4 hours.
+pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)), exposing 59 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting grounded directly in sealed solver outputs.
 
 ### How to Connect Your AI Assistant
 
