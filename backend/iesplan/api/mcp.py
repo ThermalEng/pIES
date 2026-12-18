@@ -3923,16 +3923,34 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
             else "Choose the stage kind (`data_generator`, `generator`, `solver`, `evaluator`, "
             "or `algorithm`) and read its matching stage contract via `list_public_contracts`.\n"
         )
-        evaluator_binding_note = (
-            "   - Evaluators/algorithms may declare static `indicators` (`evaluator` only), "
-            "`factor_presets`, `parameter_presets`, and `parameters_schema` annotations "
-            "(`unit`, `project_reference`, `factor_reference`, `data_reference`), consume "
-            "`time_axis.step_hours`, `unit_conversions`, and `series_manifest.parameters` "
-            "from `request.json`, and emit bilingual `{\"zh-CN\": ..., \"en-US\": ...}` "
-            "labels in `ies.evaluation-report@1.0.0`.\n"
-            if pkind in (None, "evaluator", "algorithm")
-            else ""
-        )
+        if pkind == "evaluator":
+            evaluator_binding_note = (
+                "   - Evaluators may declare static `indicators`, `factor_presets`, "
+                "`parameter_presets`, and `parameters_schema` annotations (`unit`, "
+                "`project_reference`, `factor_reference`, `data_reference`), consume "
+                "`time_axis.step_hours`, `unit_conversions`, and `series_manifest.parameters` "
+                "from `request.json`, and emit bilingual `{\"zh-CN\": ..., \"en-US\": ...}` "
+                "labels when producing `ies.evaluation-report@1.0.0`.\n"
+            )
+        elif pkind == "algorithm":
+            evaluator_binding_note = (
+                "   - Unified algorithms may declare `factor_presets`, `parameter_presets`, "
+                "and `parameters_schema` annotations (`unit`, `project_reference`, "
+                "`factor_reference`, `data_reference`), and consume `time_axis.step_hours`, "
+                "`unit_conversions`, and `series_manifest.parameters` from `request.json`.\n"
+            )
+        elif pkind is None:
+            evaluator_binding_note = (
+                "   - Evaluators and algorithms may declare `factor_presets`, `parameter_presets`, "
+                "and `parameters_schema` annotations (`unit`, `project_reference`, "
+                "`factor_reference`, `data_reference`), and consume `time_axis.step_hours`, "
+                "`unit_conversions`, and `series_manifest.parameters` from `request.json`. "
+                "Evaluators may also declare static `indicators` and emit bilingual "
+                "`{\"zh-CN\": ..., \"en-US\": ...}` labels when producing "
+                "`ies.evaluation-report@1.0.0`.\n"
+            )
+        else:
+            evaluator_binding_note = ""
         return {
             "description": "Contract-first authoring workflow for a zero-SDK pIES algorithm plugin.",
             "messages": [
