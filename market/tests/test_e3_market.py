@@ -234,7 +234,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     for rel_remove in missing_targets:
         broken = _copy_market(tmp_path / f"broken_{Path(rel_remove).name}")
-        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1" / rel_remove
+        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0" / rel_remove
         if target.is_dir():
             shutil.rmtree(target)
         else:
@@ -246,7 +246,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
 def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> None:
     mkt = _copy_market(tmp_path / "no_exec_market")
     sentinel = tmp_path / "executed.flag"
-    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin/evaluate.py"
+    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0/plugin/evaluate.py"
     eval_py.write_text(
         (
             "from pathlib import Path\n"
@@ -428,7 +428,7 @@ def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     for other in (mkt / "artifacts/ies").iterdir():
         if other.name != "ies.evaluator.sample_carbon":
             shutil.rmtree(other)
-    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin"
+    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0/plugin"
     (plugin_dir / "requirements.txt").write_text("jsonschema>=4.0\n", encoding="utf-8")
     plugin_yaml = plugin_dir / "plugin.yaml"
     manifest = load_strict_yaml(plugin_yaml, label=plugin_yaml.name)
@@ -612,7 +612,7 @@ def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
-    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1/plugin"
+    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0/plugin"
     (plugin_dir / "evaluate.py").write_text(
         "import time\ntime.sleep(10)\n",
         encoding="utf-8",
@@ -905,7 +905,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     )
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
-    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin/plugin.yaml"
+    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin/plugin.yaml"
     eval_in = tmp_path / "eval_unbound_in"
     eval_in.mkdir()
     (eval_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -1017,8 +1017,8 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.0.1"
-    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.0.1"
+    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0"
+    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.1.0"
     shutil.copytree(src_eval, acme_art)
     (acme_art / "meta.yaml").write_text(
         (acme_art / "meta.yaml")

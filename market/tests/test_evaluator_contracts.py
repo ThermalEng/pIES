@@ -1,12 +1,14 @@
 """Public manifest and index contracts for evaluator metadata and parameter bindings."""
 
+import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from pies_market import build_market_index
-from pies_market._contracts import load_contract_schema, load_plugin_manifest
+from pies_market._contracts import MarketError, load_contract_schema, load_plugin_manifest
 
 MARKET_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = Draft202012Validator(load_contract_schema("plugin-1.0.0.schema.json"))
@@ -178,12 +180,139 @@ def test_raw_column_mode_is_reserved_for_data_generators(manifests: dict[str, di
     assert any(e.instance == "unknown" and "allowed_modes" in e.path for e in errors)
 
 
+def _load_manifest(tmp_path: Path, manifest: dict) -> dict:
+    path = tmp_path / "plugin.yaml"
+    path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return load_plugin_manifest(path)
+
+
+@pytest.mark.parametrize(
+    ("field", "item", "message"),
+    [
+        ("indicators", INDICATOR, "Duplicate indicator id"),
+        ("factor_presets", FACTOR, "Duplicate factor_preset id"),
+        ("parameter_presets", PRESET, "Duplicate parameter_preset id"),
+    ],
+)
+def test_market_rejects_duplicate_catalog_ids(
+    tmp_path: Path, manifests: dict, field: str, item: dict, message: str
+) -> None:
+    params = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"rate": {"type": "number", "unit": "kgCO2/kWh"}},
+    }
+    manifest = {**manifests["evaluator"], "parameters_schema": params, field: [item]}
+    assert _load_manifest(tmp_path, manifest)[field] == [item]
+    manifest[field].append({**item, "label": {"zh-CN": "其他", "en-US": "Other"}})
+    with pytest.raises(MarketError, match=message):
+        _load_manifest(tmp_path, manifest)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("indicators", [{**INDICATOR, "unit": "1 tCO2"}], "invalid or unregistered unit"),
+        ("factor_presets", [{**FACTOR, "unit": "kgCO2/unknown"}], "invalid or unregistered unit"),
+        ("parameter_presets", [PRESET], "values invalid against parameters_schema"),
+    ],
+)
+def test_market_rejects_invalid_catalog_values(
+    tmp_path: Path, manifests: dict, field: str, value: list, message: str
+) -> None:
+    with pytest.raises(MarketError, match=message):
+        _load_manifest(tmp_path, {**manifests["evaluator"], field: value})
+
+
+@pytest.mark.parametrize(
+    ("port_field", "message"),
+    [("missing", "must reference a sibling property"), ("other", "target must declare")],
+)
+def test_market_factor_needs_sibling_device_interface(
+    tmp_path: Path, manifests: dict, port_field: str, message: str
+) -> None:
+    manifest = deepcopy(manifests["evaluator"])
+    props = manifest["parameters_schema"]["properties"]
+    props["other"] = {"type": "string", "project_reference": {"kind": "device"}}
+    props["emission_factor"]["factor_reference"]["port_field"] = port_field
+    with pytest.raises(MarketError, match=message):
+        _load_manifest(tmp_path, manifest)
+
+
+@pytest.mark.parametrize(
+    ("node", "value", "reason"),
+    [
+        ({"project_reference": {"kind": "device"}}, {"instance_id": "grid"}, "project_reference"),
+        ({"data_reference": {"kind": "dataset_column"}}, {"dataset_id": 3, "column": "x"}, "data_reference"),
+        ({}, {"dataset_id": 3, "column": "x"}, "dataset_id/column"),
+        ({}, {"dataset_id": "3", "column": "x"}, "dataset_id/column"),
+        ({}, {"kind": "dataset_column", "dataset_id": " 3 ", "column": "x"}, "dataset_id/column"),
+        ({}, {"kind": "dataset_column", "dataset_id": 3, "column": "x"}, "dataset_id/column"),
+    ],
+)
+def test_market_rejects_project_specific_preset_in_matching_branch(
+    tmp_path: Path, manifests: dict, node: dict, value: dict, reason: str
+) -> None:
+    params = _parameter_schema("anyOf", node)
+    params["properties"]["source"]["anyOf"].insert(0, {})
+    preset = {**PRESET, "values": {"source": value}}
+    manifest = {**manifests["evaluator"], "parameters_schema": params, "parameter_presets": [preset]}
+    with pytest.raises(MarketError, match=f"must not contain {reason}"):
+        _load_manifest(tmp_path, manifest)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"dataset_id": "source_key", "column": "power"},
+        {"kind": "mapping", "dataset_id": 3, "column": "power"},
+        {"dataset_id": 3, "column": "power", "label": "Power"},
+        {"dataset_id": True, "column": "power"},
+        {"dataset_id": 0, "column": "power"},
+        {"dataset_id": 3, "column": " "},
+    ],
+)
+def test_market_preserves_non_reference_preset_values(
+    tmp_path: Path, manifests: dict, value: dict
+) -> None:
+    item = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "dataset_id": {"type": ["integer", "boolean", "string"]},
+            "kind": {"type": "string"},
+            "column": {"type": "string"},
+            "label": {"type": "string"},
+        },
+    }
+    params = _parameter_schema("items", item)
+    preset = {**PRESET, "values": {"source": [value]}}
+    manifest = {**manifests["evaluator"], "parameters_schema": params, "parameter_presets": [preset]}
+    assert _load_manifest(tmp_path, manifest)["parameter_presets"] == [preset]
+
+
 def test_market_indicator_summary_uses_index_locales_and_evaluator_kind(tmp_path: Path) -> None:
     validator = Draft202012Validator(load_contract_schema("market-index-1.0.0.schema.json"))
     index = build_market_index(MARKET_ROOT, tmp_path / "dist", generated_at="2026-12-18T00:00:00Z")
     summary = {**INDICATOR, "label": {"zh_cn": "电网排放", "en_us": "Grid emissions"}}
     by_kind = {entry["kind"]: entry for entry in index["artifacts"]}
     validator.validate(index)
+    by_id = {entry["id"]: entry for entry in index["artifacts"]}
+    for plugin_id in ("ies.evaluator.carbon_reliability", "ies.evaluator.sample_carbon"):
+        entry = by_id[plugin_id]
+        assert entry["version"] == "1.1.0"
+        manifest = load_plugin_manifest(
+            MARKET_ROOT / "artifacts" / "ies" / plugin_id / "1.1.0" / "plugin" / "plugin.yaml"
+        )
+        assert entry["indicators"] == [
+            {
+                "id": ind["id"],
+                "label": {"zh_cn": ind["label"]["zh-CN"], "en_us": ind["label"]["en-US"]},
+                "unit": ind["unit"],
+            }
+            for ind in manifest["indicators"]
+        ]
+    assert all("indicators" not in e for e in index["artifacts"] if e["kind"] != "evaluator")
     for kind, entry in by_kind.items():
         doc = {**index, "artifacts": [{**entry, "indicators": [summary]}]}
         assert validator.is_valid(doc) == (kind == "evaluator"), kind

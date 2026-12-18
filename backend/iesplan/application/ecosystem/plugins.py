@@ -1630,6 +1630,21 @@ def _build_plugin_detail_specs(record: LocalArtifactRecord) -> dict[str, Any]:
         "modes": list(meta["modes"]) if meta.get("modes") is not None else None,
         "precisions": list(meta["precisions"]) if meta.get("precisions") is not None else None,
         "outputs": list(meta["outputs"]) if meta.get("outputs") is not None else None,
+        **(
+            {"indicators": list(meta["indicators"])}
+            if isinstance(meta.get("indicators"), list) and meta["indicators"]
+            else {}
+        ),
+        **(
+            {"factor_presets": list(meta["factor_presets"])}
+            if isinstance(meta.get("factor_presets"), list) and meta["factor_presets"]
+            else {}
+        ),
+        **(
+            {"parameter_presets": list(meta["parameter_presets"])}
+            if isinstance(meta.get("parameter_presets"), list) and meta["parameter_presets"]
+            else {}
+        ),
         "parameters_schema": dict(meta.get("parameters_schema") or {}),
         "output_contract": (
             dict(meta["output_contract"])
