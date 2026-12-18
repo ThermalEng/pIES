@@ -1352,7 +1352,7 @@
     "ies.fix.proj.baseline_invalid": {
       "zh-CN": "请提供合法的四字段项目基线（分辨率、1..9999 公历起始年、正整数运营年限与情景模式）。",
       "en-US": "Provide a valid 4-field project baseline (resolution, calendar start_year 1..9999, positive operation_years, and scenario_mode).",
-      "agent": "Check get_platform_semantics(domain=\"project\") and pass valid baseline_resolution, integer baseline_start_year (1..9999), positive integer baseline_operation_years, and baseline_scenario_mode."
+      "agent": "Pass valid baseline_resolution, integer baseline_start_year (1..9999), positive integer baseline_operation_years, and baseline_scenario_mode."
     },
     "ies.fix.proj.cmd_format": {
       "zh-CN": "commands 数组中的每一项必须是包含 unit、type 与 payload 的对象。",
