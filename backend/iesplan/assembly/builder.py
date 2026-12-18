@@ -557,6 +557,8 @@ def _build_instance(
     }
     if isinstance(device.get("names"), Mapping) and device["names"]:
         inst_doc["names"] = dict(device["names"])
+    if isinstance(device.get("category"), str) and device["category"].strip():
+        inst_doc["category"] = device["category"].strip()
     if isinstance(device.get("source_prototype"), Mapping):
         inst_doc["source_prototype"] = dict(device["source_prototype"])
     if "economics" in device and device["economics"] is not None:

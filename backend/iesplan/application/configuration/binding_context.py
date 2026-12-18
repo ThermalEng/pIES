@@ -14,7 +14,6 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
-from iesplan import ecosystem as ecosystem_domain
 from iesplan.assembly import device_instance_refs
 from iesplan.computation import (
     DevicePortInfo,
@@ -23,6 +22,7 @@ from iesplan.computation import (
     ProjectDeviceInfo,
     ResolvedDatasetBinding,
     StagePluginSpec,
+    collect_schema_declared_units,
     extract_dataset_ids_from_parameters,
     thaw_json_value,
     validate_parameter_bindings,
@@ -30,36 +30,13 @@ from iesplan.computation import (
 from iesplan.core.diagnostics import SEVERITY_BLOCKING, SEVERITY_ERROR
 
 
-def _device_prototype_categories(db: Session) -> dict[str, str]:
-    """Load stable_id -> category mapping for local device_model artifacts."""
-    out: dict[str, str] = {}
-    for rec in ecosystem_domain.list_artifacts(db, kind="device_model"):
-        meta = rec.metadata_json or {}
-        cat = meta.get("category")
-        if not isinstance(cat, str) or not cat.strip():
-            dev_meta = meta.get("device")
-            if isinstance(dev_meta, Mapping):
-                cat = dev_meta.get("category")
-        if isinstance(cat, str) and cat.strip():
-            out[rec.stable_id] = cat.strip()
-    return out
-
-
 def _device_info_from_node(
     instance_id: str,
     node: Mapping[str, Any],
-    proto_categories: Mapping[str, str],
 ) -> ProjectDeviceInfo:
-    category: str | None = None
+    """Project a self-contained device node using only project-frozen facts (no catalog lookup)."""
     raw_cat = node.get("category")
-    if isinstance(raw_cat, str) and raw_cat.strip():
-        category = raw_cat.strip()
-    else:
-        src_proto = node.get("source_prototype")
-        if isinstance(src_proto, Mapping):
-            proto_id = src_proto.get("id")
-            if isinstance(proto_id, str) and proto_id in proto_categories:
-                category = proto_categories[proto_id]
+    category = raw_cat.strip() if isinstance(raw_cat, str) and raw_cat.strip() else None
 
     raw_origin = node.get("asset_origin")
     asset_origin = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else None
@@ -86,7 +63,6 @@ def _device_info_from_node(
 
 
 def build_device_infos_from_draft(
-    db: Session,
     draft_content: Mapping[str, Any],
 ) -> dict[str, ProjectDeviceInfo]:
     """Build ``{instance_id: ProjectDeviceInfo}`` from editable draft content."""
@@ -96,26 +72,23 @@ def build_device_infos_from_draft(
         return {}
     devices_list = [d for d in raw_devices if isinstance(d, Mapping)]
     refs = device_instance_refs(devices_list)
-    proto_cats = _device_prototype_categories(db)
     out: dict[str, ProjectDeviceInfo] = {}
     for ref, dev in zip(refs, devices_list, strict=True):
-        out[ref] = _device_info_from_node(ref, dev, proto_cats)
+        out[ref] = _device_info_from_node(ref, dev)
     return out
 
 
 def build_device_infos_from_assembly(
-    db: Session,
     canonical_doc: Mapping[str, Any],
 ) -> dict[str, ProjectDeviceInfo]:
     """Build ``{instance_id: ProjectDeviceInfo}`` from frozen canonical assembly JSON."""
     raw_devices = canonical_doc.get("devices")
     if not isinstance(raw_devices, Mapping) or not raw_devices:
         return {}
-    proto_cats = _device_prototype_categories(db)
     out: dict[str, ProjectDeviceInfo] = {}
     for inst_id, node in raw_devices.items():
         if isinstance(node, Mapping):
-            out[str(inst_id)] = _device_info_from_node(str(inst_id), node, proto_cats)
+            out[str(inst_id)] = _device_info_from_node(str(inst_id), node)
     return out
 
 
@@ -204,6 +177,12 @@ def validate_calc_config_bindings(
     assert isinstance(normalized, dict)
     bindings_by_stage: dict[str, tuple[ResolvedDatasetBinding, ...]] = {}
     units_by_stage: dict[str, tuple[str, ...]] = {}
+
+    gen_ref = normalized.get("generator")
+    if isinstance(gen_ref, str) and gen_ref and gen_ref in plugin_specs:
+        gen_units = collect_schema_declared_units(plugin_specs[gen_ref].parameters_schema)
+        if gen_units:
+            units_by_stage["generator"] = gen_units
 
     algo_ref = normalized.get("algorithm")
     if isinstance(algo_ref, str) and algo_ref and algo_ref in plugin_specs:

@@ -125,6 +125,11 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
                     "description": "Required when creating a brand-new inline device node.",
                 },
                 "names": {"type": "object", "description": "Optional bilingual display names."},
+                "category": {
+                    "type": ["string", "null"],
+                    "enum": ["boundary", "generation", "conversion", "storage", "load", "network", None],
+                    "description": "Optional self-contained device technical category (pass null to clear).",
+                },
                 "source_prototype": {
                     "type": "object",
                     "description": "Optional read-only provenance metadata.",

@@ -573,7 +573,7 @@ def _assemble_snapshot(
     expected_horizon = horizon_point_count(
         baseline_resolution, int(baseline["start_year"]), evaluation.operation_years
     )
-    device_infos = build_device_infos_from_assembly(db, canonical_doc)
+    device_infos = build_device_infos_from_assembly(canonical_doc)
     dataset_infos = build_project_dataset_infos(db, project_id)
     try:
         calc_config, bindings_by_stage, units_by_stage = validate_calc_config_bindings(

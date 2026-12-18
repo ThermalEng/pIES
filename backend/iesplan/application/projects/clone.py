@@ -95,7 +95,10 @@ def _referenced_dataset_version_ids(
                     ids.add(ver.id)
     src_calc = configuration_domain.get_latest_calculation_config(db, source_project_id)
     if src_calc is not None:
+        owned_ds_ids = set(dataset_domain.list_dataset_ids(db, source_project_id))
         for ds_id in extract_calc_config_dataset_ids(src_calc.content):
+            if ds_id not in owned_ds_ids:
+                continue
             latest = dataset_domain.get_latest_version(db, ds_id)
             if latest is not None:
                 ids.add(latest.id)

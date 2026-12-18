@@ -144,7 +144,7 @@ def save_calculation_config_case(
             draft = project_domain.require_current_draft(db, project)
             raw = get_object(db, draft.content_object_id)
             draft_content = project_domain.parse_content_object(raw)
-        device_infos = build_device_infos_from_draft(db, draft_content)
+        device_infos = build_device_infos_from_draft(draft_content)
         dataset_infos = build_project_dataset_infos(db, project_id)
         saved_content, _, _ = validate_calc_config_bindings(
             validated.to_dict(),

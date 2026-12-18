@@ -406,7 +406,11 @@ def document_from_assembly_node(instance_id: str, node: Mapping[str, Any]) -> De
         "device": {
             "id": str((node.get("source_prototype") or {}).get("id") or instance_id),
             "names": dict(node.get("names") or {}),
-            "category": "conversion",
+            "category": (
+                str(node["category"])
+                if isinstance(node.get("category"), str) and node["category"] in DEVICE_CATEGORIES
+                else "conversion"
+            ),
             "tier": "generic",
         },
         "properties": node.get("properties") or {},
@@ -434,6 +438,8 @@ def to_assembly_node_dict(
     if document.device is not None:
         if document.device.names:
             node["names"] = dict(document.device.names)
+        if document.device.category:
+            node["category"] = document.device.category
         src_proto: dict[str, Any] = {"id": document.device.id}
         if revision is not None:
             src_proto["revision"] = int(revision)

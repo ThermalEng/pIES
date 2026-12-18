@@ -236,6 +236,7 @@ extensions: {}
 | 节点字段 | 必填 | 规则与语义 |
 |---|---|---|
 | `names` | 否 | 本地化显示名 `{zh-CN?, en-US?}`（仅用于界面与报表可读标签，不参与方程引用或计算） |
+| `category` | 否 | 自包含设备技术分类（6 类闭合枚举：`boundary` / `generation` / `conversion` / `storage` / `load` / `network`），从设备原型 Copy-on-Drop 克隆时一次性拷贝固化进项目节点，供下游评价器/算法 `project_reference.allowed_categories` 等按项目内固化事实筛选，绝不回查全局设备库；手写或既有装配省略该字段保持合法 |
 | `source_prototype` | 否 | 只读非语义溯源标记 `{id: <namespaced_id>, revision?: <positive_int>}`，记录该节点最初从哪个设备库原型克隆而来；**不参与装配校验、目录查询或构模求解**，手写或项目内自定义节点可省略 |
 | `asset_origin` | 是 | 必填 `existing`（已建/虚拟边界设备）或 `new`（新建设备），不得隐式推断 |
 | `properties` | 是 | 本节点标量技术参数映射（无参数写 `{}`），每项 `{value, unit, valid_range?, engineering_semantics?}` 规则与 `ies.device-model` 完全一致 |
