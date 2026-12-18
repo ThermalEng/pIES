@@ -1044,7 +1044,10 @@ def test_prompt_plugin_bindings(prompt, kind):
     for term in (*_BINDING_FIELDS, "`unit`", "request.json", "time_axis.step_hours",
                  "unit_conversions", "series_manifest.parameters"):
         assert term in text
-    if kind in (None, "evaluator"):
+    if kind == "algorithm":
+        assert "indicators" not in text
+        assert "ies.evaluation-report" not in text
+    else:
         for term in ("indicators", "ies.evaluation-report@1.0.0", "zh-CN", "en-US"):
             assert term in text
 
