@@ -183,6 +183,21 @@ class _BaseStageSpecRegistry:
                     "precisions": list(spec.precisions),
                     "outputs": list(spec.outputs),
                     "parameters_schema": thaw_json_value(spec.parameters_schema),
+                    **(
+                        {"indicators": thaw_json_value(spec.indicators)}
+                        if spec.kind == "evaluator" and spec.indicators
+                        else {}
+                    ),
+                    **(
+                        {"factor_presets": thaw_json_value(spec.factor_presets)}
+                        if spec.kind in ("evaluator", "algorithm") and spec.factor_presets
+                        else {}
+                    ),
+                    **(
+                        {"parameter_presets": thaw_json_value(spec.parameter_presets)}
+                        if spec.kind in ("evaluator", "algorithm") and spec.parameter_presets
+                        else {}
+                    ),
                 }
                 for spec in self.snapshot()
             ]
@@ -284,6 +299,8 @@ class AlgorithmDescriptor:
     consumes: tuple[str, ...] = ("ies.stage-input@1.0.0",)
     produces: tuple[str, ...] = ("ies.engineering-solution@1.0.0",)
     companions: Mapping[str, str] = field(default_factory=dict)
+    factor_presets: tuple[Mapping[str, object], ...] = ()
+    parameter_presets: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         check_provider_ref(f"{self.algorithm_id}@{self.version}", "algorithm")
@@ -324,6 +341,15 @@ class AlgorithmDescriptor:
             "parameters_schema",
             validate_options_schema(self.parameters_schema, "parameters_schema"),
         )
+        for attr in ("factor_presets", "parameter_presets"):
+            raw_list = getattr(self, attr)
+            if isinstance(raw_list, Mapping) or not isinstance(raw_list, (list, tuple)):
+                raise TypeError(f"{attr} 须为对象列表，得到 {type(raw_list).__name__}")
+            object.__setattr__(
+                self,
+                attr,
+                tuple(freeze_json_value(dict(item)) for item in raw_list),  # type: ignore[arg-type]
+            )
 
     @property
     def ref(self) -> str:
@@ -344,6 +370,8 @@ class AlgorithmDescriptor:
             precisions=self.precisions,
             outputs=self.outputs,
             companions=self.companions,
+            factor_presets=self.factor_presets,
+            parameter_presets=self.parameter_presets,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -359,6 +387,16 @@ class AlgorithmDescriptor:
             "consumes": list(self.consumes),
             "produces": list(self.produces),
             "parameters_schema": thaw_json_value(self.parameters_schema),
+            **(
+                {"factor_presets": thaw_json_value(self.factor_presets)}
+                if self.factor_presets
+                else {}
+            ),
+            **(
+                {"parameter_presets": thaw_json_value(self.parameter_presets)}
+                if self.parameter_presets
+                else {}
+            ),
         }
 
 

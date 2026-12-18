@@ -31,6 +31,10 @@ from iesplan.application.projects.content_objects import (
     load_content_object,
     store_content_object,
 )
+from iesplan.computation import (
+    extract_calc_config_dataset_ids,
+    remap_calc_config_dataset_ids,
+)
 from iesplan.identity.contracts import UserRecord
 from iesplan.project import (
     InvalidRequestError,
@@ -80,7 +84,7 @@ def _referenced_dataset_version_ids(
     source_project_id: int,
     content: dict[str, Any],
 ) -> set[int]:
-    """收集当前草稿设备预定义接口与设备计价价格序列引用的数据集版本 ID。"""
+    """收集当前草稿设备预定义接口、设备计价价格序列与最新计算配置引用的数据集版本 ID。"""
     ids: set[int] = set(referenced_dataset_version_ids(content))
     price_oids = set(referenced_price_oids(content))
     if price_oids:
@@ -89,6 +93,12 @@ def _referenced_dataset_version_ids(
                 qr = ver.quality_report
                 if isinstance(qr, dict) and qr.get("price_object_id") in price_oids:
                     ids.add(ver.id)
+    src_calc = configuration_domain.get_latest_calculation_config(db, source_project_id)
+    if src_calc is not None:
+        for ds_id in extract_calc_config_dataset_ids(src_calc.content):
+            latest = dataset_domain.get_latest_version(db, ds_id)
+            if latest is not None:
+                ids.add(latest.id)
     return ids
 
 
@@ -248,6 +258,7 @@ def _clone_configurations(
     source: ProjectRecord,
     cloned_project_id: int,
     user_id: int,
+    dataset_id_map: dict[int, int] | None = None,
 ) -> None:
     """复制当前财务配置、规划配置与计算配置到新项目 revision=1。"""
     new_ovr_rev: int | None = None
@@ -321,10 +332,13 @@ def _clone_configurations(
 
     src_calc = configuration_domain.get_latest_calculation_config(db, source.id)
     if src_calc is not None:
+        calc_content = copy.deepcopy(src_calc.content)
+        if dataset_id_map is not None and extract_calc_config_dataset_ids(calc_content):
+            calc_content = remap_calc_config_dataset_ids(calc_content, dataset_id_map)
         configuration_domain.create_calculation_config(
             db,
             project_id=cloned_project_id,
-            content=copy.deepcopy(src_calc.content),
+            content=calc_content,
             created_by=user_id,
         )
 
@@ -396,6 +410,7 @@ def _clone_project(
         source=source,
         cloned_project_id=cloned.id,
         user_id=user.id,
+        dataset_id_map=dataset_id_map,
     )
 
     audit_domain.append_entry(

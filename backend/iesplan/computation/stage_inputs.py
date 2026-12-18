@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
@@ -59,8 +60,10 @@ from iesplan.core.contracts.planning_expression import (
     compile_planning_expression,
     compile_step_relation_expression,
 )
+from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import (
     AFFINE_UNITS,
+    UnitError,
     dims_of,
     lookup,
     normalize_unit,
@@ -88,11 +91,45 @@ def _json_bytes(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+@dataclass(frozen=True, slots=True)
+class MaterializedParameterSeries:
+    """Horizon-materialized dynamic parameter series bound in ``CalculationConfig`` (1.12.0)."""
+
+    slot: str
+    param_path: str
+    dataset_id: int
+    column: str
+    unit: str
+    resolution: str
+    source_mode: str
+    point_count: int
+    values: tuple[float, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.values) != self.point_count:
+            raise ValueError(
+                f"参数序列 {self.slot!r} 长度须等于 point_count: {len(self.values)} x {self.point_count}"
+            )
+        object.__setattr__(self, "values", tuple(self.values))
+
+
 def _iter_numeric_csv_chunks(values: Sequence[float]) -> Iterator[bytes]:
     yield b"value\n"
     buf: list[str] = []
     for v in values:
         buf.append(f"{repr(float(v))}\n")
+        if len(buf) >= _CSV_CHUNK_SIZE:
+            yield "".join(buf).encode("utf-8")
+            buf.clear()
+    if buf:
+        yield "".join(buf).encode("utf-8")
+
+
+def _iter_step_value_csv_chunks(values: Sequence[float]) -> Iterator[bytes]:
+    yield b"step,value\n"
+    buf: list[str] = []
+    for step, v in enumerate(values):
+        buf.append(f"{step},{repr(float(v))}\n")
         if len(buf) >= _CSV_CHUNK_SIZE:
             yield "".join(buf).encode("utf-8")
             buf.clear()
@@ -196,6 +233,26 @@ def _collect_units_from_mapping(obj: object, out: set[str]) -> None:
             _collect_units_from_mapping(item, out)
 
 
+def _collect_units_from_parameters(obj: object, out: set[str]) -> None:
+    """Collect any valid public unit strings carried inside plugin ``parameters``."""
+    if isinstance(obj, Mapping):
+        unit = obj.get("unit")
+        if isinstance(unit, str) and unit.strip():
+            candidate = unit.strip()
+            try:
+                parse_unit_string(candidate)
+                dims_of(candidate)
+            except (UnitParseError, UnitError):
+                pass
+            else:
+                out.add(candidate)
+        for val in obj.values():
+            _collect_units_from_parameters(val, out)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _collect_units_from_parameters(item, out)
+
+
 def _collect_all_units(
     *,
     doc: Mapping[str, Any],
@@ -206,6 +263,8 @@ def _collect_all_units(
     currency: str,
     price_units: Iterable[str],
     extra_units: Iterable[str],
+    parameters: Mapping[str, Any] | None = None,
+    parameter_units: Iterable[str] = (),
 ) -> dict[str, dict[str, Any]]:
     units: set[str] = set(_BASE_SI_UNITS)
     if currency:
@@ -216,7 +275,12 @@ def _collect_all_units(
     _collect_units_from_mapping(system_equations, units)
     _collect_units_from_mapping(finance_dict, units)
     _collect_units_from_mapping(evaluation_dict, units)
+    if parameters is not None:
+        _collect_units_from_parameters(parameters, units)
     for u in price_units:
+        if isinstance(u, str) and u.strip():
+            units.add(u)
+    for u in parameter_units:
         if isinstance(u, str) and u.strip():
             units.add(u)
     for u in extra_units:
@@ -417,6 +481,7 @@ def build_normalized_stage_input(
     evaluation: EvaluationInput,
     config: CalculationConfig | None = None,
     parameters: Mapping[str, Any] | None = None,
+    parameter_series: Sequence[MaterializedParameterSeries] = (),
     extra_units: Iterable[str] = (),
     inline_series: bool = False,
     include_planning_compiled: bool = True,
@@ -609,8 +674,31 @@ def build_normalized_stage_input(
             input_files[rel] = GeneratedContent(partial(_iter_numeric_csv_chunks, pitem.values))
         price_manifest.append(pentry)
 
+    parameter_manifest: list[dict[str, Any]] = []
+    for param_item in parameter_series:
+        pm_entry: dict[str, Any] = {
+            "slot": param_item.slot,
+            "param_path": param_item.param_path,
+            "dataset_id": int(param_item.dataset_id),
+            "column": param_item.column,
+            "unit": param_item.unit,
+            "resolution": param_item.resolution,
+            "source_mode": param_item.source_mode,
+            "point_count": int(param_item.point_count),
+        }
+        if inline_series:
+            pm_entry["values"] = [float(v) for v in param_item.values]
+        else:
+            rel = f"series/parameters/{param_item.slot}.csv"
+            pm_entry["path"] = rel
+            input_files[rel] = GeneratedContent(
+                partial(_iter_step_value_csv_chunks, param_item.values)
+            )
+        parameter_manifest.append(pm_entry)
+
     finance_dict = finance.to_dict()
     eval_dict = evaluation_to_dict(evaluation)
+    params_doc = thaw_json_value(parameters or {})
     unit_conversions = _collect_all_units(
         doc=doc,
         models_dict=models_dict,
@@ -620,9 +708,10 @@ def build_normalized_stage_input(
         currency=str(finance.currency),
         price_units=(p.unit for p in price_items),
         extra_units=extra_units,
+        parameters=params_doc if isinstance(params_doc, Mapping) else None,
+        parameter_units=(ps.unit for ps in parameter_series),
     )
 
-    params_doc = thaw_json_value(parameters or {})
     request_payload: dict[str, Any] = {
         "schema": "ies.stage-input",
         "schema_version": "1.0.0",
@@ -644,6 +733,7 @@ def build_normalized_stage_input(
             "operation_years": int(evaluation.operation_years),
             "devices": device_manifest,
             "prices": price_manifest,
+            "parameters": parameter_manifest,
         },
     }
     if config is not None:
@@ -665,6 +755,7 @@ def build_normalized_stage_input(
 
 
 __all__ = [
+    "MaterializedParameterSeries",
     "build_normalized_stage_input",
     "compute_vat_month_spans",
     "evaluation_to_dict",

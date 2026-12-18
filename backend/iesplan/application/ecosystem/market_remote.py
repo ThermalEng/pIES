@@ -217,6 +217,13 @@ def get_stage_catalog_case(
                 entry["precisions"] = list(meta["precisions"])
             if "outputs" in meta:
                 entry["outputs"] = list(meta["outputs"])
+        if spec.kind == "evaluator" and spec.indicators:
+            entry["indicators"] = thaw_json_value(spec.indicators)
+        if spec.kind in ("evaluator", "algorithm"):
+            if spec.factor_presets:
+                entry["factor_presets"] = thaw_json_value(spec.factor_presets)
+            if spec.parameter_presets:
+                entry["parameter_presets"] = thaw_json_value(spec.parameter_presets)
         buckets[bucket_key].append(entry)
     return buckets
 
@@ -417,6 +424,11 @@ def get_market_index_case(
                         ),
                     }
                     if kind == "device_model"
+                    else {}
+                ),
+                **(
+                    {"indicators": list(entry["indicators"])}
+                    if kind == "evaluator" and isinstance(entry.get("indicators"), list)
                     else {}
                 ),
                 "sha256": str(entry["sha256"]),

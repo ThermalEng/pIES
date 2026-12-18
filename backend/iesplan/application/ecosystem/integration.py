@@ -83,6 +83,9 @@ def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
             ),
             "composition": dict(meta.get("composition") or {}),
             "output_contract": meta.get("output_contract"),
+            "indicators": list(meta.get("indicators") or ()),
+            "factor_presets": list(meta.get("factor_presets") or ()),
+            "parameter_presets": list(meta.get("parameter_presets") or ()),
         }
     )
 
@@ -144,6 +147,8 @@ def _algorithm_descriptor_from_artifact(record: LocalArtifactRecord) -> Algorith
         consumes=spec.consumes or ("ies.stage-input@1.0.0",),
         produces=spec.produces or ("ies.engineering-solution@1.0.0",),
         companions=companions,
+        factor_presets=spec.factor_presets,
+        parameter_presets=spec.parameter_presets,
     )
 
 
@@ -326,3 +331,36 @@ def resolve_local_evaluator_produces(db: Session, ref: str) -> tuple[str, ...] |
     if rec is None or rec.approval_status != "approved":
         return None
     return tuple(rec.metadata_json.get("produces") or ())
+
+
+def resolve_stage_specs_for_user(
+    db: Session,
+    *,
+    user_id: int,
+) -> dict[str, StagePluginSpec]:
+    """返回当前成员已安装启用的全部阶段插件 ``{ref: StagePluginSpec}`` 映射（纯元数据）。"""
+    enabled = ecosystem_domain.list_enabled_artifacts_for_user(db, user_id, kinds=PLUGIN_KINDS)
+    specs: dict[str, StagePluginSpec] = {}
+    for rec in enabled:
+        if rec.kind in ("generator", "solver", "evaluator", "algorithm"):
+            specs[rec.ref] = _stage_spec_from_artifact(rec)
+    return specs
+
+
+def resolve_local_stage_plugin_spec(
+    db: Session,
+    ref: str,
+    *,
+    kind_label: str | None = None,
+) -> StagePluginSpec | None:
+    """读取已批准本地阶段插件的 ``StagePluginSpec``（不限当前 install_status）。"""
+    parts = _split_ref(ref)
+    if parts is None:
+        return None
+    stable_id, version = parts
+    kinds = (kind_label,) if kind_label in PLUGIN_KINDS else PLUGIN_KINDS
+    for kind in kinds:
+        rec = ecosystem_domain.get_artifact_by_identity(db, kind, stable_id, version)
+        if rec is not None and rec.approval_status == "approved":
+            return _stage_spec_from_artifact(rec)
+    return None

@@ -5,10 +5,18 @@
 旧 services.config/config_revisions 已删除。
 """
 
+# ruff: noqa: I001
 from __future__ import annotations
 
-# 注: revisions 为叶模块(无 application 内依赖)，置于 calc_config 之前，
+# 注: binding_context 与 revisions 为叶模块(无 application 内依赖)，须置于 calc_config 之前，
 # 使 projects.versions 经本门面回引财务/规划读能力时不形成导入环。
+from iesplan.application.configuration.binding_context import (
+    build_device_infos_from_assembly,
+    build_device_infos_from_draft,
+    build_project_dataset_infos,
+    collect_calc_config_binding_errors,
+    validate_calc_config_bindings,
+)
 from iesplan.application.configuration.revisions import (
     InvalidRequestError,
     delete_finance_overrides,
@@ -45,8 +53,13 @@ from iesplan.application.configuration.revision_cases import (
 )
 
 __all__ = [
+    "build_device_infos_from_assembly",
+    "build_device_infos_from_draft",
+    "build_project_dataset_infos",
+    "collect_calc_config_binding_errors",
     "get_calculation_config_case",
     "save_calculation_config_case",
+    "validate_calc_config_bindings",
     "InvalidRequestError",
     "delete_finance_overrides",
     "delete_finance_overrides_case",

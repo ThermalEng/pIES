@@ -8,12 +8,14 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application.projects import ensure_access
 from iesplan.application.tasks import task_summary
+from iesplan.computation import extract_calc_config_dataset_ids
 from iesplan.computation.contracts.common import check_parameters_against_schema
 from iesplan.core.diagnostics import SEVERITY_ERROR, SEVERITY_INFO, TASK_QUEUED, make_diag
 from iesplan.core.errors import ConflictError, NotFoundError
@@ -349,6 +351,18 @@ def delete_dataset_case(
         raise DatasetDeleteBlockedError(
             f"数据集 #{dataset_id} 被下游数据生成器配方引用，请先修改或删除下游引用",
             params={"dataset_id": dataset_id, "dependents": dependents},
+            location={"object_type": "dataset", "object_id": dataset_id},
+        )
+
+    latest_calc = configuration_domain.get_latest_calculation_config(db, project_id)
+    if latest_calc is not None and dataset_id in extract_calc_config_dataset_ids(latest_calc.content):
+        raise DatasetDeleteBlockedError(
+            f"数据集 #{dataset_id} 被当前计算配置引用，请先修改计算配置后再删除",
+            params={
+                "dataset_id": dataset_id,
+                "referenced_by": "calculation_config",
+                "config_revision": latest_calc.version,
+            },
             location={"object_type": "dataset", "object_id": dataset_id},
         )
 
