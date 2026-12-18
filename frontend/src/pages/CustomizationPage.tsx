@@ -70,6 +70,7 @@ import { MarketSubmitDialog } from '../features/customization/components/MarketS
 import { OfflineImportDialog } from '../features/customization/components/OfflineImportDialog'
 import { buildYamlSkeleton } from '../features/modeling'
 import { downloadBlob } from '../shared/download'
+import { resolveLocalizedText } from '../shared/localizedText'
 import type { DeviceCategory, DeviceTier } from '../types'
 
 const INITIAL_DEVICE_SKELETON = buildYamlSkeleton()
@@ -364,6 +365,12 @@ export default function CustomizationPage() {
         entry.publisher ?? '',
         entry.maintainerEmail ?? '',
         ...entry.tags,
+        ...entry.indicators.flatMap((ind) => [
+          ind.id,
+          resolveLocalizedText(ind.label, 'zh'),
+          resolveLocalizedText(ind.label, 'en'),
+          ind.unit,
+        ]),
       ].some((v) => v.toLowerCase().includes(q)),
     )
   }, [mergedEntries, searchQuery])
@@ -709,6 +716,28 @@ export default function CustomizationPage() {
                               {entry.tags.length > 0 ? (
                                 <span className="ies-text-note">#{entry.tags.join(' #')}</span>
                               ) : null}
+                            </div>
+                          ) : null}
+                          {entry.kind === 'evaluator' && entry.indicators.length > 0 ? (
+                            <div
+                              className="ies-custom-card__meta"
+                              data-testid="catalog-evaluator-indicators"
+                              style={{ marginTop: 4, flexWrap: 'wrap', gap: '6px' }}
+                            >
+                              <span className="ies-text-note">
+                                {pt('ies.eco.summary_indicators')} ({entry.indicators.length}):
+                              </span>
+                              {entry.indicators.map((ind) => {
+                                const label = resolveLocalizedText(ind.label, locale, ind.id)
+                                return (
+                                  <Badge
+                                    key={ind.id}
+                                    variant="info"
+                                    size="sm"
+                                    label={ind.unit ? `${label} (${ind.unit})` : label}
+                                  />
+                                )
+                              })}
                             </div>
                           ) : null}
                         </div>

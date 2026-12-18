@@ -26,6 +26,7 @@ export interface DraftDeviceDto {
   name: string
   ref?: string
   display_name?: string
+  category?: DeviceCategory | string | null
   asset_origin?: DeviceKind
   kind?: DeviceKind
   names?: Record<string, string>

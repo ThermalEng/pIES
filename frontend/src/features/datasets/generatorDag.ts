@@ -151,9 +151,9 @@ const PUBLIC_UNIT_VOCABULARY: readonly (readonly [string, string | null, readonl
   ['K', 'temperature', ['k', '开尔文']],
   ['C', 'temperature', ['c', '℃', '摄氏度', '°c']],
   ['F', 'temperature', ['f', '华氏度']],
-  // Currency
-  ['CNY', 'currency', ['元', '人民币']],
-  ['USD', 'currency', ['美元']],
+  // Currency (distinct currencies are not linearly convertible)
+  ['CNY', 'currency:CNY', ['元', '人民币']],
+  ['USD', 'currency:USD', ['美元']],
   // Duration -> time
   ['s', 'time', ['s', 'sec', '秒']],
   ['min', 'time', ['分钟', 'minute', '分']],
@@ -165,6 +165,7 @@ const PUBLIC_UNIT_VOCABULARY: readonly (readonly [string, string | null, readonl
   // Mass
   ['kg', 'mass', ['kg', '公斤', '千克']],
   ['t', 'mass', ['t', '吨']],
+  ['kgCO2', 'mass', ['kgco2', '千克二氧化碳', 'kgCO₂', 'kgCO2e']],
   ['tCO2', 'mass', ['tco2', '吨二氧化碳', 'tCO₂', 'tCO2e']],
   // Volume
   ['m³', 'volume', ['m3', '立方米', '方']],
@@ -215,7 +216,7 @@ function matchUnitToken(rawToken: string): UnitTokenInfo | null {
   return null
 }
 
-function parseUnitDims(rawUnit: string): Record<string, number> | null {
+export function parseUnitDims(rawUnit: string): Record<string, number> | null {
   const s = rawUnit.trim()
   if (!s || s.length > 64 || s.includes('(') || s.includes(')')) return null
   const parts = s.split('/')
@@ -272,7 +273,7 @@ function normalizeFallbackUnit(unit: string): string {
   return unit.trim().toLowerCase().split(/\s+/).join(' ')
 }
 
-function unitsCompatible(actualUnit: string | null, expectedUnits: readonly string[]): boolean {
+export function unitsCompatible(actualUnit: string | null, expectedUnits: readonly string[]): boolean {
   if (expectedUnits.length === 0) return true
   if (!actualUnit) return false
   const actualDims = parseUnitDims(actualUnit)
@@ -286,6 +287,52 @@ function unitsCompatible(actualUnit: string | null, expectedUnits: readonly stri
     }
   }
   return false
+}
+
+export function addUnitDims(
+  left: Readonly<Record<string, number>>,
+  right: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const out: Record<string, number> = { ...left }
+  for (const [k, v] of Object.entries(right)) {
+    const next = (out[k] ?? 0) + v
+    if (next === 0) delete out[k]
+    else out[k] = next
+  }
+  return out
+}
+
+/** 计算端口按 port_aggregation（默认 integrate_step）聚合后的物理量纲。 */
+export function driverUnitDims(
+  portUnit: string,
+  portAggregation: 'integrate_step' | 'sum_step' | string | null | undefined,
+): Record<string, number> | null {
+  const dims = parseUnitDims(portUnit)
+  if (!dims) return null
+  const agg = portAggregation || 'integrate_step'
+  if (agg === 'integrate_step') {
+    if (Object.keys(dims).length === 1 && dims.power === 1) {
+      return { energy: 1 }
+    }
+    return addUnitDims(dims, { time: 1 })
+  }
+  return dims
+}
+
+/** 校验「端口聚合量纲 × 因子量纲」是否与 product_unit_compatible_with 兼容。 */
+export function factorUnitCompatible(
+  portUnit: string | null | undefined,
+  portAggregation: 'integrate_step' | 'sum_step' | string | null | undefined,
+  factorUnit: string | null | undefined,
+  productUnitCompatibleWith: string | null | undefined,
+): boolean {
+  if (!productUnitCompatibleWith || !productUnitCompatibleWith.trim()) return true
+  if (!portUnit || !factorUnit) return false
+  const portDims = driverUnitDims(portUnit, portAggregation)
+  const factorDims = parseUnitDims(factorUnit)
+  const targetDims = parseUnitDims(productUnitCompatibleWith)
+  if (!portDims || !factorDims || !targetDims) return false
+  return sameDims(addUnitDims(portDims, factorDims), targetDims)
 }
 
 function matchesAllowedModes(
