@@ -238,6 +238,72 @@ def _schema_declares_device_interface_ref(
     return False
 
 
+def _validate_factor_reference_schema_shape(
+    root_schema: Mapping[str, Any],
+    node: Mapping[str, Any],
+    *,
+    path: str,
+    seen_refs: frozenset[str] = frozenset(),
+) -> None:
+    """Reject factor_reference sub-schemas that declare keys incompatible with the public union."""
+    raw_ref = node.get("$ref")
+    if isinstance(raw_ref, str):
+        if raw_ref in seen_refs:
+            return
+        seen_refs = seen_refs | {raw_ref}
+    resolved = _resolve_schema_node(root_schema, node)
+
+    props = resolved.get("properties")
+    req = resolved.get("required")
+    req_set = {str(k) for k in req} if isinstance(req, (list, tuple)) else set()
+    if isinstance(props, Mapping) or req_set:
+        kind_schema = (
+            _resolve_schema_node(root_schema, props["kind"])
+            if isinstance(props, Mapping) and isinstance(props.get("kind"), Mapping)
+            else {}
+        )
+        const_kind = kind_schema.get("const")
+        enum_kind = kind_schema.get("enum")
+        pinned_kind: str | None = None
+        if const_kind in ("constant", "dataset_column"):
+            pinned_kind = str(const_kind)
+        elif (
+            isinstance(enum_kind, (list, tuple))
+            and len(enum_kind) == 1
+            and enum_kind[0] in ("constant", "dataset_column")
+        ):
+            pinned_kind = str(enum_kind[0])
+
+        if pinned_kind == "constant":
+            allowed_keys = {"kind", "value", "unit"}
+        elif pinned_kind == "dataset_column":
+            allowed_keys = {"kind", "dataset_id", "column"}
+        else:
+            allowed_keys = {"kind", "value", "unit", "dataset_id", "column"}
+
+        declared_keys = (set(props) if isinstance(props, Mapping) else set()) | req_set
+        extra_keys = sorted(declared_keys - allowed_keys)
+        if extra_keys:
+            raise ParameterBindingError(
+                f"{path} 标注了 factor_reference，声明了与公开因子形状冲突的字段: {extra_keys}",
+                field=path,
+                reason="invalid_factor_reference_schema",
+                params={"extra_properties": extra_keys, "allowed_keys": sorted(allowed_keys)},
+            )
+
+    for comb in ("oneOf", "anyOf", "allOf"):
+        branches = resolved.get(comb)
+        if isinstance(branches, (list, tuple)):
+            for idx, branch in enumerate(branches):
+                if isinstance(branch, Mapping):
+                    _validate_factor_reference_schema_shape(
+                        root_schema,
+                        branch,
+                        path=f"{path}.{comb}[{idx}]",
+                        seen_refs=seen_refs,
+                    )
+
+
 def _validate_parameters_schema_annotations(
     root_schema: Mapping[str, Any],
     node: Mapping[str, Any],
@@ -286,6 +352,7 @@ def _validate_parameters_schema_annotations(
 
     factor_ref = resolved.get("factor_reference")
     if isinstance(factor_ref, Mapping):
+        _validate_factor_reference_schema_shape(root_schema, resolved, path=path)
         pucw = factor_ref.get("product_unit_compatible_with")
         validate_pure_unit_string(pucw, f"{path}.factor_reference.product_unit_compatible_with")
         units_out.add(str(pucw).strip())
@@ -578,6 +645,18 @@ def validate_plugin_manifest_semantics(manifest: Mapping[str, Any]) -> None:
                     values,
                     path=f"parameter_presets[{idx}].values",
                 )
+                for ref_rel, _ref_obj in _find_structural_dataset_ref_paths(values):
+                    ref_field = (
+                        f"parameter_presets[{idx}].values.{ref_rel}"
+                        if ref_rel
+                        else f"parameter_presets[{idx}].values"
+                    )
+                    raise ParameterBindingError(
+                        f"{ref_field} 位于可移植参数预设中，禁止包含保留的数据集列引用结构 "
+                        "(dataset_id/column)",
+                        field=ref_field,
+                        reason="preset_contains_dataset_reference",
+                    )
 
 
 def _normalize_dataset_id(raw: object, field: str) -> int:
@@ -643,9 +722,10 @@ def validate_parameter_bindings(
     normalized = copy.deepcopy(thaw_json_value(parameters))
     assert isinstance(normalized, dict)
     resolved_bindings_by_path: dict[str, ResolvedDatasetBinding] = {}
+    annotated_dataset_paths: set[str] = set()
     collected_units: set[str] = set(collect_schema_declared_units(parameters_schema))
     used_slots: set[str] = set()
-    unique_tracker: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    unique_tracker: dict[tuple[str, str], dict[tuple[str, ...], str]] = {}
 
     def _full_field(rel_path: str) -> str:
         return f"{location_prefix}/{rel_path}" if rel_path else location_prefix
@@ -891,15 +971,16 @@ def validate_parameter_bindings(
             target_key = ("device", inst_clean)
 
         if spec.get("unique_targets") is True and array_scope:
-            group = unique_tracker.setdefault((array_scope, prop_subpath), set())
-            if target_key in group:
+            group = unique_tracker.setdefault((array_scope, prop_subpath), {})
+            prev_path = group.get(target_key)
+            if prev_path is not None and prev_path != rel_path:
                 raise ParameterBindingError(
                     f"{field_label} 重复引用了同一目标 {'.'.join(target_key[1:])!r}",
                     field=field_label,
                     reason="duplicate_target_reference",
                     params={"target": list(target_key[1:])},
                 )
-            group.add(target_key)
+            group[target_key] = rel_path
 
     def _validate_factor_ref(
         *,
@@ -1027,10 +1108,9 @@ def validate_parameter_bindings(
         enclosing_obj: Mapping[str, Any] | None,
         array_scope: str,
         prop_subpath: str,
-        check_unannotated: bool = True,
-    ) -> bool:
+    ) -> None:
         if val is None:
-            return False
+            return
         resolved = _resolve_schema_node(parameters_schema, node)
         handled_dataset_ref = False
 
@@ -1052,6 +1132,7 @@ def validate_parameter_bindings(
                 rel_path=rel_path,
                 enclosing_obj=enclosing_obj,
             )
+            annotated_dataset_paths.add(rel_path)
             handled_dataset_ref = True
 
         data_ref = resolved.get("data_reference")
@@ -1089,32 +1170,17 @@ def validate_parameter_bindings(
                         "expected_unit": ucw,
                     },
                 )
+            annotated_dataset_paths.add(rel_path)
             handled_dataset_ref = True
 
         for branch in _matching_combinator_branches(parameters_schema, resolved, val):
-            if _walk(
+            _walk(
                 branch,
                 val,
                 rel_path=rel_path,
                 enclosing_obj=enclosing_obj,
                 array_scope=array_scope,
                 prop_subpath=prop_subpath,
-                check_unannotated=False,
-            ):
-                handled_dataset_ref = True
-
-        if (
-            check_unannotated
-            and not handled_dataset_ref
-            and isinstance(val, Mapping)
-            and _is_dataset_column_ref_mapping(val)
-        ):
-            raise ParameterBindingError(
-                f"{_full_field(rel_path)} 使用了保留的数据集列引用结构 "
-                "(dataset_id/column)，但 Schema 未声明 data_reference 或 factor_reference 标注",
-                field=_full_field(rel_path),
-                reason="unannotated_dataset_reference",
-                params={"dataset_id": val.get("dataset_id"), "column": val.get("column")},
             )
 
         if isinstance(val, dict) and not handled_dataset_ref:
@@ -1150,7 +1216,6 @@ def validate_parameter_bindings(
                         enclosing_obj=val,
                         array_scope=array_scope,
                         prop_subpath=child_sub,
-                        check_unannotated=True,
                     )
         elif isinstance(val, list):
             items = resolved.get("items")
@@ -1164,9 +1229,7 @@ def validate_parameter_bindings(
                         enclosing_obj=enclosing_obj,
                         array_scope=rel_path or "<root>",
                         prop_subpath="",
-                        check_unannotated=True,
                     )
-        return handled_dataset_ref
 
     _walk(
         parameters_schema,
@@ -1175,8 +1238,16 @@ def validate_parameter_bindings(
         enclosing_obj=None,
         array_scope="",
         prop_subpath="",
-        check_unannotated=True,
     )
+    for ref_rel, ref_obj in _find_structural_dataset_ref_paths(normalized):
+        if ref_rel not in annotated_dataset_paths:
+            raise ParameterBindingError(
+                f"{_full_field(ref_rel)} 使用了保留的数据集列引用结构 "
+                "(dataset_id/column)，但 Schema 未声明 data_reference 或 factor_reference 标注",
+                field=_full_field(ref_rel),
+                reason="unannotated_dataset_reference",
+                params={"dataset_id": ref_obj.get("dataset_id"), "column": ref_obj.get("column")},
+            )
     return ParameterBindingValidationResult(
         normalized_parameters=normalized,
         dataset_bindings=tuple(resolved_bindings_by_path.values()),
@@ -1210,26 +1281,39 @@ def _is_dataset_column_ref_mapping(node: Mapping[str, Any]) -> bool:
     return set(node.keys()) <= {"dataset_id", "column"}
 
 
+def _find_structural_dataset_ref_paths(
+    node: object,
+    rel_path: str = "",
+) -> list[tuple[str, Mapping[str, Any]]]:
+    """Return all ``(rel_path, mapping)`` matching the reserved dataset-column reference shape."""
+    found: list[tuple[str, Mapping[str, Any]]] = []
+
+    def _visit(curr: object, path: str) -> None:
+        if isinstance(curr, Mapping):
+            if _is_dataset_column_ref_mapping(curr):
+                found.append((path, curr))
+                return
+            for k, val in curr.items():
+                child = f"{path}.{k}" if path else str(k)
+                _visit(val, child)
+        elif isinstance(curr, (list, tuple)):
+            for idx, item in enumerate(curr):
+                child = f"{path}.{idx}" if path else str(idx)
+                _visit(item, child)
+
+    _visit(node, rel_path)
+    return found
+
+
 def extract_dataset_ids_from_parameters(parameters: object) -> tuple[int, ...]:
     """Schema-free structural extraction of referenced ``dataset_id`` integers from a parameter tree."""
     ids: list[int] = []
     seen: set[int] = set()
-
-    def _visit(node: object) -> None:
-        if isinstance(node, Mapping):
-            if _is_dataset_column_ref_mapping(node):
-                ds_id = _extract_positive_int_dataset_id(node["dataset_id"])
-                if ds_id is not None and ds_id not in seen:
-                    seen.add(ds_id)
-                    ids.append(ds_id)
-                return
-            for val in node.values():
-                _visit(val)
-        elif isinstance(node, (list, tuple)):
-            for item in node:
-                _visit(item)
-
-    _visit(parameters)
+    for _path, ref_obj in _find_structural_dataset_ref_paths(parameters):
+        ds_id = _extract_positive_int_dataset_id(ref_obj["dataset_id"])
+        if ds_id is not None and ds_id not in seen:
+            seen.add(ds_id)
+            ids.append(ds_id)
     return tuple(ids)
 
 
