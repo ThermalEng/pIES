@@ -1,5 +1,5 @@
 /**
- * 结果页「工程与曲线」Tab（计算步曲线图 + 图例过滤 + 二级原始步序列数据表入口 + 工程/环境/可靠性指标）。
+ * 结果页「工程与曲线」Tab（计算步曲线图 + 图例过滤 + 二级原始步序列数据表入口 + 工程指标）。
  */
 
 import { LineChart } from '../../components/charts'
@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n'
 import type { Currency, MetricValue } from '../../types'
 import type { ResultDetail } from './chartMappers'
 import type { HourlySeriesMeta } from './model'
-import { findMetric, formatMetricValue, MetricTable, pickMetrics } from './resultHelpers'
+import { MetricTable, pickMetrics } from './resultHelpers'
 
 export interface HourlyWindowState {
   flows: Record<string, number[]>
@@ -120,20 +120,11 @@ export function EngineeringTabView({
     }
   }
 
-  const envMetrics = pickMetrics(metrics, [/^env\./, /co2/i, /emission/i, /carbon/i, /factor/i])
-  const co2Metric = findMetric(metrics, [/^env\.co2/i, /^co2/i, /co2$/i, /^env\.emission/i])
-  const boundaryMetric = findMetric(metrics, [/boundary/i])
-  const factorMetric = findMetric(metrics, [/factor/i])
-  const envOthers = envMetrics.filter(
-    (m) => m !== co2Metric && m !== boundaryMetric && m !== factorMetric,
-  )
-
   const balanceMetrics = pickMetrics(metrics, [/balance|^energy\.|^eng\.balance/i])
   const capacityMetrics = pickMetrics(metrics, [/capacity|^dev\.|^eng\.device/i])
   const peakMetrics = pickMetrics(metrics, [/peak/i])
   const gridMetrics = pickMetrics(metrics, [/grid|p_grid|purchase|sell/i])
   const demandMetrics = pickMetrics(metrics, [/demand/i])
-  const relMetrics = pickMetrics(metrics, [/^rel\.|sample/i])
 
   const hasHourlyBlock = Boolean(hourly || hourlyAbsent || hourlyError || hourlyLoading)
   const hasEng =
@@ -142,10 +133,8 @@ export function EngineeringTabView({
     peakMetrics.length > 0 ||
     gridMetrics.length > 0 ||
     demandMetrics.length > 0
-  const hasEnv = envMetrics.length > 0
-  const hasRel = relMetrics.length > 0
 
-  if (!hasHourlyBlock && !hasEng && !hasEnv && !hasRel) {
+  if (!hasHourlyBlock && !hasEng) {
     return (
       <Card title={t('ies.result.tab_engineering')} className="ies-section">
         <EmptyState icon="info" title={t('ies.result.no_engineering_data')} />
@@ -313,33 +302,6 @@ export function EngineeringTabView({
               <MetricTable metrics={demandMetrics} currency={currency} />
             </div>
           ) : null}
-        </Card>
-      ) : null}
-
-      {hasEnv ? (
-        <Card title={t('ies.result.env_card')} className="ies-section">
-          <dl className="ies-kv">
-            <dt>{t('ies.result.co2')}</dt>
-            <dd>{co2Metric ? formatMetricValue(co2Metric, currency) : '—'}</dd>
-            <dt>{t('ies.result.emission_boundary')}</dt>
-            <dd>{boundaryMetric ? formatMetricValue(boundaryMetric, currency) : '—'}</dd>
-            <dt>{t('ies.result.factor_version')}</dt>
-            <dd>{factorMetric ? formatMetricValue(factorMetric, currency) : '—'}</dd>
-          </dl>
-          {envOthers.length > 0 ? (
-            <div style={{ marginTop: 'var(--ies-space-3)' }}>
-              <MetricTable metrics={envOthers} currency={currency} />
-            </div>
-          ) : null}
-        </Card>
-      ) : null}
-
-      {hasRel ? (
-        <Card title={t('ies.result.reliability_card')} className="ies-section">
-          <MetricTable metrics={relMetrics} currency={currency} />
-          <p className="ies-text-note" style={{ marginTop: 'var(--ies-space-2)' }}>
-            {t('ies.result.rel_note')}
-          </p>
         </Card>
       ) : null}
     </>

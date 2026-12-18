@@ -7,6 +7,8 @@ import { BarChart, CategoryLineChart, ScatterChart } from '../../components/char
 import type { CategorySeries, ScatterPoint } from '../../components/charts'
 import { Alert, Table, TBody, TD, TH, THead, TR } from '../../components/ui'
 import { useI18n } from '../../i18n'
+import { isLocalizedTextMap, resolveLocalizedText } from '../../shared/localizedText'
+import type { LocalizedTextValue } from '../../shared/localizedText'
 import type { EvaluationReportBlock } from '../../types'
 
 const REPORT_COLORS = [
@@ -20,16 +22,16 @@ const REPORT_COLORS = [
 
 interface RawReportChart {
   id: string
-  title: string
-  x_label: string
-  y_label: string
+  title: LocalizedTextValue
+  x_label: LocalizedTextValue
+  y_label: LocalizedTextValue
   y_unit: string
   x_unit?: string | null
   chart_type?: 'line' | 'bar' | 'area' | 'scatter'
   x_values?: Array<string | number>
   series: Array<{
     id: string
-    label: string
+    label: LocalizedTextValue
     unit?: string | null
     values: Array<number | null>
   }>
@@ -37,19 +39,20 @@ interface RawReportChart {
 
 interface RawReportTable {
   id: string
-  title: string
-  columns: Array<{ id: string; label: string; unit?: string | null }>
-  rows: Array<Array<string | number | boolean | null>>
+  title: LocalizedTextValue
+  columns: Array<{ id: string; label: LocalizedTextValue; unit?: string | null }>
+  rows: Array<Array<string | number | boolean | null | LocalizedTextValue>>
 }
 
-function formatCell(val: unknown): string {
+function formatCell(val: unknown, locale: 'zh' | 'en'): string {
   if (val === null || val === undefined) return '—'
+  if (isLocalizedTextMap(val)) return resolveLocalizedText(val, locale, '—')
   if (typeof val === 'object') return JSON.stringify(val)
   return String(val)
 }
 
 export function EvaluationReportSection({ reports }: { reports: EvaluationReportBlock[] }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const validReports = reports ?? []
   if (validReports.length === 0) return null
 
@@ -59,17 +62,19 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
         const repMetrics = (rep.metrics ?? []) as Array<Record<string, unknown>>
         const repCharts = (rep.charts ?? []) as unknown as RawReportChart[]
         const repTables = (rep.tables ?? []) as unknown as RawReportTable[]
-        const summaryText = typeof rep.summary === 'string' && rep.summary ? rep.summary : null
+        const titleText = resolveLocalizedText(rep.title, locale, rep.evaluator)
+        const resolvedSummary = resolveLocalizedText(rep.summary, locale)
+        const summaryText = resolvedSummary || null
 
         return (
           <div
-            key={`${String(rep.evaluator ?? repIdx)}-${String(rep.title ?? repIdx)}`}
+            key={`${String(rep.evaluator ?? repIdx)}-${repIdx}`}
             className="ies-stack"
             data-eval-report={rep.evaluator}
           >
             <div>
               <h3 className="ies-section-subtitle">
-                {rep.title || rep.evaluator}{' '}
+                {titleText}{' '}
                 <span className="ies-text-note">
                   ({rep.evaluator} · {rep.schema}@{rep.schema_version})
                 </span>
@@ -84,16 +89,13 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
             {repMetrics.length > 0 ? (
               <dl className="ies-kv">
                 {repMetrics.map((m, idx) => {
-                  const rawLabel = m.label ?? m.id ?? idx
-                  const labelText =
-                    typeof rawLabel === 'object' && rawLabel !== null
-                      ? JSON.stringify(rawLabel)
-                      : String(rawLabel)
+                  const fallbackLabel = String(m.id ?? idx)
+                  const labelText = resolveLocalizedText(m.label, locale, fallbackLabel)
                   return (
                     <span key={`${idx}-${String(m.id ?? '')}`} style={{ display: 'contents' }}>
                       <dt>{labelText}</dt>
                       <dd>
-                        {formatCell(m.value)}
+                        {formatCell(m.value, locale)}
                         {m.unit ? ` ${String(m.unit)}` : ''}
                       </dd>
                     </span>
@@ -105,6 +107,9 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
             {repCharts.map((chart, cIdx) => {
               const rawSeries = chart.series ?? []
               if (rawSeries.length === 0) return null
+              const chartTitle = resolveLocalizedText(chart.title, locale, String(chart.id ?? cIdx))
+              const rawXLabel = resolveLocalizedText(chart.x_label, locale)
+              const rawYLabel = resolveLocalizedText(chart.y_label, locale)
               const maxLen = Math.max(
                 Array.isArray(chart.x_values) ? chart.x_values.length : 0,
                 ...rawSeries.map((s) => (Array.isArray(s.values) ? s.values.length : 0)),
@@ -124,22 +129,24 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                 const vals = Array.isArray(s.values)
                   ? s.values.map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : null))
                   : []
+                const seriesLabel = resolveLocalizedText(s.label, locale, String(s.id ?? sIdx))
                 return {
                   key: String(s.id ?? sIdx),
-                  label: s.unit ? `${s.label ?? s.id} (${s.unit})` : String(s.label ?? s.id),
+                  label: s.unit ? `${seriesLabel} (${s.unit})` : seriesLabel,
                   color: REPORT_COLORS[sIdx % REPORT_COLORS.length],
                   values: vals,
                   rawValues: vals.map((v) => (v === null ? null : String(v))),
                 }
               })
-              const xAxisLabel = chart.x_unit ? `${chart.x_label} (${chart.x_unit})` : chart.x_label
-              const yAxisLabel = chart.y_unit ? `${chart.y_label} (${chart.y_unit})` : chart.y_label
+              const xAxisLabel = chart.x_unit ? `${rawXLabel} (${chart.x_unit})` : rawXLabel
+              const yAxisLabel = chart.y_unit ? `${rawYLabel} (${chart.y_unit})` : rawYLabel
               const chartType = chart.chart_type ?? 'line'
 
               if (chartType === 'scatter') {
                 const points: ScatterPoint[] = []
                 for (let sIdx = 0; sIdx < rawSeries.length; sIdx += 1) {
                   const s = rawSeries[sIdx]
+                  const seriesLabel = resolveLocalizedText(s.label, locale, String(s.id ?? sIdx))
                   const vals = Array.isArray(s.values) ? s.values : []
                   for (let i = 0; i < vals.length; i += 1) {
                     const yVal = vals[i]
@@ -151,17 +158,17 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                       id: `${String(s.id ?? sIdx)}-${i}`,
                       x: xVal,
                       y: yVal,
-                      label: `${String(s.label ?? s.id)} (${xVal}, ${yVal})`,
+                      label: `${seriesLabel} (${xVal}, ${yVal})`,
                       color: REPORT_COLORS[sIdx % REPORT_COLORS.length],
                     })
                   }
                 }
                 return (
                   <div key={`${chart.id ?? cIdx}`} className="ies-section">
-                    <h4 className="ies-section-subtitle">{chart.title}</h4>
+                    <h4 className="ies-section-subtitle">{chartTitle}</h4>
                     <ScatterChart
                       points={points}
-                      ariaLabel={chart.title}
+                      ariaLabel={chartTitle}
                       xLabel={xAxisLabel}
                       yLabel={yAxisLabel}
                     />
@@ -172,7 +179,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
               if (chartType !== 'bar' && chartType !== 'line' && chartType !== 'area') {
                 return (
                   <div key={`${chart.id ?? cIdx}`} className="ies-section">
-                    <h4 className="ies-section-subtitle">{chart.title}</h4>
+                    <h4 className="ies-section-subtitle">{chartTitle}</h4>
                     <Alert variant="info" title={`Unsupported chart_type: ${String(chartType)}`} />
                   </div>
                 )
@@ -180,12 +187,12 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
 
               return (
                 <div key={`${chart.id ?? cIdx}`} className="ies-section">
-                  <h4 className="ies-section-subtitle">{chart.title}</h4>
+                  <h4 className="ies-section-subtitle">{chartTitle}</h4>
                   {chartType === 'bar' ? (
                     <BarChart
                       categories={categories}
                       series={series}
-                      ariaLabel={chart.title}
+                      ariaLabel={chartTitle}
                       xLabel={xAxisLabel}
                       yLabel={yAxisLabel}
                       unit={chart.y_unit}
@@ -196,7 +203,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                       categories={categories}
                       xValues={numericXValues}
                       series={series}
-                      ariaLabel={chart.title}
+                      ariaLabel={chartTitle}
                       xLabel={xAxisLabel}
                       yLabel={yAxisLabel}
                       unit={chart.y_unit}
@@ -213,18 +220,22 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
               const cols = tbl.columns ?? []
               const rows = Array.isArray(tbl.rows) ? tbl.rows : []
               if (cols.length === 0) return null
+              const tableTitle = resolveLocalizedText(tbl.title, locale, String(tbl.id ?? tIdx))
               return (
                 <div key={`${tbl.id ?? tIdx}`} className="ies-section">
-                  <h4 className="ies-section-subtitle">{tbl.title}</h4>
-                  <Table aria-label={tbl.title}>
+                  <h4 className="ies-section-subtitle">{tableTitle}</h4>
+                  <Table aria-label={tableTitle}>
                     <THead>
                       <TR>
-                        {cols.map((col, colIdx) => (
-                          <TH key={col.id ?? colIdx}>
-                            {col.label}
-                            {col.unit ? ` (${col.unit})` : ''}
-                          </TH>
-                        ))}
+                        {cols.map((col, colIdx) => {
+                          const colLabel = resolveLocalizedText(col.label, locale, String(col.id ?? colIdx))
+                          return (
+                            <TH key={col.id ?? colIdx}>
+                              {colLabel}
+                              {col.unit ? ` (${col.unit})` : ''}
+                            </TH>
+                          )
+                        })}
                       </TR>
                     </THead>
                     <TBody>
@@ -233,7 +244,7 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                         return (
                           <TR key={rIdx}>
                             {cols.map((col, colIdx) => (
-                              <TD key={`${rIdx}-${col.id ?? colIdx}`}>{formatCell(cells[colIdx])}</TD>
+                              <TD key={`${rIdx}-${col.id ?? colIdx}`}>{formatCell(cells[colIdx], locale)}</TD>
                             ))}
                           </TR>
                         )

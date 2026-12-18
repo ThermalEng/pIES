@@ -7,6 +7,8 @@
  * - 后端只输出 message_key + params,文案由前端 i18n 渲染(契约 P3)。
  */
 
+import type { LocalizedTextValue } from './shared/localizedText'
+
 // ---------------------------------------------------------------------------
 // 通用基础
 // ---------------------------------------------------------------------------
@@ -461,6 +463,7 @@ export interface Device {
   name: string
   ref: string
   display_name: string
+  category?: DeviceCategory | string | null
   asset_origin: DeviceKind
   kind?: DeviceKind
   names?: Record<string, string>
@@ -475,6 +478,7 @@ export interface Device {
 
 export interface DeviceInput {
   name: string
+  category?: DeviceCategory | string | null
   asset_origin: DeviceKind
   kind?: DeviceKind
   names?: Record<string, string>
@@ -1238,7 +1242,8 @@ export interface EvaluationReportBlock {
   evaluator: string
   schema: string
   schema_version: string
-  title: string
+  title: LocalizedTextValue
+  summary?: LocalizedTextValue | null
   metrics: Array<Record<string, unknown>>
   charts: unknown[]
   tables: unknown[]

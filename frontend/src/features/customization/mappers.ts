@@ -3,6 +3,7 @@
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import type { PluginIndicatorDto } from '../config/contracts'
 import type { DeviceCategory, DeviceKind, DeviceTier, EngineeringLocale, EngineeringSemantics } from '../../types'
 import type {
   ArtifactDocsDto,
@@ -50,6 +51,7 @@ export interface UnifiedCatalogEntry {
   updateAvailable: boolean
   remoteVersionOrRevision: string | null
   deviceSummary: DeviceSummaryDto | null
+  indicators: PluginIndicatorDto[]
   tags: string[]
   inPalette: boolean
   pinned: boolean
@@ -229,6 +231,10 @@ export function mergeCatalogEntries(params: {
       const deviceSummary = (localReady
         ? (meta.device_summary ?? activeRemote?.device_summary ?? m.device_summary)
         : m.device_summary) ?? null
+      const rawIndicators = localReady
+        ? (Array.isArray(meta.indicators) ? meta.indicators : activeRemote?.indicators ?? m.indicators)
+        : m.indicators
+      const indicators = Array.isArray(rawIndicators) ? (rawIndicators as PluginIndicatorDto[]) : []
       const rawTags = localReady
         ? (Array.isArray(meta.device_summary?.tags) ? meta.device_summary?.tags : Array.isArray(meta.tags) ? meta.tags : activeRemote?.device_summary?.tags ?? m.device_summary?.tags)
         : m.device_summary?.tags
@@ -272,6 +278,7 @@ export function mergeCatalogEntries(params: {
         updateAvailable: Boolean(m.update_available),
         remoteVersionOrRevision: remoteVer,
         deviceSummary,
+        indicators,
         tags,
         inPalette: Boolean(local?.in_palette),
         pinned: Boolean(local?.pinned),
@@ -317,6 +324,7 @@ export function mergeCatalogEntries(params: {
       updateAvailable: false,
       remoteVersionOrRevision: null,
       deviceSummary: meta.device_summary ?? null,
+      indicators: Array.isArray(meta.indicators) ? (meta.indicators as PluginIndicatorDto[]) : [],
       tags: Array.isArray(meta.device_summary?.tags)
         ? meta.device_summary!.tags!.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
         : Array.isArray(meta.tags)

@@ -57,7 +57,13 @@ import type {
   MarketIndexItemDto,
   UnifiedCatalogEntry,
 } from '../features/customization'
+import type {
+  PluginFactorPresetDto,
+  PluginIndicatorDto,
+  PluginParameterPresetDto,
+} from '../features/config'
 import { downloadBlob } from '../shared/download'
+import { resolveLocalizedText } from '../shared/localizedText'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 
@@ -116,6 +122,39 @@ function formatValidRange(vr: unknown): string {
   const minVal = formatRangeBound(rec.minimum, '-∞')
   const maxVal = formatRangeBound(rec.maximum, '+∞')
   return `${minVal} ~ ${maxVal}`
+}
+
+function summarizeParamBinding(schema: Record<string, unknown>): string {
+  const tags: string[] = []
+  if (typeof schema.unit === 'string' && schema.unit.trim()) {
+    tags.push(`unit: ${schema.unit.trim()}`)
+  }
+  const inspectNode = (node: Record<string, unknown>, prefix = '') => {
+    if (node.project_reference && typeof node.project_reference === 'object') {
+      const pr = node.project_reference as Record<string, unknown>
+      tags.push(`${prefix}project_reference(${String(pr.kind ?? '')})`)
+    }
+    if (node.factor_reference && typeof node.factor_reference === 'object') {
+      const fr = node.factor_reference as Record<string, unknown>
+      tags.push(`${prefix}factor_reference(→ ${String(fr.product_unit_compatible_with ?? '')})`)
+    }
+    if (node.data_reference && typeof node.data_reference === 'object') {
+      tags.push(`${prefix}data_reference`)
+    }
+  }
+  inspectNode(schema)
+  if (schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
+    const items = schema.items as Record<string, unknown>
+    inspectNode(items, '[].')
+    if (items.properties && typeof items.properties === 'object' && !Array.isArray(items.properties)) {
+      for (const [k, v] of Object.entries(items.properties as Record<string, unknown>)) {
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          inspectNode(v as Record<string, unknown>, `[].${k}: `)
+        }
+      }
+    }
+  }
+  return tags.length > 0 ? tags.join(' · ') : '—'
 }
 
 export default function ArtifactDetailPage() {
@@ -487,6 +526,15 @@ export default function ArtifactDetailPage() {
     ? ((specs.parameters_schema as Record<string, unknown>).properties as Record<string, Record<string, unknown>> | undefined)
     : undefined
   const pluginParamEntries = pluginParamSchema ? Object.entries(pluginParamSchema) : []
+  const pluginIndicators: PluginIndicatorDto[] = Array.isArray(specs.indicators)
+    ? (specs.indicators as PluginIndicatorDto[])
+    : (entry?.indicators ?? [])
+  const pluginFactorPresets: PluginFactorPresetDto[] = Array.isArray(specs.factor_presets)
+    ? (specs.factor_presets as PluginFactorPresetDto[])
+    : []
+  const pluginParamPresets: PluginParameterPresetDto[] = Array.isArray(specs.parameter_presets)
+    ? (specs.parameter_presets as PluginParameterPresetDto[])
+    : []
   const pluginResources = specs.resources && typeof specs.resources === 'object'
     ? (specs.resources as { default?: Record<string, unknown>; maximum?: Record<string, unknown> })
     : null
@@ -960,6 +1008,87 @@ export default function ArtifactDetailPage() {
                 </div>
               </Card>
 
+              {pluginIndicators.length > 0 ? (
+                <Card title={pt('ies.eco.detail_specs_indicators')}>
+                  <div data-testid="artifact-detail-indicators">
+                    <Table>
+                      <THead>
+                        <TR>
+                          <TH>ID</TH>
+                          <TH>{pt('ies.eco.detail_col_name')}</TH>
+                          <TH>{pt('ies.eco.detail_col_unit')}</TH>
+                          <TH>{pt('ies.eco.detail_col_desc')}</TH>
+                        </TR>
+                      </THead>
+                      <TBody>
+                        {pluginIndicators.map((ind) => (
+                          <TR key={ind.id}>
+                            <TD className="ies-mono">{ind.id}</TD>
+                            <TD>{resolveLocalizedText(ind.label, locale, ind.id)}</TD>
+                            <TD className="ies-mono">{ind.unit || '—'}</TD>
+                            <TD>{ind.description ? resolveLocalizedText(ind.description, locale, '—') : '—'}</TD>
+                          </TR>
+                        ))}
+                      </TBody>
+                    </Table>
+                  </div>
+                </Card>
+              ) : null}
+
+              {pluginFactorPresets.length > 0 ? (
+                <Card title={pt('ies.eco.detail_specs_factor_presets')}>
+                  <div data-testid="artifact-detail-factor-presets">
+                    <Table>
+                      <THead>
+                        <TR>
+                          <TH>ID</TH>
+                          <TH>{pt('ies.eco.detail_col_name')}</TH>
+                          <TH>{pt('ies.eco.detail_col_carrier')}</TH>
+                          <TH>{pt('ies.eco.detail_col_value')}</TH>
+                          <TH>{pt('ies.eco.detail_col_unit')}</TH>
+                          <TH>{pt('ies.eco.detail_col_basis')}</TH>
+                        </TR>
+                      </THead>
+                      <TBody>
+                        {pluginFactorPresets.map((fp) => (
+                          <TR key={fp.id}>
+                            <TD className="ies-mono">{fp.id}</TD>
+                            <TD>{resolveLocalizedText(fp.label, locale, fp.id)}</TD>
+                            <TD className="ies-mono">{fp.carrier || '—'}</TD>
+                            <TD className="ies-mono">{String(fp.value)}</TD>
+                            <TD className="ies-mono">{fp.unit}</TD>
+                            <TD>{fp.basis ? resolveLocalizedText(fp.basis, locale, '—') : '—'}</TD>
+                          </TR>
+                        ))}
+                      </TBody>
+                    </Table>
+                  </div>
+                </Card>
+              ) : null}
+
+              {pluginParamPresets.length > 0 ? (
+                <Card title={pt('ies.eco.detail_specs_param_presets')}>
+                  <div className="ies-stack--sm" data-testid="artifact-detail-param-presets">
+                    {pluginParamPresets.map((pp) => (
+                      <div key={pp.id} className="ies-item-divider">
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: '8px' }}>
+                          <strong>{resolveLocalizedText(pp.label, locale, pp.id)}</strong>
+                          <code className="ies-mono">{pp.id}</code>
+                        </div>
+                        {pp.description ? (
+                          <p className="ies-text-note" style={{ margin: '4px 0 0' }}>
+                            {resolveLocalizedText(pp.description, locale)}
+                          </p>
+                        ) : null}
+                        <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>
+                          {JSON.stringify(pp.values, null, 2)}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              ) : null}
+
               {pluginParamEntries.length > 0 ? (
                 <Card title={pt('ies.eco.detail_specs_params')}>
                   <Table>
@@ -967,6 +1096,7 @@ export default function ArtifactDetailPage() {
                       <TR>
                         <TH>{pt('ies.eco.detail_col_name')}</TH>
                         <TH>{pt('ies.eco.detail_col_type')}</TH>
+                        <TH>{pt('ies.eco.detail_col_binding')}</TH>
                         <TH>{pt('ies.eco.detail_col_default')}</TH>
                         <TH>{pt('ies.eco.detail_col_desc')}</TH>
                       </TR>
@@ -975,7 +1105,8 @@ export default function ArtifactDetailPage() {
                       {pluginParamEntries.map(([key, schema]) => (
                         <TR key={key}>
                           <TD className="ies-mono">{key}</TD>
-                          <TD className="ies-mono">{String(schema.type ?? '—')}</TD>
+                          <TD className="ies-mono">{String(schema.type ?? (Array.isArray(schema.oneOf) ? 'oneOf' : '—'))}</TD>
+                          <TD className="ies-mono">{summarizeParamBinding(schema)}</TD>
                           <TD className="ies-mono">
                             {schema.default !== undefined ? JSON.stringify(schema.default) : '—'}
                           </TD>

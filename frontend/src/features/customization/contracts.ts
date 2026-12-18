@@ -4,6 +4,12 @@
  * 依赖方向: features/customization → ../../types / ../../shared/http。
  */
 
+import type {
+  PluginFactorPresetDto,
+  PluginIndicatorDto,
+  PluginParameterPresetDto,
+} from '../config/contracts'
+
 /** 后端诊断条目(与 backend/core/diagnostics 对应)。 */
 export interface ModelDiagnosticDto {
   code: string
@@ -144,6 +150,9 @@ export interface LocalArtifactDto {
     names?: Record<string, string>
     device_summary?: DeviceSummaryDto
     seed_datasets?: DeviceSummarySeedDatasetDto[]
+    indicators?: PluginIndicatorDto[]
+    factor_presets?: PluginFactorPresetDto[]
+    parameter_presets?: PluginParameterPresetDto[]
   }
   image_ref: string | null
   diagnostics: Record<string, unknown> | null
@@ -246,6 +255,7 @@ export interface MarketIndexItemDto {
   local_version: string | null
   update_available: boolean
   device_summary?: DeviceSummaryDto | null
+  indicators?: PluginIndicatorDto[]
 }
 
 export interface ArtifactDetailResponseDto {
@@ -271,6 +281,7 @@ export interface MarketArtifactDetailResponseDto {
     compatibility: Record<string, string>
     consumes: string[]
     produces: string[]
+    indicators?: PluginIndicatorDto[]
     sha256: string
     size_bytes: number
   }

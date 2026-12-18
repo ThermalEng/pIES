@@ -9,6 +9,7 @@
 
 import { parseChartNumber } from '../../components/charts'
 import type { CategorySeries } from '../../components/charts'
+import { resolveLocalizedText } from '../../shared/localizedText'
 import type {
   EvaluationReportBlock,
   FinancialCostItem,
@@ -37,14 +38,15 @@ export function isEvaluatorTab(tab: ResultTab): tab is EvaluatorResultTab {
   return tab.startsWith(EVALUATOR_TAB_PREFIX)
 }
 
-/** 将自描述评价器报告列表映射为有序的动态顶层页签定义（直接消费公开契约字段）。 */
+/** 将自描述评价器报告列表映射为有序的动态顶层页签定义（直接消费公开契约字段，支持双语标题）。 */
 export function resolveEvaluatorTabs(
   reports: readonly EvaluationReportBlock[],
+  locale: 'zh' | 'en' = 'zh',
 ): EvaluatorTabEntry[] {
   return reports.map((report) => ({
     id: makeEvaluatorTabId(report.evaluator),
     evaluator: report.evaluator,
-    label: report.title || report.evaluator,
+    label: resolveLocalizedText(report.title, locale, report.evaluator) || report.evaluator,
     report,
   }))
 }

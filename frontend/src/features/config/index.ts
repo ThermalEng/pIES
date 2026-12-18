@@ -12,6 +12,53 @@ export {
   calcConfigToYaml,
   emptyCalcConfigDraft,
 } from './calcConfigDocument'
+export {
+  PluginIndicatorsPreview,
+  PluginParameterFields,
+  PluginParameterPresetsBar,
+} from './PluginParameterEditor'
+export type { ProjectBindingContext } from './PluginParameterEditor'
+export {
+  COMPUTATION_ALLOWED_SERIES_MODES,
+  buildDefaultStructuredItem,
+  collectComputationDataColumnOptions,
+  collectFactorColumnOptions,
+  collectProjectDeviceOptions,
+  collectProjectPortOptions,
+  copyFactorPresetValue,
+  copyParameterPresetValues,
+  decodeDatasetColumnKey,
+  decodeProjectRefValue,
+  encodeDatasetColumnKey,
+  encodeProjectRefValue,
+  hasBindingAnnotation,
+  partitionFactorPresetsForPort,
+  readComputationDataReference,
+  readFactorReference,
+  readProjectReference,
+  resolveBoundPortInfo,
+  resolveSchemaNode,
+} from './parameterBindings'
+export type {
+  BoundPortInfo,
+  ComputationDataReferenceConstraint,
+  FactorReferenceConstraint,
+  ProjectDeviceOption,
+  ProjectPortOption,
+  ProjectReferenceConstraint,
+} from './parameterBindings'
 export type { CalcConfigFormDraft, CalcConfigYamlParseResult } from './calcConfigDocument'
-export type { ConfigEnvelopeDto, DeploymentDefaultsDto, PlanningConfigBody, PlanningConfigEnvelopeDto, PlanningConstraintDto, PlanningVariableDto, StageCatalogDto, StageCatalogEntryDto } from './contracts'
+export type {
+  ConfigEnvelopeDto,
+  DeploymentDefaultsDto,
+  PlanningConfigBody,
+  PlanningConfigEnvelopeDto,
+  PlanningConstraintDto,
+  PlanningVariableDto,
+  PluginFactorPresetDto,
+  PluginIndicatorDto,
+  PluginParameterPresetDto,
+  StageCatalogDto,
+  StageCatalogEntryDto,
+} from './contracts'
 export type { SchemaFieldSpec, StructuredSchemaFieldSpec } from './mappers'
