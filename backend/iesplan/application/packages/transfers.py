@@ -348,7 +348,10 @@ def _build_package_zip(
             dataset_ids.extend(int(i) for i in (snapshot.dataset_version_ids or []))
     calculation = configuration_domain.get_latest_calculation_config(db, project.id)
     if calculation is not None:
+        active_dataset_ids = {ds.id for ds in active_datasets}
         for ds_id in extract_calc_config_dataset_ids(calculation.content):
+            if ds_id not in active_dataset_ids:
+                continue
             latest_ver = dataset_domain.get_latest_version(db, ds_id)
             if latest_ver is not None:
                 dataset_ids.append(latest_ver.id)

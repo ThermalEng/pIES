@@ -693,6 +693,7 @@ def generate_bundle(
         evaluation=evaluation,
         config=config,
         parameters=config.slot_options("generator"),
+        extra_units=_frozen_stage_parameter_units(snapshot, "generator"),
         include_planning_compiled=True,
     )
 

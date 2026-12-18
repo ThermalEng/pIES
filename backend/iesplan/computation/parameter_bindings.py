@@ -184,6 +184,40 @@ def _validator_schema_with_defs(
     return out
 
 
+def _matching_combinator_branches(
+    root_schema: Mapping[str, Any],
+    resolved: Mapping[str, Any],
+    value: Any,
+) -> list[Mapping[str, Any]]:
+    """Return matching branches for ``oneOf`` (first match), ``anyOf`` (all matches), and ``allOf``."""
+    matched: list[Mapping[str, Any]] = []
+    one_of = resolved.get("oneOf")
+    if isinstance(one_of, (list, tuple)):
+        for branch in one_of:
+            if not isinstance(branch, Mapping):
+                continue
+            if Draft202012Validator(_validator_schema_with_defs(root_schema, branch)).is_valid(
+                value
+            ):
+                matched.append(branch)
+                break
+    any_of = resolved.get("anyOf")
+    if isinstance(any_of, (list, tuple)):
+        for branch in any_of:
+            if not isinstance(branch, Mapping):
+                continue
+            if Draft202012Validator(_validator_schema_with_defs(root_schema, branch)).is_valid(
+                value
+            ):
+                matched.append(branch)
+    all_of = resolved.get("allOf")
+    if isinstance(all_of, (list, tuple)):
+        for branch in all_of:
+            if isinstance(branch, Mapping):
+                matched.append(branch)
+    return matched
+
+
 def _schema_declares_device_interface_ref(
     root_schema: Mapping[str, Any],
     node: Mapping[str, Any],
@@ -238,6 +272,17 @@ def _validate_parameters_schema_annotations(
         if ucw is not None:
             validate_pure_unit_string(ucw, f"{path}.data_reference.unit_compatible_with")
             units_out.add(str(ucw).strip())
+        ref_props = resolved.get("properties")
+        if isinstance(ref_props, Mapping):
+            extra_props = sorted(set(ref_props) - {"dataset_id", "column"})
+            if extra_props:
+                raise ParameterBindingError(
+                    f"{path} 标注了 data_reference，仅允许声明 dataset_id 与 column 字段，"
+                    f"禁止附加字段: {extra_props}",
+                    field=path,
+                    reason="invalid_data_reference_schema",
+                    params={"extra_properties": extra_props},
+                )
 
     factor_ref = resolved.get("factor_reference")
     if isinstance(factor_ref, Mapping):
@@ -364,23 +409,8 @@ def _check_preset_values_portable(
             if value.get("kind") == "constant":
                 validate_pure_unit_string(value.get("unit"), f"{path}.unit")
 
-    for comb in ("oneOf", "anyOf"):
-        branches = resolved.get(comb)
-        if isinstance(branches, (list, tuple)):
-            for branch in branches:
-                if not isinstance(branch, Mapping):
-                    continue
-                if Draft202012Validator(_validator_schema_with_defs(root_schema, branch)).is_valid(
-                    value
-                ):
-                    _check_preset_values_portable(root_schema, branch, value, path=path)
-                    break
-
-    all_of = resolved.get("allOf")
-    if isinstance(all_of, (list, tuple)):
-        for branch in all_of:
-            if isinstance(branch, Mapping):
-                _check_preset_values_portable(root_schema, branch, value, path=path)
+    for branch in _matching_combinator_branches(root_schema, resolved, value):
+        _check_preset_values_portable(root_schema, branch, value, path=path)
 
     if isinstance(value, Mapping):
         props = resolved.get("properties")
@@ -612,7 +642,7 @@ def validate_parameter_bindings(
         )
     normalized = copy.deepcopy(thaw_json_value(parameters))
     assert isinstance(normalized, dict)
-    resolved_bindings: list[ResolvedDatasetBinding] = []
+    resolved_bindings_by_path: dict[str, ResolvedDatasetBinding] = {}
     collected_units: set[str] = set(collect_schema_declared_units(parameters_schema))
     used_slots: set[str] = set()
     unique_tracker: dict[tuple[str, str], set[tuple[str, ...]]] = {}
@@ -714,9 +744,9 @@ def validate_parameter_bindings(
         col_unit = ds_info.columns[col_clean]
         validate_pure_unit_string(col_unit, f"{field_label}.unit")
         collected_units.add(col_unit)
-        slot = _make_parameter_slot(rel_path, used_slots)
-        resolved_bindings.append(
-            ResolvedDatasetBinding(
+        if rel_path not in resolved_bindings_by_path:
+            slot = _make_parameter_slot(rel_path, used_slots)
+            resolved_bindings_by_path[rel_path] = ResolvedDatasetBinding(
                 param_path=rel_path,
                 slot=slot,
                 dataset_id=ds_id,
@@ -727,7 +757,6 @@ def validate_parameter_bindings(
                 resolution=ds_info.resolution,
                 binding_kind=binding_kind,
             )
-        )
         return ds_info, col_clean, col_unit
 
     def _validate_project_ref(
@@ -911,6 +940,13 @@ def validate_parameter_bindings(
 
         fkind = val.get("kind")
         if fkind == "constant":
+            if set(val.keys()) != {"kind", "value", "unit"}:
+                raise ParameterBindingError(
+                    f"{field_label} 常数因子须恰含 kind、value 与 unit 字段",
+                    field=field_label,
+                    reason="invalid_factor_reference_shape",
+                    params={"keys": sorted(val.keys())},
+                )
             raw_num = val.get("value")
             if (
                 isinstance(raw_num, bool)
@@ -926,6 +962,13 @@ def validate_parameter_bindings(
             validate_pure_unit_string(factor_unit, f"{field_label}.unit")
             collected_units.add(factor_unit)
         elif fkind == "dataset_column":
+            if set(val.keys()) != {"kind", "dataset_id", "column"}:
+                raise ParameterBindingError(
+                    f"{field_label} 数据集列因子须恰含 kind、dataset_id 与 column 字段",
+                    field=field_label,
+                    reason="invalid_factor_reference_shape",
+                    params={"keys": sorted(val.keys())},
+                )
             allowed_modes = _parse_allowed_modes(spec.get("allowed_modes"))
             _ds, _col, factor_unit = _validate_dataset_column(
                 raw_ref=val,
@@ -984,10 +1027,12 @@ def validate_parameter_bindings(
         enclosing_obj: Mapping[str, Any] | None,
         array_scope: str,
         prop_subpath: str,
-    ) -> None:
+        check_unannotated: bool = True,
+    ) -> bool:
         if val is None:
-            return
+            return False
         resolved = _resolve_schema_node(parameters_schema, node)
+        handled_dataset_ref = False
 
         proj_ref = resolved.get("project_reference")
         if isinstance(proj_ref, Mapping):
@@ -1007,6 +1052,7 @@ def validate_parameter_bindings(
                 rel_path=rel_path,
                 enclosing_obj=enclosing_obj,
             )
+            handled_dataset_ref = True
 
         data_ref = resolved.get("data_reference")
         if isinstance(data_ref, Mapping):
@@ -1015,6 +1061,13 @@ def validate_parameter_bindings(
                     f"{_full_field(rel_path)} 须为数据集列引用对象",
                     field=_full_field(rel_path),
                     reason="invalid_data_reference",
+                )
+            if set(val.keys()) != {"dataset_id", "column"}:
+                raise ParameterBindingError(
+                    f"{_full_field(rel_path)} 数据集列引用须恰含 dataset_id 与 column 字段",
+                    field=_full_field(rel_path),
+                    reason="invalid_data_reference_shape",
+                    params={"keys": sorted(val.keys())},
                 )
             allowed_modes = _parse_allowed_modes(data_ref.get("allowed_modes"))
             _ds, _col, col_unit = _validate_dataset_column(
@@ -1036,40 +1089,35 @@ def validate_parameter_bindings(
                         "expected_unit": ucw,
                     },
                 )
+            handled_dataset_ref = True
 
-        for comb in ("oneOf", "anyOf"):
-            branches = resolved.get(comb)
-            if isinstance(branches, (list, tuple)):
-                for branch in branches:
-                    if not isinstance(branch, Mapping):
-                        continue
-                    if Draft202012Validator(
-                        _validator_schema_with_defs(parameters_schema, branch)
-                    ).is_valid(val):
-                        _walk(
-                            branch,
-                            val,
-                            rel_path=rel_path,
-                            enclosing_obj=enclosing_obj,
-                            array_scope=array_scope,
-                            prop_subpath=prop_subpath,
-                        )
-                        break
+        for branch in _matching_combinator_branches(parameters_schema, resolved, val):
+            if _walk(
+                branch,
+                val,
+                rel_path=rel_path,
+                enclosing_obj=enclosing_obj,
+                array_scope=array_scope,
+                prop_subpath=prop_subpath,
+                check_unannotated=False,
+            ):
+                handled_dataset_ref = True
 
-        all_of = resolved.get("allOf")
-        if isinstance(all_of, (list, tuple)):
-            for branch in all_of:
-                if isinstance(branch, Mapping):
-                    _walk(
-                        branch,
-                        val,
-                        rel_path=rel_path,
-                        enclosing_obj=enclosing_obj,
-                        array_scope=array_scope,
-                        prop_subpath=prop_subpath,
-                    )
+        if (
+            check_unannotated
+            and not handled_dataset_ref
+            and isinstance(val, Mapping)
+            and _is_dataset_column_ref_mapping(val)
+        ):
+            raise ParameterBindingError(
+                f"{_full_field(rel_path)} 使用了保留的数据集列引用结构 "
+                "(dataset_id/column)，但 Schema 未声明 data_reference 或 factor_reference 标注",
+                field=_full_field(rel_path),
+                reason="unannotated_dataset_reference",
+                params={"dataset_id": val.get("dataset_id"), "column": val.get("column")},
+            )
 
-        if isinstance(val, dict):
+        if isinstance(val, dict) and not handled_dataset_ref:
             props = resolved.get("properties")
             if isinstance(props, Mapping):
                 # Validate port_field siblings before factor_reference fields so missing ports
@@ -1102,6 +1150,7 @@ def validate_parameter_bindings(
                         enclosing_obj=val,
                         array_scope=array_scope,
                         prop_subpath=child_sub,
+                        check_unannotated=True,
                     )
         elif isinstance(val, list):
             items = resolved.get("items")
@@ -1115,7 +1164,9 @@ def validate_parameter_bindings(
                         enclosing_obj=enclosing_obj,
                         array_scope=rel_path or "<root>",
                         prop_subpath="",
+                        check_unannotated=True,
                     )
+        return handled_dataset_ref
 
     _walk(
         parameters_schema,
@@ -1124,10 +1175,11 @@ def validate_parameter_bindings(
         enclosing_obj=None,
         array_scope="",
         prop_subpath="",
+        check_unannotated=True,
     )
     return ParameterBindingValidationResult(
         normalized_parameters=normalized,
-        dataset_bindings=tuple(resolved_bindings),
+        dataset_bindings=tuple(resolved_bindings_by_path.values()),
         units=tuple(sorted(collected_units)),
     )
 

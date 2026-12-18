@@ -760,7 +760,7 @@ def _check_config(
 
     effective_uid = user_id if user_id is not None else project.owner_id
     plugin_specs = resolve_stage_specs_for_user(db, user_id=effective_uid)
-    devices = build_device_infos_from_draft(db, content)
+    devices = build_device_infos_from_draft(content)
     datasets = build_project_dataset_infos(db, project.id)
     for err in collect_calc_config_binding_errors(
         latest.content,

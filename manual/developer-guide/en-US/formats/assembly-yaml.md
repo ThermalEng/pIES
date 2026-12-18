@@ -236,6 +236,7 @@ Every `devices.<instance_id>` (`instance_id` is a stable `lower_snake_case` loca
 | Node Field | Required | Rules and Semantics |
 |---|---|---|
 | `names` | No | Localized display labels `{zh-CN?, en-US?}` (UI/report readability only; never referenced in equations or calculation) |
+| `category` | No | Self-contained device technical category (`boundary` / `generation` / `conversion` / `storage` / `load` / `network`), copied once during Copy-on-Drop cloning from a device prototype so downstream `project_reference.allowed_categories` checks read project-frozen facts without querying the global catalog; optional for hand-authored or legacy assemblies |
 | `source_prototype` | No | Read-only non-semantic provenance `{id: <namespaced_id>, revision?: <positive_int>}` recording which library prototype the node was cloned from; **ignored by assembly validation, catalog lookups, and solver generation**, and optional for hand-authored or custom inline nodes |
 | `asset_origin` | Yes | Required `existing` (existing/virtual boundary device) or `new` (new build); never inferred implicitly |
 | `properties` | Yes | Scalar technical parameter map on this node (`{}` when empty); each `{value, unit, valid_range?, engineering_semantics?}` follows the exact `ies.device-model` schema |
