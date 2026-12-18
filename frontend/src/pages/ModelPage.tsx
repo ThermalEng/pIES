@@ -317,15 +317,18 @@ function ModelCanvas({ projectId }: { projectId: number }) {
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null)
+  const prevSelectedDeviceIdRef = useRef<string | null>(null)
 
   useEffect(() => {
+    const prevSelected = prevSelectedDeviceIdRef.current
+    prevSelectedDeviceIdRef.current = selectedDeviceId
     if (!selectedDeviceId) return undefined
+    const sidebarJustOpened = prevSelected === null
     const raf = window.requestAnimationFrame(() => {
       const wrap = canvasWrapRef.current
       if (!wrap) return
-      const nodeEl = Array.from(wrap.querySelectorAll<HTMLElement>('.react-flow__node')).find(
-        (el) => el.getAttribute('data-id') === selectedDeviceId,
-      )
+      const allNodeEls = Array.from(wrap.querySelectorAll<HTMLElement>('.react-flow__node'))
+      const nodeEl = allNodeEls.find((el) => el.getAttribute('data-id') === selectedDeviceId)
       if (!nodeEl) return
       const wrapRect = wrap.getBoundingClientRect()
       const nodeRect = nodeEl.getBoundingClientRect()
@@ -335,16 +338,68 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         sideRect && sideRect.width > 0 && sideRect.left < wrapRect.right
           ? sideRect.left
           : wrapRect.right
-      const pad = 24
+      const pad = 16
+      const selectedOutOfBounds =
+        nodeRect.right > visibleRight - pad || nodeRect.left < wrapRect.left + pad
+
+      let allLeft = Infinity
+      let allRight = -Infinity
+      let allTop = Infinity
+      let allBottom = -Infinity
+      for (const el of allNodeEls) {
+        const r = el.getBoundingClientRect()
+        if (r.width <= 0 || r.height <= 0) continue
+        if (r.left < allLeft) allLeft = r.left
+        if (r.right > allRight) allRight = r.right
+        if (r.top < allTop) allTop = r.top
+        if (r.bottom > allBottom) allBottom = r.bottom
+      }
+      const hasBounds = Number.isFinite(allLeft) && allRight > allLeft && allBottom > allTop
+      const anyNodeClipped =
+        hasBounds && (allLeft < wrapRect.left + 8 || allRight > visibleRight - 8)
+
+      if (!selectedOutOfBounds && !(sidebarJustOpened && anyNodeClipped)) return
+
+      const vp = getViewport()
       let dx = 0
       if (nodeRect.right > visibleRight - pad) {
         dx = -(nodeRect.right - (visibleRight - pad))
       } else if (nodeRect.left < wrapRect.left + pad) {
         dx = wrapRect.left + pad - nodeRect.left
       }
+
+      // 优先平移保持原缩放；若平移会把左侧节点挤出画布遮挡在选框后，则按可见画布区域整体适配缩放。
+      const purePanKeepsAllVisible =
+        hasBounds &&
+        Math.abs(dx) > 4 &&
+        allLeft + dx >= wrapRect.left + 8 &&
+        allRight + dx <= visibleRight - 8
+
+      if (purePanKeepsAllVisible) {
+        void setViewport({ x: vp.x + dx, y: vp.y, zoom: vp.zoom }, { duration: 150 })
+        return
+      }
+
+      if (hasBounds) {
+        const visW = visibleRight - wrapRect.left
+        const visH = wrapRect.height
+        const availW = Math.max(120, visW - pad * 2)
+        const availH = Math.max(120, visH - pad * 2)
+        const graphFlowW = (allRight - allLeft) / vp.zoom
+        const graphFlowH = (allBottom - allTop) / vp.zoom
+        const fitZoom = Math.min(vp.zoom, availW / graphFlowW, availH / graphFlowH)
+        if (fitZoom >= 0.25 && (fitZoom < vp.zoom - 0.01 || anyNodeClipped)) {
+          const minFlowX = (allLeft - wrapRect.left - vp.x) / vp.zoom
+          const minFlowY = (allTop - wrapRect.top - vp.y) / vp.zoom
+          const nextX = (visW - graphFlowW * fitZoom) / 2 - minFlowX * fitZoom
+          const nextY = (visH - graphFlowH * fitZoom) / 2 - minFlowY * fitZoom
+          void setViewport({ x: nextX, y: nextY, zoom: fitZoom }, { duration: 150 })
+          return
+        }
+      }
+
       if (Math.abs(dx) > 4) {
-        const vp = getViewport()
-        void setViewport({ x: vp.x + dx, y: vp.y, zoom: vp.zoom }, { duration: 200 })
+        void setViewport({ x: vp.x + dx, y: vp.y, zoom: vp.zoom }, { duration: 150 })
       }
     })
     return () => window.cancelAnimationFrame(raf)
