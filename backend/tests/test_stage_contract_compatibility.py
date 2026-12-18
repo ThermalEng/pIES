@@ -452,6 +452,64 @@ def test_public_stage_output_samples_match_published_schemas() -> None:
         Draft202012Validator(load_contract_schema(filename)).validate(payload)
 
 
+def _evaluation_report(text: str | dict[str, str]) -> dict[str, Any]:
+    return {
+        "schema": "ies.evaluation-report",
+        "schema_version": "1.0.0",
+        "evaluator": "acme.evaluator.carbon@1.0.0",
+        "title": text,
+        "summary": text,
+        "metrics": [{"id": "total", "label": text, "unit": "tCO2", "value": 42.0}],
+        "charts": [
+            {
+                "id": "annual",
+                "title": text,
+                "x_label": text,
+                "y_label": text,
+                "y_unit": "tCO2",
+                "series": [{"id": "grid", "label": text, "values": [42.0, None]}],
+            }
+        ],
+        "tables": [
+            {
+                "id": "detail",
+                "title": text,
+                "columns": [{"id": "item", "label": text}],
+                "rows": [[text], [42.0], [False], [None], [""]],
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Emissions", {"zh-CN": "排放量"}, {"en-US": "Emissions"}, {"zh-CN": "排放量", "en-US": "Emissions"}],
+)
+def test_evaluation_report_display_text(text: str | dict[str, str]) -> None:
+    validator = Draft202012Validator(load_contract_schema("evaluation-report-1.0.0.schema.json"))
+    validator.validate(_evaluation_report(text))
+
+
+def test_evaluation_report_text_and_value_boundaries() -> None:
+    validator = Draft202012Validator(load_contract_schema("evaluation-report-1.0.0.schema.json"))
+    report = _evaluation_report("Emissions")
+    validator.validate({**report, "summary": ""})
+    validator.validate({**report, "summary": None})
+
+    report["title"] = {}
+    report["summary"] = {"zh_cn": "摘要"}
+    report["metrics"][0]["value"] = {"zh-CN": "排放量", "en-US": "Emissions"}
+    report["tables"][0]["columns"][0]["label"] = {"en-US": ""}
+    report["tables"][0]["rows"][0][0] = {"en-US": 1}
+    assert {tuple(error.path) for error in validator.iter_errors(report)} == {
+        ("title",),
+        ("summary",),
+        ("metrics", 0, "value"),
+        ("tables", 0, "columns", 0, "label"),
+        ("tables", 0, "rows", 0, 0),
+    }
+
+
 def test_plugin_manifest_requires_stage_contract_declarations() -> None:
     schema = load_contract_schema("plugin-1.0.0.schema.json")
     assert {"consumes", "produces"} <= set(schema["required"])

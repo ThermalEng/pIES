@@ -163,6 +163,7 @@ PUBLIC_UNIT_VOCABULARY: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # Mass
     ("kg", "mass", ("kg", "公斤", "千克")),
     ("t", "mass", ("t", "吨")),
+    ("kgCO2", "mass", ("kgco2", "千克二氧化碳", "kgCO₂", "kgCO2e")),
     ("tCO2", "mass", ("tco2", "吨二氧化碳", "tCO₂", "tCO2e")),
     # Volume
     ("m³", "volume", ("m3", "立方米", "方")),
