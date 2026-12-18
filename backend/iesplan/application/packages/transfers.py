@@ -64,7 +64,11 @@ from iesplan.application.projects import (
     store_content_object as _store_content_object,
 )
 from iesplan.application.results import evidence_content as read_evidence_content
-from iesplan.computation import parse_calculation_config_json
+from iesplan.computation import (
+    extract_calc_config_dataset_ids,
+    parse_calculation_config_json,
+    remap_calc_config_dataset_ids,
+)
 from iesplan.core.content import Content
 from iesplan.core.contracts import (
     PlanningConfig,
@@ -342,6 +346,15 @@ def _build_package_zip(
         snapshot = item["snapshot"]
         if snapshot is not None:
             dataset_ids.extend(int(i) for i in (snapshot.dataset_version_ids or []))
+    calculation = configuration_domain.get_latest_calculation_config(db, project.id)
+    if calculation is not None:
+        active_dataset_ids = {ds.id for ds in active_datasets}
+        for ds_id in extract_calc_config_dataset_ids(calculation.content):
+            if ds_id not in active_dataset_ids:
+                continue
+            latest_ver = dataset_domain.get_latest_version(db, ds_id)
+            if latest_ver is not None:
+                dataset_ids.append(latest_ver.id)
     dataset_ids = _expand_dataset_version_closure(db, project.id, dataset_ids)
     dataset_list = _collect_datasets(db, dataset_ids)
 
@@ -431,7 +444,6 @@ def _build_package_zip(
             _add("planning_config.yaml", planning_raw, "application/yaml")
             zf.writestr("planning_config.yaml", planning_raw)
             configs_meta["planning_config"] = "planning_config.yaml"
-        calculation = configuration_domain.get_latest_calculation_config(db, project.id)
         if calculation is not None:
             path = "calculation_config.json"
             calculation_raw = json.dumps(calculation.content, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1140,6 +1152,7 @@ def _check_version_dependencies(
     manifest: dict,
     baseline: ProjectBaseline,
     content_docs: list[tuple[str, dict]],
+    calculation_config: Mapping[str, Any] | None = None,
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
 
@@ -1381,6 +1394,14 @@ def _check_version_dependencies(
         ds_id: max(pairs, key=lambda pair: (pair[0], pair[1]))[1]
         for ds_id, pairs in carried_vids_by_ds.items()
     }
+    if calculation_config is not None:
+        for ds_id in extract_calc_config_dataset_ids(calculation_config):
+            latest_vid = latest_vid_by_ds.get(ds_id)
+            if latest_vid is None:
+                raise ImportValidationError(
+                    [f"calculation_config.json 引用的数据集 #{ds_id} 在项目包中缺失对应数据集文件"]
+                )
+            reachable_vids.add(latest_vid)
     closure_queue = list(reachable_vids)
     expanded_ds: set[int] = set()
     while closure_queue:
@@ -1500,11 +1521,14 @@ def import_proposal(
     _check_content_structures(content_docs)
     package_configs = parse_config_files(entries, manifest)
     calculation = package_configs.get("calculation")
+    calc_dict = calculation.to_dict() if calculation is not None else None
     _check_ecosystem_dependencies(
-        db, user.id, calculation.to_dict() if calculation is not None else None,
+        db, user.id, calc_dict,
     )
-    # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列对象完整闭环。
-    _check_version_dependencies(entries, manifest, baseline, content_docs)
+    # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列与计算配置数据集完整闭环。
+    _check_version_dependencies(
+        entries, manifest, baseline, content_docs, calculation_config=calc_dict,
+    )
     if "planning" in package_configs:
         _check_package_step_relations(
             package_configs["planning"], content_docs[0][1], label="当前规划",
@@ -2111,8 +2135,16 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                 [f"包内配置在确认阶段发布失败: {getattr(exc, 'code', 'PKG-IMP-001')} {exc}"]
             ) from exc
     if calculation_path := configs_meta.get("calculation_config"):
+        calc_doc = json.loads(entries[calculation_path])
+        if extract_calc_config_dataset_ids(calc_doc):
+            try:
+                calc_doc = remap_calc_config_dataset_ids(calc_doc, source_int_ds_map)
+            except KeyError as exc:
+                raise ImportValidationError(
+                    [f"calculation_config.json 引用了包内缺失的数据集: {exc}"]
+                ) from exc
         configuration_domain.create_calculation_config(
-            db, project_id=project.id, content=json.loads(entries[calculation_path]), created_by=user.id,
+            db, project_id=project.id, content=calc_doc, created_by=user.id,
         )
 
     # 7) 提案收尾 + 审计(提案状态经 package 域状态机推进, 写入新项目关联)
@@ -2603,7 +2635,35 @@ def _make_unique_sheet_name(raw_title: str, used_lower: set[str]) -> str:
     return candidate
 
 
-def _extract_evaluator_sheet_items(evidence_content: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _resolve_report_display_text(value: Any, lang: str = "zh") -> str:
+    """Resolve plain string or ``{"zh-CN"?, "en-US"?}`` localized text for Excel export."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        primary = "zh-CN" if lang == "zh" else "en-US"
+        fallback = "en-US" if lang == "zh" else "zh-CN"
+        for key in (primary, fallback):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate:
+                return candidate
+        return ""
+    return str(value)
+
+
+def _resolve_report_table_cell(cell: Any, lang: str = "zh") -> Any:
+    """Preserve scalar numbers/booleans/None while localizing bilingual text cells."""
+    if isinstance(cell, Mapping) and ("zh-CN" in cell or "en-US" in cell):
+        return _resolve_report_display_text(cell, lang)
+    return cell
+
+
+def _extract_evaluator_sheet_items(
+    evidence_content: Mapping[str, Any],
+    *,
+    lang: str = "zh",
+) -> list[dict[str, Any]]:
     """收集非财务后置评价器结果（按产出契约过滤主财务评价器，禁止硬编码插件 ID）。"""
     reports_by_eval: dict[str, Mapping[str, Any]] = {}
     for rep in evidence_content.get("evaluation_reports") or ():
@@ -2623,32 +2683,42 @@ def _extract_evaluator_sheet_items(evidence_content: Mapping[str, Any]) -> list[
             reports_by_eval.pop(evaluator_ref, None)
             continue
         report = reports_by_eval.pop(evaluator_ref, None)
+        resolved_title = (
+            _resolve_report_display_text(report.get("title"), lang)
+            if isinstance(report, Mapping) and report.get("title") is not None
+            else ""
+        )
+        raw_summary = report.get("summary") if isinstance(report, Mapping) else None
+        resolved_summary = (
+            _resolve_report_display_text(raw_summary, lang) if raw_summary is not None else None
+        )
         items.append(
             {
                 "evaluator": evaluator_ref or "unknown",
                 "status": entry.get("status") or "evaluated",
                 "contract": contract,
                 "error": entry.get("error"),
-                "title": (
-                    report["title"]
-                    if isinstance(report, Mapping) and isinstance(report.get("title"), str)
-                    else evaluator_ref or "第三方评价 / Evaluator"
-                ),
-                "summary": report.get("summary") if isinstance(report, Mapping) else None,
+                "title": resolved_title or evaluator_ref or "第三方评价 / Evaluator",
+                "summary": resolved_summary or None,
                 "metrics": report.get("metrics") if isinstance(report, Mapping) else None,
                 "tables": report.get("tables") if isinstance(report, Mapping) else None,
             }
         )
 
     for evaluator_ref, report in reports_by_eval.items():
+        resolved_title = _resolve_report_display_text(report.get("title"), lang)
+        raw_summary = report.get("summary")
+        resolved_summary = (
+            _resolve_report_display_text(raw_summary, lang) if raw_summary is not None else None
+        )
         items.append(
             {
                 "evaluator": evaluator_ref,
                 "status": "succeeded",
                 "contract": "ies.evaluation-report@1.0.0",
                 "error": None,
-                "title": report.get("title") or evaluator_ref,
-                "summary": report.get("summary"),
+                "title": resolved_title or evaluator_ref,
+                "summary": resolved_summary or None,
                 "metrics": report.get("metrics"),
                 "tables": report.get("tables"),
             }
@@ -2656,9 +2726,14 @@ def _extract_evaluator_sheet_items(evidence_content: Mapping[str, Any]) -> list[
     return items
 
 
-def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mapping[str, Any]) -> None:
+def _write_non_financial_evaluator_sheets(
+    wb: Workbook,
+    evidence_content: Mapping[str, Any],
+    *,
+    lang: str = "zh",
+) -> None:
     """为非财务规范评价报告生成独立工作表（保留官方财务表原样不变）。"""
-    items = _extract_evaluator_sheet_items(evidence_content)
+    items = _extract_evaluator_sheet_items(evidence_content, lang=lang)
     if not items:
         return
     used_lower = {name.lower() for name in wb.sheetnames}
@@ -2696,7 +2771,7 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
                     ws,
                     (
                         str(m["id"]),
-                        str(m["label"]),
+                        _resolve_report_display_text(m["label"], lang),
                         "—" if mval is None else mval,
                         str(m["unit"]),
                     ),
@@ -2712,13 +2787,15 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
                 for col in cols:
                     if not isinstance(col, Mapping):
                         continue
-                    label = str(col["label"])
+                    label = _resolve_report_display_text(col["label"], lang)
                     unit = col.get("unit")
                     headers.append(f"{label} ({unit})" if unit else label)
                 if not headers:
                     continue
                 ws.append(())
-                raw_title = str(tbl.get("title") or tbl.get("id") or "Table")
+                raw_title = _resolve_report_display_text(tbl.get("title"), lang) or str(
+                    tbl.get("id") or "Table"
+                )
                 t_title = WriteOnlyCell(ws, value=raw_title)
                 t_title.data_type = "s"
                 t_title.font = Font(bold=True)
@@ -2726,7 +2803,10 @@ def _write_non_financial_evaluator_sheets(wb: Workbook, evidence_content: Mappin
                 _append_row(ws, tuple(headers))
                 for row in tbl.get("rows") or ():
                     if isinstance(row, (list, tuple)):
-                        _append_row(ws, tuple(row))
+                        _append_row(
+                            ws,
+                            tuple(_resolve_report_table_cell(cell, lang) for cell in row),
+                        )
 
 
 def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
@@ -3095,7 +3175,7 @@ def export_excel(
             _write_sealed_amounts(amount_sheet, section)
             _write_sealed_transactions(wb, section)
 
-    _write_non_financial_evaluator_sheets(wb, evidence_content)
+    _write_non_financial_evaluator_sheets(wb, evidence_content, lang=lang)
 
     refs = evidence_content.get("hourly_refs") or []
     if refs:

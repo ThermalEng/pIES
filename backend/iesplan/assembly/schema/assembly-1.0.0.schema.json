@@ -397,6 +397,18 @@
             "type": "object",
             "additionalProperties": { "type": "string", "minLength": 1 }
           },
+          "category": {
+            "type": "string",
+            "enum": [
+              "boundary",
+              "generation",
+              "conversion",
+              "storage",
+              "load",
+              "network"
+            ],
+            "description": "可选自包含设备技术分类（Copy-on-Drop 随原型拷贝固化，不回查设备库）"
+          },
           "source_prototype": {
             "type": "object",
             "required": ["id"],

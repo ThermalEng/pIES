@@ -36,6 +36,7 @@ from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
 from iesplan.core.yamlmini import YamlParseError as _YamlParseError
 from iesplan.core.yamlmini import load as _load_yaml
+from iesplan.devices.contracts2 import DEVICE_CATEGORIES
 
 #: 顶层章节(各节均必需,无内容写空 {} 或 [];resources 数据集注册表已删除,
 #: 预定义来源直接在设备 predefined_interfaces 中声明路径/值/目标类型)
@@ -57,6 +58,7 @@ _BASELINE_KEYS: tuple[str, ...] = ("resolution", "start_year", "operation_years"
 #: 设备实例键（1.9.0 自包含节点）
 _DEVICE_KEYS: tuple[str, ...] = (
     "names",
+    "category",
     "source_prototype",
     "asset_origin",
     "properties",
@@ -409,6 +411,8 @@ class _DocBuilder:
                             f"{field}.names.{nk}",
                             {"reason": "expected_non_empty_string"},
                         )
+        if "category" in m and m["category"] is not None:
+            self._enum(m.get("category"), DEVICE_CATEGORIES, f"{field}.category")
         if "source_prototype" in m and m["source_prototype"] is not None:
             self._build_source_prototype(m["source_prototype"], f"{field}.source_prototype")
         if "asset_origin" not in m:

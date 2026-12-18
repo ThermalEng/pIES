@@ -284,6 +284,7 @@ def _summarize_device_node(dev: Mapping[str, Any]) -> dict[str, Any]:
         "name": dev.get("name"),
         "ref": dev.get("ref"),
         "display_name": dev.get("display_name"),
+        "category": dev.get("category"),
         "asset_origin": dev.get("asset_origin"),
         "source_prototype": dict(source_proto) if source_proto is not None else None,
         "carriers": carriers,
@@ -1103,6 +1104,12 @@ def _cmd_model_upsert_device(content: dict, payload: dict) -> dict:
 
     if resolved_origin is not None:
         device["asset_origin"] = resolved_origin
+    if "category" in payload:
+        raw_cat = payload["category"]
+        if raw_cat is None:
+            device.pop("category", None)
+        else:
+            device["category"] = str(raw_cat)
     for dict_field in (
         "names",
         "source_prototype",

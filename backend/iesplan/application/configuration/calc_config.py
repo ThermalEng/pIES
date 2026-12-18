@@ -8,14 +8,20 @@ from sqlalchemy.orm import Session
 
 from iesplan import configuration as configuration_domain
 from iesplan import project as project_domain
+from iesplan.application.configuration.binding_context import (
+    build_device_infos_from_draft,
+    build_project_dataset_infos,
+    validate_calc_config_bindings,
+)
 from iesplan.application.ecosystem import augment_stage_registries_for_user
 from iesplan.application.projects import ensure_access
-from iesplan.computation import validate_calculation_config
+from iesplan.computation import ParameterBindingError, validate_calculation_config
 from iesplan.computation.config import build_stage_plugin_map
 from iesplan.computation.contracts.compatibility import validate_stage_compatibility
 from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.core.errors import AppError, NotFoundError
 from iesplan.identity.contracts import UserRecord
+from iesplan.storage import get_object
 
 __all__ = [
     "get_calculation_config_case",
@@ -85,7 +91,7 @@ def save_calculation_config_case(
 ) -> dict[str, Any]:
     """保存 12 字段计算配置（用户输入入口唯一校验；成功追加不可变 revision）。"""
     ensure_access(db, user, project_id, "edit")
-    project_domain.require_project(db, project_id)
+    project = project_domain.require_project(db, project_id)
     (
         generator_registry,
         solver_registry,
@@ -133,6 +139,29 @@ def save_calculation_config_case(
             algorithm_registry=algorithm_registry,
         )
         validate_stage_compatibility(validated, plugin_specs)
+        draft_content: dict[str, Any] = {}
+        if project.current_draft_id is not None:
+            draft = project_domain.require_current_draft(db, project)
+            raw = get_object(db, draft.content_object_id)
+            draft_content = project_domain.parse_content_object(raw)
+        device_infos = build_device_infos_from_draft(draft_content)
+        dataset_infos = build_project_dataset_infos(db, project_id)
+        saved_content, _, _ = validate_calc_config_bindings(
+            validated.to_dict(),
+            plugin_specs,
+            devices=device_infos,
+            datasets=dataset_infos,
+            require_materialized_datasets=False,
+        )
+    except ParameterBindingError as exc:
+        field = "evaluators" if exc.field.startswith("evaluators/") else "options"
+        raise _config_validation_error(
+            str(exc),
+            message_key="ies.config.invalid_options",
+            params={"detail": str(exc), "field": exc.field, "reason": exc.reason, **exc.params},
+            field=field,
+            project_id=project_id,
+        ) from exc
     except ComputationUnavailableError as exc:
         field = _map_unavailable_field(exc, ref_field=ref_field)
         supported: list[str] = []
@@ -178,14 +207,14 @@ def save_calculation_config_case(
         row = configuration_domain.create_calculation_config(
             db,
             project_id=project_id,
-            content=validated.to_dict(),
+            content=saved_content,
             created_by=user.id,
         )
         db.commit()
     except Exception:
         db.rollback()
         raise
-    return {"calculation_config": validated.to_dict(), "revision": row.version}
+    return {"calculation_config": saved_content, "revision": row.version}
 
 
 def get_calculation_config_case(

@@ -38,6 +38,10 @@ from iesplan.computation.contracts.compatibility import (
     FINANCIAL_EVALUATION_CONTRACT,
     StagePluginSpec,
 )
+from iesplan.computation.parameter_bindings import (
+    ParameterBindingError,
+    validate_plugin_manifest_semantics,
+)
 from iesplan.computation.runtime.job_runner_client import (
     JobRunnerClientError,
     StartStageSpec,
@@ -471,6 +475,16 @@ def _validate_manifest_dict(
     _check_nested_object_schemas(params_schema, "parameters_schema")
 
     try:
+        validate_plugin_manifest_semantics(manifest)
+    except ParameterBindingError as exc:
+        raise EcosystemValidationError(
+            str(exc),
+            params={"field": exc.field, "reason": exc.reason, **exc.params},
+        ) from exc
+    except (TypeError, ValueError) as exc:
+        raise EcosystemValidationError(f"插件语义与预设校验失败: {exc}") from exc
+
+    try:
         StagePluginSpec.from_manifest(manifest)
     except (TypeError, ValueError) as exc:
         raise EcosystemValidationError(f"插件阶段能力契约投影失败: {exc}") from exc
@@ -574,6 +588,12 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         meta["license"] = str(manifest["license"])
     if manifest.get("iteration") is not None:
         meta["iteration"] = dict(manifest["iteration"])
+    if manifest.get("indicators") is not None:
+        meta["indicators"] = [dict(item) for item in manifest["indicators"]]
+    if manifest.get("factor_presets") is not None:
+        meta["factor_presets"] = [dict(item) for item in manifest["factor_presets"]]
+    if manifest.get("parameter_presets") is not None:
+        meta["parameter_presets"] = [dict(item) for item in manifest["parameter_presets"]]
     return meta
 
 
