@@ -1,0 +1,40 @@
+{
+  "time_axis": {
+    "step_hours": 0.25,
+    "step_s": 900.0,
+    "point_count": 4,
+    "operation_years": 1
+  },
+  "unit_conversions": {
+    "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"power": 1}},
+    "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 2.7777777777777776e-07, "from_si_offset": 0.0, "dims": {"energy": 1}},
+    "tCO2": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"mass": 1}},
+    "kgCO2/kWh": {"to_si": 2.777777777777778e-07, "offset": 0.0, "is_affine": false, "from_si_scale": 3600000.0, "from_si_offset": 0.0, "dims": {"mass": 1, "energy": -1}}
+  },
+  "series_manifest": {
+    "parameters": [
+      {
+        "slot": "emission_factor",
+        "param_path": "emission_factor",
+        "dataset_id": 12,
+        "column": "grid_ef",
+        "unit": "kgCO2/kWh",
+        "resolution": "15min",
+        "source_mode": "data_repeat",
+        "point_count": 4,
+        "path": "series/parameters/emission_factor.csv"
+      }
+    ]
+  },
+  "parameters": {
+    "grid_import_port": {
+      "instance_id": "grid_1",
+      "interface": "grid_import_kw"
+    },
+    "emission_factor": {
+      "kind": "dataset_column",
+      "dataset_id": 12,
+      "column": "grid_ef"
+    }
+  }
+}

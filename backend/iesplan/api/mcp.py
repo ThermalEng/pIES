@@ -339,7 +339,15 @@ def _summarize_plugin_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
     }
     if "name" in entry:
         summary["name"] = entry["name"]
-    for opt in ("capabilities", "modes", "precisions", "outputs"):
+    for opt in (
+        "capabilities",
+        "modes",
+        "precisions",
+        "outputs",
+        "indicators",
+        "factor_presets",
+        "parameter_presets",
+    ):
         if opt in entry:
             summary[opt] = list(entry[opt]) if isinstance(entry[opt], (list, tuple)) else entry[opt]
     return summary
@@ -1600,7 +1608,15 @@ def _tool_get_local_artifact(
             "produces": list(meta.get("produces") or ()),
             "parameter_names": sorted(str(k) for k in props.keys()),
         }
-        for opt in ("capabilities", "modes", "precisions", "outputs"):
+        for opt in (
+            "capabilities",
+            "modes",
+            "precisions",
+            "outputs",
+            "indicators",
+            "factor_presets",
+            "parameter_presets",
+        ):
             if opt in meta and meta[opt] is not None:
                 plugin_summary[opt] = (
                     list(meta[opt]) if isinstance(meta[opt], (list, tuple)) else meta[opt]
@@ -4210,7 +4226,11 @@ _GUIDE_RESOURCES: dict[str, dict[str, str]] = {
             "   - Bind regional profile (`set_project_finance_profile`), optional overrides "
             "(`save_project_finance_overrides`), inspect merged `get_project_effective_finance`.\n"
             "   - Save planning (`save_project_planning_config`, no document header) and calculation "
-            "(`save_project_calculation_config`, 12 required fields with exact `plugin@version` refs).\n"
+            "(`save_project_calculation_config`, 12 required fields with exact `plugin@version` refs; "
+            "inspect evaluator `indicators` / `factor_presets` / `parameter_presets` via "
+            "`list_available_plugins`, bind `project_reference` `{instance_id}`/`{instance_id, interface}` "
+            "and `factor_reference` Copy-on-Pick `{kind: 'constant', value, unit}` or "
+            "`{kind: 'dataset_column', dataset_id, column}`).\n"
             "6. **Snapshot & Validate**: `create_project_version` and `validate_project` until "
             "`report.blocks_submit == false`.\n"
             "7. **Optional Compute (`allow_task_submission=true`)**: Confirm `evaluation` parameters "
@@ -4274,7 +4294,10 @@ _GUIDE_RESOURCES: dict[str, dict[str, str]] = {
             "1. Read `pies://contracts/plugin-1.0.0.schema.json`, target stage output schema, and "
             "`pies://manual/en-US/algorithm-plugin-package`.\n"
             "2. Build a pure CLI process reading `PIES_WORK_IN` and writing `PIES_WORK_OUT`, with "
-            "offline `tests` and no `Dockerfile`/`.dockerignore`.\n"
+            "offline `tests` and no `Dockerfile`/`.dockerignore` (evaluators may declare static "
+            "`indicators`, `factor_presets`, `parameter_presets`, and `project_reference` / "
+            "`factor_reference` schema bindings, reading `time_axis.step_hours`, `unit_conversions`, "
+            "and `series_manifest.parameters`).\n"
             "3. Validate statically via `validate_plugin_package` until `valid == true`.\n"
             "4. Import via `import_plugin_package` (`openWorldHint: true` during controlled build), "
             "inspect build/self-test diagnostics via `get_local_artifact`, and enable via "

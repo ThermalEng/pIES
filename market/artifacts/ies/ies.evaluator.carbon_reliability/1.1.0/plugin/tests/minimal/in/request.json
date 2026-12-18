@@ -1,0 +1,57 @@
+{
+  "time_axis": {
+    "step_hours": 1.0,
+    "step_s": 3600.0,
+    "point_count": 2,
+    "operation_years": 1
+  },
+  "unit_conversions": {
+    "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"power": 1}},
+    "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 2.7777777777777776e-07, "from_si_offset": 0.0, "dims": {"energy": 1}},
+    "m3/h": {"to_si": 0.0002777777777777778, "offset": 0.0, "is_affine": false, "from_si_scale": 3600.0, "from_si_offset": 0.0, "dims": {"volume": 1, "time": -1}},
+    "m³": {"to_si": 1.0, "offset": 0.0, "is_affine": false, "from_si_scale": 1.0, "from_si_offset": 0.0, "dims": {"volume": 1}},
+    "tCO2": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"mass": 1}},
+    "kgCO2/kWh": {"to_si": 2.777777777777778e-07, "offset": 0.0, "is_affine": false, "from_si_scale": 3600000.0, "from_si_offset": 0.0, "dims": {"mass": 1, "energy": -1}},
+    "kgCO2/m³": {"to_si": 1.0, "offset": 0.0, "is_affine": false, "from_si_scale": 1.0, "from_si_offset": 0.0, "dims": {"mass": 1, "volume": -1}}
+  },
+  "series_manifest": {
+    "parameters": []
+  },
+  "parameters": {
+    "emission_bindings": [
+      {
+        "label": "Grid Electricity",
+        "port": {
+          "instance_id": "grid_1",
+          "interface": "electricity_import"
+        },
+        "factor": {
+          "kind": "constant",
+          "value": 0.5703,
+          "unit": "kgCO2/kWh"
+        }
+      },
+      {
+        "label": "Natural Gas",
+        "port": {
+          "instance_id": "chp_1",
+          "interface": "gas_in"
+        },
+        "factor": {
+          "kind": "constant",
+          "value": 2.162,
+          "unit": "kgCO2/m³"
+        }
+      }
+    ],
+    "renewable_devices": [
+      {"instance_id": "wind_1"}
+    ],
+    "demand_devices": [
+      {"instance_id": "load_1"}
+    ],
+    "grid_import_variable_ids": ["electricity_import", "grid_import_kw"],
+    "generation_variable_ids": ["electric_out"],
+    "demand_variable_ids": ["electricity_in", "load_kw"]
+  }
+}
