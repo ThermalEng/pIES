@@ -13,10 +13,8 @@
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20一键安装-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
     <img src="https://img.shields.io/badge/AI%20直连-4%20小时出报告-165dcc?style=flat-square" alt="AI Direct Connect - 4-Hour Report" />
     <a href="#-社区生态"><img src="https://img.shields.io/badge/社区-最新的设备和计算模型-1b7a34?style=flat-square" alt="社区：最新的设备和计算模型" /></a>
-    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Target Release v2.0.0" /></a>
+    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Version v2.0.0" /></a>
   </p>
-
-  <!-- TODO(v2.0.0): 待 v2.0.0 正式打 Tag 发布时同步核对版本徽章目标链接与 Release 下载入口 -->
 
   <p>
     <strong>简体中文</strong> · <a href="README.en.md">English</a> &nbsp;|&nbsp;
@@ -29,7 +27,7 @@
 
   <br />
 
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示（基于 v1.10.0+ / v1.11.0 实测基线）：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
 </div>
 
 ---
@@ -73,7 +71,7 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
 
 ## 📊 实景演示：10 年期园区项目全流程实算
 
-以下界面截取自 **pIES `v1.10.0+ / v1.11.0`** 实测基线中运行的 **「低碳示范园区光储热综合能源规划」** 算例（面向 **`v2.0.0`** 对外示范口径，10 年运营期 / 87,648 小时逐时连续步长，包含 **① 现状纯市电 + 燃气锅炉基准模拟** 与 **② 光储热联合容量优化 + 差额财务评价**）：
+以下界面截取自真实运行的 **「低碳示范园区光储热综合能源规划」** 算例（10 年运营期 / 87,648 小时逐时连续步长，包含 **① 现状纯市电 + 燃气锅炉基准模拟** 与 **② 光储热联合容量优化 + 差额财务评价**）：
 
 > [!TIP]
 > **实算结果摘要**：最优装机 **屋顶光伏 1,200 kWp + 电化学储能 1,000 kWh + 空气源热泵 269.9 kW**；建设总投资 **530.5 万元**，相对现状基准的 **税后净现值 NPV = +949.7 万元**，**内部收益率 IRR = 30.9%**，**动态回收期 3.94 年**（已证明全局最优，`Gap = 0.0%`）。
@@ -168,7 +166,7 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 
 ### Windows 一键安装
 
-- **方式 A（推荐，免装 Git，脚本由官网 EdgeOne 托管）**：按 `Win + X` 打开 **终端 / PowerShell**，按所在网络环境复制运行：
+- **方式 A（推荐，免装 Git）**：按 `Win + X` 打开 **终端 / PowerShell**，按所在网络环境复制运行：
 
   **中国大陆（推荐，Gitee 源码 + 国内 Docker/PyPI/npm/Debian 加速源）**：
   ```powershell
@@ -196,8 +194,6 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```
-
-<!-- TODO(v2.0.0): v2.0.0 正式打 Tag 发布后核对安装脚本默认拉取标签（--tag v2.0.0） -->
 
 > [!NOTE]
 > - 首次安装会自动联网构建基础镜像与官方计算插件，通常需要 **2–5 分钟**；后续启动仅需几秒。
@@ -235,7 +231,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
     </tr>
     <tr>
       <td align="left">⏱️ <strong><a href="manual/changelog/README.md">更新日志与路线图</a></strong>（<a href="manual/changelog/README.md">中文更新日志</a> | <a href="manual/changelog/roadmap.md">中文路线图</a> | <a href="manual/changelog/en-US/README.md">EN Changelog</a> | <a href="manual/changelog/en-US/roadmap.md">EN Roadmap</a>）</td>
-      <td align="left">查看版本变更记录与后续规划（对外目标版本 <strong><code>v2.0.0</code></strong>，当前实测基线 <strong><code>v1.11.0</code></strong>，见<a href="backend/pyproject.toml">版本元数据</a>）。</td>
+      <td align="left">查看版本变更记录、当前版本状态与后续演进规划（见<a href="backend/pyproject.toml">版本元数据</a>）。</td>
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">开发者指南与扩展规范</a></strong>（<a href="manual/developer-guide/zh-CN/README.md">中文</a> | <a href="manual/developer-guide/en-US/README.md">English</a>）</td>

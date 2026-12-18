@@ -13,10 +13,8 @@
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20One--Click-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
     <img src="https://img.shields.io/badge/AI%20Ready-4--Hour%20Report-165dcc?style=flat-square" alt="AI Direct Connect - 4-Hour Report" />
     <a href="#-community-ecosystem"><img src="https://img.shields.io/badge/Community-Latest%20Devices%20%26%20Compute%20Models-1b7a34?style=flat-square" alt="Community: Latest Devices & Compute Models" /></a>
-    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Target Release v2.0.0" /></a>
+    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Version v2.0.0" /></a>
   </p>
-
-  <!-- TODO(v2.0.0): Update version badge target link and release download links when v2.0.0 is officially tagged -->
 
   <p>
     <a href="README.md">简体中文</a> · <strong>English</strong> &nbsp;|&nbsp;
@@ -29,7 +27,7 @@
 
   <br />
 
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES live workflow tour (verified on v1.10.0+ / v1.11.0 baseline): multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
 </div>
 
 ---
@@ -73,7 +71,7 @@ Built for frontline energy, HVAC, electrical, and consulting engineers, pIES bri
 
 ## 📊 Live Case Study: 10-Year Campus Optimization
 
-Every screenshot below comes from a verified **pIES `v1.10.0+ / v1.11.0`** run of our **10-year industrial campus multi-energy study (87,648 continuous hourly steps)**—serving as the showcase for the **`v2.0.0`** public release—comparing **① existing grid + gas boiler baseline** against **② jointly optimized PV + battery + air-source heat pump** with difference financial evaluation:
+Every screenshot below comes from a live run of our **10-year industrial campus multi-energy study (87,648 continuous hourly steps)**, comparing **① existing grid + gas boiler baseline** against **② jointly optimized PV + battery + air-source heat pump** with difference financial evaluation:
 
 > [!TIP]
 > **Verified Results**: Optimal sizing **1,200 kWp PV + 1,000 kWh Battery + 269.9 kW Heat Pump** · Total CAPEX **5.305M CNY** · Incremental After-Tax **NPV = +9.497M CNY** · **IRR = 30.9%** · **Dynamic Payback = 3.94 years** (proven global optimum, `Gap = 0.0%`).
@@ -168,7 +166,7 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 
 ### Windows One-Click Install
 
-- **Option A (Recommended, no Git needed; hosted on EdgeOne)**: Open **PowerShell**, paste and run for your region:
+- **Option A (Recommended, no Git needed)**: Open **PowerShell**, paste and run for your region:
 
   **International (GitHub + official upstream registries)**:
   ```powershell
@@ -196,8 +194,6 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```
-
-<!-- TODO(v2.0.0): Verify whether one-command installer defaults should pin to --tag v2.0.0 once v2.0.0 ships -->
 
 > [!NOTE]
 > - First launch downloads and builds the container environment and official calculation plugins (typically **2–5 minutes**); subsequent restarts take only a few seconds.
@@ -235,7 +231,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
     </tr>
     <tr>
       <td align="left">⏱️ <strong><a href="manual/changelog/README.md">Changelog &amp; Roadmap</a></strong> (<a href="manual/changelog/en-US/README.md">EN Changelog</a> | <a href="manual/changelog/en-US/roadmap.md">EN Roadmap</a> | <a href="manual/changelog/README.md">中文更新日志</a> | <a href="manual/changelog/roadmap.md">中文路线图</a>)</td>
-      <td align="left">Release history and upcoming milestones (target public release <strong><code>v2.0.0</code></strong>; verified codebase <strong><code>v1.11.0</code></strong>; see <a href="backend/pyproject.toml">version metadata</a>).</td>
+      <td align="left">Release history, current version status, and upcoming roadmap (see <a href="backend/pyproject.toml">version metadata</a>).</td>
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">Developer &amp; Extension Guide</a></strong> (<a href="manual/developer-guide/en-US/README.md">English</a> | <a href="manual/developer-guide/zh-CN/README.md">中文</a>)</td>
