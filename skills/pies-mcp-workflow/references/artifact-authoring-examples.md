@@ -54,7 +54,8 @@ equations:
    - Target stage output schema via `list_public_contracts` / `get_public_contract` (e.g., `evaluation-report-1.0.0.schema.json` or `engineering-solution-1.0.0.schema.json`)
    - `get_help_doc(doc_id='algorithm-plugin-package')`
 2. Design a **zero-SDK CLI process**:
-   - Read standardized flat inputs from `PIES_WORK_IN` (default `/work/in`, including `parameters.json`) and write contract-compliant outputs to `PIES_WORK_OUT` (default `/work/out`).
+   - Read standardized flat inputs from `PIES_WORK_IN` (default `/work/in`, including `parameters.json`, `request.json` with `time_axis`, `unit_conversions`, and `series_manifest.parameters`) and write contract-compliant outputs to `PIES_WORK_OUT` (default `/work/out`; evaluators may emit bilingual `{"zh-CN": ..., "en-US": ...}` labels in `ies.evaluation-report@1.0.0`).
+   - Evaluators/algorithms may declare `indicators` (`evaluator` only), `factor_presets`, `parameter_presets`, and `parameters_schema` annotations (`unit`, `project_reference`, `factor_reference`, `data_reference`).
    - Declare `runtime.entrypoint` as a direct command array (e.g., `["python3", "main.py"]`), declare `compatibility.pies`, and never bundle `Dockerfile` or `.dockerignore`.
    - Include deterministic offline self-test cases (`tests`) using relative paths inside the package.
 3. Run side-effect-free static validation first:

@@ -97,6 +97,7 @@ class MarketArtifactEntry:
     changelog_zh_path: Path | None = None
     media_paths: tuple[tuple[str, Path, str], ...] = ()
     device_summary: Mapping[str, Any] | None = None
+    indicators: tuple[dict[str, Any], ...] = ()
 
 
 def _validate_compatibility(compat: object) -> dict[str, str]:
@@ -973,6 +974,25 @@ def scan_and_validate_artifacts(
                         raise MarketValidationError(
                             f"plugin.yaml license {pkg_info['license']!r} mismatches meta {lic!r}"
                         )
+                    indicators_summary: list[dict[str, Any]] = []
+                    if kind == "evaluator":
+                        for raw_ind in pkg_info["manifest"].get("indicators") or ():
+                            if not isinstance(raw_ind, Mapping):
+                                continue
+                            raw_label = raw_ind.get("label")
+                            idx_label: dict[str, str] = {}
+                            if isinstance(raw_label, Mapping):
+                                if isinstance(raw_label.get("zh-CN"), str):
+                                    idx_label["zh_cn"] = raw_label["zh-CN"]
+                                if isinstance(raw_label.get("en-US"), str):
+                                    idx_label["en_us"] = raw_label["en-US"]
+                            indicators_summary.append(
+                                {
+                                    "id": str(raw_ind["id"]),
+                                    "label": idx_label,
+                                    "unit": str(raw_ind["unit"]),
+                                }
+                            )
                     entries.append(
                         MarketArtifactEntry(
                             id=art_id,
@@ -995,6 +1015,7 @@ def scan_and_validate_artifacts(
                             changelog_path=changelog_candidate,
                             changelog_zh_path=changelog_zh_candidate,
                             media_paths=media_paths,
+                            indicators=tuple(indicators_summary),
                         )
                     )
     return entries

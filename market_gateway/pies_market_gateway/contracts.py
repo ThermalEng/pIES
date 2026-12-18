@@ -546,6 +546,47 @@ def validate_plugin_zip_preflight(
         if not isinstance(params_schema, Mapping) or params_schema.get("type") != "object":
             raise GatewayValidationError("parameters_schema root must declare type: 'object'")
 
+        seen_ind: set[str] = set()
+        for idx, item in enumerate(data.get("indicators") or ()):
+            ind_id = str(item["id"])
+            if ind_id in seen_ind:
+                raise GatewayValidationError(f"Duplicate indicator id in indicators[{idx}]: {ind_id!r}")
+            seen_ind.add(ind_id)
+            try:
+                fmt.parse_public_unit_tokens(str(item.get("unit") or "").strip())
+            except fmt.PublicFormatError as exc:
+                raise GatewayValidationError(f"Invalid unit in indicators[{idx}]: {exc}") from exc
+
+        seen_fp: set[str] = set()
+        for idx, item in enumerate(data.get("factor_presets") or ()):
+            fp_id = str(item["id"])
+            if fp_id in seen_fp:
+                raise GatewayValidationError(
+                    f"Duplicate factor_preset id in factor_presets[{idx}]: {fp_id!r}"
+                )
+            seen_fp.add(fp_id)
+            try:
+                fmt.parse_public_unit_tokens(str(item.get("unit") or "").strip())
+            except fmt.PublicFormatError as exc:
+                raise GatewayValidationError(f"Invalid unit in factor_presets[{idx}]: {exc}") from exc
+
+        seen_pp: set[str] = set()
+        param_validator = Draft202012Validator(params_schema)
+        for idx, item in enumerate(data.get("parameter_presets") or ()):
+            pp_id = str(item["id"])
+            if pp_id in seen_pp:
+                raise GatewayValidationError(
+                    f"Duplicate parameter_preset id in parameter_presets[{idx}]: {pp_id!r}"
+                )
+            seen_pp.add(pp_id)
+            errs = sorted(param_validator.iter_errors(item["values"]), key=lambda e: list(e.absolute_path))
+            if errs:
+                first = errs[0]
+                loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
+                raise GatewayValidationError(
+                    f"parameter_presets[{idx}].values invalid [{loc}]: {first.message}"
+                )
+
         res_def = data["resources"]["default"]
         res_max = data["resources"]["maximum"]
         for field_name in ("cpu", "memory_mb", "timeout_seconds", "process_limit"):

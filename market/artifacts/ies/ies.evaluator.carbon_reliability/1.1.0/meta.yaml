@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.evaluator.carbon_reliability
+kind: evaluator
+version: 1.1.0
+name:
+  zh_cn: 碳排放与供能可靠性评价器
+  en_us: Carbon & Reliability Evaluator
+description: Reference self-describing evaluator computing CO2 emissions from typed port/factor bindings alongside renewable and supply reliability KPIs, charts, and bilingual tables.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=1.12.0,<2.0.0'
+delisted: false
