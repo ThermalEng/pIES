@@ -1152,6 +1152,7 @@ def _check_version_dependencies(
     manifest: dict,
     baseline: ProjectBaseline,
     content_docs: list[tuple[str, dict]],
+    calculation_config: Mapping[str, Any] | None = None,
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
 
@@ -1393,6 +1394,14 @@ def _check_version_dependencies(
         ds_id: max(pairs, key=lambda pair: (pair[0], pair[1]))[1]
         for ds_id, pairs in carried_vids_by_ds.items()
     }
+    if calculation_config is not None:
+        for ds_id in extract_calc_config_dataset_ids(calculation_config):
+            latest_vid = latest_vid_by_ds.get(ds_id)
+            if latest_vid is None:
+                raise ImportValidationError(
+                    [f"calculation_config.json 引用的数据集 #{ds_id} 在项目包中缺失对应数据集文件"]
+                )
+            reachable_vids.add(latest_vid)
     closure_queue = list(reachable_vids)
     expanded_ds: set[int] = set()
     while closure_queue:
@@ -1512,11 +1521,14 @@ def import_proposal(
     _check_content_structures(content_docs)
     package_configs = parse_config_files(entries, manifest)
     calculation = package_configs.get("calculation")
+    calc_dict = calculation.to_dict() if calculation is not None else None
     _check_ecosystem_dependencies(
-        db, user.id, calculation.to_dict() if calculation is not None else None,
+        db, user.id, calc_dict,
     )
-    # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列对象完整闭环。
-    _check_version_dependencies(entries, manifest, baseline, content_docs)
+    # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列与计算配置数据集完整闭环。
+    _check_version_dependencies(
+        entries, manifest, baseline, content_docs, calculation_config=calc_dict,
+    )
     if "planning" in package_configs:
         _check_package_step_relations(
             package_configs["planning"], content_docs[0][1], label="当前规划",
