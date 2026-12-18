@@ -96,6 +96,21 @@
       "items": { "type": "string", "minLength": 1 },
       "uniqueItems": true
     },
+    "indicators": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/indicator_spec" }
+    },
+    "factor_presets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/factor_preset" }
+    },
+    "parameter_presets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/parameter_preset" }
+    },
     "composition": {
       "type": "object",
       "additionalProperties": false,
@@ -307,6 +322,11 @@
             }
           }
         }
+      },
+      "else": {
+        "not": {
+          "required": ["indicators"]
+        }
       }
     },
     {
@@ -316,6 +336,20 @@
         "properties": {
           "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } },
           "produces": { "contains": { "const": "ies.engineering-solution@1.0.0" } }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "enum": ["evaluator", "algorithm"] } },
+        "required": ["kind"]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["factor_presets"] },
+            { "required": ["parameter_presets"] }
+          ]
         }
       }
     }
@@ -340,6 +374,41 @@
         "impact": { "$ref": "#/$defs/localized_text" }
       }
     },
+    "indicator_spec": {
+      "type": "object",
+      "required": ["id", "label", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$" },
+        "label": { "$ref": "#/$defs/localized_text" },
+        "unit": { "type": "string", "minLength": 1 },
+        "description": { "$ref": "#/$defs/localized_text" }
+      }
+    },
+    "factor_preset": {
+      "type": "object",
+      "required": ["id", "label", "value", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$" },
+        "label": { "$ref": "#/$defs/localized_text" },
+        "carrier": { "type": "string", "minLength": 1 },
+        "value": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1 },
+        "basis": { "$ref": "#/$defs/localized_text" }
+      }
+    },
+    "parameter_preset": {
+      "type": "object",
+      "required": ["id", "label", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$" },
+        "label": { "$ref": "#/$defs/localized_text" },
+        "description": { "$ref": "#/$defs/localized_text" },
+        "values": { "type": "object" }
+      }
+    },
     "parameter_semantics": {
       "properties": {
         "properties": {
@@ -347,6 +416,78 @@
         },
         "items": {
           "$ref": "#/$defs/parameter_semantics"
+        },
+        "oneOf": {
+          "items": { "$ref": "#/$defs/parameter_semantics" }
+        },
+        "anyOf": {
+          "items": { "$ref": "#/$defs/parameter_semantics" }
+        },
+        "allOf": {
+          "items": { "$ref": "#/$defs/parameter_semantics" }
+        },
+        "$defs": {
+          "additionalProperties": { "$ref": "#/$defs/parameter_semantics" }
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_reference": {
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "enum": ["device", "device_interface"] },
+            "allowed_categories": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["boundary", "generation", "conversion", "storage", "load", "network"]
+              }
+            },
+            "allowed_asset_origins": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["existing", "new"] }
+            },
+            "allowed_interface_types": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["in", "out", "bidirectional", "predefined", "blind"]
+              }
+            },
+            "allowed_carriers": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "unit_compatible_with": { "type": "string", "minLength": 1 },
+            "unique_targets": { "type": "boolean" }
+          }
+        },
+        "factor_reference": {
+          "type": "object",
+          "required": ["port_field", "product_unit_compatible_with"],
+          "additionalProperties": false,
+          "properties": {
+            "port_field": { "type": "string", "minLength": 1 },
+            "port_aggregation": { "enum": ["integrate_step", "sum_step"] },
+            "product_unit_compatible_with": { "type": "string", "minLength": 1 },
+            "allowed_modes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["data_repeat", "data_full", "price_series"]
+              }
+            }
+          }
         },
         "data_reference": {
           "type": "object",
