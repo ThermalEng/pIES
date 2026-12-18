@@ -251,6 +251,9 @@
       "else": {
         "not": {
           "required": ["output_contract"]
+        },
+        "properties": {
+          "parameters_schema": { "$ref": "#/$defs/no_data_raw_semantics" }
         }
       }
     },
@@ -409,6 +412,38 @@
         "values": { "type": "object" }
       }
     },
+    "computation_series_mode": {
+      "enum": ["data_repeat", "data_full", "price_series"]
+    },
+    "no_data_raw_semantics": {
+      "properties": {
+        "properties": {
+          "additionalProperties": { "$ref": "#/$defs/no_data_raw_semantics" }
+        },
+        "items": {
+          "$ref": "#/$defs/no_data_raw_semantics"
+        },
+        "oneOf": {
+          "items": { "$ref": "#/$defs/no_data_raw_semantics" }
+        },
+        "anyOf": {
+          "items": { "$ref": "#/$defs/no_data_raw_semantics" }
+        },
+        "allOf": {
+          "items": { "$ref": "#/$defs/no_data_raw_semantics" }
+        },
+        "$defs": {
+          "additionalProperties": { "$ref": "#/$defs/no_data_raw_semantics" }
+        },
+        "data_reference": {
+          "properties": {
+            "allowed_modes": {
+              "items": { "$ref": "#/$defs/computation_series_mode" }
+            }
+          }
+        }
+      }
+    },
     "parameter_semantics": {
       "properties": {
         "properties": {
@@ -483,9 +518,7 @@
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": {
-                "enum": ["data_repeat", "data_full", "price_series"]
-              }
+              "items": { "$ref": "#/$defs/computation_series_mode" }
             }
           }
         },
