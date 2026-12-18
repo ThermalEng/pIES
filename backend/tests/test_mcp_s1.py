@@ -28,6 +28,11 @@ from iesplan.migrations.runner import apply_migrations
 from iesplan.migrations.v1_5_0_mcp_tokens import MIGRATION_VERSION as MCP_MIGRATION_VERSION
 from iesplan.storage import find_refs_by_owner
 
+_BINDING_FIELDS = (
+    "factor_presets", "parameter_presets", "parameters_schema",
+    "project_reference", "factor_reference", "data_reference",
+)
+
 
 @pytest.fixture()
 def engine() -> Iterator[object]:
@@ -613,6 +618,15 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         client, alice_mcp, "get_platform_semantics", {"domain": "evaluation", "field": field}
     )
     assert single["definition"] == domains["evaluation"][field]
+    _, evaluators = _mcp_tool_call(
+        client, alice_mcp, "get_platform_semantics",
+        {"domain": "calculation_config", "field": "evaluators"},
+    )
+    assert evaluators["definition"] == domains["calculation_config"]["evaluators"]
+    for locale, read_only in (("zh-CN", "只读"), ("en-US", "read-only")):
+        description = evaluators["definition"]["description"][locale]
+        for term in (read_only, "indicators", "Copy-on-Pick", *_BINDING_FIELDS):
+            assert term in description, (locale, term)
     _, compact = _mcp_tool_call(
         client, alice_mcp, "get_platform_semantics", {"domain": "evaluation", "detail": "summary"}
     )
@@ -967,6 +981,10 @@ def test_prompt_modeling_and_review(prompt):
     assert "list_projects" in prompt("model_energy_project", {"goal": "modify"})
     model = prompt("model_energy_project", {"project_id": 7, "goal": "optimize"})
     assert "project_id=7" in model and "do not call `create_project`" in model.lower()
+    for term in (
+        "list_available_plugins(plugin_ref=", "evaluators[].parameters", "indicators", *_BINDING_FIELDS,
+    ):
+        assert term in model
     assert all(k in model for k in ("get_draft_command_schema", "save_project_planning_config",
                                     "create_project_version", "validate_project", "allow_task_submission",
                                     "submit_task", "STOP"))
@@ -1015,6 +1033,20 @@ def test_prompt_plugin_kinds(prompt):
                                        "import_plugin_package", "get_local_artifact",
                                        "install_local_artifact"))
         assert "validate_device_model" not in text
+        if kind in ("data_generator", "generator", "solver"):
+            for field in ("factor_presets", "parameter_presets", "project_reference", "factor_reference"):
+                assert field not in text
+
+
+@pytest.mark.parametrize("kind", [None, "evaluator", "algorithm"])
+def test_prompt_plugin_bindings(prompt, kind):
+    text = prompt("author_algorithm_plugin", {"plugin_kind": kind} if kind else {})
+    for term in (*_BINDING_FIELDS, "`unit`", "request.json", "time_axis.step_hours",
+                 "unit_conversions", "series_manifest.parameters"):
+        assert term in text
+    if kind in (None, "evaluator"):
+        for term in ("indicators", "ies.evaluation-report@1.0.0", "zh-CN", "en-US"):
+            assert term in text
 
 
 def test_prompt_device_formats(prompt):
