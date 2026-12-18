@@ -40,6 +40,12 @@ from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import project as project_domain
+from iesplan.application.configuration import (
+    build_device_infos_from_draft,
+    build_project_dataset_infos,
+    collect_calc_config_binding_errors,
+)
+from iesplan.application.ecosystem import resolve_stage_specs_for_user
 from iesplan.assembly import parse_predefined_source_declaration
 from iesplan.audit.contracts import AuditRecord
 from iesplan.core.diagnostics import (
@@ -74,6 +80,7 @@ from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
 VALID_MODEL_NO_LOAD = "VALID-MODEL-002"  # 模型缺少负荷
 VALID_MODEL_NO_SUPPLY = "VALID-MODEL-003"  # 有负荷的载体缺少供给设备
 VALID_CONFIG_NOT_SAVED = "VALID-CONFIG-001"  # 计算配置未保存(无默认配置可用)
+VALID_CONFIG_BINDING_INVALID = "VALID-CONFIG-002"  # 计算配置实体/因子/数据集绑定失效或不兼容
 VALID_DATA_NO_BINDING = "VALID-DATA-001"  # 未绑定任何数据集版本
 VALID_DATA_VERSION_INVALID = "VALID-DATA-002"  # 数据集版本质量阻断
 VALID_DATA_BINDING_BROKEN = "VALID-DATA-004"  # 绑定的版本缺失/已删除/不属于本项目
@@ -88,6 +95,7 @@ def _register_diag_codes() -> None:
         VALID_MODEL_NO_LOAD: "模型缺少负荷(至少 1 个)",
         VALID_MODEL_NO_SUPPLY: "有负荷的载体缺少供给设备",
         VALID_CONFIG_NOT_SAVED: "计算配置未保存(无默认配置可用)",
+        VALID_CONFIG_BINDING_INVALID: "计算配置中引用的设备、端口、因子单位或数据集列失效或不兼容",
         VALID_DATA_NO_BINDING: "存在未声明数据来源的设备预定义接口",
         VALID_DATA_VERSION_INVALID: "所选数据集版本存在阻断性质量问题",
         VALID_DATA_BINDING_BROKEN: "设备引用的数据集版本或价格序列缺失、已删除或不属于本项目",
@@ -99,6 +107,7 @@ def _register_diag_codes() -> None:
         VALID_MODEL_NO_LOAD: "ies.diag.valid.model_no_load",
         VALID_MODEL_NO_SUPPLY: "ies.diag.valid.model_no_supply",
         VALID_CONFIG_NOT_SAVED: "ies.diag.valid.config_not_saved",
+        VALID_CONFIG_BINDING_INVALID: "ies.diag.valid.config_binding_invalid",
         VALID_DATA_NO_BINDING: "ies.diag.valid.data_no_binding",
         VALID_DATA_VERSION_INVALID: "ies.diag.valid.data_version_invalid",
         VALID_DATA_BINDING_BROKEN: "ies.diag.valid.data_binding_broken",
@@ -109,6 +118,7 @@ def _register_diag_codes() -> None:
         VALID_MODEL_NO_LOAD: "ies.fix.valid.model_add_load",
         VALID_MODEL_NO_SUPPLY: "ies.fix.valid.model_add_supply",
         VALID_CONFIG_NOT_SAVED: "ies.fix.valid.config_save",
+        VALID_CONFIG_BINDING_INVALID: "ies.fix.valid.config_fix_binding",
         VALID_DATA_NO_BINDING: "ies.fix.valid.data_bind",
         VALID_DATA_VERSION_INVALID: "ies.fix.valid.data_fix_version",
         VALID_DATA_BINDING_BROKEN: "ies.fix.valid.data_fix_binding",
@@ -217,7 +227,7 @@ def validate_project(
     diags: list[Diagnostic] = []
     device_documents = _check_model(db, project_id, diags, user_id=user_id, content=content)
     _check_outputs(content, diags)
-    _check_config(db, project_id, diags)
+    _check_config(db, project, content, diags, user_id=user_id)
     _check_planning(db, project, content, device_documents, diags)
     if include_data:
         _check_data(db, project, diags, content=content, device_documents=device_documents)
@@ -724,13 +734,17 @@ def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
         )
 
 
-def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None:
-    """计算配置: 须存在已保存 revision。
-
-    已保存内容在用户输入入口唯一校验, 此处只判存在性, 不重复校验内容。
-    """
+def _check_config(
+    db: Session,
+    project: ProjectRecord,
+    content: dict,
+    diags: list[Diagnostic],
+    *,
+    user_id: int | None = None,
+) -> None:
+    """计算配置: 须存在已保存 revision，且跨实体/因子/数据集引用与当前草稿及活跃数据集保持有效。"""
     loc = {"object_type": "config", "object_id": ""}
-    latest = configuration_domain.get_latest_calculation_config(db, project_id)
+    latest = configuration_domain.get_latest_calculation_config(db, project.id)
     if latest is None:
         # 无默认配置可用: 未保存即阻断提交(错误级, 经 validate_project 统一标
         # 记为 blocking), 不得静默按旧快照提交。
@@ -738,8 +752,37 @@ def _check_config(db: Session, project_id: int, diags: list[Diagnostic]) -> None
             make_diag(
                 VALID_CONFIG_NOT_SAVED,
                 severity=SEVERITY_ERROR,
-                params={"project_id": project_id, "reason_code": "not_saved"},
+                params={"project_id": project.id, "reason_code": "not_saved"},
                 location=loc,
+            )
+        )
+        return
+
+    effective_uid = user_id if user_id is not None else project.owner_id
+    plugin_specs = resolve_stage_specs_for_user(db, user_id=effective_uid)
+    devices = build_device_infos_from_draft(content)
+    datasets = build_project_dataset_infos(db, project.id)
+    for err in collect_calc_config_binding_errors(
+        latest.content,
+        plugin_specs,
+        devices=devices,
+        datasets=datasets,
+    ):
+        diags.append(
+            make_diag(
+                VALID_CONFIG_BINDING_INVALID,
+                severity=SEVERITY_ERROR,
+                params={
+                    "project_id": project.id,
+                    "detail": str(err),
+                    "reason_code": err.reason,
+                    **err.params,
+                },
+                location={
+                    "object_type": "calculation_config",
+                    "object_id": str(project.id),
+                    "field": err.field,
+                },
             )
         )
 

@@ -57,6 +57,9 @@ class StagePluginSpec:
     outputs: tuple[str, ...] = ()
     companions: Mapping[str, str] = field(default_factory=dict)
     output_contract: Mapping[str, object] | None = None
+    indicators: tuple[Mapping[str, object], ...] = ()
+    factor_presets: tuple[Mapping[str, object], ...] = ()
+    parameter_presets: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         check_provider_ref(f"{self.plugin_id}@{self.version}", "plugin")
@@ -96,6 +99,22 @@ class StagePluginSpec:
             if not isinstance(self.output_contract, Mapping):
                 raise TypeError("output_contract 须为 Mapping")
             object.__setattr__(self, "output_contract", freeze_json_value(dict(self.output_contract)))
+        for attr in ("indicators", "factor_presets", "parameter_presets"):
+            raw_list = getattr(self, attr)
+            if isinstance(raw_list, Mapping) or not isinstance(raw_list, (list, tuple)):
+                raise TypeError(f"{attr} 须为对象列表，得到 {type(raw_list).__name__}")
+            frozen_items: list[Mapping[str, object]] = []
+            seen_ids: set[str] = set()
+            for item in raw_list:
+                if not isinstance(item, Mapping):
+                    raise TypeError(f"{attr} 条目须为 Mapping")
+                item_id = item.get("id")
+                if isinstance(item_id, str) and item_id:
+                    if item_id in seen_ids:
+                        raise ValueError(f"{attr} 存在重复 id: {item_id!r}")
+                    seen_ids.add(item_id)
+                frozen_items.append(freeze_json_value(dict(item)))  # type: ignore[arg-type]
+            object.__setattr__(self, attr, tuple(frozen_items))
 
     @property
     def ref(self) -> str:
@@ -122,6 +141,9 @@ class StagePluginSpec:
             outputs=tuple(manifest.get("outputs") or ()),
             companions=companions,
             output_contract=manifest.get("output_contract"),
+            indicators=tuple(manifest.get("indicators") or ()),
+            factor_presets=tuple(manifest.get("factor_presets") or ()),
+            parameter_presets=tuple(manifest.get("parameter_presets") or ()),
         )
 
 

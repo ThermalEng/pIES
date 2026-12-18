@@ -49,6 +49,37 @@ def _default_raise(message: str) -> NoReturn:
     raise ValueError(message)
 
 
+_LOCALIZED_TEXT_KEYS = frozenset(("zh-CN", "en-US"))
+
+
+def _require_localized_text(
+    value: object, label: str, fail: Callable[[str], NoReturn]
+) -> Mapping[str, str]:
+    if not isinstance(value, Mapping):
+        fail(f"{label} 须为包含 zh-CN/en-US 的本地化文本对象")
+    if not value:
+        fail(f"{label} 至少须包含 zh-CN 或 en-US 之一")
+    unknown = set(value) - _LOCALIZED_TEXT_KEYS
+    if unknown:
+        fail(f"{label} 含非法语言键: {sorted(unknown)!r}")
+    for lang_key, text in value.items():
+        if not isinstance(text, str) or not text:
+            fail(f"{label}.{lang_key} 须为非空字符串")
+    return value
+
+
+def _require_display_text(
+    value: object, label: str, fail: Callable[[str], NoReturn]
+) -> str | Mapping[str, str]:
+    if isinstance(value, str):
+        if not value:
+            fail(f"{label} 须为非空字符串")
+        return value
+    if isinstance(value, Mapping):
+        return _require_localized_text(value, label, fail)
+    fail(f"{label} 须为非空字符串或本地化文本对象")
+
+
 def _require_str(value: object, label: str, fail: Callable[[str], NoReturn]) -> str:
     if not isinstance(value, str) or not value:
         fail(f"{label} 须为非空字符串")
@@ -295,12 +326,15 @@ def validate_evaluation_report_doc(
         fail(
             f"evaluation_report.json schema 非法: {data.get('schema')!r}@{data.get('schema_version')!r}"
         )
-    _require_str(data["title"], "evaluation_report.title", fail)
+    _require_display_text(data["title"], "evaluation_report.title", fail)
     evaluator = check_provider_ref(data["evaluator"], "evaluation_report.evaluator")
     if expected_evaluator is not None and evaluator != expected_evaluator:
         fail(f"evaluation_report.json evaluator 不匹配: {evaluator!r} != {expected_evaluator!r}")
-    if "summary" in data and data["summary"] is not None and not isinstance(data["summary"], str):
-        fail("evaluation_report.summary 须为字符串或 null")
+    if "summary" in data and data["summary"] is not None:
+        if isinstance(data["summary"], Mapping):
+            _require_localized_text(data["summary"], "evaluation_report.summary", fail)
+        elif not isinstance(data["summary"], str):
+            fail("evaluation_report.summary 须为字符串、本地化文本对象或 null")
     if "extensions" in data and not isinstance(data["extensions"], Mapping):
         fail("evaluation_report.extensions 须为 JSON 对象")
 
@@ -310,7 +344,7 @@ def validate_evaluation_report_doc(
             fail(f"{m_label} 须为 JSON 对象")
         _require_keys(metric, ("id", "label", "value", "unit"), m_label, fail)
         _require_str(metric["id"], f"{m_label}.id", fail)
-        _require_str(metric["label"], f"{m_label}.label", fail)
+        _require_display_text(metric["label"], f"{m_label}.label", fail)
         _require_str(metric["unit"], f"{m_label}.unit", fail)
         _require_amount_or_num(metric["value"], f"{m_label}.value", fail, allow_none=True)
 
@@ -325,9 +359,9 @@ def validate_evaluation_report_doc(
             fail,
         )
         _require_str(chart["id"], f"{c_label}.id", fail)
-        _require_str(chart["title"], f"{c_label}.title", fail)
-        _require_str(chart["x_label"], f"{c_label}.x_label", fail)
-        _require_str(chart["y_label"], f"{c_label}.y_label", fail)
+        _require_display_text(chart["title"], f"{c_label}.title", fail)
+        _require_display_text(chart["x_label"], f"{c_label}.x_label", fail)
+        _require_display_text(chart["y_label"], f"{c_label}.y_label", fail)
         _require_str(chart["y_unit"], f"{c_label}.y_unit", fail)
         if "x_unit" in chart:
             _require_opt_str(chart["x_unit"], f"{c_label}.x_unit", fail)
@@ -347,7 +381,7 @@ def validate_evaluation_report_doc(
                 fail(f"{s_label} 须为 JSON 对象")
             _require_keys(series_item, ("id", "label", "values"), s_label, fail)
             _require_str(series_item["id"], f"{s_label}.id", fail)
-            _require_str(series_item["label"], f"{s_label}.label", fail)
+            _require_display_text(series_item["label"], f"{s_label}.label", fail)
             if "unit" in series_item:
                 _require_opt_str(series_item["unit"], f"{s_label}.unit", fail)
             for v_idx, sv in enumerate(_require_list(series_item["values"], f"{s_label}.values", fail)):
@@ -359,7 +393,7 @@ def validate_evaluation_report_doc(
             fail(f"{t_label} 须为 JSON 对象")
         _require_keys(table, ("id", "title", "columns", "rows"), t_label, fail)
         _require_str(table["id"], f"{t_label}.id", fail)
-        _require_str(table["title"], f"{t_label}.title", fail)
+        _require_display_text(table["title"], f"{t_label}.title", fail)
         columns = _require_list(table["columns"], f"{t_label}.columns", fail)
         if not columns:
             fail(f"{t_label}.columns 不能为空")
@@ -369,7 +403,7 @@ def validate_evaluation_report_doc(
                 fail(f"{col_label} 须为 JSON 对象")
             _require_keys(col, ("id", "label"), col_label, fail)
             _require_str(col["id"], f"{col_label}.id", fail)
-            _require_str(col["label"], f"{col_label}.label", fail)
+            _require_display_text(col["label"], f"{col_label}.label", fail)
             if "unit" in col:
                 _require_opt_str(col["unit"], f"{col_label}.unit", fail)
         rows = _require_list(table["rows"], f"{t_label}.rows", fail)
@@ -380,7 +414,10 @@ def validate_evaluation_report_doc(
                     continue
                 if isinstance(cell, float) and math.isfinite(cell):
                     continue
-                fail(f"{t_label}.rows[{r_idx}][{c_idx}] 须为有效标量")
+                if isinstance(cell, Mapping):
+                    _require_localized_text(cell, f"{t_label}.rows[{r_idx}][{c_idx}]", fail)
+                    continue
+                fail(f"{t_label}.rows[{r_idx}][{c_idx}] 须为有效标量或本地化文本对象")
 
     return dict(data)
 
