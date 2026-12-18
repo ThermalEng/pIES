@@ -353,6 +353,9 @@
             { "required": ["factor_presets"] },
             { "required": ["parameter_presets"] }
           ]
+        },
+        "properties": {
+          "parameters_schema": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
         }
       }
     }
@@ -435,6 +438,9 @@
         "$defs": {
           "additionalProperties": { "$ref": "#/$defs/no_data_raw_semantics" }
         },
+        "definitions": {
+          "additionalProperties": { "$ref": "#/$defs/no_data_raw_semantics" }
+        },
         "data_reference": {
           "properties": {
             "allowed_modes": {
@@ -442,6 +448,33 @@
             }
           }
         }
+      }
+    },
+    "no_project_or_factor_ref_semantics": {
+      "properties": {
+        "properties": {
+          "additionalProperties": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
+        },
+        "items": {
+          "$ref": "#/$defs/no_project_or_factor_ref_semantics"
+        },
+        "oneOf": {
+          "items": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
+        },
+        "anyOf": {
+          "items": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
+        },
+        "allOf": {
+          "items": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
+        },
+        "$defs": {
+          "additionalProperties": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
+        },
+        "definitions": {
+          "additionalProperties": { "$ref": "#/$defs/no_project_or_factor_ref_semantics" }
+        },
+        "project_reference": false,
+        "factor_reference": false
       }
     },
     "parameter_semantics": {
@@ -462,6 +495,9 @@
           "items": { "$ref": "#/$defs/parameter_semantics" }
         },
         "$defs": {
+          "additionalProperties": { "$ref": "#/$defs/parameter_semantics" }
+        },
+        "definitions": {
           "additionalProperties": { "$ref": "#/$defs/parameter_semantics" }
         },
         "unit": {
