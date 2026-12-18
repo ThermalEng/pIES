@@ -732,18 +732,25 @@ def _check_preset_values_portable_market(
 
 
 def _is_structural_dataset_ref_market(val: Mapping[str, Any]) -> bool:
-    keys = set(val.keys())
-    if keys != {"dataset_id", "column"} and keys != {"kind", "dataset_id", "column"}:
+    if "dataset_id" not in val or "column" not in val:
         return False
     ds_id = val.get("dataset_id")
-    col = val.get("column")
-    return (
-        isinstance(ds_id, int)
-        and not isinstance(ds_id, bool)
-        and ds_id >= 1
-        and isinstance(col, str)
-        and bool(col.strip())
+    valid_id = (
+        (isinstance(ds_id, int) and not isinstance(ds_id, bool) and ds_id >= 1)
+        or (isinstance(ds_id, str) and bool(re.fullmatch(r"[1-9]\d*", ds_id.strip())))
     )
+    if not valid_id:
+        return False
+    col = val.get("column")
+    if not isinstance(col, str) or not col.strip():
+        return False
+    if "kind" in val:
+        return val.get("kind") == "dataset_column" and set(val.keys()) <= {
+            "kind",
+            "dataset_id",
+            "column",
+        }
+    return set(val.keys()) <= {"dataset_id", "column"}
 
 
 def _scan_structural_dataset_refs_market(val: Any, path: str) -> None:

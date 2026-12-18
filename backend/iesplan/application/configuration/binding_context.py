@@ -225,6 +225,7 @@ def validate_calc_config_bindings(
                 ev_params,
                 devices=devices,
                 datasets=datasets,
+                indicators=spec.indicators,
                 location_prefix=f"evaluators/{idx}/parameters",
                 require_materialized_datasets=require_materialized_datasets,
             )
