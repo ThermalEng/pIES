@@ -86,19 +86,27 @@ def evaluate(work_in: Path, work_out: Path) -> None:
 
     port_values: list[float] = []
     port_unit = "kW"
+    port_found = False
     solver_summary = solution.get("solver_summary") or {}
+    feasible = bool(solver_summary.get("has_feasible_solution"))
     raw_series = solution.get("series") or {}
-    if bool(solver_summary.get("has_feasible_solution")) and isinstance(raw_series, Mapping):
+    if feasible and isinstance(raw_series, Mapping):
         for entry in raw_series.values():
             if not isinstance(entry, Mapping):
                 continue
             if entry.get("instance_id") == target_inst and entry.get("variable_id") == target_iface:
+                port_found = True
                 port_unit = str(entry.get("unit") or "kW")
                 vals = [float(v) for v in (entry.get("values") or ())]
                 if not port_values:
                     port_values = vals
                 else:
                     port_values = [a + b for a, b in zip(port_values, vals, strict=True)]
+
+    if feasible and not port_found:
+        raise ValueError(
+            f"Bound port {target_inst}.{target_iface} not found in engineering solution series"
+        )
 
     port_to_si = _resolve_unit_to_si(unit_conversions, port_unit) if port_values else 1000.0
     kwh_to_j = _resolve_unit_to_si(unit_conversions, "kWh") if "kWh" in unit_conversions else 3.6e6
