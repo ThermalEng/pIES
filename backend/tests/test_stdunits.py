@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from iesplan.core import units as base_units
@@ -295,6 +297,10 @@ class TestNormalizeUnit:
             ("KWH", "kWh"),
             ("kwh", "kWh"),
             ("tCO2/万m³", "tCO2/万m³"),
+            ("kgco2", "kgCO2"),
+            ("千克二氧化碳", "kgCO2"),
+            ("kgCO₂", "kgCO2"),
+            ("kgCO2e", "kgCO2"),
             ("CNY/kW·月", "CNY/kW·月"),
             ("度", "kWh"),  # 别名冲突先注册者优先(能量语义)
             ("1", "-"),
@@ -334,6 +340,7 @@ class TestToSiFromSi:
             (25, "C", 298.15),
             (10, "%", 0.1),
             (2, "tCO2/万m³", 0.2),
+            (1, "kgCO2", 1.0),
             (1, "MWh", 3.6e9),
             (1, "d", 86400.0),
             (1, "月", 2_592_000.0),
@@ -394,6 +401,8 @@ class TestDims:
             ("CNY/kW·月", {"currency": 1, "power": -1, "time": -1}),
             ("tCO2/万m³", {"mass": 1, "volume": -1}),
             ("tCO2/MWh", {"mass": 1, "energy": -1}),
+            ("kgCO2/kWh", {"mass": 1, "energy": -1}),
+            ("kgCO2/m³", {"mass": 1, "volume": -1}),
             ("kg/kWh", {"mass": 1, "energy": -1}),
             ("kJ/m³", {"energy": 1, "volume": -1}),
             ("W/m²", {"power": 1, "area": -1}),
@@ -422,6 +431,8 @@ class TestDims:
             ("kW", "MW"),
             ("kWh", "MWh"),
             ("tCO2/MWh", "kg/kWh"),
+            ("kWh·kgCO2/kWh", "tCO2"),
+            ("m³·kgCO2/m³", "tCO2"),
             ("CNY/kWh", "元/kWh"),
             ("度", "kWh"),
             ("C", "K"),
@@ -439,6 +450,8 @@ class TestDims:
             ("kW", "CNY"),
             ("CNY/kWh", "CNY/kW"),
             ("tCO2/MWh", "tCO2/万m³"),
+            ("kW·kgCO2/kWh", "tCO2"),
+            ("kWh·kgCO2/m³", "tCO2"),
             ("kg/kWh", "W/m²"),
         ],
     )
@@ -459,6 +472,10 @@ class TestConvert:
             (1000, "kWh", "MWh", 1.0),  # 1 MWh = 1000 kWh
             (25, "C", "F", 77.0),
             (0.5, "tCO2/万m³", "kg/m³", 0.05),
+            (1000, "kgCO2", "tCO2", 1.0),
+            (0.5703, "kgCO2/kWh", "tCO2/MWh", 0.5703),
+            (1, "tCO2/GJ", "kgCO2/kWh", 3.6),
+            (1, "kgCO2/m³", "tCO2/万m³", 10.0),
             (3, "CNY/kWh", "CNY/MWh", 3000.0),
             (2, "kWp", "MW", 0.002),
             (1, "a", "d", 365.0),
@@ -506,7 +523,7 @@ class TestQuantity:
 
     def test_frozen(self):
         q = parse_quantity("1000 kW")
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             q.value = 1  # frozen dataclass 拒绝赋值
 
 
