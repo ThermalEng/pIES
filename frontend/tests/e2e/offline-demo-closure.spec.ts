@@ -109,13 +109,16 @@ for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900]]) {
     // 首次异步加载，未手动点击适应画布或设置布局。
     const canvas = page.locator('.mp-canvas')
     const nodes = canvas.locator('.mp-node')
-    await expect(nodes).toHaveCount(4)
-    const bounds = (await canvas.boundingBox())!
-    await expect.poll(() => nodes.evaluateAll((items, view) => items.every(item => {
-      const box = item.getBoundingClientRect()
-      return box.width > 0 && box.height > 0 && box.left >= view.x && box.top >= view.y
-        && box.right <= view.x + view.width && box.bottom <= view.y + view.height
-    }), bounds)).toBe(true)
+    const expectGraphInCanvas = async () => {
+      await expect(nodes).toHaveCount(4)
+      const bounds = (await canvas.boundingBox())!
+      await expect.poll(() => nodes.evaluateAll((items, view) => items.every(item => {
+        const box = item.getBoundingClientRect()
+        return box.width > 0 && box.height > 0 && box.left >= view.x && box.top >= view.y
+          && box.right <= view.x + view.width && box.bottom <= view.y + view.height
+      }), bounds)).toBe(true)
+    }
+    await expectGraphInCanvas()
 
     const palette = page.locator('.mp-palette__list')
     const lastCard = palette.locator('.mp-palette-item').last()
@@ -156,13 +159,22 @@ for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900]]) {
       const box = (await pump.boundingBox())!
       return box.x + box.width
     }).toBeLessThanOrEqual(drawer.x)
-    // 等待平移动画完成并确认选中节点仍可接收指针事件。
+    // 等待视图调整完成并确认选中节点仍可接收指针事件。
     await pump.click({ trial: true })
     const moved = (await pump.boundingBox())!
+    const bounds = (await canvas.boundingBox())!
     expect(moved.x).toBeGreaterThanOrEqual(bounds.x)
     expect(moved.x + moved.width).toBeLessThanOrEqual(drawer.x)
-    expect(moved.width).toBeCloseTo(initial.width, 1)
-    expect(moved.y).toBeCloseTo(initial.y, 1)
+    if (width === 1024) {
+      // 浮层遮住部分画布，剩余空间容不下全图，保持缩放并水平平移热泵。
+      expect(moved.width).toBeCloseTo(initial.width, 1)
+      expect(moved.y).toBeCloseTo(initial.y, 1)
+    } else {
+      // 并排编辑栏压缩画布，缩放后左侧设备也应完整可见。
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(drawer.x)
+      expect(moved.width).toBeLessThan(initial.width)
+      await expectGraphInCanvas()
+    }
     await editor.getByRole('button', { name: '关闭' }).click({ timeout: 5000 })
     await expect(editor).toBeHidden()
 
