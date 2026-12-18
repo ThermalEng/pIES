@@ -117,25 +117,45 @@ else
   REF_KIND="branch"
 fi
 
+CN_DOCKER_REGISTRY_PRIMARY="docker.m.daocloud.io/library/"
+CN_DOCKER_REGISTRY_BACKUP="docker.1ms.run/library/"
+CN_PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+CN_NPM_REGISTRY="https://registry.npmmirror.com"
+CN_DEBIAN_MIRROR="https://mirrors.tuna.tsinghua.edu.cn"
+
+if [[ "$REF_KIND" == "tag" ]]; then
+  GITHUB_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/tags"
+else
+  GITHUB_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/heads"
+fi
+GITEE_ARCHIVE_BASE="https://gitee.com/ThermalEng/pIES/repository/archive"
+
 if [[ "$MIRROR" == "cn" ]]; then
   DEFAULT_REPO_URL="https://gitee.com/ThermalEng/pIES.git"
-  DEFAULT_ARCHIVE_BASE="https://gitee.com/ThermalEng/pIES/repository/archive"
-  PROFILE_DOCKER_REGISTRY="docker.m.daocloud.io/library/"
-  PROFILE_PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
-  PROFILE_NPM_REGISTRY="https://registry.npmmirror.com"
-  PROFILE_DEBIAN_MIRROR="https://mirrors.tuna.tsinghua.edu.cn"
+  FALLBACK_REPO_URL="https://github.com/ThermalEng/pIES.git"
+  DEFAULT_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
+  FALLBACK_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
+  PROFILE_DOCKER_REGISTRY="$CN_DOCKER_REGISTRY_PRIMARY"
+  PROFILE_PIP_INDEX_URL="$CN_PIP_INDEX_URL"
+  PROFILE_NPM_REGISTRY="$CN_NPM_REGISTRY"
+  PROFILE_DEBIAN_MIRROR="$CN_DEBIAN_MIRROR"
 else
   DEFAULT_REPO_URL="https://github.com/ThermalEng/pIES.git"
-  if [[ "$REF_KIND" == "tag" ]]; then
-    DEFAULT_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/tags"
-  else
-    DEFAULT_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/heads"
-  fi
+  FALLBACK_REPO_URL="https://gitee.com/ThermalEng/pIES.git"
+  DEFAULT_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
+  FALLBACK_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
   PROFILE_DOCKER_REGISTRY=""
   PROFILE_PIP_INDEX_URL=""
   PROFILE_NPM_REGISTRY=""
   PROFILE_DEBIAN_MIRROR=""
 fi
+
+USER_SET_REPO=0
+[[ -n "$CLI_REPO_URL" || -n "$ENV_REPO_URL" ]] && USER_SET_REPO=1
+USER_SET_ARCHIVE=0
+[[ -n "$ENV_ARCHIVE_BASE" ]] && USER_SET_ARCHIVE=1
+USER_SET_DOCKER_REGISTRY=0
+[[ -n "${PIES_DOCKER_REGISTRY+x}" ]] && USER_SET_DOCKER_REGISTRY=1
 
 REPO_URL="${CLI_REPO_URL:-${ENV_REPO_URL:-$DEFAULT_REPO_URL}}"
 ARCHIVE_BASE="${ENV_ARCHIVE_BASE:-$DEFAULT_ARCHIVE_BASE}"
@@ -216,6 +236,115 @@ http_readyz() {
   fi
 }
 
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$secs" "$@"
+  elif command -v perl >/dev/null 2>&1; then
+    perl -e 'my $t = shift; alarm $t; exec @ARGV or exit 127;' "$secs" "$@"
+  else
+    "$@"
+  fi
+}
+
+clone_pies_repo() {
+  local repo_url="$1" ref="$2" dest="$3"
+  rm -rf "$dest"
+  GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 \
+    clone --depth 1 --branch "$ref" "$repo_url" "$dest"
+}
+
+download_and_extract_archive() {
+  local archive_base="$1" ref="$2" dest="$3"
+  local archive_url="${archive_base%/}/${ref}.tar.gz"
+  local tmp_dir extracted_dir
+  tmp_dir="$(mktemp -d)"
+  info "正在下载 $archive_url ..."
+  if command -v curl >/dev/null 2>&1; then
+    if ! curl -fsSL --connect-timeout 10 --max-time 90 "$archive_url" -o "$tmp_dir/pies.tar.gz"; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if ! wget -q --timeout=15 --tries=2 -O "$tmp_dir/pies.tar.gz" "$archive_url"; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+  else
+    rm -rf "$tmp_dir"
+    fail "未找到 git、curl 或 wget，无法自动下载项目代码。"
+  fi
+  if ! tar -xzf "$tmp_dir/pies.tar.gz" -C "$tmp_dir"; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  extracted_dir="$(find "$tmp_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  if [[ -z "$extracted_dir" ]]; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  cp -a "$extracted_dir"/. "$dest"/
+  rm -rf "$tmp_dir"
+  return 0
+}
+
+probe_docker_registry() {
+  local reg="$1"
+  local probe_img="${reg}redis:7-alpine"
+  if docker image inspect "$probe_img" >/dev/null 2>&1; then
+    return 0
+  fi
+  run_with_timeout 45 docker pull "$probe_img" >/dev/null 2>&1
+}
+
+resolve_working_docker_registry() {
+  local initial="$1"
+  local candidates=()
+  local cand dup existing
+  local ordered=()
+
+  if [[ "$MIRROR" == "cn" || -n "$initial" ]]; then
+    ordered=("$initial" "$CN_DOCKER_REGISTRY_PRIMARY" "$CN_DOCKER_REGISTRY_BACKUP" "")
+  else
+    ordered=("" "$CN_DOCKER_REGISTRY_PRIMARY" "$CN_DOCKER_REGISTRY_BACKUP")
+  fi
+
+  for cand in "${ordered[@]}"; do
+    dup=0
+    for existing in "${candidates[@]+"${candidates[@]}"}"; do
+      if [[ "$existing" == "$cand" ]]; then
+        dup=1
+        break
+      fi
+    done
+    [[ "$dup" -eq 0 ]] && candidates+=("$cand")
+  done
+
+  local idx=0
+  local label
+  for cand in "${candidates[@]}"; do
+    label="${cand:-Docker Hub 官方源}"
+    if [[ "$idx" -eq 0 ]]; then
+      info "校验 Docker 基础镜像源连通性（${label}）..."
+    else
+      warn "主 Docker 镜像源不可达，正在自动尝试备用源（${label}）..."
+    fi
+    if probe_docker_registry "$cand"; then
+      RESOLVED_DOCKER_REGISTRY="$cand"
+      if [[ "$idx" -gt 0 ]]; then
+        DOCKER_REGISTRY_FALLBACK=1
+        ok "已自动切换至可用 Docker 镜像源：${label}"
+      fi
+      return 0
+    fi
+    idx=$(( idx + 1 ))
+  done
+  return 1
+}
+
 echo ""
 echo "=========================================="
 echo "  pIES 综合能源系统规划平台 · 一键安装"
@@ -274,27 +403,34 @@ else
     else
       info "正在下载 pIES（引用：$REF，源：$REPO_URL）到 $INSTALL_DIR ..."
     fi
-    git clone --depth 1 --branch "$REF" "$REPO_URL" "$INSTALL_DIR"
+    if ! clone_pies_repo "$REPO_URL" "$REF" "$INSTALL_DIR"; then
+      if [[ "$USER_SET_REPO" -eq 0 && -n "$FALLBACK_REPO_URL" && "$FALLBACK_REPO_URL" != "$REPO_URL" ]]; then
+        warn "主源码源（$REPO_URL）拉取失败，正在自动切换备用源（$FALLBACK_REPO_URL）重试..."
+        if ! clone_pies_repo "$FALLBACK_REPO_URL" "$REF" "$INSTALL_DIR"; then
+          rm -rf "$INSTALL_DIR"
+          fail "主源码源（$REPO_URL）与备用源（$FALLBACK_REPO_URL）均克隆失败，请检查网络连接或手动指定 --repo 后重试。"
+        fi
+        ok "已通过备用源码源完成下载：$FALLBACK_REPO_URL"
+      else
+        rm -rf "$INSTALL_DIR"
+        fail "源码克隆失败（$REPO_URL），请检查网络连接或仓库地址后重试。"
+      fi
+    fi
   else
     warn "未检测到 git，将直接下载压缩包..."
-    ARCHIVE_URL="${ARCHIVE_BASE%/}/${REF}.tar.gz"
-    info "正在下载 $ARCHIVE_URL ..."
-    TMP_DIR="$(mktemp -d)"
-    trap 'rm -rf "$TMP_DIR"' EXIT
-    if command -v curl >/dev/null 2>&1; then
-      curl -fsSL "$ARCHIVE_URL" -o "$TMP_DIR/pies.tar.gz"
-    elif command -v wget >/dev/null 2>&1; then
-      wget -qO "$TMP_DIR/pies.tar.gz" "$ARCHIVE_URL"
-    else
-      fail "未找到 git、curl 或 wget，无法自动下载项目代码。"
+    if ! download_and_extract_archive "$ARCHIVE_BASE" "$REF" "$INSTALL_DIR"; then
+      if [[ "$USER_SET_ARCHIVE" -eq 0 && -n "$FALLBACK_ARCHIVE_BASE" && "$FALLBACK_ARCHIVE_BASE" != "$ARCHIVE_BASE" ]]; then
+        warn "主压缩包源下载失败，正在自动切换备用源重试..."
+        if ! download_and_extract_archive "$FALLBACK_ARCHIVE_BASE" "$REF" "$INSTALL_DIR"; then
+          rm -rf "$INSTALL_DIR"
+          fail "主压缩包源与备用源均下载失败，请检查网络连接后重试。"
+        fi
+        ok "已通过备用源码压缩包完成下载。"
+      else
+        rm -rf "$INSTALL_DIR"
+        fail "下载或解压 pIES 安装包失败，请检查网络连接后重试。"
+      fi
     fi
-    tar -xzf "$TMP_DIR/pies.tar.gz" -C "$TMP_DIR"
-    EXTRACTED_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-    [[ -n "$EXTRACTED_DIR" ]] || fail "解压 pIES 安装包失败。"
-    mkdir -p "$INSTALL_DIR"
-    cp -a "$EXTRACTED_DIR"/. "$INSTALL_DIR"/
-    rm -rf "$TMP_DIR"
-    trap - EXIT
   fi
   ok "项目文件已准备就绪：$INSTALL_DIR"
 fi
@@ -340,6 +476,31 @@ elif [[ "$MIRROR_EXPLICIT" -eq 1 ]]; then
   DEBIAN_MIRROR="$PROFILE_DEBIAN_MIRROR"
 else
   DEBIAN_MIRROR="$EXISTING_DEBIAN_MIRROR"
+fi
+
+DOCKER_REGISTRY_FALLBACK=0
+MIRROR_FALLBACK_APPLIED=0
+if [[ "$USER_SET_DOCKER_REGISTRY" -eq 0 ]]; then
+  RESOLVED_DOCKER_REGISTRY="$DOCKER_REGISTRY"
+  if ! resolve_working_docker_registry "$DOCKER_REGISTRY"; then
+    fail "所有内置 Docker 镜像源（官方源与国内镜像）均拉取失败。请检查网络或代理设置，也可通过环境变量 PIES_DOCKER_REGISTRY=\"你的镜像源/\" 指定可用镜像站后重试。"
+  fi
+  DOCKER_REGISTRY="$RESOLVED_DOCKER_REGISTRY"
+  if [[ "$DOCKER_REGISTRY_FALLBACK" -eq 1 ]]; then
+    MIRROR_FALLBACK_APPLIED=1
+    if [[ -n "$DOCKER_REGISTRY" && "$MIRROR" != "cn" ]]; then
+      warn "直连 Docker Hub 失败，已自动切换国内加速源（如仍需强制国际源，请检查代理或显式设置 PIES_DOCKER_REGISTRY=\"\"）。"
+      if [[ -z "${PIES_PIP_INDEX_URL+x}" && -z "$PIP_INDEX_URL" ]]; then
+        PIP_INDEX_URL="$CN_PIP_INDEX_URL"
+      fi
+      if [[ -z "${PIES_NPM_REGISTRY+x}" && -z "$NPM_REGISTRY" ]]; then
+        NPM_REGISTRY="$CN_NPM_REGISTRY"
+      fi
+      if [[ -z "${PIES_DEBIAN_MIRROR+x}" && -z "$DEBIAN_MIRROR" ]]; then
+        DEBIAN_MIRROR="$CN_DEBIAN_MIRROR"
+      fi
+    fi
+  fi
 fi
 
 POSTGRES_IMAGE="${DOCKER_REGISTRY}postgres:16-alpine"
@@ -455,16 +616,16 @@ else
   if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_USER")" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_DB_USER" "${PIES_DB_USER:-pies}"
   fi
-  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_DOCKER_REGISTRY+x}" ]]; then
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || "$MIRROR_FALLBACK_APPLIED" -eq 1 || -n "${PIES_DOCKER_REGISTRY+x}" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_DOCKER_REGISTRY" "$DOCKER_REGISTRY"
   fi
-  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_PIP_INDEX_URL+x}" ]]; then
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || "$MIRROR_FALLBACK_APPLIED" -eq 1 || -n "${PIES_PIP_INDEX_URL+x}" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_PIP_INDEX_URL" "$PIP_INDEX_URL"
   fi
-  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_NPM_REGISTRY+x}" ]]; then
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || "$MIRROR_FALLBACK_APPLIED" -eq 1 || -n "${PIES_NPM_REGISTRY+x}" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_NPM_REGISTRY" "$NPM_REGISTRY"
   fi
-  if [[ "$MIRROR_EXPLICIT" -eq 1 || -n "${PIES_DEBIAN_MIRROR+x}" ]]; then
+  if [[ "$MIRROR_EXPLICIT" -eq 1 || "$MIRROR_FALLBACK_APPLIED" -eq 1 || -n "${PIES_DEBIAN_MIRROR+x}" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_DEBIAN_MIRROR" "$DEBIAN_MIRROR"
   fi
   ok "已同步现有 .env 配置与当前路径（权限 0600，访问端口：${PORT}）。"

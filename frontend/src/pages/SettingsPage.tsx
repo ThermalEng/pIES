@@ -628,7 +628,7 @@ export default function SettingsPage() {
           {zh ? '关于与版权声明' : 'About & Legal'}
         </div>
 
-        <Card title={zh ? '关于 pIES' : 'About pIES'}>
+        <Card title={zh ? '关于 pIES' : 'About pIES'} className="ies-settings-card--wide">
           <div className="ies-about-header">
             <a
               href={zh ? 'https://pies.maopao.fun/zh/' : 'https://pies.maopao.fun/en/'}
