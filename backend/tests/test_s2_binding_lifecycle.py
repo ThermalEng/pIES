@@ -30,6 +30,19 @@ from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
 from iesplan.storage import list_refs
 
 COLUMN = "electricity_demand"
+DATA_COLUMN = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["dataset_id", "column"],
+    "properties": {
+        "dataset_id": {"type": ["integer", "string"]},
+        "column": {"type": "string"},
+    },
+}
+POWER_COLUMN = {
+    **DATA_COLUMN,
+    "data_reference": {"kind": "dataset_column", "unit_compatible_with": "MW"},
+}
 SPEC = StagePluginSpec(
     plugin_id="acme.evaluator.series",
     version="1.0.0",
@@ -37,18 +50,18 @@ SPEC = StagePluginSpec(
     consumes=("ies.engineering-solution@1.0.0",),
     produces=(EVALUATION_REPORT_CONTRACT,),
     outputs=("solution", "metrics"),
+    indicators=({"id": "peak", "label": {"zh-CN": "峰值", "en-US": "Peak"}, "unit": "kW"},),
     parameters_schema={
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "feed": {
+            "feed": DATA_COLUMN,
+            "peak.rate": POWER_COLUMN,
+            r"peak\rate": POWER_COLUMN,
+            "peak": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["dataset_id", "column"],
-                "properties": {
-                    "dataset_id": {"type": ["integer", "string"]},
-                    "column": {"type": "string"},
-                },
+                "properties": {"rate": POWER_COLUMN},
             },
             "rate": {"type": "number", "unit": "kgCO2/kWh"},
             "extra": True,
@@ -227,6 +240,68 @@ def test_report_rejects_invalid_localized_cells(bad):
         validate_evaluation_report_doc(report)
 
 
+def _run_evaluator(project, tmp_path, tid, evaluate):
+    descriptor = StageContainerDescriptor(
+        plugin_id=SPEC.plugin_id,
+        version=SPEC.version,
+        kind=SPEC.kind,
+        image="pies-plugin/acme.evaluator.series:1.0.0",
+        entrypoint=("python3", "stage.py"),
+    )
+    plane = build_test_compute_plane(
+        tmp_path / "stages",
+        evaluator_registry=build_evaluator_registry((SPEC,)),
+        extra_descriptors=(descriptor,),
+        evaluator_handlers={f"test://{SPEC.ref}": evaluate},
+    )
+    assert _run(project["engine"], _claim(project["db"], tid), plane) == "completed"
+
+
+def test_literal_and_nested_parameter_paths_reach_distinct_csv_files(project, tmp_path):
+    db, ds, user = (project[k] for k in ("db", "ds", "user"))
+    source = make_csv(n=24, mode="data_repeat")
+    first = _upload(project, source)
+    other = create_dataset(db, project["pid"], "Second meter", user_id=user.id)
+    second = upload_dataset_version(
+        db, other.id, "1h", source.replace(b"0,100\n", b"0,900\n"), {}, user_id=user.id
+    )
+    first_ref = {"dataset_id": ds.id, "column": COLUMN}
+    second_ref = {"dataset_id": other.id, "column": COLUMN}
+    params = {"peak.rate": first_ref, "peak": {"rate": second_ref}, r"peak\rate": first_ref}
+    config = _valid_12_config(evaluators=[{"evaluator": SPEC.ref, "parameters": params}])
+    tid = _save_and_submit(project, config, idempotency_key="distinct-paths")
+    snapshot = tasks.get_snapshot(db, tasks.get_task(db, tid).calc_snapshot_id)
+    frozen = snapshot.extension_versions["parameter_series"]["evaluator:0"]
+    assert set(snapshot.dataset_version_ids) == {first.id, second.id}
+    assert {item["param_path"]: item["dataset_version_id"] for item in frozen} == {
+        r"peak\.rate": first.id,
+        "peak.rate": second.id,
+        r"peak\\rate": first.id,
+    }
+    assert "MW" in snapshot.extension_versions["parameter_units"]["evaluator:0"]
+    delivered = {}
+
+    def evaluate(work_in, work_out):
+        request = json.loads((work_in / "request.json").read_bytes())
+        assert request["parameters"] == params
+        assert request["unit_conversions"]["MW"]["to_si"] == 1e6
+        entries = request["series_manifest"]["parameters"]
+        assert len(entries) == len({e["slot"] for e in entries}) == 3
+        for entry in entries:
+            assert entry["path"] == f"series/parameters/{entry['slot']}.csv"
+            with (work_in / entry["path"]).open() as f:
+                rows = csv.DictReader(f)
+                delivered[entry["param_path"]] = (entry["dataset_id"], float(next(rows)["value"]))
+        (work_out / "evaluation_report.json").write_text(json.dumps(_report()), encoding="utf-8")
+
+    _run_evaluator(project, tmp_path, tid, evaluate)
+    assert delivered == {
+        r"peak\.rate": (ds.id, 100),
+        "peak.rate": (other.id, 900),
+        r"peak\\rate": (ds.id, 100),
+    }
+
+
 def test_frozen_series_delivered_to_evaluator_and_localized_excel(project, tmp_path: Path):
     db, client, ds, headers = (project[k] for k in ("db", "client", "ds", "headers"))
     source = make_csv(n=24, mode="data_repeat")
@@ -251,20 +326,7 @@ def test_frozen_series_delivered_to_evaluator_and_localized_excel(project, tmp_p
             seen["rows"] = list(csv.reader(f))
         (work_out / "evaluation_report.json").write_text(json.dumps(_report()), encoding="utf-8")
 
-    descriptor = StageContainerDescriptor(
-        plugin_id=SPEC.plugin_id,
-        version=SPEC.version,
-        kind=SPEC.kind,
-        image="pies-plugin/acme.evaluator.series:1.0.0",
-        entrypoint=("python3", "stage.py"),
-    )
-    plane = build_test_compute_plane(
-        tmp_path / "stages",
-        evaluator_registry=build_evaluator_registry((SPEC,)),
-        extra_descriptors=(descriptor,),
-        evaluator_handlers={f"test://{SPEC.ref}": evaluate},
-    )
-    assert _run(project["engine"], _claim(db, tid), plane) == "completed"
+    _run_evaluator(project, tmp_path, tid, evaluate)
     req = seen["request"]
     (entry,) = req["series_manifest"]["parameters"]
     assert entry["path"] == f"series/parameters/{entry['slot']}.csv"

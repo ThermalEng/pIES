@@ -245,6 +245,8 @@ def test_market_factor_needs_sibling_device_interface(
         ({"project_reference": {"kind": "device"}}, {"instance_id": "grid"}, "project_reference"),
         ({"data_reference": {"kind": "dataset_column"}}, {"dataset_id": 3, "column": "x"}, "data_reference"),
         ({}, {"dataset_id": 3, "column": "x"}, "dataset_id/column"),
+        ({}, {"dataset_id": "3", "column": "x"}, "dataset_id/column"),
+        ({}, {"kind": "dataset_column", "dataset_id": " 3 ", "column": "x"}, "dataset_id/column"),
         ({}, {"kind": "dataset_column", "dataset_id": 3, "column": "x"}, "dataset_id/column"),
     ],
 )
@@ -263,6 +265,7 @@ def test_market_rejects_project_specific_preset_in_matching_branch(
     "value",
     [
         {"dataset_id": "source_key", "column": "power"},
+        {"kind": "mapping", "dataset_id": 3, "column": "power"},
         {"dataset_id": 3, "column": "power", "label": "Power"},
         {"dataset_id": True, "column": "power"},
         {"dataset_id": 0, "column": "power"},
@@ -277,6 +280,7 @@ def test_market_preserves_non_reference_preset_values(
         "additionalProperties": False,
         "properties": {
             "dataset_id": {"type": ["integer", "boolean", "string"]},
+            "kind": {"type": "string"},
             "column": {"type": "string"},
             "label": {"type": "string"},
         },
