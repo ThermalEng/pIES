@@ -82,7 +82,11 @@ from iesplan.computation.result_adapters import (
     project_engineering_solution,
 )
 from iesplan.computation.runtime.stage_runner import StageExecutionSpec, StageStartError
-from iesplan.computation.stage_inputs import build_normalized_stage_input
+from iesplan.computation.sequences import project_column
+from iesplan.computation.stage_inputs import (
+    MaterializedParameterSeries,
+    build_normalized_stage_input,
+)
 from iesplan.core.content import (
     Content,
     GeneratedContent,
@@ -91,8 +95,9 @@ from iesplan.core.content import (
     json_chunks,
     read_content,
 )
+from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import Diagnostic
-from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
+from iesplan.finance import EffectiveFinanceConfig, EvaluationInput, read_trusted_price_values
 from iesplan.modeling import DeviceMathContribution, contribution_from_dict
 from iesplan.storage import add_ref, get_object, get_object_content, put_content
 from iesplan.tasks import BUSINESS_OUTCOMES
@@ -269,6 +274,120 @@ def _collect_price_resource_ids(doc: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
+def _collect_parameter_series_object_ids(snapshot: Any) -> tuple[str, ...]:
+    ext = getattr(snapshot, "extension_versions", None)
+    if not isinstance(ext, Mapping):
+        return ()
+    raw = ext.get("parameter_series")
+    if not isinstance(raw, Mapping):
+        return ()
+    found: set[str] = set()
+    for entries in raw.values():
+        if not isinstance(entries, (list, tuple)):
+            continue
+        for entry in entries:
+            if isinstance(entry, Mapping) and entry.get("object_id"):
+                found.add(str(entry["object_id"]))
+    return tuple(sorted(found))
+
+
+def _frozen_stage_parameter_units(snapshot: Any, stage_key: str) -> tuple[str, ...]:
+    ext = getattr(snapshot, "extension_versions", None)
+    if not isinstance(ext, Mapping):
+        return ()
+    raw = ext.get("parameter_units")
+    if not isinstance(raw, Mapping):
+        return ()
+    units = raw.get(stage_key)
+    if not isinstance(units, (list, tuple)):
+        return ()
+    return tuple(str(u) for u in units if isinstance(u, str) and u.strip())
+
+
+def _materialize_stage_parameter_series(
+    *,
+    snapshot: Any,
+    artifact: ValidatedAssemblyArtifact,
+    stage_key: str,
+    materialized: MaterializedSet | FrozenSeriesInputs,
+    session_factory: Callable[[], Session] | None = None,
+) -> tuple[MaterializedParameterSeries, ...]:
+    """Materialize frozen ``CalculationConfig`` dynamic dataset columns for ``stage_key``."""
+    ext = getattr(snapshot, "extension_versions", None)
+    if not isinstance(ext, Mapping):
+        return ()
+    all_param_series = ext.get("parameter_series")
+    if not isinstance(all_param_series, Mapping):
+        return ()
+    entries = all_param_series.get(stage_key)
+    if not isinstance(entries, (list, tuple)) or not entries:
+        return ()
+
+    doc = json.loads(artifact.canonical_text)
+    baseline = doc["project_baseline"]
+    resolution = str(baseline["resolution"])
+    start_year = int(baseline["start_year"])
+    operation_years = int(snapshot.evaluation["operation_years"])
+    expected_points = horizon_point_count(resolution, start_year, operation_years)
+
+    fixed_resources: Mapping[str, Content] = getattr(materialized, "fixed_resources", {}) or {}
+    cached_bytes: dict[str, bytes] = {}
+
+    def _read_oid_bytes(oid: str) -> bytes:
+        if oid in cached_bytes:
+            return cached_bytes[oid]
+        if oid in fixed_resources:
+            raw = read_content(fixed_resources[oid])
+        elif session_factory is not None:
+            with session_factory() as db:
+                key: int | str = int(oid) if oid.isdigit() else oid
+                raw = get_object(db, key)
+        else:
+            raise ValueError(f"冻结参数序列对象缺失: {oid!r}")
+        cached_bytes[oid] = raw
+        return raw
+
+    out: list[MaterializedParameterSeries] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        oid = str(entry["object_id"])
+        raw_bytes = _read_oid_bytes(oid)
+        schema = str(entry.get("schema") or "ies.device-data")
+        col = str(entry["column"])
+        if schema == "ies.price-series":
+            raw_vals: Sequence[float] = read_trusted_price_values(raw_bytes)
+        else:
+            raw_vals = project_column(
+                raw_bytes,
+                col,
+                column=col,
+                target_unit=None,
+                resolution=resolution,
+            )
+        if not raw_vals:
+            raise ValueError(f"冻结参数序列 {entry.get('slot')!r} 为空")
+        if len(raw_vals) == expected_points:
+            values = tuple(float(v) for v in raw_vals)
+        else:
+            period = len(raw_vals)
+            values = tuple(float(raw_vals[i % period]) for i in range(expected_points))
+        out.append(
+            MaterializedParameterSeries(
+                slot=str(entry["slot"]),
+                param_path=str(entry["param_path"]),
+                dataset_id=int(entry["dataset_id"]),
+                column=col,
+                unit=str(entry["unit"]),
+                resolution=str(entry.get("resolution") or resolution),
+                source_mode=str(entry.get("source_mode") or "data_repeat"),
+                point_count=expected_points,
+                values=values,
+            )
+        )
+    return tuple(out)
+
+
 def load_compute_inputs(
     db: Session,
     task_project_id: int,
@@ -314,6 +433,10 @@ def load_compute_inputs(
         for object_id in _collect_price_resource_ids(doc):
             if object_id not in fixed_resources:
                 key: int | str = int(object_id) if object_id.isdigit() else object_id
+                fixed_resources[object_id] = get_object_content(db, key)
+        for object_id in _collect_parameter_series_object_ids(snapshot):
+            if object_id not in fixed_resources:
+                key = int(object_id) if object_id.isdigit() else object_id
                 fixed_resources[object_id] = get_object_content(db, key)
         frozen_inputs = FrozenSeriesInputs(
             operation_years=operation_years,
@@ -759,6 +882,8 @@ def _build_evaluator_input_files(
     receipt: Mapping[str, Any] | None,
     bundle_id: str,
     receipt_id: str,
+    stage_key: str | None = None,
+    session_factory: Callable[[], Session] | None = None,
 ) -> dict[str, Content | bytes]:
     extra_fields: dict[str, Any] = {
         "bundle_id": bundle_id,
@@ -772,6 +897,18 @@ def _build_evaluator_input_files(
             for inst, contrib in (snapshot.device_models or {}).items()
         }
         evaluation = EvaluationInput.from_frozen(snapshot.evaluation)
+        param_series = (
+            _materialize_stage_parameter_series(
+                snapshot=snapshot,
+                artifact=artifact,
+                stage_key=stage_key,
+                materialized=materialized,
+                session_factory=session_factory,
+            )
+            if stage_key
+            else ()
+        )
+        extra_units = _frozen_stage_parameter_units(snapshot, stage_key) if stage_key else ()
         _, input_files = build_normalized_stage_input(
             artifact=artifact,
             models=models,
@@ -779,6 +916,8 @@ def _build_evaluator_input_files(
             finance=finance,
             evaluation=evaluation,
             parameters=parameters,
+            parameter_series=param_series,
+            extra_units=extra_units,
             include_planning_compiled=False,
             extra_fields=extra_fields,
         )
@@ -961,6 +1100,8 @@ def _execute_one_evaluator(
             receipt=receipt_dict,
             bundle_id=attempt.bundle_id,
             receipt_id=f"receipt-{attempt.attempt_id}-{stage_id}",
+            stage_key=f"evaluator:{idx}",
+            session_factory=session_factory,
         )
     except (ComputationUnavailableError, ValueError) as exc:
         return _fail_start(exc)
@@ -1263,6 +1404,14 @@ def run_algorithm_stage(
             for inst, contrib in (snapshot.device_models or {}).items()
         }
         evaluation = EvaluationInput.from_frozen(snapshot.evaluation)
+        param_series = _materialize_stage_parameter_series(
+            snapshot=snapshot,
+            artifact=artifact,
+            stage_key="algorithm",
+            materialized=materialized,
+            session_factory=session_factory,
+        )
+        extra_units = _frozen_stage_parameter_units(snapshot, "algorithm")
         _, input_files = build_normalized_stage_input(
             artifact=artifact,
             models=models,
@@ -1271,6 +1420,8 @@ def run_algorithm_stage(
             evaluation=evaluation,
             config=config,
             parameters=config.slot_options("algorithm"),
+            parameter_series=param_series,
+            extra_units=extra_units,
             include_planning_compiled=True,
             extra_fields=algo_extra,
         )

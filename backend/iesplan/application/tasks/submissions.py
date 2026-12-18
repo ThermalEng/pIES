@@ -46,6 +46,11 @@ from iesplan import identity as identity_domain
 from iesplan import modeling as modeling_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
+from iesplan.application.configuration import (
+    build_device_infos_from_assembly,
+    build_project_dataset_infos,
+    validate_calc_config_bindings,
+)
 from iesplan.application.ecosystem import (
     augment_stage_registries_for_user,
     verify_submission_ecosystem_artifacts,
@@ -66,6 +71,7 @@ from iesplan.assembly import (
     build_port_network,
     validate_project_export,
 )
+from iesplan.computation import ParameterBindingError
 from iesplan.computation.errors import ComputationUnavailableError
 from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import (
@@ -76,6 +82,7 @@ from iesplan.core.diagnostics import (
     TASK_DATA_SNAPSHOT_MISSING,
     TASK_QUEUED,
 )
+from iesplan.core.econ_units import price_repeat_cycle_lengths
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 from iesplan.core.idgen import new_id
 from iesplan.core.jsonutil import jsonable
@@ -328,7 +335,7 @@ def _resolve_execution_refs(
     solver_registry: Any | None = None,
     evaluator_registry: Any | None = None,
     algorithm_registry: Any | None = None,
-) -> tuple[str, str, tuple[str, ...]]:
+) -> tuple[str, str, tuple[str, ...], dict[str, Any]]:
     """解析并冻结执行引用并执行提交阶段描述符与阶段契约兼容门禁(12 字段契约)。"""
     from iesplan.computation import CalculationConfig
     from iesplan.computation.config import build_stage_plugin_map
@@ -405,7 +412,7 @@ def _resolve_execution_refs(
 
     descriptor = provider.descriptor
     if is_unified:
-        return "", "", tuple(getattr(descriptor, "capabilities", ()) or ())
+        return "", "", tuple(getattr(descriptor, "capabilities", ()) or ()), plugin_specs
 
     executors = tuple(descriptor.executors or ())
     if len(executors) != 1:
@@ -415,7 +422,12 @@ def _resolve_execution_refs(
             params={"project_id": project_id, "generator": selected_ref, "executors": list(executors)},
             location={"object_type": "calculation_config", "object_id": project_id, "field": "generator"},
         )
-    return "ies.backend.result_adapter@1.0.0", executors[0], tuple(descriptor.capabilities or ())
+    return (
+        "ies.backend.result_adapter@1.0.0",
+        executors[0],
+        tuple(descriptor.capabilities or ()),
+        plugin_specs,
+    )
 
 
 def _freeze_device_models(artifact: Any) -> dict[str, Any]:
@@ -521,8 +533,8 @@ def _assemble_snapshot(
         algorithm_registry=algorithm_registry,
     )
     # 执行引用与快照同事务冻结: 同一已解析 generator/algorithm 派生配套对。
-    # 描述符能力元组一并带回，供税务闸门复用，不二次取目录。
-    result_adapter, executor, generator_capabilities = _resolve_execution_refs(
+    # 描述符能力元组与阶段插件契约一并带回，供后续能力闸门与参数绑定冻结复用，不二次取目录。
+    result_adapter, executor, generator_capabilities, plugin_specs = _resolve_execution_refs(
         calc_config,
         generator_registry,
         project_id,
@@ -554,6 +566,140 @@ def _assemble_snapshot(
         evaluation, artifact, effective, selected_ref, generator_capabilities,
     )
     device_models = _freeze_device_models(artifact)
+    # 提交边界计算配置跨实体/因子/数据集绑定校验与版本冻结(1.12.0):
+    canonical_doc = json.loads(artifact.canonical_text)
+    baseline = canonical_doc["project_baseline"]
+    baseline_resolution = str(baseline["resolution"])
+    expected_horizon = horizon_point_count(
+        baseline_resolution, int(baseline["start_year"]), evaluation.operation_years
+    )
+    device_infos = build_device_infos_from_assembly(db, canonical_doc)
+    dataset_infos = build_project_dataset_infos(db, project_id)
+    try:
+        calc_config, bindings_by_stage, units_by_stage = validate_calc_config_bindings(
+            calc_config,
+            plugin_specs,
+            devices=device_infos,
+            datasets=dataset_infos,
+            require_materialized_datasets=True,
+        )
+    except ParameterBindingError as exc:
+        err_field = "evaluators" if exc.field.startswith("evaluators/") else "options"
+        raise InvalidRequestError(
+            str(exc),
+            code="TASK-REQ-007",
+            params={"project_id": project_id, "field": exc.field, "reason": exc.reason, **exc.params},
+            location={"object_type": "calculation_config", "object_id": project_id, "field": err_field},
+        ) from exc
+
+    frozen_param_series: dict[str, list[dict[str, Any]]] = {}
+    param_series_oids: list[int] = []
+    seen_dataset_vids = set(dataset_ids)
+    for stage_key in sorted(bindings_by_stage):
+        stage_entries: list[dict[str, Any]] = []
+        for binding in bindings_by_stage[stage_key]:
+            ds_info = dataset_infos[binding.dataset_id]
+            assert ds_info.version_id is not None and ds_info.object_id is not None
+            ds_res = ds_info.resolution
+            binding_loc = {
+                "object_type": "calculation_config",
+                "object_id": project_id,
+                "field": binding.param_path,
+            }
+            if ds_res != baseline_resolution:
+                raise InvalidRequestError(
+                    f"计算配置参数 {binding.param_path} 引用的数据集 #{binding.dataset_id} "
+                    f"分辨率 {ds_res!r} 与项目基线分辨率 {baseline_resolution!r} 不一致",
+                    code="TASK-REQ-017",
+                    params={
+                        "project_id": project_id,
+                        "param_path": binding.param_path,
+                        "dataset_id": binding.dataset_id,
+                        "dataset_resolution": ds_res,
+                        "baseline_resolution": baseline_resolution,
+                    },
+                    location=binding_loc,
+                )
+            rc = ds_info.row_count
+            if binding.source_mode == "data_full":
+                if rc != expected_horizon:
+                    raise InvalidRequestError(
+                        f"计算配置参数 {binding.param_path} 引用的全周期数据集 #{binding.dataset_id} "
+                        f"点数 ({rc}) 不等于运营期总点数 ({expected_horizon})",
+                        code="TASK-REQ-017",
+                        params={
+                            "project_id": project_id,
+                            "param_path": binding.param_path,
+                            "dataset_id": binding.dataset_id,
+                            "mode": binding.source_mode,
+                            "series_point_count": rc,
+                            "expected_point_count": expected_horizon,
+                        },
+                        location=binding_loc,
+                    )
+            elif binding.source_mode == "data_repeat":
+                if not isinstance(rc, int) or isinstance(rc, bool) or rc < 1:
+                    raise InvalidRequestError(
+                        f"计算配置参数 {binding.param_path} 引用的重复周期数据集 "
+                        f"#{binding.dataset_id} 点数非法",
+                        code="TASK-REQ-017",
+                        params={
+                            "project_id": project_id,
+                            "param_path": binding.param_path,
+                            "dataset_id": binding.dataset_id,
+                            "mode": binding.source_mode,
+                            "series_point_count": rc,
+                        },
+                        location=binding_loc,
+                    )
+            elif binding.source_mode == "price_series":
+                valid_cycles = price_repeat_cycle_lengths(baseline_resolution)
+                if rc != expected_horizon and rc not in valid_cycles:
+                    raise InvalidRequestError(
+                        f"计算配置参数 {binding.param_path} 引用的价格序列数据集 #{binding.dataset_id} "
+                        f"点数 ({rc}) 既不等于运营期总点数 ({expected_horizon}) "
+                        f"也不在合法周期 {list(valid_cycles)} 中",
+                        code="TASK-REQ-017",
+                        params={
+                            "project_id": project_id,
+                            "param_path": binding.param_path,
+                            "dataset_id": binding.dataset_id,
+                            "mode": binding.source_mode,
+                            "series_point_count": rc,
+                            "expected_point_count": expected_horizon,
+                        },
+                        location=binding_loc,
+                    )
+            if ds_info.version_id not in seen_dataset_vids:
+                seen_dataset_vids.add(ds_info.version_id)
+                dataset_ids.append(ds_info.version_id)
+            if ds_info.object_id.isdigit():
+                oid_int = int(ds_info.object_id)
+                if oid_int not in param_series_oids:
+                    param_series_oids.append(oid_int)
+            stage_entries.append(
+                {
+                    "slot": binding.slot,
+                    "param_path": binding.param_path,
+                    "dataset_id": binding.dataset_id,
+                    "dataset_version_id": ds_info.version_id,
+                    "object_id": ds_info.object_id,
+                    "column": binding.column,
+                    "unit": binding.unit,
+                    "schema": binding.schema,
+                    "source_mode": binding.source_mode,
+                    "resolution": ds_res,
+                    "point_count": rc,
+                }
+            )
+        if stage_entries:
+            frozen_param_series[stage_key] = stage_entries
+    if frozen_param_series:
+        extensions["parameter_series"] = frozen_param_series
+    if any(units_by_stage.values()):
+        extensions["parameter_units"] = {
+            k: list(v) for k, v in sorted(units_by_stage.items()) if v
+        }
     # 提交边界运营期覆盖核对(装配不核对点数; 已确认运营年限后在此阻断):
     # 规范文本基线 + 设备端口时变序列点数 == 运营期总点数。
     _check_submit_coverage(db=db, artifact=artifact, evaluation=frozen_evaluation)
@@ -613,6 +759,8 @@ def _assemble_snapshot(
         ):
             for oid in price_oids:
                 add_ref(db, oid, "snapshot_ref", candidate.id, purpose="快照冻结时变价格")
+            for oid_int in param_series_oids:
+                add_ref(db, oid_int, "snapshot_ref", candidate.id, purpose="快照冻结计算配置参数序列")
             return candidate  # 相同输入复用既有快照(不可变, 复用安全)
 
     snapshot = tasks_domain.create_snapshot(
@@ -634,6 +782,8 @@ def _assemble_snapshot(
     )
     for oid in price_oids:
         add_ref(db, oid, "snapshot_ref", snapshot.id, purpose="快照冻结时变价格")
+    for oid_int in param_series_oids:
+        add_ref(db, oid_int, "snapshot_ref", snapshot.id, purpose="快照冻结计算配置参数序列")
     return snapshot
 
 
