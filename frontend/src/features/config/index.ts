@@ -25,6 +25,7 @@ export {
   collectFactorColumnOptions,
   collectProjectDeviceOptions,
   collectProjectPortOptions,
+  collectUsedProjectKeysAtPath,
   copyFactorPresetValue,
   copyParameterPresetValues,
   decodeDatasetColumnKey,
