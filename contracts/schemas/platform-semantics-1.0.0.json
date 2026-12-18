@@ -336,12 +336,12 @@
       "evaluators": {
         "label": { "zh-CN": "后置并联评价器", "en-US": "Post-solve Parallel Evaluators" },
         "description": {
-          "zh-CN": "有序数组，声明在核心求解获得可行解后并联运行的后置评价插件（如财务评价、碳排与可靠性评价）；产出主财务契约 ies.financial-evaluation@1.0.0 的评价器至多启用 1 个。",
-          "en-US": "Ordered list of post-solve evaluator plugins executed in parallel after a feasible core solve (e.g., financial, carbon/reliability); at most one primary evaluator producing ies.financial-evaluation@1.0.0 may be enabled."
+          "zh-CN": "有序数组，声明在核心求解获得可行解后并联运行的后置评价插件（如财务评价、碳排与可靠性评价或自定义评价器）；产出主财务契约 ies.financial-evaluation@1.0.0 的评价器至多启用 1 个。评价器可通过插件清单静态声明只读指标目录（indicators）、参考因子/参数预设（factor_presets / parameter_presets，选用时 Copy-on-Pick 写入配置），并在其 parameters 中按 parameters_schema 标注（project_reference / factor_reference / data_reference）绑定项目设备/端口及常值或动态数据集因子。",
+          "en-US": "Ordered list of post-solve evaluator plugins executed in parallel after a feasible core solve (e.g., financial, carbon/reliability, or custom evaluators); at most one primary evaluator producing ies.financial-evaluation@1.0.0 may be enabled. Evaluators may statically declare read-only indicator catalogs (indicators) and Copy-on-Pick factor/parameter presets (factor_presets / parameter_presets) in their manifest, and bind project devices/interfaces plus constant or dynamic dataset factors in parameters via parameters_schema annotations (project_reference / factor_reference / data_reference)."
         },
         "impact": {
-          "zh-CN": "建议至少启用官方财务评价插件以输出完整税后现金流表与 Excel 财务报表；可同时追加碳排放等自描述评价插件，单个评价器失败不影响主求解结果且支持单独重试。",
-          "en-US": "Enable the official finance evaluator for full after-tax cashflow tables and Excel exports; you can add carbon or custom evaluators alongside it without risking the core solve."
+          "zh-CN": "建议至少启用官方财务评价插件以输出完整税后现金流表与 Excel 财务报表；可按需启用并配置碳排放或其他自描述评价插件（通过各评价器专属参数完成设备/端口与因子绑定，无需修改设备模型或画布）；单个评价器失败不影响主求解结果且支持单独重试。",
+          "en-US": "Enable the official finance evaluator for full after-tax cashflow tables and Excel exports; add and configure carbon or other self-describing evaluators via their own parameters (binding devices/interfaces and factors without modifying device models or the canvas); an individual evaluator failure never invalidates the core solve and can be retried independently."
         }
       },
       "options": {
