@@ -211,7 +211,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         label = str(binding.get("label") or f"{inst}.{iface}")
 
         entry = series_by_port.get((inst, iface))
-        if entry is None or not feasible:
+        if not feasible:
             binding_summaries.append(
                 {
                     "label": label,
@@ -221,6 +221,10 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 }
             )
             continue
+        if entry is None:
+            raise ValueError(
+                f"Bound port {inst}.{iface} not found in engineering solution series"
+            )
 
         vals = [float(v) for v in (entry.get("values") or ())]
         port_unit = str(entry.get("unit") or "")

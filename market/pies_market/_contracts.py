@@ -731,9 +731,24 @@ def _check_preset_values_portable_market(
                 )
 
 
+def _is_structural_dataset_ref_market(val: Mapping[str, Any]) -> bool:
+    keys = set(val.keys())
+    if keys != {"dataset_id", "column"} and keys != {"kind", "dataset_id", "column"}:
+        return False
+    ds_id = val.get("dataset_id")
+    col = val.get("column")
+    return (
+        isinstance(ds_id, int)
+        and not isinstance(ds_id, bool)
+        and ds_id >= 1
+        and isinstance(col, str)
+        and bool(col.strip())
+    )
+
+
 def _scan_structural_dataset_refs_market(val: Any, path: str) -> None:
     if isinstance(val, Mapping):
-        if "dataset_id" in val and "column" in val:
+        if _is_structural_dataset_ref_market(val):
             raise MarketError(
                 f"{path} in parameter_presets must not contain dataset_id/column references"
             )
