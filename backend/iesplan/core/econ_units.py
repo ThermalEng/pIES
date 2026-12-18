@@ -47,16 +47,18 @@ def units_compatible(u1: str | None, u2: str | None) -> bool:
     a, b = (u1 or "").strip(), (u2 or "").strip()
     if a == b:
         return True
-    dimensionless = ("", "-", "1")
-    if a in dimensionless and b in dimensionless:
-        return True
-    if a in dimensionless or b in dimensionless:
-        return False
+    a_eff = "-" if a == "" else a
+    b_eff = "-" if b == "" else b
     try:
-        convert(1.0, a, b)
+        convert(1.0, a_eff, b_eff)
         return True
     except UnitError:
-        return False
+        try:
+            canon_a, _ = parse_unit_string(a_eff)
+            canon_b, _ = parse_unit_string(b_eff)
+            return canon_a == canon_b
+        except UnitParseError:
+            return False
 
 
 def convert_value_to_unit(
@@ -71,10 +73,11 @@ def convert_value_to_unit(
     a, b = from_unit.strip(), to_unit.strip()
     if a == b:
         return float(value)
-    dimensionless = ("", "-", "1")
-    if a in dimensionless and b in dimensionless:
+    a_eff = "-" if a == "" else a
+    b_eff = "-" if b == "" else b
+    if a_eff == b_eff:
         return float(value)
-    return float(convert(float(value), a, b))
+    return float(convert(float(value), a_eff, b_eff))
 
 
 def add_dimensions(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:

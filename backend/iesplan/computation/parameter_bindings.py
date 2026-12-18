@@ -504,13 +504,24 @@ def _check_preset_values_portable(
 
 
 def collect_schema_declared_units(parameters_schema: Mapping[str, Any]) -> tuple[str, ...]:
-    """Return sorted unique public unit strings declared via ``unit`` annotations in schema."""
+    """Return sorted unique public unit strings declared across ``parameters_schema`` annotations."""
     found: set[str] = set()
 
+    def _add_unit(raw: object) -> None:
+        if isinstance(raw, str) and raw.strip():
+            found.add(raw.strip())
+
     def _walk(node: Mapping[str, Any]) -> None:
-        unit = node.get("unit")
-        if isinstance(unit, str) and unit.strip():
-            found.add(unit.strip())
+        _add_unit(node.get("unit"))
+        proj_ref = node.get("project_reference")
+        if isinstance(proj_ref, Mapping):
+            _add_unit(proj_ref.get("unit_compatible_with"))
+        data_ref = node.get("data_reference")
+        if isinstance(data_ref, Mapping):
+            _add_unit(data_ref.get("unit_compatible_with"))
+        factor_ref = node.get("factor_reference")
+        if isinstance(factor_ref, Mapping):
+            _add_unit(factor_ref.get("product_unit_compatible_with"))
         props = node.get("properties")
         if isinstance(props, Mapping):
             for v in props.values():
@@ -645,7 +656,8 @@ def validate_plugin_manifest_semantics(manifest: Mapping[str, Any]) -> None:
                     values,
                     path=f"parameter_presets[{idx}].values",
                 )
-                for ref_rel, _ref_obj in _find_structural_dataset_ref_paths(values):
+                for ref_segments, _ref_obj in _find_structural_dataset_ref_paths(values):
+                    ref_rel = _format_param_path(ref_segments)
                     ref_field = (
                         f"parameter_presets[{idx}].values.{ref_rel}"
                         if ref_rel
@@ -657,6 +669,16 @@ def validate_plugin_manifest_semantics(manifest: Mapping[str, Any]) -> None:
                         field=ref_field,
                         reason="preset_contains_dataset_reference",
                     )
+
+
+def _escape_path_segment(segment: str | int) -> str:
+    if isinstance(segment, int):
+        return str(segment)
+    return segment.replace("\\", "\\\\").replace(".", "\\.")
+
+
+def _format_param_path(segments: tuple[str | int, ...]) -> str:
+    return ".".join(_escape_path_segment(seg) for seg in segments)
 
 
 def _normalize_dataset_id(raw: object, field: str) -> int:
@@ -709,6 +731,7 @@ def validate_parameter_bindings(
     *,
     devices: Mapping[str, ProjectDeviceInfo],
     datasets: Mapping[int, ProjectDatasetInfo],
+    indicators: Iterable[Mapping[str, Any]] = (),
     location_prefix: str = "parameters",
     require_materialized_datasets: bool = False,
 ) -> ParameterBindingValidationResult:
@@ -721,23 +744,32 @@ def validate_parameter_bindings(
         )
     normalized = copy.deepcopy(thaw_json_value(parameters))
     assert isinstance(normalized, dict)
-    resolved_bindings_by_path: dict[str, ResolvedDatasetBinding] = {}
-    annotated_dataset_paths: set[str] = set()
+    resolved_bindings_by_path: dict[tuple[str | int, ...], ResolvedDatasetBinding] = {}
+    annotated_dataset_paths: set[tuple[str | int, ...]] = set()
     collected_units: set[str] = set(collect_schema_declared_units(parameters_schema))
+    for ind in indicators:
+        if isinstance(ind, Mapping):
+            ind_unit = ind.get("unit")
+            if isinstance(ind_unit, str) and ind_unit.strip():
+                collected_units.add(ind_unit.strip())
     used_slots: set[str] = set()
-    unique_tracker: dict[tuple[str, str], dict[tuple[str, ...], str]] = {}
+    unique_tracker: dict[
+        tuple[tuple[str | int, ...], tuple[str | int, ...]],
+        dict[tuple[str, ...], tuple[str | int, ...]],
+    ] = {}
 
-    def _full_field(rel_path: str) -> str:
+    def _full_field(rel_segments: tuple[str | int, ...]) -> str:
+        rel_path = _format_param_path(rel_segments)
         return f"{location_prefix}/{rel_path}" if rel_path else location_prefix
 
     def _validate_dataset_column(
         *,
         raw_ref: dict[str, Any],
-        rel_path: str,
+        rel_segments: tuple[str | int, ...],
         allowed_modes: tuple[str, ...],
         binding_kind: str,
     ) -> tuple[ProjectDatasetInfo, str, str]:
-        field_label = _full_field(rel_path)
+        field_label = _full_field(rel_segments)
         ds_id = _normalize_dataset_id(raw_ref.get("dataset_id"), field_label)
         col = raw_ref.get("column")
         if not isinstance(col, str) or not col.strip() or col.strip() == "step":
@@ -824,10 +856,11 @@ def validate_parameter_bindings(
         col_unit = ds_info.columns[col_clean]
         validate_pure_unit_string(col_unit, f"{field_label}.unit")
         collected_units.add(col_unit)
-        if rel_path not in resolved_bindings_by_path:
-            slot = _make_parameter_slot(rel_path, used_slots)
-            resolved_bindings_by_path[rel_path] = ResolvedDatasetBinding(
-                param_path=rel_path,
+        if rel_segments not in resolved_bindings_by_path:
+            param_path = _format_param_path(rel_segments)
+            slot = _make_parameter_slot(param_path, used_slots)
+            resolved_bindings_by_path[rel_segments] = ResolvedDatasetBinding(
+                param_path=param_path,
                 slot=slot,
                 dataset_id=ds_id,
                 column=col_clean,
@@ -843,11 +876,11 @@ def validate_parameter_bindings(
         *,
         spec: Mapping[str, Any],
         val: Any,
-        rel_path: str,
-        array_scope: str,
-        prop_subpath: str,
+        rel_segments: tuple[str | int, ...],
+        array_scope: tuple[str | int, ...] | None,
+        prop_subpath: tuple[str | int, ...],
     ) -> None:
-        field_label = _full_field(rel_path)
+        field_label = _full_field(rel_segments)
         if not isinstance(val, Mapping):
             raise ParameterBindingError(
                 f"{field_label} 须为项目实体引用对象",
@@ -970,26 +1003,26 @@ def validate_parameter_bindings(
         else:
             target_key = ("device", inst_clean)
 
-        if spec.get("unique_targets") is True and array_scope:
+        if spec.get("unique_targets") is True and array_scope is not None:
             group = unique_tracker.setdefault((array_scope, prop_subpath), {})
             prev_path = group.get(target_key)
-            if prev_path is not None and prev_path != rel_path:
+            if prev_path is not None and prev_path != rel_segments:
                 raise ParameterBindingError(
                     f"{field_label} 重复引用了同一目标 {'.'.join(target_key[1:])!r}",
                     field=field_label,
                     reason="duplicate_target_reference",
                     params={"target": list(target_key[1:])},
                 )
-            group[target_key] = rel_path
+            group[target_key] = rel_segments
 
     def _validate_factor_ref(
         *,
         spec: Mapping[str, Any],
         val: Any,
-        rel_path: str,
+        rel_segments: tuple[str | int, ...],
         enclosing_obj: Mapping[str, Any] | None,
     ) -> None:
-        field_label = _full_field(rel_path)
+        field_label = _full_field(rel_segments)
         if not isinstance(val, dict):
             raise ParameterBindingError(
                 f"{field_label} 须为因子值对象 (constant 或 dataset_column)",
@@ -1053,7 +1086,7 @@ def validate_parameter_bindings(
             allowed_modes = _parse_allowed_modes(spec.get("allowed_modes"))
             _ds, _col, factor_unit = _validate_dataset_column(
                 raw_ref=val,
-                rel_path=rel_path,
+                rel_segments=rel_segments,
                 allowed_modes=allowed_modes,
                 binding_kind="factor_reference",
             )
@@ -1104,10 +1137,10 @@ def validate_parameter_bindings(
         node: Mapping[str, Any],
         val: Any,
         *,
-        rel_path: str,
+        rel_segments: tuple[str | int, ...],
         enclosing_obj: Mapping[str, Any] | None,
-        array_scope: str,
-        prop_subpath: str,
+        array_scope: tuple[str | int, ...] | None,
+        prop_subpath: tuple[str | int, ...],
     ) -> None:
         if val is None:
             return
@@ -1119,7 +1152,7 @@ def validate_parameter_bindings(
             _validate_project_ref(
                 spec=proj_ref,
                 val=val,
-                rel_path=rel_path,
+                rel_segments=rel_segments,
                 array_scope=array_scope,
                 prop_subpath=prop_subpath,
             )
@@ -1129,39 +1162,39 @@ def validate_parameter_bindings(
             _validate_factor_ref(
                 spec=factor_ref,
                 val=val,
-                rel_path=rel_path,
+                rel_segments=rel_segments,
                 enclosing_obj=enclosing_obj,
             )
-            annotated_dataset_paths.add(rel_path)
+            annotated_dataset_paths.add(rel_segments)
             handled_dataset_ref = True
 
         data_ref = resolved.get("data_reference")
         if isinstance(data_ref, Mapping):
             if not isinstance(val, dict):
                 raise ParameterBindingError(
-                    f"{_full_field(rel_path)} 须为数据集列引用对象",
-                    field=_full_field(rel_path),
+                    f"{_full_field(rel_segments)} 须为数据集列引用对象",
+                    field=_full_field(rel_segments),
                     reason="invalid_data_reference",
                 )
             if set(val.keys()) != {"dataset_id", "column"}:
                 raise ParameterBindingError(
-                    f"{_full_field(rel_path)} 数据集列引用须恰含 dataset_id 与 column 字段",
-                    field=_full_field(rel_path),
+                    f"{_full_field(rel_segments)} 数据集列引用须恰含 dataset_id 与 column 字段",
+                    field=_full_field(rel_segments),
                     reason="invalid_data_reference_shape",
                     params={"keys": sorted(val.keys())},
                 )
             allowed_modes = _parse_allowed_modes(data_ref.get("allowed_modes"))
             _ds, _col, col_unit = _validate_dataset_column(
                 raw_ref=val,
-                rel_path=rel_path,
+                rel_segments=rel_segments,
                 allowed_modes=allowed_modes,
                 binding_kind="data_reference",
             )
             ucw = data_ref.get("unit_compatible_with")
             if isinstance(ucw, str) and ucw.strip() and not units_compatible(col_unit, ucw):
                 raise ParameterBindingError(
-                    f"{_full_field(rel_path)} 引用的数据列单位 {col_unit!r} 与要求量纲 {ucw!r} 不兼容",
-                    field=_full_field(rel_path),
+                    f"{_full_field(rel_segments)} 引用的数据列单位 {col_unit!r} 与要求量纲 {ucw!r} 不兼容",
+                    field=_full_field(rel_segments),
                     reason="data_reference_unit_mismatch",
                     params={
                         "dataset_id": val["dataset_id"],
@@ -1170,14 +1203,14 @@ def validate_parameter_bindings(
                         "expected_unit": ucw,
                     },
                 )
-            annotated_dataset_paths.add(rel_path)
+            annotated_dataset_paths.add(rel_segments)
             handled_dataset_ref = True
 
         for branch in _matching_combinator_branches(parameters_schema, resolved, val):
             _walk(
                 branch,
                 val,
-                rel_path=rel_path,
+                rel_segments=rel_segments,
                 enclosing_obj=enclosing_obj,
                 array_scope=array_scope,
                 prop_subpath=prop_subpath,
@@ -1207,44 +1240,42 @@ def validate_parameter_bindings(
                     prop_schema = props[prop_name]
                     if not isinstance(prop_schema, Mapping):
                         continue
-                    child_rel = f"{rel_path}.{prop_name}" if rel_path else str(prop_name)
-                    child_sub = f"{prop_subpath}.{prop_name}" if prop_subpath else str(prop_name)
+                    seg = str(prop_name)
                     _walk(
                         prop_schema,
                         val[prop_name],
-                        rel_path=child_rel,
+                        rel_segments=(*rel_segments, seg),
                         enclosing_obj=val,
                         array_scope=array_scope,
-                        prop_subpath=child_sub,
+                        prop_subpath=(*prop_subpath, seg),
                     )
         elif isinstance(val, list):
             items = resolved.get("items")
             if isinstance(items, Mapping):
                 for idx, item_val in enumerate(val):
-                    child_rel = f"{rel_path}.{idx}" if rel_path else str(idx)
                     _walk(
                         items,
                         item_val,
-                        rel_path=child_rel,
+                        rel_segments=(*rel_segments, idx),
                         enclosing_obj=enclosing_obj,
-                        array_scope=rel_path or "<root>",
-                        prop_subpath="",
+                        array_scope=rel_segments,
+                        prop_subpath=(),
                     )
 
     _walk(
         parameters_schema,
         normalized,
-        rel_path="",
+        rel_segments=(),
         enclosing_obj=None,
-        array_scope="",
-        prop_subpath="",
+        array_scope=None,
+        prop_subpath=(),
     )
-    for ref_rel, ref_obj in _find_structural_dataset_ref_paths(normalized):
-        if ref_rel not in annotated_dataset_paths:
+    for ref_segments, ref_obj in _find_structural_dataset_ref_paths(normalized):
+        if ref_segments not in annotated_dataset_paths:
             raise ParameterBindingError(
-                f"{_full_field(ref_rel)} 使用了保留的数据集列引用结构 "
+                f"{_full_field(ref_segments)} 使用了保留的数据集列引用结构 "
                 "(dataset_id/column)，但 Schema 未声明 data_reference 或 factor_reference 标注",
-                field=_full_field(ref_rel),
+                field=_full_field(ref_segments),
                 reason="unannotated_dataset_reference",
                 params={"dataset_id": ref_obj.get("dataset_id"), "column": ref_obj.get("column")},
             )
@@ -1283,25 +1314,23 @@ def _is_dataset_column_ref_mapping(node: Mapping[str, Any]) -> bool:
 
 def _find_structural_dataset_ref_paths(
     node: object,
-    rel_path: str = "",
-) -> list[tuple[str, Mapping[str, Any]]]:
-    """Return all ``(rel_path, mapping)`` matching the reserved dataset-column reference shape."""
-    found: list[tuple[str, Mapping[str, Any]]] = []
+    rel_segments: tuple[str | int, ...] = (),
+) -> list[tuple[tuple[str | int, ...], Mapping[str, Any]]]:
+    """Return all ``(rel_segments, mapping)`` matching the reserved dataset-column reference shape."""
+    found: list[tuple[tuple[str | int, ...], Mapping[str, Any]]] = []
 
-    def _visit(curr: object, path: str) -> None:
+    def _visit(curr: object, segments: tuple[str | int, ...]) -> None:
         if isinstance(curr, Mapping):
             if _is_dataset_column_ref_mapping(curr):
-                found.append((path, curr))
+                found.append((segments, curr))
                 return
             for k, val in curr.items():
-                child = f"{path}.{k}" if path else str(k)
-                _visit(val, child)
+                _visit(val, (*segments, str(k)))
         elif isinstance(curr, (list, tuple)):
             for idx, item in enumerate(curr):
-                child = f"{path}.{idx}" if path else str(idx)
-                _visit(item, child)
+                _visit(item, (*segments, idx))
 
-    _visit(node, rel_path)
+    _visit(node, rel_segments)
     return found
 
 
