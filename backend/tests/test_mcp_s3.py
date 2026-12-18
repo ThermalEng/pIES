@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 from auth_helpers import login_headers, make_user
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -779,7 +780,29 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
         "factor_presets": [{"id": "grid", "label": label, "value": 0.5, "unit": "kgCO2/kWh"}],
         "parameter_presets": [{"id": "base", "label": label, "values": {"factor": 0.5}}],
     }
-    fixed_files["plugin.yaml"] += "".join(
+
+    def reference(**properties):
+        return {
+            "type": "object", "additionalProperties": False,
+            "properties": properties, "required": list(properties),
+        }
+
+    manifest = yaml.safe_load(fixed_files["plugin.yaml"])
+    fields = manifest["parameters_schema"]["properties"]
+    fields["factor"]["unit"] = "kgCO2/kWh"
+    fields["port"] = {
+        **reference(instance_id={"type": "string"}, interface={"type": "string"}),
+        "project_reference": {"kind": "device_interface"},
+    }
+    fields["intensity"] = {
+        **reference(kind={"const": "constant"}, value={"type": "number"}, unit={"type": "string"}),
+        "factor_reference": {"port_field": "port", "product_unit_compatible_with": "tCO2"},
+    }
+    fields["load"] = {
+        **reference(dataset_id={"type": "integer"}, column={"type": "string"}),
+        "data_reference": {"kind": "dataset_column"},
+    }
+    fixed_files["plugin.yaml"] = yaml.safe_dump(manifest, allow_unicode=True) + "".join(
         f"{key}: {json.dumps(value, ensure_ascii=False)}\n" for key, value in declarations.items()
     )
     res_fix, body_fix = _mcp_call(
@@ -789,7 +812,7 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
         {"zip_base64": _zip_files_base64(fixed_files)},
         req_id=34,
     )
-    assert res_fix["isError"] is False
+    assert res_fix["isError"] is False, json.dumps(body_fix, ensure_ascii=False)
     assert body_fix["approval_status"] == "approved"
     assert body_fix["install_status"] == "ready"
     assert body_fix["diagnostics"]["selftest"] == "passed"
@@ -798,10 +821,15 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
     assert not res["isError"], catalog
     item = next(e for e in catalog["evaluators"] if e["ref"] == "acme.evaluator.mcp_carbon@1.0.0")
     assert "parameters_schema" not in item
+    res, single = _mcp_call(client, admin_tok, "list_available_plugins", {"plugin_ref": item["ref"]})
+    assert not res["isError"], single
+    assert single["kind"] == "evaluator" and single["plugin"]["ref"] == item["ref"]
     args = {"artifact_id": body_fix["id"]}
     _, summary = _mcp_call(client, admin_tok, "get_local_artifact", args)
     _, detail = _mcp_call(client, admin_tok, "get_local_artifact", {**args, "detail": "full"})
-    for view in (item, summary["artifact"]["plugin_summary"], detail["specs"]):
+    assert single["plugin"]["parameters_schema"] == manifest["parameters_schema"]
+    assert detail["specs"]["parameters_schema"] == manifest["parameters_schema"]
+    for view in (item, single["plugin"], summary["artifact"]["plugin_summary"], detail["specs"]):
         for key, expected in declarations.items():
             assert view[key] == expected
 
