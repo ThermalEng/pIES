@@ -29,6 +29,7 @@ export {
   copyParameterPresetValues,
   decodeDatasetColumnKey,
   decodeProjectRefValue,
+  deviceAssemblyRef,
   encodeDatasetColumnKey,
   encodeProjectRefValue,
   hasBindingAnnotation,
