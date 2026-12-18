@@ -3652,7 +3652,11 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "`economics.construction[]` and `economics.maintenance[]` — never "
                             "`evaluation.maintenance_expenses`).\n"
                             "4. Bind a regional FinanceProfile (`set_project_finance_profile`), "
-                            f"apply overrides if needed, and configure calculation. {optimize_note}\n"
+                            "apply overrides if needed, and configure calculation (inspect "
+                            "evaluator `indicators` / `factor_presets` / `parameter_presets` and "
+                            "`parameters_schema` via `list_available_plugins(plugin_ref=...)` when "
+                            "configuring `evaluators[].parameters` with `project_reference` / "
+                            f"`factor_reference` / `data_reference` bindings). {optimize_note}\n"
                             "5. Snapshot a version (`create_project_version`) and run "
                             "`validate_project` until zero blocking diagnostics remain. If the "
                             "user only asked to model/prepare the project, STOP here. Only call "
@@ -3919,6 +3923,34 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
             else "Choose the stage kind (`data_generator`, `generator`, `solver`, `evaluator`, "
             "or `algorithm`) and read its matching stage contract via `list_public_contracts`.\n"
         )
+        if pkind == "evaluator":
+            evaluator_binding_note = (
+                "   - Evaluators may declare static `indicators`, `factor_presets`, "
+                "`parameter_presets`, and `parameters_schema` annotations (`unit`, "
+                "`project_reference`, `factor_reference`, `data_reference`), consume "
+                "`time_axis.step_hours`, `unit_conversions`, and `series_manifest.parameters` "
+                "from `request.json`, and emit bilingual `{\"zh-CN\": ..., \"en-US\": ...}` "
+                "labels when producing `ies.evaluation-report@1.0.0`.\n"
+            )
+        elif pkind == "algorithm":
+            evaluator_binding_note = (
+                "   - Unified algorithms may declare `factor_presets`, `parameter_presets`, "
+                "and `parameters_schema` annotations (`unit`, `project_reference`, "
+                "`factor_reference`, `data_reference`), and consume `time_axis.step_hours`, "
+                "`unit_conversions`, and `series_manifest.parameters` from `request.json`.\n"
+            )
+        elif pkind is None:
+            evaluator_binding_note = (
+                "   - Evaluators and algorithms may declare `factor_presets`, `parameter_presets`, "
+                "and `parameters_schema` annotations (`unit`, `project_reference`, "
+                "`factor_reference`, `data_reference`), and consume `time_axis.step_hours`, "
+                "`unit_conversions`, and `series_manifest.parameters` from `request.json`. "
+                "Evaluators may also declare static `indicators` and emit bilingual "
+                "`{\"zh-CN\": ..., \"en-US\": ...}` labels when producing "
+                "`ies.evaluation-report@1.0.0`.\n"
+            )
+        else:
+            evaluator_binding_note = ""
         return {
             "description": "Contract-first authoring workflow for a zero-SDK pIES algorithm plugin.",
             "messages": [
@@ -3934,6 +3966,7 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "3. Keep the plugin a pure CLI process reading `PIES_WORK_IN` "
                             "(`/work/in`) and writing `PIES_WORK_OUT` (`/work/out`) without any "
                             "platform SDK imports.\n"
+                            f"{evaluator_binding_note}"
                             "4. Run side-effect-free `validate_plugin_package` until `valid=true`.\n"
                             "5. Import via `import_plugin_package` (controlled build + "
                             "`--network=none` offline self-test), inspect build/self-test "
