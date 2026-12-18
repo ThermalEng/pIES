@@ -142,6 +142,7 @@ def _build_plugin_zip_bytes(
     description: str = "Carbon intensity post-evaluator",
     consumes: list[str] | None = None,
     produces: list[str] | None = None,
+    declarations: dict[str, Any] | None = None,
 ) -> bytes:
     consumes_list = consumes or ["ies.engineering-solution@1.0.0"]
     produces_list = produces or ["ies.evaluation-report@1.0.0"]
@@ -190,6 +191,7 @@ def _build_plugin_zip_bytes(
         "    grid_factor:",
         "      type: number",
         "      default: 0.58",
+        *(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in (declarations or {}).items()),
         "resources:",
         "  default:",
         "    cpu: 1",
@@ -291,11 +293,13 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
         kind="evaluator",
         description="Carbon emission analyzer",
     )
+    presets = [{"id": "grid", "label": {"en-US": "Grid"}, "values": {"grid_factor": 0.5}}]
     algo_zip = _build_plugin_zip_bytes(
         plugin_id="acme.algorithm.joint",
         version="0.9.0",
         kind="algorithm",
         description="Joint metaheuristic planner",
+        declarations={"parameter_presets": presets},
         consumes=["ies.stage-input@1.0.0"],
         produces=["ies.engineering-solution@1.0.0"],
     )
@@ -323,6 +327,13 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
             stage_root=tmp_path / "stages",
         )
         assert uploaded_algo["install_status"] == "ready"
+        admin_catalog = client.get("/api/ecosystem/stage-catalog", headers=login_headers(client, admin))
+        assert admin_catalog.status_code == 200
+        joint = next(
+            a for a in admin_catalog.json()["algorithms"] if a["ref"] == "acme.algorithm.joint@0.9.0"
+        )
+        assert joint["parameter_presets"] == presets
+        assert "indicators" not in joint and "factor_presets" not in joint
 
         # member_a installs ONLY carbon evaluator
         ecosystem_app.install_artifact_for_user_case(db, member_a, uploaded_carbon["id"], enabled=True)
@@ -480,11 +491,19 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
 
     device_v1_bytes = _sample_device_yaml("acme.device.hpump", power_rating=3.2).encode("utf-8")
     device_v2_bytes = _sample_device_yaml("acme.device.hpump", power_rating=3.8).encode("utf-8")
+    label = {"zh-CN": "碳排放", "en-US": "Emissions"}
+    declarations = {
+        "indicators": [{"id": "co2", "label": label, "unit": "tCO2"}],
+        "factor_presets": [{"id": "grid", "label": label, "value": 0.5, "unit": "kgCO2/kWh"}],
+        "parameter_presets": [{"id": "base", "label": label, "values": {"grid_factor": 0.5}}],
+    }
+    summary = [{"id": "co2", "label": {"zh_cn": "碳排放", "en_us": "Emissions"}, "unit": "tCO2"}]
     carbon_zip = _build_plugin_zip_bytes(
         plugin_id="acme.evaluator.carbon",
         version="1.2.0",
         kind="evaluator",
         description="Market carbon evaluator",
+        declarations=declarations,
     )
     solver_zip = _build_plugin_zip_bytes(
         plugin_id="acme.solver.cbc",
@@ -539,6 +558,7 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
                 "version": "1.2.0",
                 "name": {"zh_cn": "碳排评价", "en_us": "Carbon Eval"},
                 "description": "Market carbon evaluator",
+                "indicators": summary,
                 "publisher": "acme",
                 "license": "MPL-2.0",
                 "compatibility": {"pies": ">=1.2.0,<2.0.0"},
@@ -595,6 +615,9 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
         assert idx_body["generated_at"] == "2026-11-28T00:00:00Z"
         assert idx_body["market_index_url"] == "https://market.example.test/index.json"
         by_id = {item["id"]: item for item in idx_body["items"]}
+        assert by_id["acme.evaluator.carbon"]["indicators"] == summary
+        assert "indicators" not in by_id["acme.solver.cbc"]
+        assert "indicators" not in by_id["acme.device.hpump"]
 
         assert by_id["acme.device.hpump"]["member_state"] == "local_installed"
         assert by_id["acme.device.hpump"]["maintainer_email"] == "maintainer@acme.org"
@@ -660,7 +683,9 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
 
         cat_resp = client.get("/api/ecosystem/stage-catalog", headers=member_headers)
         assert cat_resp.status_code == 200
-        assert "acme.evaluator.carbon@1.2.0" in {e["ref"] for e in cat_resp.json()["evaluators"]}
+        evaluators = {e["ref"]: e for e in cat_resp.json()["evaluators"]}
+        for key, expected in declarations.items():
+            assert evaluators["acme.evaluator.carbon@1.2.0"][key] == expected
 
         # 5. Orthogonality check: non-admin local upload still enters pending approval
         local_dev_resp = client.post(
