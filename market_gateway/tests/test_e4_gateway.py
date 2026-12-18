@@ -638,6 +638,31 @@ def _build_plugin_zip(
     return _pack_plugin_dir(src, out_zip)
 
 
+@pytest.mark.parametrize(
+    ("field", "entries", "message"),
+    [
+        ("indicators", [{"unit": "tCO2"}] * 2, "Duplicate indicator id"),
+        ("factor_presets", [{"value": 0.5, "unit": "kgCO2/kWh"}] * 2, "Duplicate factor_preset id"),
+        ("parameter_presets", [{"values": {}}] * 2, "Duplicate parameter_preset id"),
+        ("indicators", [{"unit": "kgCO2/unknown"}], "Invalid unit"),
+        ("factor_presets", [{"value": 0.5, "unit": "1 kgCO2/kWh"}], "Invalid unit"),
+        ("parameter_presets", [{"values": {"unknown": 1}}], "values invalid"),
+    ],
+)
+def test_gateway_evaluator_metadata_preflight(
+    tmp_path: Path, field: str, entries: list[dict], message: str
+) -> None:
+    archive = _build_plugin_zip(tmp_path)
+    src = tmp_path / "acme.evaluator.carbon-1.0.0-src"
+    common = {"id": "carbon", "label": {"zh-CN": "碳排放", "en-US": "Emissions"}}
+    items = [{**common, **entry} for entry in entries]
+    with (src / "plugin.yaml").open("a", encoding="utf-8") as stream:
+        stream.write(f"{field}: {json.dumps(items, ensure_ascii=False)}\n")
+    _pack_plugin_dir(src, archive)
+    with pytest.raises(GatewayValidationError, match=message):
+        validate_plugin_zip_preflight(archive)
+
+
 def _make_settings(smtp_port: int, github_url: str, **overrides: Any) -> GatewaySettings:
     kwargs: dict[str, Any] = {
         "market_hmac_secret": SECRET,

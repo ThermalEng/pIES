@@ -99,7 +99,7 @@ step,price
    - **`factor_reference`（仅限 `evaluator` / `algorithm`）**：标注与同级端口字段（`port_field`，须指向 `project_reference.kind == "device_interface"` 字段）配对的领域因子字段，运行值为判别联合：常数 `{"kind": "constant", "value": <number>, "unit": "<纯单位串>"}` 或动态项目数据集列 `{"kind": "dataset_column", "dataset_id": <正整数>, "column": "<列名>"}`。标注声明 `port_aggregation`（默认 `"integrate_step"`，功率/流量端口按步长积分后再与因子相乘；可选 `"sum_step"` 直接按端口步单位相乘）、`product_unit_compatible_with`（如 `"tCO2"`，由后端按平台量纲代数校验 $\text{dim}(\text{port 聚合后单位}) \times \text{dim}(\text{factor 单位}) = \text{dim}(\text{product\_unit\_compatible\_with})$）及 `allowed_modes`（仅限 `data_repeat` / `data_full` / `price_series`，严禁引用 `data_raw`）；
    - **`data_reference`**：用于 `evaluator` / `algorithm` 时复用 `{"dataset_id": <正整数>, "column": "<列名>"}` 结构，同样禁止引用 `data_raw`（省略 `allowed_modes` 时默认允许 `data_repeat` / `data_full` / `price_series`）。
 4. **运行期单位换算与动态参数序列物化**：
-   - 平台准备 `/work/in/request.json` 时，自动将 `parameters` 中声明或携带的全部公共单位线性换算系数写入 `unit_conversions`；
+   - 平台准备 `/work/in/request.json` 时，自动将 `parameters` 中携带的单位、绑定数据集列单位、`parameters_schema` 中声明的 `unit` / `unit_compatible_with` / `product_unit_compatible_with` 以及 `indicators[].unit` 对应的线性换算系数统一写入 `unit_conversions`；
    - 对 `evaluators[].parameters` 与 `options.algorithm` 中引用的动态数据集列（来自 `factor_reference` 或 `data_reference`），平台统一按项目全运营期步长物化为只读 `/work/in/series/parameters/<slot>.csv`（`step,value`），并在 `request.json` 的 `series_manifest.parameters` 中记录 `dataset_id`、`column`、`unit`、`path` 与绑定路径；
    - 评价器直接读取 `request.json` 中的 `time_axis.step_hours` 与 `unit_conversions`，无需再要求用户手工输入 `step_hours`。
 5. **双语自描述评价报告（`ies.evaluation-report@1.0.0`）**：

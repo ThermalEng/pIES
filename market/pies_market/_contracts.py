@@ -23,7 +23,7 @@ from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
 
-CURRENT_PIES_VERSION = "1.10.0"
+CURRENT_PIES_VERSION = "1.12.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
 MARKET_INDEX_VERSION = "1.0.0"
 MARKET_SUBMISSION_SCHEMA = "ies.market-submission"
@@ -439,6 +439,380 @@ def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:
                     _check_nested_object_schemas(branch, f"{path}.{comb}[{idx}]")
 
 
+def _validate_pure_unit_str(unit: object, label: str) -> str:
+    if not isinstance(unit, str) or not unit.strip():
+        raise MarketError(f"{label} must be a non-empty pure public unit string")
+    text = unit.strip()
+    try:
+        fmt.parse_public_unit_tokens(text)
+    except fmt.PublicFormatError as exc:
+        raise MarketError(f"{label} uses invalid or unregistered unit {text!r}: {exc}") from exc
+    return text
+
+
+def _resolve_local_schema_ref(root_schema: Mapping[str, Any], ref: str) -> Mapping[str, Any] | None:
+    if not ref.startswith("#/"):
+        return None
+    curr: Any = root_schema
+    for raw_seg in ref[2:].split("/"):
+        seg = raw_seg.replace("~1", "/").replace("~0", "~")
+        if not isinstance(curr, Mapping) or seg not in curr:
+            return None
+        curr = curr[seg]
+    return curr if isinstance(curr, Mapping) else None
+
+
+def _resolve_schema_node_market(
+    root_schema: Mapping[str, Any],
+    node: Mapping[str, Any],
+    seen_refs: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    ref = node.get("$ref")
+    if not isinstance(ref, str) or ref in seen_refs:
+        return dict(node)
+    target = _resolve_local_schema_ref(root_schema, ref)
+    if target is None:
+        return dict(node)
+    merged = _resolve_schema_node_market(root_schema, target, seen_refs | {ref})
+    for k, v in node.items():
+        if k != "$ref":
+            merged[k] = v
+    return merged
+
+
+def _schema_declares_device_interface_market(
+    root_schema: Mapping[str, Any],
+    node: Mapping[str, Any],
+    seen_refs: frozenset[str] = frozenset(),
+) -> bool:
+    raw_ref = node.get("$ref")
+    if isinstance(raw_ref, str):
+        if raw_ref in seen_refs:
+            return False
+        seen_refs = seen_refs | {raw_ref}
+    resolved = _resolve_schema_node_market(root_schema, node)
+    proj_ref = resolved.get("project_reference")
+    if isinstance(proj_ref, Mapping) and proj_ref.get("kind") == "device_interface":
+        return True
+    for comb in ("allOf", "anyOf", "oneOf"):
+        branches = resolved.get(comb)
+        if isinstance(branches, list):
+            for branch in branches:
+                if isinstance(branch, Mapping) and _schema_declares_device_interface_market(
+                    root_schema, branch, seen_refs
+                ):
+                    return True
+    return False
+
+
+def _validate_factor_ref_schema_shape_market(
+    root_schema: Mapping[str, Any],
+    node: Mapping[str, Any],
+    *,
+    path: str,
+    seen_refs: frozenset[str] = frozenset(),
+) -> None:
+    raw_ref = node.get("$ref")
+    if isinstance(raw_ref, str):
+        if raw_ref in seen_refs:
+            return
+        seen_refs = seen_refs | {raw_ref}
+    resolved = _resolve_schema_node_market(root_schema, node)
+    props = resolved.get("properties")
+    req = resolved.get("required")
+    req_set = {str(k) for k in req} if isinstance(req, list) else set()
+    if isinstance(props, Mapping) or req_set:
+        kind_schema = (
+            _resolve_schema_node_market(root_schema, props["kind"])
+            if isinstance(props, Mapping) and isinstance(props.get("kind"), Mapping)
+            else {}
+        )
+        const_kind = kind_schema.get("const")
+        enum_kind = kind_schema.get("enum")
+        pinned_kind: str | None = None
+        if const_kind in ("constant", "dataset_column"):
+            pinned_kind = str(const_kind)
+        elif (
+            isinstance(enum_kind, list)
+            and len(enum_kind) == 1
+            and enum_kind[0] in ("constant", "dataset_column")
+        ):
+            pinned_kind = str(enum_kind[0])
+        if pinned_kind == "constant":
+            allowed_keys = {"kind", "value", "unit"}
+        elif pinned_kind == "dataset_column":
+            allowed_keys = {"kind", "dataset_id", "column"}
+        else:
+            allowed_keys = {"kind", "value", "unit", "dataset_id", "column"}
+        declared_keys = (set(props) if isinstance(props, Mapping) else set()) | req_set
+        extra_keys = sorted(declared_keys - allowed_keys)
+        if extra_keys:
+            raise MarketError(
+                f"{path} declares factor_reference with incompatible properties: {extra_keys}"
+            )
+    for comb in ("oneOf", "anyOf", "allOf"):
+        branches = resolved.get(comb)
+        if isinstance(branches, list):
+            for idx, branch in enumerate(branches):
+                if isinstance(branch, Mapping):
+                    _validate_factor_ref_schema_shape_market(
+                        root_schema, branch, path=f"{path}.{comb}[{idx}]", seen_refs=seen_refs
+                    )
+
+
+def _validate_schema_annotations_market(
+    root_schema: Mapping[str, Any],
+    node: Mapping[str, Any],
+    *,
+    path: str,
+    sibling_properties: Mapping[str, Any] | None,
+    in_defs_root: bool = False,
+    seen_refs: frozenset[str] = frozenset(),
+) -> None:
+    raw_ref = node.get("$ref")
+    if isinstance(raw_ref, str):
+        if raw_ref in seen_refs:
+            return
+        seen_refs = seen_refs | {raw_ref}
+    resolved = _resolve_schema_node_market(root_schema, node)
+
+    if "unit" in resolved:
+        _validate_pure_unit_str(resolved["unit"], f"{path}.unit")
+
+    proj_ref = resolved.get("project_reference")
+    if isinstance(proj_ref, Mapping) and proj_ref.get("unit_compatible_with") is not None:
+        _validate_pure_unit_str(
+            proj_ref["unit_compatible_with"], f"{path}.project_reference.unit_compatible_with"
+        )
+
+    data_ref = resolved.get("data_reference")
+    if isinstance(data_ref, Mapping):
+        if data_ref.get("unit_compatible_with") is not None:
+            _validate_pure_unit_str(
+                data_ref["unit_compatible_with"], f"{path}.data_reference.unit_compatible_with"
+            )
+        ref_props = resolved.get("properties")
+        if isinstance(ref_props, Mapping):
+            extra_props = sorted(set(ref_props) - {"dataset_id", "column"})
+            if extra_props:
+                raise MarketError(
+                    f"{path} data_reference only allows dataset_id and column, got {extra_props}"
+                )
+
+    factor_ref = resolved.get("factor_reference")
+    if isinstance(factor_ref, Mapping):
+        _validate_factor_ref_schema_shape_market(root_schema, resolved, path=path)
+        _validate_pure_unit_str(
+            factor_ref.get("product_unit_compatible_with"),
+            f"{path}.factor_reference.product_unit_compatible_with",
+        )
+        port_field = factor_ref.get("port_field")
+        if not isinstance(port_field, str) or not port_field.strip():
+            raise MarketError(f"{path}.factor_reference.port_field must be a non-empty string")
+        if not in_defs_root:
+            if not isinstance(sibling_properties, Mapping) or port_field not in sibling_properties:
+                raise MarketError(
+                    f"{path}.factor_reference.port_field={port_field!r} must reference a sibling property"
+                )
+            sib = sibling_properties[port_field]
+            if not isinstance(sib, Mapping) or not _schema_declares_device_interface_market(
+                root_schema, sib
+            ):
+                raise MarketError(
+                    f"{path}.factor_reference.port_field={port_field!r} target must declare "
+                    "project_reference.kind == 'device_interface'"
+                )
+
+    props = resolved.get("properties")
+    if isinstance(props, Mapping):
+        for prop_name, prop_schema in props.items():
+            if isinstance(prop_schema, Mapping):
+                _validate_schema_annotations_market(
+                    root_schema,
+                    prop_schema,
+                    path=f"{path}.properties.{prop_name}",
+                    sibling_properties=props,
+                    in_defs_root=False,
+                    seen_refs=seen_refs,
+                )
+
+    items = resolved.get("items")
+    if isinstance(items, Mapping):
+        _validate_schema_annotations_market(
+            root_schema,
+            items,
+            path=f"{path}.items",
+            sibling_properties=None,
+            in_defs_root=False,
+            seen_refs=seen_refs,
+        )
+
+    for comb in ("allOf", "anyOf", "oneOf"):
+        branches = resolved.get(comb)
+        if isinstance(branches, list):
+            for idx, branch in enumerate(branches):
+                if isinstance(branch, Mapping):
+                    _validate_schema_annotations_market(
+                        root_schema,
+                        branch,
+                        path=f"{path}.{comb}[{idx}]",
+                        sibling_properties=sibling_properties,
+                        in_defs_root=in_defs_root,
+                        seen_refs=seen_refs,
+                    )
+
+    for defs_key in ("$defs", "definitions"):
+        defs = node.get(defs_key)
+        if isinstance(defs, Mapping):
+            for def_name, def_schema in defs.items():
+                if isinstance(def_schema, Mapping):
+                    _validate_schema_annotations_market(
+                        root_schema,
+                        def_schema,
+                        path=f"{path}.{defs_key}.{def_name}",
+                        sibling_properties=None,
+                        in_defs_root=True,
+                        seen_refs=seen_refs,
+                    )
+
+
+def _check_preset_values_portable_market(
+    root_schema: Mapping[str, Any],
+    node: Mapping[str, Any],
+    value: Any,
+    *,
+    path: str,
+) -> None:
+    if value is None:
+        return
+    resolved = _resolve_schema_node_market(root_schema, node)
+    if isinstance(resolved.get("project_reference"), Mapping):
+        raise MarketError(f"{path} in parameter_presets must not contain project_reference")
+    if isinstance(resolved.get("data_reference"), Mapping):
+        raise MarketError(f"{path} in parameter_presets must not contain data_reference")
+    if isinstance(resolved.get("factor_reference"), Mapping) and isinstance(value, Mapping):
+        if value.get("kind") == "dataset_column":
+            raise MarketError(f"{path} in parameter_presets must not contain dataset_column factor")
+        if value.get("kind") == "constant":
+            _validate_pure_unit_str(value.get("unit"), f"{path}.unit")
+
+    def _with_defs(branch: Mapping[str, Any]) -> dict[str, Any]:
+        out = dict(branch)
+        for dk in ("$defs", "definitions"):
+            if dk in root_schema and dk not in out:
+                out[dk] = root_schema[dk]
+        return out
+
+    for comb in ("oneOf", "anyOf", "allOf"):
+        branches = resolved.get(comb)
+        if isinstance(branches, list):
+            for branch in branches:
+                if not isinstance(branch, Mapping):
+                    continue
+                if comb == "allOf" or Draft202012Validator(_with_defs(branch)).is_valid(value):
+                    _check_preset_values_portable_market(root_schema, branch, value, path=path)
+                    if comb == "oneOf":
+                        break
+
+    if isinstance(value, Mapping):
+        props = resolved.get("properties")
+        if isinstance(props, Mapping):
+            for k, v in value.items():
+                if isinstance(props.get(k), Mapping):
+                    _check_preset_values_portable_market(
+                        root_schema, props[k], v, path=f"{path}.{k}"
+                    )
+    elif isinstance(value, list):
+        items = resolved.get("items")
+        if isinstance(items, Mapping):
+            for idx, item_val in enumerate(value):
+                _check_preset_values_portable_market(
+                    root_schema, items, item_val, path=f"{path}.{idx}"
+                )
+
+
+def _is_structural_dataset_ref_market(val: Mapping[str, Any]) -> bool:
+    if "dataset_id" not in val or "column" not in val:
+        return False
+    ds_id = val.get("dataset_id")
+    valid_id = (
+        (isinstance(ds_id, int) and not isinstance(ds_id, bool) and ds_id >= 1)
+        or (isinstance(ds_id, str) and bool(re.fullmatch(r"[1-9]\d*", ds_id.strip())))
+    )
+    if not valid_id:
+        return False
+    col = val.get("column")
+    if not isinstance(col, str) or not col.strip():
+        return False
+    if "kind" in val:
+        return val.get("kind") == "dataset_column" and set(val.keys()) <= {
+            "kind",
+            "dataset_id",
+            "column",
+        }
+    return set(val.keys()) <= {"dataset_id", "column"}
+
+
+def _scan_structural_dataset_refs_market(val: Any, path: str) -> None:
+    if isinstance(val, Mapping):
+        if _is_structural_dataset_ref_market(val):
+            raise MarketError(
+                f"{path} in parameter_presets must not contain dataset_id/column references"
+            )
+        for k, v in val.items():
+            _scan_structural_dataset_refs_market(v, f"{path}.{k}")
+    elif isinstance(val, list):
+        for idx, item in enumerate(val):
+            _scan_structural_dataset_refs_market(item, f"{path}.{idx}")
+
+
+def _validate_plugin_manifest_semantics(data: Mapping[str, Any]) -> None:
+    params_schema = data["parameters_schema"]
+    _validate_schema_annotations_market(
+        params_schema, params_schema, path="parameters_schema", sibling_properties=None
+    )
+
+    seen_ind: set[str] = set()
+    for idx, item in enumerate(data.get("indicators") or ()):
+        ind_id = str(item["id"])
+        if ind_id in seen_ind:
+            raise MarketError(f"Duplicate indicator id in indicators[{idx}]: {ind_id!r}")
+        seen_ind.add(ind_id)
+        _validate_pure_unit_str(item.get("unit"), f"indicators[{idx}].unit")
+
+    seen_fp: set[str] = set()
+    for idx, item in enumerate(data.get("factor_presets") or ()):
+        fp_id = str(item["id"])
+        if fp_id in seen_fp:
+            raise MarketError(f"Duplicate factor_preset id in factor_presets[{idx}]: {fp_id!r}")
+        seen_fp.add(fp_id)
+        _validate_pure_unit_str(item.get("unit"), f"factor_presets[{idx}].unit")
+
+    seen_pp: set[str] = set()
+    schema_validator = Draft202012Validator(params_schema)
+    for idx, item in enumerate(data.get("parameter_presets") or ()):
+        pp_id = str(item["id"])
+        if pp_id in seen_pp:
+            raise MarketError(f"Duplicate parameter_preset id in parameter_presets[{idx}]: {pp_id!r}")
+        seen_pp.add(pp_id)
+        values = item["values"]
+        errors = sorted(schema_validator.iter_errors(values), key=lambda e: list(e.absolute_path))
+        if errors:
+            first = errors[0]
+            loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
+            raise MarketError(
+                f"parameter_presets[{idx}].values invalid against parameters_schema [{loc}]: "
+                f"{first.message}"
+            )
+        _check_preset_values_portable_market(
+            params_schema,
+            params_schema,
+            values,
+            path=f"parameter_presets[{idx}].values",
+        )
+        _scan_structural_dataset_refs_market(values, f"parameter_presets[{idx}].values")
+
+
 def load_plugin_manifest(
     manifest_path: str | Path,
     *,
@@ -462,6 +836,7 @@ def load_plugin_manifest(
             target_name="pies",
         )
     _check_nested_object_schemas(data["parameters_schema"], "parameters_schema")
+    _validate_plugin_manifest_semantics(data)
     return data
 
 
@@ -547,6 +922,7 @@ def _scan_zip_files(zip_path: Path) -> tuple[dict[str, Any], set[str], set[str]]
     _validate_against_schema(data, "plugin-1.0.0.schema.json", "plugin.yaml")
     validate_version_constraint_syntax(str(data["compatibility"]["pies"]), target_name="pies")
     _check_nested_object_schemas(data["parameters_schema"], "parameters_schema")
+    _validate_plugin_manifest_semantics(data)
     return data, files, dirs
 
 

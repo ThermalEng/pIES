@@ -211,6 +211,8 @@ def build_market_index(
                 "sha256": digest,
                 "size_bytes": size_bytes,
             }
+            if entry.kind == "evaluator" and entry.indicators:
+                item["indicators"] = [dict(ind) for ind in entry.indicators]
             if maintainer_email:
                 item["maintainer_email"] = maintainer_email
             _emit_entry_docs_and_media(
