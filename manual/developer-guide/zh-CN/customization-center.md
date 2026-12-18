@@ -1,6 +1,6 @@
 # 模型与算法扩展指南
 
-> 文档状态：生效规范；产品版本：`1.10.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)；相关格式：[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[算法插件包](formats/algorithm-plugin-package.md)、[计算配置](formats/calculation-config.md)
+> 文档状态：生效规范；产品版本：`1.12.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)；相关格式：[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[算法插件包](formats/algorithm-plugin-package.md)、[计算配置](formats/calculation-config.md)
 
 本指南规定自包含设备原型（`.device.yaml` / `.device.zip`）、分层设备库管理、算法插件包与独立公共市场 **pIES Market** 的长期交付标准、市场索引与无状态投稿契约、身份与单当前生效版本模型、正交运行模式与审批机制及安全隔离边界。
 
@@ -14,7 +14,7 @@
 - **「模型与算法」页面内“设备模型 vs 算法插件”分栏与管理后台分工**：统一入口（`/custom`）内部按工程心智模型将**设备原型选型库**与**软件算法插件**彻底分开展示，包含以下核心视图：
   - **「市场与已安装」**（含 URL 持久化的**「设备模型」**与**「算法插件」**两个独立子视图）：
     - **设备模型子视图（工程选型与设备库中心）**：采用工程设备选型卡片网格，直接呈现设备原理示意图（`assets/*`）、输入→输出端口能流与介质、需外部绑定的 `predefined` 数据槽、关键默认技术参数、默认 `economics` 摘要与自带初始序列标识，支持按 6 大工程功能类（`category`）、通用/专有分层（`tier`: `generic` / `specialized`）、能源介质（`carriers`）、是否含默认经济参数/自带序列、自由标签（`tags`）及安装状态检索筛选，并在已安装条目上提供成员级**星标置顶（`pinned`）**与**画布选框常驻（`in_palette`）**快捷开关；二级详情页（`/custom/artifacts/device_model/:artifactId`）除双语 `README` / `CHANGELOG` 与配图画廊外，还提供完整端口/方程/默认经济表及包内 `data/*.csv` 示例序列的统计摘要、曲线预览与单文件下载（项目内可直接按需导入绑定）；
-    - **算法插件子视图**：面向五类软件计算插件（`data_generator` 数据生成器 / `generator` 求解包生成器 / `solver` 求解器 / `evaluator` 评价器 / `algorithm` 一体化算法），聚焦版本、`consumes` / `produces` 数据契约匹配、许可证、`sha256` 与二级说明/参数 Schema 详情页；
+    - **算法插件子视图**：面向五类软件计算插件（`data_generator` 数据生成器 / `generator` 求解包生成器 / `solver` 求解器 / `evaluator` 评价器 / `algorithm` 一体化算法），聚焦版本、`consumes` / `produces` 数据契约匹配、评价器静态 `indicators` 摘要、许可证、`sha256` 与二级说明/参数 Schema/参考因子预设详情页；
     - 两类子视图均统一标注三类主状态：**`远端`**（仅联网模式可见）、**`本地（未安装）`**（本地目录 `ready` 但当前成员未安装启用）、**`本地（已安装）`**（当前成员已安装进个人设备库或插件目录）。
   - **「我的创作/草稿」**：承载个人自包含设备原型编辑（表单/YAML/文件导入导出、草稿保存与入库发布，以及从项目画布「另存为设备库原型」沉淀的专有设备）与个人向本地提交设备原型或算法插件的后台状态（`pending_approval` 待审批 / `building` 构建自检中 / `ready` 可用 / `build_failed` 构建或自检失败 / `disabled` 已停用）及诊断记录。
   - **管理后台（`/admin`）**：集中承载两个正交实例开关（运行模式 `market_mode` 与本地上传审批 `local_upload_requires_approval`）、市场索引与投稿网关地址、可选 `pip_index_url` 镜像/内网源、待审批队列，以及本地目录条目的启停与卸载清理。
@@ -131,7 +131,7 @@
 - **版本标识与 `.device.zip` 原子打包**：不新增平行制品 `kind`，设备原型继续使用 `kind: "device_model"` 与正整数 `revision`；构建索引时统一将整个设备源目录打包为 `artifacts/<id>-r<revision>.device.zip`（`sha256` 与 `size_bytes` 覆盖完整 ZIP，确保模型、自带 CSV 序列、经济预设与配图原子一致），同时由 `build_index` 从包内 `.device.yaml` 与 `data/*.csv` 自动提取只读 `device_summary` 投影，使未安装的远端条目无需预下载整包即可渲染完整工程选型卡片（均不要求在 `.device.yaml` 新增手工摘要字段）：
   - `key_properties` 按 `.device.yaml` `properties` 声明顺序取前 6 项；
   - `ports[]` 与 `key_properties[]` 自动带出可选 `label`（映射自各自 `engineering_semantics.label`，省略时界面回退显示字段 ID）；
-  - `economics_summary`（`economics` 为空时为 `null` 或省略）提取可直接展示的选型成本概览：统一币种 `currency`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`。
+  - `economics_summary`（`economics` 为空时为 `null` 或省略）提取可直接展示的选型成本概览：统一币种 `currency`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`；其中 `kind: evaluator` 且在 `plugin.yaml` 声明了静态 `indicators` 时，`build_index` 自动投影可选 `indicators[]`（`{id, label: {zh_cn?, en_us?}, unit}`）到 `index.json` 供未安装条目展示输出指标概览（其他插件 `kind` 禁止携带该键）。
 - **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 定制中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
 - **下架隔离**：公共市场下架仅将对应条目从远端可分发索引移除（或标记停止分发），**绝不远程自动撤销或破坏各 pIES 实例本地已安装的制品**。
 

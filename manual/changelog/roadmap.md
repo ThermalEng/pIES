@@ -36,6 +36,17 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
 
 *(注：`0.2.0`～`1.11.0` 的变更记录详见[更新日志](README.md)。)*
 
+## `1.12.0` — 评价器自声明指标目录、插件内建参考因子预设与计算配置实体/因子绑定（`ADR-0022` / `S1–S4`）
+
+保持设备模型、建模画布、财务配置、规划配置与数据生成器契约零侵入，在计算配置与评价器插件侧补齐结构化领域配置与透明展示闭环：
+
+- **`S1`（架构宪法与单源公开契约）**：归档 `ADR-0022`，修订《架构宪法》至 `1.29.0`，在单源公共单位词表增补 `kgCO2`，升级 `plugin`、`evaluation-report`（支持中英本地化文本）与 `market-index`（支持评价器 `indicators` 摘要）`1.0.0` Schema 并同步中英文开发者规范；
+- **`S2`（后端核心校验、物化与闭环）**：实现 `project_reference` / `factor_reference` / `data_reference` 跨实体与乘积量纲校验、配置保存/预检/提交闸门、引用数据集删除保护（`409 DATA-DAG-002`）、克隆/项目包数据集闭包与 `dataset_id` 重映射、运行期 `unit_conversions` 注入与 `/work/in/series/parameters/*.csv` 物化、双语报告校验与本地化 Excel 导出；
+- **`S3`（官方碳评价器 `1.1.0`、市场与 MCP）**：升级 `ies.evaluator.carbon_reliability@1.1.0` 与 `ies.evaluator.sample_carbon@1.1.0`（声明 `indicators` / `factor_presets` / `emission_bindings[]`、直读 `time_axis.step_hours` 并输出双语报告），同步 `pIES-Market` 索引/站点/网关、MCP 响应与官方 Skill；
+- **`S4`（前端工作台、双语结果与 `0.x` 遗留清理）**：在「计算配置」提供评价器指标徽章、Copy-on-Pick 预设选用、画布设备/端口与常数/动态列因子绑定表，在扩展中心展示指标与预设，升级结果页双语渲染并清理 `0.x` 遗留 `env.co2` / `rel.*` 死卡片，完成双语使用者指南更新与 Docker Playwright 端到端验收。
+
+**退出标准**：`S1–S4` 全部经 Docker 验证与 Codex 审查合入；官方碳评价器在常数与动态因子序列场景下均可通过真实浏览器全链路验收且中英文报告切换一致。
+
 ## `2.0.0`
 
 首个面向公众发布的版本。

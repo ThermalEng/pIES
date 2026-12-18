@@ -1,6 +1,6 @@
 # 算法插件包
 
-> 契约标识：`ies.algorithm-plugin`；`schema_version`：`"1.0.0"`；清单文件：`plugin.yaml`；文件后缀：`*.algorithm.zip`；生效产品版本：`1.10.0`（数据生成器 `data_generator` 归口数据管理 DAG、底座自动工程解还原、并联自描述评价与开放市场分发）
+> 契约标识：`ies.algorithm-plugin`；`schema_version`：`"1.0.0"`；清单文件：`plugin.yaml`；文件后缀：`*.algorithm.zip`；生效产品版本：`1.12.0`（数据生成器 `data_generator` 归口数据管理 DAG、底座自动工程解还原、评价器自声明指标与参考因子预设、实体/因子绑定及双语自描述评价）
 
 算法插件包是 pIES 全部可计算扩展的统一打包与运行契约。**官方内置计算环节与本地/市场第三方插件均遵循本同一契约**，由 `backend` 经白名单代理 `job_runner` 拉起断网临时计算容器执行，确保控制面永不加载或执行用户 Python 源码。
 
@@ -19,7 +19,7 @@
 | `generator` | 冻结规范装配、完整物化序列、冻结财务/评价上下文与 `options.generator` | 求解模型文件（如 `problem.mps`）与通用公开映射表 `variable_map`（声明 0-based 列位置、目标变量身份与线性单位换算关系） | **求解包生成器**：消费 `ies.stage-input@1.0.0`，产出公开求解包契约（如 `ies.solver-bundle.mps@1.0.0`），执行唯一业务单位到求解内部单位的正向转换 |
 | `solver` | `generator` 产出的求解模型文件与 `options.solver`（无需传入财务或装配文件） | 求解器无关标准原变量解（`primal_solution.json`：统一状态枚举、目标值、严格按输入模型 **0-based 原始列序**排列的列值序列与回执元数据），**禁止输出内部重排后的列序，不搬运 `variable_map` 或财务文件** | 消费匹配 `generator` 契约并产出 `ies.primal-solution@1.0.0`；退出后由 `backend` 极简子进程结合 `variable_map` 忠实还原为标准工程解（不替第三方求解器重验算），通吃任意兼容 `generator × solver` 组合 |
 | `algorithm` | 冻结规范装配、完整物化序列/价格、冻结财务/评价上下文与 `options.algorithm` | 业务单位标准工程解（`solution.json`：`ies.engineering-solution@1.0.0`） | 严格等价替代 `generator + solver`；产出与分步模式还原后**完全同构的标准工程解**（两种模式均支持 `evaluators: []`） |
-| `evaluator` | 已取得可行解的标准工程解（`ies.engineering-solution@1.0.0`）+ 框架硬链接的完整只读冻结上下文（规范装配 `ValidatedAssemblyArtifact`、物化 `prices`、`EffectiveFinanceConfig`、`EvaluationInput`）+ 本评价器 `parameters` | 按 `produces` 声明输出：产出 `ies.financial-evaluation@1.0.0` 的主财务评价器写 `financial_evaluation.json`（含显式评价视角 `perspective`）；产出 `ies.evaluation-report@1.0.0` 的评价器写自描述报告块 `evaluation_report.json`（`metrics` / `charts` / `tables`） | 支持 `0..N` 个评价器并联独立运行与独立检查点，单次任务最多启用 **1 个**产出 `ies.financial-evaluation@1.0.0` 的主财务评价器，通用 `ies.evaluation-report@1.0.0` 评价器数量不限；单个评价器失败不破坏已封存工程解与其他成功评价块，并支持单独重试 |
+| `evaluator` | 已取得可行解的标准工程解（`ies.engineering-solution@1.0.0`）+ 框架硬链接的完整只读冻结上下文（规范装配 `ValidatedAssemblyArtifact`、时间轴 `time_axis`、含参数/因子单位的 `unit_conversions`、物化 `prices`、参数引用的动态序列 `/work/in/series/parameters/*.csv` 与 `series_manifest.parameters`、`EffectiveFinanceConfig`、`EvaluationInput`）+ 本评价器 `parameters` | 按 `produces` 声明输出：产出 `ies.financial-evaluation@1.0.0` 的主财务评价器写 `financial_evaluation.json`（含显式评价视角 `perspective`）；产出 `ies.evaluation-report@1.0.0` 的评价器写支持中英本地化文本的自描述报告块 `evaluation_report.json`（`metrics` / `charts` / `tables`） | 支持 `0..N` 个评价器并联独立运行与独立检查点，单次任务最多启用 **1 个**产出 `ies.financial-evaluation@1.0.0` 的主财务评价器，通用 `ies.evaluation-report@1.0.0` 评价器数量不限；单个评价器失败不破坏已封存工程解与其他成功评价块，并支持单独重试 |
 
 ### 数据生成器（`data_generator`）静态输出列声明与数据列引用契约
 
@@ -81,6 +81,29 @@ step,price
   - 当核心求解无可用解（`infeasible` / `unbounded` / `not_solved` / `numeric_failure`，即 `has_feasible_solution: false`）时，仅要求提供 `solver_summary`（`construction_units` 与 `series` 缺省或为空，绝不将合法无解误判为缺字段协议错误），且调度器**直接跳过所有依赖可行工程解的下游 `evaluators[]`**。
 - **并联评价局部失败隔离与单点重试**：当核心工程解成功产出时，顶层任务的 `business_outcome` 仅反映核心求解状态（如 `solved → normal_completion`、`feasible → restricted_results`）；各 `evaluator` 拥有独立检查点与资源配额，任一附加评价器失败时保留已封存工程解与其余成功评价块，在结果页对应评价卡片标红展示结构化错误诊断，并提供**单评价器重试入口**（直接复用同一冻结 `CalcSnapshot` 与已封存标准工程解重新运行该失败评价器，无需重跑主求解）。
 - **主财务评价（`ies.financial-evaluation@1.0.0`）与自描述报告块（`ies.evaluation-report@1.0.0`）**：平台严格按 `produces` 契约识别评价器角色，不按插件身份区分官方或第三方。单次任务最多启用 1 个产出 `ies.financial-evaluation@1.0.0` 的主财务评价器，必须显式声明 `perspective`（如 `"project"` / `"equity"` 或插件自定义视角说明）；其余 `evaluator`（如碳排放、供电可靠性、㶲效率或自定义指标评价）产出 `ies.evaluation-report@1.0.0`（`metrics` / `charts` / `tables`），数量不限且与固定财务页签彻底解耦。
+
+### 评价器自声明指标、参考因子预设、实体/因子绑定与双语评价报告
+
+遵循 `ADR-0022`，画布设备模型与装配保持纯技术+财务，不承载下游评价器因子；由评价器（以及复用同一 `parameters_schema` 标注机制的 `algorithm`）在清单与参数 Schema 中自声明指标、预设与项目实体/因子绑定：
+
+1. **静态输出指标目录 `indicators`（仅限 `kind: evaluator`）**：
+   - 可选顶层数组，每项为 `{id, label: {zh-CN?, en-US?}, unit, description?: {zh-CN?, en-US?}}`（`id` 在数组内唯一，`unit` 为单源公共纯单位串，如 `tCO2`、`%`、`kWh`、`tCO2/MWh`）。
+   - 仅用于「模型与算法」扩展中心、公共市场索引（`ies.market-index@1.0.0`）、计算配置页与 MCP 工具在运行前透明展示本评价器将产出的核心指标，**不引入逐指标运行期启停开关或合格阈值控制面**。
+2. **参考因子预设 `factor_presets` 与参数预设 `parameter_presets`（仅限 `kind` 为 `evaluator` 或 `algorithm`，Copy-on-Pick）**：
+   - `factor_presets[]`：每项为 `{id, label: localized_text, carrier?, value: number, unit, basis?: localized_text}`（`id` 唯一、`value` 为有限数、`unit` 为合法公共纯单位串），用于分发领域常用参考因子（如电网平均排放因子 `0.5703 kgCO2/kWh`、管道天然气燃烧排放因子 `2.162 kgCO2/m³`）；
+   - `parameter_presets[]`：每项为 `{id, label: localized_text, description?: localized_text, values: object}`（`id` 唯一、`values` 须能独立通过自身 `parameters_schema` 校验且不含项目特定实体/数据集 ID）；
+   - 选用任一预设均采用严格 **Copy-on-Pick** 语义，直接将具体数值与单位写入当前项目的 `CalculationConfig`，绝不在配置中保留指向插件预设 ID 的运行期反向引用。
+3. **`parameters_schema` 物理单位与实体/因子绑定标注**：
+   - **`unit`**：标注标量数值字段的正式物理单位（纯公共单位串，如 `kgCO2/kWh`、`tCO2`）；
+   - **`project_reference`**：标注指向当前项目画布实体的引用字段，支持 `kind: "device"`（运行值 `{"instance_id": "<id>"}`）与 `kind: "device_interface"`（运行值 `{"instance_id": "<id>", "interface": "<port_id>"}`），并可选声明 `allowed_categories`、`allowed_asset_origins`、`allowed_interface_types`、`allowed_carriers`、`unit_compatible_with` 与 `unique_targets` 过滤与校验规则；
+   - **`factor_reference`**：标注与同级端口字段（`port_field`，须指向 `project_reference.kind == "device_interface"` 字段）配对的领域因子字段，运行值为判别联合：常数 `{"kind": "constant", "value": <number>, "unit": "<纯单位串>"}` 或动态项目数据集列 `{"kind": "dataset_column", "dataset_id": <正整数>, "column": "<列名>"}`。标注声明 `port_aggregation`（默认 `"integrate_step"`，功率/流量端口按步长积分后再与因子相乘；可选 `"sum_step"` 直接按端口步单位相乘）、`product_unit_compatible_with`（如 `"tCO2"`，由后端按平台量纲代数校验 $\text{dim}(\text{port 聚合后单位}) \times \text{dim}(\text{factor 单位}) = \text{dim}(\text{product\_unit\_compatible\_with})$）及 `allowed_modes`（仅限 `data_repeat` / `data_full` / `price_series`，严禁引用 `data_raw`）；
+   - **`data_reference`**：用于 `evaluator` / `algorithm` 时复用 `{"dataset_id": <正整数>, "column": "<列名>"}` 结构，同样禁止引用 `data_raw`（省略 `allowed_modes` 时默认允许 `data_repeat` / `data_full` / `price_series`）。
+4. **运行期单位换算与动态参数序列物化**：
+   - 平台准备 `/work/in/request.json` 时，自动将 `parameters` 中声明或携带的全部公共单位线性换算系数写入 `unit_conversions`；
+   - 对 `evaluators[].parameters` 与 `options.algorithm` 中引用的动态数据集列（来自 `factor_reference` 或 `data_reference`），平台统一按项目全运营期步长物化为只读 `/work/in/series/parameters/<slot>.csv`（`step,value`），并在 `request.json` 的 `series_manifest.parameters` 中记录 `dataset_id`、`column`、`unit`、`path` 与绑定路径；
+   - 评价器直接读取 `request.json` 中的 `time_axis.step_hours` 与 `unit_conversions`，无需再要求用户手工输入 `step_hours`。
+5. **双语自描述评价报告（`ies.evaluation-report@1.0.0`）**：
+   - `title`、`summary`、`metrics[].label`、`charts[].{title, x_label, y_label}`、`charts[].series[].label`、`tables[].title`、`tables[].columns[].label` 及 `tables[].rows[][]` 文本单元格同时接受纯字符串与 `{"zh-CN"?: string, "en-US"?: string}` 本地化对象（权威 Schema 见 `contracts/schemas/evaluation-report-1.0.0.schema.json`）；前端结果页与后端 Excel 导出按当前/请求语言统一解析，单语缺失时回退至另一可用语言。
 
 ## ZIP 目录布局与双形态自检样例
 
@@ -176,9 +199,11 @@ extensions: {}
 | `output_contract` | **`data_generator` 必填**（其他 `kind` 禁止声明）：静态声明产出契约（`ies.device-data` 的 `fixed_columns` / `from_references` 或 `ies.price-series` 的价格单位与 `source_mode`），使未运行容器前即可静态推导出输出列与物理单位 |
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |
 | `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`）；其中 `generator` / `algorithm` 必须显式声明三项，`evaluator` 必须显式声明 `outputs`，`data_generator` 不要求 |
+| `indicators` | **仅限 `evaluator` 可选**：静态输出指标目录 `[{id, label, unit, description?}]`，仅用于扩展中心、市场索引、计算配置与 MCP 运行前透明展示（不含启停开关或阈值） |
+| `factor_presets` / `parameter_presets` | **仅限 `evaluator` / `algorithm` 可选**：插件内建参考因子预设（`[{id, label, carrier?, value, unit, basis?}]`）与整体参数预设（`[{id, label, description?, values}]`），选用时执行 Copy-on-Pick 值拷贝 |
 | `composition` | **可选组合约束段**：声明 `companions`（`generator` / `solver` / `evaluator`）及 `solvers` / `evaluators` 兼容白名单 |
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
-| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性上标注 `engineering_semantics` 与 `data_generator` 专用的 `data_reference` 列引用声明；运行期由 `backend` 写入 `/work/in/parameters.json`） |
+| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性、数组项及组合分支上标注 `engineering_semantics`、`unit`、`project_reference`、`factor_reference` 与 `data_reference`；运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
 | `advanced` | **可选高级扩展段**：流式分块声明与受信任二进制求解器参数模板（组合约束 `companions` 归属顶层 `composition.companions`） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |
