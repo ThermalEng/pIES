@@ -72,7 +72,7 @@ BROWSER_GROUPS = {
     "admin": ("admin-audit.spec.ts",),
     "project": ("data-project-d3.spec.ts", "project-versions.spec.ts"),
     "package": ("project-import.spec.ts", "project-restore.spec.ts"),
-    "config": ("config-revision.spec.ts", "task-selection.spec.ts"),
+    "config": ("config-revision.spec.ts", "task-selection.spec.ts", "evaluator-bindings.spec.ts"),
     "datasets": ("data-preview-d5.spec.ts", "device-data-upload.spec.ts", DEVICE_DATA),
     "devices": ("device-prototypes-v190.spec.ts", "model-load-state.spec.ts", "e5a-open-ecosystem.spec.ts"),
     "modeling": ("device-prototypes-v190.spec.ts", "model-electricity-carrier.spec.ts"),
@@ -128,9 +128,9 @@ PAGE_SPECS = {
     "AdminAuditPage.tsx": ("admin-audit.spec.ts",),
     "AdminEcosystemPage.tsx": ("e5a-open-ecosystem.spec.ts",),
     "AdminUsersPage.tsx": ("admin-help-lang.spec.ts",),
-    "ArtifactDetailPage.tsx": ("e5a-open-ecosystem.spec.ts", "device-prototypes-v190.spec.ts"),
-    "ConfigPage.tsx": ("config-revision.spec.ts", "e5a-open-ecosystem.spec.ts"),
-    "CustomizationPage.tsx": ("device-prototypes-v190.spec.ts", "e5a-open-ecosystem.spec.ts"),
+    "ArtifactDetailPage.tsx": ("e5a-open-ecosystem.spec.ts", "device-prototypes-v190.spec.ts", "evaluator-bindings.spec.ts"),
+    "ConfigPage.tsx": ("config-revision.spec.ts", "e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"),
+    "CustomizationPage.tsx": ("device-prototypes-v190.spec.ts", "e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"),
     "DataPage.tsx": ("data-config-tasks.spec.ts", "data-preview-d5.spec.ts", "device-data-upload.spec.ts"),
     "ExportPage.tsx": ("excel-export-lang.spec.ts", "export-assessment-r7.spec.ts"),
     "FinancePage.tsx": ("financial-evaluation.spec.ts", "finance-named-amounts-f1.spec.ts"),
@@ -169,7 +169,7 @@ FRONTEND_GROUPS = {
     "admin": ("auth_admin_contracts.test.mjs",),
     "project": ("project_draft_commands.test.mjs", "project_versions_mapper.test.mjs"),
     "package": ("export_no_implicit_assessment.test.mjs",),
-    "config": ("config_validation_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs"),
+    "config": ("config_validation_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs", "parameter_bindings.test.mjs"),
     "datasets": ("dataset-version-mapping.test.mjs", "upload_head_scan.test.mjs"),
     "devices": ("modeling_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs"),
     "modeling": ("modeling_mappers.test.mjs", "modeling_draft_mapper.test.mjs"),
@@ -619,6 +619,12 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                     browser.update(BASIC_SPECS)
         elif path.startswith("frontend/src/"):
             area = find_area(path, "frontend/src/")
+            if path == "frontend/src/features/datasets/generatorDag.ts":
+                frontend.update(("generator_dag.test.mjs", "parameter_bindings.test.mjs"))
+                browser.add("evaluator-bindings.spec.ts")
+            if path == "frontend/src/shared/localizedText.ts":
+                frontend.add("f4_results_evaluators.test.mjs")
+                browser.update(("e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"))
             if path in ("frontend/src/shared/yamlDoc.ts",
                         "frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx"):
                 frontend.add("v180_device_economics_and_yaml.test.mjs")
@@ -854,6 +860,9 @@ def self_test() -> None:
     check("frontend/src/pages/model/canvasModel.ts", "modeling_draft_mapper.test.mjs",
           "project_draft_commands.test.mjs")
     check("frontend/src/features/validation/index.ts", "config_validation_mappers.test.mjs")
+    check("frontend/src/features/config/parameterBindings.ts", "parameter_bindings.test.mjs", "evaluator-bindings.spec.ts")
+    check("frontend/src/features/datasets/generatorDag.ts", "generator_dag.test.mjs", "parameter_bindings.test.mjs")
+    check("frontend/src/shared/localizedText.ts", "f4_results_evaluators.test.mjs", "e5a-open-ecosystem.spec.ts")
     check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts")
     check("frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
           "v180_device_economics_and_yaml.test.mjs", "economic-bindings-issue03.spec.ts")

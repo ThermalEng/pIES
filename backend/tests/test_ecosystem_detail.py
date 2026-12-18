@@ -500,6 +500,9 @@ def test_online_market_detail_endpoint(
     assert resp_local.json()["error"]["code"] == "ECO-MARKET-LOCAL-MODE"
 
     # Online mode resolves index + optional docs + media URLs
+    indicators = [
+        {"id": "water", "label": {"zh-CN": "用水量", "en-US": "Water use"}, "unit": "m³"}
+    ]
     ecosystem_app.update_ecosystem_settings_case(
         db,
         admin,
@@ -540,6 +543,20 @@ def test_online_market_detail_endpoint(
                             ],
                             "sha256": "a" * 64,
                             "size_bytes": 512,
+                        },
+                        {
+                            "id": "acme.evaluator.water",
+                            "kind": "evaluator",
+                            "version": "1.0.0",
+                            "name": {"zh_cn": "用水评价", "en_us": "Water"},
+                            "description": "Water demand",
+                            "publisher": "acme",
+                            "license": "MIT",
+                            "compatibility": {"pies": ">=1.12.0,<2.0.0"},
+                            "url": "artifacts/water.zip",
+                            "sha256": "b" * 64,
+                            "size_bytes": 1024,
+                            "indicators": indicators,
                         }
                     ],
                 },
@@ -569,3 +586,12 @@ def test_online_market_detail_endpoint(
     assert payload["docs"]["readme_zh"] == "# 在线冷水机\n"
     assert payload["docs"]["changelog_en"].startswith("## r1")
     assert payload["media"][0]["url"] == "https://market.example.test/artifacts/acme.device.chiller-r1.assets/overview.svg"
+    assert "indicators" not in payload["item"]
+
+    evaluator = client.get(
+        "/api/ecosystem/market/detail",
+        params={"kind": "evaluator", "artifact_id": "acme.evaluator.water"},
+        headers=eng_headers,
+    )
+    assert evaluator.status_code == 200, evaluator.text
+    assert evaluator.json()["item"]["indicators"] == indicators
