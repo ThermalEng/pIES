@@ -1,17 +1,17 @@
 <div align="center">
   <img src="frontend/src/assets/brand/logo-lockup.svg" alt="pIES Logo" width="210" />
 
-  <h1>pIES — 开源综合能源系统规划与经济测算工作台</h1>
+  <h1>pIES — 新一代通用综合能源计算平台</h1>
 
   <p>
-    <strong>可视化建模 · 8,760 小时全周期寻优与经济测算 · AI 助手直连，4 小时出报告</strong><br />
+    <strong>可视化建模 · 全周期寻优 · AI 助理报告直出</strong><br />
     <em>免费开源 · 免写代码 · 本地运行 · 一条命令启动</em>
   </p>
 
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-0e5cad.svg?style=flat-square" alt="License: MPL-2.0" /></a>
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20一键安装-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
-    <img src="https://img.shields.io/badge/AI%20直连-4%20小时出报告-165dcc?style=flat-square" alt="AI Direct Connect - 4-Hour Report" />
+    <img src="https://img.shields.io/badge/AI%20助理-报告直出-165dcc?style=flat-square" alt="AI Assistant Direct Reporting" />
     <a href="#-社区生态"><img src="https://img.shields.io/badge/社区-最新的设备和计算模型-1b7a34?style=flat-square" alt="社区：最新的设备和计算模型" /></a>
     <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Version v2.0.0" /></a>
   </p>
@@ -36,8 +36,8 @@
 
 pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建模、长周期优化与项目财务测算整合在同一个本地浏览器工作台中：
 
-- **免费**：基于 MPL-2.0 协议开源免费，无商业授权费用；数据与计算留在本地，安全可控。
-- **易用**：零代码可视化建模，内置工业级优化求解器与完整财税引擎；直连 AI 助手，4 小时即可完成从原始数据到方案报告的全流程。
+- **免费**：基于 MPL-2.0 协议开源免费，无商业授权费用；核心模型、数据与求解留在本地容器，接入外部 AI 助理时通过受控权限令牌明确数据边界。
+- **易用**：零代码可视化建模，内置工业级优化求解器与完整财税引擎；直连 AI 助理自动清洗原始数据、跑多方案比选，基于封存结果直出可研与汇报报告。
 - **灵活**：设备模型、财税参数、数据生成器与求解算法全部模块化，按需组合、自由自定义，告别黑盒限制。
 
 <table>
@@ -53,8 +53,8 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
       <td align="left">在画布中直接选用光伏、储能、热泵、燃气锅炉、电制冷机、电网及各类负荷连线组网；设备造价、运维费与能源价格就在节点侧栏同步填写，单位换算与能量平衡自动校验。</td>
     </tr>
     <tr>
-      <td align="left"><strong>8,760 小时全周期寻优</strong></td>
-      <td align="left">内置工业级 HiGHS 求解器，按 8,760 小时连续步长联合优化 10–25 年运行调度与设备容量，直接给出可证明的全局最优装机配置。</td>
+      <td align="left"><strong>多年连续时序全周期寻优</strong></td>
+      <td align="left">内置工业级 HiGHS 求解器，按小时或半小时连续步长联合优化 10–25 年运行调度与设备容量，支持自定义求解容差并输出可追溯的最优性 Gap 证明。</td>
     </tr>
     <tr>
       <td align="left"><strong>完整财税与差额评价</strong></td>
@@ -111,9 +111,9 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
 
 ---
 
-## 🤖 AI 助手直连：4 小时出方案报告
+## 🤖 AI 助理直连：从原始数据到报告直出
 
-pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)），开放 59 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，4 小时完成整套方案交付。
+pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)），开放 59 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，基于只读封存证据直出完整方案报告。
 
 ### 如何连接 AI 助手
 
