@@ -699,6 +699,14 @@ export default function SettingsPage() {
                 </a>
               </dd>
             </div>
+            <div className="ies-kv-grid__item">
+              <dt>{zh ? '联系邮箱' : 'Contact Email'}</dt>
+              <dd>
+                <a href="mailto:minchao_li@126.com" className="ies-about-link ies-mono">
+                  minchao_li@126.com
+                </a>
+              </dd>
+            </div>
           </dl>
 
           <div className="ies-about-links">
