@@ -33,6 +33,12 @@ import iesplan.tasks.persistence  # noqa: F401
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.api.deps import get_request_db
 from iesplan.application import ecosystem as ecosystem_app
+from iesplan.computation import (
+    build_algorithm_registry,
+    build_evaluator_registry,
+    build_registry,
+    build_solver_registry,
+)
 from iesplan.computation.runtime.job_runner_client import JobRunnerClient
 from iesplan.config import settings
 from iesplan.db import Base
@@ -349,10 +355,10 @@ def env_setup(
         app.state.bootstrap_context = SimpleNamespace(
             job_runner_client=transport.make_client(),
             session_factory=db_factory,
-            generator_registry=None,
-            solver_registry=None,
-            evaluator_registry=None,
-            algorithm_registry=None,
+            generator_registry=build_registry(()),
+            solver_registry=build_solver_registry(()),
+            evaluator_registry=build_evaluator_registry(()),
+            algorithm_registry=build_algorithm_registry(()),
         )
         yield test_client, transport
 
@@ -767,6 +773,15 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
     fixed_files = _sample_plugin_files(
         plugin_id="acme.evaluator.mcp_carbon", version="1.0.0", expected_score=95.0
     )
+    label = {"zh-CN": "电网", "en-US": "Grid"}
+    declarations = {
+        "indicators": [{"id": "carbon", "label": label, "unit": "tCO2"}],
+        "factor_presets": [{"id": "grid", "label": label, "value": 0.5, "unit": "kgCO2/kWh"}],
+        "parameter_presets": [{"id": "base", "label": label, "values": {"factor": 0.5}}],
+    }
+    fixed_files["plugin.yaml"] += "".join(
+        f"{key}: {json.dumps(value, ensure_ascii=False)}\n" for key, value in declarations.items()
+    )
     res_fix, body_fix = _mcp_call(
         client,
         admin_tok,
@@ -779,6 +794,16 @@ def test_import_plugin_package_approval_build_selftest_and_build_failed_retry(
     assert body_fix["install_status"] == "ready"
     assert body_fix["diagnostics"]["selftest"] == "passed"
     assert body_fix["enabled"] is True
+    res, catalog = _mcp_call(client, admin_tok, "list_available_plugins", {"kind": "evaluator"})
+    assert not res["isError"], catalog
+    item = next(e for e in catalog["evaluators"] if e["ref"] == "acme.evaluator.mcp_carbon@1.0.0")
+    assert "parameters_schema" not in item
+    args = {"artifact_id": body_fix["id"]}
+    _, summary = _mcp_call(client, admin_tok, "get_local_artifact", args)
+    _, detail = _mcp_call(client, admin_tok, "get_local_artifact", {**args, "detail": "full"})
+    for view in (item, summary["artifact"]["plugin_summary"], detail["specs"]):
+        for key, expected in declarations.items():
+            assert view[key] == expected
 
     # 4. 已 ready 后再重复提交相同版本必须返回冲突拒绝（不可静默覆盖）
     res_conflict, body_conflict = _mcp_call(

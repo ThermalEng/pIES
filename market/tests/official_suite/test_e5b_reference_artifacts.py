@@ -546,7 +546,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         "ies.data_generator.seasonal_joint": "1.0.0",
         "ies.solver.highspy_ref": "1.1.0",
         "ies.algorithm.economic_dispatch": "1.1.0",
-        "ies.evaluator.carbon_reliability": "1.0.1",
+        "ies.evaluator.carbon_reliability": "1.1.0",
     }
     for pid in _PLUGIN_IDS:
         plugin_dir = market_dir / pid / _plugin_versions[pid] / "plugin"
@@ -686,19 +686,35 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     )
     assert algo_proj.compute_result.math_status in ("solved", "feasible")
 
-    # 5. Execute ies.evaluator.carbon_reliability@1.0.1 with explicit semantic selectors
-    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.0.1" / "plugin"
+    # 5. Execute ies.evaluator.carbon_reliability@1.1.0 with explicit semantic selectors
+    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.1.0" / "plugin"
+    grid_binding = {
+        "port": {"instance_id": "grid", "interface": "electricity_import"},
+        "factor": {"kind": "constant", "value": 0.5703, "unit": "kgCO2/kWh"},
+    }
+    gas_binding = {
+        "port": {"instance_id": "chp", "interface": "gas_in"},
+        "factor": {"kind": "constant", "value": 2.162, "unit": "kgCO2/m³"},
+    }
 
     def _run_evaluator(solution_path: Path, name: str, parameters: dict[str, Any]) -> dict[str, Any]:
         eval_in = tmp_path / f"{name}_in"
         eval_out = tmp_path / f"{name}_out"
         eval_in.mkdir(parents=True)
         shutil.copy2(solution_path, eval_in / "solution.json")
-        (eval_in / "request.json").write_text(json.dumps({"parameters": parameters}), encoding="utf-8")
+        write_normalized_stage_input(
+            eval_in,
+            artifact=artifact,
+            models=models,
+            materialized=materialized,
+            finance=finance,
+            evaluation=evaluation,
+            parameters=parameters,
+        )
         run_plugin(manifest_path=eval_dir / "plugin.yaml", work_in=eval_in, work_out=eval_out)
         doc = json.loads((eval_out / "evaluation_report.json").read_text(encoding="utf-8"))
         return validate_evaluation_report_doc(
-            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.0.1"
+            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.1.0"
         )
 
     # 5a. Solver-restored solution: wind is the renewable source, elec_load the bound demand
@@ -706,31 +722,44 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         tmp_path / "eng_ref.json",
         "eval_solver",
         {
-            "grid_emission_factor_kg_per_kwh": 0.5703,
-            "step_hours": 1.0,
-            "renewable_instance_ids": ["wind"],
-            "demand_instance_ids": ["elec_load"],
+            "emission_bindings": [grid_binding, gas_binding],
+            "renewable_devices": [{"instance_id": "wind"}],
+            "demand_devices": [{"instance_id": "elec_load"}],
         },
     )
     solver_metrics = {m["id"]: m["value"] for m in solver_report["metrics"]}
     assert solver_metrics["supply_reliability_pct"] == pytest.approx(100.0)
     assert solver_metrics["renewable_share_pct"] > 0.0
-    assert solver_metrics["gas_co2_tonnes"] > 0.0
+    gas_row = solver_report["tables"][0]["rows"][1]
+    assert gas_row[0] == "chp.gas_in" and gas_row[2] == "m³"
+    assert gas_row[3] > 0.0
 
     # 5b. Algorithm-derived solution: elec_load demand fully served by chp + grid
     validated_report = _run_evaluator(
         tmp_path / "algo_projected.json",
         "eval_algo",
         {
-            "grid_emission_factor_kg_per_kwh": 0.5703,
-            "step_hours": 1.0,
-            "demand_instance_ids": ["elec_load"],
+            "emission_bindings": [grid_binding],
+            "demand_devices": [{"instance_id": "elec_load"}],
         },
     )
     algo_metrics = {m["id"]: m["value"] for m in validated_report["metrics"]}
     assert algo_metrics["supply_reliability_pct"] == pytest.approx(100.0)
-    assert algo_metrics["total_grid_import_kwh"] == pytest.approx(sum(grid_vals), rel=1e-6)
-    assert algo_metrics["grid_co2_tonnes"] == pytest.approx(sum(grid_vals) * 0.5703 / 1000.0, rel=1e-6)
+    grid_row = validated_report["tables"][0]["rows"][0]
+    assert grid_row[0] == "grid.electricity_import" and grid_row[2] == "kWh"
+    assert grid_row[1] == pytest.approx(sum(grid_vals), rel=1e-6)
+    assert grid_row[3] == pytest.approx(sum(grid_vals) * 0.5703 / 1000.0, rel=1e-6)
+    assert algo_metrics["total_co2_tonnes"] == grid_row[3]
+
+    # Dispatch supplies CHP power but no gas series. A successful grid binding
+    # must not mask an unresolved second port or produce a partial report.
+    with pytest.raises(StageIOError, match=r"chp\.gas_in"):
+        _run_evaluator(
+            tmp_path / "algo_projected.json",
+            "eval_missing_gas",
+            {"emission_bindings": [grid_binding, gas_binding]},
+        )
+    assert not (tmp_path / "eval_missing_gas_out/evaluation_report.json").exists()
 
     # Export Excel and verify independent evaluator sheet
     monkeypatch.setattr(app_settings, "data_dir", tmp_path / "store")
@@ -768,7 +797,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
                         "kpis": [],
                         "evaluator_results": [
                             {
-                                "evaluator": "ies.evaluator.carbon_reliability@1.0.1",
+                                "evaluator": "ies.evaluator.carbon_reliability@1.1.0",
                                 "status": "succeeded",
                                 "contract": "ies.evaluation-report@1.0.0",
                                 "error": None,
@@ -825,12 +854,12 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             db.commit()
             xlsx_bytes = export_excel(db, user, proj.id, ep.id, lang="zh")
             wb = load_workbook(filename=__import__("io").BytesIO(xlsx_bytes))
-            title_sheet = validated_report["title"][:31]
+            title_sheet = validated_report["title"]["zh-CN"][:31]
             assert title_sheet in wb.sheetnames
             text = "\n".join(str(c.value) for row in wb[title_sheet].iter_rows() for c in row)
-            assert "ies.evaluator.carbon_reliability@1.0.1" in text
-            assert "Supply Reliability" in text
-            assert f"{algo_metrics['total_grid_import_kwh']:g}" in text.split("\n")
+            assert "ies.evaluator.carbon_reliability@1.1.0" in text
+            assert "供能可靠率" in text
+            assert grid_row[1] in [c.value for row in wb[title_sheet].iter_rows() for c in row]
     finally:
         eng.dispose()
 
@@ -842,7 +871,7 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     import importlib.util
 
     market_root = Path(__file__).resolve().parents[2]
-    plugin_dir = market_root / "artifacts/ies/ies.evaluator.carbon_reliability/1.0.1/plugin"
+    plugin_dir = market_root / "artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin"
     spec = importlib.util.spec_from_file_location("carbon_eval_test", plugin_dir / "evaluate.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -879,10 +908,12 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
         },
     }
     (in_large / "solution.json").write_text(json.dumps(large_sol), encoding="utf-8")
-    (in_large / "parameters.json").write_text(
-        (fixture_dir / "in/parameters.json").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
+    request = json.loads((fixture_dir / "in/request.json").read_text(encoding="utf-8"))
+    request["time_axis"]["point_count"] = n
+    request["parameters"]["emission_bindings"] = request["parameters"]["emission_bindings"][:1]
+    request["parameters"]["demand_devices"] = []
+    (in_large / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    (in_large / "parameters.json").write_text(json.dumps(request["parameters"]), encoding="utf-8")
     mod.evaluate(in_large, out_large)
     large_report = json.loads((out_large / "evaluation_report.json").read_text(encoding="utf-8"))
     chart = large_report["charts"][0]
@@ -890,7 +921,9 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     assert len(chart["x_values"]) == 1000
     assert all(len(s["values"]) == 1000 for s in chart["series"])
     metrics_by_id = {m["id"]: m["value"] for m in large_report["metrics"]}
-    assert metrics_by_id["total_grid_import_kwh"] == pytest.approx(10.0 * n)
+    grid = large_report["tables"][0]["rows"][0]
+    assert grid[:3] == ["Grid Electricity", 87600.0, "kWh"]
+    assert metrics_by_id["total_co2_tonnes"] == pytest.approx(49.95828)
 
 
 @pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint", "resample"])
