@@ -30,6 +30,7 @@ import {
   collectFactorColumnOptions,
   collectProjectDeviceOptions,
   collectProjectPortOptions,
+  collectUsedProjectKeysAtPath,
   copyFactorPresetValue,
   copyParameterPresetValues,
   decodeDatasetColumnKey,
@@ -221,7 +222,7 @@ function deriveFactorUnitPlaceholder(
   if (portAggregation === 'integrate_step') {
     if (portUnit === 'kW') return `${productUnit}/kWh`
     if (portUnit === 'MW') return `${productUnit}/MWh`
-    if (portUnit === 'W') return `${productUnit}/Wh`
+    if (portUnit === 'GW') return `${productUnit}/GWh`
     if (portUnit.endsWith('/h') && !portUnit.slice(0, -2).includes('/')) {
       return `${productUnit}/${portUnit.slice(0, -2)}`
     }
@@ -913,7 +914,6 @@ function StructuredBindingArrayField({
 
   const directPr = readProjectReference(rootSchema, itemSchema)
   const directDr = readComputationDataReference(rootSchema, itemSchema)
-  const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
 
   const rowSchemaWithDefs: Record<string, unknown> = {
     ...itemSchema,
@@ -930,22 +930,6 @@ function StructuredBindingArrayField({
       if (key) used.add(key)
     })
     return used
-  }
-
-  const usedKeysMapForRow = (skipIdx: number): Record<string, ReadonlySet<string>> => {
-    const map: Record<string, ReadonlySet<string>> = {}
-    for (const [subKey, rawSub] of Object.entries(itemProps)) {
-      const pr = readProjectReference(rootSchema, rawSub)
-      if (!pr?.uniqueTargets) continue
-      const used = new Set<string>()
-      rows.forEach((r, i) => {
-        if (i === skipIdx || !isPlainObject(r)) return
-        const key = encodeProjectRefValue(pr.kind, r[subKey])
-        if (key) used.add(key)
-      })
-      map[subKey] = used
-    }
-    return map
   }
 
   return (
@@ -1051,7 +1035,8 @@ function StructuredBindingArrayField({
                     values={rowObj}
                     projectContext={context}
                     factorPresets={factorPresets}
-                    usedProjectKeysByField={usedKeysMapForRow(idx)}
+                    siblingRows={rows.filter((_, i) => i !== idx)}
+                    siblingFieldPath={[]}
                     onChangeField={(childSpec, nextChildVal) => {
                       const nextRows = rows.map((r, i) => {
                         if (i !== idx) return r
@@ -1082,7 +1067,8 @@ export function PluginParameterFields({
   values,
   projectContext,
   factorPresets,
-  usedProjectKeysByField,
+  siblingRows,
+  siblingFieldPath = [],
   onChangeField,
   onInlineJsonError,
   onOpenYaml,
@@ -1092,7 +1078,8 @@ export function PluginParameterFields({
   values: Record<string, unknown>
   projectContext?: ProjectBindingContext
   factorPresets?: readonly PluginFactorPresetDto[] | null
-  usedProjectKeysByField?: Readonly<Record<string, ReadonlySet<string>>>
+  siblingRows?: readonly unknown[]
+  siblingFieldPath?: readonly string[]
   onChangeField: (spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => void
   onInlineJsonError: (fieldKey: string, error: string | null) => void
   onOpenYaml: () => void
@@ -1128,6 +1115,9 @@ export function PluginParameterFields({
 
           const pr = readProjectReference(schema, resolvedProp)
           if (pr) {
+            const usedKeys = pr.uniqueTargets
+              ? collectUsedProjectKeysAtPath(siblingRows, [...siblingFieldPath, spec.name], pr.kind)
+              : undefined
             return (
               <div key={spec.name} style={{ gridColumn: '1 / -1' }}>
                 <FormField label={title} htmlFor={fieldId} required={isReq} hint={plainHint} semantics={sem}>
@@ -1136,7 +1126,7 @@ export function PluginParameterFields({
                     constraint={pr}
                     devices={ctx.devices}
                     value={values[spec.name]}
-                    usedKeysByOthers={usedProjectKeysByField?.[spec.name]}
+                    usedKeysByOthers={usedKeys}
                     onChange={(nextVal) => onChangeField(spec, nextVal)}
                   />
                 </FormField>
@@ -1228,11 +1218,17 @@ export function PluginParameterFields({
                   values={nestedObj}
                   projectContext={ctx}
                   factorPresets={factorPresets}
+                  siblingRows={siblingRows}
+                  siblingFieldPath={[...siblingFieldPath, spec.name]}
                   onChangeField={(childSpec, nextChildVal) => {
                     const nextNested = { ...nestedObj }
                     if (nextChildVal === undefined) delete nextNested[childSpec.name]
                     else nextNested[childSpec.name] = nextChildVal
-                    onChangeField(spec, nextNested)
+                    if (Object.keys(nextNested).length === 0 && !isReq) {
+                      onChangeField(spec, undefined)
+                    } else {
+                      onChangeField(spec, nextNested)
+                    }
                   }}
                   onInlineJsonError={onInlineJsonError}
                   onOpenYaml={onOpenYaml}

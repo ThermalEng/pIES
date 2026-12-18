@@ -454,7 +454,30 @@ export function decodeDatasetColumnKey(
   return { dataset_id: idNum, column: col }
 }
 
-/** 为结构化数组「+ 添加一项」构造干净的初始条目（绝不写入业务硬编码默认值）。 */
+/** 从兄弟数组行沿嵌套属性路径提取已被占用的 `project_reference` 目标键集合（支持任意深度 `unique_targets`）。 */
+export function collectUsedProjectKeysAtPath(
+  siblingRows: readonly unknown[] | undefined,
+  fieldPath: readonly string[],
+  kind: 'device' | 'device_interface',
+): Set<string> {
+  const used = new Set<string>()
+  if (!siblingRows || siblingRows.length === 0 || fieldPath.length === 0) return used
+  for (const row of siblingRows) {
+    let cur: unknown = row
+    for (const seg of fieldPath) {
+      if (!isPlainObject(cur)) {
+        cur = undefined
+        break
+      }
+      cur = cur[seg]
+    }
+    const key = encodeProjectRefValue(kind, cur)
+    if (key) used.add(key)
+  }
+  return used
+}
+
+/** 为结构化数组「+ 添加一项」构造干净的初始条目（仅填充显式 default 与必填绑定，不写入可选字段空占位）。 */
 export function buildDefaultStructuredItem(
   rootSchema: Record<string, unknown> | null | undefined,
   itemSchemaRaw: unknown,
@@ -473,12 +496,22 @@ export function buildDefaultStructuredItem(
   }
   const out: Record<string, unknown> = {}
   if (!isPlainObject(itemSchema.properties)) return out
+  const requiredSet = new Set(
+    Array.isArray(itemSchema.required)
+      ? itemSchema.required.filter((x): x is string => typeof x === 'string')
+      : [],
+  )
   for (const [k, rawProp] of Object.entries(itemSchema.properties)) {
     const prop = resolveSchemaNode(rootSchema, rawProp)
     if (!prop) continue
     if (prop.default !== undefined) {
       out[k] = structuredClone(prop.default)
-    } else if (readFactorReference(rootSchema, prop)) {
+      continue
+    }
+    if (!requiredSet.has(k)) {
+      continue
+    }
+    if (readFactorReference(rootSchema, prop)) {
       out[k] = { kind: 'constant', value: 0, unit: '' }
     } else {
       const pr = readProjectReference(rootSchema, prop)
