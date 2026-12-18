@@ -75,6 +75,11 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
 }
 
+/** 统一读取项目视图给出的装配实例引用 ref（回退 name 仅用于缺省 ref 的静态夹具）。 */
+export function deviceAssemblyRef(dev: Pick<Device, 'name' | 'ref'>): string {
+  return typeof dev.ref === 'string' && dev.ref.trim() ? dev.ref.trim() : dev.name
+}
+
 function stringList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   return raw.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
@@ -242,9 +247,10 @@ export function collectProjectDeviceOptions(
     ) {
       continue
     }
+    const instanceId = deviceAssemblyRef(dev)
     out.push({
-      instanceId: dev.name,
-      displayName: dev.display_name || dev.name,
+      instanceId,
+      displayName: dev.display_name || dev.name || instanceId,
       category,
       assetOrigin: dev.asset_origin,
     })
@@ -272,6 +278,7 @@ export function collectProjectPortOptions(
     ) {
       continue
     }
+    const instanceId = deviceAssemblyRef(dev)
     const interfaces = dev.interfaces ?? {}
     for (const [ifaceId, iface] of Object.entries(interfaces)) {
       if (!iface) continue
@@ -295,8 +302,8 @@ export function collectProjectPortOptions(
         continue
       }
       out.push({
-        instanceId: dev.name,
-        deviceDisplayName: dev.display_name || dev.name,
+        instanceId,
+        deviceDisplayName: dev.display_name || dev.name || instanceId,
         interfaceId: ifaceId,
         interfaceType: iface.type,
         carrier: iface.carrier,
@@ -321,7 +328,7 @@ export function resolveBoundPortInfo(
   const instanceId = typeof rawPort.instance_id === 'string' ? rawPort.instance_id.trim() : ''
   const interfaceId = typeof rawPort.interface === 'string' ? rawPort.interface.trim() : ''
   if (!instanceId || !interfaceId) return null
-  const dev = devices.find((d) => d.name === instanceId)
+  const dev = devices.find((d) => deviceAssemblyRef(d) === instanceId)
   const iface = dev?.interfaces?.[interfaceId]
   if (!dev || !iface) return null
   return {
@@ -479,6 +486,8 @@ export function buildDefaultStructuredItem(
         out[k] = pr.kind === 'device' ? { instance_id: '' } : { instance_id: '', interface: '' }
       } else if (readComputationDataReference(rootSchema, prop)) {
         out[k] = { dataset_id: '', column: '' }
+      } else if (isPlainObject(prop.properties) && hasBindingAnnotation(rootSchema, prop)) {
+        out[k] = buildDefaultStructuredItem(rootSchema, prop)
       }
     }
   }

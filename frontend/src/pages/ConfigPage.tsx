@@ -311,8 +311,8 @@ export default function ConfigPage(props: ConfigPageProps) {
         setNotice({
           kind: 'error',
           text: zh
-            ? `请先修正行内 JSON 参数错误后再切换视图：${inlineErrs[0]}`
-            : `Fix inline JSON parameter errors before switching views: ${inlineErrs[0]}`,
+            ? `请先修正参数输入错误后再切换视图：${inlineErrs[0]}`
+            : `Fix parameter input errors before switching views: ${inlineErrs[0]}`,
         })
         return
       }
@@ -376,8 +376,8 @@ export default function ConfigPage(props: ConfigPageProps) {
         setNotice({
           kind: 'error',
           text: zh
-            ? `请先修正行内 JSON 参数错误后再保存：${inlineErrs[0]}`
-            : `Fix inline JSON parameter errors before saving: ${inlineErrs[0]}`,
+            ? `请先修正参数输入错误后再保存：${inlineErrs[0]}`
+            : `Fix parameter input errors before saving: ${inlineErrs[0]}`,
         })
         return
       }

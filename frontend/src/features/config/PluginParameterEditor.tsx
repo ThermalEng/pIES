@@ -105,12 +105,6 @@ function propSemantics(schema: Record<string, unknown> | null): EngineeringSeman
     : undefined
 }
 
-function propUnit(schema: Record<string, unknown> | null): string | undefined {
-  if (!schema || typeof schema.unit !== 'string') return undefined
-  const trimmed = schema.unit.trim()
-  return trimmed || undefined
-}
-
 function propPlainHint(schema: Record<string, unknown> | null): string | undefined {
   if (!schema || isPlainObject(schema.engineering_semantics)) return undefined
   return typeof schema.description === 'string' && schema.description.trim()
@@ -218,76 +212,137 @@ export function PluginParameterPresetsBar({
   )
 }
 
+function deriveFactorUnitPlaceholder(
+  portUnit: string | null | undefined,
+  portAggregation: 'integrate_step' | 'sum_step',
+  productUnit: string,
+): string {
+  if (!portUnit || !productUnit) return ''
+  if (portAggregation === 'integrate_step') {
+    if (portUnit === 'kW') return `${productUnit}/kWh`
+    if (portUnit === 'MW') return `${productUnit}/MWh`
+    if (portUnit === 'W') return `${productUnit}/Wh`
+    if (portUnit.endsWith('/h') && !portUnit.slice(0, -2).includes('/')) {
+      return `${productUnit}/${portUnit.slice(0, -2)}`
+    }
+    return ''
+  }
+  return !portUnit.includes('/') ? `${productUnit}/${portUnit}` : ''
+}
+
+const COMPLETE_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/
+const COMPLETE_INTEGER_RE = /^[+-]?\d+$/
+const PARTIAL_DECIMAL_RE = /^[+-]?(?:\d+\.?|\.\d*)(?:[eE][+-]?)?$/
+const PARTIAL_INTEGER_RE = /^[+-]$/
+
 function NumericSchemaInput({
   id,
   value,
   integer = false,
   placeholder,
   onChangeNumber,
+  onInlineError,
 }: {
   id: string
   value: unknown
   integer?: boolean
   placeholder?: string
   onChangeNumber: (next: unknown) => void
+  onInlineError?: (fieldKey: string, error: string | null) => void
 }) {
+  const { locale } = useI18n()
+  const zh = locale === 'zh'
+  const fieldKey = `${id}-num`
   const externalText =
     value !== undefined && value !== null ? String(value) : ''
   const [draft, setDraft] = useState(externalText)
+  const [inputError, setInputError] = useState<string | null>(null)
   const lastCommittedRef = useRef(externalText)
 
   useEffect(() => {
     if (externalText !== lastCommittedRef.current) {
       lastCommittedRef.current = externalText
       setDraft(externalText)
+      setInputError(null)
+      onInlineError?.(fieldKey, null)
     }
-  }, [externalText])
+  }, [externalText, fieldKey, onInlineError])
+
+  useEffect(() => () => onInlineError?.(fieldKey, null), [fieldKey, onInlineError])
 
   return (
-    <Input
-      id={id}
-      value={draft}
-      inputMode="decimal"
-      placeholder={placeholder}
-      onChange={(e) => {
-        const text = e.target.value
-        setDraft(text)
-        const trimmed = text.trim()
-        if (trimmed === '') {
-          lastCommittedRef.current = ''
-          onChangeNumber(undefined)
-          return
-        }
-        if (integer) {
-          if (/^-?\d+$/.test(trimmed)) {
+    <>
+      <Input
+        id={id}
+        value={draft}
+        inputMode="decimal"
+        placeholder={placeholder}
+        invalid={!!inputError}
+        onChange={(e) => {
+          const text = e.target.value
+          setDraft(text)
+          const trimmed = text.trim()
+          if (trimmed === '') {
+            lastCommittedRef.current = ''
+            setInputError(null)
+            onInlineError?.(fieldKey, null)
+            onChangeNumber(undefined)
+            return
+          }
+          if (integer) {
+            if (COMPLETE_INTEGER_RE.test(trimmed)) {
+              const n = Number(trimmed)
+              if (Number.isSafeInteger(n)) {
+                lastCommittedRef.current = String(n)
+                setInputError(null)
+                onInlineError?.(fieldKey, null)
+                onChangeNumber(n)
+                return
+              }
+            }
+            if (PARTIAL_INTEGER_RE.test(trimmed)) {
+              const msg = zh ? '请输入完整整数' : 'Enter a complete integer'
+              setInputError(msg)
+              onInlineError?.(fieldKey, `${id}: ${msg}`)
+              return
+            }
+            const msg = zh ? '必须为整数' : 'Must be an integer'
+            lastCommittedRef.current = trimmed
+            setInputError(msg)
+            onInlineError?.(fieldKey, `${id}: ${msg}`)
+            onChangeNumber(trimmed)
+            return
+          }
+          if (COMPLETE_DECIMAL_RE.test(trimmed)) {
             const n = Number(trimmed)
-            if (Number.isSafeInteger(n)) {
+            if (Number.isFinite(n)) {
               lastCommittedRef.current = String(n)
+              setInputError(null)
+              onInlineError?.(fieldKey, null)
               onChangeNumber(n)
               return
             }
           }
-          if (trimmed === '-') return
-          lastCommittedRef.current = trimmed
-          onChangeNumber(trimmed)
-          return
-        }
-        if (/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed)) {
-          const n = Number(trimmed)
-          if (Number.isFinite(n)) {
-            lastCommittedRef.current = String(n)
-            onChangeNumber(n)
+          // 允许键入小数中间态（如 "0."、"."、"-"、"1e-"），不打断光标，同时阻止未完成值静默提交旧值
+          if (PARTIAL_DECIMAL_RE.test(trimmed)) {
+            const msg = zh ? '请输入完整数值' : 'Enter a complete number'
+            setInputError(msg)
+            onInlineError?.(fieldKey, `${id}: ${msg}`)
             return
           }
-        }
-        // 允许键入小数中间态（如 "0."、"."、"-"、"1e-"），不打断光标
-        if (/^-?(\d+\.?|\.\d*)([eE][+-]?)?$/.test(trimmed)) {
-          return
-        }
-        lastCommittedRef.current = trimmed
-        onChangeNumber(trimmed)
-      }}
-    />
+          const msg = zh ? '必须为有限数值' : 'Must be a finite number'
+          lastCommittedRef.current = trimmed
+          setInputError(msg)
+          onInlineError?.(fieldKey, `${id}: ${msg}`)
+          onChangeNumber(trimmed)
+        }}
+      />
+      {inputError ? (
+        <p className="ies-form-message ies-form-message--error" role="alert">
+          {inputError}
+        </p>
+      ) : null}
+    </>
   )
 }
 
@@ -372,7 +427,11 @@ function ProjectReferenceInput({
         const key = `${opt.instanceId}::${opt.interfaceId}`
         const taken = Boolean(constraint.uniqueTargets && usedKeysByOthers?.has(key))
         const unitPart = opt.unit ? ` [${opt.unit}]` : ''
-        const label = `${opt.instanceId}.${opt.interfaceId} (${opt.carrier}, ${opt.interfaceType})${unitPart}`
+        const deviceLabel =
+          opt.deviceDisplayName !== opt.instanceId
+            ? `${opt.deviceDisplayName} (${opt.instanceId})`
+            : opt.instanceId
+        const label = `${deviceLabel}.${opt.interfaceId} (${opt.carrier}, ${opt.interfaceType})${unitPart}`
         return (
           <option key={key} value={key} disabled={taken}>
             {label}{taken ? (zh ? ' (已选)' : ' (selected)') : ''}
@@ -447,6 +506,7 @@ function FactorReferenceInput({
   factorPresets,
   value,
   onChange,
+  onInlineError,
 }: {
   id: string
   constraint: FactorReferenceConstraint
@@ -455,6 +515,7 @@ function FactorReferenceInput({
   factorPresets?: readonly PluginFactorPresetDto[] | null
   value: unknown
   onChange: (next: unknown) => void
+  onInlineError?: (fieldKey: string, error: string | null) => void
 }) {
   const { locale } = useI18n()
   const zh = locale === 'zh'
@@ -573,6 +634,7 @@ function FactorReferenceInput({
                 id={`${id}-value`}
                 value={obj.value}
                 placeholder="0"
+                onInlineError={onInlineError}
                 onChangeNumber={(nextVal) => {
                   setPickedBasis(null)
                   onChange({
@@ -587,11 +649,11 @@ function FactorReferenceInput({
               <Input
                 id={`${id}-unit`}
                 value={typeof obj.unit === 'string' ? obj.unit : ''}
-                placeholder={
-                  boundPort?.unit
-                    ? `${constraint.productUnitCompatibleWith}/${boundPort.unit === 'kW' && constraint.portAggregation === 'integrate_step' ? 'kWh' : boundPort.unit}`
-                    : constraint.productUnitCompatibleWith
-                }
+                placeholder={deriveFactorUnitPlaceholder(
+                  boundPort?.unit,
+                  constraint.portAggregation,
+                  constraint.productUnitCompatibleWith,
+                )}
                 onChange={(e) => {
                   setPickedBasis(null)
                   onChange({
@@ -812,108 +874,6 @@ function InlineJsonSchemaField({
   )
 }
 
-function ScalarPropertyControl({
-  id,
-  name,
-  propSchema,
-  required,
-  value,
-  onChange,
-}: {
-  id: string
-  name: string
-  propSchema: Record<string, unknown>
-  required: boolean
-  value: unknown
-  onChange: (next: unknown) => void
-}) {
-  const { locale } = useI18n()
-  const sem = propSemantics(propSchema)
-  const unit = propUnit(propSchema)
-  const baseTitle = propTitle(name, propSchema, locale)
-  const title = unit ? `${baseTitle} (${unit})` : baseTitle
-  const plainHint = propPlainHint(propSchema)
-  const rawType = propSchema.type
-  const enumValues = Array.isArray(propSchema.enum) ? propSchema.enum.map((v) => String(v)) : null
-
-  if (rawType === 'boolean') {
-    const checked = typeof value === 'boolean' ? value : Boolean(propSchema.default)
-    return (
-      <FormField label={title} htmlFor={id} hint={plainHint} semantics={sem}>
-        <Checkbox
-          id={id}
-          checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-          label={title}
-        />
-      </FormField>
-    )
-  }
-
-  if (enumValues) {
-    const textVal =
-      value !== undefined && value !== null
-        ? String(value)
-        : propSchema.default !== undefined && propSchema.default !== null
-          ? String(propSchema.default)
-          : ''
-    return (
-      <FormField
-        label={title}
-        htmlFor={id}
-        required={required}
-        hint={plainHint}
-        semantics={sem}
-        activeOption={textVal}
-      >
-        <Select
-          id={id}
-          value={textVal}
-          onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-        >
-          <option value="">—</option>
-          {enumValues.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-        </Select>
-      </FormField>
-    )
-  }
-
-  if (rawType === 'number' || rawType === 'integer') {
-    const displayVal =
-      value !== undefined && value !== null ? value : propSchema.default
-    return (
-      <FormField label={title} htmlFor={id} required={required} hint={plainHint} semantics={sem}>
-        <NumericSchemaInput
-          id={id}
-          value={displayVal}
-          integer={rawType === 'integer'}
-          onChangeNumber={onChange}
-        />
-      </FormField>
-    )
-  }
-
-  const textVal =
-    value !== undefined && value !== null
-      ? String(value)
-      : propSchema.default !== undefined && propSchema.default !== null
-        ? String(propSchema.default)
-        : ''
-  return (
-    <FormField label={title} htmlFor={id} required={required} hint={plainHint} semantics={sem}>
-      <Input
-        id={id}
-        value={textVal}
-        onChange={(e) => onChange(e.target.value.trim() === '' ? undefined : e.target.value)}
-      />
-    </FormField>
-  )
-}
-
 function StructuredBindingArrayField({
   idPrefix,
   name,
@@ -924,6 +884,8 @@ function StructuredBindingArrayField({
   context,
   factorPresets,
   onChange,
+  onInlineJsonError,
+  onOpenYaml,
 }: {
   idPrefix: string
   name: string
@@ -934,6 +896,8 @@ function StructuredBindingArrayField({
   context: ProjectBindingContext
   factorPresets?: readonly PluginFactorPresetDto[] | null
   onChange: (next: unknown) => void
+  onInlineJsonError: (fieldKey: string, error: string | null) => void
+  onOpenYaml: () => void
 }) {
   const { locale } = useI18n()
   const zh = locale === 'zh'
@@ -950,11 +914,12 @@ function StructuredBindingArrayField({
   const directPr = readProjectReference(rootSchema, itemSchema)
   const directDr = readComputationDataReference(rootSchema, itemSchema)
   const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
-  const itemRequired = new Set(
-    Array.isArray(itemSchema.required)
-      ? itemSchema.required.filter((x): x is string => typeof x === 'string')
-      : [],
-  )
+
+  const rowSchemaWithDefs: Record<string, unknown> = {
+    ...itemSchema,
+    ...(rootSchema.$defs ? { $defs: rootSchema.$defs } : {}),
+    ...(rootSchema.definitions ? { definitions: rootSchema.definitions } : {}),
+  }
 
   const usedKeysForDirectPr = (skipIdx: number): Set<string> => {
     const used = new Set<string>()
@@ -967,19 +932,20 @@ function StructuredBindingArrayField({
     return used
   }
 
-  const usedKeysForSubPr = (
-    subKey: string,
-    pr: ProjectReferenceConstraint,
-    skipIdx: number,
-  ): Set<string> => {
-    const used = new Set<string>()
-    if (!pr.uniqueTargets) return used
-    rows.forEach((r, i) => {
-      if (i === skipIdx || !isPlainObject(r)) return
-      const key = encodeProjectRefValue(pr.kind, r[subKey])
-      if (key) used.add(key)
-    })
-    return used
+  const usedKeysMapForRow = (skipIdx: number): Record<string, ReadonlySet<string>> => {
+    const map: Record<string, ReadonlySet<string>> = {}
+    for (const [subKey, rawSub] of Object.entries(itemProps)) {
+      const pr = readProjectReference(rootSchema, rawSub)
+      if (!pr?.uniqueTargets) continue
+      const used = new Set<string>()
+      rows.forEach((r, i) => {
+        if (i === skipIdx || !isPlainObject(r)) return
+        const key = encodeProjectRefValue(pr.kind, r[subKey])
+        if (key) used.add(key)
+      })
+      map[subKey] = used
+    }
+    return map
   }
 
   return (
@@ -1079,111 +1045,26 @@ function StructuredBindingArrayField({
                     />
                   </FormField>
                 ) : (
-                  <div className="ies-form-grid">
-                    {Object.entries(itemProps).map(([subKey, rawSub]) => {
-                      const subSchema = resolveSchemaNode(rootSchema, rawSub)
-                      if (!subSchema) return null
-                      const subId = `${idPrefix}-${name}-${idx}-${subKey}`
-                      const subReq = itemRequired.has(subKey)
-                      const subLabel = propTitle(subKey, subSchema, locale)
-                      const subSem = propSemantics(subSchema)
-                      const subHint = propPlainHint(subSchema)
-                      const patchRow = (nextVal: unknown) => {
-                        const nextRows = rows.map((r, i) => {
-                          if (i !== idx) return r
-                          const copy = isPlainObject(r) ? { ...r } : {}
-                          if (nextVal === undefined) delete copy[subKey]
-                          else copy[subKey] = nextVal
-                          return copy
-                        })
-                        onChange(nextRows)
-                      }
-
-                      const subPr = readProjectReference(rootSchema, subSchema)
-                      if (subPr) {
-                        return (
-                          <div key={subKey} style={{ gridColumn: '1 / -1' }}>
-                            <FormField
-                              label={subLabel}
-                              htmlFor={subId}
-                              required={subReq}
-                              hint={subHint}
-                              semantics={subSem}
-                            >
-                              <ProjectReferenceInput
-                                id={subId}
-                                constraint={subPr}
-                                devices={context.devices}
-                                value={rowObj[subKey]}
-                                usedKeysByOthers={usedKeysForSubPr(subKey, subPr, idx)}
-                                onChange={patchRow}
-                              />
-                            </FormField>
-                          </div>
-                        )
-                      }
-
-                      const subFr = readFactorReference(rootSchema, subSchema)
-                      if (subFr) {
-                        return (
-                          <div key={subKey} style={{ gridColumn: '1 / -1' }}>
-                            <FormField
-                              label={subLabel}
-                              htmlFor={subId}
-                              required={subReq}
-                              hint={subHint}
-                              semantics={subSem}
-                            >
-                              <FactorReferenceInput
-                                id={subId}
-                                constraint={subFr}
-                                context={context}
-                                parentObject={rowObj}
-                                factorPresets={factorPresets}
-                                value={rowObj[subKey]}
-                                onChange={patchRow}
-                              />
-                            </FormField>
-                          </div>
-                        )
-                      }
-
-                      const subDr = readComputationDataReference(rootSchema, subSchema)
-                      if (subDr) {
-                        return (
-                          <div key={subKey} style={{ gridColumn: '1 / -1' }}>
-                            <FormField
-                              label={subLabel}
-                              htmlFor={subId}
-                              required={subReq}
-                              hint={subHint}
-                              semantics={subSem}
-                            >
-                              <ComputationDataReferenceInput
-                                id={subId}
-                                constraint={subDr}
-                                context={context}
-                                value={rowObj[subKey]}
-                                onChange={patchRow}
-                              />
-                            </FormField>
-                          </div>
-                        )
-                      }
-
-                      return (
-                        <ScalarPropertyControl
-                          key={subKey}
-                          id={subId}
-                          name={subKey}
-                          propSchema={subSchema}
-                          required={subReq}
-                          value={rowObj[subKey]}
-                          onChange={patchRow}
-                        />
-                      )
-                    })}
-                  </div>
+                  <PluginParameterFields
+                    idPrefix={`${idPrefix}-${name}-${idx}`}
+                    schema={rowSchemaWithDefs}
+                    values={rowObj}
+                    projectContext={context}
+                    factorPresets={factorPresets}
+                    usedProjectKeysByField={usedKeysMapForRow(idx)}
+                    onChangeField={(childSpec, nextChildVal) => {
+                      const nextRows = rows.map((r, i) => {
+                        if (i !== idx) return r
+                        const copy = isPlainObject(r) ? { ...r } : {}
+                        if (nextChildVal === undefined) delete copy[childSpec.name]
+                        else copy[childSpec.name] = nextChildVal
+                        return copy
+                      })
+                      onChange(nextRows)
+                    }}
+                    onInlineJsonError={onInlineJsonError}
+                    onOpenYaml={onOpenYaml}
+                  />
                 )}
               </div>
             )
@@ -1201,6 +1082,7 @@ export function PluginParameterFields({
   values,
   projectContext,
   factorPresets,
+  usedProjectKeysByField,
   onChangeField,
   onInlineJsonError,
   onOpenYaml,
@@ -1210,6 +1092,7 @@ export function PluginParameterFields({
   values: Record<string, unknown>
   projectContext?: ProjectBindingContext
   factorPresets?: readonly PluginFactorPresetDto[] | null
+  usedProjectKeysByField?: Readonly<Record<string, ReadonlySet<string>>>
   onChangeField: (spec: SchemaFieldSpec | StructuredSchemaFieldSpec, nextVal: unknown) => void
   onInlineJsonError: (fieldKey: string, error: string | null) => void
   onOpenYaml: () => void
@@ -1253,6 +1136,7 @@ export function PluginParameterFields({
                     constraint={pr}
                     devices={ctx.devices}
                     value={values[spec.name]}
+                    usedKeysByOthers={usedProjectKeysByField?.[spec.name]}
                     onChange={(nextVal) => onChangeField(spec, nextVal)}
                   />
                 </FormField>
@@ -1272,6 +1156,7 @@ export function PluginParameterFields({
                     parentObject={values}
                     factorPresets={factorPresets}
                     value={values[spec.name]}
+                    onInlineError={onInlineJsonError}
                     onChange={(nextVal) => onChangeField(spec, nextVal)}
                   />
                 </FormField>
@@ -1309,6 +1194,8 @@ export function PluginParameterFields({
                 context={ctx}
                 factorPresets={factorPresets}
                 onChange={(nextVal) => onChangeField(spec, nextVal)}
+                onInlineJsonError={onInlineJsonError}
+                onOpenYaml={onOpenYaml}
               />
             )
           }
@@ -1432,6 +1319,7 @@ export function PluginParameterFields({
                 id={inputId}
                 value={current !== undefined && current !== null ? current : spec.defaultValue}
                 integer={spec.type === 'integer'}
+                onInlineError={onInlineJsonError}
                 onChangeNumber={(nextVal) => onChangeField(spec, nextVal)}
               />
             </FormField>
