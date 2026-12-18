@@ -135,6 +135,76 @@ function Invoke-PiesInstall {
         return $trimmed
     }
 
+    function Invoke-GitClone([string]$Url, [string]$Ref, [string]$Dest) {
+        if (Test-Path -LiteralPath $Dest) {
+            Remove-Item -LiteralPath $Dest -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        $prevPrompt = $env:GIT_TERMINAL_PROMPT
+        try {
+            $env:GIT_TERMINAL_PROMPT = "0"
+            & git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 clone --depth 1 --branch $Ref $Url $Dest
+            return ($LASTEXITCODE -eq 0)
+        } finally {
+            if ($null -eq $prevPrompt) {
+                Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue
+            } else {
+                $env:GIT_TERMINAL_PROMPT = $prevPrompt
+            }
+        }
+    }
+
+    function Invoke-ArchiveDownload([string]$BaseUrl, [string]$Ref, [string]$Dest) {
+        $archiveUrl = "$($BaseUrl.TrimEnd('/'))/$Ref.zip"
+        $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("pies-install-" + (New-RandomHex 4))
+        $zipPath = Join-Path $tmpRoot "pies.zip"
+        $extractDir = Join-Path $tmpRoot "extracted"
+        New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
+        try {
+            Write-Info "正在下载 $archiveUrl ..."
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $archiveUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 90
+            Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+            $inner = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+            if (-not $inner) { return $false }
+            if (Test-Path -LiteralPath $Dest) {
+                Remove-Item -LiteralPath $Dest -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+            foreach ($child in Get-ChildItem -LiteralPath $inner.FullName -Force) {
+                Copy-Item -LiteralPath $child.FullName -Destination $Dest -Recurse -Force
+            }
+            return $true
+        } catch {
+            return $false
+        } finally {
+            if (Test-Path -LiteralPath $tmpRoot) {
+                Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    function Test-DockerRegistry([string]$RegistryPrefix) {
+        $probeImg = "${RegistryPrefix}redis:7-alpine"
+        & docker image inspect $probeImg 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
+        $outLog = [System.IO.Path]::GetTempFileName()
+        $errLog = [System.IO.Path]::GetTempFileName()
+        try {
+            $proc = Start-Process -FilePath "docker" -ArgumentList @("pull", $probeImg) -NoNewWindow -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+            # PowerShell 5.1 需要访问 Handle 后 ExitCode 才会正确填充
+            $null = $proc.Handle
+            if (-not $proc.WaitForExit(45000)) {
+                try { $proc.Kill() } catch {}
+                return $false
+            }
+            return ($proc.ExitCode -eq 0)
+        } catch {
+            return $false
+        } finally {
+            Remove-Item -LiteralPath $outLog, $errLog -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     function Resolve-DockerHostStageRoot([string]$WindowsDataDir, [string]$PostgresImage) {
         # 通过真实 Docker 探测容器按 Destination=="/data" 且 Type=="bind" 精确获取
         # Docker Desktop 引擎侧宿主机挂载路径；退出时使用 docker rm -fv 清理匿名卷。
@@ -201,25 +271,41 @@ function Invoke-PiesInstall {
         $RefKind = "branch"
     }
 
+    $CnDockerRegistryPrimary = "docker.m.daocloud.io/library/"
+    $CnDockerRegistryBackup  = "docker.1ms.run/library/"
+    $CnPipIndexUrl           = "https://pypi.tuna.tsinghua.edu.cn/simple"
+    $CnNpmRegistry           = "https://registry.npmmirror.com"
+    $CnDebianMirror          = "https://mirrors.tuna.tsinghua.edu.cn"
+
+    $GitHubArchiveBase = if ($RefKind -eq "tag") {
+        "https://github.com/ThermalEng/pIES/archive/refs/tags"
+    } else {
+        "https://github.com/ThermalEng/pIES/archive/refs/heads"
+    }
+    $GiteeArchiveBase = "https://gitee.com/ThermalEng/pIES/repository/archive"
+
     if ($MirrorVal -eq "cn") {
         $DefaultRepoUrl = "https://gitee.com/ThermalEng/pIES.git"
-        $DefaultArchiveBase = "https://gitee.com/ThermalEng/pIES/repository/archive"
-        $ProfileDockerRegistry = "docker.m.daocloud.io/library/"
-        $ProfilePipIndexUrl = "https://pypi.tuna.tsinghua.edu.cn/simple"
-        $ProfileNpmRegistry = "https://registry.npmmirror.com"
-        $ProfileDebianMirror = "https://mirrors.tuna.tsinghua.edu.cn"
+        $FallbackRepoUrl = "https://github.com/ThermalEng/pIES.git"
+        $DefaultArchiveBase = $GiteeArchiveBase
+        $FallbackArchiveBase = $GitHubArchiveBase
+        $ProfileDockerRegistry = $CnDockerRegistryPrimary
+        $ProfilePipIndexUrl = $CnPipIndexUrl
+        $ProfileNpmRegistry = $CnNpmRegistry
+        $ProfileDebianMirror = $CnDebianMirror
     } else {
         $DefaultRepoUrl = "https://github.com/ThermalEng/pIES.git"
-        $DefaultArchiveBase = if ($RefKind -eq "tag") {
-            "https://github.com/ThermalEng/pIES/archive/refs/tags"
-        } else {
-            "https://github.com/ThermalEng/pIES/archive/refs/heads"
-        }
+        $FallbackRepoUrl = "https://gitee.com/ThermalEng/pIES.git"
+        $DefaultArchiveBase = $GitHubArchiveBase
+        $FallbackArchiveBase = $GiteeArchiveBase
         $ProfileDockerRegistry = ""
         $ProfilePipIndexUrl = ""
         $ProfileNpmRegistry = ""
         $ProfileDebianMirror = ""
     }
+
+    $UserSetRepo    = (-not [string]::IsNullOrWhiteSpace($RepoUrlArg)) -or (-not [string]::IsNullOrWhiteSpace($env:PIES_REPO_URL))
+    $UserSetArchive = (-not [string]::IsNullOrWhiteSpace($ArchiveBaseArg)) -or (-not [string]::IsNullOrWhiteSpace($env:PIES_ARCHIVE_BASE))
 
     $InstallDirVal = if (-not [string]::IsNullOrWhiteSpace($InstallDirArg)) { $InstallDirArg } else { $env:PIES_INSTALL_DIR }
     $RepoUrlVal    = if (-not [string]::IsNullOrWhiteSpace($RepoUrlArg))    { $RepoUrlArg }    elseif ($env:PIES_REPO_URL)     { $env:PIES_REPO_URL }     else { $DefaultRepoUrl }
@@ -292,33 +378,40 @@ function Invoke-PiesInstall {
             } else {
                 Write-Info "正在克隆 pIES（引用：$RefVal，源：$RepoUrlVal）到 $InstallDirVal ..."
             }
-            & git clone --depth 1 --branch $RefVal $RepoUrlVal $InstallDirVal
-            if ($LASTEXITCODE -ne 0) {
-                Stop-WithError "git clone 失败，请检查网络连接或代理设置后重试。"
+            if (-not (Invoke-GitClone $RepoUrlVal $RefVal $InstallDirVal)) {
+                if ((-not $UserSetRepo) -and (-not [string]::IsNullOrWhiteSpace($FallbackRepoUrl)) -and ($FallbackRepoUrl -ne $RepoUrlVal)) {
+                    Write-Warn "主源码源（$RepoUrlVal）拉取失败，正在自动切换备用源（$FallbackRepoUrl）重试..."
+                    if (-not (Invoke-GitClone $FallbackRepoUrl $RefVal $InstallDirVal)) {
+                        if (Test-Path -LiteralPath $InstallDirVal) {
+                            Remove-Item -LiteralPath $InstallDirVal -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                        Stop-WithError "主源码源（$RepoUrlVal）与备用源（$FallbackRepoUrl）均克隆失败，请检查网络连接或手动指定 -RepoUrl 后重试。"
+                    }
+                    Write-Ok "已通过备用源码源完成下载：$FallbackRepoUrl"
+                } else {
+                    if (Test-Path -LiteralPath $InstallDirVal) {
+                        Remove-Item -LiteralPath $InstallDirVal -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                    Stop-WithError "git clone 失败（$RepoUrlVal），请检查网络连接或代理设置后重试。"
+                }
             }
         } else {
             Write-Warn "未检测到 git，将直接下载 ZIP 压缩包..."
-            $archiveUrl = "$($ArchiveVal.TrimEnd('/'))/$RefVal.zip"
-            $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("pies-install-" + (New-RandomHex 4))
-            $zipPath = Join-Path $tmpRoot "pies.zip"
-            $extractDir = Join-Path $tmpRoot "extracted"
-            New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
-            try {
-                Write-Info "正在下载 $archiveUrl ..."
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                Invoke-WebRequest -Uri $archiveUrl -OutFile $zipPath -UseBasicParsing
-                Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
-                $inner = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
-                if (-not $inner) {
-                    Stop-WithError "解压 pIES 安装包失败。"
-                }
-                New-Item -ItemType Directory -Force -Path $InstallDirVal | Out-Null
-                foreach ($child in Get-ChildItem -LiteralPath $inner.FullName -Force) {
-                    Copy-Item -LiteralPath $child.FullName -Destination $InstallDirVal -Recurse -Force
-                }
-            } finally {
-                if (Test-Path -LiteralPath $tmpRoot) {
-                    Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Invoke-ArchiveDownload $ArchiveVal $RefVal $InstallDirVal)) {
+                if ((-not $UserSetArchive) -and (-not [string]::IsNullOrWhiteSpace($FallbackArchiveBase)) -and ($FallbackArchiveBase -ne $ArchiveVal)) {
+                    Write-Warn "主压缩包源下载失败，正在自动切换备用源重试..."
+                    if (-not (Invoke-ArchiveDownload $FallbackArchiveBase $RefVal $InstallDirVal)) {
+                        if (Test-Path -LiteralPath $InstallDirVal) {
+                            Remove-Item -LiteralPath $InstallDirVal -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                        Stop-WithError "主压缩包源与备用源均下载失败，请检查网络连接后重试。"
+                    }
+                    Write-Ok "已通过备用源码压缩包完成下载。"
+                } else {
+                    if (Test-Path -LiteralPath $InstallDirVal) {
+                        Remove-Item -LiteralPath $InstallDirVal -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                    Stop-WithError "下载或解压 pIES 安装包失败，请检查网络连接后重试。"
                 }
             }
         }
@@ -350,6 +443,55 @@ function Invoke-PiesInstall {
     $ResolvedPipIndexUrl = if ($HasEnvPipUrl) { $env:PIES_PIP_INDEX_URL } elseif ($MirrorExplicit) { $ProfilePipIndexUrl } elseif ($envMap.Contains("PIES_PIP_INDEX_URL")) { $envMap["PIES_PIP_INDEX_URL"] } else { "" }
     $ResolvedNpmRegistry = if ($HasEnvNpmReg) { $env:PIES_NPM_REGISTRY } elseif ($MirrorExplicit) { $ProfileNpmRegistry } elseif ($envMap.Contains("PIES_NPM_REGISTRY")) { $envMap["PIES_NPM_REGISTRY"] } else { "" }
     $ResolvedDebianMirror = if ($HasEnvDebMirror) { $env:PIES_DEBIAN_MIRROR } elseif ($MirrorExplicit) { $ProfileDebianMirror } elseif ($envMap.Contains("PIES_DEBIAN_MIRROR")) { $envMap["PIES_DEBIAN_MIRROR"] } else { "" }
+
+    $MirrorFallbackApplied = $false
+    if (-not $HasEnvDockerReg) {
+        $orderedCandidates = if ($MirrorVal -eq "cn" -or -not [string]::IsNullOrWhiteSpace($ResolvedDockerRegistry)) {
+            @($ResolvedDockerRegistry, $CnDockerRegistryPrimary, $CnDockerRegistryBackup, "")
+        } else {
+            @("", $CnDockerRegistryPrimary, $CnDockerRegistryBackup)
+        }
+        $uniqueCandidates = New-Object System.Collections.Generic.List[string]
+        foreach ($cand in $orderedCandidates) {
+            if (-not $uniqueCandidates.Contains($cand)) {
+                $uniqueCandidates.Add($cand)
+            }
+        }
+        $selectedRegistry = $null
+        for ($i = 0; $i -lt $uniqueCandidates.Count; $i++) {
+            $cand = $uniqueCandidates[$i]
+            $label = if ([string]::IsNullOrWhiteSpace($cand)) { "Docker Hub 官方源" } else { $cand }
+            if ($i -eq 0) {
+                Write-Info "校验 Docker 基础镜像源连通性（$label）..."
+            } else {
+                Write-Warn "主 Docker 镜像源不可达，正在自动尝试备用源（$label）..."
+            }
+            if (Test-DockerRegistry $cand) {
+                $selectedRegistry = $cand
+                if ($i -gt 0) {
+                    $MirrorFallbackApplied = $true
+                    Write-Ok "已自动切换至可用 Docker 镜像源：$label"
+                }
+                break
+            }
+        }
+        if ($null -eq $selectedRegistry) {
+            Stop-WithError "所有内置 Docker 镜像源（官方源与国内镜像）均拉取失败。请检查网络或代理设置，也可通过环境变量 `$env:PIES_DOCKER_REGISTRY=`"你的镜像源/`" 指定可用镜像站后重试。"
+        }
+        $ResolvedDockerRegistry = $selectedRegistry
+        if ($MirrorFallbackApplied -and (-not [string]::IsNullOrWhiteSpace($ResolvedDockerRegistry)) -and ($MirrorVal -ne "cn")) {
+            Write-Warn "直连 Docker Hub 失败，已自动切换国内加速源（如仍需强制国际源，请检查代理或显式设置 `$env:PIES_DOCKER_REGISTRY=`"`"）。"
+            if ((-not $HasEnvPipUrl) -and [string]::IsNullOrWhiteSpace($ResolvedPipIndexUrl)) {
+                $ResolvedPipIndexUrl = $CnPipIndexUrl
+            }
+            if ((-not $HasEnvNpmReg) -and [string]::IsNullOrWhiteSpace($ResolvedNpmRegistry)) {
+                $ResolvedNpmRegistry = $CnNpmRegistry
+            }
+            if ((-not $HasEnvDebMirror) -and [string]::IsNullOrWhiteSpace($ResolvedDebianMirror)) {
+                $ResolvedDebianMirror = $CnDebianMirror
+            }
+        }
+    }
 
     $PostgresProbeImage = "${ResolvedDockerRegistry}postgres:16-alpine"
     $HostStageRoot = Resolve-DockerHostStageRoot $DataDir $PostgresProbeImage
@@ -412,16 +554,16 @@ function Invoke-PiesInstall {
     if (-not $envMap.Contains("PIES_DEFAULT_ADMIN_PASSWORD") -or [string]::IsNullOrWhiteSpace($envMap["PIES_DEFAULT_ADMIN_PASSWORD"])) {
         $envMap["PIES_DEFAULT_ADMIN_PASSWORD"] = if ($env:PIES_DEFAULT_ADMIN_PASSWORD) { $env:PIES_DEFAULT_ADMIN_PASSWORD } else { "pies-admin-initial" }
     }
-    if ($MirrorExplicit -or $HasEnvDockerReg -or -not $envMap.Contains("PIES_DOCKER_REGISTRY")) {
+    if ($MirrorExplicit -or $MirrorFallbackApplied -or $HasEnvDockerReg -or -not $envMap.Contains("PIES_DOCKER_REGISTRY")) {
         $envMap["PIES_DOCKER_REGISTRY"] = $ResolvedDockerRegistry
     }
-    if ($MirrorExplicit -or $HasEnvPipUrl -or -not $envMap.Contains("PIES_PIP_INDEX_URL")) {
+    if ($MirrorExplicit -or $MirrorFallbackApplied -or $HasEnvPipUrl -or -not $envMap.Contains("PIES_PIP_INDEX_URL")) {
         $envMap["PIES_PIP_INDEX_URL"] = $ResolvedPipIndexUrl
     }
-    if ($MirrorExplicit -or $HasEnvNpmReg -or -not $envMap.Contains("PIES_NPM_REGISTRY")) {
+    if ($MirrorExplicit -or $MirrorFallbackApplied -or $HasEnvNpmReg -or -not $envMap.Contains("PIES_NPM_REGISTRY")) {
         $envMap["PIES_NPM_REGISTRY"] = $ResolvedNpmRegistry
     }
-    if ($MirrorExplicit -or $HasEnvDebMirror -or -not $envMap.Contains("PIES_DEBIAN_MIRROR")) {
+    if ($MirrorExplicit -or $MirrorFallbackApplied -or $HasEnvDebMirror -or -not $envMap.Contains("PIES_DEBIAN_MIRROR")) {
         $envMap["PIES_DEBIAN_MIRROR"] = $ResolvedDebianMirror
     }
 
