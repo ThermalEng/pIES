@@ -10,5 +10,5 @@ description: Official isolated HiGHS 1.16.1 solver stage with HiPO IPM and on_de
 publisher: ies
 license: MPL-2.0
 compatibility:
-  pies: '>=1.7.0,<2.0.0'
+  pies: '>=1.7.0,<3.0.0'
 delisted: false

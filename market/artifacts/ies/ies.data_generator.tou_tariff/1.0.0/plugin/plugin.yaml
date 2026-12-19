@@ -9,7 +9,7 @@ name:
 description: Deterministic time-of-use energy price series generator producing standard ies.price-series CSV with optional annual escalation.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.10.0,<2.0.0'
+  pies: '>=1.10.0,<3.0.0'
 consumes:
 - ies.data-generator-input@1.0.0
 produces:

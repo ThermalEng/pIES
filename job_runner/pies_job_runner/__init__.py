@@ -25,6 +25,6 @@ Shared Stage Volume Contract (for ``backend`` and ``job_runner``):
           (default: ``/data/plugin_builds``) and calls ``POST /v1/plugins/build``.
 """
 
-from pies_job_runner.app import create_app
+from pies_job_runner.app import __version__, create_app
 
-__all__ = ["create_app"]
+__all__ = ["__version__", "create_app"]
