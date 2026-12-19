@@ -32,8 +32,6 @@ from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application import identity as identity_app
 from iesplan.application.ecosystem.bootstrap_suite import (
     KEY_OFFICIAL_SUITE_DOCS_SYNCED,
-    KEY_OFFICIAL_SUITE_INITIALIZED,
-    OFFICIAL_SUITE_WITH_DEVICES,
     bootstrap_official_suite,
 )
 from iesplan.config import settings as app_settings
@@ -182,9 +180,10 @@ def _minimal_plugin_files(*, svg_content: str | None = None) -> dict[str, str | 
     return files
 
 
-def test_official_suite_cold_start_and_detail_asset_endpoints(
-    engine: Engine, db: Session, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def initialized_suite(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, sessionmaker]:
     suite_dir = _resolve_suite_dir(tmp_path)
     monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
     suite_artifacts = json.loads((suite_dir / "manifest.json").read_text(encoding="utf-8"))["artifacts"]
@@ -224,7 +223,16 @@ def test_official_suite_cold_start_and_detail_asset_endpoints(
         plugin_source_root=tmp_path / "plugin_builds",
     )
     assert res["status"] == "initialized"
+    with sf() as db:
+        for item in suite_artifacts:
+            record = ecosystem_domain.get_artifact_by_stable_id(db, item["kind"], item["id"])
+            assert record.metadata_json["compatibility"]["pies"] == item["compatibility"]["pies"]
+    return suite_dir, sf
 
+
+def test_official_suite_cold_start_and_detail_asset_endpoints(
+    initialized_suite: tuple[Path, sessionmaker], db: Session, client: TestClient
+) -> None:
     eng_rec = identity_app.create_user(
         db, "eng_detail", "Test12345", role="engineer", force_password_change=False
     )
@@ -334,32 +342,52 @@ def test_malicious_svg_rejected_on_plugin_and_device_import(db: Session) -> None
             )
 
 
+def test_changed_compatibility_refreshes_same_device_revision(
+    initialized_suite: tuple[Path, sessionmaker], tmp_path: Path
+) -> None:
+    suite_dir, sf = initialized_suite
+    with sf() as db:
+        hp = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", "ies.device.heat_pump")
+        expected = hp.metadata_json["compatibility"]["pies"]
+        old = {**hp.metadata_json, "compatibility": {"pies": "<1.0.0"}}
+        ecosystem_domain.update_artifact(db, hp.id, metadata_json=old)
+        admin = identity_domain.get_user_by_username(db, "admin")
+        identity_app.set_app_setting(db, ecosystem_app.KEY_OFFICIAL_SUITE_SYNC_STATE, None, admin.id)
+        db.commit()
+
+    out = bootstrap_official_suite(
+        sf,
+        job_runner_client=_make_fake_job_runner(),
+        official_suite_dir=suite_dir,
+        stage_root=Path(app_settings.stage_root),
+        plugin_source_root=tmp_path / "plugin_builds",
+    )
+    assert out == {"status": "converged", "installed": [f"{hp.stable_id}@r{hp.version}"]}
+    with sf() as db:
+        updated = ecosystem_domain.get_artifact(db, hp.id)
+        assert updated.version == hp.version
+        assert updated.metadata_json["compatibility"]["pies"] == expected
+
+
 def test_non_disruptive_docs_sync_preserves_disabled_artifacts(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    initialized_suite: tuple[Path, sessionmaker], tmp_path: Path
 ) -> None:
     """When already initialized, one-time sync adds docs without rebuilding or re-enabling disabled items."""
-    suite_dir = _resolve_suite_dir(tmp_path)
-    monkeypatch.setattr(app_settings, "official_suite_dir", suite_dir)
-
-    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    suite_dir, sf = initialized_suite
     build_calls: list[str] = []
     with sf() as db:
-        identity_app.seed_builtin_admin(db)
         admin = identity_domain.get_user_by_username(db, "admin")
         assert admin is not None
         eng = identity_app.create_user(
             db, "eng_sync", "Test12345", role="engineer", force_password_change=False
         )
-        dev_yaml = read_official_device_yaml("ies.device.heat_pump").encode("utf-8")
-        hp_res = ecosystem_app.import_device_model_case(
-            db, admin, yaml_text=dev_yaml, revision=3, source_origin="offline_import"
-        )
-        # Simulate an older DB record without docs/media where admin disabled it
-        ecosystem_domain.update_artifact(
-            db, int(hp_res["id"]), install_status="disabled"
-        )
+        # Only the documentation is missing. Missing packages must now be installed.
+        hp = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", "ies.device.heat_pump")
+        metadata = dict(hp.metadata_json)
+        del metadata["docs"], metadata["media"]
+        ecosystem_domain.update_artifact(db, hp.id, install_status="disabled", metadata_json=metadata)
         identity_app.set_app_setting(
-            db, KEY_OFFICIAL_SUITE_INITIALIZED, OFFICIAL_SUITE_WITH_DEVICES, updated_by=admin.id
+            db, KEY_OFFICIAL_SUITE_DOCS_SYNCED, False, updated_by=admin.id
         )
         db.commit()
 

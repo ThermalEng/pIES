@@ -14,7 +14,6 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0",
     "psycopg[binary]>=3.2",
-    "alembic>=1.13",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
     "redis>=5.0",

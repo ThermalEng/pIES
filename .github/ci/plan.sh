@@ -20,6 +20,8 @@ selector=(docker run --rm --network none -v "$PWD:/repo:ro" -v "$work:/out" -w /
   --event "${EVENT_NAME:-push}" --pr-action "${PR_ACTION:-}" --full "${FULL_SUITE:-false}" >&2
 if ! $run; then cat "$work/plan"; exit; fi
 # Local serial replay. Never source a plan containing paths from the checkout.
+export TEST_OPS=false
+if grep -qx 'ops_run=true' "$work/plan"; then export TEST_OPS=true; fi
 while IFS='=' read -r field value <&3; do
   [[ -n "$value" ]] || continue
   read -r -a paths <<< "$value"

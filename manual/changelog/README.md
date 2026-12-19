@@ -15,6 +15,16 @@
 
 ## `1.12.0` — 评价器自声明指标目录、插件内建参考因子预设与计算配置实体/因子绑定（`ADR-0022` / `S1–S4`）
 
+### 2026-12-19 — `2.0.0` 发布准备阶段 1：单机一键一致性备份/恢复/升级/回滚工具、向前迁移护栏与官方套件启动期增量收敛（PR #163）
+
+- **什么时候完成**：2026-12-19，在 `1.12.0` 基线上完成 `2.0.0` 发布准备阶段 1 的核心工程收口。
+- **更新了什么**：
+  - **单机一致性运维工具（`scripts/pies-ops.sh` / `scripts/pies-ops.ps1`）**：新增 Linux/macOS（兼容 macOS 默认 Bash 3.2）与 Windows（PowerShell 5.1/7+，UTF-8 BOM + CRLF）零宿主机依赖四合一运维脚本，支持 `backup`、`verify`、`restore`、`upgrade`、`rollback` 及跨平台互通的 `ies.ops-backup@1.0.0` 归档格式（PostgreSQL 单事务清库+还原、`/data/objects` 容器内打包与原子替换、宿主机 `.env` / `--deploy-config` 配置保留、升级切换期间全程停写以及应用+已就绪插件镜像 `pies-rollback-*` 保留回切）。
+  - **数据库向前升级护栏与依赖清理**：从 `backend/pyproject.toml` 移除未使用的 `alembic` 依赖；在 `iesplan.migrations` 公开门面新增 `FutureMigrationError`（防旧代码误连高版本库）、`UnsupportedUpgradePathError`（退役基线护栏）、`RETIRED_MIGRATION_VERSIONS` / `REQUIRED_PREREQUISITE_VERSIONS` 及 `migration_status()`。
+  - **官方套件增量收敛与管理健康观测**：在 `official-suite/manifest.json` 注入声明的 `compatibility.pies` 元数据（零内部摘要）；升级 `bootstrap_official_suite()` 按版本/修订与兼容声明增量安装新增官方项或刷新变动的活跃 `offline_import` 制品（绝不复活管理员已禁用的制品，并逐用户保留既有启用状态）；在 `GET /api/admin/health` 暴露 `migrations` 与 `official_suite`（含 `disabled_official_ids` 与 `incompatible_artifacts`）。
+- **解决了什么问题**：补齐 `2.0.0` 发布前单机部署一致性备份、恢复与秒级回滚工具链，消除旧代码误连新库或既有实例升级后官方内置套件滞后、回滚后插件镜像缺失等运维隐患。
+- **版本进展到哪里**：仓库产品版本维持 `1.12.0`；`2.0.0` 阶段 1 基础设施就绪，下一步进入阶段 2（公开契约冻结、兼容迁移政策与 `<2.0.0` 兼容上限解锁）。
+
 ### 2026-12-18 — 通用 Schema 驱动评价器指标/预设/绑定全栈交付、双语自描述报告与 `0.x` 遗留清理（`S1–S4`）
 
 - **什么时候完成**：2026-12-18，按 `ADR-0022` 分四个切片（`S1` 宪法 `1.29.0` 与单源契约 PR #158 → `S2` 后端 `parameter_bindings` 校验、删除保护、克隆/项目包闭包与阶段输入物化 PR #159 → `S3` 官方碳评价器 `1.1.0`、`pIES-Market` 索引/站点/网关、MCP 与通用性审计 PR #160 → `S4` 前端纯 Schema 驱动配置工作台、扩展中心指标/预设展示、双语结果与 `0.x` 死卡片清理及双语文档与升版 `1.12.0`）完成交付。

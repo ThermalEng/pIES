@@ -23,6 +23,9 @@ from iesplan import __version__
 from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
+from iesplan.application.ecosystem import official_suite_status as _official_suite_status
+from iesplan.config import settings as app_settings
+from iesplan.migrations import migration_status as _migration_status
 from iesplan.storage import storage_stats as _storage_stats
 
 #: 任务状态全集(models.calc.TASK_STATUSES, ck_tasks_status 约束保证无域外值;
@@ -89,7 +92,7 @@ def storage_stats(db: Session) -> dict[str, Any]:
 
 
 def health_view(db: Session) -> dict[str, Any]:
-    """运维健康视图：进程、数据库、队列与存储元数据。"""
+    """运维健康视图：进程、数据库、迁移、官方套件、队列与存储元数据。"""
     db_ok = check_db(db)
     task_counts = tasks_by_status(db)
     project_counts = projects_by_status(db)
@@ -102,6 +105,28 @@ def health_view(db: Session) -> dict[str, Any]:
         "ok": stats["healthy"],
     }
     queue_view = queue_status()
+    migrations_view = (
+        _migration_status(db.connection())
+        if db_ok
+        else {
+            "latest_version": None,
+            "applied_count": 0,
+            "applied_versions": [],
+            "pending_versions": [],
+            "unknown_versions": [],
+        }
+    )
+    suite_view = (
+        _official_suite_status(db, app_settings.official_suite_dir)
+        if db_ok
+        else {
+            "in_sync": False,
+            "synced_pies_version": None,
+            "last_synced_at": None,
+            "disabled_official_ids": [],
+            "incompatible_artifacts": [],
+        }
+    )
     healthy = db_ok and storage["ok"]
     return {
         "status": "ok" if healthy else "degraded",
@@ -115,6 +140,8 @@ def health_view(db: Session) -> dict[str, Any]:
             "projects_by_status": {str(k): int(v) for k, v in project_counts.items()},
             "users": int(users_count),
         },
+        "migrations": migrations_view,
+        "official_suite": suite_view,
         "queue": queue_view,
         "storage": storage,
     }

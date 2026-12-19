@@ -1048,6 +1048,7 @@ def upload_plugin_zip_case(
     wait_for_build: bool = True,
     expected_identity: tuple[str, str, str] | None = None,
     allow_replace_build_failed: bool = False,
+    allow_refresh_same_version: bool = False,
 ) -> dict[str, Any]:
     """上传算法插件 ZIP 或文件树：归档/清单校验、正交审批拦截、受控构建与断网自检。"""
     if source_origin not in SOURCE_ORIGINS:
@@ -1091,15 +1092,23 @@ def upload_plugin_zip_case(
     existing = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
     if existing is not None:
         try:
+            can_refresh_same = (
+                allow_refresh_same_version
+                and source_origin == "offline_import"
+                and existing.source_origin == "offline_import"
+                and existing.install_status != "disabled"
+            )
             if existing.version == version and not (
-                allow_replace_build_failed and existing.install_status == "build_failed"
+                (allow_replace_build_failed and existing.install_status == "build_failed")
+                or can_refresh_same
             ):
                 raise EcosystemConflictError(
                     "同稳定标识与精确版本的算法插件已存在，禁止静默覆盖",
                     params={"kind": kind, "stable_id": stable_id, "version": version},
                 )
 
-            # 不同版本覆盖升级：先落库提交替换再 best-effort 清理旧镜像
+            # 不同版本覆盖升级或官方套件受控同版本刷新：先落库提交替换再 best-effort 清理旧镜像
+            same_version_refresh = existing.version == version and can_refresh_same
             prev_version = existing.version
             prev_image_ref = existing.image_ref
             stored_obj = put_object(
@@ -1143,7 +1152,7 @@ def upload_plugin_zip_case(
             audit_domain.audit(
                 db,
                 user.id,
-                "ecosystem.plugin_upgraded",
+                "ecosystem.plugin_refreshed" if same_version_refresh else "ecosystem.plugin_upgraded",
                 "local_artifact",
                 artifact.id,
                 actor_type="admin" if admin_flag else "user",

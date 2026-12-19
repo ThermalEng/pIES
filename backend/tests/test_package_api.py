@@ -50,6 +50,7 @@ from iesplan.dataset.persistence import Dataset, DatasetFile, DatasetVersion  # 
 from iesplan.db import Base  # noqa: E402
 from iesplan.identity.persistence import User  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
+from iesplan.migrations import MIGRATIONS  # noqa: E402
 from iesplan.package.persistence import ImportProposal
 from iesplan.project.persistence import Project  # noqa: E402
 from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
@@ -635,6 +636,20 @@ def test_admin_health_storage_and_audit(client: TestClient, db: Session) -> None
     assert body["status"] == "ok"
     assert body["liveness"]["ok"] is True
     assert body["readiness"]["db"] is True
+    assert body["migrations"] == {
+        "latest_version": None,
+        "applied_count": 0,
+        "applied_versions": [],
+        "pending_versions": [version for version, _ in MIGRATIONS],
+        "unknown_versions": [],
+    }
+    assert body["official_suite"] == {
+        "in_sync": False,
+        "synced_pies_version": None,
+        "last_synced_at": None,
+        "disabled_official_ids": [],
+        "incompatible_artifacts": [],
+    }
     assert "queue" in body and "storage" in body and "metrics" in body
 
     resp = client.get("/api/admin/storage", headers=_h(client, admin))
