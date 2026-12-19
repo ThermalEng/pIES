@@ -208,7 +208,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 - **Try Ready-Made Offline Examples**: Download and click **Import project package** in **Project Workspace**:
   - [Campus PV and Gas Heating (`campus-pv-gas.zip`)](frontend/public/examples/campus-pv-gas.zip)
   - [Campus Heat Pump (`campus-heat-pump.zip`)](frontend/public/examples/campus-heat-pump.zip)
-- **Daily Stop / Start & Consistent Ops** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for single-node consistent backup, verification, upgrade, and rollback, use `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 -Help`).
+- **Daily Stop / Start & Consistent Ops** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for single-node consistent backup, verification, upgrade, and rollback, use `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`).
 
 > [!CAUTION]
 > **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md).

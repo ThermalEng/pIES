@@ -7,7 +7,7 @@ This page records only implemented and accepted changes in reverse chronological
 | Scope | Current Status |
 |---|---|
 | Repository product version (`backend/pyproject.toml`) | `2.0.0` |
-| Latest released version | `2.0.0` (2026-12-19 first general public release: public contracts frozen at the `1.0.0` stable baseline, single-node consistent ops CLI, 5 monorepo subpackages unified at `2.0.0`, 28 `<3.0.0` official artifacts synced to `pIES-Market` and submission gateway) |
+| Latest released version | `1.3.0` (2026-12-02 release; `2.0.0` monorepo, ecosystem dual-publish, starter packages, and installer prep are ready pending `v2.0.0` tagging, Release publication, and default-ref cold-install verification) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`), evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (`1.12.0` / `ADR-0022`), and single-node consistent ops tooling, public contract freeze & formal compatibility policy (`2.0.0` / `ADR-0023`) delivered |
 | Next development target | See [Roadmap](roadmap.md) |
 | Limited pilot baseline | `1.12.0` (supports smooth upgrade to `2.0.0` via startup migrations and official-suite convergence) |
@@ -15,14 +15,14 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
-### 2026-12-19 — `2.0.0` Stages 3–4 Finalization: Ecosystem Cutover, Starter Packages, CN Mirror Build Fix & General Release
+### 2026-12-19 — `2.0.0` Release Prep Closeout: Ecosystem Cutover, Starter Packages & CN Mirror Build Fix
 
-- **When completed**: 2026-12-19, completing Stage 3 multi-repo ecosystem alignment and Stage 4 release finalization for `v2.0.0`.
+- **When completed**: 2026-12-19, completing Stage 3 multi-repo ecosystem alignment and pre-tag starter-package/installer hardening for `v2.0.0`.
 - **What changed**:
   - **Public Market & Submission Gateway `2.0.0` live**: Backported `pIES-Market` header website/GitHub navigation (PR #165); cut over `ThermalEng/pIES-Market` to `2.0.0` contracts and dual-published all 28 official artifacts to GitHub Pages and `https://market.pies.maopao.fun/`; deployed Cloud Run `pies-market-gateway` `2.0.0`, enabled EdgeOne per-IP rate limiting on `/v1/otp/request`, and completed a live domestic-email (`126.com`) submission and webhook verification loop.
-  - **Starter packages & installer release hardening**: Re-exported `campus-pv-gas.zip` and `campus-heat-pump.zip` with complete device `category` metadata (`exporter: pies`, `2.0.0`) so `v1.12.0` evaluator `project_reference` filters work out of the box; fixed `backend/Dockerfile` so `DEBIAN_MIRROR` (`PIES_MIRROR=cn`) does not exit non-zero on Debian 13 when `/etc/apt/sources.list` is absent; aligned default ref in `scripts/install.sh` and `scripts/install.ps1` to `v2.0.0` (retaining `--branch` / `--tag` overrides) with `pies-ops` hints; finalized bilingual `README`, Changelog, and Roadmap.
-- **What problem it solved**: Closes the final ecosystem, starter-package usability, and China-mirror build reliability gaps prior to public `v2.0.0` tagging.
-- **Release status**: Official **`v2.0.0`** general release ready (GitHub tag/release, Gitee tag mirror sync, website, and live demo aligned).
+  - **Starter packages & installer release hardening**: Re-exported `campus-pv-gas.zip` and `campus-heat-pump.zip` with complete device `category` metadata (`exporter: pies`, `2.0.0`) so `v1.12.0` evaluator `project_reference` filters work out of the box; fixed `backend/Dockerfile` so `DEBIAN_MIRROR` (`PIES_MIRROR=cn`) does not exit non-zero on Debian 13 when `/etc/apt/sources.list` is absent; set the default ref in `scripts/install.sh` and `scripts/install.ps1` to the target `v2.0.0` release tag (retaining `--branch` / `--tag` overrides) with `pies-ops` hints; aligned bilingual `README` and Changelog.
+- **What problem it solved**: Closes the final ecosystem, starter-package usability, and China-mirror build reliability gaps ahead of cutting `v2.0.0`.
+- **Release status**: Repository version is `2.0.0` and ready to tag; remaining steps are cutting `v2.0.0` on GitHub/Gitee, publishing the GitHub Release, and verifying default-ref cold install once `refs/tags/v2.0.0` is live.
 
 ### 2026-12-19 — `2.0.0` Stage 2: ADR-0023 Contract Freeze & Compatibility Policy, `<3.0.0` Unlock & 5-Package `2.0.0` Alignment
 
