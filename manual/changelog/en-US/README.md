@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `1.12.0` — Evaluator Self-Declared Indicators, Reference Factor Presets & Calculation-Config Entity/Factor Bindings (`ADR-0022` / `S1–S4`)
 
+### 2026-12-19 — `2.0.0` Stage 1 Readiness: Single-Node Backup/Restore/Upgrade/Rollback CLI, Forward Migration Guards & Official Suite Convergence (PR #163)
+
+- **When completed**: 2026-12-19, delivering Stage 1 operational readiness prerequisites toward `2.0.0` on top of the `1.12.0` baseline.
+- **What changed**:
+  - **Single-node consistent ops CLI (`scripts/pies-ops.sh` / `scripts/pies-ops.ps1`)**: Added zero-host-dependency Linux/macOS (Bash 3.2-compatible) and Windows (PowerShell 5.1/7+, UTF-8 BOM + CRLF) scripts covering `backup`, `verify`, `restore`, `upgrade`, and `rollback` with interchangeable `ies.ops-backup@1.0.0` archives (single-transaction PostgreSQL drop+restore, atomic `/data/objects` swap inside container mount, host `.env` / `--deploy-config` support, paused writes across upgrade cutover, and `pies-rollback-*` preservation for both app and ready plugin images).
+  - **Forward migration guards & dependency cleanup**: Removed unused `alembic` from `backend/pyproject.toml`; exported `FutureMigrationError`, `UnsupportedUpgradePathError`, `RETIRED_MIGRATION_VERSIONS`, `REQUIRED_PREREQUISITE_VERSIONS`, and `migration_status()` from `iesplan.migrations`.
+  - **Incremental official-suite convergence & admin health observability**: Added declared `compatibility.pies` metadata to `official-suite/manifest.json` (zero internal digests); upgraded `bootstrap_official_suite()` to install newly added official suite items and refresh changed active `offline_import` artifacts without resurrecting admin-disabled entries or overriding per-user enablement preferences; exposed `migrations` and `official_suite` (including `disabled_official_ids` and `incompatible_artifacts`) on `GET /api/admin/health`.
+- **What problem it solved**: Closes the single-node backup/restore/rollback requirement before `2.0.0`, prevents downgraded code from corrupting newer databases, and keeps official suite artifacts converged across upgrades and rollbacks.
+- **Release status**: Product version remains `1.12.0`; Stage 1 operational prerequisites complete, next moving to Stage 2 (public contract freeze, formal compatibility/migration policy, and `<2.0.0` unlock).
+
 ### 2026-12-18 — Universal Schema-Driven Evaluator Indicators, Presets, Bindings, Bilingual Reports & `0.x` Cleanup (`S1–S4`)
 
 - **When completed**: 2026-12-18, delivered in four slices per `ADR-0022` (`S1` Constitution `1.29.0` & single-source schemas PR #158 → `S2` backend `parameter_bindings` validation, delete guard, clone/package closure & stage input materialization PR #159 → `S3` official carbon evaluators `1.1.0`, `pIES-Market` index/site/gateway, MCP & cross-domain generality audit PR #160 → `S4` pure schema-driven frontend workbench, Extension Center displays, bilingual results, `0.x` dead-card cleanup, bilingual manuals & `1.12.0` release bump).

@@ -121,20 +121,12 @@ def bigint_pk() -> MappedColumn:
     """
     return mapped_column(IdentityBigInt(), sa.Identity(always=True), primary_key=True)
 
-#: PostgreSQL 初始化阶段事务级咨询锁 ID（固定 64 位整数，防多进程冷启动建表/迁移竞态）。
-_PIES_DB_INIT_LOCK_ID = 706965730200001
-
-
 def init_db() -> None:
-    """幂等初始化数据库: 建表 + 版本化迁移（PostgreSQL 使用事务级咨询锁串行化）。"""
+    """幂等初始化数据库: 建表 + 版本化迁移。"""
     if engine.dialect.name != "postgresql":
         Base.metadata.create_all(bind=engine)
         return
     with engine.begin() as conn:
-        conn.execute(
-            sa.text("SELECT pg_advisory_xact_lock(:lock_id)"),
-            {"lock_id": _PIES_DB_INIT_LOCK_ID},
-        )
         Base.metadata.create_all(bind=conn)
         from iesplan.migrations.runner import apply_migrations
 

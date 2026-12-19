@@ -25,7 +25,7 @@ from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.application.ecosystem import official_suite_status as _official_suite_status
 from iesplan.config import settings as app_settings
-from iesplan.migrations.runner import migration_status as _migration_status
+from iesplan.migrations import migration_status as _migration_status
 from iesplan.storage import storage_stats as _storage_stats
 
 #: 任务状态全集(models.calc.TASK_STATUSES, ck_tasks_status 约束保证无域外值;
