@@ -1124,6 +1124,40 @@ def test_retired_and_internal_task_types_rejected_at_http(
     assert status == 422
 
 
+def test_submit_checks_only_selected_plugins_after_upgrade(client, db):
+    from iesplan import ecosystem
+    from iesplan.application.ecosystem import official_suite_status
+
+    owner = make_user(db, "owner_compat")
+    pid = prepare_compute_project(client, db, owner)
+    rev = save_calculation_config(client, pid, owner)
+    solver = ecosystem.get_artifact_by_stable_id(db, "solver", "ies.solver.highs")
+    unused = ecosystem.get_artifact_by_stable_id(db, "evaluator", "ies.evaluator.finance")
+    legacy = ">=1.10.0,<2.0.0"
+    for artifact in (solver, unused):
+        ecosystem.update_artifact(
+            db, artifact.id, source_origin="local_upload",
+            metadata_json={**artifact.metadata_json, "compatibility": {"pies": legacy}},
+        )
+    db.commit()
+    warnings = official_suite_status(db, None)["incompatible_artifacts"]
+    assert {item["id"] for item in warnings} == {solver.stable_id, unused.stable_id}
+
+    config = {"config_revision": rev}
+    status, body = submit_task(client, pid, owner, config=config)
+    assert status == 400 and body["error"]["code"] == "ECO-COMPAT-001", body
+    assert body["error"]["params"]["required"] == legacy
+    assert body["error"]["params"]["actual"] == "2.0.0"
+    assert not tasks_domain.list_task_ids(db, pid)
+    assert not any(queue.queue_status()["queues"].values())
+
+    # The unused evaluator remains incompatible after the selected solver is updated.
+    ecosystem.update_artifact(db, solver.id, metadata_json=solver.metadata_json)
+    db.commit()
+    status, body = submit_task(client, pid, owner, config=config)
+    assert status == 201 and body["task"]["status"] == "queued", body
+
+
 def test_unbuilt_generator_blocks_submit(client, db):
     from iesplan.application.datasets.lifecycle import create_dataset
     owner = make_user(db, "owner_dag")

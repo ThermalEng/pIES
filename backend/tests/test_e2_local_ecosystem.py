@@ -159,7 +159,7 @@ def _build_plugin_zip_bytes(
     tests: list[dict[str, str]] | None = None,
     extra_files: dict[str, bytes] | None = None,
     dir_mode_outputs: dict[str, bytes] | None = None,
-    compat_pies: str = ">=1.3.0,<2.0.0",
+    compat_pies: str = ">=1.3.0,<3.0.0",
     capabilities: list[str] | None = None,
     modes: list[str] | None = None,
     precisions: list[str] | None = None,
@@ -1173,7 +1173,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "kind: algorithm\n"
                 "name:\n  en_us: Bad Nested\n"
                 "description: Missing nested additionalProperties\n"
-                "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
+                "compatibility:\n  pies: '>=1.3.0,<3.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
                 "modes:\n  - planning\n"
@@ -1289,7 +1289,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
                 "name:\n  en_us: Packed Plugin\n"
                 "description: Packed by pies_market\n"
                 "license: MPL-2.0\n"
-                "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
+                "compatibility:\n  pies: '>=1.3.0,<3.0.0'\n"
                 "consumes:\n  - ies.stage-input@1.0.0\n"
                 "produces:\n  - ies.engineering-solution@1.0.0\n"
                 "modes:\n  - planning\n"

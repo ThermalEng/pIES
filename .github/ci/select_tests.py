@@ -216,6 +216,11 @@ BASIC_SPECS = (
 )
 HELP_BROWSER = "admin-help-lang.spec.ts"
 HELP_LOGIC = "help_markdown.test.mjs"
+RELEASE_METADATA = {
+    "backend/pyproject.toml", "job_runner/pyproject.toml", "market_gateway/pyproject.toml",
+    "market/pyproject.toml", "frontend/package.json",
+}
+RELEASE_TEST = "tests/official_suite/test_e5b_reference_artifacts.py"
 
 def inventory() -> tuple[set[str], set[str], set[str]]:
     return ({p.name for p in BACKEND_DIR.glob("test_*.py")},
@@ -402,6 +407,19 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     for path in changed:
         if path == "__FULL__":
             continue
+        if path in RELEASE_METADATA:
+            plugin_files.add(RELEASE_TEST)
+        if path == "backend/pyproject.toml":
+            backend.update(("test_mcp_s3.py", "test_market_compat_boundary.py"))
+            browser.update(("mcp-settings.spec.ts", "mcp-live-closures.spec.ts"))
+            frontend.add(HELP_LOGIC)
+        if path in ("backend/iesplan/application/ecosystem/compat.py",
+                    "backend/iesplan/application/ecosystem/integration.py"):
+            backend.update(("test_market_compat_boundary.py", "test_tasks_api.py", "test_dataset_api.py"))
+        if path.startswith("manual/SUMMARY") or path.endswith("/compatibility-and-migration.md"):
+            backend.add("test_mcp_s1.py")
+            browser.add(HELP_BROWSER)
+            frontend.add(HELP_LOGIC)
         if path in ("scripts/pies-ops.sh", "scripts/pies-ops.ps1", ".github/ci/test-ops.sh",
                     ".github/ci/ops_probe.py"):
             ops = startup = True
@@ -433,7 +451,8 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         elif path == ".github/ci/test-plugins.sh":
             plugins_run = True
         elif path == ".github/ci/test-backend.sh":
-            backend.update((SMOKE_BACKEND, "test_task_retry_pg.py"))
+            backend.update((SMOKE_BACKEND, "test_task_retry_pg.py", "test_device_prototypes.py",
+                            "test_ecosystem_detail.py"))
         elif path == ".github/ci/test-browser.sh":
             browser.update(("queued-task-cancel.spec.ts", "finance-entry-port.spec.ts", EXTERNAL_DEVICE))
         elif path == ".github/ci/test-frontend-logic.sh":
@@ -920,6 +939,13 @@ def self_test() -> None:
     check("frontend/src/api/hourlyPages.ts", "hourly_pages.test.mjs", "hourly-r3.spec.ts")
     check("frontend/src/application/exportTaskReport.ts", "export_no_implicit_assessment.test.mjs")
     check("frontend/scripts/generate-help.mjs", HELP_BROWSER, HELP_LOGIC)
+    for path in RELEASE_METADATA:
+        assert RELEASE_TEST in pick([path])["plugins_tests"].split(), path
+    check("backend/pyproject.toml", "test_mcp_s3.py", "mcp-settings.spec.ts", HELP_LOGIC)
+    check("backend/iesplan/application/ecosystem/compat.py",
+          "test_market_compat_boundary.py", "test_tasks_api.py", "test_dataset_api.py")
+    for path in ("manual/SUMMARY.en-US.md", "manual/developer-guide/zh-CN/compatibility-and-migration.md"):
+        check(path, "test_mcp_s1.py", HELP_BROWSER, HELP_LOGIC)
     check("frontend/src/pages/DataPage.tsx", "data-config-tasks.spec.ts", "device-data-upload.spec.ts")
     check("frontend/src/features/finance/api.ts", "economic-bindings-issue03.spec.ts")
     check("backend/iesplan/api/mcp.py", "test_mcp_s3.py", "mcp-live-closures.spec.ts")
