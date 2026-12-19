@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import ecosystem as ecosystem_domain
+from iesplan.application.ecosystem.compat import check_artifact_pies_compatibility
 from iesplan.computation.config import (
     AlgorithmDescriptor,
     AlgorithmRegistry,
@@ -283,6 +284,7 @@ def verify_submission_ecosystem_artifacts(
                     "install_status": rec.install_status if rec is not None else "not_installed",
                 },
             )
+        check_artifact_pies_compatibility(rec)
 
     return {}, {}
 
