@@ -146,7 +146,7 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 - **Customize Every Component**: Without modifying core source code or depending on any private SDK, users can build and share extensions against open file contracts:
   - **Custom Device Models** (`.device.yaml` / `.device.zip`): Define parameters, ports, physical equations, and default CAPEX/O&M;
   - **Custom Regional Finance & Tax Rules** (`FinanceProfile` / `FinanceOverrides`): Adapt VAT, surtaxes, depreciation, and local subsidies for any province or country;
-  - **Custom Data Generators, Evaluators & Solvers** (`.algorithm.zip`): Plug in custom load/weather forecasters, carbon/reliability evaluators, or your preferred optimization solver.
+  - **Custom Data Generators, Evaluators & Solvers** (`.algorithm.zip`): Plug in custom load/weather forecasters, carbon/reliability evaluators, or your preferred optimization solver. In **Calc Config**, engineers can preview declared evaluator indicators before running, apply Copy-on-Pick parameter/factor presets, bind canvas devices/ports and constant or time-series factor columns, and review bilingual evaluation reports in both the UI and Excel exports.
 
 <p align="center">
   <img src="frontend/src/assets/brand/showcase-ecosystem.png" alt="Extensions page showing built-in device models and algorithm plugins" width="88%" />
@@ -208,7 +208,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 - **Try Ready-Made Offline Examples**: Download and click **Import project package** in **Project Workspace**:
   - [Campus PV and Gas Heating (`campus-pv-gas.zip`)](frontend/public/examples/campus-pv-gas.zip)
   - [Campus Heat Pump (`campus-heat-pump.zip`)](frontend/public/examples/campus-heat-pump.zip)
-- **Daily Stop / Start** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume.
+- **Daily Stop / Start & Consistent Ops** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for single-node consistent backup, verification, upgrade, and rollback, use `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`).
 
 > [!CAUTION]
 > **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md).
@@ -235,7 +235,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">Developer &amp; Extension Guide</a></strong> (<a href="manual/developer-guide/en-US/README.md">English</a> | <a href="manual/developer-guide/zh-CN/README.md">中文</a>)</td>
-      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>, and <a href="docs/README.md">Archive Index</a>.</td>
+      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>, and <a href="docs/README.md">Archive Index</a>.</td>
     </tr>
   </tbody>
 </table>

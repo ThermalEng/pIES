@@ -146,7 +146,7 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 - **全环节自由自定义**：无需改动主程序源码，也不依赖任何私有 SDK，使用者可以按公开契约自由扩展并分享：
   - **自定义设备模型**（`.device.yaml` / `.device.zip`）：声明物理参数、端口、数学方程与默认造价运维；
   - **自定义地区财会与税制数据**（`FinanceProfile` / `FinanceOverrides`）：适配不同省市、园区或海外地区的税率、折旧与补贴规则；
-  - **自定义数据序列生成器、评价器与求解器**（`.algorithm.zip`）：接入自有负荷/气象预测模型、碳排/可靠性评价器，乃至替换为商业或自研优化求解器。
+  - **自定义数据序列生成器、评价器与求解器**（`.algorithm.zip`）：接入自有负荷/气象预测模型、碳排/可靠性评价器，乃至替换为商业或自研优化求解器。在「计算配置」支持选中前预览评价器声明输出指标、一键应用 Copy-on-Pick 参数与参考因子预设、下拉绑定画布设备/端口及常数或动态分时数据集列，并在结果页自动渲染中英文双语评价报告与同源 Excel 工作表。
 
 <p align="center">
   <img src="frontend/src/assets/brand/showcase-ecosystem.png" alt="扩展中心：内置设备模型与算法插件一览" width="88%" />
@@ -208,7 +208,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 - **1 分钟体验示例项目**：下载离线示范包，在「项目工作台」点击 **「导入项目包」** 即可运行：
   - [园区光伏与燃气供热（`campus-pv-gas.zip`）](frontend/public/examples/campus-pv-gas.zip)
   - [园区热泵供热（`campus-heat-pump.zip`）](frontend/public/examples/campus-heat-pump.zip)
-- **日常启停（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`。
+- **日常启停与备份回滚（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；单机一致性备份、校验、升级与回滚可使用官方运维脚本 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
 
 > [!CAUTION]
 > **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
@@ -235,7 +235,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">开发者指南与扩展规范</a></strong>（<a href="manual/developer-guide/zh-CN/README.md">中文</a> | <a href="manual/developer-guide/en-US/README.md">English</a>）</td>
-      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>、<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>与<a href="docs/README.md">归档索引</a>。</td>
+      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>、<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>与<a href="docs/README.md">归档索引</a>。</td>
     </tr>
   </tbody>
 </table>

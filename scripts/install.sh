@@ -47,8 +47,8 @@ pIES 一键安装脚本（Linux / macOS）
   --mirror <cn|global>  指定下载与构建镜像配置（cn=中国大陆加速源；global=国际官方源，默认 global）
   --dir <路径>          指定安装目录（默认 ./pIES；若已在项目目录内则直接使用当前目录）
   --port <端口>         指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
-  --branch <分支>       指定代码分支（默认 master）
-  --tag <标签>          指定正式发布版本标签（如 v2.0.0；优先于 --branch）
+  --branch <分支>       指定代码分支（如 master；指定后覆盖默认正式标签 v2.0.0）
+  --tag <标签>          指定正式发布版本标签（默认 v2.0.0；优先于 --branch）
   --repo <URL>          指定 Git 仓库地址
   --no-wait             拉起容器后立即返回，不等待首次初始化就绪
   -h, --help            显示本帮助
@@ -113,8 +113,8 @@ elif [[ -n "$ENV_BRANCH" ]]; then
   REF="$ENV_BRANCH"
   REF_KIND="branch"
 else
-  REF="master"
-  REF_KIND="branch"
+  REF="v2.0.0"
+  REF_KIND="tag"
 fi
 
 CN_DOCKER_REGISTRY_PRIMARY="docker.m.daocloud.io/library/"
@@ -698,5 +698,6 @@ echo "    停止服务：   docker compose down"
 echo "    再次启动：   docker compose up -d"
 echo "    查看状态：   docker compose ps"
 echo "    查看日志：   docker compose logs -f backend"
+echo "    备份/回滚：  bash scripts/pies-ops.sh --help"
 echo "=========================================="
 echo ""

@@ -267,8 +267,8 @@ function Invoke-PiesInstall {
         $RefVal = $env:PIES_BRANCH.Trim()
         $RefKind = "branch"
     } else {
-        $RefVal = "master"
-        $RefKind = "branch"
+        $RefVal = "v2.0.0"
+        $RefKind = "tag"
     }
 
     $CnDockerRegistryPrimary = "docker.m.daocloud.io/library/"
@@ -673,6 +673,7 @@ function Invoke-PiesInstall {
     Write-Host "    再次启动：   docker compose up -d"
     Write-Host "    查看状态：   docker compose ps"
     Write-Host "    查看日志：   docker compose logs -f backend"
+    Write-Host "    备份/回滚：  powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help"
     Write-Host "==========================================" -ForegroundColor Green
     Write-Host ""
 

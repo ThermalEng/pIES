@@ -40,5 +40,5 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
 
 ## `2.0.0` 发布收尾与 `2.x` 演进
 
-- 完成 `pIES-Market` 与投稿网关 `2.0.0` 生态联动、示范项目包复验、无代理冷安装交付验收与正式 `v2.0.0` Tag 发布；
-- 后续 `2.x` 按[兼容与迁移政策](../developer-guide/zh-CN/compatibility-and-migration.md)以向后兼容方式持续扩展。
+- 待发布收尾项：在 GitHub / Gitee 正式推送 `v2.0.0` Tag、发布 GitHub Release，并在标签可下载后完成无参数冷安装最终复验；
+- 后续 `2.x` 按[兼容与迁移政策](../developer-guide/zh-CN/compatibility-and-migration.md)以向后兼容方式持续扩展设备生态、行业评价插件与工程建模能力。

@@ -42,7 +42,7 @@ WORKDIR /app
 RUN if [ -n "$DEBIAN_MIRROR" ]; then \
       DEBIAN_MIRROR_TRIMMED="${DEBIAN_MIRROR%/}"; \
       for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list; do \
-        [ -f "$f" ] && sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR_TRIMMED}|g; s|https://deb.debian.org|${DEBIAN_MIRROR_TRIMMED}|g" "$f"; \
+        if [ -f "$f" ]; then sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR_TRIMMED}|g; s|https://deb.debian.org|${DEBIAN_MIRROR_TRIMMED}|g" "$f"; fi; \
       done; \
     fi \
     && apt-get update && apt-get install -y --no-install-recommends \
