@@ -30,7 +30,8 @@
    - 算法插件包、五类环节输入输出及容器执行契约见[算法插件包](formats/algorithm-plugin-package.md)；
    - 临时计算容器编排、`job_runner` 固定业务接口与线程/恢复边界见[部署与运行](deployment.md)与[Worker](modules/worker.md)；
    - 模型库、插件安装与开放市场双模式边界见[模型与算法](customization-center.md)；
-   - 同进程 MCP 协议适配、专用受限凭证、文件载荷交接与官方 Skill 职责边界见[MCP 协同适配](mcp.md)。
+   - 同进程 MCP 协议适配、专用受限凭证、文件载荷交接与官方 Skill 职责边界见[MCP 协同适配](mcp.md)；
+   - 产品语义化版本、`1.0.0` 公开契约冻结基线、数据库向前迁移/退役窗口与第三方制品兼容边界见[公开契约兼容与数据迁移政策](compatibility-and-migration.md)。
 4. 规范变更时先更新权威正文，再核对引用处的链接和描述是否一致。
 
 ## 归档机制

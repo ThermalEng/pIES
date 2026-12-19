@@ -9,7 +9,7 @@ name:
 description: Deterministic single-column data generator resampling an upstream 15min/30min/1h series to the project baseline resolution using explicit physical upsampling (step_hold/linear/split_equal) or downsampling (mean/sum/max/min) methods.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.10.0,<2.0.0'
+  pies: '>=1.10.0,<3.0.0'
 consumes:
 - ies.data-generator-input@1.0.0
 produces:

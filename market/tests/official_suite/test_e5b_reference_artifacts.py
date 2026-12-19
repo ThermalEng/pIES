@@ -1,7 +1,7 @@
 """E5b 参考制品库与发布版本测试。
 
 覆盖：
-1. 分别核对后端与 Job Runner 的发布版本；
+1. 核对五个子包与后端安装版本的一致性；
 2. 4 个参考设备模型（chp / thermal_storage / absorption_chiller / wind_turbine）校验与多能互补装配真实求解；
 3. 4 个参考 Python 插件（seasonal_joint / highspy_ref / economic_dispatch / carbon_reliability）
    `pies_market._contracts.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
@@ -15,7 +15,8 @@ import json
 import os
 import shutil
 import subprocess
-import sys
+import tomllib
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -170,16 +171,6 @@ def _repo_root() -> Path:
     if env_root:
         return Path(env_root)
     return Path(__file__).resolve().parents[3]
-
-
-def _ensure_repo_module_path(subdir: str) -> Path:
-    root = _repo_root() / subdir
-    if not root.is_dir():
-        pytest.skip(f"{subdir}/ not mounted in container context")
-    root_str = str(root)
-    if root_str not in sys.path:
-        sys.path.insert(0, root_str)
-    return root
 
 
 def _v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
@@ -482,13 +473,14 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
     return _v1_sol_to_primal_json(sol_text)
 
 
-def test_release_versions_match_backend_and_runner() -> None:
-    assert iesplan.__version__ == "1.12.0"
-    _ensure_repo_module_path("job_runner")
-    from pies_job_runner.app import create_app as create_jr_app
-
-    jr_app = create_jr_app()
-    assert jr_app.version == "1.9.0"
+def test_release_versions_match_installed_backend() -> None:
+    root = _repo_root()
+    assert iesplan.__version__ == version("iesplan") == "2.0.0"
+    for package in ("backend", "job_runner", "market_gateway", "market"):
+        metadata = tomllib.loads((root / package / "pyproject.toml").read_text(encoding="utf-8"))
+        assert metadata["project"]["version"] == iesplan.__version__, package
+    frontend = json.loads((root / "frontend/package.json").read_text(encoding="utf-8"))
+    assert frontend["version"] == iesplan.__version__
 
 
 def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(tmp_path: Path) -> None:

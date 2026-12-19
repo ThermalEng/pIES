@@ -13,6 +13,7 @@ from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
+from iesplan.application.ecosystem import check_artifact_pies_compatibility
 from iesplan.application.projects import ensure_access
 from iesplan.application.tasks import task_summary
 from iesplan.computation import extract_calc_config_dataset_ids
@@ -101,6 +102,7 @@ def _require_enabled_data_generator(
             f"数据生成器插件 {plugin_ref} 未对当前用户启用",
             plugin_ref=plugin_ref,
         )
+    check_artifact_pies_compatibility(rec)
     meta = rec.metadata_json if isinstance(rec.metadata_json, Mapping) else {}
     parameters_schema = meta.get("parameters_schema")
     output_contract = meta.get("output_contract")

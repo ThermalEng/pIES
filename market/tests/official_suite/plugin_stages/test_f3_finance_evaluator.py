@@ -207,7 +207,7 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     assert manifest.plugin_id == "ies.evaluator.finance"
     assert manifest.version == "1.2.0"
     assert manifest.kind == "evaluator"
-    assert manifest.compatibility["pies"] == ">=1.9.0,<2.0.0"
+    assert manifest.compatibility["pies"] == ">=1.9.0,<3.0.0"
     assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
     assert list(manifest.produces) == ["ies.financial-evaluation@1.0.0"]
     assert manifest.parameters_schema["additionalProperties"] is False
@@ -445,7 +445,7 @@ def test_f3_independent_algorithm_to_evaluator_without_bundle(tmp_path: Path) ->
                 "  en_us: Synthetic F1 Algorithm",
                 "description: Produces ies.engineering-solution@1.0.0 without SolverBundle.",
                 "compatibility:",
-                '  pies: ">=1.3.0,<2.0.0"',
+                '  pies: ">=1.3.0,<3.0.0"',
                 "consumes:",
                 "  - ies.stage-input@1.0.0",
                 "produces:",

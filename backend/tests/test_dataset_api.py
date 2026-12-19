@@ -499,6 +499,34 @@ def test_recipe_crud(client, recipe_pair):
     assert client.delete(url, headers=headers).status_code == 204
 
 
+def test_incompatible_generator_blocks_recipe_and_regeneration(client, session, recipe_pair):
+    from iesplan import ecosystem, tasks
+    from iesplan.tasks import queue
+
+    base, headers, root, _, pid, _ = recipe_pair
+    plugin = ecosystem.get_artifact_by_stable_id(session, "data_generator", "acme.load")
+    legacy = ">=1.10.0,<2.0.0"
+    ecosystem.update_artifact(
+        session, plugin.id, source_origin="local_upload",
+        metadata_json={**plugin.metadata_json, "compatibility": {"pies": legacy}},
+    )
+    session.commit()
+    before = queue.queue_status()
+    recipe = {"plugin_ref": "acme.load@1.0.0", "parameters": {}, "seed": 9}
+    update = client.put(
+        f"{base}/{root['id']}/generator-recipe", headers=headers, json={"generator_recipe": recipe}
+    )
+    regenerate = client.post(base + "/regenerate", headers=headers)
+    for response in (update, regenerate):
+        assert response.status_code == 400, response.text
+        error = response.json()["error"]
+        assert error["code"] == "ECO-COMPAT-001"
+        assert error["params"]["actual"] == "2.0.0"
+        assert error["params"]["required"] == legacy
+    assert not tasks.list_task_ids(session, pid)
+    assert queue.queue_status() == before
+
+
 def test_regenerate_accepted(client, session, recipe_pair):
     from iesplan.application.tasks import count_inflight_artifact_refs
 

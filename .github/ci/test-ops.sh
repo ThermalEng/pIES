@@ -94,7 +94,11 @@ count=$(sql "SELECT count(DISTINCT image_ref) FROM local_artifacts WHERE install
 [[ $(grep -Ec '^pies-rollback-plugin-[0-9]+:[0-9]{14}$' <<< "$tags") == "$count" ]]
 probe mutate
 docker image rm "$solver"
+printf 'OPS_MARKER=after-upgrade\n' > "$work/.env"
+printf 'slots=3\n' > "$work/pies.toml"
 "${ops[@]}" rollback --yes
+grep -qx OPS_MARKER=after-upgrade "$work/.env"
+grep -qx slots=3 "$work/pies.toml"
 [[ $(docker image inspect --format '{{.Id}}' "$solver") == "$before" ]]
 probe rollback
 

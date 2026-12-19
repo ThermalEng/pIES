@@ -956,7 +956,7 @@ test.describe('E5a open ecosystem product integration', () => {
               publisher: 'REMOTE_R2_PUBLISHER',
               maintainer_email: 'r2-leak@acme.test',
               license: 'MIT',
-              compatibility: { pies: '>=1.9.0,<2.0.0' },
+              compatibility: { pies: '>=1.9.0,<3.0.0' },
               sha256: 'a'.repeat(64),
               size_bytes: 512,
               member_state: 'local_installed',

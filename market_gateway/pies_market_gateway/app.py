@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -35,6 +36,7 @@ from pies_market_gateway.contracts import (
     ParsedArtifactIdentity,
     normalize_email,
     parse_artifact_id,
+    parse_semver,
     submission_version_label,
     validate_device_zip_preflight,
     validate_market_submission,
@@ -60,6 +62,8 @@ from pies_market_gateway.tokens import (
     verify_otp_challenge,
     verify_submission_token,
 )
+
+__version__ = _pkg_version("pies-market-gateway")
 
 
 class OtpRequestBody(BaseModel):
@@ -152,7 +156,7 @@ def create_app(
     otp_last_sent: dict[str, float] = {}
     otp_cooldown_lock = threading.Lock()
 
-    app = FastAPI(title="pIES Market Submission Gateway", version="1.10.0")
+    app = FastAPI(title="pIES Market Submission Gateway", version=__version__)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -410,7 +414,8 @@ def create_app(
                     if isinstance(meta_raw.get("compatibility"), Mapping)
                     else None
                 )
-                compat_map = compat_override or meta_compat or {"pies": f">={app.version},<2.0.0"}
+                major, _, _ = parse_semver(app.version)
+                compat_map = compat_override or meta_compat or {"pies": f">={app.version},<{major + 1}.0.0"}
                 title_label = names_map.get("en_us") or artifact_id
                 meta_doc: dict[str, Any] = {
                     "schema": "ies.market-artifact-meta",

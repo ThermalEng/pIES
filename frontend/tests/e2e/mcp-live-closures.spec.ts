@@ -129,7 +129,7 @@ function buildLiveEvaluatorPluginFiles(pluginId: string): Record<string, string>
     'description: Minimal zero-SDK evaluator built and executed end-to-end via MCP.',
     'license: MPL-2.0',
     'compatibility:',
-    '  pies: ">=1.5.0,<2.0.0"',
+    '  pies: ">=1.5.0,<3.0.0"',
     'consumes:',
     '  - ies.engineering-solution@1.0.0',
     'produces:',
@@ -302,7 +302,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(initResp.status()).toBe(200)
       const initJson = await initResp.json()
       expect(initJson.result.serverInfo.name).toBe('pIES')
-      expect(initJson.result.serverInfo.version).toBe('1.12.0')
+      expect(initJson.result.serverInfo.version).toBe('2.0.0')
 
       const notifResp = await mcpRpc(
         request,

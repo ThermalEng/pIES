@@ -9,7 +9,7 @@ name:
 description: Deterministic single-column data generator expanding an upstream data_raw/data_repeat/data_full column via cycle repeat or last-value carry-forward with scaling and annual growth.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.10.0,<2.0.0'
+  pies: '>=1.10.0,<3.0.0'
 consumes:
 - ies.data-generator-input@1.0.0
 produces:

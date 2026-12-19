@@ -6,12 +6,24 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `1.12.0` |
-| Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`), and evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (`1.12.0` / `ADR-0022`) delivered |
+| Repository product version (`backend/pyproject.toml`) | `2.0.0` |
+| Latest released version | `1.3.0` (2026-12-02 retired standalone SDK, migrated official core stage plugins and base device models into Market, shipped offline demo packages, and synced standalone `pIES-Market`; `2.0.0` core repository is ready pending ecosystem sync and cold-install acceptance before tagging) |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`), evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (`1.12.0` / `ADR-0022`), and single-node consistent ops tooling, public contract freeze & formal compatibility policy (`2.0.0` / `ADR-0023`) delivered |
 | Next development target | See [Roadmap](roadmap.md) |
-| Limited pilot release version | `1.12.0` |
+| Limited pilot baseline | `1.12.0` (supports smooth upgrade to `2.0.0` via startup migrations and official-suite convergence) |
 | First general public release version | `2.0.0` |
+
+## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
+
+### 2026-12-19 — `2.0.0` Stage 2: ADR-0023 Contract Freeze & Compatibility Policy, `<3.0.0` Unlock & 5-Package `2.0.0` Alignment
+
+- **When completed**: 2026-12-19, following Stage 1 (PR #163) to finalize the `2.0.0` public contract freeze, compatibility policy, and monorepo version alignment.
+- **What changed**:
+  - **ADR-0023 & Architecture Constitution `1.30.0`**: Amended Constitution §2.2 / §5.3 / §7.8 / §18 and added the bilingual authoritative [Public Contract Compatibility and Data Migration Policy](../../developer-guide/en-US/compatibility-and-migration.md), registered in the built-in Help Center and MCP docs allowlist; formally froze all 14 `1.0.0` contract assets under `contracts/schemas/` (13 public JSON Schemas + 1 platform engineering semantics file) alongside CSV/project-package/ops-backup contracts as the first public stable baseline and defined product SemVer, forward DB migrations/retirement windows, immutable `CalcSnapshot`/`Evidence` traceability boundaries, and third-party artifact compatibility rules.
+  - **In-place `<3.0.0` unlock across 28 official/reference artifacts**: Preserved existing artifact versions/revisions and true lower bounds while widening `compatibility.pies` upper bounds from `<2.0.0` to `<3.0.0` across 16 device prototypes (`r3`), 5 data generators, and 7 core/reference plugins; updated frontend prototype packaging defaults and developer manual examples to `>=2.0.0,<3.0.0`.
+  - **Unified 5 subpackages to `2.0.0` with single-source metadata**: Aligned `backend`, `job_runner`, `market_gateway`, `frontend`, and `market` (including `CURRENT_PIES_VERSION = "2.0.0"`) to `2.0.0`; switched `job_runner` and `market_gateway` to read `__version__` via `importlib.metadata.version(...)`, and computed `market_gateway`'s fallback compatibility upper bound dynamically as `<(MAJOR+1).0.0`.
+- **What problem it solved**: Establishes explicit public compatibility and migration guarantees, removes the `<2.0.0` ceiling blocking the `2.0.0` bump, and eliminates subpackage version drift and hardcoded version literals.
+- **Release status**: All 5 monorepo subpackages are unified at `2.0.0`; next moving to Stage 3 (`pIES-Market` and gateway `2.0.0` alignment) and Stage 4 (cold-install acceptance, `demo/`, website finalization, and `v2.0.0` tag).
 
 ## `1.12.0` — Evaluator Self-Declared Indicators, Reference Factor Presets & Calculation-Config Entity/Factor Bindings (`ADR-0022` / `S1–S4`)
 

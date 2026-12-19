@@ -130,10 +130,11 @@ try {
   const enIds = flattenIds(manifest.trees['en-US'])
   check(
     '中英文目录同构且仅含终端用户与扩展开发章节 (含 price-series-csv 与 mcp, 不含核心源码内部文档)',
-    zhIds.length === 30 &&
-      enIds.length === 30 &&
+    zhIds.length === 31 &&
+      enIds.length === 31 &&
       zhIds.includes('price-series-csv') &&
       zhIds.includes('mcp') &&
+      zhIds.includes('compatibility-and-migration') &&
       !zhIds.includes('analysis') &&
       !zhIds.includes('ARCHITECTURE_CONSTITUTION') &&
       !zhIds.includes('bootstrap') &&

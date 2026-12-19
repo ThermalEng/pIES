@@ -25,7 +25,7 @@ The domain layer owns the business meaning of devices, connections, expenses, as
 | Evaluation scope, tax boundaries, and frozen baselines | [Evaluation Scope and Baselines](modules/finance.md#evaluation-scope-and-baselines) |
 | Operating steps, settlement periods, financial years, and equivalent optimization | [Time Structure and Equivalent Optimization](modules/generators.md#time-structure-and-equivalent-optimization) |
 
-Prior to the public `2.0` release, proprietary file contract markers remain uniformly fixed at `1.0.0`, updating producers, consumers, and samples together on changes; frozen historical snapshots and result evidence remain as recorded rather than rewriting history from current drafts.
+Starting with `2.0.0`, proprietary public file contracts are frozen at the `1.0.0` baseline and evolve backward-compatibly under [Public Contract Compatibility and Data Migration Policy](compatibility-and-migration.md); frozen historical snapshots and result evidence remain as recorded rather than rewriting history from current drafts.
 
 ### Scale and Solvability Boundaries
 
