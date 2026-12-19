@@ -6,13 +6,17 @@
 # 远程一键安装（国际 / GitHub 官方源）：
 #   (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
 #
+# 自定义版本通道（默认交互选择：稳定版最新 Release 或 最新版 master 源码；也可通过 PIES_CHANNEL=stable|latest 非交互指定）：
+#   $env:PIES_MIRROR="cn"; $env:PIES_CHANNEL="latest"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+#
 # 自定义端口远程安装：
 #   $env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
 #
 # 本地运行（已下载/克隆仓库后）：
-#   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 [-Mirror cn|global] [-Port 8081] [-InstallDir .\pIES]
+#   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 [-Mirror cn|global] [-Channel stable|latest] [-Port 8081] [-InstallDir .\pIES]
 #   或直接双击 scripts\install.bat
 #
+# 版本优先级：-Tag > -Branch > PIES_TAG/PIES_REF > PIES_BRANCH > -Channel/PIES_CHANNEL > 交互选择（非交互默认稳定版最新 Release）
 # 端口优先级：-Port 参数 > 环境变量 PIES_PORT > 已有 .env 中 PIES_PORT > 默认 8080
 
 param(
@@ -24,7 +28,8 @@ param(
     [string]$RepoUrl = "",
     [string]$ArchiveBase = "",
     [switch]$NoWait,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [string]$Channel = ""
 )
 
 $__piesIsFileInvocation = -not [string]::IsNullOrWhiteSpace($MyInvocation.MyCommand.Path)
@@ -34,6 +39,7 @@ $__piesHasPortArg = $PSBoundParameters.ContainsKey("Port")
 function Invoke-PiesInstall {
     param(
         [string]$MirrorArg,
+        [string]$ChannelArg,
         [string]$InstallDirArg,
         [int]$PortArg,
         [bool]$HasPortArg,
@@ -126,6 +132,161 @@ function Invoke-PiesInstall {
             "official"      { return "global" }
             default { Stop-WithError "不支持的镜像源模式：$Raw（可选值：cn 或 global）" }
         }
+    }
+
+    function Normalize-ChannelMode([string]$Raw) {
+        if ([string]::IsNullOrWhiteSpace($Raw)) { return "" }
+        switch ($Raw.Trim().ToLowerInvariant()) {
+            "1"       { return "stable" }
+            "stable"  { return "stable" }
+            "release" { return "stable" }
+            "rel"     { return "stable" }
+            "2"       { return "latest" }
+            "latest"  { return "latest" }
+            "master"  { return "latest" }
+            "source"  { return "latest" }
+            "src"     { return "latest" }
+            "dev"     { return "latest" }
+            "head"    { return "latest" }
+            default { Stop-WithError "不支持的安装版本通道：$Raw（可选值：stable 或 latest）" }
+        }
+    }
+
+    function Test-SafeGitRef([string]$Ref) {
+        if ([string]::IsNullOrWhiteSpace($Ref)) { return $false }
+        $t = $Ref.Trim()
+        if ($t.StartsWith("-")) { return $false }
+        return ($t -match '^[A-Za-z0-9._/+~-]+$')
+    }
+
+    function Test-InteractivePromptAvailable {
+        if ($env:PIES_NON_INTERACTIVE -eq "1" -or $env:CI -eq "1" -or $env:CI -eq "true") {
+            return $false
+        }
+        foreach ($arg in [Environment]::GetCommandLineArgs()) {
+            if ($arg -match '(?i)^-NonI') { return $false }
+        }
+        try {
+            if (-not [Environment]::UserInteractive) { return $false }
+            if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
+            return $true
+        } catch {
+            return $false
+        }
+    }
+
+    function Read-InstallChannelChoice([string]$LatestBranchName) {
+        Write-Host ""
+        Write-Info "请选择要安装的 pIES 版本："
+        Write-Host "  [1] 稳定版（最新正式 Release，推荐）"
+        Write-Host "  [2] 最新版（直接拉取 $LatestBranchName 分支最新源码）"
+        while ($true) {
+            try {
+                $choice = Read-Host "请输入选项 [1/2]（直接回车默认 1）"
+            } catch {
+                return "stable"
+            }
+            if ($null -eq $choice) { return "stable" }
+            $trimmed = $choice.Trim().ToLowerInvariant()
+            switch ($trimmed) {
+                ""        { return "stable" }
+                "1"       { return "stable" }
+                "stable"  { return "stable" }
+                "release" { return "stable" }
+                "rel"     { return "stable" }
+                "2"       { return "latest" }
+                "latest"  { return "latest" }
+                "master"  { return "latest" }
+                "source"  { return "latest" }
+                "src"     { return "latest" }
+                "dev"     { return "latest" }
+                "head"    { return "latest" }
+                default   { Write-Warn "无效选项「$choice」，请输入 1（稳定版）或 2（最新版），或直接回车默认选择稳定版。" }
+            }
+        }
+    }
+
+    function Get-GitHubLatestReleaseTag {
+        $url = "https://github.com/ThermalEng/pIES/releases/latest"
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $req = [System.Net.HttpWebRequest]::Create($url)
+            $req.Method = "HEAD"
+            $req.AllowAutoRedirect = $false
+            $req.Timeout = 10000
+            $req.ReadWriteTimeout = 10000
+            $req.UserAgent = "pIES-Installer"
+            $loc = $null
+            try {
+                $resp = $req.GetResponse()
+                try {
+                    $loc = $resp.Headers["Location"]
+                } finally {
+                    $resp.Close()
+                }
+            } catch [System.Net.WebException] {
+                if ($null -ne $_.Exception.Response) {
+                    try {
+                        $loc = $_.Exception.Response.Headers["Location"]
+                    } finally {
+                        $_.Exception.Response.Close()
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($loc) -and ($loc -match '/releases/tag/([^/?#\s]+)')) {
+                $tag = $Matches[1].Trim()
+                if (Test-SafeGitRef $tag) { return $tag }
+            }
+        } catch {}
+        return $null
+    }
+
+    function Get-GiteeLatestReleaseTag {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            try {
+                $rel = Invoke-RestMethod -Uri "https://gitee.com/api/v5/repos/ThermalEng/pIES/releases/latest" -UseBasicParsing -TimeoutSec 10
+                if ($null -ne $rel -and -not [string]::IsNullOrWhiteSpace([string]$rel.tag_name)) {
+                    $tag = ([string]$rel.tag_name).Trim()
+                    if (Test-SafeGitRef $tag) { return $tag }
+                }
+            } catch {}
+
+            # Gitee 镜像通常同步 Git Tags，回退按语义化版本号取最新稳定 vX.Y.Z 标签
+            $tags = Invoke-RestMethod -Uri "https://gitee.com/api/v5/repos/ThermalEng/pIES/tags?per_page=100" -UseBasicParsing -TimeoutSec 10
+            $bestVer = $null
+            $bestTag = $null
+            foreach ($item in $tags) {
+                $name = if ($null -ne $item -and $null -ne $item.name) { ([string]$item.name).Trim() } else { "" }
+                if ($name -match '^v(\d+)\.(\d+)\.(\d+)$') {
+                    $ver = New-Object System.Version([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+                    if ($null -eq $bestVer -or $ver -gt $bestVer) {
+                        $bestVer = $ver
+                        $bestTag = $name
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($bestTag) -and (Test-SafeGitRef $bestTag)) {
+                return $bestTag
+            }
+        } catch {}
+        return $null
+    }
+
+    function Resolve-LatestReleaseTag([string]$MirrorMode) {
+        $tag = $null
+        if ($MirrorMode -eq "cn") {
+            $tag = Get-GiteeLatestReleaseTag
+            if ([string]::IsNullOrWhiteSpace($tag)) {
+                $tag = Get-GitHubLatestReleaseTag
+            }
+        } else {
+            $tag = Get-GitHubLatestReleaseTag
+            if ([string]::IsNullOrWhiteSpace($tag)) {
+                $tag = Get-GiteeLatestReleaseTag
+            }
+        }
+        return $tag
     }
 
     function Normalize-RegistryPrefix([string]$Reg) {
@@ -242,6 +403,9 @@ function Invoke-PiesInstall {
         return "$resolvedData/stages"
     }
 
+    $DefaultStableTag = "v2.0.0"
+    $DefaultLatestBranch = "master"
+
     $MirrorExplicit = $false
     $MirrorVal = "global"
     if (-not [string]::IsNullOrWhiteSpace($MirrorArg)) {
@@ -252,23 +416,36 @@ function Invoke-PiesInstall {
         $MirrorExplicit = $true
     }
 
-    $RefKind = "branch"
+    $ChannelExplicit = $false
+    $ChannelVal = ""
+    if (-not [string]::IsNullOrWhiteSpace($ChannelArg)) {
+        $ChannelVal = Normalize-ChannelMode $ChannelArg
+        $ChannelExplicit = $true
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:PIES_CHANNEL)) {
+        $ChannelVal = Normalize-ChannelMode $env:PIES_CHANNEL
+        $ChannelExplicit = $true
+    }
+
+    $RefExplicit = $false
+    $RefVal = ""
+    $RefKind = "tag"
     $EnvTagVal = if (-not [string]::IsNullOrWhiteSpace($env:PIES_TAG)) { $env:PIES_TAG } else { $env:PIES_REF }
     if (-not [string]::IsNullOrWhiteSpace($TagArg)) {
         $RefVal = $TagArg.Trim()
         $RefKind = "tag"
+        $RefExplicit = $true
     } elseif (-not [string]::IsNullOrWhiteSpace($BranchArg)) {
         $RefVal = $BranchArg.Trim()
         $RefKind = "branch"
+        $RefExplicit = $true
     } elseif (-not [string]::IsNullOrWhiteSpace($EnvTagVal)) {
         $RefVal = $EnvTagVal.Trim()
         $RefKind = "tag"
+        $RefExplicit = $true
     } elseif (-not [string]::IsNullOrWhiteSpace($env:PIES_BRANCH)) {
         $RefVal = $env:PIES_BRANCH.Trim()
         $RefKind = "branch"
-    } else {
-        $RefVal = "v2.0.0"
-        $RefKind = "tag"
+        $RefExplicit = $true
     }
 
     $CnDockerRegistryPrimary = "docker.m.daocloud.io/library/"
@@ -277,18 +454,11 @@ function Invoke-PiesInstall {
     $CnNpmRegistry           = "https://registry.npmmirror.com"
     $CnDebianMirror          = "https://mirrors.tuna.tsinghua.edu.cn"
 
-    $GitHubArchiveBase = if ($RefKind -eq "tag") {
-        "https://github.com/ThermalEng/pIES/archive/refs/tags"
-    } else {
-        "https://github.com/ThermalEng/pIES/archive/refs/heads"
-    }
     $GiteeArchiveBase = "https://gitee.com/ThermalEng/pIES/repository/archive"
 
     if ($MirrorVal -eq "cn") {
         $DefaultRepoUrl = "https://gitee.com/ThermalEng/pIES.git"
         $FallbackRepoUrl = "https://github.com/ThermalEng/pIES.git"
-        $DefaultArchiveBase = $GiteeArchiveBase
-        $FallbackArchiveBase = $GitHubArchiveBase
         $ProfileDockerRegistry = $CnDockerRegistryPrimary
         $ProfilePipIndexUrl = $CnPipIndexUrl
         $ProfileNpmRegistry = $CnNpmRegistry
@@ -296,8 +466,6 @@ function Invoke-PiesInstall {
     } else {
         $DefaultRepoUrl = "https://github.com/ThermalEng/pIES.git"
         $FallbackRepoUrl = "https://gitee.com/ThermalEng/pIES.git"
-        $DefaultArchiveBase = $GitHubArchiveBase
-        $FallbackArchiveBase = $GiteeArchiveBase
         $ProfileDockerRegistry = ""
         $ProfilePipIndexUrl = ""
         $ProfileNpmRegistry = ""
@@ -309,7 +477,6 @@ function Invoke-PiesInstall {
 
     $InstallDirVal = if (-not [string]::IsNullOrWhiteSpace($InstallDirArg)) { $InstallDirArg } else { $env:PIES_INSTALL_DIR }
     $RepoUrlVal    = if (-not [string]::IsNullOrWhiteSpace($RepoUrlArg))    { $RepoUrlArg }    elseif ($env:PIES_REPO_URL)     { $env:PIES_REPO_URL }     else { $DefaultRepoUrl }
-    $ArchiveVal    = if (-not [string]::IsNullOrWhiteSpace($ArchiveBaseArg)){ $ArchiveBaseArg }elseif ($env:PIES_ARCHIVE_BASE) { $env:PIES_ARCHIVE_BASE } else { $DefaultArchiveBase }
 
     Write-Host ""
     Write-Host "==========================================" -ForegroundColor Cyan
@@ -366,12 +533,61 @@ function Invoke-PiesInstall {
         }
     }
 
+    $InstalledVersionLabel = "本地已有目录"
     if (Test-PiesRepo $InstallDirVal) {
         Write-Ok "已定位本地 pIES 目录：$InstallDirVal"
     } else {
         if ((Test-Path -LiteralPath $InstallDirVal) -and ((Get-ChildItem -LiteralPath $InstallDirVal -Force | Measure-Object).Count -gt 0)) {
             Stop-WithError "目标目录 $InstallDirVal 已存在且非空，且不是 pIES 项目目录。请通过 -InstallDir 指定其他目录。"
         }
+
+        # 确定本次要拉取的版本引用（显式 -Tag/-Branch > -Channel/PIES_CHANNEL > 交互选择 > 非交互默认稳定版）
+        if ($RefExplicit) {
+            $InstalledVersionLabel = if ($RefKind -eq "tag") { "$RefVal（指定标签）" } else { "$RefVal（指定分支源码）" }
+        } else {
+            $selectedChannel = $ChannelVal
+            if (-not $ChannelExplicit) {
+                if (Test-InteractivePromptAvailable) {
+                    $selectedChannel = Read-InstallChannelChoice $DefaultLatestBranch
+                } else {
+                    $selectedChannel = "stable"
+                }
+            }
+
+            if ($selectedChannel -eq "latest") {
+                $RefVal = $DefaultLatestBranch
+                $RefKind = "branch"
+                $InstalledVersionLabel = "$RefVal（最新版源码）"
+                Write-Info "已选择最新版：将直接拉取 $RefVal 分支最新源码。"
+            } else {
+                Write-Info "正在查询最新正式 Release 版本..."
+                $resolvedTag = Resolve-LatestReleaseTag $MirrorVal
+                if (-not [string]::IsNullOrWhiteSpace($resolvedTag)) {
+                    $RefVal = $resolvedTag
+                    $InstalledVersionLabel = "$RefVal（稳定版 Release）"
+                    Write-Ok "已选择稳定版：最新正式 Release $RefVal"
+                } else {
+                    $RefVal = $DefaultStableTag
+                    $InstalledVersionLabel = "$RefVal（稳定版默认 Release）"
+                    Write-Warn "未能在线获取最新 Release 标签，已回退使用默认稳定版本：$RefVal"
+                }
+                $RefKind = "tag"
+            }
+        }
+
+        $GitHubArchiveBase = if ($RefKind -eq "tag") {
+            "https://github.com/ThermalEng/pIES/archive/refs/tags"
+        } else {
+            "https://github.com/ThermalEng/pIES/archive/refs/heads"
+        }
+        if ($MirrorVal -eq "cn") {
+            $DefaultArchiveBase = $GiteeArchiveBase
+            $FallbackArchiveBase = $GitHubArchiveBase
+        } else {
+            $DefaultArchiveBase = $GitHubArchiveBase
+            $FallbackArchiveBase = $GiteeArchiveBase
+        }
+        $ArchiveVal = if (-not [string]::IsNullOrWhiteSpace($ArchiveBaseArg)) { $ArchiveBaseArg } elseif ($env:PIES_ARCHIVE_BASE) { $env:PIES_ARCHIVE_BASE } else { $DefaultArchiveBase }
         if (Get-Command git -ErrorAction SilentlyContinue) {
             if ($MirrorVal -eq "cn") {
                 Write-Info "正在从国内镜像克隆 pIES（引用：$RefVal，源：$RepoUrlVal）到 $InstallDirVal ..."
@@ -666,6 +882,7 @@ function Invoke-PiesInstall {
     } else {
         Write-Host "  账号登录：     沿用已有账号与密码"
     }
+    Write-Host "  安装版本：     $InstalledVersionLabel"
     Write-Host "  安装目录：     $AbsInstallDir"
     Write-Host ""
     Write-Host "  常用命令（在安装目录下执行）："
@@ -686,6 +903,7 @@ function Invoke-PiesInstall {
 
 Invoke-PiesInstall `
     -MirrorArg $Mirror `
+    -ChannelArg $Channel `
     -InstallDirArg $InstallDir `
     -PortArg $Port `
     -HasPortArg $__piesHasPortArg `

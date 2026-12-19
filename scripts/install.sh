@@ -7,18 +7,27 @@
 # 远程一键安装（国际 / GitHub 官方源）：
 #   curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 #
+# 自定义版本通道（默认交互选择：稳定版最新 Release 或 最新版 master 源码；也可通过 PIES_CHANNEL=stable|latest 非交互指定）：
+#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_CHANNEL=latest bash
+#
 # 自定义端口远程安装：
 #   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash
 #
 # 本地运行（已下载/克隆仓库后）：
-#   bash scripts/install.sh [--mirror cn|global] [--port 8081] [--dir ./pIES]
+#   bash scripts/install.sh [--mirror cn|global] [--channel stable|latest] [--port 8081] [--dir ./pIES]
 #
+# 版本优先级：--tag > --branch > PIES_TAG/PIES_REF > PIES_BRANCH > --channel/PIES_CHANNEL > 交互选择（非交互默认稳定版最新 Release）
 # 端口优先级：--port 参数 > 环境变量 PIES_PORT > 已有 .env 中 PIES_PORT > 默认 8080
 
 set -euo pipefail
 
+DEFAULT_STABLE_TAG="v2.0.0"
+DEFAULT_LATEST_BRANCH="master"
+
 ENV_MIRROR_RAW="${PIES_MIRROR:-}"
 CLI_MIRROR=""
+ENV_CHANNEL_RAW="${PIES_CHANNEL:-}"
+CLI_CHANNEL=""
 ENV_REPO_URL="${PIES_REPO_URL:-}"
 CLI_REPO_URL=""
 ENV_ARCHIVE_BASE="${PIES_ARCHIVE_BASE:-}"
@@ -44,27 +53,31 @@ pIES 一键安装脚本（Linux / macOS）
   bash scripts/install.sh [选项]
 
 选项：
-  --mirror <cn|global>  指定下载与构建镜像配置（cn=中国大陆加速源；global=国际官方源，默认 global）
-  --dir <路径>          指定安装目录（默认 ./pIES；若已在项目目录内则直接使用当前目录）
-  --port <端口>         指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
-  --branch <分支>       指定代码分支（如 master；指定后覆盖默认正式标签 v2.0.0）
-  --tag <标签>          指定正式发布版本标签（默认 v2.0.0；优先于 --branch）
-  --repo <URL>          指定 Git 仓库地址
-  --no-wait             拉起容器后立即返回，不等待首次初始化就绪
-  -h, --help            显示本帮助
+  --mirror <cn|global>    指定下载与构建镜像配置（cn=中国大陆加速源；global=国际官方源，默认 global）
+  --channel <stable|latest>
+                          指定安装版本通道（stable=最新正式 Release；latest=master 分支最新源码；
+                          未显式指定且处于交互终端时将在安装过程中提示选择，非交互默认 stable）
+  --dir <路径>            指定安装目录（默认 ./pIES；若已在项目目录内则直接使用当前目录）
+  --port <端口>           指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
+  --branch <分支>         显式指定代码分支（如 master；跳过版本选择提示）
+  --tag <标签>            显式指定发布版本标签（如 v2.0.0；优先于 --branch，跳过版本选择提示）
+  --repo <URL>            指定 Git 仓库地址
+  --no-wait               拉起容器后立即返回，不等待首次初始化就绪
+  -h, --help              显示本帮助
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mirror)  [[ $# -ge 2 ]] || fail "--mirror 需要指定 cn 或 global"; CLI_MIRROR="$2"; shift 2 ;;
-    --dir)     [[ $# -ge 2 ]] || fail "--dir 需要指定路径"; INSTALL_DIR="$2"; shift 2 ;;
-    --port)    [[ $# -ge 2 ]] || fail "--port 需要指定端口号"; CLI_PORT="$2"; shift 2 ;;
-    --branch)  [[ $# -ge 2 ]] || fail "--branch 需要指定分支名"; CLI_BRANCH="$2"; shift 2 ;;
+    --mirror)    [[ $# -ge 2 ]] || fail "--mirror 需要指定 cn 或 global"; CLI_MIRROR="$2"; shift 2 ;;
+    --channel)   [[ $# -ge 2 ]] || fail "--channel 需要指定 stable 或 latest"; CLI_CHANNEL="$2"; shift 2 ;;
+    --dir)       [[ $# -ge 2 ]] || fail "--dir 需要指定路径"; INSTALL_DIR="$2"; shift 2 ;;
+    --port)      [[ $# -ge 2 ]] || fail "--port 需要指定端口号"; CLI_PORT="$2"; shift 2 ;;
+    --branch)    [[ $# -ge 2 ]] || fail "--branch 需要指定分支名"; CLI_BRANCH="$2"; shift 2 ;;
     --tag|--ref) [[ $# -ge 2 ]] || fail "$1 需要指定标签或引用名"; CLI_TAG="$2"; shift 2 ;;
-    --repo)    [[ $# -ge 2 ]] || fail "--repo 需要指定仓库地址"; CLI_REPO_URL="$2"; shift 2 ;;
-    --no-wait) WAIT_READY=0; shift ;;
-    -h|--help) usage; exit 0 ;;
+    --repo)      [[ $# -ge 2 ]] || fail "--repo 需要指定仓库地址"; CLI_REPO_URL="$2"; shift 2 ;;
+    --no-wait)   WAIT_READY=0; shift ;;
+    -h|--help)   usage; exit 0 ;;
     *) fail "未知参数：$1（使用 --help 查看用法）" ;;
   esac
 done
@@ -78,6 +91,164 @@ normalize_mirror() {
     global|intl|international|github|official) echo "global" ;;
     *) fail "不支持的镜像源模式：$1（可选值：cn 或 global）" ;;
   esac
+}
+
+normalize_channel() {
+  local raw="$1"
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+  case "$raw" in
+    "" ) echo "" ;;
+    1|stable|release|rel) echo "stable" ;;
+    2|latest|master|source|src|dev|head) echo "latest" ;;
+    *) fail "不支持的安装版本通道：$1（可选值：stable 或 latest）" ;;
+  esac
+}
+
+is_safe_git_ref() {
+  local ref="$1"
+  [[ -n "$ref" && "$ref" != -* && "$ref" =~ ^[A-Za-z0-9._/+~-]+$ ]]
+}
+
+is_interactive_tty() {
+  [[ "${PIES_NON_INTERACTIVE:-0}" != "1" ]] || return 1
+  [[ "${CI:-}" != "1" && "${CI:-}" != "true" ]] || return 1
+  # 要求 stdout 为交互终端，避免 stdout 重定向到日志文件（如 > install.log）时菜单不可见并阻塞在 /dev/tty
+  [[ -t 1 ]] || return 1
+  if [[ -t 0 ]]; then
+    return 0
+  fi
+  # curl ... | bash 管道模式下通过 /dev/tty 读取用户按键
+  { exec 3<>/dev/tty; } 2>/dev/null || return 1
+  exec 3<&- 3>&-
+  return 0
+}
+
+prompt_install_channel() {
+  local choice=""
+  local normalized=""
+  echo ""
+  info "请选择要安装的 pIES 版本："
+  echo "  [1] 稳定版（最新正式 Release，推荐）"
+  echo "  [2] 最新版（直接拉取 ${DEFAULT_LATEST_BRANCH} 分支最新源码）"
+  while true; do
+    printf '请输入选项 [1/2]（直接回车默认 1）：'
+    if [[ -t 0 ]]; then
+      if ! IFS= read -r choice; then
+        echo ""
+        SELECTED_CHANNEL="stable"
+        return 0
+      fi
+    else
+      if ! IFS= read -r choice </dev/tty; then
+        echo ""
+        SELECTED_CHANNEL="stable"
+        return 0
+      fi
+    fi
+    choice="$(printf '%s' "$choice" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    normalized="$(printf '%s' "$choice" | tr '[:upper:]' '[:lower:]')"
+    case "$normalized" in
+      ""|1|stable|release|rel)
+        SELECTED_CHANNEL="stable"
+        return 0
+        ;;
+      2|latest|master|source|src|dev|head)
+        SELECTED_CHANNEL="latest"
+        return 0
+        ;;
+      *)
+        warn "无效选项「${choice}」，请输入 1（稳定版）或 2（最新版），或直接回车默认选择稳定版。"
+        ;;
+    esac
+  done
+}
+
+fetch_github_latest_release() {
+  local url="https://github.com/ThermalEng/pIES/releases/latest"
+  local loc=""
+  if command -v curl >/dev/null 2>&1; then
+    loc="$(curl -fsSI --connect-timeout 5 --max-time 10 "$url" 2>/dev/null \
+      | awk 'tolower($1)=="location:" { sub(/\r$/, "", $2); print $2; exit }')" || true
+  elif command -v wget >/dev/null 2>&1; then
+    loc="$(wget --max-redirect=0 --spider -S --timeout=10 --tries=1 "$url" 2>&1 \
+      | awk 'tolower($1)=="location:" { sub(/\r$/, "", $2); print $2; exit }')" || true
+  else
+    return 1
+  fi
+  if [[ "$loc" =~ /releases/tag/([^/?#[:space:]]+) ]]; then
+    local tag="${BASH_REMATCH[1]}"
+    if is_safe_git_ref "$tag"; then
+      printf '%s' "$tag"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+fetch_http_text() {
+  local url="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 5 --max-time 10 "$url" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- --timeout=10 --tries=1 "$url" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+fetch_gitee_latest_release() {
+  local body="" tag=""
+  # 优先尝试 Gitee Releases 最新正式版接口
+  body="$(fetch_http_text "https://gitee.com/api/v5/repos/ThermalEng/pIES/releases/latest" || true)"
+  if [[ -n "$body" ]]; then
+    tag="$(printf '%s' "$body" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)"$/\1/')"
+    if is_safe_git_ref "$tag"; then
+      printf '%s' "$tag"
+      return 0
+    fi
+  fi
+  # Gitee 镜像通常只同步 Git Tags，回退按语义化版本号取最新稳定 vX.Y.Z 标签
+  body="$(fetch_http_text "https://gitee.com/api/v5/repos/ThermalEng/pIES/tags?per_page=100" || true)"
+  if [[ -n "$body" ]]; then
+    tag="$(printf '%s' "$body" \
+      | grep -oE '"name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' \
+      | sed -E 's/^"name"[[:space:]]*:[[:space:]]*"([^"]+)"$/\1/' \
+      | awk -F. '
+          /^v[0-9]+\.[0-9]+\.[0-9]+$/ {
+            s = substr($0, 2)
+            split(s, p, ".")
+            printf "%09d.%09d.%09d %s\n", p[1]+0, p[2]+0, p[3]+0, $0
+          }
+        ' \
+      | LC_ALL=C sort \
+      | tail -n 1 \
+      | awk '{ print $2 }')"
+    if is_safe_git_ref "$tag"; then
+      printf '%s' "$tag"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+resolve_latest_release_tag() {
+  local tag=""
+  if [[ "$MIRROR" == "cn" ]]; then
+    tag="$(fetch_gitee_latest_release || true)"
+    if [[ -z "$tag" ]]; then
+      tag="$(fetch_github_latest_release || true)"
+    fi
+  else
+    tag="$(fetch_github_latest_release || true)"
+    if [[ -z "$tag" ]]; then
+      tag="$(fetch_gitee_latest_release || true)"
+    fi
+  fi
+  if [[ -n "$tag" ]]; then
+    printf '%s' "$tag"
+    return 0
+  fi
+  return 1
 }
 
 normalize_registry_prefix() {
@@ -99,22 +270,35 @@ elif [[ -n "$ENV_MIRROR_RAW" ]]; then
   MIRROR_EXPLICIT=1
 fi
 
-REF_KIND="branch"
+CHANNEL_EXPLICIT=0
+CHANNEL=""
+if [[ -n "$CLI_CHANNEL" ]]; then
+  CHANNEL="$(normalize_channel "$CLI_CHANNEL")"
+  CHANNEL_EXPLICIT=1
+elif [[ -n "$ENV_CHANNEL_RAW" ]]; then
+  CHANNEL="$(normalize_channel "$ENV_CHANNEL_RAW")"
+  CHANNEL_EXPLICIT=1
+fi
+
+REF_EXPLICIT=0
+REF=""
+REF_KIND="tag"
 if [[ -n "$CLI_TAG" ]]; then
   REF="$CLI_TAG"
   REF_KIND="tag"
+  REF_EXPLICIT=1
 elif [[ -n "$CLI_BRANCH" ]]; then
   REF="$CLI_BRANCH"
   REF_KIND="branch"
+  REF_EXPLICIT=1
 elif [[ -n "$ENV_TAG" ]]; then
   REF="$ENV_TAG"
   REF_KIND="tag"
+  REF_EXPLICIT=1
 elif [[ -n "$ENV_BRANCH" ]]; then
   REF="$ENV_BRANCH"
   REF_KIND="branch"
-else
-  REF="v2.0.0"
-  REF_KIND="tag"
+  REF_EXPLICIT=1
 fi
 
 CN_DOCKER_REGISTRY_PRIMARY="docker.m.daocloud.io/library/"
@@ -123,18 +307,11 @@ CN_PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
 CN_NPM_REGISTRY="https://registry.npmmirror.com"
 CN_DEBIAN_MIRROR="https://mirrors.tuna.tsinghua.edu.cn"
 
-if [[ "$REF_KIND" == "tag" ]]; then
-  GITHUB_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/tags"
-else
-  GITHUB_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/heads"
-fi
 GITEE_ARCHIVE_BASE="https://gitee.com/ThermalEng/pIES/repository/archive"
 
 if [[ "$MIRROR" == "cn" ]]; then
   DEFAULT_REPO_URL="https://gitee.com/ThermalEng/pIES.git"
   FALLBACK_REPO_URL="https://github.com/ThermalEng/pIES.git"
-  DEFAULT_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
-  FALLBACK_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
   PROFILE_DOCKER_REGISTRY="$CN_DOCKER_REGISTRY_PRIMARY"
   PROFILE_PIP_INDEX_URL="$CN_PIP_INDEX_URL"
   PROFILE_NPM_REGISTRY="$CN_NPM_REGISTRY"
@@ -142,8 +319,6 @@ if [[ "$MIRROR" == "cn" ]]; then
 else
   DEFAULT_REPO_URL="https://github.com/ThermalEng/pIES.git"
   FALLBACK_REPO_URL="https://gitee.com/ThermalEng/pIES.git"
-  DEFAULT_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
-  FALLBACK_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
   PROFILE_DOCKER_REGISTRY=""
   PROFILE_PIP_INDEX_URL=""
   PROFILE_NPM_REGISTRY=""
@@ -158,7 +333,6 @@ USER_SET_DOCKER_REGISTRY=0
 [[ -n "${PIES_DOCKER_REGISTRY+x}" ]] && USER_SET_DOCKER_REGISTRY=1
 
 REPO_URL="${CLI_REPO_URL:-${ENV_REPO_URL:-$DEFAULT_REPO_URL}}"
-ARCHIVE_BASE="${ENV_ARCHIVE_BASE:-$DEFAULT_ARCHIVE_BASE}"
 
 validate_port() {
   local p="$1"
@@ -390,12 +564,66 @@ if [[ -z "$INSTALL_DIR" ]]; then
   fi
 fi
 
+INSTALLED_VERSION_LABEL="本地已有目录"
 if is_pies_repo "$INSTALL_DIR"; then
   ok "已定位本地 pIES 目录：$INSTALL_DIR"
 else
   if [[ -e "$INSTALL_DIR" ]] && [[ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]]; then
     fail "目标目录 $INSTALL_DIR 已存在且非空，且不是 pIES 项目目录。请通过 --dir 指定其他目录。"
   fi
+
+  # 确定本次要拉取的版本引用（显式 --tag/--branch > --channel/PIES_CHANNEL > 交互选择 > 非交互默认稳定版）
+  if [[ "$REF_EXPLICIT" -eq 1 ]]; then
+    if [[ "$REF_KIND" == "tag" ]]; then
+      INSTALLED_VERSION_LABEL="${REF}（指定标签）"
+    else
+      INSTALLED_VERSION_LABEL="${REF}（指定分支源码）"
+    fi
+  else
+    SELECTED_CHANNEL="$CHANNEL"
+    if [[ "$CHANNEL_EXPLICIT" -eq 0 ]]; then
+      if is_interactive_tty; then
+        prompt_install_channel
+      else
+        SELECTED_CHANNEL="stable"
+      fi
+    fi
+
+    if [[ "$SELECTED_CHANNEL" == "latest" ]]; then
+      REF="$DEFAULT_LATEST_BRANCH"
+      REF_KIND="branch"
+      INSTALLED_VERSION_LABEL="${REF}（最新版源码）"
+      info "已选择最新版：将直接拉取 ${REF} 分支最新源码。"
+    else
+      info "正在查询最新正式 Release 版本..."
+      RESOLVED_TAG="$(resolve_latest_release_tag || true)"
+      if [[ -n "$RESOLVED_TAG" ]]; then
+        REF="$RESOLVED_TAG"
+        INSTALLED_VERSION_LABEL="${REF}（稳定版 Release）"
+        ok "已选择稳定版：最新正式 Release ${REF}"
+      else
+        REF="$DEFAULT_STABLE_TAG"
+        INSTALLED_VERSION_LABEL="${REF}（稳定版默认 Release）"
+        warn "未能在线获取最新 Release 标签，已回退使用默认稳定版本：${REF}"
+      fi
+      REF_KIND="tag"
+    fi
+  fi
+
+  if [[ "$REF_KIND" == "tag" ]]; then
+    GITHUB_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/tags"
+  else
+    GITHUB_ARCHIVE_BASE="https://github.com/ThermalEng/pIES/archive/refs/heads"
+  fi
+  if [[ "$MIRROR" == "cn" ]]; then
+    DEFAULT_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
+    FALLBACK_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
+  else
+    DEFAULT_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
+    FALLBACK_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
+  fi
+  ARCHIVE_BASE="${ENV_ARCHIVE_BASE:-$DEFAULT_ARCHIVE_BASE}"
+
   mkdir -p "$(dirname "$INSTALL_DIR")"
   if command -v git >/dev/null 2>&1; then
     if [[ "$MIRROR" == "cn" ]]; then
@@ -691,6 +919,7 @@ if [[ "$HAS_EXISTING_DB" -eq 0 ]]; then
 else
   echo "  账号登录：     沿用已有账号与密码"
 fi
+echo "  安装版本：     ${INSTALLED_VERSION_LABEL}"
 echo "  安装目录：     ${ABS_INSTALL_DIR}"
 echo ""
 echo "  常用命令（在安装目录下执行）："
