@@ -6,10 +6,11 @@
 
 1. [文件格式标准](file-formats.md)：自包含设备原型（`.device.yaml` / `.device.zip`）、无 `device_id` 数据 CSV、财务 YAML、自包含装配 YAML、计算配置、Solver Bundle 与项目包规范。
 2. [公共契约](contracts.md)：HTTP/JSON 规范、错误信封、单位与时间基准、异步任务与结果读取契约。
-3. [扩展体系](extensions.md)：设备内容、方程能力、计算 Provider 与存储适配器的扩展机制。
-4. [模型与算法](customization-center.md)：分层设备原型库、算法插件与独立公共市场 pIES Market 规范。
-5. [MCP 协同适配](mcp.md)：同进程 Streamable HTTP MCP 适配边界、专用受限凭证、操作权限矩阵、文件交接与官方 Skill 规范。
-6. [部署与运行](deployment.md)：Docker 容器化部署、统一配置、Worker 并发与求解隔离、健康排查及备份恢复。
+3. [兼容与迁移政策](compatibility-and-migration.md)：产品语义化版本、`1.0.0` 公开契约冻结基线、数据向前迁移与回滚边界及第三方制品兼容规则。
+4. [扩展体系](extensions.md)：设备内容、方程能力、计算 Provider 与存储适配器的扩展机制。
+5. [模型与算法](customization-center.md)：分层设备原型库、算法插件与独立公共市场 pIES Market 规范。
+6. [MCP 协同适配](mcp.md)：同进程 Streamable HTTP MCP 适配边界、专用受限凭证、操作权限矩阵、文件交接与官方 Skill 规范。
+7. [部署与运行](deployment.md)：Docker 容器化部署、统一配置、Worker 并发与求解隔离、健康排查及备份恢复。
 
 ## 按扩展与集成任务索引
 
