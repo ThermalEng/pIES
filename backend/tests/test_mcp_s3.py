@@ -121,7 +121,7 @@ def _sample_plugin_files(
         "description: Test evaluator authored via MCP\n"
         "license: MPL-2.0\n"
         "compatibility:\n"
-        '  pies: ">=1.3.0,<2.0.0"\n'
+        '  pies: ">=1.3.0,<3.0.0"\n'
         "consumes:\n"
         "  - ies.engineering-solution@1.0.0\n"
         "produces:\n"
@@ -414,7 +414,7 @@ def test_s3_product_version_and_tool_surface(
     db: Session,
 ) -> None:
     client, _ = env_setup
-    assert iesplan.__version__ == "1.12.0"
+    assert iesplan.__version__ == "2.0.0"
 
     user = make_user(db, "s3_surface", role="engineer", password="Pass1234!")
     token = _issue_mcp_token(client, login_headers(client, user), name="s3")
@@ -434,7 +434,7 @@ def test_s3_product_version_and_tool_surface(
         token=token,
     )
     assert init_resp.status_code == 200
-    assert init_resp.json()["result"]["serverInfo"]["version"] == "1.12.0"
+    assert init_resp.json()["result"]["serverInfo"]["version"] == iesplan.__version__
 
     tools_resp = _mcp_post(
         client,

@@ -347,7 +347,7 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
                 "  en_us: Custom MPS Solver",
                 "description: Third-party MPS solver emitting 0-based ies.primal-solution@1.0.0.",
                 "compatibility:",
-                '  pies: ">=1.3.0,<2.0.0"',
+                '  pies: ">=1.3.0,<3.0.0"',
                 "consumes:",
                 "  - ies.solver-bundle.mps@1.0.0",
                 "produces:",

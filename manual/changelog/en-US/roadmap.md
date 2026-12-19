@@ -6,10 +6,10 @@ The Roadmap tracks undelivered feature plans, release ordering, and exit criteri
 
 - `0.x`: Pre-release contract convergence, engineering acceptance, and release preparation;
 - `1.0.0`: Limited pilot test release;
-- `1.x`: Feature iterations during pilot testing (proprietary contract markers remain fixed at `1.0.0` prior to `2.0` public release);
-- `2.0.0`: First general public release (compatibility and migration policy established prior to release).
+- `1.x`: Feature iterations during pilot testing (completed through `1.12.0`);
+- `2.0.0`: First general public release (public contracts frozen at the `1.0.0` stable baseline; see [Compatibility and Migration Policy](../../developer-guide/en-US/compatibility-and-migration.md)).
 
-## Delivered Baseline Through `1.12.0`
+## Delivered Baseline Through `2.0.0`
 
 ```text
 Third-Party Attack Surface & Public Boundaries (0.2–0.4)
@@ -33,15 +33,12 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
   → Data generators, project-baseline operating horizon promotion & dataset DAG topological generation (1.10.0 / ADR-0021)
   → Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (1.11.0 / S1–S3)
   → Evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (1.12.0 / ADR-0022)
+  → Single-node consistent ops CLI, forward migration guards, public contract freeze & formal compatibility policy (2.0.0 / ADR-0023)
 ```
 
-*(See the [Changelog](README.md) for releases from `0.2.0` through `1.12.0`.)*
+*(See the [Changelog](README.md) for releases from `0.2.0` through `2.0.0`.)*
 
-## `2.0.0`
+## `2.0.0` Release Finalization & `2.x` Evolution
 
-First general public release.
-
-- Freeze public contract boundaries and establish formal version compatibility and data upgrade migration policies;
-- Provide one-command consistent backup, restore, and rollback tooling for single-host deployments.
-
-**Exit Criteria**: Public contracts and compatibility policies are frozen; deployment, upgrade, backup, restore, and rollback pass real-environment acceptance; the official base suite, starter projects, and bilingual manuals match runtime behavior verbatim.
+- Complete `pIES-Market` and submission gateway `2.0.0` ecosystem alignment, starter package re-verification, proxy-free cold-install acceptance, and official `v2.0.0` tag publication;
+- Evolve subsequent `2.x` releases backward-compatibly under [Compatibility and Migration Policy](../../developer-guide/en-US/compatibility-and-migration.md).

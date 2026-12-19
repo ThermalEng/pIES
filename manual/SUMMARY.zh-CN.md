@@ -24,6 +24,7 @@
     - [算法插件包](developer-guide/zh-CN/formats/algorithm-plugin-package.md)
     - [项目包](developer-guide/zh-CN/formats/project-package.md)
   - [公共契约](developer-guide/zh-CN/contracts.md)
+  - [兼容与迁移政策](developer-guide/zh-CN/compatibility-and-migration.md)
   - [扩展体系](developer-guide/zh-CN/extensions.md)
   - [模型与算法](developer-guide/zh-CN/customization-center.md)
   - [MCP 协同适配](developer-guide/zh-CN/mcp.md)

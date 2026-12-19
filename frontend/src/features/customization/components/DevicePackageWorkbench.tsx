@@ -1734,7 +1734,7 @@ export function DevicePackageWorkbench({
                   <Input
                     id="ies-pkg-meta-compat"
                     value={draft.meta.compatibilityPies}
-                    placeholder=">=1.9.0,<2.0.0"
+                    placeholder=">=2.0.0,<3.0.0"
                     onChange={(e) => {
                       const val = e.target.value
                       onChangeDraft((prev) => ({ ...prev, meta: { ...prev.meta, compatibilityPies: val } }))

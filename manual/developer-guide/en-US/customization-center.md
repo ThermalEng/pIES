@@ -1,6 +1,6 @@
 # Models and Algorithms Extension Guide
 
-> Status: Effective Specification; Product Version: `1.12.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md); Related Formats: [Device Model YAML and Prototype Package](formats/device-model-yaml.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md), [Calculation Config](formats/calculation-config.md)
+> Status: Effective Specification; Product Version: `2.0.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md); Related Formats: [Device Model YAML and Prototype Package](formats/device-model-yaml.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md), [Calculation Config](formats/calculation-config.md)
 
 This guide defines the long-term delivery standards, public market index and stateless submission contracts, identity and single-active-version model, orthogonal operating mode and approval controls, and security isolation boundaries for self-contained device prototypes (`.device.yaml` / `.device.zip`), layered Device Library management, algorithm plugin packages, and the independent public **pIES Market**.
 
@@ -65,7 +65,7 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.9.0,<2.0.0" },
+      "compatibility": { "pies": ">=2.0.0,<3.0.0" },
       "url": "artifacts/acme.device.chp-r2.device.zip",
       "readme_url": "artifacts/acme.device.chp-r2.README.md",
       "device_summary": {
@@ -116,7 +116,7 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.9.0,<2.0.0" },
+      "compatibility": { "pies": ">=2.0.0,<3.0.0" },
       "consumes": ["ies.solver-bundle.mps@1.0.0"],
       "produces": ["ies.primal-solution@1.0.0"],
       "url": "artifacts/acme.solver.cbc_mps-1.0.0.algorithm.zip",

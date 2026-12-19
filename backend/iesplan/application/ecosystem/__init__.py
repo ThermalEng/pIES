@@ -13,6 +13,7 @@ from iesplan.application.ecosystem.bootstrap_suite import (
     enable_official_suite_for_user,
     official_suite_status,
 )
+from iesplan.application.ecosystem.compat import check_artifact_pies_compatibility
 from iesplan.application.ecosystem.device_models import (
     MAX_DEVICE_PACKAGE_BYTES,
     MAX_DEVICE_YAML_BYTES,
@@ -71,6 +72,7 @@ __all__ = [
     "approve_artifact_case",
     "augment_stage_registries_for_user",
     "bootstrap_official_suite",
+    "check_artifact_pies_compatibility",
     "configured_plugin_identities",
     "enable_official_suite_for_user",
     "export_device_model_case",

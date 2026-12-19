@@ -92,7 +92,7 @@ def test_market_install_rejects_incompatible_pies_version_before_download(
                 "id": "acme.device.future_only",
                 "kind": "device_model",
                 "revision": 1,
-                "compatibility": {"pies": ">=2.0.0,<3.0.0"},
+                "compatibility": {"pies": ">=3.0.0,<4.0.0"},
                 "url": "https://cdn.example.test/future.device.zip",
                 "sha256": "b" * 64,
                 "size_bytes": 128,
@@ -149,13 +149,13 @@ def test_select_market_entry_prefers_highest_compatible_version() -> None:
                 "id": "acme.device.pump",
                 "kind": "device_model",
                 "revision": 2,
-                "compatibility": {"pies": ">=1.9.0,<2.0.0"},
+                "compatibility": {"pies": ">=1.9.0,<3.0.0"},
             },
             {
                 "id": "acme.device.pump",
                 "kind": "device_model",
                 "revision": 3,
-                "compatibility": {"pies": ">=2.0.0,<3.0.0"},
+                "compatibility": {"pies": ">=3.0.0,<4.0.0"},
             },
         ]
     }

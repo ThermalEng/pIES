@@ -30,7 +30,8 @@ This page defines the role and sole authoritative owner of each document categor
    - Algorithm plugin packages, five-stage I/O conventions, and container execution contract: [Algorithm Plugin Package](formats/algorithm-plugin-package.md);
    - Ephemeral container orchestration, fixed `job_runner` operations, and threading/recovery boundaries: [Deployment and Operations](deployment.md) and [Worker](modules/worker.md);
    - Model library, plugin installation, and dual-mode open market boundaries: [Models and Algorithms](customization-center.md);
-   - In-process MCP protocol adaptation, purpose-scoped credentials, file payload handoff, and official Skill division: [MCP Collaboration Adapter](mcp.md).
+   - In-process MCP protocol adaptation, purpose-scoped credentials, file payload handoff, and official Skill division: [MCP Collaboration Adapter](mcp.md);
+   - Product SemVer, frozen `1.0.0` public contract baseline, forward DB migration/retirement windows, and third-party artifact compatibility: [Public Contract Compatibility and Data Migration Policy](compatibility-and-migration.md).
 4. When a rule changes, update its authoritative text first, then check links and summaries at all referencing sites.
 
 ## Archival Mechanism

@@ -26,7 +26,9 @@ from pies_market import (
     validate_device_model_mapping,
 )
 from pies_market._contracts import (
+    CURRENT_PIES_VERSION,
     MarketError,
+    check_version_constraint,
     load_contract_schema,
     load_plugin_manifest,
     load_safe_yaml,
@@ -484,6 +486,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
     assert len(idx1["artifacts"]) == 28
+    assert CURRENT_PIES_VERSION == "2.0.0"
 
     expected_official_ids = {
         "ies.device.solar_pv_sample",
@@ -521,6 +524,12 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert by_id["ies.evaluator.carbon_reliability"]["produces"] == ["ies.evaluation-report@1.0.0"]
 
     for entry in idx1["artifacts"]:
+        constraint = entry["compatibility"]["pies"]
+        check_version_constraint(CURRENT_PIES_VERSION, constraint, target_name="pies")
+        assert constraint.endswith(",<3.0.0"), entry["id"]
+        if entry["kind"] != "device_model":
+            manifest = MARKET_ROOT / "artifacts/ies" / entry["id"] / entry["version"] / "plugin/plugin.yaml"
+            assert load_plugin_manifest(manifest)["compatibility"]["pies"] == constraint
         pkg_file = dist1 / entry["url"]
         assert pkg_file.is_file()
         assert verify_external_sha256(pkg_file, entry["sha256"], required=True) == entry["sha256"]
@@ -1072,7 +1081,7 @@ def test_market_plugin_schema_enforces_consumes_produces_and_single_evaluator_ou
         "name:\n  en_us: Missing Produces\n"
         "description: Missing produces test\n"
         "license: MPL-2.0\n"
-        "compatibility:\n  pies: '>=1.3.0,<2.0.0'\n"
+        "compatibility:\n  pies: '>=1.3.0,<3.0.0'\n"
         "consumes:\n  - ies.engineering-solution@1.0.0\n"
         "outputs:\n  - metrics\n"
         "runtime:\n  entrypoint: ['python3', 'main.py']\n"

@@ -35,7 +35,7 @@ from iesplan import __version__
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain
 from iesplan.application.ecosystem.common import store_artifact_media_objects
-from iesplan.application.ecosystem.compat import check_pies_compatibility
+from iesplan.application.ecosystem.compat import check_artifact_pies_compatibility
 from iesplan.application.ecosystem.device_models import import_device_model_case
 from iesplan.application.ecosystem.plugins import upload_plugin_zip_case
 from iesplan.application.identity import get_app_setting, set_app_setting
@@ -165,12 +165,7 @@ def _collect_incompatible_artifacts(db: Session) -> list[dict[str, str]]:
         if not isinstance(req, str) or not req.strip():
             continue
         try:
-            check_pies_compatibility(
-                __version__,
-                req,
-                target_name="pies",
-                artifact_label=f"{artifact.stable_id}@{artifact.version}",
-            )
+            check_artifact_pies_compatibility(artifact, pies_version=__version__)
         except ecosystem_domain.EcosystemValidationError:
             issues.append(
                 {

@@ -1,6 +1,6 @@
 # 算法插件包
 
-> 契约标识：`ies.algorithm-plugin`；`schema_version`：`"1.0.0"`；清单文件：`plugin.yaml`；文件后缀：`*.algorithm.zip`；生效产品版本：`1.12.0`（数据生成器 `data_generator` 归口数据管理 DAG、底座自动工程解还原、评价器自声明指标与参考因子预设、实体/因子绑定及双语自描述评价）
+> 契约标识：`ies.algorithm-plugin`；`schema_version`：`"1.0.0"`；清单文件：`plugin.yaml`；文件后缀：`*.algorithm.zip`；生效产品版本：`2.0.0`（公开契约冻结于 `1.0.0` 基线；数据生成器 `data_generator` 归口数据管理 DAG、底座自动工程解还原、评价器自声明指标与参考因子预设、实体/因子绑定及双语自描述评价）
 
 算法插件包是 pIES 全部可计算扩展的统一打包与运行契约。**官方内置计算环节与本地/市场第三方插件均遵循本同一契约**，由 `backend` 经白名单代理 `job_runner` 拉起断网临时计算容器执行，确保控制面永不加载或执行用户 Python 源码。
 
@@ -143,7 +143,7 @@ name:
 description: 用于连续与整数容量变量的受限启发式搜索。
 license: MPL-2.0
 compatibility:
-  pies: ">=1.3.0,<2.0.0"
+  pies: ">=2.0.0,<3.0.0"
 consumes:
   - ies.stage-input@1.0.0
 produces:
@@ -194,7 +194,7 @@ extensions: {}
 |---|---|
 | `plugin_id` / `version` | 稳定命名空间 ID（`ies.*` / `<publisher>.*` / 本地 `user.<public_namespace>.*`）与三段式语义版本；插件自身版本（如 `ies.solver.highs@1.16.1`）与契约 `schema_version`（`1.0.0`）严格独立 |
 | `kind` | 封闭枚举：`data_generator` / `generator` / `solver` / `evaluator` / `algorithm` |
-| `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=1.10.0,<2.0.0"`），不满足时在安装与任务提交/数据生成闸门明确报错拒绝 |
+| `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=2.0.0,<3.0.0"`），不满足时在安装与任务提交/数据生成闸门明确报错拒绝 |
 | `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为校验上下游可组合性、数据生成器产出格式及评价器角色（主财务 vs 报告块）的权威依据 |
 | `output_contract` | **`data_generator` 必填**（其他 `kind` 禁止声明）：静态声明产出契约（`ies.device-data` 的 `fixed_columns` / `from_references` 或 `ies.price-series` 的价格单位与 `source_mode`），使未运行容器前即可静态推导出输出列与物理单位 |
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |

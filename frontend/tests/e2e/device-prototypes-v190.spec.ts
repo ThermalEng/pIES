@@ -163,7 +163,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
           'revision: 3',
           'license: MIT',
           'description: V190 round trip',
-          'compatibility: { pies: ">=1.9.0,<2.0.0" }',
+          'compatibility: { pies: ">=1.9.0,<3.0.0" }',
         ].join('\n'),
       },
       {
@@ -184,7 +184,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
       await expect(page.locator('#ies-editor-rev')).toHaveValue(revision)
       await expect(page.locator('#ies-pkg-meta-license')).toHaveValue('MIT')
       await expect(page.locator('#ies-pkg-meta-desc')).toHaveValue('V190 round trip')
-      await expect(page.locator('#ies-pkg-meta-compat')).toHaveValue('>=1.9.0,<2.0.0')
+      await expect(page.locator('#ies-pkg-meta-compat')).toHaveValue('>=1.9.0,<3.0.0')
     }
     await choosePackage({
       name: `${zipProtoId}.device.zip`,
@@ -199,6 +199,9 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     expect(zip.suggestedFilename()).toBe(`${zipProtoId}-r3.device.zip`)
     await page.getByRole('button', { name: /新建原型|New Prototype/i }).click()
     await expect(idInput).not.toHaveValue(zipProtoId)
+    await page.getByRole('button', { name: /发布信息|Release Info/i }).click()
+    await expect(page.locator('#ies-pkg-meta-compat')).toHaveValue('>=2.0.0,<3.0.0')
+    await page.getByRole('button', { name: /设备定义|Device Definition/i }).click()
     const filePath = test.info().outputPath(zip.suggestedFilename())
     await zip.saveAs(filePath)
     await choosePackage(filePath)
@@ -216,7 +219,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     expect(importedZipArtifact).toMatchObject({
       stable_id: zipProtoId, version: '3',
       metadata: {
-        description: 'V190 round trip', license: 'MIT', compatibility: { pies: '>=1.9.0,<2.0.0' },
+        description: 'V190 round trip', license: 'MIT', compatibility: { pies: '>=1.9.0,<3.0.0' },
         seed_datasets: [{ path: 'data/sub/成都.data.csv', resolution: '1h', point_count: 24 }],
         media: [{ path: 'assets/diagrams/原理图.svg', media_type: 'image/svg+xml' }],
       },
