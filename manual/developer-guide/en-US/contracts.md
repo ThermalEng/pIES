@@ -143,6 +143,6 @@ Under the `1.8.0` target contract, routine annual O&M, flow-driven variable main
 
 ## Contract Evolution Principles
 
-- Prior to `2.0` public release, proprietary files and internal extension contracts stay uniformly fixed at `1.0.0`, updating producers, consumers, samples, and tests together without multi-version compatibility matrices or legacy field aliases.
-- After public release, backward-compatible additions bump MINOR, bug fixes bump PATCH, and breaking changes require an approved ADR before bumping MAJOR.
+- Starting with the `2.0.0` public release, proprietary files and internal extension contracts are frozen at the `1.0.0` stable baseline; within a major line only backward-compatible optional fields and incremental capabilities are permitted without multi-version compatibility matrices or implicit legacy field aliases (see [Public Contract Compatibility and Data Migration Policy](compatibility-and-migration.md)).
+- Backward-compatible additions bump MINOR, bug fixes bump PATCH, and breaking contract changes require an approved ADR before bumping MAJOR.
 - Frontend, backend, and module contract tests MUST cover full round-trips from serialized bytes into authoritative backend parsing entry points, verifying key business values, units, IDs, and standard error envelopes.

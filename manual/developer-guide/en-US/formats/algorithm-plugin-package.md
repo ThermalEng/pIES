@@ -1,6 +1,6 @@
 # Algorithm Plugin Package
 
-> Contract ID: `ies.algorithm-plugin`; `schema_version`: `"1.0.0"`; Manifest File: `plugin.yaml`; Filename Extension: `*.algorithm.zip`; Effective Product Version: `1.12.0` (data generators `data_generator` in Data Management DAG, runtime engineering-solution restoration, evaluator self-declared indicators & reference factor presets, entity/factor bindings & bilingual self-describing evaluation reports)
+> Contract ID: `ies.algorithm-plugin`; `schema_version`: `"1.0.0"`; Manifest File: `plugin.yaml`; Filename Extension: `*.algorithm.zip`; Effective Product Version: `2.0.0` (public contract frozen at `1.0.0` baseline; data generators `data_generator` in Data Management DAG, runtime engineering-solution restoration, evaluator self-declared indicators & reference factor presets, entity/factor bindings & bilingual self-describing evaluation reports)
 
 The Algorithm Plugin Package defines the unified packaging and runtime contract for all computable extensions in pIES. **Both official built-in computation stages and local/market third-party plugins follow this exact contract**, executed by `backend` orchestration through the allowlisted proxy `job_runner` as network-disabled ephemeral containers—ensuring control-plane processes never load or execute user Python code.
 
@@ -143,7 +143,7 @@ name:
 description: Restricted heuristic search for continuous and integer capacity variables.
 license: MPL-2.0
 compatibility:
-  pies: ">=1.3.0,<2.0.0"
+  pies: ">=2.0.0,<3.0.0"
 consumes:
   - ies.stage-input@1.0.0
 produces:
@@ -194,7 +194,7 @@ extensions: {}
 |---|---|
 | `plugin_id` / `version` | Stable namespaced ID (`ies.*` / `<publisher>.*` / local `user.<public_namespace>.*`) and three-part semantic version; plugin software versions (e.g. `ies.solver.highs@1.16.1`) stay strictly distinct from contract `schema_version` (`1.0.0`) |
 | `kind` | Closed enum: `data_generator` / `generator` / `solver` / `evaluator` / `algorithm` |
-| `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=1.10.0,<2.0.0"`); mismatches fail explicitly at install and submission/generation gates |
+| `compatibility` | Compatible `pies` platform version range (e.g. `pies: ">=2.0.0,<3.0.0"`); mismatches fail explicitly at install and submission/generation gates |
 | `consumes` / `produces` | Public input/output data contract IDs used to verify stage composition compatibility, data-generator output format, and evaluator roles (primary financial vs. report block) |
 | `output_contract` | **Required for `data_generator`** (prohibited on other `kind`s): static output schema declaration (`fixed_columns` / `from_references` for `ies.device-data`, or price unit and `source_mode` for `ies.price-series`) enabling static derivation of output columns and physical units prior to container execution |
 | `capabilities` | Public capability identifiers (unique strings such as `finance.vat`, `finance.frozen_baseline`, `solver.milp`); submission and comparison gates read solely these manifest declarations without inferring capabilities from plugin IDs; declarations represent self-claimed support, not platform correctness endorsement |

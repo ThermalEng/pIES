@@ -54,11 +54,11 @@ All public text formats obey these common rules:
 
 YAML uniformly uses the **YAML 1.2 Safe Subset**: two-space indentation, prohibiting tabs, custom tags, anchors, aliases, merge keys, and duplicate keys.
 
-### Single Current Contract and Project Package Dependencies
+### Frozen Contract Baseline and Project Package Dependencies
 
-Prior to the public `2.0` release, proprietary file contract markers are uniformly fixed at `1.0.0`:
+Starting with the `2.0.0` public release, proprietary public file contracts are frozen at the `1.0.0` baseline (see [Public Contract Compatibility and Data Migration Policy](compatibility-and-migration.md)):
 
-- Development updates schemas, producers, consumers, samples, and tests synchronously without multi-version compatibility matrices, legacy header dispatch, or runtime automatic migrations.
+- Within a major line only backward-compatible optional fields and extensions are permitted, without multi-version compatibility matrices, legacy header dispatch, or runtime automatic downgrades.
 - Frozen historical snapshots and sealed results remain as recorded without forcing current code to re-solve legacy formats.
 - Portable project package dependency requirements:
   - Each dataset version owns dedicated metadata and directory inside the package;

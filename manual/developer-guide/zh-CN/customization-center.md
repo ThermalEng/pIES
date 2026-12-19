@@ -1,6 +1,6 @@
 # 模型与算法扩展指南
 
-> 文档状态：生效规范；产品版本：`1.12.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)；相关格式：[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[算法插件包](formats/algorithm-plugin-package.md)、[计算配置](formats/calculation-config.md)
+> 文档状态：生效规范；产品版本：`2.0.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)；相关格式：[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[算法插件包](formats/algorithm-plugin-package.md)、[计算配置](formats/calculation-config.md)
 
 本指南规定自包含设备原型（`.device.yaml` / `.device.zip`）、分层设备库管理、算法插件包与独立公共市场 **pIES Market** 的长期交付标准、市场索引与无状态投稿契约、身份与单当前生效版本模型、正交运行模式与审批机制及安全隔离边界。
 
@@ -65,7 +65,7 @@
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.9.0,<2.0.0" },
+      "compatibility": { "pies": ">=2.0.0,<3.0.0" },
       "url": "artifacts/acme.device.chp-r2.device.zip",
       "readme_url": "artifacts/acme.device.chp-r2.README.md",
       "device_summary": {
@@ -116,7 +116,7 @@
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
-      "compatibility": { "pies": ">=1.9.0,<2.0.0" },
+      "compatibility": { "pies": ">=2.0.0,<3.0.0" },
       "consumes": ["ies.solver-bundle.mps@1.0.0"],
       "produces": ["ies.primal-solution@1.0.0"],
       "url": "artifacts/acme.solver.cbc_mps-1.0.0.algorithm.zip",

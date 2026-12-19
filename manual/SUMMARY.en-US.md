@@ -24,6 +24,7 @@
     - [Algorithm Plugin Package](developer-guide/en-US/formats/algorithm-plugin-package.md)
     - [Project Package](developer-guide/en-US/formats/project-package.md)
   - [Public Contracts](developer-guide/en-US/contracts.md)
+  - [Compatibility and Migration Policy](developer-guide/en-US/compatibility-and-migration.md)
   - [Extension System](developer-guide/en-US/extensions.md)
   - [Models and Algorithms](developer-guide/en-US/customization-center.md)
   - [MCP Collaboration Adapter](developer-guide/en-US/mcp.md)

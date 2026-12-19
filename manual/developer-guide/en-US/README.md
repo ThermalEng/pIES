@@ -6,10 +6,11 @@ This guide is organized into two layers: the **in-app Help Center** bundles file
 
 1. [File Format Standards](file-formats.md): Specifications for self-contained device prototypes (`.device.yaml` / `.device.zip`), `# device_id`-free data CSV, finance YAML, self-contained assembly YAML, calculation configuration, Solver Bundle, and project packages.
 2. [Public Contracts](contracts.md): HTTP/JSON conventions, error envelopes, unit and time baselines, asynchronous tasks, and result reading contracts.
-3. [Extension System](extensions.md): Extension mechanisms for device content, equation capabilities, computation providers, and storage adapters.
-4. [Models and Algorithms](customization-center.md): Specification for the layered Device Prototype Library, algorithm plugins, and the independent public pIES Market.
-5. [MCP Collaboration Adapter](mcp.md): In-process Streamable HTTP MCP boundary, purpose-scoped credentials, operation permission matrix, file handoff, and official Skill rules.
-6. [Deployment and Operations](deployment.md): Docker containerized deployment, unified configuration, worker concurrency and solve isolation, health diagnostics, and backup/recovery.
+3. [Compatibility and Migration Policy](compatibility-and-migration.md): Product semantic versioning, frozen `1.0.0` public contract baseline, forward data migration/rollback boundaries, and third-party artifact compatibility rules.
+4. [Extension System](extensions.md): Extension mechanisms for device content, equation capabilities, computation providers, and storage adapters.
+5. [Models and Algorithms](customization-center.md): Specification for the layered Device Prototype Library, algorithm plugins, and the independent public pIES Market.
+6. [MCP Collaboration Adapter](mcp.md): In-process Streamable HTTP MCP boundary, purpose-scoped credentials, operation permission matrix, file handoff, and official Skill rules.
+7. [Deployment and Operations](deployment.md): Docker containerized deployment, unified configuration, worker concurrency and solve isolation, health diagnostics, and backup/recovery.
 
 ## Index by Extension & Integration Task
 
