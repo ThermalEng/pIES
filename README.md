@@ -196,6 +196,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```
 
 > [!NOTE]
+> - **版本选择**：安装脚本会在拉取代码前提示选择 **[1] 稳定版（自动获取最新正式 Release，推荐）** 或 **[2] 最新版（直接拉取 `master` 分支最新源码）**；也支持通过环境变量 `PIES_CHANNEL=stable|latest`（或本地参数 `--channel` / `-Channel`、`--tag` / `--branch`）直接指定（无交互终端自动默认稳定版）。
 > - 首次安装会自动联网构建基础镜像与官方计算插件，通常需要 **2–5 分钟**；后续启动仅需几秒。
 > - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
 > - 无论选择中国大陆源还是国际源，安装完成后访问的官方社区市场（`https://market.pies.maopao.fun/`）与投稿接口（`https://api.pies.maopao.fun`）完全一致。
