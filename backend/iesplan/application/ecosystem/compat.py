@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from contracts import public_format
 
+from iesplan import __version__
 from iesplan.ecosystem import EcosystemValidationError
 
 
@@ -46,3 +50,29 @@ def check_pies_compatibility(
                 code="ECO-COMPAT-001",
                 params={"target": target_name, "actual": version, "required": constraint},
             )
+
+
+def check_artifact_pies_compatibility(
+    artifact: Any,
+    *,
+    pies_version: str | None = None,
+) -> None:
+    """校验已登记制品元数据声明的 `compatibility.pies` 是否兼容当前平台版本。"""
+    meta = getattr(artifact, "metadata_json", None)
+    if not isinstance(meta, Mapping):
+        return
+    compat = meta.get("compatibility")
+    if not isinstance(compat, Mapping):
+        return
+    req = compat.get("pies")
+    if not isinstance(req, str) or not req.strip():
+        return
+    stable_id = getattr(artifact, "stable_id", "artifact")
+    art_ver = getattr(artifact, "version", "")
+    label = f"{stable_id}@{art_ver}" if art_ver else str(stable_id)
+    check_pies_compatibility(
+        pies_version or __version__,
+        req,
+        target_name="pies",
+        artifact_label=label,
+    )
