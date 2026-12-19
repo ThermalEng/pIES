@@ -104,8 +104,33 @@ test.describe('pIES-Market static site', () => {
     await expect(summary).toContainText('外购总电量 (kWh)')
     await expect(solarCard.getByTestId('card-indicators-summary')).toHaveCount(0)
 
-    // 2. 中英文切换
-    await page.locator('#lang-en').click()
+    // 2. 顶栏导航与中英文切换
+    const header = page.getByRole('banner')
+    const nav = header.getByRole('navigation', { name: 'External links' })
+    const github = nav.getByRole('link', { name: 'GitHub', exact: true })
+    const languages = header.getByRole('group', { name: 'Language switch' })
+    const zh = languages.getByRole('button', { name: '中文' })
+    const en = languages.getByRole('button', { name: 'English' })
+    const expectHeader = async (lang: 'zh' | 'en') => {
+      const home = nav.getByRole('link', { name: lang === 'zh' ? 'pIES 官网' : 'pIES Website', exact: true })
+      await expect(home).toHaveAttribute('href', `https://pies.maopao.fun/${lang}/`)
+      await expect(github).toHaveAttribute('href', 'https://github.com/ThermalEng/pIES-Market')
+      for (const link of [home, github]) {
+        await expect(link).toBeVisible()
+        await expect(link).toHaveAttribute('target', '_blank')
+        await expect(link).toHaveAttribute('rel', /\bnoopener\b/)
+        await expect(link).toHaveAttribute('rel', /\bnoreferrer\b/)
+      }
+      await expect(zh).toHaveAttribute('aria-pressed', String(lang === 'zh'))
+      await expect(en).toHaveAttribute('aria-pressed', String(lang === 'en'))
+    }
+    await expectHeader('zh')
+    await page.keyboard.press('Tab')
+    await expect(nav.getByRole('link', { name: 'pIES 官网' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(github).toBeFocused()
+    await en.click()
+    await expectHeader('en')
     await expect(page.locator('html')).toHaveAttribute('lang', 'en-US')
     await expect(solarCard.getByText('Device Model', { exact: true })).toBeVisible()
     await expect(carbonCard.getByText('Evaluator', { exact: true })).toBeVisible()
@@ -115,7 +140,8 @@ test.describe('pIES-Market static site', () => {
     await expect(indicators).toContainText('Declared Indicators')
     await expect(indicators).toContainText('Total Grid Import Energy')
     await page.locator('#modal-close').click()
-    await page.locator('#lang-zh').click()
+    await zh.click()
+    await expectHeader('zh')
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
     await expect(solarCard.getByText('设备模型', { exact: true })).toBeVisible()
 
