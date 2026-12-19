@@ -23,7 +23,7 @@ from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
 
-CURRENT_PIES_VERSION = "1.12.0"
+CURRENT_PIES_VERSION = "2.0.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
 MARKET_INDEX_VERSION = "1.0.0"
 MARKET_SUBMISSION_SCHEMA = "ies.market-submission"

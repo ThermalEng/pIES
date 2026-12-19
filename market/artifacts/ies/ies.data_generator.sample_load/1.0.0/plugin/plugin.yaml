@@ -9,7 +9,7 @@ name:
 description: Deterministic parametric electric load curve generator supporting daily/weekly/yearly repeat cycles and full-horizon calendar alignment.
 license: MPL-2.0
 compatibility:
-  pies: '>=1.10.0,<2.0.0'
+  pies: '>=1.10.0,<3.0.0'
 consumes:
 - ies.data-generator-input@1.0.0
 produces:

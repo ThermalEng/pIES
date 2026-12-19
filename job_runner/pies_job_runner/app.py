@@ -1,6 +1,7 @@
 """FastAPI application exposing ONLY /healthz, /readyz, and the 5 job_runner operations."""
 
 import logging
+from importlib.metadata import version as _pkg_version
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Query, Request
@@ -22,6 +23,7 @@ from pies_job_runner.models import (
 )
 
 logger = logging.getLogger(__name__)
+__version__ = _pkg_version("pies-job-runner")
 
 
 def _get_service(request: Request) -> DockerJobRunnerService:
@@ -41,7 +43,7 @@ def create_app(
 
     app = FastAPI(
         title="pIES job_runner",
-        version="1.9.0",
+        version=__version__,
         description="Controlled Docker proxy for plugin image builds and isolated stage containers.",
     )
     app.state.job_runner_settings = resolved_settings

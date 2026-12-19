@@ -58,7 +58,7 @@ export interface CsvEntrySummary {
 
 export const MAX_PACKAGE_MEDIA_FILES = 10
 
-const DEFAULT_COMPAT_PIES = '>=1.9.0,<2.0.0'
+const DEFAULT_COMPAT_PIES = '>=2.0.0,<3.0.0'
 
 const MEDIA_MIME_BY_EXT: Record<string, string> = {
   '.svg': 'image/svg+xml',
