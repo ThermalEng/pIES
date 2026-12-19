@@ -27,7 +27,7 @@
 
   <br />
 
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
+  <img src="frontend/src/assets/brand/pies-workbench-tour-en.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
 </div>
 
 ---
@@ -79,31 +79,31 @@ Every screenshot below comes from a live run of our **10-year industrial campus 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-canvas.png" alt="Multi-energy visual canvas with electricity, heat, and gas equipment" width="100%" /><br />
-      <sub><strong>1. Visual Multi-Energy Modeling</strong> — Carrier-coded electricity (blue), heat (vermilion), and gas (gold) wiring with inline device-bound economics</sub>
+      <img src="frontend/src/assets/brand/showcase-canvas-en.png" alt="Multi-energy visual canvas with electricity, heat, and gas equipment" width="100%" /><br />
+      <sub><strong>1. Visual Multi-Energy Modeling</strong> — Carrier-coded electricity (blue), heat (orange-red), and gas (gold) wiring with inline device-bound economics</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-data-preview.png" alt="Hourly load profile preview and quality statistics" width="100%" /><br />
+      <img src="frontend/src/assets/brand/showcase-data-preview-en.png" alt="Hourly load profile preview and quality statistics" width="100%" /><br />
       <sub><strong>2. Hourly Load &amp; Tariff Inspection</strong> — Upload measured CSVs or synthesize profiles with built-in data generators, complete with interactive curves and summary statistics</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-light.png" alt="Financial overview dashboard with NPV +9.497M CNY, IRR 30.9%, payback 3.94 years, and 11-year cashflow chart" width="100%" /><br />
+      <img src="frontend/src/assets/brand/showcase-results-light-en.png" alt="Financial overview dashboard with NPV +9.497M CNY, IRR 30.9%, payback 3.94 years, and 11-year cashflow chart" width="100%" /><br />
       <sub><strong>3. Financial KPIs &amp; 11-Year Cash Flow</strong> — Instant NPV, IRR, payback periods, and annual cash-flow charts with one-click Chinese or English Excel export</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-planning-sol.png" alt="Proven optimal sizing solution table with Gap 0.0%" width="100%" /><br />
+      <img src="frontend/src/assets/brand/showcase-results-planning-sol-en.png" alt="Proven optimal sizing solution table with Gap 0.0%" width="100%" /><br />
       <sub><strong>4. Optimal Equipment Sizing</strong> — Inspect solver-certified PV, battery, and heat pump capacities with global optimality proof (Gap = 0.0%)</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-results-dark.png" alt="Dark-mode 6-day hourly multi-energy power dispatch curves" width="100%" /><br />
+      <img src="frontend/src/assets/brand/showcase-results-dark-en.png" alt="Dark-mode 6-day hourly multi-energy power dispatch curves" width="100%" /><br />
       <sub><strong>5. Hourly Dispatch Curves (Dark Mode)</strong> — Verify solar generation, valley-charge/peak-discharge battery cycling, heat pump output, and boiler peaking</sub>
     </td>
     <td width="50%" align="center">
-      <img src="frontend/src/assets/brand/showcase-ai-mcp.png" alt="MCP credentials and official Skill package download in Settings" width="100%" /><br />
+      <img src="frontend/src/assets/brand/showcase-ai-mcp-en.png" alt="MCP credentials and official Skill package download in Settings" width="100%" /><br />
       <sub><strong>6. Direct AI Connection (MCP + Skill)</strong> — Issue a scoped MCP credential in Settings to let AI clean data, run scenarios, and draft reports</sub>
     </td>
   </tr>
@@ -149,7 +149,7 @@ pIES is built on a clean, open extension architecture that is **ready out of the
   - **Custom Data Generators, Evaluators & Solvers** (`.algorithm.zip`): Plug in custom load/weather forecasters, carbon/reliability evaluators, or your preferred optimization solver. In **Calc Config**, engineers can preview declared evaluator indicators before running, apply Copy-on-Pick parameter/factor presets, bind canvas devices/ports and constant or time-series factor columns, and review bilingual evaluation reports in both the UI and Excel exports.
 
 <p align="center">
-  <img src="frontend/src/assets/brand/showcase-ecosystem.png" alt="Extensions page showing built-in device models and algorithm plugins" width="88%" />
+  <img src="frontend/src/assets/brand/showcase-ecosystem-en.png" alt="Extensions page showing built-in device models and algorithm plugins" width="88%" />
 </p>
 
 ---
