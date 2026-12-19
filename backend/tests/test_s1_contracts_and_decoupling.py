@@ -136,7 +136,7 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
         "kind": "generator",
         "name": {"en_us": "Custom MILP"},
         "description": "Custom generator declaring capabilities explicitly in plugin.yaml.",
-        "compatibility": {"pies": ">=1.3.0,<2.0.0"},
+        "compatibility": {"pies": ">=1.3.0,<3.0.0"},
         "consumes": ["ies.stage-input@1.0.0"],
         "produces": ["ies.solver-bundle.mps@1.0.0"],
         "capabilities": [
@@ -584,7 +584,7 @@ def test_plugin_schema_enforces_single_evaluator_output_and_no_legacy_fallback()
         "kind": "evaluator",
         "name": {"zh_cn": "双输出评价器"},
         "description": "Invalid dual-output evaluator.",
-        "compatibility": {"pies": ">=1.3.0,<2.0.0"},
+        "compatibility": {"pies": ">=1.3.0,<3.0.0"},
         "consumes": ["ies.engineering-solution@1.0.0"],
         "produces": [
             "ies.financial-evaluation@1.0.0",

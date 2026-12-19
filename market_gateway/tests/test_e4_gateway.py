@@ -19,6 +19,7 @@ import time
 import zipfile
 from email.header import decode_header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -26,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 
-from pies_market_gateway import GatewaySettings, create_app
+from pies_market_gateway import GatewaySettings, __version__, create_app
 from pies_market_gateway.contracts import (
     GatewayValidationError,
     extract_submission_metadata_from_pr_body,
@@ -582,7 +583,7 @@ def _build_plugin_zip(
             "description: ACME evaluator plugin.\n"
             "license: MPL-2.0\n"
             "compatibility:\n"
-            '  pies: ">=1.3.0,<2.0.0"\n'
+            '  pies: ">=1.3.0,<3.0.0"\n'
             "consumes:\n"
             "  - ies.engineering-solution@1.0.0\n"
             "produces:\n"
@@ -813,6 +814,7 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         client = TestClient(app)
 
         assert client.get("/healthz").json() == {"status": "ok"}
+        assert app.version == __version__ == version("pies-market-gateway") == "2.0.0"
         token = _authenticate_email(client, smtp, author_email)
         other_token = issue_submission_token(email="other@rival.example", hmac_secret=SECRET)
 
@@ -834,6 +836,9 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         assert dev_body["pr_number"] == 1
         assert dev_body["branch"] == "submit/acme.device.chp_unit-r1"
         pr1_first_head = gh.branch_heads[dev_body["branch"]]
+        meta_path = "artifacts/acme/acme.device.chp_unit/r1/meta.yaml"
+        meta = load_safe_yaml(gh.branches[dev_body["branch"]][meta_path].decode())
+        assert meta["compatibility"] == {"pies": ">=2.0.0,<3.0.0"}
 
         # Verify PR #1 metadata includes normalized public maintainer_email
         pr1_meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])
@@ -894,6 +899,8 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
                 "assets/overview.svg": b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
             },
         )
+        # A subsequent major must derive both bounds from the running application.
+        app.version = "3.4.5"
         upd_resp = client.post(
             "/v1/submissions",
             headers={"Authorization": f"Bearer {token}"},
@@ -906,6 +913,9 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
             files={"file": ("acme.device.chp_unit-r1.device.zip", updated_zip)},
         )
         assert upd_resp.status_code == 200, upd_resp.text
+        meta = load_safe_yaml(gh.branches[dev_body["branch"]][meta_path].decode())
+        assert meta["compatibility"] == {"pies": ">=3.4.5,<4.0.0"}
+        app.version = __version__
         upd_body = upd_resp.json()
         assert upd_body["updated"] is True
         assert upd_body["pr_number"] == 1
@@ -1776,7 +1786,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
         )
         for bad_compat in (
             '{"pies": 123}',
-            '{"pies": ">=1.3.0,<2.0.0", "sdk": ">=1.2.0"}',
+            '{"pies": ">=1.3.0,<3.0.0", "sdk": ">=1.2.0"}',
             '{"pies/sdk": ">=1.2.0"}',
         ):
             assert (

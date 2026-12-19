@@ -175,6 +175,7 @@ test.describe('场景 9: 帮助深链接', () => {
       (nodes) => nodes.map((node) => node.getAttribute('href')!),
     )
     expect(links.length).toBeGreaterThan(0)
+    expect(links).toContain('/help/zh-CN/compatibility-and-migration')
     for (const href of links) {
       const link = page.locator('#help-nav').locator(`a[href="${href}"]`)
       const title = await link.innerText()
@@ -182,6 +183,9 @@ test.describe('场景 9: 帮助深链接', () => {
       await expect(page).toHaveURL(new URL(href, page.url()).href)
       await expect(page.locator('.ies-help__title')).toHaveText(title)
       await expect(page.locator('.ies-help__markdown')).not.toBeEmpty()
+      if (href.endsWith('/compatibility-and-migration')) {
+        await expect(page.locator('.ies-help__markdown')).toContainText('ECO-COMPAT-001')
+      }
     }
     // 实测触发卡死的装配格式章节，核对正文而非仅判断路由变化。
     await page.locator('#help-nav a[href$="/assembly-yaml"]').click()
@@ -308,6 +312,11 @@ test.describe('场景 10: 语言切换', () => {
     await switchToEn.click()
     await expect(page).toHaveURL(/\/help\/en-US\/device-model-yaml$/i)
     await expect(content.locator('.ies-help__title').first()).toHaveText('Device Model YAML')
+
+    await page.getByRole('navigation', { name: 'Contents' })
+      .getByRole('link', { name: 'Compatibility and Migration Policy', exact: true }).click()
+    await expect(page).toHaveURL(/\/help\/en-US\/compatibility-and-migration$/)
+    await expect(page.locator('.ies-help__markdown')).toContainText('ECO-COMPAT-001')
 
     // 英文 Assembly YAML 管道符章节渲染无阻塞
     await page.locator('#help-nav a[href="/help/en-US/assembly-yaml"]').click()

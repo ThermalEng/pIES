@@ -7,6 +7,7 @@ import json
 import os
 import tarfile
 import time
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ import pytest
 from docker.errors import APIError, DockerException, ImageNotFound
 from fastapi.testclient import TestClient
 
-from pies_job_runner.app import create_app
+from pies_job_runner import __version__, create_app
 from pies_job_runner.config import JobRunnerSettings
 from pies_job_runner.docker_ops import (
     LABEL_ATTEMPT_ID,
@@ -272,6 +273,7 @@ def _make_client(
 
 def test_only_fixed_endpoints_are_exposed(tmp_path: Path) -> None:
     client, _, _ = _make_client(tmp_path)
+    assert client.app.version == __version__ == version("pies-job-runner") == "2.0.0"
     routes = {
         (route.path, tuple(sorted(route.methods or [])))
         for route in client.app.routes  # type: ignore[union-attr]

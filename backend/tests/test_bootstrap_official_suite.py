@@ -166,7 +166,7 @@ def _create_fake_suite_dir(
     suite_dir: Path,
     *,
     solver_version: str = "1.7.2",
-    finance_pies: str = ">=1.3.0,<2.0.0",
+    finance_pies: str = ">=1.3.0,<3.0.0",
 ) -> tuple[Path, dict[str, tuple[str, dict[str, Any] | str]]]:
     suite_dir.mkdir(parents=True, exist_ok=True)
     sample_device_csv = (
@@ -365,7 +365,7 @@ def _create_fake_suite_dir(
     expected_by_image: dict[str, tuple[str, dict[str, Any] | str]] = {}
     for kind, pid, ver, consumes, produces, exp_rel, exp_body, output_contract_lines in specs:
         filename = f"{pid}-{ver}.algorithm.zip"
-        pies = finance_pies if kind == "evaluator" else ">=1.3.0,<2.0.0"
+        pies = finance_pies if kind == "evaluator" else ">=1.3.0,<3.0.0"
         zbytes = _make_minimal_plugin_zip(
             pid,
             ver,
@@ -768,7 +768,7 @@ def test_first_upgrade_adds_missing_items_then_refreshes_only_changed_official_i
         )
         db.commit()
 
-    constraint = ">=1.9.0,<2.0.0"
+    constraint = ">=1.9.0,<3.0.0"
     _, updated_images = _create_fake_suite_dir(suite, solver_version="1.16.1", finance_pies=constraint)
     images.update(updated_images)
     updated = json.loads(manifest.read_text())
