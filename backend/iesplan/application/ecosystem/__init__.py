@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from iesplan.application.ecosystem.bootstrap_suite import (
     KEY_OFFICIAL_SUITE_INITIALIZED,
+    KEY_OFFICIAL_SUITE_SYNC_STATE,
     OFFICIAL_STAGE_PLUGIN_IDS,
     bootstrap_official_suite,
     enable_official_suite_for_user,
+    official_suite_status,
 )
 from iesplan.application.ecosystem.device_models import (
     MAX_DEVICE_PACKAGE_BYTES,
@@ -61,6 +63,7 @@ from iesplan.application.ecosystem.settings import (
 
 __all__ = [
     "KEY_OFFICIAL_SUITE_INITIALIZED",
+    "KEY_OFFICIAL_SUITE_SYNC_STATE",
     "MAX_DEVICE_PACKAGE_BYTES",
     "MAX_DEVICE_YAML_BYTES",
     "MAX_PLUGIN_ZIP_BYTES",
@@ -84,6 +87,7 @@ __all__ = [
     "install_artifact_for_user_case",
     "install_from_market_case",
     "list_catalog_artifacts_case",
+    "official_suite_status",
     "reject_artifact_case",
     "request_market_otp_case",
     "resolve_local_evaluator_produces",

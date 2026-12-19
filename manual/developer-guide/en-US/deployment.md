@@ -86,8 +86,30 @@ Prior to formal product release, architectural simplifications (such as removing
 3. **Optional standalone `market/` & `market_gateway/` services**: Deploy static `market/` assets and stateless `market_gateway/` independently when online browsing or submissions are needed, then set `market_mode = "online"` under `/admin/ecosystem`.
 4. **Single-active-version upgrade policy**: Only **1 current active version** is retained per `(kind, stable_id)` without platform cross-version compatibility shims; upgrades/uninstallations replace or disable the active entry directly and clean up old images on a best-effort basis without guaranteeing completion of queued/in-flight stages whose required image was removed.
 
-## Health Checks, Backup, and Recovery
+## Health Checks, Backup, Upgrade, and Rollback
 
-- **Separating health and readiness**: `healthz` reports process liveness only; `readyz` aggregates checks across database, storage, and `job_runner` proxy reachability. Troubleshoot hierarchically along `container status → healthz → failing readyz check → module logs (correlated by request/task/attempt ID)`.
-- **Backup scope**: A valid backup MUST capture **PostgreSQL database**, **managed object storage directory**, and **deployment configuration and secrets** together (Redis queues and query projections are rebuildable). Backing up only the database or only files cannot restore cleanly.
-- **Upgrade and recovery drills**: Always perform a full backup before upgrading, then verify versioned migrations and core read/solve workflows in an isolated Docker stack. Recovery drills MUST verify representative projects, task snapshots, and sealed results through normal public read APIs rather than patching raw disk paths.
+- **Separating health, readiness, and admin diagnostics**: `healthz` reports process liveness only; `readyz` aggregates checks across database, storage, and `job_runner` reachability; `GET /api/admin/health` additionally exposes schema migration state (`migrations`) and official suite convergence/compatibility status (`official_suite`, including admin-disabled official artifacts and incompatible installed artifacts). Troubleshoot hierarchically along `container status → healthz → failing readyz check → /api/admin/health → module logs (correlated by request/task/attempt ID)`.
+- **Single-node atomic backup, restore, upgrade & rollback CLI (`scripts/pies-ops.sh` / `scripts/pies-ops.ps1`)**:
+  - Requires zero host Python/DB client dependencies (Docker + Docker Compose v2 and native `tar` only). Both Linux/macOS and Windows scripts produce interchangeable **`ies.ops-backup@1.0.0`** archives containing `manifest.json` (per-file SHA-256 digests), a PostgreSQL custom-format dump (`db.dump`), `/data/objects` (`objects.tar.gz`), and `.env` / custom `pies.toml`, while excluding rebuildable `/data/stages` and `/data/redis`.
+  - Common commands (replace `bash scripts/pies-ops.sh` with `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1` on Windows):
+
+```bash
+# 1. Consistent backup (briefly pauses web+backend to freeze writes, then resumes & checks /api/readyz)
+bash scripts/pies-ops.sh backup --keep 7
+
+# 2. Read-only archive verification (.sha256 + manifest digests + pg_restore --list)
+bash scripts/pies-ops.sh verify backups/pies-backup-<timestamp>-<version>.tar.gz
+
+# 3. Consistent restore (auto pre-restore safety snapshot -> single-transaction DB restore -> atomic /data/objects swap)
+bash scripts/pies-ops.sh restore backups/pies-backup-<timestamp>-<version>.tar.gz
+
+# 4. Safe upgrade & one-click rollback (tags previous images as pies-rollback-* & snapshots before checkout/build)
+bash scripts/pies-ops.sh upgrade --tag v2.0.0 --auto-rollback
+bash scripts/pies-ops.sh rollback --yes
+```
+
+- **Forward-only versioned migrations & downgrade guard**:
+  - Database upgrades are managed by the lightweight idempotent runner (`iesplan.migrations.runner` + `schema_migrations` table) serialized by a PostgreSQL transaction advisory lock (`pg_advisory_xact_lock`). Forward migration scripts are kept bounded and retired over time rather than maintaining fragile database `downgrade` code.
+  - Starting older code against a newer migrated database fails fast with `FutureMigrationError`, instructing operators to restore a matching snapshot via `pies-ops rollback` / `restore`; upgrading directly from a database older than the minimum supported baseline fails fast with `UnsupportedUpgradePathError`.
+- **Incremental official-suite convergence on restart**: `bootstrap_official_suite()` compares declared `/app/official-suite/manifest.json` metadata (`version`/`revision` and `compatibility.pies`) at startup—skipping in O(1) when unchanged, and incrementally installing newly added official artifacts or upgrading/refreshing changed active `offline_import` items without ever resurrecting admin-disabled artifacts or overriding per-user enablement preferences.
+- **Upgrade and recovery drills**: Recovery drills MUST verify representative projects, task snapshots, and sealed results through normal public read APIs (`GET /api/projects`, task results, and `/api/admin/health`) rather than patching raw disk paths.
