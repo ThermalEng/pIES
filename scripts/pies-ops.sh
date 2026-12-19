@@ -466,12 +466,9 @@ s, sv = manifest.get("schema"), manifest.get("schema_version")
 if s != "ies.ops-backup" or sv != "1.0.0":
     sys.exit(f"Unsupported backup schema: {s}@{sv}")
 files = manifest.get("files")
-if isinstance(files, dict):
-    rel_list = list(files.keys())
-elif isinstance(files, list):
-    rel_list = [str(x) for x in files]
-else:
-    sys.exit("Invalid manifest files declaration")
+if not isinstance(files, list) or not all(isinstance(x, str) and x.strip() for x in files):
+    sys.exit("Invalid manifest files declaration: expected non-empty string array")
+rel_list = files
 for req in ("db.dump", "objects.tar.gz"):
     if req not in rel_list:
         sys.exit(f"Missing required manifest entry: {req}")
@@ -517,19 +514,23 @@ cmd_restore() {
     [[ "$ans" == "y" || "$ans" == "Y" || "$ans" == "yes" ]] || fail "用户取消恢复操作"
   fi
 
-  # 空目录或显式要求恢复配置时，在启动 postgres 前还原 .env（避免使用默认凭证建错空库）
-  if ((RESTORE_ENV)) || [[ ! -f "$ENV_FILE" ]]; then
+  # 区分空目录首次恢复与已有实例恢复：
+  # - 空目录（尚无 .env）：在启动 postgres 前还原 .env，避免用默认凭证建错空库；
+  # - 已有实例（存在 .env）：先用原配置完成库探测与 pre-restore 兜底快照，再按 --restore-env 切换配置，避免兜底快照丢失原配置。
+  local had_env_before=0
+  [[ -f "$ENV_FILE" ]] && had_env_before=1
+  if ((had_env_before == 0)); then
     if [[ -f "${pkg_dir}/config/.env" ]]; then
       cp "${pkg_dir}/config/.env" "$ENV_FILE"
       chmod 600 "$ENV_FILE"
-      info "已预先恢复配置文件：${ENV_FILE}"
+      info "空目录恢复：已预先恢复配置文件 ${ENV_FILE}"
     fi
     if [[ -f "${pkg_dir}/config/pies.toml" ]]; then
       if [[ -n "$HOST_DEPLOY_CONFIG" ]]; then
         mkdir -p "$(dirname "$HOST_DEPLOY_CONFIG")"
         cp "${pkg_dir}/config/pies.toml" "$HOST_DEPLOY_CONFIG"
         chmod 600 "$HOST_DEPLOY_CONFIG"
-        info "已恢复宿主机部署配置文件：${HOST_DEPLOY_CONFIG}"
+        info "空目录恢复：已恢复宿主机部署配置文件 ${HOST_DEPLOY_CONFIG}"
       else
         warn "备份包包含 config/pies.toml，但未通过 --deploy-config 指定宿主机恢复目标路径，已跳过覆盖"
       fi
@@ -541,8 +542,10 @@ cmd_restore() {
 
   if ((SKIP_SAFETY_BACKUP == 0)); then
     local has_tables
-    has_tables="$(dc exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';" 2>/dev/null | tr -d '[:space:]' || echo 0)"
-    if [[ "$has_tables" =~ ^[0-9]+$ ]] && ((has_tables > 0)); then
+    has_tables="$(dc exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")" || fail "探测当前数据库表数量失败，已中止恢复以保护现有数据"
+    has_tables="$(printf '%s' "$has_tables" | tr -d '[:space:]')"
+    [[ "$has_tables" =~ ^[0-9]+$ ]] || fail "探测当前数据库表数量返回非法值：${has_tables}"
+    if ((has_tables > 0)); then
       local safety_ts safety_dir safety_file
       safety_ts="$(date -u +%Y%m%dT%H%M%SZ)"
       safety_dir="${REPO_DIR}/backups"
@@ -573,6 +576,25 @@ cmd_restore() {
   printf 'DROP SCHEMA IF EXISTS public CASCADE;\nCREATE SCHEMA public;\n' > "$sql_file"
   dc exec -T postgres pg_restore --no-owner --no-acl -f - < "${pkg_dir}/db.dump" >> "$sql_file"
   dc exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" --single-transaction -v ON_ERROR_STOP=1 < "$sql_file" >/dev/null
+
+  if ((had_env_before == 1 && RESTORE_ENV == 1)); then
+    if [[ -f "${pkg_dir}/config/.env" ]]; then
+      cp "${pkg_dir}/config/.env" "$ENV_FILE"
+      chmod 600 "$ENV_FILE"
+      info "已按 --restore-env 覆盖配置文件：${ENV_FILE}"
+      resolve_db_creds
+    fi
+    if [[ -f "${pkg_dir}/config/pies.toml" ]]; then
+      if [[ -n "$HOST_DEPLOY_CONFIG" ]]; then
+        mkdir -p "$(dirname "$HOST_DEPLOY_CONFIG")"
+        cp "${pkg_dir}/config/pies.toml" "$HOST_DEPLOY_CONFIG"
+        chmod 600 "$HOST_DEPLOY_CONFIG"
+        info "已按 --restore-env 覆盖宿主机部署配置文件：${HOST_DEPLOY_CONFIG}"
+      else
+        warn "备份包包含 config/pies.toml，但未通过 --deploy-config 指定宿主机恢复目标路径，已跳过覆盖"
+      fi
+    fi
+  fi
 
   info "步骤 4/5：原子替换 /data/objects 并清理临时阶段与 Redis 缓存..."
   dc run --rm --no-deps -T --entrypoint sh backend -c '
@@ -633,17 +655,18 @@ cmd_upgrade() {
     fi
   fi
 
-  local ts prev_ver prev_ref prev_commit
+  local ts ts_tag prev_ver prev_ref prev_commit
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  ts_tag="$(date -u +%Y%m%d%H%M%S)"
   prev_ver="$(detect_pies_version)"
   detect_git_meta
   prev_ref="$GIT_REF"
   prev_commit="$GIT_COMMIT"
 
-  # 1. 为现有应用镜像和所有已就绪插件镜像打本地回滚标签，保障回滚后立即可求解
-  local rb_backend="pies-rollback-${ts}-backend:local"
-  local rb_web="pies-rollback-${ts}-web:local"
-  local rb_jr="pies-rollback-${ts}-job_runner:local"
+  # 1. 为现有应用镜像和所有已就绪插件镜像打本地回滚标签（仓库名全小写，时间戳置于 tag 段）
+  local rb_backend="pies-rollback-backend:${ts_tag}"
+  local rb_web="pies-rollback-web:${ts_tag}"
+  local rb_jr="pies-rollback-job-runner:${ts_tag}"
   local cur_backend_info cur_web_info cur_jr_info
   cur_backend_info="$(service_image_info backend)"
   cur_web_info="$(service_image_info web)"
@@ -652,9 +675,21 @@ cmd_upgrade() {
   local cur_web_name="${cur_web_info%%|*}" cur_web_id="${cur_web_info#*|}"
   local cur_jr_name="${cur_jr_info%%|*}" cur_jr_id="${cur_jr_info#*|}"
 
-  [[ -n "$cur_backend_id" ]] && docker tag "$cur_backend_id" "$rb_backend" || rb_backend=""
-  [[ -n "$cur_web_id" ]] && docker tag "$cur_web_id" "$rb_web" || rb_web=""
-  [[ -n "$cur_jr_id" ]] && docker tag "$cur_jr_id" "$rb_jr" || rb_jr=""
+  if [[ -n "$cur_backend_id" ]]; then
+    docker tag "$cur_backend_id" "$rb_backend" || fail "打标 backend 回滚镜像失败：${rb_backend}"
+  else
+    rb_backend=""
+  fi
+  if [[ -n "$cur_web_id" ]]; then
+    docker tag "$cur_web_id" "$rb_web" || fail "打标 web 回滚镜像失败：${rb_web}"
+  else
+    rb_web=""
+  fi
+  if [[ -n "$cur_jr_id" ]]; then
+    docker tag "$cur_jr_id" "$rb_jr" || fail "打标 job_runner 回滚镜像失败：${rb_jr}"
+  else
+    rb_jr=""
+  fi
 
   local plugin_imgs_json="["
   local p_idx=0 p_first=1 p_img p_tag
@@ -663,8 +698,8 @@ cmd_upgrade() {
     [[ -z "$p_img" ]] && continue
     if docker image inspect "$p_img" >/dev/null 2>&1; then
       p_idx=$((p_idx + 1))
-      p_tag="pies-rollback-${ts}-plugin-${p_idx}:local"
-      docker tag "$p_img" "$p_tag"
+      p_tag="pies-rollback-plugin-${p_idx}:${ts_tag}"
+      docker tag "$p_img" "$p_tag" || fail "打标插件回滚镜像失败：${p_img} -> ${p_tag}"
       if ((p_first)); then p_first=0; else plugin_imgs_json+=","; fi
       plugin_imgs_json+="{\"original\":\"$(json_escape "$p_img")\",\"tag\":\"$(json_escape "$p_tag")\"}"
     fi
@@ -830,17 +865,17 @@ for item in (d.get("rollback_plugin_images") or []):
   # 1. 优先复用本地保留的升级前应用镜像
   local reused_all=1
   if [[ -n "$rb_backend" && -n "$orig_backend" ]] && docker image inspect "$rb_backend" >/dev/null 2>&1; then
-    docker tag "$rb_backend" "$orig_backend"
+    docker tag "$rb_backend" "$orig_backend" || fail "还原 backend 回滚镜像标签失败：${rb_backend} -> ${orig_backend}"
   else
     reused_all=0
   fi
   if [[ -n "$rb_web" && -n "$orig_web" ]] && docker image inspect "$rb_web" >/dev/null 2>&1; then
-    docker tag "$rb_web" "$orig_web"
+    docker tag "$rb_web" "$orig_web" || fail "还原 web 回滚镜像标签失败：${rb_web} -> ${orig_web}"
   else
     reused_all=0
   fi
   if [[ -n "$rb_jr" && -n "$orig_jr" ]] && docker image inspect "$rb_jr" >/dev/null 2>&1; then
-    docker tag "$rb_jr" "$orig_jr"
+    docker tag "$rb_jr" "$orig_jr" || fail "还原 job_runner 回滚镜像标签失败：${rb_jr} -> ${orig_jr}"
   else
     reused_all=0
   fi
@@ -852,7 +887,7 @@ for item in (d.get("rollback_plugin_images") or []):
       p_orig="${pair%%|*}"
       p_tag="${pair#*|}"
       if [[ -n "$p_orig" && -n "$p_tag" ]] && docker image inspect "$p_tag" >/dev/null 2>&1; then
-        docker tag "$p_tag" "$p_orig"
+        docker tag "$p_tag" "$p_orig" || fail "还原插件回滚镜像标签失败：${p_tag} -> ${p_orig}"
         restored_plugins=$((restored_plugins + 1))
       fi
     done

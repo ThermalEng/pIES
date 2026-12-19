@@ -8,9 +8,10 @@ community artifacts (`upload_plugin_zip_case` / `import_device_model_case`).
 Design invariants (ADR-0018 proportionate defense + v2.0.0 upgrade convergence):
 - Cold start installs the full offline suite and enables items for all users.
 - Subsequent restarts compare declared `official-suite/manifest.json` metadata
-  (`version`/`revision` and `compatibility.pies`) for O(1) fast-path skip when
-  unchanged, and incrementally install newly added official items or upgrade/refresh
-  changed `offline_import` official items when the image ships an updated suite.
+  (`version`/`revision` and `compatibility.pies`) to skip per-artifact installation
+  and plugin builds when unchanged, and incrementally install newly added official
+  items or upgrade/refresh changed `offline_import` official items when the image
+  ships an updated suite.
 - Never resurrects artifacts globally disabled (`install_status == 'disabled'`) by
   admin, never overwrites online-market/custom local uploads, and preserves every
   user's existing per-member `enabled` choice across upgrades.
