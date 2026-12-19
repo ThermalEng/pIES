@@ -21,7 +21,6 @@
 
 param(
     [string]$Mirror = "",
-    [string]$Channel = "",
     [string]$InstallDir = "",
     [int]$Port = 0,
     [string]$Branch = "",
@@ -29,7 +28,8 @@ param(
     [string]$RepoUrl = "",
     [string]$ArchiveBase = "",
     [switch]$NoWait,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [string]$Channel = ""
 )
 
 $__piesIsFileInvocation = -not [string]::IsNullOrWhiteSpace($MyInvocation.MyCommand.Path)

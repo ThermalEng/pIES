@@ -196,7 +196,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```
 
 > [!NOTE]
-> - **Version Selection**: Before downloading source files, the installer prompts you to choose **[1] Stable (latest official Release, recommended)** or **[2] Latest (`master` branch source)**; you can also preselect via `PIES_CHANNEL=stable|latest` (or `--channel` / `-Channel`, `--tag` / `--branch`; non-interactive runs default to Stable).
+> - **Version Selection**: On a fresh download, the installer prompts you to choose **[1] Stable (latest official Release, recommended)** or **[2] Latest (`master` branch source)** (running inside an already extracted/cloned repository folder—such as double-clicking `install.bat`—reuses the local directory directly); you can also preselect via `PIES_CHANNEL=stable|latest` or `--channel` / `--tag` / `--branch` (Windows: `-Channel` / `-Tag` / `-Branch`), and non-interactive runs default to Stable.
 > - First launch downloads and builds the container environment and official calculation plugins (typically **2–5 minutes**); subsequent restarts take only a few seconds.
 > - To use another port instead of `8080`, pass `PIES_PORT=8081` (Linux / macOS: `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
 > - Both installation profiles connect to the same unified public market (`https://market.pies.maopao.fun/`) and submission gateway (`https://api.pies.maopao.fun`).

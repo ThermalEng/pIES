@@ -112,8 +112,8 @@ is_safe_git_ref() {
 is_interactive_tty() {
   [[ "${PIES_NON_INTERACTIVE:-0}" != "1" ]] || return 1
   [[ "${CI:-}" != "1" && "${CI:-}" != "true" ]] || return 1
-  # 要求输出终端为交互 TTY，避免非交互子进程或日志重定向卡在 /dev/tty 等待输入
-  [[ -t 1 || -t 2 ]] || return 1
+  # 要求 stdout 为交互终端，避免 stdout 重定向到日志文件（如 > install.log）时菜单不可见并阻塞在 /dev/tty
+  [[ -t 1 ]] || return 1
   if [[ -t 0 ]]; then
     return 0
   fi
