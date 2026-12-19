@@ -692,7 +692,14 @@ def test_demo_heat_pump_edit_reaches_frozen_stage_request(client: TestClient, db
     view = client.get(f"/api/projects/{cloned_id}", headers=hdrs)
     assert view.status_code == 200, view.text
     draft = view.json()["draft"]
-    heat_pump = next(device for device in draft["content"]["model"]["devices"] if device["name"] == "hp1")
+    devices = draft["content"]["model"]["devices"]
+    assert {device["name"]: device["category"] for device in devices} == {
+        "grid1": "boundary",
+        "load1": "load",
+        "hp1": "conversion",
+        "heatload": "load",
+    }
+    heat_pump = next(device for device in devices if device["name"] == "hp1")
     assert heat_pump["source_prototype"]["id"] == "ies.device.heat_pump"
     assert (heat_pump["properties"]["cop"]["value"], heat_pump["properties"]["cop"]["unit"]) == (3.5, "1")
     heat_pump.pop("ref", None)
@@ -2559,5 +2566,15 @@ def test_pv_gas_demo_imports_current_baseline_and_config(client, db):
     assert imported.status_code == 201, imported.text
     project = imported.json()["project"]
     assert project["project_baseline"]["operation_years"] == 1
+    view = client.get(f"/api/projects/{project['id']}", headers=headers)
+    assert view.status_code == 200, view.text
+    devices = view.json()["draft"]["content"]["model"]["devices"]
+    assert {device["name"]: device["category"] for device in devices} == {
+        "grid1": "boundary",
+        "pv1": "generation",
+        "boiler1": "conversion",
+        "gassupply": "boundary",
+        "heatload": "load",
+    }
     config = client.get(f"/api/projects/{project['id']}/config", headers=headers).json()["calculation_config"]
     assert len(config) == 12 and "predictions" not in config
