@@ -58,6 +58,7 @@ BACKEND_GROUPS = {
     "bootstrap": ("test_bootstrap.py", "test_bootstrap_official_suite.py"),
     "ecosystem": (
         "test_device_prototypes.py",
+        "test_ecosystem_detail.py",
         "test_e2_local_ecosystem.py",
         "test_e5a_product_integration.py",
         "test_bootstrap_official_suite.py",
@@ -390,6 +391,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     browser_all = backend_all
     frontend_all = backend_all
     startup = backend_all
+    ops = backend_all
     job_runner_run = backend_all
     plugin_files: set[str] = set()
     plugins_run = backend_all
@@ -400,6 +402,20 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
     for path in changed:
         if path == "__FULL__":
             continue
+        if path in ("scripts/pies-ops.sh", "scripts/pies-ops.ps1", ".github/ci/test-ops.sh",
+                    ".github/ci/ops_probe.py"):
+            ops = startup = True
+            continue
+        if path in {
+            ".github/ci/test-stack.sh", ".github/ci/docker-compose.yml",
+            "docker-compose.yml", "backend/iesplan/db.py", "backend/iesplan/application/health.py",
+            "backend/iesplan/application/ecosystem/bootstrap_suite.py", "market/pies_market/official_suite.py",
+        } or path.startswith("backend/iesplan/migrations/"):
+            ops = startup = True
+        if path in {"backend/iesplan/application/health.py", "backend/iesplan/api/health.py"}:
+            backend.add("test_package_api.py")
+        if path == "market/pies_market/official_suite.py":
+            backend.add("test_bootstrap_official_suite.py")
         # Exercise the real device ZIP across publication, gateway and installation.
         if path.startswith(("market/artifacts/ies/ies.device.", "market/pies_market/")) or path in (
             "contracts/public_format.py", "contracts/schemas/device-model-1.0.0.schema.json",
@@ -511,6 +527,11 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 if path.endswith(".py"):
                     plugin_files.update(official_consumers({name}))
                 backend_all = True
+        elif path in ("backend/iesplan/migrations/runner.py", "backend/iesplan/migrations/__init__.py"):
+            backend.update(name for name in backend_available if "migration" in name)
+            backend.update(("test_device_prototypes.py", "test_e2_local_ecosystem.py",
+                            "test_package_api.py", "test_f4_pipeline_switch.py", "test_mcp_s1.py"))
+            browser.add(SMOKE_BROWSER)
         elif path == "backend/iesplan/migrations/v1_8_0_device_bound_economics.py":
             backend.update(("test_device_economics_migration.py", "test_device_economics_inputs.py"))
             startup = True
@@ -540,7 +561,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 # Keep fast backend contract tests scoped; no 125-file sweep.
                 startup = True
                 backend.update((SMOKE_BACKEND, "test_bootstrap.py",
-                                "test_db_immutable_triggers.py"))
+                                "test_db_immutable_triggers.py", "test_migration_guards_pg.py"))
                 browser.add(SMOKE_BROWSER)
                 continue
             if path.startswith("backend/iesplan/bootstrap/"):
@@ -735,6 +756,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
         "frontend_run": str(bool(frontend)).lower(),
         "frontend_tests": " ".join(sorted(frontend)),
         "startup_run": str(startup).lower(),
+        "ops_run": str(ops).lower(),
         "job_runner_run": str(job_runner_run).lower(),
         "plugins_run": str(bool(plugin_files)).lower(),
         "plugins_tests": " ".join(sorted(plugin_files)),
@@ -847,6 +869,20 @@ def self_test() -> None:
     check("backend/iesplan/tasks/persistence.py", "test_task_transactions.py", "test_task_retry_pg.py",
           "queued-task-cancel.spec.ts")
     check("backend/iesplan/migrations/v1_8_0_device_bound_economics.py", "test_device_economics_migration.py")
+    for path in ("scripts/pies-ops.sh", "scripts/pies-ops.ps1", ".github/ci/test-ops.sh",
+                 ".github/ci/ops_probe.py", "backend/iesplan/migrations/runner.py",
+                 "backend/iesplan/application/ecosystem/bootstrap_suite.py",
+                 "market/pies_market/official_suite.py"):
+        plan = pick([path])
+        assert plan["startup_run"] == plan["ops_run"] == "true", path
+    assert full["ops_run"] == "true"
+    assert pick(["scripts/pies-ops.sh"])["browser_run"] == "false"
+    assert pick(["backend/iesplan/main.py"])["ops_run"] == "false"
+    check("backend/iesplan/migrations/runner.py", "test_migration_guards_pg.py",
+          "test_data_generator_migration_pg.py", "test_retire_legacy_batch_migration.py")
+    check("backend/iesplan/application/health.py", "test_package_api.py")
+    check("backend/iesplan/application/ecosystem/bootstrap_suite.py",
+          "test_ecosystem_detail.py", "test_bootstrap_official_suite.py")
     check("backend/iesplan/finance/triplet.py", "test_finance_taxrules.py",
           "test_device_economics_inputs.py")
     check("backend/iesplan/worker/scheduler.py", "test_task_attempt_lifecycle.py")

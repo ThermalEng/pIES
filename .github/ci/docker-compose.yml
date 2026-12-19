@@ -13,7 +13,7 @@ services:
       - "${CI_TEST_DATA_DIR:?Set CI_TEST_DATA_DIR to a disposable absolute path}:/data"
   web:
     # Exercise the actual reverse proxy with a non-default port inside the test network.
-    command: ["sh", "-ec", "sed -i 's/listen 80;/listen 80; listen 8081;/' /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+    command: ["sh", "-ec", "sed -i 's/listen 80;$$/listen 80; listen 8081;/' /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
   backend:
     environment:
       PIES_EMBEDDED_SCHEDULER: "${TEST_SCHEDULER:-true}"
