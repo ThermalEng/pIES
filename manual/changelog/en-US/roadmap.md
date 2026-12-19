@@ -38,7 +38,7 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 
 *(See the [Changelog](README.md) for releases from `0.2.0` through `2.0.0`.)*
 
-## `2.x` Evolution
+## `2.0.0` Release Finalization & `2.x` Evolution
 
-- All `2.0.0` exit criteria, multi-repo ecosystem alignment, starter package re-verification, and cold-install baselines are complete;
+- Remaining release step: push the official `v2.0.0` tag to GitHub and Gitee, publish the GitHub Release, and verify default-ref cold install once `refs/tags/v2.0.0` is live;
 - Subsequent `2.x` releases evolve backward-compatibly under [Compatibility and Migration Policy](../../developer-guide/en-US/compatibility-and-migration.md) across device models, domain evaluators, and engineering workflows.

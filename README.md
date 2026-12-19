@@ -208,7 +208,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 - **1 分钟体验示例项目**：下载离线示范包，在「项目工作台」点击 **「导入项目包」** 即可运行：
   - [园区光伏与燃气供热（`campus-pv-gas.zip`）](frontend/public/examples/campus-pv-gas.zip)
   - [园区热泵供热（`campus-heat-pump.zip`）](frontend/public/examples/campus-heat-pump.zip)
-- **日常启停与备份回滚（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；单机一致性备份、校验、升级与回滚可使用官方运维脚本 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 -Help`）。
+- **日常启停与备份回滚（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；单机一致性备份、校验、升级与回滚可使用官方运维脚本 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
 
 > [!CAUTION]
 > **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。

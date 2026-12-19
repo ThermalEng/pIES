@@ -673,7 +673,7 @@ function Invoke-PiesInstall {
     Write-Host "    再次启动：   docker compose up -d"
     Write-Host "    查看状态：   docker compose ps"
     Write-Host "    查看日志：   docker compose logs -f backend"
-    Write-Host "    备份/回滚：  powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 -Help"
+    Write-Host "    备份/回滚：  powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help"
     Write-Host "==========================================" -ForegroundColor Green
     Write-Host ""
 
