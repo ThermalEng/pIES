@@ -26,6 +26,7 @@ import iesplan.project.persistence  # noqa: F401
 import iesplan.results.persistence  # noqa: F401
 import iesplan.storage.persistence  # noqa: F401
 import iesplan.tasks.persistence  # noqa: F401
+from iesplan import __version__
 from iesplan import ecosystem as ecosystem_domain
 from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application import identity as identity_app
@@ -79,6 +80,7 @@ def _make_minimal_plugin_zip(
     expected_filename: str,
     expected_payload: dict[str, Any] | str,
     output_contract_lines: list[str] | None = None,
+    pies: str,
 ) -> bytes:
     import io
 
@@ -102,7 +104,7 @@ def _make_minimal_plugin_zip(
             "    - python3",
             "    - stage.py",
             "compatibility:",
-            '  pies: ">=1.3.0,<2.0.0"',
+            f'  pies: "{pies}"',
             "consumes:",
             *[f"  - {c}" for c in consumes],
             "produces:",
@@ -162,6 +164,9 @@ def _make_minimal_plugin_zip(
 
 def _create_fake_suite_dir(
     suite_dir: Path,
+    *,
+    solver_version: str = "1.7.2",
+    finance_pies: str = ">=1.3.0,<2.0.0",
 ) -> tuple[Path, dict[str, tuple[str, dict[str, Any] | str]]]:
     suite_dir.mkdir(parents=True, exist_ok=True)
     sample_device_csv = (
@@ -277,7 +282,7 @@ def _create_fake_suite_dir(
         (
             "solver",
             "ies.solver.highs",
-            "1.7.2",
+            solver_version,
             ["ies.solver-bundle.mps@1.0.0"],
             ["ies.primal-solution@1.0.0"],
             "primal_solution.json",
@@ -360,6 +365,7 @@ def _create_fake_suite_dir(
     expected_by_image: dict[str, tuple[str, dict[str, Any] | str]] = {}
     for kind, pid, ver, consumes, produces, exp_rel, exp_body, output_contract_lines in specs:
         filename = f"{pid}-{ver}.algorithm.zip"
+        pies = finance_pies if kind == "evaluator" else ">=1.3.0,<2.0.0"
         zbytes = _make_minimal_plugin_zip(
             pid,
             ver,
@@ -369,9 +375,12 @@ def _create_fake_suite_dir(
             expected_filename=exp_rel,
             expected_payload=exp_body,
             output_contract_lines=output_contract_lines,
+            pies=pies,
         )
         (suite_dir / filename).write_bytes(zbytes)
-        manifest_entries.append({"kind": kind, "id": pid, "version": ver, "file": filename})
+        manifest_entries.append({
+            "kind": kind, "id": pid, "version": ver, "file": filename, "compatibility": {"pies": pies},
+        })
         expected_by_image[f"pies-plugin/{pid}:{ver}"] = (exp_rel, exp_body)
 
     from device_testkit import get_device, read_official_device_bundle
@@ -702,3 +711,93 @@ def test_bootstrap_official_suite_retries_build_failed_plugin_on_restart(
         assert solver_rec is not None
         assert solver_rec.install_status == "ready"
 
+
+def test_first_upgrade_adds_missing_items_then_refreshes_only_changed_official_items(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    suite, images = _create_fake_suite_dir(tmp_path / "suite")
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite)
+    calls: list[str] = []
+    stage = tmp_path / "stages"
+    opts = dict(
+        official_suite_dir=suite,
+        job_runner_client=_make_fake_job_runner(stage, images, calls),
+        stage_root=stage,
+        plugin_source_root=tmp_path / "plugin_builds",
+    )
+    manifest = suite / "manifest.json"
+    full = json.loads(manifest.read_text())
+    battery = "ies.device.battery"
+    manifest.write_text(json.dumps({
+        **full, "artifacts": [item for item in full["artifacts"] if item["id"] != battery],
+    }))
+    with sf() as db:
+        identity_app.seed_builtin_admin(db)
+    assert bootstrap_official_suite(sf, **opts)["status"] == "initialized"
+    with sf() as db:
+        admin = identity_app.get_user_by_username(db, "admin")
+        member = identity_app.create_user(db, "upgrade_member", "UpgradePass123!", role="engineer")
+        # The previous release stored only the initialization marker.
+        identity_app.set_app_setting(db, ecosystem_app.KEY_OFFICIAL_SUITE_SYNC_STATE, None, admin.id)
+        assert len(ecosystem_domain.list_artifacts(db)) == len(OFFICIAL_SUITE_IDS) - 1
+        db.commit()
+
+    calls.clear()
+    manifest.write_text(json.dumps(full))
+    with sf() as db:
+        assert not ecosystem_app.official_suite_status(db, suite)["in_sync"]
+    assert bootstrap_official_suite(sf, **opts) == {"status": "converged", "installed": [battery + "@r1"]}
+    assert not calls
+    with sf() as db:
+        devices = {a.stable_id: a for a in ecosystem_domain.list_artifacts(db)}
+        assert devices.keys() == OFFICIAL_SUITE_IDS
+        for user in (admin, member):
+            assert ecosystem_domain.get_member_install(db, user.id, devices[battery].id).enabled
+        solver = devices["ies.solver.highs"]
+        finance = devices["ies.evaluator.finance"]
+        disabled = devices["ies.device.heat_pump"]
+        local = devices["ies.device.pv"]
+        ecosystem_app.set_member_artifact_enabled_case(db, admin, solver.id, enabled=False)
+        ecosystem_app.set_member_artifact_enabled_case(db, member, finance.id, enabled=False)
+        ecosystem_app.set_member_artifact_enabled_case(db, admin, devices[battery].id, enabled=False)
+        ecosystem_domain.update_artifact(db, disabled.id, install_status="disabled")
+        ecosystem_domain.update_artifact(
+            db, local.id, source_origin="local_upload",
+            metadata_json={**local.metadata_json, "compatibility": {"pies": "<1.0.0"}},
+        )
+        db.commit()
+
+    constraint = ">=1.9.0,<2.0.0"
+    _, updated_images = _create_fake_suite_dir(suite, solver_version="1.16.1", finance_pies=constraint)
+    images.update(updated_images)
+    updated = json.loads(manifest.read_text())
+    for item in updated["artifacts"]:
+        if item["id"] in {battery, disabled.stable_id, local.stable_id}:
+            item["revision"] = 2
+    manifest.write_text(json.dumps(updated))
+
+    result = bootstrap_official_suite(sf, **opts)
+    assert set(result["installed"]) == {
+        battery + "@r2", "ies.solver.highs@1.16.1", "ies.evaluator.finance@1.2.0",
+    }
+    assert bootstrap_official_suite(sf, **opts) == {"status": "already_initialized", "installed": []}
+    assert calls == ["pies-plugin/ies.solver.highs:1.16.1", "pies-plugin/ies.evaluator.finance:1.2.0"]
+    with sf() as db:
+        refreshed = ecosystem_domain.get_artifact(db, finance.id)
+        assert refreshed.metadata_json["compatibility"]["pies"] == constraint
+        assert ecosystem_domain.get_artifact(db, local.id).object_id == local.object_id
+        assert ecosystem_domain.get_artifact(db, disabled.id).version == "1"
+        for artifact, version, admin_enabled in (
+            (devices[battery], "2", False), (solver, "1.16.1", False), (finance, "1.2.0", True),
+        ):
+            for user, enabled in ((admin, admin_enabled), (member, not admin_enabled)):
+                install = ecosystem_domain.get_member_install(db, user.id, artifact.id)
+                assert (install.version, install.enabled) == (version, enabled)
+        status = ecosystem_app.official_suite_status(db, suite)
+        assert status["in_sync"] and status["synced_pies_version"] == __version__
+        assert status["disabled_official_ids"] == [disabled.stable_id]
+        assert status["incompatible_artifacts"] == [{
+            "id": local.stable_id, "kind": "device_model", "version": "1",
+            "required_pies": "<1.0.0", "actual_pies": __version__,
+        }]

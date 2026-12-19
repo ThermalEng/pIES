@@ -278,6 +278,9 @@ def build_official_suite_bundle(
                 "revision": rev,
                 "file": rel_file,
             }
+            raw_compat = meta.get("compatibility")
+            if isinstance(raw_compat, dict) and isinstance(raw_compat.get("pies"), str):
+                entry_doc["compatibility"] = {"pies": raw_compat["pies"]}
             if docs_out:
                 entry_doc["docs"] = docs_out
             if media_out:
@@ -313,6 +316,9 @@ def build_official_suite_bundle(
                 "version": version,
                 "file": rel_file,
             }
+            raw_compat = meta.get("compatibility")
+            if isinstance(raw_compat, dict) and isinstance(raw_compat.get("pies"), str):
+                entry_doc["compatibility"] = {"pies": raw_compat["pies"]}
             if docs_out:
                 entry_doc["docs"] = docs_out
             if media_out:

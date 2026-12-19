@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# No arguments: cold start only. One or more spec names: isolated browser lane.
+# No arguments: cold start and optional ops drill. Spec names: isolated browser lane.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
@@ -17,9 +17,13 @@ cleanup() {
   done
   docker image ls --format '{{.Repository}}:{{.Tag}}' --filter "reference=$COMPOSE_PROJECT_NAME/plugin/*:*" |
     while read -r image; do docker image rm "$image" >/dev/null || true; done
-  docker run --rm --network none -v "$work:/tmp/run" postgres:16-alpine sh -c 'rm -rf /tmp/run/data'
+  docker run --rm --network none -v "$work:/tmp/run" postgres:16-alpine sh -c 'rm -rf /tmp/run/data /tmp/run/ops'
   rmdir "$work"
 }
 trap cleanup EXIT
 bash .github/ci/start-stack.sh
-if (( $# )); then bash .github/ci/test-browser.sh "$@"; fi
+if (( $# )); then
+  bash .github/ci/test-browser.sh "$@"
+elif [[ ${TEST_OPS:-false} == true ]]; then
+  bash .github/ci/test-ops.sh "$work/ops"
+fi

@@ -273,6 +273,7 @@ def import_device_model_case(
     expected_device_id: str | None = None,
     docs: Mapping[str, str] | None = None,
     media_files: Sequence[tuple[str, bytes, str, dict[str, str] | None]] | None = None,
+    allow_refresh_same_revision: bool = False,
 ) -> dict[str, Any]:
     """导入/上传设备原型（支持 `.device.yaml` 与 `.device.zip`；同 stable_id 维护唯一生效 revision）。"""
     if source_origin not in SOURCE_ORIGINS:
@@ -365,12 +366,18 @@ def import_device_model_case(
     try:
         existing = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", stable_id)
         if existing is not None:
-            if existing.version == ver_str:
+            can_refresh_same = (
+                allow_refresh_same_revision
+                and source_origin == "offline_import"
+                and existing.source_origin == "offline_import"
+                and existing.install_status != "disabled"
+            )
+            if existing.version == ver_str and not can_refresh_same:
                 raise EcosystemConflictError(
                     f"设备原型 {stable_id} 修订 r{rev_num} 已存在，请递增修订号或卸载后重试",
                     params={"stable_id": stable_id, "revision": rev_num},
                 )
-            if existing.version.isdigit() and rev_num <= int(existing.version):
+            if existing.version.isdigit() and rev_num < int(existing.version):
                 raise EcosystemConflictError(
                     f"设备原型 {stable_id} 当前生效修订为 r{existing.version}，不能回退到 r{rev_num}",
                     params={
@@ -379,6 +386,7 @@ def import_device_model_case(
                         "requested_revision": rev_num,
                     },
                 )
+            same_revision_refresh = existing.version == ver_str and can_refresh_same
             upgraded_from = existing.version
             obj = put_object(
                 db,
@@ -423,7 +431,11 @@ def import_device_model_case(
                 actor_id=user.id,
                 entity_type="ecosystem_device_model",
                 entity_id=record.id,
-                action="ecosystem.device_model_upgraded",
+                action=(
+                    "ecosystem.device_model_refreshed"
+                    if same_revision_refresh
+                    else "ecosystem.device_model_upgraded"
+                ),
                 extra={"stable_id": stable_id, "revision": rev_num, "source_origin": source_origin},
             )
         else:
