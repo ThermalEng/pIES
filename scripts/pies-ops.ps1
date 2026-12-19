@@ -535,11 +535,15 @@ function Invoke-Verify([string]$ArchivePath, [bool]$KeepWorkDir = $false) {
         if ($manifest.schema -ne "ies.ops-backup" -or $manifest.schema_version -ne "1.0.0") {
             Stop-Fail "不支持的备份包契约：$($manifest.schema)@$($manifest.schema_version)"
         }
+        if (-not ($manifest.files -is [System.Array])) {
+            Stop-Fail "清单 files 字段非法：必须为非空字符串数组"
+        }
         $relList = @()
-        if ($manifest.files -is [System.Array]) {
-            $relList = @($manifest.files | ForEach-Object { [string]$_ })
-        } else {
-            $relList = @($manifest.files.PSObject.Properties.Name)
+        foreach ($entry in $manifest.files) {
+            if (-not ($entry -is [string]) -or [string]::IsNullOrWhiteSpace($entry)) {
+                Stop-Fail "清单 files 数组包含非法元素"
+            }
+            $relList += $entry
         }
         foreach ($req in @("db.dump", "objects.tar.gz")) {
             if ($relList -notcontains $req) { Stop-Fail "清单缺少必备项：$req" }
@@ -590,11 +594,12 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
             if ($ans -notin @("y", "Y", "yes")) { Stop-Fail "用户取消恢复操作" }
         }
 
-        if ($RestoreEnvFlag -or -not (Test-Path -LiteralPath $EnvFile)) {
+        $hadEnvBefore = Test-Path -LiteralPath $EnvFile
+        if (-not $hadEnvBefore) {
             $envSrc = Join-Path $pkgDir "config\.env"
             if (Test-Path -LiteralPath $envSrc) {
                 Copy-Item -LiteralPath $envSrc -Destination $EnvFile -Force
-                Write-Info "已预先恢复配置文件：$EnvFile"
+                Write-Info "空目录恢复：已预先恢复配置文件 $EnvFile"
             }
             $tomlSrc = Join-Path $pkgDir "config\pies.toml"
             if (Test-Path -LiteralPath $tomlSrc) {
@@ -602,7 +607,7 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
                     $parent = Split-Path -Parent $DeployConfig
                     if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
                     Copy-Item -LiteralPath $tomlSrc -Destination $DeployConfig -Force
-                    Write-Info "已恢复宿主机部署配置文件：$DeployConfig"
+                    Write-Info "空目录恢复：已恢复宿主机部署配置文件 $DeployConfig"
                 } else {
                     Write-Warn "备份包包含 config/pies.toml，但未通过 -DeployConfig 指定宿主机恢复目标路径，已跳过覆盖"
                 }
@@ -614,8 +619,16 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
         Ensure-PostgresReady -DbUser $dbUser -DbName $dbName
 
         if (-not $SkipSafetyFlag) {
-            $tblCount = Invoke-DCOutput @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "-Atc", "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
-            if ($tblCount -match '^\d+$' -and [int]$tblCount -gt 0) {
+            $all = (Get-ComposeBaseArgs) + @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "-v", "ON_ERROR_STOP=1", "-Atc", "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+            $tblOut = & docker @all
+            if ($LASTEXITCODE -ne 0) {
+                Stop-Fail "探测当前数据库表数量失败，已中止恢复以保护现有数据"
+            }
+            $tblCount = ($tblOut -join "`n").Trim()
+            if ($tblCount -notmatch '^\d+$') {
+                Stop-Fail "探测当前数据库表数量返回非法值：$tblCount"
+            }
+            if ([int]$tblCount -gt 0) {
                 $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
                 $safetyPath = Join-Path (Join-Path $RepoDir "backups") "pre-restore-$ts.tar.gz"
                 Write-Info "步骤 2/5：自动生成恢复前兜底快照 $safetyPath..."
@@ -633,6 +646,27 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
         [System.IO.File]::WriteAllText($sqlPath, "DROP SCHEMA IF EXISTS public CASCADE;`nCREATE SCHEMA public;`n", $utf8NoBom)
         Invoke-DCFileToFile -SubArgs @("exec", "-T", "postgres", "pg_restore", "--no-owner", "--no-acl", "-f", "-") -InFile (Join-Path $pkgDir "db.dump") -OutFile $sqlPath -Append $true
         Invoke-DCFileToStdin -SubArgs @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "--single-transaction", "-v", "ON_ERROR_STOP=1") -InFile $sqlPath
+
+        if ($hadEnvBefore -and $RestoreEnvFlag) {
+            $envSrc = Join-Path $pkgDir "config\.env"
+            if (Test-Path -LiteralPath $envSrc) {
+                Copy-Item -LiteralPath $envSrc -Destination $EnvFile -Force
+                Write-Info "已按 -RestoreEnv 覆盖配置文件：$EnvFile"
+                $dbName = Read-EnvVar "PIES_DB_NAME" "pies"
+                $dbUser = Read-EnvVar "PIES_DB_USER" "pies"
+            }
+            $tomlSrc = Join-Path $pkgDir "config\pies.toml"
+            if (Test-Path -LiteralPath $tomlSrc) {
+                if (-not [string]::IsNullOrWhiteSpace($DeployConfig)) {
+                    $parent = Split-Path -Parent $DeployConfig
+                    if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+                    Copy-Item -LiteralPath $tomlSrc -Destination $DeployConfig -Force
+                    Write-Info "已按 -RestoreEnv 覆盖宿主机部署配置文件：$DeployConfig"
+                } else {
+                    Write-Warn "备份包包含 config/pies.toml，但未通过 -DeployConfig 指定宿主机恢复目标路径，已跳过覆盖"
+                }
+            }
+        }
 
         Write-Info "步骤 4/5：原子替换 /data/objects 并清理临时阶段与 Redis 缓存..."
         $swapCmd = 'set -eu; tmp_dir="/data/objects.restoring.$$"; prev_dir="/data/objects.prev.$$"; rm -rf "$tmp_dir" "$prev_dir"; mkdir -p "$tmp_dir"; tar -C "$tmp_dir" -xzf -; [ -d "$tmp_dir/objects" ] || { rm -rf "$tmp_dir"; exit 1; }; [ -d /data/objects ] && mv /data/objects "$prev_dir"; mv "$tmp_dir/objects" /data/objects; rm -rf "$tmp_dir" "$prev_dir"; [ -d /data/stages ] && find /data/stages -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true'
@@ -678,7 +712,9 @@ function Invoke-Upgrade {
         }
     }
 
-    $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
+    $nowUtc = (Get-Date).ToUniversalTime()
+    $ts = $nowUtc.ToString("yyyyMMddTHHmmssZ")
+    $tsTag = $nowUtc.ToString("yyyyMMddHHmmss")
     $prevVer = Get-PiesVersion
     $prevCommit = (& git -C $RepoDir rev-parse HEAD).Trim()
     $prevRef = (& git -C $RepoDir symbolic-ref --short HEAD 2>$null)
@@ -687,9 +723,24 @@ function Invoke-Upgrade {
     $imgBackend = Get-ServiceImageInfo "backend"
     $imgWeb = Get-ServiceImageInfo "web"
     $imgJr = Get-ServiceImageInfo "job_runner"
-    $rbBackend = if ($imgBackend.id) { $t = "pies-rollback-$ts-backend:local"; & docker tag $imgBackend.id $t; $t } else { "" }
-    $rbWeb     = if ($imgWeb.id)     { $t = "pies-rollback-$ts-web:local";     & docker tag $imgWeb.id $t;     $t } else { "" }
-    $rbJr      = if ($imgJr.id)      { $t = "pies-rollback-$ts-job_runner:local"; & docker tag $imgJr.id $t;   $t } else { "" }
+    $rbBackend = ""
+    if ($imgBackend.id) {
+        $rbBackend = "pies-rollback-backend:$tsTag"
+        & docker tag $imgBackend.id $rbBackend
+        if ($LASTEXITCODE -ne 0) { Stop-Fail "打标 backend 回滚镜像失败：$rbBackend" }
+    }
+    $rbWeb = ""
+    if ($imgWeb.id) {
+        $rbWeb = "pies-rollback-web:$tsTag"
+        & docker tag $imgWeb.id $rbWeb
+        if ($LASTEXITCODE -ne 0) { Stop-Fail "打标 web 回滚镜像失败：$rbWeb" }
+    }
+    $rbJr = ""
+    if ($imgJr.id) {
+        $rbJr = "pies-rollback-job-runner:$tsTag"
+        & docker tag $imgJr.id $rbJr
+        if ($LASTEXITCODE -ne 0) { Stop-Fail "打标 job_runner 回滚镜像失败：$rbJr" }
+    }
 
     $rbPlugins = @()
     $pIdx = 0
@@ -697,8 +748,9 @@ function Invoke-Upgrade {
         & docker image inspect $pImg 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) {
             $pIdx += 1
-            $pTag = "pies-rollback-$ts-plugin-$pIdx`:local"
+            $pTag = "pies-rollback-plugin-$pIdx`:$tsTag"
             & docker tag $pImg $pTag
+            if ($LASTEXITCODE -ne 0) { Stop-Fail "打标插件回滚镜像失败：$pImg -> $pTag" }
             $rbPlugins += [ordered]@{ original = $pImg; tag = $pTag }
         }
     }
@@ -813,6 +865,7 @@ function Invoke-Rollback([string]$ExplicitArchive, [bool]$YesFlag) {
                 & docker image inspect $entry.tag 2>$null | Out-Null
                 if ($LASTEXITCODE -eq 0) {
                     & docker tag $entry.tag $entry.original
+                    if ($LASTEXITCODE -ne 0) { Stop-Fail "还原 $svc 回滚镜像标签失败：$($entry.tag) -> $($entry.original)" }
                 } else {
                     $reusedAll = $false
                 }
@@ -831,6 +884,7 @@ function Invoke-Rollback([string]$ExplicitArchive, [bool]$YesFlag) {
                 & docker image inspect $p.tag 2>$null | Out-Null
                 if ($LASTEXITCODE -eq 0) {
                     & docker tag $p.tag $p.original
+                    if ($LASTEXITCODE -ne 0) { Stop-Fail "还原插件回滚镜像标签失败：$($p.tag) -> $($p.original)" }
                     $restoredPlugins += 1
                 }
             }
