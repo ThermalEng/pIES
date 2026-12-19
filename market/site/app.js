@@ -25,6 +25,8 @@
     zh_cn: {
       pageTitle: 'pIES Market — 公共模型与算法市场',
       subtitle: '独立静态公共设备模型与算法插件目录（只读离线包分发，零后端依赖）',
+      navHome: 'pIES 官网',
+      navHomeUrl: 'https://pies.maopao.fun/zh/',
       searchLabel: '搜索制品',
       searchPlaceholder: '按 ID、名称、说明、标签或发布者搜索…',
       retry: '重试',
@@ -106,6 +108,8 @@
     en_us: {
       pageTitle: 'pIES Market — Public Models & Plugins',
       subtitle: 'Standalone static public catalog for device models and algorithm plugins (read-only offline packages, zero backend)',
+      navHome: 'pIES Website',
+      navHomeUrl: 'https://pies.maopao.fun/en/',
       searchLabel: 'Search artifacts',
       searchPlaceholder: 'Search by ID, name, description, tags, or publisher…',
       retry: 'Retry',
@@ -201,6 +205,7 @@
 
   const dom = {
     subtitle: document.getElementById('brand-subtitle'),
+    navHome: document.getElementById('nav-home'),
     langZh: document.getElementById('lang-zh'),
     langEn: document.getElementById('lang-en'),
     searchLabel: document.getElementById('search-label'),
@@ -903,6 +908,10 @@
     document.documentElement.lang = state.lang === 'zh_cn' ? 'zh-CN' : 'en-US';
     document.title = msg('pageTitle');
     dom.subtitle.textContent = msg('subtitle');
+    if (dom.navHome) {
+      dom.navHome.textContent = msg('navHome');
+      dom.navHome.href = msg('navHomeUrl');
+    }
     dom.langZh.setAttribute('aria-pressed', state.lang === 'zh_cn' ? 'true' : 'false');
     dom.langEn.setAttribute('aria-pressed', state.lang === 'en_us' ? 'true' : 'false');
     dom.searchLabel.textContent = msg('searchLabel');
