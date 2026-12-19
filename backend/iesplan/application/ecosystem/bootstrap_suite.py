@@ -143,17 +143,11 @@ def _restore_member_enablement(
         )
 
 
-def _build_sync_state(
-    entries: Sequence[Mapping[str, Any]],
-    *,
-    prior_known_ids: set[str] | None = None,
-) -> dict[str, Any]:
+def _build_sync_state(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     items_map = _manifest_items_signature(entries)
-    known_ids = set(prior_known_ids or ()) | set(items_map)
     return {
         "pies_version": __version__,
         "synced_at": datetime.now(UTC).isoformat(),
-        "known_ids": sorted(known_ids),
         "items": items_map,
     }
 
@@ -491,13 +485,6 @@ def bootstrap_official_suite(
             )
             return {"status": "already_initialized", "installed": []}
 
-        has_prior_sync = isinstance(sync_state, Mapping)
-        prev_known_ids = (
-            {str(x) for x in sync_state.get("known_ids", [])}
-            if has_prior_sync
-            else {str(item["id"]) for item in entries}
-        )
-
         converged: list[str] = []
         newly_installed_ids: set[str] = set()
         with session_factory() as db:
@@ -510,21 +497,20 @@ def bootstrap_official_suite(
                 existing = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
 
                 if existing is None:
-                    # Only auto-install genuinely new suite artifacts introduced after prior sync.
-                    if has_prior_sync and stable_id not in prev_known_ids:
-                        label = _install_or_refresh_suite_item(
-                            db,
-                            admin_user,
-                            suite_path=suite_path,
-                            item=item,
-                            job_runner_client=job_runner_client,
-                            session_factory=session_factory,
-                            stage_root=stage_root,
-                            plugin_source_root=plugin_source_root,
-                            allow_refresh_same=False,
-                        )
-                        converged.append(label)
-                        newly_installed_ids.add(stable_id)
+                    # Admin uninstalls retain a `disabled` row, so absence means a newly added suite item.
+                    label = _install_or_refresh_suite_item(
+                        db,
+                        admin_user,
+                        suite_path=suite_path,
+                        item=item,
+                        job_runner_client=job_runner_client,
+                        session_factory=session_factory,
+                        stage_root=stage_root,
+                        plugin_source_root=plugin_source_root,
+                        allow_refresh_same=False,
+                    )
+                    converged.append(label)
+                    newly_installed_ids.add(stable_id)
                     continue
 
                 # Respect admin global disable / uninstall and non-offline overrides.
@@ -569,7 +555,7 @@ def bootstrap_official_suite(
                 for user in identity_domain.list_users(db):
                     _enable_ready_artifacts(db, user.id, newly_installed_ids)
 
-            next_sync_state = _build_sync_state(entries, prior_known_ids=prev_known_ids)
+            next_sync_state = _build_sync_state(entries)
             set_app_setting(
                 db,
                 KEY_OFFICIAL_SUITE_SYNC_STATE,

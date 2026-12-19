@@ -3,16 +3,10 @@
 # 设计原则：
 # - 兼容 Windows PowerShell 5.1 与 PowerShell 7+（本文件严格保持 UTF-8 BOM + CRLF）。
 # - 宿主机零 Python / psql 客户端依赖，仅依赖 Docker Desktop（Docker Compose v2）与系统内置 tar.exe。
-# - backup / restore 期间短停 web + backend 写入面，确保 PostgreSQL 与 /data/objects 强一致，
-#   异常退出在 finally 中自动恢复服务。
+# - backup / restore / upgrade 期间停止 web + backend 写入面（停写失败立即中止），确保 PostgreSQL 与 /data/objects 强一致；
+#   restore 将清库 DDL 与 pg_restore 导出 SQL 合并在单个 psql --single-transaction 事务内执行，任一步失败均回滚保留原库。
+# - upgrade 同步打标保留应用及已就绪插件镜像（pies-rollback-*），切换期间不重新开放写入；rollback 复用本地保留镜像秒级回切。
 # - 备份包格式：ies.ops-backup@1.0.0（与 scripts/pies-ops.sh 100% 跨平台互通）。
-#
-# 用法：
-#   powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 backup   [-Out .\backups] [-Keep 7]
-#   powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 verify   -Archive .\backups\pies-backup-....tar.gz
-#   powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 restore  -Archive .\backups\pies-backup-....tar.gz [-Yes] [-SkipSafetyBackup] [-RestoreEnv]
-#   powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade  [-Tag v2.0.0 | -Branch master] [-AllowDirty] [-AutoRollback]
-#   powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback [-Archive .\backups\...] [-Yes]
 
 [CmdletBinding()]
 param(
@@ -27,6 +21,7 @@ param(
     [string]$ComposeProject = "",
     [string[]]$ComposeFile = @(),
     [string]$EnvFile = "",
+    [string]$DeployConfig = "",
 
     [string]$Out = "",
     [int]$Keep = 0,
@@ -59,25 +54,26 @@ pIES Windows 单机一键一致性运维工具
 
 子命令：
   backup   [-Out <目录|文件>] [-Keep <N>] [-NoRestart]
-           短停 web+backend，生成强一致备份包（PostgreSQL + /data/objects + 配置 + SHA-256 清单）并自动拉起服务
+           短停 web+backend，生成强一致备份包（PostgreSQL + /data/objects + 宿主机配置 + 外部 .sha256）并自动拉起服务
 
   verify   -Archive <备份包.tar.gz>
-           只读校验伴生 .sha256、manifest.json 逐文件摘要与 pg_restore --list 可读性
+           只读校验外部 .sha256、manifest.json 契约与必备文件清单、objects.tar.gz 及 pg_restore --list 可读性
 
   restore  -Archive <备份包.tar.gz> [-Yes] [-SkipSafetyBackup] [-RestoreEnv]
-           校验后自动打 pre-restore 兜底备份，单事务还原 PostgreSQL 与原子替换 /data/objects，清理缓存并拉起全栈
+           校验后按需先还原配置并自动打 pre-restore 兜底快照，在单个 PostgreSQL 事务内清库并还原 db.dump、原子替换 /data/objects 并拉起全栈
 
   upgrade  [-Tag <标签> | -Branch <分支>] [-AllowDirty] [-AutoRollback]
-           标记旧镜像为 pies-rollback-*，自动备份并记录 last-upgrade.json，切代码重建并验证 /api/readyz
+           保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份（切换期间不重新开放写入），严格拉取目标代码并重建验证 /api/readyz
 
   rollback [-Archive <备份包.tar.gz>] [-Yes]
-           默认读取最近一次 upgrade 记录，优先复用本地 pies-rollback-* 旧镜像秒级回切并恢复升级前快照
+           读取最近一次 upgrade 记录，切回原提交、优先复用本地 pies-rollback-* 应用与插件镜像并恢复升级前快照
 
 通用选项：
   -RepoDir <路径>           指定 pIES 仓库目录（默认脚本上级目录）
   -ComposeProject <项目名>  指定 Docker Compose 项目名（默认使用 docker-compose.yml 的 name: pies）
   -ComposeFile <文件[]>     指定 Compose 文件（默认 <RepoDir>\docker-compose.yml）
-  -EnvFile <文件>           指定 .env 文件路径（默认 <RepoDir>\.env）
+  -EnvFile <文件>           指定宿主机 .env 文件路径（默认 <RepoDir>\.env）
+  -DeployConfig <文件>      指定宿主机自定义 pies.toml 路径（也可通过环境变量 PIES_HOST_DEPLOY_CONFIG_FILE 指定）
 "@ | Write-Host
 }
 
@@ -97,6 +93,9 @@ if ($ComposeFile.Count -eq 0) {
 }
 if ([string]::IsNullOrWhiteSpace($EnvFile)) {
     $EnvFile = Join-Path $RepoDir ".env"
+}
+if ([string]::IsNullOrWhiteSpace($DeployConfig) -and -not [string]::IsNullOrWhiteSpace($env:PIES_HOST_DEPLOY_CONFIG_FILE)) {
+    $DeployConfig = $env:PIES_HOST_DEPLOY_CONFIG_FILE
 }
 
 if (-not (Test-Path -LiteralPath $ComposeFile[0])) {
@@ -143,10 +142,27 @@ function Invoke-DCOutput {
     return ($out -join "`n").Trim()
 }
 
+function Test-ServiceRunning([string]$Service) {
+    return -not [string]::IsNullOrWhiteSpace((Invoke-DCOutput @("ps", "-q", "--status", "running", $Service)))
+}
+
+function Stop-RunningServicesStrict([string[]]$Services) {
+    $toStop = @()
+    foreach ($svc in $Services) {
+        if (Test-ServiceRunning $svc) {
+            $toStop += $svc
+        }
+    }
+    if ($toStop.Count -gt 0) {
+        Invoke-DC (@("stop") + $toStop)
+    }
+}
+
 function Invoke-DCBinaryToFile {
     param(
         [string[]]$SubArgs,
-        [string]$OutFile
+        [string]$OutFile,
+        [bool]$Append = $false
     )
     $all = (Get-ComposeBaseArgs) + $SubArgs
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -162,11 +178,53 @@ function Invoke-DCBinaryToFile {
     $proc.StartInfo = $psi
     [void]$proc.Start()
     $errTask = $proc.StandardError.ReadToEndAsync()
-    $fs = [System.IO.File]::Create($OutFile)
+    $mode = if ($Append) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::Create }
+    $fs = [System.IO.File]::Open($OutFile, $mode, [System.IO.FileAccess]::Write)
     try {
         $proc.StandardOutput.BaseStream.CopyTo($fs)
     } finally {
         $fs.Dispose()
+    }
+    $proc.WaitForExit()
+    $errText = $errTask.Result
+    if ($proc.ExitCode -ne 0) {
+        throw "docker $($all -join ' ') failed (exit=$($proc.ExitCode)): $errText"
+    }
+}
+
+function Invoke-DCFileToFile {
+    param(
+        [string[]]$SubArgs,
+        [string]$InFile,
+        [string]$OutFile,
+        [bool]$Append = $false
+    )
+    $all = (Get-ComposeBaseArgs) + $SubArgs
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "docker"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $escaped = $all | ForEach-Object {
+        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    }
+    $psi.Arguments = ($escaped -join " ")
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $mode = if ($Append) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::Create }
+    $outFs = [System.IO.File]::Open($OutFile, $mode, [System.IO.FileAccess]::Write)
+    $copyOutTask = $proc.StandardOutput.BaseStream.CopyToAsync($outFs)
+    $inFs = [System.IO.File]::OpenRead($InFile)
+    try {
+        $inFs.CopyTo($proc.StandardInput.BaseStream)
+        $proc.StandardInput.Close()
+        $copyOutTask.Wait()
+    } finally {
+        $inFs.Dispose()
+        $outFs.Dispose()
     }
     $proc.WaitForExit()
     $errText = $errTask.Result
@@ -267,9 +325,14 @@ function Get-PiesVersion {
     return "unknown"
 }
 
+function Get-ReadyPluginImages([string]$DbUser, [string]$DbName) {
+    $raw = Invoke-DCOutput @("exec", "-T", "postgres", "psql", "-U", $DbUser, "-d", $DbName, "-Atc", "SELECT DISTINCT image_ref FROM local_artifacts WHERE install_status = 'ready' AND image_ref IS NOT NULL AND image_ref <> '' ORDER BY image_ref;")
+    if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
+    return @($raw.Split("`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+}
+
 function Ensure-PostgresReady([string]$DbUser, [string]$DbName) {
-    $cid = Invoke-DCOutput @("ps", "-q", "postgres")
-    if ([string]::IsNullOrWhiteSpace($cid)) {
+    if (-not (Test-ServiceRunning "postgres")) {
         Write-Info "postgres 未运行，正在拉起 postgres..."
         Invoke-DC @("up", "-d", "postgres")
     }
@@ -342,8 +405,8 @@ function Invoke-Backup([string]$OutArg, [int]$KeepArg, [bool]$NoRestartFlag) {
     $imgWeb = Get-ServiceImageInfo "web"
     $imgJr = Get-ServiceImageInfo "job_runner"
 
-    $wasWebRunning = -not [string]::IsNullOrWhiteSpace((Invoke-DCOutput @("ps", "-q", "--status", "running", "web")))
-    $wasBackendRunning = -not [string]::IsNullOrWhiteSpace((Invoke-DCOutput @("ps", "-q", "--status", "running", "backend")))
+    $wasWebRunning = Test-ServiceRunning "web"
+    $wasBackendRunning = Test-ServiceRunning "backend"
     $toRestart = @()
     if (-not $NoRestartFlag) {
         if ($wasBackendRunning) { $toRestart += "backend" }
@@ -358,7 +421,7 @@ function Invoke-Backup([string]$OutArg, [int]$KeepArg, [bool]$NoRestartFlag) {
     try {
         if ($wasWebRunning -or $wasBackendRunning) {
             Write-Info "短停 web / backend 以冻结写入面，确保数据库与对象存储强一致..."
-            Invoke-DC @("stop", "web", "backend")
+            Stop-RunningServicesStrict @("web", "backend")
         }
 
         Write-Info "导出 PostgreSQL 逻辑快照 (pg_dump -Fc)..."
@@ -385,19 +448,12 @@ function Invoke-Backup([string]$OutArg, [int]$KeepArg, [bool]$NoRestartFlag) {
             Copy-Item -LiteralPath $EnvFile -Destination (Join-Path $cfgDir ".env") -Force
             $relFiles.Add("config/.env")
         }
-        $deployCfg = Read-EnvVar "PIES_DEPLOY_CONFIG_FILE" ""
-        if (-not [string]::IsNullOrWhiteSpace($deployCfg) -and (Test-Path -LiteralPath $deployCfg)) {
-            Copy-Item -LiteralPath $deployCfg -Destination (Join-Path $cfgDir "pies.toml") -Force
-            $relFiles.Add("config/pies.toml")
-        }
-
-        $filesMap = [ordered]@{}
-        foreach ($rel in $relFiles) {
-            $fp = Join-Path $pkgDir ($rel -replace "/", "\")
-            $filesMap[$rel] = [ordered]@{
-                sha256     = Get-Sha256Hex $fp
-                size_bytes = [int64](Get-Item -LiteralPath $fp).Length
+        if (-not [string]::IsNullOrWhiteSpace($DeployConfig)) {
+            if (-not (Test-Path -LiteralPath $DeployConfig)) {
+                Stop-Fail "指定的宿主机部署配置文件不存在：$DeployConfig"
             }
+            Copy-Item -LiteralPath $DeployConfig -Destination (Join-Path $cfgDir "pies.toml") -Force
+            $relFiles.Add("config/pies.toml")
         }
 
         $manifest = [ordered]@{
@@ -414,7 +470,7 @@ function Invoke-Backup([string]$OutArg, [int]$KeepArg, [bool]$NoRestartFlag) {
                 web        = [ordered]@{ name = $imgWeb.name; id = $imgWeb.id }
                 job_runner = [ordered]@{ name = $imgJr.name; id = $imgJr.id }
             }
-            files             = $filesMap
+            files             = @($relFiles.ToArray())
         }
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText((Join-Path $pkgDir "manifest.json"), ($manifest | ConvertTo-Json -Depth 10), $utf8NoBom)
@@ -452,7 +508,7 @@ function Invoke-Backup([string]$OutArg, [int]$KeepArg, [bool]$NoRestartFlag) {
     return $outPath
 }
 
-function Invoke-Verify([string]$ArchivePath) {
+function Invoke-Verify([string]$ArchivePath, [bool]$KeepWorkDir = $false) {
     if (-not (Test-Path -LiteralPath $ArchivePath)) {
         Stop-Fail "备份包不存在：$ArchivePath"
     }
@@ -467,6 +523,7 @@ function Invoke-Verify([string]$ArchivePath) {
     }
 
     $workDir = New-TempWorkDir
+    $succeeded = $false
     try {
         & tar -xzf $ArchivePath -C $workDir
         if ($LASTEXITCODE -ne 0) { Stop-Fail "解压备份包失败：$ArchivePath" }
@@ -478,16 +535,18 @@ function Invoke-Verify([string]$ArchivePath) {
         if ($manifest.schema -ne "ies.ops-backup" -or $manifest.schema_version -ne "1.0.0") {
             Stop-Fail "不支持的备份包契约：$($manifest.schema)@$($manifest.schema_version)"
         }
-        foreach ($prop in $manifest.files.PSObject.Properties) {
-            $rel = $prop.Name
-            $meta = $prop.Value
+        $relList = @()
+        if ($manifest.files -is [System.Array]) {
+            $relList = @($manifest.files | ForEach-Object { [string]$_ })
+        } else {
+            $relList = @($manifest.files.PSObject.Properties.Name)
+        }
+        foreach ($req in @("db.dump", "objects.tar.gz")) {
+            if ($relList -notcontains $req) { Stop-Fail "清单缺少必备项：$req" }
+        }
+        foreach ($rel in $relList) {
             $fp = Join-Path $pkgDir ($rel -replace "/", "\")
             if (-not (Test-Path -LiteralPath $fp)) { Stop-Fail "清单声明的文件缺失：$rel" }
-            $h = Get-Sha256Hex $fp
-            $sz = [int64](Get-Item -LiteralPath $fp).Length
-            if ($h -ne $meta.sha256 -or $sz -ne [int64]$meta.size_bytes) {
-                Stop-Fail "文件校验和不匹配：$rel"
-            }
         }
 
         $objTar = Join-Path $pkgDir "objects.tar.gz"
@@ -495,83 +554,92 @@ function Invoke-Verify([string]$ArchivePath) {
         if ($LASTEXITCODE -ne 0) { Stop-Fail "objects.tar.gz 归档损坏" }
 
         $dumpPath = Join-Path $pkgDir "db.dump"
-        $pgRunning = -not [string]::IsNullOrWhiteSpace((Invoke-DCOutput @("ps", "-q", "--status", "running", "postgres")))
-        if ($pgRunning) {
+        if (Test-ServiceRunning "postgres") {
             Invoke-DCFileToStdin -SubArgs @("exec", "-T", "postgres", "pg_restore", "--list") -InFile $dumpPath
         } else {
             Invoke-DCFileToStdin -SubArgs @("run", "--rm", "--no-deps", "-T", "--entrypoint", "pg_restore", "postgres", "--list") -InFile $dumpPath
         }
+        $succeeded = $true
         Write-Ok "备份包校验通过：$ArchivePath"
+        if ($KeepWorkDir) {
+            return @{ WorkDir = $workDir; PkgDir = $pkgDir }
+        }
     } finally {
-        if (Test-Path -LiteralPath $workDir) {
-            Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not ($KeepWorkDir -and $succeeded)) {
+            if (Test-Path -LiteralPath $workDir) {
+                Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
+    return $null
 }
 
 function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyFlag, [bool]$RestoreEnvFlag) {
     if (-not (Test-Path -LiteralPath $ArchivePath)) {
         Stop-Fail "备份包不存在：$ArchivePath"
     }
-    $dbName = Read-EnvVar "PIES_DB_NAME" "pies"
-    $dbUser = Read-EnvVar "PIES_DB_USER" "pies"
 
     Write-Info "步骤 1/5：预校验备份包完整性..."
-    Invoke-Verify $ArchivePath
+    $verified = Invoke-Verify -ArchivePath $ArchivePath -KeepWorkDir $true
+    $workDir = $verified.WorkDir
+    $pkgDir = $verified.PkgDir
 
-    if (-not $YesFlag) {
-        $ans = Read-Host "即将用 $ArchivePath 覆盖当前 PostgreSQL 数据库与 /data/objects，是否继续？[y/N]"
-        if ($ans -notin @("y", "Y", "yes")) { Stop-Fail "用户取消恢复操作" }
-    }
-
-    Ensure-PostgresReady -DbUser $dbUser -DbName $dbName
-
-    if (-not $SkipSafetyFlag) {
-        $tblCount = Invoke-DCOutput @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "-Atc", "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
-        if ($tblCount -match '^\d+$' -and [int]$tblCount -gt 0) {
-            $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
-            $safetyPath = Join-Path (Join-Path $RepoDir "backups") "pre-restore-$ts.tar.gz"
-            Write-Info "步骤 2/5：自动生成恢复前兜底快照 $safetyPath..."
-            [void](Invoke-Backup -OutArg $safetyPath -KeepArg 0 -NoRestartFlag $true)
-        }
-    }
-
-    $workDir = New-TempWorkDir
     try {
-        & tar -xzf $ArchivePath -C $workDir
-        if ($LASTEXITCODE -ne 0) { Stop-Fail "解压备份包失败" }
-        $pkgDir = Join-Path $workDir "pies-backup"
-
-        Write-Info "步骤 3/5：停止应用层写入容器并单事务还原 PostgreSQL..."
-        Invoke-DC @("stop", "web", "backend", "job_runner")
-        Invoke-DC @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$dbName' AND pid <> pg_backend_pid();")
-        Invoke-DC @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "-v", "ON_ERROR_STOP=1", "-c", "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
-        Invoke-DCFileToStdin -SubArgs @("exec", "-T", "postgres", "pg_restore", "-U", $dbUser, "-d", $dbName, "--no-owner", "--no-acl", "--single-transaction") -InFile (Join-Path $pkgDir "db.dump")
-
-        Write-Info "步骤 4/5：原子替换 /data/objects 并清理临时阶段与 Redis 缓存..."
-        $swapCmd = 'set -eu; tmp_dir="/data/objects.restoring.$$"; prev_dir="/data/objects.prev.$$"; rm -rf "$tmp_dir" "$prev_dir"; mkdir -p "$tmp_dir"; tar -C "$tmp_dir" -xzf -; [ -d "$tmp_dir/objects" ] || { rm -rf "$tmp_dir"; exit 1; }; [ -d /data/objects ] && mv /data/objects "$prev_dir"; mv "$tmp_dir/objects" /data/objects; rm -rf "$tmp_dir" "$prev_dir"; [ -d /data/stages ] && find /data/stages -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true'
-        Invoke-DCFileToStdin -SubArgs @("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "backend", "-c", $swapCmd) -InFile (Join-Path $pkgDir "objects.tar.gz")
-
-        if (-not [string]::IsNullOrWhiteSpace((Invoke-DCOutput @("ps", "-q", "--status", "running", "redis")))) {
-            try { Invoke-DC @("exec", "-T", "redis", "redis-cli", "FLUSHALL") } catch {}
+        if (-not $YesFlag) {
+            $ans = Read-Host "即将用 $ArchivePath 覆盖当前 PostgreSQL 数据库与 /data/objects，是否继续？[y/N]"
+            if ($ans -notin @("y", "Y", "yes")) { Stop-Fail "用户取消恢复操作" }
         }
 
         if ($RestoreEnvFlag -or -not (Test-Path -LiteralPath $EnvFile)) {
             $envSrc = Join-Path $pkgDir "config\.env"
             if (Test-Path -LiteralPath $envSrc) {
                 Copy-Item -LiteralPath $envSrc -Destination $EnvFile -Force
-                Write-Info "已恢复配置文件：$EnvFile"
+                Write-Info "已预先恢复配置文件：$EnvFile"
             }
             $tomlSrc = Join-Path $pkgDir "config\pies.toml"
             if (Test-Path -LiteralPath $tomlSrc) {
-                $deployCfg = Read-EnvVar "PIES_DEPLOY_CONFIG_FILE" ""
-                if (-not [string]::IsNullOrWhiteSpace($deployCfg)) {
-                    $parent = Split-Path -Parent $deployCfg
+                if (-not [string]::IsNullOrWhiteSpace($DeployConfig)) {
+                    $parent = Split-Path -Parent $DeployConfig
                     if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-                    Copy-Item -LiteralPath $tomlSrc -Destination $deployCfg -Force
-                    Write-Info "已恢复部署配置文件：$deployCfg"
+                    Copy-Item -LiteralPath $tomlSrc -Destination $DeployConfig -Force
+                    Write-Info "已恢复宿主机部署配置文件：$DeployConfig"
+                } else {
+                    Write-Warn "备份包包含 config/pies.toml，但未通过 -DeployConfig 指定宿主机恢复目标路径，已跳过覆盖"
                 }
             }
+        }
+
+        $dbName = Read-EnvVar "PIES_DB_NAME" "pies"
+        $dbUser = Read-EnvVar "PIES_DB_USER" "pies"
+        Ensure-PostgresReady -DbUser $dbUser -DbName $dbName
+
+        if (-not $SkipSafetyFlag) {
+            $tblCount = Invoke-DCOutput @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "-Atc", "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+            if ($tblCount -match '^\d+$' -and [int]$tblCount -gt 0) {
+                $ts = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
+                $safetyPath = Join-Path (Join-Path $RepoDir "backups") "pre-restore-$ts.tar.gz"
+                Write-Info "步骤 2/5：自动生成恢复前兜底快照 $safetyPath..."
+                [void](Invoke-Backup -OutArg $safetyPath -KeepArg 0 -NoRestartFlag $true)
+            }
+        }
+
+        Write-Info "步骤 3/5：停止应用层写入容器并在单事务内清库还原 PostgreSQL..."
+        Stop-RunningServicesStrict @("web", "backend", "job_runner")
+        Invoke-DC @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$dbName' AND pid <> pg_backend_pid();")
+
+        # 合并清库 DDL 与 pg_restore 展开 SQL，通过单个 psql --single-transaction 事务原子执行
+        $sqlPath = Join-Path $pkgDir "restore.sql"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($sqlPath, "DROP SCHEMA IF EXISTS public CASCADE;`nCREATE SCHEMA public;`n", $utf8NoBom)
+        Invoke-DCFileToFile -SubArgs @("exec", "-T", "postgres", "pg_restore", "--no-owner", "--no-acl", "-f", "-") -InFile (Join-Path $pkgDir "db.dump") -OutFile $sqlPath -Append $true
+        Invoke-DCFileToStdin -SubArgs @("exec", "-T", "postgres", "psql", "-U", $dbUser, "-d", $dbName, "--single-transaction", "-v", "ON_ERROR_STOP=1") -InFile $sqlPath
+
+        Write-Info "步骤 4/5：原子替换 /data/objects 并清理临时阶段与 Redis 缓存..."
+        $swapCmd = 'set -eu; tmp_dir="/data/objects.restoring.$$"; prev_dir="/data/objects.prev.$$"; rm -rf "$tmp_dir" "$prev_dir"; mkdir -p "$tmp_dir"; tar -C "$tmp_dir" -xzf -; [ -d "$tmp_dir/objects" ] || { rm -rf "$tmp_dir"; exit 1; }; [ -d /data/objects ] && mv /data/objects "$prev_dir"; mv "$tmp_dir/objects" /data/objects; rm -rf "$tmp_dir" "$prev_dir"; [ -d /data/stages ] && find /data/stages -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true'
+        Invoke-DCFileToStdin -SubArgs @("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "backend", "-c", $swapCmd) -InFile (Join-Path $pkgDir "objects.tar.gz")
+
+        if (Test-ServiceRunning "redis") {
+            try { Invoke-DC @("exec", "-T", "redis", "redis-cli", "FLUSHALL") } catch {}
         }
 
         Write-Info "步骤 5/5：重新拉起全栈并等待 /api/readyz 就绪..."
@@ -579,6 +647,16 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
         if (-not (Wait-BackendReady 180)) {
             Stop-Fail "恢复后 backend 未在 180s 内就绪"
         }
+
+        $missingImgs = @()
+        foreach ($imgRef in (Get-ReadyPluginImages -DbUser $dbUser -DbName $dbName)) {
+            & docker image inspect $imgRef 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { $missingImgs += $imgRef }
+        }
+        if ($missingImgs.Count -gt 0) {
+            Write-Warn "检测到 $($missingImgs.Count) 个已就绪插件镜像缺失（常见于跨机恢复）：$($missingImgs -join ', ')；请重新导入/重建对应插件后再提交计算任务"
+        }
+
         Write-Ok "一致性恢复完成，应用已就绪"
     } finally {
         if (Test-Path -LiteralPath $workDir) {
@@ -589,6 +667,10 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
 
 function Invoke-Upgrade {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Fail "upgrade 需要 git 命令" }
+    $dbName = Read-EnvVar "PIES_DB_NAME" "pies"
+    $dbUser = Read-EnvVar "PIES_DB_USER" "pies"
+    Ensure-PostgresReady -DbUser $dbUser -DbName $dbName
+
     if (-not $AllowDirty) {
         $dirty = (& git -C $RepoDir status --porcelain)
         if (-not [string]::IsNullOrWhiteSpace(($dirty -join ""))) {
@@ -609,61 +691,79 @@ function Invoke-Upgrade {
     $rbWeb     = if ($imgWeb.id)     { $t = "pies-rollback-$ts-web:local";     & docker tag $imgWeb.id $t;     $t } else { "" }
     $rbJr      = if ($imgJr.id)      { $t = "pies-rollback-$ts-job_runner:local"; & docker tag $imgJr.id $t;   $t } else { "" }
 
+    $rbPlugins = @()
+    $pIdx = 0
+    foreach ($pImg in (Get-ReadyPluginImages -DbUser $dbUser -DbName $dbName)) {
+        & docker image inspect $pImg 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $pIdx += 1
+            $pTag = "pies-rollback-$ts-plugin-$pIdx`:local"
+            & docker tag $pImg $pTag
+            $rbPlugins += [ordered]@{ original = $pImg; tag = $pTag }
+        }
+    }
+    Write-Info "已保留应用镜像与 $pIdx 个插件回滚镜像标签"
+
     $preBackup = Join-Path (Join-Path $RepoDir "backups") "pre-upgrade-$ts-$prevVer.tar.gz"
-    Write-Info "升级前自动创建一致性快照：$preBackup"
-    [void](Invoke-Backup -OutArg $preBackup -KeepArg 0 -NoRestartFlag $false)
+    Write-Info "升级前停写并创建一致性快照（切换期间保持写入冻结）：$preBackup"
+    [void](Invoke-Backup -OutArg $preBackup -KeepArg 0 -NoRestartFlag $true)
 
     $stateDir = Join-Path (Join-Path $RepoDir "backups") "state"
     New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
     $statePath = Join-Path $stateDir "last-upgrade.json"
     $state = [ordered]@{
-        schema             = "ies.ops-upgrade-state"
-        schema_version     = "1.0.0"
-        recorded_at        = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-        prev_version       = $prevVer
-        prev_git_ref       = $prevRef
-        prev_git_commit    = $prevCommit
-        pre_upgrade_backup = $preBackup
-        target_tag         = $Tag
-        target_branch      = $Branch
-        rollback_images    = [ordered]@{
+        schema                 = "ies.ops-upgrade-state"
+        schema_version         = "1.0.0"
+        recorded_at            = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        prev_version           = $prevVer
+        prev_git_ref           = $prevRef
+        prev_git_commit        = $prevCommit
+        pre_upgrade_backup     = $preBackup
+        target_tag             = $Tag
+        target_branch          = $Branch
+        rollback_images        = [ordered]@{
             backend    = [ordered]@{ original = $imgBackend.name; tag = $rbBackend }
             web        = [ordered]@{ original = $imgWeb.name; tag = $rbWeb }
             job_runner = [ordered]@{ original = $imgJr.name; tag = $rbJr }
         }
+        rollback_plugin_images = @($rbPlugins)
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Depth 10), $utf8NoBom)
 
-    if (-not [string]::IsNullOrWhiteSpace($Tag)) {
-        Write-Info "拉取并切换至发布标签 $Tag..."
-        & git -C $RepoDir fetch --tags origin 2>$null
-        & git -C $RepoDir checkout "tags/$Tag"
-        if ($LASTEXITCODE -ne 0) { Stop-Fail "切换标签 $Tag 失败" }
-    } elseif (-not [string]::IsNullOrWhiteSpace($Branch)) {
-        Write-Info "拉取并切换至分支 $Branch..."
-        & git -C $RepoDir fetch origin $Branch 2>$null
-        & git -C $RepoDir checkout $Branch
-        if ($LASTEXITCODE -ne 0) { Stop-Fail "切换分支 $Branch 失败" }
-        & git -C $RepoDir pull --ff-only origin $Branch 2>$null
-    }
-
     $upgradeOk = $true
     try {
+        if (-not [string]::IsNullOrWhiteSpace($Tag)) {
+            Write-Info "拉取并切换至发布标签 $Tag..."
+            & git -C $RepoDir fetch --tags origin
+            if ($LASTEXITCODE -ne 0) { throw "git fetch tags failed" }
+            & git -C $RepoDir checkout "tags/$Tag"
+            if ($LASTEXITCODE -ne 0) { throw "git checkout tags/$Tag failed" }
+        } elseif (-not [string]::IsNullOrWhiteSpace($Branch)) {
+            Write-Info "拉取并切换至分支 $Branch..."
+            & git -C $RepoDir fetch origin $Branch
+            if ($LASTEXITCODE -ne 0) { throw "git fetch origin $Branch failed" }
+            & git -C $RepoDir checkout $Branch
+            if ($LASTEXITCODE -ne 0) { throw "git checkout $Branch failed" }
+            & git -C $RepoDir pull --ff-only origin $Branch
+            if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only origin $Branch failed" }
+        }
+
         Write-Info "重建并启动目标版本容器栈..."
         Invoke-DC @("up", "-d", "--build")
         if (-not (Wait-BackendReady 240)) { $upgradeOk = $false }
     } catch {
+        Write-Warn "升级过程出错：$($_.Exception.Message)"
         $upgradeOk = $false
     }
 
     if (-not $upgradeOk) {
         if ($AutoRollback) {
-            Write-Warn "升级构建或就绪验收失败，按 -AutoRollback 自动执行回滚..."
+            Write-Warn "升级失败，按 -AutoRollback 自动回滚至升级前状态（切换期间无新写入丢失）..."
             Invoke-Rollback -ExplicitArchive $preBackup -YesFlag $true
             Stop-Fail "升级失败并已自动回滚至升级前状态 ($prevVer)"
         }
-        Stop-Fail "升级失败！可执行一键回滚：powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback -Yes"
+        Stop-Fail "升级失败（写入面已保持暂停或未就绪）；请执行一键回滚：powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback -Yes"
     }
 
     $newVer = Get-PiesVersion
@@ -724,10 +824,23 @@ function Invoke-Rollback([string]$ExplicitArchive, [bool]$YesFlag) {
         $reusedAll = $false
     }
 
+    $restoredPlugins = 0
+    if ($null -ne $state -and $null -ne $state.rollback_plugin_images) {
+        foreach ($p in $state.rollback_plugin_images) {
+            if ($p.tag -and $p.original) {
+                & docker image inspect $p.tag 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    & docker tag $p.tag $p.original
+                    $restoredPlugins += 1
+                }
+            }
+        }
+    }
+
     if ($reusedAll) {
-        Write-Info "已复用本地保留的升级前镜像，跳过重编译"
+        Write-Info "已复用本地保留的升级前应用镜像与 $restoredPlugins 个插件镜像，跳过重编译"
     } else {
-        Write-Info "本地回滚镜像不完整，正在按回退后代码重新构建镜像..."
+        Write-Info "本地回滚应用镜像不完整，正在按回退后代码重新构建镜像（已还原 $restoredPlugins 个插件镜像）..."
         Invoke-DC @("build")
     }
 
@@ -738,7 +851,7 @@ function Invoke-Rollback([string]$ExplicitArchive, [bool]$YesFlag) {
 
 switch ($Command) {
     "backup"   { [void](Invoke-Backup -OutArg $Out -KeepArg $Keep -NoRestartFlag ([bool]$NoRestart)) }
-    "verify"   { if ([string]::IsNullOrWhiteSpace($Archive)) { Stop-Fail "verify 需要指定 -Archive" }; Invoke-Verify $Archive }
+    "verify"   { if ([string]::IsNullOrWhiteSpace($Archive)) { Stop-Fail "verify 需要指定 -Archive" }; [void](Invoke-Verify -ArchivePath $Archive -KeepWorkDir $false) }
     "restore"  { if ([string]::IsNullOrWhiteSpace($Archive)) { Stop-Fail "restore 需要指定 -Archive" }; Invoke-Restore -ArchivePath $Archive -YesFlag ([bool]$Yes) -SkipSafetyFlag ([bool]$SkipSafetyBackup) -RestoreEnvFlag ([bool]$RestoreEnv) }
     "upgrade"  { Invoke-Upgrade }
     "rollback" { Invoke-Rollback -ExplicitArchive $Archive -YesFlag ([bool]$Yes) }

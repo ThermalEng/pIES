@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
-# pIES 单机一键一致性备份、校验、恢复、升级与回滚运维工具（Linux / macOS）
+# pIES 单机一键一致性备份、校验、恢复、升级与回滚运维工具（Linux / macOS，兼容 macOS Bash 3.2）
 #
 # 设计原则：
-# - 宿主机零 Python / psql 客户端依赖，仅依赖 Docker 与 Docker Compose v2、tar、sha256sum/shasum。
-# - backup / restore 期间短停 web + backend 写入面，确保 PostgreSQL 与 /data/objects 强一致；
-#   异常退出由 EXIT trap 自动拉起服务，不留下半停服状态。
-# - /data/objects 的打包与原子替换通过 backend 镜像挂载同一 /data 卷执行，规避 Linux bind mount root 权限冲突。
+# - 宿主机零 Python / psql 客户端依赖，仅依赖 Docker / Docker Compose v2、tar、sha256sum/shasum。
+# - backup / restore / upgrade 期间停止 web + backend 写入面（停写失败立即中止），保障 PostgreSQL 与 /data/objects 强一致；
+#   restore 将清库与 pg_restore 导出 SQL 合并在单个 psql --single-transaction 事务内执行，任一步失败均回滚保留原库。
+# - upgrade 同步打标保留 backend / web / job_runner 及已就绪插件镜像（pies-rollback-*），且切换期间不重新开放写入；
+#   rollback 优先复用本地保留镜像秒级回切并恢复数据库与对象快照。
 # - 备份包格式：ies.ops-backup@1.0.0（与 scripts/pies-ops.ps1 100% 跨平台互通）。
-#
-# 用法：
-#   bash scripts/pies-ops.sh backup   [--out <目录或文件>] [--keep <N>] [--no-restart]
-#   bash scripts/pies-ops.sh verify   <备份包.tar.gz>
-#   bash scripts/pies-ops.sh restore  <备份包.tar.gz> [--yes] [--skip-safety-backup] [--restore-env]
-#   bash scripts/pies-ops.sh upgrade  [--tag <标签> | --branch <分支>] [--mirror cn|global] [--allow-dirty] [--auto-rollback]
-#   bash scripts/pies-ops.sh rollback [<备份包.tar.gz>] [--yes]
 
 set -euo pipefail
 
@@ -22,6 +16,7 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 COMPOSE_PROJECT=""
 COMPOSE_FILES=()
 ENV_FILE=""
+HOST_DEPLOY_CONFIG="${PIES_HOST_DEPLOY_CONFIG_FILE:-}"
 
 SUBCMD=""
 BACKUP_OUT=""
@@ -32,13 +27,15 @@ SKIP_SAFETY_BACKUP=0
 RESTORE_ENV=0
 UPGRADE_TAG=""
 UPGRADE_BRANCH=""
-UPGRADE_MIRROR=""
 ALLOW_DIRTY=0
 AUTO_ROLLBACK=0
 TARGET_ARCHIVE=""
 
 RESTART_SERVICES_ON_EXIT=()
 TMP_DIRS_TO_CLEAN=()
+VERIFY_KEEP_DIR=0
+VERIFIED_PKG_DIR=""
+LAST_BACKUP_PATH=""
 
 info() { printf '\033[1;34m[pies-ops]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[完成]\033[0m %s\n' "$*"; }
@@ -56,25 +53,25 @@ pIES 单机一键一致性运维工具（Linux / macOS）
   --dir <路径>              指定 pIES 仓库目录（默认脚本上级目录）
   -p, --compose-project <名> 指定 Docker Compose 项目名（默认使用 docker-compose.yml 中 name: pies）
   -f, --compose-file <文件>  指定 Compose 文件（可重复传入，默认 <dir>/docker-compose.yml）
-  --env-file <文件>         指定 .env 文件路径（默认 <dir>/.env）
+  --env-file <文件>         指定宿主机 .env 文件路径（默认 <dir>/.env）
+  --deploy-config <文件>    指定宿主机自定义 pies.toml 文件路径（也可通过环境变量 PIES_HOST_DEPLOY_CONFIG_FILE 指定）
   -h, --help                显示帮助
 
 子命令：
   backup   [--out <目录|文件>] [--keep <N>] [--no-restart]
-           短停 web+backend，生成强一致备份包（PostgreSQL + /data/objects + 配置 + SHA-256 清单）并自动拉起服务
+           短停 web+backend，生成强一致备份包（PostgreSQL + /data/objects + 宿主机配置 + 外部 .sha256）并自动拉起服务
 
   verify   <备份包.tar.gz>
-           只读校验备份包伴生 .sha256、manifest.json 逐文件摘要与 pg_restore --list 可读性
+           只读校验外部 .sha256、manifest.json 契约与必备文件清单、objects.tar.gz 及 pg_restore --list 可读性
 
   restore  <备份包.tar.gz> [--yes] [--skip-safety-backup] [--restore-env]
-           校验后自动打 pre-restore 兜底备份，单事务还原 PostgreSQL 与原子替换 /data/objects，清理可重建缓存并拉起全栈
+           校验后按需先还原配置并自动打 pre-restore 兜底快照，在单个 PostgreSQL 事务内清库并还原 db.dump、原子替换 /data/objects 并拉起全栈
 
-  upgrade  [--tag <标签> | --branch <分支>] [--mirror cn|global] [--allow-dirty] [--auto-rollback]
-           标记旧镜像为 pies-rollback-*，自动备份并记录 last-upgrade.json，切代码重建并验证 /api/readyz；
-           指定 --auto-rollback 时失败自动回滚
+  upgrade  [--tag <标签> | --branch <分支>] [--allow-dirty] [--auto-rollback]
+           保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份（切换期间不重新开放写入），严格拉取目标代码并重建验证 /api/readyz
 
   rollback [<备份包.tar.gz>] [--yes]
-           默认读取最近一次 upgrade 记录，优先复用本地 pies-rollback-* 旧镜像秒级回切并恢复升级前快照
+           读取最近一次 upgrade 记录，切回原提交、优先复用本地 pies-rollback-* 应用与插件镜像并恢复升级前快照
 EOF
 }
 
@@ -94,11 +91,14 @@ cleanup_on_exit() {
 }
 trap cleanup_on_exit EXIT
 
+# 在父 shell 直接创建并登记临时目录，严禁在命令替换 $(...) 内调用
 make_tmp_dir() {
+  local var_name="$1"
   local d
   d="$(mktemp -d "${TMPDIR:-/tmp}/pies-ops.XXXXXX")"
+  chmod 700 "$d"
   TMP_DIRS_TO_CLEAN+=("$d")
-  printf '%s' "$d"
+  printf -v "$var_name" '%s' "$d"
 }
 
 require_cmd() {
@@ -114,11 +114,6 @@ sha256_file() {
   else
     fail "缺少 sha256sum 或 shasum 命令"
   fi
-}
-
-file_size_bytes() {
-  local file="$1"
-  wc -c < "$file" | tr -d '[:space:]'
 }
 
 json_escape() {
@@ -218,6 +213,24 @@ service_container_id() {
   dc ps -q "$svc" 2>/dev/null | head -n 1 || true
 }
 
+service_running() {
+  local svc="$1"
+  [[ -n "$(dc ps -q --status running "$svc" 2>/dev/null || true)" ]]
+}
+
+stop_running_services_strict() {
+  local to_stop=()
+  local svc
+  for svc in "$@"; do
+    if service_running "$svc"; then
+      to_stop+=("$svc")
+    fi
+  done
+  if ((${#to_stop[@]} > 0)); then
+    dc stop "${to_stop[@]}" >/dev/null || fail "停止运行中服务失败：${to_stop[*]}"
+  fi
+}
+
 service_image_info() {
   local svc="$1"
   local cid
@@ -230,9 +243,7 @@ service_image_info() {
 }
 
 ensure_postgres_ready() {
-  local cid
-  cid="$(service_container_id postgres)"
-  if [[ -z "$cid" ]]; then
+  if ! service_running postgres; then
     info "postgres 未运行，正在拉起 postgres..."
     dc up -d postgres >/dev/null
   fi
@@ -282,6 +293,11 @@ read_schema_migrations_json_array() {
   printf '%s' "$out"
 }
 
+list_ready_plugin_images() {
+  dc exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" -Atc \
+    "SELECT DISTINCT image_ref FROM local_artifacts WHERE install_status = 'ready' AND image_ref IS NOT NULL AND image_ref <> '' ORDER BY image_ref;" 2>/dev/null || true
+}
+
 cmd_backup() {
   resolve_db_creds
   ensure_postgres_ready
@@ -311,8 +327,8 @@ cmd_backup() {
   img_jr="$(service_image_info job_runner)"
 
   local was_web_running=0 was_backend_running=0
-  [[ -n "$(dc ps -q --status running web 2>/dev/null || true)" ]] && was_web_running=1
-  [[ -n "$(dc ps -q --status running backend 2>/dev/null || true)" ]] && was_backend_running=1
+  service_running web && was_web_running=1
+  service_running backend && was_backend_running=1
 
   local to_restart=()
   if ((NO_RESTART == 0)); then
@@ -320,15 +336,15 @@ cmd_backup() {
     ((was_web_running)) && to_restart+=(web)
   fi
 
-  local stage_dir pkg_dir
-  stage_dir="$(make_tmp_dir)"
+  local stage_dir="" pkg_dir
+  make_tmp_dir stage_dir
   pkg_dir="${stage_dir}/pies-backup"
   mkdir -p "${pkg_dir}/config"
 
   if ((was_web_running || was_backend_running)); then
     info "短停 web / backend 以冻结写入面，确保数据库与对象存储强一致..."
     RESTART_SERVICES_ON_EXIT=("${to_restart[@]}")
-    dc stop web backend >/dev/null 2>&1 || true
+    stop_running_services_strict web backend
   fi
 
   info "导出 PostgreSQL 逻辑快照 (pg_dump -Fc)..."
@@ -342,33 +358,26 @@ cmd_backup() {
   dc run --rm --no-deps -T --entrypoint sh backend -c 'mkdir -p /data/objects && tar -C /data -czf - objects' > "${pkg_dir}/objects.tar.gz"
   [[ -s "${pkg_dir}/objects.tar.gz" ]] || fail "objects.tar.gz 打包失败"
 
-  local config_rel_files=()
+  local rel_list=("db.dump" "objects.tar.gz")
   if [[ -f "$ENV_FILE" ]]; then
     cp "$ENV_FILE" "${pkg_dir}/config/.env"
     chmod 600 "${pkg_dir}/config/.env"
-    config_rel_files+=("config/.env")
+    rel_list+=("config/.env")
   fi
-  local deploy_cfg
-  deploy_cfg="$(read_env_var "PIES_DEPLOY_CONFIG_FILE" "")"
-  if [[ -n "$deploy_cfg" && -f "$deploy_cfg" ]]; then
-    cp "$deploy_cfg" "${pkg_dir}/config/pies.toml"
+  if [[ -n "$HOST_DEPLOY_CONFIG" ]]; then
+    [[ -f "$HOST_DEPLOY_CONFIG" ]] || fail "指定的宿主机部署配置文件不存在：${HOST_DEPLOY_CONFIG}"
+    cp "$HOST_DEPLOY_CONFIG" "${pkg_dir}/config/pies.toml"
     chmod 600 "${pkg_dir}/config/pies.toml"
-    config_rel_files+=("config/pies.toml")
+    rel_list+=("config/pies.toml")
   fi
 
-  local files_json="{"
-  local rel_list=("db.dump" "objects.tar.gz")
-  if ((${#config_rel_files[@]} > 0)); then
-    rel_list+=("${config_rel_files[@]}")
-  fi
-  local first=1 rel fhash fsize
+  local files_json="["
+  local first=1 rel
   for rel in "${rel_list[@]}"; do
-    fhash="$(sha256_file "${pkg_dir}/${rel}")"
-    fsize="$(file_size_bytes "${pkg_dir}/${rel}")"
     if ((first)); then first=0; else files_json+=","; fi
-    files_json+="\"$(json_escape "$rel")\":{\"sha256\":\"${fhash}\",\"size_bytes\":${fsize}}"
+    files_json+="\"$(json_escape "$rel")\""
   done
-  files_json+="}"
+  files_json+="]"
 
   local created_iso
   created_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -432,7 +441,6 @@ EOF
 cmd_verify() {
   local archive="$1"
   [[ -f "$archive" ]] || fail "备份包不存在：${archive}"
-  resolve_db_creds
 
   if [[ -f "${archive}.sha256" ]]; then
     local expected actual
@@ -442,61 +450,65 @@ cmd_verify() {
     info "伴生 .sha256 校验通过"
   fi
 
-  local work_dir pkg_dir
-  work_dir="$(make_tmp_dir)"
+  local work_dir="" pkg_dir
+  make_tmp_dir work_dir
   tar -xzf "$archive" -C "$work_dir"
   pkg_dir="${work_dir}/pies-backup"
   [[ -f "${pkg_dir}/manifest.json" ]] || fail "备份包缺少 pies-backup/manifest.json"
   [[ -f "${pkg_dir}/db.dump" ]] || fail "备份包缺少 pies-backup/db.dump"
   [[ -f "${pkg_dir}/objects.tar.gz" ]] || fail "备份包缺少 pies-backup/objects.tar.gz"
 
-  # 利用 backend 镜像内置 python3 严格解析 manifest.json 并核对逐文件 SHA-256 与大小
   dc run --rm --no-deps -T -v "${pkg_dir}:/verify_pkg:ro" --entrypoint python3 backend -c '
-import hashlib, json, pathlib, sys
+import json, pathlib, sys
 root = pathlib.Path("/verify_pkg")
 manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 s, sv = manifest.get("schema"), manifest.get("schema_version")
 if s != "ies.ops-backup" or sv != "1.0.0":
     sys.exit(f"Unsupported backup schema: {s}@{sv}")
-files = manifest.get("files") or {}
+files = manifest.get("files")
+if isinstance(files, dict):
+    rel_list = list(files.keys())
+elif isinstance(files, list):
+    rel_list = [str(x) for x in files]
+else:
+    sys.exit("Invalid manifest files declaration")
 for req in ("db.dump", "objects.tar.gz"):
-    if req not in files:
+    if req not in rel_list:
         sys.exit(f"Missing required manifest entry: {req}")
-for rel, meta in files.items():
+for rel in rel_list:
     fp = (root / rel).resolve()
     if not fp.is_relative_to(root.resolve()) or not fp.is_file():
         sys.exit(f"Missing file listed in manifest: {rel}")
-    h = hashlib.sha256(fp.read_bytes()).hexdigest()
-    sz = fp.stat().st_size
-    if h != meta.get("sha256") or sz != meta.get("size_bytes"):
-        sys.exit(f"Checksum/size mismatch for {rel}: got {h} ({sz}B)")
 pv = manifest.get("pies_version")
 mc = len(manifest.get("schema_migrations") or [])
-print(f"manifest ok: pies_version={pv} migrations={mc} files={len(files)}")
+print(f"manifest ok: pies_version={pv} migrations={mc} files={len(rel_list)}")
 '
 
-  # 校验 objects.tar.gz 归档可读
   tar -tzf "${pkg_dir}/objects.tar.gz" >/dev/null
 
-  # 校验 db.dump 可被 PostgreSQL pg_restore 读取目录
-  local pg_cid
-  pg_cid="$(service_container_id postgres)"
-  if [[ -n "$pg_cid" && -n "$(dc ps -q --status running postgres 2>/dev/null || true)" ]]; then
+  if service_running postgres; then
     dc exec -T postgres pg_restore --list < "${pkg_dir}/db.dump" >/dev/null
   else
     dc run --rm --no-deps -T --entrypoint pg_restore postgres --list < "${pkg_dir}/db.dump" >/dev/null
   fi
 
+  if ((VERIFY_KEEP_DIR)); then
+    VERIFIED_PKG_DIR="$pkg_dir"
+  fi
   ok "备份包校验通过：${archive}"
 }
 
 cmd_restore() {
   local archive="$1"
   [[ -f "$archive" ]] || fail "备份包不存在：${archive}"
-  resolve_db_creds
 
   info "步骤 1/5：预校验备份包完整性..."
+  VERIFY_KEEP_DIR=1
+  VERIFIED_PKG_DIR=""
   cmd_verify "$archive"
+  VERIFY_KEEP_DIR=0
+  local pkg_dir="$VERIFIED_PKG_DIR"
+  [[ -n "$pkg_dir" && -d "$pkg_dir" ]] || fail "内部错误：未获取到校验解压目录"
 
   if ((ASSUME_YES == 0)); then
     printf '即将用 %s 覆盖当前 PostgreSQL 数据库与 /data/objects，是否继续？[y/N] ' "$archive"
@@ -505,6 +517,26 @@ cmd_restore() {
     [[ "$ans" == "y" || "$ans" == "Y" || "$ans" == "yes" ]] || fail "用户取消恢复操作"
   fi
 
+  # 空目录或显式要求恢复配置时，在启动 postgres 前还原 .env（避免使用默认凭证建错空库）
+  if ((RESTORE_ENV)) || [[ ! -f "$ENV_FILE" ]]; then
+    if [[ -f "${pkg_dir}/config/.env" ]]; then
+      cp "${pkg_dir}/config/.env" "$ENV_FILE"
+      chmod 600 "$ENV_FILE"
+      info "已预先恢复配置文件：${ENV_FILE}"
+    fi
+    if [[ -f "${pkg_dir}/config/pies.toml" ]]; then
+      if [[ -n "$HOST_DEPLOY_CONFIG" ]]; then
+        mkdir -p "$(dirname "$HOST_DEPLOY_CONFIG")"
+        cp "${pkg_dir}/config/pies.toml" "$HOST_DEPLOY_CONFIG"
+        chmod 600 "$HOST_DEPLOY_CONFIG"
+        info "已恢复宿主机部署配置文件：${HOST_DEPLOY_CONFIG}"
+      else
+        warn "备份包包含 config/pies.toml，但未通过 --deploy-config 指定宿主机恢复目标路径，已跳过覆盖"
+      fi
+    fi
+  fi
+
+  resolve_db_creds
   ensure_postgres_ready
 
   if ((SKIP_SAFETY_BACKUP == 0)); then
@@ -528,22 +560,19 @@ cmd_restore() {
     fi
   fi
 
-  local work_dir pkg_dir
-  work_dir="$(make_tmp_dir)"
-  tar -xzf "$archive" -C "$work_dir"
-  pkg_dir="${work_dir}/pies-backup"
-
-  info "步骤 3/5：停止应用层写入容器并单事务还原 PostgreSQL..."
+  info "步骤 3/5：停止应用层写入容器并在单事务内清库还原 PostgreSQL..."
   RESTART_SERVICES_ON_EXIT=(job_runner backend web)
-  dc stop web backend job_runner >/dev/null 2>&1 || true
+  stop_running_services_strict web backend job_runner
 
   dc exec -T postgres psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 -c \
     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB_NAME}' AND pid <> pg_backend_pid();" >/dev/null
 
-  # 清空 public schema 并在单事务内恢复 pg_dump -Fc，保证非全即无
-  dc exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c \
-    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null
-  dc exec -T postgres pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl --single-transaction < "${pkg_dir}/db.dump"
+  # 将清库 DDL 与 pg_restore 展开 SQL 合并为单个文件，由单个 psql --single-transaction 事务原子执行：
+  # 任一语句失败都会回滚 DROP SCHEMA public CASCADE，原库完好无损。
+  local sql_file="${pkg_dir}/restore.sql"
+  printf 'DROP SCHEMA IF EXISTS public CASCADE;\nCREATE SCHEMA public;\n' > "$sql_file"
+  dc exec -T postgres pg_restore --no-owner --no-acl -f - < "${pkg_dir}/db.dump" >> "$sql_file"
+  dc exec -T postgres psql -U "$DB_USER" -d "$DB_NAME" --single-transaction -v ON_ERROR_STOP=1 < "$sql_file" >/dev/null
 
   info "步骤 4/5：原子替换 /data/objects 并清理临时阶段与 Redis 缓存..."
   dc run --rm --no-deps -T --entrypoint sh backend -c '
@@ -568,32 +597,27 @@ cmd_restore() {
     fi
   ' < "${pkg_dir}/objects.tar.gz"
 
-  if [[ -n "$(dc ps -q --status running redis 2>/dev/null || true)" ]]; then
+  if service_running redis; then
     dc exec -T redis redis-cli FLUSHALL >/dev/null 2>&1 || true
-  fi
-
-  if ((RESTORE_ENV)) || [[ ! -f "$ENV_FILE" ]]; then
-    if [[ -f "${pkg_dir}/config/.env" ]]; then
-      cp "${pkg_dir}/config/.env" "$ENV_FILE"
-      chmod 600 "$ENV_FILE"
-      info "已恢复配置文件：${ENV_FILE}"
-    fi
-    if [[ -f "${pkg_dir}/config/pies.toml" ]]; then
-      local deploy_cfg
-      deploy_cfg="$(read_env_var "PIES_DEPLOY_CONFIG_FILE" "")"
-      if [[ -n "$deploy_cfg" ]]; then
-        mkdir -p "$(dirname "$deploy_cfg")"
-        cp "${pkg_dir}/config/pies.toml" "$deploy_cfg"
-        chmod 600 "$deploy_cfg"
-        info "已恢复部署配置文件：${deploy_cfg}"
-      fi
-    fi
   fi
 
   info "步骤 5/5：重新拉起全栈并等待 /api/readyz 就绪..."
   dc up -d >/dev/null
   RESTART_SERVICES_ON_EXIT=()
   wait_backend_ready 180 || fail "恢复后 backend 未在 180s 内就绪，请检查 docker compose logs backend"
+
+  # 核查恢复后已就绪插件的容器镜像是否都在本机 Docker 中可用
+  local missing_imgs=() img_ref
+  while IFS= read -r img_ref; do
+    img_ref="${img_ref//$'\r'/}"
+    [[ -z "$img_ref" ]] && continue
+    if ! docker image inspect "$img_ref" >/dev/null 2>&1; then
+      missing_imgs+=("$img_ref")
+    fi
+  done <<< "$(list_ready_plugin_images)"
+  if ((${#missing_imgs[@]} > 0)); then
+    warn "检测到 ${#missing_imgs[@]} 个已就绪插件镜像缺失（常见于跨机恢复）：${missing_imgs[*]}；请重新导入/重建对应插件后再提交计算任务"
+  fi
 
   ok "一致性恢复完成，应用已就绪"
 }
@@ -616,7 +640,7 @@ cmd_upgrade() {
   prev_ref="$GIT_REF"
   prev_commit="$GIT_COMMIT"
 
-  # 1. 为现有运行镜像打本地回滚标签，供 rollback 免编译秒级回切
+  # 1. 为现有应用镜像和所有已就绪插件镜像打本地回滚标签，保障回滚后立即可求解
   local rb_backend="pies-rollback-${ts}-backend:local"
   local rb_web="pies-rollback-${ts}-web:local"
   local rb_jr="pies-rollback-${ts}-job_runner:local"
@@ -632,14 +656,30 @@ cmd_upgrade() {
   [[ -n "$cur_web_id" ]] && docker tag "$cur_web_id" "$rb_web" || rb_web=""
   [[ -n "$cur_jr_id" ]] && docker tag "$cur_jr_id" "$rb_jr" || rb_jr=""
 
-  # 2. 升级前强制生成一致性快照
+  local plugin_imgs_json="["
+  local p_idx=0 p_first=1 p_img p_tag
+  while IFS= read -r p_img; do
+    p_img="${p_img//$'\r'/}"
+    [[ -z "$p_img" ]] && continue
+    if docker image inspect "$p_img" >/dev/null 2>&1; then
+      p_idx=$((p_idx + 1))
+      p_tag="pies-rollback-${ts}-plugin-${p_idx}:local"
+      docker tag "$p_img" "$p_tag"
+      if ((p_first)); then p_first=0; else plugin_imgs_json+=","; fi
+      plugin_imgs_json+="{\"original\":\"$(json_escape "$p_img")\",\"tag\":\"$(json_escape "$p_tag")\"}"
+    fi
+  done <<< "$(list_ready_plugin_images)"
+  plugin_imgs_json+="]"
+  info "已保留应用镜像与 ${p_idx} 个插件回滚镜像标签"
+
+  # 2. 升级前停写备份，并保持 web+backend 停止直至新版本启动成功（切换窗口绝不重新开放写入）
   local pre_dir="${REPO_DIR}/backups"
   mkdir -p "$pre_dir"
   local pre_backup="${pre_dir}/pre-upgrade-${ts}-${prev_ver}.tar.gz"
-  info "升级前自动创建一致性快照：${pre_backup}"
+  info "升级前停写并创建一致性快照（升级切换期间保持写入冻结）：${pre_backup}"
   local prev_out="$BACKUP_OUT" prev_nr="$NO_RESTART"
   BACKUP_OUT="$pre_backup"
-  NO_RESTART=0
+  NO_RESTART=1
   cmd_backup
   BACKUP_OUT="$prev_out"
   NO_RESTART="$prev_nr"
@@ -663,39 +703,43 @@ cmd_upgrade() {
     "backend": {"original": "$(json_escape "$cur_backend_name")", "tag": "$(json_escape "$rb_backend")"},
     "web": {"original": "$(json_escape "$cur_web_name")", "tag": "$(json_escape "$rb_web")"},
     "job_runner": {"original": "$(json_escape "$cur_jr_name")", "tag": "$(json_escape "$rb_jr")"}
-  }
+  },
+  "rollback_plugin_images": ${plugin_imgs_json}
 }
 EOF
   chmod 600 "$state_file"
 
-  # 4. 切换目标版本代码并重建拉起
+  # 4. 严格拉取并切换目标版本代码（不吞 Git 错误），随后重建并验收
+  local upgrade_ok=1
   if [[ -n "$UPGRADE_TAG" ]]; then
     info "拉取并切换至发布标签 ${UPGRADE_TAG}..."
-    git -C "$REPO_DIR" fetch --tags origin >/dev/null 2>&1 || true
-    git -C "$REPO_DIR" checkout "tags/${UPGRADE_TAG}"
+    if ! git -C "$REPO_DIR" fetch --tags origin || ! git -C "$REPO_DIR" checkout "tags/${UPGRADE_TAG}"; then
+      upgrade_ok=0
+    fi
   elif [[ -n "$UPGRADE_BRANCH" ]]; then
     info "拉取并切换至分支 ${UPGRADE_BRANCH}..."
-    git -C "$REPO_DIR" fetch origin "$UPGRADE_BRANCH" >/dev/null 2>&1 || true
-    git -C "$REPO_DIR" checkout "$UPGRADE_BRANCH"
-    git -C "$REPO_DIR" pull --ff-only origin "$UPGRADE_BRANCH" || true
+    if ! git -C "$REPO_DIR" fetch origin "$UPGRADE_BRANCH" || ! git -C "$REPO_DIR" checkout "$UPGRADE_BRANCH" || ! git -C "$REPO_DIR" pull --ff-only origin "$UPGRADE_BRANCH"; then
+      upgrade_ok=0
+    fi
   fi
 
-  info "重建并启动目标版本容器栈..."
-  local upgrade_ok=1
-  if ! dc up -d --build; then
-    upgrade_ok=0
-  elif ! wait_backend_ready 240; then
-    upgrade_ok=0
+  if ((upgrade_ok)); then
+    info "重建并启动目标版本容器栈..."
+    if ! dc up -d --build; then
+      upgrade_ok=0
+    elif ! wait_backend_ready 240; then
+      upgrade_ok=0
+    fi
   fi
 
   if ((upgrade_ok == 0)); then
     if ((AUTO_ROLLBACK)); then
-      warn "升级构建或就绪验收失败，按 --auto-rollback 自动执行回滚..."
+      warn "升级失败，按 --auto-rollback 自动回滚至升级前状态（切换期间无新写入丢失）..."
       ASSUME_YES=1
       cmd_rollback "$pre_backup"
       fail "升级失败并已自动回滚至升级前状态 (${prev_ver} / ${prev_commit:0:8})"
     fi
-    fail "升级构建或就绪验收失败！可执行一键回滚：bash scripts/pies-ops.sh rollback --yes"
+    fail "升级失败（web/backend 已保持暂停或未就绪，写入面未被污染）；请执行一键回滚：bash scripts/pies-ops.sh rollback --yes"
   fi
 
   local new_ver
@@ -709,6 +753,7 @@ cmd_rollback() {
   local archive="$explicit_archive"
   local prev_commit="" prev_ref=""
   local rb_backend="" orig_backend="" rb_web="" orig_web="" rb_jr="" orig_jr=""
+  local plugin_pairs=()
 
   if [[ -f "$state_file" ]]; then
     local parsed
@@ -727,19 +772,36 @@ vals = [
     (rb.get("job_runner") or {}).get("tag") or "",
     (rb.get("job_runner") or {}).get("original") or "",
 ]
-print("\n".join(vals))
+for v in vals:
+    print(v)
+for item in (d.get("rollback_plugin_images") or []):
+    orig = item.get("original") or ""
+    tag = item.get("tag") or ""
+    if orig and tag:
+        print(f"PLUGIN|{orig}|{tag}")
 ' 2>/dev/null || true)"
     if [[ -n "$parsed" ]]; then
-      mapfile -t _fields <<< "$parsed"
-      [[ -z "$archive" ]] && archive="${_fields[0]:-}"
-      prev_commit="${_fields[1]:-}"
-      prev_ref="${_fields[2]:-}"
-      rb_backend="${_fields[3]:-}"
-      orig_backend="${_fields[4]:-}"
-      rb_web="${_fields[5]:-}"
-      orig_web="${_fields[6]:-}"
-      rb_jr="${_fields[7]:-}"
-      orig_jr="${_fields[8]:-}"
+      local idx=0 line
+      while IFS= read -r line; do
+        line="${line//$'\r'/}"
+        case "$idx" in
+          0) [[ -z "$archive" ]] && archive="$line" ;;
+          1) prev_commit="$line" ;;
+          2) prev_ref="$line" ;;
+          3) rb_backend="$line" ;;
+          4) orig_backend="$line" ;;
+          5) rb_web="$line" ;;
+          6) orig_web="$line" ;;
+          7) rb_jr="$line" ;;
+          8) orig_jr="$line" ;;
+          *)
+            if [[ "$line" == PLUGIN\|* ]]; then
+              plugin_pairs+=("${line#PLUGIN|}")
+            fi
+            ;;
+        esac
+        idx=$((idx + 1))
+      done <<< "$parsed"
     fi
   fi
 
@@ -759,13 +821,13 @@ print("\n".join(vals))
       ref_sha="$(git -C "$REPO_DIR" rev-parse --verify "refs/heads/${prev_ref}" 2>/dev/null || true)"
     fi
     if [[ -n "$ref_sha" && "$ref_sha" == "$prev_commit" ]]; then
-      git -C "$REPO_DIR" checkout "$prev_ref" >/dev/null 2>&1 || git -C "$REPO_DIR" checkout "$prev_commit"
+      git -C "$REPO_DIR" checkout "$prev_ref" >/dev/null 2>&1 || git -C "$REPO_DIR" checkout --detach "$prev_commit"
     else
       git -C "$REPO_DIR" checkout --detach "$prev_commit"
     fi
   fi
 
-  # 优先复用本地 pies-rollback-* 镜像标签实现免编译回切
+  # 1. 优先复用本地保留的升级前应用镜像
   local reused_all=1
   if [[ -n "$rb_backend" && -n "$orig_backend" ]] && docker image inspect "$rb_backend" >/dev/null 2>&1; then
     docker tag "$rb_backend" "$orig_backend"
@@ -783,10 +845,23 @@ print("\n".join(vals))
     reused_all=0
   fi
 
+  # 2. 还原升级前保留的插件镜像标签，确保回滚后所有已就绪插件立即可执行求解
+  local restored_plugins=0 pair p_orig p_tag
+  if ((${#plugin_pairs[@]} > 0)); then
+    for pair in "${plugin_pairs[@]}"; do
+      p_orig="${pair%%|*}"
+      p_tag="${pair#*|}"
+      if [[ -n "$p_orig" && -n "$p_tag" ]] && docker image inspect "$p_tag" >/dev/null 2>&1; then
+        docker tag "$p_tag" "$p_orig"
+        restored_plugins=$((restored_plugins + 1))
+      fi
+    done
+  fi
+
   if ((reused_all)); then
-    info "已复用本地保留的升级前镜像，跳过重编译"
+    info "已复用本地保留的升级前应用镜像与 ${restored_plugins} 个插件镜像，跳过重编译"
   else
-    info "本地回滚镜像不完整，正在按回退后代码重新构建镜像..."
+    info "本地回滚应用镜像不完整，正在按回退后代码重新构建镜像（已还原 ${restored_plugins} 个插件镜像）..."
     dc build
   fi
 
@@ -817,6 +892,9 @@ while (($# > 0)); do
     --env-file)
       [[ $# -ge 2 ]] || fail "--env-file 需要文件路径"
       ENV_FILE="$2"; shift 2 ;;
+    --deploy-config)
+      [[ $# -ge 2 ]] || fail "--deploy-config 需要宿主机文件路径"
+      HOST_DEPLOY_CONFIG="$2"; shift 2 ;;
     --out)
       [[ $# -ge 2 ]] || fail "--out 需要路径参数"
       BACKUP_OUT="$2"; shift 2 ;;
@@ -837,9 +915,6 @@ while (($# > 0)); do
     --branch)
       [[ $# -ge 2 ]] || fail "--branch 需要分支名"
       UPGRADE_BRANCH="$2"; shift 2 ;;
-    --mirror)
-      [[ $# -ge 2 ]] || fail "--mirror 需要 cn 或 global"
-      UPGRADE_MIRROR="$2"; shift 2 ;;
     --allow-dirty)
       ALLOW_DIRTY=1; shift ;;
     --auto-rollback)

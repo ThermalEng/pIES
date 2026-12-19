@@ -90,26 +90,43 @@ docker compose up -d --build
 
 - **健康与就绪分离**：`healthz` 仅反映进程存活；`readyz` 聚合检查数据库、存储与 `job_runner` 代理连通性；管理员运维接口 `GET /api/admin/health` 同步暴露数据库迁移状态（`migrations`）与官方内置套件同步/兼容状态（`official_suite`，含已禁用官方制品与不兼容旧制品告警）。故障排查按 `容器状态 → healthz → readyz 失败项 → /api/admin/health → 模块日志（关联 request/task/attempt ID）` 逐级定位。
 - **单机一键一致性运维工具（`scripts/pies-ops.sh` / `scripts/pies-ops.ps1`）**：
-  - 遵循零宿主机运行依赖约定（仅依赖 Docker / Docker Compose v2 与系统内置 `tar`），Linux/macOS 与 Windows 双端生成 **100% 跨平台互通的 `ies.ops-backup@1.0.0`** 归档包（含 `manifest.json` 逐文件 SHA-256 清单、PostgreSQL `pg_dump -Fc` 逻辑快照 `db.dump`、受管对象目录 `objects.tar.gz` 及 `.env` / 自定义 `pies.toml` 配置，自动排除 `./data/stages` 与 `./data/redis` 可重建缓存）。
-  - 常用命令（Linux/macOS 示例，Windows 将 `bash scripts/pies-ops.sh` 替换为 `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1`）：
+  - 遵循零宿主机运行依赖约定（仅依赖 Docker / Docker Compose v2 与系统内置 `tar`），Linux/macOS（兼容 macOS 默认 Bash 3.2）与 Windows（PowerShell 5.1/7+）双端生成 **100% 跨平台互通的 `ies.ops-backup@1.0.0`** 归档包（含 `manifest.json` 契约清单、PostgreSQL `pg_dump -Fc` 逻辑快照 `db.dump`、受管对象目录 `objects.tar.gz` 及 `.env` / 可选 `--deploy-config` 指定的宿主机自定义 `pies.toml`，外层附伴生 `.sha256` 校验文件，自动排除 `./data/stages` 与 `./data/redis` 可重建缓存）。
+  - **Linux / macOS（Bash）常用命令**：
 
 ```bash
 # 1. 一致性备份（短停 web+backend 冻结写入面，完成后自动拉起并校验 /api/readyz）
 bash scripts/pies-ops.sh backup --keep 7
 
-# 2. 只读完整性校验（伴生 .sha256 + manifest 逐文件摘要 + pg_restore --list）
+# 2. 只读完整性校验（外部 .sha256 + manifest.json + objects.tar.gz + pg_restore --list）
 bash scripts/pies-ops.sh verify backups/pies-backup-<timestamp>-<version>.tar.gz
 
-# 3. 一致性恢复（自动生成 pre-restore 兜底快照 → 单事务恢复 DB → 原子替换 /data/objects）
+# 3. 一致性恢复（空目录自动先还原 .env → 自动生成 pre-restore 兜底快照 → 单事务清库并还原 DB → 原子替换 /data/objects）
 bash scripts/pies-ops.sh restore backups/pies-backup-<timestamp>-<version>.tar.gz
 
-# 4. 升级与一键回滚（升级前自动保留旧镜像标签 pies-rollback-* 并生成快照；失败可直接回切）
+# 4. 升级与一键回滚（保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份且切换期间不重新开放写入）
 bash scripts/pies-ops.sh upgrade --tag v2.0.0 --auto-rollback
 bash scripts/pies-ops.sh rollback --yes
 ```
 
+  - **Windows（PowerShell）常用命令**：
+
+```powershell
+# 1. 一致性备份
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 backup -Keep 7
+
+# 2. 只读完整性校验
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 verify -Archive .\backups\pies-backup-<timestamp>-<version>.tar.gz
+
+# 3. 一致性恢复（加 -RestoreEnv 可强制覆盖现有 .env，配合 -DeployConfig 恢复宿主机 pies.toml）
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 restore -Archive .\backups\pies-backup-<timestamp>-<version>.tar.gz
+
+# 4. 升级与一键回滚
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag v2.0.0 -AutoRollback
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback -Yes
+```
+
 - **数据库向前升级与防降级护栏**：
-  - 平台采用轻量自研版本化迁移运行器（`iesplan.migrations.runner` + `schema_migrations` 表）与 PostgreSQL 启动期事务咨询锁（`pg_advisory_xact_lock`），只保留面向近期版本的向前升级脚本并按需退役过旧脚本，**不维护复杂的数据库反向 `downgrade` 逻辑**。
+  - 平台采用轻量自研版本化迁移运行器（`iesplan.migrations` + `schema_migrations` 表）并在单事务内按序幂等执行，只保留面向近期版本的向前升级脚本并按需退役过旧脚本，**不维护复杂的数据库反向 `downgrade` 逻辑**。
   - 若旧版本代码误连已升级的高版本数据库（存在当前代码不识别的未来迁移记录），启动阶段直接抛出 `FutureMigrationError` 阻断带病运行，须先通过 `pies-ops rollback` 或 `restore` 回退到匹配快照；若既有旧库低于当前最低可直升基线，则抛出 `UnsupportedUpgradePathError` 提示先经中间过渡版本升级。
-- **官方套件启动期增量收敛**：升级镜像重启时，`bootstrap_official_suite()` 自动比对 `/app/official-suite/manifest.json` 声明的版本/修订与 `compatibility.pies` 元数据——未变化时 O(1) 零开销跳过；有新增、新版或同版本兼容声明刷新时仅增量更新未禁用的官方 `offline_import` 制品，**严格尊重管理员已手动停用/卸载的制品不强行复活，且保留每位成员既有启用/停用偏好**。
+- **官方套件启动期增量收敛**：升级镜像重启时，`bootstrap_official_suite()` 自动比对 `/app/official-suite/manifest.json` 声明的版本/修订与 `compatibility.pies` 元数据——未变化时直接跳过逐项安装与构建；有新增、新版或同版本兼容声明刷新时仅增量更新未禁用的官方 `offline_import` 制品，**严格尊重管理员已手动停用/卸载的制品不强行复活，且保留每位成员既有启用/停用偏好**。
 - **升级与恢复演练**：恢复演练须通过正常公开读取链路（项目列表、任务结果与 `/api/admin/health`）验证代表性项目、任务快照与封存结果，不靠直接修补磁盘路径验证。
