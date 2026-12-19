@@ -616,7 +616,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             frontend_all = True
         elif path.startswith("frontend/public/examples/") and path.endswith(".zip"):
             browser.add("offline-demo-closure.spec.ts")
-            if path.endswith("/campus-heat-pump.zip"):
+            if path.endswith(("/campus-heat-pump.zip", "/campus-pv-gas.zip")):
                 backend.add("test_device_prototypes.py")
         elif path == "frontend/nginx.conf":
             browser.update((*BASIC_SPECS, "finance-entry-port.spec.ts"))
@@ -908,7 +908,8 @@ def self_test() -> None:
     check("backend/iesplan/computation/stage_inputs.py", "test_device_prototypes.py", STAGE_CONTRACT)
     check("frontend/public/examples/campus-heat-pump.zip", "offline-demo-closure.spec.ts",
           "test_device_prototypes.py")
-    check("frontend/public/examples/campus-pv-gas.zip", "offline-demo-closure.spec.ts")
+    check("frontend/public/examples/campus-pv-gas.zip", "offline-demo-closure.spec.ts",
+          "test_device_prototypes.py")
     check("contracts/public_format.py", "test_ecosystem_detail.py")
     check("market/artifacts/ies/ies.generator.sample/1.0.0/plugin/plugin.yaml", "offline-demo-closure.spec.ts")
     check("frontend/src/pages/TasksPage.tsx", "queued-task-cancel.spec.ts")
