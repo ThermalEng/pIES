@@ -11,7 +11,7 @@ pIES 本身基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发�
 > **Compliance Notes / 合规说明**
 > - **`psycopg` / `psycopg-binary` (`LGPL-3.0-only`)**: Installed and imported as an unmodified external Python library for PostgreSQL connectivity; users may replace or upgrade the library independently under LGPL-3.0 terms.
 > - **`Redis` (`redis:7-alpine`, Redis 7.4.x — `RSALv2 / SSPLv1`)**: Invoked solely as an unmodified external container service over the Redis network protocol for rebuildable transient state; not modified, embedded, or redistributed inside pIES source code.
-> - **Transitive dependencies / 传递依赖**: Python and npm transitive dependencies are installed at Docker image build time from upstream registries and retain their respective package metadata and license texts inside the built images.
+> - **Transitive dependencies & image contents / 传递依赖与镜像内容**: Python transitive dependencies are installed into the Python runtime images from upstream registries and retain their package metadata inside those images. Frontend npm dependencies (`node_modules`) are installed only during the `node:20-alpine` build stage; the final `nginx:1.27-alpine` runtime image ships only the compiled static `dist/` assets together with pIES legal files (`LICENSE`, `NOTICE`, `TRADEMARKS.md`), without `node_modules`.
 
 ---
 
@@ -98,16 +98,17 @@ Audited from `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, 
 
 ---
 
-## 5. Development & Verification Tooling (Non-Runtime)
+## 5. Build, Development & Verification Tooling (Non-Runtime)
 
-Audited from `pyproject.toml` `[project.optional-dependencies.dev]` and `frontend/tests/e2e/package.json`.
+Audited from `[build-system]` and `[project.optional-dependencies.dev]` in `backend/pyproject.toml`, `job_runner/pyproject.toml`, `market/pyproject.toml`, and `market_gateway/pyproject.toml`, plus `frontend/tests/e2e/package.json`.
 
-| Package | Declared Spec | License (SPDX) | Upstream |
-| :--- | :--- | :--- | :--- |
-| `pytest` | `>=8.2` | `MIT` | https://docs.pytest.org/ |
-| `pytest-asyncio` | `>=0.23` | `Apache-2.0` | https://github.com/pytest-dev/pytest-asyncio |
-| `ruff` | `>=0.5` | `MIT` | https://docs.astral.sh/ruff/ |
-| `@playwright/test` | `1.54.2` | `Apache-2.0` | https://playwright.dev/ |
+| Package | Declared Spec | Role | License (SPDX) | Upstream |
+| :--- | :--- | :--- | :--- | :--- |
+| `setuptools` | `>=77` | Python PEP 517 build backend (`[build-system]`) | `MIT` | https://github.com/pypa/setuptools |
+| `pytest` | `>=8.2` | Python test framework | `MIT` | https://docs.pytest.org/ |
+| `pytest-asyncio` | `>=0.23` | Async pytest plugin | `Apache-2.0` | https://github.com/pytest-dev/pytest-asyncio |
+| `ruff` | `>=0.5` | Python linter | `MIT` | https://docs.astral.sh/ruff/ |
+| `@playwright/test` | `1.54.2` | End-to-end browser test runner | `Apache-2.0` | https://playwright.dev/ |
 
 ---
 
