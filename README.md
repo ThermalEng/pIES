@@ -113,13 +113,13 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
 
 ## 🤖 AI 助理直连：从原始数据到报告直出
 
-pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)），开放 59 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，基于只读封存证据直出完整方案报告。
+pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)），开放 59 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，基于只读封存证据直出完整方案报告。
 
 ### 如何连接 AI 助手
 
 1. **生成 MCP 凭证**：登录 pIES，进入顶部 **「系统设置」→「MCP 协同凭证」**，填写凭证名称并选择有效期；如需让 AI 直接提交计算与选定方案，勾选 **「允许提交计算任务与选定结果方案」**，点击生成并复制以 `pies_mcp_` 开头的一次性凭证号（默认仅开放读写与建模，项目删除、`/admin` 治理与改密在 MCP 层永久屏蔽）。
 2. **接入 AI 客户端**：
-   - **本机使用（最省心）**：直接把凭证号与本地地址 `http://localhost:8080/api/mcp` 告诉你的 AI 助手（例如：*“帮我连接本地 pIES 的 MCP 服务，地址是 `http://localhost:8080/api/mcp`，Bearer 凭证是 `pies_mcp_...`”*），让 AI 助手自行完成连接配置；按需将官方 [Skill 包](frontend/public/skills/pies-mcp-workflow.zip) 一并导入客户端即可。
+   - **本机使用（最省心）**：直接把凭证号与本地地址 `http://localhost:8080/api/mcp` 告诉你的 AI 助手（例如：*“帮我连接本地 pIES 的 MCP 服务，地址是 `http://localhost:8080/api/mcp`，Bearer 凭证是 `pies_mcp_...`”*），让 AI 助手自行完成连接配置；按需将官方 [Skill 包](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip) 一并导入客户端即可。
    - **公网或远程服务器部署**：为保护凭证安全，请勿直接把公网凭证明文发进云端对话，建议在 AI 客户端的 MCP 配置文件中**手动连接**：
      ```json
      {
@@ -236,7 +236,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">开发者指南与扩展规范</a></strong>（<a href="manual/developer-guide/zh-CN/README.md">中文</a> | <a href="manual/developer-guide/en-US/README.md">English</a>）</td>
-      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>、<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>与<a href="docs/README.md">归档索引</a>。</td>
+      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>、<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>与<a href="https://github.com/ThermalEng/pIES/tree/master/docs/archive">归档目录</a>。</td>
     </tr>
   </tbody>
 </table>
