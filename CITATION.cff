@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+title: "pIES: Integrated Energy System Planning & Financial Workbench"
+message: "If you use pIES in your research, engineering study, or publication, please cite it using the metadata from this file."
+type: software
+version: "2.0.0"
+date-released: "2026-12-19"
+license: MPL-2.0
+repository-code: "https://github.com/ThermalEng/pIES"
+url: "https://pies.maopao.fun/"
+abstract: >-
+  pIES is an open-source visual modeling, multi-year mixed-integer linear programming
+  (MILP) optimization, and tax-aware financial evaluation workbench for Integrated
+  Energy Systems (IES), featuring container-isolated modular plugins, reproducible
+  sealed evidence, and built-in Model Context Protocol (MCP) AI integration.
+authors:
+  - name: "pIES Contributors"
+    alias: "ThermalEng"
+    email: "minchao_li@126.com"
+    website: "https://github.com/ThermalEng/pIES"
+contact:
+  - name: "pIES Maintainers (ThermalEng)"
+    email: "minchao_li@126.com"
+    website: "https://pies.maopao.fun/"
+keywords:
+  - integrated-energy-system
+  - multi-energy-modeling
+  - energy-system-optimization
+  - milp
+  - techno-economic-analysis
+  - financial-modeling
+  - model-context-protocol
+  - open-source-energy-modeling

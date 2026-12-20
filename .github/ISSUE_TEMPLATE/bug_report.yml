@@ -1,0 +1,106 @@
+name: 缺陷反馈 / Bug Report
+description: 报告安装部署、建模、求解、财税评价、报表导出或 AI/MCP 使用中的异常行为 / Report a bug in installation, modeling, solving, finance, export, or MCP
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先脱敏，**切勿粘贴**真实密码、`.env` 密钥、`pies_mcp_*` 凭证或涉密商业数据。
+        Thank you for reporting! Please redact any passwords, `.env` secrets, `pies_mcp_*` tokens, or confidential commercial datasets before submitting.
+
+  - type: input
+    id: version
+    attributes:
+      label: pIES 版本 / pIES Version
+      description: 可在页面左下角/帮助中心、安装标签或 `git rev-parse --short HEAD` 查看 / Check the UI footer/Help page, release tag, or `git rev-parse --short HEAD`.
+      placeholder: 例如 v2.0.0 / e.g. v2.0.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统 / Operating System
+      options:
+        - Linux
+        - Windows (Docker Desktop / WSL2)
+        - macOS (Docker Desktop)
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: input
+    id: docker
+    attributes:
+      label: Docker 与 Compose 版本 / Docker & Compose Version
+      description: 选填，运行 `docker version` 与 `docker compose version` 获取 / Optional (`docker version` and `docker compose version`).
+      placeholder: 例如 Docker 27.x / Docker Compose v2.x
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块 / Affected Area
+      options:
+        - 安装部署 / Installation & Deployment
+        - 可视化建模与画布 / Visual Modeling & Canvas
+        - 数据集与数据生成器 / Datasets & Data Generators
+        - 规划求解与优化 / Optimization & Solver
+        - 财税评价与报表导出 / Finance & Excel Export
+        - 扩展中心与社区市场 / Extensions & pIES-Market
+        - AI / MCP 集成 / AI & MCP Integration
+        - 运维脚本 / Ops CLI (pies-ops)
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Problem Description
+      description: 简明清晰地描述遇到的异常现象 / Provide a clear and concise description of the bug.
+      placeholder: 在执行……操作时出现……异常 / When performing ..., ... happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      description: 请按操作顺序列出最小可复现步骤；如基于官方示范包（如 `campus-pv-gas.zip`）可注明 / List minimal steps to reproduce (mention if reproducible on an official example package).
+      placeholder: |
+        1. 导入项目包或新建项目……
+        2. 在「系统建模 / 数据管理 / 计算配置」中……
+        3. 点击「提交计算 / 导出」后……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果与实际结果 / Expected vs. Actual Behavior
+      description: 说明你期望发生的正确行为以及实际看到的结果 / Describe what you expected to happen versus what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误提示、诊断码或日志 / Error Message, Diagnostic Code, or Logs
+      description: 选填。可粘贴界面报错、诊断码或 `docker compose logs --tail=100 backend`（请先脱敏密钥与凭证）/ Optional. Paste UI error text, diagnostic codes, or redacted container logs.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认 / Pre-submission Checklist
+      options:
+        - label: 我已确认内容中不包含密码、`.env` 密钥、`pies_mcp_*` 凭证或未脱敏私有数据 / I have removed all passwords, secrets, MCP tokens, and confidential data.
+          required: true
+        - label: 我已查阅官网文档与常见问题（https://pies.maopao.fun/）或搜索过已有 Issue / I have checked the documentation/FAQ and searched existing issues.
+          required: false
