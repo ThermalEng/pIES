@@ -56,7 +56,7 @@ Before opening a non-trivial PR, please read:
 
 You do **not** need to modify pIES core source code to add new energy equipment, data generators, solvers, or evaluators:
 - Device models use open `.device.yaml` / `.device.zip` contracts; algorithm plugins use open `.algorithm.zip` zero-SDK container contracts (see [Developer Guide](manual/developer-guide/en-US/README.md)).
-- Submit community artifacts to **[ThermalEng/pIES-Market](https://github.com/ThermalEng/pIES-Market)** (or through the built-in Extensions submission workflow pointing to `https://market.pies.maopao.fun/`).
+- Submit community artifacts to **[ThermalEng/pIES-Market](https://github.com/ThermalEng/pIES-Market)** (or via the in-app **Extensions** submission wizard once a submission gateway is configured).
 
 ### 5. Licensing & Brand Policy
 
@@ -120,7 +120,7 @@ pIES 坚持 **Docker 化构建与测试**，无需在宿主机配置复杂的 Py
 
 新增综合能源设备模型、数据生成器、求解器或评价器**无需修改 pIES 主程序源码**：
 - 设备模型遵循公开 `.device.yaml` / `.device.zip` 契约，算法插件遵循零私有 SDK 的 `.algorithm.zip` 容器契约（详见[开发者指南](manual/developer-guide/zh-CN/README.md)）。
-- 欢迎将可复用的行业设备、评价插件与地区预设投稿至 **[ThermalEng/pIES-Market](https://github.com/ThermalEng/pIES-Market)**（或在本地 pIES「扩展中心」按向导投稿至 `https://market.pies.maopao.fun/`）。
+- 欢迎将可复用的行业设备、评价插件与地区预设投稿至 **[ThermalEng/pIES-Market](https://github.com/ThermalEng/pIES-Market)**（或在配置投稿网关后，通过本地 pIES「扩展中心」内置投稿向导提交）。
 
 ### 五、开源许可与商标规范
 

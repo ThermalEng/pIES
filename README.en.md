@@ -242,7 +242,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 </table>
 
 - **Contributing &amp; Feedback**: Report bugs, request features, or ask modeling questions via **[GitHub Issues](https://github.com/ThermalEng/pIES/issues/new/choose)**, and read **[CONTRIBUTING.md](CONTRIBUTING.md)** for code and `pIES-Market` contribution guidelines.
-- **Citation &amp; Third-Party Licenses**: Cite pIES in papers or engineering studies using **[CITATION.cff](CITATION.cff)**, and review direct runtime dependencies and licenses in **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)**.
+- **Citation &amp; Third-Party Licenses**: Cite pIES in papers or engineering studies using **[CITATION.cff](CITATION.cff)**, and review direct dependencies, build tooling, and container service licenses in **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)**.
 - **License &amp; Trademarks**: Released under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**—free for engineering design, academic research, commercial integration, and lawful redistribution. See **[NOTICE](NOTICE)** for copyright and origin attribution, and **[TRADEMARKS.md](TRADEMARKS.md)** for brand and logo guidelines (open-source licensing does not automatically grant trademark rights).
 - **Contact**: `minchao_li@126.com` (inquiries, security reports, trademark permission, or collaboration).
 

@@ -14,7 +14,7 @@ body:
     id: version
     attributes:
       label: pIES 版本 / pIES Version
-      description: 可在页面左下角/帮助中心、安装标签或 `git rev-parse --short HEAD` 查看 / Check the UI footer/Help page, release tag, or `git rev-parse --short HEAD`.
+      description: 可在「系统设置 → 关于 pIES」、安装标签或 `git rev-parse --short HEAD` 查看 / Check Settings → About pIES, release tag, or `git rev-parse --short HEAD`.
       placeholder: 例如 v2.0.0 / e.g. v2.0.0
     validations:
       required: true
@@ -102,5 +102,5 @@ body:
       options:
         - label: 我已确认内容中不包含密码、`.env` 密钥、`pies_mcp_*` 凭证或未脱敏私有数据 / I have removed all passwords, secrets, MCP tokens, and confidential data.
           required: true
-        - label: 我已查阅官网文档与常见问题（https://pies.maopao.fun/）或搜索过已有 Issue / I have checked the documentation/FAQ and searched existing issues.
+        - label: 我已查阅官网文档与常见问题（https://pies.maopao.fun/）并搜索过已有 Issue / I have checked the documentation/FAQ and searched existing issues.
           required: false
