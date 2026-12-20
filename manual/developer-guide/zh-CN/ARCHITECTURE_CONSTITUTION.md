@@ -477,7 +477,7 @@ API 是传输适配层：只做路由、认证、DTO 与用例转交。
 
 ```text
 # 公开追踪区（Git 追踪并同步至 GitHub / Gitee）
-README.md / README.en.md                   # 项目公开总入口（仅链接已追踪公开文档与治理文件）
+README.md / README.en.md                   # 项目公开总入口（仓内链接仅指向已追踪公开文件与资源）
 manual/                                    # 唯一长期正式正文来源
 ├── README.md                              # 三个正式入口
 ├── SUMMARY.md
@@ -500,7 +500,7 @@ docs/                                      # 本地后台工作与证据目录�
 
 本仓库明确区分两份职责完全不同的 README，禁止混用或交叉链接：
 
-- **公开根 `README.md` / `README.en.md`（Git 追踪，同步至 GitHub / Gitee）**：项目面向所有公众读者与开发者的唯一公开入口。必须保持简短、可执行，只链接已追踪的公开文档（`manual/` 下的使用者指南、开发者指南、更新日志与 Roadmap）及根目录治理与法务文件（`CONTRIBUTING.md`、`CITATION.cff`、`THIRD_PARTY_LICENSES.md`、`LICENSE`、`NOTICE`、`TRADEMARKS.md`、Issue 入口与安全提示）；**禁止**链接本地 `.gitignore` 忽略的 `/docs/` 目录或 `docs/README.md`；
+- **公开根 `README.md` / `README.en.md`（Git 追踪，同步至 GitHub / Gitee）**：项目面向所有公众读者与开发者的唯一公开入口。必须保持简短、可执行，可链接已追踪的公开仓内目标（`manual/` 下的使用者指南、开发者指南、更新日志与 Roadmap，根目录治理与法务文件 `CONTRIBUTING.md`、`CITATION.cff`、`THIRD_PARTY_LICENSES.md`、`LICENSE`、`NOTICE`、`TRADEMARKS.md`，以及已追踪的公开示例包、版本元数据与展示素材）和外部公开链接（官网文档、在线演示、社区市场、GitHub Releases 与 Issue 入口等）；所有仓内相对链接必须指向已追踪的公开目标，**禁止**链接本地 `.gitignore` 忽略的 `/docs/` 目录或 `docs/README.md`；
 - **本地内部 `docs/README.md`（位于 `.gitignore` 忽略的 `/docs/` 下，永不云端同步）**：仅用于维护者本地查阅 `docs/development/`、`docs/reviews/` 与 `docs/archive/` 的内部工作索引；**严禁**纳入 Git 追踪、**严禁**同步至远端仓库，且**不得**被根目录 README、`manual/` 或任何其他公开追踪文档链接；
 - `manual/README.md` 下必须有“使用者指南”“开发者指南”“更新日志”三个并列入口；
 - 架构宪法保持在开发者指南固定路径，作为最高规范；
@@ -563,7 +563,7 @@ docs/                                      # 本地后台工作与证据目录�
 
 文档变更至少检查：
 
-- 公开根 README（`README.md` / `README.en.md`）、三个正式入口与所有 SUMMARY 链接全部指向已追踪公开目标且有效，不包含指向本地忽略目录 `/docs/` 或 `docs/README.md` 的链接；
+- 公开根 README（`README.md` / `README.en.md`）、三个正式入口与所有 SUMMARY 的仓内链接全部指向已追踪公开目标且有效，外部公开链接有效，且不包含指向本地忽略目录 `/docs/` 或 `docs/README.md` 的链接；
 - 使用者指南可由零基础用户按 GUI 执行，且不把目标状态写成现有功能；
 - 开发者指南覆盖关键架构意图但不复制后台实现细节、版本计划或实施过程；
 - 更新日志倒序、Roadmap 顺序和三段式版本一致；
