@@ -236,7 +236,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">Developer &amp; Extension Guide</a></strong> (<a href="manual/developer-guide/en-US/README.md">English</a> | <a href="manual/developer-guide/zh-CN/README.md">中文</a>)</td>
-      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>, and <a href="https://github.com/ThermalEng/pIES/tree/master/docs/archive">Archive</a>.</td>
+      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, and <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>.</td>
     </tr>
   </tbody>
 </table>
