@@ -236,7 +236,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">开发者指南与扩展规范</a></strong>（<a href="manual/developer-guide/zh-CN/README.md">中文</a> | <a href="manual/developer-guide/en-US/README.md">English</a>）</td>
-      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>与<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>。</td>
+      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>、<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>与<a href="https://github.com/ThermalEng/pIES/tree/master/docs/archive">归档目录</a>。</td>
     </tr>
   </tbody>
 </table>
