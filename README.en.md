@@ -113,13 +113,13 @@ Every screenshot below comes from a live run of our **10-year industrial campus 
 
 ## 🤖 Direct AI Assistant: From Raw Data to Report
 
-pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`frontend/public/skills/pies-mcp-workflow.zip`](frontend/public/skills/pies-mcp-workflow.zip)), exposing 59 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting grounded directly in sealed solver outputs.
+pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)), exposing 59 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting grounded directly in sealed solver outputs.
 
 ### How to Connect Your AI Assistant
 
 1. **Generate an MCP Credential**: Open **Settings → MCP Credentials** in pIES, enter a credential name, and pick an expiration period. Check **"Allow compute task submission & scheme selection"** if you want AI to submit calculations (default tokens are read/draft-only, and project deletion, `/admin`, password changes, and credential management are permanently blocked in MCP). Copy the one-time `pies_mcp_...` token.
 2. **Connect Your AI Client**:
-   - **Local Deployment (Fastest)**: Simply share the token and local endpoint `http://localhost:8080/api/mcp` with your AI assistant (for example: *"Connect to my local pIES MCP server at `http://localhost:8080/api/mcp` using Bearer token `pies_mcp_...`"*), and let the assistant configure the connection automatically. Optionally load the official [Skill package](frontend/public/skills/pies-mcp-workflow.zip).
+   - **Local Deployment (Fastest)**: Simply share the token and local endpoint `http://localhost:8080/api/mcp` with your AI assistant (for example: *"Connect to my local pIES MCP server at `http://localhost:8080/api/mcp` using Bearer token `pies_mcp_...`"*), and let the assistant configure the connection automatically. Optionally load the official [Skill package](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip).
    - **Public or Remote Server Deployment**: To protect your credentials, avoid pasting live production tokens into cloud chat prompts—configure the Streamable HTTP endpoint and Bearer header **manually** in your AI client's MCP settings:
      ```json
      {
@@ -236,7 +236,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">Developer &amp; Extension Guide</a></strong> (<a href="manual/developer-guide/en-US/README.md">English</a> | <a href="manual/developer-guide/zh-CN/README.md">中文</a>)</td>
-      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>, and <a href="docs/README.md">Archive Index</a>.</td>
+      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>, and <a href="https://github.com/ThermalEng/pIES/tree/master/docs/archive">Archive</a>.</td>
     </tr>
   </tbody>
 </table>
