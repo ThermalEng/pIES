@@ -477,7 +477,7 @@ Long-term usage instructions, design blueprints, version history, and developmen
 
 ```text
 # Public Tracked Tree (Git-tracked & synced to GitHub / Gitee)
-README.md / README.en.md                   # Public top-level repository entry (tracked public links only)
+README.md / README.en.md                   # Public top-level repository entry (repo-local links point only to tracked public files/assets)
 manual/                                    # Sole long-term authoritative source
 ├── README.md                              # Three official entry points
 ├── SUMMARY.md
@@ -500,7 +500,7 @@ docs/                                      # Local background workspace & eviden
 
 This repository strictly separates two READMEs with distinct audiences and sync boundaries; they MUST NOT be conflated or cross-linked:
 
-- **Public root `README.md` / `README.en.md` (Git-tracked, synced to GitHub / Gitee)**: The sole public entry point for users and contributors. It MUST stay concise and actionable, linking ONLY tracked public documentation (`manual/` User Guide, Developer Guide, Changelog/Roadmap) and root governance/legal files (`CONTRIBUTING.md`, `CITATION.cff`, `THIRD_PARTY_LICENSES.md`, `LICENSE`, `NOTICE`, `TRADEMARKS.md`, Issue templates, and security notes). It MUST NOT link to the gitignored local `/docs/` directory or `docs/README.md`;
+- **Public root `README.md` / `README.en.md` (Git-tracked, synced to GitHub / Gitee)**: The sole public entry point for users and contributors. It MUST stay concise and actionable; it MAY link tracked public repository targets (`manual/` User Guide, Developer Guide, Changelog/Roadmap, root governance/legal files `CONTRIBUTING.md`, `CITATION.cff`, `THIRD_PARTY_LICENSES.md`, `LICENSE`, `NOTICE`, `TRADEMARKS.md`, and tracked public examples, version metadata, or showcase assets) as well as external public links (website/docs, live demo, community market, GitHub Releases, and Issue templates). All repository-local links MUST resolve to Git-tracked public targets, and it MUST NOT link to the gitignored local `/docs/` directory or `docs/README.md`;
 - **Local internal `docs/README.md` (inside gitignored `/docs/`, never remote-synced)**: A strictly local-only maintainer working index for `docs/development/`, `docs/reviews/`, and `docs/archive/`. It MUST NEVER be tracked in Git, MUST NEVER be synced to remote repositories, and MUST NOT be linked from the root README, `manual/`, or any other tracked public document;
 - `manual/README.md` MUST provide three parallel entry points: "User Guide", "Developer Guide", and "Changelog";
 - The Architecture Constitution MUST remain at its fixed path under the Developer Guide as the supreme specification;
@@ -563,7 +563,7 @@ Regular filenames use lowercase `kebab-case`; conventional root files and this C
 
 Documentation changes MUST verify at minimum:
 
-- Public root README (`README.md` / `README.en.md`), three official portals, and all SUMMARY links resolve cleanly to tracked public targets with zero links pointing into the local gitignored `/docs/` directory or `docs/README.md`;
+- All repository-local links in the public root README (`README.md` / `README.en.md`), three official portals, and SUMMARY files resolve cleanly to Git-tracked public targets, external public links are valid, and zero links point into the local gitignored `/docs/` directory or `docs/README.md`;
 - User Guide tasks are executable from the GUI by a novice without presenting target state as existing functionality;
 - Developer Guide captures key architectural intent without duplicating backend implementation internals, release schedules, or execution workflow;
 - Changelog reverse-chronological order, Roadmap ordering, and three-part semantic versions remain consistent;
