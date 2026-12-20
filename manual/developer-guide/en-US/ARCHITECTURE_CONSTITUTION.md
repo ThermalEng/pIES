@@ -1,11 +1,11 @@
 # pIES Architecture Constitution
 
 > Status: Effective
-> Version: 1.30.0
+> Version: 1.31.0
 > Effective Date: 2026-08-20
-> Last Updated: 2026-12-19
-> Scope: Repository root entry points, `contracts/`, `manual/`, `docs/`, `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
-> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05, User-Approved Device-Bound Economic Modeling & Regional Generic Tax Configuration Ruling on 2026-12-10 (ADR-0019), User-Approved Self-Contained Device Prototype Contract, Copy-on-Drop Prototype Cloning & Layered Device Library Management Ruling on 2026-12-12 (ADR-0020), User-Approved Data Generator (`data_generator`), Project-Baseline Operating Horizon Promotion & Dataset Dependency DAG Unified Topological Generation Ruling on 2026-12-15 (ADR-0021), User-Approved Pre-2.0 `1.x` Pilot-Iteration Versioning Alignment Ruling on 2026-12-16, User-Approved Evaluator Self-Declared Indicators, Reference Factor Presets & Calculation-Config Entity/Factor Binding Contract Ruling on 2026-12-18 (ADR-0022), User-Approved Public Contract Freeze, Formal Compatibility & Data Migration Policy Ruling on 2026-12-19 (ADR-0023)
+> Last Updated: 2026-12-20
+> Scope: Repository root entry points, `contracts/`, `manual/`, `docs/` (local-only gitignored workspace), `backend/`, `frontend/`, `market/`, `market_gateway/`, database, object storage, Worker, tests, and computation plugins
+> Basis: 2026-08-20 Special Architecture Review, ADR-0001 through ADR-0008, 2026-09-07 Regional FinanceProfile Triplet Specification, User-Approved Embedded Tax Computation Ruling on 2026-10-19 (ADR-0011), User-Approved Direct Evaluation Confirmation Transmission Ruling on 2026-10-20 (ADR-0012), ADR-0013 through ADR-0015, User-Approved Unified Backend Orchestration & Ephemeral Computation Container Pipeline Ruling on 2026-11-24 (ADR-0016), User-Approved Single-Chain Stage Handoff & Single-Pass Joint Prediction Ruling on 2026-11-25 (ADR-0017), User-Approved Scientific Engineering Software Positioning & Proportionate Defense Ruling on 2026-11-28 (ADR-0018), User-Approved Standalone SDK Retirement, Backend Flat Input Standardization & Pure Process Plugin Contract Ruling on 2026-11-30, User-Approved In-Process MCP Transport Adapter & Purpose-Scoped Credential Ruling on 2026-12-03, User-Approved 1.5 Feature Freeze & Retirement of Dedicated Batch/Multi-Candidate Mechanisms and Built-in Four-Dimensional Assessment Ruling on 2026-12-05, User-Approved Device-Bound Economic Modeling & Regional Generic Tax Configuration Ruling on 2026-12-10 (ADR-0019), User-Approved Self-Contained Device Prototype Contract, Copy-on-Drop Prototype Cloning & Layered Device Library Management Ruling on 2026-12-12 (ADR-0020), User-Approved Data Generator (`data_generator`), Project-Baseline Operating Horizon Promotion & Dataset Dependency DAG Unified Topological Generation Ruling on 2026-12-15 (ADR-0021), User-Approved Pre-2.0 `1.x` Pilot-Iteration Versioning Alignment Ruling on 2026-12-16, User-Approved Evaluator Self-Declared Indicators, Reference Factor Presets & Calculation-Config Entity/Factor Binding Contract Ruling on 2026-12-18 (ADR-0022), User-Approved Public Contract Freeze, Formal Compatibility & Data Migration Policy Ruling on 2026-12-19 (ADR-0023), User-Approved Separation of Public Root README and Local-Only Gitignored `docs/` Workspace Ruling on 2026-12-20
 
 ## 1. Document Precedence
 
@@ -291,15 +291,15 @@ The repository root MUST remain the unified entry point and top-level capability
 
 ```text
 pIES/
-├── README.md               # Sole project entry point linking the three official doc portals
+├── README.md / README.en.md  # Public entry points (remote-synced) linking tracked docs & governance
 ├── LICENSE
-├── AGENTS.md               # Agent operating constraints and Constitution entry
+├── AGENTS.md                 # Agent operating constraints and Constitution entry
 ├── docker-compose.yml
-├── manual/                 # User Guide, Developer Guide, Changelog / Roadmap
-├── docs/                   # Review evidence and read-only historical archive
+├── manual/                   # User Guide, Developer Guide, Changelog / Roadmap (remote-synced)
+├── docs/                     # Local-only workspace (.gitignore ignored, never synced): handoffs, reviews, archive
 ├── backend/
 ├── frontend/
-└── data/                   # Runtime data; not a documentation source
+└── data/                     # Runtime data; not a documentation source
 ```
 
 The official product documentation directory MUST use the proper English spelling `manual/`—never the misspelled `mannal/`. `README.md` remains the project entry point without introducing competing site roots.
@@ -476,7 +476,8 @@ Defensive requirements retired by architectural rulings and their corresponding 
 Long-term usage instructions, design blueprints, version history, and development sequencing converge in `manual/`. `docs/development/` MAY hold handoffs and process control for a specific implementation effort, but MUST NOT form a parallel product, architecture, or version specification:
 
 ```text
-README.md                                  # Sole top-level repository entry
+# Public Tracked Tree (Git-tracked & synced to GitHub / Gitee)
+README.md / README.en.md                   # Public top-level repository entry (repo-local links point only to tracked public files/assets)
 manual/                                    # Sole long-term authoritative source
 ├── README.md                              # Three official entry points
 ├── SUMMARY.md
@@ -485,22 +486,26 @@ manual/                                    # Sole long-term authoritative source
 ├── developer-guide/                       # Developer Guide & Architecture Constitution
 └── changelog/                             # Reverse-chronological Changelog & Roadmap
 
-docs/                                      # Background evidence; not development input
-├── README.md
+# Local-Only Workspace (ignored via .gitignore /docs/, never tracked or synced to remotes)
+docs/                                      # Local background workspace & evidence; never part of remote repo
+├── README.md                              # Local maintainer working index only
 ├── development/                           # Internal handoffs & process control; no long-term rules
 ├── reviews/                               # Dated & baselined review snapshots
 └── archive/                               # Unmaintained historical materials
 ```
 
-`manual/` is the sole authoritative text shared by the Help Center and repository readers. `docs/development/` explains how to execute a piece of work only; `docs/reviews/` provides evidence only; `docs/archive/` carries no current normative force.
+`manual/` is the sole authoritative text shared by the Help Center and repository readers. `/docs/` is excluded in full by `.gitignore`, stays strictly on local maintainer disks, and MUST NEVER be tracked in Git or synced to remote repositories; within it, `docs/development/` explains how to execute a piece of work only, `docs/reviews/` provides evidence only, and `docs/archive/` carries no current normative force.
 
-### 15.2 Root Entry and Three Official Portals
+### 15.2 Distinction Between the Two READMEs and Three Official Portals
 
-- Root `README.md` MUST stay concise and actionable, linking the User Guide, Developer Guide, Changelog, Reviews/Archive, License, and security notes;
+This repository strictly separates two READMEs with distinct audiences and sync boundaries; they MUST NOT be conflated or cross-linked:
+
+- **Public root `README.md` / `README.en.md` (Git-tracked, synced to GitHub / Gitee)**: The sole public entry point for users and contributors. It MUST stay concise and actionable; it MAY link tracked public repository targets (`manual/` User Guide, Developer Guide, Changelog/Roadmap, root governance/legal files `CONTRIBUTING.md`, `CITATION.cff`, `THIRD_PARTY_LICENSES.md`, `LICENSE`, `NOTICE`, `TRADEMARKS.md`, and tracked public examples, version metadata, or showcase assets) as well as external public links (website/docs, live demo, community market, GitHub Releases, and Issue templates). All repository-local links MUST resolve to Git-tracked public targets, and it MUST NOT link to the gitignored local `/docs/` directory or `docs/README.md`;
+- **Local internal `docs/README.md` (inside gitignored `/docs/`, never remote-synced)**: A strictly local-only maintainer working index for `docs/development/`, `docs/reviews/`, and `docs/archive/`. It MUST NEVER be tracked in Git, MUST NEVER be synced to remote repositories, and MUST NOT be linked from the root README, `manual/`, or any other tracked public document;
 - `manual/README.md` MUST provide three parallel entry points: "User Guide", "Developer Guide", and "Changelog";
 - The Architecture Constitution MUST remain at its fixed path under the Developer Guide as the supreme specification;
-- Neither the root README nor portal pages may duplicate full manuals or the Roadmap;
-- Any documentation reorganization MUST keep entry links, locale SUMMARY files, and Help Center routes valid.
+- Neither the public root README nor portal pages may duplicate full manuals or the Roadmap;
+- Any documentation reorganization MUST keep public entry links, locale SUMMARY files, and Help Center routes valid.
 
 ### 15.3 User Guide
 
@@ -558,7 +563,7 @@ Regular filenames use lowercase `kebab-case`; conventional root files and this C
 
 Documentation changes MUST verify at minimum:
 
-- Root README, three official portals, Review/Archive entries, and all SUMMARY links resolve cleanly;
+- All repository-local links in the public root README (`README.md` / `README.en.md`), three official portals, and SUMMARY files resolve cleanly to Git-tracked public targets, external public links are valid, and zero links point into the local gitignored `/docs/` directory or `docs/README.md`;
 - User Guide tasks are executable from the GUI by a novice without presenting target state as existing functionality;
 - Developer Guide captures key architectural intent without duplicating backend implementation internals, release schedules, or execution workflow;
 - Changelog reverse-chronological order, Roadmap ordering, and three-part semantic versions remain consistent;
