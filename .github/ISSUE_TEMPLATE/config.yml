@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 官网与文档 / Website & Documentation
+    url: https://pies.maopao.fun/
+    about: 查看安装指南、用户手册、案例教程、开发者契约与常见问题 / Read installation guides, user manuals, tutorials, developer contracts, and FAQs.
+  - name: 在线演示 / Live Demo
+    url: https://demo.pies.maopao.fun/
+    about: 免安装在线体验 pIES 工作台与典型园区案例 / Explore the pIES workbench and sample campus studies directly in your browser.
+  - name: 社区市场 / Community Market (pIES-Market)
+    url: https://market.pies.maopao.fun/
+    about: 浏览或贡献开源设备模型、算法插件与地区财税预设 / Browse or contribute open-source device models, algorithm plugins, and regional presets.
+  - name: 贡献指南与维护者联系 / Contributing & Maintainer Contact
+    url: https://github.com/ThermalEng/pIES/blob/master/CONTRIBUTING.md
+    about: 查看 PR 协作规范；安全隐患、商标授权或商务合作请邮件联系 minchao_li@126.com / Read contribution guidelines; email minchao_li@126.com for security, trademark, or collaboration inquiries.
