@@ -1,0 +1,54 @@
+name: 功能建议 / Feature Request
+description: 提出新功能、工程建模能力、评价指标、扩展契约或交互体验改进建议 / Propose a new feature, modeling capability, evaluator metric, or UX improvement
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 建议范围 / Target Scope
+      options:
+        - 核心建模与求解 / Core Modeling & Solver
+        - 财税与评价能力 / Finance & Evaluation
+        - 界面与工作流体验 / UI & Workflow UX
+        - 设备模型或插件契约 / Device or Plugin Contracts
+        - 社区市场 / pIES-Market Artifact
+        - AI / MCP 工具与工作流 / AI & MCP Integration
+        - 文档与示范案例 / Documentation & Examples
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: 工程背景与使用场景 / Engineering Use Case
+      description: 描述你面临的实际能源规划、科研或工作流痛点，为什么需要这项能力 / Describe the real-world engineering, research, or workflow problem this feature would solve.
+      placeholder: 在进行……园区规划/测算时，当前缺少……能力导致……
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案 / Proposed Solution
+      description: 简述你期望的交互方式、输入参数、输出结果或契约形态 / Describe the behavior, UI flow, parameters, outputs, or contract design you envision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 替代方案或参考资料 / Alternatives or References
+      description: 选填。目前采用的变通做法，或相关行业标准/文献/其他工具参考 / Optional. Workarounds you currently use or relevant standards/references.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 参与意愿 / Contribution Interest
+      options:
+        - label: 我愿意参与方案讨论，或在方向确定后协助提交 PR / 市场制品 / I am willing to help discuss the design or contribute a PR / market artifact.
+          required: false
