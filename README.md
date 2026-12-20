@@ -241,8 +241,10 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
   </tbody>
 </table>
 
+- **参与贡献与问题反馈**：欢迎通过 **[GitHub Issues](https://github.com/ThermalEng/pIES/issues/new/choose)** 提交缺陷报告、功能建议或建模咨询，代码与市场制品贡献流程见 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
+- **学术引用与第三方许可**：在论文、研究报告或工程项目中引用 pIES 请参见 **[CITATION.cff](CITATION.cff)**；主要直接依赖、构建工具与容器服务的第三方开源许可清单见 **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)**。
 - **开源许可与品牌声明**：软件基于 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源发布，可免费用于工程方案测算、科研教学、商业集成与合法再分发；版权署名与项目来源见 **[NOTICE](NOTICE)**，名称及 Logo 品牌使用规范见 **[TRADEMARKS.md](TRADEMARKS.md)**（开源授权不等同于商标授权）。
-- **联系作者**：`minchao_li@126.com`（合作交流、品牌授权或问题反馈）。
+- **联系作者**：`minchao_li@126.com`（合作交流、品牌授权、安全反馈或问题联系）。
 
 <p align="center">
   <sub>Copyright © 2026 pIES Contributors · 让综合能源系统规划与经济测算透明、易用、可复现。</sub>

@@ -1,0 +1,53 @@
+name: 使用咨询与案例交流 / Question & Modeling Case
+description: 咨询安装部署、多能建模、财税参数、数据生成器、插件开发或分享工程案例 / Ask questions about setup, modeling, finance, data generators, plugins, or share a case study
+title: "[Question]: "
+labels:
+  - question
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎交流综合能源建模与 pIES 使用经验！提问前可先查阅：
+        - 官网文档与教程：https://pies.maopao.fun/
+        - 常见问题 FAQ：https://pies.maopao.fun/zh/faq/ （[English FAQ](https://pies.maopao.fun/en/faq/)）
+        - 本地内置帮助中心：`http://localhost:8080/help/`
+
+  - type: dropdown
+    id: topic
+    attributes:
+      label: 咨询主题 / Topic
+      options:
+        - 安装与环境配置 / Installation & Setup
+        - 多能拓扑建模 / Multi-Energy Modeling
+        - 分时电价与财税配置 / Tariffs & Finance
+        - 数据生成器与 CSV 导入 / Data Generators & CSV
+        - 设备模型与插件开发 / Custom Devices & Plugins
+        - AI / MCP 协同工作流 / AI & MCP Workflow
+        - 工程案例分享与对账 / Case Study & Verification
+        - 其他 / Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: pIES 版本 / pIES Version
+      placeholder: 例如 v2.0.0 / e.g. v2.0.0
+    validations:
+      required: false
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 具体问题或案例说明 / Question or Case Details
+      description: 请说明项目场景（如系统包含的能源载体、设备类型、运营年限）及想解决的问题（请勿粘贴涉密数据或凭证）/ Describe your system setup and question (redact confidential data and credentials).
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试的操作或参考文档 / What You Have Tried
+      description: 选填。列出已阅读的文档章节、尝试过的配置或观察到的现象 / Optional. Docs checked, configurations attempted, or observations so far.
+    validations:
+      required: false
