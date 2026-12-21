@@ -67,7 +67,7 @@ You do **not** need to modify pIES core source code to add new energy equipment,
 ### 6. Contact & Private Reporting
 
 - **Public Issues & Feedback**: [GitHub Issues](https://github.com/ThermalEng/pIES/issues/new/choose)
-- **Maintainer Email (Security, Trademark Permission, or Collaboration)**: `minchao_li@126.com`
+- **Maintainer Email (Security, Trademark Permission, or Collaboration)**: `pies@team.maopao.fun`
   *(Please do not disclose unpatched security vulnerabilities in public issues; report them privately by email first.)*
 
 ---
@@ -131,5 +131,5 @@ pIES 坚持 **Docker 化构建与测试**，无需在宿主机配置复杂的 Py
 ### 六、联系方式与私密安全反馈
 
 - **公开问题反馈与交流**：[GitHub Issues](https://github.com/ThermalEng/pIES/issues/new/choose)
-- **维护者邮箱（安全漏洞、商标授权、合作交流）**：`minchao_li@126.com`
+- **维护者邮箱（安全漏洞、商标授权、合作交流）**：`pies@team.maopao.fun`
   *（如发现未公开的安全漏洞，请先通过邮件私密联系维护者，暂勿在公开 Issue 中披露细节。）*

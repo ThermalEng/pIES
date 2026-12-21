@@ -15,11 +15,11 @@ abstract: >-
 authors:
   - name: "pIES Contributors"
     alias: "ThermalEng"
-    email: "minchao_li@126.com"
+    email: "pies@team.maopao.fun"
     website: "https://github.com/ThermalEng/pIES"
 contact:
   - name: "pIES Maintainers (ThermalEng)"
-    email: "minchao_li@126.com"
+    email: "pies@team.maopao.fun"
     website: "https://pies.maopao.fun/"
 keywords:
   - integrated-energy-system
