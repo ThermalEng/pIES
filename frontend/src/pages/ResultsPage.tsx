@@ -38,6 +38,7 @@ import { applyScheme, listVersions } from '../features/project-versions'
 import {
   buildCashflowChartData,
   buildResultSearchParams,
+  DEFAULT_HOURLY_WINDOW_DAYS,
   DETAIL_PARENT_TAB,
   EngineeringTabView,
   EvaluationReportSection,
@@ -54,12 +55,14 @@ import {
   SealedFinancialCore,
   select as selectTaskResult,
   TaxDetailsTabView,
+  windowDaysToSteps,
 } from '../features/results'
 import type {
   EvaluatorResultTab,
   FixedResultTab,
   HourlyRefGroup,
   HourlySeriesMeta,
+  HourlyWindowDays,
   ResultDetail,
   ResultTab,
 } from '../features/results'
@@ -106,6 +109,8 @@ export default function ResultsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { projectId, project, refreshDetailed, selectTaskWithDraft, draftLoadingTaskId } = useWorkbench()
   const currency: Currency = project?.currency ?? 'CNY'
+  const baselineResolution = project?.project_baseline?.resolution
+  const baselineStartYear = project?.project_baseline?.start_year
 
   // 一级 Tab 与二级明细页 URL 状态（唯一导航真相源）
   const nav = useMemo(() => parseResultNavigation(searchParams), [searchParams])
@@ -187,6 +192,7 @@ export default function ResultsPage() {
     totalRows: number
   } | null>(null)
   const [hourlyJump, setHourlyJump] = useState('0')
+  const [hourlyWindowDays, setHourlyWindowDays] = useState<HourlyWindowDays>(DEFAULT_HOURLY_WINDOW_DAYS)
   const [hourlyAbsent, setHourlyAbsent] = useState(false)
   const [hourlyError, setHourlyError] = useState<string | null>(null)
   const [hourlyLoading, setHourlyLoading] = useState(false)
@@ -394,20 +400,21 @@ export default function ResultsPage() {
   }, [selectedPkgId])
 
   const retryHourly = useCallback(
-    async (start = hourly?.start ?? 0) => {
+    async (start = hourly?.start ?? 0, windowDaysOverride?: HourlyWindowDays) => {
       hourlyAbort.current?.abort()
       const controller = new AbortController()
       hourlyAbort.current = controller
       const taskId = pickedTaskId
       const mySeq = hourlySeq.current + 1
       hourlySeq.current = mySeq
+      const limit = windowDaysToSteps(windowDaysOverride ?? hourlyWindowDays, baselineResolution)
       setHourlyError(null)
       setHourlyLoading(true)
       try {
         const hr = await readHourly(
           projectId,
           taskId,
-          { start, limit: 1000 },
+          { start, limit },
           controller.signal,
           hourlyRefs,
         )
@@ -427,7 +434,15 @@ export default function ResultsPage() {
         if (hourlySeq.current === mySeq) setHourlyLoading(false)
       }
     },
-    [pickedTaskId, projectId, selectedPkgId, hourly?.start, hourlyRefs],
+    [pickedTaskId, projectId, selectedPkgId, hourly?.start, hourlyRefs, hourlyWindowDays, baselineResolution],
+  )
+
+  const handleHourlyWindowDaysChange = useCallback(
+    (days: HourlyWindowDays) => {
+      setHourlyWindowDays(days)
+      void retryHourly(hourly?.start ?? 0, days)
+    },
+    [hourly?.start, retryHourly],
   )
 
   const needsHourly = activeTab === 'engineering' || activeDetail === 'hourly'
@@ -897,7 +912,11 @@ export default function ResultsPage() {
           hourly={hourly}
           hourlyLoading={hourlyLoading}
           hourlyJump={hourlyJump}
+          windowDays={hourlyWindowDays}
+          resolution={baselineResolution}
+          startYear={baselineStartYear}
           onHourlyJumpChange={setHourlyJump}
+          onWindowDaysChange={handleHourlyWindowDaysChange}
           onRetryHourly={(start) => void retryHourly(start)}
           onBack={handleBackFromDetail}
         />
@@ -1246,7 +1265,11 @@ export default function ResultsPage() {
                 hourlyError={hourlyError}
                 hourlyLoading={hourlyLoading}
                 hourlyJump={hourlyJump}
+                windowDays={hourlyWindowDays}
+                resolution={baselineResolution}
+                startYear={baselineStartYear}
                 onHourlyJumpChange={setHourlyJump}
+                onWindowDaysChange={handleHourlyWindowDaysChange}
                 onRetryHourly={(start) => void retryHourly(start)}
                 onOpenDetail={handleOpenDetail}
                 metrics={metrics}
