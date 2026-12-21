@@ -40,7 +40,7 @@ All official geometric SVG brand graphics under `frontend/src/assets/brand/` (`f
 
 This policy operates prospectively and **does not retroactively revoke** any rights lawfully granted in prior official releases.
 
-For trademark inquiries or written logo permission, please contact the author at `minchao_li@126.com` or open a discussion/issue at `https://github.com/ThermalEng/pIES`.
+For trademark inquiries or written logo permission, please contact the author at `pies@team.maopao.fun` or open a discussion/issue at `https://github.com/ThermalEng/pIES`.
 
 ---
 
@@ -80,4 +80,4 @@ For trademark inquiries or written logo permission, please contact the author at
 
 本政策自发布起适用，**不追溯性撤回**此前历史版本已依法授出的任何权利。
 
-如需申请书面 Logo 授权或品牌合作咨询，请联系作者邮箱 `minchao_li@126.com`，或通过 `https://github.com/ThermalEng/pIES` 联系项目维护者。
+如需申请书面 Logo 授权或品牌合作咨询，请联系作者邮箱 `pies@team.maopao.fun`，或通过 `https://github.com/ThermalEng/pIES` 联系项目维护者。
