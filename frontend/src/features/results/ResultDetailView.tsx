@@ -20,7 +20,13 @@ import { formatNumber } from '../../lib/format'
 import type { FinancialEvaluationBlock } from '../../types'
 import { demandMeterKey, paginateItems } from './chartMappers'
 import type { ResultDetail, ResultTab } from './chartMappers'
-import type { HourlyWindowState } from './EngineeringTabView'
+import {
+  DEFAULT_HOURLY_WINDOW_DAYS,
+  formatStepTimestamp,
+  HOURLY_WINDOW_DAY_OPTIONS,
+  windowDaysToSteps,
+} from './EngineeringTabView'
+import type { HourlyWindowDays, HourlyWindowState } from './EngineeringTabView'
 import { FinancialComparison } from './FinancialComparison'
 import { FinancialRelations } from './FinancialRelations'
 import { FinancialTransactions } from './FinancialTransactions'
@@ -33,7 +39,11 @@ export interface ResultDetailViewProps {
   hourly: HourlyWindowState | null
   hourlyLoading: boolean
   hourlyJump: string
+  windowDays?: HourlyWindowDays
+  resolution?: string
+  startYear?: number
   onHourlyJumpChange: (value: string) => void
+  onWindowDaysChange?: (days: HourlyWindowDays) => void
   onRetryHourly: (start?: number) => void
   onBack: () => void
 }
@@ -61,11 +71,16 @@ export function ResultDetailView({
   hourly,
   hourlyLoading,
   hourlyJump,
+  windowDays = DEFAULT_HOURLY_WINDOW_DAYS,
+  resolution,
+  startYear,
   onHourlyJumpChange,
+  onWindowDaysChange,
   onRetryHourly,
   onBack,
 }: ResultDetailViewProps) {
   const { t } = useI18n()
+  const windowSteps = windowDaysToSteps(windowDays, resolution)
 
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(detail === 'hourly' ? 50 : 20)
@@ -187,6 +202,10 @@ export function ResultDetailView({
       )
     }
     const slice = paginateItems(hourlyIndices, page, pageSize)
+    const startTs = formatStepTimestamp(hourly.start, startYear, resolution)
+    const endTs = hourly.end > hourly.start
+      ? formatStepTimestamp(hourly.end - 1, startYear, resolution)
+      : null
     return (
       <>
         {renderHeader(t('ies.result.count_items', { count: hourlyIndices.length }))}
@@ -198,11 +217,14 @@ export function ResultDetailView({
               end: hourly.end - 1,
               total: hourly.totalRows,
             })}
+            {startTs && endTs ? (
+              <span className="ies-mono"> · {startTs} – {endTs}</span>
+            ) : null}
           </p>
           <div className="ies-form-row" style={{ marginBottom: 'var(--ies-space-3)' }}>
             <Button
               disabled={hourlyLoading || hourly.start === 0}
-              onClick={() => onRetryHourly(Math.max(0, hourly.start - 1000))}
+              onClick={() => onRetryHourly(Math.max(0, hourly.start - windowSteps))}
             >
               {t('ies.result.hourly_previous')}
             </Button>
@@ -212,6 +234,23 @@ export function ResultDetailView({
             >
               {t('ies.result.hourly_next')}
             </Button>
+            {onWindowDaysChange ? (
+              <label className="ies-inline-field">
+                <span>{t('ies.result.hourly_window')}</span>
+                <Select
+                  className="ies-result-bar__select"
+                  value={String(windowDays)}
+                  disabled={hourlyLoading}
+                  onChange={(e) => onWindowDaysChange(Number(e.target.value) as HourlyWindowDays)}
+                >
+                  {HOURLY_WINDOW_DAY_OPTIONS.map((days) => (
+                    <option key={days} value={days}>
+                      {t(`ies.result.hourly_window_${days}d`)}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            ) : null}
             <label className="ies-inline-field">
               <span>{t('ies.result.hourly_start')}</span>
               <Input

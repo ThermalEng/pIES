@@ -5,7 +5,15 @@ export { FinancialTransactions } from './FinancialTransactions'
 export { FinancialComparison } from './FinancialComparison'
 export { FinancialTabView } from './FinancialTabView'
 export { TaxDetailsTabView } from './TaxDetailsTabView'
-export { EngineeringTabView } from './EngineeringTabView'
+export {
+  DEFAULT_HOURLY_WINDOW_DAYS,
+  EngineeringTabView,
+  formatStepTimestamp,
+  HOURLY_WINDOW_DAY_OPTIONS,
+  resolutionStepMinutes,
+  windowDaysToSteps,
+} from './EngineeringTabView'
+export type { HourlyWindowDays, HourlyWindowState } from './EngineeringTabView'
 export { ResultDetailView } from './ResultDetailView'
 export { EvaluationReportSection } from './EvaluationReportView'
 export * from './chartMappers'

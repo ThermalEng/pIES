@@ -4,12 +4,50 @@
 
 import { LineChart } from '../../components/charts'
 import type { LineSeries } from '../../components/charts'
-import { Alert, Button, Card, EmptyState, Input } from '../../components/ui'
+import { Alert, Button, Card, EmptyState, Input, Select } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import type { Currency, MetricValue } from '../../types'
 import type { ResultDetail } from './chartMappers'
 import type { HourlySeriesMeta } from './model'
 import { MetricTable, pickMetrics } from './resultHelpers'
+
+export type HourlyWindowDays = 1 | 3 | 7 | 30
+
+export const HOURLY_WINDOW_DAY_OPTIONS: readonly HourlyWindowDays[] = [1, 3, 7, 30]
+
+export const DEFAULT_HOURLY_WINDOW_DAYS: HourlyWindowDays = 7
+
+/** 解析项目时间分辨率为单步分钟数（支持 15min / 30min / 1h 等分辨率）。 */
+export function resolutionStepMinutes(resolution?: string): number {
+  if (!resolution) return 60
+  const m = /^(\d+)\s*(min|m|h|d)$/i.exec(resolution.trim())
+  if (!m) return 60
+  const n = Number(m[1])
+  if (!Number.isFinite(n) || n <= 0) return 60
+  const unit = m[2].toLowerCase()
+  if (unit === 'min' || unit === 'm') return n
+  if (unit === 'h') return n * 60
+  if (unit === 'd') return n * 1440
+  return 60
+}
+
+/** 按项目时间分辨率将时长（天）换算为计算步数。 */
+export function windowDaysToSteps(days: HourlyWindowDays, resolution?: string): number {
+  return Math.max(1, Math.round((days * 1440) / resolutionStepMinutes(resolution)))
+}
+
+/** 根据项目起始年与分辨率，将步号格式化为公历时间戳（YYYY-MM-DD HH:mm）。 */
+export function formatStepTimestamp(
+  step: number,
+  startYear?: number,
+  resolution?: string,
+): string | null {
+  if (!startYear || !Number.isInteger(startYear)) return null
+  const ms = Date.UTC(startYear, 0, 1, 0, 0, 0) + step * resolutionStepMinutes(resolution) * 60_000
+  const d = new Date(ms)
+  const pad = (v: number) => String(v).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+}
 
 export interface HourlyWindowState {
   flows: Record<string, number[]>
@@ -25,7 +63,11 @@ export interface EngineeringTabViewProps {
   hourlyError: string | null
   hourlyLoading: boolean
   hourlyJump: string
+  windowDays?: HourlyWindowDays
+  resolution?: string
+  startYear?: number
   onHourlyJumpChange: (value: string) => void
+  onWindowDaysChange?: (days: HourlyWindowDays) => void
   onRetryHourly: (start?: number) => void
   onOpenDetail: (detail: ResultDetail) => void
   metrics: Record<string, MetricValue> | null
@@ -43,13 +85,22 @@ export function EngineeringTabView({
   hourlyError,
   hourlyLoading,
   hourlyJump,
+  windowDays = DEFAULT_HOURLY_WINDOW_DAYS,
+  resolution,
+  startYear,
   onHourlyJumpChange,
+  onWindowDaysChange,
   onRetryHourly,
   onOpenDetail,
   metrics,
   currency,
 }: EngineeringTabViewProps) {
   const { t } = useI18n()
+  const windowSteps = windowDaysToSteps(windowDays, resolution)
+  const startTs = hourly ? formatStepTimestamp(hourly.start, startYear, resolution) : null
+  const endTs = hourly && hourly.end > hourly.start
+    ? formatStepTimestamp(hourly.end - 1, startYear, resolution)
+    : null
 
   const fallbackPalette = [
     'var(--ies-viz-1)',
@@ -162,6 +213,9 @@ export function EngineeringTabView({
                 end: (hourly?.end ?? 1) - 1,
                 total: hourly?.totalRows ?? 0,
               })}
+              {startTs && endTs ? (
+                <span className="ies-mono"> · {startTs} – {endTs}</span>
+              ) : null}
             </p>
             {hourly ? (
               <div className="ies-form-row" style={{ marginBottom: 'var(--ies-space-3)' }}>
@@ -169,7 +223,7 @@ export function EngineeringTabView({
                   variant="secondary"
                   size="sm"
                   disabled={hourlyLoading || hourly.start === 0}
-                  onClick={() => onRetryHourly(Math.max(0, hourly.start - 1000))}
+                  onClick={() => onRetryHourly(Math.max(0, hourly.start - windowSteps))}
                 >
                   {t('ies.result.hourly_previous')}
                 </Button>
@@ -181,6 +235,23 @@ export function EngineeringTabView({
                 >
                   {t('ies.result.hourly_next')}
                 </Button>
+                {onWindowDaysChange ? (
+                  <label className="ies-inline-field">
+                    <span>{t('ies.result.hourly_window')}</span>
+                    <Select
+                      className="ies-result-bar__select"
+                      value={String(windowDays)}
+                      disabled={hourlyLoading}
+                      onChange={(e) => onWindowDaysChange(Number(e.target.value) as HourlyWindowDays)}
+                    >
+                      {HOURLY_WINDOW_DAY_OPTIONS.map((days) => (
+                        <option key={days} value={days}>
+                          {t(`ies.result.hourly_window_${days}d`)}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                ) : null}
                 <label className="ies-inline-field">
                   <span>{t('ies.result.hourly_start')}</span>
                   <Input
@@ -223,6 +294,7 @@ export function EngineeringTabView({
                     yLabel={displayUnit}
                     xLabel={t('ies.result.hourly_step_axis')}
                     xOffset={hourly?.start ?? 0}
+                    maxPoints={Math.max(hourlyPointCount, 1000)}
                     toggleable
                     showAllLabel={t('ies.result.show_all_series')}
                     overlapHintTemplate={t('ies.result.overlap_curves_hint')}
