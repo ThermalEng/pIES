@@ -21,6 +21,7 @@
     <a href="https://pies.maopao.fun/en/">Website &amp; Docs</a> ·
     <a href="https://demo.pies.maopao.fun/">Live Demo</a> ·
     <a href="https://market.pies.maopao.fun/">Market</a> &nbsp;|&nbsp;
+    <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Video Demo (YouTube)</a> ·
     <a href="#-live-case-study-10-year-campus-optimization">Live Case</a> ·
     <a href="#-one-command-install-windows--linux--macos">Install</a>
   </p>
@@ -28,6 +29,7 @@
   <br />
 
   <img src="frontend/src/assets/brand/pies-workbench-tour-en.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
+  <p><sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Watch Full Video Demo on YouTube</a></sub></p>
 </div>
 
 ---
@@ -236,7 +238,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">Developer &amp; Extension Guide</a></strong> (<a href="manual/developer-guide/en-US/README.md">English</a> | <a href="manual/developer-guide/zh-CN/README.md">中文</a>)</td>
-      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md">Architecture Constitution</a>, <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, and <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>.</td>
+      <td align="left">For integrators, device modelers, and plugin authors: <a href="manual/developer-guide/en-US/compatibility-and-migration.md">Compatibility &amp; Migration Policy</a>, <a href="manual/developer-guide/en-US/architecture.md">System Architecture</a>, and <a href="manual/developer-guide/en-US/deployment.md">Deployment</a>.</td>
     </tr>
   </tbody>
 </table>

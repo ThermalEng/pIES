@@ -21,6 +21,7 @@
     <a href="https://pies.maopao.fun/zh/">官网与文档</a> ·
     <a href="https://demo.pies.maopao.fun/">在线演示</a> ·
     <a href="https://market.pies.maopao.fun/">社区市场</a> &nbsp;|&nbsp;
+    <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">视频演示 (YouTube)</a> ·
     <a href="#-实景演示10-年期园区项目全流程实算">效果实拍</a> ·
     <a href="#-一键安装windows--linux--macos">一键安装</a>
   </p>
@@ -28,6 +29,7 @@
   <br />
 
   <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
+  <p><sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">观看完整 YouTube 视频演示</a></sub></p>
 </div>
 
 ---
@@ -236,7 +238,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
     </tr>
     <tr>
       <td align="left">🛠️ <strong><a href="manual/developer-guide/README.md">开发者指南与扩展规范</a></strong>（<a href="manual/developer-guide/zh-CN/README.md">中文</a> | <a href="manual/developer-guide/en-US/README.md">English</a>）</td>
-      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md">架构宪法</a>、<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>与<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>。</td>
+      <td align="left">面向二次开发、设备模型与算法插件作者：<a href="manual/developer-guide/zh-CN/compatibility-and-migration.md">公开契约兼容与迁移政策</a>、<a href="manual/developer-guide/zh-CN/architecture.md">系统架构</a>与<a href="manual/developer-guide/zh-CN/deployment.md">部署运维</a>。</td>
     </tr>
   </tbody>
 </table>

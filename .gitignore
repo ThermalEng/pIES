@@ -47,3 +47,7 @@ AGENTS.md
 /.playwright-cli/
 /.worktrees/
 /worktrees/
+
+# 架构宪法（仅本机保留，不入库）
+manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md
+manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md
