@@ -21,7 +21,7 @@
     <a href="https://pies.maopao.fun/en/">Website &amp; Docs</a> ·
     <a href="https://demo.pies.maopao.fun/">Live Demo</a> ·
     <a href="https://market.pies.maopao.fun/">Market</a> &nbsp;|&nbsp;
-    <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Video Demo (YouTube)</a> ·
+    <a href="#-video-walkthrough">Video Demo</a> ·
     <a href="#-live-case-study-10-year-campus-optimization">Live Case</a> ·
     <a href="#-one-command-install-windows--linux--macos">Install</a>
   </p>
@@ -29,7 +29,6 @@
   <br />
 
   <img src="frontend/src/assets/brand/pies-workbench-tour-en.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
-  <p><sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Watch Full Video Demo on YouTube</a></sub></p>
 </div>
 
 ---
@@ -68,6 +67,18 @@ Built for frontline energy, HVAC, electrical, and consulting engineers, pIES bri
     </tr>
   </tbody>
 </table>
+
+---
+
+## 🎬 Video Walkthrough
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc" title="Watch the full pIES video walkthrough on YouTube">
+    <img src="https://img.youtube.com/vi/lQKBL9EkKzc/maxresdefault.jpg" alt="pIES Video Walkthrough (click to watch on YouTube)" width="84%" />
+  </a>
+  <br />
+  <sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Click to watch the full video walkthrough on YouTube</a></sub>
+</p>
 
 ---
 
