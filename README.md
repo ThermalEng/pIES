@@ -21,7 +21,7 @@
     <a href="https://pies.maopao.fun/zh/">官网与文档</a> ·
     <a href="https://demo.pies.maopao.fun/">在线演示</a> ·
     <a href="https://market.pies.maopao.fun/">社区市场</a> &nbsp;|&nbsp;
-    <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">视频演示 (YouTube)</a> ·
+    <a href="#-视频演示">视频演示</a> ·
     <a href="#-实景演示10-年期园区项目全流程实算">效果实拍</a> ·
     <a href="#-一键安装windows--linux--macos">一键安装</a>
   </p>
@@ -29,7 +29,6 @@
   <br />
 
   <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
-  <p><sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">观看完整 YouTube 视频演示</a></sub></p>
 </div>
 
 ---
@@ -68,6 +67,18 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
     </tr>
   </tbody>
 </table>
+
+---
+
+## 🎬 视频演示
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc" title="点击在 YouTube 观看 pIES 完整视频演示">
+    <img src="https://img.youtube.com/vi/lQKBL9EkKzc/maxresdefault.jpg" alt="pIES 视频演示（点击观看 YouTube 视频）" width="84%" />
+  </a>
+  <br />
+  <sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">点击封面在 YouTube 观看完整视频演示</a></sub>
+</p>
 
 ---
 
