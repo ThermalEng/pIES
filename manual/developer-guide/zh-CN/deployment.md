@@ -103,9 +103,13 @@ bash scripts/pies-ops.sh verify backups/pies-backup-<timestamp>-<version>.tar.gz
 # 3. 一致性恢复（空目录自动先还原 .env → 自动生成 pre-restore 兜底快照 → 单事务清库并还原 DB → 原子替换 /data/objects）
 bash scripts/pies-ops.sh restore backups/pies-backup-<timestamp>-<version>.tar.gz
 
-# 4. 升级与一键回滚（保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份且切换期间不重新开放写入）
-bash scripts/pies-ops.sh upgrade --tag v2.0.0 --auto-rollback
-bash scripts/pies-ops.sh rollback --yes
+# 4. 升级到指定版本或 master 最新版（自动停写备份 + 保留应用与已就绪插件旧镜像 pies-rollback-* + 重建验证）
+bash scripts/pies-ops.sh upgrade --tag <新版本标签> --auto-rollback
+# 或升级到 master 最新版：
+bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
+
+# 5. 手动回滚到升级前版本（跳过交互确认可加 --yes）
+bash scripts/pies-ops.sh rollback
 ```
 
   - **Windows（PowerShell）常用命令**：
@@ -120,10 +124,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 verify -Archive 
 # 3. 一致性恢复（加 -RestoreEnv 可强制覆盖现有 .env，配合 -DeployConfig 恢复宿主机 pies.toml）
 powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 restore -Archive .\backups\pies-backup-<timestamp>-<version>.tar.gz
 
-# 4. 升级与一键回滚
-powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag v2.0.0 -AutoRollback
-powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback -Yes
+# 4. 升级到指定版本或 master 最新版
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <新版本标签> -AutoRollback
+# 或升级到 master 最新版：
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
+
+# 5. 手动回滚到升级前版本（跳过交互确认可加 -Yes）
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
 ```
+
+  - **Git 仓库前提提醒**：`pies-ops` 的 `upgrade` 依赖 Git 仓库。若首次安装时本机未装 `git`、脚本是通过压缩包解压安装的，请先备份数据（执行 `pies-ops backup` 或保留 `data/` 与 `.env`），再重新克隆或替换代码目录后执行 `docker compose up -d --build`。
 
 - **数据库向前升级与防降级护栏**：
   - 平台采用轻量自研版本化迁移运行器（`iesplan.migrations` + `schema_migrations` 表）并在单事务内按序幂等执行，只保留面向近期版本的向前升级脚本并按需退役过旧脚本，**不维护复杂的数据库反向 `downgrade` 逻辑**。
