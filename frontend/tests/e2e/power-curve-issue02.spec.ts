@@ -79,9 +79,10 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   await capacity.blur()
   await expect(page.locator('.mp-save-state--saved, .wb-autosave--saved').first()).toBeVisible({ timeout: 20_000 })
 
-  await page.locator('#mp-source-mode-unit_output').selectOption('data_repeat')
+  await page.locator('#mp-source-mode-unit_output').selectOption('data')
   await page.locator('#mp-source-version-unit_output').selectOption(String(versionId))
-  await expect(page.locator('#mp-source-column-unit_output')).toHaveValue('unit_output')
+  await expect(page.locator('#mp-source-column-unit_output')).toHaveCount(0)
+  await expect(page.getByTestId('mp-source-unit_output')).toContainText(/周期循环|Cyclic repeat/)
   await expect(page.locator('.mp-save-state--saved, .wb-autosave--saved').first()).toBeVisible({ timeout: 20_000 })
   // 只读核对真实公开草稿，不用 API 注入被测步骤。
   await expect.poll(async () => {
@@ -104,9 +105,10 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   await expect(reopened).toBeVisible({ timeout: 30_000 })
   await reopened.click()
   await expect(page.getByRole('spinbutton', { name: 'installed_capacity_kw (kW)' })).toHaveValue('240')
-  await expect(page.locator('#mp-source-mode-unit_output')).toHaveValue('data_repeat')
+  await expect(page.locator('#mp-source-mode-unit_output')).toHaveValue('data')
   await expect(page.locator('#mp-source-version-unit_output')).toHaveValue(String(versionId))
-  await expect(page.locator('#mp-source-column-unit_output')).toHaveValue('unit_output')
+  await expect(page.locator('#mp-source-column-unit_output')).toHaveCount(0)
+  await expect(page.getByTestId('mp-source-unit_output')).toContainText(/周期循环|Cyclic repeat/)
   session.assertNoErrors([
     // 未保存计算配置的工作台请求属于预期 404，其他错误仍严格拦截。
     { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404 },

@@ -1,12 +1,17 @@
 /**
- * ISSUE-05: project PlanningConfig editor (separate from CalculationConfig).
- * The saved revision is project-wide; the effective finance snapshot must exist
- * before the backend accepts the first save.
+ * ISSUE-05 & 2.0 切片 1：项目规划配置（PlanningPage）工程易用性编辑器。
+ *
+ * - 规划目标：4 种互斥预设卡片 + 精确集合回读 + 高级自定义作用域级联插入；
+ * - 待优化设备规模：画布设备属性直选，界面动态编号「待优化规模 #<n>」，原样保留既有内部键名；
+ * - 规划约束：模式 A（5 类固定结构工程约束）+ 模式 B（3 类高级自定义约束），按类型动态编号，原样保留既有内部键名；
+ * - 底部跨设备系统方程默认折叠。
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
-import { Alert, Button, Card, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
+import { Alert, Badge, Button, Card, EmptyState, FormField, Input, Select, Spinner, Textarea } from '../components/ui'
+import { formatDiagnosticFieldLabel } from '../components/DiagnosticsList'
+import type { DiagnosticDisplayContext } from '../components/DiagnosticsList'
 import {
   EMPTY_PLANNING,
   getPlanningConfig,
@@ -16,56 +21,104 @@ import {
   savePlanningConfig,
 } from '../features/config'
 import type { PlanningConfigBody, PlanningConstraintDto, PlanningVariableDto } from '../features/config'
+import { ExpressionVariablePicker } from '../features/config/ExpressionVariablePicker'
+import {
+  allocateUniqueKey,
+  buildObjectivePresetExpression,
+  collectCanvasCostComponents,
+  connectableFlowPorts,
+  constraintBackendType,
+  constraintKeyPrefix,
+  constraintUiLabel,
+  detectConstraintUi,
+  detectObjectivePreset,
+  formatQuantityToken,
+  propertyDisplayLabel,
+  roughUnitDimension,
+  scalarNumericProperties,
+} from '../features/config/planningUx'
+import type { ConstraintUiKind, ObjectivePreset } from '../features/config/planningUx'
 import { getModel } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
+import { useWorkbench } from './workbench'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
+import type { Device } from '../types'
 import SystemEquationsEditor from './SystemEquationsEditor'
 
 type Sense = '' | 'minimize' | 'maximize'
+
 type VariableRow = {
   id: number
+  /** 持久化的内部变量键名：既有条目原样保留，仅新增行自动分配 var_<n>。 */
   name: string
   device_ref: string
   parameter: string
   lower_bound: string
   upper_bound: string
   unit: string
-  manual?: boolean
 }
+
 type ConstraintRow = {
   id: number
+  /** 持久化的内部约束键名：既有条目原样保留，仅新增行自动分配 <prefix><n>。 */
   name: string
+  uiKind: ConstraintUiKind
   type: string
   expression: string
   enabled: boolean
   references?: PlanningConstraintDto['references']
+  // 模式 A 结构化槽位状态
+  op?: '<=' | '>=' | '=='
+  amount?: string
+  selectedTerms?: string[]
+  varA?: string
+  varB?: string
+  factor?: string
+  deviceRef?: string
+  portName?: string
 }
 
-const CONSTRAINT_TYPES = [
-  'load_balance',
-  'capacity_limit',
-  'co2_limit',
-  'annual_purchase_cost_limit',
-  'ratio',
-  'step_relation',
-  'amount_relation',
-]
+/** 在文本框光标位置插入文本，并按需防粘连自动补单空格。 */
+function insertAtCursor(
+  current: string,
+  token: string,
+  range: [number, number] | null,
+): { next: string; caret: number } {
+  const start = range ? Math.max(0, Math.min(range[0], current.length)) : current.length
+  const end = range ? Math.max(start, Math.min(range[1], current.length)) : current.length
+  const before = current.slice(0, start)
+  const after = current.slice(end)
+  const needSpaceBefore = before.length > 0 && !/[\s(]$/.test(before) && !/^[)]/.test(token)
+  const needSpaceAfter = after.length > 0 && !/^[\s)]/.test(after) && !/^[(]$/.test(token)
+  const inserted = `${needSpaceBefore ? ' ' : ''}${token}${needSpaceAfter ? ' ' : ''}`
+  return {
+    next: `${before}${inserted}${after}`,
+    caret: before.length + inserted.length,
+  }
+}
 
 export default function PlanningPage() {
   const { locale } = useI18n()
   const zh = locale === 'zh'
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
+  const { project } = useWorkbench()
+  const currency = project?.currency || 'CNY'
   const { id } = useParams()
   const projectId = id === undefined ? undefined : Number(id)
+
   const nextRowId = useRef(0)
   const newId = () => ++nextRowId.current
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [revision, setRevision] = useState<number | null>(null)
-  const [sense, setSense] = useState<Sense>('')
-  const [expression, setExpression] = useState('')
+
+  const [objectivePreset, setObjectivePreset] = useState<ObjectivePreset>('after_tax_npv')
+  const [sense, setSense] = useState<Sense>('maximize')
+  const [expression, setExpression] = useState('system.after_tax_npv')
+  const [presetSelectedTerms, setPresetSelectedTerms] = useState<string[]>([])
+
   const [variables, setVariables] = useState<VariableRow[]>([])
   const [constraints, setConstraints] = useState<ConstraintRow[]>([])
   const [baseConfig, setBaseConfig] = useState<PlanningConfigBody | null>(null)
@@ -74,23 +127,69 @@ export default function PlanningPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [devices, setDevices] = useState<Array<{ ref: string; name: string }>>([])
-  const [devicesError, setDevicesError] = useState<string | null>(null)
 
-  function applyConfig(body: PlanningConfigBody | null, rev: number | null) {
+  const [devices, setDevices] = useState<Device[]>([])
+  const [devicesError, setDevicesError] = useState<string | null>(null)
+  const [addCommonKind, setAddCommonKind] = useState<ConstraintUiKind>('capex_limit')
+  const [addCustomKind, setAddCustomKind] = useState<ConstraintUiKind>('custom_scalar')
+
+  // 光标选区记忆（objective + 每个自定义约束输入框）
+  const objRangeRef = useRef<[number, number] | null>(null)
+  const conRangesRef = useRef<Record<number, [number, number]>>({})
+
+  const canvasCostTerms = useMemo(() => collectCanvasCostComponents(devices), [devices])
+  const capexTerms = useMemo(
+    () => canvasCostTerms.filter((t) => t.category === 'construction'),
+    [canvasCostTerms],
+  )
+  const purchaseTerms = useMemo(
+    () => canvasCostTerms.filter((t) => t.category === 'energy_purchase'),
+    [canvasCostTerms],
+  )
+  const newDevices = useMemo(() => devices.filter((d) => d.asset_origin === 'new'), [devices])
+  const existingDevices = useMemo(() => devices.filter((d) => d.asset_origin !== 'new'), [devices])
+  const deviceByRef = useMemo(() => new Map(devices.map((d) => [d.ref, d])), [devices])
+
+  function applyConfig(body: PlanningConfigBody | null, rev: number | null, currentDevices: Device[] = devices) {
     setBaseConfig(body)
     setDocumentText(planningToYaml(body ?? EMPTY_PLANNING))
-    populateForm(body)
+    populateForm(body, currentDevices)
     setRevision(rev)
     setFormError(null)
     setNotice(null)
   }
 
-  function populateForm(body: PlanningConfigBody | null) {
-    const rawSense = body?.objective.sense
-    setSense(rawSense === 'minimize' || rawSense === 'maximize' ? rawSense : '')
-    setExpression(body?.objective.expression ?? '')
-    setVariables(Object.entries(body?.variables ?? {}).map(([name, value]) => ({
+  function populateForm(body: PlanningConfigBody | null, currentDevices: Device[] = devices) {
+    if (!body) {
+      // 新建默认：全周期税后净现值最大
+      setObjectivePreset('after_tax_npv')
+      setSense('maximize')
+      setExpression('system.after_tax_npv')
+      setPresetSelectedTerms([])
+      setVariables([])
+      setConstraints([])
+      return
+    }
+    const rawSense = body.objective.sense
+    const normSense: Sense = rawSense === 'minimize' || rawSense === 'maximize' ? rawSense : ''
+    const normExpr = body.objective.expression ?? ''
+    setSense(normSense)
+    setExpression(normExpr)
+    const detected = detectObjectivePreset(normSense, normExpr, currentDevices)
+    setObjectivePreset(detected)
+    if (detected === 'total_cost') {
+      setPresetSelectedTerms(collectCanvasCostComponents(currentDevices).map((t) => t.term))
+    } else if (detected === 'initial_capex') {
+      setPresetSelectedTerms(
+        collectCanvasCostComponents(currentDevices)
+          .filter((t) => t.category === 'construction')
+          .map((t) => t.term),
+      )
+    } else {
+      setPresetSelectedTerms([])
+    }
+
+    const loadedVars: VariableRow[] = Object.entries(body.variables ?? {}).map(([name, value]) => ({
       id: newId(),
       name,
       device_ref: value.device_ref,
@@ -98,15 +197,33 @@ export default function PlanningPage() {
       lower_bound: value.lower_bound ?? '',
       upper_bound: value.upper_bound ?? '',
       unit: value.unit ?? '',
-    })))
-    setConstraints(Object.entries(body?.constraints ?? {}).map(([name, value]) => ({
-      id: newId(),
-      name,
-      type: value.type,
-      expression: value.expression,
-      enabled: value.enabled !== false,
-      references: value.references,
-    })))
+    }))
+    setVariables(loadedVars)
+
+    const varSet = new Set(loadedVars.map((v) => v.name))
+    const varUnits = new Map(loadedVars.map((v) => [v.name, v.unit]))
+    setConstraints(
+      Object.entries(body.constraints ?? {}).map(([name, value]) => {
+        const parsed = detectConstraintUi(value.type, value.expression, value.references, varSet, currency, currentDevices, varUnits)
+        return {
+          id: newId(),
+          name,
+          uiKind: parsed.uiKind,
+          type: value.type,
+          expression: value.expression,
+          enabled: value.enabled !== false,
+          references: value.references,
+          op: parsed.op,
+          amount: parsed.amount,
+          selectedTerms: parsed.selectedTerms,
+          varA: parsed.varA,
+          varB: parsed.varB,
+          factor: parsed.factor,
+          deviceRef: parsed.deviceRef,
+          portName: parsed.portName,
+        }
+      }),
+    )
   }
 
   useEffect(() => {
@@ -117,43 +234,219 @@ export default function PlanningPage() {
     let cancelled = false
     setLoading(true)
     setLoadError(null)
-    void getPlanningConfig(projectId).then(
-      (saved) => {
-        if (!cancelled) applyConfig(saved.planning_config, saved.revision)
-      },
-      (err: unknown) => {
-        if (cancelled) return
-        if (err instanceof ApiError && err.status === 404) {
-          applyConfig(null, null)
-        } else {
-          setLoadError(errorMessage(err))
-        }
-      },
-    ).finally(() => { if (!cancelled) setLoading(false) })
-    void getModel(projectId).then(
-      (res) => {
-        if (!cancelled) {
-          setDevices(res.model.devices.map((d) => ({
-            ref: d.ref,
-            name: d.display_name,
-          })))
-        }
-      },
-      (err: unknown) => {
-        if (!cancelled) setDevicesError(errorMessage(err))
-      },
-    )
+    void Promise.all([
+      getPlanningConfig(projectId).then(
+        (saved) => ({ ok: true as const, saved }),
+        (err: unknown) => {
+          if (err instanceof ApiError && err.status === 404) return { ok: true as const, saved: null }
+          return { ok: false as const, err }
+        },
+      ),
+      getModel(projectId).then(
+        (res) => ({ ok: true as const, devices: res.model.devices }),
+        (err: unknown) => ({ ok: false as const, err }),
+      ),
+    ]).then(([planRes, modelRes]) => {
+      if (cancelled) return
+      const loadedDevices = modelRes.ok ? modelRes.devices : []
+      if (modelRes.ok) setDevices(loadedDevices)
+      else setDevicesError(errorMessage(modelRes.err))
+
+      if (planRes.ok) {
+        applyConfig(planRes.saved?.planning_config ?? null, planRes.saved?.revision ?? null, loadedDevices)
+      } else {
+        setLoadError(errorMessage(planRes.err))
+      }
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
     return () => { cancelled = true }
-    // Component instance is re-mounted by project workbench when projectId changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
 
+  function selectObjectivePreset(nextPreset: ObjectivePreset) {
+    setObjectivePreset(nextPreset)
+    if (nextPreset === 'after_tax_npv') {
+      setSense('maximize')
+      setExpression('system.after_tax_npv')
+      return
+    }
+    if (nextPreset === 'total_cost') {
+      const all = canvasCostTerms.map((t) => t.term)
+      setPresetSelectedTerms(all)
+      const built = buildObjectivePresetExpression('total_cost', devices)
+      if (built) {
+        setSense(built.sense)
+        setExpression(built.expression)
+      }
+      return
+    }
+    if (nextPreset === 'initial_capex') {
+      const allCapex = capexTerms.map((t) => t.term)
+      setPresetSelectedTerms(allCapex)
+      const built = buildObjectivePresetExpression('initial_capex', devices)
+      if (built) {
+        setSense(built.sense)
+        setExpression(built.expression)
+      }
+      return
+    }
+    if (!sense) setSense('minimize')
+  }
+
+  function togglePresetTerm(term: string) {
+    const next = presetSelectedTerms.includes(term)
+      ? presetSelectedTerms.filter((t) => t !== term)
+      : [...presetSelectedTerms, term]
+    setPresetSelectedTerms(next)
+    const built = buildObjectivePresetExpression(objectivePreset, devices, new Set(next))
+    if (built) {
+      setSense(built.sense)
+      setExpression(built.expression)
+    } else {
+      setExpression('')
+    }
+  }
+
   function updateVariable(rowId: number, patch: Partial<VariableRow>) {
-    setVariables((current) => current.map((row) => row.id === rowId ? { ...row, ...patch } : row))
+    setVariables((current) => {
+      const nextVars = current.map((row) => (row.id === rowId ? { ...row, ...patch } : row))
+      if (patch.unit !== undefined) {
+        const changedVar = nextVars.find((r) => r.id === rowId)
+        if (changedVar) {
+          setConstraints((cons) =>
+            cons.map((c) => {
+              if (c.uiKind === 'scale_sum' && (c.selectedTerms ?? []).includes(changedVar.name)) {
+                return syncModeAConstraintWithVars(c, nextVars)
+              }
+              if (c.uiKind === 'scale_ratio' && (c.varA === changedVar.name || c.varB === changedVar.name)) {
+                return syncModeAConstraintWithVars(c, nextVars)
+              }
+              return c
+            }),
+          )
+        }
+      }
+      return nextVars
+    })
+  }
+
+  function addVariableRow() {
+    const allocatedName = allocateUniqueKey('var_', variables.map((v) => v.name))
+    setVariables((current) => [
+      ...current,
+      { id: newId(), name: allocatedName, device_ref: '', parameter: '', lower_bound: '', upper_bound: '', unit: '' },
+    ])
+  }
+
+  /** 根据模式 A 结构化槽位重新拼装底层 expression 与 references。 */
+  function syncModeAConstraint(row: ConstraintRow): ConstraintRow {
+    return syncModeAConstraintWithVars(row, variables)
+  }
+
+  function syncModeAConstraintWithVars(row: ConstraintRow, varsList: VariableRow[]): ConstraintRow {
+    if (row.uiKind === 'capex_limit') {
+      const terms = row.selectedTerms ?? []
+      const amt = (row.amount ?? '').trim()
+      return {
+        ...row,
+        type: 'capacity_limit',
+        expression: terms.length > 0 && amt ? `${terms.join(' + ')} <= ${formatQuantityToken(amt, currency)}` : '',
+      }
+    }
+    if (row.uiKind === 'purchase_limit') {
+      const terms = row.selectedTerms ?? []
+      const amt = (row.amount ?? '').trim()
+      return {
+        ...row,
+        type: 'annual_purchase_cost_limit',
+        expression: terms.length > 0 && amt ? `${terms.join(' + ')} <= ${formatQuantityToken(amt, currency)}` : '',
+      }
+    }
+    if (row.uiKind === 'scale_sum') {
+      const terms = row.selectedTerms ?? []
+      const op = row.op === '>=' ? '>=' : '<='
+      const amt = (row.amount ?? '').trim()
+      const firstVar = varsList.find((v) => v.name === terms[0])
+      const unit = firstVar?.unit ?? ''
+      return {
+        ...row,
+        type: 'capacity_limit',
+        expression: terms.length > 0 && amt ? `${terms.join(' + ')} ${op} ${formatQuantityToken(amt, unit)}` : '',
+      }
+    }
+    if (row.uiKind === 'scale_ratio') {
+      const a = varsList.find((v) => v.name === row.varA)
+      const b = varsList.find((v) => v.name === row.varB)
+      const op = row.op ?? '>='
+      const k = (row.factor ?? '').trim()
+      const kNum = Number(k)
+      if (!a || !b || !k || !Number.isFinite(kNum) || kNum <= 0) return { ...row, type: 'ratio', expression: '' }
+      const dimA = roughUnitDimension(a.unit)
+      const dimB = roughUnitDimension(b.unit)
+      const needsHour = dimA === 'energy' && dimB === 'power'
+      if (dimA !== dimB && !needsHour) return { ...row, type: 'ratio', expression: '' }
+      return {
+        ...row,
+        type: 'ratio',
+        expression: `${a.name} ${op} ${needsHour ? `${k} h` : k} * ${b.name}`,
+      }
+    }
+    if (row.uiKind === 'port_limit') {
+      const dev = row.deviceRef ? deviceByRef.get(row.deviceRef) : undefined
+      const portSpec = dev && row.portName ? dev.interfaces?.[row.portName] : undefined
+      const op = row.op === '>=' ? '>=' : '<='
+      const amt = (row.amount ?? '').trim()
+      if (!row.deviceRef || !row.portName || !amt) {
+        return { ...row, type: 'step_relation', expression: '', references: undefined }
+      }
+      const existingAlias = row.references ? Object.keys(row.references)[0] : undefined
+      const reserved = new Set(varsList.map((v) => v.name))
+      const alias = existingAlias && !reserved.has(existingAlias)
+        ? existingAlias
+        : allocateUniqueKey('p', [...reserved, ...Object.keys(row.references ?? {})])
+      return {
+        ...row,
+        type: 'step_relation',
+        references: { [alias]: { instance: row.deviceRef, interface: row.portName } },
+        expression: `${alias}[t] ${op} ${formatQuantityToken(amt, portSpec?.unit)}`,
+      }
+    }
+    return row
   }
 
   function updateConstraint(rowId: number, patch: Partial<ConstraintRow>) {
-    setConstraints((current) => current.map((row) => row.id === rowId ? { ...row, ...patch } : row))
+    const enabledOnly = Object.keys(patch).every((k) => k === 'enabled')
+    setConstraints((current) =>
+      current.map((row) => {
+        if (row.id !== rowId) return row
+        const merged = { ...row, ...patch }
+        if (enabledOnly || merged.uiKind.startsWith('custom_')) return merged
+        return syncModeAConstraint(merged)
+      }),
+    )
+  }
+
+  function addConstraintRow(uiKind: ConstraintUiKind) {
+    const key = allocateUniqueKey(constraintKeyPrefix(uiKind), constraints.map((c) => c.name))
+    const base: ConstraintRow = {
+      id: newId(),
+      name: key,
+      uiKind,
+      type: constraintBackendType(uiKind),
+      expression: '',
+      enabled: true,
+      op: uiKind === 'scale_ratio' ? '>=' : '<=',
+      amount: '',
+      selectedTerms:
+        uiKind === 'capex_limit'
+          ? capexTerms.map((t) => t.term)
+          : uiKind === 'purchase_limit'
+            ? purchaseTerms.map((t) => t.term)
+            : [],
+      factor: uiKind === 'scale_ratio' ? '2' : undefined,
+    }
+    setConstraints((current) => [...current, uiKind.startsWith('custom_') ? base : syncModeAConstraint(base)])
   }
 
   function buildConfig(): PlanningConfigBody | null {
@@ -179,6 +472,23 @@ export default function PlanningPage() {
     const constraintMap: Record<string, PlanningConstraintDto> = {}
     for (const row of constraints) {
       const name = row.name.trim()
+      if (row.uiKind === 'scale_ratio') {
+        const kNum = Number((row.factor ?? '').trim())
+        const a = variables.find((v) => v.name === row.varA)
+        const b = variables.find((v) => v.name === row.varB)
+        if (!Number.isFinite(kNum) || kNum <= 0) {
+          setFormError(zh ? '设备装机配比系数必须大于 0。' : 'Capacity ratio factor must be greater than 0.')
+          return null
+        }
+        if (a && b) {
+          const dimA = roughUnitDimension(a.unit)
+          const dimB = roughUnitDimension(b.unit)
+          if (dimA !== dimB && !(dimA === 'energy' && dimB === 'power')) {
+            setFormError(zh ? '设备装机配比的两台设备量纲不兼容。' : 'Incompatible dimensions in capacity ratio.')
+            return null
+          }
+        }
+      }
       if (!name || !row.type || !row.expression.trim() || Object.hasOwn(constraintMap, name)) {
         setFormError(pt('ies.planning.constraint_invalid'))
         return null
@@ -231,7 +541,7 @@ export default function PlanningPage() {
           throw new Error('Planning YAML root needs an objective mapping')
         }
         setBaseConfig(parsed)
-        populateForm(parsed)
+        populateForm(parsed, devices)
       } catch (err) {
         setFormError(String(err instanceof Error ? err.message : err))
         return
@@ -260,10 +570,32 @@ export default function PlanningPage() {
     setNotice(null)
     try {
       const saved = await savePlanningConfig(projectId, body)
-      applyConfig(saved.planning_config, saved.revision)
+      applyConfig(saved.planning_config, saved.revision, devices)
       setNotice(pt('ies.planning.saved', { revision: saved.revision }))
     } catch (err) {
-      setFormError(errorMessage(err))
+      const baseMsg = errorMessage(err)
+      const rawDiags = err instanceof ApiError && Array.isArray(err.params?.diagnostics)
+        ? (err.params.diagnostics as Array<Record<string, unknown>>)
+        : []
+      if (rawDiags.length > 0) {
+        const ctx: DiagnosticDisplayContext = {
+          planningVariables: variables.map((v) => ({ name: v.name })),
+          planningConstraints: constraints.map((c) => ({
+            name: c.name,
+            group: c.uiKind,
+            label: constraintUiLabel(c.uiKind, zh),
+          })),
+        }
+        const located = rawDiags
+          .map((d) => (typeof d?.field === 'string' ? formatDiagnosticFieldLabel(d.field, undefined, ctx, locale) : ''))
+          .filter(Boolean)
+        const uniqueLocated = Array.from(new Set(located))
+        if (uniqueLocated.length > 0) {
+          setFormError(`${baseMsg}（${uniqueLocated.join('、')}）`)
+          return
+        }
+      }
+      setFormError(baseMsg)
     } finally {
       setSaving(false)
     }
@@ -272,6 +604,15 @@ export default function PlanningPage() {
   if (projectId === undefined) return <EmptyState icon="info" title={pt('ies.planning.no_project')} />
   if (loading) return <div className="ies-page-placeholder"><Spinner size="lg" /></div>
   if (loadError) return <div className="ies-page-placeholder"><Alert variant="error">{loadError}</Alert></div>
+
+  // 按 uiKind 独立计算同类显示序号
+  const constraintSeqMap = new Map<number, number>()
+  const kindCounter = new Map<ConstraintUiKind, number>()
+  for (const row of constraints) {
+    const nextSeq = (kindCounter.get(row.uiKind) ?? 0) + 1
+    kindCounter.set(row.uiKind, nextSeq)
+    constraintSeqMap.set(row.id, nextSeq)
+  }
 
   return (
     <div className="ies-stack ies-reading-band">
@@ -313,208 +654,661 @@ export default function PlanningPage() {
       {formError && <Alert variant="error">{formError}</Alert>}
       <PlatformSemanticsAlert error={semanticsError} />
 
-      {/* A saved/reloaded revision replaces the entire form. Prevent edits in flight. */}
       <fieldset disabled={saving} className="ies-fieldset-reset">
-      {view === 'document' ? (
-        <Card title={pt('ies.planning.document_tab')}>
-          <FormField label={pt('ies.planning.document_label')} htmlFor="planning-yaml"
-            hint={pt('ies.planning.document_hint')}>
-            <Textarea id="planning-yaml" className="ies-code-textarea" value={documentText} spellCheck={false}
-              onChange={(e) => setDocumentText(e.target.value)} rows={18} />
-          </FormField>
-        </Card>
-      ) : (<>
-      <Card title={pt('ies.planning.objective')}>
-        <div className="ies-form-grid--bounded">
-          <FormField
-            label={pt('ies.planning.sense')}
-            htmlFor="planning-sense"
-            required
-            semantics={domainSemantics(platformSemantics, 'planning', 'sense')}
-            activeOption={sense}
-          >
-            <Select id="planning-sense" value={sense} onChange={(e) => setSense(e.target.value as Sense)}>
-              <option value="">{pt('ies.planning.choose')}</option>
-              <option value="minimize">{pt('ies.planning.minimize')}</option>
-              <option value="maximize">{pt('ies.planning.maximize')}</option>
-            </Select>
-          </FormField>
-        </div>
-        <FormField
-          label={pt('ies.planning.expression')}
-          htmlFor="planning-expression"
-          required
-          hint={pt('ies.planning.expression_hint')}
-          semantics={domainSemantics(platformSemantics, 'planning', 'objective_expression')}
-        >
-          <Textarea id="planning-expression" className="ies-code-textarea ies-textarea--compact" value={expression} onChange={(e) => setExpression(e.target.value)}
-            rows={2} />
-        </FormField>
-      </Card>
+        {view === 'document' ? (
+          <Card title={pt('ies.planning.document_tab')}>
+            <FormField
+              label={pt('ies.planning.document_label')}
+              htmlFor="planning-yaml"
+              hint={pt('ies.planning.document_hint')}
+            >
+              <Textarea
+                id="planning-yaml"
+                className="ies-code-textarea"
+                value={documentText}
+                spellCheck={false}
+                onChange={(e) => setDocumentText(e.target.value)}
+                rows={18}
+              />
+            </FormField>
+          </Card>
+        ) : (
+          <>
+            {/* 3.1 规划目标预设卡片 */}
+            <Card title={pt('ies.planning.objective')}>
+              <div className="ies-form-grid--compact" style={{ marginBottom: 'var(--ies-space-3)' }}>
+                {[
+                  {
+                    key: 'after_tax_npv' as const,
+                    title: zh ? '全周期税后净现值（NPV）最大' : 'Maximize After-Tax NPV',
+                    desc: zh ? '默认推荐：综合全寿命期投资、运维、购售能与财税折旧' : 'Default: maximize full-horizon after-tax net present value',
+                    disabled: false,
+                  },
+                  {
+                    key: 'total_cost' as const,
+                    title: zh ? '全周期总成本最小' : 'Minimize Total Lifecycle Cost',
+                    desc: canvasCostTerms.length === 0
+                      ? (zh ? '请先在建模画布为设备配置经济参数' : 'Configure device economics on the canvas first')
+                      : (zh ? `已扫描 ${canvasCostTerms.length} 项画布经济分量（建设+运维+购能−售能）` : `${canvasCostTerms.length} canvas cost terms detected`),
+                    disabled: canvasCostTerms.length === 0,
+                  },
+                  {
+                    key: 'initial_capex' as const,
+                    title: zh ? '初始建设总投资最小' : 'Minimize Initial CAPEX',
+                    desc: capexTerms.length === 0
+                      ? (zh ? '画布中暂无配置建设费的新建设备' : 'No new devices with construction costs on canvas')
+                      : (zh ? `已扫描 ${capexTerms.length} 台新建设备建设投资` : `${capexTerms.length} new device CAPEX terms detected`),
+                    disabled: capexTerms.length === 0,
+                  },
+                  {
+                    key: 'custom' as const,
+                    title: zh ? '高级：自定义目标表达式' : 'Advanced: Custom Objective',
+                    desc: zh ? '自由指定最大化/最小化方向与表达式' : 'Specify custom sense and declarative expression',
+                    disabled: false,
+                  },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    disabled={opt.disabled}
+                    aria-pressed={objectivePreset === opt.key}
+                    onClick={() => selectObjectivePreset(opt.key)}
+                    className={`ies-card ${objectivePreset === opt.key ? 'ies-card--selected' : ''}`}
+                    style={{
+                      textAlign: 'left',
+                      padding: 'var(--ies-space-3)',
+                      cursor: opt.disabled ? 'not-allowed' : 'pointer',
+                      opacity: opt.disabled ? 0.55 : 1,
+                      border: objectivePreset === opt.key ? '2px solid var(--ies-color-primary, #2563eb)' : '1px solid var(--ies-color-border, #d1d5db)',
+                      borderRadius: 'var(--ies-radius-md, 8px)',
+                      background: 'var(--ies-color-surface, #fff)',
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{opt.title}</div>
+                    <div className="ies-text-note">{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
 
-      <Card title={pt('ies.planning.variables')}>
-        <p className="ies-text-secondary ies-mb-2">{pt('ies.planning.variables_help')}</p>
-        {variables.map((row, index) => (
-          <div key={row.id} className="ies-item-divider">
-            <div className="ies-flex ies-flex--between ies-mb-2">
-              <strong>{pt('ies.planning.variable_number', { number: index + 1 })}</strong>
-              <Button size="sm" variant="danger-outline" onClick={() => setVariables((current) => current.filter((x) => x.id !== row.id))}>
-                {pt('ies.planning.remove')}
-              </Button>
-            </div>
-            <div className="ies-form-grid--compact">
-              <FormField label={pt('ies.planning.name')} htmlFor={'planning-var-name-' + row.id} required>
-                <Input id={'planning-var-name-' + row.id} value={row.name} onChange={(e) => updateVariable(row.id, { name: e.target.value })} />
-              </FormField>
-              <FormField label={pt('ies.planning.device_ref')} htmlFor={'planning-var-device-' + row.id} required>
-                {devicesError ? (
-                  <div>
-                    <span className="ies-form-message ies-form-message--error" style={{ display: 'block', marginBottom: 'var(--ies-space-1)' }}>
-                      {devicesError}
-                    </span>
-                    <Input
-                      id={'planning-var-device-' + row.id}
-                      value={row.device_ref}
-                      placeholder={zh ? '手动输入实例引用（如 pv_new）' : 'Enter instance ref (e.g. pv_new)'}
-                      onChange={(e) => updateVariable(row.id, { device_ref: e.target.value })}
-                    />
+              {(objectivePreset === 'total_cost' || objectivePreset === 'initial_capex') ? (
+                <div className="ies-subblock">
+                  <div className="ies-text-note" style={{ marginBottom: 'var(--ies-space-2)' }}>
+                    {zh ? '纳入目标的经济分量（可按需勾选）：' : 'Included economic terms:'}
                   </div>
-                ) : devices.length > 0 && !row.manual ? (
-                  <div>
-                    <Select
-                      id={'planning-var-device-' + row.id}
-                      value={row.device_ref}
-                      onChange={(e) => updateVariable(row.id, { device_ref: e.target.value })}
+                  <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)' }}>
+                    {(objectivePreset === 'total_cost' ? canvasCostTerms : capexTerms).map((item) => (
+                      <label key={item.term} className="ies-flex" style={{ gap: 6, alignItems: 'center', fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={presetSelectedTerms.includes(item.term)}
+                          onChange={() => togglePresetTerm(item.term)}
+                        />
+                        <span>
+                          {item.deviceName}
+                          {item.portName ? `.${item.portName}` : ''}
+                          {' · '}
+                          {item.category === 'construction'
+                            ? (zh ? '建设费' : 'CAPEX')
+                            : item.category === 'maintenance'
+                              ? (zh ? '维护费' : 'O&M')
+                              : item.category === 'energy_purchase'
+                                ? (zh ? '购能' : 'Purchase')
+                                : item.category === 'energy_sale'
+                                  ? (zh ? '售能(负值抵减)' : 'Sale')
+                                  : (zh ? '最大需量费' : 'Demand')}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {objectivePreset === 'custom' ? (
+                <>
+                  <div className="ies-form-grid--bounded">
+                    <FormField
+                      label={pt('ies.planning.sense')}
+                      htmlFor="planning-sense"
+                      required
+                      semantics={domainSemantics(platformSemantics, 'planning', 'sense')}
+                      activeOption={sense}
                     >
-                      <option value="">{pt('ies.planning.choose')}</option>
-                      {row.device_ref && !devices.some((d) => d.ref === row.device_ref) && (
-                        <option value={row.device_ref}>{zh ? `${row.device_ref}（当前引用）` : `${row.device_ref} (current)`}</option>
-                      )}
-                      {devices.map((d) => (
-                        <option key={d.ref} value={d.ref}>
-                          {d.name === d.ref ? d.name : `${d.name} (${d.ref})`}
-                        </option>
-                      ))}
-                    </Select>
-                    <div className="ies-mt-2">
-                      <button
-                        type="button"
-                        className="ies-link-button"
-                        onClick={() => updateVariable(row.id, { manual: true })}
+                      <Select id="planning-sense" value={sense} onChange={(e) => setSense(e.target.value as Sense)}>
+                        <option value="">{pt('ies.planning.choose')}</option>
+                        <option value="minimize">{pt('ies.planning.minimize')}</option>
+                        <option value="maximize">{pt('ies.planning.maximize')}</option>
+                      </Select>
+                    </FormField>
+                  </div>
+                  <FormField
+                    label={pt('ies.planning.expression')}
+                    htmlFor="planning-expression"
+                    required
+                    hint={pt('ies.planning.expression_hint')}
+                    semantics={domainSemantics(platformSemantics, 'planning', 'objective_expression')}
+                  >
+                    <Textarea
+                      id="planning-expression"
+                      className="ies-code-textarea ies-textarea--compact"
+                      value={expression}
+                      onChange={(e) => setExpression(e.target.value)}
+                      onSelect={(e) => { objRangeRef.current = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                      onClick={(e) => { objRangeRef.current = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                      onKeyUp={(e) => { objRangeRef.current = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                      onBlur={(e) => { objRangeRef.current = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                      rows={2}
+                    />
+                  </FormField>
+                  <ExpressionVariablePicker
+                    scope="objective"
+                    devices={devices}
+                    variables={variables}
+                    currency={currency}
+                    zh={zh}
+                    onInsert={(token) => {
+                      const { next, caret } = insertAtCursor(expression, token, objRangeRef.current)
+                      setExpression(next)
+                      objRangeRef.current = [caret, caret]
+                      requestAnimationFrame(() => {
+                        const el = document.getElementById('planning-expression') as HTMLTextAreaElement | null
+                        if (!el) return
+                        el.focus()
+                        try {
+                          el.setSelectionRange(caret, caret)
+                        } catch {
+                          // ignore unsupported selection
+                        }
+                      })
+                    }}
+                  />
+                </>
+              ) : null}
+            </Card>
+
+            {/* 3.2 待优化设备规模 */}
+            <Card title={zh ? '待优化设备规模' : pt('ies.planning.variables')}>
+              <p className="ies-text-secondary ies-mb-2">
+                {zh
+                  ? '直接选择画布上的新建设备及对应标量规模参数，物理单位将自动带出；无需手动起变量名。'
+                  : 'Select canvas devices and their scalar sizing parameters directly; physical units are filled automatically.'}
+              </p>
+              {devicesError ? <Alert variant="warning">{devicesError}</Alert> : null}
+              {variables.map((row, index) => {
+                const selectedDev = row.device_ref ? deviceByRef.get(row.device_ref) : undefined
+                const propsList = selectedDev ? scalarNumericProperties(selectedDev) : []
+                const occupiedByOthers = new Set(
+                  variables
+                    .filter((v) => v.id !== row.id && v.device_ref === row.device_ref && v.parameter)
+                    .map((v) => v.parameter),
+                )
+                const selectedPropSpec = selectedDev && row.parameter ? selectedDev.properties?.[row.parameter] : undefined
+                const missingDevice = Boolean(row.device_ref && !selectedDev && devices.length > 0)
+                const missingProp = Boolean(selectedDev && row.parameter && !selectedPropSpec)
+                const vr = selectedPropSpec?.valid_range
+                const rangeHint = vr && (vr.minimum !== null || vr.maximum !== null)
+                  ? (zh
+                    ? `参数允许范围：${vr.minimum ?? '—'} ~ ${vr.maximum ?? '—'} ${selectedPropSpec?.unit ?? ''}`
+                    : `Valid range: ${vr.minimum ?? '—'} to ${vr.maximum ?? '—'} ${selectedPropSpec?.unit ?? ''}`)
+                  : undefined
+
+                return (
+                  <div key={row.id} className="ies-item-divider">
+                    <div className="ies-flex ies-flex--between ies-mb-2">
+                      <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                        <strong>{zh ? `待优化规模 #${index + 1}` : `Optimization Scale #${index + 1}`}</strong>
+                        {row.unit ? <Badge size="sm" variant="neutral" label={row.unit} /> : null}
+                        {missingDevice || missingProp ? (
+                          <Badge size="sm" variant="warning" label={zh ? '画布中未找到对应设备/属性' : 'Missing on canvas'} />
+                        ) : null}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="danger-outline"
+                        onClick={() => setVariables((current) => current.filter((x) => x.id !== row.id))}
                       >
-                        {zh ? '手动输入引用' : 'Enter ref manually'}
-                      </button>
+                        {pt('ies.planning.remove')}
+                      </Button>
+                    </div>
+                    <div className="ies-form-grid--compact">
+                      <FormField label={pt('ies.planning.device_ref')} htmlFor={`planning-var-device-${row.id}`} required>
+                        <Select
+                          id={`planning-var-device-${row.id}`}
+                          value={row.device_ref}
+                          onChange={(e) => {
+                            const nextRef = e.target.value
+                            const nextDev = deviceByRef.get(nextRef)
+                            const nextProps = nextDev ? scalarNumericProperties(nextDev) : []
+                            const firstAvailable = nextProps.find(([k]) => !variables.some((v) => v.id !== row.id && v.device_ref === nextRef && v.parameter === k))
+                            updateVariable(row.id, {
+                              device_ref: nextRef,
+                              parameter: firstAvailable ? firstAvailable[0] : '',
+                              unit: firstAvailable ? (firstAvailable[1].unit ?? '') : '',
+                            })
+                          }}
+                        >
+                          <option value="">{pt('ies.planning.choose')}</option>
+                          {missingDevice ? (
+                            <option value={row.device_ref}>
+                              {zh ? `${row.device_ref}（当前引用 · 画布不存在）` : `${row.device_ref} (missing)`}
+                            </option>
+                          ) : null}
+                          {newDevices.length > 0 ? (
+                            <optgroup label={zh ? '新建设备（推荐）' : 'New Devices (Recommended)'}>
+                              {newDevices.map((d) => (
+                                <option key={d.ref} value={d.ref}>
+                                  {d.display_name === d.ref ? d.display_name : `${d.display_name} (${d.ref})`}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null}
+                          {existingDevices.length > 0 ? (
+                            <optgroup label={zh ? '存量设备' : 'Existing Devices'}>
+                              {existingDevices.map((d) => (
+                                <option key={d.ref} value={d.ref}>
+                                  {d.display_name === d.ref ? d.display_name : `${d.display_name} (${d.ref})`}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null}
+                        </Select>
+                      </FormField>
+
+                      <FormField
+                        label={zh ? '待优化规模参数' : 'Sizing Parameter'}
+                        htmlFor={`planning-var-param-${row.id}`}
+                        required
+                        hint={rangeHint}
+                      >
+                        <Select
+                          id={`planning-var-param-${row.id}`}
+                          value={row.parameter}
+                          disabled={!row.device_ref}
+                          onChange={(e) => {
+                            const pKey = e.target.value
+                            const spec = selectedDev?.properties?.[pKey]
+                            updateVariable(row.id, { parameter: pKey, unit: spec?.unit ?? '' })
+                          }}
+                        >
+                          <option value="">{pt('ies.planning.choose')}</option>
+                          {missingProp || (missingDevice && row.parameter) ? (
+                            <option value={row.parameter}>{`${row.parameter} (${zh ? '当前引用' : 'current'})`}</option>
+                          ) : null}
+                          {propsList
+                            .filter(([k]) => k === row.parameter || !occupiedByOthers.has(k))
+                            .map(([k, spec]) => (
+                              <option key={k} value={k}>
+                                {propertyDisplayLabel(k, spec, zh)}
+                              </option>
+                            ))}
+                        </Select>
+                      </FormField>
+
+                      <FormField
+                        label={zh ? '最小装机规模（留空默认 0）' : 'Min Capacity (default 0)'}
+                        htmlFor={`planning-var-lower-${row.id}`}
+                        semantics={domainSemantics(platformSemantics, 'planning', 'lower_bound')}
+                      >
+                        <Input
+                          id={`planning-var-lower-${row.id}`}
+                          value={row.lower_bound}
+                          placeholder="0"
+                          onChange={(e) => updateVariable(row.id, { lower_bound: e.target.value })}
+                        />
+                      </FormField>
+
+                      <FormField
+                        label={zh ? '最大允许规模（无上限可留空）' : 'Max Capacity (optional)'}
+                        htmlFor={`planning-var-upper-${row.id}`}
+                        semantics={domainSemantics(platformSemantics, 'planning', 'upper_bound')}
+                      >
+                        <Input
+                          id={`planning-var-upper-${row.id}`}
+                          value={row.upper_bound}
+                          placeholder={zh ? '无上限可留空' : 'Leave blank if unbounded'}
+                          onChange={(e) => updateVariable(row.id, { upper_bound: e.target.value })}
+                        />
+                      </FormField>
                     </div>
                   </div>
-                ) : (
-                  <div>
-                    <Input
-                      id={'planning-var-device-' + row.id}
-                      value={row.device_ref}
-                      placeholder={zh ? '输入实例引用（如 pv_new）' : 'Enter instance ref (e.g. pv_new)'}
-                      onChange={(e) => updateVariable(row.id, { device_ref: e.target.value })}
-                    />
-                    {devices.length > 0 && (
-                      <div className="ies-mt-2">
-                        <button
-                          type="button"
-                          className="ies-link-button"
-                          onClick={() => updateVariable(row.id, { manual: false })}
-                        >
-                          {zh ? '从设备列表选择' : 'Pick from device list'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </FormField>
-              <FormField label={pt('ies.planning.parameter')} htmlFor={'planning-var-param-' + row.id} required>
-                <Input id={'planning-var-param-' + row.id} value={row.parameter} onChange={(e) => updateVariable(row.id, { parameter: e.target.value })} />
-              </FormField>
-              <FormField
-                label={pt('ies.planning.lower')}
-                htmlFor={'planning-var-lower-' + row.id}
-                semantics={domainSemantics(platformSemantics, 'planning', 'lower_bound')}
-              >
-                <Input id={'planning-var-lower-' + row.id} value={row.lower_bound} onChange={(e) => updateVariable(row.id, { lower_bound: e.target.value })} />
-              </FormField>
-              <FormField
-                label={pt('ies.planning.upper')}
-                htmlFor={'planning-var-upper-' + row.id}
-                semantics={domainSemantics(platformSemantics, 'planning', 'upper_bound')}
-              >
-                <Input id={'planning-var-upper-' + row.id} value={row.upper_bound} onChange={(e) => updateVariable(row.id, { upper_bound: e.target.value })} />
-              </FormField>
-              <FormField label={pt('ies.planning.unit')} htmlFor={'planning-var-unit-' + row.id}>
-                <Input id={'planning-var-unit-' + row.id} value={row.unit} onChange={(e) => updateVariable(row.id, { unit: e.target.value })} />
-              </FormField>
-            </div>
-          </div>
-        ))}
-        <div className="ies-mt-3">
-          <Button variant="secondary" onClick={() => setVariables((current) => [...current, {
-            id: newId(), name: '', device_ref: '', parameter: '', lower_bound: '', upper_bound: '', unit: '',
-          }])}>{pt('ies.planning.add_variable')}</Button>
-        </div>
-      </Card>
+                )
+              })}
+              <div className="ies-mt-3">
+                <Button variant="secondary" onClick={addVariableRow}>
+                  {pt('ies.planning.add_variable')}
+                </Button>
+              </div>
+            </Card>
 
-      <Card title={pt('ies.planning.constraints')}>
-        <p className="ies-text-secondary ies-mb-2">{pt('ies.planning.constraints_help')}</p>
-        {constraints.length === 0 ? (
-          <p className="ies-text-note" style={{ margin: 0 }}>
-            {zh ? '当前尚未添加命名规划约束，可按需点击下方按钮新增。' : 'No named planning constraints yet. Click below to add one if needed.'}
-          </p>
-        ) : null}
-        {constraints.map((row, index) => (
-          <div key={row.id} className="ies-item-divider">
-            <div className="ies-flex ies-flex--between ies-mb-2">
-              <strong>{pt('ies.planning.constraint_number', { number: index + 1 })}</strong>
-              <Button size="sm" variant="danger-outline" onClick={() => setConstraints((current) => current.filter((x) => x.id !== row.id))}>
-                {pt('ies.planning.remove')}
-              </Button>
-            </div>
-            <div className="ies-form-grid--compact">
-              <FormField label={pt('ies.planning.name')} htmlFor={'planning-con-name-' + row.id} required>
-                <Input id={'planning-con-name-' + row.id} value={row.name} onChange={(e) => updateConstraint(row.id, { name: e.target.value })} />
-              </FormField>
-              <FormField
-                label={pt('ies.planning.constraint_type')}
-                htmlFor={'planning-con-type-' + row.id}
-                required
-                semantics={domainSemantics(platformSemantics, 'planning', 'constraint_type')}
-                activeOption={row.type}
-              >
-                <Select id={'planning-con-type-' + row.id} value={row.type} onChange={(e) => updateConstraint(row.id, { type: e.target.value })}>
-                  <option value="">{pt('ies.planning.choose')}</option>
-                  {CONSTRAINT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+            {/* 3.3 规划约束 */}
+            <Card title={pt('ies.planning.constraints')}>
+              <p className="ies-text-secondary ies-mb-2">
+                {zh
+                  ? '系统母线能量平衡、设备出力物理边界与财税折旧规则已自动生效；仅在存在额外投资预算、购能限额或装机配比红线时按需添加。'
+                  : 'Energy balance, device physical limits, and tax/depreciation rules apply automatically; add constraints only for extra budget, purchase, or sizing limits.'}
+              </p>
+
+              {constraints.map((row) => {
+                const seq = constraintSeqMap.get(row.id) ?? 1
+                const title = `${constraintUiLabel(row.uiKind, zh)} #${seq}`
+                const isCustom = row.uiKind.startsWith('custom_')
+
+                return (
+                  <div key={row.id} className="ies-item-divider">
+                    <div className="ies-flex ies-flex--between ies-mb-2">
+                      <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                        <strong>{title}</strong>
+                        <label className="ies-flex" style={{ gap: 4, alignItems: 'center', fontSize: 13 }}>
+                          <input
+                            type="checkbox"
+                            checked={row.enabled}
+                            onChange={(e) => updateConstraint(row.id, { enabled: e.target.checked })}
+                          />
+                          <span>{row.enabled ? pt('ies.planning.enabled') : pt('ies.planning.disabled')}</span>
+                        </label>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="danger-outline"
+                        onClick={() => setConstraints((current) => current.filter((x) => x.id !== row.id))}
+                      >
+                        {pt('ies.planning.remove')}
+                      </Button>
+                    </div>
+
+                    {row.uiKind === 'capex_limit' || row.uiKind === 'purchase_limit' ? (
+                      <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)' }}>
+                          {(row.uiKind === 'capex_limit' ? capexTerms : purchaseTerms).map((item) => {
+                            const checked = (row.selectedTerms ?? []).includes(item.term)
+                            return (
+                              <label key={item.term} className="ies-flex" style={{ gap: 6, alignItems: 'center', fontSize: 13 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const prev = row.selectedTerms ?? []
+                                    const next = checked ? prev.filter((t) => t !== item.term) : [...prev, item.term]
+                                    updateConstraint(row.id, { selectedTerms: next })
+                                  }}
+                                />
+                                <span>{item.portName ? `${item.deviceName}.${item.portName}` : item.deviceName}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                        <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                          <span>≤</span>
+                          <Input
+                            aria-label={zh ? '上限金额' : 'Limit amount'}
+                            value={row.amount ?? ''}
+                            placeholder={zh ? '输入上限金额' : 'Enter limit'}
+                            style={{ width: 160 }}
+                            onChange={(e) => updateConstraint(row.id, { amount: e.target.value })}
+                          />
+                          <Badge size="sm" variant="neutral" label={currency} />
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {row.uiKind === 'scale_sum' ? (
+                      <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)' }}>
+                          {variables.map((v, vIdx) => {
+                            const selected = row.selectedTerms ?? []
+                            const checked = selected.includes(v.name)
+                            const firstVar = selected.length > 0 ? variables.find((x) => x.name === selected[0]) : undefined
+                            const incompatible = Boolean(
+                              !checked
+                              && firstVar
+                              && roughUnitDimension(firstVar.unit) !== roughUnitDimension(v.unit),
+                            )
+                            return (
+                              <label key={v.name} className="ies-flex" style={{ gap: 6, alignItems: 'center', fontSize: 13, opacity: incompatible ? 0.5 : 1 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={incompatible}
+                                  onChange={() => {
+                                    const next = checked ? selected.filter((t) => t !== v.name) : [...selected, v.name]
+                                    updateConstraint(row.id, { selectedTerms: next })
+                                  }}
+                                />
+                                <span>{`${zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`} (${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''})`}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                        <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                          <Select
+                            aria-label={zh ? '比较符号' : 'Operator'}
+                            value={row.op ?? '<='}
+                            onChange={(e) => updateConstraint(row.id, { op: e.target.value as '<=' | '>=' })}
+                          >
+                            <option value="<=">≤</option>
+                            <option value=">=">≥</option>
+                          </Select>
+                          <Input
+                            aria-label={zh ? '限额数值' : 'Limit value'}
+                            value={row.amount ?? ''}
+                            placeholder={zh ? '输入限额数值' : 'Enter limit'}
+                            style={{ width: 160 }}
+                            onChange={(e) => updateConstraint(row.id, { amount: e.target.value })}
+                          />
+                          {(() => {
+                            const firstVar = variables.find((v) => v.name === (row.selectedTerms ?? [])[0])
+                            return firstVar?.unit && firstVar.unit !== '1' ? (
+                              <Badge size="sm" variant="neutral" label={firstVar.unit} />
+                            ) : null
+                          })()}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {row.uiKind === 'scale_ratio' ? (
+                      <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                        <Select
+                          aria-label={zh ? '规模 A' : 'Scale A'}
+                          value={row.varA ?? ''}
+                          onChange={(e) => {
+                            const nextA = e.target.value
+                            const varAObj = variables.find((x) => x.name === nextA)
+                            const varBObj = variables.find((x) => x.name === row.varB)
+                            const keepB = !varAObj || !varBObj
+                              || roughUnitDimension(varAObj.unit) === roughUnitDimension(varBObj.unit)
+                              || (roughUnitDimension(varAObj.unit) === 'energy' && roughUnitDimension(varBObj.unit) === 'power')
+                            updateConstraint(row.id, keepB ? { varA: nextA } : { varA: nextA, varB: '' })
+                          }}
+                        >
+                          <option value="">{zh ? '选择规模 A' : 'Select Scale A'}</option>
+                          {variables.map((v, vIdx) => (
+                            <option key={v.name} value={v.name}>
+                              {`${zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`} (${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''})`}
+                            </option>
+                          ))}
+                        </Select>
+                        <Select
+                          aria-label={zh ? '比较符号' : 'Operator'}
+                          value={row.op ?? '>='}
+                          onChange={(e) => updateConstraint(row.id, { op: e.target.value as '<=' | '>=' | '==' })}
+                        >
+                          <option value=">=">≥</option>
+                          <option value="<=">≤</option>
+                          <option value="==">=</option>
+                        </Select>
+                        <Input
+                          aria-label={zh ? '配比系数' : 'Ratio factor'}
+                          value={row.factor ?? ''}
+                          placeholder="2"
+                          style={{ width: 90 }}
+                          onChange={(e) => updateConstraint(row.id, { factor: e.target.value })}
+                        />
+                        <span>×</span>
+                        <Select
+                          aria-label={zh ? '规模 B' : 'Scale B'}
+                          value={row.varB ?? ''}
+                          onChange={(e) => updateConstraint(row.id, { varB: e.target.value })}
+                        >
+                          <option value="">{zh ? '选择规模 B' : 'Select Scale B'}</option>
+                          {variables.map((v, vIdx) => {
+                            const varAObj = variables.find((x) => x.name === row.varA)
+                            const dimA = varAObj ? roughUnitDimension(varAObj.unit) : ''
+                            const dimB = roughUnitDimension(v.unit)
+                            const compatible = !varAObj || dimA === dimB || (dimA === 'energy' && dimB === 'power')
+                            return (
+                              <option key={v.name} value={v.name} disabled={!compatible}>
+                                {`${zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`} (${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''})`}
+                              </option>
+                            )
+                          })}
+                        </Select>
+                      </div>
+                    ) : null}
+
+                    {row.uiKind === 'port_limit' ? (
+                      <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                        <Select
+                          aria-label={zh ? '选择设备' : 'Select device'}
+                          value={row.deviceRef ?? ''}
+                          onChange={(e) => updateConstraint(row.id, { deviceRef: e.target.value, portName: '' })}
+                        >
+                          <option value="">{zh ? '选择设备' : 'Select device'}</option>
+                          {devices.filter((d) => connectableFlowPorts(d).length > 0).map((d) => (
+                            <option key={d.ref} value={d.ref}>{d.display_name}</option>
+                          ))}
+                        </Select>
+                        <Select
+                          aria-label={zh ? '选择端口' : 'Select port'}
+                          value={row.portName ?? ''}
+                          disabled={!row.deviceRef}
+                          onChange={(e) => updateConstraint(row.id, { portName: e.target.value })}
+                        >
+                          <option value="">{zh ? '选择端口' : 'Select port'}</option>
+                          {(row.deviceRef && deviceByRef.get(row.deviceRef)
+                            ? connectableFlowPorts(deviceByRef.get(row.deviceRef)!)
+                            : []
+                          ).map(([pName, spec]) => (
+                            <option key={pName} value={pName}>
+                              {`${pName}${spec.unit ? ` (${spec.unit})` : ''}`}
+                            </option>
+                          ))}
+                        </Select>
+                        <Select
+                          aria-label={zh ? '比较符号' : 'Operator'}
+                          value={row.op ?? '<='}
+                          onChange={(e) => updateConstraint(row.id, { op: e.target.value as '<=' | '>=' })}
+                        >
+                          <option value="<=">≤</option>
+                          <option value=">=">≥</option>
+                        </Select>
+                        <Input
+                          aria-label={zh ? '限值' : 'Limit value'}
+                          value={row.amount ?? ''}
+                          placeholder={zh ? '输入实时限值' : 'Enter limit'}
+                          style={{ width: 140 }}
+                          onChange={(e) => updateConstraint(row.id, { amount: e.target.value })}
+                        />
+                        {(() => {
+                          const pUnit = row.deviceRef && row.portName
+                            ? deviceByRef.get(row.deviceRef)?.interfaces?.[row.portName]?.unit
+                            : undefined
+                          return pUnit && pUnit !== '1' ? <Badge size="sm" variant="neutral" label={pUnit} /> : null
+                        })()}
+                      </div>
+                    ) : null}
+
+                    {isCustom ? (
+                      <>
+                        <FormField label={pt('ies.planning.expression')} htmlFor={`planning-con-expression-${row.id}`} required>
+                          <Textarea
+                            id={`planning-con-expression-${row.id}`}
+                            className="ies-code-textarea"
+                            value={row.expression}
+                            onChange={(e) => updateConstraint(row.id, { expression: e.target.value })}
+                            onSelect={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            onClick={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            onKeyUp={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            onBlur={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            rows={2}
+                          />
+                        </FormField>
+                        <ExpressionVariablePicker
+                          scope={
+                            row.uiKind === 'custom_step'
+                              ? 'step_relation'
+                              : row.uiKind === 'custom_amount'
+                                ? 'amount_relation'
+                                : 'scalar_constraint'
+                          }
+                          devices={devices}
+                          variables={variables}
+                          currency={currency}
+                          zh={zh}
+                          existingReferences={row.references as Record<string, unknown> | undefined}
+                          onInsert={(token, addedRef) => {
+                            const { next, caret } = insertAtCursor(
+                              row.expression,
+                              token,
+                              conRangesRef.current[row.id] ?? null,
+                            )
+                            conRangesRef.current[row.id] = [caret, caret]
+                            const nextRefs = addedRef
+                              ? { ...(row.references ?? {}), [addedRef.alias]: { instance: addedRef.instance, interface: addedRef.iface } }
+                              : row.references
+                            updateConstraint(row.id, { expression: next, references: nextRefs })
+                            requestAnimationFrame(() => {
+                              const el = document.getElementById(`planning-con-expression-${row.id}`) as HTMLTextAreaElement | null
+                              if (!el) return
+                              el.focus()
+                              try {
+                                el.setSelectionRange(caret, caret)
+                              } catch {
+                                // ignore unsupported selection
+                              }
+                            })
+                          }}
+                        />
+                        {row.uiKind === 'custom_amount' ? (
+                          <p className="ies-text-note">{pt('ies.planning.amount_references_hint')}</p>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                )
+              })}
+
+              <div className="ies-flex ies-flex--wrap ies-mt-3" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                <Select
+                  aria-label={zh ? '选择常用工程约束类型' : 'Common constraint type'}
+                  value={addCommonKind}
+                  onChange={(e) => setAddCommonKind(e.target.value as ConstraintUiKind)}
+                >
+                  <option value="capex_limit">{constraintUiLabel('capex_limit', zh)}</option>
+                  <option value="purchase_limit">{constraintUiLabel('purchase_limit', zh)}</option>
+                  <option value="scale_sum">{constraintUiLabel('scale_sum', zh)}</option>
+                  <option value="scale_ratio">{constraintUiLabel('scale_ratio', zh)}</option>
+                  <option value="port_limit">{constraintUiLabel('port_limit', zh)}</option>
                 </Select>
-              </FormField>
-              <FormField label={pt('ies.planning.constraint_enabled')} htmlFor={'planning-con-enabled-' + row.id}>
-                <Select id={'planning-con-enabled-' + row.id} value={row.enabled ? 'true' : 'false'} onChange={(e) => updateConstraint(row.id, { enabled: e.target.value === 'true' })}>
-                  <option value="true">{pt('ies.planning.enabled')}</option>
-                  <option value="false">{pt('ies.planning.disabled')}</option>
+                <Button variant="secondary" onClick={() => addConstraintRow(addCommonKind)}>
+                  {zh ? '+ 添加常用工程约束' : '+ Add Engineering Constraint'}
+                </Button>
+
+                <Select
+                  aria-label={zh ? '选择高级自定义约束作用域' : 'Advanced constraint scope'}
+                  value={addCustomKind}
+                  onChange={(e) => setAddCustomKind(e.target.value as ConstraintUiKind)}
+                  style={{ marginLeft: 'var(--ies-space-2)' }}
+                >
+                  <option value="custom_scalar">{constraintUiLabel('custom_scalar', zh)}</option>
+                  <option value="custom_step">{constraintUiLabel('custom_step', zh)}</option>
+                  <option value="custom_amount">{constraintUiLabel('custom_amount', zh)}</option>
                 </Select>
-              </FormField>
-            </div>
-            <FormField label={pt('ies.planning.expression')} htmlFor={'planning-con-expression-' + row.id} required>
-              <Textarea id={'planning-con-expression-' + row.id} className="ies-code-textarea" value={row.expression}
-                onChange={(e) => updateConstraint(row.id, { expression: e.target.value })} rows={2} />
-            </FormField>
-            {row.type === 'step_relation' && (
-              <p className="ies-text-note">{pt('ies.planning.step_references_hint')}</p>
-            )}
-            {row.type === 'amount_relation' && (
-              <p className="ies-text-note">{pt('ies.planning.amount_references_hint')}</p>
-            )}
-          </div>
-        ))}
-        <div className="ies-mt-3">
-          <Button variant="secondary" onClick={() => setConstraints((current) => [...current, {
-            id: newId(), name: '', type: '', expression: '', enabled: true,
-          }])}>{pt('ies.planning.add_constraint')}</Button>
-        </div>
-      </Card>
-      </>)}
+                <Button variant="secondary" onClick={() => addConstraintRow(addCustomKind)}>
+                  {zh ? '+ 添加高级自定义约束' : '+ Add Custom Constraint'}
+                </Button>
+              </div>
+            </Card>
+          </>
+        )}
       </fieldset>
       <SystemEquationsEditor key={projectId} projectId={projectId} />
     </div>

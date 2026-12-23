@@ -83,7 +83,13 @@ async function submitEvaluationViaUI(page: Page, minimal = false): Promise<void>
   await page.locator('#task-construction-period').fill(minimal ? '0' : '1')
   await expect(page.locator('#task-operation-years')).toHaveValue(minimal ? '1' : '2')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill(minimal ? '[{"t": 0, "ratio": 1}]' : '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+  if (minimal) {
+    await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+    await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
+  } else {
+    await page.locator('#task-construction-payment-0').fill('0.6')
+    await page.locator('#task-construction-payment-1').fill('0.4')
+  }
   // 数据集版本清单由草稿设备实例引用自动推导;
   // 对话框不再做数据集选择。
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
@@ -223,7 +229,8 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expectField(page, '#task-construction-period', '1')
     await expectField(page, '#task-operation-years', '2')
     await expectField(page, '#task-discount-rate', '0.08')
-    await expectField(page, '#task-construction-payments', '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await expectField(page, '#task-construction-payment-0', '0.6')
+    await expectField(page, '#task-construction-payment-1', '0.4')
     // 对话框不再做数据集选择（清单权威是数据页草稿绑定；旧勾选已删除）。
     await expect(page.getByRole('checkbox', { name: 'e2e-sample' })).toHaveCount(0)
     // 编辑折现率后取消：水合/编辑均不建任务，工作区编辑不碰快照。
@@ -377,7 +384,8 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await page.locator('#task-construction-period').fill('1')
     await expect(page.locator('#task-operation-years')).toHaveValue('2')
     await page.locator('#task-discount-rate').fill('0.08')
-    await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await page.locator('#task-construction-payment-0').fill('0.6')
+    await page.locator('#task-construction-payment-1').fill('0.4')
     // 等防抖（700ms）触发、在途 PUT 被路由延迟卡住时再点提交。
     await page.waitForTimeout(1000)
     const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()

@@ -7,6 +7,7 @@
 import { test, expect } from '@playwright/test'
 import type { Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
+import { scaffoldProject } from './financial-scaffold'
 import { buildMinimalModel } from './setup/devices'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { OFFICIAL_GENERATOR, seedAssembly } from './setup/assembly'
@@ -118,7 +119,9 @@ test.describe('空值门禁(非画布 GUI)', () => {
     // 评价非法提示出现, 对话框保持打开, 未产生任务
     await expect(dialog.getByRole('alert').filter({ hasText: /0\.\.1/ }).last()).toBeVisible({ timeout: 10_000 })
     await expect(dialog).toBeVisible()
-    for (const label of [/建设期\(/, /折现率/, /建设付款比例/]) {
+    await expect(dialog.locator('#task-construction-payments')).toContainText(/先填写合法的建设期|valid construction period/)
+    await expect(dialog.locator('[id^="task-construction-payment-"]')).toHaveCount(0)
+    for (const label of [/建设期\(/, /折现率/]) {
       const field = dialog.getByLabel(label)
       await expect(field).toHaveValue('')
       await expect(field).toHaveAttribute('aria-invalid', 'true')
@@ -138,8 +141,9 @@ test.describe('空值门禁(非画布 GUI)', () => {
     // evaluation 字段(不在 config 内), 评价年限 E=K+N 随提交明确发送,
     // 幂等键落在后端格式集内; 再断言任务创建成功并出现在列表(造数已备齐冻结引用)。
     await dialog.locator('#task-discount-rate').fill('0.08')
-    await dialog.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 1}]')
-    // Invalid scalar and JSON edits identify the field without making a task request.
+    await expect(dialog.locator('#task-construction-payment-0')).toHaveValue('1')
+    await expect(dialog.locator('#task-construction-payment-0')).not.toBeEditable()
+    // Invalid scalar and payment edits identify the field without making a task request.
     const rateField = dialog.getByLabel(/折现率/)
     await rateField.fill('1.5')
     await expect(dialog.getByText(/E=K\+N.*[:：]\s*1$/)).toBeVisible()
@@ -149,30 +153,41 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await expect(rateField).toHaveValue('1.5')
     expect(taskPosts).toHaveLength(0)
     await rateField.fill('0.08')
-    const paymentField = dialog.getByLabel(/建设付款比例/)
-    await paymentField.fill('not json')
+    await dialog.locator('#task-construction-period').fill('1')
+    const paymentField = dialog.locator('#task-construction-payment-0')
+    await paymentField.fill('not decimal')
     await dialog.getByRole('button', { name: /^提交任务$/ }).click()
-    await expect(paymentField).toHaveAttribute('aria-invalid', 'true')
-    await expect(paymentField).toHaveAccessibleDescription(/JSON/)
-    await expect(paymentField).toHaveValue('not json')
+    await expect.soft(paymentField).toHaveAttribute('aria-invalid', 'true', { timeout: 2000 })
+    await expect.soft(paymentField).toHaveAccessibleDescription(/小数|比例|decimal|ratio/i, { timeout: 2000 })
+    await expect(paymentField).toHaveValue('not decimal')
     expect(taskPosts).toHaveLength(0)
-    // A real server rejection retains both its field location and the entered values.
-    await paymentField.fill('[{"t": 1, "ratio": 1}]') // K=0, so t=1 is invalid
+    await paymentField.fill('0.6')
+    await dialog.locator('#task-construction-payment-1').fill('0.4')
+    await expect(dialog.getByText(/精确合计：1 \/ 1/)).toBeVisible()
+    await dialog.locator('#task-construction-period').fill('0')
+    await expect(paymentField).not.toBeEditable()
+    await expect(paymentField).toHaveValue('1')
+    // K=0 locks t=0. Exercise real server field feedback by sending the former
+    // out-of-range t at the transport boundary only. No mocked response.
+    await page.route(`**/api/projects/${projectId}/tasks`, async route => {
+      const body = route.request().postDataJSON()
+      expect(body.evaluation.construction_payments).toEqual([{ t: 0, ratio: 1 }])
+      body.evaluation.construction_payments[0].t = 1
+      await route.continue({ postData: JSON.stringify(body) })
+    }, { times: 1 })
     const rejected = page.waitForResponse(r => r.request().method() === 'POST' &&
       new URL(r.url()).pathname === `/api/projects/${projectId}/tasks`)
     await dialog.getByRole('button', { name: /^提交任务$/ }).click()
     expect((await rejected).status()).toBe(400)
-    await expect(paymentField).toBeFocused()
-    await expect(paymentField).toHaveAttribute('aria-invalid', 'true')
-    await expect(paymentField).toHaveAccessibleDescription(/construction_payments\[0\]\.t/)
-    await expect(paymentField).toHaveAccessibleDescription(/K=0.*t=0/)
-    await expect(paymentField).toHaveValue('[{"t": 1, "ratio": 1}]')
+    await expect.soft(paymentField).toBeFocused({ timeout: 2000 })
+    await expect.soft(paymentField).toHaveAttribute('aria-invalid', 'true', { timeout: 2000 })
+    await expect.soft(paymentField).toHaveAccessibleDescription(/construction_payments\[0\]\.t/, { timeout: 2000 })
+    await expect.soft(paymentField).toHaveAccessibleDescription(/K=0.*t=0/, { timeout: 2000 })
+    await expect(paymentField).toHaveValue('1')
     await expect(dialog.getByLabel(/运营年限/)).toHaveValue('1')
     await expect(dialog.getByText('ies.diag.param.invalid', { exact: true })).toHaveCount(0)
-    // Copying the UI example is valid JSON and does not create an implicit default.
-    const example = await paymentField.getAttribute('placeholder')
-    expect(JSON.parse(example!)).toEqual([{ t: 0, ratio: 1 }])
-    await paymentField.fill(example!)
+    await dialog.locator('#task-construction-period').fill('1')
+    await dialog.locator('#task-construction-period').fill('0')
     await expect(paymentField).not.toHaveAttribute('aria-invalid', 'true')
     const [submitResponse] = await Promise.all([
       page.waitForResponse(
@@ -203,7 +218,8 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog2.locator('#task-construction-period').fill('1')
     await expect(dialog2.locator('#task-operation-years')).toHaveValue('1')
     await dialog2.locator('#task-discount-rate').fill('0.08')
-    await dialog2.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await dialog2.locator('#task-construction-payment-0').fill('0.6')
+    await dialog2.locator('#task-construction-payment-1').fill('0.4')
     const [submitResponse2] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
@@ -229,7 +245,8 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog3.locator('#task-construction-period').fill('+1')
     await expect(dialog3.locator('#task-operation-years')).toHaveValue('1')
     await dialog3.locator('#task-discount-rate').fill('0.08000000000000000000000001')
-    await dialog3.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await dialog3.locator('#task-construction-payment-0').fill('0.6')
+    await dialog3.locator('#task-construction-payment-1').fill('0.4')
     await expect(dialog3.getByText(/评价年限 E=K\+N.*：2/)).toBeVisible({ timeout: 10_000 })
     const [submitResponse3] = await Promise.all([
       page.waitForResponse(
@@ -255,7 +272,8 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog4.locator('#task-construction-period').fill('1')
     await expect(dialog4.locator('#task-operation-years')).toHaveValue('1')
     await dialog4.locator('#task-discount-rate').fill('0.08')
-    await dialog4.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await dialog4.locator('#task-construction-payment-0').fill('0.6')
+    await dialog4.locator('#task-construction-payment-1').fill('0.4')
     const [submitResponse4] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
@@ -273,7 +291,8 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await dialog5.locator('#task-construction-period').fill('1')
     await expect(dialog5.locator('#task-operation-years')).toHaveValue('1')
     await dialog5.locator('#task-discount-rate').fill('0.09')
-    await dialog5.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await dialog5.locator('#task-construction-payment-0').fill('0.6')
+    await dialog5.locator('#task-construction-payment-1').fill('0.4')
     const [submitResponse5] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().includes(`/api/projects/${projectId}/tasks`) && res.request().method() === 'POST',
@@ -294,3 +313,79 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await context.close()
   })
 })
+
+test('未完成的分年付款在延长建设期和重载草稿后保留输入原文', async ({ page, request }) => {
+  const user = uniqueName('es-pay-draft')
+  const password = strongPassword('Init')
+  await createEngineer(request, user, password)
+  const token = await loginToken(request, user, password)
+  const pid = await scaffoldProject(requestJson, request, token, uniqueName('pay-draft'), uniqueName('pay-fin'))
+  const session = await createSession(page, user, password)
+  await page.goto(`/projects/${pid}/tasks`)
+  const open = page.getByRole('button', { name: /提交任务|Submit task/ }).first()
+  await open.click()
+  const dialog = page.getByRole('dialog')
+  const period = dialog.locator('#task-construction-period')
+  const row = (t: number) => dialog.locator(`#task-construction-payment-${t}`)
+  await period.fill('2')
+  await row(0).fill('0.10')
+  await row(1).fill('0.20')
+  await period.fill('3')
+  await expect(row(3)).toBeVisible()
+  expect.soft([await row(0).inputValue(), await row(1).inputValue()]).toEqual(['0.10', '0.20'])
+
+  // 独立验证保存路径，即使上一步丢失输入，也用相同原文重新填入。
+  await row(0).fill('0.10')
+  await row(1).fill('0.20')
+  const saved = page.waitForResponse(r => r.request().postData()?.includes('task.set_working_inputs') ?? false)
+  await page.keyboard.press('Escape')
+  expect((await saved).ok()).toBe(true)
+  await page.reload()
+  await open.click()
+  await expect(period).toHaveValue('3')
+  await expect(row(3)).toBeVisible()
+  expect([await row(0).inputValue(), await row(1).inputValue()]).toEqual(['0.10', '0.20'])
+  session.assertNoErrors()
+})
+
+for (const scenario of ['缩短建设期', '小数合计超出 1'] as const) {
+  test(`${scenario} 时按当前可见付款行精确阻止提交`, async ({ page, request }) => {
+    const user = uniqueName('es-payments')
+    const password = strongPassword('Init')
+    await createEngineer(request, user, password)
+    const token = await loginToken(request, user, password)
+    const pid = await scaffoldProject(requestJson, request, token, uniqueName('payments'), uniqueName('pay-fin'))
+    const session = await createSession(page, user, password)
+    await page.goto(`/projects/${pid}/tasks`)
+    await page.getByRole('button', { name: /提交任务|Submit task/ }).first().click()
+    const dialog = page.getByRole('dialog')
+    const period = dialog.locator('#task-construction-period')
+    await dialog.locator('#task-type').selectOption('optimization')
+    await dialog.locator('#task-discount-rate').fill('0.08')
+    await period.fill('2')
+    const row = (t: number) => dialog.locator(`#task-construction-payment-${t}`)
+    await row(0).fill('0.1')
+    await row(1).fill('0.2')
+    await row(2).fill('0.7')
+    await expect(dialog.getByText('精确合计：1 / 1', { exact: true })).toBeVisible()
+    if (scenario === '缩短建设期') {
+      await period.fill('1')
+      await expect(row(2)).toHaveCount(0)
+      await expect(dialog.getByText('精确合计：0.3 / 1')).toBeVisible()
+    } else {
+      await row(2).fill('0.70000000000000001')
+      await expect(dialog.getByText('精确合计：1.00000000000000001 / 1')).toBeVisible()
+    }
+    const posted: unknown[] = []
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith(`/projects/${pid}/tasks`)) {
+        posted.push(req.postDataJSON().evaluation)
+      }
+    })
+    await dialog.getByRole('button', { name: /提交任务|Submit task/ }).click()
+    await expect.poll(async () => posted.length > 0 || await dialog.getByRole('alert').count() > 0).toBe(true)
+    expect(posted).toEqual([])
+    await expect(dialog).toBeVisible()
+    session.assertNoErrors()
+  })
+}

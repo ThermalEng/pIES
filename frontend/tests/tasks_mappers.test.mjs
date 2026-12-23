@@ -298,6 +298,21 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   }
 }
 
+{
+  const precise = tk.sumDecimalStringsExact(['0.1', '0.2', '0.700', '', '0'])
+  check('分年付款按十进制精确对齐', precise.valid && precise.equalsOne && precise.totalDisplay === '1')
+  const over = tk.sumDecimalStringsExact(['0.1', '0.2', '0.70000000000000001'])
+  check('不将超过 1 的小数舍入为 1', !over.equalsOne && over.totalDisplay === '1.00000000000000001')
+  check('拒绝负数', !tk.sumDecimalStringsExact(['-1', '2']).valid)
+  const saved = tk.serializeConstructionPaymentDrafts({ 0: '0.2', 1: '0', 2: '', 3: '0.80' }, 3)
+  check('付款清单只交付非零数字项', saved.equalsOne &&
+    saved.json === JSON.stringify([{ t: 0, ratio: 0.2 }, { t: 3, ratio: 0.8 }]))
+  check('K=0 锁定唯一付款项', tk.serializeConstructionPaymentDrafts({}, 0).json === '[{"t":0,"ratio":1}]')
+  const form = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08',
+    constructionPayments: saved.json }
+  check('K 缩短后不可提交已隐藏的超期付款项', tk.parseEvaluation(form) === null)
+}
+
 if (failures > 0) {
   console.error(`FAILURES: ${failures}`)
   process.exit(1)

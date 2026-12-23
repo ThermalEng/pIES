@@ -13,16 +13,17 @@ import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { Browser, Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
+import { scaffoldProject } from './financial-scaffold'
 import { buildMinimalModel } from './setup/devices'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 
-const PRICE_CSV = [
+const priceCsv = (points: number) => [
   '# schema: ies.price-series',
   '# schema_version: 1.0.0',
   '# resolution: 1h',
   '# unit: CNY/kWh',
   'step,price',
-  ...Array.from({ length: 24 }, (_, i) => `${i},${i % 2 === 0 ? 0.7 : 0.35}`),
+  ...Array.from({ length: points }, (_, i) => `${i},${i % 2 === 0 ? 0.7 : 0.35}`),
 ].join('\n') + '\n'
 
 function appUrl(): string {
@@ -77,13 +78,13 @@ async function gotoDataPage(page: Page, username: string, password: string, proj
 }
 
 /** 上传价格文件并返回结果面板中的 oid（上传对话框保持打开）。 */
-async function uploadPriceAndReadOid(page: Page, datasetName: string): Promise<string> {
+async function uploadPriceAndReadOid(page: Page, datasetName: string, points = 24): Promise<string> {
   await page.getByRole('button', { name: /上传数据|Upload/ }).first().click()
   await page.locator('#dset-name').fill(datasetName)
   await page.locator('#dset-file').setInputFiles({
     name: 'tou.price.csv',
     mimeType: 'text/csv',
-    buffer: Buffer.from(PRICE_CSV),
+    buffer: Buffer.from(priceCsv(points)),
   })
   await expect(page.locator('#dset-res-ro')).toBeVisible()
   await expect(page.locator('#dset-offset')).toHaveCount(0)
@@ -156,4 +157,29 @@ test.describe('价格序列上传：对象 ID 可取且版本详情持久可查'
     session.assertNoErrors()
     await context.close()
   })
+})
+
+test('手工上传两年逐时价格后，设备绑定按项目总步数选用全周期模式', async ({ page, request }) => {
+  const username = uniqueName('es-full-price')
+  const password = strongPassword('Init')
+  await createEngineer(request, username, password)
+  const token = await loginToken(request, username, password)
+  const name = uniqueName('full-price')
+  const pid = await scaffoldProject(requestJson, request, token, name, uniqueName('price-fin'), { operationYears: 2 })
+  const session = await gotoDataPage(page, username, password, name)
+  const oid = await uploadPriceAndReadOid(page, 'price-2025-2026', 17520)
+  await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
+  await page.getByRole('navigation', { name: /工作台|Workspace/ }).getByText('系统建模').click()
+  await page.getByText('grid1', { exact: true }).first().click()
+  await page.locator('#mp-device-sidebar-tab-economics').click()
+  await page.locator('#mp-tariff-kind-electricity_import').selectOption('time_series')
+  await page.getByLabel('electricity_import price dataset').selectOption(oid)
+  await page.locator('#mp-econ-save').click()
+  await expect(page.getByTestId('mp-device-economics').getByText(/经济参数已保存|Economics saved/)).toBeVisible()
+  const project = await requestJson(request, 'GET', `/api/projects/${pid}`, undefined, token)
+  const grid = project.draft.content.model.devices.find((d: { name: string }) => d.name === 'grid1')
+  expect(grid.economics.energy_tariffs.electricity_import.pricing).toMatchObject({
+    kind: 'time_series', mode: 'data_full', ref: oid, series_meta: { point_count: 17520 },
+  })
+  session.assertNoErrors()
 })

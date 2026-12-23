@@ -843,6 +843,36 @@ def test_draft_price_bindings_advance_together():
     assert daily["months"]["12"] == {"ref": unrelated}
 
 
+def test_draft_bindings_sync_source_mode():
+    from iesplan.application.worker.regeneration_cases import _advance_draft_bindings
+
+    old_p, new_p = "d" * 64, "e" * 64
+    predef_binding = {"mode": "data_repeat", "dataset_version_id": 10, "column": "load"}
+    price_series = {"kind": "time_series", "mode": "data_repeat", "ref": old_p}
+    content = {
+        "model": {
+            "devices": [
+                {
+                    "predefined_interfaces": {"load": predef_binding},
+                    "economics": {"energy_tariffs": {"grid_in": {"pricing": price_series}}},
+                }
+            ]
+        }
+    }
+    assert _advance_draft_bindings(
+        content,
+        old_vid_to_ds_id={10: 1},
+        new_version_ids={1: 11},
+        old_price_oid_to_ds_id={old_p: 2},
+        new_price_meta={2: (new_p, 8760, "1h", "CNY/kWh")},
+        new_source_modes={1: "data_full", 2: "data_full"},
+    )
+    assert predef_binding["dataset_version_id"] == 11
+    assert predef_binding["mode"] == "data_full"
+    assert price_series["ref"] == new_p
+    assert price_series["mode"] == "data_full"
+
+
 def test_generator_mcp_flow(client, recipe_pair):
     from test_mcp_s2 import _issue_mcp_token, _mcp_call
 

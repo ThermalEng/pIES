@@ -175,7 +175,8 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
     await expect(page.getByTestId('mp-tariff-electricity_import')).toBeVisible({ timeout: 30_000 })
     await page.locator('#mp-tariff-mcc-toggle-electricity_import').check()
     await page.locator('#mp-tariff-mcc-rate-electricity_import').fill('20')
-    await page.locator('#mp-tariff-mcc-cat-electricity_import').selectOption('op_elec')
+    await expect(page.locator('#mp-tariff-mcc-cat-electricity_import')).toHaveCount(0)
+    await expect(page.getByText(/默认自动继承上方端口财税科目|inherit.*port/i)).toBeVisible()
     await page.locator('#mp-econ-save').click()
     await expect(page.getByText(/经济参数已保存|Economics saved/)).toBeVisible({ timeout: 15_000 })
 
@@ -190,9 +191,9 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
       page, 'GET', `/api/projects/${pid}`,
     )
     const grid = draft.draft.content.model.devices.find((d) => d.name === 'grid1')!
+    expect(grid.economics.energy_tariffs.electricity_import.tax_category).toBe('op_elec')
     expect(grid.economics.energy_tariffs.electricity_import.max_capacity_charge).toEqual({
       rate: { value: '20', unit: 'CNY/kW' },
-      tax_category: 'op_elec',
     })
     await browserJson(page, 'PUT', `/api/projects/${pid}/planning-config`, {
       planning_config: {
@@ -225,7 +226,8 @@ test.describe('D3 (1.8.0) 按月最大容量费 GUI → 任务 → 封存账单�
     await page.locator('#task-construction-period').fill('0')
     await expect(page.locator('#task-operation-years')).toHaveValue('1')
     await page.locator('#task-discount-rate').fill('0.08')
-    await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
+    await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+    await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
     await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()
     await page.locator('.ies-table__row').first().click()
     await expect(page.getByRole('link', { name: /查看结果|View results/i })).toBeVisible({ timeout: 600_000 })

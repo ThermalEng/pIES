@@ -177,7 +177,7 @@ test('F1 (1.8.0) overrides named amount -> amount_relation -> same-solve facts -
   }
   await page.locator('#planning-yaml').fill(JSON.stringify(planning, null, 2))
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
-  await expect(page.locator('[id^="planning-con-type-"]')).toHaveValue('amount_relation')
+  await expect(page.getByText(/高级自定义约束（期间金额） #1|Advanced Custom \(Period Amount\) #1/)).toBeVisible()
   await page.locator('input[id^="planning-var-upper-"]').fill('900')
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
@@ -198,7 +198,8 @@ test('F1 (1.8.0) overrides named amount -> amount_relation -> same-solve facts -
   await page.locator('#task-construction-period').fill('0')
   await expect(page.locator('#task-operation-years')).toHaveValue('1')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
+  await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+  await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
   const submission = page.waitForResponse((response) => response.request().method() === 'POST'
     && response.url().endsWith(`/api/projects/${pid}/tasks`))
   await page.getByRole('button', { name: /提交任务|Submit task/ }).last().click()

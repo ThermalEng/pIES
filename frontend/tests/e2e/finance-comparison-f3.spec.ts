@@ -29,8 +29,14 @@ test('F3 exact sealed baseline -> comparison document -> frozen differences and 
     await page.locator('#task-construction-period').fill('0')
     await expect(page.locator('#task-operation-years')).toHaveValue('1')
     await page.locator('#task-discount-rate').fill('0.08')
-    await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
-    await page.locator('#task-comparison').fill(comparison)
+    await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+    await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
+    if (comparison) {
+      await page.getByRole('button', { name: /编辑对比原始 JSON|edit comparison JSON/i }).click()
+      await page.locator('#task-comparison').fill(comparison)
+    } else {
+      await expect(page.locator('#task-comparison')).toHaveCount(0)
+    }
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/projects/${pid}/tasks`))
     await page.getByRole('button', { name: /提交任务|Submit task/ }).last().click()
     const created = await response
@@ -57,8 +63,11 @@ test('F3 exact sealed baseline -> comparison document -> frozen differences and 
   await page.locator('#task-construction-period').fill('0')
   await expect(page.locator('#task-operation-years')).toHaveValue('1')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
+  await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+  await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
+  await expect(page.locator('#task-comparison')).toHaveCount(0)
   await page.locator('#task-comparison-mode').selectOption('difference')
+  await page.getByRole('button', { name: /编辑对比原始 JSON|edit comparison JSON/i }).click()
   await page.locator('#task-comparison-baseline-task').selectOption(String(baseline.tid))
   await expect(async () => {
     const parsed = JSON.parse(await page.locator('#task-comparison').inputValue())

@@ -222,11 +222,17 @@ test.describe('R5/R6: 计算步序列闭环', () => {
     await expect(page.getByText(`任务 #${taskId} · 证据包 #${pkg1Id}`)).toBeVisible({ timeout: 60_000 })
     await expect(card).toBeVisible({ timeout: 60_000 })
     await expect(card.getByText(/按计算步展示/)).toBeVisible()
+    // ed3dc06f adds project-resolution windows. Check both the default and an explicit new span.
+    const span = card.getByRole('combobox', { name: /窗口时长/ })
+    await expect(span).toHaveValue('7')
     const note = await card.getByText(/个数据点/).first().innerText()
     const noteCount = Number((note.match(/共 (\d+) 个数据点/) ?? [])[1])
-    expect(noteCount).toBe(Math.min(1000, refs[0].rows))
+    expect(noteCount).toBe(Math.min(7 * 24, refs[0].rows))
     expect(note).toContain(`全周期 ${refs[0].rows} 步`)
-    expect(note).not.toContain('168')
+    await span.selectOption('1')
+    await expect(card.getByText(/共 24 个数据点/)).toBeVisible()
+    await span.selectOption('7')
+    await expect(card.getByText(/共 168 个数据点/)).toBeVisible()
     expect(await card.getByText(/小时/).count()).toBe(0)
     expect(await card.getByText('逐时曲线').count()).toBe(0)
     // 横轴为步序号, 无 H 前缀。
@@ -290,7 +296,7 @@ test.describe('R5/R6: 计算步序列闭环', () => {
       expect(backLegends.some((t) => t.includes(label))).toBe(true)
     }
     const backNote = await card.getByText(/个数据点/).first().innerText()
-    expect(backNote).toContain(`共 ${Math.min(1000, refs[0].rows)} 个数据点`)
+    expect(backNote).toContain(`共 ${Math.min(7 * 24, refs[0].rows)} 个数据点`)
     expect(backNote).toContain(`全周期 ${refs[0].rows} 步`)
     expect(await card.getByText(/所选任务无计算步曲线数据/).count()).toBe(0)
 

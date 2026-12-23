@@ -7,9 +7,9 @@
  *   （annual_constant / annual_series / interface_flow）。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Alert, Button, Input, Select, Textarea } from '../../../components/ui'
+import { Alert, Badge, Button, Input, Select, Textarea } from '../../../components/ui'
 import { useI18n } from '../../../i18n'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../../../shared/yamlDoc'
 import type {
@@ -30,6 +30,8 @@ export interface PriceSeriesOption {
   resolution: string
   point_count: number
   unit: string
+  source_mode?: string | null
+  isSeed?: boolean
 }
 
 export interface TaxCategoryOption {
@@ -61,6 +63,8 @@ export interface DeviceEconomicsEditorProps {
   priceSeriesOptions: PriceSeriesOption[]
   priceSeriesState?: 'loading' | 'ready' | 'error'
   onRetryPriceSeries?: () => void
+  /** 项目基线全运营期总步数（用于缺失 source_mode 的手工上传序列判定 data_full / data_repeat）。 */
+  projectHorizonSteps?: number | null
   embeddedInTab?: boolean
   onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
@@ -467,14 +471,24 @@ function makeDefaultTariff(
   }
 }
 
+function allocateUniqueEconId(prefix: string, existingIds: Iterable<string>): string {
+  const taken = new Set<string>()
+  for (const id of existingIds) {
+    if (id) taken.add(id)
+  }
+  let n = 1
+  while (taken.has(`${prefix}${n}`)) n += 1
+  return `${prefix}${n}`
+}
+
 function makeDefaultConstruction(
-  index: number,
+  existingIds: string[],
   currency: string,
   capitalCategories: TaxCategoryOption[],
   propertyNames: string[],
 ): ConstructionItemSpec {
   const base: ConstructionItemSpec = {
-    id: index === 0 ? 'equip' : `cap_${index + 1}`,
+    id: allocateUniqueEconId('capex_', existingIds),
     tax_category: capitalCategories[0]?.id ?? '',
   }
   if (propertyNames.length > 0) {
@@ -490,17 +504,47 @@ function makeDefaultConstruction(
   return base
 }
 
+function maintenanceIdPrefix(kind: MaintenanceItemSpec['kind']): string {
+  if (kind === 'annual_series') return 'maint_series_'
+  if (kind === 'interface_flow') return 'maint_flow_'
+  return 'maint_const_'
+}
+
+function inferPriceSeriesMode(
+  sourceMode: string | null | undefined,
+  pointCount: number | null | undefined,
+  resolution: string | null | undefined,
+  projectHorizonSteps: number | null | undefined,
+  fallbackMode?: string | null,
+): 'data_repeat' | 'data_full' {
+  if (sourceMode === 'data_full' || sourceMode === 'data_repeat') return sourceMode
+  if (projectHorizonSteps && pointCount === projectHorizonSteps) return 'data_full'
+  if (pointCount) {
+    const stepsPerDay = resolution === '15min' ? 96 : resolution === '30min' ? 48 : 24
+    if (pointCount === stepsPerDay || pointCount === 7 * stepsPerDay || pointCount === 365 * stepsPerDay) {
+      return 'data_repeat'
+    }
+  }
+  return fallbackMode === 'data_full' ? 'data_full' : 'data_repeat'
+}
+
 function makeDefaultMaintenance(
-  index: number,
+  existingIds: string[],
   currency: string,
   operatingCategories: TaxCategoryOption[],
 ): MaintenanceItemSpec {
   return {
-    id: index === 0 ? 'fixed_om' : `maint_${index + 1}`,
+    id: allocateUniqueEconId(maintenanceIdPrefix('annual_constant'), existingIds),
     kind: 'annual_constant',
     tax_category: operatingCategories[0]?.id ?? '',
     unit_cost: { value: '0', unit: `${currency}/a` },
   }
+}
+
+function maintenanceKindDisplayLabel(kind: MaintenanceItemSpec['kind'], zh: boolean): string {
+  if (kind === 'annual_constant') return zh ? '年度固定维护' : 'Annual fixed O&M'
+  if (kind === 'annual_series') return zh ? '指定年大修维护' : 'Scheduled overhaul'
+  return zh ? '按流量变动维护' : 'Flow-based O&M'
 }
 
 export function DeviceEconomicsEditor({
@@ -517,6 +561,7 @@ export function DeviceEconomicsEditor({
   priceSeriesOptions,
   priceSeriesState = 'ready',
   onRetryPriceSeries,
+  projectHorizonSteps = null,
   embeddedInTab = false,
   onDirtyChange,
   disabled = false,
@@ -524,6 +569,7 @@ export function DeviceEconomicsEditor({
 }: DeviceEconomicsEditorProps) {
   const { locale } = useI18n()
   const zh = locale === 'zh'
+  const autoCreatedMaintIdsRef = useRef<Set<string>>(new Set())
 
   const initialIncomplete = useMemo(
     () => (economics && !isEmptyEconomics(economics) ? checkFormRepresentableEconomics(deviceKind, economics) : null),
@@ -567,6 +613,7 @@ export function DeviceEconomicsEditor({
     setError(null)
     setSavedMsg(null)
     setNewPortName('')
+    autoCreatedMaintIdsRef.current.clear()
   }, [deviceId, deviceKind])
 
   // 仅随设备切换或服务端已保存 economics 事实变化重新水合，严禁依赖界面语言(zh)，
@@ -663,6 +710,7 @@ export function DeviceEconomicsEditor({
     setSavedMsg(null)
     try {
       await onSave(payload)
+      autoCreatedMaintIdsRef.current.clear()
       setDirty(false)
       setSavedMsg(zh ? '经济参数已保存' : 'Economics saved')
     } catch (err) {
@@ -752,7 +800,13 @@ export function DeviceEconomicsEditor({
     } else if (kind === 'time_series') {
       nextPricing = {
         kind: 'time_series',
-        mode: 'data_repeat',
+        mode: inferPriceSeriesMode(
+          firstPrice?.source_mode,
+          firstPrice?.point_count,
+          firstPrice?.resolution,
+          projectHorizonSteps,
+          tariff.pricing.kind === 'time_series' ? tariff.pricing.mode : null,
+        ),
         ref: firstPrice?.oid ?? '',
         series_meta: defaultMeta,
       }
@@ -1026,21 +1080,6 @@ export function DeviceEconomicsEditor({
 
                   {pricing.kind === 'time_series' ? (
                     <div className="ies-stack" style={{ gap: '6px' }}>
-                      <Select
-                        id={`mp-tariff-ts-mode-${portName}`}
-                        aria-label={`${portName} repeat mode`}
-                        value={pricing.mode}
-                        disabled={disabled || saving}
-                        onChange={(e) =>
-                          setPortTariff(portName, {
-                            ...tariff,
-                            pricing: { ...pricing, mode: e.target.value as 'data_repeat' | 'data_full' },
-                          })
-                        }
-                      >
-                        <option value="data_repeat">data_repeat ({zh ? '单日/单周/365天循环' : '1d/1w/365d repeat'})</option>
-                        <option value="data_full">data_full ({zh ? '全运营期等长' : 'full horizon'})</option>
-                      </Select>
                       {priceSeriesState === 'loading' ? (
                         <p className="mp-sidebar__hint">
                           {zh ? '正在加载项目价格序列…' : 'Loading project price series…'}
@@ -1072,10 +1111,18 @@ export function DeviceEconomicsEditor({
                           }
                           const opt = priceSeriesOptions.find((o) => o.oid === val)
                           if (!opt) return
+                          const derivedMode = inferPriceSeriesMode(
+                            opt.source_mode,
+                            opt.point_count,
+                            opt.resolution,
+                            projectHorizonSteps,
+                            pricing.ref === opt.oid ? pricing.mode : null,
+                          )
                           setPortTariff(portName, {
                             ...tariff,
                             pricing: {
                               ...pricing,
+                              mode: derivedMode,
                               ref: opt.oid,
                               series_meta: {
                                 resolution: opt.resolution,
@@ -1100,6 +1147,25 @@ export function DeviceEconomicsEditor({
                           <option key={o.oid} value={o.oid}>{o.label}</option>
                         ))}
                       </Select>
+                      {pricing.ref ? (() => {
+                        const selectedOpt = priceSeriesOptions.find((o) => o.oid === pricing.ref)
+                        return (
+                          <div className="ies-flex" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                            <Badge
+                              variant="neutral"
+                              size="sm"
+                              label={
+                                pricing.mode === 'data_full'
+                                  ? (zh ? '全周期' : 'Full horizon')
+                                  : (zh ? '周期循环' : 'Cyclic repeat')
+                              }
+                            />
+                            {selectedOpt?.isSeed ? (
+                              <Badge variant="warning" size="sm" label={zh ? '原型示例' : 'Seed'} />
+                            ) : null}
+                          </div>
+                        )
+                      })() : null}
                       {!pricing.ref ? (
                         <p className="mp-sidebar__hint">
                           {zh
@@ -1419,7 +1485,6 @@ export function DeviceEconomicsEditor({
                               ...tariff,
                               max_capacity_charge: {
                                 rate: { value: '30', unit: defaultPowerRateUnit(currency, portInfo?.unit ?? null) },
-                                tax_category: tariff.tax_category || operatingCats[0]?.id || '',
                               },
                             })
                           } else {
@@ -1465,21 +1530,19 @@ export function DeviceEconomicsEditor({
                             }
                           />
                         </div>
-                        {renderCategorySelect(
-                          `mp-tariff-mcc-cat-${portName}`,
-                          tariff.max_capacity_charge.tax_category ?? '',
-                          operatingCats,
-                          (cat) => {
-                            const nextMcc = { ...tariff.max_capacity_charge! }
-                            if (cat) nextMcc.tax_category = cat
-                            else delete nextMcc.tax_category
-                            setPortTariff(portName, {
-                              ...tariff,
-                              max_capacity_charge: nextMcc,
-                            })
-                          },
-                          `${portName} max capacity tax category`,
-                          zh ? '继承端口科目（默认）' : 'Inherit port category (default)',
+                        {tariff.max_capacity_charge.tax_category
+                        && tariff.max_capacity_charge.tax_category !== tariff.tax_category ? (
+                          <p className="mp-sidebar__hint" data-testid={`mp-tariff-mcc-cat-readonly-${portName}`}>
+                            {zh
+                              ? `YAML 已指定独立财税科目：${tariff.max_capacity_charge.tax_category}（表单只读保留，如需更改请切至 YAML 视图）`
+                              : `YAML overrides tax category: ${tariff.max_capacity_charge.tax_category} (preserved read-only; edit in YAML view)`}
+                          </p>
+                        ) : (
+                          <p className="mp-sidebar__hint">
+                            {zh
+                              ? '默认自动继承上方端口财税科目。'
+                              : 'Automatically inherits the port tax category above.'}
+                          </p>
                         )}
                       </div>
                     ) : null}
@@ -1536,7 +1599,12 @@ export function DeviceEconomicsEditor({
                 onClick={() =>
                   setConstructionItems([
                     ...constructionItems,
-                    makeDefaultConstruction(constructionItems.length, currency, capitalCats, propertyNames),
+                    makeDefaultConstruction(
+                      constructionItems.map((it) => it.id),
+                      currency,
+                      capitalCats,
+                      propertyNames,
+                    ),
                   ])
                 }
               >
@@ -1545,7 +1613,7 @@ export function DeviceEconomicsEditor({
             </div>
             {constructionItems.map((item, idx) => (
               <div
-                key={idx}
+                key={item.id || idx}
                 data-testid={`mp-cons-item-${idx}`}
                 style={{
                   border: '1px solid var(--ies-border)',
@@ -1553,19 +1621,8 @@ export function DeviceEconomicsEditor({
                   padding: 'var(--ies-space-2)',
                 }}
               >
-                <div className="mp-param__head" style={{ marginBottom: '4px' }}>
-                  <Input
-                    id={`mp-cons-id-${idx}`}
-                    aria-label={`construction[${idx}].id`}
-                    value={item.id}
-                    disabled={disabled || saving}
-                    placeholder="equip"
-                    onChange={(e) =>
-                      setConstructionItems(
-                        constructionItems.map((it, i) => (i === idx ? { ...it, id: e.target.value } : it)),
-                      )
-                    }
-                  />
+                <div className="mp-param__head" style={{ marginBottom: '4px', alignItems: 'center' }}>
+                  <strong>{zh ? `建设费 #${idx + 1}` : `Construction #${idx + 1}`}</strong>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1745,49 +1802,50 @@ export function DeviceEconomicsEditor({
                 size="sm"
                 variant="secondary"
                 disabled={disabled || saving}
-                onClick={() =>
-                  setMaintenanceItems([
-                    ...maintenanceItems,
-                    makeDefaultMaintenance(maintenanceItems.length, currency, operatingCats),
-                  ])
-                }
+                onClick={() => {
+                  const created = makeDefaultMaintenance(
+                    maintenanceItems.map((it) => it.id),
+                    currency,
+                    operatingCats,
+                  )
+                  autoCreatedMaintIdsRef.current.add(created.id)
+                  setMaintenanceItems([...maintenanceItems, created])
+                }}
               >
                 + {zh ? '新增维护' : 'Add item'}
               </Button>
             </div>
-            {maintenanceItems.map((item, idx) => {
-              const allowedCats = item.kind === 'annual_series' ? taxCategories : operatingCats
-              return (
-                <div
-                  key={idx}
-                  data-testid={`mp-maint-item-${idx}`}
-                  style={{
-                    border: '1px solid var(--ies-border)',
-                    borderRadius: 'var(--ies-radius-sm)',
-                    padding: 'var(--ies-space-2)',
-                  }}
-                >
-                  <div className="mp-param__head" style={{ marginBottom: '4px' }}>
-                    <Input
-                      id={`mp-maint-id-${idx}`}
-                      aria-label={`maintenance[${idx}].id`}
-                      value={item.id}
-                      disabled={disabled || saving}
-                      onChange={(e) =>
-                        setMaintenanceItems(
-                          maintenanceItems.map((it, i) => (i === idx ? { ...it, id: e.target.value } : it)),
-                        )
-                      }
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={disabled || saving}
-                      onClick={() => setMaintenanceItems(maintenanceItems.filter((_, i) => i !== idx))}
-                    >
-                      {zh ? '删除' : 'Remove'}
-                    </Button>
-                  </div>
+            {(() => {
+              const kindCounters: Record<MaintenanceItemSpec['kind'], number> = {
+                annual_constant: 0,
+                annual_series: 0,
+                interface_flow: 0,
+              }
+              return maintenanceItems.map((item, idx) => {
+                kindCounters[item.kind] += 1
+                const kindOrdinal = kindCounters[item.kind]
+                const allowedCats = item.kind === 'annual_series' ? taxCategories : operatingCats
+                return (
+                  <div
+                    key={item.id || idx}
+                    data-testid={`mp-maint-item-${idx}`}
+                    style={{
+                      border: '1px solid var(--ies-border)',
+                      borderRadius: 'var(--ies-radius-sm)',
+                      padding: 'var(--ies-space-2)',
+                    }}
+                  >
+                    <div className="mp-param__head" style={{ marginBottom: '4px', alignItems: 'center' }}>
+                      <strong>{`${maintenanceKindDisplayLabel(item.kind, zh)} #${kindOrdinal}`}</strong>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={disabled || saving}
+                        onClick={() => setMaintenanceItems(maintenanceItems.filter((_, i) => i !== idx))}
+                      >
+                        {zh ? '删除' : 'Remove'}
+                      </Button>
+                    </div>
                   <div className="ies-stack" style={{ gap: '4px' }}>
                     <Select
                       id={`mp-maint-kind-${idx}`}
@@ -1796,17 +1854,26 @@ export function DeviceEconomicsEditor({
                       disabled={disabled || saving}
                       onChange={(e) => {
                         const kind = e.target.value as MaintenanceItemSpec['kind']
+                        let nextId = item.id
+                        if (autoCreatedMaintIdsRef.current.has(item.id) && kind !== item.kind) {
+                          autoCreatedMaintIdsRef.current.delete(item.id)
+                          nextId = allocateUniqueEconId(
+                            maintenanceIdPrefix(kind),
+                            maintenanceItems.filter((_, i) => i !== idx).map((it) => it.id),
+                          )
+                          autoCreatedMaintIdsRef.current.add(nextId)
+                        }
                         let nextItem: MaintenanceItemSpec
                         if (kind === 'annual_constant') {
                           nextItem = {
-                            id: item.id,
+                            id: nextId,
                             kind: 'annual_constant',
                             tax_category: operatingCats[0]?.id ?? item.tax_category,
                             unit_cost: { value: '0', unit: `${currency}/a` },
                           }
                         } else if (kind === 'annual_series') {
                           nextItem = {
-                            id: item.id,
+                            id: nextId,
                             kind: 'annual_series',
                             tax_category: item.tax_category || taxCategories[0]?.id || '',
                             schedule: { '1': { value: '0', unit: currency } },
@@ -1814,7 +1881,7 @@ export function DeviceEconomicsEditor({
                         } else {
                           const firstPort = connectablePorts[0]
                           nextItem = {
-                            id: item.id,
+                            id: nextId,
                             kind: 'interface_flow',
                             tax_category: operatingCats[0]?.id ?? item.tax_category,
                             interface: firstPort?.name ?? '',
@@ -2016,7 +2083,8 @@ export function DeviceEconomicsEditor({
                   </div>
                 </div>
               )
-            })}
+            })
+            })()}
           </div>
         </div>
       )}

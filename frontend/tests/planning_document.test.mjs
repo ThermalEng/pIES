@@ -146,4 +146,46 @@ for (const [name, invalid] of [
   try { planningFromYaml(invalid) } catch { rejected = true }
   check(name + ' rejected without fallback', rejected)
 }
+const ux = await import('../src/features/config/planningUx.ts')
+const { formatDiagnosticFieldLabel } = await import('../src/components/DiagnosticsList.tsx')
+const devices = [
+  { ref: 'bat', asset_origin: 'new', economics: { construction: [{ id: 'equipment' }], maintenance: [{ id: 'om' }] } },
+  { ref: 'grid', asset_origin: 'existing', economics: { energy_tariffs: {
+    buy: { direction: 'purchase', max_capacity_charge: { rate: {} } },
+    sell: { direction: 'sale' },
+  } } },
+]
+const cost = ux.buildObjectivePresetExpression('total_cost', devices)
+check('cost terms use configured directions, including negative sales with +',
+  cost.sense === 'minimize' && cost.expression ===
+    'bat__construction + bat__maintenance + grid__buy__energy_purchase + grid__buy__max_capacity_charge + grid__sell__energy_sale')
+check('only the exact unordered set is restored as total cost',
+  ux.detectObjectivePreset('minimize', cost.expression.split(' + ').reverse().join('+'), devices) === 'total_cost')
+for (const expr of ['bat__maintenance', '2 * bat__construction', '(bat__construction)', cost.expression + ' + bat__maintenance']) {
+  check('custom expression kept: ' + expr, ux.detectObjectivePreset('minimize', expr, devices) === 'custom')
+}
+check('no construction on canvas disables initial CAPEX', ux.buildObjectivePresetExpression('initial_capex', devices.slice(1)) === null)
+check('allocation skips occupied IDs', ux.allocateUniqueKey('var_', ['var_2', 'pv_cap', 'var_1']) === 'var_3')
+check('dimensionless and composite constants',
+  ux.formatQuantityToken('10', '1') === '10' && ux.formatQuantityToken('10', 'm³/h') === '10 m³/h')
+const context = {
+  planningVariables: [{ name: 'var_9' }, { name: 'pv_cap' }],
+  planningConstraints: ['scale_sum', 'capex_limit', 'scale_sum'].map((group, i) => ({
+    name: 'legacy_' + i, group, label: ux.constraintUiLabel(group, true),
+  })),
+  devicesById: { bat: { construction: [{ id: 'equipment' }], maintenance: [
+    { kind: 'annual_constant', id: 'routine' }, { kind: 'interface_flow', id: 'load' },
+    { kind: 'annual_constant', id: 'inspection' },
+  ], equations: { relations: [{ id: 'capacity' }, { id: 'balance' }] } } },
+}
+for (const [path, locale, label] of [
+  ['planning.variables.pv_cap.unit', 'en-US', 'Optimization Scale #2'],
+  ['planning.constraints.legacy_2.expression', 'zh', '合计装机限额 #2'],
+  ['devices.bat.economics.construction.equipment', 'en', 'Construction Cost #1'],
+  ['economics.maintenance[1].interface', 'zh', '按流量变动维护 #1'],
+  ['economics.maintenance.inspection', 'zh', '年度固定维护 #2'],
+  ['equations.relations.balance', 'zh', '技术方程 #2'],
+  ['planning.constraints.removed', 'zh', '规划约束 #removed'],
+]) check(path, formatDiagnosticFieldLabel(path, 'bat', context, locale) === label)
+
 if (failed) process.exitCode = 1

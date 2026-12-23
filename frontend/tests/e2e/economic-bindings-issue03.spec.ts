@@ -116,7 +116,8 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.locator('#mp-tariff-const-val-electricity_import').fill('0.7')
   await page.locator('#mp-tariff-mcc-toggle-electricity_import').check()
   await page.locator('#mp-tariff-mcc-rate-electricity_import').fill('30')
-  await page.locator('#mp-tariff-mcc-cat-electricity_import').selectOption('op_elec')
+  await expect(page.locator('#mp-tariff-mcc-cat-electricity_import')).toHaveCount(0)
+  await expect(page.getByText(/默认自动继承上方端口财税科目|inherit.*port/i)).toBeVisible()
 
   // 延迟真实 PUT 校验在途按钮锁定（不 mock 响应）
   let releaseSave!: () => void
@@ -142,21 +143,20 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.getByText('hp1', { exact: true }).first().click()
   await expect(page.locator('#mp-tariff-add-btn')).toHaveCount(0)
   await page.locator('#mp-cons-add-btn').click()
-  await page.locator('#mp-cons-id-0').fill('heat_pump_unit')
+  await expect(econPanel.getByText('建设费 #1')).toBeVisible()
+  await expect(page.locator('#mp-cons-id-0')).toHaveCount(0)
   await page.locator('#mp-cons-cat-0').selectOption('cap_equip')
   await page.getByLabel('construction[0].linear[0].property').selectOption('rated_heat_kw')
   await page.getByLabel('construction[0].linear[0].value').fill('2800')
   await page.getByLabel('construction[0].linear[0].unit').fill('CNY/kW')
 
   await page.locator('#mp-maint-add-btn').click()
-  await page.locator('#mp-maint-id-0').fill('annual_om')
   await page.locator('#mp-maint-cat-0').selectOption('op_maint')
   await page.getByLabel('maintenance[0].property').selectOption('rated_heat_kw')
   await page.getByLabel('maintenance[0].unit_cost.value').fill('28')
   await page.getByLabel('maintenance[0].unit_cost.unit').fill('CNY/kW/a')
 
   await page.locator('#mp-maint-add-btn').click()
-  await page.locator('#mp-maint-id-1').fill('running_om')
   await page.locator('#mp-maint-kind-1').selectOption('interface_flow')
   await page.locator('#mp-maint-cat-1').selectOption('op_maint')
   await page.getByLabel('maintenance[1].interface').selectOption('electricity_in')
@@ -165,8 +165,10 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
 
   // 逐年维护(annual_series)：校验逐键输入多位年份不串行重排、重复年份拒绝覆盖原记录 + 支持单年份删除
   await page.locator('#mp-maint-add-btn').click()
-  await page.locator('#mp-maint-id-2').fill('overhaul')
   await page.locator('#mp-maint-kind-2').selectOption('annual_series')
+  for (const title of ['年度固定维护 #1', '指定年大修维护 #1', '按流量变动维护 #1']) {
+    await expect(econPanel.getByText(title)).toBeVisible()
+  }
   await page.locator('#mp-maint-cat-2').selectOption('cap_equip')
   const y1Input = page.getByLabel('maintenance[2].year[1]', { exact: true })
   await y1Input.fill('2')
@@ -200,9 +202,10 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   // 切换到 YAML 模式确认可无损查看并保存
   await page.getByTestId('mp-econ-mode-yaml').click()
   const yamlText = await page.locator('#mp-econ-yaml').inputValue()
-  expect(yamlText).toContain('heat_pump_unit')
-  expect(yamlText).toContain('running_om')
-  expect(yamlText).toContain('overhaul')
+  expect(yamlText).toContain('capex_1')
+  expect(yamlText).toContain('maint_const_1')
+  expect.soft(yamlText).toContain('maint_flow_1')
+  expect.soft(yamlText).toContain('maint_series_1')
   await page.locator('#mp-econ-save').click()
   await expect(econPanel.getByText(/经济参数已保存|Economics saved/)).toBeVisible({ timeout: 15_000 })
 
@@ -216,11 +219,12 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
     direction: 'purchase',
     tax_category: 'op_elec',
     pricing: { kind: 'constant', value: { value: '0.7', unit: 'CNY/kWh' } },
-    max_capacity_charge: { rate: { value: '30', unit: 'CNY/kW' }, tax_category: 'op_elec' },
+    max_capacity_charge: { rate: { value: '30', unit: 'CNY/kW' } },
   })
+  expect(savedGrid.economics.energy_tariffs.electricity_import.max_capacity_charge).not.toHaveProperty('tax_category')
   expect(savedHp.economics.construction).toEqual([
     {
-      id: 'heat_pump_unit',
+      id: 'capex_1',
       tax_category: 'cap_equip',
       linear: [{ property: 'rated_heat_kw', unit_cost: { value: '2800', unit: 'CNY/kW' } }],
     },
@@ -229,6 +233,23 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   expect(savedHp.economics.maintenance[2].schedule).toEqual({
     '10': { value: '25000', unit: 'CNY' },
   })
+
+  // 首次保存后该条目即有持久化身份。同一侧栏继续改类型也必须保留它。
+  const savedIds = savedHp.economics.maintenance.map((item: { id: string }) => item.id)
+  expect(savedIds).toEqual(['maint_const_1', 'maint_flow_1', 'maint_series_1'])
+  await page.getByTestId('mp-econ-mode-form').click()
+  await page.locator('#mp-maint-kind-0').selectOption('interface_flow')
+  await page.getByLabel('maintenance[0].interface').selectOption('electricity_in')
+  await page.getByLabel('maintenance[0].unit_cost.value').fill('0.008')
+  await page.getByLabel('maintenance[0].unit_cost.unit').fill('CNY/kWh')
+  await page.locator('#mp-econ-save').click()
+  await expect(econPanel.getByText(/经济参数已保存|Economics saved/)).toBeVisible()
+  const updated = await page.request.get(`/api/projects/${pid}`)
+  expect(updated.ok()).toBe(true)
+  const updatedDevices: typeof devices = (await updated.json()).draft.content.model.devices
+  const updatedItems = updatedDevices.find((d) => d.name === 'hp1')!.economics.maintenance
+  expect(updatedItems[0].kind).toBe('interface_flow')
+  expect.soft(updatedItems.map((item: { id: string }) => item.id)).toEqual(savedIds)
 
   await page.reload()
   await page.getByText('grid1', { exact: true }).first().click()

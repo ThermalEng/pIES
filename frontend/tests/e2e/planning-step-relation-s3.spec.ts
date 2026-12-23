@@ -30,6 +30,7 @@ test('S3 YAML -> form -> saved revision -> real same-solve constrained result', 
     }
   })
   await page.goto(`/projects/${pid}/planning`)
+  await page.getByRole('button', { name: /自定义目标表达式|Custom Objective/ }).click()
   await expect(page.locator('#planning-expression')).toBeVisible()
 
   // 1. Partial form -> YAML: switching to document view does not block on incomplete form.
@@ -52,7 +53,7 @@ variables:
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await expect(page.locator('#planning-expression')).toHaveValue('hp_partial')
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(page.locator('[id^="planning-con-name-"]')).toHaveCount(0)
+  await expect(page.locator('textarea[id^="planning-con-expression-"]')).toHaveCount(0)
 
   // Constraint with omitted enabled defaults to enabled (true) in form; explicit enabled: false is false.
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
@@ -75,10 +76,10 @@ constraints:
   await page.locator('#planning-yaml').fill(enabledSemanticsYaml)
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
-  const omittedSelect = page.locator('[id^="planning-con-enabled-"]').first()
-  const disabledSelect = page.locator('[id^="planning-con-enabled-"]').nth(1)
-  expect(await omittedSelect.inputValue()).toBe('true')
-  expect(await disabledSelect.inputValue()).toBe('false')
+  const omittedSelect = page.getByRole('checkbox', { name: /启用|禁用|Enabled|Disabled/ }).first()
+  const disabledSelect = page.getByRole('checkbox', { name: /启用|禁用|Enabled|Disabled/ }).nth(1)
+  await expect(omittedSelect).toBeChecked()
+  await expect(disabledSelect).not.toBeChecked()
 
   // Switch back to YAML for the rest of the test suite.
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
@@ -115,17 +116,19 @@ constraints:
     expression: heat[t] <= 0 kW
     enabled: false
 `
-  // An unnamed new row must not overwrite an existing variable_2 or constraint_2.
+  // A new auto-numbered row must not overwrite an existing variable_2 or constraint_2.
   await page.locator('#planning-yaml').fill(yaml.replaceAll('hp_cap', 'variable_2'))
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await page.getByRole('button', { name: /添加规划变量|Add variable/ }).click()
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
-  expect(await page.locator('#planning-yaml').inputValue()).toContain('heat[t] <= 0.5 * variable_2')
+  const withVariable = await page.locator('#planning-yaml').inputValue()
+  expect(withVariable).toContain('heat[t] <= 0.5 * variable_2')
+  expect(withVariable).toContain('variable_2:')
+  expect(withVariable).toContain('var_1:')
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
-  await expect(page.locator('[id^="planning-var-name-"]')).toHaveCount(2)
-  await expect(page.locator('[id^="planning-var-name-"]').first()).toHaveValue('variable_2')
-  await expect(page.locator('[id^="planning-var-name-"]').nth(1)).toHaveValue('')
-  await expect(page.locator('[id^="planning-var-param-"]').first()).toHaveValue('rated_heat_kw')
+  await expect(page.locator('[id^="planning-var-device-"]')).toHaveCount(2)
+  await expect(page.locator('[id^="planning-var-device-"]').nth(1)).toHaveValue('')
+  await expect(page.locator('select[id^="planning-var-param-"]').first()).toHaveValue('rated_heat_kw')
   await expect(page.locator('input[id^="planning-var-lower-"]').first()).toHaveValue('50.000000000000000000000000000001')
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   const singleConstraint = yaml.slice(0, yaml.indexOf('\nconstraints:')) + `
@@ -141,15 +144,17 @@ constraints:
 `
   await page.locator('#planning-yaml').fill(singleConstraint)
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
-  await page.getByRole('button', { name: /添加约束|Add constraint/ }).click()
+  await page.getByRole('button', { name: /添加高级自定义约束|Add Custom Constraint/ }).click()
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
-  expect(await page.locator('#planning-yaml').inputValue()).toContain('interface: heat_out')
+  const withConstraint = await page.locator('#planning-yaml').inputValue()
+  expect(withConstraint).toContain('interface: heat_out')
+  expect(withConstraint).toContain('constraint_2:')
+  expect(withConstraint).toContain('custom_scalar_1:')
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
-  await expect(page.locator('[id^="planning-con-name-"]')).toHaveCount(2)
-  await expect(page.locator('[id^="planning-con-name-"]').first()).toHaveValue('constraint_2')
-  await expect(page.locator('[id^="planning-con-name-"]').nth(1)).toHaveValue('')
-  await expect(page.locator('[id^="planning-con-expression-"]').first()).toHaveValue('heat[t] <= 0.5 * hp_cap')
-  await expect(page.locator('[id^="planning-con-enabled-"]').first()).toHaveValue('false')
+  await expect(page.locator('textarea[id^="planning-con-expression-"]')).toHaveCount(2)
+  await expect(page.locator('textarea[id^="planning-con-expression-"]').nth(1)).toHaveValue('')
+  await expect(page.locator('textarea[id^="planning-con-expression-"]').first()).toHaveValue('heat[t] <= 0.5 * hp_cap')
+  await expect(page.getByRole('checkbox', { name: /启用|禁用|Enabled|Disabled/ }).first()).not.toBeChecked()
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   await page.locator('#planning-yaml').fill(yaml)
 
@@ -178,7 +183,7 @@ constraints:
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   await expect(page.locator('#planning-yaml')).toContainText('heat[t] <= 0.5 * hp_cap')
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
-  await expect(page.locator('[id^="planning-con-type-"]')).toHaveCount(3)
+  await expect(page.getByRole('checkbox', { name: /启用|禁用|Enabled|Disabled/ })).toHaveCount(3)
   await page.locator('input[id^="planning-var-upper-"]').fill('900')
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.getByText(/revision v3/).first()).toBeVisible()
@@ -223,7 +228,8 @@ constraints:
   attachTab(session, other)
   const assertOtherErrors = session.assertNoErrors
   await other.goto(`/projects/${pid}/planning`)
-  await expect(other.locator('#planning-expression')).toBeVisible()
+  await other.getByRole('button', { name: /自定义目标表达式|Custom Objective/ }).click()
+  await expect(other.locator('#planning-expression')).toHaveValue('grid1__electricity_import__energy_purchase + hp1__construction + hp1__maintenance')
   await other.locator('input[id^="planning-var-upper-"]').fill('850')
   await other.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(other.getByText(/revision v4/).first()).toBeVisible()
@@ -247,7 +253,8 @@ constraints:
   await page.locator('#task-construction-period').fill('0')
   await expect(page.locator('#task-operation-years')).toHaveValue('1')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
+  await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+  await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
   await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()
   await page.locator('.ies-table__row').first().click()
   const badge = page.locator('.ies-task-detail .ies-badge__label').first()

@@ -252,7 +252,8 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await page.locator('#task-construction-period').fill('1')
     await expect(page.locator('#task-operation-years')).toHaveValue('2')
     await page.locator('#task-discount-rate').fill('0.08')
-    await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await page.locator('#task-construction-payment-0').fill('0.6')
+    await page.locator('#task-construction-payment-1').fill('0.4')
     // 对话框不再做数据集选择（旧勾选后端从未消费，已删除）。
     await expect(page.getByRole('checkbox', { name: 'e2e-sample' })).toHaveCount(0)
     // 关闭对话框（脏输入落草稿），等防抖保存落定：草稿工作输入即刚才的编辑。
@@ -276,9 +277,8 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await expect
       .poll(async () => page.locator('#task-operation-years').inputValue(), { timeout: 30_000 })
       .toBe('2')
-    await expect
-      .poll(async () => page.locator('#task-construction-payments').inputValue(), { timeout: 30_000 })
-      .toBe('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await expect(page.locator('#task-construction-payment-0')).toHaveValue('0.6', { timeout: 30_000 })
+    await expect(page.locator('#task-construction-payment-1')).toHaveValue('0.4', { timeout: 30_000 })
     await page.getByRole('dialog').getByRole('button', { name: /提交任务|Submit task/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 60_000 })
     expect(creates.length).toBe(1)

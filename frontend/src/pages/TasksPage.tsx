@@ -30,9 +30,12 @@ import {
   getTaskInputs,
   hasSavedConfig,
   listTasks,
+  parseConstructionPaymentDrafts,
   parseEvaluation,
   retryTask,
   saveWorkingInputs,
+  serializeConstructionPaymentDrafts,
+  serializeConstructionPaymentDraftsRaw,
   workingOfForm,
   WorkerResourcesView,
 } from '../features/tasks'
@@ -64,7 +67,6 @@ import {
   TR,
   TaskOutcomeBadge,
   TaskStatusBadge,
-  Textarea,
 } from '../components/ui'
 import { formatDateTime, formatRelativeTime } from '../lib/format'
 import type {
@@ -265,6 +267,8 @@ export default function TasksPage() {
 
   // 提交表单
   const [createOpen, setCreateOpen] = useState(false)
+  const [paymentDrafts, setPaymentDrafts] = useState<Record<number, string>>({ 0: '1' })
+  const [comparisonJsonOpen, setComparisonJsonOpen] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [evaluationAttempted, setEvaluationAttempted] = useState(false)
   const [evaluationServerError, setEvaluationServerError] = useState<{ field: string; message: string } | null>(null)
@@ -596,6 +600,48 @@ export default function TasksPage() {
     }
   }, [createOpen, projectId])
 
+  // 弹窗打开或建设期变化时同步建设期分年付款草稿，并按需自动展开高级对比 JSON
+  useEffect(() => {
+    if (!createOpen) return
+    const rawK = form.constructionPeriod.trim()
+    const parsedK = rawK === '' ? NaN : Number(rawK)
+    if (Number.isInteger(parsedK) && parsedK >= 0) {
+      const nextDrafts = parseConstructionPaymentDrafts(form.constructionPayments, parsedK)
+      setPaymentDrafts(nextDrafts)
+      if (parsedK === 0) {
+        if (form.constructionPayments.trim() !== '[{"t":0,"ratio":1}]') {
+          updateForm({ ...formRef.current, constructionPayments: '[{"t":0,"ratio":1}]' })
+        }
+      } else if (form.constructionPayments.trim()) {
+        const syncedValue = serializeConstructionPaymentDraftsRaw(nextDrafts, parsedK)
+        if (form.constructionPayments !== syncedValue) {
+          updateForm({ ...formRef.current, constructionPayments: syncedValue })
+        }
+      }
+    }
+    if (form.comparison.trim()) {
+      try {
+        const raw = JSON.parse(form.comparison) as Record<string, unknown>
+        const baseObj = raw && typeof raw.baseline === 'object' && raw.baseline !== null
+          ? (raw.baseline as Record<string, unknown>)
+          : null
+        const factsObj = raw && typeof raw.facts === 'object' && raw.facts !== null
+          ? (raw.facts as Record<string, unknown>)
+          : null
+        const needsJson =
+          raw?.mode === 'reference'
+          || baseObj?.kind === 'declared'
+          || (factsObj !== null && Object.keys(factsObj).length > 0)
+        if (needsJson) setComparisonJsonOpen(true)
+      } catch {
+        setComparisonJsonOpen(true)
+      }
+    } else {
+      setComparisonJsonOpen(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createOpen, form.constructionPeriod])
+
   // 将错误字段带入对话框滚动区域，提交后立即可见。
   useEffect(() => {
     if (!formError || !createOpen) return
@@ -610,7 +656,9 @@ export default function TasksPage() {
     const target = fields.find(([key, server]) => errors[key] ||
       evaluationServerError?.field.startsWith(`evaluation.${server}`))
     if (target) {
-      const input = document.getElementById(target[2])
+      const input = target[0] === 'constructionPayments'
+        ? (document.getElementById('task-construction-payment-0') ?? document.getElementById(target[2]))
+        : document.getElementById(target[2])
       input?.focus()
       input?.closest('.ies-form-field')?.scrollIntoView({ block: 'center' })
     }
@@ -1263,15 +1311,98 @@ export default function TasksPage() {
             error={evaluationError('constructionPayments', 'construction_payments')}
             semantics={domainSemantics(platformSemantics, 'evaluation', 'construction_payments')}
           >
-            <Textarea
-              id="task-construction-payments"
-              invalid={Boolean(evaluationError('constructionPayments', 'construction_payments'))}
-              aria-describedby={evaluationError('constructionPayments', 'construction_payments') ? 'task-construction-payments-hint task-construction-payments-contract' : 'task-construction-payments-contract'}
-              value={form.constructionPayments}
-              placeholder={t('ies.task.construction_payments_placeholder')}
-              rows={2}
-              onChange={(e) => updateForm({ ...form, constructionPayments: e.target.value })}
-            />
+            {(() => {
+              const rawK = form.constructionPeriod.trim()
+              const parsedK = rawK === '' ? NaN : Number(rawK)
+              const validK = Number.isInteger(parsedK) && parsedK >= 0
+              const isEn = locale === 'en'
+              if (!validK) {
+                return (
+                  <p id="task-construction-payments" className="ies-form-message">
+                    {isEn
+                      ? 'Enter a valid construction period (0 or positive integer) first.'
+                      : '请先填写合法的建设期年限（0 或正整数）。'}
+                  </p>
+                )
+              }
+              if (parsedK === 0) {
+                return (
+                  <div id="task-construction-payments" className="ies-subblock">
+                    <div className="ies-inline-row" style={{ alignItems: 'center', gap: 'var(--ies-space-2)' }}>
+                      <span className="ies-muted" style={{ minWidth: 110 }}>
+                        {isEn ? 'Year 0 (Start)' : '第 0 年（建设起点）'}
+                      </span>
+                      <Input
+                        id="task-construction-payment-0"
+                        value="1"
+                        readOnly
+                        invalid={Boolean(evaluationError('constructionPayments', 'construction_payments'))}
+                        aria-describedby={[
+                          evaluationError('constructionPayments', 'construction_payments') ? 'task-construction-payments-hint' : null,
+                          'task-construction-payments-contract',
+                        ].filter(Boolean).join(' ')}
+                        aria-label={isEn ? 'Year 0 payment ratio' : '第 0 年付款比例'}
+                      />
+                      <Badge variant="success" label={isEn ? 'Sum = 1 (Locked)' : '合计 = 1（自动锁定）'} />
+                    </div>
+                  </div>
+                )
+              }
+              const summary = serializeConstructionPaymentDrafts(paymentDrafts, parsedK)
+              const years = Array.from({ length: parsedK + 1 }, (_, idx) => idx)
+              const onPaymentRowChange = (yearIdx: number, rawVal: string) => {
+                const nextDrafts = { ...paymentDrafts, [yearIdx]: rawVal }
+                setPaymentDrafts(nextDrafts)
+                updateForm({
+                  ...formRef.current,
+                  constructionPayments: serializeConstructionPaymentDraftsRaw(nextDrafts, parsedK),
+                })
+              }
+              return (
+                <div id="task-construction-payments" className="ies-subblock">
+                  <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                    {years.map((yr) => (
+                      <div key={yr} className="ies-inline-row" style={{ alignItems: 'center', gap: 'var(--ies-space-2)' }}>
+                        <label
+                          htmlFor={`task-construction-payment-${yr}`}
+                          className="ies-muted"
+                          style={{ minWidth: 110 }}
+                        >
+                          {isEn ? `Year ${yr} (t=${yr})` : `第 ${yr} 年 (t=${yr})`}
+                        </label>
+                        <Input
+                          id={`task-construction-payment-${yr}`}
+                          value={paymentDrafts[yr] ?? ''}
+                          invalid={Boolean(evaluationError('constructionPayments', 'construction_payments'))}
+                          aria-describedby={[
+                            evaluationError('constructionPayments', 'construction_payments') ? 'task-construction-payments-hint' : null,
+                            'task-construction-payments-contract',
+                          ].filter(Boolean).join(' ')}
+                          placeholder={yr === 0 ? '0.5' : '0'}
+                          inputMode="decimal"
+                          onChange={(e) => onPaymentRowChange(yr, e.target.value)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: 'var(--ies-space-2)', display: 'flex', alignItems: 'center', gap: 'var(--ies-space-2)' }}>
+                    <Badge
+                      variant={summary.valid && summary.equalsOne ? 'success' : 'warning'}
+                      label={isEn
+                        ? `Exact sum: ${summary.totalDisplay} / 1`
+                        : `精确合计：${summary.totalDisplay} / 1`}
+                    />
+                    {!summary.valid || !summary.equalsOne ? (
+                      <span className="ies-form-message">
+                        {isEn
+                          ? 'Non-negative decimal ratios must sum to exactly 1.'
+                          : '各年非负小数比例之和须精确等于 1（留空或填 0 的年份将自动忽略）。'}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })()}
           </FormField>
           <p id="task-construction-payments-contract" className="ies-form-message" style={{ marginBottom: 'var(--ies-space-2)' }}>
             {t('ies.task.construction_payments_hint')}
@@ -1425,16 +1556,32 @@ export default function TasksPage() {
                     </FormField>
                   </div>
                 ) : null}
-                <FormField
-                  label={t('ies.task.comparison_json')}
-                  htmlFor="task-comparison"
-                  error={evaluationError('comparison', 'comparison')}
-                >
-                  <textarea id="task-comparison" className="ies-input" rows={6}
-                    value={form.comparison} aria-describedby="task-comparison-contract"
-                    onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />
-                </FormField>
-                <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
+                <div style={{ marginTop: 'var(--ies-space-2)' }}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setComparisonJsonOpen((prev) => !prev)}
+                  >
+                    {comparisonJsonOpen
+                      ? (locale === 'en' ? 'Hide advanced comparison JSON' : '收起高级对比原始 JSON')
+                      : (locale === 'en' ? 'Advanced: edit comparison JSON' : '高级：查看 / 编辑对比原始 JSON')}
+                  </Button>
+                </div>
+                {comparisonJsonOpen || Boolean(evaluationError('comparison', 'comparison')) ? (
+                  <>
+                    <FormField
+                      label={t('ies.task.comparison_json')}
+                      htmlFor="task-comparison"
+                      error={evaluationError('comparison', 'comparison')}
+                    >
+                      <textarea id="task-comparison" className="ies-input" rows={6}
+                        value={form.comparison} aria-describedby="task-comparison-contract"
+                        onChange={(e) => updateForm({ ...form, comparison: e.target.value })} />
+                    </FormField>
+                    <p id="task-comparison-contract" className="ies-form-message">{t('ies.task.comparison_hint')}</p>
+                  </>
+                ) : null}
               </>
             )
           })()}
