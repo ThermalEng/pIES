@@ -35,15 +35,37 @@ assembly / computation / 项目包
 
 | `kind` | 适用费用项 | 必填字段与核算语义 |
 |---|---|---|
-| `operating` | 已建设备端口 `energy_tariffs` / `max_capacity_charge`、新建设备费用化 `maintenance`、具名收付 `cash_movements` | `{kind: "operating", display_name, vat_rate, deductible_ratio, credit_pool, cit_included}`（6 项全部必填）：<br>• **按 `price_basis` 统一折算 `gross` 与全额增值税 $\text{VAT}_{\text{full}}$**：记月度/当期带符号原始结算额为 $M$（`raw`）、税率为 $v = \text{vat\_rate}$；当 `price_basis: tax_inclusive` 时 $\text{gross} = M,\ \text{VAT}_{\text{full}} = M \cdot \frac{v}{1 + v}$；当 `price_basis: tax_exclusive` 时 $\text{gross} = M \cdot (1 + v),\ \text{VAT}_{\text{full}} = M \cdot v$（负电价时段沿同一合同方向在当月内做带符号线性冲减）；<br>• **购入/支出侧**（`direction: purchase`、最大容量费、维护费、流出收付）：可抵进项增值税 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$ 送入 `credit_pool`（无专票不可抵扣填 `deductible_ratio: "0"`，纯收入科目固定填 `"1"`），净支出 $\text{net\_basis} = \text{gross} - \text{deductible\_input}$ 在 `cit_included: true` 时计入当年企业所得税税前可扣成本；<br>• **外售/收入侧**（`direction: sale`、流入收付）：销项增值税 $\text{output\_tax} = \text{VAT}_{\text{full}}$ 送入 `credit_pool`，净收入 $\text{net\_revenue} = \text{gross} - \text{output\_tax}$ 在 `cit_included: true` 时计入当年企业所得税应税收入。 |
-| `capital` | 新建设备 `construction[]`、新建设备资本化大修 `maintenance[]`（限 `kind: annual_series`）、全局组合 `assets` | `{kind: "capital", display_name, vat_rate, deductible_ratio, credit_pool, depreciation}`（6 项全部必填，不设绝对月份 `vat_confirmation`）：<br>• 对新建设备 `construction[]` 与资本化 `annual_series` 维护项，按与上行完全一致的 `price_basis` 公式由原始金额 $M$ 折算含税支出 `gross` 与可抵进项 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$，并在固定发生当期（见下方「时间口径与分量」）送入 `credit_pool`；对全局组合 `assets`，进项增值税已由原 `cash_movements` 确认，此处不二次拆算进项税；<br>• 净支出 $B = \text{net\_basis} = \text{gross} - \text{deductible\_input}$ 不作发生当年所得税费用全额扣除，而是形成独立资本化资产并按 `depreciation`（`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`）计提直线折旧与期末残值。 |
+| `operating` | 已建设备端口 `energy_tariffs` / `max_capacity_charge`、新建设备费用化 `maintenance`、具名收付 `cash_movements` | `{kind: "operating", display_name, vat_rate, deductible_ratio, credit_pool, cit_included, usage?, carriers?}`（前 6 项必填，`usage` 与 `carriers` 为可选适用域声明）：<br>• **可选适用域过滤（`usage` / `carriers`）**：`usage` 取值 `"energy" \| "maintenance" \| "general"`（省略默认 `"general"`）；`usage: "maintenance"` 禁止绑定至端口 `energy_tariffs`，`usage: "energy"` 禁止绑定至新建 `maintenance[]` 且可进一步声明非空能源介质白名单 `carriers: ["electricity", ...]`（省略表示适用全部介质）；<br>• **按 `price_basis` 统一折算 `gross` 与全额流转税 $\text{VAT}_{\text{full}}$**：记月度/当期带符号原始结算额为 $M$（`raw`）、税率为 $v = \text{vat\_rate}$；当 `price_basis: tax_inclusive` 时 $\text{gross} = M,\ \text{VAT}_{\text{full}} = M \cdot \frac{v}{1 + v}$；当 `price_basis: tax_exclusive` 时 $\text{gross} = M \cdot (1 + v),\ \text{VAT}_{\text{full}} = M \cdot v$（负电价时段沿同一合同方向在当月内做带符号线性冲减）；<br>• **购入/支出侧**（`direction: purchase`、最大容量费、维护费、流出收付）：可抵进项增值税 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$（`credit_pool` 非空时送入该池；无专票不可抵扣或美国州销售税填 `deductible_ratio: "0"`），净支出 $\text{net\_basis} = \text{gross} - \text{deductible\_input}$ 在 `cit_included: true` 时计入当年企业所得税税前可扣成本；<br>• **外售/收入侧**（`direction: sale`、流入收付）：销项增值税 $\text{output\_tax} = \text{VAT}_{\text{full}}$ 送入 `credit_pool`（若 `vat_rate > 0` 则必须绑定非空 `credit_pool`），净收入 $\text{net\_revenue} = \text{gross} - \text{output\_tax}$ 在 `cit_included: true` 时计入当年企业所得税应税收入。 |
+| `capital` | 新建设备 `construction[]`、新建设备资本化大修 `maintenance[]`（限 `kind: annual_series`）、全局组合 `assets` | `{kind: "capital", display_name, vat_rate, deductible_ratio, credit_pool, depreciation}`（6 项全部必填，不设绝对月份 `vat_confirmation`）：<br>• 对新建设备 `construction[]` 与资本化 `annual_series` 维护项，按与上行完全一致的 `price_basis` 公式由原始金额 $M$ 折算含税支出 `gross` 与可抵进项 $\text{deductible\_input} = \text{VAT}_{\text{full}} \cdot \text{deductible\_ratio}$（`credit_pool` 非空时在固定发生当期送入该池），对全局组合 `assets`，进项税已由原 `cash_movements` 确认，此处不二次拆算；<br>• 净支出 $B = \text{net\_basis} = \text{gross} - \text{deductible\_input}$ 不作发生当年所得税费用全额扣除，而是形成独立资本化资产并按 `depreciation` 判别联合计提折旧与期末残值：<br>  1. **直线折旧**：`{method: "straight_line", life_years, residual_ratio, salvage_recovery}`；<br>  2. **法定比例表/加速折旧**：`{method: "schedule", rates: [Money...], residual_ratio, salvage_recovery, life_years?}`（`rates` 为长度 $L \in [1, 100]$ 的无量纲非负比例数组且精确满足 $\sum_{k=1}^{L} \text{rates}_k = 1 - \text{residual\_ratio}$，若同时填写 `life_years` 须等于 $L$；适用美国 5 年/7 年 MACRS 半年度惯例、Bonus Depreciation 等法定折旧表，统一要求消费加速折旧规则的**生成器、一体化算法与主财务评价器**具备 `finance.schedule_depreciation` 能力）。 |
 
 - **`price_basis` 两种口径简短对照示例**（以原始售电结算额 $M = 100\text{ CNY}$、$v = 0.13$ 为例）：`tax_inclusive` 下 $\text{gross} = 100$、$\text{output\_tax} = 100 \times 0.13 / 1.13 \approx 11.5044$、$\text{net\_revenue} \approx 88.4956$；`tax_exclusive` 下 $\text{gross} = 113$、$\text{output\_tax} = 13$、$\text{net\_revenue} = 113 - 13 = 100$（购入侧若 $d = 0$ 不可抵扣，则 `tax_exclusive` 下 $\text{gross} = 113$、$\text{deductible\_input} = 0$、$\text{net\_basis} = 113$）。
-- **`credit_pool: null` 的唯一双向等价规则**：**当且仅当 `vat_rate` 精确为 `"0"`**（免税、无增值税或纯税前测算科目）时，`credit_pool` **必须**为 `null`（禁止零税率科目绑定非空抵扣池）；凡 `vat_rate > 0` 的科目，`credit_pool` **必须**指向 `credit_pools` 中已声明的抵扣池 ID（有增值税但不可抵扣的普通发票支出须填有效 `credit_pool` 并设 `deductible_ratio: {value: "0", unit: "1"}`）。
+- **`credit_pool: null` 的精确规则（兼顾 VAT 共享池与无抵扣池销售税）**：
+  - 当 `vat_rate` 精确为 `"0"`（免税、零税率反向征收或纯税前测算科目）时，`credit_pool` **必须**为 `null`；
+  - 当 `vat_rate > 0` 且 `deductible_ratio > 0` 时，`credit_pool` **必须**指向 `credit_pools` 中已声明的抵扣池 ID；
+  - 当 `vat_rate > 0` 且 `deductible_ratio` 精确为 `"0"` 时，既允许指向已声明的 `credit_pools` ID（如中国增值税体系下的不可抵扣普通发票，亦可用于应税销售科目），也允许设 `credit_pool: null`（专用于美国州销售税 Sales Tax 等根本无增值税抵扣池的纯采购/建设支出科目；为防外售销项税无池归集漏税，`vat_rate > 0` 且 `credit_pool: null` 的科目**禁止**绑定于 `direction: sale` 端口或 `direction: inflow` 的 `cash_movements`）。
+
+### 默认税目路由表 `default_tax_categories`（可选）
+
+地区 `FinanceProfile` 与项目 `FinanceOverrides` 可选声明 `default_tax_categories`（省略规范化为 `{}`），**仅负责默认填充 `tax_category`**（绝不修改设备价格币种、含税口径或静默改写已有的用户指定科目）：
+
+- 当新建费用/计价命中显式路由键，或旧预设无路由但按 `kind` / `usage` / `carriers` 过滤后仅剩唯一候选时，前端默认选中该科目并折叠展示只读摘要 + `[更改]`；
+- 当旧预设缺少 `default_tax_categories` 且过滤后无明确匹配或存在**多个候选科目**时，直接展示已过滤的科目选择器并保留人工选择能力；
+- 切换项目 `FinanceProfile` 导致已有用户科目失效时，展示**待处理清单**供工程师确认或一键应用推荐映射；若项目币种或 `price_basis` 与设备价格不一致，必须显式提示重新确认价格，禁止直接替换币种字符串或隐式换汇。
+- **币种无关的内置地区模板与生成配置 ID 隔离**：税率、折旧年限、残值率与默认税目映射本身无币种属性；内置地区模板保持币种无关（只维护一份，不按币种复制模板）。项目选用模板（或创建项目选定地区自动应用）时，以项目结算币种生成具有**独立稳定唯一 `profile.id`** 的正式 `FinanceProfile` 并随项目包保存（避免同模板 ID 在注册表复用或跨币种离线包导入冲突）；既有用户自定义 `FinanceProfile` 预设继续复用原有登记机制，且**项目绑定任何已登记自定义预设时必须满足 `profile.currency == project.currency`**（允许跨地区，禁止跨币种直接引用，后端绑定入口执行权威校验）；`project.region`（项目所在地）与 `profile.region`（财税制度所属地区）保持独立语义，期初留抵与历史亏损等项目金额统一使用项目结算币种。
+- **默认路由区分购售方向**：购入端口按 `energy_by_carrier` → `energy_default` 解析；外售端口按 `energy_sale_by_carrier` → `energy_by_carrier` → `energy_default` 解析，且外售候选排除 `vat_rate > 0` 且 `credit_pool: null` 的纯采购科目。
+
+| 字段 | 类型与约束 | 路由语义 |
+|---|---|---|
+| `energy_default` | 可选 `operating` 科目 ID（不可为 `usage: "maintenance"`） | 端口能源购售通用默认科目（欧盟/日本等全国单一标准 VAT/JCT 制度只需填此项） |
+| `energy_by_carrier` | 可选映射 `carrier -> operating 科目 ID` | 按端口能源介质细分覆盖默认科目（如中国 `electricity: power_trade`、`gas: gas_heat_trade`、`heat: gas_heat_trade`） |
+| `energy_sale_by_carrier` | 可选映射 `carrier -> operating 科目 ID` | 仅当本地区某介质“外售上网（`sale`）”与“购入（`purchase`）”适用不同税目（如 0% 反向征收）时填写，优先于 `energy_by_carrier` 与 `energy_default` |
+| `maintenance` | 可选 `operating` 科目 ID（不可为 `usage: "energy"`） | 新建设备费用化日常/按流量变动维护费默认科目 |
+| `overhaul` | 可选 `capital` 或 `operating` 科目 ID | 新建设备 `annual_series` 指定年大修默认科目（显式声明时直接使用；未声明且仅存在唯一合法候选时自动选用；多候选时由工程师显式选择） |
+| `construction` | 可选 `capital` 科目 ID | 新建设备 `construction[]` 建设费默认折旧科目 |
 
 ### 金额来源与折旧期间
 
-- **直线折旧公式与账面/税盾解耦**：有效残值 $R = \text{residual\_ratio} \times B$，折旧期内每年折旧额为 $(B - R) / \text{life\_years}$（当 $B = 0$ 时不计提折旧）。**资产账面直线折旧与企业所得税税额计算严格解耦**：无论 `income_tax.enabled` 为 `true` 或 `false`，所有资本化资产均始终按上述规则计算逐年账面折旧与评价期末剩余账面净值；`income_tax.enabled: false` 仅跳过将折旧额抵减企业所得税应税所得的步骤，绝不改变资产剩余账面净值。
+- **直线折旧与比例表加速折旧公式及账面/税盾解耦**：有效残值 $R = \text{residual\_ratio} \times B$；`method: "straight_line"` 在折旧期内每年计提 $(B - R) / \text{life\_years}$；`method: "schedule"` 在第 $k \in \{1..L\}$ 个折旧年计提 $B \cdot \text{rates}_k$（当 $B = 0$ 时不计提折旧）。**资产账面折旧与企业所得税税额计算严格解耦**：无论 `income_tax.enabled` 为 `true` 或 `false`，所有资本化资产均始终按上述规则计算逐年账面折旧与评价期末剩余账面净值；`income_tax.enabled: false` 仅跳过将折旧额抵减企业所得税应税所得的步骤，绝不改变资产剩余账面净值。
 - **稳定资产身份与起提年度**：
   - 新建设备建设项（`construction[]` 中条目 `item_id`）：形成稳定资产 `construction:<instance_id>:<item_id>`，自**运营第 1 年**起连续计提 `life_years` 年；
   - 新建设备资本化周期大修（`maintenance[]` 中绑定 `kind: capital` 科目的 `annual_series` 条目，发生在运营第 $j$ 年）：每次发生形成独立稳定资产 `maintenance:<instance_id>:<item_id>:op_year_<j>`，自**下一运营年 $j+1$** 起连续计提 `life_years` 年（超出评价期末的剩余年份不进入期内所得税扣除），严禁与当期费用化重复扣除。
@@ -167,7 +189,8 @@ assets: {}
 | `profile.base_year` | 是 | 整数财务基准年（`1900–2999`），与项目运行 `start_year` 独立 |
 | `profile.price_basis` | 是 | `tax_inclusive`（含税价口径）或 `tax_exclusive`（不含税价口径）；约束装配 `economics` 全部设备价格与本财务配置的默认含税口径一致 |
 | `credit_pools` | 是 | 增值税共享留抵池映射（无增值税时显式写 `{}`）：`{opening_credit: Money, receivable_policy: "end_receivable", refunds: [{period, amount, arrival_period}]}`；`period` 与 `arrival_period` 为 `1..12E` 正整数税务月（`arrival_period >= period`），`end_receivable` 表示期末未退完的留抵余额不计入期内现金流 |
-| `tax_categories` | 是 | 标准财税与折旧科目字典（至少包含项目设备实际引用的科目；纯税前测算可声明 `vat_rate: "0"` 且 `credit_pool: null` 的科目） |
+| `tax_categories` | 是 | 标准财税与折旧科目字典（至少包含项目设备实际引用的科目；`operating` 可选声明 `usage` / `carriers`，`capital.depreciation` 支持 `straight_line` 与 `schedule`） |
+| `default_tax_categories` | 否 | 可选工程事实默认税目路由表（`energy_default`、`energy_by_carrier`、`energy_sale_by_carrier`、`maintenance`、`overhaul`、`construction`；省略规范化为 `{}`），所指科目必须存在于 `tax_categories` 且满足类别与 `usage` 约束 |
 | `surtaxes` | 是 | 附加税与派生税映射（无附加税写 `{}`）：每项必填 `display_name`、`axis`（`"tax_month"\|"financial_year"`）、`rate`、`payment_lag`、`cit_deductible`，并在 **`base_pool` 与 `base_from` 之间严格二选一互斥**（不可同填或全缺），须与完整同期间财务金额/收付/资产/税务依赖图共同构成有向无环图（DAG，详见[派生税费](finance-relations.md#派生税费)） |
 | `income_tax` | 是 | 企业所得税全局规则：`{enabled: bool, rate, loss_carryforward_years, opening_losses: [{amount, last_usable_year}]}`；`enabled: false` 仅跳过所得税税基与税额计算，不改变资本化资产的账面折旧与期末残值回收 |
 | `net_cashflows` | 是 | 项目级额外税后净现金项（无则写 `{}`）：`{at, direction: "inflow"\|"outflow", amount}`，其中 `at` 为 `{kind: "evaluation_end"}` 或 `{kind: "financial_year", year}`，`amount` 为 `{kind: "fixed", value}` 或 `{kind: "amount_ref", id}` |
