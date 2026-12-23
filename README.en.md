@@ -222,7 +222,29 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 - **Try Ready-Made Offline Examples**: Download and click **Import project package** in **Project Workspace**:
   - [Campus PV and Gas Heating (`campus-pv-gas.zip`)](frontend/public/examples/campus-pv-gas.zip)
   - [Campus Heat Pump (`campus-heat-pump.zip`)](frontend/public/examples/campus-heat-pump.zip)
-- **Daily Stop / Start & Consistent Ops** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for single-node consistent backup, verification, upgrade, and rollback, use `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`).
+- **Daily Stop / Start & Backup** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for consistent backup, verification, and restore commands, see `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`).
+
+### Version Upgrade & Rollback (Inside the `pIES` Folder)
+
+- **Upgrade to a release tag or the latest `master` branch** (pauses writes & backs up automatically + tags rollback images + rebuilds & verifies `/api/readyz`):
+  - **Linux / macOS**:
+    ```bash
+    bash scripts/pies-ops.sh upgrade --tag <new-version-tag> --auto-rollback
+    # Or upgrade to the latest master branch:
+    bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
+    ```
+  - **Windows (PowerShell)**:
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <new-version-tag> -AutoRollback
+    # Or upgrade to the latest master branch:
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
+    ```
+- **Manual rollback to the pre-upgrade version**:
+  - **Linux / macOS**: `bash scripts/pies-ops.sh rollback` (add `--yes` to skip confirmation)
+  - **Windows (PowerShell)**: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback` (add `-Yes` to skip confirmation)
+
+> [!NOTE]
+> **Archive-Installed Instance Notice**: `pies-ops upgrade` requires a Git repository. If `git` was not installed on your machine during initial setup and the installer extracted a source archive instead, back up your data first (via `bash scripts/pies-ops.sh backup` / `.\scripts\pies-ops.ps1 backup`, or by preserving `data/` and `.env`), then re-clone the repository or replace the code directory and run `docker compose up -d --build`.
 
 > [!CAUTION]
 > **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md).

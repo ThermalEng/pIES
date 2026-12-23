@@ -222,7 +222,29 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 - **1 分钟体验示例项目**：下载离线示范包，在「项目工作台」点击 **「导入项目包」** 即可运行：
   - [园区光伏与燃气供热（`campus-pv-gas.zip`）](frontend/public/examples/campus-pv-gas.zip)
   - [园区热泵供热（`campus-heat-pump.zip`）](frontend/public/examples/campus-heat-pump.zip)
-- **日常启停与备份回滚（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；单机一致性备份、校验、升级与回滚可使用官方运维脚本 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
+- **日常启停与备份（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；更多备份、校验与恢复命令请查看 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
+
+### 版本升级与回滚（在 `pIES` 目录执行）
+
+- **升级到指定版本或 `master` 最新版**（自动停写备份 + 保留旧镜像 + 重建验证）：
+  - **Linux / macOS**：
+    ```bash
+    bash scripts/pies-ops.sh upgrade --tag <新版本标签> --auto-rollback
+    # 或升级到 master 最新版：
+    bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
+    ```
+  - **Windows（PowerShell）**：
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <新版本标签> -AutoRollback
+    # 或升级到 master 最新版：
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
+    ```
+- **手动回滚到升级前版本**：
+  - **Linux / macOS**：`bash scripts/pies-ops.sh rollback`（跳过确认可加 `--yes`）
+  - **Windows（PowerShell）**：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback`（跳过确认可加 `-Yes`）
+
+> [!NOTE]
+> **非 Git 压缩包安装升级提醒**：`pies-ops` 的 `upgrade` 依赖 Git 仓库。若首次安装时本机未装 `git`、安装脚本是通过压缩包解压安装的，请先备份数据（如执行 `bash scripts/pies-ops.sh backup` / `.\scripts\pies-ops.ps1 backup`，或保留 `data/` 与 `.env`），再重新克隆仓库或替换代码目录后执行 `docker compose up -d --build`。
 
 > [!CAUTION]
 > **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。

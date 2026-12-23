@@ -103,9 +103,13 @@ bash scripts/pies-ops.sh verify backups/pies-backup-<timestamp>-<version>.tar.gz
 # 3. Consistent restore (restores .env early on empty host -> auto pre-restore snapshot -> single-transaction DB drop+restore -> atomic /data/objects swap)
 bash scripts/pies-ops.sh restore backups/pies-backup-<timestamp>-<version>.tar.gz
 
-# 4. Safe upgrade & one-click rollback (tags previous app & ready plugin images as pies-rollback-* and keeps writes paused across cutover)
-bash scripts/pies-ops.sh upgrade --tag v2.0.0 --auto-rollback
-bash scripts/pies-ops.sh rollback --yes
+# 4. Upgrade to a release tag or latest master (auto pause-write backup + keep pies-rollback-* app & plugin images + rebuild & verify)
+bash scripts/pies-ops.sh upgrade --tag <new-version-tag> --auto-rollback
+# Or upgrade to latest master:
+bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
+
+# 5. Manual rollback to pre-upgrade version (add --yes to skip confirmation)
+bash scripts/pies-ops.sh rollback
 ```
 
   - **Windows (PowerShell) examples**:
@@ -120,10 +124,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 verify -Archive 
 # 3. Consistent restore (add -RestoreEnv to overwrite existing .env, and -DeployConfig to restore host pies.toml)
 powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 restore -Archive .\backups\pies-backup-<timestamp>-<version>.tar.gz
 
-# 4. Safe upgrade & one-click rollback
-powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag v2.0.0 -AutoRollback
-powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback -Yes
+# 4. Upgrade to a release tag or latest master
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <new-version-tag> -AutoRollback
+# Or upgrade to latest master:
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
+
+# 5. Manual rollback to pre-upgrade version (add -Yes to skip confirmation)
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
 ```
+
+  - **Git repository prerequisite**: `pies-ops upgrade` requires a Git repository. If `git` was not available during initial installation and the script extracted a source archive, back up your data first (via `pies-ops backup` or preserving `data/` and `.env`), then re-clone or replace the code directory and run `docker compose up -d --build`.
 
 - **Forward-only versioned migrations & downgrade guard**:
   - Database upgrades are managed by the lightweight idempotent runner (`iesplan.migrations` + `schema_migrations` table) inside a single startup transaction. Forward migration scripts are kept bounded and retired over time rather than maintaining fragile database `downgrade` code.
