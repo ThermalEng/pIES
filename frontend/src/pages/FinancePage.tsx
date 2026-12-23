@@ -16,10 +16,13 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import {
+  applyCategoryMappingsToEconomics,
   deleteFinanceOverrides,
+  findInvalidDeviceTaxCategories,
   getEffectiveFinance,
   getFinanceOverrides,
   getProjectFinanceProfile,
+  invalidTaxReasonText,
   listFinanceProfiles,
   mapProfileRowsToOptions,
   parseYamlOrJsonObject,
@@ -28,12 +31,14 @@ import {
   serializeFinanceYaml,
   setProjectFinanceProfile,
 } from '../features/finance'
-import type { FinanceProfileOption } from '../features/finance'
+import type { FinanceProfileOption, InvalidTaxCategoryIssue } from '../features/finance'
+import { getModel, upsertDevice } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
+import type { Device } from '../types'
 
 export interface FinancePageProps {
   projectId?: number
@@ -66,7 +71,8 @@ function diagnosticDetail(err: unknown): string | null {
 }
 
 export default function FinancePage(props: FinancePageProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
   const { domains: platformSemantics, error: semanticsError } = usePlatformSemantics()
   const { id } = useParams()
   const pid = props.projectId ?? (id === undefined ? undefined : Number(id))
@@ -86,10 +92,42 @@ export default function FinancePage(props: FinancePageProps) {
   const [overridesAbsent, setOverridesAbsent] = useState(false)
   const [savingOverrides, setSavingOverrides] = useState(false)
   const [effectiveText, setEffectiveText] = useState<string | null>(null)
+  const [effectiveConfig, setEffectiveConfig] = useState<Record<string, unknown> | null>(null)
+  const [projectDevices, setProjectDevices] = useState<Device[]>([])
+  const [deviceScanError, setDeviceScanError] = useState<string | null>(null)
+  const [pendingPicks, setPendingPicks] = useState<Record<string, string>>({})
+  const [applyingIssueKey, setApplyingIssueKey] = useState<string | null>(null)
+  const [priceBasisChanged, setPriceBasisChanged] = useState<{ from: string; to: string } | null>(null)
   const [fieldError, setFieldError] = useState<string | null>(null)
   const [fieldDetail, setFieldDetail] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const [planningHint, setPlanningHint] = useState(false)
+
+  function resolvePendingPick(issue: InvalidTaxCategoryIssue): string {
+    const picked = pendingPicks[issue.key]
+    if (picked && issue.candidates.some((c) => c.id === picked)) {
+      return picked
+    }
+    return issue.recommendedCategoryId
+  }
+
+  async function refreshProjectDevices(projectIdNum: number): Promise<Device[] | null> {
+    try {
+      const view = await getModel(projectIdNum)
+      const list = Array.isArray(view.model.devices) ? view.model.devices : []
+      setProjectDevices(list)
+      setDeviceScanError(null)
+      return list
+    } catch (err) {
+      setProjectDevices([])
+      setDeviceScanError(
+        err instanceof ApiError
+          ? translateError(err)
+          : (err instanceof Error ? err.message : String(err)),
+      )
+      return null
+    }
+  }
 
   async function refreshOverlays(projectIdNum: number): Promise<void> {
     try {
@@ -106,15 +144,34 @@ export default function FinancePage(props: FinancePageProps) {
         throw err
       }
     }
+    let nextEff: Record<string, unknown> | null = null
     try {
       const eff = await getEffectiveFinance(projectIdNum)
+      nextEff = eff.effective_finance_config ?? null
+      setEffectiveConfig(nextEff)
       setEffectiveText(serializeFinanceYaml(eff.effective_finance_config))
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
+        nextEff = null
+        setEffectiveConfig(null)
         setEffectiveText(null)
       } else {
         throw err
       }
+    }
+    const nextDevices = await refreshProjectDevices(projectIdNum)
+    if (nextDevices !== null) {
+      const nextIssues = findInvalidDeviceTaxCategories(nextDevices, nextEff, zh)
+      setPendingPicks((prev) => {
+        const next: Record<string, string> = {}
+        for (const issue of nextIssues) {
+          const picked = prev[issue.key]
+          if (picked && issue.candidates.some((c) => c.id === picked)) {
+            next[issue.key] = picked
+          }
+        }
+        return next
+      })
     }
   }
 
@@ -125,6 +182,9 @@ export default function FinancePage(props: FinancePageProps) {
     }
     const projectIdNum: number = pid
     let cancelled = false
+    setPriceBasisChanged(null)
+    setPendingPicks({})
+    setDeviceScanError(null)
     void (async () => {
       setLoading(true)
       setError(null)
@@ -171,7 +231,7 @@ export default function FinancePage(props: FinancePageProps) {
   const projectIdNum: number = pid
   // Any operation which re-reads the same Overrides document must lock both
   // JSON and structured inputs until the entire save/delete/bind + GET settles.
-  const overridesLocked = savingOverrides || binding || loading
+  const overridesLocked = savingOverrides || binding || loading || applyingIssueKey !== null
 
   /** 引用/切换财税预设: 成功提示规划失效(不重建), 失败保留选择。 */
   async function bindSelected(): Promise<void> {
@@ -186,12 +246,23 @@ export default function FinancePage(props: FinancePageProps) {
     setFieldDetail(null)
     setNotice(null)
     try {
+      const prevBasis =
+        typeof (boundProfile?.profile as Record<string, unknown> | undefined)?.price_basis === 'string'
+          ? String((boundProfile?.profile as Record<string, unknown>).price_basis)
+          : null
       const res = await setProjectFinanceProfile(projectIdNum, selectedId)
       const doc = res.finance_profile as Record<string, unknown>
       const profile = doc.profile as Record<string, unknown> | undefined
+      const nextBasis = typeof profile?.price_basis === 'string' ? String(profile.price_basis) : null
       setBoundId(typeof profile?.id === 'string' ? (profile.id as string) : selectedId)
       setBoundProfile(doc)
       await refreshOverlays(projectIdNum)
+      if (prevBasis && nextBasis && prevBasis !== nextBasis) {
+        setPriceBasisChanged({ from: prevBasis, to: nextBasis })
+      } else {
+        setPriceBasisChanged(null)
+      }
+      setPendingPicks({})
       setPlanningHint(true)
       setNotice({ kind: 'success', text: pt('ies.finance.bound_ok', { id: selectedId }) })
     } catch (err) {
@@ -285,6 +356,54 @@ export default function FinancePage(props: FinancePageProps) {
     )
   }
 
+  const pendingCategoryIssues = findInvalidDeviceTaxCategories(projectDevices, effectiveConfig, zh)
+  const recommendedIssues = pendingCategoryIssues.filter((it) => Boolean(it.recommendedCategoryId))
+
+  async function applyCategoryIssues(
+    items: ReadonlyArray<{ issue: InvalidTaxCategoryIssue; categoryId: string }>,
+    busyKey: string,
+  ): Promise<void> {
+    if (items.length === 0) return
+    setApplyingIssueKey(busyKey)
+    setFieldError(null)
+    setFieldDetail(null)
+    setNotice(null)
+    try {
+      const byDevice = new Map<string, Array<{ issue: InvalidTaxCategoryIssue; categoryId: string }>>()
+      for (const entry of items) {
+        const list = byDevice.get(entry.issue.deviceName) ?? []
+        list.push(entry)
+        byDevice.set(entry.issue.deviceName, list)
+      }
+      for (const [devName, updates] of byDevice.entries()) {
+        const dev = projectDevices.find((d) => d.name === devName)
+        if (!dev?.economics) continue
+        const nextEcon = applyCategoryMappingsToEconomics(dev.economics, updates)
+        await upsertDevice(projectIdNum, { name: devName, economics: nextEcon })
+      }
+      await refreshProjectDevices(projectIdNum)
+      setPendingPicks((prev) => {
+        const next = { ...prev }
+        for (const entry of items) {
+          delete next[entry.issue.key]
+        }
+        return next
+      })
+      setPlanningHint(true)
+      setNotice({
+        kind: 'success',
+        text: zh
+          ? `已更新 ${items.length} 项设备财税科目映射。`
+          : `Updated ${items.length} device tax category binding(s).`,
+      })
+    } catch (err) {
+      setFieldError(translateError(err as ApiError))
+      setFieldDetail(diagnosticDetail(err))
+    } finally {
+      setApplyingIssueKey(null)
+    }
+  }
+
   return (
     <div className="ies-stack ies-reading-band">
       <div className="ies-page-header" style={{ marginBottom: 0 }}>
@@ -315,6 +434,112 @@ export default function FinancePage(props: FinancePageProps) {
         <Alert variant="warning" closable onClose={() => setPlanningHint(false)}>
           {pt('ies.finance.planning_invalidated')}
         </Alert>
+      ) : null}
+      {priceBasisChanged ? (
+        <Alert variant="warning" closable onClose={() => setPriceBasisChanged(null)}>
+          {zh
+            ? `含税口径已从 ${priceBasisChanged.from === 'tax_inclusive' ? '含税价' : '不含税价'} 切换为 ${priceBasisChanged.to === 'tax_inclusive' ? '含税价' : '不含税价'}。系统不会静默改写设备价格，请在「系统建模」中重新核对各设备报价与电价。`
+            : `Price basis changed from ${priceBasisChanged.from} to ${priceBasisChanged.to}. Existing device prices were not rewritten; please review device costs and tariffs in System Modeling.`}
+        </Alert>
+      ) : null}
+      {deviceScanError ? (
+        <Alert variant="warning" closable onClose={() => setDeviceScanError(null)}>
+          {zh
+            ? `设备模型读取失败，暂无法扫描失效财税科目（${deviceScanError}）。您仍可编辑财税配置，稍后可前往「系统建模」核对。`
+            : `Failed to load project devices to scan tax category bindings (${deviceScanError}). Finance editing remains available; review bindings in System Modeling later.`}
+        </Alert>
+      ) : null}
+      {pendingCategoryIssues.length > 0 ? (
+        <Card title={zh ? '待确认财税科目清单' : 'Pending tax category review'}>
+          <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }} data-testid="finance-pending-categories">
+            <Alert variant="warning">
+              {zh
+                ? `检测到 ${pendingCategoryIssues.length} 项设备费用引用的财税科目在当前预设中缺失或不适用。系统不会静默改写已有工程假设，请确认映射后再提交校验或计算。`
+                : `${pendingCategoryIssues.length} device fee binding(s) reference missing or invalid tax categories under the active profile. Existing assumptions are not rewritten silently; review and confirm below.`}
+            </Alert>
+            <div className="ies-table-wrap">
+              <table className="ies-metric-table" aria-label={zh ? '待确认财税科目清单' : 'Pending tax category review'}>
+                <thead>
+                  <tr>
+                    <th>{zh ? '设备' : 'Device'}</th>
+                    <th>{zh ? '费用项' : 'Fee item'}</th>
+                    <th>{zh ? '当前科目 / 原因' : 'Current / Reason'}</th>
+                    <th>{zh ? '目标科目' : 'Target category'}</th>
+                    <th>{zh ? '操作' : 'Action'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingCategoryIssues.map((issue) => {
+                    const pick = resolvePendingPick(issue)
+                    return (
+                      <tr key={issue.key} data-testid={`finance-pending-row-${issue.key}`}>
+                        <td className="ies-mono">{issue.deviceName}</td>
+                        <td>{issue.feeLabel}</td>
+                        <td>
+                          <span className="ies-mono">{issue.currentCategory}</span>
+                          <div className="ies-text-secondary" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                            {invalidTaxReasonText(issue.reason, zh)}
+                          </div>
+                        </td>
+                        <td>
+                          <Select
+                            aria-label={`${issue.deviceName} ${issue.feeLabel} target category`}
+                            value={pick}
+                            disabled={applyingIssueKey !== null}
+                            onChange={(e) =>
+                              setPendingPicks((prev) => ({ ...prev, [issue.key]: e.target.value }))
+                            }
+                          >
+                            <option value="">{zh ? '请选择适用科目' : 'Select category'}</option>
+                            {issue.candidates.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.displayName}
+                              </option>
+                            ))}
+                          </Select>
+                        </td>
+                        <td>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={applyingIssueKey === issue.key}
+                            disabled={overridesLocked || !pick}
+                            onClick={() => void applyCategoryIssues([{ issue, categoryId: pick }], issue.key)}
+                          >
+                            {zh ? '应用' : 'Apply'}
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {recommendedIssues.length > 0 ? (
+              <div className="ies-form-actions">
+                <Button
+                  size="sm"
+                  data-testid="finance-apply-all-recommended"
+                  loading={applyingIssueKey === '__all__'}
+                  disabled={overridesLocked}
+                  onClick={() =>
+                    void applyCategoryIssues(
+                      recommendedIssues.map((issue) => ({
+                        issue,
+                        categoryId: resolvePendingPick(issue),
+                      })),
+                      '__all__',
+                    )
+                  }
+                >
+                  {zh
+                    ? `一键应用推荐映射（${recommendedIssues.length} 项）`
+                    : `Apply recommended mappings (${recommendedIssues.length})`}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </Card>
       ) : null}
       <PlatformSemanticsAlert error={semanticsError} />
 

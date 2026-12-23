@@ -1076,7 +1076,7 @@ def _assert_input_schemas(tools):
 
     header = {"schema", "schema_version"}
     sections = {"credit_pools", "tax_categories", "surtaxes", "income_tax", "net_cashflows"}
-    optional = {"amounts", "cash_movements", "assets"}
+    optional = {"amounts", "cash_movements", "assets", "default_tax_categories"}
     profile = document("register_finance_profile", "finance_profile")
     closed(profile, header | {"profile"} | sections, optional)
     closed(profile["properties"]["profile"], {"id", "region", "currency", "base_year", "price_basis"})

@@ -11,7 +11,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Alert, Badge, Button, Input, Select, Textarea } from '../../../components/ui'
 import { useI18n } from '../../../i18n'
+import {
+  formatTaxCategorySummary,
+  resolveDefaultTaxCategory,
+} from '../../finance/taxRouting'
+import type {
+  DefaultTaxCategories,
+  ResolvedTaxCategory,
+  TaxCategoryOption,
+} from '../../finance/taxRouting'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../../../shared/yamlDoc'
+
+export type { TaxCategoryOption }
 import type {
   ConstructionItemSpec,
   DeviceEconomics,
@@ -34,12 +45,6 @@ export interface PriceSeriesOption {
   isSeed?: boolean
 }
 
-export interface TaxCategoryOption {
-  id: string
-  kind: 'operating' | 'capital'
-  displayName: string
-}
-
 export interface DeviceEconomicsPortInfo {
   name: string
   direction: string
@@ -57,6 +62,7 @@ export interface DeviceEconomicsEditorProps {
   propertyNames: string[]
   economics: DeviceEconomics | null | undefined
   taxCategories: TaxCategoryOption[]
+  defaultTaxCategories?: DefaultTaxCategories
   taxCategoriesState?: 'idle' | 'loading' | 'ready' | 'error'
   taxCategoriesError?: string | null
   onRetryTaxCategories?: () => void
@@ -458,12 +464,12 @@ function AnnualSeriesScheduleEditor({
 function makeDefaultTariff(
   currency: string,
   portUnit: string | null,
-  operatingCategories: TaxCategoryOption[],
+  defaultCategoryId: string,
   direction: 'purchase' | 'sale' = 'purchase',
 ): EnergyTariffSpec {
   return {
     direction,
-    tax_category: operatingCategories[0]?.id ?? '',
+    tax_category: defaultCategoryId,
     pricing: {
       kind: 'constant',
       value: { value: '0', unit: defaultEnergyUnit(currency, portUnit) },
@@ -484,12 +490,12 @@ function allocateUniqueEconId(prefix: string, existingIds: Iterable<string>): st
 function makeDefaultConstruction(
   existingIds: string[],
   currency: string,
-  capitalCategories: TaxCategoryOption[],
+  defaultCategoryId: string,
   propertyNames: string[],
 ): ConstructionItemSpec {
   const base: ConstructionItemSpec = {
     id: allocateUniqueEconId('capex_', existingIds),
-    tax_category: capitalCategories[0]?.id ?? '',
+    tax_category: defaultCategoryId,
   }
   if (propertyNames.length > 0) {
     base.linear = [
@@ -531,12 +537,12 @@ function inferPriceSeriesMode(
 function makeDefaultMaintenance(
   existingIds: string[],
   currency: string,
-  operatingCategories: TaxCategoryOption[],
+  defaultCategoryId: string,
 ): MaintenanceItemSpec {
   return {
     id: allocateUniqueEconId(maintenanceIdPrefix('annual_constant'), existingIds),
     kind: 'annual_constant',
-    tax_category: operatingCategories[0]?.id ?? '',
+    tax_category: defaultCategoryId,
     unit_cost: { value: '0', unit: `${currency}/a` },
   }
 }
@@ -555,6 +561,7 @@ export function DeviceEconomicsEditor({
   propertyNames,
   economics,
   taxCategories,
+  defaultTaxCategories,
   taxCategoriesState = 'idle',
   taxCategoriesError = null,
   onRetryTaxCategories,
@@ -587,6 +594,16 @@ export function DeviceEconomicsEditor({
   const [error, setError] = useState<string | null>(null)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [newPortName, setNewPortName] = useState<string>('')
+  const [expandedCatRows, setExpandedCatRows] = useState<Set<string>>(() => new Set())
+
+  const setCatRowExpanded = (rowKey: string, expanded: boolean) => {
+    setExpandedCatRows((prev) => {
+      const next = new Set(prev)
+      if (expanded) next.add(rowKey)
+      else next.delete(rowKey)
+      return next
+    })
+  }
 
   const connectablePorts = useMemo(
     () => ports.filter(isTariffEligiblePort),
@@ -595,14 +612,6 @@ export function DeviceEconomicsEditor({
   const connectedTariffPorts = useMemo(
     () => connectablePorts.filter((p) => p.connected !== false),
     [connectablePorts],
-  )
-  const operatingCats = useMemo(
-    () => taxCategories.filter((c) => c.kind === 'operating'),
-    [taxCategories],
-  )
-  const capitalCats = useMemo(
-    () => taxCategories.filter((c) => c.kind === 'capital'),
-    [taxCategories],
   )
 
   useEffect(() => {
@@ -613,6 +622,7 @@ export function DeviceEconomicsEditor({
     setError(null)
     setSavedMsg(null)
     setNewPortName('')
+    setExpandedCatRows(new Set())
     autoCreatedMaintIdsRef.current.clear()
   }, [deviceId, deviceKind])
 
@@ -737,33 +747,128 @@ export function DeviceEconomicsEditor({
     }
   }
 
-  // ---- Helper: Category options including saved fallback ----
-  const renderCategorySelect = (
+  // ---- Helper: Default summary + [Change] or filtered category select ----
+  const renderCategoryField = (
+    rowKey: string,
     id: string,
     value: string,
-    pool: TaxCategoryOption[],
+    resolved: ResolvedTaxCategory,
     onChange: (next: string) => void,
     ariaLabel: string,
     emptyLabel?: string,
-  ) => (
-    <Select
-      id={id}
-      aria-label={ariaLabel}
-      value={value}
-      disabled={disabled || saving}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      <option value="">{emptyLabel ?? (zh ? '选择财税科目' : 'Select tax category')}</option>
-      {value && !pool.some((c) => c.id === value) ? (
-        <option value={value}>{value}</option>
-      ) : null}
-      {pool.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.id} ({c.displayName})
-        </option>
-      ))}
-    </Select>
-  )
+  ) => {
+    const pool = resolved.candidates
+    const categoriesLoaded =
+      taxCategoriesState === 'ready' || (taxCategoriesState === 'idle' && taxCategories.length > 0)
+    const currentCat = value ? pool.find((c) => c.id === value) : undefined
+    const rawCat = value ? taxCategories.find((c) => c.id === value) : undefined
+    const isInvalid = Boolean(categoriesLoaded && value && !currentCat)
+    const isAutoMatched = Boolean(
+      value && currentCat && resolved.source !== 'manual' && value === resolved.categoryId,
+    )
+    const isExpanded =
+      expandedCatRows.has(rowKey) || !isAutoMatched || isInvalid || (categoriesLoaded && pool.length === 0)
+    const recommendedCat = resolved.categoryId
+      ? pool.find((c) => c.id === resolved.categoryId)
+      : undefined
+
+    if (!isExpanded && currentCat) {
+      const summary = formatTaxCategorySummary(currentCat, zh)
+      return (
+        <div
+          className="ies-flex"
+          style={{ gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}
+          data-testid={`${id}-summary`}
+        >
+          <span className="mp-sidebar__hint" style={{ margin: 0 }}>
+            {zh ? `税制：${currentCat.displayName}` : `Tax: ${currentCat.displayName}`}
+            {summary ? `（${summary}）` : ''}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid={`${id}-change`}
+            disabled={disabled || saving}
+            onClick={() => setCatRowExpanded(rowKey, true)}
+          >
+            {zh ? '更改' : 'Change'}
+          </Button>
+        </div>
+      )
+    }
+
+    return (
+      <div className="ies-stack" style={{ gap: '4px' }}>
+        <div className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+          <Select
+            id={id}
+            aria-label={ariaLabel}
+            value={value}
+            disabled={disabled || saving}
+            onChange={(e) => {
+              onChange(e.target.value)
+              if (e.target.value && e.target.value === resolved.categoryId && resolved.source !== 'manual') {
+                setCatRowExpanded(rowKey, false)
+              }
+            }}
+          >
+            <option value="">{emptyLabel ?? (zh ? '选择财税科目' : 'Select tax category')}</option>
+            {value && !currentCat ? (
+              <option value={value}>
+                {rawCat ? rawCat.displayName : value}
+                {isInvalid ? (zh ? '（当前不适用/未找到）' : ' (invalid / missing)') : ''}
+              </option>
+            ) : null}
+            {pool.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.displayName}
+              </option>
+            ))}
+          </Select>
+          {isAutoMatched ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled || saving}
+              onClick={() => setCatRowExpanded(rowKey, false)}
+            >
+              {zh ? '收起' : 'Hide'}
+            </Button>
+          ) : null}
+        </div>
+        {isInvalid ? (
+          <Alert variant="warning">
+            <div className="ies-flex" style={{ justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span>
+                {zh
+                  ? `当前科目「${rawCat ? rawCat.displayName : value}」在当前预设下缺失或不适用，请重新确认。`
+                  : `Category "${rawCat ? rawCat.displayName : value}" is missing or invalid under the active profile.`}
+              </span>
+              {recommendedCat ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={disabled || saving}
+                  onClick={() => {
+                    onChange(recommendedCat.id)
+                    setCatRowExpanded(rowKey, false)
+                  }}
+                >
+                  {zh ? `改用推荐：${recommendedCat.displayName}` : `Use: ${recommendedCat.displayName}`}
+                </Button>
+              ) : null}
+            </div>
+          </Alert>
+        ) : !value && pool.length > 1 ? (
+          <p className="mp-sidebar__hint" style={{ margin: 0 }}>
+            {zh
+              ? '当前预设存在多个适用科目，请显式选择。'
+              : 'Multiple matching categories exist in the active profile; please choose one.'}
+          </p>
+        ) : null}
+      </div>
+    )
+  }
 
   // ---- EXISTING: energy_tariffs ----
   const tariffs = draft.energy_tariffs ?? {}
@@ -1021,12 +1126,17 @@ export function DeviceEconomicsEditor({
 
                 <div className="ies-stack" style={{ gap: '6px' }}>
                   <label className="ies-form-label" htmlFor={`mp-tariff-cat-${portName}`}>
-                    {zh ? '财税科目 (operating)' : 'Tax category (operating)'}
+                    {zh ? '财税科目' : 'Tax category'}
                   </label>
-                  {renderCategorySelect(
+                  {renderCategoryField(
+                    `tariff:${portName}`,
                     `mp-tariff-cat-${portName}`,
                     tariff.tax_category,
-                    operatingCats,
+                    resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                      role: 'energy',
+                      direction: tariff.direction,
+                      carrier: portInfo?.carrier ?? '',
+                    }),
                     (cat) => setPortTariff(portName, { ...tariff, tax_category: cat }),
                     `${portName} tax category`,
                   )}
@@ -1575,7 +1685,15 @@ export function DeviceEconomicsEditor({
                 onClick={() => {
                   const info = availablePorts.find((p) => p.name === effectiveNewPort)
                   const inferredDir = defaultTariffDirectionForPort(info?.direction ?? '') ?? 'purchase'
-                  setPortTariff(effectiveNewPort, makeDefaultTariff(currency, info?.unit ?? null, operatingCats, inferredDir))
+                  const resolved = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                    role: 'energy',
+                    direction: inferredDir,
+                    carrier: info?.carrier ?? '',
+                  })
+                  setPortTariff(
+                    effectiveNewPort,
+                    makeDefaultTariff(currency, info?.unit ?? null, resolved.categoryId, inferredDir),
+                  )
                   setNewPortName('')
                 }}
               >
@@ -1596,17 +1714,20 @@ export function DeviceEconomicsEditor({
                 size="sm"
                 variant="secondary"
                 disabled={disabled || saving}
-                onClick={() =>
+                onClick={() => {
+                  const resolved = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                    role: 'construction',
+                  })
                   setConstructionItems([
                     ...constructionItems,
                     makeDefaultConstruction(
                       constructionItems.map((it) => it.id),
                       currency,
-                      capitalCats,
+                      resolved.categoryId,
                       propertyNames,
                     ),
                   ])
-                }
+                }}
               >
                 + {zh ? '新增科目' : 'Add item'}
               </Button>
@@ -1633,10 +1754,13 @@ export function DeviceEconomicsEditor({
                   </Button>
                 </div>
                 <div className="ies-stack" style={{ gap: '4px' }}>
-                  {renderCategorySelect(
+                  {renderCategoryField(
+                    `cons:${item.id || idx}`,
                     `mp-cons-cat-${idx}`,
                     item.tax_category,
-                    capitalCats,
+                    resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                      role: 'construction',
+                    }),
                     (cat) =>
                       setConstructionItems(
                         constructionItems.map((it, i) => (i === idx ? { ...it, tax_category: cat } : it)),
@@ -1803,10 +1927,13 @@ export function DeviceEconomicsEditor({
                 variant="secondary"
                 disabled={disabled || saving}
                 onClick={() => {
+                  const resolved = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                    role: 'maintenance',
+                  })
                   const created = makeDefaultMaintenance(
                     maintenanceItems.map((it) => it.id),
                     currency,
-                    operatingCats,
+                    resolved.categoryId,
                   )
                   autoCreatedMaintIdsRef.current.add(created.id)
                   setMaintenanceItems([...maintenanceItems, created])
@@ -1824,7 +1951,9 @@ export function DeviceEconomicsEditor({
               return maintenanceItems.map((item, idx) => {
                 kindCounters[item.kind] += 1
                 const kindOrdinal = kindCounters[item.kind]
-                const allowedCats = item.kind === 'annual_series' ? taxCategories : operatingCats
+                const resolvedMaint = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                  role: item.kind === 'annual_series' ? 'overhaul' : 'maintenance',
+                })
                 return (
                   <div
                     key={item.id || idx}
@@ -1863,19 +1992,37 @@ export function DeviceEconomicsEditor({
                           )
                           autoCreatedMaintIdsRef.current.add(nextId)
                         }
+                        const prevRole = item.kind === 'annual_series' ? 'overhaul' : 'maintenance'
+                        const nextRole = kind === 'annual_series' ? 'overhaul' : 'maintenance'
+                        const nextResolved = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                          role: nextRole,
+                        })
+                        const prevResolved =
+                          prevRole !== nextRole
+                            ? resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                                role: prevRole,
+                              })
+                            : null
+                        const isPrevDefault =
+                          prevResolved !== null
+                          && prevResolved.source !== 'manual'
+                          && item.tax_category === prevResolved.categoryId
+                        const keepExisting =
+                          !isPrevDefault && nextResolved.candidates.some((c) => c.id === item.tax_category)
+                        const nextTaxCategory = keepExisting ? item.tax_category : nextResolved.categoryId
                         let nextItem: MaintenanceItemSpec
                         if (kind === 'annual_constant') {
                           nextItem = {
                             id: nextId,
                             kind: 'annual_constant',
-                            tax_category: operatingCats[0]?.id ?? item.tax_category,
+                            tax_category: nextTaxCategory,
                             unit_cost: { value: '0', unit: `${currency}/a` },
                           }
                         } else if (kind === 'annual_series') {
                           nextItem = {
                             id: nextId,
                             kind: 'annual_series',
-                            tax_category: item.tax_category || taxCategories[0]?.id || '',
+                            tax_category: nextTaxCategory,
                             schedule: { '1': { value: '0', unit: currency } },
                           }
                         } else {
@@ -1883,7 +2030,7 @@ export function DeviceEconomicsEditor({
                           nextItem = {
                             id: nextId,
                             kind: 'interface_flow',
-                            tax_category: operatingCats[0]?.id ?? item.tax_category,
+                            tax_category: nextTaxCategory,
                             interface: firstPort?.name ?? '',
                             aggregation: 'integrate_positive',
                             unit_cost: { value: '0', unit: defaultEnergyUnit(currency, firstPort?.unit ?? null) },
@@ -1897,10 +2044,11 @@ export function DeviceEconomicsEditor({
                       <option value="interface_flow">{zh ? '按端口运行量 (interface_flow)' : 'Interface flow'}</option>
                     </Select>
 
-                    {renderCategorySelect(
+                    {renderCategoryField(
+                      `maint:${item.id || idx}`,
                       `mp-maint-cat-${idx}`,
                       item.tax_category,
-                      allowedCats,
+                      resolvedMaint,
                       (cat) =>
                         setMaintenanceItems(
                           maintenanceItems.map((it, i) => (i === idx ? { ...it, tax_category: cat } : it)),

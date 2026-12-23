@@ -720,3 +720,203 @@ def test_effective_from_yaml_rejects_non_effective_document():
         effective_from_yaml('schema: ies.finance-profile\nschema_version: "1.0.0"\n')
     with pytest.raises(FinanceTripletError):
         effective_from_yaml("not: a-mapping-with-schema\n")
+
+
+# ---------------------------------------------------------------------------
+# Slice 2: 经营科目适用域(usage / carriers) 与默认税目路由表(default_tax_categories)
+# ---------------------------------------------------------------------------
+
+
+def _routed_profile_payload() -> dict:
+    payload = _profile_payload()
+    payload["tax_categories"]["op_elec"]["usage"] = "energy"
+    payload["tax_categories"]["op_elec"]["carriers"] = ["electricity"]
+    payload["tax_categories"]["op_gas"] = {
+        "kind": "operating",
+        "display_name": "燃气购售",
+        "vat_rate": {"value": "0.09", "unit": "1"},
+        "deductible_ratio": {"value": "1", "unit": "1"},
+        "credit_pool": "main_pool",
+        "cit_included": True,
+        "usage": "energy",
+        "carriers": ["gas", "heat"],
+    }
+    payload["tax_categories"]["op_maint"]["usage"] = "maintenance"
+    payload["tax_categories"]["cap_overhaul"] = {
+        "kind": "capital",
+        "display_name": "资本化大修",
+        "vat_rate": {"value": "0.09", "unit": "1"},
+        "deductible_ratio": {"value": "1", "unit": "1"},
+        "credit_pool": "main_pool",
+        "depreciation": {
+            "method": "straight_line",
+            "life_years": 10,
+            "residual_ratio": {"value": "0", "unit": "1"},
+            "salvage_recovery": False,
+        },
+    }
+    payload["default_tax_categories"] = {
+        "energy_default": "op_exempt",
+        "energy_by_carrier": {"electricity": "op_elec", "gas": "op_gas"},
+        "energy_sale_by_carrier": {"electricity": "op_exempt"},
+        "maintenance": "op_maint",
+        "overhaul": "cap_overhaul",
+        "construction": "cap_equip",
+    }
+    return payload
+
+
+def test_operating_usage_and_carriers_roundtrip_and_backward_compat():
+    from iesplan.finance.yaml_io import effective_from_yaml, effective_to_yaml
+
+    legacy = FinanceProfile.from_dict(_profile_payload())
+    assert legacy.default_tax_categories.is_empty
+    assert "default_tax_categories" not in legacy.to_dict()
+    assert "usage" not in legacy.to_dict()["tax_categories"]["op_elec"]
+    assert "carriers" not in legacy.to_dict()["tax_categories"]["op_elec"]
+
+    routed = FinanceProfile.from_dict(_routed_profile_payload())
+    op_elec = routed.tax_categories["op_elec"]
+    assert isinstance(op_elec, OperatingTaxCategory)
+    assert op_elec.usage == "energy"
+    assert op_elec.carriers == ("electricity",)
+    assert routed.default_tax_categories.energy_by_carrier["gas"] == "op_gas"
+    assert routed.default_tax_categories.energy_sale_by_carrier["electricity"] == "op_exempt"
+    assert routed.default_tax_categories.overhaul == "cap_overhaul"
+
+    eff = merge_effective(routed, None)
+    text = effective_to_yaml(eff)
+    restored = effective_from_yaml(text)
+    assert restored.to_dict() == eff.to_dict()
+    assert restored.default_tax_categories.construction == "cap_equip"
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"usage": "invalid"}, "usage"),
+        ({"usage": None}, "usage"),
+        ({"carriers": ["electricity"]}, "usage='energy'"),
+        ({"usage": "maintenance", "carriers": ["electricity"]}, "usage='energy'"),
+        ({"usage": "energy", "carriers": []}, "非空"),
+        ({"usage": "energy", "carriers": [" electricity"]}, "前后空白"),
+        ({"usage": "energy", "carriers": ["electricity", "electricity"]}, "重复介质"),
+        ({"usage": "energy", "carriers": None}, "列表"),
+    ],
+)
+def test_operating_usage_and_carriers_validation_rejections(patch: dict, match: str):
+    payload = _profile_payload()
+    payload["tax_categories"]["op_elec"].update(patch)
+    with pytest.raises(FinanceTripletError, match=match):
+        FinanceProfile.from_dict(payload)
+
+
+@pytest.mark.parametrize(
+    ("bad_defaults", "match"),
+    [
+        ({"unknown_slot": "op_elec"}, "未知字段"),
+        ({"energy_default": "missing_cat"}, "不存在"),
+        ({"energy_default": "cap_equip"}, "kind=operating"),
+        ({"energy_default": "op_maint"}, "usage='maintenance'"),
+        ({"energy_by_carrier": {"electricity": "op_gas"}}, "carriers"),
+        ({"energy_by_carrier": {" electricity": "op_elec"}}, "前后空白"),
+        ({"energy_sale_by_carrier": {"heat": "op_elec"}}, "carriers"),
+        ({"maintenance": "cap_equip"}, "kind=operating"),
+        ({"maintenance": "op_elec"}, "usage='energy'"),
+        ({"overhaul": "op_elec"}, "usage='energy'"),
+        ({"construction": "op_maint"}, "kind=capital"),
+    ],
+)
+def test_default_tax_categories_rejects_invalid_routes(bad_defaults: dict, match: str):
+    payload = _routed_profile_payload()
+    payload["default_tax_categories"] = bad_defaults
+    with pytest.raises(FinanceTripletError, match=match):
+        FinanceProfile.from_dict(payload)
+
+
+def test_overhaul_route_accepts_capital_general_and_maintenance_categories():
+    for cat_id in ("cap_overhaul", "op_exempt", "op_maint"):
+        payload = _routed_profile_payload()
+        payload["default_tax_categories"] = {"overhaul": cat_id}
+        prof = FinanceProfile.from_dict(payload)
+        assert prof.default_tax_categories.overhaul == cat_id
+
+
+def test_overrides_merge_default_tax_categories_and_usage_transitions():
+    profile = FinanceProfile.from_dict(_routed_profile_payload())
+
+    # 1. Sparse override of nested energy_by_carrier preserves sibling carriers
+    ov = FinanceOverrides.from_dict(
+        {
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": {"id": profile.profile_id},
+            "default_tax_categories": {
+                "energy_by_carrier": {"electricity": "op_exempt"},
+                "overhaul": "op_maint",
+            },
+        },
+        profile=profile,
+    )
+    eff = merge_effective(profile, ov)
+    assert eff.default_tax_categories.energy_by_carrier == {
+        "electricity": "op_exempt",
+        "gas": "op_gas",
+    }
+    assert eff.default_tax_categories.energy_sale_by_carrier == {"electricity": "op_exempt"}
+    assert eff.default_tax_categories.overhaul == "op_maint"
+    assert eff.default_tax_categories.construction == "cap_equip"
+
+    # 2. Overriding usage off "energy" without carriers strips inherited carriers cleanly
+    ov_broaden = FinanceOverrides.from_dict(
+        {
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": {"id": profile.profile_id},
+            "tax_categories": {"op_elec": {"usage": "general"}},
+        },
+        profile=profile,
+    )
+    eff_broaden = merge_effective(profile, ov_broaden)
+    op_elec = eff_broaden.tax_categories["op_elec"]
+    assert isinstance(op_elec, OperatingTaxCategory)
+    assert op_elec.usage == "general"
+    assert op_elec.carriers is None
+
+    # 3. Overriding usage off "energy" while explicitly setting carriers fails
+    with pytest.raises(FinanceTripletError, match="usage='energy'"):
+        FinanceOverrides.from_dict(
+            {
+                "schema": "ies.finance-overrides",
+                "schema_version": "1.0.0",
+                "profile_ref": {"id": profile.profile_id},
+                "tax_categories": {"op_elec": {"usage": "general", "carriers": ["electricity"]}},
+            },
+            profile=profile,
+        )
+
+    # 4. Overriding op_elec usage to maintenance breaks profile's energy_by_carrier route
+    with pytest.raises(FinanceTripletError, match="usage='maintenance'"):
+        FinanceOverrides.from_dict(
+            {
+                "schema": "ies.finance-overrides",
+                "schema_version": "1.0.0",
+                "profile_ref": {"id": profile.profile_id},
+                "tax_categories": {"op_elec": {"usage": "maintenance"}},
+            },
+            profile=profile,
+        )
+
+    # 5. Empty default_tax_categories in overrides preserves base and omits empty output
+    legacy = FinanceProfile.from_dict(_profile_payload())
+    ov_empty = FinanceOverrides.from_dict(
+        {
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": {"id": legacy.profile_id},
+            "default_tax_categories": {},
+        },
+        profile=legacy,
+    )
+    assert "default_tax_categories" not in ov_empty.to_dict()
+    assert "default_tax_categories" not in merge_effective(legacy, ov_empty).to_dict()

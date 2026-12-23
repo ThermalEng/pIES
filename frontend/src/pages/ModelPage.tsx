@@ -49,10 +49,15 @@ import type { UnboundSeedNoticeDto } from '../features/modeling'
 import {
   DeviceEconomicsEditor,
 } from '../features/modeling/components/DeviceEconomicsEditor'
-import type { PriceSeriesOption, TaxCategoryOption } from '../features/modeling/components/DeviceEconomicsEditor'
+import type { PriceSeriesOption } from '../features/modeling/components/DeviceEconomicsEditor'
 import { listEcosystemArtifacts, setArtifactPreferences } from '../features/customization'
 import type { LocalArtifactDto } from '../features/customization'
-import { getEffectiveFinance } from '../features/finance'
+import {
+  getEffectiveFinance,
+  parseDefaultTaxCategories,
+  parseTaxCategoryOptions,
+} from '../features/finance'
+import type { DefaultTaxCategories, TaxCategoryOption } from '../features/finance'
 import { importProjectSeedDataset, listDatasets, listVersions } from '../features/datasets'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type {
@@ -276,6 +281,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const [connections, setConnections] = useState<LocalConnection[]>([])
   const [effectiveFinanceRevision, setEffectiveFinanceRevision] = useState<number | null>(null)
   const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([])
+  const [defaultTaxCategories, setDefaultTaxCategories] = useState<DefaultTaxCategories>({})
   const [taxCategoriesState, setTaxCategoriesState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [taxCategoriesError, setTaxCategoriesError] = useState<string | null>(null)
   const [taxCategoriesReload, setTaxCategoriesReload] = useState(0)
@@ -488,6 +494,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   useEffect(() => {
     if (effectiveFinanceRevision === null) {
       setTaxCategories([])
+      setDefaultTaxCategories({})
       setTaxCategoriesState('idle')
       setTaxCategoriesError(null)
       return
@@ -499,13 +506,9 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       try {
         const eff = await getEffectiveFinance(projectId)
         if (cancelled) return
-        const rawCats = (eff.effective_finance_config?.tax_categories ?? {}) as Record<string, Record<string, unknown>>
-        const opts: TaxCategoryOption[] = Object.entries(rawCats).map(([id, entry]) => ({
-          id,
-          kind: entry?.kind === 'capital' ? 'capital' : 'operating',
-          displayName: typeof entry?.display_name === 'string' && entry.display_name ? entry.display_name : id,
-        }))
-        setTaxCategories(opts)
+        const effConfig = (eff.effective_finance_config ?? null) as Record<string, unknown> | null
+        setTaxCategories(parseTaxCategoryOptions(effConfig))
+        setDefaultTaxCategories(parseDefaultTaxCategories(effConfig))
         setTaxCategoriesState('ready')
       } catch (err) {
         if (!cancelled) {
@@ -1214,6 +1217,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
                 connectedPorts={selectedConnectedPorts}
                 cloneRefreshSeq={cloneRefreshSeq}
                 taxCategories={taxCategories}
+                defaultTaxCategories={defaultTaxCategories}
                 taxCategoriesState={taxCategoriesState}
                 taxCategoriesError={taxCategoriesError}
                 onRetryTaxCategories={() => setTaxCategoriesReload((n) => n + 1)}
@@ -1872,6 +1876,7 @@ function DeviceSidebar({
   connectedPorts,
   cloneRefreshSeq,
   taxCategories,
+  defaultTaxCategories,
   taxCategoriesState,
   taxCategoriesError,
   onRetryTaxCategories,
@@ -1892,6 +1897,7 @@ function DeviceSidebar({
   connectedPorts: ReadonlySet<string>
   cloneRefreshSeq: number
   taxCategories: TaxCategoryOption[]
+  defaultTaxCategories: DefaultTaxCategories
   taxCategoriesState: 'idle' | 'loading' | 'ready' | 'error'
   taxCategoriesError: string | null
   onRetryTaxCategories: () => void
@@ -2798,6 +2804,7 @@ function DeviceSidebar({
             propertyNames={propertyNames}
             economics={device.economics}
             taxCategories={taxCategories}
+            defaultTaxCategories={defaultTaxCategories}
             taxCategoriesState={taxCategoriesState}
             taxCategoriesError={taxCategoriesError}
             onRetryTaxCategories={onRetryTaxCategories}

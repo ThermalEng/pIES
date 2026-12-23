@@ -2,14 +2,14 @@
 // Setup API 仅创建用户、项目、地区财税画像与纯技术设备；
 // 全部设备 economics 配置（存量端口计价/非凸阶梯警告/最大容量费、新建多科目建设费与混合维护费、
 // Form <-> YAML 切换、保存、刷新回读与清空）均在真实 /model 画布侧栏执行。
-import { test, expect } from '@playwright/test'
+import { test, expect, type Browser } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { cloneAndConfigureDevices } from './setup/devices'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP_URL as APP } from './fixtures/env'
 import { financeProfile } from './setup/finance'
 
-test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + new construction/maintenance + reload + clear', async ({ browser }) => {
+async function openEconomicsProject(browser: Browser, makeProfile = financeProfile) {
   const username = uniqueName('v180-econ')
   const password = strongPassword('Init')
   const projectName = uniqueName('1.8.0 设备经济参数')
@@ -22,7 +22,7 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   }, token)
   const pid = created.project.id as number
   await requestJson(api.request, 'POST', '/api/finance-profiles', {
-    finance_profile: financeProfile(profileId),
+    finance_profile: makeProfile(profileId),
   }, token)
   await requestJson(api.request, 'PUT', `/api/projects/${pid}/finance-profile`, {
     profile_ref: { id: profileId },
@@ -70,6 +70,11 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   const page = await context.newPage()
   const session = await createSession(page, username, password)
   await page.goto(`/projects/${pid}/model`)
+  return { page, context, session, pid }
+}
+
+test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + new construction/maintenance + reload + clear', async ({ browser }) => {
+  const { page, context, session, pid } = await openEconomicsProject(browser)
 
   // 1.8.0 侧边导航栏已移除独立“经济绑定 / Bindings”入口
   await expect(page.locator(`a[href="/projects/${pid}/bindings"]`)).toHaveCount(0)
@@ -95,6 +100,7 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   // 自动推导方向为只读标签（out -> 购入），不渲染方向下拉框
   await expect(page.getByTestId('mp-tariff-dir-electricity_import')).toContainText(/购入|Purchase/)
   await expect(page.locator('#mp-tariff-dir-electricity_import')).toHaveCount(0)
+  await expect(page.locator('#mp-tariff-cat-electricity_import')).toHaveValue('')
   await page.locator('#mp-tariff-cat-electricity_import').selectOption('op_elec')
 
   // 切换到分时价格序列：仅展示下拉绑定控件（无 64-hex 文本框）
@@ -145,7 +151,10 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.locator('#mp-cons-add-btn').click()
   await expect(econPanel.getByText('建设费 #1')).toBeVisible()
   await expect(page.locator('#mp-cons-id-0')).toHaveCount(0)
-  await page.locator('#mp-cons-cat-0').selectOption('cap_equip')
+  await expect(page.getByTestId('mp-cons-cat-0-summary')).toContainText('设备购置')
+  await page.getByTestId('mp-cons-cat-0-change').click()
+  await expect(page.locator('#mp-cons-cat-0')).toHaveValue('cap_equip')
+  await expect(page.locator('#mp-cons-cat-0 option:checked')).toHaveText('设备购置')
   await page.getByLabel('construction[0].linear[0].property').selectOption('rated_heat_kw')
   await page.getByLabel('construction[0].linear[0].value').fill('2800')
   await page.getByLabel('construction[0].linear[0].unit').fill('CNY/kW')
@@ -265,6 +274,109 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.locator('#mp-device-sidebar-tab-economics').click()
   await expect(page.getByTestId('mp-tariff-electricity_import')).toHaveCount(0)
 
+  session.assertNoErrors()
+  await context.close()
+})
+
+function routedProfile(id: string, replacement = false) {
+  const profile = financeProfile(id)
+  const cats = profile.tax_categories as Record<string, Record<string, unknown>>
+  const electricity = { ...cats.op_elec, usage: 'energy', carriers: ['electricity'] }
+  const powerId = replacement ? 'new_power' : 'op_elec'
+  const overhaulId = replacement ? 'new_repair' : 'repair'
+  return {
+    ...profile,
+    profile: {
+      ...profile.profile as Record<string, unknown>,
+      price_basis: replacement ? 'tax_exclusive' : 'tax_inclusive',
+    },
+    tax_categories: {
+      [powerId]: electricity,
+      other: { ...electricity, display_name: '第二电力' },
+      op_heat: { ...cats.op_heat, usage: 'energy', carriers: ['heat'] },
+      op_maint: { ...cats.op_maint, usage: 'maintenance' },
+      cap_equip: cats.cap_equip,
+      [overhaulId]: { ...cats.cap_equip, display_name: '大修资本' },
+    },
+    default_tax_categories: {
+      energy_by_carrier: { electricity: powerId },
+      maintenance: 'op_maint',
+      overhaul: overhaulId,
+    },
+  }
+}
+
+test('切换预设后按最新适用域确认设备科目，应用映射保留未保存的覆盖文档', async ({ browser }) => {
+  const { page, context, session, pid } = await openEconomicsProject(browser, id => routedProfile(id))
+  const saveEconomics = async () => {
+    await page.locator('#mp-econ-save').click()
+    await expect(page.getByTestId('mp-device-economics').getByText(/经济参数已保存/)).toBeVisible()
+  }
+  await page.getByText('grid1', { exact: true }).first().click()
+  await page.locator('#mp-device-sidebar-tab-economics').click()
+  await page.locator('#mp-tariff-add-port').selectOption('electricity_import')
+  await page.locator('#mp-tariff-add-btn').click()
+  await expect(page.getByTestId('mp-tariff-cat-electricity_import-summary')).toContainText('电力购售')
+  await page.getByTestId('mp-tariff-cat-electricity_import-change').click()
+  const options = page.locator('#mp-tariff-cat-electricity_import option:not([value=""])')
+  expect((await options.allTextContents()).sort()).toEqual(['电力购售', '第二电力'].sort())
+  await page.locator('#mp-tariff-const-val-electricity_import').fill('0.72')
+  await saveEconomics()
+  await page.getByText('hp1', { exact: true }).first().click()
+  await page.locator('#mp-maint-add-btn').click()
+  await expect(page.getByTestId('mp-maint-cat-0-summary')).toContainText('运维服务')
+  await page.locator('#mp-maint-kind-0').selectOption('annual_series')
+  await expect(page.getByTestId('mp-maint-cat-0-summary')).toContainText('大修资本')
+  await page.getByLabel('maintenance[0].schedule[1].value').fill('300')
+  await saveEconomics()
+
+  const readDevices = async () => {
+    const project = await requestJson(page.request, 'GET', `/api/projects/${pid}`)
+    return project.draft.content.model.devices as Array<Record<string, any>>
+  }
+  const initial = await readDevices()
+  const profileId = uniqueName('replacement')
+  await page.goto(`/projects/${pid}/finance`)
+  await page.locator('#finance-profile-doc').fill(JSON.stringify(routedProfile(profileId, true)))
+  await page.getByRole('button', { name: /^登记$/ }).click()
+  await expect(page.getByText(/登记成功/).first()).toBeVisible()
+  await page.locator('#finance-profile-select').selectOption(profileId)
+  await page.getByRole('button', { name: /引用\/切换/ }).click()
+  await expect(page.getByText(/含税口径已从\s*含税价\s*切换为\s*不含税价/)).toBeVisible()
+  const grid = page.getByTestId('finance-pending-row-grid1:tariff:electricity_import')
+  const hp = page.getByTestId('finance-pending-row-hp1:maint:0')
+  await expect(grid.locator('select')).toHaveValue('new_power')
+  await expect(hp.locator('select')).toHaveValue('new_repair')
+  expect(await readDevices()).toEqual(initial)
+
+  await grid.locator('select').selectOption('other')
+  const doc = page.locator('#finance-overrides-doc')
+  const edits = JSON.stringify({
+    schema: 'ies.finance-overrides', schema_version: '1.0.0', profile_ref: { id: profileId },
+    tax_categories: { other: { carriers: ['heat'] } },
+  })
+  await doc.fill(edits)
+  await hp.getByRole('button', { name: '应用' }).click()
+  await expect(hp).toHaveCount(0)
+  await expect(grid.locator('select')).toHaveValue('other')
+  expect.soft(await doc.inputValue()).toBe(edits)
+
+  // 独立验证保存覆盖后的候选变化，即使上一步丢失草稿也重新填入相同文档。
+  await doc.fill(edits)
+  await page.getByRole('button', { name: /保存覆盖/ }).click()
+  await expect(page.getByText(/覆盖已保存/).first()).toBeVisible()
+  await expect(grid.locator('option[value="other"]')).toHaveCount(0)
+  await page.getByTestId('finance-apply-all-recommended').click()
+  await expect(page.getByText(/已更新 1 项/)).toBeVisible()
+  const final = await readDevices()
+  const tariff = final.find(d => d.name === 'grid1')!.economics.energy_tariffs.electricity_import
+  expect.soft(tariff.tax_category).toBe('new_power')
+  expect(tariff.pricing.value).toEqual({ value: '0.72', unit: 'CNY/kWh' })
+  const original = initial.find(d => d.name === 'hp1')!.economics.maintenance[0]
+  expect(final.find(d => d.name === 'hp1')!.economics.maintenance[0]).toEqual({
+    ...original, tax_category: 'new_repair',
+  })
+  expect(await grid.count()).toBe(0)
   session.assertNoErrors()
   await context.close()
 })

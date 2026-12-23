@@ -15,6 +15,28 @@ export {
 } from './api'
 export { mapProfileRowsToOptions } from './mappers'
 export type { FinanceProfileOption } from './mappers'
+export {
+  applyCategoryMappingsToEconomics,
+  filterConstructionTaxCategories,
+  filterEnergyTaxCategories,
+  filterMaintenanceTaxCategories,
+  findInvalidDeviceTaxCategories,
+  formatTaxCategorySummary,
+  invalidTaxReasonText,
+  isPurchaseOnlyCategory,
+  parseDefaultTaxCategories,
+  parseTaxCategoryOptions,
+  resolveDefaultTaxCategory,
+} from './taxRouting'
+export type {
+  DefaultTaxCategories,
+  InvalidTaxCategoryIssue,
+  InvalidTaxCategoryReason,
+  ResolvedTaxCategory,
+  TaxCategoryOption,
+  TaxCategoryUsage,
+  TaxRoutingQuery,
+} from './taxRouting'
 export type {
   EffectiveFinanceEnvelopeDto,
   FinanceOverridesEnvelopeDto,
