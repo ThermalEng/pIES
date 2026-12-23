@@ -232,11 +232,19 @@ equations:
 
 从设备库将原型拖入项目画布（或经 MCP 添加设备节点）时，执行**纯原型克隆（Copy-on-Drop）**：
 
-- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`、`economics` 与 `extensions` 完整无损拷贝为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**（其中 `predefined_interfaces` 的 `constant` 常量绑定与 `economics` 的常量/阶梯计价直接原样保留），并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在装配或计算时回查全局设备库）。
+- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`、`economics` 与 `extensions` 克隆为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**（其中技术参数、接口与方程保持完整无损克隆；`predefined_interfaces` 的 `constant` 绑定直接保留），并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在装配或计算时回查全局设备库）。
+- **`economics` 可选报价来源属性与一次性本地化**：原型 `economics` 支持可选声明 `price_basis`（`"tax_inclusive" | "tax_exclusive"`）与 `quote_region`（报价适用地区，如 `"CN-Mainland"`），仅服务于导入与确认而不参与装配计算，**严禁仅凭币种推断来源地区**。GUI 与 MCP 添加设备按同一确定性优先级执行报价处理：
+  1. 无经济参数，直接拖入；
+  2. 跨地区能源价格，优先确认当地计价；
+  3. 含税口径不同或未知，显式确认；
+  4. 币种不同，执行已确认的汇率换算（跨地区设备同步提示核对当地造价，严禁直接替换币种字符串或隐式换汇）；
+  5. 其余情况直接克隆。
+  完成克隆后节点仅保存项目结算币种的经济参数，不再在节点上长期保存原始报价。
 - 若原型的默认 `predefined_interfaces` 或 `economics.energy_tariffs` 绑定了包内 `data/*.csv` 初始序列：
-  - 当该 CSV 的 `# resolution` 与当前项目 `project_baseline.resolution` 一致时，自动将其导入为当前项目的数据集/价格版本（在既有 `provenance.conversion_note` 记录来源原型与附件路径；同一项目内多次拖入同一原型修订的同一附件自动复用已导入数据集，不重复膨胀），并将新节点的对应槽位直接绑定至该项目数据集/价格对象引用，无需额外拦截确认弹窗或计算前确认门禁；
+  - 当该 CSV 的 `# resolution` 与当前项目 `project_baseline.resolution` 一致且**未经汇率换算**时，自动将其导入为当前项目的数据集/价格版本（在既有 `provenance.conversion_note` 记录来源原型与附件路径；同一项目内多次拖入同一原型修订的同一附件自动复用已导入数据集，不重复膨胀），并将新节点槽位绑定至该引用；
+  - 当价格 CSV 经过**显式汇率换算**导入时，作为新的项目价格数据版本保存，在 `conversion_note` 中记录原始币种、目标币种与实际汇率，不影响已有设备绑定的旧价格版本；
   - 当 `# resolution` 与项目基线不一致时，节点本体仍正常克隆上画布，对应序列槽位保持未绑定并给出明确交互提示与装配诊断，**绝不执行隐式重采样或插值**。
-- 若原型默认 `economics` 的币种或 `tax_category` 槽位 ID 在当前项目的 `EffectiveFinanceConfig` 中不存在或不匹配，拖入动作不阻断，`economics` 原样保留在节点上，由装配预检精确高亮对应字段供用户映射或调整。
+- 若原型默认 `economics` 的 `tax_category` 槽位 ID 在当前项目的 `EffectiveFinanceConfig` 中不存在，拖入动作不阻断，由界面展示待确认科目清单或装配预检精确高亮对应字段供用户映射或调整（不静默改写既有用户指定假设）。
 - 项目一旦完成节点克隆即与全局设备库彻底解耦：设备库原型的覆盖升级、停用或卸载**绝不破坏或静默篡改**任何既有项目草稿与历史快照。画布内解锁「高级：端口与方程」仅修改当前项目节点；仅当用户显式执行「另存为设备库原型」时，才将所选节点（可勾选是否携带当前 `economics` 及已绑定的 `data_repeat` / 日内分时 CSV）提取校验并发布为 `user.<public_namespace>.device.<slug>` 设备库原型（默认 `tier: specialized`）。
 
 ### 工程语义

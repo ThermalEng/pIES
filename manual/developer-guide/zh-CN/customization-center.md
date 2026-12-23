@@ -8,7 +8,7 @@
 
 模型与算法生态由**本地管理（`ThermalEng/pIES`）**与**独立公共市场（`ThermalEng/pIES-Market`）**共同构成：
 
-- **本地设备原型库与插件管理**：在 pIES 实例内分层管理自包含工程设备原型（`ies.device-model`，经身份分类/`properties`/`interfaces`/`economics` 双向同步表单、在线 YAML 编辑器以及单文件 `.device.yaml` 与完整原型包 `.device.zip` 导入/导出统一校验生成，复杂 `equations` 保持 YAML/表达式编辑）与算法插件（`ies.algorithm-plugin` ZIP 经受控镜像构建、断网自检与单向容器流水线执行）。全仓公开契约 `.schema.json` 单一事实源维护于 `contracts/schemas/`，插件以零私有 SDK 依赖、跨语言平权的直接命令进程运行。
+- **本地设备原型库与插件管理**：在 pIES 实例内分层管理自包含工程设备原型（`ies.device-model`，经身份分类/`properties`/`interfaces`/`economics` 双向同步表单、在线 YAML 编辑器以及单文件 `.device.yaml` 与完整原型包 `.device.zip` 导入/导出统一校验生成；表单按当前顺序动态显示费用项与 `equations.relations[]` 编号，原样保留既有内部 ID，仅新增条目分配唯一 ID，并支持本设备端口/参数/中间变量光标快捷插入）与算法插件（`ies.algorithm-plugin` ZIP 经受控镜像构建、断网自检与单向容器流水线执行）。全仓公开契约 `.schema.json` 单一事实源维护于 `contracts/schemas/`，插件以零私有 SDK 依赖、跨语言平权的直接命令进程运行。
 - **pIES Market（公共市场）**：与各 pIES 部署实例解耦，由静态 JSON 索引（`index.json`）、制品分发与同源纯静态浏览/下载页（免登录筛选、查看工程选型规格/说明/许可证/`sha256` 并直接下载离线 `.device.zip` 或 `.algorithm.zip` 包），以及独立可自托管的极薄无状态投稿网关组成。公共市场**不得成为 pIES 本地计算的运行依赖**——市场关闭、不可用或断网时，本地已安装的设备原型、插件与离线导入导出功能均不受影响。
 - **公开契约来源**由 pIES 的 `contracts/` 统一维护。独立 Market 在 `contracts.ref` 中指定 pIES 的完整提交 SHA，PR 校验和静态发布均只读挂载该版本的契约目录。升级时只更新引用。静态站点和离线安装运行时无需访问源码仓库。
 - **「模型与算法」页面内“设备模型 vs 算法插件”分栏与管理后台分工**：统一入口（`/custom`）内部按工程心智模型将**设备原型选型库**与**软件算法插件**彻底分开展示，包含以下核心视图：
