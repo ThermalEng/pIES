@@ -342,14 +342,15 @@ function expectSealedCardMatches(snapshot: SealedCardSnapshot, fin: SealedEvalua
 
 /** 确认 → 提交(K=1/N=2/付款 0.6+0.4), 业务步骤经 UI（1.8.0 维护费已归属设备 economics.maintenance[]）。 */
 async function submitEvaluationViaUI(page: Page, verifyDraft = false): Promise<void> {
-  const paymentsJson = '[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]'
+  const paymentsJson = '[{"t":0,"ratio":0.6},{"t":1,"ratio":0.4}]'
   await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
   await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
   await page.locator('#task-type').selectOption('optimization')
   await page.locator('#task-construction-period').fill('1')
   await expect(page.locator('#task-operation-years')).toHaveValue('2')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill(paymentsJson)
+  await page.locator('#task-construction-payment-0').fill('0.6')
+  await page.locator('#task-construction-payment-1').fill('0.4')
   if (verifyDraft) {
     // 先取消关闭当前编辑，再等自动草稿保存完成；重新加载页面验证是服务端草稿，
     // 而非同一个未卸载的 React 输入框仍握着这份输入。
@@ -366,7 +367,8 @@ async function submitEvaluationViaUI(page: Page, verifyDraft = false): Promise<v
     await expect(page.locator('#task-construction-period')).toHaveValue('1')
     await expect(page.locator('#task-operation-years')).toHaveValue('2')
     await expect(page.locator('#task-discount-rate')).toHaveValue('0.08')
-    await expect(page.locator('#task-construction-payments')).toHaveValue(paymentsJson)
+    await expect(page.locator('#task-construction-payment-0')).toHaveValue('0.6')
+    await expect(page.locator('#task-construction-payment-1')).toHaveValue('0.4')
   }
   const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
   await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
@@ -396,7 +398,7 @@ async function openResults(page: Page): Promise<void> {
 /** Construction declarations use the existing full-document editor, not a new form. */
 async function saveConstructionPlanning(page: Page, pid: number): Promise<void> {
   await page.goto(`/projects/${pid}/planning`)
-  await expect(page.locator('#planning-expression')).toBeVisible()
+  await expect(page.getByRole('button', { name: /自定义目标表达式|Custom Objective/ })).toBeVisible()
   const current = await requestJson(page.request, 'GET', `/api/projects/${pid}/planning-config`)
   const config = {
     ...current.planning_config,
@@ -415,7 +417,7 @@ async function saveConstructionPlanning(page: Page, pid: number): Promise<void> 
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
   await page.reload()
-  await expect(page.locator('#planning-expression')).toBeVisible()
+  await expect(page.getByRole('button', { name: /自定义目标表达式|Custom Objective/ })).toBeVisible()
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   expect(await page.locator('#planning-yaml').inputValue()).toContain('heat_build')
   const saved = await requestJson(page.request, 'GET', `/api/projects/${pid}/planning-config`)
@@ -517,15 +519,16 @@ test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
     expectSealedCardMatches(snapshot, finBefore)
 
     // 提交后修改当前草稿, 不创建第二个大模型任务；结果页旧任务必须不变。
-    const changedPayments = '[{"t": 0, "ratio": 0.5}, {"t": 1, "ratio": 0.5}]'
+    const changedPayments = '[{"t":0,"ratio":0.5},{"t":1,"ratio":0.5}]'
     await page.goto(`/projects/${pid}/planning`)
-    await expect(page.locator('#planning-expression')).toBeVisible()
+    await expect(page.getByRole('button', { name: /自定义目标表达式|Custom Objective/ })).toBeVisible()
     await page.locator('input[id^="planning-var-lower-"]').first().fill('90')
     await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
     await expect(page.getByText(/规划配置已保存 revision|Planning config saved/)).toBeVisible()
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
     await page.getByRole('button', { name: /提交任务|Submit task/i }).first().click({ timeout: 30_000 })
-    await page.locator('#task-construction-payments').fill(changedPayments)
+    await page.locator('#task-construction-payment-0').fill('0.5')
+    await page.locator('#task-construction-payment-1').fill('0.5')
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect.poll(async () => {
       const p = await requestJson(page.request, 'GET', `/api/projects/${pid}`)

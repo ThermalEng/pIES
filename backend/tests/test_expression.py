@@ -213,3 +213,25 @@ class TestUnitSuffixRewriting:
         dims3: dict = {}
         _, _, values3 = rewrite_unit_suffixes("r >= 10 %", dims3)
         assert next(iter(values3.values())) == pytest.approx(0.1)
+
+    def test_unit_suffix_compound_units(self):
+        """复合单位后缀常量(含上标 m³/h、m3/h、kg/h、t/h)复用单位解析并保持除法不误吞。"""
+        flow_dims = {"p1": _dim_of({"volume": 1, "time": -1})}
+        for expr in ("p1 <= 360 m³/h", "p1 <= 360 m3/h"):
+            dims: dict = dict(flow_dims)
+            rewritten, out_dims, values = rewrite_unit_suffixes(expr, dims)
+            assert len(values) == 1
+            qconst = next(iter(values))
+            assert values[qconst] == pytest.approx(0.1)
+            assert out_dims[qconst] == _dim_of({"volume": 1, "time": -1})
+            parse_expr(expr, {"p1"}, dict(flow_dims))
+
+        mass_dims = {"m1": _dim_of({"mass": 1, "time": -1})}
+        parse_expr("m1 <= 3.6 t/h", {"m1"}, dict(mass_dims))
+        parse_expr("m1 <= 10 kg/s", {"m1"}, dict(mass_dims))
+
+        # 带空格除法不误吞分母数字
+        div_dims: dict = {}
+        rewritten_div, _, div_values = rewrite_unit_suffixes("p >= 10 kW / 2", div_dims)
+        assert rewritten_div.endswith("/ 2")
+        assert next(iter(div_values.values())) == pytest.approx(10000.0)

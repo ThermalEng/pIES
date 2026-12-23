@@ -18,8 +18,12 @@
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { getPlanningConfig } from '../features/config'
+import { constraintUiLabel, detectConstraintUi } from '../features/config/planningUx'
+import { getModel } from '../features/modeling'
 import { runValidation as runValidationRequest } from '../features/validation'
 import { DiagnosticsList } from '../components/DiagnosticsList'
+import type { DiagnosticDeviceSnapshot, DiagnosticDisplayContext } from '../components/DiagnosticsList'
 import { Alert, Badge, Button, Card, EmptyState } from '../components/ui'
 import type { BadgeVariant, IconName } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
@@ -51,13 +55,15 @@ function ValidationStatusBadge({ status }: { status: ValidationStatus }) {
 }
 
 export default function ValidationPage() {
-  useI18n() // 订阅语言切换,pt() 随全局表联动
-  const { projectId, currentVersion } = useWorkbench()
+  const { locale } = useI18n() // 订阅语言切换,pt() 随全局表联动
+  const zh = locale === 'zh'
+  const { projectId, project, currentVersion } = useWorkbench()
 
   // -------------------------------------------------------------------------
   // 数据状态
   // -------------------------------------------------------------------------
   const [result, setResult] = useState<ValidationResult | null>(null)
+  const [displayContext, setDisplayContext] = useState<DiagnosticDisplayContext | undefined>(undefined)
   const [status, setStatus] = useState<ValidationStatus | null>(null)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [running, setRunning] = useState(false)
@@ -72,7 +78,60 @@ export default function ValidationPage() {
     setRunning(true)
     setRunError(null)
     try {
-      const res = await runValidationRequest(projectId)
+      const [res, modelRes, planningRes] = await Promise.all([
+        runValidationRequest(projectId),
+        getModel(projectId).catch(() => null),
+        getPlanningConfig(projectId).catch(() => null),
+      ])
+      const devicesById: Record<string, DiagnosticDeviceSnapshot> = {}
+      if (modelRes?.model?.devices) {
+        for (const dev of modelRes.model.devices) {
+          const rawRels = Array.isArray(dev.equations?.relations) ? dev.equations.relations : undefined
+          const snap: DiagnosticDeviceSnapshot = {
+            construction: dev.economics?.construction,
+            maintenance: dev.economics?.maintenance,
+            equations: rawRels
+              ? {
+                  relations: rawRels.map((r) => ({
+                    id: r && typeof r === 'object' && typeof (r as Record<string, unknown>).id === 'string'
+                      ? String((r as Record<string, unknown>).id)
+                      : undefined,
+                  })),
+                }
+              : undefined,
+          }
+          if (dev.ref) devicesById[dev.ref] = snap
+          if (dev.name) devicesById[dev.name] = snap
+        }
+      }
+      const planningConfig = planningRes?.planning_config
+      const varNames = Object.keys(planningConfig?.variables ?? {})
+      const varSet = new Set(varNames)
+      const varUnits = new Map(
+        Object.entries(planningConfig?.variables ?? {}).map(([k, v]) => [k, v.unit ?? '']),
+      )
+      const projectCurrency = project?.currency || 'CNY'
+      const nextCtx: DiagnosticDisplayContext = {
+        devicesById,
+        planningVariables: varNames.map((name) => ({ name })),
+        planningConstraints: Object.entries(planningConfig?.constraints ?? {}).map(([name, c]) => {
+          const parsed = detectConstraintUi(
+            c.type,
+            c.expression,
+            c.references,
+            varSet,
+            projectCurrency,
+            modelRes?.model?.devices,
+            varUnits,
+          )
+          return {
+            name,
+            group: parsed.uiKind,
+            label: constraintUiLabel(parsed.uiKind, zh),
+          }
+        }),
+      }
+      setDisplayContext(nextCtx)
       setResult(res)
       setStatus(deriveStatus(res.diagnostics))
       setCheckedAt(new Date().toISOString())
@@ -81,7 +140,7 @@ export default function ValidationPage() {
     } finally {
       setRunning(false)
     }
-  }, [projectId])
+  }, [projectId, project?.currency, zh])
 
   const locateDiagnosticHref = useCallback(
     (diag: Diagnostic): string | null => {
@@ -188,7 +247,11 @@ export default function ValidationPage() {
             ) : null}
 
             <div style={{ marginTop: 'var(--ies-space-3)' }}>
-              <DiagnosticsList diagnostics={result.diagnostics} locateHref={locateDiagnosticHref} />
+              <DiagnosticsList
+                diagnostics={result.diagnostics}
+                locateHref={locateDiagnosticHref}
+                displayContext={displayContext}
+              />
             </div>
           </>
         )}

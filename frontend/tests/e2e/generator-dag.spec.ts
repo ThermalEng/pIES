@@ -81,7 +81,7 @@ step,electricity_demand
   await page.locator('#mp-device-sidebar-tab-physical').click()
   const mode = page.locator('#mp-source-mode-electricity_demand')
   await expect(mode.getByRole('option', { name: /data_raw|data_predict/ })).toHaveCount(0)
-  await mode.selectOption('data_full')
+  await mode.selectOption('data')
   const version = page.locator('#mp-source-version-electricity_demand')
   const choice = version.getByRole('option').filter({ hasText: 'load-future' }).first()
   await expect(choice).toBeAttached()
@@ -89,7 +89,14 @@ step,electricity_demand
   const value = await choice.getAttribute('value') as string
   await Promise.all([saved(), version.selectOption(value)])
   await expect(version).toHaveValue(value)
-  await expect(page.locator('#mp-source-column-electricity_demand')).toHaveValue('electricity_demand')
+  await expect(page.locator('#mp-source-column-electricity_demand')).toHaveCount(0)
+  await expect(page.getByTestId('mp-source-electricity_demand')).toContainText(/全周期|Full horizon/)
+  const draft = await page.request.get(new URL(page.url()).pathname.replace('/projects/', '/api/projects/').replace('/model', ''))
+  expect((await draft.json()).draft.content.model.devices).toContainEqual(expect.objectContaining({
+    predefined_interfaces: expect.objectContaining({
+      electricity_demand: expect.objectContaining({ column: 'electricity_demand', mode: 'data_full', dataset_version_id: Number(value) }),
+    }),
+  }))
   session.assertNoErrors([
     { method: 'GET', path: new URL(conflict.url()).pathname.split('/datasets/')[0] + '/config', status: 404 },
     { method: 'DELETE', path: new URL(conflict.url()).pathname, status: 409 },

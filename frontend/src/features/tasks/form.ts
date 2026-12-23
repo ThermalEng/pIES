@@ -123,6 +123,151 @@ export type EvaluationField = 'constructionPeriod' | 'operationYears' | 'discoun
 const validConstructionPeriod = (value: number) => Number.isInteger(value) && value >= 0
 const validOperationYears = (value: number) => Number.isInteger(value) && value >= 1
 
+export interface ScaledDecimal {
+  scaled: bigint
+  scale: number
+}
+
+/** 严格解析非负十进制小数原文为 BigInt 缩放整数，杜绝浮点累加误差。 */
+export function parseDecimalScaled(raw: string): ScaledDecimal | null {
+  const s = raw.trim()
+  if (!/^\d+(?:\.\d+)?$/.test(s)) return null
+  const dot = s.indexOf('.')
+  if (dot < 0) return { scaled: BigInt(s), scale: 0 }
+  const intPart = s.slice(0, dot)
+  const fracPart = s.slice(dot + 1)
+  return { scaled: BigInt(`${intPart}${fracPart}`), scale: fracPart.length }
+}
+
+function formatScaledDecimal(scaled: bigint, scale: number): string {
+  if (scale === 0) return scaled.toString()
+  const raw = scaled.toString().padStart(scale + 1, '0')
+  const intPart = raw.slice(0, raw.length - scale)
+  const fracPart = raw.slice(raw.length - scale).replace(/0+$/, '')
+  return fracPart ? `${intPart}.${fracPart}` : intPart
+}
+
+/** 对十进制字符串列表执行纯 BigInt 精确求和并校验是否精确等于 1。 */
+export function sumDecimalStringsExact(values: string[]): {
+  valid: boolean
+  equalsOne: boolean
+  totalDisplay: string
+} {
+  const parsed: ScaledDecimal[] = []
+  for (const raw of values) {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      parsed.push({ scaled: 0n, scale: 0 })
+      continue
+    }
+    const dec = parseDecimalScaled(trimmed)
+    if (!dec) return { valid: false, equalsOne: false, totalDisplay: '—' }
+    parsed.push(dec)
+  }
+  const maxScale = parsed.reduce((acc, item) => Math.max(acc, item.scale), 0)
+  let total = 0n
+  for (const item of parsed) {
+    const factor = 10n ** BigInt(maxScale - item.scale)
+    total += item.scaled * factor
+  }
+  const one = 10n ** BigInt(maxScale)
+  return {
+    valid: true,
+    equalsOne: total === one,
+    totalDisplay: formatScaledDecimal(total, maxScale),
+  }
+}
+
+/** 从 JSON 文本解析各年付款比例原文映射（t -> string）。 */
+export function parseConstructionPaymentDrafts(
+  rawJson: string,
+  constructionPeriod: number,
+): Record<number, string> {
+  const drafts: Record<number, string> = {}
+  const maxT = Math.max(0, constructionPeriod)
+  for (let t = 0; t <= maxT; t += 1) drafts[t] = ''
+  if (maxT === 0) {
+    drafts[0] = '1'
+    return drafts
+  }
+  if (!rawJson.trim()) return drafts
+  try {
+    const parsed = JSON.parse(rawJson) as unknown
+    if (!Array.isArray(parsed)) return drafts
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const rec = item as Record<string, unknown>
+      const tVal = Number(rec.t)
+      if (!Number.isInteger(tVal) || tVal < 0 || tVal > maxT) continue
+      if (typeof rec.ratio === 'string') drafts[tVal] = rec.ratio.trim()
+      else if (typeof rec.ratio === 'number' && Number.isFinite(rec.ratio)) drafts[tVal] = String(rec.ratio)
+    }
+  } catch {
+    // 保留空草稿，等待用户输入
+  }
+  return drafts
+}
+
+/** 将各年付款比例原文保留为草稿 JSON 字符串数组（不过滤小数精度，供输入中与刷新重载无损恢复）。 */
+export function serializeConstructionPaymentDraftsRaw(
+  drafts: Record<number, string>,
+  constructionPeriod: number,
+): string {
+  const maxT = Math.max(0, constructionPeriod)
+  if (maxT === 0) return '[{"t":0,"ratio":1}]'
+  const items: Array<{ t: number; ratio: string }> = []
+  for (let t = 0; t <= maxT; t += 1) {
+    const raw = (drafts[t] ?? '').trim()
+    if (raw) items.push({ t, ratio: raw })
+  }
+  return items.length > 0 ? JSON.stringify(items) : ''
+}
+
+/** 将各年付款比例原文序列化为 submit_task.evaluation 契约 JSON 数组（仅输出非零项）。 */
+export function serializeConstructionPaymentDrafts(
+  drafts: Record<number, string>,
+  constructionPeriod: number,
+): { json: string; valid: boolean; equalsOne: boolean; totalDisplay: string } {
+  const maxT = Math.max(0, constructionPeriod)
+  if (maxT === 0) {
+    return {
+      json: JSON.stringify([{ t: 0, ratio: 1 }]),
+      valid: true,
+      equalsOne: true,
+      totalDisplay: '1',
+    }
+  }
+  const values: string[] = []
+  const items: Array<{ t: number; ratio: number }> = []
+  let allValid = true
+  for (let t = 0; t <= maxT; t += 1) {
+    const raw = (drafts[t] ?? '').trim()
+    values.push(raw)
+    if (!raw) continue
+    const dec = parseDecimalScaled(raw)
+    if (!dec) {
+      allValid = false
+      continue
+    }
+    if (dec.scaled > 0n) {
+      items.push({ t, ratio: Number(raw) })
+    }
+  }
+  const summary = sumDecimalStringsExact(values)
+  if (!allValid || !summary.valid) {
+    return { json: '', valid: false, equalsOne: false, totalDisplay: '—' }
+  }
+  if (!summary.equalsOne) {
+    return { json: '', valid: true, equalsOne: false, totalDisplay: summary.totalDisplay }
+  }
+  return {
+    json: items.length > 0 ? JSON.stringify(items) : '',
+    valid: true,
+    equalsOne: true,
+    totalDisplay: summary.totalDisplay,
+  }
+}
+
 /** 年限展示只取决于 K/N；其他评价字段仍由提交解析核对。 */
 export function deriveEvaluationYears(f: Pick<CreateForm, 'constructionPeriod' | 'operationYears'>): number | null {
   if (!f.constructionPeriod.trim() || !f.operationYears.trim()) return null
@@ -145,7 +290,38 @@ export function evaluationFieldErrors(f: CreateForm): Partial<Record<EvaluationF
   if (!f.constructionPayments.trim()) errors.constructionPayments = 'ies.task.field_required'
   else {
     try {
-      if (!Array.isArray(JSON.parse(f.constructionPayments))) errors.constructionPayments = 'ies.task.json_array_invalid'
+      const parsed = JSON.parse(f.constructionPayments)
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        errors.constructionPayments = 'ies.task.json_array_invalid'
+      } else {
+        const ratios: string[] = []
+        const seenYears = new Set<number>()
+        const rawK = f.constructionPeriod.trim()
+        const maxK = rawK !== '' && validConstructionPeriod(Number(rawK)) ? Number(rawK) : null
+        let ok = true
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') {
+            ok = false
+            break
+          }
+          const rec = item as Record<string, unknown>
+          const tVal = typeof rec.t === 'number' ? rec.t : NaN
+          if (!Number.isInteger(tVal) || tVal < 0 || seenYears.has(tVal) || (maxK !== null && tVal > maxK)) {
+            ok = false
+            break
+          }
+          seenYears.add(tVal)
+          const rawRatio = typeof rec.ratio === 'string' ? rec.ratio : typeof rec.ratio === 'number' && Number.isFinite(rec.ratio) ? String(rec.ratio) : ''
+          if (!parseDecimalScaled(rawRatio)) {
+            ok = false
+            break
+          }
+          ratios.push(rawRatio)
+        }
+        if (!ok || !sumDecimalStringsExact(ratios).equalsOne) {
+          errors.constructionPayments = 'ies.task.json_array_invalid'
+        }
+      }
     } catch {
       errors.constructionPayments = 'ies.task.json_array_invalid'
     }
@@ -165,12 +341,21 @@ export function parseEvaluation(f: CreateForm): ParsedEvaluation | null {
   if (Object.keys(evaluationFieldErrors(f)).length > 0) return null
   const period = Number(f.constructionPeriod.trim())
   const operation = Number(f.operationYears.trim())
+  const rawPayments = JSON.parse(f.constructionPayments) as Array<{ t: number; ratio: string | number }>
+  const constructionPayments: EvaluationConstructionPayment[] = []
+  for (const item of rawPayments) {
+    const rawRatio = typeof item.ratio === 'string' ? item.ratio.trim() : String(item.ratio)
+    const dec = parseDecimalScaled(rawRatio)
+    if (dec && dec.scaled > 0n) {
+      constructionPayments.push({ t: item.t, ratio: Number(rawRatio) })
+    }
+  }
   return {
     evaluation_years: period + operation,
     construction_period: period,
     operation_years: operation,
     discount_rate: Number(f.discountRate.trim()),
-    construction_payments: JSON.parse(f.constructionPayments) as EvaluationConstructionPayment[],
+    construction_payments: constructionPayments,
     ...(f.comparison?.trim() ? { comparison: JSON.parse(f.comparison) as EvaluationComparison } : {}),
   }
 }

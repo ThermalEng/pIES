@@ -198,7 +198,7 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
     async function bindLoadSeries(deviceName: string) {
       await page.getByText(deviceName, { exact: true }).first().click()
       await page.locator('#mp-device-sidebar-tab-physical').click()
-      await page.locator('#mp-source-mode-electricity_demand').selectOption('data_repeat')
+      await page.locator('#mp-source-mode-electricity_demand').selectOption('data')
       const versionSelect = page.locator('#mp-source-version-electricity_demand')
       await expect(versionSelect.locator('option', { hasText: loadSampleName }).first()).toBeAttached({ timeout: 15_000 })
       const optVal = await versionSelect.locator('option', { hasText: loadSampleName }).first().getAttribute('value')

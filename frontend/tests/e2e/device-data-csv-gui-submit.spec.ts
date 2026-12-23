@@ -17,7 +17,6 @@ const EVALUATION_INPUTS = {
   constructionPeriod: '0',
   operationYears: '1',
   discountRate: '0.08',
-  constructionPayments: '[{"t": 0, "ratio": 1}]',
 }
 
 function norm(text: string | null): string {
@@ -294,7 +293,8 @@ test.describe('外部数据 CSV 绑定与提交', () => {
     await page2.locator('#task-construction-period').fill(EVALUATION_INPUTS.constructionPeriod)
     await expect(page2.locator('#task-operation-years')).toHaveValue(EVALUATION_INPUTS.operationYears)
     await page2.locator('#task-discount-rate').fill(EVALUATION_INPUTS.discountRate)
-    await page2.locator('#task-construction-payments').fill(EVALUATION_INPUTS.constructionPayments)
+    await expect(page2.locator('#task-construction-payment-0')).toHaveValue('1')
+    await expect(page2.locator('#task-construction-payment-0')).not.toBeEditable()
     const submitBtn = page2.getByRole('button', { name: /提交任务|Submit task/i }).last()
     // 对话框打开即触发的门禁预检须完成(检查中按钮 loading 禁用), 且合法来源
     // 声明不得产出阻断(修复前此处渲染 PARAM-UNIT-002 阻断弹层, 提交被驳回)。

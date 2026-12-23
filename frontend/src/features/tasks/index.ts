@@ -22,8 +22,13 @@ export {
   formFromWorking,
   evaluationFieldErrors,
   hasSavedConfig,
+  parseConstructionPaymentDrafts,
+  parseDecimalScaled,
   parseEvaluation,
+  serializeConstructionPaymentDrafts,
+  serializeConstructionPaymentDraftsRaw,
   SUBMITTABLE_TYPES,
+  sumDecimalStringsExact,
   workingOfForm,
 } from './form'
 export {

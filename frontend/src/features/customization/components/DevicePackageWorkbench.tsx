@@ -217,6 +217,66 @@ export function DevicePackageWorkbench({
     [mediaUrls],
   )
 
+  const [activeRelIdx, setActiveRelIdx] = useState<number | null>(null)
+  const relInputRefs = useRef<Record<number, HTMLInputElement | null>>({})
+
+  const allocateUniquePkgId = (prefix: string, existing: Array<unknown>): string => {
+    const taken = new Set<string>()
+    for (const v of existing) {
+      if (typeof v === 'string' && v.trim()) taken.add(v.trim())
+    }
+    let n = 1
+    while (taken.has(`${prefix}${n}`)) n += 1
+    return `${prefix}${n}`
+  }
+
+  const maintenanceKindLabel = (kind: unknown): string => {
+    if (kind === 'annual_constant') return zh ? '年度固定维护' : 'Annual fixed O&M'
+    if (kind === 'annual_series') return zh ? '指定年大修维护' : 'Scheduled overhaul'
+    if (kind === 'interface_flow') return zh ? '按流量变动维护' : 'Flow-based O&M'
+    return zh ? '维护费' : 'Maintenance'
+  }
+
+  const insertTokenIntoRelation = (token: string) => {
+    if (eqRelations.length === 0) return
+    const targetIdx =
+      activeRelIdx !== null && activeRelIdx >= 0 && activeRelIdx < eqRelations.length
+        ? activeRelIdx
+        : eqRelations.length - 1
+    const curExpr = typeof eqRelations[targetIdx]?.expression === 'string'
+      ? String(eqRelations[targetIdx].expression)
+      : ''
+    const el = relInputRefs.current[targetIdx]
+    const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : curExpr.length
+    const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : curExpr.length
+    const before = curExpr.slice(0, start)
+    const after = curExpr.slice(end)
+    const needLeftSpace = before.length > 0 && !/[\s(+\-*/=<>]$/.test(before)
+    const needRightSpace = after.length > 0 && !/^[\s)+\-*/=<>]/.test(after)
+    const inserted = `${needLeftSpace ? ' ' : ''}${token}${needRightSpace ? ' ' : ''}`
+    const nextExpr = `${before}${inserted}${after}`
+    const nextCaret = before.length + inserted.length
+    mutateYamlDoc((doc) => {
+      const eq = { ...((doc.equations as Record<string, unknown>) ?? {}) }
+      const rels = [...((eq.relations as Array<Record<string, unknown>>) ?? [])]
+      if (!rels[targetIdx]) return
+      rels[targetIdx] = { ...rels[targetIdx], expression: nextExpr }
+      eq.relations = rels
+      doc.equations = eq
+    })
+    requestAnimationFrame(() => {
+      const input = relInputRefs.current[targetIdx]
+      if (input) {
+        input.focus()
+        try {
+          input.setSelectionRange(nextCaret, nextCaret)
+        } catch {
+          // ignore selection error on unsupported input
+        }
+      }
+    })
+  }
+
   // Equations & predefined & economics projections from docRecord
   const eqSection = (docRecord?.equations && typeof docRecord.equations === 'object' && !Array.isArray(docRecord.equations))
     ? (docRecord.equations as Record<string, unknown>)
@@ -1128,7 +1188,8 @@ export function DevicePackageWorkbench({
                               const rels: Array<Record<string, unknown>> = Array.isArray(eq.relations)
                                 ? [...(eq.relations as Array<Record<string, unknown>>)]
                                 : []
-                              rels.push({ id: `rel_${rels.length + 1}`, expression: '' })
+                              const nextId = allocateUniquePkgId('rel_', rels.map((r) => r.id))
+                              rels.push({ id: nextId, expression: '' })
                               eq.relations = rels
                               doc.equations = eq
                             })
@@ -1137,26 +1198,75 @@ export function DevicePackageWorkbench({
                           + {zh ? '添加关系' : 'Add relation'}
                         </Button>
                       </div>
+                      {eqRelations.length > 0 ? (
+                        <div
+                          className="ies-subblock"
+                          data-testid="pkg-equation-symbol-pills"
+                          style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}
+                        >
+                          <span className="ies-text-note">
+                            {zh
+                              ? '点击下方变量胶囊，将符号插入当前聚焦的方程光标处：'
+                              : 'Click a symbol pill to insert it at the cursor of the focused equation:'}
+                          </span>
+                          <div className="ies-flex ies-flex--wrap" style={{ gap: '6px' }}>
+                            {deviceForm.interfaces
+                              .filter((iface) => iface.name.trim())
+                              .map((iface) => (
+                                <Button
+                                  key={`iface-${iface.name}`}
+                                  size="sm"
+                                  variant="ghost"
+                                  type="button"
+                                  onClick={() => insertTokenIntoRelation(`${iface.name}[t]`)}
+                                >
+                                  <span className="ies-mono">{`${iface.name}[t]`}</span>
+                                </Button>
+                              ))}
+                            {deviceForm.properties
+                              .filter((prop) => prop.name.trim())
+                              .map((prop) => (
+                                <Button
+                                  key={`prop-${prop.name}`}
+                                  size="sm"
+                                  variant="ghost"
+                                  type="button"
+                                  onClick={() => insertTokenIntoRelation(prop.name)}
+                                >
+                                  <span className="ies-mono">{prop.name}</span>
+                                </Button>
+                              ))}
+                            {Object.keys(eqVarsObj)
+                              .filter((vname) => vname.trim())
+                              .map((vname) => (
+                                <Button
+                                  key={`var-${vname}`}
+                                  size="sm"
+                                  variant="ghost"
+                                  type="button"
+                                  onClick={() => insertTokenIntoRelation(`${vname}[t]`)}
+                                >
+                                  <span className="ies-mono">{`${vname}[t]`}</span>
+                                </Button>
+                              ))}
+                          </div>
+                        </div>
+                      ) : null}
                       {eqRelations.map((rel, idx) => (
-                        <div key={idx} className="ies-form-row" style={{ gap: '6px', flexWrap: 'wrap' }}>
-                          <Input
-                            value={typeof rel.id === 'string' ? rel.id : ''}
-                            placeholder="id"
-                            style={{ width: '140px' }}
-                            onChange={(e) =>
-                              mutateYamlDoc((doc) => {
-                                const eq = { ...((doc.equations as Record<string, unknown>) ?? {}) }
-                                const rels = [...((eq.relations as Array<Record<string, unknown>>) ?? [])]
-                                rels[idx] = { ...rels[idx], id: e.target.value }
-                                eq.relations = rels
-                                doc.equations = eq
-                              })
-                            }
-                          />
-                          <Input
+                        <div key={typeof rel.id === 'string' && rel.id ? rel.id : idx} className="ies-form-row" style={{ gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <strong style={{ minWidth: '76px' }}>
+                            {zh ? `方程 #${idx + 1}` : `Relation #${idx + 1}`}
+                          </strong>
+                          <input
+                            className="ies-input"
+                            ref={(el) => {
+                              relInputRefs.current[idx] = el
+                            }}
+                            aria-label={zh ? `方程 #${idx + 1} 表达式` : `Relation #${idx + 1} expression`}
                             value={typeof rel.expression === 'string' ? rel.expression : ''}
                             placeholder="heat_out[t] = cop * electricity_in[t]"
                             style={{ flex: '1 1 280px', fontFamily: 'var(--ies-font-mono)' }}
+                            onFocus={() => setActiveRelIdx(idx)}
                             onChange={(e) =>
                               mutateYamlDoc((doc) => {
                                 const eq = { ...((doc.equations as Record<string, unknown>) ?? {}) }
@@ -1234,8 +1344,9 @@ export function DevicePackageWorkbench({
                                     ? [...(econ.construction as Array<Record<string, unknown>>)]
                                     : []
                                   const firstProp = deviceForm.properties[0]
+                                  const nextId = allocateUniquePkgId('capex_', list.map((it) => it.id))
                                   list.push({
-                                    id: `equip_${list.length + 1}`,
+                                    id: nextId,
                                     tax_category: 'equip_10y',
                                     ...(firstProp
                                       ? {
@@ -1265,22 +1376,11 @@ export function DevicePackageWorkbench({
                               || 'CNY'
                             const linear = Array.isArray(item.linear) ? (item.linear as Array<Record<string, unknown>>) : []
                             return (
-                              <div key={idx} className="ies-subblock">
-                                <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
-                                  <Input
-                                    value={typeof item.id === 'string' ? item.id : ''}
-                                    placeholder="id"
-                                    style={{ width: '120px' }}
-                                    onChange={(e) =>
-                                      mutateYamlDoc((doc) => {
-                                        const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
-                                        const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
-                                        list[idx] = { ...list[idx], id: e.target.value }
-                                        econ.construction = list
-                                        doc.economics = econ
-                                      })
-                                    }
-                                  />
+                              <div key={typeof item.id === 'string' && item.id ? item.id : idx} className="ies-subblock">
+                                <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                  <strong style={{ minWidth: '88px' }}>
+                                    {zh ? `建设费 #${idx + 1}` : `Construction #${idx + 1}`}
+                                  </strong>
                                   <Input
                                     value={typeof item.tax_category === 'string' ? item.tax_category : ''}
                                     placeholder="tax_category (equip_10y)"
@@ -1423,8 +1523,9 @@ export function DevicePackageWorkbench({
                                     ? [...(econ.maintenance as Array<Record<string, unknown>>)]
                                     : []
                                   const firstProp = deviceForm.properties[0]
+                                  const nextId = allocateUniquePkgId('maint_const_', list.map((it) => it.id))
                                   list.push({
-                                    id: `om_${list.length + 1}`,
+                                    id: nextId,
                                     kind: 'annual_constant',
                                     tax_category: 'om_service',
                                     ...(firstProp ? { property: firstProp.name } : {}),
@@ -1441,24 +1542,18 @@ export function DevicePackageWorkbench({
                               + {zh ? '添加维护费' : 'Add maintenance item'}
                             </Button>
                           </div>
-                          {maintenanceItems.map((m, idx) => {
-                            const uc = m.unit_cost && typeof m.unit_cost === 'object' ? (m.unit_cost as Record<string, unknown>) : {}
-                            return (
-                              <div key={idx} className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', padding: '8px', border: '1px solid var(--ies-color-border)', borderRadius: '6px' }}>
-                                <Input
-                                  value={typeof m.id === 'string' ? m.id : ''}
-                                  placeholder="id"
-                                  style={{ width: '110px' }}
-                                  onChange={(e) =>
-                                    mutateYamlDoc((doc) => {
-                                      const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
-                                      const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
-                                      list[idx] = { ...list[idx], id: e.target.value }
-                                      econ.maintenance = list
-                                      doc.economics = econ
-                                    })
-                                  }
-                                />
+                          {(() => {
+                            const kindCounts: Record<string, number> = {}
+                            return maintenanceItems.map((m, idx) => {
+                              const k = typeof m.kind === 'string' ? m.kind : 'other'
+                              kindCounts[k] = (kindCounts[k] ?? 0) + 1
+                              const ordinal = kindCounts[k]
+                              const uc = m.unit_cost && typeof m.unit_cost === 'object' ? (m.unit_cost as Record<string, unknown>) : {}
+                              return (
+                                <div key={typeof m.id === 'string' && m.id ? m.id : idx} className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center', padding: '8px', border: '1px solid var(--ies-color-border)', borderRadius: '6px' }}>
+                                  <strong style={{ minWidth: '112px' }}>
+                                    {`${maintenanceKindLabel(m.kind)} #${ordinal}`}
+                                  </strong>
                                 <Input
                                   value={typeof m.tax_category === 'string' ? m.tax_category : ''}
                                   placeholder="om_service"
@@ -1532,7 +1627,8 @@ export function DevicePackageWorkbench({
                                 </Button>
                               </div>
                             )
-                          })}
+                          })
+                          })()}
                         </div>
                       ) : (
                         <div className="ies-stack">

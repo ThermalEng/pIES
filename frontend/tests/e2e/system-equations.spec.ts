@@ -21,6 +21,8 @@ test('N3 system document survives editing and feeds same-solve curves and export
   const session = await createSession(page, username, password)
   await page.goto(`/projects/${pid}/planning`)
   const editor = page.getByLabel('系统方程 YAML', { exact: true })
+  await expect(editor).toBeHidden()
+  await page.getByRole('button', { name: /展开编辑|Expand/ }).click()
   await expect(editor).toBeEnabled()
   await page.screenshot({ path: `${process.env.E2E_OUTPUT_DIR}/n3-document-entry.png`, fullPage: true })
   const document = {
@@ -74,7 +76,8 @@ test('N3 system document survives editing and feeds same-solve curves and export
   await page.locator('#task-construction-period').fill('0')
   await expect(page.locator('#task-operation-years')).toHaveValue('1')
   await page.locator('#task-discount-rate').fill('0.08')
-  await page.locator('#task-construction-payments').fill('[{"t":0,"ratio":1}]')
+  await expect(page.locator('#task-construction-payment-0')).toHaveValue('1')
+  await expect(page.locator('#task-construction-payment-0')).not.toBeEditable()
   const submitted = page.waitForResponse((res) => res.url().endsWith(`/api/projects/${pid}/tasks`) && res.request().method() === 'POST')
   await page.getByRole('button', { name: /提交任务|Submit task/i }).last().click()
   const submission = await submitted

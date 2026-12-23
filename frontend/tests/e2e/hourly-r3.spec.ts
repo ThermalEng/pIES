@@ -176,7 +176,7 @@ test.describe('R3: 曲线读取失败可见', () => {
       expect(legends.some((t) => t.includes(label))).toBe(true)
     }
     const note = await card.getByText(/个数据点/).first().innerText()
-    expect(note).toContain(`共 ${Math.min(1000, refs[0].rows)} 个数据点`)
+    expect(note).toContain(`共 ${Math.min(7 * 24, refs[0].rows)} 个数据点`)
     expect(note).toContain(`全周期 ${refs[0].rows} 步`)
     // 重试后封存财务关键值仍原样保留。
     await page.getByRole('tab', { name: '财务与现金流' }).click()
@@ -324,7 +324,7 @@ test.describe('R3: 曲线读取失败可见', () => {
       expect(legends.some((t) => t.includes(label))).toBe(true)
     }
     const note = await card.getByText(/个数据点/).first().innerText()
-    expect(note).toContain(`共 ${Math.min(1000, refs[0].rows)} 个数据点`)
+    expect(note).toContain(`共 ${Math.min(7 * 24, refs[0].rows)} 个数据点`)
     expect(note).toContain(`全周期 ${refs[0].rows} 步`)
 
     session.assertNoErrors()
@@ -361,7 +361,8 @@ test.describe('R3: 曲线读取失败可见', () => {
     await page.locator('#task-construction-period').fill('1')
     await expect(page.locator('#task-operation-years')).toHaveValue('2')
     await page.locator('#task-discount-rate').fill('0.08')
-    await page.locator('#task-construction-payments').fill('[{"t": 0, "ratio": 0.6}, {"t": 1, "ratio": 0.4}]')
+    await page.locator('#task-construction-payment-0').fill('0.6')
+    await page.locator('#task-construction-payment-1').fill('0.4')
     const submitBtn = page.getByRole('button', { name: /提交任务|Submit task/i }).last()
     await expect(submitBtn).toBeEnabled({ timeout: 10_000 })
     await submitBtn.click({ timeout: 30_000 })

@@ -395,6 +395,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.getByPlaceholder(/固定费 \(USD\)|fixed \(USD\)/).fill('250')
     await toggle.click()
     await expect(yaml).toHaveValue(/fixed:\s+value: "250"\s+unit: USD/)
+    await expect(yaml).toHaveValue(/id: equip_1/)
     await expect(yaml).not.toHaveValue(/\btier:/)
     await toggle.click()
     const fixed = page.getByPlaceholder(/固定费 \(|fixed \(/)
@@ -414,19 +415,35 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     }
     await expectValidPackage()
 
-    // 删除整行后，自动生成的同名 equip_1 不应继承已删除项的 USD。
+    // 先复用一个可自动分配的 ID，检查删除后同名条目不继承已删除项的 USD。
+    await yaml.fill((await yaml.inputValue()).replace('id: equip_1', 'id: capex_1'))
     await toggle.click()
     const fee = page.locator('.ies-subblock').filter({ has: fixed })
     await fee.getByRole('button', { name: /^(删除|Remove)$/ }).click()
     await expect(fixed).toHaveCount(0)
     await page.getByRole('button', { name: /添加建设费项|Add construction item/i }).click()
-    await expect(fee.getByPlaceholder('id', { exact: true })).toHaveValue('equip_1')
+    await expect(fee.getByPlaceholder('id', { exact: true })).toHaveCount(0)
+    await expect(fee.getByText(/建设费 #1|Construction #1/)).toBeVisible()
     await expect(fixed).toHaveAttribute('placeholder', /\(CNY\)$/)
     await fixed.fill('120')
     await toggle.click()
+    await expect(yaml).toHaveValue(/id: capex_1/)
     await expect(yaml).toHaveValue(/unit_cost:\s+value: "1000"\s+unit: CNY\/kW/)
     await expect(yaml).toHaveValue(/fixed:\s+value: "120"\s+unit: CNY/)
     await expectValidPackage()
+
+    await toggle.click()
+    await page.getByRole('tab', { name: /技术方程|Equations/ }).click()
+    await page.getByRole('button', { name: /添加关系|Add relation/ }).click()
+    const second = page.getByRole('textbox', { name: /方程 #2 表达式|Relation #2 expression/ })
+    await second.fill(' = rated_power_kw')
+    await second.press('Home')
+    await page.getByRole('button', { name: 'electricity_in[t]', exact: true }).click()
+    await expect(second).toBeFocused()
+    await expect(second).toHaveValue('electricity_in[t] = rated_power_kw')
+    await toggle.click()
+    await expect(yaml).toHaveValue(/id: fixed_draw/)
+    await expect(yaml).toHaveValue(/id: rel_1/)
 
     const boundary = model.replace('asset_origin: new', 'asset_origin: existing')
     const tariff = page.locator('.ies-subblock').filter({ has: page.getByText('electricity_in', { exact: true }) })
@@ -512,10 +529,10 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.locator('.react-flow__node').click()
     const slot = page.getByTestId('mp-source-solar_irradiance')
     await expect(slot.locator('#mp-source-version-solar_irradiance')).toHaveValue(String(first.id))
-    await expect(slot.getByText(/原型示例数据|Prototype seed data/i)).toBeVisible()
-    const seeds = page.getByTestId('mp-candidate-device-seeds')
-    await expect(seeds).toContainText(/已导入|Imported/i)
-    await expect(seeds).toContainText(/（当前设备库 r3）|\(library r3\)/)
+    await expect(slot.getByText(/^(原型示例|Seed)$/i)).toBeVisible()
+    await expect(page.getByTestId('mp-candidate-device-seeds')).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /去数据管理生成.*上传数据/ })).toHaveAttribute('href', `/projects/${project.id}/data`)
+    await expect(page.getByRole('button', { name: /导入本设备默认示例数据/ })).toHaveCount(0)
     session.assertNoErrors()
   })
 
@@ -544,7 +561,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(page.getByText(/solar_irradiance.*1h.*15min/)).toBeVisible()
     const mode = page.locator('#mp-source-mode-solar_irradiance')
     await expect(mode).toHaveValue('')
-    await mode.selectOption('data_repeat')
+    await mode.selectOption('data')
     await expect(page.locator('#mp-source-version-solar_irradiance')).not.toContainText('typical_solar_1h')
     await nav.getByText('数据管理', { exact: true }).click()
     const filter = page.getByRole('checkbox', { name: /隐藏分辨率不匹配的数据/ })
@@ -557,14 +574,15 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(row).toContainText('1h')
     await nav.getByText('系统建模', { exact: true }).click()
     await page.locator('.react-flow__node').click()
-    await expect(page.getByTestId('mp-candidate-device-seeds')).toContainText('已导入（分辨率不匹配，不可绑定）')
+    await expect(page.getByRole('link', { name: /去数据管理生成.*上传数据/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /导入本设备默认示例数据/ })).toHaveCount(0)
     const projectId = page.url().match(/\/projects\/(\d+)/)![1]
     session.assertNoErrors([
       { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404, times: 1 },
     ])
   })
 
-  test('电价候选标题区分已克隆节点和更新后的设备库版本', async ({ page, request }) => {
+  test('更新设备库后已克隆节点保留源版本，电价数据统一从数据管理进入', async ({ page, request }) => {
     const eng = await createEngineer(request, uniqueName('es-v190-rev'), strongPassword('V190'))
     const token = await loginToken(request, eng.username, eng.password)
     const project = await createProject(request, token, uniqueName('rev'))
@@ -575,8 +593,13 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
       .getByRole('button', { name: /克隆到画布|Clone to canvas/i }).click()
     const economics = page.locator('#mp-device-sidebar-tab-economics')
     await economics.click()
-    const seeds = page.getByTestId('mp-candidate-price-seeds')
-    await expect(seeds).toContainText(/（当前设备库 r3）|\(library r3\)/)
+    const link = page.getByRole('link', { name: /去数据管理生成.*上传价格数据/ })
+    await expect(link).toHaveAttribute('href', `/projects/${project.id}/data`)
+    await expect(page.getByTestId('mp-candidate-price-seeds')).toHaveCount(0)
+    const source = async () => (await requestJson(request, 'GET', `/api/projects/${project.id}`, undefined, token))
+      .draft.content.model.devices[0].source_prototype
+    const original = await source()
+    expect(original.id).toBe('ies.device.grid_connection')
 
     // Only the catalog advances. Reload the real persisted r3 node.
     await page.route('**/api/ecosystem/artifacts?kind=device_model', async route => {
@@ -590,7 +613,9 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.reload()
     await page.locator('.react-flow__node').click()
     await economics.click()
-    await expect(seeds).toContainText(/节点源于 r3，当前设备库 r4|node from r3; library r4/)
+    await expect(link).toBeVisible()
+    await expect(page.getByTestId('mp-candidate-price-seeds')).toHaveCount(0)
+    expect(await source()).toEqual(original)
     session.assertNoErrors()
   })
 
@@ -700,7 +725,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
 
     const predefSlot = page.locator('[data-testid="mp-source-electricity_demand"]')
     await expect(predefSlot).toBeVisible({ timeout: 10_000 })
-    await predefSlot.locator('#mp-source-mode-electricity_demand').selectOption('data_repeat')
+    await predefSlot.locator('#mp-source-mode-electricity_demand').selectOption('data')
     await expect(predefSlot.locator('#mp-source-version-electricity_demand option')).not.toHaveCount(1, { timeout: 10_000 })
     const singleVersionOpt = predefSlot.locator('#mp-source-version-electricity_demand option', { hasText: /single-col-load-a/i }).first()
     const multiVersionOpt = predefSlot.locator('#mp-source-version-electricity_demand option', { hasText: /multi-col-shared-load/i }).first()
@@ -717,7 +742,12 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await predefSlot.locator('#mp-source-version-electricity_demand').selectOption(singleVersionVal!)
     expect((await bindSinglePut).status()).toBe(200)
     const colSelect = predefSlot.locator('#mp-source-column-electricity_demand')
-    await expect(colSelect).toHaveValue('col_electric_a')
+    await expect(colSelect).toHaveCount(0)
+    const single = await requestJson(apiCtx.request, 'GET', `/api/projects/${project.id}`, undefined, engToken)
+    const singleLoad = single.draft.content.model.devices.find((d: any) => d.source_prototype?.id === 'ies.device.electric_load')
+    expect(singleLoad.predefined_interfaces.electricity_demand).toMatchObject({
+      mode: 'data_repeat', column: 'col_electric_a', dataset_version_id: Number(singleVersionVal),
+    })
 
     // P1 #1: 从单列 A 切换到包含同名列 col_electric_a 的多列 B 时，必须重置为空并重新提示，严禁沿用旧列名
     const bindVerPut = page.waitForResponse(

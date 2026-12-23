@@ -222,7 +222,7 @@ class CompiledExpr:
 #: 注册单位形态(含 %、℃ 等单字符)(codex 二次审核 Low-2)
 _UNIT_SUFFIX_RE = re.compile(
     r"(?<![\w.])(" + _NUMBER_RE.pattern + r")\s+"
-    r"([A-Za-z°℃μ%][A-Za-z0-9°℃μ·/]*)"
+    r"([A-Za-z°℃μ%][A-Za-z0-9°℃μ²³·/]*)"
 )
 #: 单位后缀改写后的常量变量前缀(01 §5.5 量纲检查配套)
 _QCONST_PREFIX = "qconst"
@@ -246,8 +246,8 @@ def rewrite_unit_suffixes(
     数值统一转为 SI: 表达式变量均为 SI 值(core/units 边界约定),
     常量不换算将造成 1000 倍量级偏差(codex 二次审核 High-4)。
     """
-    from iesplan.core.unitparse import parse_number
-    from iesplan.core.units import ALIAS_MAP, UNITS, UnitError, to_si
+    from iesplan.core.unitparse import UnitParseError, parse_number, parse_unit_string
+    from iesplan.core.units import UnitError, to_si
 
     counter = 0
     values: dict[str, float] = {}
@@ -255,8 +255,10 @@ def rewrite_unit_suffixes(
     def repl(match: re.Match) -> str:
         nonlocal counter
         token = match.group(2)
-        if ALIAS_MAP.get(token.lower()) is None and token not in UNITS:
-            return match.group(0)  # 非已知单位,原样保留
+        try:
+            parse_unit_string(token)
+        except UnitParseError:
+            return match.group(0)  # 非已知单位(含复合单位), 原样保留
         counter += 1
         name = f"{_QCONST_PREFIX}{counter}"
         var_dims[name] = _unit_dims(token)

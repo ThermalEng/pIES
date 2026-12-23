@@ -728,8 +728,9 @@ def _advance_draft_bindings(
     new_version_ids: Mapping[int, int],
     old_price_oid_to_ds_id: Mapping[str, int],
     new_price_meta: Mapping[int, tuple[str, int, str, str]],
+    new_source_modes: Mapping[int, str] | None = None,
 ) -> bool:
-    """将活跃草稿中指向已重算数据集旧版本的设备数据/价格引用推进至本次新版本。"""
+    """将活跃草稿中指向已重算数据集旧版本的设备数据/价格引用推进至本次新版本，并同步 mode。"""
     model = content.get("model")
     if not isinstance(model, dict):
         return False
@@ -752,6 +753,11 @@ def _advance_draft_bindings(
                     if new_vid is not None and new_vid != vid:
                         binding["dataset_version_id"] = new_vid
                         changed = True
+                    if new_source_modes is not None:
+                        new_mode = new_source_modes.get(ds_id)
+                        if new_mode in ("data_repeat", "data_full") and binding.get("mode") != new_mode:
+                            binding["mode"] = new_mode
+                            changed = True
 
         econ = dev.get("economics")
         tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
@@ -775,6 +781,13 @@ def _advance_draft_bindings(
                                 "resolution": res,
                                 "unit": unit,
                             }
+                            if new_source_modes is not None:
+                                new_mode = new_source_modes.get(ds_id)
+                                if (
+                                    new_mode in ("data_repeat", "data_full")
+                                    and pricing.get("mode") != new_mode
+                                ):
+                                    pricing["mode"] = new_mode
                             changed = True
                 elif pkind == "monthly_daily":
                     months = pricing.get("months")
@@ -832,6 +845,7 @@ def commit_regeneration_batch(
 
         new_version_ids: dict[int, int] = {}
         new_price_meta: dict[int, tuple[str, int, str, str]] = {}
+        new_source_modes: dict[int, str] = {}
 
         for ds_id in topo_ids:
             item = staged[ds_id]
@@ -922,6 +936,9 @@ def commit_regeneration_batch(
                     },
                 )
             new_version_ids[ds_id] = version.id
+            src_mode = quality_report.get("source_mode")
+            if isinstance(src_mode, str) and src_mode in ("data_repeat", "data_full"):
+                new_source_modes[ds_id] = src_mode
 
         # 同事务推进活跃草稿绑定（历史 ProjectVersion / CalcSnapshot 保持不可变）
         project = project_domain.get_project(db, project_id)
@@ -935,6 +952,7 @@ def commit_regeneration_batch(
                     new_version_ids=new_version_ids,
                     old_price_oid_to_ds_id=old_price_oid_to_ds_id,
                     new_price_meta=new_price_meta,
+                    new_source_modes=new_source_modes,
                 ):
                     new_content_oid = store_content_object(db, content)
                     project_domain.create_draft(

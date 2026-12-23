@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Background,
   BackgroundVariant,
@@ -1194,6 +1195,18 @@ function ModelCanvas({ projectId }: { projectId: number }) {
               <DeviceSidebar
                 projectId={projectId}
                 projectResolution={project?.project_baseline?.resolution ?? null}
+                projectHorizonSteps={(() => {
+                  const b = project?.project_baseline
+                  if (!b || !b.start_year || !b.operation_years) return null
+                  const stepsPerDay = b.resolution === '15min' ? 96 : b.resolution === '30min' ? 48 : 24
+                  let total = 0
+                  for (let i = 0; i < b.operation_years; i += 1) {
+                    const y = b.start_year + i
+                    const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
+                    total += (isLeap ? 366 : 365) * stepsPerDay
+                  }
+                  return total
+                })()}
                 currency={project?.currency ?? 'CNY'}
                 device={selectedDevice}
                 prototypes={prototypes}
@@ -1844,11 +1857,14 @@ type DatasetVersionOption = {
   columns: string[]
   isSeed: boolean
   seedNote: string | null
+  sourceMode: string | null
+  pointCount: number | null
 }
 
 function DeviceSidebar({
   projectId,
   projectResolution,
+  projectHorizonSteps,
   currency,
   device,
   prototypes,
@@ -1868,6 +1884,7 @@ function DeviceSidebar({
 }: {
   projectId: number
   projectResolution: string | null
+  projectHorizonSteps: number | null
   currency: string
   device: LocalDevice
   prototypes: LocalArtifactDto[]
@@ -1955,7 +1972,15 @@ function DeviceSidebar({
             colSet.delete('step')
             // data_raw 仅作数据生成器上游，禁止直接绑定到设备 predefined_interfaces
             if (sourceMode !== 'data_raw') {
-              items.push({ id: version.id, label: verLabel, columns: [...colSet], isSeed, seedNote })
+              items.push({
+                id: version.id,
+                label: verLabel,
+                columns: [...colSet],
+                isSeed,
+                seedNote,
+                sourceMode: sourceMode ?? null,
+                pointCount: version.quality_report?.row_count ?? null,
+              })
             }
 
             const oid = version.quality_report?.price_object_id
@@ -1969,6 +1994,8 @@ function DeviceSidebar({
                 resolution: version.resolution || '1h',
                 point_count: ptCount,
                 unit,
+                source_mode: sourceMode ?? null,
+                isSeed,
               })
             }
           }
@@ -1993,32 +2020,44 @@ function DeviceSidebar({
     return prototypes.find((p) => p.stable_id === device.sourcePrototype!.id) ?? null
   }, [device.sourcePrototype?.id, prototypes])
 
-  const candidateSeedRevSuffix = useMemo(() => {
-    if (!sourceProto) return ''
-    const nodeRev = device.sourcePrototype?.revision
-    const libRev = sourceProto.version
-    if (nodeRev !== undefined && String(nodeRev) !== String(libRev)) {
-      return locale === 'zh'
-        ? `（节点源于 r${nodeRev}，当前设备库 r${libRev}）`
-        : ` (node from r${nodeRev}; library r${libRev})`
-    }
-    return locale === 'zh' ? `（当前设备库 r${libRev}）` : ` (library r${libRev})`
-  }, [device.sourcePrototype?.revision, locale, sourceProto])
-
   const candidateSeeds = useMemo(() => {
     const raw = sourceProto?.metadata?.seed_datasets ?? sourceProto?.metadata?.device_summary?.seed_datasets
     return Array.isArray(raw) ? raw : []
   }, [sourceProto])
 
-  const handleImportCandidateSeed = async (seedPath: string) => {
-    if (!sourceProto) return
-    setSeedImportBusyPath(seedPath)
+  const unimportedMatchingDeviceSeeds = useMemo(() => {
+    if (!sourceProto) return []
+    return candidateSeeds.filter((ds) => {
+      if (ds.kind === 'price_series') return false
+      const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
+      if (importedSeedNotes.has(expectedNote)) return false
+      if (projectResolution && ds.resolution && ds.resolution !== projectResolution) return false
+      return true
+    })
+  }, [candidateSeeds, importedSeedNotes, projectResolution, sourceProto])
+
+  const unimportedMatchingPriceSeeds = useMemo(() => {
+    if (!sourceProto) return []
+    return candidateSeeds.filter((ds) => {
+      if (ds.kind !== 'price_series') return false
+      const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
+      if (importedSeedNotes.has(expectedNote)) return false
+      if (projectResolution && ds.resolution && ds.resolution !== projectResolution) return false
+      return true
+    })
+  }, [candidateSeeds, importedSeedNotes, projectResolution, sourceProto])
+
+  const handleImportCandidateSeedsBatch = async (seeds: Array<{ path: string }>, key: string) => {
+    if (!sourceProto || seeds.length === 0) return
+    setSeedImportBusyPath(key)
     setSeedImportErr(null)
     try {
-      await importProjectSeedDataset(projectId, {
-        artifact_id: sourceProto.id,
-        seed_path: seedPath,
-      })
+      for (const ds of seeds) {
+        await importProjectSeedDataset(projectId, {
+          artifact_id: sourceProto.id,
+          seed_path: ds.path,
+        })
+      }
       setDatasetVersionsReload((n) => n + 1)
     } catch (err) {
       setSeedImportErr(errorMessage(err))
@@ -2508,6 +2547,14 @@ function DeviceSidebar({
                 const draft = sourceDrafts[portName] ?? draftFromPredefined(portName)
                 const selectedVersion = datasetVersions.find((v) => String(v.id) === draft.datasetVersionId)
                 const colOptions = selectedVersion?.columns ?? []
+                const uiMode = draft.mode.startsWith('data_') ? 'data' : draft.mode
+                const effectiveDataMode =
+                  selectedVersion?.sourceMode === 'data_full' || draft.mode === 'data_full'
+                    ? 'data_full'
+                    : 'data_repeat'
+                const showColumnSelect =
+                  Boolean(draft.datasetVersionId)
+                  && (colOptions.length > 1 || (Boolean(draft.column) && !colOptions.includes(draft.column)))
                 return (
                   <div className="mp-source" key={portName} data-testid={`mp-source-${portName}`}>
                     <div className="mp-param__head">
@@ -2520,21 +2567,40 @@ function DeviceSidebar({
                     </div>
                     <Select
                       id={`mp-source-mode-${portName}`}
-                      value={draft.mode}
+                      value={uiMode}
                       onChange={(event) => {
-                        const mode = event.target.value
-                        const next = { ...draft, mode }
-                        patchSource(portName, { mode })
+                        const picked = event.target.value
+                        if (picked === '') {
+                          const next = { ...draft, mode: '' }
+                          patchSource(portName, { mode: '' })
+                          persistSource(portName, next)
+                          setSourceErrors((prev) => ({ ...prev, [portName]: null }))
+                          return
+                        }
+                        if (picked === 'constant') {
+                          const next = { ...draft, mode: 'constant' }
+                          patchSource(portName, { mode: 'constant' })
+                          persistSource(portName, next)
+                          setSourceErrors((prev) => ({ ...prev, [portName]: null }))
+                          return
+                        }
+                        const derivedMode =
+                          selectedVersion?.sourceMode === 'data_full' || selectedVersion?.sourceMode === 'data_repeat'
+                            ? selectedVersion.sourceMode
+                            : draft.mode === 'data_full'
+                              ? 'data_full'
+                              : 'data_repeat'
+                        const next = { ...draft, mode: derivedMode }
+                        patchSource(portName, { mode: derivedMode })
                         persistSource(portName, next)
                         setSourceErrors((prev) => ({ ...prev, [portName]: null }))
                       }}
                     >
                       <option value="">{lt('source.mode_none')}</option>
-                      <option value="constant">constant</option>
-                      <option value="data_repeat">data_repeat</option>
-                      <option value="data_full">data_full</option>
+                      <option value="data">{locale === 'zh' ? '项目数据序列' : 'Project dataset series'}</option>
+                      <option value="constant">{locale === 'zh' ? '固定常数' : 'Fixed constant'}</option>
                     </Select>
-                    {draft.mode === 'constant' ? (
+                    {uiMode === 'constant' ? (
                       <Input
                         id={`mp-source-value-${portName}`}
                         type="text"
@@ -2549,7 +2615,7 @@ function DeviceSidebar({
                         onBlur={() => commitSource(portName)}
                       />
                     ) : null}
-                    {draft.mode.startsWith('data_') ? (
+                    {uiMode === 'data' ? (
                       <>
                         {datasetVersionsState === 'loading' ? (
                           <p className="mp-sidebar__hint">{lt('source.loading')}</p>
@@ -2579,8 +2645,19 @@ function DeviceSidebar({
                               : cols.length === 1
                                 ? cols[0]
                                 : ''
-                            const next = { ...draft, datasetVersionId: vidStr, column: nextCol }
-                            patchSource(portName, { datasetVersionId: vidStr, column: nextCol })
+                            const nextMode = (() => {
+                              if (ver?.sourceMode === 'data_full' || ver?.sourceMode === 'data_repeat') return ver.sourceMode
+                              if (projectHorizonSteps && ver?.pointCount === projectHorizonSteps) return 'data_full'
+                              if (ver?.pointCount) {
+                                const stepsPerDay = projectResolution === '15min' ? 96 : projectResolution === '30min' ? 48 : 24
+                                if (ver.pointCount === stepsPerDay || ver.pointCount === 7 * stepsPerDay || ver.pointCount === 365 * stepsPerDay) {
+                                  return 'data_repeat'
+                                }
+                              }
+                              return draft.mode === 'data_full' && draft.datasetVersionId === vidStr ? 'data_full' : 'data_repeat'
+                            })()
+                            const next = { ...draft, mode: nextMode, datasetVersionId: vidStr, column: nextCol }
+                            patchSource(portName, { mode: nextMode, datasetVersionId: vidStr, column: nextCol })
                             persistSource(portName, next)
                           }}
                         >
@@ -2599,7 +2676,7 @@ function DeviceSidebar({
                             <option key={version.id} value={String(version.id)}>{version.label}</option>
                           ))}
                         </Select>
-                        {draft.datasetVersionId ? (
+                        {showColumnSelect ? (
                           <Select
                             id={`mp-source-column-${portName}`}
                             aria-label={`${portName} ${lt('source.column')}`}
@@ -2627,13 +2704,24 @@ function DeviceSidebar({
                             {lt('source.column_pick_hint')}
                           </p>
                         ) : null}
-                        {selectedVersion?.isSeed ? (
-                          <div className="ies-flex" style={{ marginTop: '4px', gap: '6px' }}>
+                        {draft.datasetVersionId ? (
+                          <div className="ies-flex" style={{ marginTop: '4px', gap: '6px', flexWrap: 'wrap' }}>
                             <Badge
-                              variant="warning"
+                              variant="neutral"
                               size="sm"
-                              label={locale === 'zh' ? '原型示例数据（可按需替换实测）' : 'Prototype seed data'}
+                              label={
+                                effectiveDataMode === 'data_full'
+                                  ? (locale === 'zh' ? '全周期' : 'Full horizon')
+                                  : (locale === 'zh' ? '周期循环' : 'Cyclic repeat')
+                              }
                             />
+                            {selectedVersion?.isSeed ? (
+                              <Badge
+                                variant="warning"
+                                size="sm"
+                                label={locale === 'zh' ? '原型示例' : 'Seed'}
+                              />
+                            ) : null}
                           </div>
                         ) : null}
                       </>
@@ -2644,57 +2732,25 @@ function DeviceSidebar({
                   </div>
                 )
               })}
-              {sourceProto && candidateSeeds.filter((s) => s.kind !== 'price_series').length > 0 ? (
-                <div className="mp-source" data-testid="mp-candidate-device-seeds">
-                  <p className="mp-sidebar__hint" style={{ margin: '0 0 6px' }}>
-                    {locale === 'zh'
-                      ? `源设备包候选数据序列${candidateSeedRevSuffix}（可一键导入后选用）`
-                      : `Candidate seed datasets from library${candidateSeedRevSuffix}`}
-                  </p>
-                  {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
-                  {candidateSeeds
-                    .filter((s) => s.kind !== 'price_series')
-                    .map((ds) => {
-                      const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
-                      const imported = importedSeedNotes.has(expectedNote)
-                      const isMismatched = Boolean(
-                        projectResolution && ds.resolution && ds.resolution !== projectResolution,
-                      )
-                      return (
-                        <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
-                          <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
-                            {`${ds.path} (${ds.resolution ?? '—'})`}
-                          </span>
-                          {imported ? (
-                            <Badge
-                              variant={isMismatched ? 'warning' : 'success'}
-                              size="sm"
-                              label={
-                                isMismatched
-                                  ? locale === 'zh'
-                                    ? '已导入（分辨率不匹配，不可绑定）'
-                                    : 'Imported (mismatch, cannot bind)'
-                                  : locale === 'zh'
-                                    ? '已导入'
-                                    : 'Imported'
-                              }
-                            />
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              loading={seedImportBusyPath === ds.path}
-                              disabled={seedImportBusyPath !== null}
-                              onClick={() => void handleImportCandidateSeed(ds.path)}
-                            >
-                              {locale === 'zh' ? '导入到项目' : 'Import'}
-                            </Button>
-                          )}
-                        </div>
-                      )
-                    })}
+              <div className="mp-source" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
+                <div className="ies-flex" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Link className="ies-link" to={`/projects/${projectId}/data`} style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                    {locale === 'zh' ? '去数据管理生成 / 上传数据 →' : 'Generate or upload datasets in Data →'}
+                  </Link>
+                  {unimportedMatchingDeviceSeeds.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={seedImportBusyPath === '__device_seeds__'}
+                      disabled={seedImportBusyPath !== null}
+                      onClick={() => void handleImportCandidateSeedsBatch(unimportedMatchingDeviceSeeds, '__device_seeds__')}
+                    >
+                      {locale === 'zh' ? '导入本设备默认示例数据' : 'Import default seed data'}
+                    </Button>
+                  ) : null}
                 </div>
-              ) : null}
+              </div>
             </>
           ) : null}
         </div>
@@ -2706,61 +2762,32 @@ function DeviceSidebar({
           aria-labelledby="mp-device-sidebar-tab-economics"
           hidden={activeTab !== 'economics'}
         >
-          {sourceProto && candidateSeeds.filter((s) => s.kind === 'price_series').length > 0 ? (
-            <div className="mp-source" style={{ marginBottom: '10px' }} data-testid="mp-candidate-price-seeds">
-              <p className="mp-sidebar__hint" style={{ margin: '0 0 6px' }}>
-                {locale === 'zh'
-                  ? `源设备包候选价格序列${candidateSeedRevSuffix}`
-                  : `Candidate price series from library${candidateSeedRevSuffix}`}
-              </p>
+          {device.kind === 'existing' ? (
+            <div className="mp-source" style={{ marginBottom: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
-              {candidateSeeds
-                .filter((s) => s.kind === 'price_series')
-                .map((ds) => {
-                  const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
-                  const imported = importedSeedNotes.has(expectedNote)
-                  const isMismatched = Boolean(
-                    projectResolution && ds.resolution && ds.resolution !== projectResolution,
-                  )
-                  return (
-                    <div key={ds.path} className="ies-flex" style={{ justifyContent: 'space-between', marginTop: '4px', gap: '6px' }}>
-                      <span className="ies-mono" style={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
-                        {`${ds.path} (${ds.resolution ?? '—'}${ds.unit ? ` · ${ds.unit}` : ''})`}
-                      </span>
-                      {imported ? (
-                        <Badge
-                          variant={isMismatched ? 'warning' : 'success'}
-                          size="sm"
-                          label={
-                            isMismatched
-                              ? locale === 'zh'
-                                ? '已导入（分辨率不匹配，不可绑定）'
-                                : 'Imported (mismatch, cannot bind)'
-                              : locale === 'zh'
-                                ? '已导入'
-                                : 'Imported'
-                          }
-                        />
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={seedImportBusyPath === ds.path}
-                          disabled={seedImportBusyPath !== null}
-                          onClick={() => void handleImportCandidateSeed(ds.path)}
-                        >
-                          {locale === 'zh' ? '导入到项目' : 'Import'}
-                        </Button>
-                      )}
-                    </div>
-                  )
-                })}
+              <div className="ies-flex" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <Link className="ies-link" to={`/projects/${projectId}/data`} style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                  {locale === 'zh' ? '去数据管理生成 / 上传价格数据 →' : 'Generate or upload price series in Data →'}
+                </Link>
+                {unimportedMatchingPriceSeeds.length > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={seedImportBusyPath === '__price_seeds__'}
+                    disabled={seedImportBusyPath !== null}
+                    onClick={() => void handleImportCandidateSeedsBatch(unimportedMatchingPriceSeeds, '__price_seeds__')}
+                  >
+                    {locale === 'zh' ? '导入默认示例电价/气价' : 'Import default price seeds'}
+                  </Button>
+                ) : null}
+              </div>
             </div>
           ) : null}
           <DeviceEconomicsEditor
             deviceId={device.id}
             deviceKind={device.kind}
             currency={currency}
+            projectHorizonSteps={projectHorizonSteps}
             ports={interfaceEntries.map(([name, spec]) => ({
               name,
               direction: spec.type,
