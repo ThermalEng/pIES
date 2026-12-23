@@ -35,6 +35,17 @@ DIRECTION_VALUES: Final[tuple[str, ...]] = ("purchase", "sale")
 RESOLUTION_VALUES: Final[tuple[str, ...]] = ("15min", "30min", "1h")
 
 TAX_CATEGORY_KINDS: Final[tuple[str, ...]] = ("operating", "capital")
+OPERATING_TAX_USAGES: Final[tuple[str, ...]] = ("energy", "maintenance", "general")
+DEFAULT_TAX_CATEGORY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "energy_default",
+        "energy_by_carrier",
+        "energy_sale_by_carrier",
+        "maintenance",
+        "overhaul",
+        "construction",
+    }
+)
 DEPRECIATION_METHODS: Final[tuple[str, ...]] = ("straight_line",)
 RECEIVABLE_POLICIES: Final[tuple[str, ...]] = ("end_receivable",)
 
@@ -405,9 +416,20 @@ class OperatingTaxCategory:
     credit_pool: str | None
     cit_included: bool
     kind: str = "operating"
+    usage: str = "general"
+    carriers: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.usage not in OPERATING_TAX_USAGES:
+            raise FinanceTripletError(f"operating 科目 usage 非法: {self.usage!r}")
+        if self.carriers is not None:
+            if self.usage != "energy":
+                raise FinanceTripletError("carriers 仅允许在 usage='energy' 时声明")
+            if not self.carriers or any(not isinstance(c, str) or not c.strip() for c in self.carriers):
+                raise FinanceTripletError("carriers 必须为非空字符串列表")
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "kind": self.kind,
             "display_name": self.display_name,
             "vat_rate": self.vat_rate.to_dict(),
@@ -415,6 +437,11 @@ class OperatingTaxCategory:
             "credit_pool": self.credit_pool,
             "cit_included": self.cit_included,
         }
+        if self.usage != "general":
+            out["usage"] = self.usage
+        if self.carriers is not None:
+            out["carriers"] = list(self.carriers)
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -448,23 +475,51 @@ def _parse_tax_category(mapping: object, *, field: str) -> TaxCategory:
         raise FinanceTripletError(f"{field}.kind 必须为 operating/capital: {kind!r}")
     display_name = _nonempty_str(mapping.get("display_name"), f"{field}.display_name")
     if kind == "operating":
-        _require_keys(
-            mapping,
-            {"kind", "display_name", "vat_rate", "deductible_ratio", "credit_pool", "cit_included"},
-            field,
-        )
+        required_op = {"kind", "display_name", "vat_rate", "deductible_ratio", "credit_pool", "cit_included"}
+        optional_op = {"usage", "carriers"}
+        unknown_op = set(mapping) - (required_op | optional_op)
+        if unknown_op:
+            raise FinanceTripletError(f"{field}: 未知字段 {sorted(unknown_op)}")
+        missing_op = required_op - set(mapping)
+        if missing_op:
+            raise FinanceTripletError(f"{field}: 缺少字段 {sorted(missing_op)}")
         vat_rate = _ratio_money(mapping["vat_rate"], f"{field}.vat_rate")
         deductible_ratio = _ratio_money(mapping["deductible_ratio"], f"{field}.deductible_ratio")
         pool_raw = mapping["credit_pool"]
         pool = None if pool_raw is None else _validate_local_id(pool_raw, f"{field}.credit_pool")
         cit_included = _strict_bool(mapping["cit_included"], f"{field}.cit_included")
         _check_vat_pool_biconditional(vat_rate, pool, field)
+        usage_raw = mapping.get("usage", "general")
+        if not isinstance(usage_raw, str) or usage_raw not in OPERATING_TAX_USAGES:
+            raise FinanceTripletError(
+                f"{field}.usage 必须为 energy/maintenance/general: {usage_raw!r}"
+            )
+        carriers: tuple[str, ...] | None = None
+        if "carriers" in mapping:
+            if usage_raw != "energy":
+                raise FinanceTripletError(f"{field}.carriers 仅允许在 usage='energy' 时声明")
+            raw_carriers = _as_list(mapping["carriers"], f"{field}.carriers")
+            if not raw_carriers:
+                raise FinanceTripletError(f"{field}.carriers 必须为非空介质列表")
+            parsed_carriers: list[str] = []
+            seen_carriers: set[str] = set()
+            for idx, item in enumerate(raw_carriers):
+                carrier = _nonempty_str(item, f"{field}.carriers[{idx}]").strip()
+                if carrier != item:
+                    raise FinanceTripletError(f"{field}.carriers[{idx}]: 禁止前后空白: {item!r}")
+                if carrier in seen_carriers:
+                    raise FinanceTripletError(f"{field}.carriers[{idx}]: 重复介质 {carrier!r}")
+                seen_carriers.add(carrier)
+                parsed_carriers.append(carrier)
+            carriers = tuple(parsed_carriers)
         return OperatingTaxCategory(
             display_name=display_name,
             vat_rate=vat_rate,
             deductible_ratio=deductible_ratio,
             credit_pool=pool,
             cit_included=cit_included,
+            usage=usage_raw,
+            carriers=carriers,
         )
     _require_keys(
         mapping,
@@ -493,6 +548,198 @@ def _check_vat_pool_biconditional(vat_rate: Money, credit_pool: str | None, fiel
             raise FinanceTripletError(f"{field}.credit_pool: 零税率科目必须为 null，禁止绑定抵扣池")
     elif credit_pool is None:
         raise FinanceTripletError(f"{field}.credit_pool: 正税率科目必须绑定已声明的抵扣池 ID")
+
+
+def _is_purchase_only_category(cat: OperatingTaxCategory) -> bool:
+    return cat.vat_rate.value > 0 and cat.credit_pool is None
+
+
+@dataclass(frozen=True, slots=True)
+class DefaultTaxCategories:
+    """可选工程事实默认税目路由表（仅负责默认填充 tax_category）。"""
+
+    energy_default: str | None = None
+    energy_by_carrier: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    energy_sale_by_carrier: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    maintenance: str | None = None
+    overhaul: str | None = None
+    construction: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "energy_by_carrier", MappingProxyType(dict(sorted(self.energy_by_carrier.items())))
+        )
+        object.__setattr__(
+            self,
+            "energy_sale_by_carrier",
+            MappingProxyType(dict(sorted(self.energy_sale_by_carrier.items()))),
+        )
+
+    @property
+    def is_empty(self) -> bool:
+        return (
+            self.energy_default is None
+            and not self.energy_by_carrier
+            and not self.energy_sale_by_carrier
+            and self.maintenance is None
+            and self.overhaul is None
+            and self.construction is None
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        out: dict[str, object] = {}
+        if self.energy_default is not None:
+            out["energy_default"] = self.energy_default
+        if self.energy_by_carrier:
+            out["energy_by_carrier"] = dict(sorted(self.energy_by_carrier.items()))
+        if self.energy_sale_by_carrier:
+            out["energy_sale_by_carrier"] = dict(sorted(self.energy_sale_by_carrier.items()))
+        if self.maintenance is not None:
+            out["maintenance"] = self.maintenance
+        if self.overhaul is not None:
+            out["overhaul"] = self.overhaul
+        if self.construction is not None:
+            out["construction"] = self.construction
+        return out
+
+    @classmethod
+    def from_dict(
+        cls, mapping: object, *, field: str = "default_tax_categories"
+    ) -> DefaultTaxCategories:
+        if not isinstance(mapping, Mapping):
+            raise FinanceTripletError(f"{field}: 必须为字典，禁止 null")
+        unknown = set(mapping) - DEFAULT_TAX_CATEGORY_KEYS
+        if unknown:
+            raise FinanceTripletError(f"{field}: 未知字段 {sorted(unknown)}")
+        energy_default = (
+            _validate_local_id(mapping["energy_default"], f"{field}.energy_default")
+            if "energy_default" in mapping
+            else None
+        )
+        maintenance = (
+            _validate_local_id(mapping["maintenance"], f"{field}.maintenance")
+            if "maintenance" in mapping
+            else None
+        )
+        overhaul = (
+            _validate_local_id(mapping["overhaul"], f"{field}.overhaul")
+            if "overhaul" in mapping
+            else None
+        )
+        construction = (
+            _validate_local_id(mapping["construction"], f"{field}.construction")
+            if "construction" in mapping
+            else None
+        )
+        by_carrier: dict[str, str] = {}
+        if "energy_by_carrier" in mapping:
+            raw_map = mapping["energy_by_carrier"]
+            if not isinstance(raw_map, Mapping):
+                raise FinanceTripletError(f"{field}.energy_by_carrier: 必须为字典，禁止 null")
+            for k, v in raw_map.items():
+                ck = _nonempty_str(k, f"{field}.energy_by_carrier.<carrier>").strip()
+                if ck != k:
+                    raise FinanceTripletError(f"{field}.energy_by_carrier: 介质名禁止前后空白: {k!r}")
+                by_carrier[ck] = _validate_local_id(v, f"{field}.energy_by_carrier.{ck}")
+        sale_by_carrier: dict[str, str] = {}
+        if "energy_sale_by_carrier" in mapping:
+            raw_map = mapping["energy_sale_by_carrier"]
+            if not isinstance(raw_map, Mapping):
+                raise FinanceTripletError(f"{field}.energy_sale_by_carrier: 必须为字典，禁止 null")
+            for k, v in raw_map.items():
+                ck = _nonempty_str(k, f"{field}.energy_sale_by_carrier.<carrier>").strip()
+                if ck != k:
+                    raise FinanceTripletError(
+                        f"{field}.energy_sale_by_carrier: 介质名禁止前后空白: {k!r}"
+                    )
+                sale_by_carrier[ck] = _validate_local_id(v, f"{field}.energy_sale_by_carrier.{ck}")
+        return cls(
+            energy_default=energy_default,
+            energy_by_carrier=by_carrier,
+            energy_sale_by_carrier=sale_by_carrier,
+            maintenance=maintenance,
+            overhaul=overhaul,
+            construction=construction,
+        )
+
+
+def _validate_default_tax_categories(
+    defaults: DefaultTaxCategories,
+    tax_categories: Mapping[str, TaxCategory],
+) -> None:
+    if defaults.is_empty:
+        return
+
+    def _check_energy_cat(
+        cat_id: str, field_name: str, *, carrier: str | None = None, sale: bool = False
+    ) -> None:
+        cat = tax_categories.get(cat_id)
+        if cat is None:
+            raise FinanceTripletError(f"{field_name}: 引用不存在的财税科目: {cat_id!r}")
+        if not isinstance(cat, OperatingTaxCategory):
+            raise FinanceTripletError(f"{field_name}: 必须引用 kind=operating 财税科目: {cat_id!r}")
+        if cat.usage == "maintenance":
+            raise FinanceTripletError(
+                f"{field_name}: 不可引用 usage='maintenance' 科目: {cat_id!r}"
+            )
+        if carrier is not None and cat.carriers is not None and carrier not in cat.carriers:
+            raise FinanceTripletError(
+                f"{field_name}: 科目 {cat_id!r} 的 carriers {list(cat.carriers)} 不包含 {carrier!r}"
+            )
+        if sale and _is_purchase_only_category(cat):
+            raise FinanceTripletError(
+                f"{field_name}: 外售路由不可引用纯采购无抵扣池科目: {cat_id!r}"
+            )
+
+    if defaults.energy_default is not None:
+        _check_energy_cat(defaults.energy_default, "default_tax_categories.energy_default")
+    for carrier, cat_id in defaults.energy_by_carrier.items():
+        _check_energy_cat(
+            cat_id, f"default_tax_categories.energy_by_carrier.{carrier}", carrier=carrier
+        )
+    for carrier, cat_id in defaults.energy_sale_by_carrier.items():
+        _check_energy_cat(
+            cat_id,
+            f"default_tax_categories.energy_sale_by_carrier.{carrier}",
+            carrier=carrier,
+            sale=True,
+        )
+    if defaults.maintenance is not None:
+        mcat = tax_categories.get(defaults.maintenance)
+        if mcat is None:
+            raise FinanceTripletError(
+                f"default_tax_categories.maintenance: 引用不存在的财税科目: {defaults.maintenance!r}"
+            )
+        if not isinstance(mcat, OperatingTaxCategory):
+            raise FinanceTripletError(
+                "default_tax_categories.maintenance: 必须引用 kind=operating 财税科目: "
+                f"{defaults.maintenance!r}"
+            )
+        if mcat.usage == "energy":
+            raise FinanceTripletError(
+                f"default_tax_categories.maintenance: 不可引用 usage='energy' 科目: {defaults.maintenance!r}"
+            )
+    if defaults.overhaul is not None:
+        ocat = tax_categories.get(defaults.overhaul)
+        if ocat is None:
+            raise FinanceTripletError(
+                f"default_tax_categories.overhaul: 引用不存在的财税科目: {defaults.overhaul!r}"
+            )
+        if isinstance(ocat, OperatingTaxCategory) and ocat.usage == "energy":
+            raise FinanceTripletError(
+                f"default_tax_categories.overhaul: 不可引用 usage='energy' 科目: {defaults.overhaul!r}"
+            )
+    if defaults.construction is not None:
+        ccat = tax_categories.get(defaults.construction)
+        if ccat is None:
+            raise FinanceTripletError(
+                f"default_tax_categories.construction: 引用不存在的财税科目: {defaults.construction!r}"
+            )
+        if not isinstance(ccat, CapitalTaxCategory):
+            raise FinanceTripletError(
+                "default_tax_categories.construction: 必须引用 kind=capital 财税科目: "
+                f"{defaults.construction!r}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1397,6 +1644,7 @@ def _validate_finance_internals(
     cash_movements: Mapping[str, CashMovement],
     assets: Mapping[str, CapitalizedAsset],
     forbid_project_entities: bool,
+    default_tax_categories: DefaultTaxCategories | None = None,
 ) -> None:
     """校验跨节引用、单职责防重及完整同期间财税 DAG。"""
     # 1. tax_categories 抵扣池引用存在性
@@ -1406,6 +1654,8 @@ def _validate_finance_internals(
             raise FinanceTripletError(
                 f"tax_categories.{cat_id}.credit_pool 引用不存在的抵扣池: {cat.credit_pool!r}"
             )
+    if default_tax_categories is not None:
+        _validate_default_tax_categories(default_tax_categories, tax_categories)
 
     # 2. surtaxes 税源存在性与轴匹配
     for sid, surtax in surtaxes.items():
@@ -1732,6 +1982,7 @@ class FinanceProfile:
     amounts: Mapping[str, AmountDefinition] = field(default_factory=lambda: MappingProxyType({}))
     cash_movements: Mapping[str, CashMovement] = field(default_factory=lambda: MappingProxyType({}))
     assets: Mapping[str, CapitalizedAsset] = field(default_factory=lambda: MappingProxyType({}))
+    default_tax_categories: DefaultTaxCategories = field(default_factory=DefaultTaxCategories)
 
     def __post_init__(self) -> None:
         if self.schema != SCHEMA_PROFILE:
@@ -1777,7 +2028,7 @@ class FinanceProfile:
         return str(self.profile["price_basis"])
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "schema": self.schema,
             "schema_version": self.schema_version,
             "profile": dict(sorted(self.profile.items())),
@@ -1790,6 +2041,9 @@ class FinanceProfile:
             "cash_movements": {k: v.to_dict() for k, v in self.cash_movements.items()},
             "assets": {k: v.to_dict() for k, v in self.assets.items()},
         }
+        if not self.default_tax_categories.is_empty:
+            out["default_tax_categories"] = self.default_tax_categories.to_dict()
+        return out
 
     @classmethod
     def from_dict(cls, mapping: object) -> FinanceProfile:
@@ -1805,7 +2059,7 @@ class FinanceProfile:
             "income_tax",
             "net_cashflows",
         }
-        optional = {"amounts", "cash_movements", "assets"}
+        optional = {"amounts", "cash_movements", "assets", "default_tax_categories"}
         unknown = set(mapping) - (required | optional)
         if unknown:
             raise FinanceTripletError(f"FinanceProfile 未知字段: {sorted(unknown)}")
@@ -1873,6 +2127,13 @@ class FinanceProfile:
         amounts = _parse_amounts(_optional_section(mapping, "amounts", "amounts"), currency)
         cash_movements = _parse_movements(_optional_section(mapping, "cash_movements", "cash_movements"))
         assets = _parse_assets(_optional_section(mapping, "assets", "assets"))
+        default_tax_categories = (
+            DefaultTaxCategories.from_dict(
+                mapping["default_tax_categories"], field="default_tax_categories"
+            )
+            if "default_tax_categories" in mapping
+            else DefaultTaxCategories()
+        )
 
         _validate_finance_internals(
             currency=currency,
@@ -1885,6 +2146,7 @@ class FinanceProfile:
             cash_movements=cash_movements,
             assets=assets,
             forbid_project_entities=True,
+            default_tax_categories=default_tax_categories,
         )
         return cls(
             schema=SCHEMA_PROFILE,
@@ -1898,6 +2160,7 @@ class FinanceProfile:
             amounts=amounts,
             cash_movements=cash_movements,
             assets=assets,
+            default_tax_categories=default_tax_categories,
         )
 
     @classmethod
@@ -1950,6 +2213,7 @@ class FinanceOverrides:
         default_factory=lambda: MappingProxyType({})
     )
     assets: Mapping[str, Mapping[str, object]] = field(default_factory=lambda: MappingProxyType({}))
+    default_tax_categories: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
     _bound_profile_object: FinanceProfile | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -1967,6 +2231,7 @@ class FinanceOverrides:
             "amounts",
             "cash_movements",
             "assets",
+            "default_tax_categories",
         ):
             object.__setattr__(self, attr, _freeze(getattr(self, attr)))
 
@@ -1989,6 +2254,7 @@ class FinanceOverrides:
             "amounts",
             "cash_movements",
             "assets",
+            "default_tax_categories",
         ):
             val = getattr(self, attr)
             if val:
@@ -2025,6 +2291,7 @@ class FinanceOverrides:
             "amounts",
             "cash_movements",
             "assets",
+            "default_tax_categories",
         }
         unknown = set(mapping) - known
         if unknown:
@@ -2071,6 +2338,13 @@ class FinanceOverrides:
             if bad_inc:
                 raise FinanceTripletError(f"income_tax 未知覆盖字段: {sorted(bad_inc)}")
 
+        defaults_raw = _optional_section(mapping, "default_tax_categories", "default_tax_categories")
+        defaults_dict = (
+            DefaultTaxCategories.from_dict(defaults_raw, field="default_tax_categories").to_dict()
+            if defaults_raw
+            else {}
+        )
+
         # 若已绑定 Profile，立即通过确定性合并完成完整语义校验，确保非法覆盖在解析边界即拦截
         overrides = cls(
             schema=SCHEMA_OVERRIDES,
@@ -2084,6 +2358,7 @@ class FinanceOverrides:
             amounts=sections["amounts"],  # type: ignore[arg-type]
             cash_movements=sections["cash_movements"],  # type: ignore[arg-type]
             assets=sections["assets"],  # type: ignore[arg-type]
+            default_tax_categories=defaults_dict,
             _bound_profile_object=profile,
         )
         if profile is not None:
@@ -2122,6 +2397,7 @@ class EffectiveFinanceConfig:
     amounts: Mapping[str, AmountDefinition] = field(default_factory=lambda: MappingProxyType({}))
     cash_movements: Mapping[str, CashMovement] = field(default_factory=lambda: MappingProxyType({}))
     assets: Mapping[str, CapitalizedAsset] = field(default_factory=lambda: MappingProxyType({}))
+    default_tax_categories: DefaultTaxCategories = field(default_factory=DefaultTaxCategories)
 
     def __post_init__(self) -> None:
         if self.schema != SCHEMA_EFFECTIVE:
@@ -2155,7 +2431,7 @@ class EffectiveFinanceConfig:
         object.__setattr__(self, "assets", MappingProxyType(dict(sorted(self.assets.items()))))
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "schema": self.schema,
             "schema_version": self.schema_version,
             "profile_id": self.profile_id,
@@ -2171,6 +2447,9 @@ class EffectiveFinanceConfig:
             "cash_movements": {k: v.to_dict() for k, v in self.cash_movements.items()},
             "assets": {k: v.to_dict() for k, v in self.assets.items()},
         }
+        if not self.default_tax_categories.is_empty:
+            out["default_tax_categories"] = self.default_tax_categories.to_dict()
+        return out
 
     @classmethod
     def from_dict(cls, mapping: object) -> EffectiveFinanceConfig:
@@ -2189,7 +2468,7 @@ class EffectiveFinanceConfig:
             "income_tax",
             "net_cashflows",
         }
-        optional = {"amounts", "cash_movements", "assets"}
+        optional = {"amounts", "cash_movements", "assets", "default_tax_categories"}
         unknown = set(mapping) - (required | optional)
         if unknown:
             raise FinanceTripletError(f"EffectiveFinanceConfig 未知字段: {sorted(unknown)}")
@@ -2243,6 +2522,13 @@ class EffectiveFinanceConfig:
         amounts = _parse_amounts(_optional_section(mapping, "amounts", "amounts"), currency)
         cash_movements = _parse_movements(_optional_section(mapping, "cash_movements", "cash_movements"))
         assets = _parse_assets(_optional_section(mapping, "assets", "assets"))
+        default_tax_categories = (
+            DefaultTaxCategories.from_dict(
+                mapping["default_tax_categories"], field="default_tax_categories"
+            )
+            if "default_tax_categories" in mapping
+            else DefaultTaxCategories()
+        )
 
         _validate_finance_internals(
             currency=currency,
@@ -2255,6 +2541,7 @@ class EffectiveFinanceConfig:
             cash_movements=cash_movements,
             assets=assets,
             forbid_project_entities=False,
+            default_tax_categories=default_tax_categories,
         )
         return cls(
             schema=SCHEMA_EFFECTIVE,
@@ -2271,6 +2558,7 @@ class EffectiveFinanceConfig:
             amounts=amounts,
             cash_movements=cash_movements,
             assets=assets,
+            default_tax_categories=default_tax_categories,
         )
 
     @classmethod
@@ -2335,6 +2623,8 @@ def merge_effective(
         "cash_movements": dict(base["cash_movements"]),  # type: ignore[arg-type]
         "assets": dict(base["assets"]),  # type: ignore[arg-type]
     }
+    if "default_tax_categories" in base:
+        merged["default_tax_categories"] = dict(base["default_tax_categories"])  # type: ignore[arg-type]
     if overrides is None:
         return EffectiveFinanceConfig.from_dict(merged)
 
@@ -2353,9 +2643,11 @@ def merge_effective(
     cats_out = dict(merged["tax_categories"])  # type: ignore[arg-type]
     for cat_id, patch in overrides.tax_categories.items():
         if cat_id in cats_out:
-            existing = cats_out[cat_id]
+            existing = dict(cats_out[cat_id])
             if "kind" in patch and patch["kind"] != existing["kind"]:
                 raise FinanceTripletError(f"tax_categories.{cat_id}: 禁止更改已有科目的 kind")
+            if "usage" in patch and patch["usage"] != "energy" and "carriers" not in patch:
+                existing.pop("carriers", None)
             cats_out[cat_id] = _merge_dict_patch(existing, patch)
         else:
             cats_out[cat_id] = _thaw(patch)
@@ -2378,6 +2670,13 @@ def merge_effective(
     # income_tax：稀疏覆盖
     if overrides.income_tax:
         merged["income_tax"] = _merge_dict_patch(merged["income_tax"], overrides.income_tax)  # type: ignore[arg-type]
+
+    # default_tax_categories：稀疏覆盖
+    if overrides.default_tax_categories:
+        base_defaults = dict(merged.get("default_tax_categories") or {})  # type: ignore[arg-type]
+        merged["default_tax_categories"] = _merge_dict_patch(
+            base_defaults, overrides.default_tax_categories
+        )
 
     # net_cashflows / amounts / cash_movements / assets：已有则补丁合并，不存在则新增
     for sec in ("net_cashflows", "amounts", "cash_movements", "assets"):
@@ -2403,6 +2702,7 @@ __all__ = [
     "DEPRECIATION_METHODS",
     "DIRECTION_VALUES",
     "FIN_TRIPLET_INVALID",
+    "OPERATING_TAX_USAGES",
     "PRICE_BASIS_VALUES",
     "PROJECT_ENTITY_AMOUNT_KINDS",
     "RECEIVABLE_POLICIES",
@@ -2424,6 +2724,7 @@ __all__ = [
     "CashflowAmount",
     "CashflowAt",
     "CreditPool",
+    "DefaultTaxCategories",
     "DepreciationSpec",
     "EffectiveFinanceConfig",
     "EvaluationEndAt",

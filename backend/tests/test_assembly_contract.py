@@ -1100,6 +1100,182 @@ class TestTariffGates:
         self._reason_doc(bad_last, "last_tier_up_to_must_be_null")
 
 
+class TestTaxCategoryUsageAndCarrierGates:
+    """Slice 2: 装配第 4 阶段 usage / carriers / 外售纯采购排除 / max_capacity_charge 校验。"""
+
+    def _campus_with_scoped_finance(self):
+        from iesplan.finance import EffectiveFinanceConfig
+
+        doc = _campus_tree()
+        fin = _campus_snapshot().to_dict()
+        fin["tax_categories"]["op_elec"]["usage"] = "energy"
+        fin["tax_categories"]["op_elec"]["carriers"] = ["electricity"]
+        fin["tax_categories"]["op_gas"] = {
+            "kind": "operating",
+            "display_name": "燃气购售",
+            "vat_rate": {"value": "0", "unit": "1"},
+            "deductible_ratio": {"value": "1", "unit": "1"},
+            "credit_pool": None,
+            "cit_included": True,
+            "usage": "energy",
+            "carriers": ["gas"],
+        }
+        fin["tax_categories"]["op_maint"]["usage"] = "maintenance"
+        snap = EffectiveFinanceConfig.from_dict(fin)
+        doc["finance"]["ref"] = {"kind": "object", "object_id": "fin:scoped"}
+        return doc, {"fin:scoped": snap}
+
+    def test_tariff_rejects_maintenance_usage_and_carrier_mismatch(self):
+        from device_testkit import validate_assembly_doc
+
+        # Baseline with matching usage/carriers passes
+        doc_ok, snaps = self._campus_with_scoped_finance()
+        ok = validate_assembly_doc(doc_ok, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert ok.artifact is not None, [d.to_dict() for d in ok.diagnostics]
+
+        # usage="maintenance" on energy tariff -> tariff_forbids_maintenance_category
+        doc_maint, snaps = self._campus_with_scoped_finance()
+        doc_maint["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "tax_category"
+        ] = "op_maint"
+        res_maint = validate_assembly_doc(doc_maint, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert res_maint.artifact is None
+        assert any(
+            d.code == "ASM-TAR-001" and d.params.get("reason") == "tariff_forbids_maintenance_category"
+            for d in res_maint.diagnostics
+        ), [d.to_dict() for d in res_maint.diagnostics]
+
+        # carriers=["gas"] on electricity port -> tariff_category_carrier_mismatch
+        doc_carrier, snaps = self._campus_with_scoped_finance()
+        doc_carrier["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "tax_category"
+        ] = "op_gas"
+        res_carrier = validate_assembly_doc(doc_carrier, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert res_carrier.artifact is None
+        assert any(
+            d.code == "ASM-TAR-001" and d.params.get("reason") == "tariff_category_carrier_mismatch"
+            for d in res_carrier.diagnostics
+        ), [d.to_dict() for d in res_carrier.diagnostics]
+
+    def test_sale_tariff_rejects_purchase_only_category_without_credit_pool(self):
+        from dataclasses import replace
+        from decimal import Decimal
+
+        from device_testkit import validate_assembly_doc
+
+        from iesplan.finance import Money, OperatingTaxCategory
+
+        doc, snaps = self._campus_with_scoped_finance()
+        base = snaps["fin:scoped"]
+        purchase_only = OperatingTaxCategory(
+            display_name="纯采购销售税",
+            vat_rate=Money(Decimal("0.08"), "1"),
+            deductible_ratio=Money(Decimal("0"), "1"),
+            credit_pool=None,
+            cit_included=True,
+            usage="energy",
+            carriers=("electricity",),
+        )
+        cats = dict(base.tax_categories)
+        cats["op_sales_tax"] = purchase_only
+        snaps["fin:scoped"] = replace(base, tax_categories=cats)
+
+        # Purchase port accepts purchase-only category
+        doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "tax_category"
+        ] = "op_sales_tax"
+        ok = validate_assembly_doc(doc, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert ok.artifact is not None, [d.to_dict() for d in ok.diagnostics]
+
+        # Sale port rejects purchase-only category
+        doc_sale, _ = self._campus_with_scoped_finance()
+        doc_sale["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_export"][
+            "tax_category"
+        ] = "op_sales_tax"
+        res_sale = validate_assembly_doc(doc_sale, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert res_sale.artifact is None
+        assert any(
+            d.code == "ASM-TAR-001"
+            and d.params.get("reason") == "sale_tariff_forbids_purchase_only_category"
+            for d in res_sale.diagnostics
+        ), [d.to_dict() for d in res_sale.diagnostics]
+
+    def test_max_capacity_charge_inherits_port_category_and_validates_explicit_override(self):
+        from device_testkit import validate_assembly_doc
+
+        # Omitted tax_category inherits valid port category
+        doc_inherit, snaps = self._campus_with_scoped_finance()
+        doc_inherit["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "max_capacity_charge"
+        ] = {"rate": {"value": "30", "unit": "CNY/kW"}}
+        ok = validate_assembly_doc(doc_inherit, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert ok.artifact is not None, [d.to_dict() for d in ok.diagnostics]
+
+        # Explicit maintenance category rejected
+        doc_maint, snaps = self._campus_with_scoped_finance()
+        doc_maint["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "max_capacity_charge"
+        ] = {"rate": {"value": "30", "unit": "CNY/kW"}, "tax_category": "op_maint"}
+        res_maint = validate_assembly_doc(doc_maint, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert res_maint.artifact is None
+        assert any(
+            d.code == "ASM-TAR-001"
+            and d.params.get("reason") == "max_capacity_forbids_maintenance_category"
+            for d in res_maint.diagnostics
+        ), [d.to_dict() for d in res_maint.diagnostics]
+
+        # Explicit wrong-carrier category rejected
+        doc_carrier, snaps = self._campus_with_scoped_finance()
+        doc_carrier["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"][
+            "max_capacity_charge"
+        ] = {"rate": {"value": "30", "unit": "CNY/kW"}, "tax_category": "op_gas"}
+        res_carrier = validate_assembly_doc(doc_carrier, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert res_carrier.artifact is None
+        assert any(
+            d.code == "ASM-TAR-001"
+            and d.params.get("reason") == "max_capacity_category_carrier_mismatch"
+            for d in res_carrier.diagnostics
+        ), [d.to_dict() for d in res_carrier.diagnostics]
+
+    @pytest.mark.parametrize("kind", ["annual_constant", "annual_series", "interface_flow"])
+    def test_maintenance_forbids_energy_usage_category(self, kind: str):
+        from device_testkit import validate_assembly_doc
+
+        doc, snaps = self._campus_with_scoped_finance()
+        doc["project_baseline"]["operation_years"] = 5
+        if kind == "annual_constant":
+            item = {
+                "id": "m_bad",
+                "kind": "annual_constant",
+                "tax_category": "op_elec",
+                "unit_cost": {"value": "100", "unit": "CNY/a"},
+            }
+        elif kind == "annual_series":
+            item = {
+                "id": "m_bad",
+                "kind": "annual_series",
+                "tax_category": "op_elec",
+                "schedule": {"5": {"value": "500", "unit": "CNY"}},
+            }
+        else:
+            item = {
+                "id": "m_bad",
+                "kind": "interface_flow",
+                "tax_category": "op_elec",
+                "interface": "electricity_out",
+                "aggregation": "integrate_positive",
+                "unit_cost": {"value": "0.01", "unit": "CNY/kWh"},
+            }
+        doc["devices"]["pv1"]["economics"]["maintenance"] = [item]
+        res = validate_assembly_doc(doc, package_dir=SAMPLES_DIR, finance_snapshots=snaps)
+        assert res.artifact is None
+        assert any(
+            d.code == "ASM-BIND-002"
+            and d.params.get("reason") == "maintenance_forbids_energy_category"
+            for d in res.diagnostics
+        ), [d.to_dict() for d in res.diagnostics]
+
+
 # ---------------------------------------------------------------------------
 # 规划目标与约束(ASM-PLAN-001/002/003)
 # ---------------------------------------------------------------------------

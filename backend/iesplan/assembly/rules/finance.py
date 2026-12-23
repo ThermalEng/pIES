@@ -362,6 +362,37 @@ def _check_existing_economics(
                 dev_id,
             )
             continue
+        if cat.usage == "maintenance":
+            _tar_fail(
+                diags,
+                f"{tfield}.tax_category",
+                "tariff_forbids_maintenance_category",
+                {"tax_category": cat_id, "usage": cat.usage},
+                dev_id,
+            )
+            continue
+        if cat.carriers is not None and spec.carrier not in cat.carriers:
+            _tar_fail(
+                diags,
+                f"{tfield}.tax_category",
+                "tariff_category_carrier_mismatch",
+                {
+                    "tax_category": cat_id,
+                    "carrier": spec.carrier,
+                    "allowed_carriers": list(cat.carriers),
+                },
+                dev_id,
+            )
+            continue
+        if entry.get("direction") == "sale" and cat.vat_rate.value > 0 and cat.credit_pool is None:
+            _tar_fail(
+                diags,
+                f"{tfield}.tax_category",
+                "sale_tariff_forbids_purchase_only_category",
+                {"tax_category": cat_id},
+                dev_id,
+            )
+            continue
 
         agg = resolve_tariff_aggregation(spec.unit, entry.get("aggregation"))
         pricing = entry.get("pricing") or {}
@@ -584,6 +615,26 @@ def _check_existing_economics(
                     {"tax_category": mcc_cat_id},
                     dev_id,
                 )
+            elif mcc_cat.usage == "maintenance":
+                _tar_fail(
+                    diags,
+                    f"{mfield}.tax_category" if raw_mcc_cat is not None else f"{tfield}.tax_category",
+                    "max_capacity_forbids_maintenance_category",
+                    {"tax_category": mcc_cat_id, "usage": mcc_cat.usage},
+                    dev_id,
+                )
+            elif mcc_cat.carriers is not None and spec.carrier not in mcc_cat.carriers:
+                _tar_fail(
+                    diags,
+                    f"{mfield}.tax_category" if raw_mcc_cat is not None else f"{tfield}.tax_category",
+                    "max_capacity_category_carrier_mismatch",
+                    {
+                        "tax_category": mcc_cat_id,
+                        "carrier": spec.carrier,
+                        "allowed_carriers": list(mcc_cat.carriers),
+                    },
+                    dev_id,
+                )
             try:
                 rate_m = Money.from_dict(mcc.get("rate"), field=f"{mfield}.rate")
             except FinanceTripletError as exc:
@@ -730,6 +781,15 @@ def _check_new_economics(
                 f"{mfield}.tax_category",
                 "maintenance_kind_requires_operating_category",
                 {"kind": kind, "tax_category": cat_id},
+                dev_id,
+            )
+            continue
+        if isinstance(cat, OperatingTaxCategory) and cat.usage == "energy":
+            _cost_fail(
+                diags,
+                f"{mfield}.tax_category",
+                "maintenance_forbids_energy_category",
+                {"kind": kind, "tax_category": cat_id, "usage": cat.usage},
                 dev_id,
             )
             continue

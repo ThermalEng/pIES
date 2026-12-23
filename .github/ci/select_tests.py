@@ -134,7 +134,9 @@ PAGE_SPECS = {
     "CustomizationPage.tsx": ("device-prototypes-v190.spec.ts", "e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"),
     "DataPage.tsx": ("data-config-tasks.spec.ts", "data-preview-d5.spec.ts", "device-data-upload.spec.ts"),
     "ExportPage.tsx": ("excel-export-lang.spec.ts", "export-assessment-r7.spec.ts"),
-    "FinancePage.tsx": ("financial-evaluation.spec.ts", "finance-named-amounts-f1.spec.ts"),
+    "FinancePage.tsx": (
+        "financial-evaluation.spec.ts", "finance-named-amounts-f1.spec.ts", "economic-bindings-issue03.spec.ts",
+    ),
     "HelpPage.tsx": ("admin-help-lang.spec.ts",),
     "LoginPage.tsx": ("auth-navigation-model.spec.ts",),
     "ModelPage.tsx": (
@@ -142,6 +144,7 @@ PAGE_SPECS = {
         "model-load-state.spec.ts",
         "model-edge-highlight.spec.ts",
         "device-prototypes-v190.spec.ts",
+        "economic-bindings-issue03.spec.ts",
     ),
     "PlanningPage.tsx": ("planning-issue05.spec.ts",),
     "SystemEquationsEditor.tsx": ("system-equations.spec.ts",),
@@ -175,7 +178,7 @@ FRONTEND_GROUPS = {
     "devices": ("modeling_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs"),
     "modeling": ("modeling_mappers.test.mjs", "modeling_draft_mapper.test.mjs"),
     "assembly": ("project_draft_commands.test.mjs",),
-    "finance": ("export_no_implicit_assessment.test.mjs", "financial_relations.test.mjs"),
+    "finance": ("export_no_implicit_assessment.test.mjs", "financial_relations.test.mjs", "tax_routing.test.mjs"),
     "planning": ("config_validation_mappers.test.mjs",),
     "computation": ("config_validation_mappers.test.mjs",),
     "results": ("result_view_no_synthetic_diagnostics.test.mjs",
@@ -199,6 +202,7 @@ PAGE_LOGIC = {
     "ConfigPage.tsx": ("config_validation_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs"),
     "CustomizationPage.tsx": ("e5a_ecosystem_mappers.test.mjs",),
     "DataPage.tsx": ("dataset-version-mapping.test.mjs", "upload_head_scan.test.mjs"),
+    "FinancePage.tsx": ("tax_routing.test.mjs",),
     "HelpPage.tsx": ("help_markdown.test.mjs",),
     "ModelPage.tsx": ("modeling_mappers.test.mjs",),
     "ResultsPage.tsx": ("result_view_no_synthetic_diagnostics.test.mjs", "f4_results_evaluators.test.mjs"),
@@ -668,6 +672,8 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             if path in ("frontend/src/shared/yamlDoc.ts",
                         "frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx"):
                 frontend.add("v180_device_economics_and_yaml.test.mjs")
+                if path.endswith("DeviceEconomicsEditor.tsx"):
+                    frontend.add("tax_routing.test.mjs")
                 browser.add("economic-bindings-issue03.spec.ts")
             if path.startswith("frontend/src/features/validation/"):
                 frontend.add("config_validation_mappers.test.mjs")
@@ -919,9 +925,11 @@ def self_test() -> None:
     check("frontend/src/features/config/parameterBindings.ts", "parameter_bindings.test.mjs", "evaluator-bindings.spec.ts")
     check("frontend/src/features/datasets/generatorDag.ts", "generator_dag.test.mjs", "parameter_bindings.test.mjs")
     check("frontend/src/shared/localizedText.ts", "f4_results_evaluators.test.mjs", "e5a-open-ecosystem.spec.ts")
-    check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts")
+    check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts", "economic-bindings-issue03.spec.ts")
     check("frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
-          "v180_device_economics_and_yaml.test.mjs", "economic-bindings-issue03.spec.ts")
+          "v180_device_economics_and_yaml.test.mjs", "tax_routing.test.mjs", "economic-bindings-issue03.spec.ts")
+    check("frontend/src/features/finance/taxRouting.ts", "tax_routing.test.mjs")
+    check("frontend/src/pages/FinancePage.tsx", "tax_routing.test.mjs", "economic-bindings-issue03.spec.ts")
     check("frontend/src/shared/yamlDoc.ts", "v180_device_economics_and_yaml.test.mjs")
     check("frontend/nginx.conf", "finance-entry-port.spec.ts")
     check("frontend/tests/e2e/device-data-external/electric_load_repeat_24h.csv", DEVICE_DATA)
