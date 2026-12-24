@@ -41,9 +41,9 @@ class PendingMigrationStep:
     precheck: Callable[[Connection], list[str]] | None = None
 
 
-def _pg_constraint_has_currencies(
+def _pg_constraint_def(
     conn: Connection, table_name: str, constraint_name: str
-) -> bool:
+) -> str | None:
     row = conn.execute(
         text(
             "SELECT pg_get_constraintdef(c.oid) "
@@ -55,7 +55,14 @@ def _pg_constraint_has_currencies(
         ),
         {"table": table_name, "name": constraint_name},
     ).scalar()
-    if not isinstance(row, str):
+    return row if isinstance(row, str) else None
+
+
+def _pg_constraint_has_currencies(
+    conn: Connection, table_name: str, constraint_name: str
+) -> bool:
+    row = _pg_constraint_def(conn, table_name, constraint_name)
+    if row is None:
         return False
     return all(f"'{cur}'" in row for cur in _SUPPORTED_CURRENCIES)
 
@@ -289,6 +296,339 @@ def _upgrade_retire_monthly_daily_drafts(conn: Connection) -> tuple[int, list[st
     return changed, notices
 
 
+def _upgrade_drop_legacy_db_columns_and_enum(conn: Connection) -> tuple[int, list[str]]:
+    """规整 datasets.status 僵尸枚举并清理历史过时列与空表（幂等）。"""
+    inspector = sa_inspect(conn)
+    is_pg = conn.dialect.name == "postgresql"
+    changed = 0
+    notices: list[str] = []
+
+    # 1. datasets.status: 'published' -> 'draft'，并收紧 PG CHECK 约束。
+    if inspector.has_table("datasets"):
+        res = conn.execute(
+            text("UPDATE datasets SET status = 'draft' WHERE status = 'published'")
+        )
+        updated_rows = int(res.rowcount or 0)
+        if updated_rows > 0:
+            changed += updated_rows
+            notices.append(
+                f"datasets: migrated {updated_rows} row(s) with status='published' to 'draft'"
+            )
+        if is_pg:
+            cdef = _pg_constraint_def(conn, "datasets", "ck_datasets_status")
+            if cdef is not None and "'published'" in cdef:
+                conn.execute(text("ALTER TABLE datasets DROP CONSTRAINT ck_datasets_status"))
+                conn.execute(
+                    text(
+                        "ALTER TABLE datasets ADD CONSTRAINT ck_datasets_status "
+                        "CHECK (status IN ('draft','deprecated'))"
+                    )
+                )
+                changed += 1
+
+    # 2. 清理过时列及对应 CHECK 约束（逐表检测列存在，保证重复执行幂等）。
+    drop_plan: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+        (
+            "dataset_versions",
+            ("ck_dataset_versions_timeline", "ck_dataset_versions_utc_offset"),
+            ("fixed_utc_offset_minutes", "timeline"),
+        ),
+        (
+            "users",
+            ("ck_users_utc_offset",),
+            ("timezone", "fixed_utc_offset_minutes"),
+        ),
+        (
+            "drafts",
+            (),
+            ("created_at",),
+        ),
+        (
+            "finance_overrides",
+            (),
+            ("receipt_object_id",),
+        ),
+        (
+            "effective_finance_revisions",
+            (),
+            ("receipt_object_id",),
+        ),
+        (
+            "planning_configs",
+            (),
+            ("receipt_object_id",),
+        ),
+    )
+    for table, constraints, columns in drop_plan:
+        if not inspector.has_table(table):
+            continue
+        if is_pg:
+            for cname in constraints:
+                if _pg_constraint_def(conn, table, cname) is not None:
+                    conn.execute(text(f"ALTER TABLE {table} DROP CONSTRAINT {cname}"))
+                    changed += 1
+        existing_cols = {c["name"] for c in inspector.get_columns(table)}
+        for col in columns:
+            if col in existing_cols:
+                conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {col}"))
+                changed += 1
+
+    # 3. 删除空表 admin_maintenance_actions。
+    if inspector.has_table("admin_maintenance_actions"):
+        conn.execute(text("DROP TABLE admin_maintenance_actions"))
+        changed += 1
+
+    return changed, notices
+
+
+_LEGACY_DRAFT_TOP_KEYS: tuple[str, ...] = (
+    "calc_config",
+    "unit_system",
+    "applied_commands",
+    "dataset_bindings",
+    "project_models",
+    "local_device_models",
+)
+
+
+def _find_legacy_draft_keys(content: dict[str, Any]) -> list[str]:
+    found = [k for k in _LEGACY_DRAFT_TOP_KEYS if k in content]
+    extensions = content.get("extensions")
+    if isinstance(extensions, dict) and "local_device_models" in extensions:
+        found.append("extensions.local_device_models")
+    return found
+
+
+def _strip_legacy_draft_keys(content: dict[str, Any]) -> list[str]:
+    removed: list[str] = []
+    for key in _LEGACY_DRAFT_TOP_KEYS:
+        if key in content:
+            content.pop(key, None)
+            removed.append(key)
+    extensions = content.get("extensions")
+    if isinstance(extensions, dict) and "local_device_models" in extensions:
+        extensions.pop("local_device_models", None)
+        removed.append("extensions.local_device_models")
+    return removed
+
+
+def _precheck_strip_legacy_draft_keys(conn: Connection) -> list[str]:
+    """只读预检：列出仍含已退役顶层/扩展历史键的活动项目草稿。"""
+    rows = _active_draft_rows(conn)
+    if not rows:
+        return []
+    notices: list[str] = []
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        for row in rows:
+            raw = get_object(db, int(row["content_object_id"]))
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                continue
+            keys = _find_legacy_draft_keys(parsed)
+            if keys:
+                notices.append(
+                    f"project #{row['project_id']}: active draft contains retired keys "
+                    f"{', '.join(keys)} which will be stripped"
+                )
+    return notices
+
+
+def _upgrade_strip_legacy_draft_keys(conn: Connection) -> tuple[int, list[str]]:
+    """清理活动草稿中的历史遗留键（calc_config 等），不触碰不可变历史版本与证据。"""
+    rows = _active_draft_rows(conn)
+    if not rows:
+        return 0, []
+    changed = 0
+    notices: list[str] = []
+    now = datetime.now(UTC)
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        for row in rows:
+            draft_id = int(row["id"])
+            project_id = int(row["project_id"])
+            updated_by = int(row["updated_by"])
+            raw = get_object(db, int(row["content_object_id"]))
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                continue
+            removed = _strip_legacy_draft_keys(parsed)
+            if not removed:
+                continue
+
+            payload = json.dumps(
+                parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            handle = put_object(
+                db,
+                payload,
+                "application/json",
+                source_category="project_content",
+            )
+            attach(
+                db,
+                handle.id,
+                "draft_content",
+                handle.id,
+                ref_entity_type="drafts",
+                purpose="草稿内容文档",
+            )
+            db.flush()
+
+            max_rev = conn.execute(
+                text("SELECT COALESCE(MAX(revision), 0) FROM drafts WHERE project_id = :pid"),
+                {"pid": project_id},
+            ).scalar()
+            next_rev = int(max_rev or 0) + 1
+            conn.execute(
+                text("UPDATE drafts SET is_current = FALSE WHERE id = :old_id"),
+                {"old_id": draft_id},
+            )
+            new_draft_id = conn.execute(
+                text(
+                    "INSERT INTO drafts "
+                    "(project_id, revision, content_object_id, parent_draft_id, "
+                    "is_current, updated_by, updated_at) "
+                    "VALUES (:pid, :rev, :oid, :parent_id, TRUE, :uid, :now) "
+                    "RETURNING id"
+                ),
+                {
+                    "pid": project_id,
+                    "rev": next_rev,
+                    "oid": int(handle.id),
+                    "parent_id": draft_id,
+                    "uid": updated_by,
+                    "now": now,
+                },
+            ).scalar_one()
+            conn.execute(
+                text(
+                    "UPDATE projects SET current_draft_id = :did, updated_at = :now "
+                    "WHERE id = :pid"
+                ),
+                {"did": int(new_draft_id), "now": now, "pid": project_id},
+            )
+            changed += 1
+            notices.append(
+                f"project #{project_id}: stripped legacy draft keys ({', '.join(removed)})"
+            )
+    return changed, notices
+
+
+def _backfill_finance_profile_content(content: dict[str, Any]) -> list[str]:
+    """补齐可编辑 finance_profiles 缺失的 operating.usage 与 default_tax_categories。"""
+    changes: list[str] = []
+    raw_cats = content.get("tax_categories")
+    if isinstance(raw_cats, dict):
+        missing_usage: list[str] = []
+        for cat_id, entry in sorted(raw_cats.items()):
+            if isinstance(entry, dict) and entry.get("kind") == "operating" and "usage" not in entry:
+                entry["usage"] = "general"
+                missing_usage.append(str(cat_id))
+        if missing_usage:
+            changes.append(f"usage={missing_usage}")
+
+    if "default_tax_categories" not in content or not isinstance(
+        content.get("default_tax_categories"), dict
+    ):
+        defaults: dict[str, Any] = {}
+        if isinstance(raw_cats, dict):
+            capital_ids = sorted(
+                str(cid)
+                for cid, entry in raw_cats.items()
+                if isinstance(entry, dict) and entry.get("kind") == "capital"
+            )
+            if len(capital_ids) == 1:
+                defaults["construction"] = capital_ids[0]
+
+            energy_default_candidates = sorted(
+                str(cid)
+                for cid, entry in raw_cats.items()
+                if isinstance(entry, dict)
+                and entry.get("kind") == "operating"
+                and entry.get("usage", "general") != "maintenance"
+                and not entry.get("carriers")
+            )
+            if len(energy_default_candidates) == 1:
+                defaults["energy_default"] = energy_default_candidates[0]
+
+            maintenance_candidates = sorted(
+                str(cid)
+                for cid, entry in raw_cats.items()
+                if isinstance(entry, dict)
+                and entry.get("kind") == "operating"
+                and entry.get("usage", "general") == "maintenance"
+            )
+            if len(maintenance_candidates) == 1:
+                defaults["maintenance"] = maintenance_candidates[0]
+
+        content["default_tax_categories"] = defaults
+        changes.append("default_tax_categories")
+    return changes
+
+
+def _decode_json_dict(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, dict):
+        return json.loads(json.dumps(raw))
+    if isinstance(raw, str):
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _finance_profile_rows(conn: Connection) -> list[dict[str, Any]]:
+    tables = set(sa_inspect(conn).get_table_names())
+    if "finance_profiles" not in tables:
+        return []
+    rows = conn.execute(
+        text("SELECT id, profile_id, content FROM finance_profiles ORDER BY id")
+    ).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def _precheck_backfill_finance_profile_tax_routing(conn: Connection) -> list[str]:
+    """只读预检：列出缺失 default_tax_categories 或 operating.usage 的 finance_profiles。"""
+    notices: list[str] = []
+    for row in _finance_profile_rows(conn):
+        parsed = _decode_json_dict(row.get("content"))
+        if parsed is None:
+            continue
+        changes = _backfill_finance_profile_content(parsed)
+        if changes:
+            notices.append(
+                f"finance_profile {row['profile_id']!r}: will backfill {', '.join(changes)}"
+            )
+    return notices
+
+
+def _upgrade_backfill_finance_profile_tax_routing(conn: Connection) -> tuple[int, list[str]]:
+    """补齐存量可编辑 finance_profiles 缺失的 usage 与 default_tax_categories。
+
+    仅回填数据库中的可编辑 content JSON，不改写 object_id 指向的原始上传 YAML 对象，
+    也不触碰任何不可变历史快照。
+    """
+    is_pg = conn.dialect.name == "postgresql"
+    update_sql = text(
+        "UPDATE finance_profiles SET content = CAST(:content AS jsonb) WHERE id = :id"
+        if is_pg
+        else "UPDATE finance_profiles SET content = :content WHERE id = :id"
+    )
+    changed = 0
+    notices: list[str] = []
+    for row in _finance_profile_rows(conn):
+        parsed = _decode_json_dict(row.get("content"))
+        if parsed is None:
+            continue
+        changes = _backfill_finance_profile_content(parsed)
+        if not changes:
+            continue
+        serialized = json.dumps(parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        conn.execute(update_sql, {"content": serialized, "id": int(row["id"])})
+        changed += 1
+        notices.append(
+            f"finance_profile {row['profile_id']!r}: backfilled {', '.join(changes)}"
+        )
+    return changed, notices
+
+
 #: 当前待发布版本段的有序幂等步骤清单（每次发版冻结后重置为空元组 ()）。
 STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
@@ -301,6 +641,23 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         summary="将活动草稿中的已退役 monthly_daily 计价转为待重绑 time_series",
         upgrade=_upgrade_retire_monthly_daily_drafts,
         precheck=_precheck_retire_monthly_daily_drafts,
+    ),
+    PendingMigrationStep(
+        name="drop_legacy_db_columns_and_enum",
+        summary="规整 datasets.status='published' 并删除历史过时列与空表 admin_maintenance_actions",
+        upgrade=_upgrade_drop_legacy_db_columns_and_enum,
+    ),
+    PendingMigrationStep(
+        name="strip_legacy_draft_keys",
+        summary="清理活动草稿中的历史遗留键（calc_config/unit_system/applied_commands 等）",
+        upgrade=_upgrade_strip_legacy_draft_keys,
+        precheck=_precheck_strip_legacy_draft_keys,
+    ),
+    PendingMigrationStep(
+        name="backfill_finance_profile_tax_routing",
+        summary="为存量可编辑 finance_profiles 补齐 operating.usage 与 default_tax_categories",
+        upgrade=_upgrade_backfill_finance_profile_tax_routing,
+        precheck=_precheck_backfill_finance_profile_tax_routing,
     ),
 )
 

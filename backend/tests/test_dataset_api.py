@@ -211,8 +211,8 @@ def test_api_upload_valid_version(client: TestClient, session: Session, data_dir
     version = body["dataset_version"]
     assert version["version_no"] == 1
     assert version["resolution"] == "1h"
-    assert version["timeline"] == "hourly"
-    assert version["fixed_utc_offset_minutes"] == 0
+    assert "timeline" not in version
+    assert "fixed_utc_offset_minutes" not in version
     assert version["license"] == "CC-BY-4.0"  # 继承数据集默认许可证
     report = body["quality_report"]
     assert report["schema"] == "ies.device-data"
@@ -402,8 +402,6 @@ def test_api_timestamp_serialization_passes_record_strings() -> None:
         id=4,
         dataset_id=1,
         version_no=1,
-        timeline="t",
-        fixed_utc_offset_minutes=480,
         fields={},
         units={},
         created_by=3,

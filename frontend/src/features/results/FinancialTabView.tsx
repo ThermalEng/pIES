@@ -6,10 +6,8 @@ import { BarChart, CategoryLineChart, ComboChart } from '../../components/charts
 import { Button, Card } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import type {
-  Currency,
   FinancialAbsence,
   FinancialEvaluationBlock,
-  MetricValue,
   TaskOutcome,
 } from '../../types'
 import {
@@ -20,12 +18,7 @@ import {
 import type { ResultDetail } from './chartMappers'
 import {
   FinancialAbsenceAlert,
-  financialIrrLabel,
   formatSealedDecimal,
-  irrStatusToKey,
-  MetricGroup,
-  MetricTable,
-  pickMetrics,
   SealedFinancialCore,
 } from './resultHelpers'
 
@@ -33,8 +26,6 @@ export interface FinancialTabViewProps {
   fin: FinancialEvaluationBlock | null
   finAbsence: FinancialAbsence
   outcome: TaskOutcome | null
-  metrics: Record<string, MetricValue> | null
-  currency: Currency
   onOpenDetail: (detail: ResultDetail) => void
 }
 
@@ -42,22 +33,9 @@ export function FinancialTabView({
   fin,
   finAbsence,
   outcome,
-  metrics,
-  currency,
   onOpenDetail,
 }: FinancialTabViewProps) {
   const { t } = useI18n()
-
-  const finMetrics = pickMetrics(metrics, [
-    /^fin\./,
-    /irr/i,
-    /cashflow/i,
-    /investment/i,
-    /revenue/i,
-    /opex|o&m|running.?cost/i,
-  ])
-  const cashflowMetrics = pickMetrics(metrics, [/cashflow|cf_/i])
-  const irrKey = fin?.evaluation?.irr_status ? irrStatusToKey(fin.evaluation.irr_status) : null
 
   const cfChart = fin ? buildCashflowChartData(fin) : null
   const cfLabelMap: Record<string, string> = {
@@ -362,28 +340,6 @@ export function FinancialTabView({
         </>
       ) : finAbsence ? (
         <FinancialAbsenceAlert finAbsence={finAbsence} outcome={outcome} />
-      ) : null}
-
-      {metrics && (finMetrics.length > 0 || cashflowMetrics.length > 0) ? (
-        <Card title={t('ies.result.financial_card')} className="ies-section">
-          <MetricGroup
-            metrics={finMetrics}
-            currency={currency}
-            labels={{
-              irr: financialIrrLabel(fin?.perspective, t),
-              irrStatus: t('ies.result.irr_status'),
-            }}
-            irrKey={irrKey}
-          />
-          {cashflowMetrics.length > 0 ? (
-            <div style={{ marginTop: 'var(--ies-space-3)' }}>
-              <h3 className="ies-section-subtitle">
-                {t('ies.result.cashflow')}
-              </h3>
-              <MetricTable metrics={cashflowMetrics} currency={currency} />
-            </div>
-          ) : null}
-        </Card>
       ) : null}
     </>
   )

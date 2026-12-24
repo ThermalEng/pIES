@@ -215,17 +215,8 @@ EXPLICIT_CALC_PATCH = {
 
 
 def _declare_explicit_calc(client: TestClient, user, pid: int, revision: int) -> int:
-    """经 config.patch 显式声明计算装配字段, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [{
-            "id": "c-calc", "unit": "config", "type": "config.patch",
-            "payload": EXPLICIT_CALC_PATCH,
-        }]},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """历史草稿 config.patch 命令已移除；计算配置以 PUT /config 为唯一真源。"""
+    return revision
 
 
 def _declare_optimization_ready(

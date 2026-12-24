@@ -32,7 +32,6 @@ from sqlalchemy.orm import Session
 
 from iesplan import audit as audit_domain
 from iesplan import dataset as dataset_domain
-from iesplan import project as project_domain
 from iesplan import tasks as tasks_domain
 from iesplan.storage import storage_stats as _storage_stats
 
@@ -94,12 +93,11 @@ def storage_stats(db: Session) -> dict[str, Any]:
 
 
 def get_diagnostics(db: Session) -> dict[str, Any]:
-    """运维诊断视图：任务/队列/存储/保留策略/维护记录/最近失败任务(只读，不提交事务)。"""
+    """运维诊断视图：任务/队列/存储/保留策略/最近失败任务(只读，不提交事务)。"""
     tasks_by_status = tasks_domain.count_tasks_by_status(db)
     tasks_by_type = tasks_domain.count_tasks_by_type(db)
     recent_failed = tasks_domain.list_recent_failed_tasks(db, limit=5)
     rules = audit_domain.list_active_retention_rules(db)
-    actions = project_domain.list_maintenance_actions(db, limit=10)
     storage = storage_stats(db)
     queue_view = queue_status()
     return {
@@ -118,12 +116,6 @@ def get_diagnostics(db: Session) -> dict[str, Any]:
             {"id": row.id, "entity_type": row.entity_type, "object_kind": row.object_kind,
              "retention_days": row.retention_days, "apply_to": row.apply_to}
             for row in rules
-        ],
-        "maintenance_actions": [
-            {"id": row.id, "action_type": row.action_type, "status": row.status,
-             "performed_by": row.performed_by, "started_at": row.started_at,
-             "params": row.params, "result": row.result}
-            for row in actions
         ],
         "healthy": storage["healthy"],
     }

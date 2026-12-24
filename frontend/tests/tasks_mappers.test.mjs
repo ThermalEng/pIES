@@ -209,7 +209,7 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
 {
   const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '1', discountRate: '0.08', constructionPayments: PAYMENTS }
   const w = tk.workingOfForm(f)
-  check('working 键 snake_case 且不含 maintenance_expenses', w.task_type === 'calc' && w.construction_period === '1' && !('dataset_ids' in w) && !('maintenance_expenses' in w))
+  check('working 键 snake_case 且不含 maintenance_expenses/operation_years', w.task_type === 'calc' && w.construction_period === '1' && !('dataset_ids' in w) && !('maintenance_expenses' in w) && !('operation_years' in w))
   const back = tk.formFromWorking(w)
   check('working 往返文本', back.constructionPeriod === '1' && back.discountRate === '0.08')
   check('付款文本原文往返', back.constructionPayments === PAYMENTS)
@@ -227,7 +227,7 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
 {
   const f = { ...tk.DEFAULT_FORM, constructionPeriod: '1', operationYears: '2', discountRate: '0.080', constructionPayments: PAYMENTS }
   const p = tk.parseEvaluation(f)
-  check('E=K+N 派生', p !== null && p.evaluation_years === 3 && p.construction_period === 1 && p.operation_years === 2)
+  check('E=K+N 派生且提交体不重复上传 operation_years', p !== null && p.evaluation_years === 3 && p.construction_period === 1 && !('operation_years' in p))
   check('1.8.0 解析不含 maintenance_expenses', p !== null && !('maintenance_expenses' in p))
   check('折现率 0..1 接受', p !== null && p.discount_rate === 0.08)
   const bad = { ...f, discountRate: '1.5' }

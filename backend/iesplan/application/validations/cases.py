@@ -18,16 +18,11 @@ application.projects.authorization} → 领域公开门面。
 
 from __future__ import annotations
 
-from typing import Any
-
 from sqlalchemy.orm import Session
 
 from iesplan.application.projects import ensure_access
 from iesplan.application.validations.precheck import (
     get_latest_validation_report as _get_latest_report,
-)
-from iesplan.application.validations.precheck import (
-    mark_baseline_confirmed as _mark_baseline_confirmed,
 )
 from iesplan.application.validations.precheck import (
     store_validation_report as _store_report,
@@ -53,22 +48,6 @@ def preview_validation(db: Session, user: UserRecord, project_id: int) -> dict:
     return {"report": report.to_dict(), "stored": False}
 
 
-def confirm_baseline(
-    db: Session,
-    user: UserRecord,
-    project_id: int,
-    assumptions: dict[str, Any] | None = None,
-) -> dict:
-    """记录财务基准确认(原路由顺序：edit 授权 → 追加审计 → 回执整形)。"""
-    ensure_access(db, user, project_id, "edit")
-    record = _mark_baseline_confirmed(db, project_id, user, assumptions=assumptions)
-    return {
-        "confirmed": True,
-        "confirmed_by": (record.after or {}).get("confirmed_by"),
-        "confirmed_at": (record.after or {}).get("confirmed_at"),
-    }
-
-
 def get_validation_report(db: Session, user: UserRecord, project_id: int) -> dict:
     """最近校验报告(原路由顺序：view 授权 → 读持久化；缺失则现场执行不落库)。"""
     ensure_access(db, user, project_id, "view")
@@ -80,7 +59,6 @@ def get_validation_report(db: Session, user: UserRecord, project_id: int) -> dic
 
 
 __all__ = [
-    "confirm_baseline",
     "get_validation_report",
     "preview_validation",
     "run_validation",

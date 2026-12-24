@@ -777,7 +777,8 @@ def _assert_command_catalog(client, token, tools):
 
     expected = set(_COMMAND_HANDLERS) | {"model.clone_prototype"}
     _, index = _mcp_tool_call(client, token, "get_draft_command_schema")
-    assert index["total"] == len(index["commands"]) == len(expected) == 14
+    assert index["total"] == len(index["commands"]) == len(expected) == 12
+    assert expected.isdisjoint({"config.patch", "config.set_variable"})
     assert {entry["type"] for entry in index["commands"]} == expected
     props = tools["update_project_draft"]["properties"]["commands"]["items"]["properties"]
     assert set(props["type"]["enum"]) == expected

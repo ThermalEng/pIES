@@ -544,7 +544,6 @@ def _save_finance_overrides(
         content=overrides.to_dict(),
         profile_id=overrides.profile_ref["id"],
         created_by=user_id,
-        receipt_object_id=None,
     )
     effective = merge_effective(profile, overrides)
     content_handle = put_object(
@@ -561,7 +560,6 @@ def _save_finance_overrides(
         content=effective.to_dict(),
         profile_id=effective.profile_id,
         created_by=user_id,
-        receipt_object_id=None,
         content_object_id=content_handle.id,
     )
     add_ref(
@@ -796,7 +794,6 @@ def _save_planning_config(
         revision=next_revision,
         content=config.to_dict(),
         created_by=user_id,
-        receipt_object_id=None,
     )
     project_domain.update_revision_pointers(
         db,

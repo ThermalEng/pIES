@@ -132,7 +132,7 @@ export interface DraftContentModelDto {
   connections: DraftContentConnectionDto[]
 }
 
-/** 草稿内容文档(初始骨架见 backend project/content.py: schema_version, model, calc_config 等)。 */
+/** 草稿内容文档(初始骨架见 backend project/content.py: schema_version, model, layout 等)。 */
 export interface DraftContentDto {
   model: DraftContentModelDto
   task_working_inputs?: Record<string, unknown> | null
@@ -150,7 +150,6 @@ export interface DraftViewDto {
   is_current: boolean
   updated_by: number
   updated_at: string
-  created_at: string
   content: DraftContentDto
 }
 

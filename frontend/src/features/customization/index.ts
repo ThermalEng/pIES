@@ -14,7 +14,6 @@ export {
   getEcosystemSettings,
   getMarketArtifactDetail,
   getMarketIndex,
-  importDeviceModel,
   importDevicePackage,
   installEcosystemArtifact,
   installMarketArtifact,
@@ -28,7 +27,6 @@ export {
   uninstallMemberArtifact,
   updateEcosystemSettings,
   uploadPluginZip,
-  validateDeviceModel,
   validateDevicePackage,
   verifyMarketSubmitOtp,
 } from './api'
@@ -88,7 +86,6 @@ export type {
   ArtifactListResponseDto,
   ArtifactMediaItemDto,
   DeviceModelExportResponseDto,
-  DeviceModelImportRequestDto,
   DeviceModelValidateResponseDto,
   DeviceSummaryDto,
   DeviceSummaryEconomicsDto,

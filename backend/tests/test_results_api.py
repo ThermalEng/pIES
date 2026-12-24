@@ -139,17 +139,8 @@ EXPLICIT_CALC_PATCH = {
 
 
 def _set_explicit_calc(client: TestClient, pid: int, user, revision: int) -> int:
-    """经 config.patch 显式声明计算装配字段, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": revision, "commands": [{
-            "id": "c-calc", "unit": "config", "type": "config.patch",
-            "payload": EXPLICIT_CALC_PATCH,
-        }]},
-        headers=_h(client, user),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """历史草稿 config.patch 命令已移除；计算配置以 PUT /config 为唯一真源。"""
+    return revision
 
 
 #: 无意图结果任务的装配声明占位(机械测试用；真实项目声明真实目标/绑定)。
@@ -369,6 +360,13 @@ def _base_content(snapshot_id: int, hourly_object_ids: list[int]) -> dict[str, A
                       "irr": 0.12, "irr_status": "unique", "irr_message": "唯一正实根",
                       "npv": 123456.0,
                       "cashflows": [-800000.0, 100000.0, 100000.0, 100000.0]},
+        "financial_evaluation": {
+            "evaluation": {
+                "irr": 0.12,
+                "irr_status": "unique",
+                "npv": 123456.0,
+            }
+        },
         "reliability": {"executed": True, "mode": "fixed_plan", "total_samples": 100,
                         "valid_samples": 100, "invalid_samples": 0, "failure_reasons": [],
                         "scope": "年度典型年", "metrics": {"eens_kwh": 0.0, "lolp": 0.0}},

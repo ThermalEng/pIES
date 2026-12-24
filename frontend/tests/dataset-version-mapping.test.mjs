@@ -33,9 +33,7 @@ function fullVersion() {
     id: 11,
     dataset_id: 3,
     version_no: 2,
-    timeline: 'hourly',
     resolution: '1h',
-    fixed_utc_offset_minutes: 480,
     fields: {
       e_load: { type: 'float', unit: 'kWh', description_zh: '电负荷', description_en: 'Electric load' },
       // 后端发布的 step 类型字面量即 integer：直接透传，不回退 float。
@@ -135,7 +133,8 @@ async function expectApiError(promise) {
   check('版本数', versions.length === 1, `n=${versions.length}`)
   const v = versions[0]
   check('身份三元组', v.id === 11 && v.dataset_id === 3 && v.version_no === 2)
-  check('时域/分辨率/偏移', v.timeline === 'hourly' && v.resolution === '1h' && v.fixed_utc_offset_minutes === 480)
+  check('分辨率', v.resolution === '1h')
+  check('不含已删 timeline/fixed_utc_offset_minutes', !('timeline' in v) && !('fixed_utc_offset_minutes' in v))
   check('字段类型透传', v.fields.e_load.type === 'float' && v.fields.step.type === 'integer')
   check('decimal 类型保留', v.fields.price.type === 'decimal' && v.units.price === 'CNY/kWh')
   check('字段单位说明', v.fields.e_load.unit === 'kWh' && v.fields.e_load.description === '电负荷')

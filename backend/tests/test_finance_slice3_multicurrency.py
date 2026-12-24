@@ -972,13 +972,13 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                     "id": "drop-case-a",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": plain_imp["id"], "name": "load_a"},
+                    "payload": {"prototype_id": plain_imp["stable_id"], "name": "load_a"},
                 },
                 {
                     "id": "drop-case-b",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": artifact_id, "name": "grid_us"},
+                    "payload": {"prototype_id": art_rec.stable_id, "name": "grid_us"},
                 },
             ]
         },
@@ -1035,7 +1035,7 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                     "id": "drop-case-c-region",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": artifact_id, "name": "grid_eu"},
+                    "payload": {"prototype_id": art_rec.stable_id, "name": "grid_eu"},
                 }
             ]
         },
@@ -1073,7 +1073,7 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                     "id": "drop-case-c-cur",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": artifact_id, "name": "grid_cur_mismatch"},
+                    "payload": {"prototype_id": art_rec.stable_id, "name": "grid_cur_mismatch"},
                 }
             ]
         },
@@ -1088,10 +1088,10 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
     # Retired FX keys must be rejected by closed payload schema; foreign manual override rejected;
     # same-currency manual override accepted
     for bad_payload in (
-        {"artifact_id": artifact_id, "name": "bad_fx", "fx_rate": "7.20"},
-        {"artifact_id": artifact_id, "name": "bad_confirm", "confirm_quote": True},
+        {"prototype_id": art_rec.stable_id, "name": "bad_fx", "fx_rate": "7.20"},
+        {"prototype_id": art_rec.stable_id, "name": "bad_confirm", "confirm_quote": True},
         {
-            "artifact_id": artifact_id,
+            "prototype_id": art_rec.stable_id,
             "name": "bad_foreign_override",
             "economics": {
                 "energy_tariffs": {
@@ -1129,7 +1129,7 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": artifact_id,
+                        "prototype_id": art_rec.stable_id,
                         "name": "grid_eur_manual",
                         "economics": {
                             "energy_tariffs": {
@@ -1251,7 +1251,7 @@ def test_save_device_to_library_backfills_quote_region_and_price_basis(
                     "id": "reclone",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": saved["id"], "name": "us_chiller_reused"},
+                    "payload": {"prototype_id": saved["stable_id"], "name": "us_chiller_reused"},
                 }
             ]
         },
@@ -1613,7 +1613,7 @@ def test_route_missing_tax_categories_option1_on_clone_prototype(
                     "id": "drop-pv-cn",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": pv_art.id, "name": "pv_cn"},
+                    "payload": {"prototype_id": pv_art.stable_id, "name": "pv_cn"},
                 }
             ]
         },
@@ -1662,7 +1662,7 @@ def test_route_missing_tax_categories_option1_on_clone_prototype(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": pv_art.id,
+                        "prototype_id": pv_art.stable_id,
                         "name": "pv_us",
                         "economics": {
                             "construction": [
@@ -1688,7 +1688,7 @@ def test_route_missing_tax_categories_option1_on_clone_prototype(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": grid_art.id,
+                        "prototype_id": grid_art.stable_id,
                         "name": "grid_us",
                         "economics": {
                             "energy_tariffs": {
@@ -1950,7 +1950,7 @@ def test_time_series_unbound_override_no_currency_mismatch_notice(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": imported["id"],
+                        "prototype_id": imported["stable_id"],
                         "name": "grid_ts",
                         "economics": {
                             "energy_tariffs": {
