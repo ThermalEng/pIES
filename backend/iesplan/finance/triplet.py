@@ -29,7 +29,7 @@ SCHEMA_OVERRIDES: Final[str] = "ies.finance-overrides"
 SCHEMA_EFFECTIVE: Final[str] = "ies.effective-finance-config"
 SCHEMA_VERSION: Final[str] = "1.0.0"
 
-CURRENCIES: Final[tuple[str, ...]] = ("CNY", "USD")
+CURRENCIES: Final[tuple[str, ...]] = ("CNY", "USD", "EUR", "JPY", "GBP")
 PRICE_BASIS_VALUES: Final[tuple[str, ...]] = ("tax_inclusive", "tax_exclusive")
 DIRECTION_VALUES: Final[tuple[str, ...]] = ("purchase", "sale")
 RESOLUTION_VALUES: Final[tuple[str, ...]] = ("15min", "30min", "1h")
@@ -46,7 +46,7 @@ DEFAULT_TAX_CATEGORY_KEYS: Final[frozenset[str]] = frozenset(
         "construction",
     }
 )
-DEPRECIATION_METHODS: Final[tuple[str, ...]] = ("straight_line",)
+DEPRECIATION_METHODS: Final[tuple[str, ...]] = ("straight_line", "schedule")
 RECEIVABLE_POLICIES: Final[tuple[str, ...]] = ("end_receivable",)
 
 CASHFLOW_DIRECTIONS: Final[tuple[str, ...]] = ("inflow", "outflow")
@@ -377,11 +377,29 @@ class CreditPool:
 @dataclass(frozen=True, slots=True)
 class DepreciationSpec:
     method: str
-    life_years: int
     residual_ratio: Money
     salvage_recovery: bool
+    life_years: int | None = None
+    rates: tuple[Money, ...] = ()
+
+    @property
+    def effective_life_years(self) -> int:
+        if self.method == "schedule":
+            return len(self.rates)
+        assert self.life_years is not None
+        return self.life_years
 
     def to_dict(self) -> dict[str, object]:
+        if self.method == "schedule":
+            out: dict[str, object] = {
+                "method": self.method,
+                "rates": [r.to_dict() for r in self.rates],
+                "residual_ratio": self.residual_ratio.to_dict(),
+                "salvage_recovery": self.salvage_recovery,
+            }
+            if self.life_years is not None:
+                out["life_years"] = self.life_years
+            return out
         return {
             "method": self.method,
             "life_years": self.life_years,
@@ -393,18 +411,65 @@ class DepreciationSpec:
     def from_dict(cls, mapping: object, *, field: str) -> DepreciationSpec:
         if not isinstance(mapping, Mapping):
             raise FinanceTripletError(f"{field}: 必须为折旧字典")
-        _require_keys(mapping, {"method", "life_years", "residual_ratio", "salvage_recovery"}, field)
-        method = mapping["method"]
+        method = mapping.get("method")
         if method not in DEPRECIATION_METHODS:
-            raise FinanceTripletError(f"{field}.method 必须为 'straight_line': {method!r}")
-        life_years = _pos_int(mapping["life_years"], f"{field}.life_years")
+            raise FinanceTripletError(
+                f"{field}.method 必须为 'straight_line' 或 'schedule': {method!r}"
+            )
+        if method == "straight_line":
+            _require_keys(
+                mapping, {"method", "life_years", "residual_ratio", "salvage_recovery"}, field
+            )
+            life_years = _pos_int(mapping["life_years"], f"{field}.life_years")
+            residual_ratio = _ratio_money(mapping["residual_ratio"], f"{field}.residual_ratio")
+            salvage_recovery = _strict_bool(mapping["salvage_recovery"], f"{field}.salvage_recovery")
+            return cls(
+                method=method,
+                life_years=life_years,
+                residual_ratio=residual_ratio,
+                salvage_recovery=salvage_recovery,
+            )
+        required_sched = {"method", "rates", "residual_ratio", "salvage_recovery"}
+        optional_sched = {"life_years"}
+        unknown_sched = set(mapping) - (required_sched | optional_sched)
+        if unknown_sched:
+            raise FinanceTripletError(f"{field}: 未知字段 {sorted(unknown_sched)}")
+        missing_sched = required_sched - set(mapping)
+        if missing_sched:
+            raise FinanceTripletError(f"{field}: 缺少字段 {sorted(missing_sched)}")
         residual_ratio = _ratio_money(mapping["residual_ratio"], f"{field}.residual_ratio")
         salvage_recovery = _strict_bool(mapping["salvage_recovery"], f"{field}.salvage_recovery")
+        raw_rates = _as_list(mapping["rates"], f"{field}.rates")
+        if not (1 <= len(raw_rates) <= 100):
+            raise FinanceTripletError(
+                f"{field}.rates: 长度必须在 1..100 之间，实际 {len(raw_rates)}"
+            )
+        rates = tuple(
+            _ratio_money(item, f"{field}.rates[{idx}]")
+            for idx, item in enumerate(raw_rates)
+        )
+        with localcontext() as ctx:
+            ctx.prec = MAX_DIGITS + len(str(len(rates))) + 2
+            rate_sum = sum((r.value for r in rates), Decimal("0"))
+            expected_sum = Decimal("1") - residual_ratio.value
+            if rate_sum != expected_sum:
+                raise FinanceTripletError(
+                    f"{field}.rates: 折旧比例之和 ({rate_sum}) 必须精确等于 "
+                    f"1 - residual_ratio ({expected_sum})"
+                )
+        opt_life: int | None = None
+        if "life_years" in mapping:
+            opt_life = _pos_int(mapping["life_years"], f"{field}.life_years")
+            if opt_life != len(rates):
+                raise FinanceTripletError(
+                    f"{field}.life_years ({opt_life}) 必须等于 rates 长度 ({len(rates)})"
+                )
         return cls(
             method=method,
-            life_years=life_years,
             residual_ratio=residual_ratio,
             salvage_recovery=salvage_recovery,
+            life_years=opt_life,
+            rates=rates,
         )
 
 
@@ -488,7 +553,7 @@ def _parse_tax_category(mapping: object, *, field: str) -> TaxCategory:
         pool_raw = mapping["credit_pool"]
         pool = None if pool_raw is None else _validate_local_id(pool_raw, f"{field}.credit_pool")
         cit_included = _strict_bool(mapping["cit_included"], f"{field}.cit_included")
-        _check_vat_pool_biconditional(vat_rate, pool, field)
+        _check_vat_pool_biconditional(vat_rate, pool, field, deductible_ratio=deductible_ratio)
         usage_raw = mapping.get("usage", "general")
         if not isinstance(usage_raw, str) or usage_raw not in OPERATING_TAX_USAGES:
             raise FinanceTripletError(
@@ -530,7 +595,7 @@ def _parse_tax_category(mapping: object, *, field: str) -> TaxCategory:
     deductible_ratio = _ratio_money(mapping["deductible_ratio"], f"{field}.deductible_ratio")
     pool_raw = mapping["credit_pool"]
     pool = None if pool_raw is None else _validate_local_id(pool_raw, f"{field}.credit_pool")
-    _check_vat_pool_biconditional(vat_rate, pool, field)
+    _check_vat_pool_biconditional(vat_rate, pool, field, deductible_ratio=deductible_ratio)
     depreciation = DepreciationSpec.from_dict(mapping["depreciation"], field=f"{field}.depreciation")
     return CapitalTaxCategory(
         display_name=display_name,
@@ -541,13 +606,22 @@ def _parse_tax_category(mapping: object, *, field: str) -> TaxCategory:
     )
 
 
-def _check_vat_pool_biconditional(vat_rate: Money, credit_pool: str | None, field: str) -> None:
-    """当且仅当 vat_rate == 0 时 credit_pool 必须为 null。"""
+def _check_vat_pool_biconditional(
+    vat_rate: Money,
+    credit_pool: str | None,
+    field: str,
+    *,
+    deductible_ratio: Money | None = None,
+) -> None:
+    """流转税率与抵扣池约束（兼顾 VAT 共享池与无池不可抵扣销售税）。"""
     if vat_rate.value == 0:
         if credit_pool is not None:
             raise FinanceTripletError(f"{field}.credit_pool: 零税率科目必须为 null，禁止绑定抵扣池")
     elif credit_pool is None:
-        raise FinanceTripletError(f"{field}.credit_pool: 正税率科目必须绑定已声明的抵扣池 ID")
+        if deductible_ratio is None or deductible_ratio.value != 0:
+            raise FinanceTripletError(
+                f"{field}.credit_pool: 正税率且可抵扣科目必须绑定已声明的抵扣池 ID"
+            )
 
 
 def _is_purchase_only_category(cat: OperatingTaxCategory) -> bool:
@@ -1649,7 +1723,12 @@ def _validate_finance_internals(
     """校验跨节引用、单职责防重及完整同期间财税 DAG。"""
     # 1. tax_categories 抵扣池引用存在性
     for cat_id, cat in tax_categories.items():
-        _check_vat_pool_biconditional(cat.vat_rate, cat.credit_pool, f"tax_categories.{cat_id}")
+        _check_vat_pool_biconditional(
+            cat.vat_rate,
+            cat.credit_pool,
+            f"tax_categories.{cat_id}",
+            deductible_ratio=cat.deductible_ratio,
+        )
         if cat.credit_pool is not None and cat.credit_pool not in credit_pools:
             raise FinanceTripletError(
                 f"tax_categories.{cat_id}.credit_pool 引用不存在的抵扣池: {cat.credit_pool!r}"
@@ -1777,6 +1856,10 @@ def _validate_finance_internals(
             if cat is None or not isinstance(cat, OperatingTaxCategory):
                 raise FinanceTripletError(
                     f"{field}.tax_category 必须为 null 或引用 operating 科目: {mov.tax_category!r}"
+                )
+            if mov.direction == "inflow" and _is_purchase_only_category(cat):
+                raise FinanceTripletError(
+                    f"{field}.tax_category: inflow 收付禁止引用无抵扣池的纯采购科目: {mov.tax_category!r}"
                 )
         assert mov.amount.id is not None and mov.amount.period is not None
         target = amounts.get(mov.amount.id)
@@ -2586,6 +2669,7 @@ def _merge_dict_patch(base: Mapping[str, object], patch: Mapping[str, object]) -
                 {"value", "unit"} <= set(base_val)
                 or {"value", "unit"} <= set(val)
                 or "kind" in val
+                or ("method" in val and val.get("method") != base_val.get("method"))
             ):
                 merged[key] = _thaw(val)
             else:

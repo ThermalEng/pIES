@@ -102,6 +102,8 @@ equations:
   variables: {}
   relations: [{id: heat_generation, expression: 'heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: equipment
       tax_category: equip_10y

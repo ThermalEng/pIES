@@ -48,9 +48,21 @@ import {
 import type { UnboundSeedNoticeDto } from '../features/modeling'
 import {
   DeviceEconomicsEditor,
+  inferPriceSeriesMode,
 } from '../features/modeling/components/DeviceEconomicsEditor'
 import type { PriceSeriesOption } from '../features/modeling/components/DeviceEconomicsEditor'
-import { listEcosystemArtifacts, setArtifactPreferences } from '../features/customization'
+import {
+  buildManualLocalizedEconomics,
+  computeFxPreviewRows,
+  computeFxPreviewRowsFromEconomics,
+  evaluatePrototypeQuoteLocalization,
+  extractManualQuoteFields,
+  isValidNonNegativeDecimal,
+  isValidPositiveDecimalRate,
+  isValidSignedDecimal,
+} from '../features/modeling/quoteLocalization'
+import type { ManualQuoteField, QuoteLocalizationDecision } from '../features/modeling/quoteLocalization'
+import { getEcosystemArtifactDetail, listEcosystemArtifacts, setArtifactPreferences } from '../features/customization'
 import type { LocalArtifactDto } from '../features/customization'
 import {
   getEffectiveFinance,
@@ -62,6 +74,7 @@ import { importProjectSeedDataset, listDatasets, listVersions } from '../feature
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type {
   DeviceCategory,
+  DeviceEconomics,
   DeviceEquationsSpec,
   DeviceInterfaceSpec,
   DevicePropertySpec,
@@ -282,6 +295,27 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const [effectiveFinanceRevision, setEffectiveFinanceRevision] = useState<number | null>(null)
   const [taxCategories, setTaxCategories] = useState<TaxCategoryOption[]>([])
   const [defaultTaxCategories, setDefaultTaxCategories] = useState<DefaultTaxCategories>({})
+  const [effectivePriceBasis, setEffectivePriceBasis] = useState<string | null>(null)
+  const [sessionExchangeRates, setSessionExchangeRates] = useState<Record<string, string>>({})
+  const [pendingQuoteDrop, setPendingQuoteDrop] = useState<{
+    proto: LocalArtifactDto
+    position: { x: number; y: number }
+    decision: QuoteLocalizationDecision
+  } | null>(null)
+  const [quoteFxRate, setQuoteFxRate] = useState('')
+  const [quoteMode, setQuoteMode] = useState<'fx' | 'manual'>('fx')
+  const [quoteSaveRate, setQuoteSaveRate] = useState(false)
+  const [quoteConvertCsv, setQuoteConvertCsv] = useState(false)
+  const [quoteSubmitting, setQuoteSubmitting] = useState(false)
+  const [quoteError, setQuoteError] = useState<string | null>(null)
+  const [manualBaseEcon, setManualBaseEcon] = useState<Record<string, unknown> | null>(null)
+  const [manualContextReady, setManualContextReady] = useState(false)
+  const [manualFields, setManualFields] = useState<ManualQuoteField[]>([])
+  const [manualValues, setManualValues] = useState<Record<string, string>>({})
+  const [manualLoading, setManualLoading] = useState(false)
+  const [manualLoadError, setManualLoadError] = useState<string | null>(null)
+  const [manualPriceOptions, setManualPriceOptions] = useState<PriceSeriesOption[]>([])
+  const [manualSelectedPrices, setManualSelectedPrices] = useState<Record<string, string>>({})
   const [taxCategoriesState, setTaxCategoriesState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [taxCategoriesError, setTaxCategoriesError] = useState<string | null>(null)
   const [taxCategoriesReload, setTaxCategoriesReload] = useState(0)
@@ -495,6 +529,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     if (effectiveFinanceRevision === null) {
       setTaxCategories([])
       setDefaultTaxCategories({})
+      setEffectivePriceBasis(null)
       setTaxCategoriesState('idle')
       setTaxCategoriesError(null)
       return
@@ -509,6 +544,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         const effConfig = (eff.effective_finance_config ?? null) as Record<string, unknown> | null
         setTaxCategories(parseTaxCategoryOptions(effConfig))
         setDefaultTaxCategories(parseDefaultTaxCategories(effConfig))
+        setEffectivePriceBasis(typeof effConfig?.price_basis === 'string' ? effConfig.price_basis : null)
         setTaxCategoriesState('ready')
       } catch (err) {
         if (!cancelled) {
@@ -545,8 +581,136 @@ function ModelCanvas({ projectId }: { projectId: number }) {
     [],
   )
 
+  const mergedExchangeRates = useMemo(
+    () => ({ ...(project?.exchange_rates ?? {}), ...sessionExchangeRates }),
+    [project?.exchange_rates, sessionExchangeRates],
+  )
+
+  const loadManualQuoteContext = useCallback(
+    async (proto: LocalArtifactDto, decision: QuoteLocalizationDecision) => {
+      setManualLoading(true)
+      setManualLoadError(null)
+      try {
+        const [detail, datasets] = await Promise.all([
+          getEcosystemArtifactDetail(proto.id),
+          listDatasets({ project_id: projectId }),
+        ])
+        const specs = (detail.specs ?? {}) as Record<string, unknown>
+        const rawEcon =
+          specs.economics && typeof specs.economics === 'object'
+            ? (specs.economics as Record<string, unknown>)
+            : null
+        const fields = extractManualQuoteFields(
+          rawEcon,
+          decision.quoteCurrency,
+          decision.projectCurrency,
+        )
+        const initialVals: Record<string, string> = {}
+        for (const f of fields) {
+          const origNum = f.original.split(' ', 1)[0] ?? ''
+          initialVals[f.path.join('.')] = decision.currencyMismatch ? '' : origNum
+        }
+        const projectRes = project?.project_baseline?.resolution ?? null
+        const priceOpts: PriceSeriesOption[] = []
+        const seenOids = new Set<string>()
+        for (const ds of datasets.items) {
+          const vers = await listVersions(projectId, ds.id)
+          for (const ver of vers) {
+            if (projectRes && ver.resolution && ver.resolution !== projectRes) continue
+            const qr = ver.quality_report as Record<string, unknown> | null
+            const oid = typeof qr?.price_object_id === 'string' ? qr.price_object_id : null
+            const unit = typeof qr?.unit === 'string' ? qr.unit : ''
+            const count = typeof qr?.row_count === 'number' ? qr.row_count : 0
+            if (!oid || seenOids.has(oid)) continue
+            const unitHead = unit.split('/', 1)[0]?.trim()
+            if (unitHead && unitHead !== decision.projectCurrency) continue
+            seenOids.add(oid)
+            priceOpts.push({
+              oid,
+              label: `${ds.name} v${ver.version_no} (${unit || decision.projectCurrency})`,
+              resolution: ver.resolution ?? projectRes ?? '',
+              point_count: count,
+              unit,
+              source_mode: typeof qr?.source_mode === 'string' ? qr.source_mode : null,
+            })
+          }
+        }
+        setManualBaseEcon(rawEcon)
+        setManualContextReady(true)
+        setManualFields(fields)
+        setManualValues(initialVals)
+        setManualPriceOptions(priceOpts)
+        setManualSelectedPrices({})
+      } catch (err) {
+        setManualLoadError(errorMessage(err))
+      } finally {
+        setManualLoading(false)
+      }
+    },
+    [project?.project_baseline?.resolution, projectId],
+  )
+
   const clonePrototypeToCanvas = useCallback(
-    async (proto: LocalArtifactDto, position: { x: number; y: number }) => {
+    async (
+      proto: LocalArtifactDto,
+      position: { x: number; y: number },
+      quoteOpts?: {
+        fxRate?: string
+        saveExchangeRate?: boolean
+        confirmQuote?: boolean
+        convertPriceSeries?: boolean
+        economics?: DeviceEconomics
+        autoFxApplied?: boolean
+      },
+    ) => {
+      if (!quoteOpts) {
+        const decision = evaluatePrototypeQuoteLocalization(proto, {
+          projectCurrency: project?.currency ?? 'CNY',
+          projectRegion: project?.region ?? null,
+          projectPriceBasis: effectivePriceBasis,
+          projectExchangeRates: mergedExchangeRates,
+        })
+        if (
+          decision.action === 'confirm_local_tariff'
+          || decision.action === 'confirm_basis'
+          || decision.action === 'confirm_fx'
+        ) {
+          setQuoteFxRate(decision.savedExchangeRate ?? '')
+          setQuoteMode(decision.currencyMismatch ? 'fx' : 'fx')
+          setQuoteSaveRate(false)
+          setQuoteConvertCsv(false)
+          setQuoteError(null)
+          setManualBaseEcon(null)
+          setManualContextReady(false)
+          setManualFields([])
+          setManualValues({})
+          setManualLoadError(null)
+          setManualSelectedPrices({})
+          setPendingQuoteDrop({ proto, position, decision })
+          void getEcosystemArtifactDetail(proto.id)
+            .then((detail) => {
+              const specs = (detail.specs ?? {}) as Record<string, unknown>
+              const rawEcon =
+                specs.economics && typeof specs.economics === 'object'
+                  ? (specs.economics as Record<string, unknown>)
+                  : null
+              setManualBaseEcon((prev) => prev ?? rawEcon)
+            })
+            .catch(() => {
+              // FX 预览仍可回退至 device_summary.economics_summary；切至手填模式时展示错误与重试
+            })
+          return
+        }
+        if (decision.action === 'auto_fx' && decision.savedExchangeRate) {
+          await clonePrototypeToCanvas(proto, position, {
+            fxRate: decision.savedExchangeRate,
+            confirmQuote: true,
+            convertPriceSeries: decision.hasPriceSeries,
+            autoFxApplied: true,
+          })
+          return
+        }
+      }
       try {
         setSaveState('saving')
         const baseName = protoName(proto, locale)
@@ -555,7 +719,18 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           artifactId: proto.id,
           name,
           position,
+          fxRate: quoteOpts?.fxRate,
+          saveExchangeRate: quoteOpts?.saveExchangeRate,
+          confirmQuote: quoteOpts?.confirmQuote,
+          convertPriceSeries: quoteOpts?.convertPriceSeries,
+          economics: quoteOpts?.economics,
         })
+        if (quoteOpts?.saveExchangeRate && quoteOpts.fxRate) {
+          const qCur = proto.metadata?.device_summary?.economics_summary?.currency
+          if (qCur) {
+            setSessionExchangeRates((prev) => ({ ...prev, [qCur]: quoteOpts.fxRate! }))
+          }
+        }
         if (cloneRes.unboundNotices.length > 0) {
           setUnboundNotices(cloneRes.unboundNotices)
         }
@@ -578,7 +753,14 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         const hasAutoSeedTariff = Object.values((saved.economics as { energy_tariffs?: Record<string, { pricing?: Record<string, unknown> }> } | undefined)?.energy_tariffs ?? {}).some(
           (tf) => tf?.pricing && ('ref' in tf.pricing || (tf.pricing.months && typeof tf.pricing.months === 'object')),
         )
-        if ((hasAutoSeedPredef || hasAutoSeedTariff) && cloneRes.unboundNotices.length === 0) {
+        if (quoteOpts?.autoFxApplied && quoteOpts.fxRate) {
+          const qCur = proto.metadata?.device_summary?.economics_summary?.currency ?? ''
+          showFlash(
+            locale === 'zh'
+              ? `已按项目汇率 1 ${project?.currency ?? 'CNY'} = ${quoteOpts.fxRate} ${qCur} 自动换算并添加「${name}」`
+              : `Auto-converted at 1 ${project?.currency ?? 'CNY'} = ${quoteOpts.fxRate} ${qCur} and added ${name}`,
+          )
+        } else if ((hasAutoSeedPredef || hasAutoSeedTariff) && cloneRes.unboundNotices.length === 0) {
           showFlash(
             locale === 'zh'
               ? `已添加「${name}」并自动导入原型示例数据`
@@ -593,7 +775,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setAutosave('error')
       }
     },
-    [locale, projectId, setAutosave, showFlash, t, uniqueDeviceName],
+    [effectivePriceBasis, locale, mergedExchangeRates, project?.currency, project?.region, projectId, setAutosave, showFlash, t, uniqueDeviceName],
   )
 
   const duplicateNode = useCallback(
@@ -1076,22 +1258,37 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         </Alert>
       ) : null}
 
-      {unboundNotices.length > 0 ? (
-        <Alert variant="warning" closable onClose={() => setUnboundNotices([])}>
-          <div>{lt('clone.unbound_title')}</div>
-          <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
-            {unboundNotices.map((n, idx) => (
-              <li key={`${n.slot}-${idx}`}>
-                {lt('clone.unbound_item', {
-                  slot: n.slot,
-                  csvRes: n.csv_resolution ?? '?',
-                  projRes: n.project_resolution ?? '?',
-                })}
-              </li>
-            ))}
-          </ul>
-        </Alert>
-      ) : null}
+      {unboundNotices.length > 0 ? (() => {
+        const hasCurrency = unboundNotices.some((n) => n.reason === 'currency_mismatch')
+        const hasResolution = unboundNotices.some((n) => n.reason !== 'currency_mismatch')
+        const titleKey = hasCurrency && hasResolution
+          ? 'clone.unbound_title_mixed'
+          : hasCurrency
+            ? 'clone.unbound_title_currency'
+            : 'clone.unbound_title'
+        return (
+          <Alert variant="warning" closable onClose={() => setUnboundNotices([])}>
+            <div>{lt(titleKey)}</div>
+            <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
+              {unboundNotices.map((n, idx) => (
+                <li key={`${n.slot}-${idx}`}>
+                  {n.reason === 'currency_mismatch'
+                    ? lt('clone.unbound_item_currency', {
+                      slot: n.slot,
+                      quoteCur: n.quote_currency ?? '?',
+                      projCur: n.project_currency ?? project?.currency ?? '?',
+                    })
+                    : lt('clone.unbound_item', {
+                      slot: n.slot,
+                      csvRes: n.csv_resolution ?? '?',
+                      projRes: n.project_resolution ?? '?',
+                    })}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        )
+      })() : null}
 
       {loadError && graphReady ? (
         <Alert variant="warning" title={lt('load.error', { reason: loadError })}>
@@ -1279,6 +1476,359 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           void loadPrototypes()
         }}
       />
+
+      <Dialog
+        open={pendingQuoteDrop !== null}
+        onClose={() => {
+          if (!quoteSubmitting) setPendingQuoteDrop(null)
+        }}
+        title={locale === 'zh' ? '设备报价与地区确认' : 'Confirm device quote localization'}
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={quoteSubmitting}
+              onClick={() => setPendingQuoteDrop(null)}
+            >
+              {t('ies.common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={quoteSubmitting}
+              disabled={quoteMode === 'manual' && (manualLoading || !manualContextReady || !manualBaseEcon)}
+              onClick={async () => {
+                if (!pendingQuoteDrop) return
+                const { proto, position, decision } = pendingQuoteDrop
+                if (quoteMode === 'manual') {
+                  if (!manualBaseEcon) {
+                    setQuoteError(locale === 'zh' ? '尚未加载原型报价结构，请重试' : 'Prototype economics not loaded yet; retry')
+                    return
+                  }
+                  const invalidField = manualFields.find((f) => {
+                    const val = manualValues[f.path.join('.')] ?? ''
+                    return f.allowNegative ? !isValidSignedDecimal(val) : !isValidNonNegativeDecimal(val)
+                  })
+                  if (invalidField) {
+                    setQuoteError(
+                      locale === 'zh'
+                        ? invalidField.allowNegative
+                          ? `请为「${invalidField.label}」填写有效的本地单价（${invalidField.unit}，可为负数）`
+                          : `请为「${invalidField.label}」填写有效的非负本地报价（${invalidField.unit}）`
+                        : invalidField.allowNegative
+                          ? `Enter a valid local price for ${invalidField.label} (${invalidField.unit}; negatives allowed)`
+                          : `Enter a valid non-negative local quote for ${invalidField.label} (${invalidField.unit})`,
+                    )
+                    return
+                  }
+                  const baseline = project?.project_baseline
+                  const stepsPerDay = baseline?.resolution === '15min' ? 96 : baseline?.resolution === '30min' ? 48 : 24
+                  let horizonSteps: number | null = null
+                  if (baseline?.start_year && baseline?.operation_years) {
+                    let total = 0
+                    for (let i = 0; i < baseline.operation_years; i += 1) {
+                      const y = baseline.start_year + i
+                      const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
+                      total += (isLeap ? 366 : 365) * stepsPerDay
+                    }
+                    horizonSteps = total
+                  }
+                  const priceMap: Record<
+                    string,
+                    { oid: string; mode: 'data_repeat' | 'data_full'; resolution: string; point_count: number; unit: string } | null
+                  > = {}
+                  for (const [iface, oid] of Object.entries(manualSelectedPrices)) {
+                    const found = manualPriceOptions.find((o) => o.oid === oid)
+                    priceMap[iface] = found
+                      ? {
+                          oid: found.oid,
+                          mode: inferPriceSeriesMode(found.source_mode, found.point_count, found.resolution, horizonSteps),
+                          resolution: found.resolution,
+                          point_count: found.point_count,
+                          unit: found.unit,
+                        }
+                      : null
+                  }
+                  const localizedEcon = buildManualLocalizedEconomics(
+                    manualBaseEcon,
+                    manualFields,
+                    manualValues,
+                    priceMap,
+                  )
+                  setQuoteSubmitting(true)
+                  setQuoteError(null)
+                  try {
+                    await clonePrototypeToCanvas(proto, position, {
+                      confirmQuote: true,
+                      economics: localizedEcon as unknown as DeviceEconomics,
+                    })
+                    setPendingQuoteDrop(null)
+                  } finally {
+                    setQuoteSubmitting(false)
+                  }
+                  return
+                }
+                if (decision.currencyMismatch && !isValidPositiveDecimalRate(quoteFxRate)) {
+                  setQuoteError(
+                    locale === 'zh'
+                      ? `请输入有效的正数汇率（1 ${decision.projectCurrency} = X ${decision.quoteCurrency}）`
+                      : `Enter a positive exchange rate (1 ${decision.projectCurrency} = X ${decision.quoteCurrency})`,
+                  )
+                  return
+                }
+                setQuoteSubmitting(true)
+                setQuoteError(null)
+                try {
+                  await clonePrototypeToCanvas(proto, position, {
+                    fxRate: decision.currencyMismatch ? quoteFxRate.trim() : undefined,
+                    saveExchangeRate: decision.currencyMismatch ? quoteSaveRate : false,
+                    confirmQuote: true,
+                    convertPriceSeries: decision.currencyMismatch && decision.hasPriceSeries ? quoteConvertCsv : false,
+                  })
+                  setPendingQuoteDrop(null)
+                } finally {
+                  setQuoteSubmitting(false)
+                }
+              }}
+            >
+              {locale === 'zh' ? '确认并添加设备' : 'Confirm and add'}
+            </Button>
+          </>
+        }
+      >
+        {pendingQuoteDrop ? (() => {
+          const { proto, decision } = pendingQuoteDrop
+          const zh = locale === 'zh'
+          const previewRows = manualBaseEcon
+            ? computeFxPreviewRowsFromEconomics(
+                manualBaseEcon,
+                decision.quoteCurrency,
+                decision.projectCurrency,
+                quoteFxRate,
+              )
+            : computeFxPreviewRows(
+                proto.metadata?.device_summary?.economics_summary,
+                decision.quoteCurrency,
+                decision.projectCurrency,
+                quoteFxRate,
+              )
+          const manualTariffs =
+            manualBaseEcon?.energy_tariffs && typeof manualBaseEcon.energy_tariffs === 'object'
+              ? Object.entries(manualBaseEcon.energy_tariffs as Record<string, Record<string, unknown>>)
+              : []
+          const manualSeriesTariffs = manualTariffs.filter(([, tf]) => {
+            const pkind = (tf?.pricing as Record<string, unknown> | undefined)?.kind
+            return pkind === 'time_series' || pkind === 'monthly_daily'
+          })
+          return (
+            <div className="ies-stack" style={{ gap: 'var(--ies-space-3)' }} data-testid="mp-quote-confirm-dialog">
+              <p style={{ margin: 0 }}>
+                <strong>{protoName(proto, locale)}</strong>
+              </p>
+              {decision.action === 'confirm_local_tariff' ? (
+                <Alert variant="warning">
+                  {zh
+                    ? `该设备携带 ${decision.quoteRegion ?? '其他地区'} 示例电价/气价，当前项目位于 ${decision.projectRegion ?? '未指定地区'}（${decision.projectCurrency} 结算）。添加后请核对当地计费规则或替换为本地价格数据。`
+                    : `This device carries example tariffs from ${decision.quoteRegion ?? 'another region'}, while the project is in ${decision.projectRegion ?? 'unspecified region'} (${decision.projectCurrency}). Verify local tariffs or replace with local price data after adding.`}
+                </Alert>
+              ) : null}
+              {decision.crossRegion && decision.action !== 'confirm_local_tariff' ? (
+                <Alert variant="info">
+                  {zh
+                    ? `该设备报价适用地区为 ${decision.quoteRegion ?? '未声明'}，当前项目位于 ${decision.projectRegion ?? '未指定地区'}。请核对当地设备造价与运维费用。`
+                    : `This device quote is for ${decision.quoteRegion ?? 'unspecified region'}, while the project is in ${decision.projectRegion ?? 'unspecified region'}. Verify local CAPEX and O&M costs.`}
+                </Alert>
+              ) : null}
+              {decision.basisMismatch ? (
+                <Alert variant="warning">
+                  {zh
+                    ? `报价含税口径（${decision.quotePriceBasis ?? '未知'}）与项目财税口径（${decision.projectPriceBasis ?? '未绑定'}）不一致或未知，请确认原价口径或切换为手动填写本地报价。`
+                    : `Quote tax basis (${decision.quotePriceBasis ?? 'unknown'}) differs from or is missing relative to project basis (${decision.projectPriceBasis ?? 'unbound'}). Confirm or switch to manual local quotes.`}
+                </Alert>
+              ) : null}
+              <div className="ies-flex" style={{ gap: '16px', flexWrap: 'wrap', fontSize: 'var(--ies-fs-sm)' }} role="radiogroup">
+                <label className="ies-flex" style={{ gap: '6px', alignItems: 'center' }}>
+                  <input
+                    id="mp-quote-mode-fx"
+                    type="radio"
+                    name="mp-quote-mode"
+                    checked={quoteMode === 'fx'}
+                    onChange={() => {
+                      setQuoteMode('fx')
+                      setQuoteError(null)
+                    }}
+                  />
+                  <span>
+                    {decision.currencyMismatch
+                      ? (zh ? '按指定汇率换算' : 'Convert by FX rate')
+                      : (zh ? '确认并沿用当前报价' : 'Confirm prototype quotes')}
+                  </span>
+                </label>
+                <label className="ies-flex" style={{ gap: '6px', alignItems: 'center' }}>
+                  <input
+                    id="mp-quote-mode-manual"
+                    type="radio"
+                    name="mp-quote-mode"
+                    checked={quoteMode === 'manual'}
+                    onChange={() => {
+                      setQuoteMode('manual')
+                      setQuoteError(null)
+                      if (!manualContextReady && !manualLoading) {
+                        void loadManualQuoteContext(proto, decision)
+                      }
+                    }}
+                  />
+                  <span>{zh ? '手动填写本地报价（无需汇率）' : 'Enter local quotes manually'}</span>
+                </label>
+              </div>
+              {quoteMode === 'fx' ? (
+                <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                  {decision.currencyMismatch ? (
+                    <>
+                      <FormField
+                        label={zh
+                          ? `手动换算汇率（1 ${decision.projectCurrency} = X ${decision.quoteCurrency}）`
+                          : `Manual FX rate (1 ${decision.projectCurrency} = X ${decision.quoteCurrency})`}
+                        htmlFor="mp-quote-fx-rate"
+                        error={quoteError}
+                      >
+                        <Input
+                          id="mp-quote-fx-rate"
+                          value={quoteFxRate}
+                          placeholder="7.20"
+                          inputMode="decimal"
+                          onChange={(e) => {
+                            setQuoteFxRate(e.target.value)
+                            setQuoteError(null)
+                          }}
+                        />
+                      </FormField>
+                      <label className="ies-flex" style={{ gap: '6px', alignItems: 'center', fontSize: 'var(--ies-fs-sm)' }}>
+                        <input
+                          id="mp-quote-save-rate"
+                          type="checkbox"
+                          checked={quoteSaveRate}
+                          onChange={(e) => setQuoteSaveRate(e.target.checked)}
+                        />
+                        <span>
+                          {zh
+                            ? `本项目后续 ${decision.quoteCurrency} 报价复用此汇率`
+                            : `Reuse this rate for subsequent ${decision.quoteCurrency} quotes in this project`}
+                        </span>
+                      </label>
+                      {decision.hasPriceSeries ? (
+                        <label className="ies-flex" style={{ gap: '6px', alignItems: 'center', fontSize: 'var(--ies-fs-sm)' }}>
+                          <input
+                            id="mp-quote-convert-csv"
+                            type="checkbox"
+                            checked={quoteConvertCsv}
+                            onChange={(e) => setQuoteConvertCsv(e.target.checked)}
+                          />
+                          <span>
+                            {zh
+                              ? '按上述汇率换算原型示例价格 CSV 并保存为新的项目价格版本'
+                              : 'Convert bundled price CSV using this rate into a new project price version'}
+                          </span>
+                        </label>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {previewRows.length > 0 ? (
+                    <div className="ies-table-wrap" data-testid="mp-quote-preview-table">
+                      <table className="ies-metric-table" aria-label={zh ? '报价换算预览' : 'Quote preview'}>
+                        <thead>
+                          <tr>
+                            <th>{zh ? '费用项目' : 'Fee item'}</th>
+                            <th>{zh ? '原始报价' : 'Original'}</th>
+                            <th>{zh ? `项目报价 (${decision.projectCurrency})` : `Project quote (${decision.projectCurrency})`}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {previewRows.map((row) => (
+                            <tr key={row.key}>
+                              <td className="ies-mono">{row.label}</td>
+                              <td className="ies-mono">{row.original}</td>
+                              <td className="ies-mono">{row.converted ?? '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }} data-testid="mp-quote-manual-panel">
+                  {manualLoading ? <Spinner size="sm" label={t('ies.common.loading')} /> : null}
+                  {manualLoadError ? (
+                    <Alert variant="error" title={manualLoadError}>
+                      <Button size="sm" variant="secondary" onClick={() => void loadManualQuoteContext(proto, decision)}>
+                        {t('ies.common.retry')}
+                      </Button>
+                    </Alert>
+                  ) : null}
+                  {quoteError ? <Alert variant="error">{quoteError}</Alert> : null}
+                  {!manualLoading && !manualLoadError ? (
+                    <>
+                      {manualFields.map((field) => {
+                        const key = field.path.join('.')
+                        return (
+                          <FormField
+                            key={key}
+                            label={`${field.label} (${field.unit})`}
+                            htmlFor={`mp-quote-manual-${key}`}
+                            hint={zh ? `原型参考：${field.original}` : `Prototype ref: ${field.original}`}
+                          >
+                            <Input
+                              id={`mp-quote-manual-${key}`}
+                              value={manualValues[key] ?? ''}
+                              inputMode="decimal"
+                              placeholder="0"
+                              onChange={(e) => {
+                                setManualValues((prev) => ({ ...prev, [key]: e.target.value }))
+                                setQuoteError(null)
+                              }}
+                            />
+                          </FormField>
+                        )
+                      })}
+                      {manualSeriesTariffs.map(([iface, tf]) => {
+                        const pkind = String((tf?.pricing as Record<string, unknown> | undefined)?.kind ?? '')
+                        return (
+                          <FormField
+                            key={`series-${iface}`}
+                            label={zh ? `${iface} 本地价格序列（${decision.projectCurrency}）` : `${iface} local price series (${decision.projectCurrency})`}
+                            htmlFor={`mp-quote-price-series-${iface}`}
+                            hint={
+                              pkind === 'monthly_daily'
+                                ? (zh ? '选择本地价格序列将替代原型月度分时价格；留空则保持待绑定。' : 'Select a local price series to replace monthly tariffs, or leave unbound.')
+                                : (zh ? '选择本地价格序列替代原型示例；留空则保持待绑定。' : 'Select a local price series, or leave unbound.')
+                            }
+                          >
+                            <Select
+                              id={`mp-quote-price-series-${iface}`}
+                              value={manualSelectedPrices[iface] ?? ''}
+                              onChange={(e) =>
+                                setManualSelectedPrices((prev) => ({ ...prev, [iface]: e.target.value }))
+                              }
+                            >
+                              <option value="">{zh ? '暂不绑定（稍后在侧栏或数据管理补充）' : 'Leave unbound for now'}</option>
+                              {manualPriceOptions.map((opt) => (
+                                <option key={opt.oid} value={opt.oid}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </Select>
+                          </FormField>
+                        )
+                      })}
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )
+        })() : null}
+      </Dialog>
 
       {flash ? (
         <div

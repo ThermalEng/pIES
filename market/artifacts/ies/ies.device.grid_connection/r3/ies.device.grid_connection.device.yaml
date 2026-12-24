@@ -87,6 +87,8 @@ equations:
   variables: {}
   relations: [{id: import_export_exclusivity, expression: 'electricity_export[t] * electricity_import[t] = 0'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   energy_tariffs:
     electricity_import:
       direction: purchase

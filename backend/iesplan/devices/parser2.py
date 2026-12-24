@@ -556,6 +556,29 @@ def _validate_proto_economics(
 
     currency: str | None = None
 
+    if "price_basis" in econ:
+        pb = econ["price_basis"]
+        if pb not in ("tax_inclusive", "tax_exclusive"):
+            diags.append(
+                _diag(
+                    "SYS-CFG-001",
+                    f"economics.price_basis 必须为 tax_inclusive 或 tax_exclusive: {pb!r}",
+                    file=file,
+                    field="economics.price_basis",
+                )
+            )
+    if "quote_region" in econ:
+        qr = econ["quote_region"]
+        if not isinstance(qr, str) or not qr.strip():
+            diags.append(
+                _diag(
+                    "SYS-CFG-001",
+                    f"economics.quote_region 必须为非空字符串: {qr!r}",
+                    file=file,
+                    field="economics.quote_region",
+                )
+            )
+
     if asset_origin == "existing":
         for forbidden in ("construction", "maintenance"):
             if forbidden in econ:

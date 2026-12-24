@@ -92,6 +92,8 @@ export interface DeviceSummarySeedDatasetDto {
 
 export interface DeviceSummaryEconomicsDto {
   currency?: string
+  quote_region?: string | null
+  price_basis?: string | null
   construction?: Array<{
     id: string
     fixed?: { value: string; unit: string } | null

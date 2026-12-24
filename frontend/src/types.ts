@@ -127,7 +127,7 @@ export interface PublicAuthSettings {
 
 export type ProjectStatus = 'active' | 'archived' | 'deleted'
 
-export type Currency = 'CNY' | 'USD'
+export type Currency = 'CNY' | 'USD' | 'EUR' | 'JPY' | 'GBP'
 
 export type ProjectRole = 'owner'
 
@@ -138,6 +138,8 @@ export interface Project {
   status: ProjectStatus
   owner_id: EntityId
   currency: Currency
+  region?: string | null
+  exchange_rates?: Record<string, string>
   project_baseline: { resolution: string; start_year: number; operation_years: number; scenario_mode: string }
   schema_version: number
   current_draft_id: EntityId | null
@@ -157,6 +159,10 @@ export interface ProjectCreateInput {
   name: string
   description?: string
   currency: Currency
+  /** 项目所在地区（可选；关联默认推荐币种与财税模板，与 profile.region 独立）。 */
+  region?: string | null
+  /** 选用内置币种无关地区财税模板 ID（可选；省略时按 region 自动选用默认模板）。 */
+  finance_template_id?: string | null
   /** 项目计算基线(创建必填, 创建后不可修改): 统一计算分辨率. */
   baseline_resolution: BaselineResolution
   /** 运行起始年(公历整数年, 创建必填; 闰年逐年按公历推导). */

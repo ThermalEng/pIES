@@ -716,7 +716,11 @@ def _assemble_snapshot(
         artifact, effective, selected_ref, generator_capabilities
     )
     _check_tax_capabilities(
-        selected_ref, generator_capabilities, effective
+        selected_ref,
+        generator_capabilities,
+        effective,
+        calc_config=calc_config,
+        plugin_specs=plugin_specs,
     )
     _check_demand_capabilities(
         artifact, selected_ref, generator_capabilities
@@ -986,11 +990,15 @@ def _check_tax_capabilities(
     generator_ref: object,
     capabilities: tuple[str, ...],
     effective: EffectiveFinanceConfig,
+    *,
+    calc_config: Mapping[str, Any] | None = None,
+    plugin_specs: Mapping[str, Any] | None = None,
 ) -> None:
-    """税务提交能力闸门(1.8.0)：按财税科目、抵扣池、附加税、所得税与显式净现金核对。"""
+    """税务提交能力闸门(1.8.0/2.0.0)：按财税科目、抵扣池、附加税、所得税、显式净现金与加速折旧核对。"""
     from iesplan.finance import CapitalTaxCategory, OperatingTaxCategory
 
     required: dict[str, list[str]] = {}
+    schedule_fields: list[str] = []
     if effective.credit_pools:
         pool_fields = [
             f"effective_finance.credit_pools.{pool_id}" for pool_id in sorted(effective.credit_pools)
@@ -1012,6 +1020,11 @@ def _check_tax_capabilities(
                 required.setdefault(marker, []).append(field)
             if "finance.financial_facts" not in capabilities:
                 required.setdefault("finance.financial_facts", []).append(field)
+        if isinstance(cat, CapitalTaxCategory) and cat.depreciation.method == "schedule":
+            dep_field = f"{field}.depreciation"
+            schedule_fields.append(dep_field)
+            if "finance.schedule_depreciation" not in capabilities:
+                required.setdefault("finance.schedule_depreciation", []).append(dep_field)
     if effective.income_tax.enabled:
         for marker in ("finance.income_tax", "finance.financial_facts"):
             if marker not in capabilities:
@@ -1030,20 +1043,44 @@ def _check_tax_capabilities(
         for marker in ("finance.net_cashflows", "finance.financial_facts"):
             if marker not in capabilities:
                 required.setdefault(marker, []).extend(cf_fields)
-    if not required:
-        return
-    missing = sorted(required)
-    fields = sorted({field for marker in missing for field in required[marker]})
-    raise InvalidRequestError(
-        "所选生成器缺税务或财务计算能力，不按税前执行",
-        code="TASK-REQ-007",
-        params={
-            "generator": generator_ref,
-            "missing_capabilities": missing,
-            "fields": fields,
-        },
-        location={"object_type": "task", "field": fields[0]},
-    )
+    if required:
+        missing = sorted(required)
+        fields = sorted({field for marker in missing for field in required[marker]})
+        raise InvalidRequestError(
+            "所选生成器缺税务或财务计算能力，不按税前执行",
+            code="TASK-REQ-007",
+            params={
+                "generator": generator_ref,
+                "missing_capabilities": missing,
+                "fields": fields,
+            },
+            location={"object_type": "task", "field": fields[0]},
+        )
+    if schedule_fields and calc_config and plugin_specs:
+        for entry in calc_config.get("evaluators") or ():
+            ev_ref = entry.get("evaluator") if isinstance(entry, Mapping) else None
+            if not isinstance(ev_ref, str) or not ev_ref:
+                continue
+            spec = plugin_specs.get(ev_ref)
+            if spec is None:
+                continue
+            ev_produces = tuple(getattr(spec, "produces", ()) or ())
+            ev_caps = tuple(getattr(spec, "capabilities", ()) or ())
+            is_financial_ev = (
+                "ies.financial-evaluation@1.0.0" in ev_produces
+                or "evaluator.financial_evaluation" in ev_caps
+            )
+            if is_financial_ev and "finance.schedule_depreciation" not in ev_caps:
+                raise InvalidRequestError(
+                    f"所选财务评价器 {ev_ref} 缺少加速折旧能力 finance.schedule_depreciation",
+                    code="TASK-REQ-007",
+                    params={
+                        "evaluator": ev_ref,
+                        "missing_capabilities": ["finance.schedule_depreciation"],
+                        "fields": sorted(schedule_fields),
+                    },
+                    location={"object_type": "calculation_config", "field": "evaluators"},
+                )
 
 
 def _check_monthly_daily_capabilities(

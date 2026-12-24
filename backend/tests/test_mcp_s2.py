@@ -1877,6 +1877,13 @@ def test_mcp_clone_example_and_topology_hints(client, mcp_project):
     )
     grid = spec["minimal_example"]
     assert grid["payload"] == {"prototype_id": "ies.device.grid_connection", "name": "grid_1"}
+    # 项目未指定地区，不能直接套用电网原型的示例电价。
+    res, body = _mcp_call(
+        client, token, "update_project_draft", {"project_id": pid, "commands": [grid]}
+    )
+    assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
+    assert body["error"]["location"]["field"] == "commands[0].payload.confirm_quote"
+    grid = {**grid, "payload": {**grid["payload"], "confirm_quote": True}}
 
     # 普通光伏和带辅助供电输入的自定义设备都有出线，只有后者缺少汇入连接。
     load = make_draft_device("load", "ies.device.electric_load")

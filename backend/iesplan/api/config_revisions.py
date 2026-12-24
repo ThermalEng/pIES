@@ -71,6 +71,12 @@ class ProfileRegistrationRequest(BaseModel):
     finance_profile: dict[str, Any]
 
 
+class ApplyTemplateRequest(BaseModel):
+    """实例化并绑定内置地区财税模板请求体。"""
+
+    template_id: str = Field(min_length=1, max_length=100)
+
+
 # ---------------------------------------------------------------------------
 # 项目侧: Profile 引用 / Overrides / Effective / Planning
 # ---------------------------------------------------------------------------
@@ -189,6 +195,29 @@ def register_finance_profile_endpoint(
     return revision_cases.register_finance_profile_case(
         db, user, payload.finance_profile
     )
+
+
+@router.post("/finance-profile/from-template", summary="按项目币种实例化并绑定内置地区财税模板")
+def apply_finance_template_endpoint(
+    project_id: int,
+    payload: ApplyTemplateRequest,
+    db: DbSession,
+    user: CurrentUser,
+) -> dict:
+    """将内置币种无关地区模板按项目结算币种实例化为独立 FinanceProfile 并绑定。"""
+    return revision_cases.apply_finance_template_case(
+        db, user, project_id, payload.template_id
+    )
+
+
+@profile_router.get("/templates", summary="内置地区与币种无关财税模板目录")
+def list_finance_templates_endpoint(
+    db: DbSession,
+    user: CurrentUser,
+    region: str | None = None,
+) -> dict:
+    """列出内置地区目录及静态财税模板摘要（按需筛选指定地区）。"""
+    return revision_cases.list_finance_templates_case(db, user, region=region)
 
 
 @profile_router.get("/{profile_id}", summary="按稳定 id 取地区 FinanceProfile")

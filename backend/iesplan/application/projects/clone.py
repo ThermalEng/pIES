@@ -376,6 +376,8 @@ def _clone_project(
         created_by=user.id,
         description=target_description,
         currency=source.currency,
+        region=source.region,
+        exchange_rates=dict(source.exchange_rates or {}),
         baseline_resolution=source.baseline_resolution,
         baseline_start_year=source.baseline_start_year,
         baseline_operation_years=source.baseline_operation_years,

@@ -86,6 +86,38 @@ class TestConvertOther:
         assert convert(1.0, "CNY", "CNY") == 1.0
 
 
+class TestMultiCurrencyUnits:
+    """Slice 3 多币种单位登记与非固定汇率币种折算阻断（NON_CONVERTIBLE_CURRENCIES）。"""
+
+    @pytest.mark.parametrize("code", ("CNY", "USD", "EUR", "JPY", "GBP"))
+    def test_currency_registered_and_dims(self, code):
+        from iesplan.core.units import dims_of, is_known_unit, normalize_unit
+
+        assert is_known_unit(code)
+        assert normalize_unit(code) == code
+        assert dict(dims_of(code)) == {"currency": 1}
+        assert dict(dims_of(f"{code}/kWh")) == {"currency": 1, "energy": -1}
+        assert dict(dims_of(f"{code}/kW")) == {"currency": 1, "power": -1}
+        assert dict(dims_of(f"{code}/kWh/a")) == {"currency": 1, "energy": -1, "time": -1}
+
+    @pytest.mark.parametrize("code", ("USD", "EUR", "JPY", "GBP"))
+    def test_non_convertible_currencies_blocked(self, code):
+        from iesplan.core.units import NON_CONVERTIBLE_CURRENCIES, from_si, to_si
+
+        assert code in NON_CONVERTIBLE_CURRENCIES
+        for unit in (code, f"{code}/kWh", f"{code}/kW"):
+            with pytest.raises(UnitError):
+                to_si(10.0, unit)
+            with pytest.raises(UnitError):
+                from_si(10.0, unit)
+        with pytest.raises(UnitError):
+            convert(10.0, code, "CNY")
+        with pytest.raises(UnitError):
+            convert(10.0, "CNY", code)
+        with pytest.raises(UnitError):
+            convert(10.0, code, code)
+
+
 class TestConvertErrors:
     """拒绝非法输入。"""
 

@@ -1,0 +1,8 @@
+schema: ies.official-inject
+schema_version: "1.0.0"
+target_package: _ies_shared
+source_root: official_shared/ies_official_compute
+modules:
+  - __init__.py
+  - finance_rules.py
+  - metrics.py

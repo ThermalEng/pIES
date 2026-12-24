@@ -11,6 +11,7 @@ import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer, loginToken, requestJson } from './setup/api'
 import { APP_URL as APP } from './fixtures/env'
 import { scaffoldProject } from './financial-scaffold'
+import { OFFICIAL_FINANCE_EVALUATOR, OFFICIAL_GENERATOR } from './setup/assembly'
 
 // 公开任务列表/结果视图的契约形态(后端返回 {items, next_cursor},
 // 列表项为 task_summary 含 id, 由任务功能 API 直接读取)。
@@ -448,6 +449,49 @@ async function expectConstructionDecisions(page: Page, units: FinancialConstruct
 test.describe('T3: K1N2 财务评价确认/求解/结果/导出', () => {
   // 真实 HiGHS 全期求解耗时超过默认 90s 用例超时, 本文件单独放宽。
   test.setTimeout(900_000)
+  test('无池销售税与比例表折旧随真实任务冻结和封存', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('fx-schedule'), strongPassword('Schedule'))
+    const token = await loginToken(request, eng.username, eng.password)
+    const name = uniqueName('scheduled')
+    const profile = uniqueName('tax')
+    const depreciation = {
+      method: 'schedule',
+      rates: [{ value: '0.6', unit: '1' }, { value: '0.4', unit: '1' }],
+      residual_ratio: { value: '0', unit: '1' },
+      salvage_recovery: true,
+    }
+    const pid = await scaffoldProject(requestJson, request, token, name, profile, {
+      operationYears: 2,
+      extraTaxCategories: {
+        cap_equip: {
+          kind: 'capital', display_name: '设备购置',
+          vat_rate: { value: '0.07', unit: '1' },
+          deductible_ratio: { value: '0', unit: '1' },
+          credit_pool: null, depreciation,
+        },
+      },
+    })
+    const session = await createSession(page, eng.username, eng.password)
+    await page.getByText(name, { exact: true }).click()
+    await expect(page).toHaveURL(/\/projects\/\d+\/tasks$/)
+    await submitEvaluationViaUI(page)
+    await waitCompleted(page)
+    await openResults(page)
+    const card = await captureSealedCard(page)
+    const tasks = await requestJson(page.request, 'GET', `/api/projects/${pid}/tasks?limit=10`)
+    const path = `/api/projects/${pid}/tasks/${tasks.items[0].id}`
+    const { inputs } = await requestJson(page.request, 'GET', `${path}/inputs`)
+    expect(inputs.frozen_refs.finance_profile_id).toBe(profile)
+    expect(inputs.snapshot.calc_config_snapshot).toMatchObject({
+      generator: OFFICIAL_GENERATOR,
+      evaluators: [{ evaluator: OFFICIAL_FINANCE_EVALUATOR }],
+    })
+    const { result } = await requestJson(page.request, 'GET', `${path}/result`)
+    expect(result.financial_evaluation.status).toBe('evaluated')
+    expectSealedCardMatches(card, result.financial_evaluation)
+    session.assertNoErrors()
+  })
+
   test('S3 组合维护草稿→提交→同次解封存→评估→Excel／旧任务不漂移', async ({ browser }) => {
     const username = uniqueName('es-fin')
     const password = strongPassword('Init')

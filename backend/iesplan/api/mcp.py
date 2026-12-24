@@ -1127,6 +1127,8 @@ def _tool_create_project(
         user,
         name=args["name"],
         currency=args.get("currency", "CNY"),
+        region=args.get("region"),
+        finance_template_id=args.get("finance_template_id"),
         baseline_resolution=args["baseline_resolution"],
         baseline_start_year=args["baseline_start_year"],
         baseline_operation_years=args["baseline_operation_years"],
@@ -1828,7 +1830,7 @@ _COMPARISON_DECLARED_REFERENCE_BASELINE_SCHEMA: dict[str, Any] = {
     "required": ["kind", "currency", "evaluation_years", "annual_net_flows", "facts"],
     "properties": {
         "kind": {"const": "declared"},
-        "currency": {"type": "string", "enum": ["CNY", "USD"]},
+        "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"]},
         "evaluation_years": {"type": "integer", "minimum": 1},
         "annual_net_flows": {"type": "null"},
         "facts": {"type": "object"},
@@ -1841,7 +1843,7 @@ _COMPARISON_DECLARED_DIFFERENCE_BASELINE_SCHEMA: dict[str, Any] = {
     "required": ["kind", "currency", "evaluation_years", "annual_net_flows", "facts"],
     "properties": {
         "kind": {"const": "declared"},
-        "currency": {"type": "string", "enum": ["CNY", "USD"]},
+        "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"]},
         "evaluation_years": {"type": "integer", "minimum": 1},
         "annual_net_flows": {
             "type": "array",
@@ -1986,7 +1988,7 @@ _FINANCE_PROFILE_SCHEMA: dict[str, Any] = {
             "properties": {
                 "id": {"type": "string", "minLength": 1},
                 "region": {"type": "string", "minLength": 1},
-                "currency": {"type": "string", "enum": ["CNY", "USD"]},
+                "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"]},
                 "base_year": {"type": "integer", "minimum": 1900, "maximum": 2999},
                 "price_basis": {"type": "string", "enum": ["tax_inclusive", "tax_exclusive"]},
             },
@@ -2571,7 +2573,9 @@ _TOOLS: tuple[_ToolSpec, ...] = (
             ],
             "properties": {
                 "name": {"type": "string", "minLength": 1, "maxLength": 200},
-                "currency": {"type": "string", "enum": ["CNY", "USD"], "default": "CNY"},
+                "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"], "default": "CNY"},
+                "region": {"type": "string", "maxLength": 64},
+                "finance_template_id": {"type": "string", "maxLength": 100},
                 "baseline_resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
                 "baseline_start_year": {"type": "integer", "minimum": 1, "maximum": 9999},
                 "baseline_operation_years": {"type": "integer", "minimum": 1},

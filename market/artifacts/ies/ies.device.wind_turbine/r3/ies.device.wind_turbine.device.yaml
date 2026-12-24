@@ -87,6 +87,8 @@ equations:
   variables: {}
   relations: [{id: wind_generation, expression: 'electric_out[t] = rated_capacity_kw * availability_factor * wind_capacity_factor[t]'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: equipment
       tax_category: equip_10y

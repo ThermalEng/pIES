@@ -229,6 +229,20 @@ def straight_line_period_amount(
     return Decimal("0")
 
 
+def schedule_period_amount(
+    *,
+    depreciable_base: Decimal,
+    rates: Sequence[Decimal],
+    period_index: int,
+    first_period: int,
+) -> Decimal:
+    """法定比例表/加速折旧：第 ``k = period_index - first_period`` 年计提 ``base × rates[k]``。"""
+    offset = period_index - first_period
+    if 0 <= offset < len(rates):
+        return depreciable_base * rates[offset]
+    return Decimal("0")
+
+
 EVALUATION_SCHEMA: Final[str] = "ies.project-evaluation"
 EVALUATION_VERSION: Final[str] = "1.0.0"
 

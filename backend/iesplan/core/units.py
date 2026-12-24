@@ -82,7 +82,7 @@ MULTIPLIERS: Final[dict[str, float]] = {"百": 1e2, "千": 1e3, "万": 1e4, "亿
 AFFINE_UNITS: Final[frozenset[str]] = public_format.PUBLIC_AFFINE_UNITS
 
 #: 汇率为非固定换算、禁止自动折算的币种(01 §9.4;to_si/from_si/convert 抛 UnitError)
-NON_CONVERTIBLE_CURRENCIES: Final[frozenset[str]] = frozenset({"USD"})
+NON_CONVERTIBLE_CURRENCIES: Final[frozenset[str]] = frozenset({"USD", "EUR", "JPY", "GBP"})
 
 #: 各类别对应的 SI 基准单位符号(Quantity.si_unit 展示用)
 SI_BASE_SYMBOL: Final[dict[str, str]] = {
@@ -210,9 +210,12 @@ UNITS: dict[str, UnitSpec] = {
     "K": _spec("K", "ies.unit.k", CATEGORY_TEMPERATURE, "开尔文", "K", 1.0),
     "C": _spec("C", "ies.unit.c", CATEGORY_TEMPERATURE, "摄氏度", "°C", 1.0, KELVIN_OFFSET_C),
     "F": _spec("F", "ies.unit.f", CATEGORY_TEMPERATURE, "华氏度", "°F", 5.0 / 9.0, 459.67 * 5.0 / 9.0),
-    # 金额(基准 CNY):04 §8.1 示例(汇率非固定换算,USD 不自动换算)
+    # 金额(基准 CNY):04 §8.1 示例(汇率非固定换算,外币不自动换算)
     "CNY": _spec("CNY", "ies.unit.cny", CATEGORY_CURRENCY, "元", "CNY", 1.0, precision=2),
     "USD": _spec("USD", "ies.unit.usd", CATEGORY_CURRENCY, "美元", "USD", 1.0),
+    "EUR": _spec("EUR", "ies.unit.eur", CATEGORY_CURRENCY, "欧元", "EUR", 1.0),
+    "JPY": _spec("JPY", "ies.unit.jpy", CATEGORY_CURRENCY, "日元", "JPY", 1.0, precision=0),
+    "GBP": _spec("GBP", "ies.unit.gbp", CATEGORY_CURRENCY, "英镑", "GBP", 1.0),
     # 时长(基准 s):04 §8.1 示例
     "s": _spec("s", "ies.unit.s", CATEGORY_DURATION, "秒", "s", 1.0),
     "min": _spec("min", "ies.unit.min", CATEGORY_DURATION, "分", "min", 60.0),

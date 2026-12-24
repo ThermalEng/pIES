@@ -69,6 +69,8 @@ equations:
   variables: {}
   relations: [{id: loss, expression: 'heat_out[t] = heat_in[t] * (1 - loss_rate)'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: civil_works
       tax_category: civil_20y

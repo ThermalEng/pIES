@@ -154,6 +154,9 @@ const PUBLIC_UNIT_VOCABULARY: readonly (readonly [string, string | null, readonl
   // Currency (distinct currencies are not linearly convertible)
   ['CNY', 'currency:CNY', ['元', '人民币']],
   ['USD', 'currency:USD', ['美元']],
+  ['EUR', 'currency:EUR', ['欧元']],
+  ['JPY', 'currency:JPY', ['日元']],
+  ['GBP', 'currency:GBP', ['英镑']],
   // Duration -> time
   ['s', 'time', ['s', 'sec', '秒']],
   ['min', 'time', ['分钟', 'minute', '分']],

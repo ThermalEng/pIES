@@ -17,6 +17,7 @@ import { useParams } from 'react-router-dom'
 
 import {
   applyCategoryMappingsToEconomics,
+  applyFinanceTemplate,
   deleteFinanceOverrides,
   findInvalidDeviceTaxCategories,
   getEffectiveFinance,
@@ -24,6 +25,7 @@ import {
   getProjectFinanceProfile,
   invalidTaxReasonText,
   listFinanceProfiles,
+  listFinanceTemplates,
   mapProfileRowsToOptions,
   parseYamlOrJsonObject,
   registerFinanceProfile,
@@ -31,8 +33,13 @@ import {
   serializeFinanceYaml,
   setProjectFinanceProfile,
 } from '../features/finance'
-import type { FinanceProfileOption, InvalidTaxCategoryIssue } from '../features/finance'
+import type {
+  FinanceProfileOption,
+  InvalidTaxCategoryIssue,
+  RegionFinanceTemplateDto,
+} from '../features/finance'
 import { getModel, upsertDevice } from '../features/modeling'
+import { getProject } from '../features/projects'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
 import { translateError, useI18n } from '../i18n'
@@ -80,6 +87,13 @@ export default function FinancePage(props: FinancePageProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [options, setOptions] = useState<FinanceProfileOption[]>([])
+  const [templates, setTemplates] = useState<RegionFinanceTemplateDto[]>([])
+  const [templatesError, setTemplatesError] = useState<string | null>(null)
+  const [templatesReload, setTemplatesReload] = useState(0)
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
+  const [applyingTemplate, setApplyingTemplate] = useState(false)
+  const [projectCurrency, setProjectCurrency] = useState<string | null>(null)
+  const [projectCurrencyError, setProjectCurrencyError] = useState<string | null>(null)
   const [boundId, setBoundId] = useState<string | null>(null)
   const [boundRegion, setBoundRegion] = useState('')
   const [boundProfile, setBoundProfile] = useState<Record<string, unknown> | null>(null)
@@ -188,10 +202,32 @@ export default function FinancePage(props: FinancePageProps) {
     void (async () => {
       setLoading(true)
       setError(null)
+      setTemplatesError(null)
+      setProjectCurrencyError(null)
       try {
-        const listed = await listFinanceProfiles()
+        const [listed, tplResult, projResult] = await Promise.all([
+          listFinanceProfiles(),
+          listFinanceTemplates()
+            .then((value) => ({ ok: true as const, value }))
+            .catch((err) => ({ ok: false as const, err })),
+          getProject(projectIdNum)
+            .then((value) => ({ ok: true as const, value }))
+            .catch((err) => ({ ok: false as const, err })),
+        ])
         if (cancelled) return
         setOptions(mapProfileRowsToOptions(listed.items))
+        if (tplResult.ok) {
+          setTemplates(tplResult.value.templates)
+        } else {
+          setTemplates([])
+          setTemplatesError(translateError(tplResult.err as ApiError))
+        }
+        if (projResult.ok) {
+          setProjectCurrency(projResult.value.currency)
+        } else {
+          setProjectCurrency(null)
+          setProjectCurrencyError(translateError(projResult.err as ApiError))
+        }
         try {
           const bound = await getProjectFinanceProfile(projectIdNum)
           if (cancelled) return
@@ -227,11 +263,79 @@ export default function FinancePage(props: FinancePageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pid])
 
+  useEffect(() => {
+    if (templatesReload === 0) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const tplRes = await listFinanceTemplates()
+        if (cancelled) return
+        setTemplates(tplRes.templates)
+        setTemplatesError(null)
+      } catch (err) {
+        if (cancelled) return
+        setTemplatesError(translateError(err as ApiError))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [templatesReload])
+
   if (pid === undefined) return null
   const projectIdNum: number = pid
   // Any operation which re-reads the same Overrides document must lock both
   // JSON and structured inputs until the entire save/delete/bind + GET settles.
-  const overridesLocked = savingOverrides || binding || loading || applyingIssueKey !== null
+  const overridesLocked = savingOverrides || binding || applyingTemplate || loading || applyingIssueKey !== null
+  const currencyReady = projectCurrency !== null
+  const compatibleOptions = currencyReady
+    ? options.filter((opt) => !opt.currency || opt.currency === projectCurrency)
+    : []
+  const hiddenCrossCurrencyCount = currencyReady ? options.length - compatibleOptions.length : 0
+
+  async function applyTemplateSelected(): Promise<void> {
+    if (overridesLocked || !selectedTemplateId) return
+    setApplyingTemplate(true)
+    setFieldError(null)
+    setFieldDetail(null)
+    setNotice(null)
+    try {
+      const prevBasis =
+        typeof (boundProfile?.profile as Record<string, unknown> | undefined)?.price_basis === 'string'
+          ? String((boundProfile?.profile as Record<string, unknown>).price_basis)
+          : null
+      const res = await applyFinanceTemplate(projectIdNum, selectedTemplateId)
+      const doc = res.finance_profile as Record<string, unknown>
+      const profile = doc.profile as Record<string, unknown> | undefined
+      const nextBasis = typeof profile?.price_basis === 'string' ? String(profile.price_basis) : null
+      const nextId = typeof profile?.id === 'string' ? String(profile.id) : ''
+      setBoundId(nextId || null)
+      setBoundRegion(typeof profile?.region === 'string' ? String(profile.region) : '')
+      setBoundProfile(doc)
+      setSelectedId(nextId)
+      const listed = await listFinanceProfiles()
+      setOptions(mapProfileRowsToOptions(listed.items))
+      await refreshOverlays(projectIdNum)
+      if (prevBasis && nextBasis && prevBasis !== nextBasis) {
+        setPriceBasisChanged({ from: prevBasis, to: nextBasis })
+      } else {
+        setPriceBasisChanged(null)
+      }
+      setPendingPicks({})
+      setPlanningHint(true)
+      setNotice({
+        kind: 'success',
+        text: zh
+          ? `已按项目结算币种（${projectCurrency ?? ''}）实例化并绑定模板 ${selectedTemplateId}。`
+          : `Instantiated and bound template ${selectedTemplateId} for project currency ${projectCurrency ?? ''}.`,
+      })
+    } catch (err) {
+      setFieldError(translateError(err as ApiError))
+      setFieldDetail(diagnosticDetail(err))
+    } finally {
+      setApplyingTemplate(false)
+    }
+  }
 
   /** 引用/切换财税预设: 成功提示规划失效(不重建), 失败保留选择。 */
   async function bindSelected(): Promise<void> {
@@ -549,6 +653,11 @@ export default function FinancePage(props: FinancePageProps) {
           <dt>{pt('ies.finance.profile_current')}</dt>
           <dd className="ies-mono">{boundId ? `${boundId}${boundRegion ? ` (${boundRegion})` : ''}` : pt('ies.finance.profile_unbound')}</dd>
         </dl>
+        {projectCurrencyError ? (
+          <Alert variant="error" title={zh ? '项目结算币种读取失败，已暂停自定义预设绑定' : 'Failed to load project currency; custom profile binding is disabled'}>
+            {projectCurrencyError}
+          </Alert>
+        ) : null}
         <div className="ies-flex" style={{ marginTop: 'var(--ies-space-3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <FormField
             label={pt('ies.finance.profile_select')}
@@ -557,23 +666,71 @@ export default function FinancePage(props: FinancePageProps) {
           >
             <Select
               id="finance-profile-select"
-              disabled={overridesLocked}
+              disabled={overridesLocked || !currencyReady}
               value={selectedId}
               onChange={(e) => setSelectedId(e.target.value)}
               style={{ minWidth: 280 }}
             >
               <option value="">{pt('ies.finance.profile_choose')}</option>
-              {options.map((opt) => (
+              {compatibleOptions.map((opt) => (
                 <option key={opt.profileId} value={opt.profileId}>
-                  {opt.profileId}{opt.region ? ` (${opt.region})` : ''}
+                  {opt.profileId}{opt.region ? ` (${opt.region})` : ''}{opt.currency ? ` · ${opt.currency}` : ''}
                 </option>
               ))}
             </Select>
           </FormField>
-          <Button variant="secondary" onClick={() => void bindSelected()} loading={binding} disabled={overridesLocked || !selectedId}>
+          <Button variant="secondary" onClick={() => void bindSelected()} loading={binding} disabled={overridesLocked || !currencyReady || !selectedId}>
             {pt('ies.finance.profile_bind')}
           </Button>
         </div>
+        {hiddenCrossCurrencyCount > 0 ? (
+          <p className="ies-text-secondary" style={{ marginTop: '6px', fontSize: 'var(--ies-fs-xs)' }}>
+            {zh
+              ? `已隐藏 ${hiddenCrossCurrencyCount} 个与当前项目结算币种（${projectCurrency}）不同的自定义预设；如需复用地区税制请选用下方内置币种无关模板。`
+              : `Hidden ${hiddenCrossCurrencyCount} custom profile(s) with a different currency than ${projectCurrency}. Use a currency-agnostic built-in template below to reuse regional tax rules.`}
+          </p>
+        ) : null}
+        {templatesError ? (
+          <Alert variant="warning" title={zh ? '内置地区财税模板加载失败' : 'Failed to load built-in regional templates'}>
+            <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span>{templatesError}</span>
+              <Button size="sm" variant="secondary" onClick={() => setTemplatesReload((n) => n + 1)}>
+                {t('ies.common.retry')}
+              </Button>
+            </div>
+          </Alert>
+        ) : null}
+        {templates.length > 0 ? (
+          <div className="ies-flex" style={{ marginTop: 'var(--ies-space-3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <FormField
+              label={zh ? '或选用内置地区财税模板（按项目币种实例化）' : 'Or apply a built-in regional template'}
+              htmlFor="finance-template-select"
+            >
+              <Select
+                id="finance-template-select"
+                disabled={overridesLocked}
+                value={selectedTemplateId}
+                onChange={(e) => setSelectedTemplateId(e.target.value)}
+                style={{ minWidth: 280 }}
+              >
+                <option value="">{zh ? '选择内置地区财税模板…' : 'Choose regional template…'}</option>
+                {templates.map((tpl) => (
+                  <option key={tpl.template_id} value={tpl.template_id}>
+                    {zh ? `${tpl.name_zh}（${tpl.summary_zh}）` : `${tpl.name_en} (${tpl.summary_en})`}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <Button
+              variant="secondary"
+              onClick={() => void applyTemplateSelected()}
+              loading={applyingTemplate}
+              disabled={overridesLocked || !selectedTemplateId}
+            >
+              {zh ? '实例化并应用' : 'Apply template'}
+            </Button>
+          </div>
+        ) : null}
         {boundProfile ? (() => {
           const cats = (boundProfile.tax_categories ?? {}) as Record<string, Record<string, unknown>>
           const pools = Object.keys((boundProfile.credit_pools ?? {}) as Record<string, unknown>)

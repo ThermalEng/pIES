@@ -33,12 +33,15 @@ from iesplan.application.configuration.revisions import (
     save_finance_overrides_empty,
     save_planning_config,
     set_project_finance_profile,
+    apply_region_template_in_transaction,
+    apply_region_template_to_project,
 )
 from iesplan.application.configuration.calc_config import (
     get_calculation_config_case,
     save_calculation_config_case,
 )
 from iesplan.application.configuration.revision_cases import (
+    apply_finance_template_case,
     delete_finance_overrides_case,
     get_effective_finance_case,
     get_finance_overrides_case,
@@ -46,6 +49,7 @@ from iesplan.application.configuration.revision_cases import (
     get_planning_config_case,
     get_project_profile_case,
     list_finance_profiles_case,
+    list_finance_templates_case,
     register_finance_profile_case,
     save_finance_overrides_case,
     save_planning_config_case,
@@ -75,6 +79,10 @@ __all__ = [
     "get_project_profile_case",
     "list_finance_profiles",
     "list_finance_profiles_case",
+    "list_finance_templates_case",
+    "apply_finance_template_case",
+    "apply_region_template_in_transaction",
+    "apply_region_template_to_project",
     "profile_row_dict",
     "publish_accepted_finance_state",
     "register_finance_profile",

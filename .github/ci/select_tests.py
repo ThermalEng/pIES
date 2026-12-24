@@ -176,9 +176,9 @@ FRONTEND_GROUPS = {
     "config": ("config_validation_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs", "parameter_bindings.test.mjs"),
     "datasets": ("dataset-version-mapping.test.mjs", "upload_head_scan.test.mjs"),
     "devices": ("modeling_mappers.test.mjs", "e5a_ecosystem_mappers.test.mjs"),
-    "modeling": ("modeling_mappers.test.mjs", "modeling_draft_mapper.test.mjs"),
+    "modeling": ("modeling_mappers.test.mjs", "modeling_draft_mapper.test.mjs", "quote_localization.test.mjs"),
     "assembly": ("project_draft_commands.test.mjs",),
-    "finance": ("export_no_implicit_assessment.test.mjs", "financial_relations.test.mjs", "tax_routing.test.mjs"),
+    "finance": ("export_no_implicit_assessment.test.mjs", "financial_relations.test.mjs", "tax_routing.test.mjs", "quote_localization.test.mjs"),
     "planning": ("config_validation_mappers.test.mjs",),
     "computation": ("config_validation_mappers.test.mjs",),
     "results": ("result_view_no_synthetic_diagnostics.test.mjs",
@@ -204,7 +204,7 @@ PAGE_LOGIC = {
     "DataPage.tsx": ("dataset-version-mapping.test.mjs", "upload_head_scan.test.mjs"),
     "FinancePage.tsx": ("tax_routing.test.mjs",),
     "HelpPage.tsx": ("help_markdown.test.mjs",),
-    "ModelPage.tsx": ("modeling_mappers.test.mjs",),
+    "ModelPage.tsx": ("modeling_mappers.test.mjs", "quote_localization.test.mjs"),
     "ResultsPage.tsx": ("result_view_no_synthetic_diagnostics.test.mjs", "f4_results_evaluators.test.mjs"),
     "TasksPage.tsx": ("tasks_mappers.test.mjs", "task_selection.test.mjs"),
     "VersionsPage.tsx": ("project_versions_mapper.test.mjs",),
@@ -925,7 +925,7 @@ def self_test() -> None:
     check("frontend/src/features/config/parameterBindings.ts", "parameter_bindings.test.mjs", "evaluator-bindings.spec.ts")
     check("frontend/src/features/datasets/generatorDag.ts", "generator_dag.test.mjs", "parameter_bindings.test.mjs")
     check("frontend/src/shared/localizedText.ts", "f4_results_evaluators.test.mjs", "e5a-open-ecosystem.spec.ts")
-    check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts", "economic-bindings-issue03.spec.ts")
+    check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts", "economic-bindings-issue03.spec.ts", "quote_localization.test.mjs")
     check("frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
           "v180_device_economics_and_yaml.test.mjs", "tax_routing.test.mjs", "economic-bindings-issue03.spec.ts")
     check("frontend/src/features/finance/taxRouting.ts", "tax_routing.test.mjs")

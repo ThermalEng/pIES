@@ -197,3 +197,33 @@ def get_finance_profile_case(
         "finance_profile": profile.to_dict(),
         "row": revisions.profile_row_dict(row),
     }
+
+
+def list_finance_templates_case(
+    db: Session, user: UserRecord, *, region: str | None = None
+) -> dict[str, Any]:
+    """列出内置地区目录及币种无关财税模板摘要（静态资源，不写数据库）。"""
+    _ = db
+    _ = user
+    from iesplan.finance.region_templates import list_region_catalog, list_region_templates
+
+    regions = list_region_catalog()
+    templates = list_region_templates(region=region)
+    return {"regions": regions, "templates": templates}
+
+
+def apply_finance_template_case(
+    db: Session, user: UserRecord, project_id: int, template_id: str
+) -> dict[str, Any]:
+    """按项目结算币种实例化内置地区财税模板并绑定至项目。"""
+    ensure_access(db, user, project_id, "edit")
+    row, profile, overrides_rev, eff_row, effective = revisions.apply_region_template_to_project(
+        db, project_id, template_id, user.id
+    )
+    return {
+        "finance_profile": profile.to_dict(),
+        "row": revisions.profile_row_dict(row),
+        "overrides_revision": overrides_rev,
+        "effective_finance_config": effective.to_dict(),
+        "revision": eff_row.revision,
+    }

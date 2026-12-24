@@ -43,6 +43,8 @@ export function projectFromDto(p: ProjectDto, myRole: unknown): Project {
     status: p.status,
     owner_id: p.owner_id,
     currency: p.currency,
+    region: p.region ?? null,
+    exchange_rates: p.exchange_rates ?? {},
     project_baseline: p.project_baseline,
     schema_version: p.schema_version,
     current_draft_id: p.current_draft_id,
@@ -154,6 +156,8 @@ export function createRequestFromInput(input: ProjectCreateInput): ProjectCreate
     baseline_start_year: input.baseline_start_year,
     baseline_operation_years: input.baseline_operation_years,
     baseline_scenario_mode: input.baseline_scenario_mode,
+    ...(input.region ? { region: input.region } : {}),
+    ...(input.finance_template_id ? { finance_template_id: input.finance_template_id } : {}),
   }
 }
 
