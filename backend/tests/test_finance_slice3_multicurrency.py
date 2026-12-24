@@ -1,8 +1,7 @@
 """Slice 3 无汇率多国财税框架、多币种扩展、多地区设备预设、无池销售税与加速折旧测试。
 
 覆盖契约：
-1. 版本化迁移 ``v2_0_0_multicurrency_and_region``（仅新增 ``region`` 列、无 ``exchange_rates``、
-   幂等性、在途任务阻断）；
+1. 发布段迁移见 ``test_release_migrations_pg.py``；
 2. 3+1 个内置币种无关地区财税模板（5 币种、独立唯一 profile.id、US MACRS 5/7y + 无池销售税，
    移除旧 3 国模板）；
 3. 自定义 FinanceProfile 绑定币种门禁（跨地区允许、跨币种拒绝）与模板绑定 API；
@@ -42,7 +41,7 @@ from auth_helpers import login_headers, make_user  # noqa: E402
 from device_testkit import make_draft_device, seed_official_devices  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from market.official_shared.ies_official_compute import schedule_period_amount  # noqa: E402
-from sqlalchemy import create_engine, inspect, text  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
@@ -102,13 +101,6 @@ from iesplan.finance import (  # noqa: E402
 )
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
-from iesplan.migrations.runner import applied_versions, apply_migrations  # noqa: E402
-from iesplan.migrations.v2_0_0_multicurrency_and_region import (  # noqa: E402
-    MIGRATION_VERSION as V200_MIGRATION_VERSION,
-)
-from iesplan.migrations.v2_0_0_multicurrency_and_region import (  # noqa: E402
-    upgrade_multicurrency_and_region,
-)
 from iesplan.modeling import build_math_contribution  # noqa: E402
 from iesplan.package import ImportValidationError  # noqa: E402
 from iesplan.storage import get_object  # noqa: E402
@@ -174,83 +166,6 @@ def _price_csv(unit: str, values: list[str], *, resolution: str = "1h") -> bytes
     ]
     lines.extend(f"{i},{v}" for i, v in enumerate(values))
     return ("\n".join(lines) + "\n").encode("utf-8")
-
-
-# ---------------------------------------------------------------------------
-# 1. Versioned Migration v2_0_0_multicurrency_and_region
-# ---------------------------------------------------------------------------
-
-
-def test_v200_migration_adds_columns_defaults_and_idempotent() -> None:
-    eng = create_engine("sqlite+pysqlite://")
-    with eng.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE TABLE projects ("
-                "id INTEGER PRIMARY KEY, name TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'CNY')"
-            )
-        )
-        conn.execute(
-            text(
-                "CREATE TABLE project_versions ("
-                "id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, currency TEXT)"
-            )
-        )
-        conn.execute(
-            text(
-                "CREATE TABLE tasks ("
-                "id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, "
-                "type TEXT NOT NULL, status TEXT NOT NULL)"
-            )
-        )
-        conn.execute(text("INSERT INTO projects (id, name, currency) VALUES (1, 'Legacy', 'CNY')"))
-        conn.execute(
-            text("INSERT INTO project_versions (id, project_id, currency) VALUES (10, 1, 'CNY')")
-        )
-
-        changed_first = upgrade_multicurrency_and_region(conn)
-        assert changed_first == 2
-
-        proj_cols = {c["name"] for c in inspect(conn).get_columns("projects")}
-        ver_cols = {c["name"] for c in inspect(conn).get_columns("project_versions")}
-        assert "region" in proj_cols and "exchange_rates" not in proj_cols
-        assert "region" in ver_cols and "exchange_rates" not in ver_cols
-
-        row = conn.execute(text("SELECT region FROM projects WHERE id = 1")).one()
-        assert row[0] is None
-        vrow = conn.execute(text("SELECT region FROM project_versions WHERE id = 10")).one()
-        assert vrow[0] is None
-
-        # Idempotent second execution
-        assert upgrade_multicurrency_and_region(conn) == 0
-
-        # Runner registers migration version
-        applied = apply_migrations(
-            conn,
-            migrations=((V200_MIGRATION_VERSION, upgrade_multicurrency_and_region),),
-        )
-        assert applied == [V200_MIGRATION_VERSION]
-        assert V200_MIGRATION_VERSION in applied_versions(conn)
-    eng.dispose()
-
-
-def test_v200_migration_blocks_when_inflight_task_exists() -> None:
-    eng = create_engine("sqlite+pysqlite://")
-    with eng.begin() as conn:
-        conn.execute(text("CREATE TABLE projects (id INTEGER PRIMARY KEY, currency TEXT NOT NULL)"))
-        conn.execute(
-            text(
-                "CREATE TABLE tasks ("
-                "id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, "
-                "type TEXT NOT NULL, status TEXT NOT NULL)"
-            )
-        )
-        conn.execute(
-            text("INSERT INTO tasks (id, project_id, type, status) VALUES (1, 1, 'optimize', 'running')")
-        )
-        with pytest.raises(RuntimeError):
-            upgrade_multicurrency_and_region(conn)
-    eng.dispose()
 
 
 # ---------------------------------------------------------------------------

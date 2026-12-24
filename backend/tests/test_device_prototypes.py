@@ -26,7 +26,7 @@ from device_testkit import (  # noqa: E402
     seed_official_devices,
 )
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine, inspect, text  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
@@ -39,7 +39,6 @@ from test_config_revisions import PROFILE_PAYLOAD  # noqa: E402
 
 from iesplan import dataset as dataset_domain  # noqa: E402
 from iesplan import ecosystem as ecosystem_domain  # noqa: E402
-from iesplan import project as project_domain  # noqa: E402
 from iesplan.api.deps import get_request_db  # noqa: E402
 from iesplan.application import configuration as config_cases  # noqa: E402
 from iesplan.application import ecosystem as ecosystem_app  # noqa: E402
@@ -68,20 +67,14 @@ from iesplan.devices import (  # noqa: E402
     to_assembly_node_dict,
 )
 from iesplan.ecosystem import EcosystemValidationError  # noqa: E402
-from iesplan.ecosystem.persistence import LocalArtifact, MemberArtifactInstall  # noqa: E402
+from iesplan.ecosystem.persistence import LocalArtifact  # noqa: E402
 from iesplan.finance import ConstructionPayment, EvaluationInput  # noqa: E402
 from iesplan.main import create_app  # noqa: E402
-from iesplan.migrations.runner import applied_versions, apply_migrations  # noqa: E402
-from iesplan.migrations.v1_9_0_device_prototypes import (  # noqa: E402
-    MIGRATION_VERSION as V190_MIGRATION_VERSION,
-)
 from iesplan.modeling import build_math_contribution  # noqa: E402
 from iesplan.package import ImportValidationError  # noqa: E402
 from iesplan.project import InvalidRequestError  # noqa: E402
-from iesplan.project.persistence import Draft, ProjectVersion  # noqa: E402
-from iesplan.results.persistence import EvidencePackage, ResultIndex  # noqa: E402
-from iesplan.storage import get_object, get_object_content, put_object  # noqa: E402
-from iesplan.tasks.persistence import CalcSnapshot, Task  # noqa: E402
+from iesplan.storage import get_object, get_object_content  # noqa: E402
+from iesplan.tasks.persistence import Task  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -1135,8 +1128,8 @@ def test_library_preferences_and_multifilter_catalog(
     assert empty == []
 
 
-def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
-    client: TestClient, db: Session, tmp_path: Path
+def test_zero_device_lock_package_roundtrip(
+    client: TestClient, db: Session
 ) -> None:
     """A package with inline device nodes imports independently of the source library."""
     author = make_user(db, "v190_pkg_author", role="admin")
@@ -1207,225 +1200,6 @@ def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
     assert len(imp_devices) == 1
     assert imp_devices[0]["name"] == "feeder1"
     assert imp_devices[0]["predefined_interfaces"]["ambient_signal"]["dataset_version_id"] >= 1
-
-    # Isolated DB migration verification: 2x idempotent + immutable historical rows untouched
-    mig_eng = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False})
-    try:
-        Base.metadata.create_all(mig_eng)
-        (tmp_path / "objects").mkdir(parents=True, exist_ok=True)
-        hist_content = {
-            "model": {
-                "devices": [{"name": "old", "device_type": "ies.device.pv"}],
-                "connections": [],
-            }
-        }
-        legacy_draft = dict(hist_content)
-        with Session(bind=mig_eng, autoflush=False, expire_on_commit=False) as seed_sess:
-            mig_user = make_user(seed_sess, "mig_u", role="admin")
-            mig_uid = mig_user.id
-            mig_proj = project_domain.create_project(
-                seed_sess,
-                name="hist_p",
-                owner_id=mig_uid,
-                created_by=mig_uid,
-                baseline_start_year=2026, baseline_operation_years=1,
-            )
-            old_obj = put_object(
-                seed_sess, json.dumps(legacy_draft).encode("utf-8"), "application/json", "draft"
-            )
-            hist_obj = put_object(
-                seed_sess, json.dumps(hist_content).encode("utf-8"), "application/json", "version"
-            )
-            evid_obj = put_object(seed_sess, b'{"sealed": true}', "application/json", "evidence")
-            seed_sess.flush()
-            old_oid = old_obj.id
-            hist_oid = hist_obj.id
-            evid_oid = evid_obj.id
-
-            seed_sess.add(
-                Draft(
-                    project_id=mig_proj.id,
-                    revision=1,
-                    content_object_id=old_oid,
-                    is_current=True,
-                    updated_by=mig_uid,
-                )
-            )
-            mig_ver = ProjectVersion(
-                project_id=mig_proj.id,
-                version_no=1,
-                name="v1",
-                created_by=mig_uid,
-                reason="manual",
-                baseline_resolution="1h",
-                baseline_start_year=2026, baseline_operation_years=1,
-                baseline_scenario_mode="single",
-                currency="CNY",
-                schema_version=1,
-                content_object_id=hist_oid,
-            )
-            seed_sess.add(mig_ver)
-            seed_sess.flush()
-            mig_ver_id = mig_ver.id
-
-            mig_snap = CalcSnapshot(
-                project_version_id=mig_ver_id,
-                dataset_version_ids=[],
-                calc_config_snapshot={},
-                schema_version="3.0.0",
-                result_adapter="ies.result_adapter.default@1.0.0",
-                executor="ies.executor.local@1.0.0",
-                extension_versions={},
-                random_seed=1,
-                canonical_assembly_text="{}",
-                assembly_receipt={},
-                device_models={},
-                evaluation={},
-                created_by=mig_uid,
-            )
-            seed_sess.add(mig_snap)
-            seed_sess.flush()
-            mig_snap_id = mig_snap.id
-
-            mig_task = Task(
-                project_id=mig_proj.id,
-                type="calc",
-                status="completed",
-                calc_snapshot_id=mig_snap_id,
-                idempotency_key="k1",
-                requested_by=mig_uid,
-            )
-            seed_sess.add(mig_task)
-            seed_sess.flush()
-
-            mig_evid = EvidencePackage(
-                task_id=mig_task.id,
-                calc_snapshot_id=mig_snap_id,
-                object_id=evid_oid,
-                status="complete",
-                created_by=mig_uid,
-            )
-            seed_sess.add(mig_evid)
-            seed_sess.flush()
-            mig_evid_id = mig_evid.id
-
-            seed_sess.add(
-                ResultIndex(
-                    project_id=mig_proj.id,
-                    project_version_id=mig_ver_id,
-                    evidence_package_id=mig_evid_id,
-                    is_latest=True,
-                )
-            )
-            leg_art = LocalArtifact(
-                kind="device_model",
-                stable_id="ies.device.legacy",
-                version="1",
-                source_origin="local_upload",
-                approval_status="approved",
-                install_status="ready",
-                uploaded_by=mig_uid,
-                object_id="legacy_obj",
-                metadata_json={},
-            )
-            spec_art = LocalArtifact(
-                kind="device_model",
-                stable_id="ies.device.spec_mig",
-                version="1",
-                source_origin="local_upload",
-                approval_status="approved",
-                install_status="ready",
-                uploaded_by=mig_uid,
-                object_id="spec_obj",
-                metadata_json={
-                    "category": "boundary",
-                    "tier": "specialized",
-                    "device_summary": {},
-                },
-            )
-            seed_sess.add_all([leg_art, spec_art])
-            seed_sess.flush()
-            leg_art_id = leg_art.id
-            spec_art_id = spec_art.id
-            seed_sess.add(
-                MemberArtifactInstall(
-                    user_id=mig_uid,
-                    artifact_id=spec_art_id,
-                    kind="device_model",
-                    stable_id="ies.device.spec_mig",
-                    version="1",
-                    enabled=True,
-                    in_palette=True,
-                    pinned=False,
-                )
-            )
-            seed_sess.commit()
-
-        with mig_eng.begin() as conn:
-            # Simulate 1.8.0 schema before v1_9_0_device_prototypes
-            conn.execute(text("ALTER TABLE member_artifact_installs DROP COLUMN in_palette"))
-            conn.execute(text("ALTER TABLE member_artifact_installs DROP COLUMN pinned"))
-            conn.execute(text("CREATE TABLE project_models (id INTEGER PRIMARY KEY, project_id INTEGER)"))
-            conn.execute(text("CREATE TABLE model_templates (id INTEGER PRIMARY KEY, name TEXT)"))
-
-
-
-            if "schema_migrations" in inspect(conn).get_table_names():
-                conn.execute(
-                    text("DELETE FROM schema_migrations WHERE version = :v"),
-                    {"v": V190_MIGRATION_VERSION},
-                )
-
-        first = apply_migrations(mig_eng)
-        assert V190_MIGRATION_VERSION in first
-        second = apply_migrations(mig_eng)
-        assert second == []
-
-        with mig_eng.connect() as conn:
-            assert V190_MIGRATION_VERSION in applied_versions(conn)
-            tables = set(inspect(conn).get_table_names())
-            assert "project_models" not in tables
-            assert "model_templates" not in tables
-            assert (
-                conn.execute(
-                    text("SELECT COUNT(*) FROM local_artifacts WHERE id = :lid"),
-                    {"lid": leg_art_id},
-                ).scalar_one()
-                == 0
-            )
-            in_palette = conn.execute(
-                text(
-                    "SELECT in_palette FROM member_artifact_installs WHERE artifact_id = :sid"
-                ),
-                {"sid": spec_art_id},
-            ).scalar_one()
-            assert bool(in_palette) is False
-            # Cleaned active draft created + historical frozen rows completely intact
-            current_rev = conn.execute(
-                text(
-                    "SELECT revision FROM drafts WHERE project_id = :pid AND is_current = 1"
-                ),
-                {"pid": mig_proj.id},
-            ).scalar_one()
-            assert current_rev == 2
-            ver_oid = conn.execute(
-                text("SELECT content_object_id FROM project_versions WHERE id = :vid"),
-                {"vid": mig_ver_id},
-            ).scalar_one()
-            snap_text = conn.execute(
-                text("SELECT canonical_assembly_text FROM calc_snapshots WHERE id = :sid"),
-                {"sid": mig_snap_id},
-            ).scalar_one()
-            ev_oid = conn.execute(
-                text("SELECT object_id FROM evidence_packages WHERE id = :eid"),
-                {"eid": mig_evid_id},
-            ).scalar_one()
-            assert ver_oid == hist_oid
-            assert snap_text == "{}"
-            assert ev_oid == evid_oid
-            assert conn.execute(text("SELECT COUNT(*) FROM result_index")).scalar_one() == 1
-    finally:
-        mig_eng.dispose()
 
 
 def test_tariff_preservation_units_headers_and_asset_origin(

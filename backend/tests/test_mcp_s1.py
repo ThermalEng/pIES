@@ -24,8 +24,6 @@ from iesplan.core.security import token_hash
 from iesplan.db import Base
 from iesplan.identity import MCP_TOKEN_PREFIX
 from iesplan.main import create_app
-from iesplan.migrations.runner import apply_migrations
-from iesplan.migrations.v1_5_0_mcp_tokens import MIGRATION_VERSION as MCP_MIGRATION_VERSION
 from iesplan.storage import find_refs_by_owner
 
 _BINDING_FIELDS = (
@@ -113,45 +111,7 @@ def _mcp_tool_call(
 
 
 # ---------------------------------------------------------------------------
-# 1. 版本化迁移（v1_5_0_mcp_tokens）幂等验证
-# ---------------------------------------------------------------------------
-
-
-def test_mcp_tokens_migration_idempotent() -> None:
-    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    try:
-        Base.metadata.create_all(eng)
-        # 模拟 1.4.0 存量库尚未建 mcp_tokens 表，再顺序运行全部版本化迁移
-        with eng.begin() as conn:
-            conn.execute(text("DROP TABLE mcp_tokens"))
-        applied_first = apply_migrations(eng)
-        assert MCP_MIGRATION_VERSION in applied_first
-        applied_second = apply_migrations(eng)
-        assert applied_second == []
-        with eng.connect() as conn:
-            cols = {
-                row[1]
-                for row in conn.execute(text("PRAGMA table_info(mcp_tokens)")).fetchall()
-            }
-        assert {
-            "id",
-            "user_id",
-            "name",
-            "token_prefix",
-            "token_hash",
-            "allow_task_submission",
-            "credential_version_at_issue",
-            "created_at",
-            "expires_at",
-            "revoked_at",
-            "revoked_by",
-        } <= cols
-    finally:
-        eng.dispose()
-
-
-# ---------------------------------------------------------------------------
-# 2. MCP 凭证生命周期、双向隔离、单条撤销、密码轮换与停用失效
+# 1. MCP 凭证生命周期、双向隔离、单条撤销、密码轮换与停用失效
 # ---------------------------------------------------------------------------
 
 

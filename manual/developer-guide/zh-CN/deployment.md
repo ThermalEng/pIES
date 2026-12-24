@@ -216,8 +216,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
 
 ### 数据库向前升级、防降级护栏与官方套件收敛
 
-- **数据库向前升级与防降级护栏**：
-  - 平台采用轻量自研版本化迁移运行器（`iesplan.migrations` + `schema_migrations` 表）并在单事务内按序幂等执行，只保留面向近期版本的向前升级脚本并按需退役过旧脚本，**不维护复杂的数据库反向 `downgrade` 逻辑**。
-  - 若旧版本代码误连已升级的高版本数据库（存在当前代码不识别的未来迁移记录），启动阶段直接抛出 `FutureMigrationError` 阻断带病运行，须先通过 `pies-ops rollback` 或 `restore` 回退到匹配快照；若既有旧库低于当前最低可直升基线，则抛出 `UnsupportedUpgradePathError` 提示先经中间过渡版本升级。
+- **数据库按公开版本段向前升级与防降级护栏**：
+  - 平台采用轻量自研版本段迁移运行器（`iesplan.migrations` + `schema_migrations` 表），以 `2.0.0` 为首个公开基线按公开版本先后顺序幂等链式执行（跨多版升级依次执行全部中间公开版本段，全新空库建表后直接登记当前基线水位），**不维护复杂的数据库反向 `downgrade` 逻辑**；支持 `python -m iesplan.migrations --precheck` 只读预检（护栏、在途任务排空与受影响草稿清单）、`--apply` 显式执行与 `--print-min-upgrade-from` 单源读取最低前置版本。
+  - 若旧版本代码误连已升级的高版本数据库（存在当前代码不识别的未来迁移记录），直接抛出 `FutureMigrationError` 阻断带病运行，须先通过 `pies-ops rollback` 或 `restore` 回退到匹配快照；若既有旧库低于当前最低可直升基线，则抛出 `UnsupportedUpgradePathError` 提示先经中间过渡版本升级。
 - **官方套件启动期增量收敛**：升级镜像重启时，`bootstrap_official_suite()` 自动比对 `/app/official-suite/manifest.json` 声明的版本/修订与 `compatibility.pies` 元数据——未变化时直接跳过逐项安装与构建；有新增、新版或同版本兼容声明刷新时仅增量更新未禁用的官方 `offline_import` 制品，**严格尊重管理员已手动停用/卸载的制品不强行复活，且保留每位成员既有启用/停用偏好**。
 - **升级与恢复演练**：恢复演练须通过正常公开读取链路（项目列表、任务结果与 `/api/admin/health`）验证代表性项目、任务快照与封存结果，不靠直接修补磁盘路径验证。

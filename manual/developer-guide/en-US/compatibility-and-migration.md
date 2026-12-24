@@ -38,19 +38,18 @@ Outside `contracts/schemas/`, standalone public file and archive contracts are l
 
 ## 3. Data Compatibility Tiers and Lifecycle Boundaries
 
-| Data Artifact | Minor Upgrade (`2.x → 2.y`) | Pilot Upgrade (`1.x → 2.0.0`) | Downgrade & Traceability Semantics |
-|---|---|---|---|
-| **PostgreSQL Database Schema** | Automatic forward-only idempotent versioned migrations | All `1.2.0`–`1.10.0` migrations retained; database schema upgrades directly | **No automatic down-migrations**; older code against a newer DB is hard-blocked by `FutureMigrationError` |
-| **Editable Project Drafts, Configs & Datasets** | Remain loadable and editable across minor releases | **`1.10.0`–`1.12.0` pilot baselines** are preserved smoothly; **earlier pilot DBs (`1.7.x`/`1.8.x`)** run `1.8.0`/`1.9.0` migrations that purge legacy finance/device catalog entries and reset active drafts matching legacy structures to a fresh initial revision—back up beforehand and rebuild affected drafts under the current contract | Snapshot via `pies-ops backup` before upgrades; roll back via `pies-ops rollback` (or `restore` paired with matched images) |
-| **Offline Project Packages (`*.zip`)** | Packages exported within the same major line import with deterministic validation and `dataset_id` remapping | Packages conforming to `format_version: "1.0.0"` and current contracts import directly | Missing required fields or contract violations fail explicitly at import boundaries without silently dropping data |
-| **Immutable Historical Snapshots & Evidence (`CalcSnapshot` / `Evidence` / Exports)** | Retained read-only forever; readable and exportable across minor versions | Preserved read-only verbatim regardless of legacy draft resets | **Never rewritten from current drafts**; re-solving with newer solvers or plugins is not promised to reproduce bit-identical floating-point values |
+| Data Artifact | Public Release Upgrades (`2.0.0 → later public releases`) | Downgrade & Traceability Semantics |
+|---|---|---|
+| **PostgreSQL Database Schema** | Forward-only idempotent migrations chained per public release segment (multi-hop upgrades run every intermediate release segment sequentially); fresh empty databases create current tables directly and stamp the active baseline watermark | **No automatic down-migrations**; older code against a newer DB is hard-blocked by `FutureMigrationError`; existing databases older than `MIN_UPGRADE_FROM` (currently `2.0.0`, with unpublished `1.x` scripts retired) fail fast with `UnsupportedUpgradePathError` |
+| **Editable Project Drafts, Configs & Datasets** | Remain loadable and editable across releases; when a public contract retires a feature, the release migration converts or flags affected drafts explicitly with a structured migration notice rather than keeping runtime compatibility shims | Snapshot via `pies-ops backup` before upgrades; roll back via `pies-ops rollback` (or `restore` paired with matched images) |
+| **Offline Project Packages (`*.zip`)** | Packages exported within the same major line import with deterministic validation and `dataset_id` remapping | Missing required fields or contract violations fail explicitly at import boundaries without silently dropping data |
+| **Immutable Historical Snapshots & Evidence (`CalcSnapshot` / `Evidence` / `ProjectVersion` / Exports)** | Retained read-only forever; migration scripts MUST NEVER mutate historical snapshots or evidence | **Never rewritten from current drafts**; re-solving with newer solvers or plugins is not promised to reproduce bit-identical floating-point values |
 
-### Forward Migration Retirement Window
+### Release-Segment Forward Migration Mechanism (Option A)
 
-- Database schema evolution proceeds strictly forward via `backend/iesplan/migrations/` and is observable read-only under the `migrations` block of `GET /api/admin/health`.
-- When a future major release retires obsolete transition scripts, retired IDs are recorded in `RETIRED_MIGRATION_VERSIONS` and required baseline checkpoints in `REQUIRED_PREREQUISITE_VERSIONS`:
-  - Fresh empty databases create tables from current models and stamp active migrations directly;
-  - Existing databases missing required prerequisites fail fast with `UnsupportedUpgradePathError`, directing operators to step through the documented bridge release first.
+- **Public `2.0.0` baseline & single-source prerequisite**: `2.0.0` is the first public baseline; unpublished `1.x` pilot migration scripts are retired (their IDs remain registered in `RETIRED_MIGRATION_VERSIONS`, and live `v2.0.0` databases satisfy the `2.0.0` prerequisite via their terminal sentinel row). `MIN_UPGRADE_FROM` and the ordered release chain live in one single source of truth under `iesplan.migrations`, driving Python guards and exposed via `python -m iesplan.migrations --print-min-upgrade-from` for build and upgrade workflows.
+- **Rolling unreleased accumulation & pre-release freeze**: During development, any PR changing database schema, constraints, or persisted JSON/YAML contracts appends an idempotent step to the version-agnostic rolling bucket (`next_release`) without coupling to an undecided next version number. Before tagging a public release, accumulated steps are reviewed, consolidated, frozen into an immutable release module, and the rolling bucket is reset empty (enforced by `python -m iesplan.migrations --verify-release-ready`).
+- **Multi-hop safety & preflight checks**: Release migration modules MUST use raw SQL and pure JSON manipulation—never importing evolving domain ORM models—so chaining multiple release segments stays deterministic. Operators and upgrade scripts can run `python -m iesplan.migrations --precheck` (read-only guard, in-flight task drain, and affected-draft notices) before mutating the database, and observe status read-only via the `migrations` block of `GET /api/admin/health`.
 
 ## 4. Upgrade and Rollback Operational Boundaries
 

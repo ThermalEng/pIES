@@ -55,12 +55,6 @@ from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
 from iesplan.config import settings
 from iesplan.db import Base
 from iesplan.main import _register_exception_handlers
-from iesplan.migrations import (
-    MIGRATION_VERSION,
-    UpgradeDrainError,
-    apply_migrations,
-    convert_calc_config_115_to_120,
-)
 from iesplan.results import persistence as results_store
 from iesplan.tasks import persistence as tasks_store
 from iesplan.tasks import queue
@@ -168,7 +162,8 @@ def test_config_api_validates_12_field_evaluators_and_slotted_options(tmp_path: 
             owner = db.execute(text("SELECT id FROM users WHERE username='cfguser'")).scalar_one()
             db.execute(
                 text(
-                    "INSERT INTO projects (name, currency, baseline_resolution, baseline_start_year, baseline_operation_years, "
+                    "INSERT INTO projects (name, currency, baseline_resolution, "
+                    "baseline_start_year, baseline_operation_years, "
                     "baseline_scenario_mode, owner_id, created_by) "
                     "VALUES ('p1', 'CNY', '1h', 2026, 1, 'single', :uid, :uid)"
                 ),
@@ -219,167 +214,6 @@ def test_config_api_validates_12_field_evaluators_and_slotted_options(tmp_path: 
             assert ok.status_code == 200, ok.text
             assert ok.json()["revision"] == 1
             assert ok.json()["calculation_config"] == _valid_12_config()
-    finally:
-        eng.dispose()
-
-
-# ---------------------------------------------------------------------------
-# 2. Intent-preserving 1.1.5 -> 1.2.0 migration & drain check
-# ---------------------------------------------------------------------------
-
-
-def test_convert_calc_config_115_to_120_preserves_intent() -> None:
-    """Intent-preserving conversion per calculation-config.md:78."""
-    base_115 = {
-        "schema": "ies.calculation-config",
-        "schema_version": "1.0.0",
-        "mode": "planning",
-        "generator": "ies.generator.highs_milp@1.1.0",
-        "solver": "ies.solver.highs@1.16.1",
-        "algorithm": None,
-        "evaluator": "ies.result-adapter.highs@1.0.0",
-        "precision": "medium",
-        "convergence": {"tolerance": 0.001, "max_iterations": 20},
-        "time_limit_seconds": 300,
-        "options": {"acceleration": {"mode": "off"}},
-        "seed": 42,
-        "outputs": ["solution", "metrics"],
-    }
-    c1 = convert_calc_config_115_to_120(base_115)
-    assert c1["evaluators"] == [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}]
-    assert c1["options"] == {"generator": {"acceleration": {"mode": "off"}}}
-    assert "convergence" not in c1 and "evaluator" not in c1
-
-    # Stepped default binding (evaluator: None) with "solution" output maps to finance evaluator.
-    c2 = convert_calc_config_115_to_120({**base_115, "evaluator": None})
-    assert c2["evaluators"] == [{"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}]
-
-    # Stepped evaluator: None without "solution" (metrics-only) preserves empty evaluators.
-    c3 = convert_calc_config_115_to_120({**base_115, "evaluator": None, "outputs": ["metrics"]})
-    assert c3["evaluators"] == []
-
-    # Unified algorithm evaluator: None preserves evaluators: [] and moves options into options.algorithm.
-    c4 = convert_calc_config_115_to_120(
-        {
-            **base_115,
-            "generator": None,
-            "solver": None,
-            "algorithm": "acme.algo@1.0.0",
-            "evaluator": None,
-            "options": {"steps": 10},
-        }
-    )
-    assert c4["evaluators"] == []
-    assert c4["options"] == {"algorithm": {"steps": 10}}
-
-
-def test_migration_drain_gate_and_readonly_history(tmp_path: Path) -> None:
-    """Migration blocks on active tasks, migrates calc_configs, leaves snapshots untouched."""
-    settings.data_dir = tmp_path / "mig_data"
-    eng, sf = _new_test_db(tmp_path)
-    try:
-        with sf() as db:
-            from iesplan.storage import put_object
-
-            identity.create_user(
-                db, "miguser", "Pass123456", role="engineer", force_password_change=False
-            )
-            uid = int(db.execute(text("SELECT id FROM users")).scalar_one())
-            db.execute(
-                text(
-                    "INSERT INTO projects (name, currency, baseline_resolution, baseline_start_year, baseline_operation_years, "
-                    "baseline_scenario_mode, owner_id, created_by) "
-                    "VALUES ('pmig', 'CNY', '1h', 2026, 1, 'single', :uid, :uid)"
-                ),
-                {"uid": uid},
-            )
-            pid = int(db.execute(text("SELECT id FROM projects")).scalar_one())
-            obj = put_object(
-                db, b"{}", content_type="application/json", source_category="project", actor_id=uid
-            )
-            db.execute(
-                text(
-                    "INSERT INTO project_versions (project_id, version_no, name, created_by, "
-                    "reason, baseline_resolution, baseline_start_year, baseline_operation_years, baseline_scenario_mode, "
-                    "schema_version, content_object_id) "
-                    "VALUES (:pid, 1, 'v1', :uid, 'freeze', '1h', 2026, 1, 'single', 1, :oid)"
-                ),
-                {"pid": pid, "uid": uid, "oid": obj.id},
-            )
-            pvid = int(db.execute(text("SELECT id FROM project_versions")).scalar_one())
-            legacy_cfg = {
-                "schema": "ies.calculation-config",
-                "schema_version": "1.0.0",
-                "mode": "planning",
-                "generator": "ies.generator.highs_milp@1.1.0",
-                "solver": "ies.solver.highs@1.16.1",
-                "algorithm": None,
-                "evaluator": "ies.result-adapter.highs@1.0.0",
-                "precision": "medium",
-                "convergence": None,
-                "time_limit_seconds": 60,
-                "options": {"acceleration": {"mode": "on_demand_mutex"}},
-                "seed": 11,
-                "outputs": ["solution", "metrics"],
-            }
-            db.execute(
-                text(
-                    "INSERT INTO calc_configs (project_id, version, content, created_by) "
-                    "VALUES (:pid, 1, :c, :uid)"
-                ),
-                {"pid": pid, "c": json.dumps(legacy_cfg), "uid": uid},
-            )
-            db.execute(
-                text(
-                    "INSERT INTO calc_snapshots (project_version_id, dataset_version_ids, "
-                    "calc_config_snapshot, schema_version, result_adapter, executor, "
-                    "extension_versions, random_seed, device_models, evaluation, created_by) "
-                    "VALUES (:pvid, '[]', :c, '1.0.0', 'ies.result-adapter.highs@1.0.0', "
-                    "'ies.executor.local_process@1.0.0', '{}', 11, '{}', '{}', :uid)"
-                ),
-                {"pvid": pvid, "c": json.dumps(legacy_cfg), "uid": uid},
-            )
-            snap_id = int(db.execute(text("SELECT id FROM calc_snapshots")).scalar_one())
-            db.execute(
-                text(
-                    "INSERT INTO tasks (project_id, type, status, requested_by, "
-                    "idempotency_key, calc_snapshot_id) "
-                    "VALUES (:pid, 'calc', 'running', :uid, 'old-running-1', :sid)"
-                ),
-                {"pid": pid, "uid": uid, "sid": snap_id},
-            )
-            db.commit()
-
-        # Drain check rejects running task!
-        with pytest.raises(UpgradeDrainError, match="running"):
-            apply_migrations(eng)
-
-        # Drain task -> completed; re-run migration succeeds and is idempotent.
-        with eng.begin() as conn:
-            conn.execute(
-                text(
-                    "UPDATE tasks SET status = 'completed', "
-                    "business_outcome = 'normal_completion'"
-                )
-            )
-        applied = apply_migrations(eng)
-        assert MIGRATION_VERSION in applied
-        assert apply_migrations(eng) == []
-
-        # Verify calc_configs migrated to 12-field, calc_snapshots untouched!
-        with eng.begin() as conn:
-            cc_raw = json.loads(
-                conn.execute(text("SELECT content FROM calc_configs")).scalar_one()
-            )
-            snap_raw = json.loads(
-                conn.execute(text("SELECT calc_config_snapshot FROM calc_snapshots")).scalar_one()
-            )
-        assert set(cc_raw) == set(CALCULATION_CONFIG_FIELDS)
-        assert cc_raw["evaluators"] == [
-            {"evaluator": "ies.evaluator.finance@1.0.0", "parameters": {}}
-        ]
-        assert "convergence" in snap_raw
-        assert snap_raw["evaluator"] == "ies.result-adapter.highs@1.0.0"
     finally:
         eng.dispose()
 

@@ -15,6 +15,16 @@
 
 ## `2.0.0` — 公开契约冻结、正式兼容迁移政策、单机一致性运维与全仓版本对齐（`ADR-0023`）
 
+### 2026-12-24 — 按公开版本段重构数据库迁移机制并确立 `v2.0.0` 为唯一公开基线
+
+- **什么时候完成**：2026-12-24，完成公开版发版后的版本段链式迁移机制与基线收口。
+- **更新了什么**：
+  - **确立 `v2.0.0` 公开基线并退役未公开 `1.x` 迁移脚本**：移除 9 个未公开发布的 `1.x` 过渡迁移脚本，将其历史版本号保留在 `RETIRED_MIGRATION_VERSIONS` 并通过 `v2.0.0` 末条哨兵记录自动承接真实 `v2.0.0` 生产库升级；全新空库冷建表后直接登记当前基线水位，不再空跑历史数据转换。
+  - **引入与下一版本号解耦的滚动累加段与版本段运行器**：新增 `iesplan.migrations.{guards,registry,releases/next_release}`，开发期契约/表结构变更统一以纯 SQL + JSON（零业务 ORM 耦合）累加至 `releases/next_release.py`（当前已纳入 `projects/project_versions.region` 与多币种约束扩展，以及活动草稿已退役 `monthly_daily` 计价的显式转换与提示，绝不触碰不可变历史快照/证据），发版前经汇总确认冻结为 `releases/vX_Y_Z.py` 并重置滚动段；CLI 新增 `--precheck`、`--status`、`--print-min-upgrade-from` 与 `--verify-release-ready`。
+  - **同步双语兼容与部署手册**：更新 [compatibility-and-migration.md](../developer-guide/zh-CN/compatibility-and-migration.md) 与 [deployment.md](../developer-guide/zh-CN/deployment.md)。
+- **解决了什么问题**：消除开发期反复猜测下一版本号、多跳升级导入演进 ORM 引发列漂移、以及空库空跑历史脚本等维护风险，并收口 `MIN_UPGRADE_FROM` 单一事实源供护栏与 CLI 构建检查统一读取。
+- **版本进展到哪里**：仓库产品版本为 `2.0.0`，新迁移机制已完成单跳/跨多跳升级、护栏与 `v2.0.0` 老库快照等价性自动化验证。
+
 ### 2026-12-24 — 退役设备端 `monthly_daily` 计价并引入官方分月典型日价格生成器 `ies.data_generator.monthly_tou@1.0.0`
 
 - **什么时候完成**：2026-12-24，完成设备端口能源计价收敛与全周期价格序列生成职责归口。

@@ -1,0 +1,799 @@
+"""Release-segment forward migration, schema parity, guards, and CLI tests."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy import inspect, text
+from sqlalchemy.orm import Session
+
+import iesplan.db as db_mod
+import iesplan.main  # noqa: F401 - register all ORM tables on Base.metadata
+from iesplan.config import settings
+from iesplan.db import Base
+from iesplan.identity.persistence import User
+from iesplan.migrations import (
+    BASELINE_RELEASE,
+    MIN_UPGRADE_FROM,
+    NON_TERMINAL_TASK_STATUSES,
+    PENDING_RELEASE_VERSION,
+    RETIRED_MIGRATION_VERSIONS,
+    V2_0_0_LEGACY_SENTINEL,
+    FutureMigrationError,
+    ReleaseMigration,
+    UnsupportedUpgradePathError,
+    UpgradeDrainError,
+    active_release_migrations,
+    applied_versions,
+    apply_migrations,
+    is_fresh_database,
+    migration_status,
+    precheck_migrations,
+    run_migrations,
+)
+from iesplan.migrations.__main__ import main as migrations_cli_main
+from iesplan.migrations.releases import next_release
+from iesplan.project.persistence import Draft, Project, ProjectVersion
+from iesplan.storage import attach, get_object, put_object
+from iesplan.storage import service as storage_service
+from iesplan.storage.adapters.filesystem import FileSystemBlobStore
+from iesplan.tasks.persistence import CalcSnapshot
+
+
+@contextmanager
+def _isolated_pg_schema(pg_url: str):
+    schema = f"pies_mig_{uuid.uuid4().hex}"
+    admin_eng = sa.create_engine(pg_url)
+    with admin_eng.begin() as conn:
+        conn.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = sa.create_engine(pg_url, connect_args={"options": f"-csearch_path={schema}"})
+    try:
+        yield eng, schema
+    finally:
+        eng.dispose()
+        with admin_eng.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        admin_eng.dispose()
+
+
+def _visible_pg_constraint_def(conn: sa.Connection, table: str, name: str) -> str | None:
+    return conn.execute(
+        text(
+            "SELECT pg_get_constraintdef(c.oid) "
+            "FROM pg_constraint c "
+            "JOIN pg_class t ON t.oid = c.conrelid "
+            "WHERE t.relname = :table AND c.conname = :name AND pg_table_is_visible(t.oid)"
+        ),
+        {"table": table, "name": name},
+    ).scalar_one_or_none()
+
+
+def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real v2.0.0 PG schema -> precheck -> run_migrations -> parity with fresh create_all."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (v200_eng, _schema):
+        Base.metadata.create_all(v200_eng)
+
+        # Downgrade projects/project_versions to exact v2.0.0 shape (no region, 2-currency CHECK).
+        with v200_eng.begin() as conn:
+            conn.execute(text("ALTER TABLE projects DROP COLUMN region"))
+            conn.execute(text("ALTER TABLE project_versions DROP COLUMN region"))
+            conn.execute(text("ALTER TABLE projects DROP CONSTRAINT ck_projects_currency"))
+            conn.execute(
+                text(
+                    "ALTER TABLE projects ADD CONSTRAINT ck_projects_currency "
+                    "CHECK (currency IN ('CNY','USD'))"
+                )
+            )
+            conn.execute(
+                text("ALTER TABLE project_versions DROP CONSTRAINT ck_project_versions_currency")
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE project_versions ADD CONSTRAINT ck_project_versions_currency "
+                    "CHECK (currency IS NULL OR currency IN ('CNY','USD'))"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES "
+                    "('20261212_190_device_prototypes', '2026-12-12T00:00:00+00:00'), "
+                    "(:sentinel, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"sentinel": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        legacy_md_draft = {
+            "model": {
+                "devices": [
+                    {
+                        "name": "grid_main",
+                        "economics": {
+                            "energy_tariffs": {
+                                "import": {
+                                    "pricing": {
+                                        "kind": "monthly_daily",
+                                        "months": {
+                                            "3": {
+                                                "series_meta": {
+                                                    "resolution": "15min",
+                                                    "point_count": 96,
+                                                    "unit": "USD/MWh",
+                                                }
+                                            }
+                                        },
+                                    }
+                                },
+                                "export": {
+                                    "pricing": {
+                                        "kind": "monthly_daily",
+                                        "months": {},
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ],
+                "connections": [],
+            }
+        }
+        clean_draft = {
+            "model": {
+                "devices": [
+                    {
+                        "name": "grid_const",
+                        "economics": {
+                            "energy_tariffs": {
+                                "import": {
+                                    "pricing": {
+                                        "kind": "constant",
+                                        "value": {"amount": "0.5", "unit": "CNY/kWh"},
+                                    }
+                                }
+                            }
+                        },
+                    }
+                ],
+                "connections": [],
+            }
+        }
+
+        with Session(v200_eng) as db:
+            user = User(username="mig_v200_user", display_name="V200 User", status="active")
+            db.add(user)
+            db.flush()
+            uid = user.id
+
+            p1_id = int(
+                db.execute(
+                    text(
+                        "INSERT INTO projects "
+                        "(name, owner_id, created_by, baseline_resolution, baseline_start_year, "
+                        "baseline_operation_years, baseline_scenario_mode, currency) "
+                        "VALUES ('v200_md_project', :uid, :uid, '15min', 2026, 1, 'single', 'USD') "
+                        "RETURNING id"
+                    ),
+                    {"uid": uid},
+                ).scalar_one()
+            )
+            p2_id = int(
+                db.execute(
+                    text(
+                        "INSERT INTO projects "
+                        "(name, owner_id, created_by, baseline_resolution, baseline_start_year, "
+                        "baseline_operation_years, baseline_scenario_mode, currency) "
+                        "VALUES ('v200_clean_project', :uid, :uid, '1h', 2026, 1, 'single', 'CNY') "
+                        "RETURNING id"
+                    ),
+                    {"uid": uid},
+                ).scalar_one()
+            )
+
+            def _store_json(doc: dict[str, Any]) -> int:
+                raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                h = put_object(db, raw, "application/json", "project_content")
+                attach(db, h.id, "draft_content", h.id, ref_entity_type="drafts", purpose="draft")
+                return int(h.id)
+
+            old_inactive_oid = _store_json(legacy_md_draft)
+            p1_active_oid = _store_json(legacy_md_draft)
+            ver_oid = _store_json(legacy_md_draft)
+            p2_active_oid = _store_json(clean_draft)
+
+            d1_hist = Draft(
+                project_id=p1_id,
+                revision=1,
+                content_object_id=old_inactive_oid,
+                is_current=False,
+                updated_by=uid,
+            )
+            d1_cur = Draft(
+                project_id=p1_id,
+                revision=2,
+                content_object_id=p1_active_oid,
+                parent_draft_id=None,
+                is_current=True,
+                updated_by=uid,
+            )
+            d2_cur = Draft(
+                project_id=p2_id,
+                revision=1,
+                content_object_id=p2_active_oid,
+                is_current=True,
+                updated_by=uid,
+            )
+            db.add_all([d1_hist, d1_cur, d2_cur])
+            db.flush()
+            db.execute(
+                text("UPDATE projects SET current_draft_id = :did WHERE id = :pid"),
+                {"did": d1_cur.id, "pid": p1_id},
+            )
+            db.execute(
+                text("UPDATE projects SET current_draft_id = :did WHERE id = :pid"),
+                {"did": d2_cur.id, "pid": p2_id},
+            )
+
+            ver_id = int(
+                db.execute(
+                    text(
+                        "INSERT INTO project_versions "
+                        "(project_id, version_no, name, created_by, source_draft_id, "
+                        "source_draft_revision, reason, baseline_resolution, baseline_start_year, "
+                        "baseline_operation_years, baseline_scenario_mode, currency, "
+                        "schema_version, content_object_id) "
+                        "VALUES (:pid, 1, 'v200-frozen', :uid, :did, :rev, 'freeze', "
+                        "'15min', 2026, 1, 'single', 'USD', 1, :oid) RETURNING id"
+                    ),
+                    {
+                        "pid": p1_id,
+                        "uid": uid,
+                        "did": d1_cur.id,
+                        "rev": d1_cur.revision,
+                        "oid": ver_oid,
+                    },
+                ).scalar_one()
+            )
+
+            snap = CalcSnapshot(
+                project_version_id=ver_id,
+                dataset_version_ids=[],
+                calc_config_snapshot={"monthly_daily_preserved": True},
+                schema_version="1.0.0",
+                result_adapter="ies.result-adapter.highs@1.0.0",
+                executor="ies.executor.local_process@1.0.0",
+                extension_versions={},
+                random_seed=7,
+                device_models={"legacy": {"pricing": {"kind": "monthly_daily"}}},
+                evaluation={"operation_years": 1},
+                created_by=uid,
+            )
+            db.add(snap)
+            db.commit()
+            d1_hist_id, d1_cur_id, d2_cur_id, snap_id = (
+                d1_hist.id,
+                d1_cur.id,
+                d2_cur.id,
+                snap.id,
+            )
+
+        # 1. Read-only precheck reports notices without mutating DB
+        pre = precheck_migrations(v200_eng)
+        assert pre["ok"] is True
+        assert pre["min_upgrade_from"] == MIN_UPGRADE_FROM
+        assert pre["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+        assert len(pre["notices"]) == 2
+        assert any("port 'import'" in msg and "monthly_daily" in msg for msg in pre["notices"])
+        assert any("port 'export'" in msg and "monthly_daily" in msg for msg in pre["notices"])
+
+        with v200_eng.connect() as conn:
+            assert "region" not in {c["name"] for c in inspect(conn).get_columns("projects")}
+            assert (
+                conn.execute(
+                    text("SELECT MAX(revision) FROM drafts WHERE project_id = :pid"),
+                    {"pid": p1_id},
+                ).scalar_one()
+                == 2
+            )
+            assert applied_versions(conn) == {
+                "20261212_190_device_prototypes",
+                V2_0_0_LEGACY_SENTINEL,
+            }
+
+        # A later segment failure rolls back SQL DDL, draft changes, storage metadata,
+        # and watermarks together. Blob files are outside the database transaction.
+        def _database_rows() -> dict[str, list[dict[str, Any]]]:
+            with v200_eng.connect() as conn:
+                return {
+                    table: [
+                        dict(row)
+                        for row in conn.execute(text(f"SELECT * FROM {table} ORDER BY 1")).mappings()
+                    ]
+                    for table in ("projects", "drafts", "objects", "object_refs", "schema_migrations")
+                }
+
+        before_failure = _database_rows()
+
+        def _fail_later(conn: sa.Connection) -> int:
+            assert "region" in {c["name"] for c in inspect(conn).get_columns("projects")}
+            assert conn.execute(text("SELECT COUNT(*) FROM drafts")).scalar_one() == 4
+            raise RuntimeError("later release failed")
+
+        failed_chain = (*active_release_migrations(), ReleaseMigration("later", "failure", _fail_later))
+        with pytest.raises(RuntimeError, match="later release failed"):
+            run_migrations(v200_eng, migrations=failed_chain)
+        assert _database_rows() == before_failure
+        with v200_eng.connect() as conn:
+            for table in ("projects", "project_versions"):
+                assert "region" not in {c["name"] for c in inspect(conn).get_columns(table)}
+            assert "'EUR'" not in _visible_pg_constraint_def(conn, "projects", "ck_projects_currency")
+
+        # 2. Apply release-segment migrations
+        report = run_migrations(v200_eng)
+        assert report.fresh_stamped is False
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 5
+        assert len(report.notices) == 2
+
+        # 3. Schema parity with fresh pg_engine (columns + 5-currency CHECK constraints)
+        fresh_insp = inspect(pg_engine)
+        upg_insp = inspect(v200_eng)
+        for tbl in ("projects", "project_versions"):
+            assert {c["name"] for c in upg_insp.get_columns(tbl)} == {
+                c["name"] for c in fresh_insp.get_columns(tbl)
+            }
+        with pg_engine.connect() as fconn, v200_eng.connect() as uconn:
+            for tbl, cname in (
+                ("projects", "ck_projects_currency"),
+                ("project_versions", "ck_project_versions_currency"),
+            ):
+                fresh_def = _visible_pg_constraint_def(fconn, tbl, cname)
+                upg_def = _visible_pg_constraint_def(uconn, tbl, cname)
+                assert fresh_def is not None and upg_def is not None
+                for cur in ("CNY", "USD", "EUR", "JPY", "GBP"):
+                    assert f"'{cur}'" in upg_def
+                    assert f"'{cur}'" in fresh_def
+
+        # Verify widened currencies actually work on upgraded PG tables
+        with Session(v200_eng) as db:
+            u = db.execute(sa.select(User)).scalar_one()
+            p_eur = Project(
+                name="eur_after_upgrade",
+                owner_id=u.id,
+                created_by=u.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="EUR",
+                region="eu",
+            )
+            db.add(p_eur)
+            db.flush()
+            v_gbp = ProjectVersion(
+                project_id=p_eur.id,
+                version_no=1,
+                name="gbp-ver",
+                created_by=u.id,
+                reason="test",
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="GBP",
+                region="uk",
+                schema_version=1,
+                content_object_id=ver_oid,
+            )
+            db.add(v_gbp)
+            db.commit()
+
+        # 4. Verify active draft conversion + untouched inactive draft, clean draft, and frozen history
+        with Session(v200_eng) as db:
+            p1_row = db.get(Project, p1_id)
+            p2_row = db.get(Project, p2_id)
+            assert p1_row is not None and p1_row.region is None
+            assert p2_row is not None and p2_row.current_draft_id == d2_cur_id
+
+            old_cur = db.get(Draft, d1_cur_id)
+            assert old_cur is not None and old_cur.is_current is False
+            new_cur = db.get(Draft, p1_row.current_draft_id)
+            assert new_cur is not None and new_cur.id != d1_cur_id
+            assert new_cur.revision == 3 and new_cur.parent_draft_id == d1_cur_id
+            assert new_cur.is_current is True
+
+            converted_doc = json.loads(get_object(db, new_cur.content_object_id).decode("utf-8"))
+            tariffs = converted_doc["model"]["devices"][0]["economics"]["energy_tariffs"]
+            assert tariffs["import"]["pricing"] == {
+                "kind": "time_series",
+                "mode": "data_full",
+                "ref": "",
+                "series_meta": {"resolution": "15min", "point_count": 96, "unit": "USD/MWh"},
+            }
+            assert tariffs["export"]["pricing"] == {
+                "kind": "time_series",
+                "mode": "data_full",
+                "ref": "",
+                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
+            }
+
+            hist_draft = db.get(Draft, d1_hist_id)
+            assert hist_draft is not None and hist_draft.content_object_id == old_inactive_oid
+            assert (
+                json.loads(get_object(db, hist_draft.content_object_id).decode("utf-8"))
+                == legacy_md_draft
+            )
+
+            ver_row = db.get(ProjectVersion, ver_id)
+            assert ver_row is not None and ver_row.content_object_id == ver_oid and ver_row.region is None
+            assert (
+                json.loads(get_object(db, ver_row.content_object_id).decode("utf-8"))
+                == legacy_md_draft
+            )
+
+            snap_row = db.get(CalcSnapshot, snap_id)
+            assert snap_row is not None
+            assert snap_row.calc_config_snapshot == {"monthly_daily_preserved": True}
+            assert snap_row.device_models == {"legacy": {"pricing": {"kind": "monthly_daily"}}}
+
+        # 5. Idempotent re-run
+        second = run_migrations(v200_eng)
+        assert second.applied_versions == ()
+        assert second.changed_count == 0
+        assert second.notices == ()
+        assert apply_migrations(v200_eng) == []
+
+        # Replaying the actual rolling steps is also a no-op, including timestamps
+        # and storage references; version skipping alone cannot prove idempotency.
+        after_upgrade = _database_rows()
+        replay = run_migrations(v200_eng, reapply_next=True)
+        assert replay.applied_versions == ()
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+        assert _database_rows() == after_upgrade
+
+
+def test_rolling_draft_migration_on_sqlite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SQLite test databases support the same raw draft SQL and storage transaction."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    eng = sa.create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(eng)
+        content = {
+            "model": {
+                "devices": [{
+                    "name": "grid",
+                    "economics": {
+                        "energy_tariffs": {
+                            "import": {"pricing": {"kind": "monthly_daily", "months": {}}},
+                        },
+                    },
+                }],
+            },
+        }
+        with Session(eng) as db:
+            user = User(username="sqlite_mig", display_name="SQLite", status="active")
+            db.add(user)
+            db.flush()
+            project = Project(
+                name="sqlite_project", owner_id=user.id, created_by=user.id,
+                baseline_resolution="1h", baseline_start_year=2026,
+                baseline_operation_years=1, baseline_scenario_mode="single", currency="CNY",
+            )
+            db.add(project)
+            db.flush()
+            old_object = put_object(db, json.dumps(content).encode(), "application/json", "project_content")
+            draft = Draft(
+                project_id=project.id, revision=1, content_object_id=old_object.id,
+                is_current=True, updated_by=user.id,
+            )
+            db.add(draft)
+            db.flush()
+            project.current_draft_id = draft.id
+            db.commit()
+            pid, old_did = project.id, draft.id
+
+        with eng.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+            ))
+            conn.execute(
+                text("INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+        assert len(precheck_migrations(eng)["notices"]) == 1
+        report = run_migrations(eng)
+        assert report.changed_count == 1
+        with Session(eng) as db:
+            project = db.get(Project, pid)
+            current = db.get(Draft, project.current_draft_id)
+            assert current.parent_draft_id == old_did and current.revision == 2
+            converted = json.loads(get_object(db, current.content_object_id))
+            pricing = converted["model"]["devices"][0]["economics"]["energy_tariffs"]["import"]["pricing"]
+            assert pricing["kind"] == "time_series" and pricing["ref"] == ""
+            assert json.loads(get_object(db, old_object.id)) == content
+        assert run_migrations(eng, reapply_next=True).changed_count == 0
+    finally:
+        eng.dispose()
+
+
+def test_multihop_release_chaining_idempotency_and_reapply_next(pg_engine) -> None:
+    """Chained release segments (2.0.0 -> 2.1.0 -> 2.2.0 -> 3.0.0) and reapply_next=True."""
+    order: list[str] = []
+    next_calls = 0
+
+    def _make_step(ver: str, count: int = 1):
+        def _up(conn: sa.Connection) -> tuple[int, list[str]]:
+            order.append(ver)
+            return count, [f"notice:{ver}"]
+
+        return _up
+
+    def _next_step(conn: sa.Connection) -> tuple[int, list[str]]:
+        nonlocal next_calls
+        next_calls += 1
+        order.append("next")
+        return (1 if next_calls >= 2 else 0), ["notice:next"]
+
+    chain = (
+        ReleaseMigration("2.0.0", "base", _make_step("2.0.0", 0)),
+        ReleaseMigration("2.1.0", "r21", _make_step("2.1.0")),
+        ReleaseMigration("2.2.0", "r22", _make_step("2.2.0")),
+        ReleaseMigration("3.0.0", "r30", _make_step("3.0.0")),
+        ReleaseMigration(
+            PENDING_RELEASE_VERSION,
+            "rolling",
+            _next_step,
+            precheck=lambda conn: ["precheck:next"],
+        ),
+    )
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        rep1 = run_migrations(eng, migrations=chain)
+        assert order == ["2.0.0", "2.1.0", "2.2.0", "3.0.0", "next"]
+        assert rep1.applied_versions == ("2.0.0", "2.1.0", "2.2.0", "3.0.0", "next")
+        assert rep1.changed_count == 3
+
+        # Normal re-run is strictly idempotent
+        assert run_migrations(eng, migrations=chain).applied_versions == ()
+        assert order == ["2.0.0", "2.1.0", "2.2.0", "3.0.0", "next"]
+
+        # reapply_next=True runs 'next' again; records only when changed > 0
+        pre = precheck_migrations(eng, migrations=chain, reapply_next=True)
+        assert pre["pending_versions"] == ["next"]
+        assert pre["notices"] == ["precheck:next"]
+
+        rep2 = run_migrations(eng, migrations=chain, reapply_next=True)
+        assert order[-1] == "next"
+        assert rep2.applied_versions == ("next",)
+        assert rep2.changed_count == 1
+
+
+def test_fresh_empty_db_is_fresh_and_init_db_stamps_without_running_upgrades(
+    pg_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brand-new empty DB passes read-only precheck, is_fresh_database, and init_db() stamping."""
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (fresh_eng, _schema):
+        with fresh_eng.connect() as conn:
+            assert is_fresh_database(conn) is True
+
+        pre = precheck_migrations(fresh_eng)
+        assert pre["ok"] is True
+        assert pre["notices"] == []
+        with fresh_eng.connect() as conn:
+            assert not inspect(conn).has_table("schema_migrations")
+            assert is_fresh_database(conn) is True
+
+        called_upgrades: list[str] = []
+        sentinel_chain = (
+            ReleaseMigration("2.0.0", "base", lambda c: (called_upgrades.append("2.0.0") or 0)),
+            ReleaseMigration("next", "next", lambda c: (called_upgrades.append("next") or 0)),
+        )
+        with fresh_eng.begin() as conn:
+            rep = run_migrations(conn, migrations=sentinel_chain, fresh_database=True)
+            assert rep.fresh_stamped is True
+            assert rep.applied_versions == ("2.0.0", "next")
+            assert called_upgrades == []
+
+    # Verify real init_db() stamps active_release_migrations() on an empty PostgreSQL schema
+    with _isolated_pg_schema(pg_url) as (init_eng, _schema):
+        saved_engine = db_mod.engine
+        saved_factory = db_mod.SessionLocal
+        try:
+            monkeypatch.setattr(db_mod, "engine", init_eng)
+            monkeypatch.setattr(
+                db_mod,
+                "SessionLocal",
+                sa.orm.sessionmaker(bind=init_eng, autoflush=False, expire_on_commit=False),
+            )
+            db_mod.init_db()
+            db_mod.init_db()
+        finally:
+            monkeypatch.setattr(db_mod, "engine", saved_engine)
+            monkeypatch.setattr(db_mod, "SessionLocal", saved_factory)
+
+        with init_eng.connect() as conn:
+            assert is_fresh_database(conn) is False
+            expected = [seg.version for seg in active_release_migrations()]
+            status = migration_status(conn)
+            assert status["applied_versions"] == expected
+            assert status["pending_versions"] == []
+            assert status["unknown_versions"] == []
+
+
+@pytest.mark.parametrize("status_val", NON_TERMINAL_TASK_STATUSES)
+def test_guards_pre200_future_and_inflight_tasks(pg_engine, status_val: str) -> None:
+    """Block pre-2.0.0 DBs, unknown future versions, and queued/running/cancelling tasks."""
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with Session(eng) as db:
+            u = User(username="guard_user", display_name="Guard", status="active")
+            db.add(u)
+            db.flush()
+            p = Project(
+                name="guard_proj",
+                owner_id=u.id,
+                created_by=u.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add(p)
+            db.commit()
+            uid, pid = u.id, p.id
+
+        # 1. Pre-2.0.0 existing DB (only 1.9.0 retired migration recorded)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES ('20261212_190_device_prototypes', '2026-12-12T00:00:00+00:00')"
+                )
+            )
+        with pytest.raises(UnsupportedUpgradePathError) as pre_err:
+            precheck_migrations(eng)
+        assert pre_err.value.missing_prerequisites == (BASELINE_RELEASE,)
+        with pytest.raises(UnsupportedUpgradePathError):
+            run_migrations(eng)
+
+        # 2. Unknown future migration recorded
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES ('9.9.9', '2027-01-01T00:00:00+00:00')"
+                )
+            )
+        with pytest.raises(FutureMigrationError) as fut_err:
+            precheck_migrations(eng)
+        assert fut_err.value.unknown_versions == ("9.9.9",)
+        with pytest.raises(FutureMigrationError):
+            run_migrations(eng)
+
+        # 3. Valid v2.0.0 sentinel + in-flight task blocks both precheck and run
+        with eng.begin() as conn:
+            conn.execute(text("DELETE FROM schema_migrations WHERE version = '9.9.9'"))
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:s, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"s": V2_0_0_LEGACY_SENTINEL},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO tasks (project_id, type, status, requested_by, idempotency_key) "
+                    "VALUES (:pid, 'calc', :st, :uid, :key)"
+                ),
+                {"pid": pid, "st": status_val, "uid": uid, "key": f"k-{status_val}"},
+            )
+        with pytest.raises(UpgradeDrainError):
+            precheck_migrations(eng)
+        with pytest.raises(UpgradeDrainError):
+            run_migrations(eng)
+
+        # Terminal task allows upgrade to proceed
+        with eng.begin() as conn:
+            conn.execute(
+                text("UPDATE tasks SET status = 'completed', business_outcome = 'normal_completion'")
+            )
+        assert precheck_migrations(eng)["ok"] is True
+        assert run_migrations(eng).applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+
+
+def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Verify CLI flags --print-min-upgrade-from, --verify-release-ready, --status, --precheck, --apply."""
+    assert migrations_cli_main(["--print-min-upgrade-from"]) == 0
+    assert capsys.readouterr().out.strip() == MIN_UPGRADE_FROM
+
+    # Non-empty STEPS fails release readiness check
+    assert migrations_cli_main(["--verify-release-ready"]) == 1
+    assert "next_release.py" in capsys.readouterr().err
+
+    # Empty STEPS passes release readiness check
+    with monkeypatch.context() as mp:
+        mp.setattr(next_release, "STEPS", ())
+        assert migrations_cli_main(["--verify-release-ready"]) == 0
+        assert capsys.readouterr().out.strip().startswith("OK:")
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (cli_eng, _schema):
+        monkeypatch.setattr(db_mod, "engine", cli_eng)
+
+        assert migrations_cli_main(["--status"]) == 0
+        status_doc = json.loads(capsys.readouterr().out)
+        assert status_doc["applied_count"] == 0
+        assert status_doc["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+
+        assert migrations_cli_main(["--precheck"]) == 0
+        pre_doc = json.loads(capsys.readouterr().out)
+        assert pre_doc["ok"] is True
+
+        assert migrations_cli_main(["--apply"]) == 0
+        apply_doc = json.loads(capsys.readouterr().out)
+        assert apply_doc["applied_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+
+        assert migrations_cli_main(["--precheck", "--reapply-next"]) == 0
+        replay_pre = json.loads(capsys.readouterr().out)
+        assert replay_pre["pending_versions"] == [PENDING_RELEASE_VERSION]
+        assert migrations_cli_main(["--apply", "--reapply-next"]) == 0
+        assert json.loads(capsys.readouterr().out)["changed_count"] == 0
+        assert migrations_cli_main([]) == 0
+        assert json.loads(capsys.readouterr().out)["applied_versions"] == []
+
+        # Guard failure exits with code 2
+        with cli_eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES ('9.9.9', '2027-01-01T00:00:00+00:00')"
+                )
+            )
+        assert migrations_cli_main(["--precheck"]) == 2
+        err = capsys.readouterr().err
+        assert "FutureMigrationError" in err or "future" in err.lower()
+
+    assert V2_0_0_LEGACY_SENTINEL in RETIRED_MIGRATION_VERSIONS
