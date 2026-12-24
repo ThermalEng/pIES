@@ -53,7 +53,7 @@ test.describe('D5: 标准样例数据预览', () => {
     await expect(dialog.getByRole('img', { name: '原分辨率曲线' })).toBeVisible()
     await expect(dialog.getByRole('combobox', { name: '版本' })).toHaveValue(String(ver.version_no))
     await expect(dialog.getByRole('combobox', { name: '数据列' }).locator('option')).toHaveText(fieldNames)
-    await expect(dialog.getByText(`step 0–23 / ${ver.quality_report.row_count}`)).toBeVisible()
+    await expect(dialog.getByText(`step 0–167 / ${ver.quality_report.row_count}`)).toBeVisible()
 
     await apiCtx.close()
     session.assertNoErrors([

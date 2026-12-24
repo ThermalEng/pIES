@@ -96,8 +96,8 @@ test.describe('pIES-Market static site', () => {
     // 1. 双种子制品渲染
     const solarReleases = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]')
     const carbonReleases = page.locator('.market-card[data-artifact-id="ies.evaluator.sample_carbon"]')
-    const solarCard = solarReleases.filter({ has: page.getByText('r3', { exact: true }) })
-    const carbonCard = carbonReleases.filter({ has: page.getByText('v1.1.0', { exact: true }) })
+    const solarCard = solarReleases.filter({ has: page.getByText('r4', { exact: true }) })
+    const carbonCard = carbonReleases.filter({ has: page.getByText('v1.2.0', { exact: true }) })
     await expect(solarCard).toBeVisible()
     await expect(carbonCard).toBeVisible()
     const summary = carbonCard.getByTestId('card-indicators-summary')
@@ -176,7 +176,7 @@ test.describe('pIES-Market static site', () => {
     const indexRes = await page.request.get(`${baseUrl}/index.json`)
     expect(indexRes.ok()).toBe(true)
     const indexJson = await indexRes.json()
-    const carbonEntry = indexJson.artifacts.find((a) => a.id === 'ies.evaluator.sample_carbon' && a.version === '1.1.0')
+    const carbonEntry = indexJson.artifacts.find((a) => a.id === 'ies.evaluator.sample_carbon' && a.version === '1.2.0')
     expect(carbonEntry).toBeTruthy()
 
     await carbonCard.locator('[data-action="details"]').click()
@@ -225,12 +225,12 @@ test.describe('pIES-Market static site', () => {
     expect(errors).toEqual([])
   })
 
-  test('filters devices by category and renders r3 specs, artwork and localized documents', async ({ page }) => {
+  test('filters devices by category and renders r4 specs, artwork and localized documents', async ({ page }) => {
     await page.goto(baseUrl)
     const index = await (await page.request.get(`${baseUrl}/index.json`)).json()
-    const pv = index.artifacts.find((a) => a.id === 'ies.device.solar_pv_sample' && a.revision === 3)
+    const pv = index.artifacts.find((a) => a.id === 'ies.device.solar_pv_sample' && a.revision === 4)
     const card = page.locator(`.market-card[data-artifact-id="${pv.id}"]`).filter({
-      has: page.getByText('r3', { exact: true }),
+      has: page.getByText('r4', { exact: true }),
     })
     await page.locator('.market-filter-btn[data-kind="device_model"]').click()
     await page.locator('[data-category="storage"]').click()
@@ -244,8 +244,11 @@ test.describe('pIES-Market static site', () => {
       await page.locator(`#lang-${lang}`).click()
       await card.locator('[data-action="details"]').click()
       const summary = page.locator('#modal-device-summary')
-      await expect(summary).toContainText('data/typical_solar_1h.data.csv')
-      await expect(summary).toContainText('solar_irradiance(W/m2)')
+      await expect(summary).toContainText('solar_irradiance')
+      await expect(summary).toContainText('W/m2')
+      await expect(summary).toContainText('electric_out')
+      await expect(summary).toContainText('rated_capacity_kwp')
+      await expect(summary).not.toContainText('data/typical_solar_1h.data.csv')
       const image = page.locator('#modal-media img')
       await expect(image).toHaveAttribute('alt', pv.media[0].caption[lang === 'zh' ? 'zh_cn' : 'en_us'])
       await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)

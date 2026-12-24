@@ -54,6 +54,19 @@ def _campus_doc_and_finance():
     doc = yaml_load((SAMPLES_DIR / "valid" / "campus.assembly.yaml").read_text("utf-8"))
     fin_doc = yaml_load((SAMPLES_DIR / "finance" / "campus.effective-finance.yaml").read_text("utf-8"))
     doc["project_baseline"]["operation_years"] = 10  # Maintenance schedules include year 10.
+    # Sample CSVs cover 1 year (8760h); use constants for 10y maintenance tests.
+    doc["devices"]["elec_load"]["predefined_interfaces"]["electricity_demand"] = {
+        "mode": "constant",
+        "value": 100,
+    }
+    doc["devices"]["heat_load"]["predefined_interfaces"]["heat_demand"] = {
+        "mode": "constant",
+        "value": 150,
+    }
+    doc["devices"]["pv1"]["predefined_interfaces"]["solar_irradiance"] = {
+        "mode": "constant",
+        "value": 500,
+    }
     doc["finance"]["ref"] = {"kind": "object", "object_id": "fin:campus"}
     return doc, EffectiveFinanceConfig.from_dict(fin_doc)
 
