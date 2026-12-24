@@ -1,0 +1,7 @@
+{
+  "generator_cost_per_kwh": 0.35,
+  "grid_import_cost_per_kwh": 0.85,
+  "local_energy_share_cap": 0.85,
+  "max_iterations": 12,
+  "tolerance": 0.005
+}

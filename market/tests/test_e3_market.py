@@ -134,9 +134,9 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 31
-    assert res["active_artifacts"] == 31
-    assert res["delisted_artifacts"] == 0
+    assert res["artifacts_checked"] == 32
+    assert res["active_artifacts"] == 29
+    assert res["delisted_artifacts"] == 3
     assert res["docker_tests_run"] == 0
 
     seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
@@ -168,7 +168,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     shutil.copytree(seed_dev_dir / "data", acme_dir / "data")
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 32
+    assert check_market_pr(active_market)["artifacts_checked"] == 33
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -194,7 +194,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 32
+    assert check_market_pr(active_market)["artifacts_checked"] == 33
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -485,7 +485,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 31
+    assert len(idx1["artifacts"]) == 29
     assert CURRENT_PIES_VERSION == "2.0.0"
 
     expected_official_ids = {
@@ -551,7 +551,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 1
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 4
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -588,7 +588,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 31
+    assert json.loads(chk.stdout)["artifacts_checked"] == 32
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -609,7 +609,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 31
+    assert json.loads(bld.stdout)["artifact_count"] == 29
     assert (out_dir / "index.json").is_file()
 
 
@@ -649,7 +649,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
 
     # 2) economic_dispatch rejects raw frozen_series_inputs and detects roles from inline interfaces
     # independently of source_prototype
-    algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.1.0/plugin/plugin.yaml"
+    algo_manifest = MARKET_ROOT / "artifacts/ies/ies.algorithm.economic_dispatch/1.1.1/plugin/plugin.yaml"
     bad_in = tmp_path / "algo_bad_in"
     bad_in.mkdir()
     (bad_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -999,7 +999,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 31
+    assert summary["exported_count"] == 32
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1171,7 +1171,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 1
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 4
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1258,7 +1258,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     git("commit", "-am", "delist acme r1")
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 1
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 4
 
     git("checkout", "-b", "acme-new-r2", "main")
     acme_r2 = repo / "artifacts" / "acme" / "acme.device.pump" / "r2"
@@ -1476,7 +1476,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     dist = tmp_path / "dist_media"
     idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
     validate_market_index(idx)
-    assert len(idx["artifacts"]) == 31
+    assert len(idx["artifacts"]) == 29
     for entry in idx["artifacts"]:
         assert (dist / entry["readme_url"]).is_file()
         assert (dist / entry["readme_zh_url"]).is_file()

@@ -487,7 +487,7 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=True)
     cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.3.1",
+        generator="ies.generator.highs_milp@1.4.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -537,7 +537,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     _plugin_versions = {
         "ies.data_generator.seasonal_joint": "1.0.0",
         "ies.solver.highspy_ref": "1.1.0",
-        "ies.algorithm.economic_dispatch": "1.1.0",
+        "ies.algorithm.economic_dispatch": "1.1.1",
         "ies.evaluator.carbon_reliability": "1.1.0",
     }
     for pid in _PLUGIN_IDS:
@@ -551,7 +551,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.3.1",
+        generator="ies.generator.highs_milp@1.4.0",
         solver="ies.solver.highs@1.16.1",
         algorithm=None,
         evaluators=(),
@@ -618,8 +618,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             eng_r["series"][skey]["values"], rel=1e-6, abs=1e-6
         )
 
-    # 4. Execute ies.algorithm.economic_dispatch@1.1.0 on run_algorithm_stage-shaped input
-    algo_dir = market_dir / "ies.algorithm.economic_dispatch" / "1.1.0" / "plugin"
+    # 4. Execute ies.algorithm.economic_dispatch@1.1.1 on run_algorithm_stage-shaped input
+    algo_dir = market_dir / "ies.algorithm.economic_dispatch" / "1.1.1" / "plugin"
     algo_in = tmp_path / "algo_in"
     algo_out = tmp_path / "algo_out"
     algo_in.mkdir(parents=True)
@@ -636,7 +636,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             mode="planning",
             generator=None,
             solver=None,
-            algorithm="ies.algorithm.economic_dispatch@1.1.0",
+            algorithm="ies.algorithm.economic_dispatch@1.1.1",
             evaluators=(),
             precision="medium",
             time_limit_seconds=60,
@@ -805,7 +805,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.3.1"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.4.0"},
                 program_version="1.9.0",
                 extension_versions={},
                 random_seed=7,

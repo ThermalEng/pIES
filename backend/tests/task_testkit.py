@@ -53,7 +53,7 @@ def _seed_dataset(db: Session, user, pid: int) -> int:
 #: time_axis 缺一即阻断(ASM-CONV-001)。夹具必须显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.3.1",
+    "generator": "ies.generator.highs_milp@1.4.0",
     "solver": "ies.solver.highs@1.16.1",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
@@ -163,7 +163,7 @@ CALCULATION_CONFIG: dict[str, Any] = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "generator": "ies.generator.highs_milp@1.3.1",
+    "generator": "ies.generator.highs_milp@1.4.0",
     "solver": "ies.solver.highs@1.16.1",
     "algorithm": None,
     "evaluators": [],
