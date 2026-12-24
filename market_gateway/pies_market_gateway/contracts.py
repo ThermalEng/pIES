@@ -13,9 +13,10 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
-from jsonschema import Draft202012Validator
 
 PUBLISHERS_SCHEMA = "ies.publishers"
 PUBLISHERS_VERSION = "1.0.0"
@@ -90,7 +91,6 @@ class GatewayDevicePackage:
     meta_raw: dict[str, Any] | None
     docs: Mapping[str, bytes]
     assets: Mapping[str, bytes]
-    bundled_data: Mapping[str, bytes]
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,7 +350,6 @@ def validate_device_zip_preflight(
 
     docs: dict[str, bytes] = {}
     assets: dict[str, bytes] = {}
-    bundled_data: dict[str, bytes] = {}
     meta_raw: dict[str, Any] | None = None
 
     for rel_path, content in sorted(entries.items()):
@@ -372,12 +371,6 @@ def validate_device_zip_preflight(
             if len(content) > _MAX_DOC_BYTES:
                 raise GatewayValidationError(f"{rel_path} exceeds {_MAX_DOC_BYTES} bytes limit")
             docs[rel_path] = content
-        elif rel_path.startswith("data/") and rel_path.endswith(".csv"):
-            try:
-                content.decode("utf-8")
-            except UnicodeDecodeError as exc:
-                raise GatewayValidationError(f"{rel_path} must be valid UTF-8: {exc}") from exc
-            bundled_data[rel_path] = content
         elif rel_path.startswith("assets/"):
             ext = PurePosixPath(rel_path).suffix.lower()
             if ext not in _MEDIA_EXTS:
@@ -430,7 +423,6 @@ def validate_device_zip_preflight(
         meta_raw=meta_raw,
         docs=MappingProxyType(docs),
         assets=MappingProxyType(assets),
-        bundled_data=MappingProxyType(bundled_data),
     )
 
 

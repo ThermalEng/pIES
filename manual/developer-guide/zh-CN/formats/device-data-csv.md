@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.device-data`；目标 `schema_version`：`"1.0.0"`（`1.10.0` 生效目标契约）；推荐文件名：`<dataset-id>.data.csv`
 
-设备数据 CSV 用于向兼容设备的 `predefined` 接口或「数据管理」内的数据生成器（`data_generator`）提供带采样间隔、显式列单位与连续 `step` 的设备无关时序输入（**不绑定特定设备类型 ID**，已退役 `# device_id` 元数据键）。文件可由人工上传、设备原型包（`.device.zip`）导入或由数据生成器产出；平台在导入、生成校验与装配边界仅做严格校验与显式物理单位量纲换算，不做隐式插值、重采样或自动补点。
+设备数据 CSV 用于向兼容设备的 `predefined` 接口或「数据管理」内的数据生成器（`data_generator`）提供带采样间隔、显式列单位与连续 `step` 的设备无关时序输入（**不绑定特定设备类型 ID**，已退役 `# device_id` 元数据键）。文件可由人工上传或由数据生成器产出；平台在导入、生成校验与装配边界仅做严格校验与显式物理单位量纲换算，不做隐式插值、重采样或自动补点。
 
 ## 文件结构示例
 
@@ -69,7 +69,7 @@ step,solar_irradiance,ambient_temp
 - 按本页规范校验 `# resolution` 与上传请求一致、`# source_mode` 合法（`data_full` 或 `data_raw`）、`step` 自 `0` 连续、数据单元格非空且有限、包含 `1..K` 个数据列且每列一对一声明合法 `unit.<列>`（能源价格列使用货币/量纲单位如 `CNY/kWh`、`USD/MWh`，违规返回 400 `DATA-VAL-001`）。
 - 上传时对 `data_full` 直接按当前项目不可变基线 `(start_year, operation_years, resolution)` 核对总步数；`data_raw` 仅要求至少 1 行连续有效数据（含 24h 典型日或 366 天闰年原始实测文件），通过数据生成器显式展开为 `data_full` 后再绑定设备。
 - `prepared: true` 文件在上传时核对 `point_count` 与实际数据行数。
-- 可在版本 `provenance.conversion_note` 记录来源和转换说明；由数据生成器整体拓扑生成产出的版本则在 `provenance.generator_generation` 固化 `{plugin_ref, parameters, upstream_versions}`。复制项目、从设备原型导入初始序列以及导入导出项目包均完整保留来源溯源。
+- 可在版本 `provenance.conversion_note` 记录来源和转换说明；由数据生成器整体拓扑生成产出的版本则在 `provenance.generator_generation` 固化 `{plugin_ref, parameters, upstream_versions}`。复制项目以及导入导出项目包均完整保留来源溯源。
 - 具体节点端口、`column` 量纲与 `source_mode`（限 `data_full`，拒绝 `data_raw` 与已退役的 `data_repeat`）的匹配关系在项目装配节点绑定入口核对；单个数据集可被同一项目内多个设备节点及下游数据生成器共享引用。
 
 质量概览读取已保存的原始步序列。对齐项目起始年的完整 `data_full` 按公历自然月统计，`data_raw` 原始参考序列以相对步展示。质量概览中的零值和恒定段用于提示，结构和计算绑定按各自契约校验。

@@ -70,7 +70,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 
 | 阶段 | 输入 | 输出 | 向下游提供的保证 |
 |---|---|---|---|
-| 设备原型库 | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | 分类元数据、`properties/interfaces/equations`、默认经济与自带序列合法，供画布 Copy-on-Drop 克隆 |
+| 设备原型库 | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | 分类元数据、`properties/interfaces/equations`、常值默认与 `regional_economics` 合法，供画布 Copy-on-Drop 克隆 |
 | 方程解析 | 自包含设备节点或系统受限方程 | 公共 AST 与数学贡献 | 变量、关系、单位和接口引用明确 |
 | 装配与检查 | 自包含装配 YAML/项目图、基线、数据绑定、规划配置、`EffectiveFinanceConfig` | 诊断或 `ValidatedAssemblyArtifact` | 内联节点、连接拓扑、数据列量纲、财务绑定和规划输入完整合法 |
 | 序列物化 | 规范装配与项目四字段计算基线 | 全周期连续 `MaterializedSet` | `constant`/`data_repeat`/`data_full`（含已由数据生成器落盘的标准序列）对齐到同一全周期 `step` |
@@ -90,7 +90,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | 模块 | 核心职责 | 不负责的内容 |
 |---|---|---|
 | [core](modules/core.md) | 无状态基础类型、诊断、单位、时间轴与规范 JSON | 业务默认值、Provider 注册、持久化 |
-| [devices](modules/devices.md) | 自包含设备原型解析、分类分层、默认经济/自带序列校验及设备库目录发布 | 项目已克隆节点运行态、地区税率制度、求解精度 |
+| [devices](modules/devices.md) | 自包含设备原型解析、分类分层、常值默认与 `regional_economics` 校验及设备库目录发布 | 项目已克隆节点运行态、地区税率制度、求解精度 |
 | [modeling](modules/modeling.md) | 受限技术方程解析、语义校验与公共数学贡献 | 设备目录路径、价格目标、求解器执行 |
 | [assembly](modules/assembly.md) | 接口网络装配、四阶段校验与 `ValidatedAssemblyArtifact` 签发 | 求解器文件、命令与算法选择 |
 | [generators](modules/generators.md) | 数学降级、单位换算与 Solver Bundle 生成 | 进程启动、数据库访问、任务状态 |

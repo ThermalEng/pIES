@@ -233,17 +233,6 @@ def export_device_model_endpoint(
     return out
 
 
-@router.get("/device-models/{artifact_id}/seed-data/{seed_path:path}", summary="读取设备原型包内置初始 CSV")
-def get_device_seed_data_endpoint(
-    artifact_id: int,
-    seed_path: str,
-    db: Annotated[Session, Depends(get_request_db)],
-    user: CurrentUser,
-) -> Response:
-    raw, media_type = ecosystem_app.get_device_seed_data_case(db, user, artifact_id, seed_path)
-    return Response(content=raw, media_type=media_type)
-
-
 @router.post("/plugins/upload", status_code=201, summary="上传算法插件 ZIP")
 async def upload_plugin_endpoint(
     request: Request,

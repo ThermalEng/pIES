@@ -13,7 +13,7 @@
 - **公开契约来源**由 pIES 的 `contracts/` 统一维护。独立 Market 在 `contracts.ref` 中指定 pIES 的完整提交 SHA，PR 校验和静态发布均只读挂载该版本的契约目录。升级时只更新引用。静态站点和离线安装运行时无需访问源码仓库。
 - **「模型与算法」页面内“设备模型 vs 算法插件”分栏与管理后台分工**：统一入口（`/custom`）内部按工程心智模型将**设备原型选型库**与**软件算法插件**彻底分开展示，包含以下核心视图：
   - **「市场与已安装」**（含 URL 持久化的**「设备模型」**与**「算法插件」**两个独立子视图）：
-    - **设备模型子视图（工程选型与设备库中心）**：采用工程设备选型卡片网格，直接呈现设备原理示意图（`assets/*`）、输入→输出端口能流与介质、需外部绑定的 `predefined` 数据槽、关键默认技术参数、默认 `economics` 摘要与自带初始序列标识，支持按 6 大工程功能类（`category`）、通用/专有分层（`tier`: `generic` / `specialized`）、能源介质（`carriers`）、是否含默认经济参数/自带序列、自由标签（`tags`）及安装状态检索筛选，并在已安装条目上提供成员级**星标置顶（`pinned`）**与**画布选框常驻（`in_palette`）**快捷开关；二级详情页（`/custom/artifacts/device_model/:artifactId`）除双语 `README` / `CHANGELOG` 与配图画廊外，还提供完整端口/方程/默认经济表及包内 `data/*.csv` 示例序列的统计摘要、曲线预览与单文件下载（项目内可直接按需导入绑定）；
+    - **设备模型子视图（工程选型与设备库中心）**：采用工程设备选型卡片网格，直接呈现设备原理示意图（`assets/*`）、输入→输出端口能流与介质、需外部绑定的 `predefined` 数据槽、关键默认技术参数与按地区分键的 `regional_economics` 摘要，支持按 6 大工程功能类（`category`）、通用/专有分层（`tier`: `generic` / `specialized`）、能源介质（`carriers`）、是否含默认经济参数、自由标签（`tags`）及安装状态检索筛选，并在已安装条目上提供成员级**星标置顶（`pinned`）**与**画布选框常驻（`in_palette`）**快捷开关；二级详情页（`/custom/artifacts/device_model/:artifactId`）除双语 `README` / `CHANGELOG` 与配图画廊外，还提供完整端口/方程/分地区经济参数表；
     - **算法插件子视图**：面向五类软件计算插件（`data_generator` 数据生成器 / `generator` 求解包生成器 / `solver` 求解器 / `evaluator` 评价器 / `algorithm` 一体化算法），聚焦版本、`consumes` / `produces` 数据契约匹配、评价器静态 `indicators` 摘要、许可证、`sha256` 与二级说明/参数 Schema/参考因子预设详情页；
     - 两类子视图均统一标注三类主状态：**`远端`**（仅联网模式可见）、**`本地（未安装）`**（本地目录 `ready` 但当前成员未安装启用）、**`本地（已安装）`**（当前成员已安装进个人设备库或插件目录）。
   - **「我的创作/草稿」**：承载个人自包含设备原型编辑（表单/YAML/文件导入导出、草稿保存与入库发布，以及从项目画布「另存为设备库原型」沉淀的专有设备）与个人向本地提交设备原型或算法插件的后台状态（`pending_approval` 待审批 / `building` 构建自检中 / `ready` 可用 / `build_failed` 构建或自检失败 / `disabled` 已停用）及诊断记录。
@@ -84,25 +84,21 @@
           { "id": "electric_efficiency", "value": 0.38, "unit": "1", "label": { "zh_cn": "发电效率", "en_us": "Electric Efficiency" } }
         ],
         "has_economics": true,
-        "economics_summary": {
-          "currency": "CNY",
-          "construction": [
-            { "id": "equipment", "linear": [{ "property": "rated_electric_kw", "unit_cost": { "value": "4500", "unit": "CNY/kW" } }] }
-          ],
-          "maintenance": [
-            { "id": "routine_om", "kind": "annual_constant", "property": "rated_electric_kw", "unit_cost": { "value": "120", "unit": "CNY/kW/a" } }
-          ],
-          "energy_tariffs": []
-        },
-        "seed_datasets": [
-          {
-            "path": "data/typical_industrial_heat.data.csv",
-            "kind": "device_data",
-            "resolution": "1h",
-            "point_count": 8760,
-            "columns": [{ "name": "heat_demand", "unit": "kW" }]
+        "supported_regions": ["CN-Mainland"],
+        "regional_economics_summary": {
+          "CN-Mainland": {
+            "currency": "CNY",
+            "quote_region": "CN-Mainland",
+            "price_basis": "tax_inclusive",
+            "construction": [
+              { "id": "equipment", "linear": [{ "property": "rated_electric_kw", "unit_cost": { "value": "4500", "unit": "CNY/kW" } }] }
+            ],
+            "maintenance": [
+              { "id": "routine_om", "kind": "annual_constant", "property": "rated_electric_kw", "unit_cost": { "value": "120", "unit": "CNY/kW/a" } }
+            ],
+            "energy_tariffs": []
           }
-        ]
+        }
       },
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size_bytes": 28672
@@ -128,10 +124,10 @@
 }
 ```
 
-- **版本标识与 `.device.zip` 原子打包**：不新增平行制品 `kind`，设备原型继续使用 `kind: "device_model"` 与正整数 `revision`；构建索引时统一将整个设备源目录打包为 `artifacts/<id>-r<revision>.device.zip`（`sha256` 与 `size_bytes` 覆盖完整 ZIP，确保模型、自带 CSV 序列、经济预设与配图原子一致），同时由 `build_index` 从包内 `.device.yaml` 与 `data/*.csv` 自动提取只读 `device_summary` 投影，使未安装的远端条目无需预下载整包即可渲染完整工程选型卡片（均不要求在 `.device.yaml` 新增手工摘要字段）：
+- **版本标识与 `.device.zip` 原子打包**：不新增平行制品 `kind`，设备原型继续使用 `kind: "device_model"` 与正整数 `revision`；构建索引时统一将整个设备源目录打包为 `artifacts/<id>-r<revision>.device.zip`（`sha256` 与 `size_bytes` 覆盖完整 ZIP，确保模型、经济预设、文档与配图原子一致；禁止包含 `data/*.csv`），同时由 `build_index` 从 `.device.yaml` 自动提取只读 `device_summary` 投影，使未安装的远端条目无需预下载整包即可渲染完整工程选型卡片（均不要求在 `.device.yaml` 新增手工摘要字段）：
   - `key_properties` 按 `.device.yaml` `properties` 声明顺序取前 6 项；
   - `ports[]` 与 `key_properties[]` 自动带出可选 `label`（映射自各自 `engineering_semantics.label`，省略时界面回退显示字段 ID）；
-  - `economics_summary`（`economics` 为空时为 `null` 或省略）提取可直接展示的选型成本概览：统一币种 `currency`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`；其中 `kind: evaluator` 且在 `plugin.yaml` 声明了静态 `indicators` 时，`build_index` 自动投影可选 `indicators[]`（`{id, label: {zh_cn?, en_us?}, unit}`）到 `index.json` 供未安装条目展示输出指标概览（其他插件 `kind` 禁止携带该键）。
+  - `supported_regions` 与 `regional_economics_summary`（无经济预设时为 `null`）按地区投影选型成本概览：统一币种 `currency`、`price_basis`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`；其中 `kind: evaluator` 且在 `plugin.yaml` 声明了静态 `indicators` 时，`build_index` 自动投影可选 `indicators[]`（`{id, label: {zh_cn?, en_us?}, unit}`）到 `index.json` 供未安装条目展示输出指标概览（其他插件 `kind` 禁止携带该键）。
 - **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 定制中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
 - **下架隔离**：公共市场下架仅将对应条目从远端可分发索引移除（或标记停止分发），**绝不远程自动撤销或破坏各 pIES 实例本地已安装的制品**。
 
@@ -147,7 +143,7 @@
 
 ## 自包含设备原型库与分层选框规范
 
-1. **同构自包含原型与双形态导入导出**：遵循[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)，支持携带分类元数据（`category` / `tier` / `tags`）、物理端口与方程、默认 `asset_origin`、同构默认 `economics` 及 `.device.zip` 包内 `data/*.csv` 标准初始序列（退役 `inputs` 模板，严禁内嵌地区税率、折旧制度、精度或可执行路径）。本地上传、离线导入与「我的创作/草稿」同时支持轻量单文件 `.device.yaml` 与完整 `.device.zip` 包。
+1. **同构自包含原型与双形态导入导出**：遵循[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)，支持携带分类元数据（`category` / `tier` / `tags`）、物理端口与方程、默认 `asset_origin`、常值默认与多地区 `regional_economics`（退役 `inputs` 模板、旧单块 `economics` 与包内 `data/*.csv`，严禁内嵌地区税率、折旧制度、精度或可执行路径）。本地上传、离线导入与「我的创作/草稿」同时支持轻量单文件 `.device.yaml` 与完整 `.device.zip` 包。
 2. **分层分类与画布快捷选框防杂乱机制**：
    - 成员按 `(user_id, artifact_id)` 独立维护设备库安装状态（`installed`）、**画布选框常驻开关（`in_palette`）**与**星标置顶（`pinned`）**；
    - 新安装的 `tier: generic`（基础通用）原型默认 `in_palette = true`，按 6 大功能大类折叠呈现在建模画布左侧快捷选框中；新安装或从项目画布「另存为设备库原型」沉淀的 `tier: specialized`（专有预制）原型默认收入个人设备库且 `in_palette = false`（可通过「常驻选框」开关随时加入左侧面板，或从建模页底部「+ 从设备库挑选更多…」抽屉按分类/介质/标签即时检索拖入）；
@@ -184,6 +180,6 @@
 
 ## 外部交付自检清单
 
-- **提交设备原型前**：确认通过 `1.0.0` Schema 与五步入库校验、已声明准确 `category` / `tier`、不含地区税率/精度/代码字段、包内 `data/*.csv`（若有）无 `# device_id` 且量纲匹配、投稿市场时具备可读 `<publisher>` 前缀、`meta.yaml` 与明确许可证。
+- **提交设备原型前**：确认通过 `1.0.0` Schema 与五步入库校验、已声明准确 `category` / `tier`、使用 `regional_economics` 与仅 `constant` 的 `predefined_interfaces`、不含地区税率/精度/代码字段及任何 `data/*.csv` 文件、投稿市场时具备可读 `<publisher>` 前缀、`meta.yaml` 与明确许可证。
 - **提交算法插件前**：确认 ZIP 根目录直接放置 `plugin.yaml`（`runtime.entrypoint` 声明合法命令数组，`compatibility` 声明 `pies` 版本范围，`consumes`/`produces` 匹配公开契约），并通过本地上传构建或 `pies_market.check_pr --docker-selftest` 完成 `--network=none` 离线自检；向公共市场投稿时附带清晰 `README.md`、明确许可证与至少一个无网络依赖的 `tests` 样例。
 - **经 MCP 辅助开发与入库**：公开契约查询与纯静态校验不改变本地生效目录；正式本地入库独立调用标准导入/上传用例，完整继承上述 `local_upload_requires_approval` 正交审批门禁、单当前生效版本与 `--network=none` 自检规则（详见[MCP 协同适配](mcp.md)）。

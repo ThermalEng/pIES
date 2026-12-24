@@ -8,8 +8,8 @@ pIES 的核心业务文档与离线交换包使用独立、可验证的公共格
 
 | 格式契约 | 推荐文件名 / 后缀 | 职责 | 主要消费者 |
 |---|---|---|---|
-| [设备模型 YAML 与设备原型包](formats/device-model-yaml.md) | `*.device.yaml` / `*.device.zip` | 自包含设备原型身份与分类分层、物理参数、五类端口、声明式方程、同构默认经济参数与可选自带初始序列 | 设备库中心、设备市场选型卡片、建模画布 Copy-on-Drop 克隆 |
-| [设备数据 CSV](formats/device-data-csv.md) | `*.data.csv` | 无 `device_id` 耦合、带连续 `step`、分辨率与逐列物理/价格单位的通用时序输入（同时承载设备运行序列与能源价格列；可上传、原型导入或由数据生成器产出） | 数据导入、数据生成器 DAG、装配端口量纲/计费列绑定、序列与价格物化 |
+| [设备模型 YAML 与设备原型包](formats/device-model-yaml.md) | `*.device.yaml` / `*.device.zip` | 自包含设备原型身份与分类分层、物理参数、五类端口、声明式方程、常值默认与按地区分键的 `regional_economics` | 设备库中心、设备市场选型卡片、建模画布 Copy-on-Drop 克隆 |
+| [设备数据 CSV](formats/device-data-csv.md) | `*.data.csv` | 无 `device_id` 耦合、带连续 `step`、分辨率与逐列物理/价格单位的通用时序输入（同时承载设备运行序列与能源价格列；可上传或由数据生成器产出） | 数据导入、数据生成器 DAG、装配端口量纲/计费列绑定、序列与价格物化 |
 | [财务 YAML 契约](formats/finance-yaml.md) | `finance_profile.yaml` / `finance_overrides.yaml` / `effective_finance.yaml` | 地区通用财税规则、标准财税/折旧科目字典与项目级稀疏覆盖快照 | 财务合并器、装配财税科目校验、生成与评价 |
 | [装配 YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | 四字段项目基线（含 `operation_years`）、自包含设备节点（内联参数/端口/方程/来源绑定与 `economics`）、连接拓扑与规划配置 | 装配校验器 |
 | [网络边界与系统方程](formats/network-relations.md) | 装配内的 `system_equations` | 跨实例分配、辅助技术变量与未连接端口关闭语义 | 装配校验、公共技术贡献、求解包生成器 |
@@ -72,7 +72,7 @@ YAML 统一使用 **YAML 1.2 安全子集**：两空格缩进，禁止 Tab、自
 
 交付一套新的工程设备原型内容时，应提供可独立通过校验的最小闭环：
 
-1. `*.device.yaml` 或包含 `meta.yaml`、`data/*.csv` 与原理图的 `*.device.zip` 设备原型包；
+1. `*.device.yaml` 或包含 `meta.yaml`、说明文档与原理图的 `*.device.zip` 设备原型包；
 2. 最小合法与典型无 `# device_id` 的 `*.data.csv` 样例（含设备数据与价格列样例）；
 3. 克隆或内联该设备节点的最小自包含 `*.assembly.yaml`；
 4. 正向及常见非法样例的契约测试与可复核计算基线。

@@ -143,22 +143,22 @@ predefined_interfaces:
   ambient_temperature:
     mode: constant
     value: 25
-economics:
-  quote_region: CN-Mainland
-  price_basis: tax_inclusive
-  construction:
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
     - id: equipment
       tax_category: equip_10y
       linear:
-        - property: rated_capacity_kwp
-          unit_cost:
-            value: "3200"
-            unit: CNY/kWp
-  maintenance:
+      - property: rated_capacity_kwp
+        unit_cost:
+          value: '3200'
+          unit: CNY/kWp
+    maintenance:
     - id: routine_om
       kind: annual_constant
       tax_category: om_service
       property: rated_capacity_kwp
       unit_cost:
-        value: "45"
+        value: '45'
         unit: CNY/kWp/a

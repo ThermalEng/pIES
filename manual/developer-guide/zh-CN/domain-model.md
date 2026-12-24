@@ -26,7 +26,7 @@ PostgreSQL 保存所有结构化事务事实与引用索引；大型不可变文
 
 ## 数据集、数据生成器 DAG 与序列来源
 
-项目数据集统一管理不可变数据版本（`DatasetVersion`），按创建身份严格二分为**源数据集**（人工上传或设备原型导入的 `ies.device-data` CSV，统一承载设备运行序列与时变价格列，已退役硬编码内置样例接口）与**生成器数据集**（持有自描述配方 `generator_recipe: {plugin_ref, parameters, seed, reference_paths, declared_output}`，由 `data_generator` 插件生成标准 `ies.device-data` CSV）。每个版本记录原始采样间隔、字段定义、物理单位、质量诊断、来源溯源与对象引用。
+项目数据集统一管理不可变数据版本（`DatasetVersion`），按创建身份严格二分为**源数据集**（人工上传的 `ies.device-data` CSV，统一承载设备运行序列与时变价格列，已退役硬编码内置样例接口）与**生成器数据集**（持有自描述配方 `generator_recipe: {plugin_ref, parameters, seed, reference_paths, declared_output}`，由 `data_generator` 插件生成标准 `ies.device-data` CSV）。每个版本记录原始采样间隔、字段定义、物理单位、质量诊断、来源溯源与对象引用。
 
 - **声明态列引用 DAG、防环与整体拓扑生成**：生成器配方通过 `{"dataset_id", "column"}` 引用项目内逻辑数据列（涵盖源数据集列与上游生成器由 `output_contract` 静态声明的输出列），并在保存配方时将全部引用参数的点分隔/下标路径列表一并固化于 `generator_recipe.reference_paths`（例如 `["source", "series_list.0.source"]`）及静态推导结果 `declared_output`，使项目包导入、克隆与环路分析**无需依赖运行期插件清单**即可离线精确解析与重映射 `dataset_id`。配置保存与容器执行彻底解耦：保存配方时仅执行 Kahn 拓扑防环校验（拒绝自环与环路 `DATA-DAG-001`）与静态列/量纲推导，仍被下游配方引用的数据集禁止删除（`DATA-DAG-002`）；系统不设单节点局部生成，仅设项目级整体异步触发，按确定性拓扑序（同层按 `dataset_id` 升序）在断网临时容器中运行全部生成器（同批首次生成中下游消费前序节点暂存 CSV 并记 `"source_stage": "current_batch"`、`"dataset_version_id": null`），满足“全部成功或不发布新状态”（由 `application` 在单一短事务中一次性落盘所有新 `DatasetVersion`、记录 `provenance.generator_generation: {plugin_ref, parameters, seed, reference_paths, upstream_versions}` 快照，并将当前项目可编辑草稿的端口与电价引用自动推进至最新版本；草稿列/量纲变化由装配校验提示改绑，历史版本与已冻结 `CalcSnapshot` 不受影响）。是否待生成由纯函数比对当前 `generator_recipe` 及各上游最新 `DatasetVersion` ID 与最新 `DatasetVersion.provenance.generator_generation` 派生，不设可变脏状态列；项目包导入与项目克隆时同步按目标库新身份重映射 `generator_recipe` 与 `provenance.generator_generation` 中的 `dataset_id` 及 `upstream_versions`。
 - **装配序列绑定边界**：设备预定义接口与时变电价的外部数据绑定在项目装配节点中显式声明，仅支持 `constant` 与 `data_full` 两种确定性来源模式（已退役 `data_predict` 与 `data_repeat`；`data_raw` 原始参考序列仅允许在数据管理中作为数据生成器输入，禁止直接绑定设备端口；数据集无 `# device_id` 耦合，支持通过可选 `column` 与物理/价格量纲匹配跨多设备共享复用）。系统在导入、生成与装配边界严格校验分辨率、连续 `step` 递增、物理量纲兼容、有效值域与全运营期覆盖长度，不在预处理中隐式重采样或插值修补。
@@ -43,7 +43,7 @@ PostgreSQL 保存所有结构化事务事实与引用索引；大型不可变文
 
 模型与算法生态采用“分层设备原型库 + 单当前生效版本不可变发布/安装”模型：
 
-- 自包含设备原型（单文件 `.device.yaml` 或含 `data/*.csv` 初始序列与说明配图的 `.device.zip`）经表单、在线编辑、画布另存或导入统一收敛为 `ies.device-model` 契约对象，按 `(kind: "device_model", stable_id)` 唯一维护当前生效 `revision`，并由成员级偏好独立管理安装状态、画布快捷选框常驻（`in_palette`）与星标置顶（`pinned`）；因项目采用 Copy-on-Drop 自包含克隆，设备原型的升级、停用与卸载不影响既有项目；
+- 自包含设备原型（单文件 `.device.yaml` 或含说明文档与配图的 `.device.zip`）经表单、在线编辑、画布另存或导入统一收敛为 `ies.device-model` 契约对象，按 `(kind: "device_model", stable_id)` 唯一维护当前生效 `revision`，并由成员级偏好独立管理安装状态、画布快捷选框常驻（`in_palette`）与星标置顶（`pinned`）；因项目采用 Copy-on-Drop 自包含克隆，设备原型的升级、停用与卸载不影响既有项目；
 - 算法插件通过独立隔离运行器校验与执行，API 与调度控制面进程不加载用户源码；已安装插件按 `(kind, stable_id)` 唯一维护当前生效版本与受管镜像，无需重启即可在后续计算配置中被选用（采用直接覆盖升级并尽最大努力清理旧镜像，不建设跨版本兼容层）；
 - 本地管理员可在“本地模式”（关闭远端市场）与“联网模式”（浏览、下载安装与邮箱验证投稿）之间切换，并独立配置非管理员本地上传审批开关；仅公共市场远端下载入库前核对一次 SHA-256，本地上传与离线导入不要求或检查 `expected_sha256`，内部持久化与快照不存储或复核摘要。制品升级、停用与卸载采用直接操作模型，不保证变更后尚未进入相关阶段的在途任务继续完成（缺失插件或镜像时明确报错）；已冻结输入与已持久化结果/证据不受影响。
 

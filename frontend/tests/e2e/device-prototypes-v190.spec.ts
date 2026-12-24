@@ -133,78 +133,10 @@ const MULTI_COL_CSV = [
   ...Array.from({ length: 8760 }, (_, step) => `${step},${20 + (step % 3) * 5},${40 + (step % 2) * 10}`),
 ].join('\n') + '\n'
 
-const SOLAR_FULL_1H_CSV = [
-  '# schema: ies.device-data',
-  '# schema_version: 1.0.0',
-  '# dataset_id: v190_solar_full_1h',
-  '# source_mode: data_full',
-  '# resolution: 1h',
-  '# unit.solar_irradiance: W/m2',
-  'step,solar_irradiance',
-  ...Array.from({ length: 8760 }, (_, step) => `${step},${step % 24 >= 6 && step % 24 <= 18 ? 500 : 0}`),
-].join('\n') + '\n'
-
-function buildSeededSolarProtoZip(protoId: string): Buffer {
-  const yaml = `schema: ies.device-model
-schema_version: "1.0.0"
-device:
-  id: ${protoId}
-  names:
-    zh-CN: 带示例光伏原型
-    en-US: Seeded PV Prototype
-  category: generation
-  tier: generic
-asset_origin: new
-properties:
-  rated_capacity_kwp:
-    value: 100
-    unit: kWp
-    valid_range: { minimum: 0, maximum: 1000000 }
-interfaces:
-  solar_irradiance:
-    type: predefined
-    carrier: solar
-    unit: W/m2
-    valid_range: { minimum: 0, maximum: 2000 }
-  electric_out:
-    type: out
-    carrier: electricity
-    unit: kW
-    valid_range: { minimum: 0, maximum: null }
-equations:
-  variables: {}
-  relations:
-    - id: pv_gen
-      expression: "electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / 1000"
-predefined_interfaces:
-  solar_irradiance:
-    mode: data_full
-    path: data/typical_solar_1h.data.csv
-`
-  return buildStoredZip([
-    {
-      name: 'meta.yaml',
-      content: [
-        'schema: ies.market-artifact-meta',
-        'schema_version: 1.0.0',
-        `id: ${protoId}`,
-        'kind: device_model',
-        'revision: 1',
-        'license: MPL-2.0',
-        'description: Seeded solar prototype for E2E',
-        'compatibility: { pies: ">=2.0.0,<3.0.0" }',
-      ].join('\n'),
-    },
-    { name: `${protoId}.device.yaml`, content: yaml },
-    { name: 'README.md', content: `# ${protoId}\n` },
-    { name: 'data/typical_solar_1h.data.csv', content: SOLAR_FULL_1H_CSV },
-  ])
-}
-
 test.describe('1.9.0 自包含设备原型与分层设备库', () => {
   test.setTimeout(180_000)
 
-  test('/custom 工作台 ZIP 往返、静态校验、多维筛选、置顶与二级详情 seed CSV 下载', async ({ browser }) => {
+  test('/custom 工作台 ZIP 往返、静态校验、多维筛选、置顶与二级详情', async ({ browser }) => {
     const username = uniqueName('es-v190-custom')
     const password = strongPassword('V190')
     const apiCtx = await browser.newContext({ baseURL: APP })
@@ -240,7 +172,6 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
         content: CUSTOM_PROTO_YAML(zipProtoId),
       },
       { name: 'README.zh-CN.md', content: '# V190 负荷示例' },
-      { name: 'data/sub/成都.data.csv', content: SINGLE_COL_CSV },
       { name: 'assets/diagrams/原理图.svg', content: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
     ])
     const choosePackage = async (file: string | { name: string; mimeType: string; buffer: Buffer }) => {
@@ -289,10 +220,10 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
       stable_id: zipProtoId, version: '3',
       metadata: {
         description: 'V190 round trip', license: 'MIT', compatibility: { pies: '>=1.9.0,<3.0.0' },
-        seed_datasets: [{ path: 'data/sub/成都.data.csv', resolution: '1h', point_count: 8760 }],
         media: [{ path: 'assets/diagrams/原理图.svg', media_type: 'image/svg+xml' }],
       },
     })
+    expect(importedZipArtifact.metadata.seed_datasets).toBeUndefined()
     // 再读后端导出的压缩包，清空草稿以排除旧值残留。
     await page.getByRole('button', { name: /新建原型|New Prototype/i }).click()
     await page.getByRole('button', { name: /从设备库选择|Pick from Library/i }).click()
@@ -339,7 +270,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await pvCard.getByRole('button', { name: /置顶|Pin/i }).first().click()
     expect((await prefRespPromise).status()).toBe(200)
 
-    // 1.5 进入二级详情页（官方 PV r4 规格展示 + 自定义带数据原型下载 seed CSV）
+    // 1.5 进入二级详情页（官方 PV r4 规格展示 + 自定义原型详情展示且无内置 seed CSV 下载）
     await pvCard.locator('[data-testid="artifact-detail-link"]').click()
     await expect(page).toHaveURL(/\/custom\/artifacts\/device_model\/ies\.device\.pv/)
     await expect(page.locator('body')).toContainText('ies.device.pv', { timeout: 15_000 })
@@ -347,14 +278,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.goto(`/custom/artifacts/device_model/${zipProtoId}`)
     await expect(page.locator('body')).toContainText(zipProtoId, { timeout: 15_000 })
     await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
-    const downloadBtn = page.getByRole('button', { name: /下载|Download/i }).first()
-    await expect(downloadBtn).toBeVisible({ timeout: 10_000 })
-    const seedRespPromise = page.waitForResponse(
-      (res) => res.url().includes('/api/ecosystem/device-models/') && res.url().includes('/seed-data/'),
-      { timeout: 15_000 },
-    )
-    await downloadBtn.click()
-    expect((await seedRespPromise).status()).toBe(200)
+    await expect(page.getByText(/seed_datasets|内置示例数据/i)).toHaveCount(0)
 
     session.assertNoErrors()
     await context.close()
@@ -390,15 +314,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(idInput).toHaveValue(deviceId)
     await page.getByTestId('pkg-toggle-yaml').click()
     await page.locator('#ies-custom-yaml').fill(CUSTOM_PROTO_YAML(deviceId))
-
-    await page.getByRole('button', { name: /数据序列|Data Series/i }).click()
-    const csv = (name: string, body: string) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(body) })
-    const dataUpload = page.locator('#ies-pkg-data-upload')
-    await dataUpload.setInputFiles([csv('成都.data.csv', SINGLE_COL_CSV), csv('北京.data.csv', MULTI_COL_CSV)])
-    await expect(page.getByRole('cell', { name: 'data/成都.data.csv' })).toBeVisible()
-    await expect(page.getByRole('cell', { name: 'data/北京.data.csv' })).toBeVisible()
-    await dataUpload.setInputFiles(csv('成都.data.csv', MULTI_COL_CSV))
-    await expect(error).toContainText('data/成都.data.csv')
+    await expect(page.getByRole('button', { name: /数据序列|Data Series/i })).toHaveCount(0)
 
     await page.getByRole('button', { name: /设备配图|Device Media/i }).click()
     const images = Array.from({ length: 11 }, (_, i) => ({
@@ -420,15 +336,8 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     expect(response.status()).toBe(201)
     const artifact = await response.json()
     expect(artifact).toMatchObject({ stable_id: deviceId, version: '1', metadata: { publisher: 'other' } })
-    const { seed_datasets: seeds, media } = artifact.metadata
-    expect(seeds).toHaveLength(2)
-    expect(seeds).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: 'data/成都.data.csv', columns: [{ name: 'col_electric_a', unit: 'kW' }] }),
-      expect.objectContaining({
-        path: 'data/北京.data.csv',
-        columns: [{ name: 'col_electric_a', unit: 'kW' }, { name: 'col_electric_b', unit: 'kW' }],
-      }),
-    ]))
+    expect(artifact.metadata.seed_datasets).toBeUndefined()
+    const { media } = artifact.metadata
     expect(media.map((m: { path: string }) => m.path).sort()).toEqual(
       images.slice(0, 10).map((image) => `assets/${image.name}`).sort(),
     )
@@ -454,11 +363,13 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(yaml).toHaveValue(/product_code:\s+value: "001"/)
     await expect(yaml).toHaveValue(/flag_value:\s+value: "true"/)
 
-    await yaml.fill(model + `economics:
-  construction:
-    - id: equip_1
-      tax_category: equip_10y
-      fixed: {value: "100", unit: USD}
+    await yaml.fill(model + `regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+      - id: equip_1
+        tax_category: equip_10y
+        fixed: {value: "100", unit: USD}
 `)
     await toggle.click()
     await expect(page.locator('#ies-device-form-tier')).toHaveValue('generic')
@@ -521,32 +432,30 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     const boundary = model.replace('asset_origin: new', 'asset_origin: existing')
     const tariff = page.locator('.ies-subblock').filter({ has: page.getByText('electricity_in', { exact: true }) })
     const showPricing = async (pricing: object) => {
-      await yaml.fill(boundary + `economics:
-  energy_tariffs:
-    electricity_in:
-      direction: purchase
-      tax_category: custom_trade
-      aggregation: integrate_positive
-      max_capacity_charge:
-        rate: {value: "38", unit: CNY/kW}
-        tax_category: power_trade
-      pricing: ${JSON.stringify(pricing)}
+      await yaml.fill(boundary + `regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    energy_tariffs:
+      electricity_in:
+        direction: purchase
+        tax_category: custom_trade
+        aggregation: integrate_positive
+        max_capacity_charge:
+          rate: {value: "38", unit: CNY/kW}
+          tax_category: power_trade
+        pricing: ${JSON.stringify(pricing)}
 `)
       await toggle.click()
       await economics.click()
     }
     await showPricing({ kind: 'constant', value: { value: '0.65', unit: 'CNY/kWh' } })
     await expect(tariff.getByText(/^(购入|purchase)$/)).toBeVisible()
-    for (const kind of ['time_series', 'constant']) {
-      await tariff.getByRole('combobox').filter({ has: page.locator('option[value="constant"]') }).selectOption(kind)
-      await toggle.click()
-      await expect(yaml).toHaveValue(new RegExp(`kind: ${kind}\\b`))
-      await expect(yaml).toHaveValue(/direction: purchase/)
-      await expect(yaml).toHaveValue(/tax_category: custom_trade/)
-      await expect(yaml).toHaveValue(/aggregation: integrate_positive/)
-      await expect(yaml).toHaveValue(/max_capacity_charge:\s+rate:\s+value: "38"\s+unit: CNY\/kW\s+tax_category: power_trade/)
-      if (kind === 'time_series') await toggle.click()
-    }
+    await toggle.click()
+    await expect(yaml).toHaveValue(/kind: constant\b/)
+    await expect(yaml).toHaveValue(/direction: purchase/)
+    await expect(yaml).toHaveValue(/tax_category: custom_trade/)
+    await expect(yaml).toHaveValue(/aggregation: integrate_positive/)
+    await expect(yaml).toHaveValue(/max_capacity_charge:\s+rate:\s+value: "38"\s+unit: CNY\/kW\s+tax_category: power_trade/)
 
     const tiers = [
       { up_to: { value: '100', unit: 'kWh' }, price: { value: '0.5', unit: 'CNY/kWh' } },
@@ -562,87 +471,8 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     session.assertNoErrors()
   })
 
-  test('项目数据页重复导入和画布克隆带示例光伏原型复用同一版本并标明来源', async ({ page, request }) => {
-    const admTok = await adminToken(request)
-    const protoId = `acme.device.seeded_pv_${Date.now().toString(36)}`
-    const imp = await request.post(`${APP}/api/ecosystem/device-models/import-package`, {
-      headers: { Authorization: `Bearer ${admTok}` },
-      multipart: {
-        file: {
-          name: `${protoId}-r1.device.zip`,
-          mimeType: 'application/zip',
-          buffer: buildSeededSolarProtoZip(protoId),
-        },
-      },
-    })
-    expect(imp.status()).toBe(201)
-    const seededArt = await imp.json()
-
-    const eng = await createEngineer(request, uniqueName('es-v190-seed'), strongPassword('V190'))
-    const token = await loginToken(request, eng.username, eng.password)
-    await requestJson(request, 'POST', `/api/ecosystem/artifacts/${seededArt.id}/install`, { enabled: true }, token)
-    const project = await createProject(request, token, uniqueName('seed'))
-    const session = await createSession(page, eng.username, eng.password)
-    await page.goto(`/projects/${project.id}/data`)
-    const importSolar = async () => {
-      await page.getByRole('button', { name: /从设备包导入示例|Import Seed from Device/i }).click()
-      const pv = page.getByRole('dialog').locator('.ies-subblock').filter({ hasText: `${protoId} · r1` })
-      await expect(pv).toContainText('data/typical_solar_1h.data.csv')
-      const response = page.waitForResponse((res) =>
-        res.request().method() === 'POST' && res.url().endsWith(`/api/projects/${project.id}/datasets/import-seed`),
-      )
-      await pv.getByRole('button', { name: /导入到项目|Import/i }).click()
-      const res = await response
-      expect(res.status()).toBe(201)
-      await expect(page.getByRole('dialog')).toBeHidden()
-      return (await res.json()).dataset_version
-    }
-    const first = await importSolar()
-    expect(first).toMatchObject({
-      version_no: 1, resolution: '1h', units: { solar_irradiance: 'W/m2' },
-      provenance: {
-        source_category: 'prototype_seed',
-        conversion_note: `seed:${protoId}@r1:data/typical_solar_1h.data.csv`,
-      },
-    })
-    const row = page.getByRole('row').filter({ hasText: `${protoId}:typical_solar_1h.data.csv` })
-    await expect(row.getByText(/^(原型示例|Prototype seed)$/)).toBeVisible()
-    expect(await importSolar()).toMatchObject({ id: first.id, dataset_id: first.dataset_id, version_no: 1 })
-    await page.reload()
-    await expect(row).toHaveCount(1)
-    await page.goto(`/projects/${project.id}/model`)
-    await page.getByTestId('mp-browse-library').click()
-    await page.getByTestId(`drawer-proto-${protoId}`)
-      .getByRole('button', { name: /克隆到画布|Clone to canvas/i }).click()
-    await page.locator('.react-flow__node').click()
-    const slot = page.getByTestId('mp-source-solar_irradiance')
-    await expect(slot.locator('#mp-source-version-solar_irradiance')).toHaveValue(String(first.id))
-    await expect(slot.getByText(/^(原型示例|Seed)$/i)).toBeVisible()
-    await expect(page.getByTestId('mp-candidate-device-seeds')).toHaveCount(0)
-    await expect(page.getByRole('link', { name: /去数据管理生成.*上传数据/ })).toHaveAttribute('href', `/projects/${project.id}/data`)
-    await expect(page.getByRole('button', { name: /导入本设备默认示例数据/ })).toHaveCount(0)
-    session.assertNoErrors()
-  })
-
-  test('15min 项目跳过不匹配 1h 示例自动导入，对已导入 1h 原始序列区分展示与可绑定', async ({ page, request }) => {
-    const admTok = await adminToken(request)
-    const protoId = `acme.device.seeded_pv_res_${Date.now().toString(36)}`
-    const imp = await request.post(`${APP}/api/ecosystem/device-models/import-package`, {
-      headers: { Authorization: `Bearer ${admTok}` },
-      multipart: {
-        file: {
-          name: `${protoId}-r1.device.zip`,
-          mimeType: 'application/zip',
-          buffer: buildSeededSolarProtoZip(protoId),
-        },
-      },
-    })
-    expect(imp.status()).toBe(201)
-    const seededArt = await imp.json()
-
+  test('15min 项目克隆官方光伏原型不自动导入数据，对已上传 1h 原始序列区分展示与不可绑定', async ({ page, request }) => {
     const eng = await createEngineer(request, uniqueName('es-seed-res'), strongPassword('Seed'))
-    const engTok = await loginToken(request, eng.username, eng.password)
-    await requestJson(request, 'POST', `/api/ecosystem/artifacts/${seededArt.id}/install`, { enabled: true }, engTok)
     const session = await createSession(page, eng.username, eng.password)
     const name = uniqueName('seed-res')
     await page.getByRole('button', { name: '新建项目', exact: true }).first().click()
@@ -662,14 +492,13 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     const nav = page.getByRole('navigation', { name: '工作台', exact: true })
     await nav.getByText('系统建模', { exact: true }).click()
     await page.getByTestId('mp-browse-library').click()
-    await page.getByTestId(`drawer-proto-${protoId}`).getByRole('button', { name: '克隆到画布' }).click()
-    await expect(page.getByText(/solar_irradiance.*1h.*15min/)).toBeVisible()
+    await page.getByTestId('drawer-proto-ies.device.pv').getByRole('button', { name: '克隆到画布' }).click()
+    await page.locator('.react-flow__node').click()
     const mode = page.locator('#mp-source-mode-solar_irradiance')
     await expect(mode).toHaveValue('')
     await mode.selectOption('data')
-    await expect(page.locator('#mp-source-version-solar_irradiance')).not.toContainText('typical_solar_1h')
 
-    // PR10 契约：分辨率不匹配的 data_full 原型示例在克隆时跳过导入；上传 1h data_raw 序列验证数据页筛选与画布不可绑定。
+    // PR12 契约：原型不自带 CSV，克隆不自动导入任何数据集；上传 1h data_raw 序列验证数据页筛选与画布不可绑定。
     const projectId = page.url().match(/\/projects\/(\d+)/)![1]
     const afterClone = await requestJson(page.request, 'GET', `/api/projects/${projectId}/datasets`)
     expect(afterClone.datasets ?? []).toHaveLength(0)
@@ -698,6 +527,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     expect(uploaded.status()).toBe(201)
 
     await nav.getByText('数据管理', { exact: true }).click()
+    await expect(page.getByRole('button', { name: /从设备包导入示例|Import Seed from Device/i })).toHaveCount(0)
     const filter = page.getByRole('checkbox', { name: /隐藏分辨率不匹配的数据/ })
     await expect(filter).toBeChecked()
     const row = page.getByRole('row').filter({ hasText: rawSolarName })
@@ -1140,59 +970,44 @@ equations:
   relations:
     - id: out_cap
       expression: "electric_out[t] <= rated_kw"
-economics:
-  quote_region: JP
-  construction:
-    - id: capex_1
-      tax_category: equip_10y
-      linear:
-        - property: rated_kw
-          unit_cost: { value: "150000", unit: "JPY/kW" }
+regional_economics:
+  JP:
+    price_basis: tax_inclusive
+    construction:
+      - id: capex_1
+        tax_category: equip_10y
+        linear:
+          - property: rated_kw
+            unit_cost: { value: "150000", unit: "JPY/kW" }
 `
     await page.getByTestId('pkg-toggle-yaml').click()
     await page.locator('#ies-custom-yaml').fill(initialYaml)
     await page.getByTestId('pkg-toggle-yaml').click()
 
-    // 1. predefined_interfaces 选项已退役 data_repeat，仅保留 constant / data_full (CSV)
+    // 1. predefined_interfaces 仅保留 constant（已退役 data_repeat 与 data_full）
     await page.getByRole('tab', { name: /端口定义|Interfaces/i }).click()
     const predefSelect = page.locator('.ies-subblock', { hasText: 'predefined_interfaces' }).locator('select').first()
     await expect(predefSelect).toBeVisible()
     const predefOptions = await predefSelect.locator('option').allTextContents()
     expect(predefOptions.join(' ')).not.toContain('data_repeat')
-    expect(predefOptions.join(' ')).toContain('data_full')
+    expect(predefOptions.join(' ')).not.toContain('data_full')
+    expect(predefOptions.join(' ')).toContain('constant')
 
-    // 2. 启用多区 regional_economics：自动沿用 quote_region=JP、剥离嵌套 quote_region 并初始化 price_basis
+    // 2. regional_economics 区域与含税口径编辑
     await page.getByRole('tab', { name: /默认经济参数|Economics/i }).click()
-    await page.getByRole('button', { name: /启用多区 regional_economics|Enable regional_economics/i }).click()
-
     const regionSelect = page.getByLabel(/当前报价区域|Active region/i)
     const priceBasisSelect = page.getByLabel(/价格含税口径|Price basis/i)
     await expect(regionSelect).toHaveValue('JP')
     await expect(priceBasisSelect).toHaveValue('tax_inclusive')
 
-    // 修改 JP 的 price_basis 为 tax_exclusive
+    // 修改 JP 的 price_basis 为 tax_exclusive 并核对 YAML 落盘结构
     await priceBasisSelect.selectOption('tax_exclusive')
     await expect(priceBasisSelect).toHaveValue('tax_exclusive')
-
-    // JP 多区 → 单区 → 多区，核对两种文档结构及实际报价单位。
-    const readPackage = async () => {
-      await page.getByTestId('pkg-toggle-yaml').click()
-      const doc = parseYaml(await page.locator('#ies-custom-yaml').inputValue())
-      await page.getByTestId('pkg-toggle-yaml').click()
-      return doc
-    }
-    await page.getByRole('button', { name: /切回单区 economics|Switch to single economics/i }).click()
-    const single = await readPackage()
-    expect(single.regional_economics).toBeUndefined()
-    expect(single.economics.quote_region).toBe('JP')
-    expect(single.economics.price_basis).toBe('tax_exclusive')
-    expect(single.economics.construction[0].linear[0].unit_cost.unit).toBe('JPY/kW')
-
-    await page.getByRole('button', { name: /启用多区 regional_economics|Enable regional_economics/i }).click()
-    await expect(regionSelect).toHaveValue('JP')
-    await expect(priceBasisSelect).toHaveValue('tax_exclusive')
     await expect(page.getByLabel(/默认货币|Default currency/i)).toHaveValue('JPY')
-    const roundTrip = await readPackage()
+
+    await page.getByTestId('pkg-toggle-yaml').click()
+    const roundTrip = parseYaml(await page.locator('#ies-custom-yaml').inputValue())
+    await page.getByTestId('pkg-toggle-yaml').click()
     expect(roundTrip.economics).toBeUndefined()
     expect(roundTrip.regional_economics.JP.quote_region).toBeUndefined()
     expect(roundTrip.regional_economics.JP.price_basis).toBe('tax_exclusive')

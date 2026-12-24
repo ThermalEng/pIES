@@ -91,7 +91,6 @@ from iesplan.finance import (  # noqa: E402
     FinanceOverrides,
     FinanceProfile,
     FinanceTripletError,
-    collect_economics_price_paths,
     evaluate_region_preset_match,
     instantiate_region_template,
     is_valid_region_code,
@@ -621,9 +620,8 @@ def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None
                         "tax_category": "power_trade",
                         "aggregation": "integrate_positive",
                         "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/cn_tou.price.csv",
+                            "kind": "constant",
+                            "value": {"value": "0.72", "unit": "CNY/kWh"},
                         },
                     }
                 },
@@ -636,30 +634,24 @@ def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None
                         "tax_category": "energy_purchase_tax",
                         "aggregation": "integrate_positive",
                         "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/us_tou.price.csv",
+                            "kind": "constant",
+                            "value": {"value": "0.12", "unit": "USD/kWh"},
                         },
                     }
                 },
             },
         },
     }
-    bundled = {
-        "data/cn_tou.price.csv": _price_csv("CNY/kWh", ["0.72"] * 24),
-        "data/us_tou.price.csv": _price_csv("USD/kWh", ["0.12"] * 24),
-        # Unreferenced candidate CSV in a third currency must NOT interfere with preset validation
-        "data/eu_candidate.price.csv": _price_csv("EUR/kWh", ["0.25"] * 24),
-    }
 
-    parsed = parse_device_model_v2(base_doc, bundled_files=bundled)
+    parsed = parse_device_model_v2(base_doc)
     assert parsed.ok and parsed.document is not None, parsed.diagnostics
     doc = parsed.document
 
     # Summary & canonical receipt must both expose has_economics=True and regional summaries
-    summary = build_device_summary(doc, bundled_data=bundled)
+    summary = build_device_summary(doc)
     assert summary["has_economics"] is True
-    assert summary["economics_summary"] is None
+    assert "economics_summary" not in summary
+    assert "seed_datasets" not in summary
     assert summary["supported_regions"] == ["CN-Mainland", "US"]
     assert summary["regional_economics_summary"]["CN-Mainland"]["currency"] == "CNY"
     assert summary["regional_economics_summary"]["CN-Mainland"]["price_basis"] == "tax_inclusive"
@@ -671,18 +663,26 @@ def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None
     stripped = strip_quote_metadata(doc.regional_economics["CN-Mainland"])
     assert isinstance(stripped, dict)
     assert "price_basis" not in stripped and "quote_region" not in stripped
-    assert stripped["energy_tariffs"]["elec_in"]["pricing"]["path"] == "data/cn_tou.price.csv"
+    assert stripped["energy_tariffs"]["elec_in"]["pricing"]["value"]["value"] == "0.72"
 
-    # collect_economics_price_paths only collects paths referenced by that preset
-    assert collect_economics_price_paths(doc.regional_economics["CN-Mainland"]) == [
-        "data/cn_tou.price.csv"
-    ]
-    assert collect_economics_price_paths(doc.regional_economics["US"]) == ["data/us_tou.price.csv"]
+    # Retired single-block economics is strictly rejected (standalone or alongside regional_economics)
+    single_only = copy.deepcopy(base_doc)
+    del single_only["regional_economics"]
+    single_only["economics"] = copy.deepcopy(base_doc["regional_economics"]["CN-Mainland"])
+    assert not parse_device_model_v2(single_only).ok
 
-    # Mutual exclusivity: declaring both economics and regional_economics is rejected
     both = copy.deepcopy(base_doc)
     both["economics"] = {"price_basis": "tax_inclusive"}
-    assert not parse_device_model_v2(both, bundled_files=bundled).ok
+    assert not parse_device_model_v2(both).ok
+
+    # Retired time_series / path pricing in device prototypes is strictly rejected
+    ts_pricing = copy.deepcopy(base_doc)
+    ts_pricing["regional_economics"]["CN-Mainland"]["energy_tariffs"]["elec_in"]["pricing"] = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "path": "data/cn_tou.price.csv",
+    }
+    assert not parse_device_model_v2(ts_pricing).ok
 
     # Invalid region codes & CUSTOM forbidden
     assert is_valid_region_code("CN-Mainland") and is_valid_region_code("US") and is_valid_region_code("EU")
@@ -690,22 +690,22 @@ def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None
     for bad_key in ("CUSTOM", "cn-mainland", "USA", "1A"):
         bad = copy.deepcopy(base_doc)
         bad["regional_economics"] = {bad_key: copy.deepcopy(base_doc["regional_economics"]["US"])}
-        assert not parse_device_model_v2(bad, bundled_files=bundled).ok
+        assert not parse_device_model_v2(bad).ok
 
     # Required price_basis and forbidden nested quote_region in regional_economics
     missing_pb = copy.deepcopy(base_doc)
     del missing_pb["regional_economics"]["US"]["price_basis"]
-    assert not parse_device_model_v2(missing_pb, bundled_files=bundled).ok
+    assert not parse_device_model_v2(missing_pb).ok
 
     nested_qr = copy.deepcopy(base_doc)
     nested_qr["regional_economics"]["US"]["quote_region"] = "US"
-    assert not parse_device_model_v2(nested_qr, bundled_files=bundled).ok
+    assert not parse_device_model_v2(nested_qr).ok
 
 
 def test_evaluate_region_preset_match_case_a_b_c() -> None:
     # Case A: no economics
     res_a = evaluate_region_preset_match(
-        None, None, project_currency="USD", project_region="US", project_price_basis="tax_exclusive"
+        None, project_currency="USD", project_region="US", project_price_basis="tax_exclusive"
     )
     assert res_a["action"] == "no_economics"
 
@@ -722,7 +722,6 @@ def test_evaluate_region_preset_match_case_a_b_c() -> None:
     }
     assert (
         evaluate_region_preset_match(
-            None,
             reg_presets,
             project_currency="USD",
             project_region="US",
@@ -733,7 +732,6 @@ def test_evaluate_region_preset_match_case_a_b_c() -> None:
     # Unbound project (project_price_basis=None) matches when region + currency match
     assert (
         evaluate_region_preset_match(
-            None,
             reg_presets,
             project_currency="CNY",
             project_region="CN-Mainland",
@@ -741,10 +739,9 @@ def test_evaluate_region_preset_match_case_a_b_c() -> None:
         )["action"]
         == "matched"
     )
-    # Unmatched region / CUSTOM / currency mismatch / basis mismatch -> Case C unmatched_empty
+    # Unmatched region / CUSTOM / unset region / currency mismatch / basis mismatch -> Case C unmatched_empty
     assert (
         evaluate_region_preset_match(
-            None,
             reg_presets,
             project_currency="EUR",
             project_region="EU",
@@ -754,7 +751,6 @@ def test_evaluate_region_preset_match_case_a_b_c() -> None:
     )
     assert (
         evaluate_region_preset_match(
-            None,
             reg_presets,
             project_currency="USD",
             project_region="CUSTOM",
@@ -764,7 +760,15 @@ def test_evaluate_region_preset_match_case_a_b_c() -> None:
     )
     assert (
         evaluate_region_preset_match(
-            None,
+            reg_presets,
+            project_currency="CNY",
+            project_region=None,
+            project_price_basis=None,
+        )["reason"]
+        == "region_not_supported"
+    )
+    assert (
+        evaluate_region_preset_match(
             reg_presets,
             project_currency="EUR",
             project_region="US",
@@ -774,62 +778,12 @@ def test_evaluate_region_preset_match_case_a_b_c() -> None:
     )
     assert (
         evaluate_region_preset_match(
-            None,
             reg_presets,
             project_currency="USD",
             project_region="US",
             project_price_basis="tax_inclusive",
         )["reason"]
         == "price_basis_mismatch"
-    )
-
-    # Single-block economics: omitted quote_region or price_basis treated as unknown
-    single_unknown = {"construction": [{"id": "eq", "fixed": {"value": "7200", "unit": "CNY"}}]}
-    # Either project setting requires both provenance fields. Check region first
-    # when both are absent, and isolate each missing field in the other cases.
-    for region, basis, metadata, reason in (
-        ("CN-Mainland", "tax_inclusive", {}, "quote_region_unknown"),
-        (None, "tax_inclusive", {}, "quote_region_unknown"),
-        (None, "tax_inclusive", {"quote_region": "CN-Mainland"}, "price_basis_unknown"),
-        (None, "tax_inclusive", {"price_basis": "tax_inclusive"}, "quote_region_unknown"),
-        ("CN-Mainland", None, {"quote_region": "CN-Mainland"}, "price_basis_unknown"),
-    ):
-        result = evaluate_region_preset_match(
-            {**single_unknown, **metadata},
-            None,
-            project_currency="CNY",
-            project_region=region,
-            project_price_basis=basis,
-        )
-        assert result["action"] == "unmatched_empty"
-        assert result["reason"] == reason
-        assert result["matched_economics"] is None
-    # Legacy unset region + unbound finance still allows matching single-block same currency
-    assert (
-        evaluate_region_preset_match(
-            single_unknown,
-            None,
-            project_currency="CNY",
-            project_region=None,
-            project_price_basis=None,
-        )["action"]
-        == "matched"
-    )
-    # CUSTOM project must NOT silently match a region-specific single-block preset
-    single_us = {
-        "quote_region": "US",
-        "price_basis": "tax_exclusive",
-        "construction": [{"id": "eq", "fixed": {"value": "1000", "unit": "USD"}}],
-    }
-    assert (
-        evaluate_region_preset_match(
-            single_us,
-            None,
-            project_currency="USD",
-            project_region="CUSTOM",
-            project_price_basis="tax_exclusive",
-        )["action"]
-        == "unmatched_empty"
     )
 
 
@@ -878,9 +832,8 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                         "tax_category": "legacy_cn_cat",
                         "aggregation": "integrate_positive",
                         "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/cn_tou.price.csv",
+                            "kind": "constant",
+                            "value": {"value": "0.72", "unit": "CNY/kWh"},
                         },
                     }
                 },
@@ -893,26 +846,19 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                         "tax_category": "legacy_us_cat",
                         "aggregation": "integrate_positive",
                         "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/us_tou.price.csv",
+                            "kind": "constant",
+                            "value": {"value": "0.12", "unit": "USD/kWh"},
                         },
                     }
                 },
             },
         },
     }
-    bundled = {
-        "data/cn_tou.price.csv": _price_csv("CNY/kWh", ["0.72"] * 8760, dataset_id="cn_tou"),
-        "data/us_tou.price.csv": _price_csv("USD/kWh", ["0.12"] * 8760, dataset_id="us_tou"),
-        "data/eu_unused.price.csv": _price_csv("EUR/kWh", ["0.25"] * 8760, dataset_id="eu_unused"),
-    }
-    parsed_res = parse_device_model_v2(multi_doc, bundled_files=bundled)
+    parsed_res = parse_device_model_v2(multi_doc)
     assert parsed_res.document is not None and not parsed_res.diagnostics, parsed_res.diagnostics
     zip_bytes = pack_device_zip(
         parsed_res.document,
         raw_yaml_bytes=yaml_dump(multi_doc).encode("utf-8"),
-        bundled_data=bundled,
     )
     imported = ecosystem_app.import_device_model_case(
         db, admin, zip_bytes=zip_bytes, source_origin="offline_import"
@@ -997,7 +943,9 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
     res_a = drop_us.json()["results"][0]["result"]
     res_b = drop_us.json()["results"][1]["result"]
     assert res_a["quote_match"]["action"] == "no_economics"
+    assert "unbound_notices" not in res_a
     assert res_b["quote_match"]["action"] == "matched"
+    assert "unbound_notices" not in res_b
     assert res_b["quote_match"]["matched_region"] == "US"
     assert res_b["tax_category_remappings"] == [
         {
@@ -1014,10 +962,9 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
     grid_us_econ = by_name["grid_us"]["economics"]
     assert "price_basis" not in grid_us_econ and "quote_region" not in grid_us_econ
     assert grid_us_econ["energy_tariffs"]["elec_in"]["tax_category"] == "energy_purchase_tax"
-    assert grid_us_econ["energy_tariffs"]["elec_in"]["pricing"]["series_meta"]["unit"] == "USD/kWh"
-    # Only US CSV imported, NOT CN or EU CSVs
-    us_ds_names = [ds.name for ds in dataset_domain.list_datasets(db, us_pid)]
-    assert len(us_ds_names) == 1 and "us_tou.price.csv" in us_ds_names[0]
+    assert grid_us_econ["energy_tariffs"]["elec_in"]["pricing"]["value"]["unit"] == "USD/kWh"
+    # Copy-on-Drop no longer auto-imports any seed CSVs
+    assert dataset_domain.list_datasets(db, us_pid) == []
 
     # Case C-1: Unmatched region (EU EUR project) -> drops cleanly with empty economics & NO CSV imported
     eu_proj = client.post(
@@ -1229,10 +1176,12 @@ def test_save_device_to_library_backfills_quote_region_and_price_basis(
         category="conversion",
         include_economics=True,
     )
-    econ_sum = saved["metadata"]["device_summary"]["economics_summary"]
-    assert econ_sum["quote_region"] == "US"
+    dev_sum = saved["metadata"]["device_summary"]
+    assert "economics_summary" not in dev_sum
+    assert dev_sum["supported_regions"] == ["US"]
+    econ_sum = dev_sum["regional_economics_summary"]["US"]
+    assert econ_sum["currency"] == "USD"
     assert econ_sum["price_basis"] == "tax_exclusive"
-    assert saved["metadata"]["device_summary"]["supported_regions"] == ["US"]
 
     # Round-trip re-clone into another US USD project matches cleanly
     ecosystem_app.install_artifact_for_user_case(db, user, saved["id"], enabled=True)
@@ -1297,6 +1246,22 @@ def test_save_device_to_library_backfills_quote_region_and_price_basis(
         },
         headers=hdrs,
     )
+    # 2) CUSTOM region refuses include_economics=True with PROJ-CMD-005 (never fabricates a region);
+    #    include_economics=False succeeds cleanly without economics.
+    from iesplan.application.projects.lifecycle import InvalidRequestError as ProjInvalidRequestError
+
+    with pytest.raises(ProjInvalidRequestError) as custom_exc:
+        save_device_to_library_case(
+            db,
+            user,
+            custom_pid,
+            "custom_chiller",
+            slug="custom_chiller_no_region",
+            category="conversion",
+            include_economics=True,
+        )
+    assert custom_exc.value.code == "PROJ-CMD-005"
+
     saved_custom = save_device_to_library_case(
         db,
         user,
@@ -1304,12 +1269,11 @@ def test_save_device_to_library_backfills_quote_region_and_price_basis(
         "custom_chiller",
         slug="custom_chiller_no_region",
         category="conversion",
-        include_economics=True,
+        include_economics=False,
     )
-    custom_sum = saved_custom["metadata"]["device_summary"]["economics_summary"]
-    assert custom_sum["quote_region"] is None
-    assert custom_sum["price_basis"] == "tax_exclusive"
-    assert saved_custom["metadata"]["device_summary"]["supported_regions"] == []
+    custom_sum = saved_custom["metadata"]["device_summary"]
+    assert custom_sum["has_economics"] is False
+    assert custom_sum["supported_regions"] == []
 
 
 def test_region_preserved_across_clone_version_restore_and_package_transfer(
@@ -1894,36 +1858,29 @@ def test_time_series_unbound_override_no_currency_mismatch_notice(
                 },
             },
             "equations": {"variables": {}, "relations": []},
-            "economics": {
-                "quote_region": "CN-Mainland",
-                "price_basis": "tax_inclusive",
-                "energy_tariffs": {
-                    "elec_in": {
-                        "direction": "purchase",
-                        "tax_category": "power_trade",
-                        "aggregation": "integrate_positive",
-                        "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/day.price.csv",
-                            "series_meta": {
-                                "resolution": "1h",
-                                "point_count": 24,
-                                "unit": "CNY/kWh",
+            "regional_economics": {
+                "CN-Mainland": {
+                    "price_basis": "tax_inclusive",
+                    "energy_tariffs": {
+                        "elec_in": {
+                            "direction": "purchase",
+                            "tax_category": "power_trade",
+                            "aggregation": "integrate_positive",
+                            "pricing": {
+                                "kind": "constant",
+                                "value": {"value": "0.65", "unit": "CNY/kWh"},
                             },
-                        },
-                    }
-                },
+                        }
+                    },
+                }
             },
         }
     )
-    price_bytes = _price_csv("CNY/kWh", ["0.65"] * 24)
-    parsed = parse_device_model_v2(yaml_load(yaml_text), bundled_files={"data/day.price.csv": price_bytes})
+    parsed = parse_device_model_v2(yaml_load(yaml_text))
     assert parsed.document is not None and not parsed.diagnostics, parsed.diagnostics
     zip_bytes = pack_device_zip(
         parsed.document,
         raw_yaml_bytes=yaml_text.encode("utf-8"),
-        bundled_data={"data/day.price.csv": price_bytes},
     )
     imported = ecosystem_app.import_device_model_case(
         db, admin, zip_bytes=zip_bytes, source_origin="offline_import"
@@ -1979,15 +1936,23 @@ def test_time_series_unbound_override_no_currency_mismatch_notice(
     )
     assert drop.status_code == 200, drop.text
     res = drop.json()["results"][0]["result"]
-    assert res["unbound_notices"] == []
+    assert "unbound_notices" not in res
+    assert res["quote_match"]["action"] == "override"
 
 
 def test_contracts2_device_summary_omits_currency_when_undetectable() -> None:
-    doc = document_from_assembly_node(
-        "grid_nocur",
+    from iesplan.devices import from_dict as device_from_dict
+
+    doc = device_from_dict(
         {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "acme.device.nocur",
+                "names": {"zh-CN": "无币种", "en-US": "No Currency"},
+                "category": "boundary",
+            },
             "asset_origin": "existing",
-            "source_prototype": {"id": "acme.device.nocur", "revision": 1},
             "properties": {"max_p": {"value": 100, "unit": "kW"}},
             "interfaces": {
                 "elec_in": {
@@ -1999,24 +1964,21 @@ def test_contracts2_device_summary_omits_currency_when_undetectable() -> None:
             },
             "equations": {"variables": {}, "relations": []},
             "predefined_interfaces": {},
-            "economics": {
-                "quote_region": "CUSTOM",
-                "price_basis": "tax_exclusive",
-                "energy_tariffs": {
-                    "elec_in": {
-                        "direction": "purchase",
-                        "tax_category": "energy_pretax",
-                        "aggregation": "integrate_positive",
-                        "pricing": {"kind": "time_series", "mode": "data_full", "path": "data/p.price.csv"},
-                    }
-                },
+            "regional_economics": {
+                "US": {
+                    "price_basis": "tax_exclusive",
+                    "construction": [],
+                    "maintenance": [],
+                    "energy_tariffs": {},
+                }
             },
-        },
+        }
     )
-    summary = build_device_summary(doc, bundled_data={})
-    econ_sum = summary["economics_summary"]
-    assert econ_sum is not None
-    assert "currency" not in econ_sum
+    summary = build_device_summary(doc)
+    assert "economics_summary" not in summary
+    us_sum = summary["regional_economics_summary"]["US"]
+    assert us_sum["price_basis"] == "tax_exclusive"
+    assert "currency" not in us_sum
 
 
 def test_mcp_finance_templates_closure_and_fx_removed(

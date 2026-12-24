@@ -32,17 +32,6 @@ def _device_yaml_files(directory: Path) -> list[Path]:
     return sorted(p for p in Path(directory).glob("*.yaml") if p.name != "meta.yaml")
 
 
-def _load_sibling_data(directory: Path) -> dict[str, bytes] | None:
-    data_dir = directory / "data"
-    if not data_dir.is_dir():
-        return None
-    bundled: dict[str, bytes] = {}
-    for p in sorted(data_dir.rglob("*.csv")):
-        if p.is_file():
-            bundled[p.relative_to(directory).as_posix()] = p.read_bytes()
-    return bundled
-
-
 def _load_raw(path: Path) -> tuple[dict | None, list[Diagnostic]]:
     """安全加载 YAML 原始映射；失败返回诊断。"""
     try:
@@ -109,13 +98,12 @@ def discover_device_dirs(base_dir: Path) -> list[Path]:
 
 
 def validate_device_file(yaml_path: Path) -> list[Diagnostic]:
-    """校验单台设备：结构 + 语义（1.9.0 合同，若同级含 data/ 目录一并校验）。"""
+    """校验单台设备：结构 + 语义。"""
     raw, diags = _load_raw(yaml_path)
     if diags:
         return diags
     assert raw is not None
-    bundled = _load_sibling_data(yaml_path.parent)
-    result = parse_device_model_v2(raw, file=str(yaml_path), bundled_files=bundled)
+    result = parse_device_model_v2(raw, file=str(yaml_path))
     return result.diagnostics
 
 
@@ -151,8 +139,7 @@ def load_device_file(yaml_path: Path) -> DeviceModelDocument:
     if diags:
         raise _diag_error(yaml_path.parent, diags)
     assert raw is not None
-    bundled = _load_sibling_data(yaml_path.parent)
-    result = parse_device_model_v2(raw, file=str(yaml_path), bundled_files=bundled)
+    result = parse_device_model_v2(raw, file=str(yaml_path))
     if result.diagnostics:
         raise _diag_error(yaml_path.parent, result.diagnostics)
     assert result.document is not None
@@ -169,13 +156,12 @@ def load_all_devices(base_dir: Path) -> list[DeviceModelDocument]:
     all_diags: list[Diagnostic] = []
     seen_ids: dict[str, Path] = {}
     for d in discover_device_dirs(base):
-        bundled = _load_sibling_data(d)
         for yaml_path in _device_yaml_files(d):
             raw, load_diags = _load_raw(yaml_path)
             all_diags.extend(load_diags)
             if load_diags or raw is None:
                 continue
-            res = parse_device_model_v2(raw, file=str(yaml_path), bundled_files=bundled)
+            res = parse_device_model_v2(raw, file=str(yaml_path))
             all_diags.extend(res.diagnostics)
             if not res.ok or res.document is None:
                 continue

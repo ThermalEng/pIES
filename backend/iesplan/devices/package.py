@@ -14,7 +14,6 @@ from types import MappingProxyType
 from typing import Any
 
 from contracts import public_format
-
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import dump as yaml_dump
@@ -46,7 +45,6 @@ class DevicePackageContents:
     yaml_bytes: bytes
     document: DeviceModelDocument
     meta_raw: Mapping[str, Any] | None = None
-    bundled_data: Mapping[str, bytes] = field(default_factory=lambda: MappingProxyType({}))
     docs: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     media: Mapping[str, bytes] = field(default_factory=lambda: MappingProxyType({}))
 
@@ -141,7 +139,6 @@ def parse_device_zip(
         return None, diags
 
     yaml_filename = device_yamls[0]
-    bundled_data: dict[str, bytes] = {}
     docs: dict[str, str] = {}
     media: dict[str, bytes] = {}
     meta_raw: Mapping[str, Any] | None = None
@@ -168,8 +165,6 @@ def parse_device_zip(
                     file=source_name,
                     field_name=rel_path,
                 ))
-        elif rel_path.startswith("data/") and rel_path.endswith(".csv"):
-            bundled_data[rel_path] = content
         elif rel_path.startswith("assets/") and PurePosixPath(rel_path).suffix.lower() in _MEDIA_EXTS:
             if not content or len(content) > MAX_MEDIA_FILE_BYTES:
                 diags.append(_diag(f"媒体文件 {rel_path!r} 大小越界", file=source_name, field_name=rel_path))
@@ -214,7 +209,6 @@ def parse_device_zip(
     parsed = parse_device_model_v2(
         raw_yaml,
         file=yaml_filename,
-        bundled_files=bundled_data,
     )
     if not parsed.ok or parsed.document is None:
         return None, parsed.diagnostics
@@ -259,7 +253,6 @@ def parse_device_zip(
             yaml_bytes=yaml_bytes,
             document=doc,
             meta_raw=meta_raw,
-            bundled_data=MappingProxyType(bundled_data),
             docs=MappingProxyType(docs),
             media=MappingProxyType(media),
         ),
@@ -276,7 +269,6 @@ def pack_device_zip(
     document: DeviceModelDocument,
     *,
     raw_yaml_bytes: bytes | None = None,
-    bundled_data: Mapping[str, bytes] | None = None,
     meta_yaml: Mapping[str, Any] | bytes | None = None,
     readme_files: Mapping[str, bytes | str] | None = None,
     changelog_files: Mapping[str, bytes | str] | None = None,
@@ -301,10 +293,6 @@ def pack_device_zip(
             continue
         for rel, body in bucket.items():
             files[rel] = body.encode("utf-8") if isinstance(body, str) else bytes(body)
-    if bundled_data:
-        for rel, raw_csv in bundled_data.items():
-            norm = rel if rel.startswith("data/") else f"data/{rel.lstrip('/')}"
-            files[norm] = bytes(raw_csv)
     if media_files:
         for rel, img in media_files.items():
             norm = rel if rel.startswith("assets/") else f"assets/{rel.lstrip('/')}"

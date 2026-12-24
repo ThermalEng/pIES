@@ -5,8 +5,6 @@ from __future__ import annotations
 import csv
 import io
 import math
-from collections.abc import Mapping
-from pathlib import PurePosixPath
 
 from sqlalchemy.orm import Session
 
@@ -515,106 +513,6 @@ def _upload_dataset_version(
         },
         location=_field_location("schema"),
     )])
-
-
-def import_seed_dataset_in_transaction(
-    db: Session,
-    *,
-    project_id: int,
-    user_id: int,
-    name: str,
-    resolution: str,
-    csv_bytes: bytes,
-    conversion_note: str,
-) -> DatasetVersionRecord:
-    """Copy-on-Drop 原子导入设备原型示例序列（按 conversion_note 去重复用已有版本）。"""
-    for ds in dataset_domain.list_datasets(db, project_id):
-        for ver in dataset_domain.list_versions(db, ds.id):
-            prov = ver.provenance
-            if isinstance(prov, dict) and prov.get("conversion_note") == conversion_note:
-                return ver
-
-    existing_names = {ds.name for ds in dataset_domain.list_datasets(db, project_id)}
-    candidate_name = name
-    idx = 2
-    while candidate_name in existing_names:
-        candidate_name = f"{name} ({idx})"
-        idx += 1
-
-    dataset = _create_dataset(
-        db,
-        project_id,
-        candidate_name,
-        source_category="prototype_seed",
-        provenance={"conversion_note": conversion_note},
-        user_id=user_id,
-    )
-    return _upload_dataset_version(
-        db,
-        dataset.id,
-        resolution,
-        csv_bytes,
-        {"source_category": "prototype_seed", "conversion_note": conversion_note},
-        user_id=user_id,
-    )
-
-
-def import_seed_dataset_case(
-    db: Session,
-    user: UserRecord,
-    *,
-    project_id: int,
-    artifact_id: int,
-    seed_path: str,
-) -> DatasetVersionRecord:
-    """将已登记设备原型包内的候选种子 CSV 显式导入当前项目（幂等去重并校验分辨率）。"""
-    from iesplan import ecosystem as ecosystem_domain
-    from iesplan.application import ecosystem as ecosystem_app
-    from iesplan.ecosystem.contracts import EcosystemConflictError
-
-    ensure_access(db, user, project_id, "edit")
-    project = project_domain.get_project(db, project_id)
-    if project is None:
-        raise NotFoundError(params={"entity_type": "project", "entity_id": project_id})
-    record = ecosystem_domain.get_artifact(db, artifact_id)
-    if record is None or record.kind != "device_model":
-        raise NotFoundError(params={"entity_type": "device_model", "entity_id": artifact_id})
-    if record.approval_status != "approved" or record.install_status != "ready":
-        raise EcosystemConflictError(
-            "仅已审批且状态为 ready 的设备原型包允许导入示例数据",
-            params={
-                "artifact_id": artifact_id,
-                "approval_status": record.approval_status,
-                "install_status": record.install_status,
-            },
-        )
-
-    cleaned = seed_path.strip().lstrip("/")
-    rel_path = cleaned if cleaned.startswith("data/") else f"data/{cleaned}"
-    csv_bytes, _media = ecosystem_app.get_device_seed_data_case(db, user, artifact_id, rel_path)
-    seed_resolution = project.baseline_resolution
-    for entry in (record.metadata_json or {}).get("bundled_data") or []:
-        if isinstance(entry, Mapping) and entry.get("path") == rel_path:
-            res_val = entry.get("resolution")
-            if isinstance(res_val, str) and res_val.strip():
-                seed_resolution = res_val.strip()
-            break
-    conversion_note = f"seed:{record.stable_id}@r{record.version}:{rel_path}"
-    try:
-        ver = import_seed_dataset_in_transaction(
-            db,
-            project_id=project.id,
-            user_id=user.id,
-            name=f"{record.stable_id}:{PurePosixPath(rel_path).name}",
-            resolution=seed_resolution,
-            csv_bytes=csv_bytes,
-            conversion_note=conversion_note,
-        )
-        db.commit()
-        return ver
-    except Exception:
-        db.rollback()
-        raise
 
 
 def upload_dataset_version(

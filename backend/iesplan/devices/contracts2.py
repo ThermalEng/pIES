@@ -195,13 +195,11 @@ class DeviceModelDocument:
     equations: Equations = field(default_factory=Equations)
     asset_origin: str | None = None
     predefined_interfaces: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
-    economics: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     regional_economics: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     extensions: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "predefined_interfaces", _freeze(self.predefined_interfaces or {}))
-        object.__setattr__(self, "economics", _freeze(self.economics or {}))
         object.__setattr__(self, "regional_economics", _freeze(self.regional_economics or {}))
         object.__setattr__(self, "extensions", _freeze(self.extensions or {}))
 
@@ -302,8 +300,6 @@ def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
         out["asset_origin"] = document.asset_origin
     if document.predefined_interfaces:
         out["predefined_interfaces"] = thaw_json(document.predefined_interfaces)
-    if document.economics:
-        out["economics"] = thaw_json(document.economics)
     if document.regional_economics:
         out["regional_economics"] = thaw_json(document.regional_economics)
     if document.extensions:
@@ -403,14 +399,13 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
         equations=Equations(variables=variables, relations=relations),
         asset_origin=str(raw["asset_origin"]) if raw.get("asset_origin") is not None else "new",
         predefined_interfaces=raw.get("predefined_interfaces") or {},
-        economics=raw.get("economics") or {},
         regional_economics=raw.get("regional_economics") or {},
         extensions=raw.get("extensions") or {},
     )
 
 
 def document_from_assembly_node(instance_id: str, node: Mapping[str, Any]) -> DeviceModelDocument:
-    """从自包含装配节点还原纯技术＋经济 ``DeviceModelDocument``（供构模与装配规则复用）。"""
+    """从自包含装配节点还原纯技术 ``DeviceModelDocument``（供构模与装配规则复用）。"""
     synthesized = {
         "schema": SCHEMA_ID,
         "schema_version": SCHEMA_VERSION,
@@ -429,7 +424,6 @@ def document_from_assembly_node(instance_id: str, node: Mapping[str, Any]) -> De
         "equations": node.get("equations") or {"variables": {}, "relations": []},
         "asset_origin": node.get("asset_origin"),
         "predefined_interfaces": node.get("predefined_interfaces") or {},
-        "economics": node.get("economics") or {},
         "extensions": node.get("extensions") or {},
     }
     return from_dict(synthesized)
@@ -466,7 +460,7 @@ def to_assembly_node_dict(
         node["predefined_interfaces"] = thaw_json(document.predefined_interfaces)
     else:
         node["predefined_interfaces"] = {}
-    resolved_econ = thaw_json(economics) if economics is not None else thaw_json(document.economics)
+    resolved_econ = thaw_json(economics) if economics is not None else None
     if resolved_econ:
         node["economics"] = resolved_econ
     if document.extensions:
@@ -484,7 +478,7 @@ def canonical_receipt(document: DeviceModelDocument) -> dict[str, Any]:
         "category": document.device.category if document.device is not None else None,
         "tier": document.device.tier if document.device is not None else "generic",
         "asset_origin": document.asset_origin or "new",
-        "has_economics": bool(document.economics) or bool(document.regional_economics),
+        "has_economics": bool(document.regional_economics),
         "property_count": len(document.properties),
         "interface_count": len(document.interfaces),
         "relation_count": len(document.equations.relations),
@@ -505,27 +499,7 @@ def _summary_label(semantics: Mapping[str, Any] | None) -> dict[str, str] | None
     return out or None
 
 
-def _econ_referenced_price_paths(econ: Mapping[str, Any]) -> list[str]:
-    paths: list[str] = []
-    seen: set[str] = set()
-    tariffs = econ.get("energy_tariffs") or {}
-    if isinstance(tariffs, Mapping):
-        for entry in tariffs.values():
-            if not isinstance(entry, Mapping):
-                continue
-            pricing = entry.get("pricing") or {}
-            if not isinstance(pricing, Mapping):
-                continue
-            pkind = pricing.get("kind")
-            if pkind == "time_series" and isinstance(pricing.get("path"), str):
-                p = pricing["path"].strip()
-                if p and p not in seen:
-                    seen.add(p)
-                    paths.append(p)
-    return paths
-
-
-def _detect_currency(econ: Mapping[str, Any], bundled_data: Mapping[str, bytes] | None) -> str | None:
+def _detect_currency(econ: Mapping[str, Any]) -> str | None:
     for item in econ.get("construction") or ():
         if not isinstance(item, Mapping):
             continue
@@ -568,11 +542,6 @@ def _detect_currency(econ: Mapping[str, Any], bundled_data: Mapping[str, bytes] 
                     cur = extract_currency(val["unit"])
                     if cur:
                         return cur
-                sm = pricing.get("series_meta")
-                if isinstance(sm, Mapping) and isinstance(sm.get("unit"), str):
-                    cur = extract_currency(sm["unit"])
-                    if cur:
-                        return cur
                 for tier in pricing.get("tiers") or ():
                     if isinstance(tier, Mapping) and isinstance(tier.get("price"), Mapping):
                         u = tier["price"].get("unit")
@@ -587,74 +556,15 @@ def _detect_currency(econ: Mapping[str, Any], bundled_data: Mapping[str, bytes] 
                     cur = extract_currency(u)
                     if cur:
                         return cur
-    # 仅扫描当前预设自身引用的价格 CSV 路径，禁止盲扫 bundled_data
-    if bundled_data:
-        from iesplan.devices.datacontract2 import (
-            is_device_data_csv,
-            parse_data_file_v2,
-            resolve_device_data_column,
-        )
-
-        tariffs = econ.get("energy_tariffs") or {}
-        if isinstance(tariffs, Mapping):
-            for entry in tariffs.values():
-                if not isinstance(entry, Mapping):
-                    continue
-                pricing = entry.get("pricing")
-                if not isinstance(pricing, Mapping) or pricing.get("kind") != "time_series":
-                    continue
-                rel_path = pricing.get("path")
-                if not isinstance(rel_path, str):
-                    continue
-                raw_bytes = bundled_data.get(rel_path.strip())
-                if raw_bytes is not None and is_device_data_csv(raw_bytes):
-                    parsed, _ = parse_data_file_v2(raw_bytes)
-                    if parsed is not None:
-                        explicit_col = (
-                            pricing.get("column")
-                            if isinstance(pricing.get("column"), str)
-                            else None
-                        )
-                        col, _ = resolve_device_data_column(parsed.header, "price", explicit_col)
-                        if col and col in parsed.meta.units:
-                            cur = extract_currency(parsed.meta.units[col])
-                            if cur:
-                                return cur
     return None
-
-
-def _summarize_seed_datasets(bundled_data: Mapping[str, bytes] | None) -> list[dict[str, Any]]:
-    from iesplan.devices.datacontract2 import is_device_data_csv, parse_data_file_v2
-
-    summaries: list[dict[str, Any]] = []
-    for rel_path, raw_bytes in sorted((bundled_data or {}).items()):
-        if not rel_path.endswith(".csv"):
-            continue
-        if is_device_data_csv(raw_bytes):
-            parsed, _ = parse_data_file_v2(raw_bytes)
-            if parsed is not None:
-                cols = [c for c in parsed.header if c != "step"]
-                summaries.append(
-                    {
-                        "path": rel_path,
-                        "kind": "device_data",
-                        "resolution": parsed.meta.resolution,
-                        "point_count": len(parsed.rows),
-                        "columns": [
-                            {"name": col, "unit": parsed.meta.units.get(col, "-")} for col in cols
-                        ],
-                    }
-                )
-    return summaries
 
 
 def _summarize_econ_block(
     econ: Mapping[str, Any],
-    bundled_data: Mapping[str, bytes] | None,
     *,
-    region_code: str | None = None,
+    region_code: str,
 ) -> dict[str, Any]:
-    currency = _detect_currency(econ, bundled_data)
+    currency = _detect_currency(econ)
     construction_sum: list[dict[str, Any]] = []
     for item in econ.get("construction") or []:
         c_entry: dict[str, Any] = {"id": item["id"]}
@@ -692,10 +602,9 @@ def _summarize_econ_block(
             t_entry["value"] = pricing["value"]
         tariff_sum.append(t_entry)
 
-    qr = region_code or (econ.get("quote_region") if isinstance(econ.get("quote_region"), str) else None)
     return {
         **({"currency": currency} if currency is not None else {}),
-        "quote_region": qr,
+        "quote_region": region_code,
         "price_basis": econ.get("price_basis") if isinstance(econ.get("price_basis"), str) else None,
         "construction": construction_sum,
         "maintenance": maintenance_sum,
@@ -703,11 +612,7 @@ def _summarize_econ_block(
     }
 
 
-def build_device_summary(
-    document: DeviceModelDocument,
-    *,
-    bundled_data: Mapping[str, bytes] | None = None,
-) -> dict[str, Any]:
+def build_device_summary(document: DeviceModelDocument) -> dict[str, Any]:
     """提取只读 ``device_summary`` 市场选型投影（对齐 market-index-1.0.0.schema.json）。"""
     dev = document.device
     carriers = list(dict.fromkeys(iface.carrier for iface in document.interfaces.values()))
@@ -736,10 +641,8 @@ def build_device_summary(
             prop_entry["label"] = lbl
         key_properties.append(prop_entry)
 
-    econ = thaw_json(document.economics) if document.economics else {}
     reg_econ = thaw_json(document.regional_economics) if document.regional_economics else {}
-    has_econ = bool(econ) or bool(reg_econ)
-    econ_summary: dict[str, Any] | None = None
+    has_econ = bool(reg_econ)
     reg_summary: dict[str, Any] | None = None
     supported_regions: list[str] = []
     if reg_econ:
@@ -747,14 +650,7 @@ def build_device_summary(
         for r_code, r_block in reg_econ.items():
             if is_valid_region_code(r_code) and isinstance(r_block, Mapping):
                 supported_regions.append(r_code)
-                reg_summary[r_code] = _summarize_econ_block(
-                    r_block, bundled_data, region_code=r_code
-                )
-    elif econ:
-        econ_summary = _summarize_econ_block(econ, bundled_data)
-        qr = econ.get("quote_region")
-        if is_valid_region_code(qr):
-            supported_regions.append(str(qr))
+                reg_summary[r_code] = _summarize_econ_block(r_block, region_code=r_code)
 
     return {
         "category": dev.category if dev is not None else "conversion",
@@ -765,10 +661,8 @@ def build_device_summary(
         "ports": ports,
         "key_properties": key_properties,
         "has_economics": has_econ,
-        "economics_summary": econ_summary,
         "supported_regions": supported_regions,
         "regional_economics_summary": reg_summary,
-        "seed_datasets": _summarize_seed_datasets(bundled_data),
     }
 
 
