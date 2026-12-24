@@ -58,7 +58,7 @@
   - **并联评价器（`evaluators[]`）与通用 Schema 驱动绑定**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.3.0` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`：
     - **运行前指标透明预览**：若评价器声明了静态 `indicators[]`，选定或添加评价器后页面直接展示其将产出的指标名称与物理单位（只读展示，不设逐指标开关或阈值）。
     - **参数预设与参考因子预设（Copy-on-Pick 值拷贝）**：若插件声明了 `parameter_presets[]` 或 `factor_presets[]`，可一键将预设值直接拷贝到当前项目配置；配置中仅保存具体数值与单位，不保留指向插件预设的运行期引用，插件后续升级不会改变已保存项目配置。
-    - **画布实体、端口与动态因子绑定**：若插件在 `parameters_schema` 中声明了 `project_reference`、`factor_reference` 或 `data_reference`（`evaluator` / `algorithm` 通用），表单自动按约束筛选当前项目画布中的设备/端口，并支持在**常数值**与**动态项目数据集列**（支持 `data_repeat` / `data_full` / `price_series`，严禁引用 `data_raw`）间切换，按端口与目标乘积量纲自动过滤兼容列；仍被引用的数据集受删除保护（`409 DATA-DAG-002`），并在项目克隆与离线包导出/导入时自动闭环重映射。
+    - **画布实体、端口与动态因子绑定**：若插件在 `parameters_schema` 中声明了 `project_reference`、`factor_reference` 或 `data_reference`（`evaluator` / `algorithm` 通用），表单自动按约束筛选当前项目画布中的设备/端口，并支持在**常数值**与**动态项目数据集列**（仅支持 `data_full`，严禁引用 `data_raw`）间切换，按端口与目标乘积量纲自动过滤兼容列；仍被引用的数据集受删除保护（`409 DATA-DAG-002`），并在项目克隆与离线包导出/导入时自动闭环重映射。
 - **完整 YAML 文档**：用于直接编辑完整 12 字段计算配置（包括自定义 `outputs`、未列于目录的插件精确引用或原始 `options`），双向同步回表单并支持直接保存。
 
 ### `2.0.0` 官方基础插件与可替换示例插件

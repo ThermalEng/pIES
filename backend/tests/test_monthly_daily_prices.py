@@ -1,4 +1,4 @@
-"""Tests for retiring `monthly_daily` pricing and verifying `ies.data_generator.monthly_tou@1.0.0`."""
+"""Tests for retiring `monthly_daily` pricing and verifying `ies.data_generator.monthly_tou@2.0.0`."""
 
 from __future__ import annotations
 
@@ -26,12 +26,11 @@ from iesplan.core.econ_units import DAY_POINTS
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.dataset.contracts import DataValidationError
 from iesplan.db import Base
-from iesplan.devices import parse_device_model_v2
-from iesplan.finance import PriceSeriesMeta, emit_price_series_csv, parse_price_series_file
+from iesplan.devices import parse_data_file_v2, parse_device_model_v2
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MONTHLY_TOU_PLUGIN_DIR = (
-    REPO_ROOT / "market" / "artifacts" / "ies" / "ies.data_generator.monthly_tou" / "1.0.0" / "plugin"
+    REPO_ROOT / "market" / "artifacts" / "ies" / "ies.data_generator.monthly_tou" / "2.0.0" / "plugin"
 )
 MONTHLY_TOU_SCRIPT = MONTHLY_TOU_PLUGIN_DIR / "generate.py"
 MONTHLY_TOU_MANIFEST = MONTHLY_TOU_PLUGIN_DIR / "plugin.yaml"
@@ -39,17 +38,31 @@ SAMPLES_DIR = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
 
 
 def _make_price_csv(
-    values: list[str] | tuple[str, ...], *, resolution: str = "1h", unit: str = "CNY/kWh"
+    values: list[str] | tuple[str, ...],
+    *,
+    resolution: str = "1h",
+    unit: str = "CNY/kWh",
+    source_mode: str = "data_raw",
+    dataset_id: str = "monthly_tou_day",
 ) -> bytes:
     lines = [
-        "# schema: ies.price-series",
+        "# schema: ies.device-data",
         "# schema_version: 1.0.0",
+        f"# dataset_id: {dataset_id}",
+        f"# source_mode: {source_mode}",
         f"# resolution: {resolution}",
-        f"# unit: {unit}",
+        f"# unit.price: {unit}",
         "step,price",
         *[f"{i},{v}" for i, v in enumerate(values)],
     ]
     return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _parse_price_decimals(raw: bytes) -> tuple[str, tuple[Decimal, ...]]:
+    parsed, diags = parse_data_file_v2(raw)
+    assert parsed is not None and not any(d.blocking for d in diags), diags
+    assert parsed.header == ("step", "price")
+    return parsed.meta.units["price"], tuple(Decimal(row[1].strip()) for row in parsed.rows)
 
 
 def _run_monthly_tou(
@@ -92,9 +105,9 @@ def _run_monthly_tou(
                 "param_path": f"month_{m}",
                 "dataset_id": ds_id,
                 "column": "price",
-                "schema": "ies.price-series",
+                "schema": "ies.device-data",
                 "resolution": ref_res,
-                "source_mode": "price_series",
+                "source_mode": "data_raw",
                 "unit": ref_unit,
                 "row_count": row_count,
                 "source_stage": "persisted",
@@ -105,7 +118,7 @@ def _run_monthly_tou(
 
     step_hours = {"1h": 1.0, "30min": 0.5, "15min": 0.25}[resolution]
     expected_output = {
-        "schema": "ies.price-series",
+        "schema": "ies.device-data",
         "resolution": resolution,
         "source_mode": "data_full",
         "columns": [{"name": "price", "unit": target_unit}],
@@ -275,9 +288,7 @@ def test_monthly_tou_expands_gregorian_horizon_and_leap_day(tmp_path: Path, reso
         expected_horizon=expected_horizon,
     )
     assert row_count == expected_horizon
-    parsed, diags = parse_price_series_file(raw_out)
-    assert parsed is not None and not any(d.blocking for d in diags)
-    out = parsed.values
+    _unit, out = _parse_price_decimals(raw_out)
 
     for year in (2023, 2024, 2025):
         prefix = sum(horizon_point_count(resolution, y, 1) for y in range(2023, year))
@@ -320,9 +331,7 @@ def test_monthly_tou_reuses_same_curve_and_converts_energy_units_with_negative_p
         target_unit="CNY/kWh",
     )
     assert proc.returncode == 0, proc.stderr
-    parsed, diags = parse_price_series_file(out_csv.read_bytes())
-    assert parsed is not None and not any(d.blocking for d in diags)
-    out = parsed.values
+    _unit, out = _parse_price_decimals(out_csv.read_bytes())
     assert len(out) == 8784
     assert out[:3] == (Decimal("0.1"), Decimal("0"), Decimal("-0.2"))
     feb_start = 31 * 24
@@ -350,19 +359,18 @@ def test_monthly_tou_reuses_same_curve_and_converts_energy_units_with_negative_p
 def test_monthly_tou_converts_registered_units_and_preserves_raw_precision(
     tmp_path: Path, source: str, target: str, price: str, expected_price: str,
 ) -> None:
-    parsed, diags = parse_price_series_file(_make_price_csv([price] * 24, unit=source))
-    assert parsed is not None, diags
-    day = emit_price_series_csv(parsed.meta, parsed.values)
+    day = _make_price_csv([price] * 24, unit=source, source_mode="data_raw")
+    parsed_day, diags = parse_data_file_v2(day)
+    assert parsed_day is not None and not any(d.blocking for d in diags), diags
     proc, out_csv, _ = _run_monthly_tou(
         tmp_path,
-        month_files={m: ("day.csv", day, "1h", parsed.meta.unit) for m in range(1, 13)},
+        month_files={m: ("day.csv", day, "1h", parsed_day.meta.units["price"]) for m in range(1, 13)},
         target_unit=target,
     )
     assert proc.returncode == 0, proc.stderr
-    result, diags = parse_price_series_file(out_csv.read_bytes())
-    assert result is not None, diags
-    assert result.meta.unit == target
-    assert result.values == (Decimal(expected_price),) * 8760
+    res_unit, res_vals = _parse_price_decimals(out_csv.read_bytes())
+    assert res_unit == target
+    assert res_vals == (Decimal(expected_price),) * 8760
 
 
 def test_monthly_tou_applies_compound_annual_escalation(tmp_path: Path) -> None:
@@ -378,13 +386,12 @@ def test_monthly_tou_applies_compound_annual_escalation(tmp_path: Path) -> None:
         annual_escalation=0.05,
     )
     assert proc.returncode == 0, proc.stderr
-    parsed, _ = parse_price_series_file(out_csv.read_bytes())
-    assert parsed is not None
+    _unit, vals = _parse_price_decimals(out_csv.read_bytes())
     y0_end = 365 * 24
     y1_end = y0_end + 366 * 24
-    assert parsed.values[0] == Decimal("1")
-    assert parsed.values[y0_end] == Decimal("1.05")
-    assert parsed.values[y1_end] == Decimal("1.1025")
+    assert vals[0] == Decimal("1")
+    assert vals[y0_end] == Decimal("1.05")
+    assert vals[y1_end] == Decimal("1.1025")
 
 
 @pytest.mark.parametrize(
@@ -510,31 +517,23 @@ def test_monthly_tou_dataset_dag_recipe_derives_data_full_and_filters_price_mode
             project_id=proj.id,
             dataset_id=price_ds.id,
             resolution="1h",
-            data=emit_price_series_csv(
-                PriceSeriesMeta(resolution="1h", unit="CNY/kWh"),
-                tuple(Decimal("0.5") for _ in range(24)),
-            ),
+            data=_make_price_csv(["0.5"] * 24, resolution="1h", unit="CNY/kWh", source_mode="data_raw"),
             meta={},
         )
-        load_ds = datasets_app.create_dataset_case(db, user, project_id=proj.id, name="load_raw")
-        load_csv = (
-            "# schema: ies.device-data\n"
-            "# schema_version: 1.0.0\n"
-            "# dataset_id: load_raw\n"
-            "# resolution: 1h\n"
-            "# source_mode: data_raw\n"
-            "# unit.load_kw: kW\n"
-            "step,load_kw\n"
-            + "\n".join(f"{i},10.0" for i in range(24))
-            + "\n"
-        ).encode("utf-8")
+        full_ds = datasets_app.create_dataset_case(db, user, project_id=proj.id, name="price_full")
         datasets_app.upload_dataset_version_case(
             db,
             user,
             project_id=proj.id,
-            dataset_id=load_ds.id,
+            dataset_id=full_ds.id,
             resolution="1h",
-            data=load_csv,
+            data=_make_price_csv(
+                ["0.5"] * 8760,
+                resolution="1h",
+                unit="CNY/kWh",
+                source_mode="data_full",
+                dataset_id="price_full",
+            ),
             meta={},
         )
 
@@ -548,12 +547,12 @@ def test_monthly_tou_dataset_dag_recipe_derives_data_full_and_filters_price_mode
             user,
             proj,
             {
-                "plugin_ref": "ies.data_generator.monthly_tou@1.0.0",
+                "plugin_ref": "ies.data_generator.monthly_tou@2.0.0",
                 "parameters": valid_params,
             },
         )
         assert canonical["declared_output"] == {
-            "schema": "ies.price-series",
+            "schema": "ies.device-data",
             "resolution": "1h",
             "source_mode": "data_full",
             "columns": [{"name": "price", "unit": "CNY/kWh"}],
@@ -567,7 +566,7 @@ def test_monthly_tou_dataset_dag_recipe_derives_data_full_and_filters_price_mode
                 user,
                 proj,
                 {
-                    "plugin_ref": "ies.data_generator.monthly_tou@1.0.0",
+                    "plugin_ref": "ies.data_generator.monthly_tou@2.0.0",
                     "parameters": {k: v for k, v in valid_params.items() if k != "unit"},
                 },
             )
@@ -575,7 +574,7 @@ def test_monthly_tou_dataset_dag_recipe_derives_data_full_and_filters_price_mode
 
         bad_params = {
             **valid_params,
-            "month_1": {"dataset_id": load_ds.id, "column": "load_kw"},
+            "month_1": {"dataset_id": full_ds.id, "column": "price"},
         }
         with pytest.raises(DataValidationError):
             validate_and_prepare_generator_recipe(
@@ -583,7 +582,7 @@ def test_monthly_tou_dataset_dag_recipe_derives_data_full_and_filters_price_mode
                 user,
                 proj,
                 {
-                    "plugin_ref": "ies.data_generator.monthly_tou@1.0.0",
+                    "plugin_ref": "ies.data_generator.monthly_tou@2.0.0",
                     "parameters": bad_params,
                 },
             )

@@ -14,7 +14,6 @@
   - [File Format Standards](developer-guide/en-US/file-formats.md)
     - [Device Model YAML](developer-guide/en-US/formats/device-model-yaml.md)
     - [Device Data CSV](developer-guide/en-US/formats/device-data-csv.md)
-    - [Price Series CSV](developer-guide/en-US/formats/price-series-csv.md)
     - [Assembly YAML](developer-guide/en-US/formats/assembly-yaml.md)
     - [Network Boundaries and System Equations](developer-guide/en-US/formats/network-relations.md)
     - [Finance YAML](developer-guide/en-US/formats/finance-yaml.md)

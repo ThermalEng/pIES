@@ -24,7 +24,7 @@ def _evaluate(
     missing_port: bool = False,
 ) -> dict:
     plugin_id = f"ies.evaluator.{slug}"
-    plugin = OFFICIAL / plugin_id / "1.2.0" / "plugin"
+    plugin = OFFICIAL / plugin_id / "1.3.0" / "plugin"
     manifest = load_plugin_manifest(plugin / "plugin.yaml")
     work_in, out = root / "in", root / "out"
     work_in.mkdir(parents=True)
@@ -92,7 +92,7 @@ def _evaluate(
     run_plugin(manifest_path=plugin / "plugin.yaml", work_in=work_in, work_out=out)
     report = validate_evaluation_report_doc(
         json.loads((out / "evaluation_report.json").read_text(encoding="utf-8")),
-        expected_evaluator=f"{plugin_id}@1.2.0",
+        expected_evaluator=f"{plugin_id}@1.3.0",
     )
     assert set(report["title"]) == {"zh-CN", "en-US"}
     assert all(set(metric["label"]) == {"zh-CN", "en-US"} for metric in report["metrics"])

@@ -517,10 +517,12 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
         )
         price_rows = "\n".join(f"{i},0.5" for i in range(8760))
         price_bytes = (
-            "# schema: ies.price-series\n"
+            "# schema: ies.device-data\n"
             "# schema_version: 1.0.0\n"
+            "# dataset_id: price_frz\n"
+            "# source_mode: data_full\n"
             "# resolution: 1h\n"
-            "# unit: CNY/kWh\n"
+            "# unit.price: CNY/kWh\n"
             f"step,price\n{price_rows}\n"
         ).encode()
         price_handle = put_object(db, price_bytes, "text/csv", "dataset_file")
@@ -583,7 +585,13 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
                                 "tax_category": "op_elec",
                                 "pricing": {
                                     "kind": "time_series",
-                                    "ref": price_handle.oid,
+                                    "mode": "data_full",
+                                    "path": "datasets/v2.csv",
+                                    "column": "price",
+                                    "content": {
+                                        "object_id": str(price_handle.id),
+                                        "media_type": "text/csv",
+                                    },
                                     "series_meta": {
                                         "resolution": "1h",
                                         "point_count": 8760,
@@ -653,7 +661,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             db, proj.id, snap, materialize_series=False
         )
         assert isinstance(deferred, worker_app.FrozenSeriesInputs)
-        assert set(deferred.fixed_resources) == {str(csv_handle.id), price_handle.oid}
+        assert set(deferred.fixed_resources) == {str(csv_handle.id), str(price_handle.id)}
         completed = worker_app.complete_materialized(deferred)
 
     seen_specs: list[StageExecutionSpec] = []

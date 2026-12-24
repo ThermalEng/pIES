@@ -111,13 +111,13 @@ def test_validation_report_store_and_read_roundtrip(engine: Engine, db_session: 
 def test_precheck_recognizes_v180_price_series_tariffs(
     db_session: Session,
 ) -> None:
-    """1.8.0 设备内聚计价(time_series)缺失价格序列报 VALID-DATA-004，存在时零数据阻断。"""
+    """设备内聚计价(time_series.dataset_version_id)缺失版本报 VALID-DATA-004，存在时零数据阻断。"""
     from device_testkit import seed_official_devices
 
     from iesplan.application import datasets as dataset_uc
-    from iesplan.project import referenced_price_oids
+    from iesplan.project import referenced_dataset_version_ids
 
-    assert referenced_price_oids(
+    assert referenced_dataset_version_ids(
         {
             "model": {
                 "devices": [
@@ -131,7 +131,7 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": "a" * 64,
+                                        "dataset_version_id": 101,
                                     },
                                 },
                                 "electricity_export": {
@@ -140,7 +140,7 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": "b" * 64,
+                                        "dataset_version_id": 102,
                                     },
                                 },
                             }
@@ -149,9 +149,9 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                 ]
             }
         }
-    ) == ["a" * 64, "b" * 64]
+    ) == [101, 102]
 
-    # 1) 未绑定 FinanceProfile 且引用了不存在价格序列对象时，预检安全并精确报 VALID-DATA-004
+    # 1) 未绑定 FinanceProfile 且引用了不存在数据集版本时，预检安全并精确报 VALID-DATA-004
     owner = make_user(db_session, "w2a_v180_owner")
     seed_official_devices(db_session, owner.id)
     proj = projects_uc.create_project(db_session, owner, "W2A 1.8.0 预检项目", **BASELINE)
@@ -176,10 +176,10 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                 "pricing": {
                                     "kind": "time_series",
                                     "mode": "data_full",
-                                    "ref": "c" * 64,
+                                    "dataset_version_id": 999999,
                                     "series_meta": {
                                         "resolution": "1h",
-                                        "point_count": 24,
+                                        "point_count": 8760,
                                         "unit": "CNY/kWh",
                                     },
                                 },
@@ -204,14 +204,19 @@ def test_precheck_recognizes_v180_price_series_tariffs(
     report = validations_uc.validate_project(db_session, proj.id, user_id=owner.id)
     assert "VALID-DATA-004" in _codes(report)
 
-    # 2) 上传真实价格序列并在 grid 直接引用后，无需任何手动 dataset_bindings 即可通过全部数据预检
+    # 2) 上传真实 ies.device-data 价格序列并在 grid 直接引用后，通过全部数据预检
     ds = dataset_uc.create_dataset_case(db_session, owner, project_id=proj.id, name="分时电价")
     from test_price_series_csv import _hourly_rows, _price_bytes
+
     ver = dataset_uc.upload_dataset_version_case(
-        db_session, owner, project_id=proj.id, dataset_id=ds.id, resolution="1h",
-        data=_price_bytes(_hourly_rows(["0.5", "0.7"], 24)), meta={}
+        db_session,
+        owner,
+        project_id=proj.id,
+        dataset_id=ds.id,
+        resolution="1h",
+        data=_price_bytes(_hourly_rows(["0.5", "0.7"], 8760), source_mode="data_full"),
+        meta={},
     )
-    real_oid = (ver.quality_report or {})["price_object_id"]
     projects_uc.update_draft(
         db_session,
         owner,
@@ -233,10 +238,11 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                 "pricing": {
                                     "kind": "time_series",
                                     "mode": "data_full",
-                                    "ref": real_oid,
+                                    "dataset_version_id": ver.id,
+                                    "column": "price",
                                     "series_meta": {
                                         "resolution": "1h",
-                                        "point_count": 24,
+                                        "point_count": 8760,
                                         "unit": "CNY/kWh",
                                     },
                                 },

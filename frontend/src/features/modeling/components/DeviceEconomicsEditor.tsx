@@ -38,13 +38,33 @@ import type {
 } from '../../../types'
 
 export interface PriceSeriesOption {
-  oid: string
+  datasetVersionId: number
+  column?: string
   label: string
   resolution: string
   point_count: number
   unit: string
   source_mode?: string | null
   isSeed?: boolean
+}
+
+function priceOptionKey(o: { datasetVersionId: number; column?: string }): string {
+  return o.column ? `${o.datasetVersionId}:${o.column}` : String(o.datasetVersionId)
+}
+
+function findPriceOption(
+  options: readonly PriceSeriesOption[],
+  vid: number | null | undefined,
+  column?: string,
+): PriceSeriesOption | undefined {
+  if (vid == null) return undefined
+  if (column) {
+    return (
+      options.find((o) => o.datasetVersionId === vid && o.column === column) ??
+      options.find((o) => o.datasetVersionId === vid)
+    )
+  }
+  return options.find((o) => o.datasetVersionId === vid)
 }
 
 export interface DeviceEconomicsPortInfo {
@@ -120,8 +140,20 @@ export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown
         if (!isAmountAtom(pricing.value)) return `${pfx}.pricing.value`
       } else if (pricing.kind === 'time_series') {
         if (pricing.mode !== 'data_full') return `${pfx}.pricing.mode`
-        if (pricing.ref !== undefined && pricing.ref !== null && typeof pricing.ref !== 'string') {
-          return `${pfx}.pricing.ref`
+        const vid = pricing.dataset_version_id
+        if (
+          vid !== undefined
+          && vid !== null
+          && (typeof vid !== 'number' || !Number.isInteger(vid) || vid < 1)
+        ) {
+          return `${pfx}.pricing.dataset_version_id`
+        }
+        if (
+          pricing.column !== undefined
+          && pricing.column !== null
+          && (typeof pricing.column !== 'string' || !pricing.column.trim())
+        ) {
+          return `${pfx}.pricing.column`
         }
       } else if (pricing.kind === 'monthly_tiered') {
         if (!Array.isArray(pricing.tiers)) return `${pfx}.pricing.tiers`
@@ -913,7 +945,8 @@ export function DeviceEconomicsEditor({
           projectHorizonSteps,
           tariff.pricing.kind === 'time_series' ? tariff.pricing.mode : null,
         ),
-        ref: firstPrice?.oid ?? '',
+        dataset_version_id: firstPrice?.datasetVersionId ?? null,
+        ...(firstPrice?.column ? { column: firstPrice.column } : {}),
         series_meta: defaultMeta,
       }
     } else {
@@ -1244,78 +1277,94 @@ export function DeviceEconomicsEditor({
                     </div>
                   ) : null}
 
-                  {pricing.kind === 'time_series' ? (
-                    <div className="ies-stack" style={{ gap: '6px' }}>
-                      {priceSeriesState === 'loading' ? (
-                        <p className="mp-sidebar__hint">
-                          {zh ? '正在加载项目价格序列…' : 'Loading project price series…'}
-                        </p>
-                      ) : null}
-                      {priceSeriesState === 'error' ? (
-                        <div className="mp-sidebar__hint" role="alert">
-                          <span>{zh ? '价格序列列表加载失败。' : 'Failed to load price series.'} </span>
-                          {onRetryPriceSeries ? (
-                            <Button size="sm" variant="ghost" onClick={onRetryPriceSeries}>
-                              {zh ? '重试' : 'Retry'}
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      <Select
-                        id={`mp-tariff-ts-pick-${portName}`}
-                        aria-label={`${portName} price dataset`}
-                        value={typeof pricing.ref === 'string' ? pricing.ref : ''}
-                        disabled={disabled || saving || (priceSeriesOptions.length === 0 && !pricing.ref)}
-                        onChange={(e) => {
-                          const val = e.target.value
-                          if (!val) {
+                  {pricing.kind === 'time_series' ? (() => {
+                    const boundVid =
+                      typeof pricing.dataset_version_id === 'number' && Number.isInteger(pricing.dataset_version_id) && pricing.dataset_version_id >= 1
+                        ? pricing.dataset_version_id
+                        : null
+                    const selectedOpt = findPriceOption(priceSeriesOptions, boundVid, pricing.column)
+                    const currentValue = selectedOpt
+                      ? priceOptionKey(selectedOpt)
+                      : boundVid !== null
+                        ? priceOptionKey({ datasetVersionId: boundVid, column: pricing.column })
+                        : ''
+                    return (
+                      <div className="ies-stack" style={{ gap: '6px' }}>
+                        {priceSeriesState === 'loading' ? (
+                          <p className="mp-sidebar__hint">
+                            {zh ? '正在加载项目价格序列…' : 'Loading project price series…'}
+                          </p>
+                        ) : null}
+                        {priceSeriesState === 'error' ? (
+                          <div className="mp-sidebar__hint" role="alert">
+                            <span>{zh ? '价格序列列表加载失败。' : 'Failed to load price series.'} </span>
+                            {onRetryPriceSeries ? (
+                              <Button size="sm" variant="ghost" onClick={onRetryPriceSeries}>
+                                {zh ? '重试' : 'Retry'}
+                              </Button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <Select
+                          id={`mp-tariff-ts-pick-${portName}`}
+                          aria-label={`${portName} price dataset`}
+                          value={currentValue}
+                          disabled={disabled || saving || (priceSeriesOptions.length === 0 && boundVid === null)}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            if (!val) {
+                              const nextP: EnergyTariffPricing = {
+                                kind: 'time_series',
+                                mode: 'data_full',
+                                dataset_version_id: null,
+                                ...(pricing.series_meta ? { series_meta: pricing.series_meta } : {}),
+                              }
+                              setPortTariff(portName, { ...tariff, pricing: nextP })
+                              return
+                            }
+                            const opt = priceSeriesOptions.find((o) => priceOptionKey(o) === val)
+                            if (!opt) return
+                            const derivedMode = inferPriceSeriesMode(
+                              opt.source_mode,
+                              opt.point_count,
+                              opt.resolution,
+                              projectHorizonSteps,
+                              boundVid === opt.datasetVersionId ? pricing.mode : null,
+                            )
                             setPortTariff(portName, {
                               ...tariff,
-                              pricing: { ...pricing, ref: '' },
-                            })
-                            return
-                          }
-                          const opt = priceSeriesOptions.find((o) => o.oid === val)
-                          if (!opt) return
-                          const derivedMode = inferPriceSeriesMode(
-                            opt.source_mode,
-                            opt.point_count,
-                            opt.resolution,
-                            projectHorizonSteps,
-                            pricing.ref === opt.oid ? pricing.mode : null,
-                          )
-                          setPortTariff(portName, {
-                            ...tariff,
-                            pricing: {
-                              ...pricing,
-                              mode: derivedMode,
-                              ref: opt.oid,
-                              series_meta: {
-                                resolution: opt.resolution,
-                                point_count: opt.point_count,
-                                unit: opt.unit,
+                              pricing: {
+                                kind: 'time_series',
+                                mode: derivedMode,
+                                dataset_version_id: opt.datasetVersionId,
+                                ...(opt.column ? { column: opt.column } : {}),
+                                series_meta: {
+                                  resolution: opt.resolution,
+                                  point_count: opt.point_count,
+                                  unit: opt.unit,
+                                },
                               },
-                            },
-                          })
-                        }}
-                      >
-                        <option value="">
-                          {priceSeriesOptions.length === 0
-                            ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
-                            : (zh ? '请选择已上传价格序列…' : 'Select uploaded price series…')}
-                        </option>
-                        {pricing.ref && !priceSeriesOptions.some((o) => o.oid === pricing.ref) ? (
-                          <option value={pricing.ref}>
-                            {zh ? `已绑定序列 (${pricing.ref.slice(0, 8)}…)` : `Bound series (${pricing.ref.slice(0, 8)}…)`}
+                            })
+                          }}
+                        >
+                          <option value="">
+                            {priceSeriesOptions.length === 0
+                              ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
+                              : (zh ? '请选择已上传价格序列…' : 'Select uploaded price series…')}
                           </option>
-                        ) : null}
-                        {priceSeriesOptions.map((o) => (
-                          <option key={o.oid} value={o.oid}>{o.label}</option>
-                        ))}
-                      </Select>
-                      {pricing.ref ? (() => {
-                        const selectedOpt = priceSeriesOptions.find((o) => o.oid === pricing.ref)
-                        return (
+                          {boundVid !== null && !selectedOpt ? (
+                            <option value={currentValue}>
+                              {zh
+                                ? `已绑定数据集版本 #${boundVid}${pricing.column ? ` (${pricing.column})` : ''}`
+                                : `Bound dataset version #${boundVid}${pricing.column ? ` (${pricing.column})` : ''}`}
+                            </option>
+                          ) : null}
+                          {priceSeriesOptions.map((o) => {
+                            const k = priceOptionKey(o)
+                            return <option key={k} value={k}>{o.label}</option>
+                          })}
+                        </Select>
+                        {boundVid !== null ? (
                           <div className="ies-flex" style={{ gap: '6px', flexWrap: 'wrap' }}>
                             <Badge
                               variant="neutral"
@@ -1326,24 +1375,24 @@ export function DeviceEconomicsEditor({
                               <Badge variant="warning" size="sm" label={zh ? '原型示例' : 'Seed'} />
                             ) : null}
                           </div>
-                        )
-                      })() : null}
-                      {!pricing.ref ? (
-                        <p className="mp-sidebar__hint">
-                          {zh
-                            ? '当前价格引用待绑定（例如跨分辨率克隆已清空原绑定），请从上方列表重选匹配的价格序列。'
-                            : 'Price series binding is currently unbound (e.g., cleared after cross-resolution clone); select a matching series above.'}
-                        </p>
-                      ) : null}
-                      {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
-                        <p className="mp-sidebar__hint">
-                          {zh
-                            ? '请先在「数据管理」上传标准价格 CSV（ies.price-series）或生成价格样例，即可在此下拉选择；高级手填 ref 请切换至 YAML 视图。'
-                            : 'Upload an ies.price-series CSV (or generate a price sample) in Data to pick here; use YAML view for manual refs.'}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
+                        ) : null}
+                        {boundVid === null ? (
+                          <p className="mp-sidebar__hint">
+                            {zh
+                              ? '当前价格引用待绑定（例如跨分辨率克隆或迁移后已清空原绑定），请从上方列表重选匹配的价格序列。'
+                              : 'Price series binding is currently unbound (e.g., cleared after cross-resolution clone or migration); select a matching series above.'}
+                          </p>
+                        ) : null}
+                        {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
+                          <p className="mp-sidebar__hint">
+                            {zh
+                              ? '请先在「数据管理」上传含价格列的 ies.device-data CSV 或通过数据生成器生成全运营期价格序列，即可在此下拉选择。'
+                              : 'Upload an ies.device-data CSV with price column(s) or generate a full-horizon price series in Data to pick here.'}
+                          </p>
+                        ) : null}
+                      </div>
+                    )
+                  })() : null}
 
                   {pricing.kind === 'monthly_tiered' ? (
                     <div className="ies-stack" style={{ gap: '6px' }}>

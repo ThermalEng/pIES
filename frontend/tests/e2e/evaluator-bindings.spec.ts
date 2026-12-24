@@ -6,7 +6,7 @@ import { createEngineer, createProject, loginToken } from './setup/api'
 import { OFFICIAL_GENERATOR } from './setup/assembly'
 
 const carbon = parse(readFileSync(
-  new URL('../../../market/artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin/plugin.yaml', import.meta.url),
+  new URL('../../../market/artifacts/ies/ies.evaluator.carbon_reliability/1.3.0/plugin/plugin.yaml', import.meta.url),
   'utf8',
 ))
 const water = {

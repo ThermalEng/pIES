@@ -54,8 +54,8 @@ devices:
           tax_category: power_trade
           pricing:
             kind: time_series
-            mode: data_repeat
-            path: data/campus_tou.price.csv
+            mode: data_full
+            path: data/campus_tou.data.csv
           max_capacity_charge:
             rate: {value: "33", unit: CNY/kW}
             tax_category: power_trade
@@ -284,7 +284,7 @@ extensions: {}
 | `pricing.kind` | 字段结构 | 计价语义 |
 |---|---|---|
 | `constant` | `{kind: "constant", value: {value, unit}}` | 全运营期恒定单价（允许正、零、负有限十进制数） |
-| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + 来源引用（二选一：`{path}` 或 `{ref, series_meta}`） | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/365 天平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分；手写/项目包内使用相对路径 `path`，已持久化快照/草稿使用对象引用 `ref` 与必填 `series_meta: {resolution, point_count, unit}`；若需按 1～12 月分月典型日展开或逐年涨跌，请在「数据管理」通过 `ies.data_generator.monthly_tou` 生成 `data_full` 价格序列后绑定） |
+| `time_series` | `{kind: "time_series", mode: "data_full", path, column?}`（草稿中使用 `{kind: "time_series", mode: "data_full", dataset_version_id, column?}`） | 直接绑定到本设备端口的[设备数据 CSV](device-data-csv.md) 价格列（全运营期 `data_full`，逐点与端口流量相乘积分；省略 `column` 时单列自动选中、多列默认匹配 `price` 列；若需按 1～12 月分月典型日展开或逐年涨跌，请在「数据管理」通过 `ies.data_generator.monthly_tou` 生成 `data_full` 价格序列后绑定） |
 | `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **按公历自然月累计能量梯度（阶梯）计价**；每月月末累计量清零重计，`tiers` 至少 2 档，前序档位 `up_to: {value, unit}` 严格正数递增（`> 0`），末档 `up_to` 固定为 `null`（无上限），每档 `price: {value, unit}` 为该档区间边际单价（允许正、零、负有限十进制数） |
 
 ```yaml

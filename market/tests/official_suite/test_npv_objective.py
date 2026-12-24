@@ -757,7 +757,9 @@ def _choice_doc(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")) -
                             "pricing": {
                                 "kind": "time_series",
                                 "mode": "data_full",
-                                "ref": "c" * 64,
+                                "path": "datasets/v1.csv",
+                                "column": "price",
+                                "content": {"object_id": "c" * 64, "media_type": "text/csv"},
                                 "series_meta": {
                                     "resolution": "1h",
                                     "point_count": 17520,

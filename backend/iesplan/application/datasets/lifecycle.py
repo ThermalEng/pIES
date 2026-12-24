@@ -6,7 +6,6 @@ import csv
 import io
 import math
 from collections.abc import Mapping
-from decimal import Decimal
 from pathlib import PurePosixPath
 
 from sqlalchemy.orm import Session
@@ -476,65 +475,6 @@ def _upload_device_data_version(
     )
 
 
-def _upload_price_series_version(
-    db: Session,
-    dataset: DatasetRecord,
-    resolution: str,
-    data: bytes,
-    meta: dict,
-    *,
-    user_id: int | None = None,
-) -> DatasetVersionRecord:
-    """Validate and persist this file in the caller’s transaction."""
-    from iesplan.finance import emit_price_series_csv, parse_price_series_file
-
-    parsed, parse_diags = parse_price_series_file(data)
-    diags = list(parse_diags)
-    if parsed is None or any(d.blocking for d in diags):
-        raise DataValidationError(diags)
-    if parsed.meta.resolution != resolution:
-        diags.append(make_diag(
-            "PRICE-CSV-004",
-            severity=SEVERITY_ERROR,
-            blocking=True,
-            params={"value": parsed.meta.resolution, "allowed": (resolution,)},
-            location=_field_location("resolution"),
-        ))
-        raise DataValidationError(diags)
-    canonical = emit_price_series_csv(parsed.meta, parsed.values)
-    row_count = len(parsed.values)
-    # 数据本体先落盘取 oid: 质量报告的 price_object_id 随版本行一并持久化,
-    # 上传响应与版本详情同源可查(Profile time_series.ref 即填该值)。
-    handle = put_object(
-        db, canonical, DATA_MEDIA_TYPE,
-        source_category=_upload_source_category(dataset, meta),
-    )
-    fields_info: dict = {
-        "step": {
-            "type": "integer", "unit": "step",
-            "description_zh": "行序号", "description_en": "Row step index",
-        },
-        "price": {
-            "type": "decimal", "unit": parsed.meta.unit,
-            "description_zh": "能源价格", "description_en": "Energy price",
-        },
-    }
-    units_map: dict = {"step": "step", "price": parsed.meta.unit}
-    report = {
-        "schema": "ies.price-series",
-        "schema_version": "1.0.0",
-        "resolution": parsed.meta.resolution,
-        "unit": parsed.meta.unit,
-        "row_count": row_count,
-        "price_object_id": handle.oid,
-        "diagnostics": [d.to_dict() for d in diags if not d.blocking],
-    }
-    return _commit_version(
-        db, dataset, resolution, canonical, row_count, fields_info, units_map, report, meta, user_id,
-        data_object=handle,
-    )
-
-
 def _upload_dataset_version(
     db: Session,
     dataset_id: int,
@@ -544,7 +484,7 @@ def _upload_dataset_version(
     *,
     user_id: int | None = None,
 ) -> DatasetVersionRecord:
-    """Route the two public step file contracts to their validation boundaries."""
+    """Validate and persist an ies.device-data CSV version."""
     dataset = dataset_domain.get_dataset(db, dataset_id)
     if dataset is None:
         raise NotFoundError(params={"entity_type": "dataset", "entity_id": dataset_id})
@@ -564,20 +504,13 @@ def _upload_dataset_version(
             db, dataset, resolution, data_bytes, meta,
             user_id=user_id,
         )
-    from iesplan.finance import is_price_series_csv
-
-    if is_price_series_csv(data_bytes):
-        return _upload_price_series_version(
-            db, dataset, resolution, data_bytes, meta,
-            user_id=user_id,
-        )
     schema, schema_version = read_schema_marker(data_bytes)
     raise DataValidationError([make_diag(
         "DATA-META-003",
         severity=SEVERITY_ERROR,
         blocking=True,
         params={
-            "schema": schema or "expected ies.device-data or ies.price-series",
+            "schema": schema or "expected ies.device-data",
             "schema_version": schema_version or "",
         },
         location=_field_location("schema"),
@@ -818,11 +751,17 @@ def list_datasets_with_latest(db: Session, project_id: int) -> list[dict]:
 
 def _sample_step_csv(resolution: str, values: list[float], *, kind: str) -> bytes:
     if kind == "price":
-        from iesplan.finance import PriceSeriesMeta, emit_price_series_csv
-
-        return emit_price_series_csv(
-            PriceSeriesMeta(resolution, "CNY/kWh"),
-            tuple(Decimal(f"{value:.4f}") for value in values),
+        column = "price"
+        return canonical_table_bytes_v2(
+            list(range(len(values))),
+            ("step", column),
+            [{column: value} for value in values],
+            meta=DeviceData2Meta(
+                dataset_id="sample_price_series",
+                source_mode="data_raw",
+                resolution=resolution,
+                units={column: "CNY/kWh"},
+            ),
         )
     column = "electricity_demand"
     return canonical_table_bytes_v2(
@@ -1012,14 +951,14 @@ def get_dataset_profile_case(
     version = detail["version"]
     report = version.quality_report or {}
     schema = report.get("schema")
-    if schema not in ("ies.device-data", "ies.price-series"):
+    if schema != "ies.device-data":
         return {"columns": [], "profile": None}
     columns = [name for name in version.units if name != "step"]
     if column is None:
         column = columns[0]
     if column not in columns:
         raise NotFoundError(params={"entity_type": "dataset_column", "entity_id": column})
-    source_mode = "price" if schema == "ies.price-series" else report["source_mode"]
+    source_mode = report["source_mode"]
     data = next(file for file in detail["files"] if file["file_kind"] == "data")
     table = csv.DictReader(
         line for line in io.StringIO(get_object_bytes(db, data["object_id"]).decode("utf-8"))

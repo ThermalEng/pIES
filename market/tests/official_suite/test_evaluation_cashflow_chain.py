@@ -862,15 +862,17 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
     import sys
     from datetime import datetime, timedelta
 
-    from iesplan.storage import list_refs, put_object
+    from iesplan.storage import list_refs
 
-    def day_csv(prices: list[str]) -> bytes:
+    def day_csv(prices: list[str], dataset_id: str) -> bytes:
         return (
             "\n".join([
-                "# schema: ies.price-series",
+                "# schema: ies.device-data",
                 "# schema_version: 1.0.0",
+                f"# dataset_id: {dataset_id}",
+                "# source_mode: data_raw",
                 "# resolution: 1h",
-                "# unit: CNY/kWh",
+                "# unit.price: CNY/kWh",
                 "step,price",
                 *[f"{i},{value}" for i, value in enumerate(prices)],
             ]) + "\n"
@@ -881,9 +883,9 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
     gen_out = tmp_path / "monthly_tou_out"
     (gen_in / "inputs").mkdir(parents=True)
     gen_out.mkdir(parents=True)
-    (gen_in / "inputs" / "jan.csv").write_bytes(day_csv(jan_values))
-    (gen_in / "inputs" / "feb.csv").write_bytes(day_csv(["0.8"] * 24))
-    (gen_in / "inputs" / "rest.csv").write_bytes(day_csv(["0.1"] * 24))
+    (gen_in / "inputs" / "jan.csv").write_bytes(day_csv(jan_values, "jan_tou"))
+    (gen_in / "inputs" / "feb.csv").write_bytes(day_csv(["0.8"] * 24, "feb_tou"))
+    (gen_in / "inputs" / "rest.csv").write_bytes(day_csv(["0.1"] * 24, "rest_tou"))
 
     resolved_refs = []
     params: dict[str, object] = {"unit": "CNY/kWh", "annual_escalation": 0.0}
@@ -896,9 +898,9 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
             "param_path": f"month_{month}",
             "dataset_id": ds_id,
             "column": "price",
-            "schema": "ies.price-series",
+            "schema": "ies.device-data",
             "resolution": "1h",
-            "source_mode": "price_series",
+            "source_mode": "data_raw",
             "unit": "CNY/kWh",
             "row_count": 24,
             "source_stage": "persisted",
@@ -921,7 +923,7 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
                 "horizon_point_count": 17544,
             },
             "expected_output": {
-                "schema": "ies.price-series",
+                "schema": "ies.device-data",
                 "resolution": "1h",
                 "source_mode": "data_full",
                 "columns": [{"name": "price", "unit": "CNY/kWh"}],
@@ -933,7 +935,7 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
     (gen_in / "parameters.json").write_text(json.dumps(params), encoding="utf-8")
     monthly_tou_script = (
         Path(__file__).resolve().parents[2]
-        / "artifacts/ies/ies.data_generator.monthly_tou/1.0.0/plugin/generate.py"
+        / "artifacts/ies/ies.data_generator.monthly_tou/2.0.0/plugin/generate.py"
     )
     proc = subprocess.run(
         [sys.executable, str(monthly_tou_script)],
@@ -944,21 +946,51 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    full_oid = put_object(db, (gen_out / "output.csv").read_bytes(), "text/csv", "user_upload").oid
+    generated_price_bytes = (gen_out / "output.csv").read_bytes()
 
     profile = _hp_demo_profile("t2-issue01-monthly")
-    full_pricing = {
-        "kind": "time_series",
-        "mode": "data_full",
-        "ref": full_oid,
-        "series_meta": {"resolution": "1h", "point_count": 17544, "unit": "CNY/kWh"},
-    }
     user = make_user(db, "t2_issue01_monthly_owner")
     raw = _full_csv(8760, 48.0, 8784, 96.0)
     pid = _prepare_t2_project(
         client, db, user, raw, 2023, HP_ECONOMICS, BASE_PLANNING, profile,
-        grid_economics=_grid_economics(pricing=full_pricing),
     )
+    from iesplan import dataset as dataset_domain
+    from iesplan.application.datasets import create_dataset, upload_dataset_version
+
+    price_ds = create_dataset(db, pid, "分月TOU电价", user_id=user.id)
+    price_ver = upload_dataset_version(
+        db, price_ds.id, "1h", generated_price_bytes, {}, user_id=user.id
+    )
+    full_obj_id = next(
+        f.object_id for f in dataset_domain.list_files(db, price_ver.id) if f.file_kind == "data"
+    )
+    full_pricing = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "dataset_version_id": price_ver.id,
+        "column": "price",
+        "series_meta": {"resolution": "1h", "point_count": 17544, "unit": "CNY/kWh"},
+    }
+    headers = login_headers(client, user)
+    v_before = client.get(f"/api/projects/{pid}", headers=headers)
+    assert v_before.status_code == 200, v_before.text
+    bind_price = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": v_before.json()["draft"]["revision"],
+            "commands": [{
+                "id": "t2-issue01-bind-price",
+                "unit": "model",
+                "type": "model.upsert_device",
+                "payload": {
+                    "name": "grid1",
+                    "economics": _grid_economics(pricing=full_pricing),
+                },
+            }],
+        },
+        headers=headers,
+    )
+    assert bind_price.status_code == 200, bind_price.text
     sealed = _solve(
         client, db, engine, plane, pid, user,
         _eval_k1n2(), "t2-issue01-monthly-real",
@@ -993,7 +1025,7 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
         assert float(fin["evaluation"]["rows"][offset + 2]["net"]) == pytest.approx(
             manual_net, rel=1e-5, abs=0.02,
         )
-    assert any(ref.ref_type == "snapshot_ref" for ref in list_refs(db, full_oid))
+    assert any(ref.ref_type == "snapshot_ref" for ref in list_refs(db, full_obj_id))
     # Historical task restores its original finance revision/refs even after
     # editing the current project's prices to a different source kind.
     from iesplan.tasks import persistence as tasks_store
@@ -1032,4 +1064,4 @@ def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
     restored = worker_app.load_compute_inputs(db, pid, snapshot)[2].prices[0]
     assert restored.values == frozen_old.values
     assert restored.source == frozen_old.source
-    assert restored.source["object_id"] == full_oid
+    assert restored.source["object_id"] == str(full_obj_id)

@@ -619,27 +619,30 @@ class _DocBuilder:
         self._str(m, "unit", f"{field}.unit", required=True)
 
     def _check_price_source_shape(self, m: Mapping[str, Any], field: str, extra_keys: set[str]) -> None:
-        has_path = "path" in m
-        has_ref = "ref" in m
-        if has_path == has_ref:
-            self._diag(ASM_SYN_TYPE, field, {"reason": "path_or_ref_xor"})
+        if "path" not in m:
+            self._diag(ASM_SYN_FIELD, f"{field}.path", {"reason": "missing_field", "key": "path"})
             return
-        allowed = extra_keys | {"series_meta"} | ({"path"} if has_path else {"ref"})
+        allowed = extra_keys | {"path", "column", "content", "series_meta"}
         for key in m:
             if key not in allowed:
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
-        if has_path:
-            p = self._str(m, "path", f"{field}.path", required=True)
-            if p is not None:
-                self._check_package_path(p, f"{field}.path")
-        else:
-            self._str(m, "ref", f"{field}.ref", required=True)
-            if "series_meta" not in m:
-                self._diag(
-                    ASM_SYN_FIELD,
-                    f"{field}.series_meta",
-                    {"reason": "missing_field", "key": "series_meta"},
-                )
+        p = self._str(m, "path", f"{field}.path", required=True)
+        if p is not None:
+            self._check_package_path(p, f"{field}.path")
+        if "column" in m and m["column"] is not None:
+            self._str(m, "column", f"{field}.column", required=True)
+        if "content" in m and m["content"] is not None:
+            cm = self._require_map(m["content"], f"{field}.content")
+            if cm is not None:
+                for key in cm:
+                    if key not in ("object_id", "media_type"):
+                        self._diag(
+                            ASM_SYN_PARSE,
+                            f"{field}.content.{key}",
+                            {"reason": "unknown_key", "key": key},
+                        )
+                self._str(cm, "object_id", f"{field}.content.object_id", required=True)
+                self._str(cm, "media_type", f"{field}.content.media_type", required=True)
         if "series_meta" in m and m["series_meta"] is not None:
             sm = self._require_map(m["series_meta"], f"{field}.series_meta")
             if sm is not None:

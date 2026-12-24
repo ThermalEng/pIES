@@ -161,7 +161,7 @@ class TestSchemaFile:
         assert defs["deviceEconomicsExisting"]["additionalProperties"] is False
         assert defs["deviceEconomicsNew"]["additionalProperties"] is False
         pricing_branches = defs["energyPricing"]["oneOf"]
-        assert len(pricing_branches) == 4
+        assert len(pricing_branches) == 3
         assert all(b["additionalProperties"] is False for b in pricing_branches)
         maint_branches = defs["deviceEconomicsNew"]["properties"]["maintenance"]["items"]["oneOf"]
         assert len(maint_branches) == 3
@@ -1042,7 +1042,8 @@ class TestTariffGates:
         doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
             "kind": "time_series",
             "mode": "data_full",
-            "ref": "a" * 64,
+            "path": "datasets/v1.csv",
+            "column": "price",
             "series_meta": {"resolution": "1h", "point_count": 8759, "unit": "CNY/kWh"},
         }
         result = validate_assembly_doc(deepcopy(doc), package_dir=SAMPLES_DIR)
@@ -1056,7 +1057,8 @@ class TestTariffGates:
         doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
             "kind": "time_series",
             "mode": "data_full",
-            "ref": "a" * 64,
+            "path": "datasets/v1.csv",
+            "column": "price",
             "series_meta": {"resolution": "30min", "point_count": 17520, "unit": "CNY/kWh"},
         }
         self._reason_doc(doc, "price_resolution_mismatch")

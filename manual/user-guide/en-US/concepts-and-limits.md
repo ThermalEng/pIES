@@ -15,7 +15,7 @@
 ## Unit and Time Rules
 
 - **Unit conventions**: Common units are `kW` for power, `kWh` for energy, `°C` for temperature, percentages in UI forms for ratios (e.g., enter `8` for `8%`), and the project's single selected currency for monetary amounts (automatic multi-currency conversion within a project is not supported). Never type unit text into numeric-only fields or mix power and energy units during upload.
-- **Time baseline**: Projects have no time zone; device-data and price-series uploads use standard contiguous `step=0` CSV files (`ies.device-data` and `ies.price-series`), where `data_repeat` accepts only complete 1-day, 1-week, or 365-day (non-leap year) repeating cycles. Full-year point counts derive from the Gregorian **Start year** chosen at project creation (leap years automatically include Feb 29).
+- **Time baseline**: Projects have no time zone; both device-data and energy price uploads use standard contiguous `step=0` CSV files (`ies.device-data`), where direct device and tariff bindings accept `data_full` matching the exact full operating horizon (upload typical-day/week/year raw curves as `data_raw` and expand via a data generator). Full-year point counts derive from the Gregorian **Start year** chosen at project creation (leap years automatically include Feb 29).
 
 ## Financial Evaluation and IRR
 

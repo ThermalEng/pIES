@@ -613,7 +613,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         client, alice_mcp, "list_help_docs", {"locale": "zh-CN"}
     )
     assert res_help_list["isError"] is False
-    assert help_list["total"] == 31
+    assert help_list["total"] == 30
     help_doc_ids = {item["id"] for item in help_list["items"]}
     assert {"mcp", "device-model-yaml", "system-modeling", "compatibility-and-migration"} <= help_doc_ids
     assert "ARCHITECTURE_CONSTITUTION" not in help_doc_ids
@@ -971,9 +971,9 @@ def test_prompt_dataset_routes(prompt):
     assert "device-data-csv" in default and "predefined_interfaces" in default
     assert "price-series-csv" not in default and "energy_tariffs" not in default
     price = prompt("clean_excel_to_dataset", {"dataset_kind": "price", "project_id": 7})
-    assert all(k in price for k in ("project_id=7", "price-series-csv", "currency", "existing",
-                                    "economics.energy_tariffs", "price_object_id"))
-    assert "device-data-csv" not in price and "predefined_interfaces" not in price
+    assert all(k in price for k in ("project_id=7", "device-data-csv", "currency", "existing",
+                                    "economics.energy_tariffs", "dataset_version_id"))
+    assert "price-series-csv" not in price and "predefined_interfaces" not in price
 
 
 def test_prompt_task_target(prompt):

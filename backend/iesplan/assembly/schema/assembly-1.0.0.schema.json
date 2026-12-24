@@ -113,17 +113,16 @@
             "kind": {"const": "time_series"},
             "mode": {"const": "data_full"},
             "path": {"type": "string", "minLength": 1},
-            "series_meta": {"$ref": "#/$defs/seriesMeta"}
-          },
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "required": ["kind", "mode", "ref", "series_meta"],
-          "properties": {
-            "kind": {"const": "time_series"},
-            "mode": {"const": "data_full"},
-            "ref": {"type": "string", "minLength": 1},
+            "column": {"type": "string", "minLength": 1},
+            "content": {
+              "type": "object",
+              "required": ["object_id", "media_type"],
+              "properties": {
+                "object_id": {"type": "string", "minLength": 1},
+                "media_type": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": false
+            },
             "series_meta": {"$ref": "#/$defs/seriesMeta"}
           },
           "additionalProperties": false

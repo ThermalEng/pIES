@@ -187,10 +187,8 @@ export interface DatasetUsageRef {
 }
 
 export interface DraftDatasetUsage {
-  /** 按数据集版本 ID 索引的设备预定义接口引用列表（支持一对多复用）。 */
+  /** 按数据集版本 ID 索引的设备预定义接口与能源计价引用列表（支持一对多复用）。 */
   byVersionId: Record<number, DatasetUsageRef[]>
-  /** 按价格序列对象 ID 索引的设备端口计价引用列表（支持一对多复用）。 */
-  byPriceOid: Record<string, DatasetUsageRef[]>
 }
 
 export interface ProjectDraft {
@@ -398,7 +396,7 @@ export interface MonetaryAmountAtom {
   unit: string
 }
 
-/** 1.8.0 价格序列元数据(与 ies.price-series@1.0.0 入库事实对齐)。 */
+/** 价格序列元数据(与 ies.device-data@1.0.0 价格列事实对齐)。 */
 export interface PriceSeriesMeta {
   resolution: string
   point_count: number
@@ -414,7 +412,13 @@ export interface MonthlyTierEntry {
 /** 1.8.0 存量设备端口能源计价方式(常量 / 时序 / 月度阶梯)。 */
 export type EnergyTariffPricing =
   | { kind: 'constant'; value: MonetaryAmountAtom }
-  | { kind: 'time_series'; mode: 'data_full'; ref: string; series_meta: PriceSeriesMeta }
+  | {
+      kind: 'time_series'
+      mode: 'data_full'
+      dataset_version_id: number | null
+      column?: string
+      series_meta?: PriceSeriesMeta
+    }
   | { kind: 'monthly_tiered'; tiers: MonthlyTierEntry[] }
 
 /** 1.8.0 存量设备端口可选最大容量费(按自然月峰值功率计费；tax_category 可省略以继承端口科目)。 */
@@ -640,7 +644,7 @@ export interface GeneratorDeclaredColumn {
 }
 
 export interface GeneratorDeclaredOutput {
-  schema: 'ies.device-data' | 'ies.price-series' | string
+  schema: 'ies.device-data' | string
   resolution?: string | null
   source_mode: DatasetSourceMode | string
   columns: GeneratorDeclaredColumn[]
@@ -691,8 +695,6 @@ export interface QualityReport {
   missing_rate: number | null
   outlier_rate: number | null
   interpolation_notes: string[] | null
-  /** 价格序列对象 id（仅 ies.price-series 版本有；设备能源计价 ref 即填该值）。 */
-  price_object_id: string | null
   row_count?: number | null
   unit?: string | null
   source_mode?: DatasetSourceMode | string | null

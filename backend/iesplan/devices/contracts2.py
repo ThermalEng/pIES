@@ -20,9 +20,7 @@ from types import MappingProxyType
 from typing import Any
 
 from contracts import public_format
-
 from iesplan.core.econ_units import extract_currency
-from iesplan.core.pricecsv import is_price_series_csv, parse_price_series_file
 
 #: 统一文件契约标识与版本
 SCHEMA_ID = "ies.device-model"
@@ -591,14 +589,37 @@ def _detect_currency(econ: Mapping[str, Any], bundled_data: Mapping[str, bytes] 
                         return cur
     # 仅扫描当前预设自身引用的价格 CSV 路径，禁止盲扫 bundled_data
     if bundled_data:
-        for rel_path in _econ_referenced_price_paths(econ):
-            raw_bytes = bundled_data.get(rel_path)
-            if raw_bytes is not None and is_price_series_csv(raw_bytes):
-                parsed, _ = parse_price_series_file(raw_bytes)
-                if parsed is not None:
-                    cur = extract_currency(parsed.meta.unit)
-                    if cur:
-                        return cur
+        from iesplan.devices.datacontract2 import (
+            is_device_data_csv,
+            parse_data_file_v2,
+            resolve_device_data_column,
+        )
+
+        tariffs = econ.get("energy_tariffs") or {}
+        if isinstance(tariffs, Mapping):
+            for entry in tariffs.values():
+                if not isinstance(entry, Mapping):
+                    continue
+                pricing = entry.get("pricing")
+                if not isinstance(pricing, Mapping) or pricing.get("kind") != "time_series":
+                    continue
+                rel_path = pricing.get("path")
+                if not isinstance(rel_path, str):
+                    continue
+                raw_bytes = bundled_data.get(rel_path.strip())
+                if raw_bytes is not None and is_device_data_csv(raw_bytes):
+                    parsed, _ = parse_data_file_v2(raw_bytes)
+                    if parsed is not None:
+                        explicit_col = (
+                            pricing.get("column")
+                            if isinstance(pricing.get("column"), str)
+                            else None
+                        )
+                        col, _ = resolve_device_data_column(parsed.header, "price", explicit_col)
+                        if col and col in parsed.meta.units:
+                            cur = extract_currency(parsed.meta.units[col])
+                            if cur:
+                                return cur
     return None
 
 
@@ -609,19 +630,7 @@ def _summarize_seed_datasets(bundled_data: Mapping[str, bytes] | None) -> list[d
     for rel_path, raw_bytes in sorted((bundled_data or {}).items()):
         if not rel_path.endswith(".csv"):
             continue
-        if is_price_series_csv(raw_bytes):
-            parsed, _ = parse_price_series_file(raw_bytes)
-            if parsed is not None:
-                summaries.append(
-                    {
-                        "path": rel_path,
-                        "kind": "price_series",
-                        "resolution": parsed.meta.resolution,
-                        "point_count": len(parsed.values),
-                        "unit": parsed.meta.unit,
-                    }
-                )
-        elif is_device_data_csv(raw_bytes):
+        if is_device_data_csv(raw_bytes):
             parsed, _ = parse_data_file_v2(raw_bytes)
             if parsed is not None:
                 cols = [c for c in parsed.header if c != "step"]

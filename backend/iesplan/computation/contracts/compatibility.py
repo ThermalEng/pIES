@@ -18,10 +18,7 @@ PLUGIN_KINDS = ("data_generator", "generator", "solver", "evaluator", "algorithm
 STAGE_INPUT_CONTRACT = "ies.stage-input@1.0.0"
 DATA_GENERATOR_INPUT_CONTRACT = "ies.data-generator-input@1.0.0"
 DEVICE_DATA_CONTRACT = "ies.device-data@1.0.0"
-PRICE_SERIES_CONTRACT = "ies.price-series@1.0.0"
-SUPPORTED_DATA_GENERATOR_OUTPUT_CONTRACTS = frozenset(
-    {DEVICE_DATA_CONTRACT, PRICE_SERIES_CONTRACT}
-)
+SUPPORTED_DATA_GENERATOR_OUTPUT_CONTRACTS = frozenset({DEVICE_DATA_CONTRACT})
 SOLVER_BUNDLE_MPS_CONTRACT = "ies.solver-bundle.mps@1.0.0"
 PRIMAL_SOLUTION_CONTRACT = "ies.primal-solution@1.0.0"
 ENGINEERING_SOLUTION_CONTRACT = "ies.engineering-solution@1.0.0"

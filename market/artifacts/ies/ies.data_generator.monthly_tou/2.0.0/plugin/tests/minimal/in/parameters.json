@@ -1,0 +1,52 @@
+{
+  "unit": "CNY/kWh",
+  "annual_escalation": 0.0,
+  "month_1": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_2": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_3": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_4": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_5": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_6": {
+    "dataset_id": 12,
+    "column": "price"
+  },
+  "month_7": {
+    "dataset_id": 12,
+    "column": "price"
+  },
+  "month_8": {
+    "dataset_id": 12,
+    "column": "price"
+  },
+  "month_9": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_10": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_11": {
+    "dataset_id": 11,
+    "column": "price"
+  },
+  "month_12": {
+    "dataset_id": 11,
+    "column": "price"
+  }
+}

@@ -80,16 +80,6 @@ function versionUsageRefs(
       out.push(ref)
     }
   }
-  const oid = version.quality_report?.price_object_id
-  if (oid) {
-    for (const ref of usage.byPriceOid[oid] ?? []) {
-      const key = `${ref.device}.${ref.target}`
-      if (!seen.has(key)) {
-        seen.add(key)
-        out.push(ref)
-      }
-    }
-  }
   return out
 }
 
@@ -237,53 +227,6 @@ function runUpload(opts: {
   }).then((version) => ({ version, diagnostics: version.diagnostics ?? [] }))
 }
 
-/** 价格对象 ID 复制小块（DataPage 局部复用，非通用框架）。
-
-成功态只在真实复制成功后出现：优先 Clipboard API，缺失或拒绝时
-回退框选 + execCommand（返回 true 才算成功）；均失败则给出可见的
-失败反馈，不显示“已复制”。
-*/
-function OidCopy({ value, inputId }: { value: string; inputId: string }) {
-  const [status, setStatus] = useState<'idle' | 'ok' | 'failed'>('idle')
-  async function copy() {
-    setStatus('idle')
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(value)
-        setStatus('ok')
-        return
-      }
-    } catch {
-      // Clipboard 不可用或被拒绝，继续走框选回退。
-    }
-    try {
-      const el = document.getElementById(inputId)
-      if (el instanceof HTMLInputElement) {
-        el.focus()
-        el.select()
-        if (document.execCommand('copy')) {
-          setStatus('ok')
-          return
-        }
-      }
-    } catch {
-      // 框选复制失败，下面统一报失败。
-    }
-    setStatus('failed')
-  }
-  return (
-    <div className="ies-flex" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
-      <Input id={inputId} value={value} readOnly aria-label={pt('ies.data.price_object_id')} />
-      <Button variant="secondary" onClick={() => void copy()}>
-        {status === 'ok' ? pt('ies.data.copied') : pt('ies.data.copy')}
-      </Button>
-      {status === 'failed' ? (
-        <span className="ies-form-message" role="alert">{pt('ies.data.copy_failed')}</span>
-      ) : null}
-    </div>
-  )
-}
-
 /** 上传结果面板:质量报告摘要 + 阻断/警告诊断 + 引用状态。 */
 function UploadResultPanel({ result }: { result: UploadOutcome }) {
   const { version, diagnostics } = result
@@ -297,12 +240,6 @@ function UploadResultPanel({ result }: { result: UploadOutcome }) {
         {version.license ? <Badge label={version.license} variant="neutral" /> : null}
         <Badge label={pt('ies.data.unused')} variant="neutral" />
       </div>
-      {q?.price_object_id ? (
-        <div style={{ margin: 'var(--ies-space-2) 0' }}>
-          <span className="ies-form-message">{pt('ies.data.price_object_id')}:</span>
-          <OidCopy value={q.price_object_id} inputId="price-oid-result" />
-        </div>
-      ) : null}
       <div className="ies-flex" style={{ flexWrap: 'wrap', margin: 'var(--ies-space-2) 0' }}>
         <span className="ies-form-message">
           {pt('ies.data.missing_rate')}: {q ? formatPercent(q.missing_rate) : '—'}
@@ -395,11 +332,11 @@ function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProp
       (decision) => {
         if (inspectSeqRef.current !== seq) return
         setScanning(false)
-        if (decision.mode === 'device-data' || decision.mode === 'price-series') {
+        if (decision.mode === 'device-data') {
           setSchemaMode(decision.mode)
           setFileResolution(decision.resolution)
         } else {
-          setError(locale === 'zh' ? '请选择带文件头的 ies.device-data 或 ies.price-series CSV。' : 'Select an ies.device-data or ies.price-series CSV with schema metadata.')
+          setError(locale === 'zh' ? '请选择带文件头的 ies.device-data CSV。' : 'Select an ies.device-data CSV with schema metadata.')
         }
       },
       () => {
@@ -504,19 +441,14 @@ function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProp
               {pt('ies.data.step_file_note')}
             </Alert>
           ) : null}
-          {schemaMode === 'price-series' && fileResolution ? (
-            <Alert variant="info" title={pt('ies.data.price_file_mode')}>
-              {pt('ies.data.price_file_note')}
-            </Alert>
-          ) : null}
           <FormField
             label={pt('ies.data.file')}
             required
             htmlFor="dset-file"
             hint={
               locale === 'zh'
-                ? '仅支持带标准元数据头的 ies.device-data 或 ies.price-series CSV（分辨率须与项目基准一致）。'
-                : 'Supports ies.device-data or ies.price-series CSV with schema header matching project resolution.'
+                ? '仅支持带标准元数据头的 ies.device-data CSV（分辨率须与项目基准一致；同时适用于设备运行数据与价格序列）。'
+                : 'Supports ies.device-data CSV with schema header matching project resolution (for both device data and price series).'
             }
           >
             <FileInput
@@ -558,12 +490,6 @@ function VersionDetail({ version }: { version: DatasetVersion }) {
               {pt('ies.data.outlier_rate')}: {q ? formatPercent(q.outlier_rate) : '—'}
             </span>
           </div>
-          {q?.price_object_id ? (
-            <div style={{ marginTop: 'var(--ies-space-2)' }}>
-              <span className="ies-form-message">{pt('ies.data.price_object_id')}:</span>
-              <OidCopy value={q.price_object_id} inputId="price-oid-detail" />
-            </div>
-          ) : null}
           {q?.interpolation_notes?.length ? (
             <ul style={{ margin: 'var(--ies-space-2) 0 0', paddingLeft: 'var(--ies-space-4)' }}>
               {q.interpolation_notes.map((note) => (

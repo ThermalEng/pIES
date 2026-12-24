@@ -42,7 +42,6 @@ create_version = persistence.create_version
 initial_content = _content.initial_content
 parse_content_object = _content.parse_content_object
 referenced_dataset_version_ids = _content.referenced_dataset_version_ids
-referenced_price_oids = _content.referenced_price_oids
 strip_legacy_draft_keys = _content.strip_legacy_draft_keys
 get_current_draft = persistence.get_current_draft
 get_draft = persistence.get_draft
@@ -97,7 +96,6 @@ __all__ = [
     "project_name_exists",
     "project_to_dict",
     "referenced_dataset_version_ids",
-    "referenced_price_oids",
     "strip_legacy_draft_keys",
     "require_current_draft",
     "require_project",

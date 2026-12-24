@@ -753,18 +753,6 @@ def _validate_selftest_output_schema(
                     f"(用例 {case_id!r}, {blocking[0].code})",
                     params={"case_id": case_id, "path": rel_out, "code": blocking[0].code},
                 )
-        elif "ies.price-series@1.0.0" in produces:
-            from iesplan.core.pricecsv import parse_price_series_file
-
-            parsed, diags = parse_price_series_file(actual_bytes)
-            blocking = [d for d in diags if d.blocking]
-            if parsed is None or blocking:
-                code = blocking[0].code if blocking else "PRICE-CSV-001"
-                raise EcosystemValidationError(
-                    f"数据生成器断网自检输出 {rel_out!r} 未通过 ies.price-series 校验 "
-                    f"(用例 {case_id!r}, {code})",
-                    params={"case_id": case_id, "path": rel_out, "code": code},
-                )
         return
     target = _resolve_selftest_output_schema(kind, produces)
     if target is None:

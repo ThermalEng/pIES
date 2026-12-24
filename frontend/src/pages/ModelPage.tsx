@@ -581,7 +581,10 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           (b) => b && typeof b === 'object' && 'dataset_version_id' in b,
         )
         const hasAutoSeedTariff = Object.values((saved.economics as { energy_tariffs?: Record<string, { pricing?: Record<string, unknown> }> } | undefined)?.energy_tariffs ?? {}).some(
-          (tf) => tf?.pricing && 'ref' in tf.pricing,
+          (tf) =>
+            tf?.pricing &&
+            typeof tf.pricing.dataset_version_id === 'number' &&
+            tf.pricing.dataset_version_id > 0,
         )
         if (cloneRes.quoteMatch?.action === 'unmatched_empty') {
           showFlash(
@@ -1961,7 +1964,8 @@ function DeviceSidebar({
         const datasets = await listDatasets({ project_id: projectId })
         const items: DatasetVersionOption[] = []
         const priceOpts: PriceSeriesOption[] = []
-        const seenPriceOids = new Set<string>()
+        const seenPriceKeys = new Set<string>()
+        const currencyUnitRe = /^(?:[百千万亿])?(?:CNY|USD|EUR|JPY|GBP|元|人民币|美元|欧元|日元|英镑)\s*\//i
         const seedNotes = new Set<string>()
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
@@ -1986,33 +1990,38 @@ function DeviceSidebar({
               ...Object.keys(version.fields ?? {}),
             ])
             colSet.delete('step')
-            // data_raw 仅作数据生成器上游，禁止直接绑定到设备 predefined_interfaces
+            const colList = [...colSet]
+            // data_raw 仅作数据生成器上游，禁止直接绑定到设备 predefined_interfaces 或时变电价
             if (sourceMode !== 'data_raw') {
               items.push({
                 id: version.id,
                 label: verLabel,
-                columns: [...colSet],
+                columns: colList,
                 isSeed,
                 seedNote,
                 sourceMode: sourceMode ?? null,
                 pointCount: version.quality_report?.row_count ?? null,
               })
-            }
 
-            const oid = version.quality_report?.price_object_id
-            if (oid && !seenPriceOids.has(oid)) {
-              seenPriceOids.add(oid)
-              const unit = version.quality_report?.unit || version.units?.price || version.fields?.price?.unit || `${currency}/kWh`
               const ptCount = version.quality_report?.row_count ?? 24
-              priceOpts.push({
-                oid,
-                label: `${verLabel} · ${ptCount}pt · ${unit}`,
-                resolution: version.resolution || '1h',
-                point_count: ptCount,
-                unit,
-                source_mode: sourceMode ?? null,
-                isSeed,
-              })
+              for (const col of colList) {
+                const colUnit = version.units?.[col] || version.fields?.[col]?.unit || ''
+                if (!colUnit || !currencyUnitRe.test(colUnit)) continue
+                const key = `${version.id}:${col}`
+                if (seenPriceKeys.has(key)) continue
+                seenPriceKeys.add(key)
+                const colSuffix = colList.length > 1 ? ` · ${col}` : ''
+                priceOpts.push({
+                  datasetVersionId: version.id,
+                  column: col,
+                  label: `${verLabel}${colSuffix} · ${ptCount}pt · ${colUnit}`,
+                  resolution: version.resolution || '1h',
+                  point_count: ptCount,
+                  unit: colUnit,
+                  source_mode: sourceMode ?? null,
+                  isSeed,
+                })
+              }
             }
           }
         }
@@ -2041,10 +2050,16 @@ function DeviceSidebar({
     return Array.isArray(raw) ? raw : []
   }, [sourceProto])
 
+  const isPriceSeedDataset = (ds: { unit?: string | null; columns?: Array<{ name: string; unit?: string | null }> }): boolean => {
+    const currencyUnitRe = /^(?:[百千万亿])?(?:CNY|USD|EUR|JPY|GBP|元|人民币|美元|欧元|日元|英镑)\s*\//i
+    if (ds.unit && currencyUnitRe.test(ds.unit)) return true
+    return Array.isArray(ds.columns) && ds.columns.some((c) => Boolean(c.unit && currencyUnitRe.test(c.unit)))
+  }
+
   const unimportedMatchingDeviceSeeds = useMemo(() => {
     if (!sourceProto) return []
     return candidateSeeds.filter((ds) => {
-      if (ds.kind === 'price_series') return false
+      if (isPriceSeedDataset(ds)) return false
       const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
       if (importedSeedNotes.has(expectedNote)) return false
       if (projectResolution && ds.resolution && ds.resolution !== projectResolution) return false
@@ -2055,7 +2070,7 @@ function DeviceSidebar({
   const unimportedMatchingPriceSeeds = useMemo(() => {
     if (!sourceProto) return []
     return candidateSeeds.filter((ds) => {
-      if (ds.kind !== 'price_series') return false
+      if (!isPriceSeedDataset(ds)) return false
       const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
       if (importedSeedNotes.has(expectedNote)) return false
       if (projectResolution && ds.resolution && ds.resolution !== projectResolution) return false

@@ -249,7 +249,9 @@ def _doc(*, variables: dict | None = None, tank_origin: str = "new", sale_at_sou
         "pricing": {
             "kind": "time_series",
             "mode": "data_full",
-            "ref": "d" * 64,
+            "path": "datasets/v1.csv",
+            "column": "price",
+            "content": {"object_id": "d" * 64, "media_type": "text/csv"},
             "series_meta": {
                 "resolution": "1h",
                 "point_count": 17520,

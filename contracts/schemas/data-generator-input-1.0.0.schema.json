@@ -50,7 +50,7 @@
       "required": ["schema", "resolution", "source_mode", "columns"],
       "additionalProperties": false,
       "properties": {
-        "schema": { "enum": ["ies.device-data", "ies.price-series"] },
+        "schema": { "const": "ies.device-data" },
         "resolution": { "enum": ["15min", "30min", "1h"] },
         "source_mode": { "enum": ["data_full", "data_raw"] },
         "columns": {
@@ -92,9 +92,9 @@
           "param_path": { "type": "string", "minLength": 1 },
           "dataset_id": { "type": "integer", "minimum": 1 },
           "column": { "type": "string", "minLength": 1 },
-          "schema": { "enum": ["ies.device-data", "ies.price-series"] },
+          "schema": { "const": "ies.device-data" },
           "resolution": { "enum": ["15min", "30min", "1h"] },
-          "source_mode": { "enum": ["data_raw", "data_full", "price_series"] },
+          "source_mode": { "enum": ["data_raw", "data_full"] },
           "unit": { "type": "string", "minLength": 1 },
           "row_count": { "type": "integer", "minimum": 1 },
           "source_stage": { "enum": ["persisted", "current_batch"] },

@@ -18,7 +18,6 @@ from functools import lru_cache
 from typing import Any
 
 from contracts import public_format
-
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.econ_units import (
     DIM_POWER,
@@ -35,7 +34,7 @@ from iesplan.core.equation_grammar import (
     reference_atoms,
     split_relation,
 )
-from iesplan.core.pricecsv import is_price_series_csv, parse_price_series_file
+from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import dims_of, normalize_unit
 from iesplan.devices.contracts2 import (
     DEVICE_CATEGORIES,
@@ -458,7 +457,10 @@ def _validate_proto_price_csv(
     currency: str | None,
     file: str,
     diags: list[Diagnostic],
+    column: str | None = None,
 ) -> str | None:
+    from iesplan.devices.datacontract2 import resolve_device_data_column
+
     if bundled_files is None:
         diags.append(
             _diag(
@@ -481,24 +483,52 @@ def _validate_proto_price_csv(
             )
         )
         return currency
-    if not is_price_series_csv(raw_bytes):
+    if not is_device_data_csv(raw_bytes):
         diags.append(
             _diag(
                 "SYS-CFG-001",
-                f"{field}.path: {path_val!r} 不是有效的 ies.price-series CSV",
+                f"{field}.path: {path_val!r} 不是有效的 ies.device-data CSV",
                 file=file,
                 field=f"{field}.path",
             )
         )
         return currency
-    parsed, file_diags = parse_price_series_file(raw_bytes)
-    if parsed is None or any(d.blocking for d in file_diags):
-        diags.extend(
-            file_diags or [_diag("SYS-CFG-001", f"{field}.path 价格文件校验失败", file=file, field=field)]
+    res = canonicalize_device_data_v2(raw_bytes)
+    if any(d.blocking for d in res.diagnostics):
+        diags.extend(d for d in res.diagnostics if d.blocking)
+        return currency
+    if res.meta.source_mode != "data_full":
+        diags.append(
+            _diag(
+                "SYS-CFG-001",
+                f"{field}.path: 价格 CSV 必须为 data_full 模式（实际 {res.meta.source_mode!r}）",
+                file=file,
+                field=f"{field}.path",
+            )
+        )
+        return currency
+    cols = [c for c in res.column_order if c != "step"]
+    col_name, col_err = resolve_device_data_column(cols, "price", column)
+    if col_name is None:
+        diags.append(
+            _diag(
+                "SYS-CFG-001",
+                f"{field}.path: 无法解析价格列 ({col_err})",
+                file=file,
+                field=f"{field}.column" if column else f"{field}.path",
+            )
+        )
+        return currency
+    raw_unit = str(res.meta.units.get(col_name) or "")
+    try:
+        canon_unit, _ = parse_unit_string(raw_unit)
+    except UnitParseError as exc:
+        diags.append(
+            _diag("SYS-CFG-001", f"{field}.path 价格单位非法 ({exc})", file=file, field=f"{field}.path")
         )
         return currency
     resolved_cur, err = check_unit_currency_and_dims(
-        parsed.meta.unit,
+        canon_unit,
         currency=currency,
         extra_dims=driver_dimensions(port_unit, aggregation),
     )
@@ -663,6 +693,7 @@ def _validate_proto_economics(
                         currency=currency,
                         file=file,
                         diags=diags,
+                        column=pricing.get("column") if isinstance(pricing.get("column"), str) else None,
                     )
             elif pkind == "monthly_tiered":
                 tiers = pricing.get("tiers") or []
@@ -998,16 +1029,11 @@ def _validate_all_bundled_csvs(
                             field=rel_path,
                         )
                     )
-        elif is_price_series_csv(raw_bytes):
-            parsed, pdiags = parse_price_series_file(raw_bytes)
-            for pd in pdiags:
-                if pd.blocking:
-                    diags.append(_diag(pd.code, f"{rel_path}: {pd.params}", file=file, field=rel_path))
         else:
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"{rel_path}: 无法识别的 CSV schema（仅允许 ies.device-data 或 ies.price-series）",
+                    f"{rel_path}: 无法识别的 CSV schema（仅允许 ies.device-data）",
                     file=file,
                     field=rel_path,
                 )

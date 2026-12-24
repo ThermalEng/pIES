@@ -144,14 +144,22 @@ def _device_data_csv(
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def _price_csv(*, resolution: str = "1h", price: float = 0.65, steps: int | None = None) -> bytes:
+def _price_csv(
+    *,
+    resolution: str = "1h",
+    price: float = 0.65,
+    steps: int | None = None,
+    dataset_id: str = "grid_price",
+) -> bytes:
     if steps is None:
         steps = 8760 if resolution == "1h" else (35040 if resolution == "15min" else 17520)
     lines = [
-        "# schema: ies.price-series",
+        "# schema: ies.device-data",
         "# schema_version: 1.0.0",
+        f"# dataset_id: {dataset_id}",
+        "# source_mode: data_full",
         f"# resolution: {resolution}",
-        "# unit: CNY/kWh",
+        "# unit.price: CNY/kWh",
         "step,price",
     ]
     lines.extend(f"{i},{price}" for i in range(steps))
@@ -797,9 +805,19 @@ def test_manual_seed_import_preserves_file_resolution_before_clone(client: TestC
         zip_bytes=_pack_custom_device_zip(stable_id="acme.device.manual"),
         source_origin="offline_import",
     )
-    # Price series preserves file resolution (1h) even inside a 15min project
+    # Price CSV (now ies.device-data@1.0.0 data_full) strictly enforces baseline resolution at upload boundary
+    with TestClient(client.app, raise_server_exceptions=False) as err_client:
+        resp_price_mismatch = err_client.post(
+            f"/api/projects/{pid_15m}/datasets/import-seed",
+            headers=headers,
+            json={"artifact_id": artifact["id"], "seed_path": "data/grid_price.csv"},
+        )
+    assert resp_price_mismatch.status_code == 400, resp_price_mismatch.text
+    assert resp_price_mismatch.json()["error"]["code"] == "DATA-VAL-001"
+
+    # In a matching 1h project, price seed imports cleanly
     resp_price = client.post(
-        f"/api/projects/{pid_15m}/datasets/import-seed",
+        f"/api/projects/{pid_1h}/datasets/import-seed",
         headers=headers,
         json={"artifact_id": artifact["id"], "seed_path": "data/grid_price.csv"},
     )
@@ -911,7 +929,9 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     assert "properties" in feeder_node and "interfaces" in feeder_node and "equations" in feeder_node
     t_elec = feeder_node["economics"]["energy_tariffs"]["power_out"]["pricing"]
     t_heat = feeder_node["economics"]["energy_tariffs"]["aux_heat_out"]["pricing"]
-    assert t_elec["ref"] == t_heat["ref"]
+    assert isinstance(t_elec["dataset_version_id"], int) and t_elec["dataset_version_id"] >= 1
+    assert t_elec["dataset_version_id"] == t_heat["dataset_version_id"]
+    assert t_elec["series_meta"]["unit"] == "CNY/kWh"
 
     # Clone 15min prototype into 1h project -> unbound_notices for both predefined and tariff
     resp2 = client.put(
@@ -937,23 +957,17 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     assert len(notices) == 3  # ambient_signal + 2 energy_tariffs
     assert all(n["reason"] == "resolution_mismatch" for n in notices)
     assert all(n["csv_resolution"] == "15min" and n["project_resolution"] == "1h" for n in notices)
-    # Mismatched 15min data_full device seed is skipped (not imported); price seed is stored unbound.
+    # Mismatched 15min data_full seeds (device + price) are both skipped (not imported) and unbound.
     datasets_url = f"/api/projects/{pid}/datasets"
     after = client.get(datasets_url, headers=hdrs).json()["datasets"]
     added = {d["dataset"]["id"] for d in after} - {d["dataset"]["id"] for d in ds_list}
-    assert len(added) == 1
-    sources = set()
-    for dataset_id in added:
-        (version,) = client.get(f"{datasets_url}/{dataset_id}", headers=hdrs).json()["versions"]
-        assert version["resolution"] == "15min"
-        assert version["quality_report"]["row_count"] == 35040
-        sources.add(version["provenance"]["conversion_note"])
-    assert sources == {"seed:ies.device.custom_feeder_15m@r1:data/grid_price.csv"}
+    assert added == set()
     devices = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]["model"]["devices"]
     unbound = next(d for d in devices if d["name"] == "feeder_b")
     assert "ambient_signal" not in unbound.get("predefined_interfaces", {})
     for port in ("power_out", "aux_heat_out"):
         pricing = unbound["economics"]["energy_tariffs"][port]["pricing"]
+        assert pricing.get("dataset_version_id") is None
         assert "ref" not in pricing and "series_meta" not in pricing
 
     # Upgrade catalog artifact to revision 2 & uninstall from user -> draft feeder_a stays untouched
@@ -969,7 +983,10 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
         d for d in view_after["draft"]["content"]["model"]["devices"] if d["name"] == "feeder_a"
     )
     assert feeder_after["source_prototype"]["revision"] == 1
-    assert feeder_after["economics"]["energy_tariffs"]["power_out"]["pricing"]["ref"] == t_elec["ref"]
+    assert (
+        feeder_after["economics"]["energy_tariffs"]["power_out"]["pricing"]["dataset_version_id"]
+        == t_elec["dataset_version_id"]
+    )
 
 
 def test_inline_node_editing_duplicate_and_save_to_library_roundtrip(
@@ -1389,7 +1406,11 @@ def test_tariff_preservation_units_headers_and_asset_origin(
     assert imp_tariff["direction"] == "purchase"
     assert imp_tariff["tax_category"] == "power_trade"
     assert imp_tariff["max_capacity_charge"]["rate"] == {"value": "38", "unit": "CNY/kW"}
-    assert imp_tariff["pricing"] == {"kind": "time_series", "mode": "data_full"}
+    assert imp_tariff["pricing"] == {
+        "kind": "time_series",
+        "mode": "data_full",
+        "dataset_version_id": None,
+    }
 
     # Unbound slot must block validate_project_export
     _, fin_rev, eff_row = config_cases.get_effective_finance_config(db, pid)
@@ -1426,26 +1447,32 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         headers=hdrs,
     )
     assert pver.status_code == 201, pver.text
-    p15_qr = pver.json()["dataset_version"]["quality_report"]
+    p15_ver = pver.json()["dataset_version"]
+    p15_qr = p15_ver["quality_report"]
     grid1_rebound = json.loads(json.dumps(grid1))
     grid1_rebound["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
         "kind": "time_series",
         "mode": "data_full",
-        "ref": p15_qr["price_object_id"],
+        "dataset_version_id": p15_ver["id"],
+        "column": "price",
         "series_meta": {
             "resolution": "15min",
             "point_count": p15_qr["row_count"],
             "unit": "CNY/kWh",
         },
     }
-    ok_exp = validate_project_export(
-        {
-            "name": "rebound_grid",
-            "model": {"devices": [grid1_rebound], "connections": []},
-            "project_baseline": {
-                "resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
-            },
+    from iesplan.application.tasks.submissions import _dataset_contents_for
+
+    rebound_doc = {
+        "name": "rebound_grid",
+        "model": {"devices": [grid1_rebound], "connections": []},
+        "project_baseline": {
+            "resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
         },
+    }
+    ok_exp = validate_project_export(
+        rebound_doc,
+        dataset_contents=_dataset_contents_for(db, pid, rebound_doc),
         finance=fin_ref,
         planning=planning_cfg,
         finance_snapshots=fin_snaps,
@@ -1636,13 +1663,15 @@ def test_prototype_zip_revision_and_price_source_contracts(
     assert reimported["version"] == "3"
     assert "sha256" not in reimported["metadata"]
 
-    # Codex #6: save_device_to_library rejects data_full price series & foreign price oid
+    # Codex #6: save_device_to_library rejects data_full price series & foreign dataset_version_id
     pid = _create_project(client, hdrs, "Save Price Guard", resolution="1h")
     full_lines = [
-        "# schema: ies.price-series",
+        "# schema: ies.device-data",
         "# schema_version: 1.0.0",
+        "# dataset_id: full_price",
+        "# source_mode: data_full",
         "# resolution: 1h",
-        "# unit: CNY/kWh",
+        "# unit.price: CNY/kWh",
         "step,price",
     ] + [f"{i},0.5" for i in range(8760)]
     full_bytes = ("\n".join(full_lines) + "\n").encode("utf-8")
@@ -1654,7 +1683,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
         headers=hdrs,
     )
     assert pver.status_code == 201, pver.text
-    full_oid = pver.json()["dataset_version"]["quality_report"]["price_object_id"]
+    full_vid = pver.json()["dataset_version"]["id"]
 
     rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
     upd = client.put(
@@ -1680,7 +1709,8 @@ def test_prototype_zip_revision_and_price_source_contracts(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": full_oid,
+                                        "dataset_version_id": full_vid,
+                                        "column": "price",
                                         "series_meta": {
                                             "resolution": "1h",
                                             "point_count": 8760,
@@ -1708,7 +1738,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
             include_economics=True,
             include_seed_data=True,
         )
-    # Foreign/missing price_object_id rejected when mode says data_full
+    # Foreign/missing dataset_version_id rejected when mode says data_full
     rev = upd.json()["revision"]
     upd_foreign = client.put(
         f"/api/projects/{pid}/draft",
@@ -1733,10 +1763,11 @@ def test_prototype_zip_revision_and_price_source_contracts(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": "nonexistent-oid",
+                                        "dataset_version_id": 999999,
+                                        "column": "price",
                                         "series_meta": {
                                             "resolution": "1h",
-                                            "point_count": 24,
+                                            "point_count": 8760,
                                             "unit": "CNY/kWh",
                                         },
                                     },

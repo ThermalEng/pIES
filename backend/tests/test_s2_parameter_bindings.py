@@ -349,15 +349,15 @@ def test_invalid_port_or_factor(port, factor, reason):
 
 
 @pytest.mark.parametrize(
-    ("port_unit", "aggregation", "factor_unit", "product", "mode"),
+    ("port_unit", "aggregation", "factor_unit", "product", "column"),
     [
-        ("kg/h", "integrate_step", "GJ/kg", "GJ", "data_full"),
-        ("m³/h", "integrate_step", "CNY/m³", "CNY", "data_full"),
-        ("kWh", "sum_step", "%", "MWh", "data_full"),
-        ("kW", "integrate_step", "CNY/kWh", "CNY", "price_series"),
+        ("kg/h", "integrate_step", "GJ/kg", "GJ", "profile"),
+        ("m³/h", "integrate_step", "CNY/m³", "CNY", "profile"),
+        ("kWh", "sum_step", "%", "MWh", "profile"),
+        ("kW", "integrate_step", "CNY/kWh", "CNY", "price"),
     ],
 )
-def test_non_carbon_product_dimensions(port_unit, aggregation, factor_unit, product, mode):
+def test_non_carbon_product_dimensions(port_unit, aggregation, factor_unit, product, column):
     meter = {**_object(instance_id=TEXT, interface=TEXT), "project_reference": {"kind": "device_interface"}}
     factor = {
         **FACTOR,
@@ -365,17 +365,16 @@ def test_non_carbon_product_dimensions(port_unit, aggregation, factor_unit, prod
             "port_field": "meter",
             "port_aggregation": aggregation,
             "product_unit_compatible_with": product,
-            "allowed_modes": [mode],
+            "allowed_modes": ["data_full"],
         },
     }
     schema = _object(meter=meter, multiplier=factor)
     validate_plugin_manifest_semantics({"parameters_schema": schema})
     device = ProjectDeviceInfo("plant", interfaces={"feed": DevicePortInfo("feed", "in", "input", port_unit)})
-    column = "price" if mode == "price_series" else "profile"
     dataset = replace(
         DS,
-        schema="ies.price-series" if mode == "price_series" else "ies.device-data",
-        source_mode=mode,
+        schema="ies.device-data",
+        source_mode="data_full",
         columns={column: factor_unit},
     )
     params = {
@@ -384,7 +383,7 @@ def test_non_carbon_product_dimensions(port_unit, aggregation, factor_unit, prod
     }
     result = validate_parameter_bindings(schema, params, devices={"plant": device}, datasets={7: dataset})
     (bound,) = result.dataset_bindings
-    assert (bound.param_path, bound.unit, bound.source_mode) == ("multiplier", factor_unit, mode)
+    assert (bound.param_path, bound.unit, bound.source_mode) == ("multiplier", factor_unit, "data_full")
     assert set(result.units) == {factor_unit, product}
 
 

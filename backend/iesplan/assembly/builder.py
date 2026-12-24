@@ -560,10 +560,53 @@ def _build_instance(
     if isinstance(device.get("source_prototype"), Mapping):
         inst_doc["source_prototype"] = dict(device["source_prototype"])
     if "economics" in device and device["economics"] is not None:
-        inst_doc["economics"] = device["economics"]
+        inst_doc["economics"] = _build_instance_economics(dev_id, device["economics"], diags)
+        if any(d.blocking for d in diags):
+            return None, diags
     if isinstance(device.get("extensions"), Mapping) and device["extensions"]:
         inst_doc["extensions"] = dict(device["extensions"])
     return inst_doc, diags
+
+
+def _build_instance_economics(
+    dev_id: str,
+    raw_econ: Any,
+    diags: list[Diagnostic],
+) -> Any:
+    """将草稿节点 economics 中的 time_series.dataset_version_id 编译为装配路径。"""
+    import copy
+
+    if not isinstance(raw_econ, Mapping):
+        return raw_econ
+    econ = copy.deepcopy(dict(raw_econ))
+    tariffs = econ.get("energy_tariffs")
+    if not isinstance(tariffs, dict):
+        return econ
+    for iface_id, entry in tariffs.items():
+        if not isinstance(entry, dict):
+            continue
+        pricing = entry.get("pricing")
+        if not isinstance(pricing, dict) or pricing.get("kind") != "time_series":
+            continue
+        if "dataset_version_id" not in pricing:
+            continue
+        field = f"economics.energy_tariffs.{iface_id}.pricing"
+        vid = pricing.pop("dataset_version_id")
+        if not isinstance(vid, int) or isinstance(vid, bool) or vid < 1:
+            diags.append(
+                _conv_fail(dev_id, f"{field}.dataset_version_id", "source_dataset_version")
+            )
+            continue
+        pricing["path"] = dataset_export_path(vid)
+        if "column" in pricing:
+            col = pricing["column"]
+            if col is None:
+                pricing.pop("column", None)
+            elif not isinstance(col, str) or not col.strip():
+                diags.append(_conv_fail(dev_id, f"{field}.column", "source_column_invalid"))
+            else:
+                pricing["column"] = col.strip()
+    return econ
 
 
 def _slugify_id(text: str) -> str:
