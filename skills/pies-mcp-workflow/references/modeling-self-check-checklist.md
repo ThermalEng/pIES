@@ -25,7 +25,7 @@ Verify before building the model that the engineering question matches pIES's ma
 ### 1.5 Calendar Span, Leap Years & Financial / Cost-Boundary Consistency
 - Verify exact step counts across `baseline_start_year` and `baseline_operation_years`: multi-year horizons include leap years (`8,784 h` vs. `8,760 h`), which slightly shift cumulative multi-year generation, NPV, IRR, and payback compared with constant-year textbook approximations.
 - Keep `new` devices' fixed and variable O&M inside device `economics.maintenance[]` (never in retired `evaluation.maintenance_expenses`, and never double-count the same cost in both construction and maintenance).
-- Confirm currency scope (`CNY` or `USD`); if modeling a third currency (such as `EUR`) via a 1:1 numerical proxy, document the proxy explicitly in project notes and reports.
+- Confirm the project's single settlement currency (`CNY`, `USD`, `EUR`, `JPY`, or `GBP`) and regional finance template (`list_finance_templates`); if modeling a currency outside those five via a 1:1 numerical proxy, document the proxy explicitly in project notes and reports.
 - Verify tariff arbitrage sanity: unless wholesale spot arbitrage is intended, check whether retail valley import tariffs sit below export feed-in tariffs, which can create artificial grid-to-grid arbitrage loops.
 
 ## 2. Post-Solve Conservation & Sanity Self-Check

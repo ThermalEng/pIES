@@ -32,12 +32,17 @@ are maintained in the standalone repository.
 - `ies.device.electric_load` / `heat_load` / `cooling_load` (`r3`): Predefined multi-carrier demand sinks with bundled sample demand curves.
 - `ies.device.power_curve` / `transport_pipe` (`r3`): Specialized power-curve source and thermal transport pipeline.
 
-### Computation Plugins (`ies.algorithm-plugin@1.0.0`, `1.0.0`)
+### Computation Plugins (`ies.algorithm-plugin@1.0.0`)
 - `ies.data_generator.sample_load@1.0.0` (`data_generator`): Parametric synthetic load curve generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.data_generator.tou_tariff@1.0.0` (`data_generator`): Parametric time-of-use tariff series generator (`ies.data-generator-input@1.0.0` -> `ies.price-series@1.0.0`).
+- `ies.data_generator.monthly_tou@1.0.0` (`data_generator`): 12-month typical-day time-of-use tariff expander (`ies.data-generator-input@1.0.0` -> `ies.price-series@1.0.0`).
 - `ies.data_generator.naive@1.0.0` (`data_generator`): Single-column repeat/carry-forward & growth extrapolator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.data_generator.seasonal_joint@1.0.0` (`data_generator`): Seasonal multi-column joint data generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.data_generator.resample@1.0.0` (`data_generator`): Cross-resolution time-series resampling generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.generator.highs_milp@1.4.0` (`generator`): Official HiGHS MILP solver-bundle generator (`ies.generator-input@1.0.0` -> `ies.solver-bundle.mps@1.0.0`), supporting device-bound economics, scheduled/MACRS depreciation (`finance.schedule_depreciation`), and pool-less sales tax.
+- `ies.solver.highs@1.16.1` (`solver`): Official HiGHS MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
 - `ies.solver.highspy_ref@1.1.0` (`solver`): Reference `highspy==1.16.1` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
-- `ies.algorithm.economic_dispatch@1.0.0` (`algorithm`): Iterative Lagrangian dual-bisection dispatch (`ies.stage-input@1.0.0` -> `ies.engineering-solution@1.0.0` + `/work/out/iterations.jsonl`).
-- `ies.evaluator.sample_carbon@1.0.0` (`evaluator`): Sample grid-import CO2 evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
-- `ies.evaluator.carbon_reliability@1.0.0` (`evaluator`): Carbon emissions & supply/renewable reliability evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
+- `ies.algorithm.economic_dispatch@1.1.1` (`algorithm`): Iterative Lagrangian dual-bisection dispatch (`ies.stage-input@1.0.0` -> `ies.engineering-solution@1.0.0` + `/work/out/iterations.jsonl`).
+- `ies.evaluator.finance@1.3.0` (`evaluator`): Official primary financial evaluator (`ies.engineering-solution@1.0.0` -> `ies.financial-evaluation@1.0.0`), supporting scheduled/MACRS depreciation (`finance.schedule_depreciation`) and multi-currency regional tax templates.
+- `ies.evaluator.sample_carbon@1.1.0` (`evaluator`): Sample grid-import CO2 evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
+- `ies.evaluator.carbon_reliability@1.1.0` (`evaluator`): Carbon emissions & supply/renewable reliability evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
