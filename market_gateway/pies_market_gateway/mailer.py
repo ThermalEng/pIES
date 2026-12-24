@@ -115,8 +115,10 @@ def send_otp_email(
         "Once verified, this email will be displayed as the public maintainer contact in "
         "the submission record and public market so other engineers can reach out for "
         "discussion and collaboration.\n\n"
-        "此邮件由系统自动发送，请勿直接回复。\n"
-        "Do not reply to this automated message.\n"
+        "此邮件由 pIES Market 系统自动发送验证码，请勿直接回复。"
+        "如非本人操作或有任何疑问，请联系 pies@team.maopao.fun。\n"
+        "This verification code was sent automatically by pIES Market. Please do not reply directly; "
+        "if you have any questions or did not request this code, contact pies@team.maopao.fun.\n"
     )
     _send_email(
         settings=settings,

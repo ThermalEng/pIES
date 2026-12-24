@@ -16,7 +16,6 @@ from typing import Any
 from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
 
 PUBLISHERS_SCHEMA = "ies.publishers"
 PUBLISHERS_VERSION = "1.0.0"
@@ -259,42 +258,32 @@ def _validate_safe_svg(raw_bytes: bytes, *, label: str) -> None:
         raise GatewayValidationError(str(exc)) from exc
 
 
-def _validate_bundled_csv_preflight(bundled_files: Mapping[str, bytes] | None) -> None:
-    """Format-only preflight on bundled `data/*.csv` schema headers."""
-    for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
-        try:
-            fmt.check_bundled_csv_schema_header(raw_bytes, label=rel_path)
-        except fmt.PublicFormatError as exc:
-            raise GatewayValidationError(str(exc)) from exc
-
-
 def validate_device_model_mapping(
     data: Any,
     *,
     allow_user_namespace: bool = False,
-    bundled_files: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
-    """Validate structural JSON Schema, required `category`, and bundled CSV rules of a device model."""
+    """Validate minimal routing envelope of a device model YAML (no domain schema check)."""
     if not isinstance(data, Mapping):
         raise GatewayValidationError("Device model must be a YAML mapping")
     doc = dict(data)
     check_finite_json(doc, "device_model")
-    if "inputs" in doc:
-        raise GatewayValidationError("Template 'inputs' are not allowed in published market device models")
 
-    validator = Draft202012Validator(load_contract_schema("device-model-1.0.0.schema.json"))
-    errors = sorted(validator.iter_errors(doc), key=lambda exc: list(exc.absolute_path))
-    if errors:
-        first = errors[0]
-        loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
-        raise GatewayValidationError(f"Device model invalid [{loc}]: {first.message}")
+    device = doc.get("device")
+    if not isinstance(device, Mapping):
+        raise GatewayValidationError("Device model must declare a 'device' mapping")
+    device_id = device.get("id")
+    if not isinstance(device_id, str) or not device_id.strip():
+        raise GatewayValidationError("Device model must declare a non-empty 'device.id'")
+    names = device.get("names")
+    if names is not None and not isinstance(names, Mapping):
+        raise GatewayValidationError("Device model 'device.names' must be a mapping when provided")
 
     parse_artifact_id(
-        doc["device"]["id"],
+        device_id,
         kind="device_model",
         allow_user_namespace=allow_user_namespace,
     )
-    _validate_bundled_csv_preflight(bundled_files)
     return doc
 
 
@@ -384,6 +373,10 @@ def validate_device_zip_preflight(
                 raise GatewayValidationError(f"{rel_path} exceeds {_MAX_DOC_BYTES} bytes limit")
             docs[rel_path] = content
         elif rel_path.startswith("data/") and rel_path.endswith(".csv"):
+            try:
+                content.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise GatewayValidationError(f"{rel_path} must be valid UTF-8: {exc}") from exc
             bundled_data[rel_path] = content
         elif rel_path.startswith("assets/"):
             ext = PurePosixPath(rel_path).suffix.lower()
@@ -404,7 +397,6 @@ def validate_device_zip_preflight(
     device_doc = validate_device_model_mapping(
         raw_doc,
         allow_user_namespace=allow_user_namespace,
-        bundled_files=bundled_data,
     )
     artifact_id = str(device_doc["device"]["id"])
     expected_yaml = f"{artifact_id}.device.yaml"
@@ -477,7 +469,6 @@ def validate_plugin_zip_preflight(
                 f"Plugin ZIP exceeds max entry count ({MAX_PLUGIN_ZIP_ENTRIES}): {len(infos)}"
             )
         file_entries: set[str] = set()
-        dir_prefixes: set[str] = set()
         total_uncompressed = 0
         for info in infos:
             name = info.filename
@@ -485,6 +476,9 @@ def validate_plugin_zip_preflight(
                 raise GatewayValidationError(f"Unsafe path in ZIP archive: {name!r}")
             if info.file_size < 0:
                 raise GatewayValidationError(f"Negative ZIP entry size: {name!r}")
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == stat.S_IFLNK:
+                raise GatewayValidationError(f"Symlink forbidden in plugin ZIP: {name!r}")
             if not info.is_dir():
                 if info.file_size > expanded_limit:
                     raise GatewayPayloadTooLargeError(
@@ -498,13 +492,10 @@ def validate_plugin_zip_preflight(
             if info.is_dir() and name.rstrip("/") in {"", "."}:
                 continue
             clean_rel = _check_archive_entry_name(name.rstrip("/"))
-            if info.is_dir():
-                dir_prefixes.add(clean_rel)
-            else:
+            if not info.is_dir():
+                if clean_rel in file_entries:
+                    raise GatewayValidationError(f"Duplicate entry in plugin ZIP: {clean_rel!r}")
                 file_entries.add(clean_rel)
-                parts = clean_rel.split("/")
-                for depth in range(1, len(parts)):
-                    dir_prefixes.add("/".join(parts[:depth]))
 
         if "plugin.yaml" not in file_entries:
             raise GatewayValidationError(
@@ -530,147 +521,75 @@ def validate_plugin_zip_preflight(
                 f"expected {PLUGIN_SCHEMA_VERSION!r}"
             )
 
-        validator = Draft202012Validator(load_contract_schema("plugin-1.0.0.schema.json"))
-        errors = sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path))
-        if errors:
-            first = errors[0]
-            loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
-            raise GatewayValidationError(f"Plugin manifest invalid [{loc}]: {first.message}")
+        kind = data.get("kind")
+        if not isinstance(kind, str) or kind not in PLUGIN_KINDS:
+            raise GatewayValidationError(f"Unsupported plugin kind: {kind!r}")
 
-        compat = validate_pies_compatibility_map(data["compatibility"], label="compatibility")
-
-        params_schema = data["parameters_schema"]
-        try:
-            Draft202012Validator.check_schema(params_schema)
-        except SchemaError as exc:
-            raise GatewayValidationError(
-                f"Invalid Draft 2020-12 parameters_schema: {exc.message}"
-            ) from exc
-        if not isinstance(params_schema, Mapping) or params_schema.get("type") != "object":
-            raise GatewayValidationError("parameters_schema root must declare type: 'object'")
-
-        seen_ind: set[str] = set()
-        for idx, item in enumerate(data.get("indicators") or ()):
-            ind_id = str(item["id"])
-            if ind_id in seen_ind:
-                raise GatewayValidationError(f"Duplicate indicator id in indicators[{idx}]: {ind_id!r}")
-            seen_ind.add(ind_id)
-            try:
-                fmt.parse_public_unit_tokens(str(item.get("unit") or "").strip())
-            except fmt.PublicFormatError as exc:
-                raise GatewayValidationError(f"Invalid unit in indicators[{idx}]: {exc}") from exc
-
-        seen_fp: set[str] = set()
-        for idx, item in enumerate(data.get("factor_presets") or ()):
-            fp_id = str(item["id"])
-            if fp_id in seen_fp:
-                raise GatewayValidationError(
-                    f"Duplicate factor_preset id in factor_presets[{idx}]: {fp_id!r}"
-                )
-            seen_fp.add(fp_id)
-            try:
-                fmt.parse_public_unit_tokens(str(item.get("unit") or "").strip())
-            except fmt.PublicFormatError as exc:
-                raise GatewayValidationError(f"Invalid unit in factor_presets[{idx}]: {exc}") from exc
-
-        seen_pp: set[str] = set()
-        param_validator = Draft202012Validator(params_schema)
-        for idx, item in enumerate(data.get("parameter_presets") or ()):
-            pp_id = str(item["id"])
-            if pp_id in seen_pp:
-                raise GatewayValidationError(
-                    f"Duplicate parameter_preset id in parameter_presets[{idx}]: {pp_id!r}"
-                )
-            seen_pp.add(pp_id)
-            errs = sorted(param_validator.iter_errors(item["values"]), key=lambda e: list(e.absolute_path))
-            if errs:
-                first = errs[0]
-                loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
-                raise GatewayValidationError(
-                    f"parameter_presets[{idx}].values invalid [{loc}]: {first.message}"
-                )
-
-        res_def = data["resources"]["default"]
-        res_max = data["resources"]["maximum"]
-        for field_name in ("cpu", "memory_mb", "timeout_seconds", "process_limit"):
-            if res_def[field_name] > res_max[field_name]:
-                raise GatewayValidationError(
-                    f"resources.default.{field_name} exceeds resources.maximum.{field_name}"
-                )
-
-        if "iteration" in data and data["iteration"].get("enabled"):
-            raw_iter = data["iteration"]
-            if "max_iterations_default" not in raw_iter or "convergence_metric" not in raw_iter:
-                raise GatewayValidationError(
-                    "iteration.max_iterations_default and convergence_metric are required when enabled"
-                )
-
-        plugin_id = str(data["plugin_id"])
-        kind = str(data["kind"])
+        plugin_id = data.get("plugin_id")
+        if not isinstance(plugin_id, str) or not plugin_id.strip():
+            raise GatewayValidationError("Plugin manifest must declare a non-empty 'plugin_id'")
         parse_artifact_id(plugin_id, kind=kind, allow_user_namespace=False)
 
-        req_rel = data["runtime"].get("requirements")
-        if req_rel is not None:
-            clean_req = check_relative_path(req_rel, "runtime.requirements")
-            if clean_req not in file_entries:
-                raise GatewayValidationError(
-                    f"Declared runtime.requirements file does not exist: {clean_req!r}"
-                )
-            try:
-                zf.read(clean_req).decode("utf-8")
-            except UnicodeDecodeError as exc:
-                raise GatewayValidationError(
-                    f"Declared runtime.requirements is unreadable UTF-8: {exc}"
-                ) from exc
+        raw_version = data.get("version")
+        if not isinstance(raw_version, str) or not raw_version.strip():
+            raise GatewayValidationError("Plugin manifest must declare a non-empty 'version'")
+        parse_semver(raw_version)
+
+        raw_name = data.get("name")
+        if not isinstance(raw_name, Mapping) or not raw_name:
+            raise GatewayValidationError("Plugin manifest 'name' must be a non-empty mapping")
+        parsed_name: dict[str, str] = {}
+        for k, v in raw_name.items():
+            if isinstance(k, str) and isinstance(v, str) and v.strip():
+                parsed_name[k] = v.strip()
+        if not parsed_name:
+            raise GatewayValidationError("Plugin manifest 'name' must contain at least one non-empty string")
+
+        raw_desc = data.get("description")
+        if not isinstance(raw_desc, str) or not raw_desc.strip():
+            raise GatewayValidationError("Plugin manifest 'description' must be a non-empty string")
 
         lic = data.get("license")
         if not isinstance(lic, str) or not lic.strip():
             raise GatewayValidationError("Market validation requires 'license' field in plugin.yaml")
 
+        compat = validate_pies_compatibility_map(data.get("compatibility"), label="compatibility")
+
         readme_bytes: bytes | None = None
-        for required_doc in ("README.md", "LICENSE"):
-            if required_doc not in file_entries:
-                raise GatewayValidationError(
-                    f"Market validation requires non-empty {required_doc!r} at package root"
-                )
-            raw_doc = zf.read(required_doc)
+        if "README.md" in file_entries:
+            raw_doc = zf.read("README.md")
             try:
                 decoded = raw_doc.decode("utf-8")
             except UnicodeDecodeError as exc:
-                raise GatewayValidationError(f"{required_doc} must be valid UTF-8: {exc}") from exc
-            if not decoded.strip():
-                raise GatewayValidationError(
-                    f"Market validation requires non-empty {required_doc!r} at package root"
-                )
-            if required_doc == "README.md":
+                raise GatewayValidationError(f"README.md must be valid UTF-8: {exc}") from exc
+            if len(raw_doc) > _MAX_DOC_BYTES:
+                raise GatewayValidationError(f"README.md exceeds {_MAX_DOC_BYTES} bytes limit")
+            if decoded.strip():
                 readme_bytes = raw_doc
 
-        raw_tests = data.get("tests") or ()
-        if not raw_tests:
-            raise GatewayValidationError("Market validation requires at least one entry in 'tests'")
-        seen_ids: set[str] = set()
-        for item in raw_tests:
-            test_id = str(item["id"])
-            if test_id in seen_ids:
-                raise GatewayValidationError(f"Duplicate plugin test id: {test_id!r}")
-            seen_ids.add(test_id)
-            in_rel = check_relative_path(item["in"], f"tests[{test_id!r}].in")
-            exp_rel = check_relative_path(item["expected"], f"tests[{test_id!r}].expected")
-            if in_rel not in dir_prefixes or exp_rel not in dir_prefixes:
-                raise GatewayValidationError(
-                    f"Directory test {test_id!r} missing in/ or expected/ directory"
-                )
+        raw_consumes = data.get("consumes")
+        consumes = (
+            tuple(str(x) for x in raw_consumes if isinstance(x, str))
+            if isinstance(raw_consumes, (list, tuple))
+            else ()
+        )
+        raw_produces = data.get("produces")
+        produces = (
+            tuple(str(x) for x in raw_produces if isinstance(x, str))
+            if isinstance(raw_produces, (list, tuple))
+            else ()
+        )
 
         manifest = GatewayPluginManifest(
             plugin_id=plugin_id,
-            version=str(data["version"]),
+            version=raw_version,
             kind=kind,
-            name={str(k): str(v) for k, v in dict(data["name"]).items()},
-            description=str(data["description"]),
+            name=parsed_name,
+            description=raw_desc.strip(),
             license=lic.strip(),
             compatibility=compat,
-            consumes=tuple(str(x) for x in data.get("consumes", ())),
-            produces=tuple(str(x) for x in data.get("produces", ())),
+            consumes=consumes,
+            produces=produces,
         )
         return manifest, readme_bytes
 

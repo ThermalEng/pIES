@@ -91,15 +91,21 @@ def _extract_bearer_token(authorization: str | None) -> str:
     return token.strip()
 
 
-def _device_localized_names(raw_names: Mapping[str, Any]) -> dict[str, str]:
+def _device_localized_names(raw_names: Any, *, fallback_id: str) -> dict[str, str]:
+    if not isinstance(raw_names, Mapping):
+        return {"en_us": fallback_id}
     out: dict[str, str] = {}
-    if isinstance(raw_names.get("zh-CN"), str):
-        out["zh_cn"] = raw_names["zh-CN"]
-    if isinstance(raw_names.get("en-US"), str):
-        out["en_us"] = raw_names["en-US"]
+    if isinstance(raw_names.get("zh-CN"), str) and raw_names["zh-CN"].strip():
+        out["zh_cn"] = raw_names["zh-CN"].strip()
+    if isinstance(raw_names.get("en-US"), str) and raw_names["en-US"].strip():
+        out["en_us"] = raw_names["en-US"].strip()
     if not out:
-        first = next(iter(raw_names.values()))
-        out["en_us"] = str(first)
+        for val in raw_names.values():
+            if isinstance(val, str) and val.strip():
+                out["en_us"] = val.strip()
+                break
+    if not out:
+        out["en_us"] = fallback_id
     return out
 
 
@@ -392,7 +398,9 @@ def create_app(
 
                 ver_label = f"r{resolved_rev}"
                 package_filename = f"{artifact_id}-{ver_label}.device.zip"
-                names_map = _device_localized_names(dev_pkg.device_doc["device"]["names"])
+                names_map = _device_localized_names(
+                    dev_pkg.device_doc["device"].get("names"), fallback_id=artifact_id
+                )
                 if isinstance(meta_raw.get("name"), Mapping):
                     for k, v in meta_raw["name"].items():
                         if k in ("zh_cn", "en_us") and isinstance(v, str) and v.strip():
