@@ -158,12 +158,12 @@ def _issue_mcp_token(
 
 
 def _device_csv_24h() -> str:
-    rows = "\n".join(f"{i},{120.0 + i}" for i in range(24))
+    rows = "\n".join(f"{i},{120.0 + (i % 24)}" for i in range(8760))
     return (
         "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
         "# dataset_id: load_24h\n"
-        "# source_mode: data_repeat\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
         "# unit.electricity_demand: kW\n"
         "step,electricity_demand\n"
@@ -172,7 +172,7 @@ def _device_csv_24h() -> str:
 
 
 def _price_csv_24h() -> str:
-    rows = "\n".join(f"{i},{'-0.15' if i == 0 else '0.68'}" for i in range(24))
+    rows = "\n".join(f"{i},{'-0.15' if i == 0 else '0.68'}" for i in range(8760))
     return (
         "# schema: ies.price-series\n"
         "# schema_version: 1.0.0\n"
@@ -395,7 +395,7 @@ def _author_computable_project_via_mcp(
                         params={
                             "peak_power_kw": 200,
                             "electricity_demand": {
-                                "mode": "data_repeat",
+                                "mode": "data_full",
                                 "dataset_version_id": dev_version_id,
                             },
                         },
@@ -1571,7 +1571,7 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
                 "tax_category": "op_elec",
                 "pricing": {
                     "kind": "time_series",
-                    "mode": "data_repeat",
+                    "mode": "data_full",
                     "ref": price_oid,
                     "series_meta": {
                         "resolution": "1h",

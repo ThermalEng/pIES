@@ -522,7 +522,7 @@ def test_monthly_tou_dataset_dag_recipe_derives_data_full_and_filters_price_mode
             "# schema_version: 1.0.0\n"
             "# dataset_id: load_raw\n"
             "# resolution: 1h\n"
-            "# source_mode: data_repeat\n"
+            "# source_mode: data_raw\n"
             "# unit.load_kw: kW\n"
             "step,load_kw\n"
             + "\n".join(f"{i},10.0" for i in range(24))

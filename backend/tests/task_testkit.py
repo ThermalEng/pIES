@@ -44,7 +44,7 @@ def _seed_dataset(db: Session, user, pid: int) -> int:
     from iesplan.application.datasets import lifecycle as datasets_uc
     ds = datasets_uc.create_dataset(db, pid, str(uuid4()), user_id=user.id)
     version = datasets_uc.upload_dataset_version(
-        db, ds.id, "1h", make_csv(mode="data_repeat"), {}, user_id=user.id
+        db, ds.id, "1h", make_csv(n=8760, mode="data_full"), {}, user_id=user.id
     )
     return version.id
 
@@ -105,7 +105,7 @@ def bind_and_freeze(
                     asset_origin="existing",
                     params={
                         "electricity_demand": {
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "dataset_version_id": dataset_version_id,
                         }
                     },

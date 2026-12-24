@@ -686,7 +686,7 @@ def _bind_load(client, owner, pid, dvid):
                         params={
                             "peak_power_kw": 100,
                             "electricity_demand": {
-                                "mode": "data_repeat",
+                                "mode": "data_full",
                                 "dataset_version_id": dvid,
                             },
                         },
@@ -732,7 +732,7 @@ def test_import_preserves_instance_data_source_binding(
     new_version_id = device["predefined_interfaces"]["electricity_demand"]["dataset_version_id"]
     assert new_version_id != dvid
     assert device["predefined_interfaces"]["electricity_demand"] == {
-        "mode": "data_repeat",
+        "mode": "data_full",
         "dataset_version_id": new_version_id,
     }
 
@@ -829,7 +829,7 @@ def test_excel_export_writes_conversion_note_as_plain_string(
 def _generated_version(db, ds, upstream=None):
     from test_dataset_api import make_csv
 
-    raw = make_csv(n=24, mode="data_repeat")
+    raw = make_csv(n=8760, mode="data_full")
     obj = put_object(db, raw, "text/csv", source_category="dataset")
     params = (
         {"source": {"dataset_id": upstream.dataset_id, "column": "electricity_demand"}}
@@ -844,7 +844,7 @@ def _generated_version(db, ds, upstream=None):
     ds.generator_recipe = {
         **snapshot,
         "declared_output": {
-            "schema": "ies.device-data", "resolution": "1h", "source_mode": "data_repeat",
+            "schema": "ies.device-data", "resolution": "1h", "source_mode": "data_full",
             "columns": [{"name": "electricity_demand", "unit": "kW"}],
         },
     }
@@ -860,7 +860,7 @@ def _generated_version(db, ds, upstream=None):
     db.add(v)
     db.flush()
     db.add(DatasetFile(dataset_version_id=v.id, object_id=obj.id, file_kind="data",
-                       format="csv", row_count=24, size_bytes=len(raw)))
+                       format="csv", row_count=8760, size_bytes=len(raw)))
     db.commit()
     return v
 

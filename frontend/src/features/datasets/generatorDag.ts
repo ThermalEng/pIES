@@ -383,7 +383,7 @@ export function collectSelectableColumns(
       isPriceSeries =
         Boolean(latest.quality_report?.price_object_id) ||
         latest.quality_report?.schema === 'ies.price-series'
-      sourceMode = latest.quality_report?.source_mode ?? 'data_repeat'
+      sourceMode = latest.quality_report?.source_mode ?? 'data_full'
       resolution = latest.resolution || null
       const names = new Set<string>([
         ...Object.keys(latest.units ?? {}),
@@ -502,7 +502,7 @@ export function deriveStaticOutputPreview(
   if (!plugin || !isPlainObject(plugin.output_contract)) return null
   const contract = plugin.output_contract
   const schema = typeof contract.schema === 'string' ? contract.schema : 'ies.device-data'
-  const sourceMode = resolveContractField(contract.source_mode, parameters, plugin.parameters_schema) || 'data_repeat'
+  const sourceMode = resolveContractField(contract.source_mode, parameters, plugin.parameters_schema) || 'data_full'
 
   if (schema === 'ies.price-series') {
     const unit = resolveContractField(contract.unit, parameters, plugin.parameters_schema) || 'CNY/kWh'

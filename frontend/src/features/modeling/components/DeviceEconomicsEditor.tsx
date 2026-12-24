@@ -21,7 +21,6 @@ import type {
   TaxCategoryOption,
 } from '../../finance/taxRouting'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../../../shared/yamlDoc'
-import { stepsPerDayForResolution } from '../../../shared/units'
 import { formatRegionBadge } from '../quoteLocalization'
 import type { RegionalReferenceQuote } from '../quoteLocalization'
 
@@ -79,7 +78,7 @@ export interface DeviceEconomicsEditorProps {
   priceSeriesOptions: PriceSeriesOption[]
   priceSeriesState?: 'loading' | 'ready' | 'error'
   onRetryPriceSeries?: () => void
-  /** 项目基线全运营期总步数（用于缺失 source_mode 的手工上传序列判定 data_full / data_repeat）。 */
+  /** 项目基线全运营期总步数（用于校验全运营期 data_full 价格序列）。 */
   projectHorizonSteps?: number | null
   /** 只读「其他地区参考报价」（来源于本机仍安装的 source_prototype；缺失时静默不展示）。 */
   referenceQuotes?: RegionalReferenceQuote[]
@@ -120,7 +119,7 @@ export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown
       if (pricing.kind === 'constant') {
         if (!isAmountAtom(pricing.value)) return `${pfx}.pricing.value`
       } else if (pricing.kind === 'time_series') {
-        if (pricing.mode !== 'data_repeat' && pricing.mode !== 'data_full') return `${pfx}.pricing.mode`
+        if (pricing.mode !== 'data_full') return `${pfx}.pricing.mode`
         if (pricing.ref !== undefined && pricing.ref !== null && typeof pricing.ref !== 'string') {
           return `${pfx}.pricing.ref`
         }
@@ -517,21 +516,13 @@ function maintenanceIdPrefix(kind: MaintenanceItemSpec['kind']): string {
 }
 
 export function inferPriceSeriesMode(
-  sourceMode: string | null | undefined,
-  pointCount: number | null | undefined,
-  resolution: string | null | undefined,
-  projectHorizonSteps: number | null | undefined,
-  fallbackMode?: string | null,
-): 'data_repeat' | 'data_full' {
-  if (sourceMode === 'data_full' || sourceMode === 'data_repeat') return sourceMode
-  if (projectHorizonSteps && pointCount === projectHorizonSteps) return 'data_full'
-  if (pointCount) {
-    const stepsPerDay = stepsPerDayForResolution(resolution)
-    if (pointCount === stepsPerDay || pointCount === 7 * stepsPerDay || pointCount === 365 * stepsPerDay) {
-      return 'data_repeat'
-    }
-  }
-  return fallbackMode === 'data_full' ? 'data_full' : 'data_repeat'
+  _sourceMode?: string | null,
+  _pointCount?: number | null,
+  _resolution?: string | null,
+  _projectHorizonSteps?: number | null,
+  _fallbackMode?: string | null,
+): 'data_full' {
+  return 'data_full'
 }
 
 function makeDefaultMaintenance(
@@ -1206,14 +1197,14 @@ export function DeviceEconomicsEditor({
                     }
                   >
                     <option value="constant">{zh ? '固定单价' : 'Constant unit price'}</option>
-                    <option value="time_series">{zh ? '分时价格序列（单条周期或全期 CSV）' : 'Time-series CSV (repeat or full)'}</option>
+                    <option value="time_series">{zh ? '分时价格序列（全运营期 CSV）' : 'Time-series CSV (full horizon)'}</option>
                     <option value="monthly_tiered">{zh ? '月度阶梯计价（按月累计用能分档）' : 'Monthly tiered (by monthly volume)'}</option>
                   </Select>
                   <p className="mp-sidebar__hint" style={{ margin: 0 }}>
                     {pricing.kind === 'time_series'
                       ? (zh
-                          ? '绑定一条价格 CSV 序列（按周期循环或由数据生成器生成的全运营期序列，如分月典型日展开）。'
-                          : 'Bind a single price CSV series (repeating cycle or full-horizon generated series, e.g., monthly TOU expansion).')
+                          ? '绑定一条全运营期价格 CSV 序列（可由数据生成器按项目基线生成，如分时或分月典型日展开）。'
+                          : 'Bind a full-horizon price CSV series (e.g., generated for the project horizon via TOU or monthly TOU expansion).')
                       : pricing.kind === 'monthly_tiered'
                         ? (zh
                             ? '按自然月累计购/售用能量分段计价，末档无上限。'
@@ -1329,11 +1320,7 @@ export function DeviceEconomicsEditor({
                             <Badge
                               variant="neutral"
                               size="sm"
-                              label={
-                                pricing.mode === 'data_full'
-                                  ? (zh ? '全周期' : 'Full horizon')
-                                  : (zh ? '周期循环' : 'Cyclic repeat')
-                              }
+                              label={zh ? '全周期' : 'Full horizon'}
                             />
                             {selectedOpt?.isSeed ? (
                               <Badge variant="warning" size="sm" label={zh ? '原型示例' : 'Seed'} />

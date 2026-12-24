@@ -114,7 +114,7 @@ def test_config_only_reference_delete_clone_and_package(project):
     db, client, user, pid, ds, headers = (
         project[k] for k in ("db", "client", "user", "pid", "ds", "headers")
     )
-    _upload(project, make_csv(n=24, mode="data_repeat"))
+    _upload(project, make_csv(n=8760, mode="data_full"))
     unbound = {"dataset_id": ds.id, "column": COLUMN}
     for extra in ({"extra": unbound}, {"items": [unbound]}):
         refused = _save(project, _config(ds.id, **extra))
@@ -157,10 +157,10 @@ def test_config_only_reference_delete_clone_and_package(project):
 
 
 def test_changed_column_blocks_precheck_and_submission(project):
-    _upload(project, make_csv(n=24, mode="data_repeat"))
+    _upload(project, make_csv(n=8760, mode="data_full"))
     saved = _save(project, _config(project["ds"].id))
     assert saved.status_code == 200, saved.text
-    _upload(project, make_csv(n=24, mode="data_repeat").replace(COLUMN.encode(), b"other"))
+    _upload(project, make_csv(n=8760, mode="data_full").replace(COLUMN.encode(), b"other"))
     resp = project["client"].post(project["url"] + "/validation/run", headers=project["headers"])
     assert resp.status_code == 200, resp.text
     report = resp.json()["report"]
@@ -190,9 +190,49 @@ def test_changed_column_blocks_precheck_and_submission(project):
 def test_submit_checks_parameter_time_axis(project, column):
     if column == "price":
         _upload(project, _price_bytes(["0,0.5", "1,0.7"]))
+        ds_id = project["ds"].id
     else:
-        _upload(project, make_csv("30min", n=48, mode="data_repeat"), "30min")
-    saved = _save(project, _config(project["ds"].id, column))
+        from iesplan import dataset as dataset_domain
+        from iesplan.storage import put_object
+
+        ds_30 = dataset_domain.create_dataset(
+            project["db"],
+            name="seed-30min",
+            created_by=project["user"].id,
+            project_id=project["pid"],
+        )
+        raw_30 = make_csv("30min", n=17520, mode="data_full")
+        obj_30 = put_object(project["db"], raw_30, "text/csv", source_category="dataset")
+        ver = dataset_domain.create_version(
+            project["db"],
+            dataset_id=ds_30.id,
+            fields={"step": {"type": "integer", "unit": "step"}, COLUMN: {"type": "float", "unit": "kW"}},
+            units={"step": "step", COLUMN: "kW"},
+            created_by=project["user"].id,
+            resolution="30min",
+            quality_report={
+                "schema": "ies.device-data",
+                "schema_version": "1.0.0",
+                "source_mode": "data_full",
+                "resolution": "30min",
+                "row_count": 17520,
+                "ok": True,
+                "diagnostics": [],
+            },
+            provenance={"source_category": "dataset"},
+        )
+        dataset_domain.add_file(
+            project["db"],
+            dataset_version_id=ver.id,
+            object_id=obj_30.id,
+            file_kind="data",
+            format="csv",
+            row_count=17520,
+            size_bytes=len(raw_30),
+        )
+        project["db"].commit()
+        ds_id = ds_30.id
+    saved = _save(project, _config(ds_id, column))
     assert saved.status_code == 200, saved.text
     status, body = submit_task(
         project["client"],
@@ -201,7 +241,7 @@ def test_submit_checks_parameter_time_axis(project, column):
         config={"config_revision": saved.json()["revision"]},
     )
     assert status == 400, body
-    assert body["error"]["code"] == "TASK-REQ-017"
+    assert body["error"]["code"] == "TASK-REQ-017", body
     assert body["error"]["params"]["param_path"] == "feed"
     if column == "price":
         assert body["error"]["params"]["series_point_count"] == 2
@@ -268,7 +308,7 @@ def _run_evaluator(project, tmp_path, tid, evaluate):
 
 def test_literal_and_nested_parameter_paths_reach_distinct_csv_files(project, tmp_path):
     db, ds, user = (project[k] for k in ("db", "ds", "user"))
-    source = make_csv(n=24, mode="data_repeat")
+    source = make_csv(n=8760, mode="data_full")
     first = _upload(project, source)
     other = create_dataset(db, project["pid"], "Second meter", user_id=user.id)
     second = upload_dataset_version(
@@ -313,7 +353,7 @@ def test_literal_and_nested_parameter_paths_reach_distinct_csv_files(project, tm
 
 def test_frozen_series_delivered_to_evaluator_and_localized_excel(project, tmp_path: Path):
     db, client, ds, headers = (project[k] for k in ("db", "client", "ds", "headers"))
-    source = make_csv(n=24, mode="data_repeat")
+    source = make_csv(n=8760, mode="data_full")
     v1 = _upload(project, source)
     tid = _save_and_submit(project, _config(ds.id), idempotency_key="frozen-series")
     snapshot = tasks.get_snapshot(db, tasks.get_task(db, tid).calc_snapshot_id)

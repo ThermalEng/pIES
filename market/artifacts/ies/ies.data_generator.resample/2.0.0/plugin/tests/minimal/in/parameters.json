@@ -1,0 +1,8 @@
+{
+  "source": {
+    "dataset_id": 10,
+    "column": "electricity_demand"
+  },
+  "upsample_method": "step_hold",
+  "downsample_method": "mean"
+}

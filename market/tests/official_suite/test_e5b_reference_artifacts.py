@@ -535,10 +535,10 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
 
     # 1. Validate all 4 reference plugins with require_market_fields=True
     _plugin_versions = {
-        "ies.data_generator.seasonal_joint": "1.0.0",
+        "ies.data_generator.seasonal_joint": "2.0.0",
         "ies.solver.highspy_ref": "1.1.0",
         "ies.algorithm.economic_dispatch": "1.1.1",
-        "ies.evaluator.carbon_reliability": "1.1.0",
+        "ies.evaluator.carbon_reliability": "1.2.0",
     }
     for pid in _PLUGIN_IDS:
         plugin_dir = market_dir / pid / _plugin_versions[pid] / "plugin"
@@ -678,8 +678,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     )
     assert algo_proj.compute_result.math_status in ("solved", "feasible")
 
-    # 5. Execute ies.evaluator.carbon_reliability@1.1.0 with explicit semantic selectors
-    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.1.0" / "plugin"
+    # 5. Execute ies.evaluator.carbon_reliability@1.2.0 with explicit semantic selectors
+    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.2.0" / "plugin"
     grid_binding = {
         "port": {"instance_id": "grid", "interface": "electricity_import"},
         "factor": {"kind": "constant", "value": 0.5703, "unit": "kgCO2/kWh"},
@@ -706,7 +706,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         run_plugin(manifest_path=eval_dir / "plugin.yaml", work_in=eval_in, work_out=eval_out)
         doc = json.loads((eval_out / "evaluation_report.json").read_text(encoding="utf-8"))
         return validate_evaluation_report_doc(
-            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.1.0"
+            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.2.0"
         )
 
     # 5a. Solver-restored solution: wind is the renewable source, elec_load the bound demand
@@ -789,7 +789,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
                         "kpis": [],
                         "evaluator_results": [
                             {
-                                "evaluator": "ies.evaluator.carbon_reliability@1.1.0",
+                                "evaluator": "ies.evaluator.carbon_reliability@1.2.0",
                                 "status": "succeeded",
                                 "contract": "ies.evaluation-report@1.0.0",
                                 "error": None,
@@ -809,7 +809,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
                 program_version="1.9.0",
                 extension_versions={},
                 random_seed=7,
-                schema_version="1.0.0",
+                schema_version="2.0.0",
                 result_adapter="ies.result-adapter.highs@1.0.0",
                 executor="ies.executor.local_process@1.0.0",
                 created_by=uid,
@@ -849,7 +849,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             title_sheet = validated_report["title"]["zh-CN"][:31]
             assert title_sheet in wb.sheetnames
             text = "\n".join(str(c.value) for row in wb[title_sheet].iter_rows() for c in row)
-            assert "ies.evaluator.carbon_reliability@1.1.0" in text
+            assert "ies.evaluator.carbon_reliability@1.2.0" in text
             assert "供能可靠率" in text
             assert grid_row[1] in [c.value for row in wb[title_sheet].iter_rows() for c in row]
     finally:
@@ -863,7 +863,7 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     import importlib.util
 
     market_root = Path(__file__).resolve().parents[2]
-    plugin_dir = market_root / "artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin"
+    plugin_dir = market_root / "artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin"
     spec = importlib.util.spec_from_file_location("carbon_eval_test", plugin_dir / "evaluate.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -924,7 +924,8 @@ def test_official_data_generator(tmp_path, slug):
     from pies_market.official_suite import assemble_official_plugin
 
     market = _repo_root() / "market"
-    version = market / "artifacts/ies" / f"ies.data_generator.{slug}" / "1.0.0"
+    ver_str = "1.0.0" if slug == "monthly_tou" else "2.0.0"
+    version = market / "artifacts/ies" / f"ies.data_generator.{slug}" / ver_str
     plugin = tmp_path / "plugin"
     assemble_official_plugin(version, plugin, market_root=market)
     case = plugin / "tests/minimal"
@@ -943,7 +944,8 @@ def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_sour
 
     market = _repo_root() / "market"
     plugin = tmp_path / "plugin"
-    assemble_official_plugin(market / "artifacts/ies" / f"ies.data_generator.{slug}" / "1.0.0",
+    ver_str = "1.0.0" if slug == "monthly_tou" else "2.0.0"
+    assemble_official_plugin(market / "artifacts/ies" / f"ies.data_generator.{slug}" / ver_str,
                              plugin, market_root=market)
     work_in = plugin / "tests/minimal/in"
     path = work_in / "context.json"
@@ -965,7 +967,7 @@ def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_sour
 
 
 @pytest.mark.parametrize(("method", "source", "target", "values", "expected"), [
-    ("linear", "1h", "15min", [4, 12] * 12, [4, 6, 8, 10, 12, 10, 8, 6] * 12),
+    ("linear", "1h", "15min", [4, 12] * 12, [4, 6, 8, 10, 12, 10, 8, 6] * 11 + [4, 6, 8, 10, 12, 12, 12, 12]),
     ("split_equal", "1h", "15min", [5, 11] * 12, ([1.25] * 4 + [2.75] * 4) * 12),
     ("mean", "15min", "1h", [2, 9, 1, 4, 3, 8, 5, 6] * 12, [4, 5.5] * 12),
     ("sum", "15min", "1h", [2, 9, 1, 4, 3, 8, 5, 6] * 12, [16, 22] * 12),
@@ -975,17 +977,17 @@ def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_sour
     ("mean", "15min", "1h", [1, 2, 3, 4, 5], None),
 ])
 def test_resample_series(tmp_path, method, source, target, values, expected):
-    plugin = _repo_root() / "market/artifacts/ies/ies.data_generator.resample/1.0.0/plugin"
+    plugin = _repo_root() / "market/artifacts/ies/ies.data_generator.resample/2.0.0/plugin"
     work_in = tmp_path / "in"
     shutil.copytree(plugin / "tests/minimal/in", work_in)
     context_path = work_in / "context.json"
     context = json.loads(context_path.read_text())
     hours = {"1h": 1, "30min": 0.5, "15min": 0.25}[target]
     context["project_baseline"].update(resolution=target, step_duration_hours=hours,
-                                       horizon_point_count=int(8760 / hours))
+                                       horizon_point_count=len(expected) if expected is not None else int(8760 / hours))
     context["expected_output"]["resolution"] = target
     ref = context["resolved_references"][0]
-    mode = "data_raw" if expected is None else "data_repeat"
+    mode = "data_raw" if expected is None else "data_full"
     unit = "kWh" if method in ("sum", "split_equal") else "kW"
     ref.update(resolution=source, row_count=len(values), source_mode=mode, unit=unit)
     context["expected_output"]["columns"][0]["unit"] = unit

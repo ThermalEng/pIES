@@ -1,0 +1,10 @@
+# schema: ies.device-data
+# schema_version: 1.0.0
+# dataset_id: raw_hist
+# source_mode: data_raw
+# resolution: 1h
+# unit.electricity_demand: kW
+step,electricity_demand
+0,10.0
+1,12.0
+2,15.0

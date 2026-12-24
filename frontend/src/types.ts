@@ -414,7 +414,7 @@ export interface MonthlyTierEntry {
 /** 1.8.0 存量设备端口能源计价方式(常量 / 时序 / 月度阶梯)。 */
 export type EnergyTariffPricing =
   | { kind: 'constant'; value: MonetaryAmountAtom }
-  | { kind: 'time_series'; mode: 'data_repeat' | 'data_full'; ref: string; series_meta: PriceSeriesMeta }
+  | { kind: 'time_series'; mode: 'data_full'; ref: string; series_meta: PriceSeriesMeta }
   | { kind: 'monthly_tiered'; tiers: MonthlyTierEntry[] }
 
 /** 1.8.0 存量设备端口可选最大容量费(按自然月峰值功率计费；tax_category 可省略以继承端口科目)。 */
@@ -525,7 +525,7 @@ export interface DeviceEquationsSpec {
 export type PredefinedInterfaceBinding =
   | { mode: 'constant'; value: number }
   | {
-      mode: 'data_repeat' | 'data_full'
+      mode: 'data_full'
       dataset_version_id: number
       column?: string
     }
@@ -632,7 +632,7 @@ export type DatasetStatus = 'draft' | 'deprecated'
 
 export type DatasetGenerationStatus = 'source' | 'not_generated' | 'stale' | 'up_to_date'
 
-export type DatasetSourceMode = 'data_raw' | 'data_repeat' | 'data_full'
+export type DatasetSourceMode = 'data_raw' | 'data_full'
 
 export interface GeneratorDeclaredColumn {
   name: string

@@ -613,7 +613,7 @@ def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None
                         "aggregation": "integrate_positive",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/cn_tou.price.csv",
                         },
                     }
@@ -628,7 +628,7 @@ def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None
                         "aggregation": "integrate_positive",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/us_tou.price.csv",
                         },
                     }
@@ -870,7 +870,7 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                         "aggregation": "integrate_positive",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/cn_tou.price.csv",
                         },
                     }
@@ -885,7 +885,7 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
                         "aggregation": "integrate_positive",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/us_tou.price.csv",
                         },
                     }
@@ -1895,7 +1895,7 @@ def test_time_series_unbound_override_no_currency_mismatch_notice(
                         "aggregation": "integrate_positive",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/day.price.csv",
                             "series_meta": {
                                 "resolution": "1h",
@@ -1958,7 +1958,7 @@ def test_time_series_unbound_override_no_currency_mismatch_notice(
                                     "direction": "purchase",
                                     "tax_category": "power_trade",
                                     "aggregation": "integrate_positive",
-                                    "pricing": {"kind": "time_series", "mode": "data_repeat"},
+                                    "pricing": {"kind": "time_series", "mode": "data_full"},
                                 }
                             }
                         },
@@ -1998,7 +1998,7 @@ def test_contracts2_device_summary_omits_currency_when_undetectable() -> None:
                         "direction": "purchase",
                         "tax_category": "energy_pretax",
                         "aggregation": "integrate_positive",
-                        "pricing": {"kind": "time_series", "mode": "data_repeat", "path": "data/p.price.csv"},
+                        "pricing": {"kind": "time_series", "mode": "data_full", "path": "data/p.price.csv"},
                     }
                 },
             },

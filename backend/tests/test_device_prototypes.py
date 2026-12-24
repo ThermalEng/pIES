@@ -124,7 +124,7 @@ def client(engine: Engine, tmp_path: Path) -> Iterator[TestClient]:
 def _device_data_csv(
     *,
     resolution: str = "1h",
-    source_mode: str = "data_repeat",
+    source_mode: str = "data_full",
     columns: list[tuple[str, str, list[float]]],
 ) -> bytes:
     lines = [
@@ -144,8 +144,9 @@ def _device_data_csv(
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def _price_csv(*, resolution: str = "1h", price: float = 0.65) -> bytes:
-    steps = 24 if resolution == "1h" else (96 if resolution == "15min" else 48)
+def _price_csv(*, resolution: str = "1h", price: float = 0.65, steps: int | None = None) -> bytes:
+    if steps is None:
+        steps = 8760 if resolution == "1h" else (35040 if resolution == "15min" else 17520)
     lines = [
         "# schema: ies.price-series",
         "# schema_version: 1.0.0",
@@ -206,7 +207,7 @@ def _custom_grid_dict(
         "equations": {"variables": {}, "relations": []},
         "predefined_interfaces": {
             "ambient_signal": {
-                "mode": "data_repeat",
+                "mode": "data_full",
                 "path": demand_path,
                 "column": "sig_kw",
             }
@@ -221,7 +222,7 @@ def _custom_grid_dict(
                     "aggregation": "integrate_positive",
                     "pricing": {
                         "kind": "time_series",
-                        "mode": "data_repeat",
+                        "mode": "data_full",
                         "path": price_path,
                     },
                 },
@@ -231,7 +232,7 @@ def _custom_grid_dict(
                     "aggregation": "integrate_positive",
                     "pricing": {
                         "kind": "time_series",
-                        "mode": "data_repeat",
+                        "mode": "data_full",
                         "path": price_path,
                     },
                 },
@@ -248,7 +249,7 @@ def _pack_custom_device_zip(
     resolution: str = "1h",
     price_val: float = 0.65,
 ) -> bytes:
-    steps = 24 if resolution == "1h" else (96 if resolution == "15min" else 48)
+    steps = 8760 if resolution == "1h" else (35040 if resolution == "15min" else 17520)
     raw_dict = _custom_grid_dict(stable_id=stable_id, tier=tier, tags=tags)
     bundled = {
         "data/grid_seed.csv": _device_data_csv(
@@ -412,14 +413,14 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
         owner.id,
     )
 
-    mw_vals = [0.05, 0.06, 0.07, 0.08] * 6
-    kw_vals = [15.0, 20.0, 25.0, 30.0] * 6
+    mw_vals = [0.05, 0.06, 0.07, 0.08] * 2190
+    kw_vals = [15.0, 20.0, 25.0, 30.0] * 2190
     csv_bytes = _device_data_csv(
         resolution="1h",
         columns=[
             ("load_mw", "MW", mw_vals),
             ("load_kw", "kW", kw_vals),
-            ("bad_temp", "C", [10.0] * 24),
+            ("bad_temp", "C", [10.0] * 8760),
         ],
     )
     assert b"# device_id:" not in csv_bytes
@@ -479,7 +480,7 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
                             params={
                                 "peak_power_kw": 500,
                                 "electricity_demand": {
-                                    "mode": "data_repeat",
+                                    "mode": "data_full",
                                     "dataset_version_id": ver_id,
                                     "column": col_name,
                                 },
@@ -620,11 +621,11 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
         assert entry == {
             "device": "load1",
             "interface": "electricity_demand",
-            "mode": "data_repeat",
+            "mode": "data_full",
             "resolution": "1h",
             "point_count": 8760,
             "unit": "kW",
-            "source": {"kind": "data_repeat", "object_id": ver_oid},
+            "source": {"kind": "data_full", "object_id": ver_oid},
             "file": "series/devices/load1__electricity_demand.csv",
         }
         header, *values = read_content(files[entry["file"]]).decode().splitlines()
@@ -789,23 +790,46 @@ def test_import_seed_requires_approved_ready_without_blocking_admin_download(
 def test_manual_seed_import_preserves_file_resolution_before_clone(client: TestClient, db: Session) -> None:
     admin = make_user(db, "seed_manual", role="admin")
     headers = login_headers(client, admin)
-    pid = _create_project(client, headers, "Manual seed", resolution="15min")
+    pid_15m = _create_project(client, headers, "Manual seed 15m", resolution="15min")
+    pid_1h = _create_project(client, headers, "Manual seed 1h", resolution="1h")
     artifact = ecosystem_app.import_device_model_case(
         db, admin,
         zip_bytes=_pack_custom_device_zip(stable_id="acme.device.manual"),
         source_origin="offline_import",
     )
-    for path in ("data/grid_seed.csv", "data/grid_price.csv"):
-        response = client.post(
-            f"/api/projects/{pid}/datasets/import-seed",
+    # Price series preserves file resolution (1h) even inside a 15min project
+    resp_price = client.post(
+        f"/api/projects/{pid_15m}/datasets/import-seed",
+        headers=headers,
+        json={"artifact_id": artifact["id"], "seed_path": "data/grid_price.csv"},
+    )
+    assert resp_price.status_code == 201, resp_price.text
+    ver_price = resp_price.json()["dataset_version"]
+    assert ver_price["resolution"] == "1h"
+    assert ver_price["quality_report"]["row_count"] == 8760
+    assert ver_price["provenance"]["conversion_note"] == "seed:acme.device.manual@r1:data/grid_price.csv"
+
+    # data_full device CSV strictly enforces baseline resolution at upload boundary
+    with TestClient(client.app, raise_server_exceptions=False) as err_client:
+        resp_mismatch = err_client.post(
+            f"/api/projects/{pid_15m}/datasets/import-seed",
             headers=headers,
-            json={"artifact_id": artifact["id"], "seed_path": path},
+            json={"artifact_id": artifact["id"], "seed_path": "data/grid_seed.csv"},
         )
-        assert response.status_code == 201, response.text
-        version = response.json()["dataset_version"]
-        assert version["resolution"] == "1h"
-        assert version["quality_report"]["row_count"] == 24
-        assert version["provenance"]["conversion_note"] == f"seed:acme.device.manual@r1:{path}"
+    assert resp_mismatch.status_code == 400, resp_mismatch.text
+    assert resp_mismatch.json()["error"]["code"] == "DATA-VAL-001"
+
+    # In a matching 1h project, data_full device seed imports cleanly
+    resp_match = client.post(
+        f"/api/projects/{pid_1h}/datasets/import-seed",
+        headers=headers,
+        json={"artifact_id": artifact["id"], "seed_path": "data/grid_seed.csv"},
+    )
+    assert resp_match.status_code == 201, resp_match.text
+    ver_match = resp_match.json()["dataset_version"]
+    assert ver_match["resolution"] == "1h"
+    assert ver_match["quality_report"]["row_count"] == 8760
+    assert ver_match["provenance"]["conversion_note"] == "seed:acme.device.manual@r1:data/grid_seed.csv"
 
 
 def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
@@ -913,18 +937,18 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
     assert len(notices) == 3  # ambient_signal + 2 energy_tariffs
     assert all(n["reason"] == "resolution_mismatch" for n in notices)
     assert all(n["csv_resolution"] == "15min" and n["project_resolution"] == "1h" for n in notices)
-    # Store the original series once, without silently resampling or binding them.
+    # Mismatched 15min data_full device seed is skipped (not imported); price seed is stored unbound.
     datasets_url = f"/api/projects/{pid}/datasets"
     after = client.get(datasets_url, headers=hdrs).json()["datasets"]
     added = {d["dataset"]["id"] for d in after} - {d["dataset"]["id"] for d in ds_list}
-    assert len(added) == 2
+    assert len(added) == 1
     sources = set()
     for dataset_id in added:
         (version,) = client.get(f"{datasets_url}/{dataset_id}", headers=hdrs).json()["versions"]
         assert version["resolution"] == "15min"
-        assert version["quality_report"]["row_count"] == 96
+        assert version["quality_report"]["row_count"] == 35040
         sources.add(version["provenance"]["conversion_note"])
-    assert sources == {f"seed:ies.device.custom_feeder_15m@r1:{n['path']}" for n in notices}
+    assert sources == {"seed:ies.device.custom_feeder_15m@r1:data/grid_price.csv"}
     devices = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]["model"]["devices"]
     unbound = next(d for d in devices if d["name"] == "feeder_b")
     assert "ambient_signal" not in unbound.get("predefined_interfaces", {})
@@ -1312,6 +1336,29 @@ def test_tariff_preservation_units_headers_and_asset_origin(
     )
     db.commit()
 
+    # Import a custom 1h grid prototype carrying a data_full price CSV + max_capacity_charge
+    # (official ies.device.grid_connection@r4 uses constant 0.75 CNY/kWh with no bundled CSV).
+    grid_ts_raw = copy.deepcopy(yaml_load(read_official_device_yaml("ies.device.grid_connection")))
+    grid_ts_raw["device"]["id"] = "acme.device.grid_ts_1h"
+    grid_ts_raw["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "path": "data/cn_tou_1h.price.csv",
+    }
+    grid_ts_bundled = {"data/cn_tou_1h.price.csv": _price_csv(resolution="1h", price=0.72, steps=8760)}
+    parsed_grid_ts = parse_device_model_v2(grid_ts_raw, bundled_files=grid_ts_bundled)
+    assert parsed_grid_ts.ok and parsed_grid_ts.document is not None, parsed_grid_ts.diagnostics
+    grid_ts_zip = pack_device_zip(
+        parsed_grid_ts.document,
+        raw_yaml_bytes=yaml_dump(grid_ts_raw).encode("utf-8"),
+        bundled_data=grid_ts_bundled,
+    )
+    grid_ts_art = ecosystem_app.import_device_model_case(
+        db, owner, zip_bytes=grid_ts_zip, source_origin="offline_import"
+    )
+    ecosystem_app.install_artifact_for_user_case(db, owner, grid_ts_art["id"], enabled=True)
+    db.commit()
+
     rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
     upd = client.put(
         f"/api/projects/{pid}/draft",
@@ -1323,7 +1370,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "prototype_id": "ies.device.grid_connection",
+                        "prototype_id": "acme.device.grid_ts_1h",
                         "name": "grid1",
                     },
                 },
@@ -1342,7 +1389,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
     assert imp_tariff["direction"] == "purchase"
     assert imp_tariff["tax_category"] == "power_trade"
     assert imp_tariff["max_capacity_charge"]["rate"] == {"value": "38", "unit": "CNY/kW"}
-    assert imp_tariff["pricing"] == {"kind": "time_series", "mode": "data_repeat"}
+    assert imp_tariff["pricing"] == {"kind": "time_series", "mode": "data_full"}
 
     # Unbound slot must block validate_project_export
     _, fin_rev, eff_row = config_cases.get_effective_finance_config(db, pid)
@@ -1370,7 +1417,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
     assert not bad_exp.ok
 
     # Rebind valid 15min price -> export succeeds with max_capacity_charge 38 CNY/kW preserved
-    p15_bytes = _price_csv(resolution="15min", price=0.72)
+    p15_bytes = _price_csv(resolution="15min", price=0.72, steps=35040)
     pds = client.post(f"/api/projects/{pid}/datasets", json={"name": "p15"}, headers=hdrs).json()
     pver = client.post(
         f"/api/projects/{pid}/datasets/{pds['dataset']['id']}/versions",
@@ -1383,7 +1430,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
     grid1_rebound = json.loads(json.dumps(grid1))
     grid1_rebound["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
         "kind": "time_series",
-        "mode": "data_repeat",
+        "mode": "data_full",
         "ref": p15_qr["price_object_id"],
         "series_meta": {
             "resolution": "15min",
@@ -1430,7 +1477,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         b"# schema: ies.device-data\n"
         b"# schema_version: 1.0.0\n"
         b"# dataset_id: ds_extra\n"
-        b"# source_mode: data_repeat\n"
+        b"# source_mode: data_full\n"
         b"# resolution: 1h\n"
         b"# unit.sig_kw: kW\n"
         b"# unit.ghost: kW\n"
@@ -1443,7 +1490,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         b"# schema: ies.device-data\n"
         b"# schema_version: 1.0.0\n"
         b"# dataset_id: ds_badcol\n"
-        b"# source_mode: data_repeat\n"
+        b"# source_mode: data_full\n"
         b"# resolution: 1h\n"
         b"# unit.bad-col: kW\n"
         b"step,bad-col\n0,1\n"
@@ -1460,7 +1507,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                 "kwh15.data.csv",
                 _device_data_csv(
                     resolution="15min",
-                    columns=[("electricity_demand", "kWh", [10.0] * 96)],
+                    columns=[("electricity_demand", "kWh", [10.0] * 35040)],
                 ),
                 "text/csv",
             )
@@ -1479,7 +1526,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                     params={
                         "peak_power_kw": 500,
                         "electricity_demand": {
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "dataset_version_id": kwh_vid,
                             "column": "electricity_demand",
                         },
@@ -1661,7 +1708,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
             include_economics=True,
             include_seed_data=True,
         )
-    # Foreign/missing price_object_id rejected when mode says data_repeat
+    # Foreign/missing price_object_id rejected when mode says data_full
     rev = upd.json()["revision"]
     upd_foreign = client.put(
         f"/api/projects/{pid}/draft",
@@ -1685,7 +1732,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
                                     "aggregation": "integrate_positive",
                                     "pricing": {
                                         "kind": "time_series",
-                                        "mode": "data_repeat",
+                                        "mode": "data_full",
                                         "ref": "nonexistent-oid",
                                         "series_meta": {
                                             "resolution": "1h",
@@ -1728,9 +1775,72 @@ def test_prototype_zip_revision_and_price_source_contracts(
     assert ok_saved["stable_id"].startswith("user.")
     assert ok_saved["stable_id"].endswith(".device.ok_grid_no_seed")
 
-    # Codex #6 positive round-trip: valid data_repeat time_series saved & recloned
+    # PR10: save_device_to_library_case also rejects project-level data_full predefined_interfaces
+    ds_predef = client.post(f"/api/projects/{pid}/datasets", json={"name": "full_load"}, headers=hdrs).json()
+    ver_predef = client.post(
+        f"/api/projects/{pid}/datasets/{ds_predef['dataset']['id']}/versions",
+        data={"resolution": "1h"},
+        files={
+            "file": (
+                "load.data.csv",
+                _device_data_csv(
+                    resolution="1h",
+                    columns=[("electricity_demand", "kW", [50.0] * 8760)],
+                ),
+                "text/csv",
+            )
+        },
+        headers=hdrs,
+    )
+    assert ver_predef.status_code == 201, ver_predef.text
+    predef_vid = ver_predef.json()["dataset_version"]["id"]
+    rev = upd_foreign.json()["revision"]
+    upd_load_full = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "add-load-full",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": make_draft_device(
+                        "load_full",
+                        "ies.device.electric_load",
+                        asset_origin="existing",
+                        params={
+                            "peak_power_kw": 500,
+                            "electricity_demand": {
+                                "mode": "data_full",
+                                "dataset_version_id": predef_vid,
+                                "column": "electricity_demand",
+                            },
+                        },
+                        economics={},
+                    ),
+                }
+            ],
+        },
+        headers=hdrs,
+    )
+    assert upd_load_full.status_code == 200, upd_load_full.text
+    with pytest.raises(InvalidRequestError, match="data_full") as predef_exc:
+        projects_app.save_device_to_library_case(
+            db,
+            admin,
+            pid,
+            "load_full",
+            slug="bad_full_predef",
+            category="load",
+            include_economics=False,
+            include_seed_data=True,
+        )
+    assert predef_exc.value.code == "PROJ-CMD-005"
+
+    # Official grid_connection@r4 has no 24h seed CSV (constant 0.75 CNY/kWh) and round-trips cleanly
     grid_yaml, grid_bundled = read_official_device_bundle("ies.device.grid_connection")
-    grid_r3_zip = pack_device_zip(
+    assert grid_bundled == {}
+    grid_r4_zip = pack_device_zip(
         get_device("ies.device.grid_connection"),
         raw_yaml_bytes=grid_yaml.encode("utf-8"),
         bundled_data=grid_bundled,
@@ -1739,82 +1849,84 @@ def test_prototype_zip_revision_and_price_source_contracts(
             "schema_version": "1.0.0",
             "kind": "device_model",
             "id": "ies.device.grid_connection",
-            "revision": 3,
+            "revision": 4,
         },
     )
-    r3_art = ecosystem_app.import_device_model_case(
-        db, admin, zip_bytes=grid_r3_zip, source_origin="offline_import"
+    r4_art = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=grid_r4_zip, source_origin="offline_import"
     )
-    ecosystem_app.install_artifact_for_user_case(db, admin, r3_art["id"], enabled=True)
+    ecosystem_app.install_artifact_for_user_case(db, admin, r4_art["id"], enabled=True)
     db.commit()
-    pid2 = _create_project(client, hdrs, "Positive Price Save", resolution="1h")
-    pid3 = _create_project(client, hdrs, "Positive Price Reclone", resolution="1h")
+    pid2 = _create_project(client, hdrs, "Positive R4 Save", resolution="1h")
+    pid3 = _create_project(client, hdrs, "Positive R4 Reclone", resolution="1h")
     rev2 = client.get(f"/api/projects/{pid2}", headers=hdrs).json()["draft"]["revision"]
 
-    clone_r3 = client.put(
+    clone_r4 = client.put(
         f"/api/projects/{pid2}/draft",
         json={
             "expected_revision": rev2,
             "commands": [
                 {
-                    "id": "clone-r3-grid",
+                    "id": "clone-r4-grid",
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "prototype_id": r3_art["stable_id"], "name": "grid_r3",
+                        "prototype_id": r4_art["stable_id"], "name": "grid_r4",
                     },
                 }
             ],
         },
         headers=hdrs,
     )
-    assert clone_r3.status_code == 200, clone_r3.text
-    assert clone_r3.json()["results"][0]["result"]["unbound_notices"] == []
-    rev2 = clone_r3.json()["revision"]
+    assert clone_r4.status_code == 200, clone_r4.text
+    assert clone_r4.json()["results"][0]["result"]["unbound_notices"] == []
 
-    saved_ts = projects_app.save_device_to_library_case(
+    saved_r4 = projects_app.save_device_to_library_case(
         db,
         admin,
         pid2,
-        "grid_r3",
-        slug="saved_r3_grid_ts",
+        "grid_r4",
+        slug="saved_r4_grid_const",
         category="boundary",
         include_economics=True,
-        include_seed_data=True,
+        include_seed_data=False,
     )
-    exported_ts = ecosystem_app.export_device_model_case(
-        db, admin, artifact_id=saved_ts["id"], export_format="zip"
+    exported_r4 = ecosystem_app.export_device_model_case(
+        db, admin, artifact_id=saved_r4["id"], export_format="zip"
     )
-    with zipfile.ZipFile(io.BytesIO(exported_ts["zip_bytes"]), "r") as zf:
-        assert "data/electricity_import.price.csv" in zf.namelist()
-        ts_meta = yaml_load(zf.read("meta.yaml").decode("utf-8"))
-        assert ts_meta["schema"] == "ies.market-artifact-meta"
+    with zipfile.ZipFile(io.BytesIO(exported_r4["zip_bytes"]), "r") as zf:
+        assert not [n for n in zf.namelist() if n.startswith("data/")]
+        r4_meta = yaml_load(zf.read("meta.yaml").decode("utf-8"))
+        assert r4_meta["schema"] == "ies.market-artifact-meta"
 
     rev3 = client.get(f"/api/projects/{pid3}", headers=hdrs).json()["draft"]["revision"]
-    reclone_ts = client.put(
+    reclone_r4 = client.put(
         f"/api/projects/{pid3}/draft",
         json={
             "expected_revision": rev3,
             "commands": [
                 {
-                    "id": "reclone-ts",
+                    "id": "reclone-r4",
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "prototype_id": saved_ts["stable_id"], "name": "grid_ts_reused",
+                        "prototype_id": saved_r4["stable_id"], "name": "grid_r4_reused",
                     },
                 }
             ],
         },
         headers=hdrs,
     )
-    assert reclone_ts.status_code == 200, reclone_ts.text
+    assert reclone_r4.status_code == 200, reclone_r4.text
     p3_nodes = (
         client.get(f"/api/projects/{pid3}", headers=hdrs)
         .json()["draft"]["content"]["model"]["devices"]
     )
-    reused_ts = next(d for d in p3_nodes if d["name"] == "grid_ts_reused")
-    assert reused_ts["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
+    reused_r4 = next(d for d in p3_nodes if d["name"] == "grid_r4_reused")
+    assert reused_r4["economics"]["energy_tariffs"]["electricity_import"]["pricing"] == {
+        "kind": "constant",
+        "value": {"value": "0.75", "unit": "CNY/kWh"},
+    }
 
 
 def test_package_rejects_legacy_and_invalid_inline_devices(

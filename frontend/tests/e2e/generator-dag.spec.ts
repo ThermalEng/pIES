@@ -24,7 +24,7 @@ test('零版本配方 DAG → 防环与删除冲突 → 生成并绑定负荷', 
   await addGenerator(page, 'load-future', 'naive', 'load-base')
   const base = page.getByRole('row').filter({ has: page.getByText('load-base', { exact: true }) }).first()
   await base.getByRole('button', { name: '编辑配方' }).click()
-  await dialog.getByLabel('数据生成器插件').selectOption('ies.data_generator.naive@1.0.0')
+  await dialog.getByLabel('数据生成器插件').selectOption('ies.data_generator.naive@2.0.0')
   await expect(dialog.getByText(/暂无满足条件/)).toBeAttached()
   await expect(dialog.getByRole('option', { name: /load-base|load-future/ })).toHaveCount(0)
   await dialog.getByRole('button', { name: '取消' }).click()

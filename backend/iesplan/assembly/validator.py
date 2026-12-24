@@ -685,7 +685,7 @@ def _check_csv_binding(
     """绑定 CSV 内容或已入库元数据确认（mode/分辨率/列匹配/单位兼容/换算值域/覆盖长度）。"""
     from iesplan.core.contracts import horizon_point_count
     from iesplan.core.units import UnitError
-    from iesplan.devices import parse_data_file_v2, repeat_cycle_lengths
+    from iesplan.devices import parse_data_file_v2
 
     mode = binding.get("mode")
     explicit_col = binding.get("column")
@@ -770,14 +770,6 @@ def _check_csv_binding(
                         )
                         return False
         n_rows = int(db_meta.get("row_count", 0))
-        if mode == "data_repeat":
-            day, week, year = repeat_cycle_lengths(str(resolution))
-            if n_rows not in (day, week, year):
-                _bind_fail(
-                    diags, dev_id, iface_id, "csv_repeat_length",
-                    {"actual": n_rows, "expected": [day, week, year]},
-                )
-                return False
         if mode == "data_full" and operation_years is not None:
             expected = horizon_point_count(
                 str(resolution), int(start_year), operation_years
@@ -886,14 +878,6 @@ def _check_csv_binding(
             _bind_fail(
                 diags, dev_id, iface_id, "csv_out_of_range",
                 {"row": row_no + 1, "value": converted_number, "min": minimum, "max": maximum},
-            )
-            return False
-    if mode == "data_repeat":
-        day, week, year = repeat_cycle_lengths(str(resolution))
-        if len(steps) not in (day, week, year):
-            _bind_fail(
-                diags, dev_id, iface_id, "csv_repeat_length",
-                {"actual": len(steps), "expected": [day, week, year]},
             )
             return False
     if mode == "data_full" and operation_years is not None:

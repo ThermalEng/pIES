@@ -1144,18 +1144,8 @@ export function DevicePackageWorkbench({
                                 >
                                   <option value="">{zh ? '不预设来源' : 'Unbound'}</option>
                                   <option value="constant">constant</option>
-                                  <option value="data_repeat">data_repeat (CSV)</option>
-                                  {mode === 'data_full' ? (
-                                    <option value="data_full" disabled>
-                                      {zh ? 'data_full (已退役，请切换)' : 'data_full (retired)'}
-                                    </option>
-                                  ) : null}
+                                  <option value="data_full">data_full (CSV)</option>
                                 </Select>
-                                {mode === 'data_full' ? (
-                                  <span className="ies-custom-warn">
-                                    {zh ? 'data_full 在 2.0 设备原型中不可用，请切换为 data_repeat 或 constant' : 'data_full is not allowed in 2.0 prototypes; switch to data_repeat or constant'}
-                                  </span>
-                                ) : null}
                                 {mode === 'constant' ? (
                                   <Input
                                     value={val}
@@ -1171,7 +1161,7 @@ export function DevicePackageWorkbench({
                                     }}
                                   />
                                 ) : null}
-                                {mode === 'data_repeat' || mode === 'data_full' ? (
+                                {mode === 'data_full' ? (
                                   <>
                                     <Select
                                       value={path}
@@ -1951,7 +1941,7 @@ export function DevicePackageWorkbench({
                                                 tax_category: activeTaxCat,
                                                 pricing: {
                                                   kind: 'time_series',
-                                                  mode: 'data_repeat',
+                                                  mode: 'data_full',
                                                   path: draft.dataFiles[0]?.path ?? '',
                                                 },
                                               }

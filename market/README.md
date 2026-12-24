@@ -17,10 +17,10 @@ are maintained in the standalone repository.
 
 ## Official Reference Catalog (`artifacts/ies/`)
 
-### Device Models (`ies.device-model@1.0.0`, `revision: 3`)
-- `ies.device.pv` (`r3`): Photovoltaic array (`solar_irradiance`, `ambient_temperature` -> `electric_out`, bundled typical solar CSV & default capex/O&M).
-- `ies.device.wind_turbine` (`r3`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`, bundled typical wind CSV & default capex/O&M).
-- `ies.device.solar_pv_sample` (`r3`): Minimal sample PV component (`solar_irradiance` -> `electric_out`).
+### Device Models (`ies.device-model@1.0.0`, `revision: 3` / `4`)
+- `ies.device.pv` (`r4`): Photovoltaic array (`solar_irradiance`, `ambient_temperature` -> `electric_out`, default capex/O&M).
+- `ies.device.wind_turbine` (`r3`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`, default capex/O&M).
+- `ies.device.solar_pv_sample` (`r4`): Minimal sample PV component (`solar_irradiance` -> `electric_out`).
 - `ies.device.battery` (`r3`): Bidirectional battery energy storage (`electricity`, `soc` with charge/discharge efficiencies & capex/O&M).
 - `ies.device.thermal_storage` (`r3`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
 - `ies.device.chp` (`r3`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
@@ -28,21 +28,21 @@ are maintained in the standalone repository.
 - `ies.device.heat_pump` (`r3`): Water/air-source heat pump (`electricity_in` + `heat_source_in` -> `heat_out`).
 - `ies.device.electric_chiller` (`r3`): Electric vapor-compression chiller (`electricity_in` -> `cool_out`).
 - `ies.device.absorption_chiller` (`r3`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
-- `ies.device.grid_connection` (`r3`): Campus utility grid import/export boundary (`electricity_import` / `electricity_export` with bundled TOU tariff CSV & capacity charge).
+- `ies.device.grid_connection` (`r4`): Campus utility grid import/export boundary (`electricity_import` / `electricity_export` with default constant tariff & capacity charge).
 - `ies.device.electric_load` / `heat_load` / `cooling_load` (`r3`): Predefined multi-carrier demand sinks with bundled sample demand curves.
 - `ies.device.power_curve` / `transport_pipe` (`r3`): Specialized power-curve source and thermal transport pipeline.
 
 ### Computation Plugins (`ies.algorithm-plugin@1.0.0`)
-- `ies.data_generator.sample_load@1.0.0` (`data_generator`): Parametric synthetic load curve generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
-- `ies.data_generator.tou_tariff@1.0.0` (`data_generator`): Parametric time-of-use tariff series generator (`ies.data-generator-input@1.0.0` -> `ies.price-series@1.0.0`).
+- `ies.data_generator.sample_load@2.0.0` (`data_generator`): Parametric synthetic load curve generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.data_generator.tou_tariff@2.0.0` (`data_generator`): Parametric time-of-use tariff series generator (`ies.data-generator-input@1.0.0` -> `ies.price-series@1.0.0`).
 - `ies.data_generator.monthly_tou@1.0.0` (`data_generator`): 12-month typical-day time-of-use tariff expander (`ies.data-generator-input@1.0.0` -> `ies.price-series@1.0.0`).
-- `ies.data_generator.naive@1.0.0` (`data_generator`): Single-column repeat/carry-forward & growth extrapolator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
-- `ies.data_generator.seasonal_joint@1.0.0` (`data_generator`): Seasonal multi-column joint data generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
-- `ies.data_generator.resample@1.0.0` (`data_generator`): Cross-resolution time-series resampling generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.data_generator.naive@2.0.0` (`data_generator`): Single-column repeat/carry-forward & growth extrapolator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.data_generator.seasonal_joint@2.0.0` (`data_generator`): Seasonal multi-column joint data generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.data_generator.resample@2.0.0` (`data_generator`): Cross-resolution time-series resampling generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.generator.highs_milp@1.4.1` (`generator`): Official HiGHS MILP solver-bundle generator (`ies.generator-input@1.0.0` -> `ies.solver-bundle.mps@1.0.0`), supporting device-bound economics, scheduled/MACRS depreciation (`finance.schedule_depreciation`), and pool-less sales tax.
 - `ies.solver.highs@1.16.2` (`solver`): Official HiGHS MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
 - `ies.solver.highspy_ref@1.1.0` (`solver`): Reference `highspy==1.16.1` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
 - `ies.algorithm.economic_dispatch@1.1.1` (`algorithm`): Iterative Lagrangian dual-bisection dispatch (`ies.stage-input@1.0.0` -> `ies.engineering-solution@1.0.0` + `/work/out/iterations.jsonl`).
 - `ies.evaluator.finance@1.3.1` (`evaluator`): Official primary financial evaluator (`ies.engineering-solution@1.0.0` -> `ies.financial-evaluation@1.0.0`), supporting scheduled/MACRS depreciation (`finance.schedule_depreciation`) and multi-currency regional tax templates.
-- `ies.evaluator.sample_carbon@1.1.0` (`evaluator`): Sample grid-import CO2 evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
-- `ies.evaluator.carbon_reliability@1.1.0` (`evaluator`): Carbon emissions & supply/renewable reliability evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
+- `ies.evaluator.sample_carbon@1.2.0` (`evaluator`): Sample grid-import CO2 evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
+- `ies.evaluator.carbon_reliability@1.2.0` (`evaluator`): Carbon emissions & supply/renewable reliability evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).

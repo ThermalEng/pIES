@@ -4,7 +4,8 @@ export async function addGenerator(page: Page, name: string, plugin: string, ups
   await page.getByRole('button', { name: '插入数据生成器' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('名称').fill(name)
-  await dialog.getByLabel('数据生成器插件').selectOption('ies.data_generator.' + plugin + '@1.0.0')
+  const version = plugin === 'monthly_tou' ? '1.0.0' : '2.0.0'
+  await dialog.getByLabel('数据生成器插件').selectOption('ies.data_generator.' + plugin + '@' + version)
   if (upstream) {
     const source = dialog.getByRole('combobox').filter({ has: page.getByRole('option', { name: /待生成/ }) })
     const option = source.getByRole('option').filter({ hasText: upstream })

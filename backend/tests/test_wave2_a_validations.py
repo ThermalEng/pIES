@@ -130,7 +130,7 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                     "tax_category": "op_elec",
                                     "pricing": {
                                         "kind": "time_series",
-                                        "mode": "data_repeat",
+                                        "mode": "data_full",
                                         "ref": "a" * 64,
                                     },
                                 },
@@ -175,7 +175,7 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                 "tax_category": "op_elec",
                                 "pricing": {
                                     "kind": "time_series",
-                                    "mode": "data_repeat",
+                                    "mode": "data_full",
                                     "ref": "c" * 64,
                                     "series_meta": {
                                         "resolution": "1h",
@@ -232,7 +232,7 @@ def test_precheck_recognizes_v180_price_series_tariffs(
                                 "tax_category": "op_elec",
                                 "pricing": {
                                     "kind": "time_series",
-                                    "mode": "data_repeat",
+                                    "mode": "data_full",
                                     "ref": real_oid,
                                     "series_meta": {
                                         "resolution": "1h",

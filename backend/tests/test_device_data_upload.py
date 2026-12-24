@@ -210,7 +210,7 @@ class TestDeviceDataUploadRejected:
             ),
             pytest.param(
                 [m.replace("data_raw", "data_repeat") for m in BASE_META],
-                _rows([48.0], 23), "DATA-STEP-006", "1h", id="truncated_repeat",
+                _rows([48.0], 24), "DATA-META-004", "1h", id="retired_data_repeat",
             ),
             pytest.param(
                 [*BASE_META, "# prepared: true", "# point_count: 24"],
@@ -257,7 +257,7 @@ class TestDeviceDataUploadRejected:
 class TestDeviceDataUploadAccepted:
     @pytest.mark.parametrize(
         ("source_mode", "row_count", "prepared"),
-        [("data_repeat", 24, False), ("data_repeat", 8760, False), ("data_raw", 24, True), ("data_raw", 8784, False), ("data_full", 8760, False)],
+        [("data_raw", 24, True), ("data_raw", 8784, False), ("data_full", 8760, False)],
     )
     def test_complete_file_row_count_is_accepted(
         self, client: TestClient, db: Session, source_mode: str, row_count: int, prepared: bool,
