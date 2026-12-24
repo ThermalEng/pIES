@@ -345,11 +345,10 @@ export interface MonthlyTierEntry {
   price: MonetaryAmountAtom
 }
 
-/** 1.8.0 存量设备端口能源计价方式(常量 / 时序 / 分月典型日 / 月度阶梯)。 */
+/** 1.8.0 存量设备端口能源计价方式(常量 / 时序 / 月度阶梯)。 */
 export type EnergyTariffPricing =
   | { kind: 'constant'; value: MonetaryAmountAtom }
   | { kind: 'time_series'; mode: 'data_repeat' | 'data_full'; ref: string; series_meta: PriceSeriesMeta }
-  | { kind: 'monthly_daily'; months: Record<string, { ref: string; series_meta: PriceSeriesMeta }> }
   | { kind: 'monthly_tiered'; tiers: MonthlyTierEntry[] }
 
 /** 1.8.0 存量设备端口可选最大容量费(按自然月峰值功率计费；tax_category 可省略以继承端口科目)。 */

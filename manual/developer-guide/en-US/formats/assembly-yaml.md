@@ -279,33 +279,13 @@ Instances with `asset_origin: existing` **carry only energy fees (and optional m
   1. **Three independent concepts**: Physical port flow direction (`in`/`out`, governing bus conservation signs with aggregated energy $e[t] \ge 0$), contractual transaction direction (`direction: purchase | sale`), and signed monthly raw contract settlement $M_m = \sum_{t \in m} p[t]\,e[t]$ (which MAY be negative under negative spot prices) remain strictly independent;
   2. **Signed monthly linear offset along declared contract direction (red-ink offset, no step-level direction flipping)**: On a `direction: purchase` port, positive and negative hours within month $m$ settle onto one combined purchase bill $M_m$ on the input-VAT / energy-purchase cost side (negative price hours directly reduce that month's purchase bill and creditable input VAT); on a `direction: sale` port, all hours within month $m$ settle onto the output-VAT / energy-sale revenue side, flowing into monthly pool settlement `net[m] = output_VAT[m] - input_VAT[m] - credit[m-1]`.
 
-#### Four Energy Pricing Variants (`pricing`)
+#### Three Energy Pricing Variants (`pricing`)
 
 | `pricing.kind` | Structure | Billing Semantics |
 |---|---|---|
 | `constant` | `{kind: "constant", value: {value, unit}}` | Constant unit price across the operating horizon (positive, zero, or negative finite decimal) |
-| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + source ref (either `{path}` or `{ref, series_meta}`) | Binds a [Price Series CSV](price-series-csv.md) directly onto the device port (supporting daily/weekly/365-day `data_repeat` cycles or full-horizon `data_full` series, multiplied step-by-step against port flow; hand-authored/packaged files use relative `path`, while persisted drafts/snapshots use object `ref` paired with required `series_meta: {resolution, point_count, unit}`) |
-| `monthly_daily` | `{kind: "monthly_daily", months: {"1": <source_ref>, ..., "12": <source_ref>}}` | Requires all 12 string keys `"1"` through `"12"`, each binding one full-day intraday price curve via `{path}` or `{ref, series_meta: {resolution, point_count, unit}}` (`24`/`48`/`96` points for `1h`/`30min`/`15min`; months may share curve refs, and Feb 29 in leap years reuses month `"2"`) |
+| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + source ref (either `{path}` or `{ref, series_meta}`) | Binds a [Price Series CSV](price-series-csv.md) directly onto the device port (supporting daily/weekly/365-day `data_repeat` cycles or full-horizon `data_full` series, multiplied step-by-step against port flow; hand-authored/packaged files use relative `path`, while persisted drafts/snapshots use object `ref` paired with required `series_meta: {resolution, point_count, unit}`; for 12-month typical-day TOU expansion or annual escalation, generate a `data_full` price series via `ies.data_generator.monthly_tou` in Data Management and bind it here) |
 | `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **Calendar-month cumulative tiered pricing**; cumulative energy resets each calendar month, `tiers` contains at least 2 brackets with strictly increasing positive `up_to: {value, unit}` thresholds (`> 0`) and `up_to: null` (unbounded) on the final bracket, and `price: {value, unit}` gives each bracket's marginal rate (positive, zero, or negative finite decimal) |
-
-```yaml
-# Monthly intraday TOU pricing (monthly_daily) example (object-ref form; hand-authored files may use {path: data/summer_tou.price.csv})
-pricing:
-  kind: monthly_daily
-  months:
-    "1":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "2":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "3":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "4":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "5":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "6":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "7":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "8":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "9":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "10": {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "11": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "12": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-```
 
 ```yaml
 # Calendar-month tiered pricing example

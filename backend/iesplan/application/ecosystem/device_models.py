@@ -549,17 +549,10 @@ def export_device_model_case(
     ) or any(
         isinstance(t, Mapping)
         and isinstance(t.get("pricing"), Mapping)
-        and (
-            isinstance(t["pricing"].get("path"), str)
-            or (
-                isinstance(t["pricing"].get("months"), Mapping)
-                and any(
-                    isinstance(m, Mapping) and isinstance(m.get("path"), str)
-                    for m in t["pricing"]["months"].values()
-                )
-            )
-        )
-        for t in (doc.economics.get("energy_tariffs") or {}).values()
+        and isinstance(t["pricing"].get("path"), str)
+        for block in (doc.economics, *(doc.regional_economics or {}).values())
+        if isinstance(block, Mapping)
+        for t in (block.get("energy_tariffs") or {}).values()
     )
     if export_format == "yaml":
         if (meta.get("bundled_data") or has_path_refs):

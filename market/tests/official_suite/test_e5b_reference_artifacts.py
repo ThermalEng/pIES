@@ -918,7 +918,7 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     assert metrics_by_id["total_co2_tonnes"] == pytest.approx(49.95828)
 
 
-@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint", "resample"])
+@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "monthly_tou", "naive", "seasonal_joint", "resample"])
 def test_official_data_generator(tmp_path, slug):
     from pies_market._contracts import validate_stage_outputs
     from pies_market.official_suite import assemble_official_plugin
@@ -930,13 +930,13 @@ def test_official_data_generator(tmp_path, slug):
     case = plugin / "tests/minimal"
     out = tmp_path / "out"
     run_plugin(manifest_path=plugin / "plugin.yaml", work_in=case / "in", work_out=out)
-    schema = "ies.price-series" if slug == "tou_tariff" else "ies.device-data"
+    schema = "ies.price-series" if slug in ("tou_tariff", "monthly_tou") else "ies.device-data"
     validate_stage_outputs("data_generator", out, produces=[f"{schema}@1.0.0"])
     assert [p.name for p in out.iterdir()] == ["output.csv"]
     assert (out / "output.csv").read_bytes() == (case / "expected/output.csv").read_bytes()
 
 
-@pytest.mark.parametrize("slug", ["naive", "seasonal_joint"])
+@pytest.mark.parametrize("slug", ["monthly_tou", "naive", "seasonal_joint"])
 @pytest.mark.parametrize("resolution_source", ["reference", "csv"])
 def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_source):
     from pies_market.official_suite import assemble_official_plugin

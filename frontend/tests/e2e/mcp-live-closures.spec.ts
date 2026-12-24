@@ -336,7 +336,10 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(semantics.data.detail).toBe('summary')
       expect(devicesRes.data.count).toBe(11)
       const buckets = ['generators', 'solvers', 'algorithms', 'evaluators', 'data_generators']
-      expect(buckets.flatMap(key => pluginsRes.data[key])).toHaveLength(8)
+      expect(buckets.flatMap(key => pluginsRes.data[key])).toHaveLength(9)
+      expect(pluginsRes.data.data_generators).toContainEqual(
+        expect.objectContaining({ ref: 'ies.data_generator.monthly_tou@1.0.0' }),
+      )
       const discoveryChars = measureSummary('get_platform_semantics', semantics.data, 4000)
         + measureSummary('list_enabled_devices', devicesRes.data, 8000)
         + measureSummary('list_available_plugins', pluginsRes.data, 5000)

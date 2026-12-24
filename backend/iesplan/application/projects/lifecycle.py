@@ -916,60 +916,6 @@ def _apply_clone_prototype_command(
                             "reason": "resolution_mismatch",
                         }
                     )
-            elif pkind == "monthly_daily" and isinstance(pricing.get("months"), dict):
-                months = pricing["months"]
-                resolved_months: list[tuple[dict[str, Any], str, Mapping[str, Any] | None]] = []
-                all_match = True
-                mismatched_path = None
-                mismatched_res = None
-                for m_entry in months.values():
-                    if not isinstance(m_entry, dict) or not isinstance(m_entry.get("path"), str):
-                        continue
-                    r_path = m_entry["path"]
-                    entry = by_path.get(r_path)
-                    resolved_months.append((m_entry, r_path, entry))
-                    matched = (
-                        entry is not None
-                        and entry.get("resolution") == project.baseline_resolution
-                        and bool(entry.get("object_id"))
-                    )
-                    if not matched and all_match:
-                        all_match = False
-                        mismatched_path = r_path
-                        mismatched_res = entry.get("resolution") if entry else None
-                if not resolved_months:
-                    continue
-                for _m_entry, rel_path, entry in resolved_months:
-                    _import_bundled_seed_entry(
-                        db,
-                        project=project,
-                        user=user,
-                        record=record,
-                        rel_path=rel_path,
-                        entry=entry,
-                        cache=imported_prices,
-                    )
-                if all_match:
-                    for m_entry, rel_path, _entry in resolved_months:
-                        m_entry.pop("path", None)
-                        _vid, qr = imported_prices[rel_path]
-                        m_entry["ref"] = qr["price_object_id"]
-                        m_entry["series_meta"] = {
-                            "resolution": qr["resolution"],
-                            "point_count": qr["row_count"],
-                            "unit": qr["unit"],
-                        }
-                else:
-                    pricing["months"] = {}
-                    unbound_notices.append(
-                        {
-                            "slot": f"economics.energy_tariffs.{iface_id}",
-                            "path": mismatched_path,
-                            "csv_resolution": mismatched_res,
-                            "project_resolution": project.baseline_resolution,
-                            "reason": "resolution_mismatch",
-                        }
-                    )
         if not tariffs:
             economics.pop("energy_tariffs", None)
             if not economics:
@@ -1876,49 +1822,6 @@ def save_device_to_library_case(
                         pricing["path"] = ref_to_rel[ref_oid]
                     else:
                         del tariffs[iface_id]
-                elif pkind == "monthly_daily" and isinstance(pricing.get("months"), dict):
-                    if not include_seed_data:
-                        del tariffs[iface_id]
-                    else:
-                        for m_key, m_val in pricing["months"].items():
-                            if not isinstance(m_val, dict):
-                                continue
-                            ref_oid = m_val.pop("ref", None)
-                            m_val.pop("series_meta", None)
-                            resolved = (
-                                price_by_oid.get(ref_oid)
-                                if isinstance(ref_oid, str) and ref_oid
-                                else None
-                            )
-                            if resolved is None:
-                                raise InvalidRequestError(
-                                    "设备分月日价格引用不存在或不属于当前项目，无法作为示例数据打包",
-                                    code="PROJ-CMD-005",
-                                    message_key="ies.diag.proj.cmd_payload",
-                                    fix_hint_key="ies.fix.proj.cmd_payload",
-                                    params={
-                                        "detail": (
-                                            f"Monthly daily price series ref {ref_oid!r} for "
-                                            f"interface {iface_id!r} month {m_key} does not exist "
-                                            "or does not belong to this project"
-                                        ),
-                                        "interface": str(iface_id),
-                                        "month": str(m_key),
-                                        "ref": ref_oid,
-                                    },
-                                    location={
-                                        "field": (
-                                            f"economics.energy_tariffs.{iface_id}"
-                                            f".pricing.months.{m_key}.ref"
-                                        )
-                                    },
-                                )
-                            _price_ver, file_obj_id = resolved
-                            if ref_oid not in ref_to_rel:
-                                rel = f"data/{iface_id}_m{m_key}.price.csv"
-                                bundled_data[rel] = get_object(db, file_obj_id)
-                                ref_to_rel[ref_oid] = rel
-                            m_val["path"] = ref_to_rel[ref_oid]
             if not tariffs:
                 econ_out.pop("energy_tariffs", None)
 

@@ -251,10 +251,7 @@ def _iter_device_price_specs(
             if not isinstance(entry, Mapping):
                 continue
             pricing = entry.get("pricing")
-            if isinstance(pricing, Mapping) and pricing.get("kind") in (
-                "time_series",
-                "monthly_daily",
-            ):
+            if isinstance(pricing, Mapping) and pricing.get("kind") == "time_series":
                 specs.append((inst, iface, pricing))
     return specs
 
@@ -262,15 +259,8 @@ def _iter_device_price_specs(
 def _collect_price_resource_ids(doc: Mapping[str, Any]) -> tuple[str, ...]:
     found: set[str] = set()
     for _inst, _iface, pricing in _iter_device_price_specs(doc):
-        pkind = pricing.get("kind")
-        if pkind == "time_series" and pricing.get("ref"):
+        if pricing.get("kind") == "time_series" and pricing.get("ref"):
             found.add(str(pricing["ref"]))
-        elif pkind == "monthly_daily":
-            months = pricing.get("months") or {}
-            for month in range(1, 13):
-                ref = (months.get(str(month)) or {}).get("ref")
-                if ref:
-                    found.add(str(ref))
     return tuple(sorted(found))
 
 
@@ -464,9 +454,9 @@ def _materialize_price_series(
     *,
     operation_years: int,
 ) -> tuple[MaterializedPriceSeries, ...]:
-    """Restore device-bound time_series and monthly_daily price series (1.8.0)."""
+    """Restore device-bound time_series price series (1.8.0)."""
     from iesplan.core.contracts import horizon_point_count
-    from iesplan.finance import expand_monthly_daily_prices, read_trusted_price_values
+    from iesplan.finance import read_trusted_price_values
 
     doc = json.loads(artifact.canonical_text)
     baseline = doc["project_baseline"]
@@ -484,52 +474,22 @@ def _materialize_price_series(
     out: list[MaterializedPriceSeries] = []
     for inst, iface, pricing in specs:
         price_id = f"{inst}__{iface}"
-        pkind = pricing.get("kind")
-        if pkind == "time_series":
-            oid = str(pricing["ref"])
-            raw_vals = read_oid(oid)
-            mode = str(pricing.get("mode") or "data_full")
-            if mode == "data_repeat":
-                period = len(raw_vals)
-                values = tuple(raw_vals[i % period] for i in range(expected_points))
-            else:
-                values = raw_vals
-            meta = pricing["series_meta"]
-            source: dict[str, Any] = {
-                "kind": "price_series",
-                "mode": mode,
-                "object_id": oid,
-                "instance": inst,
-                "interface": iface,
-            }
+        oid = str(pricing["ref"])
+        raw_vals = read_oid(oid)
+        mode = str(pricing.get("mode") or "data_full")
+        if mode == "data_repeat":
+            period = len(raw_vals)
+            values = tuple(raw_vals[i % period] for i in range(expected_points))
         else:
-            month_sources = pricing["months"]
-            curves = {
-                month: read_oid(str(month_sources[str(month)]["ref"]))
-                for month in range(1, 13)
-            }
-            month_units = {
-                month: str(month_sources[str(month)]["series_meta"]["unit"])
-                for month in range(1, 13)
-            }
-            meta = month_sources["1"]["series_meta"]
-            values = expand_monthly_daily_prices(
-                curves,
-                resolution=resolution,
-                start_year=start_year,
-                operation_years=operation_years,
-                units=month_units,
-                target_unit=str(meta["unit"]),
-            )
-            source = {
-                "kind": "monthly_daily",
-                "instance": inst,
-                "interface": iface,
-                "months": {
-                    str(month): str(month_sources[str(month)]["ref"])
-                    for month in range(1, 13)
-                },
-            }
+            values = raw_vals
+        meta = pricing["series_meta"]
+        source: dict[str, Any] = {
+            "kind": "price_series",
+            "mode": mode,
+            "object_id": oid,
+            "instance": inst,
+            "interface": iface,
+        }
         out.append(
             MaterializedPriceSeries(
                 price_id=price_id,

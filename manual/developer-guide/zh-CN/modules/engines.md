@@ -10,7 +10,7 @@
 
 ```text
 ValidatedAssemblyArtifact + CalculationConfig（12 字段）
-  ↓ 序列物化（constant / data_repeat / data_full，含已物化的数据生成器版本与分月日内电价展开）
+  ↓ 序列物化（constant / data_repeat / data_full，含已物化的数据生成器版本）
   ├─ 分步模式：GeneratorProvider ──→ SolverRuntime ──→ backend 极简子进程按 variable_map 还原标准工程解
   └─ 一体化模式：Algorithm 容器 ─────────────────────→ 直接产出标准工程解
                                                               ↓

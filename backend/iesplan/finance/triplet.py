@@ -16,9 +16,9 @@ from types import MappingProxyType
 from typing import Final
 
 from iesplan.core.diagnostics import Diagnostic, make_diag
+from iesplan.core.econ_units import DAY_POINTS
 from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import normalize_unit
-from iesplan.finance.monthly_daily import DAY_POINTS
 
 # ---------------------------------------------------------------------------
 # 契约常量
@@ -280,7 +280,7 @@ def _currency_money(value: object, currency: str, field: str, *, allow_negative:
 
 @dataclass(frozen=True, slots=True)
 class SeriesMeta:
-    """价格时间序列结构元信息（供装配端口 time_series / monthly_daily 复用）。"""
+    """价格时间序列结构元信息（供装配端口 time_series 复用）。"""
 
     resolution: str
     point_count: int

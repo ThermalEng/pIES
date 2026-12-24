@@ -35,7 +35,7 @@
 | `technical.step_constraints` | 启用的跨实例逐步约束 `step_relation` |
 | `network.closed_ports` / `modeling.system_equations` / `outputs.system_series` | 未连接端口关闭语义、系统技术方程块与辅助序列输出 |
 | `finance.vat` / `finance.construction_input_vat` / `finance.income_tax` / `finance.credit_pools` | 增值税、建设进项、所得税与共享抵扣池规则 |
-| `finance.monthly_demand` / `finance.monthly_daily_prices` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | 端口自然月最大使用容量计费、月份日曲线价格、按月梯度（凸与非凸分段）计价、新建设备线性/序列混合维护项 |
+| `finance.monthly_demand` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | 端口自然月最大使用容量计费、按月梯度（凸与非凸分段）计价、新建设备线性/序列混合维护项 |
 | `finance.amount_references` / `finance.cash_movements` / `finance.assets` / `finance.derived_tax` / `finance.amount_constraints` | 全局金额定义、具名收付、组合资产、派生附加税与 `amount_relation` |
 | `finance.frozen_baseline` / `finance.cashflow_difference` | 非 `absolute` 评价比较基准及税后差额现金流 |
 | `finance.financial_facts` | 同次解财务事实与构模来源映射输出（税务、需量与财务关系能力共同依赖） |

@@ -823,12 +823,14 @@ def test_draft_price_bindings_advance_together():
     from iesplan.application.worker.regeneration_cases import _advance_draft_bindings
 
     old, new, unrelated = "a" * 64, "b" * 64, "c" * 64
-    daily = {
-        "kind": "monthly_daily",
-        "months": {str(month): {"ref": old if month < 12 else unrelated} for month in range(1, 13)},
+    series_purchase = {"kind": "time_series", "mode": "data_full", "ref": old}
+    series_sale = {"kind": "time_series", "mode": "data_repeat", "ref": old}
+    series_other = {"kind": "time_series", "mode": "data_repeat", "ref": unrelated}
+    tariffs = {
+        "purchase": {"pricing": series_purchase},
+        "sale": {"pricing": series_sale},
+        "other": {"pricing": series_other},
     }
-    series = {"kind": "time_series", "mode": "data_repeat", "ref": old}
-    tariffs = {"purchase": {"pricing": daily}, "sale": {"pricing": series}}
     content = {"model": {"devices": [{"economics": {"energy_tariffs": tariffs}}]}}
     assert _advance_draft_bindings(
         content,
@@ -837,10 +839,10 @@ def test_draft_price_bindings_advance_together():
         old_price_oid_to_ds_id={old: 1},
         new_price_meta={1: (new, 24, "1h", "CNY/kWh")},
     )
-    for item in [series, *(daily["months"][str(month)] for month in range(1, 12))]:
+    for item in (series_purchase, series_sale):
         assert item["ref"] == new
         assert item["series_meta"] == {"point_count": 24, "resolution": "1h", "unit": "CNY/kWh"}
-    assert daily["months"]["12"] == {"ref": unrelated}
+    assert series_other == {"kind": "time_series", "mode": "data_repeat", "ref": unrelated}
 
 
 def test_draft_bindings_sync_source_mode():

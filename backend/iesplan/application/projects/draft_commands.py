@@ -188,7 +188,7 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
             "economics.energy_tariffs.<iface>.pricing.ref": {
                 "tool": "upload_dataset_version",
                 "field": "quality_report.price_object_id",
-                "note": "Opaque price_object_id for ies.price-series time_series/monthly_daily.",
+                "note": "Opaque price_object_id for ies.price-series time_series.",
             },
             "economics.*.*.tax_category": {
                 "tool": "get_project_effective_finance",

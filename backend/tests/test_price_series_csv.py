@@ -6,7 +6,7 @@
   ``price_object_id``(存储不透明 oid); 分辨率与表单不一致阻断。
 - 提交核对: ``_check_submit_coverage`` 按 1.8.0 装配 ``devices.<id>.economics.energy_tariffs``
   核对冻结对象入库元数据(实长/分辨率/单位); 缺失或不一致 → 400 TASK-REQ-017。
-- Worker 物化: ``_materialize_price_series`` 仅物化 ``time_series`` 与 ``monthly_daily``。
+- Worker 物化: ``_materialize_price_series`` 仅物化 ``time_series``。
 """
 
 from __future__ import annotations
@@ -33,9 +33,7 @@ from task_testkit import create_project  # noqa: E402
 from test_device_data_upload import _make_dataset, _upload  # noqa: E402
 
 from iesplan.application.tasks.submissions import (  # noqa: E402
-    _check_monthly_daily_capabilities,
     _check_submit_coverage,
-    _used_price_oids,
 )
 from iesplan.db import Base  # noqa: E402
 from iesplan.finance.pricecsv import (  # noqa: E402
@@ -374,6 +372,7 @@ def test_submit_coverage_blocks_spoofed_series_meta_via_db_ingest(client, db, mo
     assert exc_info.value.code == "TASK-REQ-017"
     assert exc_info.value.params["actual_point_count"] == 100
     assert exc_info.value.params["expected_point_count"] == 8760
+    assert "month" not in exc_info.value.params
 
 
 def test_submit_coverage_blocks_missing_object_017(db, tmp_path) -> None:
@@ -522,220 +521,6 @@ def test_materialized_carries_prices() -> None:
     completed = base
     assert [p.price_id for p in completed.prices] == ["grid__electricity_export"]
     assert completed.prices[0].values == (0.4, 0.45)
-
-
-# ---------------------------------------------------------------------------
-# 1.8.0 设备端口 monthly_daily 提交覆盖与 Worker 展开
-# ---------------------------------------------------------------------------
-
-
-def _monthly_pricing(
-    refs: dict[int, str],
-    *,
-    resolution: str = "1h",
-    point_count: int | None = None,
-    unit: str = "CNY/kWh",
-) -> dict:
-    count = point_count if point_count is not None else {"1h": 24, "30min": 48, "15min": 96}[resolution]
-    return {
-        "kind": "monthly_daily",
-        "months": {
-            str(month): {
-                "ref": refs[month],
-                "series_meta": {"resolution": resolution, "point_count": count, "unit": unit},
-            }
-            for month in range(1, 13)
-        },
-    }
-
-
-def _daily_ref(
-    db,
-    tmp_path,
-    price: str,
-    *,
-    count: int = 24,
-    resolution: str = "1h",
-    unit: str = "CNY/kWh",
-) -> str:
-    from iesplan.config import settings
-
-    settings.data_dir = tmp_path
-    meta = [
-        "# schema: ies.price-series",
-        "# schema_version: 1.0.0",
-        f"# resolution: {resolution}",
-        f"# unit: {unit}",
-    ]
-    raw = _price_bytes(_hourly_rows([price], count), meta=meta)
-    return put_object(db, raw, "text/csv", "user_upload").oid
-
-
-def test_monthly_submit_and_worker_use_frozen_calendar_and_shared_refs(db, tmp_path) -> None:
-    from iesplan.application.worker.compute_cases import _materialize_price_series
-    from iesplan.core.contracts import horizon_point_count
-
-    jan = _daily_ref(db, tmp_path, "0.1")
-    feb = _daily_ref(db, tmp_path, "-0.2")
-    refs = {month: jan for month in range(1, 13)}
-    refs[2] = feb
-    art = _artifact_with_tariffs(_monthly_pricing(refs), operation_years=3)
-    assert _used_price_oids(art) == [jan, feb]
-    _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 3})
-    prices = _materialize_price_series(db, art, operation_years=3)
-    assert len(prices) == 1
-    values = prices[0].values
-    assert prices[0].price_id == "grid__electricity_export"
-    assert prices[0].source["kind"] == "monthly_daily"
-    assert prices[0].source["months"]["2"] == feb
-    assert len(values) == horizon_point_count("1h", 2026, 3)
-    assert values[0] == 0.1
-    assert values[31 * 24] == -0.2
-    start_2028 = (365 + 365) * 24
-    leap_day = start_2028 + (31 + 28) * 24
-    assert values[leap_day : leap_day + 24] == (-0.2,) * 24
-    assert values[leap_day + 24] == 0.1
-
-
-@pytest.mark.parametrize(
-    "problem, reason",
-    [
-        ("short", "expected_point_count"),
-        ("spoofed_short", "actual_point_count"),
-        ("resolution", "project_resolution"),
-        ("unit", "source_unit"),
-        ("missing_oid", "reason"),
-    ],
-)
-def test_monthly_submit_rejects_bad_sources_with_017(client, db, tmp_path, problem: str, reason: str) -> None:
-    if problem == "short":
-        oid = _daily_ref(db, tmp_path, "0.1", count=23)
-        pricing = _monthly_pricing({month: oid for month in range(1, 13)}, point_count=23)
-    elif problem == "spoofed_short":
-        oid = _upload_price_oid(client, db, _hourly_rows(["0.1"], 23), name="monthly_short")
-        pricing = _monthly_pricing({month: oid for month in range(1, 13)}, point_count=24)
-    elif problem == "resolution":
-        oid = _upload_price_oid(
-            client, db, _hourly_rows(["0.1"], 48), resolution="30min", name="monthly_30m"
-        )
-        pricing = _monthly_pricing({month: oid for month in range(1, 13)}, resolution="30min")
-    elif problem == "unit":
-        oid = _upload_price_oid(
-            client, db, _hourly_rows(["0.1"], 24), unit="USD/kWh", name="monthly_usd"
-        )
-        pricing = _monthly_pricing({month: oid for month in range(1, 13)}, unit="CNY/kWh")
-    else:
-        pricing = _monthly_pricing({month: "0" * 64 for month in range(1, 13)})
-    art = _artifact_with_tariffs(pricing)
-    with pytest.raises(InvalidRequestError) as exc_info:
-        _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 1})
-    assert exc_info.value.code == "TASK-REQ-017"
-    assert reason in exc_info.value.params
-    assert exc_info.value.params["month"] == "1"
-
-
-def test_monthly_capability_required_only_for_declared_monthly_daily() -> None:
-    refs = {month: "frozen" for month in range(1, 13)}
-    art = _artifact_with_tariffs(_monthly_pricing(refs))
-    with pytest.raises(InvalidRequestError) as exc:
-        _check_monthly_daily_capabilities(art, "unsupported@1", ())
-    assert exc.value.code == "TASK-REQ-007"
-    assert exc.value.params["missing_capabilities"] == ["finance.monthly_daily_prices"]
-    _check_monthly_daily_capabilities(art, "supported@1", ("finance.monthly_daily_prices",))
-
-    const_art = _artifact_with_tariffs(
-        {"kind": "constant", "value": {"value": "0.4", "unit": "CNY/kWh"}}
-    )
-    _check_monthly_daily_capabilities(const_art, "unsupported@1", ())
-
-
-def test_worker_and_stage_inputs_convert_mixed_monthly_daily_units(db, tmp_path) -> None:
-    """Worker & stage_inputs both convert mixed CNY/kWh + CNY/MWh monthly_daily curves cleanly."""
-    from iesplan.application.worker.compute_cases import _materialize_price_series  # noqa: E402
-    from iesplan.computation.stage_inputs import _resolve_materialized_series  # noqa: E402
-    from iesplan.config import settings  # noqa: E402
-    from iesplan.finance import ConstructionPayment, EffectiveFinanceConfig, EvaluationInput  # noqa: E402
-
-    settings.data_dir = tmp_path
-    mwh_meta = [
-        "# unit: CNY/MWh" if line.startswith("# unit:") else line
-        for line in PRICE_META
-    ]
-    kwh_bytes = _price_bytes(_hourly_rows(["0.5"], 24))
-    mwh_bytes = _price_bytes(_hourly_rows(["500"], 24), meta=mwh_meta)
-    oid_kwh = put_object(db, kwh_bytes, "text/csv", "user_upload").oid
-    oid_mwh = put_object(db, mwh_bytes, "text/csv", "user_upload").oid
-    months = {
-        str(m): {
-            "ref": oid_mwh if m == 2 else oid_kwh,
-            "series_meta": {
-                "resolution": "1h",
-                "point_count": 24,
-                "unit": "CNY/MWh" if m == 2 else "CNY/kWh",
-            },
-        }
-        for m in range(1, 13)
-    }
-    art = _artifact_with_tariffs({"kind": "monthly_daily", "months": months}, start_year=2024)
-    worker_prices = _materialize_price_series(db, art, operation_years=1)
-    assert len(worker_prices) == 1
-    assert worker_prices[0].unit == "CNY/kWh"
-    jan_end = 31 * 24
-    feb_end = (31 + 29) * 24
-    assert all(v == pytest.approx(0.5) for v in worker_prices[0].values[:jan_end])
-    assert all(v == pytest.approx(0.5) for v in worker_prices[0].values[jan_end:feb_end])
-
-    # Verify stage_inputs path matches worker identically
-    from iesplan.application.worker.compute_cases import FrozenSeriesInputs  # noqa: E402
-    from iesplan.core.content import MemoryContent  # noqa: E402
-
-    frozen = FrozenSeriesInputs(
-        operation_years=1,
-        fixed_resources={
-            oid_kwh: MemoryContent(kwh_bytes),
-            oid_mwh: MemoryContent(mwh_bytes),
-        },
-        prices=(),
-    )
-    ev = EvaluationInput(
-        evaluation_years=1,
-        construction_period=0,
-        operation_years=1,
-        discount_rate=Decimal("0"),
-        construction_payments=(ConstructionPayment(t=0, ratio=Decimal("1")),),
-    )
-    dummy_fin = EffectiveFinanceConfig.from_dict(
-        {
-            "schema": "ies.effective-finance-config",
-            "schema_version": "1.0.0",
-            "profile_id": "unit-conv",
-            "currency": "CNY",
-            "base_year": 2024,
-            "price_basis": "tax_inclusive",
-            "credit_pools": {},
-            "tax_categories": {},
-            "surtaxes": {},
-            "income_tax": {
-                "enabled": False,
-                "rate": {"value": "0.25", "unit": "1"},
-                "loss_carryforward_years": 0,
-                "opening_losses": [],
-            },
-            "net_cashflows": {},
-            "amounts": {},
-            "cash_movements": {},
-            "assets": {},
-        }
-    )
-    _, stage_prices = _resolve_materialized_series(
-        artifact=art,
-        doc=json.loads(art.canonical_text),
-        finance=dummy_fin,
-        evaluation=ev,
-        materialized=frozen,
-    )
-    assert stage_prices[0].unit == "CNY/kWh"
-    assert stage_prices[0].values == worker_prices[0].values
 
 
 @pytest.mark.parametrize("bad_count", [3, 23, 25, 167, 8784])

@@ -27,7 +27,7 @@ Every unit-bearing numeric atom is written `{value, unit}`, where `value` is a f
 | Dimensionless ratio atoms | `vat_rate`, `deductible_ratio`, `residual_ratio`, `surtaxes.*.rate`, `income_tax.rate` | `unit` fixed to `"1"`, satisfying `0 <= value <= 1` |
 | Non-negative monetary / unit-cost atoms | `construction[]` (`fixed`, `linear[].unit_cost`), `maintenance[]` (`unit_cost`, `schedule.*`), `max_capacity_charge.rate`, `opening_credit`, `refunds[].amount`, `opening_losses[].amount`, `net_cashflows.*.amount.value` | Matching currency or compound business unit, satisfying `value >= 0` |
 | Strictly positive threshold atoms | Non-final `monthly_tiered.tiers[].up_to` | Matching aggregated port energy unit, satisfying `value > 0` and strictly increasing across brackets (final bracket `up_to: null`) |
-| Signed finite decimal atoms | Port energy prices (`constant.value`, `time_series`, `monthly_daily`, `monthly_tiered.tiers[].price`), `amounts` (`constant`, `terms.*.coefficient`) | Matching price or currency unit; positive, zero, and negative finite decimals allowed |
+| Signed finite decimal atoms | Port energy prices (`constant.value`, `time_series`, `monthly_tiered.tiers[].price`), `amounts` (`constant`, `terms.*.coefficient`) | Matching price or currency unit; positive, zero, and negative finite decimals allowed |
 
 ## Standard Tax and Depreciation Categories (`tax_categories`)
 
@@ -196,9 +196,9 @@ assets: {}
 | `net_cashflows` | Yes | Extra project-wide after-tax net cash items (`{}` when none): `{at, direction: "inflow"\|"outflow", amount}` where `at` is `{kind: "evaluation_end"}` or `{kind: "financial_year", year}` and `amount` is `{kind: "fixed", value}` or `{kind: "amount_ref", id}` |
 | `amounts` / `cash_movements` / `assets` | No | Optional global formulas, named cash movements, and custom composite assets (omitting normalizes to `{}`; referencing concrete project device instances, system blocks, or construction units inside regional `FinanceProfile` is prohibited); see [Named Amounts, Payments, and Assets](finance-relations.md) |
 
-### Monthly Daily Prices
+### Port Time-Series and Tiered Prices
 
-Monthly daily price curves (`kind: monthly_daily`), full-horizon/repeating price series (`kind: time_series`), and calendar-month tiered tariffs (`kind: monthly_tiered`) reside directly on existing device ports under `devices.<id>.economics.energy_tariffs.<port>.pricing` as of `1.8.0` rather than inside regional finance profiles; see [Four Energy Pricing Variants](assembly-yaml.md#four-energy-pricing-variants-pricing).
+Full-horizon/repeating price series (`kind: time_series`) and calendar-month tiered tariffs (`kind: monthly_tiered`) reside directly on existing device ports under `devices.<id>.economics.energy_tariffs.<port>.pricing` rather than inside regional finance profiles; to expand 12 monthly typical-day TOU curves into a full-horizon series, generate a `data_full` price CSV with `ies.data_generator.monthly_tou` in Data Management and bind via `time_series`; see [Three Energy Pricing Variants](assembly-yaml.md#three-energy-pricing-variants-pricing).
 
 ### Time Bases and Components
 

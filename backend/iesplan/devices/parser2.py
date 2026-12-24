@@ -21,7 +21,6 @@ from contracts import public_format
 
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.econ_units import (
-    DAY_POINTS,
     DIM_POWER,
     DIM_TIME,
     add_dimensions,
@@ -458,7 +457,6 @@ def _validate_proto_price_csv(
     port_unit: str,
     aggregation: str,
     currency: str | None,
-    monthly_daily: bool,
     file: str,
     diags: list[Diagnostic],
 ) -> str | None:
@@ -500,28 +498,16 @@ def _validate_proto_price_csv(
             file_diags or [_diag("SYS-CFG-001", f"{field}.path 价格文件校验失败", file=file, field=field)]
         )
         return currency
-    if monthly_daily:
-        expected_day = DAY_POINTS.get(parsed.meta.resolution)
-        if expected_day != len(parsed.values):
-            diags.append(
-                _diag(
-                    "SYS-CFG-001",
-                    f"{field}.path: monthly_daily 需要完整单日点数 {expected_day}，实际 {len(parsed.values)}",
-                    file=file,
-                    field=f"{field}.path",
-                )
+    allowed = price_repeat_cycle_lengths(parsed.meta.resolution)
+    if len(parsed.values) not in allowed:
+        diags.append(
+            _diag(
+                "SYS-CFG-001",
+                f"{field}.path: data_repeat 价格序列点数 {len(parsed.values)} 不属于合法周期 {allowed}",
+                file=file,
+                field=f"{field}.path",
             )
-    else:
-        allowed = price_repeat_cycle_lengths(parsed.meta.resolution)
-        if len(parsed.values) not in allowed:
-            diags.append(
-                _diag(
-                    "SYS-CFG-001",
-                    f"{field}.path: data_repeat 价格序列点数 {len(parsed.values)} 不属于合法周期 {allowed}",
-                    file=file,
-                    field=f"{field}.path",
-                )
-            )
+        )
     resolved_cur, err = check_unit_currency_and_dims(
         parsed.meta.unit,
         currency=currency,
@@ -686,53 +672,6 @@ def _validate_proto_economics(
                         port_unit=spec.unit,
                         aggregation=agg,
                         currency=currency,
-                        monthly_daily=False,
-                        file=file,
-                        diags=diags,
-                    )
-            elif pkind == "monthly_daily":
-                months = pricing.get("months")
-                if not isinstance(months, Mapping):
-                    diags.append(
-                        _diag(
-                            "SYS-CFG-001",
-                            f"{pfield}.months: 必须是 1..12 月份映射",
-                            file=file,
-                            field=f"{pfield}.months",
-                        )
-                    )
-                    continue
-                for mk in [str(i) for i in range(1, 13)]:
-                    msrc = months.get(mk)
-                    if not isinstance(msrc, Mapping) or "ref" in msrc:
-                        diags.append(
-                            _diag(
-                                "SYS-CFG-001",
-                                f"{pfield}.months.{mk}: 原型仅允许 path",
-                                file=file,
-                                field=f"{pfield}.months.{mk}",
-                            )
-                        )
-                        continue
-                    mpath = msrc.get("path")
-                    if not isinstance(mpath, str) or not mpath.strip():
-                        diags.append(
-                            _diag(
-                                "SYS-CFG-001",
-                                f"{pfield}.months.{mk}.path: 缺少有效的电价 CSV 路径",
-                                file=file,
-                                field=f"{pfield}.months.{mk}.path",
-                            )
-                        )
-                        continue
-                    currency = _validate_proto_price_csv(
-                        mpath,
-                        field=f"{pfield}.months.{mk}",
-                        bundled_files=bundled_files,
-                        port_unit=spec.unit,
-                        aggregation=agg,
-                        currency=currency,
-                        monthly_daily=True,
                         file=file,
                         diags=diags,
                     )

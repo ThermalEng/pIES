@@ -35,7 +35,7 @@ At task submission, the application layer checks features actively used by the s
 | `technical.step_constraints` | Enabled cross-instance step constraints `step_relation` |
 | `network.closed_ports` / `modeling.system_equations` / `outputs.system_series` | Unconnected closed-port semantics, system equation blocks, auxiliary series outputs |
 | `finance.vat` / `finance.construction_input_vat` / `finance.income_tax` / `finance.credit_pools` | VAT, construction input VAT, income tax, and shared credit pool rules |
-| `finance.monthly_demand` / `finance.monthly_daily_prices` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | Port calendar-month max-used-capacity charges, monthly daily price curves, calendar-month tiered (convex and non-convex piecewise) pricing, new-device linear/series composable maintenance |
+| `finance.monthly_demand` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | Port calendar-month max-used-capacity charges, calendar-month tiered (convex and non-convex piecewise) pricing, new-device linear/series composable maintenance |
 | `finance.amount_references` / `finance.cash_movements` / `finance.assets` / `finance.derived_tax` / `finance.amount_constraints` | Global amount definitions, cash movements, composite assets, derived surtaxes, and `amount_relation` |
 | `finance.frozen_baseline` / `finance.cashflow_difference` | Non-`absolute` comparison baselines and after-tax cash-flow differences |
 | `finance.financial_facts` | Same-solve financial facts and model provenance outputs (shared dependency for tax, demand, and relational finance capabilities) |

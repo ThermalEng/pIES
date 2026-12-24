@@ -27,7 +27,7 @@
 ## 经济与财税口径（`1.8.0`）
 
 - **设备内聚经济二分（`existing` vs `new`）**：所有设备具体费用统一声明在系统建模设备实例的 `economics` 中，按资产来源严格二分：
-  - **已建与虚拟边界设备（`existing`）**：仅可配置单向非负端口的 `energy_tariffs`（支持 `constant`、`time_series`、`monthly_daily`、`monthly_tiered` 四类定价，允许负现货电价按原合同方向月内线性冲减）及可选功率端口的 `max_capacity_charge`（按公历自然月最大使用功率收费），禁止声明建设费或维护费。
+  - **已建与虚拟边界设备（`existing`）**：仅可配置单向非负端口的 `energy_tariffs`（支持 `constant`、`time_series`、`monthly_tiered` 三类定价，允许负现货电价按原合同方向月内线性冲减；分月典型日分时电价通过数据生成器 `ies.data_generator.monthly_tou` 展开为 `data_full` 价格序列后经 `time_series` 绑定）及可选功率端口的 `max_capacity_charge`（按公历自然月最大使用功率收费），禁止声明建设费或维护费。
   - **新建设备（`new`）**：仅可配置多科目 `construction[]`（每项含可选 `fixed` 与 `linear[]` 并独立绑定 `capital` 科目）与混合 `maintenance[]`（任意组合 `annual_constant` 年度固定、`annual_series` 指定运营年序列及 `interface_flow` 端口流量变动维护），禁止声明 `energy_tariffs`。*(燃气等体积流量使用 `m³`/`m³/h` 等页面支持单位。)*
 - **地区通用 `FinanceProfile` 与 `FinanceOverrides`**：地区财税预设仅承载跨项目通用的 `tax_categories`（`operating` / `capital`）、`credit_pools`、`surtaxes`、`income_tax` 及通用 `net_cashflows`，禁止引用具体项目设备实例 ID；项目差异化税率调整或引用设备实例的全局收付公式（`amounts`、`cash_movements`、`assets`、`net_cashflows`）统一写在 `FinanceOverrides` 中。
 - **可选建自动门控**：系统不设独立的费用发生条件字段；将新建设备关联到 `mode: optional` 的建设单元后，未选建（$z=0$）时其全部 `construction[]` 与 `maintenance[]` 自动归零，且其已连接外部端口流量须为零。
@@ -37,7 +37,7 @@
 ## 当前 `1.11.0` 边界与限制
 
 - `1.11.0` 在 `1.10.0` 基础上完成面向外部 Agent 的 MCP 信息架构、渐进式披露与自纠正升级：提供紧凑操作指南型 `initialize.instructions`、5 份只读导航资源 `pies://guide/{start,concepts,modeling,results,extensions}` 与 `pies://manual/{locale}/{doc_id}` 模板、默认摘要按需展开读取契约、`get_draft_command_schema` 单源草稿命令发现、前后端共用的仓内单源诊断目录（`contracts/diagnostics/messages-1.0.0.json`）、8 个严格校验的内置 Prompts、全量 59 工具 `annotations` 及 14 个核心工具精简 `outputSchema`；
-- `1.10.0` 在 `1.9.0` 自包含设备原型（`ADR-0020`）基础上完成数据生成器与数据集 DAG 重构（`ADR-0021`）：将运营年限上移至项目创建期四字段基线（`resolution` / `start_year` / `operation_years` / `scenario_mode`），退役运行期 `predictor` / `predictions[]` / `data_predict` 与硬编码内置样例入口，以独立的 `data_generator` 插件家族（官方 5 款：`ies.data_generator.sample_load@1.0.0`、`ies.data_generator.tou_tariff@1.0.0`、`ies.data_generator.naive@1.0.0`、`ies.data_generator.seasonal_joint@1.0.0`、`ies.data_generator.resample@1.0.0`）、数据集静态 DAG 依赖、异步整体拓扑重新生成与原子版本发布统一承载数据合成与外推；项目包与项目克隆支持两类传递上游闭包与身份重映射，导入项目包无需预装 `data_generator` 插件即可直接求解与浏览；
+- `1.10.0` 在 `1.9.0` 自包含设备原型（`ADR-0020`）基础上完成数据生成器与数据集 DAG 重构（`ADR-0021`）：将运营年限上移至项目创建期四字段基线（`resolution` / `start_year` / `operation_years` / `scenario_mode`），退役运行期 `predictor` / `predictions[]` / `data_predict` 与硬编码内置样例入口，以独立的 `data_generator` 插件家族（官方 6 款：`ies.data_generator.sample_load@1.0.0`、`ies.data_generator.tou_tariff@1.0.0`、`ies.data_generator.monthly_tou@1.0.0`、`ies.data_generator.naive@1.0.0`、`ies.data_generator.seasonal_joint@1.0.0`、`ies.data_generator.resample@1.0.0`）、数据集静态 DAG 依赖、异步整体拓扑重新生成与原子版本发布统一承载数据合成与外推；项目包与项目克隆支持两类传递上游闭包与身份重映射，导入项目包无需预装 `data_generator` 插件即可直接求解与浏览；
 - 生态制品遵循 **Plan B 单活动版本策略**：不支持同 ID 多版本并行安装、切换或对历史任务按版本号钉死；`2.0.0` 正式发布前自有契约遵循单一当前契约原则（升级 `1.9.0` 时迁移 `v1_9_0_self_contained_prototypes` 清理遗留草稿及废弃项目模型/模板表，已封存的历史结果证据 `Evidence` 保持只读原貌、绝不重写）；
 - 外部导入校验严格按三分边界处理（市场下载强验 `sha256`，带摘要离线包核验所给 `sha256`，裸离线包仅校验归档与契约），入库后内部不存储或重复计算 `sha256`；
 - 专业结果评价（财务、可靠性、敏感性、碳排与多方案比选等）统一经开放 `evaluator` 插件或外部 MCP / API 扩展，平台核心不内置四维评估引擎；项目包导入暂不提供待处理提案管理列表；

@@ -1667,7 +1667,7 @@ class _ProjectBuilder:
                             const_price_si,
                         )
                         tariff_inputs.append(coeff_id)
-                    elif pkind in ("time_series", "monthly_daily"):
+                    elif pkind == "time_series":
                         coeff_id = f"price.{price_key}"
                         price_source = self._price_sources.get(price_key, {})
                         self.inventory.coefficients[coeff_id] = KnownCoefficient(
@@ -1676,11 +1676,6 @@ class _ProjectBuilder:
                                 f"devices.{inst}.economics.energy_tariffs.{iface}", inst,
                                 binding_id=iface,
                                 data_object_ref=price_source.get("object_id"),
-                                data_object_refs=(
-                                    tuple(price_source["months"][str(m)] for m in range(1, 13))
-                                    if "months" in price_source
-                                    else None
-                                ),
                             ),
                             None,
                         )
@@ -4091,7 +4086,7 @@ class _ProjectBuilder:
             )
             out.add_scaled(energy, spec.constant_price_si)
             return out
-        if spec.pricing_kind not in ("time_series", "monthly_daily"):
+        if spec.pricing_kind != "time_series":
             raise LoweringUnsupportedError(
                 f"端口 {spec.instance}.{spec.interface} 计价类型不支持线性逐点展开: {spec.pricing_kind!r}"
             )

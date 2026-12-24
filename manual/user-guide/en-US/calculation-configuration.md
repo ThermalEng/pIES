@@ -27,7 +27,7 @@ Open **Finance** in the workbench to manage reusable regional tax baselines (`Fi
 3. **Inspect read-only effective finance config (`ies.effective-finance-config@1.0.0`)**:
    - Inspect the merged snapshot in read-only YAML. After modifying the profile or overrides, review and re-save **Planning config** and verify device `tax_category` references in **System Modeling**.
 
-*(Tip: Energy time-series tariffs, monthly daily curves, and monthly tiered schedules are configured directly on `existing` devices in **System Modeling**; routine and periodic overhaul maintenance costs are configured directly on `new` devices in **System Modeling**.)*
+*(Tip: Constant prices, time-series tariffs, and monthly tiered schedules are configured directly on `existing` devices in **System Modeling**—for 12-month typical-day TOU schedules, generate a full-horizon series via `ies.data_generator.monthly_tou` in **Data Management** and bind it via `time_series`; routine and periodic overhaul maintenance costs are configured directly on `new` devices in **System Modeling**.)*
 
 ---
 
@@ -65,7 +65,7 @@ The top of **Calc Config** provides a segmented toggle between **Form editor** a
 
 The official `1.10.0` plugins installed offline on first cold start include:
 
-- **Data generators (`data_generator`, used in Data Management)**: `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.naive@1.0.0`, `ies.data_generator.seasonal_joint@1.0.0`, and `ies.data_generator.resample@1.0.0`;
+- **Data generators (`data_generator`, used in Data Management)**: `ies.data_generator.sample_load@1.0.0`, `ies.data_generator.tou_tariff@1.0.0`, `ies.data_generator.monthly_tou@1.0.0`, `ies.data_generator.naive@1.0.0`, `ies.data_generator.seasonal_joint@1.0.0`, and `ies.data_generator.resample@1.0.0`;
 - **Solve & evaluation stage plugins (used in Calc Config)**:
   - `ies.generator.highs_milp@1.3.1` (MILP bundle generator consuming self-contained project device nodes and frozen dataset versions, supporting device-bound economics, convex/non-convex monthly tiered pricing, max-capacity charges, composable maintenance, and terminal salvage recovery);
   - `ies.solver.highs@1.16.1` (HiGHS mathematical solver);

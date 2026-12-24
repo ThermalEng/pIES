@@ -27,7 +27,7 @@
 3. **核对只读有效财务配置（`ies.effective-finance-config@1.0.0`）**：
    - 合并结果以只读 YAML 展示。修改地区财税预设或项目覆盖后，请重新核对并保存**规划配置**及设备侧栏引用的 `tax_category`。
 
-*(提示：能源分时序列、分月日曲线与按月梯度计价均直接在**系统建模**的已建设备侧栏配置，日常与指定年大修维护费直接在新建设备侧栏配置，无需在财务配置中维护设备单价或电价目录。)*
+*(提示：能源固定单价、分时序列与按月梯度计价均直接在**系统建模**的已建设备侧栏配置，分月典型日分时电价请在**数据管理**通过 `ies.data_generator.monthly_tou` 生成全运营期序列后再绑定；日常与指定年大修维护费直接在新建设备侧栏配置，无需在财务配置中维护设备单价或电价目录。)*
 
 ---
 
@@ -65,7 +65,7 @@
 
 首次冷启动默认离线安装的 `1.10.0` 官方基础插件包括：
 
-- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@1.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@1.0.0`（分时电价参数化合成器）、`ies.data_generator.naive@1.0.0`（末值携载与趋势展开生成器）、`ies.data_generator.seasonal_joint@1.0.0`（季节性多列联合数据生成器）、`ies.data_generator.resample@1.0.0`（跨分辨率时间序列重采样生成器）；
+- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@1.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@1.0.0`（分时电价参数化合成器）、`ies.data_generator.monthly_tou@1.0.0`（分月典型日全期电价展开生成器）、`ies.data_generator.naive@1.0.0`（末值携载与趋势展开生成器）、`ies.data_generator.seasonal_joint@1.0.0`（季节性多列联合数据生成器）、`ies.data_generator.resample@1.0.0`（跨分辨率时间序列重采样生成器）；
 - **计算与评价阶段插件（在「计算配置」页使用）**：
   - `ies.generator.highs_milp@1.3.1`（MILP 求解包生成器，直接消费自包含项目设备节点与冻结数据版本，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费与自动期末残值回收）；
   - `ies.solver.highs@1.16.1`（HiGHS 数学求解器）；

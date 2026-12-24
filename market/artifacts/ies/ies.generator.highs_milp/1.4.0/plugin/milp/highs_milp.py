@@ -484,9 +484,9 @@ def _check_tariffs(doc: Mapping[str, Any]) -> None:
             if not isinstance(entry, Mapping):
                 continue
             kind = (entry.get("pricing") or {}).get("kind")
-            if kind not in ("constant", "time_series", "monthly_daily", "monthly_tiered"):
+            if kind not in ("constant", "time_series", "monthly_tiered"):
                 raise ComputationUnavailableError(
-                    f"本 provider 只支持 constant/time_series/monthly_daily/monthly_tiered 端口计价，"
+                    f"本 provider 只支持 constant/time_series/monthly_tiered 端口计价，"
                     f"{inst}.{iface} 为 {kind!r}",
                     reason="unsupported-tariff",
                 )

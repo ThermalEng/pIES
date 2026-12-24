@@ -811,7 +811,6 @@ def _validate_economics(
         label: str,
         port_unit: str,
         aggregation: str,
-        monthly_daily: bool,
     ) -> str:
         nonlocal currency
         if bundled_files is None:
@@ -822,18 +821,11 @@ def _validate_economics(
         if raw_bytes is None:
             raise MarketValidationError(f"{label}.path={path_val!r} missing from device package data/")
         res, unit, vals = _parse_price_series_csv(raw_bytes, label=path_val)
-        if monthly_daily:
-            expected_day = _DAY_POINTS[res]
-            if len(vals) != expected_day:
-                raise MarketValidationError(
-                    f"{label}: monthly_daily expects {expected_day} rows for {res}, got {len(vals)}"
-                )
-        else:
-            allowed = _price_repeat_cycle_lengths(res)
-            if len(vals) not in allowed:
-                raise MarketValidationError(
-                    f"{label}: data_repeat price length {len(vals)} not in {allowed}"
-                )
+        allowed = _price_repeat_cycle_lengths(res)
+        if len(vals) not in allowed:
+            raise MarketValidationError(
+                f"{label}: data_repeat price length {len(vals)} not in {allowed}"
+            )
         return _check_currency_and_dims(
             unit,
             currency=currency,
@@ -872,22 +864,7 @@ def _validate_economics(
                     label=f"{tlabel}.pricing",
                     port_unit=str(spec["unit"]),
                     aggregation=agg,
-                    monthly_daily=False,
                 )
-            elif pkind == "monthly_daily":
-                for mk in [str(i) for i in range(1, 13)]:
-                    msrc = (pricing.get("months") or {}).get(mk) or {}
-                    if "ref" in msrc or "path" not in msrc:
-                        raise MarketValidationError(
-                            f"{tlabel}.pricing.months.{mk}: prototype only allows path"
-                        )
-                    currency = _validate_price_csv(
-                        str(msrc["path"]),
-                        label=f"{tlabel}.pricing.months.{mk}",
-                        port_unit=str(spec["unit"]),
-                        aggregation=agg,
-                        monthly_daily=True,
-                    )
             elif pkind == "monthly_tiered":
                 tiers = pricing.get("tiers") or []
                 prev_up: Decimal | None = None
@@ -1250,13 +1227,6 @@ def _econ_referenced_price_paths(econ: Mapping[str, Any]) -> list[str]:
             if p and p not in seen:
                 seen.add(p)
                 paths.append(p)
-        elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
-            for m_entry in pricing["months"].values():
-                if isinstance(m_entry, Mapping) and isinstance(m_entry.get("path"), str):
-                    p = m_entry["path"].strip()
-                    if p and p not in seen:
-                        seen.add(p)
-                        paths.append(p)
     return paths
 
 

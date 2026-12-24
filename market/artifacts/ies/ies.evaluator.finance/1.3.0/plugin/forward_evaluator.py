@@ -670,7 +670,7 @@ class _ForwardFinanceEvaluator:
                 if pkind == "constant":
                     p_si = self._money_to_internal(pricing["value"])
                     raw_m = p_si * sum(series_vals[ms:me]) * factor
-                elif pkind in ("time_series", "monthly_daily"):
+                elif pkind == "time_series":
                     p_vals = self.prices_si[price_key]
                     raw_m = sum(p_vals[t] * factor * series_vals[t] for t in range(ms, me))
                 elif pkind == "monthly_tiered":

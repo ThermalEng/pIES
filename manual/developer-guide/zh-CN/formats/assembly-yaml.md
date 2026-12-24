@@ -279,33 +279,13 @@ extensions: {}
   1. **三者严格独立**：端口物理流向（`in`/`out`，决定母线流量守恒正负号，聚合能量 $e[t] \ge 0$）、合同交易方向（`direction: purchase | sale`）与月度带符号原始合同结算额 $M_m = \sum_{t \in m} p[t]\,e[t]$（允许因现货负电价等出现负值）彼此独立；
   2. **按原合同方向月度带符号线性冲减（红字对冲，不按单步翻转交易方向）**：`direction: purchase` 端口整月正负时段合并为同一张购能结算单 $M_m$，统一归属进项侧拆算可抵进项增值税与所得税购能净成本（负价时段直接冲减当月购电总费用与进项税额）；`direction: sale` 端口整月正负时段合并归属销项侧拆算销项增值税与所得税售能净收入，月末统一送入所属抵扣池 `net[m] = output_VAT[m] - input_VAT[m] - credit[m-1]` 结算。
 
-#### 四类能源定价方式 `pricing`
+#### 三类能源定价方式 `pricing`
 
 | `pricing.kind` | 字段结构 | 计价语义 |
 |---|---|---|
 | `constant` | `{kind: "constant", value: {value, unit}}` | 全运营期恒定单价（允许正、零、负有限十进制数） |
-| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + 来源引用（二选一：`{path}` 或 `{ref, series_meta}`） | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/365 天平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分；手写/项目包内使用相对路径 `path`，已持久化快照/草稿使用对象引用 `ref` 与必填 `series_meta: {resolution, point_count, unit}`） |
-| `monthly_daily` | `{kind: "monthly_daily", months: {"1": <来源引用>, ..., "12": <来源引用>}}` | `"1"`～`"12"` 共 12 个字符串键必填，每月各自通过 `{path}` 或 `{ref, series_meta: {resolution, point_count, unit}}` 绑定一条完整日内分时曲线（`1h`/`30min`/`15min` 分别对应 `24`/`48`/`96` 点，多月可复用同一曲线对象，闰年 2 月 29 日复用 `"2"` 月曲线） |
+| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + 来源引用（二选一：`{path}` 或 `{ref, series_meta}`） | 直接绑定到本设备端口的[价格序列 CSV](price-series-csv.md)（支持单日/单周/365 天平年循环 `data_repeat` 或全运营期 `data_full`，逐点与端口流量相乘积分；手写/项目包内使用相对路径 `path`，已持久化快照/草稿使用对象引用 `ref` 与必填 `series_meta: {resolution, point_count, unit}`；若需按 1～12 月分月典型日展开或逐年涨跌，请在「数据管理」通过 `ies.data_generator.monthly_tou` 生成 `data_full` 价格序列后绑定） |
 | `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **按公历自然月累计能量梯度（阶梯）计价**；每月月末累计量清零重计，`tiers` 至少 2 档，前序档位 `up_to: {value, unit}` 严格正数递增（`> 0`），末档 `up_to` 固定为 `null`（无上限），每档 `price: {value, unit}` 为该档区间边际单价（允许正、零、负有限十进制数） |
-
-```yaml
-# 分月日内分时价格（monthly_daily）示例（已持久化对象引用形态；手写文件每项可改写为 {path: data/summer_tou.price.csv}）
-pricing:
-  kind: monthly_daily
-  months:
-    "1":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "2":  {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "3":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "4":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "5":  {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "6":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "7":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "8":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "9":  {ref: "day-price-summer", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "10": {ref: "day-price-spring", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "11": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-    "12": {ref: "day-price-winter", series_meta: {resolution: 1h, point_count: 24, unit: CNY/kWh}}
-```
 
 ```yaml
 # 按公历自然月梯度计价示例

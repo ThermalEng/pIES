@@ -524,13 +524,6 @@ def _econ_referenced_price_paths(econ: Mapping[str, Any]) -> list[str]:
                 if p and p not in seen:
                     seen.add(p)
                     paths.append(p)
-            elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
-                for m_entry in pricing["months"].values():
-                    if isinstance(m_entry, Mapping) and isinstance(m_entry.get("path"), str):
-                        p = m_entry["path"].strip()
-                        if p and p not in seen:
-                            seen.add(p)
-                            paths.append(p)
     return paths
 
 

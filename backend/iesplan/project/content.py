@@ -93,21 +93,7 @@ def referenced_price_oids(content: Mapping[str, Any]) -> list[str]:
                 continue
             pkind = pricing.get("kind")
             if pkind == "time_series":
-                refs: tuple[Any, ...] = (pricing.get("ref"),)
-            elif pkind == "monthly_daily":
-                months = pricing.get("months")
-                refs = (
-                    tuple(
-                        month_entry.get("ref")
-                        for month_entry in months.values()
-                        if isinstance(month_entry, Mapping)
-                    )
-                    if isinstance(months, Mapping)
-                    else ()
-                )
-            else:
-                continue
-            for ref in refs:
+                ref = pricing.get("ref")
                 if isinstance(ref, str) and ref and ref not in seen:
                     seen.add(ref)
                     oids.append(ref)

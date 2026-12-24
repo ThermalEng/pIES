@@ -35,7 +35,6 @@ class SourceLocation:
     relation_id: str | None = None
     binding_id: str | None = None
     data_object_ref: str | None = None
-    data_object_refs: tuple[str, ...] | None = None
     block_id: str | None = None
     variable_id: str | None = None
 
@@ -179,7 +178,7 @@ class TariffCharge:
     direction: str  # purchase | sale
     tax_category: str
     aggregation: str
-    pricing_kind: str  # constant | time_series | monthly_daily | monthly_tiered
+    pricing_kind: str  # constant | time_series | monthly_tiered
     price_id: str
     constant_price_si: float = 0.0
 

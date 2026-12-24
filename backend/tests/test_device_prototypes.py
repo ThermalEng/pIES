@@ -376,9 +376,6 @@ def test_missing_price_paths_report_the_affected_fields() -> None:
     raw = _custom_grid_dict(stable_id="acme.device.missing_paths")
     tariffs = raw["economics"]["energy_tariffs"]
     del tariffs["power_out"]["pricing"]["path"]
-    months = {str(i): {"path": "data/grid_price.csv"} for i in range(1, 13)}
-    del months["3"]["path"]
-    tariffs["aux_heat_out"]["pricing"] = {"kind": "monthly_daily", "months": months}
     result = parse_device_model_v2(
         raw,
         bundled_files={
@@ -389,7 +386,6 @@ def test_missing_price_paths_report_the_affected_fields() -> None:
     assert not result.ok
     fields = {(d.location or {}).get("field") for d in result.diagnostics}
     assert "economics.energy_tariffs.power_out.pricing.path" in fields
-    assert "economics.energy_tariffs.aux_heat_out.pricing.months.3.path" in fields
 
 
 def test_selected_device_data_column_reaches_stage_in_port_units(client: TestClient, db: Session) -> None:
@@ -1545,56 +1541,6 @@ def test_tariff_preservation_units_headers_and_asset_origin(
     )
     db.commit()
 
-    # Also test monthly_daily mismatch preservation on a custom prototype
-    monthly_proto = {
-        "schema": "ies.device-model",
-        "schema_version": "1.0.0",
-        "device": {
-            "id": "acme.device.monthly_grid",
-            "names": {"zh-CN": "月度电网", "en-US": "Monthly Grid"},
-            "category": "boundary",
-        },
-        "asset_origin": "existing",
-        "properties": {"max_import_kw": {"value": 500, "unit": "kW"}},
-        "interfaces": {
-            "elec_out": {
-                "type": "out",
-                "carrier": "electricity",
-                "unit": "kW",
-                "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_import_kw"}},
-            }
-        },
-        "equations": {"variables": {}, "relations": []},
-        "economics": {
-            "quote_region": "CN-Mainland",
-            "price_basis": "tax_inclusive",
-            "energy_tariffs": {
-                "elec_out": {
-                    "direction": "purchase",
-                    "tax_category": "power_trade",
-                    "pricing": {
-                        "kind": "monthly_daily",
-                        "months": {str(m): {"path": "data/m1.price.csv"} for m in range(1, 13)},
-                    },
-                    "max_capacity_charge": {
-                        "rate": {"value": "38", "unit": "CNY/kW"},
-                        "tax_category": "power_trade",
-                    },
-                }
-            }
-        },
-    }
-    mbundled = {"data/m1.price.csv": _price_csv(resolution="1h", price=0.55)}
-    mparsed = parse_device_model_v2(monthly_proto, bundled_files=mbundled)
-    assert mparsed.ok and mparsed.document is not None, mparsed.diagnostics
-    mzip = pack_device_zip(
-        mparsed.document,
-        raw_yaml_bytes=yaml_dump(monthly_proto).encode("utf-8"),
-        bundled_data=mbundled,
-    )
-    m_art = ecosystem_app.import_device_model_case(db, owner, zip_bytes=mzip, source_origin="offline_import")
-    ecosystem_app.install_artifact_for_user_case(db, owner, m_art["id"], enabled=True)
-
     rev = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
     upd = client.put(
         f"/api/projects/{pid}/draft",
@@ -1610,39 +1556,24 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                         "name": "grid1",
                     },
                 },
-                {
-                    "id": "clone-monthly",
-                    "unit": "model",
-                    "type": "model.clone_prototype",
-                    "payload": {
-                        "prototype_id": "acme.device.monthly_grid",
-                        "name": "grid_m",
-                    },
-                },
             ],
         },
         headers=hdrs,
     )
     assert upd.status_code == 200, upd.text
     r0 = upd.json()["results"][0]["result"]
-    r1 = upd.json()["results"][1]["result"]
     assert any(n["slot"] == "economics.energy_tariffs.electricity_import" for n in r0["unbound_notices"])
-    assert any(n["slot"] == "economics.energy_tariffs.elec_out" for n in r1["unbound_notices"])
     rev = upd.json()["revision"]
 
     reloaded = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]
     grid1 = next(d for d in reloaded["model"]["devices"] if d["name"] == "grid1")
-    grid_m = next(d for d in reloaded["model"]["devices"] if d["name"] == "grid_m")
     imp_tariff = grid1["economics"]["energy_tariffs"]["electricity_import"]
     assert imp_tariff["direction"] == "purchase"
     assert imp_tariff["tax_category"] == "power_trade"
     assert imp_tariff["max_capacity_charge"]["rate"] == {"value": "38", "unit": "CNY/kW"}
     assert imp_tariff["pricing"] == {"kind": "time_series", "mode": "data_repeat"}
-    m_tariff = grid_m["economics"]["energy_tariffs"]["elec_out"]
-    assert m_tariff["max_capacity_charge"]["rate"] == {"value": "38", "unit": "CNY/kW"}
-    assert m_tariff["pricing"] == {"kind": "monthly_daily", "months": {}}
 
-    # Unbound slot must block validate_project_export (remove grid_m first to isolate grid1)
+    # Unbound slot must block validate_project_export
     _, fin_rev, eff_row = config_cases.get_effective_finance_config(db, pid)
     fin_ref, fin_snaps = _export_finance_for(
         db, pid, profile_id=eff_row.profile_id, revision=fin_rev
@@ -2026,7 +1957,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
     assert ok_saved["stable_id"].startswith("user.")
     assert ok_saved["stable_id"].endswith(".device.ok_grid_no_seed")
 
-    # Codex #6 positive round-trip: valid data_repeat time_series + monthly_daily saved & recloned
+    # Codex #6 positive round-trip: valid data_repeat time_series saved & recloned
     grid_yaml, grid_bundled = read_official_device_bundle("ies.device.grid_connection")
     grid_r3_zip = pack_device_zip(
         get_device("ies.device.grid_connection"),
@@ -2107,106 +2038,12 @@ def test_prototype_zip_revision_and_price_source_contracts(
         headers=hdrs,
     )
     assert reclone_ts.status_code == 200, reclone_ts.text
-    rev3 = reclone_ts.json()["revision"]
     p3_nodes = (
         client.get(f"/api/projects/{pid3}", headers=hdrs)
         .json()["draft"]["content"]["model"]["devices"]
     )
     reused_ts = next(d for d in p3_nodes if d["name"] == "grid_ts_reused")
     assert reused_ts["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
-
-    # monthly_daily save-to-library positive round-trip
-    daily_bytes = _price_csv(resolution="1h", price=0.48)
-    mds = client.post(f"/api/projects/{pid2}/datasets", json={"name": "daily_m"}, headers=hdrs).json()
-    mver = client.post(
-        f"/api/projects/{pid2}/datasets/{mds['dataset']['id']}/versions",
-        data={"resolution": "1h"},
-        files={"file": ("daily_m.price.csv", daily_bytes, "text/csv")},
-        headers=hdrs,
-    )
-    assert mver.status_code == 201, mver.text
-    mqr = mver.json()["dataset_version"]["quality_report"]
-    m_oid = mqr["price_object_id"]
-    upd_m = client.put(
-        f"/api/projects/{pid2}/draft",
-        json={
-            "expected_revision": rev2,
-            "commands": [
-                {
-                    "id": "add-gm",
-                    "unit": "model",
-                    "type": "model.upsert_device",
-                    "payload": make_draft_device(
-                        "grid_monthly",
-                        "ies.device.grid_connection",
-                        asset_origin="existing",
-                        params={"max_import_power_kw": 500, "max_export_power_kw": 0},
-                        economics={
-                            "energy_tariffs": {
-                                "electricity_import": {
-                                    "direction": "purchase",
-                                    "tax_category": "power_trade",
-                                    "aggregation": "integrate_positive",
-                                    "pricing": {
-                                        "kind": "monthly_daily",
-                                        "months": {
-                                            str(m): {
-                                                "ref": m_oid,
-                                                "series_meta": {
-                                                    "resolution": "1h",
-                                                    "point_count": mqr["row_count"],
-                                                    "unit": "CNY/kWh",
-                                                },
-                                            }
-                                            for m in range(1, 13)
-                                        },
-                                    },
-                                }
-                            }
-                        },
-                    ),
-                }
-            ],
-        },
-        headers=hdrs,
-    )
-    assert upd_m.status_code == 200, upd_m.text
-    saved_m = projects_app.save_device_to_library_case(
-        db,
-        admin,
-        pid2,
-        "grid_monthly",
-        slug="saved_grid_monthly",
-        category="boundary",
-        include_economics=True,
-        include_seed_data=True,
-    )
-    reclone_m = client.put(
-        f"/api/projects/{pid3}/draft",
-        json={
-            "expected_revision": rev3,
-            "commands": [
-                {
-                    "id": "reclone-m",
-                    "unit": "model",
-                    "type": "model.clone_prototype",
-                    "payload": {
-                        "artifact_id": saved_m["id"], "name": "grid_m_reused",
-                    },
-                }
-            ],
-        },
-        headers=hdrs,
-    )
-    assert reclone_m.status_code == 200, reclone_m.text
-    p3_nodes2 = (
-        client.get(f"/api/projects/{pid3}", headers=hdrs)
-        .json()["draft"]["content"]["model"]["devices"]
-    )
-    reused_m = next(d for d in p3_nodes2 if d["name"] == "grid_m_reused")
-    months_reused = reused_m["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["months"]
-    assert set(months_reused) == {str(m) for m in range(1, 13)}
-    assert all(months_reused[str(m)]["ref"] for m in range(1, 13))
 
 
 def test_package_rejects_legacy_and_invalid_inline_devices(

@@ -1929,14 +1929,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                     old_ref = pricing.get("ref")
                     if isinstance(old_ref, str) and old_ref:
                         pricing["ref"] = price_oid_map[old_ref]
-                elif pkind == "monthly_daily":
-                    months = pricing.get("months")
-                    if isinstance(months, dict):
-                        for month_entry in months.values():
-                            if isinstance(month_entry, dict):
-                                old_ref = month_entry.get("ref")
-                                if isinstance(old_ref, str) and old_ref:
-                                    month_entry["ref"] = price_oid_map[old_ref]
         return content
 
     def _ensure_profile(entry_bytes: bytes, label: str) -> configuration_domain.FinanceProfileRecord:

@@ -10,7 +10,7 @@ Under the `1.10.0` architecture, data generation (`data_generator`) executes in 
 
 ```text
 ValidatedAssemblyArtifact + CalculationConfig (12 fields)
-  ↓ Series Materialization (constant / data_repeat / data_full, including materialized data-generator versions & expanded monthly_daily tariffs)
+  ↓ Series Materialization (constant / data_repeat / data_full, including materialized data-generator versions)
   ├─ Staged Mode:  GeneratorProvider ──→ SolverRuntime ──→ backend Minimal Subprocess Restores Canonical Engineering Solution
   └─ Unified Mode: Algorithm Container ──────────────────→ Emits Canonical Engineering Solution Directly
                                                                   ↓

@@ -232,14 +232,7 @@ globalThis.fetch = async (url, init = {}) => {
             pricing: { kind: 'time_series', mode: 'data_repeat', ref: oidA },
           },
           electricity_export: {
-            pricing: {
-              kind: 'monthly_daily',
-              months: {
-                '1': { ref: oidA },
-                '2': { ref: oidA },
-                '3': { ref: oidB },
-              },
-            },
+            pricing: { kind: 'time_series', mode: 'data_full', ref: oidB },
           },
         },
       },
@@ -261,12 +254,12 @@ globalThis.fetch = async (url, init = {}) => {
       'load1.electricity_demand:elec_kw,load2.heat_demand:heat_kw',
   )
   check(
-    'collectDraftDatasetUsage: 价格序列一对多复用且 monthly_daily 同端口去重',
+    'collectDraftDatasetUsage: 价格序列一对多复用(time_series)',
     usage.byPriceOid[oidA]?.map((r) => `${r.device}.${r.target}`).join(',')
-      === 'grid1.electricity_import,grid1.electricity_export,grid2.electricity_import',
+      === 'grid1.electricity_import,grid2.electricity_import',
   )
   check(
-    'collectDraftDatasetUsage: monthly_daily 第二条价格序列独立记录',
+    'collectDraftDatasetUsage: 第二条价格序列独立记录(data_full)',
     usage.byPriceOid[oidB]?.map((r) => `${r.device}.${r.target}`).join(',') === 'grid1.electricity_export',
   )
 

@@ -297,8 +297,9 @@ function readZipEntries(buf) {
       !/JSON[- ]number\s+`construction_payments`/i.test(skillMd),
   )
   check(
-    'excel-cleaning-checklist.md 明确区分 price-series 禁止 # dataset_id 且涵盖 monthly_daily',
-    excelMd.includes('monthly_daily') &&
+    'excel-cleaning-checklist.md 明确区分 price-series 禁止 # dataset_id 且涵盖 ies.data_generator.monthly_tou',
+    excelMd.includes('ies.data_generator.monthly_tou') &&
+      !excelMd.includes('monthly_daily') &&
       excelMd.includes('price-series-csv') &&
       excelMd.includes('do **not** add `# dataset_id`'),
   )

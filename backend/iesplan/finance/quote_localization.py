@@ -82,14 +82,6 @@ def _iter_economics_units(economics: Mapping[str, Any] | None) -> list[str]:
                     u = pricing["series_meta"].get("unit")
                     if isinstance(u, str):
                         units.append(u)
-                elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
-                    for m_entry in pricing["months"].values():
-                        if isinstance(m_entry, Mapping) and isinstance(
-                            m_entry.get("series_meta"), Mapping
-                        ):
-                            u = m_entry["series_meta"].get("unit")
-                            if isinstance(u, str):
-                                units.append(u)
                 elif pkind == "monthly_tiered":
                     for tier in pricing.get("tiers") or ():
                         if isinstance(tier, Mapping) and isinstance(tier.get("price"), Mapping):
@@ -143,13 +135,6 @@ def collect_economics_price_paths(economics: Mapping[str, Any] | None) -> list[s
                 if p and p not in seen:
                     seen.add(p)
                     paths.append(p)
-            elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
-                for m_entry in pricing["months"].values():
-                    if isinstance(m_entry, Mapping) and isinstance(m_entry.get("path"), str):
-                        p = m_entry["path"].strip()
-                        if p and p not in seen:
-                            seen.add(p)
-                            paths.append(p)
     return paths
 
 

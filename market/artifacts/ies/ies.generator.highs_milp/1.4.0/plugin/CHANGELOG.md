@@ -3,6 +3,7 @@
 ## 1.4.0 (v2.0.0)
 
 - Support scheduled / MACRS depreciation (`finance.schedule_depreciation`) and pool-less sales tax categories.
+- Retired `monthly_daily` device tariff pricing (`finance.monthly_daily_prices`); use `ies.data_generator.monthly_tou` to generate full-horizon `ies.price-series` CSVs and bind them via `time_series`.
 - Updated default financial evaluator reference to `ies.evaluator.finance@1.3.0`.
 - Updated platform compatibility to `>=1.9.0,<3.0.0`.
 
