@@ -1197,7 +1197,7 @@ def test_adapt_result_and_algorithm_stage_layout_durable_persist_and_preserved_o
         assert loaded_algo.hourly_meta == expected_hourly_meta
         assert loaded_algo.hourly_ref is not None
         assert loaded_algo.solution_ref is not None
-    assert events == ["cleanup:eval-r1-0-ies.evaluator.finance-1.2.0", "cleanup:algorithm-r1"]
+    assert events == ["cleanup:eval-r1-0-ies.evaluator.finance-1.3.0", "cleanup:algorithm-r1"]
 
 
 def test_build_receipt_from_stage_does_not_fabricate_missing_execution_facts() -> None:
