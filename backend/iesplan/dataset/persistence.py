@@ -124,8 +124,6 @@ def create_dataset(
     description: str | None = None,
     default_license: str | None = None,
     generator_recipe: dict[str, Any] | None = None,
-    source_category: str | None = None,
-    default_provenance: dict[str, Any] | None = None,
 ) -> DatasetRecord:
     """创建数据集；同范围重名抛 DatasetConflictError。"""
     row = Dataset(
@@ -137,10 +135,6 @@ def create_dataset(
         generator_recipe=dict(generator_recipe) if generator_recipe is not None else None,
         created_by=created_by,
     )
-    if source_category is not None:
-        row.source_category = source_category
-    if default_provenance is not None:
-        row.default_provenance = dict(default_provenance)
     db.add(row)
     try:
         db.flush()

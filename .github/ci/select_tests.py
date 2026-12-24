@@ -117,7 +117,7 @@ ALIASES = {
     "tasks": "tasks", "task": "tasks", "worker": "worker",
     "storage": "storage", "core": "core", "bootstrap": "bootstrap",
     "main": "bootstrap", "deployment": "bootstrap", "deps": "api",
-    "health": "bootstrap", "wrapper_keys": "api", "validation": "assembly",
+    "health": "bootstrap", "validation": "assembly",
     "ecosystem": "ecosystem",
     "mcp": "mcp",
 }
@@ -126,7 +126,6 @@ ALIASES = {
 # Explicit page-to-E2E contract. Pages have CamelCase names that ALIASES cannot
 # classify reliably (EconomicBindingsPage, DataPage, etc.).
 PAGE_SPECS = {
-    "AdminAuditPage.tsx": ("admin-audit.spec.ts",),
     "AdminEcosystemPage.tsx": ("e5a-open-ecosystem.spec.ts",),
     "AdminUsersPage.tsx": ("admin-help-lang.spec.ts",),
     "ArtifactDetailPage.tsx": ("e5a-open-ecosystem.spec.ts", "device-prototypes-v190.spec.ts", "evaluator-bindings.spec.ts"),
@@ -152,7 +151,7 @@ PAGE_SPECS = {
     "ProjectPage.tsx": ("data-project-d3.spec.ts",),
     "ProjectsPage.tsx": ("data-project-d3.spec.ts",),
     "ResultsPage.tsx": ("result-planning-solution.spec.ts", "e5a-open-ecosystem.spec.ts"),
-    "SettingsPage.tsx": ("admin-help-lang.spec.ts", "mcp-settings.spec.ts"),
+    "SettingsPage.tsx": ("admin-help-lang.spec.ts", "mcp-settings.spec.ts", "admin-audit.spec.ts"),
     "TasksPage.tsx": ("task-selection.spec.ts", "task-draft-load.spec.ts", "queued-task-cancel.spec.ts"),
     "ValidationPage.tsx": ("evaluation-empty-gate.spec.ts",),
     "VersionsPage.tsx": ("project-versions.spec.ts",),

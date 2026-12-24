@@ -652,7 +652,6 @@ def create_app(
             response.status_code = status.HTTP_200_OK
             return {
                 "updated": True,
-                "duplicate": False,
                 "pr_number": pr_result.pr_number,
                 "pr_url": pr_result.pr_url,
                 "branch": pr_result.branch,
@@ -703,7 +702,6 @@ def create_app(
 
         return {
             "updated": False,
-            "duplicate": False,
             "pr_number": pr_result.pr_number,
             "pr_url": pr_result.pr_url,
             "branch": pr_result.branch,

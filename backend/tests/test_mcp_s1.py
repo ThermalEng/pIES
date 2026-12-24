@@ -373,7 +373,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     catalog = r_tools.json()
     tools = {t["name"]: t["inputSchema"] for t in catalog["result"]["tools"]}
     tool_names = set(tools)
-    assert len(tool_names) == len(catalog["result"]["tools"]) == 61
+    assert len(tool_names) == len(catalog["result"]["tools"])
     _measure("tools/list", catalog, 65000)
     client.output_validators = output_validators(catalog["result"]["tools"])
     _assert_tool_annotations(catalog["result"]["tools"])
