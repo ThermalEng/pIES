@@ -251,7 +251,7 @@ def _submit_tax_calc_task(client: TestClient, db: Session) -> int:
     pid = _prepare_tax_loop(client, db, user)
     cfg_body = {
         **dict(CALCULATION_CONFIG),
-        "evaluators": [{"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}}],
+        "evaluators": [{"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}}],
     }
     rev = _save_config_body(client, pid, user, cfg_body)
     status, body = submit_task(
@@ -429,12 +429,12 @@ class TestComputeChainEndToEnd:
         assert sealed["compute_result"]["math_status"] == "solved"
         assert sealed["compute_result"]["receipt_id"] == sealed["receipt"]["receipt_id"]
         assert sealed["receipt"]["status"] == "succeeded"
-        assert sealed["receipt"]["executable_ref"] == "ies.solver.highs@1.16.1"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.4.0")
+        assert sealed["receipt"]["executable_ref"] == "ies.solver.highs@1.16.2"
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == ("ies.generator.highs_milp@1.4.1")
         snapshot = worker_app.get_snapshot_record(db, task.calc_snapshot_id)
         assert snapshot is not None
         assert sealed["bundle_manifest"]["bundle"] == {
-            "generator": "ies.generator.highs_milp@1.4.0",
+            "generator": "ies.generator.highs_milp@1.4.1",
             "contract": "ies.solver-bundle.mps@1.0.0",
         }
         assert sealed["receipt"]["executor_ref"] == snapshot.executor
@@ -474,7 +474,7 @@ class TestComputeChainEndToEnd:
         assert sealed["outcome"] == "normal_completion"
         assert sealed["compute_result"]["math_status"] == "solved"
         assert sealed["receipt"]["bundle_id"] == f"snapshot-{snapshot.id}:attempt-{claim.attempt_id}"
-        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.4.0"
+        assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.4.1"
 
         fin = sealed["financial_evaluation"]
         assert (fin["schema"], fin["schema_version"]) == ("ies.financial-evaluation", "1.0.0")
@@ -541,7 +541,7 @@ class TestComputeChainEndToEnd:
         diagnostics = (
             db.execute(select(TaskDiagnostic).where(TaskDiagnostic.task_id == task_id)).scalars().all()
         )
-        assert any("ies.solver.highs@1.16.1" in (d.message or "") for d in diagnostics)
+        assert any("ies.solver.highs@1.16.2" in (d.message or "") for d in diagnostics)
 
     def test_cancelled_receipt_takes_cancel_path(
         self, client: TestClient, db: Session, engine: Engine, plane
@@ -808,7 +808,7 @@ def _controlled_plane(plane, mode: str, started: threading.Event, timeout: float
     )
 
     gen_reg = GeneratorRegistry({
-        "ies.generator.highs_milp@1.4.0": _ControlledGenerator(mode, started, timeout),
+        "ies.generator.highs_milp@1.4.1": _ControlledGenerator(mode, started, timeout),
     })
     probe_desc = StageContainerDescriptor(
         plugin_id="test.solver.probe",
@@ -1039,7 +1039,7 @@ def test_step_relation_real_task_freezes_ports_and_survives_later_draft(
     assert sources["sources"][source_id]["location"] == expected_location
     assert result["execution_status"] == "completed"
     assert sealed["receipt"]["status"] == "succeeded"
-    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.4.0"
+    assert sealed["bundle_manifest"]["bundle"]["generator"] == "ies.generator.highs_milp@1.4.1"
     # The restored series identifies the port referenced by the frozen constraint.
     series = eng_sol["series"]["bat1.electricity"]
     assert series["unit"] == "kW"
@@ -1085,7 +1085,7 @@ def test_standalone_planning_variables_flow_to_task_solution_and_finance(
         user,
         {
             **dict(CALCULATION_CONFIG),
-            "evaluators": [{"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}}],
+            "evaluators": [{"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}}],
         },
     )
     status, body = submit_task(

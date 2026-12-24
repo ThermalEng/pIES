@@ -134,9 +134,9 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 32
+    assert res["artifacts_checked"] == 35
     assert res["active_artifacts"] == 29
-    assert res["delisted_artifacts"] == 3
+    assert res["delisted_artifacts"] == 6
     assert res["docker_tests_run"] == 0
 
     seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
@@ -168,7 +168,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     shutil.copytree(seed_dev_dir / "data", acme_dir / "data")
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 33
+    assert check_market_pr(active_market)["artifacts_checked"] == 36
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -194,7 +194,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 33
+    assert check_market_pr(active_market)["artifacts_checked"] == 36
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -551,7 +551,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 4
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 7
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -588,7 +588,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 32
+    assert json.loads(chk.stdout)["artifacts_checked"] == 35
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -999,7 +999,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 32
+    assert summary["exported_count"] == 35
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1171,7 +1171,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 4
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 7
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1258,7 +1258,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     git("commit", "-am", "delist acme r1")
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 4
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 7
 
     git("checkout", "-b", "acme-new-r2", "main")
     acme_r2 = repo / "artifacts" / "acme" / "acme.device.pump" / "r2"
@@ -1666,3 +1666,49 @@ def test_regional_economics_validation_csv_isolation_and_market_summary() -> Non
     del missing_pb["regional_economics"]["US"]["price_basis"]
     with pytest.raises(MarketError):
         validate_device_model_mapping(missing_pb, bundled_files=bundled)
+
+
+def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
+    tmp_path: Path,
+) -> None:
+    """ADR-0024: delisted 归档仅验 meta 与源存在性，活跃产物严格拦截 advanced/tests[].input/sdk。"""
+    # 1. Real market contains delisted 1.4.0 & 1.16.1 (which retain frozen advanced.streaming_bundle)
+    #    and passes check_market_pr cleanly.
+    res = check_market_pr(MARKET_ROOT, docker_selftest=False)
+    assert res["ok"] is True
+    assert res["delisted_artifacts"] == 6
+
+    # 2. Active plugin with retired `advanced.streaming_bundle` is strictly rejected
+    bad_adv = _copy_market(tmp_path / "active_adv")
+    solver_yaml = bad_adv / "artifacts/ies/ies.solver.highs/1.16.2/plugin/plugin.yaml"
+    solver_yaml.write_text(
+        solver_yaml.read_text(encoding="utf-8") + "advanced:\n  streaming_bundle: true\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError, match="advanced"):
+        check_market_pr(bad_adv, docker_selftest=False)
+
+    # 3. Active plugin with retired single-file `tests[].input` is strictly rejected
+    bad_input = _copy_market(tmp_path / "active_tests_input")
+    solver_yaml2 = bad_input / "artifacts/ies/ies.solver.highs/1.16.2/plugin/plugin.yaml"
+    solver_yaml2.write_text(
+        solver_yaml2.read_text(encoding="utf-8").replace(
+            "in: tests/minimal_mps/in", "input: tests/minimal_mps/in"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError):
+        check_market_pr(bad_input, docker_selftest=False)
+
+    # 4. Active artifact with retired `compatibility.sdk` in meta.yaml is strictly rejected
+    bad_sdk = _copy_market(tmp_path / "active_compat_sdk")
+    solver_meta = bad_sdk / "artifacts/ies/ies.solver.highs/1.16.2/meta.yaml"
+    solver_meta.write_text(
+        solver_meta.read_text(encoding="utf-8").replace(
+            "  pies: '>=2.0.0,<3.0.0'\n",
+            "  pies: '>=2.0.0,<3.0.0'\n  sdk: '>=1.0.0'\n",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketError, match="sdk"):
+        check_market_pr(bad_sdk, docker_selftest=False)

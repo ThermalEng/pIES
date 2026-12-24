@@ -97,7 +97,7 @@ export function TaxDetailsTabView({
   const incomeLabelMap: Record<string, string> = {
     taxable_base: t('ies.result.fin_tax_base'),
     loss_used: t('ies.result.fin_tax_used'),
-    tax: t('ies.result.fin_tax_tax'),
+    assessed: t('ies.result.fin_tax_assessed'),
   }
   const costLabelMap: Record<string, string> = {
     net_basis: t('ies.result.fin_relation_net_basis'),

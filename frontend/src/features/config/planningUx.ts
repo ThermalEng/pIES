@@ -244,12 +244,10 @@ export function constraintBackendType(kind: ConstraintUiKind): string {
   switch (kind) {
     case 'capex_limit':
     case 'scale_sum':
-      return 'capacity_limit'
     case 'purchase_limit':
-      return 'annual_purchase_cost_limit'
     case 'scale_ratio':
     case 'custom_scalar':
-      return 'ratio'
+      return 'scalar_relation'
     case 'port_limit':
     case 'custom_step':
       return 'step_relation'
@@ -327,7 +325,7 @@ export function detectConstraintUi(
     const lhsTerms = parsePurePlusIdentifiers(lhs)
     if (lhsTerms) {
       if (
-        type === 'capacity_limit'
+        type === 'scalar_relation'
         && op === '<='
         && unit === currency
         && lhsTerms.every((t) => t.endsWith('__construction'))
@@ -335,7 +333,7 @@ export function detectConstraintUi(
         return { uiKind: 'capex_limit', op: '<=', amount: num, selectedTerms: lhsTerms }
       }
       if (
-        type === 'annual_purchase_cost_limit'
+        type === 'scalar_relation'
         && op === '<='
         && unit === currency
         && lhsTerms.every((t) => t.endsWith('__energy_purchase'))
@@ -343,7 +341,7 @@ export function detectConstraintUi(
         return { uiKind: 'purchase_limit', op: '<=', amount: num, selectedTerms: lhsTerms }
       }
       if (
-        type === 'capacity_limit'
+        type === 'scalar_relation'
         && (op === '<=' || op === '>=')
         && lhsTerms.every((t) => variableNames.has(t))
       ) {
@@ -361,7 +359,7 @@ export function detectConstraintUi(
   // 模式 A: 两台设备装机配比 (vA >= k * vB 或 vA >= k h * vB)
   const ratioMatch = /^([A-Za-z_][A-Za-z0-9_]*)\s*(<=|>=|==)\s*([0-9]+(?:\.[0-9]+)?)(\s+h)?\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)$/.exec(expr)
   if (
-    type === 'ratio'
+    type === 'scalar_relation'
     && ratioMatch
     && variableNames.has(ratioMatch[1])
     && variableNames.has(ratioMatch[5])

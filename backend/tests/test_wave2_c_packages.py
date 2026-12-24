@@ -492,7 +492,7 @@ def test_export_excel_preserves_occurrence_payments_assets_and_tax_outlets(
         ],
         "refunds": [],
         "income": [{"year": 3, "taxable_base": "20", "loss_used": "0",
-                    "loss_generated": "0", "loss_expired": "0", "assessed": "5.0000", "tax": "5"}],
+                    "loss_generated": "0", "loss_expired": "0", "assessed": "5.0000"}],
         "depreciation": [{"tax_category": "cap_equip", "base_from": "asset_a",
                           "year": 3, "amount": "20.0000"}],
         "loss_balances": [],

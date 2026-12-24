@@ -428,7 +428,7 @@ def _inputs(**overrides):
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
-        solver="ies.solver.highs@1.16.1",
+        solver="ies.solver.highs@1.16.2",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],
@@ -821,7 +821,7 @@ def _choice_inputs(objective: dict, *, cap_bounds: tuple[str, str] = ("0", "10")
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
-        solver="ies.solver.highs@1.16.1",
+        solver="ies.solver.highs@1.16.2",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],

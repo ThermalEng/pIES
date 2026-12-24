@@ -36,6 +36,17 @@ Outside `contracts/schemas/`, standalone public file and archive contracts are l
 - **Prohibited**: Removing or renaming frozen required fields, tightening previously valid value domains, altering existing physical unit dimensions or financial bases, or masking invalid input via silent legacy aliases, response unions, or fallback parsing.
 - **When `schema_version` Bumps**: Only an ADR-approved breaking contract overhaul bumps the affected `schema_version` to `"2.0.0"` alongside a product MAJOR release. Unknown or incompatible inputs always fail explicitly against the current schema and domain rules.
 
+### Approved `2.x` In-Place Cleanup Exception (`ADR-0024`)
+
+Following the `68e98d8a` precedent that retired `monthly_daily`, `ADR-0024` approves an early-`2.x` in-place cleanup across four legacy contract groups under the `"1.0.0"` baseline to eliminate long-lived dual-track shims:
+
+1. **Deprecated fields in 4 frozen schemas**: remove `tax_cash.income[].tax` from `ies.financial-evaluation` (use `.assessed` only); unify the 5 legacy scalar constraint labels (`load_balance`, `capacity_limit`, `co2_limit`, `annual_purchase_cost_limit`, `ratio`) into `scalar_relation` alongside `step_relation` and `amount_relation`; remove `advanced` (`streaming_bundle`, `binary`) and `tests[].input` (use `tests[].in` only) from `ies.algorithm-plugin`; remove `compatibility.sdk` from `ies.market-index`.
+2. **Retire `data_repeat` (B2)**: prohibit `data_repeat` across data generators, device models, CSV headers, and assembly contracts; release migrations convert active draft bindings to unbound `data_full`.
+3. **Merge `ies.price-series` & unify `pricing.ref` (B3)**: keep `constant` fixed prices and tiered tariffs intact; for `time_series` tariffs, merge `ies.price-series` into `ies.device-data`, unify `pricing.ref` to `dataset_version_id`, and automatically migrate in-DB active draft `price_object_id` CSVs into project dataset versions.
+4. **Remove legacy single-block `economics` from device prototypes (B9)**: require `regional_economics` in device prototype schemas and parsers, auto-wrap locally imported DB prototypes by currency in release migrations, and upgrade all 11 official devices to `r4`.
+
+**Migration Boundary (In-DB Scope)**: release migration scripts govern only active data already stored in PostgreSQL and object storage (drafts, planning configs, installed artifact metadata, and local prototypes). External legacy files (old `.zip` project packages, local CSVs, or `.device.yaml` files) are outside runtime compatibility; import them on a matching older release first, then upgrade.
+
 ## 3. Data Compatibility Tiers and Lifecycle Boundaries
 
 | Data Artifact | Public Release Upgrades (`2.0.0 → later public releases`) | Downgrade & Traceability Semantics |

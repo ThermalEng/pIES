@@ -1069,3 +1069,42 @@ def test_invalid_overrides_input_rejected_before_write(
             db_session, pid, bad, user_id=owner.id,
         )
     assert _counts() == before
+
+
+def test_restoring_pre_upgrade_version_keeps_planning_editable(client, db_session, engine):
+    import json
+
+    from iesplan.migrations.releases.next_release import (
+        _upgrade_migrate_legacy_planning_constraint_types,
+    )
+
+    headers, pid = _owner(client, db_session, 'review_old_plan')
+    _set_profile_and_planning(client, headers, pid)
+    doc = client.get(f'/api/projects/{pid}/planning-config', headers=headers).json()['planning_config']
+    doc['constraints'] = {'cap': {'type': 'scalar_relation', 'expression': '1 <= 2'}}
+    saved = client.put(f'/api/projects/{pid}/planning-config', headers=headers,
+                       json={'planning_config': doc})
+    assert saved.status_code == 200, saved.text
+    rev = saved.json()['revision']
+    frozen = client.post(f'/api/projects/{pid}/versions', headers=headers,
+                         json={'name': 'pre-upgrade', 'reason': 'milestone'})
+    assert frozen.status_code == 201, frozen.text
+    vid = frozen.json()['version']['id']
+    # Seed the exact persisted content valid before ADR-0024. The frozen version
+    # only pins a revision, so this reproduces a real upgrade without rewriting evidence.
+    doc['constraints']['cap']['type'] = 'capacity_limit'
+    db_session.execute(text('UPDATE planning_configs SET content=:c WHERE project_id=:p AND revision=:r'),
+                       {'c': json.dumps(doc), 'p': pid, 'r': rev})
+    db_session.commit()
+    with engine.begin() as conn:
+        changed, _ = _upgrade_migrate_legacy_planning_constraint_types(conn)
+    assert changed == 1
+    db_session.expire_all()
+    migrated = client.get(f'/api/projects/{pid}/planning-config', headers=headers)
+    assert migrated.status_code == 200, migrated.text
+    assert migrated.json()['planning_config']['constraints']['cap']['type'] == 'scalar_relation'
+    restored = client.post(f'/api/projects/{pid}/versions/{vid}/restore', headers=headers, json={})
+    assert restored.status_code == 200, restored.text
+    current = client.get(f'/api/projects/{pid}/planning-config', headers=headers)
+    assert current.status_code == 200, current.text
+    assert current.json()['planning_config']['constraints']['cap']['type'] == 'scalar_relation'

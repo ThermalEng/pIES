@@ -180,29 +180,6 @@
         }
       }
     },
-    "advanced": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "streaming_bundle": { "type": "boolean" },
-        "binary": {
-          "type": "object",
-          "required": ["executable"],
-          "additionalProperties": false,
-          "properties": {
-            "executable": { "type": "string", "minLength": 1 },
-            "arguments_template": {
-              "type": "array",
-              "items": { "type": "string" }
-            },
-            "env_allowlist": {
-              "type": "array",
-              "items": { "type": "string", "minLength": 1 }
-            }
-          }
-        }
-      }
-    },
     "iteration": {
       "type": "object",
       "required": ["enabled"],
@@ -217,28 +194,14 @@
     "tests": {
       "type": "array",
       "items": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": ["id", "input", "expected"],
-            "additionalProperties": false,
-            "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "input": { "$ref": "#/$defs/relative_path" },
-              "expected": { "$ref": "#/$defs/relative_path" }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["id", "in", "expected"],
-            "additionalProperties": false,
-            "properties": {
-              "id": { "type": "string", "minLength": 1 },
-              "in": { "$ref": "#/$defs/relative_path" },
-              "expected": { "$ref": "#/$defs/relative_path" }
-            }
-          }
-        ]
+        "type": "object",
+        "required": ["id", "in", "expected"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "in": { "$ref": "#/$defs/relative_path" },
+          "expected": { "$ref": "#/$defs/relative_path" }
+        }
       }
     },
     "extensions": {

@@ -127,7 +127,7 @@ const fin180 = {
     vat: [{ pool: 'vat_main', month: 1, output_tax: '0', deductible_input: '65', paid: '0', refund_claimed: '0', refund_arrived: '0', carry: '65', receivable: '0' }],
     vat_categories: [{ tax_category: 'op_elec', pool: 'vat_main', month: 1, output_tax: '0', deductible_input: '65' }],
     refunds: [],
-    income: [{ year: 1, taxable_base: '1000', loss_used: '0', loss_generated: '0', loss_expired: '0', assessed: '250', tax: '250' }],
+    income: [{ year: 1, taxable_base: '1000', loss_used: '0', loss_generated: '0', loss_expired: '0', assessed: '250' }],
     depreciation: [{ tax_category: 'cap_gen', base_from: 'construction:gen:equip', year: 1, amount: '1000' }],
     loss_balances: [{ vintage_id: 'v1', year: 1, last_usable_year: 6, amount: '0' }],
     derived: [{ surtax_id: 'urban_tax', axis: 'tax_month', period: 1, assessed: '10', payment_period: 1, paid: '10' }],
@@ -162,7 +162,8 @@ assert.equal(tiered.chargeSeries[0].values[0], 3400)
 
 const incChart = buildIncomeTaxChartData(fin180)
 assert.deepEqual(incChart.categories, ['y=1'])
-assert.equal(incChart.series.find((s) => s.key === 'tax').values[0], 250)
+assert.deepEqual(incChart.series.map((s) => s.key), ['taxable_base', 'loss_used', 'assessed'])
+assert.equal(incChart.series.find((s) => s.key === 'assessed').values[0], 250)
 
 const depChart = buildDepreciationChartData(fin180)
 assert.equal(depChart.series[0].label, 'cap_gen:construction:gen:equip')
@@ -218,5 +219,22 @@ const tieredDetailHtml = renderToStaticMarkup(
 )
 assert.ok(tieredDetailHtml.includes('grid.import_e (purchase)'))
 assert.ok(tieredDetailHtml.includes('3400 CNY'))
+
+const incomeDetailHtml = renderToStaticMarkup(
+  createElement(I18nProvider, null, createElement(ResultDetailView, {
+    detail: 'income',
+    parentTab: 'tax',
+    parentTabLabel: 'Tax',
+    fin: fin180,
+    hourly: null,
+    hourlyLoading: false,
+    hourlyJump: '',
+    onHourlyJumpChange: () => {},
+    onRetryHourly: () => {},
+    onBack: () => {},
+  })),
+)
+assert.ok(incomeDetailHtml.includes('250'))
+assert.ok(!incomeDetailHtml.includes('ies.result.fin_tax_tax'))
 
 console.log('1.8.0 results mappers and SSR views passed')

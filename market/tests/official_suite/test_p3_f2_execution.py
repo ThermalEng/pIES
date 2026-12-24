@@ -144,7 +144,7 @@ def test_f2_payments_asset_and_lagged_tax_match_one_primal_and_frozen_outputs(tm
     assert derived[12]["payment_period"] == 13
     assert float(derived[24]["paid"]) == pytest.approx(0.8)
     assert derived[24]["payment_period"] == 25
-    assert [float(row["tax"]) for row in facts["tax_cash"]["income"]] == pytest.approx([44.9, 44.8])
+    assert [float(row["assessed"]) for row in facts["tax_cash"]["income"]] == pytest.approx([44.9, 44.8])
     assert [float(value) for value in facts["annual_net_flows"]] == pytest.approx([-44, 165.1, 154.8])
     sealed = build_financial_evaluation(
         SimpleNamespace(

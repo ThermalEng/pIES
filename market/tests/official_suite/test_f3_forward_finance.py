@@ -220,7 +220,7 @@ def _assert_generator_evaluator_parity(
     for tax_key, num_keys in (
         ("vat", ("output_tax", "deductible_input", "paid", "carry", "receivable")),
         ("vat_categories", ("output_tax", "deductible_input")),
-        ("income", ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed", "tax")),
+        ("income", ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed")),
         ("depreciation", ("amount",)),
         ("derived", ("assessed", "paid")),
     ):
@@ -1788,7 +1788,6 @@ def test_known_capitalized_overhaul(tmp_path: Path) -> None:
             "loss_generated": "0",
             "loss_expired": "0",
             "assessed": "0",
-            "tax": "0",
         }
         for year in (1, 2)
     ]

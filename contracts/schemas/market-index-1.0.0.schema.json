@@ -160,11 +160,11 @@
     },
     "compatibility": {
       "type": "object",
+      "required": ["pies"],
       "minProperties": 1,
       "additionalProperties": false,
       "properties": {
-        "pies": { "type": "string", "minLength": 1 },
-        "sdk": { "type": "string", "minLength": 1 }
+        "pies": { "type": "string", "minLength": 1 }
       }
     },
     "relative_path": {

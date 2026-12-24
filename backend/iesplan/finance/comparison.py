@@ -384,7 +384,7 @@ def _select_fact(fin, selector, years, path):
             if measure not in {"taxable_base", "loss_used", "assessed", "paid"}:
                 raise ComparisonError(path, "measure incompatible with income_tax")
             return indexed(
-                rows, "year", "tax" if measure == "paid" else measure, "financial_year", complete=True
+                rows, "year", "assessed" if measure == "paid" else measure, "financial_year", complete=True
             )
         if src.kind == "surtax":
             rows = matched(tax["derived"], "surtax_id", src.id)

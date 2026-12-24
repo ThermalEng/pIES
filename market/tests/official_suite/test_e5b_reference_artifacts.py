@@ -204,7 +204,7 @@ def _v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
         "best_bound": float(facts["best_bound"]),
         "relative_gap": float(facts["relative_gap"]),
         "receipt": {
-            "solver": "ies.solver.highs@1.16.1",
+            "solver": "ies.solver.highs@1.16.2",
             "solve_domain": facts.get("solve_domain", "original"),
             "original_model_verified": facts.get("original_model_verified", "true") == "true",
         },
@@ -487,8 +487,8 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=True)
     cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
-        solver="ies.solver.highs@1.16.1",
+        generator="ies.generator.highs_milp@1.4.1",
+        solver="ies.solver.highs@1.16.2",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -551,8 +551,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
-        solver="ies.solver.highs@1.16.1",
+        generator="ies.generator.highs_milp@1.4.1",
+        solver="ies.solver.highs@1.16.2",
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -805,7 +805,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.4.0"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.4.1"},
                 program_version="1.9.0",
                 extension_versions={},
                 random_seed=7,

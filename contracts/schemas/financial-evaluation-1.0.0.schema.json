@@ -98,7 +98,13 @@
         "vat": { "type": "array" },
         "vat_categories": { "type": "array" },
         "refunds": { "type": "array" },
-        "income": { "type": "array" },
+        "income": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "not": { "required": ["tax"] }
+          }
+        },
         "depreciation": { "type": "array" },
         "loss_balances": { "type": "array" },
         "derived": { "type": "array" }

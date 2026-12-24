@@ -737,7 +737,7 @@ test.describe('E5a open ecosystem product integration', () => {
             },
           ],
           solvers: [
-            { ref: 'ies.solver.highs@1.16.1', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
+            { ref: 'ies.solver.highs@1.16.2', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
           ],
           algorithms: [],
           data_generators: [],
@@ -759,7 +759,7 @@ test.describe('E5a open ecosystem product integration', () => {
     })
     await page.goto(`/projects/${project.id}/config`)
     await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
-    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
+    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.2')
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()
     await page.locator('#calc-view-yaml').click()

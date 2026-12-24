@@ -499,7 +499,7 @@ _FIN_TAX_LIST_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str
     "income": (
         (),
         ("year",),
-        ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed", "tax"),
+        ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed"),
     ),
     "loss_balances": (("vintage_id",), ("year", "last_usable_year"), ("amount",)),
     "derived": (("surtax_id", "axis"), ("period", "payment_period"), ("assessed", "paid")),
@@ -873,6 +873,8 @@ def validate_financial_evaluation_doc(data: Any) -> dict[str, Any]:
             if key == "depreciation":
                 _validate_fin_depreciation(t_map, t_label, fail)
             else:
+                if key == "income" and "tax" in t_map:
+                    fail(f"{t_label}.tax 已退役，请仅使用 assessed")
                 _validate_fin_spec_row(t_map, _FIN_TAX_LIST_SPECS[key], t_label, fail)
 
     evaluation = _require_mapping(data.get("evaluation"), "financial_evaluation.evaluation", fail)

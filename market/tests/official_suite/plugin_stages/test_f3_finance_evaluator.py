@@ -205,9 +205,9 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     check_compatibility(manifest)
 
     assert manifest.plugin_id == "ies.evaluator.finance"
-    assert manifest.version == "1.3.0"
+    assert manifest.version == "1.3.1"
     assert manifest.kind == "evaluator"
-    assert manifest.compatibility["pies"] == ">=1.9.0,<3.0.0"
+    assert manifest.compatibility["pies"] == ">=2.0.0,<3.0.0"
     assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
     assert list(manifest.produces) == ["ies.financial-evaluation@1.0.0"]
     assert manifest.parameters_schema["additionalProperties"] is False
@@ -276,10 +276,10 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
 
     target_cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
-        solver="ies.solver.highs@1.16.1",
+        generator="ies.generator.highs_milp@1.4.1",
+        solver="ies.solver.highs@1.16.2",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -328,8 +328,8 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         assembly_id="campus_demo",
         calculation_config_id="f3-cfg-1",
         attempt_id="f3-att-1",
-        generator_ref="ies.generator.highs_milp@1.4.0",
-        solver_ref="ies.solver.highs@1.16.1",
+        generator_ref="ies.generator.highs_milp@1.4.1",
+        solver_ref="ies.solver.highs@1.16.2",
         executor_ref=EXECUTOR_REF,
         executable_ref=SOLVER_REF,
         result_adapter_ref=None,

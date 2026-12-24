@@ -61,7 +61,9 @@ def test_contract_roundtrip_and_deep_immutability():
     with pytest.raises(PlanningConfigError):
         Constraint.from_dict({"type": "step_relation", "expression": "x[t] <= y[t]"})
     with pytest.raises(PlanningConfigError):
-        Constraint.from_dict({"type": "ratio", "expression": "1 <= 2", "references": {}})
+        Constraint.from_dict({"type": "scalar_relation", "expression": "1 <= 2", "references": {}})
+    with pytest.raises(PlanningConfigError):
+        Constraint.from_dict({"type": "ratio", "expression": "1 <= 2"})
 
 
 def test_valid_assembly_canonical_roundtrip(doc):

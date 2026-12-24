@@ -1000,18 +1000,12 @@ def validate_plugin_package(
         if cid in seen_ids:
             raise MarketError(f"Duplicate test case id: {cid!r}")
         seen_ids.add(cid)
-        if "in" in case:
-            norm_in = check_relative_path(str(case["in"]).rstrip("/"), "tests.in")
-            norm_exp = check_relative_path(str(case["expected"]).rstrip("/"), "tests.expected")
-            if norm_in not in dirs and not any(f.startswith(f"{norm_in}/") for f in files):
-                raise MarketError(f"Test case {cid!r} input directory missing: {norm_in}")
-            if not any(f.startswith(f"{norm_exp}/") for f in files):
-                raise MarketError(f"Test case {cid!r} expected directory empty or missing: {norm_exp}")
-        else:
-            norm_in = check_relative_path(str(case["input"]), "tests.input")
-            norm_exp = check_relative_path(str(case["expected"]), "tests.expected")
-            if norm_in not in files or norm_exp not in files:
-                raise MarketError(f"Test case {cid!r} single-file fixture missing")
+        norm_in = check_relative_path(str(case["in"]).rstrip("/"), "tests.in")
+        norm_exp = check_relative_path(str(case["expected"]).rstrip("/"), "tests.expected")
+        if norm_in not in dirs and not any(f.startswith(f"{norm_in}/") for f in files):
+            raise MarketError(f"Test case {cid!r} input directory missing: {norm_in}")
+        if not any(f.startswith(f"{norm_exp}/") for f in files):
+            raise MarketError(f"Test case {cid!r} expected directory empty or missing: {norm_exp}")
 
     resources = manifest["resources"]
     for key in ("cpu", "memory_mb", "timeout_seconds", "process_limit"):

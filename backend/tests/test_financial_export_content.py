@@ -92,7 +92,6 @@ def _tax_seal() -> dict:
                     "loss_generated": "0.0",
                     "loss_expired": "0.0",
                     "assessed": "375.0",
-                    "tax": "375.0",
                 }
             ],
             "depreciation": [
@@ -157,9 +156,9 @@ def test_tax_rows_consume_sealed_facts_without_recompute():
     assert len(post) == 1 and "(期后应收，非期内现金)" in post[0]
     within = [label for label, _ in rows if "确认m=3→到账m=5" in label]
     assert len(within) == 1 and "期后应收" not in within[0]
-    # 行数精确：显式净现金 1 + CF 2 + VAT 60 + 退款 2 + 所得税 6 + 折旧 1 + 余额 1。
+    # 行数精确：显式净现金 1 + CF 2 + 口径 1 + VAT 60 + 退款 2 + 所得税 5 + 折旧 1 + 余额 1。
     assert rows[0][0].startswith("显式净现金 recovery t=1 inflow")
-    assert len(rows) == 1 + 2 + 1 + 60 + 2 + 6 + 1 + 1  # comparison mode is a sealed fact
+    assert len(rows) == 1 + 2 + 1 + 60 + 2 + 5 + 1 + 1  # comparison mode is a sealed fact
 
 
 def test_current_tax_rows_keep_receivable_and_assessed_distinct():
@@ -177,6 +176,7 @@ def test_current_tax_rows_keep_receivable_and_assessed_distinct():
     assert [(label, value) for label, value in rows if label.endswith(" / assessed")] == [
         ("所得税 y=1 / Income y=1 应计税额 / assessed", "375.0 CNY"),
     ]
+    assert not any(label.endswith(" / tax") for label, _ in rows)
 
 
 def test_tax_rows_absent_for_missing_required_fields():

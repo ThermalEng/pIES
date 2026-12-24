@@ -83,7 +83,7 @@ test('planning editor: new revision, readback, last-write-wins', async ({ browse
   expect(body.planning_config.variables.var_1).toEqual({
     device_ref: 'hp1', parameter: 'rated_heat_kw', lower_bound: '50', upper_bound: '1000', unit: 'kW',
   })
-  expect(body.planning_config.constraints.custom_scalar_1).toEqual({ type: 'ratio', expression: '1 <= 2', enabled: true })
+  expect(body.planning_config.constraints.custom_scalar_1).toEqual({ type: 'scalar_relation', expression: '1 <= 2', enabled: true })
 
   await page.reload()
   await expect(page.getByRole('button', { name: /NPV/ })).toHaveAttribute('aria-pressed', 'true')
@@ -95,18 +95,18 @@ test('planning editor: new revision, readback, last-write-wins', async ({ browse
   await second.getByRole('button', { name: /自定义目标表达式|Custom Objective/ }).click()
   await expect(second.locator('#planning-expression')).toHaveValue('system.after_tax_npv')
   // The general editor no longer asks for IDs or a backend type. Existing
-  // co2_limit rows and user-supplied variable IDs remain editable via YAML.
+  // user-supplied constraint & variable IDs remain editable via YAML.
   await second.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   const document = second.locator('#planning-yaml')
   await document.fill((await document.inputValue())
-    .replace('var_1:', 'capacity:').replace('custom_scalar_1:', 'max_carbon:').replace('type: ratio', 'type: co2_limit'))
+    .replace('var_1:', 'capacity:').replace('custom_scalar_1:', 'max_carbon:'))
   await second.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await second.locator('input[id^="planning-var-upper-"]').fill('900')
   await second.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(second.getByText(/revision v2/).first()).toBeVisible()
   const { planning_config: legacy } = await (await second.request.get(planningPath)).json()
   expect(legacy.variables.capacity).toEqual({ ...body.planning_config.variables.var_1, upper_bound: '900' })
-  expect(legacy.constraints.max_carbon).toEqual({ type: 'co2_limit', expression: '1 <= 2', enabled: true })
+  expect(legacy.constraints.max_carbon).toEqual({ type: 'scalar_relation', expression: '1 <= 2', enabled: true })
   await second.close()
 
   await page.locator('input[id^="planning-var-lower-"]').fill('60')
@@ -155,7 +155,7 @@ constraints:
     expression: heat[t] <= 1 MW
     enabled: true
   legacy_cap:
-    type: capacity_limit
+    type: scalar_relation
     expression: hp_cap <= 2 MW
     enabled: true
 `)
@@ -253,10 +253,10 @@ test('预设目标与常用约束保存实际设备分量，装机配比补齐�
   const { planning_config: saved } = await requestJson(request, 'GET', `/api/projects/${pid}/planning-config`, undefined, token)
   expect(saved.objective).toEqual({ sense: 'minimize', expression: 'hp1__construction' })
   expect(saved.constraints).toMatchObject({
-    capex_limit_1: { type: 'capacity_limit', expression: 'hp1__construction <= 1200000 CNY' },
-    purchase_limit_1: { type: 'annual_purchase_cost_limit', expression: 'grid1__electricity_import__energy_purchase <= 350000 CNY' },
-    scale_sum_1: { type: 'capacity_limit', expression: 'hp_cap + var_2 <= 500 kW' },
-    scale_ratio_1: { type: 'ratio', expression: 'var_1 >= 3 h * var_2' },
+    capex_limit_1: { type: 'scalar_relation', expression: 'hp1__construction <= 1200000 CNY' },
+    purchase_limit_1: { type: 'scalar_relation', expression: 'grid1__electricity_import__energy_purchase <= 350000 CNY' },
+    scale_sum_1: { type: 'scalar_relation', expression: 'hp_cap + var_2 <= 500 kW' },
+    scale_ratio_1: { type: 'scalar_relation', expression: 'var_1 >= 3 h * var_2' },
     port_limit_1: { type: 'step_relation', expression: 'p1[t] <= 450 kW', references: { p1: { instance: 'hp1', interface: 'heat_out' } } },
   })
   await page.reload()
@@ -277,7 +277,7 @@ variables:
   hp_cap: {device_ref: hp1, parameter: rated_heat_kw, unit: kW}
 constraints:
   legacy_a:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 2
   legacy_b:
     type: step_relation

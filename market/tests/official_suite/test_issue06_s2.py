@@ -198,8 +198,8 @@ def _maintenance_inputs(
             "unit": "kW",
         }
         constraints = {
-            "min_total": {"type": "capacity_limit", "expression": "cap_a + cap_b >= 10 kW"},
-            "max_total": {"type": "capacity_limit", "expression": "cap_a + cap_b <= 10 kW"},
+            "min_total": {"type": "scalar_relation", "expression": "cap_a + cap_b >= 10 kW"},
+            "max_total": {"type": "scalar_relation", "expression": "cap_a + cap_b <= 10 kW"},
         }
     maint_by_dev: dict[str, list[dict]] = {}
     if isinstance(expenses, dict):
@@ -451,10 +451,10 @@ def test_vat_income_losses_and_same_payment_identity_on_tiny_solve(tmp_path) -> 
     income = {row["year"]: row for row in facts["tax_cash"]["income"]}
     assert _amount(income[1]["taxable_base"], **solved) == pytest.approx(-float(deduction))
     assert _amount(income[1]["loss_generated"], **solved) == pytest.approx(float(deduction))
-    assert _amount(income[1]["tax"], **solved) == pytest.approx(0)
+    assert _amount(income[1]["assessed"], **solved) == pytest.approx(0)
     assert _amount(income[2]["taxable_base"], **solved) == pytest.approx(0)
     assert _amount(income[2]["loss_used"], **solved) == pytest.approx(0)
-    assert _amount(income[2]["tax"], **solved) == pytest.approx(0)
+    assert _amount(income[2]["assessed"], **solved) == pytest.approx(0)
     assert _amount(facts["annual_net_flows"][0], **solved) == pytest.approx(-22000)
     assert sum(_amount(row, **solved) for row in facts["annual_net_flows"]) == pytest.approx(
         -22000 - float(paid1 + paid2)
@@ -553,7 +553,7 @@ def test_s3_scoped_fixed_residual_is_invariant_to_binding_order(tmp_path) -> Non
             (
                 dep_y1,
                 _amount(facts["annual_net_flows"][0], **solved),
-                _amount(facts["tax_cash"]["income"][0]["tax"], **solved),
+                _amount(facts["tax_cash"]["income"][0]["assessed"], **solved),
             )
         )
     assert outcomes[0] == pytest.approx(outcomes[1])

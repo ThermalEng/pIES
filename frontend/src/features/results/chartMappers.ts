@@ -448,7 +448,7 @@ export function buildIncomeTaxChartData(
     series: [
       { key: 'taxable_base', label: 'taxable_base', color: 'var(--ies-viz-1)', ...toSeriesData(rows.map((r) => r.taxable_base)) },
       { key: 'loss_used', label: 'loss_used', color: 'var(--ies-viz-3)', ...toSeriesData(rows.map((r) => r.loss_used)) },
-      { key: 'tax', label: 'tax', color: 'var(--ies-viz-6)', ...toSeriesData(rows.map((r) => r.tax)) },
+      { key: 'assessed', label: 'assessed', color: 'var(--ies-viz-6)', ...toSeriesData(rows.map((r) => r.assessed)) },
     ],
   }
 }

@@ -1094,7 +1094,6 @@ export interface FinancialTaxCashIncomeRow {
   loss_generated: string
   loss_expired: string
   assessed: string
-  tax: string
 }
 
 export interface FinancialTaxCashDepreciation {

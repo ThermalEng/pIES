@@ -70,7 +70,7 @@ interface SealedEvaluation {
     vat: Array<{ pool: string; month: number; paid: string; refund_claimed: string; refund_arrived: string; carry: string; receivable: string }>
     vat_categories?: Array<{ tax_category: string; pool: string; month: number; output_tax: string; deductible_input: string }>
     refunds: Array<{ pool: string; period: number; arrival_period: number; amount: string }>
-    income: Array<{ rule?: string; year: number; taxable_base: string; loss_used: string; loss_generated: string; loss_expired: string; assessed: string; tax: string }>
+    income: Array<{ rule?: string; year: number; taxable_base: string; loss_used: string; loss_generated: string; loss_expired: string; assessed: string }>
     depreciation: Array<{ tax_category?: string; rule?: string; base_from: string | Record<string, any>; year: number; amount: string }>
     loss_balances: Array<{ rule?: string; vintage_id: string; year: number; last_usable_year: number; amount: string }>
   }
@@ -391,7 +391,6 @@ function expectedExcelFinancialPairs(fin: SealedEvaluation): Array<[string, stri
     rows.push([`${head} 新生亏损 / generated`, `${item.loss_generated} ${ccy}`])
     rows.push([`${head} 到期核销 / expired`, `${item.loss_expired} ${ccy}`])
     rows.push([`${head} 应计税额 / assessed`, `${item.assessed} ${ccy}`])
-    rows.push([`${head} 税额 / tax`, `${item.tax} ${ccy}`])
   }
   if (fin.tax_cash.income.length === 0) rows.push(['所得税 / Income tax', '无适用规则 / No applicable rules'])
   for (const item of fin.tax_cash.depreciation) {
@@ -493,7 +492,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     })))
     expect(taxCard.incomeRows).toEqual(fin.tax_cash.income.map((r) => ({
       label: `y=${r.year}`,
-      cols: [r.taxable_base, r.loss_used, r.loss_generated, r.loss_expired, r.assessed, r.tax],
+      cols: [r.taxable_base, r.loss_used, r.loss_generated, r.loss_expired, r.assessed],
     })))
     expect(taxCard.refundRows.map((row) => row.value)).toEqual(
       fin.tax_cash.refunds.map((row) => `${row.amount} ${fin.currency}`),

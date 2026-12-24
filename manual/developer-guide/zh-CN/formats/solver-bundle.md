@@ -106,7 +106,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 | `tax_cash.vat` | `[{pool, month, output_tax, deductible_input, paid, refund_claimed, refund_arrived, carry, receivable}]`（按池及月 `1..12E` 记录） |
 | `tax_cash.vat_categories` | `[{tax_category, pool, month, output_tax, deductible_input}]`（按财税科目记录确认额，不拆摊池实缴） |
 | `tax_cash.refunds` | `[{pool, period, arrival_period, amount}]` |
-| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]`（每年 `1..E` 一行；`income_tax.enabled: false` 时各年 `tax` 等金额固定为 `"0"`） |
+| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed}]`（每年 `1..E` 一行；`income_tax.enabled: false` 时各年 `assessed` 等金额固定为 `"0"`） |
 | `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`；`base_from` 使用稳定资产标识（设备建设项为 `construction:<instance_id>:<item_id>`，第 `j` 个运营年发生的资本化大修项为 `maintenance:<instance_id>:<item_id>:op_year_<j>`，全局组合资产为其 `<asset_id>`），账面折旧独立于 `income_tax.enabled` 开关 |
 | `tax_cash.loss_balances` | `[{vintage_id, year, last_usable_year, amount}]` |
 | `annual_net_flows` | 按 `t=0..evaluation_years` 排列的完整税后现金流 |
