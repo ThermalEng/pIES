@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import sys
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,6 +13,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+import yaml
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
@@ -797,3 +801,91 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
         assert "FutureMigrationError" in err or "future" in err.lower()
 
     assert V2_0_0_LEGACY_SENTINEL in RETIRED_MIGRATION_VERSIONS
+
+
+def test_release_workflow_migration_guard(tmp_path: Path) -> None:
+    """Verify release-images.yml prepare/build/smoke_test migration & MIN_UPGRADE_FROM guards."""
+    repo_root = Path(__file__).resolve().parents[2]
+    wf_path = repo_root / ".github/workflows/release-images.yml"
+    wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+
+    prepare = wf["jobs"]["prepare"]
+    assert prepare["outputs"]["min_upgrade_from"] == "${{ steps.meta.outputs.min_upgrade_from }}"
+    meta_run = next(s["run"] for s in prepare["steps"] if s.get("id") == "meta")
+    assert 'echo "min_upgrade_from=${min_upgrade_from}"' in meta_run
+    match = re.search(r"python3 - <<'PY'\n(.*?)\nPY\n", meta_run, flags=re.DOTALL)
+    assert match is not None
+    guard_py = match.group(1)
+
+    assert wf["jobs"]["build"]["needs"] == "prepare"
+    assert "prepare" in wf["jobs"]["smoke_test"]["needs"]
+    build_push = next(s for s in wf["jobs"]["build"]["steps"] if s.get("id") == "push")
+    assert "PIES_MIN_UPGRADE_FROM=${{ needs.prepare.outputs.min_upgrade_from }}" in (
+        build_push["with"]["build-args"]
+    )
+
+    smoke_run = next(s["run"] for s in wf["jobs"]["smoke_test"]["steps"] if "run" in s)
+    assert 'mig["pending_versions"] == []' in smoke_run
+    assert '"next" not in mig["applied_versions"]' in smoke_run
+    assert (
+        'expected_labels="${PIES_EXPECTED_VERSION}|${PIES_RELEASE_TAG}|1|'
+        '${{ needs.prepare.outputs.min_upgrade_from }}"'
+    ) in smoke_run
+
+    def _run_guard(cwd: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", "-S", "-c", guard_py],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    # Historical tag (before migrations/ existed) falls back to 2.0.0.
+    hist_dir = tmp_path / "hist"
+    hist_dir.mkdir()
+    hist_res = _run_guard(hist_dir)
+    assert hist_res.returncode == 0, hist_res.stderr
+    assert hist_res.stdout.strip() == "2.0.0"
+
+    # Empty multiline AnnAssign STEPS + real registry.py resolves MIN_UPGRADE_FROM.
+    mig_dir = tmp_path / "ok/backend/iesplan/migrations/releases"
+    mig_dir.mkdir(parents=True)
+    (mig_dir / "next_release.py").write_text(
+        "STEPS: tuple[object, ...] = (\n)\n", encoding="utf-8"
+    )
+    reg_src = (repo_root / "backend/iesplan/migrations/registry.py").read_text(encoding="utf-8")
+    (mig_dir.parent / "registry.py").write_text(reg_src, encoding="utf-8")
+    ok_res = _run_guard(tmp_path / "ok")
+    assert ok_res.returncode == 0, ok_res.stderr
+    assert ok_res.stdout.strip() == MIN_UPGRADE_FROM
+
+    # Plain list STEPS=[] and aliased MIN_UPGRADE_FROM resolution.
+    (mig_dir / "next_release.py").write_text("STEPS = []\n", encoding="utf-8")
+    (mig_dir.parent / "registry.py").write_text(
+        'BASE = "2.1.0"\nMIN_UPGRADE_FROM: str = BASE\n', encoding="utf-8"
+    )
+    alias_res = _run_guard(tmp_path / "ok")
+    assert alias_res.returncode == 0, alias_res.stderr
+    assert alias_res.stdout.strip() == "2.1.0"
+
+    # Rolling or missing STEPS must block independently of the current release stage.
+    for steps_src in (
+        'STEPS = ("step",)\n',
+        'STEPS: tuple[object, ...] = ("step",)\n',
+        'STEPS = ["step"]\n',
+        "STEPS: tuple[object, ...]\n",
+        "",
+    ):
+        (mig_dir / "next_release.py").write_text(steps_src, encoding="utf-8")
+        blocked_res = _run_guard(tmp_path / "ok")
+        assert blocked_res.returncode == 1, steps_src
+        assert "unconsolidated STEPS" in blocked_res.stderr
+
+    # An existing registry must declare a valid minimum; only an absent file falls back.
+    (mig_dir / "next_release.py").write_text("STEPS = ()\n", encoding="utf-8")
+    for reg_src in ('MIN_UPGRADE_FROM = "next"\n', ""):
+        (mig_dir.parent / "registry.py").write_text(reg_src, encoding="utf-8")
+        invalid_res = _run_guard(tmp_path / "ok")
+        assert invalid_res.returncode == 1
+        assert "Invalid or missing MIN_UPGRADE_FROM" in invalid_res.stderr

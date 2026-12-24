@@ -37,6 +37,7 @@ jobs:
       promote_latest: ${{ steps.meta.outputs.promote_latest }}
       ghcr_prefix: ${{ steps.meta.outputs.ghcr_prefix }}
       sync_mirrors: ${{ steps.meta.outputs.sync_mirrors }}
+      min_upgrade_from: ${{ steps.meta.outputs.min_upgrade_from }}
     steps:
       - name: Resolve target Git ref
         id: ref
@@ -86,6 +87,54 @@ jobs:
           fi
           ghcr_prefix="${GHCR_REGISTRY}/${GHCR_NAMESPACE}"
           ghcr_prefix="${ghcr_prefix,,}"
+          min_upgrade_from="$(python3 - <<'PY'
+          import ast, os, re, sys
+
+          next_path = "backend/iesplan/migrations/releases/next_release.py"
+          if os.path.isfile(next_path):
+              tree = ast.parse(open(next_path, encoding="utf-8").read(), filename=next_path)
+              steps_node = None
+              for stmt in tree.body:
+                  if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "STEPS":
+                      steps_node = stmt.value
+                  elif isinstance(stmt, ast.Assign):
+                      for tgt in stmt.targets:
+                          if isinstance(tgt, ast.Name) and tgt.id == "STEPS":
+                              steps_node = stmt.value
+              if not isinstance(steps_node, (ast.Tuple, ast.List)) or len(steps_node.elts) > 0:
+                  print(
+                      "::error::backend/iesplan/migrations/releases/next_release.py still contains unconsolidated STEPS; "
+                      "freeze into releases/vX_Y_Z.py, register in registry.FROZEN_RELEASE_MIGRATIONS, "
+                      "reset STEPS = (), and verify with `python -m iesplan.migrations --verify-release-ready` before tagging.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+
+          reg_path = "backend/iesplan/migrations/registry.py"
+          if not os.path.isfile(reg_path):
+              min_upgrade_from = "2.0.0"
+          else:
+              tree = ast.parse(open(reg_path, encoding="utf-8").read(), filename=reg_path)
+              consts = {}
+              for stmt in tree.body:
+                  target = None
+                  val = None
+                  if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                      target, val = stmt.target.id, stmt.value
+                  elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                      target, val = stmt.targets[0].id, stmt.value
+                  if target and isinstance(val, ast.Constant) and isinstance(val.value, str):
+                      consts[target] = val.value
+                  elif target and isinstance(val, ast.Name) and val.id in consts:
+                      consts[target] = consts[val.id]
+              min_upgrade_from = consts.get("MIN_UPGRADE_FROM", "")
+              if not re.fullmatch(r"\d+\.\d+\.\d+", min_upgrade_from):
+                  print(f"::error::Invalid or missing MIN_UPGRADE_FROM in {reg_path}: {min_upgrade_from!r}", file=sys.stderr)
+                  sys.exit(1)
+
+          print(min_upgrade_from)
+          PY
+          )"
 
           {
             echo "release_tag=${RELEASE_TAG}"
@@ -95,6 +144,7 @@ jobs:
             echo "promote_latest=${promote_latest}"
             echo "ghcr_prefix=${ghcr_prefix}"
             echo "sync_mirrors=${INPUT_SYNC:-true}"
+            echo "min_upgrade_from=${min_upgrade_from}"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -172,7 +222,7 @@ jobs:
             PIES_RELEASE_TAG=${{ needs.prepare.outputs.release_tag }}
             PIES_BUILD_CREATED=${{ needs.prepare.outputs.created }}
             PIES_COMPOSE_SCHEMA=1
-            PIES_MIN_UPGRADE_FROM=2.0.0
+            PIES_MIN_UPGRADE_FROM=${{ needs.prepare.outputs.min_upgrade_from }}
           outputs: type=image,name=${{ needs.prepare.outputs.ghcr_prefix }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Record digest artifact
@@ -295,12 +345,14 @@ jobs:
           suite = health["official_suite"]
           assert suite["in_sync"] and suite["synced_pies_version"] == os.environ["PIES_EXPECTED_VERSION"], health
           assert suite["disabled_official_ids"] == [] and suite["incompatible_artifacts"] == [], suite
-          print("admin health official_suite ok:", suite["synced_pies_version"])
+          mig = health["migrations"]
+          assert mig["pending_versions"] == [] and "next" not in mig["applied_versions"], health
+          print("admin health official_suite ok:", suite["synced_pies_version"], "latest_migration:", mig["latest_version"])
           PY
 
           actual_labels="$(docker inspect "${PIES_IMAGE_PREFIX}/pies-backend:${PIES_VERSION}" \
             --format '{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "fun.maopao.pies.release-tag"}}|{{index .Config.Labels "fun.maopao.pies.compose-schema"}}|{{index .Config.Labels "fun.maopao.pies.min-upgrade-from"}}')"
-          expected_labels="${PIES_EXPECTED_VERSION}|${PIES_RELEASE_TAG}|1|2.0.0"
+          expected_labels="${PIES_EXPECTED_VERSION}|${PIES_RELEASE_TAG}|1|${{ needs.prepare.outputs.min_upgrade_from }}"
           echo "backend labels: $actual_labels"
           [ "$actual_labels" = "$expected_labels" ] || { echo "::error::Expected labels '$expected_labels', got '$actual_labels'"; exit 1; }
 
