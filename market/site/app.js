@@ -295,7 +295,6 @@
     if (!compat || typeof compat !== 'object') return '—';
     const parts = [];
     if (typeof compat.pies === 'string' && compat.pies) parts.push(`pIES ${compat.pies}`);
-    if (typeof compat.sdk === 'string' && compat.sdk) parts.push(`SDK ${compat.sdk}`);
     return parts.length > 0 ? parts.join(' · ') : '—';
   }
 
@@ -458,6 +457,20 @@
     ];
   }
 
+  function collectRegionalEconBlocks(ds) {
+    if (!ds || typeof ds !== 'object') return [];
+    if (ds.regional_economics_summary && typeof ds.regional_economics_summary === 'object') {
+      const entries = Object.entries(ds.regional_economics_summary)
+        .filter(([, block]) => block && typeof block === 'object')
+        .map(([region, summary]) => ({ region, summary }));
+      if (entries.length > 0) return entries;
+    }
+    if (ds.economics_summary && typeof ds.economics_summary === 'object') {
+      return [{ region: ds.economics_summary.quote_region || null, summary: ds.economics_summary }];
+    }
+    return [];
+  }
+
   function formatEconSummaryLines(econSummary) {
     if (!econSummary || typeof econSummary !== 'object') return [];
     const parts = [];
@@ -552,11 +565,21 @@
       }
       const tagRow = el('div', { className: 'market-tags' });
       if (ds.has_economics) {
-        const econParts = formatEconSummaryLines(ds.economics_summary);
+        if (Array.isArray(ds.supported_regions) && ds.supported_regions.length > 0) {
+          for (const rCode of ds.supported_regions) {
+            tagRow.appendChild(
+              el('span', { className: 'market-badge market-badge--neutral', textContent: String(rCode) }),
+            );
+          }
+        }
+        const blocks = collectRegionalEconBlocks(ds);
+        const primary = blocks[0] ?? null;
+        const econParts = primary ? formatEconSummaryLines(primary.summary) : [];
+        const prefix = blocks.length > 1 && primary?.region ? `[${primary.region}] ` : '';
         tagRow.appendChild(
           el('span', {
             className: 'market-badge',
-            textContent: econParts.length > 0 ? econParts.slice(0, 2).join(' · ') : msg('summaryEconYes'),
+            textContent: econParts.length > 0 ? `${prefix}${econParts.slice(0, 2).join(' · ')}` : msg('summaryEconYes'),
           }),
         );
       }
@@ -734,16 +757,34 @@
       );
     }
 
-    const econLines = formatEconSummaryLines(ds.economics_summary);
-    if (econLines.length > 0) {
-      dom.modalDeviceSummary.appendChild(
-        el('div', null, [
-          el('h3', { className: 'market-modal__subhead', textContent: msg('econTitle') }),
-          el('div', { className: 'market-tags' }, econLines.map((line) =>
-            el('span', { className: 'market-badge market-badge--neutral', textContent: line }),
-          )),
-        ]),
-      );
+    const econBlocks = collectRegionalEconBlocks(ds);
+    const nonEmptyEconBlocks = econBlocks
+      .map((blk) => ({ ...blk, lines: formatEconSummaryLines(blk.summary) }))
+      .filter((blk) => blk.lines.length > 0 || blk.summary.currency || blk.summary.price_basis);
+    if (nonEmptyEconBlocks.length > 0) {
+      const econChildren = [
+        el('h3', { className: 'market-modal__subhead', textContent: msg('econTitle') }),
+      ];
+      for (const blk of nonEmptyEconBlocks) {
+        const metaParts = [
+          blk.region ? String(blk.region) : null,
+          blk.summary.currency ? String(blk.summary.currency) : null,
+          blk.summary.price_basis ? String(blk.summary.price_basis) : null,
+        ].filter(Boolean);
+        if (metaParts.length > 0) {
+          econChildren.push(
+            el('div', { className: 'market-modal__econ-meta', style: 'font-size:0.85em;opacity:0.8;margin:6px 0 4px', textContent: metaParts.join(' · ') }),
+          );
+        }
+        if (blk.lines.length > 0) {
+          econChildren.push(
+            el('div', { className: 'market-tags' }, blk.lines.map((line) =>
+              el('span', { className: 'market-badge market-badge--neutral', textContent: line }),
+            )),
+          );
+        }
+      }
+      dom.modalDeviceSummary.appendChild(el('div', null, econChildren));
     }
 
     if (Array.isArray(ds.seed_datasets) && ds.seed_datasets.length > 0) {
