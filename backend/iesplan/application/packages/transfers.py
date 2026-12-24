@@ -2318,7 +2318,6 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
             rows.append((f"{head} 新生亏损 / generated", f"{row['loss_generated']} {ccy}"))
             rows.append((f"{head} 到期核销 / expired", f"{row['loss_expired']} {ccy}"))
             rows.append((f"{head} 应计税额 / assessed", f"{row['assessed']} {ccy}"))
-            rows.append((f"{head} 税额 / tax", f"{row['tax']} {ccy}"))
     else:
         rows.append(("所得税 / Income tax", "无适用规则 / No applicable rules"))
     depreciation = tax["depreciation"]

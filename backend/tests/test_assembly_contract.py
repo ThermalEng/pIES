@@ -181,8 +181,7 @@ class TestSchemaFile:
         constraints = planning["properties"]["constraints"]["additionalProperties"]
         assert set(constraints["required"]) == {"type", "expression"}
         assert set(constraints["properties"]["type"]["enum"]) == {
-            "load_balance", "capacity_limit", "co2_limit",
-            "annual_purchase_cost_limit", "ratio", "step_relation", "amount_relation",
+            "scalar_relation", "step_relation", "amount_relation",
         }
         assert constraints["additionalProperties"] is False
         finance = schema["properties"]["finance"]
@@ -1396,10 +1395,10 @@ class TestPlanningGates:
     def test_disabled_constraint_skipped(self):
         text = _load("campus.assembly.yaml").replace(
             "    annual_purchase_cap:\n"
-            "      type: annual_purchase_cost_limit\n"
+            "      type: scalar_relation\n"
             '      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"',
             "    annual_purchase_cap:\n"
-            "      type: annual_purchase_cost_limit\n"
+            "      type: scalar_relation\n"
             '      expression: "nope__construction <= 1"\n'
             "      enabled: false",
         )
@@ -1408,7 +1407,7 @@ class TestPlanningGates:
 
     def test_constraint_unknown_type_blocked(self):
         text = _load("campus.assembly.yaml").replace(
-            "      type: annual_purchase_cost_limit",
+            "      type: scalar_relation",
             "      type: budget_cap",
         )
         result = _validate_campus(text)

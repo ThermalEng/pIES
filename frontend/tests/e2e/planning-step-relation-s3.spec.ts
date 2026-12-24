@@ -66,10 +66,10 @@ variables:
     parameter: rated_heat_kw
 constraints:
   c_omitted:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 2
   c_disabled:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 3
     enabled: false
 `
@@ -96,7 +96,7 @@ variables:
     unit: kW
 constraints:
   scalar:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 2
     enabled: true
   heat_gate:
@@ -193,7 +193,7 @@ constraints:
   const persistedBody = (await persisted.json()).planning_config
   expect(persistedBody.variables.hp_cap.lower_bound).toBe('50.000000000000000000000000000001')
   expect(persistedBody.variables.hp_cap.upper_bound).toBe('900')
-  expect(persistedBody.constraints.scalar.type).toBe('ratio')
+  expect(persistedBody.constraints.scalar.type).toBe('scalar_relation')
   expect(persistedBody.constraints.heat_gate.references.heat).toEqual({ instance: 'hp1', interface: 'heat_out' })
   expect(persistedBody.constraints.disabled_gate.enabled).toBe(false)
 

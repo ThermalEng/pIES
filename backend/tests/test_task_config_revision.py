@@ -147,8 +147,8 @@ def _body(**overrides: Any) -> dict[str, Any]:
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "generator": "ies.generator.highs_milp@1.4.0",
-        "solver": "ies.solver.highs@1.16.1",
+        "generator": "ies.generator.highs_milp@1.4.1",
+        "solver": "ies.solver.highs@1.16.2",
         "algorithm": None,
         "evaluators": [],
         "precision": "medium",
@@ -363,7 +363,7 @@ def test_scheduling_config_accepted_without_task_params(
     assert snap is not None
     frozen = dict(snap.calc_config_snapshot)
     assert "task_params" not in frozen
-    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.4.0"
+    assert frozen["mode"] == "planning" and frozen["generator"] == "ies.generator.highs_milp@1.4.1"
 
 
 def test_detail_shows_config_revision(client: TestClient, db: Session) -> None:
@@ -807,14 +807,14 @@ def test_ambiguous_executors_blocked_without_guessing() -> None:
         modes=("planning",),
         outputs=("solution",),
         precisions=("medium",),
-        solvers=("ies.solver.highs@1.16.1",),
+        solvers=("ies.solver.highs@1.16.2",),
         executors=("ies.executor.a@1.0.0", "ies.executor.b@1.0.0"),
         unit_system="SI",
         seed_semantics="seed 解释见 descriptor",
     )
     registry = GeneratorRegistry({desc.ref: SimpleNamespace(descriptor=desc)})
     solver_reg = build_solver_registry((get_official_stage_specs()[OFFICIAL_SOLVER_REF],))
-    body = _body(generator="ies.generator.multi@1.0.0", solver="ies.solver.highs@1.16.1")
+    body = _body(generator="ies.generator.multi@1.0.0", solver="ies.solver.highs@1.16.2")
     try:
         _resolve_execution_refs(body, registry, project_id=1, solver_registry=solver_reg)
     except InvalidRequestError as exc:
@@ -830,7 +830,7 @@ def test_missing_generator_registry_is_server_error() -> None:
     )
     from iesplan.core.errors import AppError  # noqa: E402
 
-    body = _body(generator="ies.generator.highs_milp@1.4.0", solver="ies.solver.highs@1.16.1")
+    body = _body(generator="ies.generator.highs_milp@1.4.1", solver="ies.solver.highs@1.16.2")
     try:
         _resolve_execution_refs(body, None, project_id=1)
     except AppError as exc:
@@ -1096,7 +1096,7 @@ def test_unified_algorithm_submit_freezes_algorithm_snapshot(
             precisions=("medium",),
             outputs=("solution",),
             capabilities=("network.closed_ports",),
-            evaluators=("ies.evaluator.finance@1.3.0", "custom.evaluator@1.0.0"),
+            evaluators=("ies.evaluator.finance@1.3.1", "custom.evaluator@1.0.0"),
             parameters_schema={"type": "object", "additionalProperties": False},
         )
         ref = descriptor.ref
@@ -1153,7 +1153,7 @@ def test_unified_algorithm_submit_freezes_algorithm_snapshot(
         precisions=("medium",),
         outputs=("solution",),
         capabilities=("network.closed_ports",),
-        evaluators=("ies.evaluator.finance@1.3.0", "custom.evaluator@1.0.0"),
+        evaluators=("ies.evaluator.finance@1.3.1", "custom.evaluator@1.0.0"),
         parameters_schema={"type": "object", "additionalProperties": False},
     )
     seed_test_stage_plugin(

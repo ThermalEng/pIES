@@ -1,0 +1,1 @@
+{"schema":"ies.solver-acceleration","schema_version":"1.0.0","num_columns":8778,"num_rows":17526,"technical_mutex_pairs":[],"complementarity_families":[{"family_id":"income:income_tax","kind":"income","pairs":[[8774,8776,8773,17521,17522]]}],"non_mutex_integer_cols":{"strategic":[8775],"step":[]},"global_continuous_cols":[0]}

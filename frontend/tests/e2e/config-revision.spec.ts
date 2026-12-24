@@ -40,7 +40,7 @@ async function createProjectEnterConfig(page: Page, projectName: string): Promis
 async function fillConfig(page: Page, mode: string, timeLimit: string): Promise<void> {
   await page.locator('#calc-mode').fill(mode)
   await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
-  await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
+  await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.2')
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill(timeLimit)
   await page.locator('#calc-output-solution').check()
@@ -260,7 +260,7 @@ test.describe('PR #26: 生成器静态能力在保存边界反馈', () => {
     await page.locator('#calc-view-yaml').click()
     const yamlBox = page.locator('#calc-yaml')
     const baseYaml = await yamlBox.inputValue()
-    const badSolverYaml = baseYaml.replace('ies.solver.highs@1.16.1', 'test.solver.unknown@1.0.0')
+    const badSolverYaml = baseYaml.replace('ies.solver.highs@1.16.2', 'test.solver.unknown@1.0.0')
     await yamlBox.fill(badSolverYaml)
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(/不支持求解器|does not support solver/i).first()).toBeVisible()

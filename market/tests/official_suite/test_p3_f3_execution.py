@@ -137,7 +137,7 @@ def test_difference_subtracts_after_separate_tax_not_tax_of_difference(tmp_path,
     _, declaration, model = _tiny_solve(builder, tmp_path, with_model=True)
     result = _adapt(builder, model, declaration, tmp_path)
     sealed = _seal(builder, result)
-    assert [float(row["tax"]) for row in sealed["tax_cash"]["income"]] == [0, 0]
+    assert [float(row["assessed"]) for row in sealed["tax_cash"]["income"]] == [0, 0]
     assert float(sealed["comparison"]["evaluation_net_flows"][1]) == pytest.approx(delta)
     assert float(sealed["evaluation"]["npv"]) == pytest.approx(delta)
 

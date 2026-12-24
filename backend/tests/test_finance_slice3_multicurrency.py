@@ -1475,7 +1475,7 @@ def test_schedule_depreciation_capability_gate_across_generators_algorithms_and_
 
     with pytest.raises(TaskInvalidRequestError) as exc_ev1:
         _check_tax_capabilities(
-            "ies.generator.highs_milp@1.4.0",
+            "ies.generator.highs_milp@1.4.1",
             sched_caps,
             eff,
             calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.2.0"}]},
@@ -1491,7 +1491,7 @@ def test_schedule_depreciation_capability_gate_across_generators_algorithms_and_
     ):
         with pytest.raises(TaskInvalidRequestError) as exc_tp:
             _check_tax_capabilities(
-                "ies.generator.highs_milp@1.4.0",
+                "ies.generator.highs_milp@1.4.1",
                 sched_caps,
                 eff,
                 calc_config={"evaluators": [{"evaluator": ref}]},
@@ -1501,17 +1501,17 @@ def test_schedule_depreciation_capability_gate_across_generators_algorithms_and_
 
     # Unrelated carbon evaluator + capable financial evaluator -> PASSES
     _check_tax_capabilities(
-        "ies.generator.highs_milp@1.4.0",
+        "ies.generator.highs_milp@1.4.1",
         sched_caps,
         eff,
         calc_config={
             "evaluators": [
-                {"evaluator": "ies.evaluator.finance@1.3.0"},
+                {"evaluator": "ies.evaluator.finance@1.3.1"},
                 {"evaluator": "ies.evaluator.carbon_reliability@1.1.0"},
             ]
         },
         plugin_specs={
-            "ies.evaluator.finance@1.3.0": new_fin_ev,
+            "ies.evaluator.finance@1.3.1": new_fin_ev,
             "ies.evaluator.carbon_reliability@1.1.0": carbon_ev,
         },
     )
@@ -1553,19 +1553,19 @@ def test_schedule_period_amount_and_official_plugin_releases() -> None:
         == Decimal("0")
     )
 
-    ev_yaml_path = _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.0/plugin/plugin.yaml"
+    ev_yaml_path = _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.1/plugin/plugin.yaml"
     ev_yaml = yaml_load(ev_yaml_path.read_text(encoding="utf-8"))
-    assert ev_yaml["version"] == "1.3.0"
+    assert ev_yaml["version"] == "1.3.1"
     assert "finance.schedule_depreciation" in ev_yaml["capabilities"]
 
-    gen_dir = _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.0/plugin"
+    gen_dir = _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.1/plugin"
     gen_yaml = yaml_load((gen_dir / "plugin.yaml").read_text(encoding="utf-8"))
-    assert gen_yaml["version"] == "1.4.0"
+    assert gen_yaml["version"] == "1.4.1"
     assert "finance.schedule_depreciation" in gen_yaml["capabilities"]
 
     # Generator Python module constant must match plugin.yaml version (no stale 1.3.1 in emitted bundles!)
     highs_py = (gen_dir / "milp/highs_milp.py").read_text(encoding="utf-8")
-    assert 'GENERATOR_VERSION = "1.4.0"' in highs_py
+    assert 'GENERATOR_VERSION = "1.4.1"' in highs_py
 
 
 # ---------------------------------------------------------------------------
@@ -2265,10 +2265,10 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
     )
     calc_cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
-        solver="ies.solver.highs@1.16.1",
+        generator="ies.generator.highs_milp@1.4.1",
+        solver="ies.solver.highs@1.16.2",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
         precision="medium",
         time_limit_seconds=60,
         options={"generator": {}, "solver": {}},
@@ -2294,14 +2294,14 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
     (gen_in / "request.json").write_text(json.dumps(req), encoding="utf-8")
 
     gen_dir = _assemble_plugin_with_shared(
-        _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.0/plugin",
-        tmp_path / "plugin_gen_140",
+        _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.1/plugin",
+        tmp_path / "plugin_gen_141",
     )
     ev_dir = _assemble_plugin_with_shared(
-        _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.0/plugin",
-        tmp_path / "plugin_ev_130",
+        _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.1/plugin",
+        tmp_path / "plugin_ev_131",
     )
-    solver_dir = _REPO_ROOT / "market/artifacts/ies/ies.solver.highs/1.16.1/plugin"
+    solver_dir = _REPO_ROOT / "market/artifacts/ies/ies.solver.highs/1.16.2/plugin"
 
     # 1) Generator 1.4.0
     p_gen = subprocess.run(
@@ -2343,10 +2343,10 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
         assembly_id="us_macrs_e2e",
         calculation_config_id="macrs-e2e-cfg",
         attempt_id="macrs-e2e-att",
-        generator_ref="ies.generator.highs_milp@1.4.0",
-        solver_ref="ies.solver.highs@1.16.1",
+        generator_ref="ies.generator.highs_milp@1.4.1",
+        solver_ref="ies.solver.highs@1.16.2",
         executor_ref="ies.executor.highs@1.16.1",
-        executable_ref="ies.solver.highs@1.16.1",
+        executable_ref="ies.solver.highs@1.16.2",
         result_adapter_ref=None,
         status="succeeded",
         exit_code=0,

@@ -629,6 +629,225 @@ def _upgrade_backfill_finance_profile_tax_routing(conn: Connection) -> tuple[int
     return changed, notices
 
 
+
+_LEGACY_SCALAR_CONSTRAINT_TYPES: frozenset[str] = frozenset(
+    {
+        "load_balance",
+        "capacity_limit",
+        "co2_limit",
+        "annual_purchase_cost_limit",
+        "ratio",
+    }
+)
+
+
+def _strip_deprecated_meta_keys(meta: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """清理 local_artifacts.metadata_json 中的已退役字段（ADR-0024）。"""
+    updated = dict(meta)
+    removed: list[str] = []
+    compat = updated.get("compatibility")
+    if isinstance(compat, dict) and "sdk" in compat:
+        next_compat = dict(compat)
+        next_compat.pop("sdk", None)
+        if next_compat:
+            updated["compatibility"] = next_compat
+        else:
+            updated.pop("compatibility", None)
+        removed.append("compatibility.sdk")
+    if "advanced" in updated:
+        updated.pop("advanced", None)
+        removed.append("advanced")
+    tests = updated.get("tests")
+    if isinstance(tests, list):
+        new_tests: list[Any] = []
+        tests_changed = False
+        for item in tests:
+            if isinstance(item, dict) and "input" in item:
+                tests_changed = True
+                if "in" in item:
+                    new_item = dict(item)
+                    new_item.pop("input", None)
+                    new_tests.append(new_item)
+                # 单文件 tests[].input 无法自动伪装为目录 tests[].in，直接移除该旧自测项
+                continue
+            new_tests.append(item)
+        if tests_changed:
+            updated["tests"] = new_tests
+            removed.append("tests[].input")
+    return updated, removed
+
+
+def _precheck_strip_deprecated_artifact_metadata(conn: Connection) -> list[str]:
+    tables = set(sa_inspect(conn).get_table_names())
+    if "local_artifacts" not in tables:
+        return []
+    rows = conn.execute(
+        text(
+            "SELECT id, stable_id, version, metadata_json "
+            "FROM local_artifacts ORDER BY id"
+        )
+    ).mappings().all()
+    notices: list[str] = []
+    for row in rows:
+        meta = row["metadata_json"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        if not isinstance(meta, dict):
+            continue
+        _, removed = _strip_deprecated_meta_keys(meta)
+        if removed:
+            notices.append(
+                f"artifact {row['stable_id']}@{row['version']} (#{row['id']}): "
+                f"will strip deprecated metadata keys {removed}"
+            )
+    return notices
+
+
+def _upgrade_strip_deprecated_artifact_metadata(conn: Connection) -> tuple[int, list[str]]:
+    """清理 local_artifacts.metadata_json 中的 compatibility.sdk / advanced / tests[].input。"""
+    tables = set(sa_inspect(conn).get_table_names())
+    if "local_artifacts" not in tables:
+        return 0, []
+    is_pg = conn.dialect.name == "postgresql"
+    now = datetime.now(UTC)
+    rows = conn.execute(
+        text(
+            "SELECT id, stable_id, version, metadata_json "
+            "FROM local_artifacts ORDER BY id"
+        )
+    ).mappings().all()
+    changed = 0
+    notices: list[str] = []
+    for row in rows:
+        meta = row["metadata_json"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        if not isinstance(meta, dict):
+            continue
+        updated, removed = _strip_deprecated_meta_keys(meta)
+        if not removed:
+            continue
+        payload = json.dumps(updated, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        sql = (
+            "UPDATE local_artifacts "
+            "SET metadata_json = CAST(:meta AS jsonb), updated_at = :now WHERE id = :id"
+            if is_pg
+            else "UPDATE local_artifacts SET metadata_json = :meta, updated_at = :now WHERE id = :id"
+        )
+        conn.execute(text(sql), {"meta": payload, "now": now, "id": int(row["id"])})
+        changed += 1
+        notices.append(
+            f"artifact {row['stable_id']}@{row['version']} (#{row['id']}): "
+            f"stripped deprecated metadata keys {removed}"
+        )
+    return changed, notices
+
+
+def _rewrite_legacy_constraint_types(content: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    constraints = content.get("constraints")
+    if not isinstance(constraints, dict):
+        return content, []
+    rewritten: list[str] = []
+    new_constraints: dict[str, Any] = {}
+    for cname, entry in constraints.items():
+        if isinstance(entry, dict) and entry.get("type") in _LEGACY_SCALAR_CONSTRAINT_TYPES:
+            updated_entry = dict(entry)
+            old_type = str(updated_entry["type"])
+            updated_entry["type"] = "scalar_relation"
+            new_constraints[cname] = updated_entry
+            rewritten.append(f"{cname}({old_type}->scalar_relation)")
+        else:
+            new_constraints[cname] = entry
+    if not rewritten:
+        return content, []
+    updated = dict(content)
+    updated["constraints"] = new_constraints
+    return updated, rewritten
+
+
+def _active_planning_config_rows(conn: Connection) -> list[dict[str, Any]]:
+    tables = set(sa_inspect(conn).get_table_names())
+    if "projects" not in tables or "planning_configs" not in tables:
+        return []
+    rows = conn.execute(
+        text(
+            "SELECT pc.id, pc.project_id, pc.revision, pc.content, pc.created_by "
+            "FROM projects p "
+            "JOIN planning_configs pc "
+            "  ON pc.project_id = p.id AND pc.revision = p.planning_revision "
+            "WHERE p.planning_revision IS NOT NULL "
+            "ORDER BY pc.project_id"
+        )
+    ).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def _precheck_migrate_legacy_planning_constraint_types(conn: Connection) -> list[str]:
+    notices: list[str] = []
+    for row in _active_planning_config_rows(conn):
+        content = row["content"]
+        if isinstance(content, str):
+            content = json.loads(content)
+        if not isinstance(content, dict):
+            continue
+        _, rewritten = _rewrite_legacy_constraint_types(content)
+        if rewritten:
+            notices.append(
+                f"project #{row['project_id']} planning_config r{row['revision']}: "
+                f"will migrate legacy scalar constraint types {rewritten}"
+            )
+    return notices
+
+
+def _upgrade_migrate_legacy_planning_constraint_types(conn: Connection) -> tuple[int, list[str]]:
+    """将活动规划配置中的旧 5 类标量约束标签追加新修订并统一切换为 scalar_relation（ADR-0024）。"""
+    rows = _active_planning_config_rows(conn)
+    if not rows:
+        return 0, []
+    is_pg = conn.dialect.name == "postgresql"
+    now = datetime.now(UTC)
+    changed = 0
+    notices: list[str] = []
+    for row in rows:
+        project_id = int(row["project_id"])
+        created_by = int(row["created_by"])
+        content = row["content"]
+        if isinstance(content, str):
+            content = json.loads(content)
+        if not isinstance(content, dict):
+            continue
+        updated, rewritten = _rewrite_legacy_constraint_types(content)
+        if not rewritten:
+            continue
+        max_rev = conn.execute(
+            text("SELECT COALESCE(MAX(revision), 0) FROM planning_configs WHERE project_id = :pid"),
+            {"pid": project_id},
+        ).scalar()
+        next_rev = int(max_rev or 0) + 1
+        payload = json.dumps(updated, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        insert_sql = (
+            "INSERT INTO planning_configs (project_id, revision, content, created_by, created_at) "
+            "VALUES (:pid, :rev, CAST(:content AS jsonb), :uid, :now)"
+            if is_pg
+            else "INSERT INTO planning_configs (project_id, revision, content, created_by, created_at) "
+            "VALUES (:pid, :rev, :content, :uid, :now)"
+        )
+        conn.execute(
+            text(insert_sql),
+            {"pid": project_id, "rev": next_rev, "content": payload, "uid": created_by, "now": now},
+        )
+        conn.execute(
+            text("UPDATE projects SET planning_revision = :rev, updated_at = :now WHERE id = :pid"),
+            {"rev": next_rev, "now": now, "pid": project_id},
+        )
+        changed += 1
+        notices.append(
+            f"project #{project_id} planning_config r{row['revision']}->r{next_rev}: "
+            f"migrated legacy scalar constraint types {rewritten}"
+        )
+    return changed, notices
+
+
 #: 当前待发布版本段的有序幂等步骤清单（每次发版冻结后重置为空元组 ()）。
 STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
@@ -658,6 +877,21 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         summary="为存量可编辑 finance_profiles 补齐 operating.usage 与 default_tax_categories",
         upgrade=_upgrade_backfill_finance_profile_tax_routing,
         precheck=_precheck_backfill_finance_profile_tax_routing,
+    ),
+    PendingMigrationStep(
+        name="strip_deprecated_artifact_metadata",
+        summary=(
+            "清理 local_artifacts.metadata_json 中的 "
+            "compatibility.sdk / advanced / tests[].input（ADR-0024）"
+        ),
+        upgrade=_upgrade_strip_deprecated_artifact_metadata,
+        precheck=_precheck_strip_deprecated_artifact_metadata,
+    ),
+    PendingMigrationStep(
+        name="migrate_legacy_planning_constraint_types",
+        summary="将活动规划配置中的旧 5 类标量约束标签迁移为 scalar_relation（ADR-0024）",
+        upgrade=_upgrade_migrate_legacy_planning_constraint_types,
+        precheck=_precheck_migrate_legacy_planning_constraint_types,
     ),
 )
 

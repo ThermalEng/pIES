@@ -346,7 +346,7 @@ def _solve(client, db, engine, plane, pid, user, evaluation, key, expected_revis
         client,
         pid,
         user,
-        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}}]),
+        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}}]),
         expected_revision=expected_revision,
     )
     status, body = submit_task(
@@ -834,7 +834,7 @@ class TestT2CashflowChain:
             and row["loss_generated"] == "0"
             and row["loss_expired"] == "0"
             and row["assessed"] == "0"
-            and row["tax"] == "0"
+            and "tax" not in row
             for idx, row in enumerate(fin["tax_cash"]["income"])
         )
         c = float(fin["construction_total"])

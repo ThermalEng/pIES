@@ -710,7 +710,6 @@ export const messagesZh: Record<string, string> = {
   'ies.result.fin_tax_used': '抵亏',
   'ies.result.fin_tax_generated': '新生',
   'ies.result.fin_tax_expired': '到期',
-  'ies.result.fin_tax_tax': '税额',
   'ies.result.fin_tax_last_usable': '可用至 y={y}',
   'ies.result.fin_tax_depreciation_note': '折旧只解释应税所得, 不是现金支出, 不重复扣除。',
   'ies.result.fin_metrics': '指标(封存)',

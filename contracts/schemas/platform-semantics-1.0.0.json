@@ -117,63 +117,19 @@
           "en-US": "Determines the evaluation domain and scope of the constraint expression (scalar limits, step-wise relations, or annual named financial amounts)."
         },
         "impact": {
-          "zh-CN": "限制装机容量或总碳排选常规标量约束；限制任意时刻两台设备出力比例或爬坡选 step_relation；限制预算总额或补贴占比选 amount_relation。",
-          "en-US": "Use scalar limits for capacity/emissions caps, step_relation for per-step operational coupling, and amount_relation for budget or financial-component caps."
+          "zh-CN": "限制装机容量、设备配比或标量预算选 scalar_relation；限制任意时刻两台设备出力比例或爬坡选 step_relation；限制财务命名金额或补贴占比选 amount_relation。",
+          "en-US": "Use scalar_relation for capacity, ratio, or scalar-budget limits, step_relation for per-step operational coupling, and amount_relation for named financial-amount constraints."
         },
         "options": {
-          "load_balance": {
-            "label": { "zh-CN": "负荷平衡（load_balance）", "en-US": "Load Balance (load_balance)" },
+          "scalar_relation": {
+            "label": { "zh-CN": "标量关系（scalar_relation）", "en-US": "Scalar Relation (scalar_relation)" },
             "description": {
-              "zh-CN": "表达节点或系统级供需平衡补充约束。",
-              "en-US": "Expresses supplementary supply-demand balance constraints at node or system level."
+              "zh-CN": "对规划变量、设备内聚财务分量或系统标量总量施加的线性等式或不等式约束（涵盖容量上限、装机配比、投资预算上限与年购能费上限等）。",
+              "en-US": "Linear equality or inequality over planning variables, device-bound financial components, or scalar system totals (covering capacity caps, pairing ratios, CAPEX limits, and annual energy purchase caps)."
             },
             "impact": {
-              "zh-CN": "常规连线母线已自动生成能量平衡，仅在需要额外跨系统平衡约束时使用。",
-              "en-US": "Canvas bus connections already enforce energy balance automatically; use only for additional cross-system balance rules."
-            }
-          },
-          "capacity_limit": {
-            "label": { "zh-CN": "容量上限（capacity_limit）", "en-US": "Capacity Limit (capacity_limit)" },
-            "description": {
-              "zh-CN": "约束多个设备规划容量变量的线性组合（如总装机功率或联合占地面积上限）。",
-              "en-US": "Bounds a linear combination of equipment capacity variables (such as combined installed power or shared footprint)."
-            },
-            "impact": {
-              "zh-CN": "适用于多台设备共享场地面积、配电变压器容量或投资配额的场景。",
-              "en-US": "Use when multiple candidate units share roof space, substation headroom, or capacity quotas."
-            }
-          },
-          "co2_limit": {
-            "label": { "zh-CN": "碳排约束（co2_limit）", "en-US": "CO₂ Limit (co2_limit)" },
-            "description": {
-              "zh-CN": "对全周期或年度二氧化碳排放总量施加线性上限。",
-              "en-US": "Imposes a linear cap on annual or lifecycle carbon dioxide emissions."
-            },
-            "impact": {
-              "zh-CN": "用于低碳/零碳园区强制减排考核，限制过高购电或燃气锅炉耗量。",
-              "en-US": "Enforces low-carbon or net-zero campus emissions targets."
-            }
-          },
-          "annual_purchase_cost_limit": {
-            "label": { "zh-CN": "年购能费上限（annual_purchase_cost_limit）", "en-US": "Annual Purchase Cost Limit" },
-            "description": {
-              "zh-CN": "约束年度外购能源费用不超过给定限额。",
-              "en-US": "Caps annual purchased energy expenditure."
-            },
-            "impact": {
-              "zh-CN": "适用于对年度电费、气费预算设有硬上限的运营考核场景。",
-              "en-US": "Use when annual utility bill budgets have a hard ceiling."
-            }
-          },
-          "ratio": {
-            "label": { "zh-CN": "比例约束（ratio）", "en-US": "Ratio Constraint (ratio)" },
-            "description": {
-              "zh-CN": "以等价线性不等式表达两个总量或容量之间的比例关系（如可再生能源占比、储配比）。",
-              "en-US": "Expresses a proportional relationship between two capacities or totals in equivalent linear form (e.g., storage-to-PV ratio)."
-            },
-            "impact": {
-              "zh-CN": "适用于“配储功率不低于光伏装机 15%”或“绿电消纳占比不低于某阈值”等政策约束。",
-              "en-US": "Ideal for policy mandates such as minimum storage-to-PV pairing ratios or renewable share floors."
+              "zh-CN": "适用于限制多台设备联合装机上限、储配比、总造价预算或年度购能费上限。",
+              "en-US": "Use for combined capacity caps, storage-to-PV ratios, CAPEX ceilings, or annual utility bill caps."
             }
           },
           "step_relation": {

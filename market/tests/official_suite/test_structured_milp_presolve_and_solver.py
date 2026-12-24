@@ -67,7 +67,7 @@ from milp.sources import SourceTrace
 
 SOLVER_SCRIPT = (
     Path(__file__).resolve().parents[2]
-    / "artifacts/ies/ies.solver.highs/1.16.1/plugin/ies_highs_solver.py"
+    / "artifacts/ies/ies.solver.highs/1.16.2/plugin/ies_highs_solver.py"
 )
 
 
@@ -325,7 +325,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "schema": VARIABLE_MAP_SCHEMA,
         "schema_version": VARIABLE_MAP_VERSION,
         "assembly": {"id": "test_presolve", "schema_version": "1.0.0"},
-        "generator": "ies.generator.highs_milp@1.4.0",
+        "generator": "ies.generator.highs_milp@1.4.1",
         "records": RECORDS_PATH,
         "column_count": len(presolved.model.columns),
         "objective_offset": obj_offset,
@@ -347,7 +347,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         "relative_gap": 0.0,
         "values": primals,
         "receipt": {
-            "solver": "ies.solver.highs@1.16.1",
+            "solver": "ies.solver.highs@1.16.2",
             "solve_domain": "original",
             "original_model_verified": True,
             "solver_diagnostics": {"model_status": "HighsModelStatus.kOptimal"},
@@ -355,7 +355,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
     }
     bundle = SolverBundle(
         manifest=SolverBundleManifest(
-            bundle={"generator": "ies.generator.highs_milp@1.4.0", "contract": "ies.solver-bundle.mps@1.0.0"},
+            bundle={"generator": "ies.generator.highs_milp@1.4.1", "contract": "ies.solver-bundle.mps@1.0.0"},
             inputs=[
                 {"path": PROBLEM_PATH, "media_type": "application/mps"},
                 {"path": PARAMETERS_PATH, "media_type": "application/json"},
@@ -377,7 +377,7 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
             "bundle_id": "bnd-1",
             "receipt_id": "rcpt-1",
             "attempt_id": "1",
-            "provider_ref": "ies.solver.highs@1.16.1",
+            "provider_ref": "ies.solver.highs@1.16.2",
             "status": "succeeded",
             "termination_reason": "normal",
             "exit_code": 0,
@@ -2178,7 +2178,7 @@ def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adap
     cfg_off = CalculationConfig(
         mode="planning",
         generator=HIGHS_MILP_PROVIDER.ref,
-        solver="ies.solver.highs@1.16.1",
+        solver="ies.solver.highs@1.16.2",
         precision="medium",
         time_limit_seconds=30,
         outputs=["solution"],

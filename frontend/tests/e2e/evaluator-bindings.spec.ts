@@ -53,7 +53,7 @@ const water = {
     },
   },
 }
-const solver = 'ies.solver.highs@1.16.1'
+const solver = 'ies.solver.highs@1.16.2'
 const catalog = [carbon, water].map(plugin => ({
   ...plugin, ref: plugin.plugin_id + '@' + plugin.version, source: 'ecosystem',
 }))

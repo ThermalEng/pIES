@@ -584,22 +584,15 @@ def _validate_manifest_dict(
         if case_id in seen_test_ids:
             raise EcosystemValidationError(f"tests[{idx}] 存在重复用例 id: {case_id!r}")
         seen_test_ids.add(case_id)
-        if "in" in case:
-            norm_in = _normalize_zip_rel(str(case["in"]).rstrip("/"), is_dir=False)
-            norm_exp = _normalize_zip_rel(str(case["expected"]).rstrip("/"), is_dir=False)
-            assert norm_in is not None and norm_exp is not None
-            in_has_dir = norm_in in dirs or any(f.startswith(f"{norm_in}/") for f in files)
-            exp_files = [f for f in files if f.startswith(f"{norm_exp}/")]
-            if not in_has_dir or not exp_files:
-                raise EcosystemValidationError(
-                    f"tests[{idx}] 目录测试样例缺失或 expected 目录为空"
-                )
-        else:
-            norm_in = _normalize_zip_rel(str(case["input"]), is_dir=False)
-            norm_exp = _normalize_zip_rel(str(case["expected"]), is_dir=False)
-            assert norm_in is not None and norm_exp is not None
-            if norm_in not in files or norm_exp not in files:
-                raise EcosystemValidationError(f"tests[{idx}] 单文件测试样例缺失")
+        norm_in = _normalize_zip_rel(str(case["in"]).rstrip("/"), is_dir=False)
+        norm_exp = _normalize_zip_rel(str(case["expected"]).rstrip("/"), is_dir=False)
+        assert norm_in is not None and norm_exp is not None
+        in_has_dir = norm_in in dirs or any(f.startswith(f"{norm_in}/") for f in files)
+        exp_files = [f for f in files if f.startswith(f"{norm_exp}/")]
+        if not in_has_dir or not exp_files:
+            raise EcosystemValidationError(
+                f"tests[{idx}] 目录测试样例缺失或 expected 目录为空"
+            )
 
 
 def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
@@ -628,7 +621,6 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "resources": dict(manifest["resources"]),
         "requirements_rel": norm_req,
         "tests": list(manifest.get("tests") or []),
-        "advanced": dict(manifest.get("advanced") or {}),
         "extensions": dict(manifest.get("extensions") or {}),
     }
     if isinstance(manifest.get("migration"), Mapping):
@@ -826,29 +818,24 @@ def _run_selftest_case_via_job_runner(
     in_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    is_dir_mode = "in" in case
-    raw_inp = str(case["in"] if is_dir_mode else case["input"]).rstrip("/")
+    raw_inp = str(case["in"]).rstrip("/")
     raw_exp = str(case["expected"]).rstrip("/")
     norm_in = "/".join(p for p in raw_inp.split("/") if p != ".")
     norm_exp = "/".join(p for p in raw_exp.split("/") if p != ".")
 
     required_output = _resolve_single_output_filename(kind, produces)
     expected_map: dict[str, bytes] = {}
-    if is_dir_mode:
-        in_prefix = f"{norm_in}/"
-        for fpath, content in files.items():
-            if fpath.startswith(in_prefix):
-                rel_sub = fpath[len(in_prefix) :]
-                dst = in_dir / rel_sub
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_bytes(content)
-        exp_prefix = f"{norm_exp}/"
-        for fpath, content in files.items():
-            if fpath.startswith(exp_prefix):
-                expected_map[fpath[len(exp_prefix) :]] = content
-    else:
-        (in_dir / "request.json").write_bytes(files[norm_in])
-        expected_map[required_output] = files[norm_exp]
+    in_prefix = f"{norm_in}/"
+    for fpath, content in files.items():
+        if fpath.startswith(in_prefix):
+            rel_sub = fpath[len(in_prefix) :]
+            dst = in_dir / rel_sub
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(content)
+    exp_prefix = f"{norm_exp}/"
+    for fpath, content in files.items():
+        if fpath.startswith(exp_prefix):
+            expected_map[fpath[len(exp_prefix) :]] = content
 
     params_path = in_dir / "parameters.json"
     if not params_path.is_file():

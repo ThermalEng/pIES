@@ -112,7 +112,6 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
                     "taxable_base": "20",
                     "loss_used": "0",
                     "assessed": "5",
-                    "tax": "5",
                 }
                 for y in (1, 2)
             ],
@@ -134,6 +133,7 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
         "pool": {"kind": "tax", "source": {"kind": "pool", "id": "p"}, "measure": "paid"},
         "credit": {"kind": "tax", "source": {"kind": "pool", "id": "p"}, "measure": "receivable"},
         "cit": {"kind": "tax", "source": {"kind": "income_tax"}, "measure": "assessed"},
+        "cit_paid": {"kind": "tax", "source": {"kind": "income_tax"}, "measure": "paid"},
         "levy": {"kind": "tax", "source": {"kind": "surtax", "id": "levy"}, "measure": "paid"},
     }
     facts = select(fin, selectors).facts
@@ -141,6 +141,7 @@ def test_tax_selectors_use_rule_identity_and_actual_payment_period_not_shared_po
     assert facts["pool"].values == ("3",) * 24
     assert facts["credit"].values == ("2",) * 24
     assert facts["cit"].values == ("0", "5", "5")
+    assert facts["cit_paid"].values == ("0", "5", "5")
     assert facts["levy"].values == ("0", "0", "2")
     missing = deepcopy(fin)
     del missing["tax_cash"]["vat"][3]["output_tax"]
