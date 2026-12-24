@@ -753,20 +753,35 @@ def test_conversion_note_end_to_end_rest_clone_and_zip(
     assert r_too_long.status_code == 400
     assert r_too_long.json()["error"]["message_key"] == "ies.error.invalid_length"
 
-    # 统一归并优先级测试：数据集默认 conversion_note 仅在缺省时补齐，显式顶层或嵌套入参必须覆盖并校验
-    stub_ds = SimpleNamespace(
-        source_category="user_upload",
-        default_provenance={"conversion_note": "Default Note A", "origin": "dataset_default"},
-    )
-    _, inherited_prov = _normalize_upload_provenance(stub_ds, {})
-    assert inherited_prov["conversion_note"] == "Default Note A"
-    assert inherited_prov["origin"] == "dataset_default"
+    # 显式 meta 覆盖校验（不再从数据集行继承不存在的 source_category / default_provenance 列）
+    from iesplan.dataset import DEFAULT_SOURCE_CATEGORY
 
-    _, overridden_prov = _normalize_upload_provenance(
-        stub_ds, {"conversion_note": "Explicit Override B"}
+    stub_ds = SimpleNamespace()
+    default_cat, default_prov = _normalize_upload_provenance(stub_ds, {})
+    assert default_cat == DEFAULT_SOURCE_CATEGORY
+    assert default_prov == {"source_category": DEFAULT_SOURCE_CATEGORY}
+
+    explicit_cat, overridden_prov = _normalize_upload_provenance(
+        stub_ds,
+        {
+            "source_category": "official_import",
+            "conversion_note": "Explicit Override B",
+            "provenance": {"origin": "explicit_meta"},
+        },
     )
+    assert explicit_cat == "official_import"
+    assert overridden_prov["source_category"] == "official_import"
     assert overridden_prov["conversion_note"] == "Explicit Override B"
-    assert overridden_prov["origin"] == "dataset_default"
+    assert overridden_prov["origin"] == "explicit_meta"
+
+    _, nested_priority_prov = _normalize_upload_provenance(
+        stub_ds,
+        {
+            "conversion_note": "Top-Level Fallback",
+            "provenance": {"conversion_note": "Nested Explicit"},
+        },
+    )
+    assert nested_priority_prov["conversion_note"] == "Nested Explicit"
 
     # REST 顶层 meta.conversion_note 同样显式写入并校验非法类型
     r_override = client.post(
