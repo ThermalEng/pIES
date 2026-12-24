@@ -54,8 +54,8 @@ devices:
           tax_category: power_trade
           pricing:
             kind: time_series
-            mode: data_repeat
-            path: data/campus_tou.price.csv
+            mode: data_full
+            path: data/campus_tou.data.csv
           max_capacity_charge:
             rate: {value: "33", unit: CNY/kW}
             tax_category: power_trade
@@ -284,7 +284,7 @@ Instances with `asset_origin: existing` **carry only energy fees (and optional m
 | `pricing.kind` | Structure | Billing Semantics |
 |---|---|---|
 | `constant` | `{kind: "constant", value: {value, unit}}` | Constant unit price across the operating horizon (positive, zero, or negative finite decimal) |
-| `time_series` | `{kind: "time_series", mode: "data_repeat"\|"data_full", ...}` + source ref (either `{path}` or `{ref, series_meta}`) | Binds a [Price Series CSV](price-series-csv.md) directly onto the device port (supporting daily/weekly/365-day `data_repeat` cycles or full-horizon `data_full` series, multiplied step-by-step against port flow; hand-authored/packaged files use relative `path`, while persisted drafts/snapshots use object `ref` paired with required `series_meta: {resolution, point_count, unit}`; for 12-month typical-day TOU expansion or annual escalation, generate a `data_full` price series via `ies.data_generator.monthly_tou` in Data Management and bind it here) |
+| `time_series` | `{kind: "time_series", mode: "data_full", path, column?}` (persisted drafts use `{kind: "time_series", mode: "data_full", dataset_version_id, column?}`) | Binds a price column from a [Device Data CSV](device-data-csv.md) directly onto the device port (full-horizon `data_full`, multiplied step-by-step against port flow; omitting `column` auto-selects a single column or defaults to `price`; for 12-month typical-day TOU expansion or annual escalation, generate a `data_full` price series via `ies.data_generator.monthly_tou` in Data Management and bind it here) |
 | `monthly_tiered` | `{kind: "monthly_tiered", tiers: [{up_to, price}, ...]}` | **Calendar-month cumulative tiered pricing**; cumulative energy resets each calendar month, `tiers` contains at least 2 brackets with strictly increasing positive `up_to: {value, unit}` thresholds (`> 0`) and `up_to: null` (unbounded) on the final bracket, and `price: {value, unit}` gives each bracket's marginal rate (positive, zero, or negative finite decimal) |
 
 ```yaml

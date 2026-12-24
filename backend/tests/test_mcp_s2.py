@@ -174,10 +174,12 @@ def _device_csv_24h() -> str:
 def _price_csv_24h() -> str:
     rows = "\n".join(f"{i},{'-0.15' if i == 0 else '0.68'}" for i in range(8760))
     return (
-        "# schema: ies.price-series\n"
+        "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
+        "# dataset_id: price_24h\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
-        "# unit: CNY/kWh\n"
+        "# unit.price: CNY/kWh\n"
         "step,price\n"
         f"{rows}\n"
     )
@@ -290,7 +292,9 @@ def _author_computable_project_via_mcp(
         },
     )
     assert res["isError"] is False, ver_price
-    assert ver_price["quality_report"]["price_object_id"]
+    assert ver_price["quality_report"]["schema"] == "ies.device-data"
+    assert "price_object_id" not in ver_price["quality_report"]
+    assert ver_price["dataset_version"]["id"] >= 1
 
     # 验证量纲画像读取正常
     res, profile = _mcp_call(
@@ -614,8 +618,8 @@ def test_mcp_s2_tool_catalog_and_payload_security_boundaries(
     assert inner["code"] == "DATA-VAL-001" and inner["message"].strip()
     diagnostics = inner["params"]["diagnostics"]
     assert inner["params"]["count"] == len(diagnostics) > 0
-    invalid = next(d for d in diagnostics if d["code"] == "PRICE-CSV-008")
-    assert invalid["message"] == "Price CSV value must be a finite decimal number"
+    invalid = next(d for d in diagnostics if d["code"] == "RES-NUM-001")
+    assert invalid["message"].strip()
     assert isinstance(invalid["fix_hint"], str)
 
 
@@ -1561,8 +1565,8 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
     price_ds = next(
         d for d in ds_body["datasets"] if d["dataset"]["id"] == built["price_dataset_id"]
     )
-    price_oid = price_ds["latest_version"]["quality_report"]["price_object_id"]
-    assert price_oid
+    price_vid = price_ds["latest_version"]["id"]
+    assert isinstance(price_vid, int) and price_vid >= 1
 
     grid_econ = {
         "energy_tariffs": {
@@ -1572,10 +1576,11 @@ def test_mcp_s2_v180_device_economics_semantics_and_evaluation_guard(
                 "pricing": {
                     "kind": "time_series",
                     "mode": "data_full",
-                    "ref": price_oid,
+                    "dataset_version_id": price_vid,
+                    "column": "price",
                     "series_meta": {
                         "resolution": "1h",
-                        "point_count": 24,
+                        "point_count": 8760,
                         "unit": "CNY/kWh",
                     },
                 },

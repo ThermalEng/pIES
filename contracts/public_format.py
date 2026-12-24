@@ -13,7 +13,7 @@ Scope (Public Format Layer):
 - Safe UTF-8 ``<svg>`` sanitizer (forbids DOCTYPE/ENTITY, scripts, event handlers,
   ``<foreignObject>``, and ``javascript:`` / ``data:text/html`` URIs).
 - Minimal bundled CSV schema-header preflight (``# schema:`` + ``# schema_version:``
-  for ``ies.device-data@1.0.0`` and ``ies.price-series@1.0.0``).
+  for ``ies.device-data@1.0.0``).
 - Single-source public unit vocabulary (canonical unit IDs, categories, aliases,
   multiplier prefixes, dimensions, and currencies — conversion math remains in Backend).
 - Email normalization and submission version-label helpers.
@@ -90,7 +90,6 @@ _SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
 BUNDLED_CSV_SCHEMAS: Mapping[str, str] = MappingProxyType(
     {
         "ies.device-data": "1.0.0",
-        "ies.price-series": "1.0.0",
     }
 )
 
@@ -428,8 +427,8 @@ def check_bundled_csv_schema_header(
     """Minimal public-format preflight for bundled ``data/*.csv`` schema headers.
 
     Verifies non-empty UTF-8 text and required leading ``# schema:`` and
-    ``# schema_version:`` comment headers (``ies.device-data@1.0.0`` or
-    ``ies.price-series@1.0.0``, forbidding UTF-8 BOM on ``ies.device-data``).
+    ``# schema_version:`` comment headers (``ies.device-data@1.0.0``,
+    forbidding UTF-8 BOM).
     Deep row/unit/economics semantics remain in downstream domain validators.
     """
     if not raw_bytes or not raw_bytes.strip():

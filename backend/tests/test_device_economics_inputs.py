@@ -384,10 +384,12 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
     csv_dir.mkdir()
     rows = "\n".join(f"{s},0.5" for s in range(8760))
     (csv_dir / "p.csv").write_text(
-        "# schema: ies.price-series\n"
+        "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
+        "# dataset_id: p_price\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
-        "# unit: CNY/kWh\n"
+        "# unit.price: CNY/kWh\n"
         f"step,price\n{rows}\n",
         encoding="utf-8",
     )
@@ -506,7 +508,7 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         device_documents=descriptors,
     )
     assert not res_bad_csv.ok
-    assert any(d.code.startswith("PRICE-CSV-") for d in res_bad_csv.diagnostics)
+    assert any(d.code.startswith("DATA-") for d in res_bad_csv.diagnostics)
 
     # The assembly gate requires a pricing declaration.
     doc_no_pricing = json.loads(json.dumps(base_doc))
@@ -525,10 +527,12 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
 
     short_rows = "\n".join(f"{step},0.5" for step in range(23))
     (csv_dir / "bad.csv").write_text(
-        "# schema: ies.price-series\n"
+        "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
+        "# dataset_id: bad_price\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
-        "# unit: CNY/kWh\n"
+        "# unit.price: CNY/kWh\n"
         f"step,price\n{short_rows}\n",
         encoding="utf-8",
     )

@@ -40,7 +40,6 @@ from iesplan.project import (
     InvalidRequestError,
     project_to_dict,
     referenced_dataset_version_ids,
-    referenced_price_oids,
     require_current_draft,
     require_project,
 )
@@ -86,13 +85,6 @@ def _referenced_dataset_version_ids(
 ) -> set[int]:
     """收集当前草稿设备预定义接口、设备计价价格序列与最新计算配置引用的数据集版本 ID。"""
     ids: set[int] = set(referenced_dataset_version_ids(content))
-    price_oids = set(referenced_price_oids(content))
-    if price_oids:
-        for ds_id in dataset_domain.list_dataset_ids(db, source_project_id):
-            for ver in dataset_domain.list_versions(db, ds_id):
-                qr = ver.quality_report
-                if isinstance(qr, dict) and qr.get("price_object_id") in price_oids:
-                    ids.add(ver.id)
     src_calc = configuration_domain.get_latest_calculation_config(db, source_project_id)
     if src_calc is not None:
         owned_ds_ids = set(dataset_domain.list_dataset_ids(db, source_project_id))
@@ -242,14 +234,26 @@ def _remap_draft_content(
         if k not in _STRIPPED_DRAFT_KEYS
     }
     for device in (cloned.get("model") or {}).get("devices") or []:
-        predef = device.get("predefined_interfaces") if isinstance(device, dict) else None
-        if not isinstance(predef, dict):
+        if not isinstance(device, dict):
             continue
-        for decl in predef.values():
-            if isinstance(decl, dict):
-                old_vid = decl.get("dataset_version_id")
-                if old_vid in version_id_map:
-                    decl["dataset_version_id"] = version_id_map[old_vid]
+        predef = device.get("predefined_interfaces")
+        if isinstance(predef, dict):
+            for decl in predef.values():
+                if isinstance(decl, dict):
+                    old_vid = decl.get("dataset_version_id")
+                    if old_vid in version_id_map:
+                        decl["dataset_version_id"] = version_id_map[old_vid]
+        econ = device.get("economics")
+        tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
+        if isinstance(tariffs, dict):
+            for entry in tariffs.values():
+                if not isinstance(entry, dict):
+                    continue
+                pricing = entry.get("pricing")
+                if isinstance(pricing, dict) and pricing.get("kind") == "time_series":
+                    old_vid = pricing.get("dataset_version_id")
+                    if old_vid in version_id_map:
+                        pricing["dataset_version_id"] = version_id_map[old_vid]
     return cloned
 
 

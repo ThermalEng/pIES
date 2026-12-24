@@ -45,7 +45,6 @@ from iesplan.finance import (
     OperatingTaxCategory,
     SeriesMeta,
     effective_from_yaml,
-    parse_price_series_file,
 )
 
 
@@ -189,6 +188,19 @@ def resolve_finance_snapshot(
     return snapshot
 
 
+def _normalize_price_unit(raw_unit: str) -> str:
+    from iesplan.core.unitparse import UnitParseError, parse_unit_string
+
+    stripped = (raw_unit or "").strip()
+    if not stripped:
+        return stripped
+    try:
+        canon, _ = parse_unit_string(stripped)
+        return canon
+    except UnitParseError:
+        return stripped
+
+
 def _resolve_price_series_meta(
     source: Mapping[str, Any],
     *,
@@ -198,51 +210,161 @@ def _resolve_price_series_meta(
     diags: list[Diagnostic],
     object_id: str,
 ) -> SeriesMeta | None:
-    """解析价格曲线的 SeriesMeta（优先消费显式 series_meta；path 模式在可用时按 pricecsv 校验）。"""
+    """解析价格曲线的 SeriesMeta（统一按 ies.device-data 解析，并回写 content/column/series_meta）。"""
+    from iesplan.devices.datacontract2 import (
+        canonicalize_device_data_v2,
+        resolve_device_data_column,
+    )
+
+    path_val = source.get("path")
+    explicit_col = source.get("column") if isinstance(source.get("column"), str) else None
+
+    if isinstance(path_val, str) and path_val:
+        if dataset_contents and path_val in dataset_contents:
+            entry = dataset_contents[path_val]
+            if isinstance(entry, Mapping) and isinstance(entry.get("meta"), Mapping):
+                meta_d = entry["meta"]
+                cols = [c for c in (meta_d.get("column_order") or ()) if c != "step"]
+                col_name, col_err = resolve_device_data_column(cols, "price", explicit_col)
+                if col_name is None:
+                    _tar_fail(
+                        diags,
+                        f"{field}.column" if explicit_col else f"{field}.path",
+                        "price_column_unresolved",
+                        {"reason": col_err, "column": explicit_col or "price"},
+                        object_id,
+                    )
+                    return None
+                src_mode = meta_d.get("source_mode")
+                if src_mode == "data_raw":
+                    _tar_fail(diags, f"{field}.path", "price_data_raw_forbidden", {}, object_id)
+                    return None
+                if isinstance(src_mode, str) and source.get("mode") and src_mode != source.get("mode"):
+                    _tar_fail(
+                        diags,
+                        f"{field}.mode",
+                        "price_source_mode_mismatch",
+                        {"expected": source.get("mode"), "actual": src_mode},
+                        object_id,
+                    )
+                    return None
+                unit = _normalize_price_unit(str((meta_d.get("units") or {}).get(col_name) or ""))
+                res_str = str(meta_d.get("resolution") or "")
+                row_count = int(meta_d.get("row_count") or 0)
+                if isinstance(source, dict):
+                    oid_val = str(entry.get("object_id") or "")
+                    if oid_val:
+                        source["content"] = {
+                            "object_id": oid_val,
+                            "media_type": str(entry.get("media_type") or "text/csv"),
+                        }
+                    source["column"] = col_name
+                    source["series_meta"] = {
+                        "resolution": res_str,
+                        "point_count": row_count,
+                        "unit": unit,
+                    }
+                try:
+                    return SeriesMeta(resolution=res_str, point_count=row_count, unit=unit)
+                except FinanceTripletError as exc:
+                    _tar_fail(
+                        diags,
+                        f"{field}.series_meta",
+                        "invalid_series_meta",
+                        {"detail": str(exc)},
+                        object_id,
+                    )
+                    return None
+
+        raw_bytes: bytes | None = None
+        entry_oid: str = ""
+        entry_media: str = "text/csv"
+        if dataset_contents and path_val in dataset_contents:
+            entry = dataset_contents[path_val]
+            if isinstance(entry, Mapping):
+                entry_oid = str(entry.get("object_id") or "")
+                entry_media = str(entry.get("media_type") or "text/csv")
+                content = entry.get("data") if "data" in entry else entry.get("content")
+                if isinstance(content, (bytes, bytearray)):
+                    raw_bytes = bytes(content)
+                elif isinstance(content, str):
+                    raw_bytes = content.encode("utf-8")
+        elif package_dir is not None:
+            full_path = Path(package_dir) / path_val
+            if full_path.is_file():
+                try:
+                    raw_bytes = full_path.read_bytes()
+                    entry_oid = f"file:{path_val}"
+                except OSError as exc:
+                    _tar_fail(
+                        diags,
+                        f"{field}.path",
+                        "price_file_unreadable",
+                        {"detail": str(exc)},
+                        object_id,
+                    )
+                    return None
+
+        if raw_bytes is not None:
+            res = canonicalize_device_data_v2(raw_bytes)
+            if any(d.blocking for d in res.diagnostics):
+                diags.extend(d for d in res.diagnostics if d.blocking)
+                return None
+            src_mode = res.meta.source_mode
+            if src_mode == "data_raw":
+                _tar_fail(diags, f"{field}.path", "price_data_raw_forbidden", {}, object_id)
+                return None
+            if src_mode and source.get("mode") and src_mode != source.get("mode"):
+                _tar_fail(
+                    diags,
+                    f"{field}.mode",
+                    "price_source_mode_mismatch",
+                    {"expected": source.get("mode"), "actual": src_mode},
+                    object_id,
+                )
+                return None
+            cols = [c for c in res.column_order if c != "step"]
+            col_name, col_err = resolve_device_data_column(cols, "price", explicit_col)
+            if col_name is None:
+                _tar_fail(
+                    diags,
+                    f"{field}.column" if explicit_col else f"{field}.path",
+                    "price_column_unresolved",
+                    {"reason": col_err, "column": explicit_col or "price"},
+                    object_id,
+                )
+                return None
+            unit = _normalize_price_unit(str(res.meta.units.get(col_name) or ""))
+            row_count = len(res.steps)
+            if isinstance(source, dict):
+                if entry_oid:
+                    source["content"] = {"object_id": entry_oid, "media_type": entry_media}
+                source["column"] = col_name
+                source["series_meta"] = {
+                    "resolution": res.meta.resolution,
+                    "point_count": row_count,
+                    "unit": unit,
+                }
+            return SeriesMeta(
+                resolution=res.meta.resolution,
+                point_count=row_count,
+                unit=unit,
+            )
+
     if "series_meta" in source and source["series_meta"] is not None:
         try:
-            return SeriesMeta.from_dict(source["series_meta"], field=f"{field}.series_meta")
+            sm = SeriesMeta.from_dict(source["series_meta"], field=f"{field}.series_meta")
+            norm_u = _normalize_price_unit(sm.unit)
+            if norm_u != sm.unit:
+                return SeriesMeta(resolution=sm.resolution, point_count=sm.point_count, unit=norm_u)
+            return sm
         except FinanceTripletError as exc:
             _tar_fail(diags, f"{field}.series_meta", "invalid_series_meta", {"detail": str(exc)}, object_id)
             return None
 
-    path_val = source.get("path")
     if not isinstance(path_val, str) or not path_val:
         _tar_fail(diags, field, "price_series_meta_missing", None, object_id)
-        return None
-
-    raw_bytes: bytes | None = None
-    if dataset_contents and path_val in dataset_contents:
-        entry = dataset_contents[path_val]
-        content = entry.get("content") if isinstance(entry, Mapping) else None
-        if isinstance(content, (bytes, bytearray)):
-            raw_bytes = bytes(content)
-        elif isinstance(content, str):
-            raw_bytes = content.encode("utf-8")
-    elif package_dir is not None:
-        full_path = Path(package_dir) / path_val
-        if full_path.is_file():
-            try:
-                raw_bytes = full_path.read_bytes()
-            except OSError as exc:
-                _tar_fail(diags, f"{field}.path", "price_file_unreadable", {"detail": str(exc)}, object_id)
-                return None
-
-    if raw_bytes is None:
-        return None  # 离线手写无实体文件时由提交/包校验闸门检查物理文件存在性
-
-    parsed, file_diags = parse_price_series_file(raw_bytes)
-    if parsed is None or any(d.blocking for d in file_diags):
-        if file_diags:
-            diags.extend(file_diags)
-        else:
-            _tar_fail(diags, f"{field}.path", "price_file_invalid", {}, object_id)
-        return None
-    return SeriesMeta(
-        resolution=parsed.meta.resolution,
-        point_count=len(parsed.values),
-        unit=parsed.meta.unit,
-    )
+    return None
 
 
 def _check_price_unit_dims(
@@ -255,7 +377,8 @@ def _check_price_unit_dims(
     diags: list[Diagnostic],
     object_id: str,
 ) -> None:
-    if not (price_unit == currency or price_unit.startswith(f"{currency}/")):
+    canon_price_unit = _normalize_price_unit(price_unit)
+    if not (canon_price_unit == currency or canon_price_unit.startswith(f"{currency}/")):
         _tar_fail(
             diags,
             field,
@@ -266,7 +389,7 @@ def _check_price_unit_dims(
         return
     try:
         qty_dims = driver_dimensions(port_unit, aggregation)
-        product = add_dimensions(dict(dims_of(price_unit)), qty_dims)
+        product = add_dimensions(dict(dims_of(canon_price_unit)), qty_dims)
         expected = dict(dims_of(currency))
     except UnitError as exc:
         _tar_fail(diags, field, "price_unit_invalid", {"detail": str(exc)}, object_id)

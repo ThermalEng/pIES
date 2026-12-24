@@ -1,0 +1,28 @@
+{
+  "time_axis": {
+    "step_hours": 1.0,
+    "step_s": 3600.0,
+    "point_count": 2,
+    "operation_years": 1
+  },
+  "unit_conversions": {
+    "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"power": 1}},
+    "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 2.7777777777777776e-07, "from_si_offset": 0.0, "dims": {"energy": 1}},
+    "tCO2": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"mass": 1}},
+    "tCO2/MWh": {"to_si": 2.777777777777778e-07, "offset": 0.0, "is_affine": false, "from_si_scale": 3600000.0, "from_si_offset": 0.0, "dims": {"mass": 1, "energy": -1}}
+  },
+  "series_manifest": {
+    "parameters": []
+  },
+  "parameters": {
+    "grid_import_port": {
+      "instance_id": "grid_1",
+      "interface": "grid_import_kw"
+    },
+    "emission_factor": {
+      "kind": "constant",
+      "value": 0.5,
+      "unit": "tCO2/MWh"
+    }
+  }
+}

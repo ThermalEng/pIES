@@ -309,7 +309,9 @@ def test_generate_accepts_bound_time_series_with_prices() -> None:
     doc["devices"]["grid"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] = {
         "kind": "time_series",
         "mode": "data_full",
-        "ref": "test-oid",
+        "path": "datasets/v1.csv",
+        "column": "price",
+        "content": {"object_id": "test-oid", "media_type": "text/csv"},
         "series_meta": {"resolution": "1h", "point_count": 8760, "unit": "CNY/kWh"},
     }
     rebound = ValidatedAssemblyArtifact(

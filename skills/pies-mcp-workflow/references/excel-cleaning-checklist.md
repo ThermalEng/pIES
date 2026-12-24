@@ -1,11 +1,11 @@
 # Non-Standard Excel to Canonical Step CSV Checklist
 
-Use this methodology whenever transforming raw engineering spreadsheets into `ies.device-data` or `ies.price-series` datasets for pIES.
+Use this methodology whenever transforming raw engineering spreadsheets into `ies.device-data` datasets (for both device data and energy price columns) for pIES.
 
 ## 1. Confirm Live Target Contract First
 
 1. Call `get_project` (default summary is sufficient) to confirm `baseline_resolution` (`15min`, `30min`, or `1h`), `baseline_start_year`, `baseline_operation_years`, and currency.
-2. Call `get_help_doc(doc_id='device-data-csv')` or `get_help_doc(doc_id='price-series-csv')` (or read `pies://manual/{locale}/device-data-csv` / `price-series-csv`, or launch the `clean_excel_to_dataset` prompt) for the exact header directives and column syntax.
+2. Call `get_help_doc(doc_id='device-data-csv')` (or read `pies://manual/{locale}/device-data-csv`, or launch the `clean_excel_to_dataset` prompt) for the exact header directives and column syntax.
 3. Call `list_enabled_devices` to verify target interface names, physical carriers, expected units, and sign conventions (especially `bidirectional` ports).
 
 ## 2. Local Spreadsheet Cleaning Checklist
@@ -16,9 +16,7 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
   - Convert units explicitly to match the target interface or tariff unit (e.g., `MW` to `kW`, `MWh/h` to `kW`, `CNY/MWh` to `CNY/kWh`).
   - **Preserve legitimate negative engineering values** such as negative ambient temperatures, negative electricity prices, and negative charging/reverse-flow power on bidirectional ports.
 - **Gap & anomaly handling**: Document any interpolation, forward-fill, Feb-29 truncation/expansion, or timezone shift instead of hiding it.
-- **Contract-specific metadata headers**: Follow the exact header directives returned by `get_help_doc` for the target schema—never mix directives across schemas:
-  - `ies.device-data` (`device-data-csv`): emit only the device-data directives documented in `device-data-csv` (such as `# schema: ies.device-data`, `# schema_version: 1.0.0`, `# dataset_id`, `# source_mode`, `# resolution`, and per-column `# unit.<col>` directives; **never** emit retired `# device_id:` — single- or multi-column CSVs bind via `predefined_interfaces` and optional `column`).
-  - `ies.price-series` (`price-series-csv`): emit **only** `# schema: ies.price-series`, `# schema_version: 1.0.0`, `# resolution`, and `# unit` (do **not** add `# dataset_id` or extra undeclared header keys, which price parsing rejects).
+- **Contract-specific metadata headers**: Follow the exact `ies.device-data` header directives returned by `get_help_doc(doc_id='device-data-csv')`: `# schema: ies.device-data`, `# schema_version: 1.0.0`, `# dataset_id`, `# source_mode` (`data_full` or `data_raw`), `# resolution`, and per-column `# unit.<col>` directives (for energy price columns, e.g. `# unit.price: CNY/kWh` or named tariff columns; **never** emit retired `# device_id:` — single- or multi-column CSVs bind via `predefined_interfaces` or `energy_tariffs.*.pricing` with `dataset_version_id` and optional `column`).
 
 ## 3. Upload, Provenance & Profile Verification
 

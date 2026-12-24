@@ -179,7 +179,7 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   ].join('\n'))
   assert.equal(econEditor.checkFormRepresentableEconomics('new', validNew.value), null)
 
-  // Unbound / cleared pricing.ref after cross-resolution prototype clone must remain form-editable
+  // Unbound / cleared pricing.dataset_version_id after cross-resolution prototype clone must remain form-editable
   const unboundTimeSeries = yamlDoc.parseYamlOrJsonObject([
     'energy_tariffs:',
     '  electricity_import:',
@@ -188,6 +188,7 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '    pricing:',
     '      kind: time_series',
     '      mode: data_full',
+    '      dataset_version_id: null',
   ].join('\n'))
   assert.equal(econEditor.checkFormRepresentableEconomics('existing', unboundTimeSeries.value), null)
 
@@ -207,7 +208,7 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     'energy_tariffs.electricity_import.pricing.kind',
   )
 
-  const invalidNonStringRef = yamlDoc.parseYamlOrJsonObject([
+  const invalidVid = yamlDoc.parseYamlOrJsonObject([
     'energy_tariffs:',
     '  electricity_import:',
     '    direction: purchase',
@@ -215,11 +216,11 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '    pricing:',
     '      kind: time_series',
     '      mode: data_full',
-    '      ref: 12345',
+    '      dataset_version_id: "not-an-int"',
   ].join('\n'))
   assert.equal(
-    econEditor.checkFormRepresentableEconomics('existing', invalidNonStringRef.value),
-    'energy_tariffs.electricity_import.pricing.ref',
+    econEditor.checkFormRepresentableEconomics('existing', invalidVid.value),
+    'energy_tariffs.electricity_import.pricing.dataset_version_id',
   )
 }
 

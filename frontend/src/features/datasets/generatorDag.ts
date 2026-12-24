@@ -343,13 +343,9 @@ export function factorUnitCompatible(
 
 function matchesAllowedModes(
   sourceMode: string | null,
-  isPriceSeries: boolean,
   allowedModes: readonly string[],
 ): boolean {
   if (allowedModes.length === 0) return true
-  if (isPriceSeries) {
-    return allowedModes.includes('price_series')
-  }
   return Boolean(sourceMode && allowedModes.includes(sourceMode))
 }
 
@@ -368,21 +364,16 @@ export function collectSelectableColumns(
     if (ds.status === 'deprecated' || excludedIds.has(ds.id)) continue
     const latest = latestVersionByDs[ds.id]
     const isGenerator = Boolean(ds.generator_recipe)
-    let isPriceSeries = false
     let sourceMode: string | null = null
     let resolution: string | null = null
     let cols: GeneratorDeclaredColumn[] = []
 
     if (ds.generator_recipe?.declared_output) {
       const decl = ds.generator_recipe.declared_output
-      isPriceSeries = decl.schema === 'ies.price-series'
       sourceMode = decl.source_mode || null
       resolution = (typeof decl.resolution === 'string' && decl.resolution) || latest?.resolution || null
       cols = Array.isArray(decl.columns) ? decl.columns : []
     } else if (latest) {
-      isPriceSeries =
-        Boolean(latest.quality_report?.price_object_id) ||
-        latest.quality_report?.schema === 'ies.price-series'
       sourceMode = latest.quality_report?.source_mode ?? 'data_full'
       resolution = latest.resolution || null
       const names = new Set<string>([
@@ -399,7 +390,7 @@ export function collectSelectableColumns(
       continue
     }
 
-    if (!matchesAllowedModes(sourceMode, isPriceSeries, allowedModes)) continue
+    if (!matchesAllowedModes(sourceMode, allowedModes)) continue
 
     for (const col of cols) {
       if (!unitsCompatible(col.unit, unitCompatibleWith)) continue
@@ -410,7 +401,7 @@ export function collectSelectableColumns(
         unit: col.unit,
         resolution,
         sourceMode,
-        isPriceSeries,
+        isPriceSeries: false,
         isGenerator,
         hasVersions: Boolean(latest),
       })
@@ -504,11 +495,6 @@ export function deriveStaticOutputPreview(
   const schema = typeof contract.schema === 'string' ? contract.schema : 'ies.device-data'
   const sourceMode = resolveContractField(contract.source_mode, parameters, plugin.parameters_schema) || 'data_full'
 
-  if (schema === 'ies.price-series') {
-    const unit = resolveContractField(contract.unit, parameters, plugin.parameters_schema) || 'CNY/kWh'
-    return { schema, sourceMode, columns: [{ name: 'price', unit }] }
-  }
-
   const kind = typeof contract.kind === 'string' ? contract.kind : 'fixed_columns'
   if (kind === 'fixed_columns') {
     const rawCols = Array.isArray(contract.columns) ? contract.columns : []
@@ -516,7 +502,7 @@ export function deriveStaticOutputPreview(
       .filter((c): c is Record<string, unknown> => isPlainObject(c) && typeof c.name === 'string')
       .map((c) => ({
         name: String(c.name),
-        unit: typeof c.unit === 'string' ? c.unit : null,
+        unit: resolveContractField(c.unit, parameters, plugin.parameters_schema),
       }))
     return { schema, sourceMode, columns }
   }

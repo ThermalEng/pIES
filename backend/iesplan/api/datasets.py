@@ -342,7 +342,7 @@ def upload_version(
         str | None, Form(description="元信息 JSON: {source_category, license, provenance, created_reason}")
     ] = None,
 ):
-    """Upload a standard ies.device-data or ies.price-series CSV version."""
+    """Upload a standard ies.device-data CSV version."""
     if resolution not in RESOLUTIONS:
         raise http_error(400, "API-REQ-001", "ies.error.invalid_resolution", resolution=resolution)
 

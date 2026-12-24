@@ -156,12 +156,21 @@ def client(engine: Engine, db: Session, tmp_path: Path) -> Iterator[TestClient]:
     app.dependency_overrides.clear()
 
 
-def _price_csv(unit: str, values: list[str], *, resolution: str = "1h") -> bytes:
+def _price_csv(
+    unit: str,
+    values: list[str],
+    *,
+    resolution: str = "1h",
+    source_mode: str = "data_full",
+    dataset_id: str = "proto_price",
+) -> bytes:
     lines = [
-        "# schema: ies.price-series",
+        "# schema: ies.device-data",
         "# schema_version: 1.0.0",
+        f"# dataset_id: {dataset_id}",
+        f"# source_mode: {source_mode}",
         f"# resolution: {resolution}",
-        f"# unit: {unit}",
+        f"# unit.price: {unit}",
         "step,price",
     ]
     lines.extend(f"{i},{v}" for i, v in enumerate(values))
@@ -894,9 +903,9 @@ def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
         },
     }
     bundled = {
-        "data/cn_tou.price.csv": _price_csv("CNY/kWh", ["0.72"] * 24),
-        "data/us_tou.price.csv": _price_csv("USD/kWh", ["0.12"] * 24),
-        "data/eu_unused.price.csv": _price_csv("EUR/kWh", ["0.25"] * 24),
+        "data/cn_tou.price.csv": _price_csv("CNY/kWh", ["0.72"] * 8760, dataset_id="cn_tou"),
+        "data/us_tou.price.csv": _price_csv("USD/kWh", ["0.12"] * 8760, dataset_id="us_tou"),
+        "data/eu_unused.price.csv": _price_csv("EUR/kWh", ["0.25"] * 8760, dataset_id="eu_unused"),
     }
     parsed_res = parse_device_model_v2(multi_doc, bundled_files=bundled)
     assert parsed_res.document is not None and not parsed_res.diagnostics, parsed_res.diagnostics

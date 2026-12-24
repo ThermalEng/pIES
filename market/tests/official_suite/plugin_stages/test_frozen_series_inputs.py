@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import shutil
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -26,13 +25,11 @@ from iesplan.computation import (
     materialize_non_predictive_series,
 )
 from iesplan.computation.bundle import export_bundle_files
+from iesplan.computation.sequences import project_column
 from iesplan.core.content import read_content
 from iesplan.finance import (
     EvaluationInput,
-    PriceSeriesMeta,
     effective_from_yaml,
-    emit_price_series_csv,
-    read_trusted_price_values,
 )
 from iesplan.modeling import build_math_contribution
 from milp.highs_milp import GENERATOR_REF, SOLVER_REF
@@ -100,6 +97,17 @@ def test_frozen_series_inputs_time_series_price_equivalence(tmp_path: Path) -> N
     samples_copy = tmp_path / "samples"
     shutil.copytree(IESPLAN_SAMPLES, samples_copy)
     price_oid = f"sha256:{1:064x}"
+    price_csv = (
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# dataset_id: campus_price\n"
+        "# source_mode: data_full\n"
+        "# resolution: 1h\n"
+        "# unit.price: CNY/kWh\n"
+        "step,price\n"
+        + "".join(f"{h},0.{50 + (h % 12):02d}\n" for h in range(8760))
+    ).encode("utf-8")
+    (samples_copy / "data" / "campus_price.csv").write_bytes(price_csv)
     assembly_text = (samples_copy / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     assembly_text = assembly_text.replace(
         "          pricing:\n"
@@ -110,22 +118,17 @@ def test_frozen_series_inputs_time_series_price_equivalence(tmp_path: Path) -> N
         "          pricing:\n"
         "            kind: time_series\n"
         "            mode: data_full\n"
-        f"            ref: {price_oid}\n"
-        "            series_meta:\n"
-        "              resolution: 1h\n"
-        "              point_count: 8760\n"
-        "              unit: CNY/kWh\n",
+        "            path: data/campus_price.csv\n"
+        "            column: price\n",
         1,
     )
     assert "kind: time_series" in assembly_text
     artifact, models, resources, finance, evaluation = _load_campus_inputs(
         assembly_text=assembly_text, samples_dir=samples_copy
     )
-    full_csv = emit_price_series_csv(
-        PriceSeriesMeta(resolution="1h", unit="CNY/kWh"),
-        tuple(Decimal(f"0.{50 + (h % 12):02d}") for h in range(8760)),
+    expanded = tuple(
+        project_column(price_csv, "price", column="price", target_unit=None, resolution="1h")
     )
-    expanded = read_trusted_price_values(full_csv)
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,

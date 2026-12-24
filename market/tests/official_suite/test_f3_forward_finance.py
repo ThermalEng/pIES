@@ -637,7 +637,9 @@ def _complex_finance_case(
                             "pricing": {
                                 "kind": "time_series",
                                 "mode": "data_full",
-                                "ref": "price:elec_buy",
+                                "path": "datasets/v1.csv",
+                                "column": "price",
+                                "content": {"object_id": "price:elec_buy", "media_type": "text/csv"},
                                 "series_meta": {
                                     "resolution": "1h",
                                     "point_count": 17520,

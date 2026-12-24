@@ -46,7 +46,6 @@ export interface QualityReportDto {
     missing_values?: { total?: number | null } | null
     ranges?: { total?: number | null } | null
   } | null
-  price_object_id?: string | null
   row_count?: number | null
   unit?: string | null
   source_mode?: DatasetSourceMode | string | null

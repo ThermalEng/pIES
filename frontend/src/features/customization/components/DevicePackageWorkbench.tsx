@@ -2128,8 +2128,8 @@ export function DevicePackageWorkbench({
               </div>
               <p className="ies-text-secondary" style={{ margin: 0 }}>
                 {zh
-                  ? '支持 ies.device-data@1.0.0 与 ies.price-series@1.0.0 标准 CSV（自动归入 data/ 目录，供默认绑定与候选场景选择）。'
-                  : 'Supports ies.device-data@1.0.0 and ies.price-series@1.0.0 CSV files under data/.'}
+                  ? '支持 ies.device-data@1.0.0 标准 CSV（自动归入 data/ 目录，供默认绑定与候选场景选择，可承载物理与价格列）。'
+                  : 'Supports ies.device-data@1.0.0 CSV files under data/ (physical and price columns).'}
               </p>
               {csvSummaries.length === 0 ? (
                 <EmptyState icon="info" title={zh ? '尚未添加包内数据序列' : 'No bundled CSV files yet'} />

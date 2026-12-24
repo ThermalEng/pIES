@@ -134,9 +134,9 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 45
+    assert res["artifacts_checked"] == 49
     assert res["active_artifacts"] == 29
-    assert res["delisted_artifacts"] == 16
+    assert res["delisted_artifacts"] == 20
     assert res["docker_tests_run"] == 0
 
     seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
@@ -167,7 +167,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 46
+    assert check_market_pr(active_market)["artifacts_checked"] == 50
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -193,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 46
+    assert check_market_pr(active_market)["artifacts_checked"] == 50
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -234,7 +234,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     for rel_remove in missing_targets:
         broken = _copy_market(tmp_path / f"broken_{Path(rel_remove).name}")
-        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0" / rel_remove
+        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.3.0" / rel_remove
         if target.is_dir():
             shutil.rmtree(target)
         else:
@@ -246,7 +246,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
 def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> None:
     mkt = _copy_market(tmp_path / "no_exec_market")
     sentinel = tmp_path / "executed.flag"
-    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0/plugin/evaluate.py"
+    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.3.0/plugin/evaluate.py"
     eval_py.write_text(
         (
             "from pathlib import Path\n"
@@ -434,7 +434,7 @@ def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     for other in (mkt / "artifacts/ies").iterdir():
         if other.name != "ies.evaluator.sample_carbon":
             shutil.rmtree(other)
-    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0/plugin"
+    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.3.0/plugin"
     (plugin_dir / "requirements.txt").write_text("jsonschema>=4.0\n", encoding="utf-8")
     plugin_yaml = plugin_dir / "plugin.yaml"
     manifest = load_strict_yaml(plugin_yaml, label=plugin_yaml.name)
@@ -520,7 +520,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert by_id["ies.evaluator.sample_carbon"]["consumes"] == ["ies.engineering-solution@1.0.0"]
     assert by_id["ies.evaluator.sample_carbon"]["produces"] == ["ies.evaluation-report@1.0.0"]
     assert by_id["ies.data_generator.monthly_tou"]["consumes"] == ["ies.data-generator-input@1.0.0"]
-    assert by_id["ies.data_generator.monthly_tou"]["produces"] == ["ies.price-series@1.0.0"]
+    assert by_id["ies.data_generator.monthly_tou"]["produces"] == ["ies.device-data@1.0.0"]
     assert by_id["ies.data_generator.seasonal_joint"]["consumes"] == ["ies.data-generator-input@1.0.0"]
     assert by_id["ies.data_generator.seasonal_joint"]["produces"] == ["ies.device-data@1.0.0"]
     assert by_id["ies.solver.highspy_ref"]["consumes"] == ["ies.solver-bundle.mps@1.0.0"]
@@ -555,7 +555,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 17
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 21
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -592,7 +592,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 45
+    assert json.loads(chk.stdout)["artifacts_checked"] == 49
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -628,7 +628,7 @@ def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
-    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0/plugin"
+    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.3.0/plugin"
     (plugin_dir / "evaluate.py").write_text(
         "import time\ntime.sleep(10)\n",
         encoding="utf-8",
@@ -921,7 +921,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     )
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
-    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin/plugin.yaml"
+    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.3.0/plugin/plugin.yaml"
     eval_in = tmp_path / "eval_unbound_in"
     eval_in.mkdir()
     (eval_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -1004,7 +1004,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 45
+    assert summary["exported_count"] == 49
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1034,8 +1034,8 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0"
-    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.2.0"
+    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.3.0"
+    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.3.0"
     shutil.copytree(src_eval, acme_art)
     (acme_art / "meta.yaml").write_text(
         (acme_art / "meta.yaml")
@@ -1175,7 +1175,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 17
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 21
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1259,7 +1259,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     git("commit", "-am", "delist acme r1")
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 17
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 21
 
     git("checkout", "-b", "acme-new-r2", "main")
     acme_r2 = repo / "artifacts" / "acme" / "acme.device.pump" / "r2"
@@ -1535,17 +1535,17 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 
 
 @pytest.mark.parametrize(
-    ("slug", "schema", "bad_row", "reason"),
+    ("slug", "version", "schema", "bad_row", "reason"),
     [
-        ("tou_tariff", "ies.price-series", "0,nan", "non-finite"),
-        ("naive", "ies.device-data", "1,10", "non-contiguous"),
-        ("seasonal_joint", "ies.device-data", "0,10", "column count"),
+        ("tou_tariff", "3.0.0", "ies.device-data", "0,nan", "non-finite"),
+        ("naive", "2.0.0", "ies.device-data", "1,10", "non-contiguous"),
+        ("seasonal_joint", "2.0.0", "ies.device-data", "0,10", "column count"),
     ],
 )
-def test_generator_output_contract_rejects_bad_rows(tmp_path, slug, schema, bad_row, reason):
+def test_generator_output_contract_rejects_bad_rows(tmp_path, slug, version, schema, bad_row, reason):
     from pies_market._contracts import validate_stage_outputs
 
-    plugin = MARKET_ROOT / "artifacts/ies" / f"ies.data_generator.{slug}" / "2.0.0/plugin"
+    plugin = MARKET_ROOT / "artifacts/ies" / f"ies.data_generator.{slug}" / version / "plugin"
     lines = (plugin / "tests/minimal/expected/output.csv").read_text(encoding="utf-8").splitlines()
     first = next(i for i, row in enumerate(lines) if row.startswith("0,"))
     lines[first] = bad_row
@@ -1559,12 +1559,14 @@ def test_regional_economics_validation_csv_isolation_and_market_summary() -> Non
 
     from pies_market.device_validate import build_device_summary
 
-    def _price_csv(unit: str, val: str) -> bytes:
+    def _price_csv(unit: str, val: str, *, dataset_id: str = "mkt_price") -> bytes:
         header = (
-            "# schema: ies.price-series\n"
+            "# schema: ies.device-data\n"
             "# schema_version: 1.0.0\n"
+            f"# dataset_id: {dataset_id}\n"
+            "# source_mode: data_full\n"
             "# resolution: 1h\n"
-            f"# unit: {unit}\n"
+            f"# unit.price: {unit}\n"
             "step,price\n"
         )
         return (header + "\n".join(f"{i},{val}" for i in range(24)) + "\n").encode("utf-8")
@@ -1673,7 +1675,7 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
     #    and passes check_market_pr cleanly.
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["delisted_artifacts"] == 16
+    assert res["delisted_artifacts"] == 20
 
     # 2. Active plugin with retired `advanced.streaming_bundle` is strictly rejected
     bad_adv = _copy_market(tmp_path / "active_adv")

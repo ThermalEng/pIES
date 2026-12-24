@@ -17,7 +17,7 @@ This guide is organized into two layers: the **in-app Help Center** bundles file
 | Task | Reference Documentation |
 |---|---|
 | Adding device prototypes or maintaining the layered Device Library catalog | [Device Model YAML and Prototype Package](formats/device-model-yaml.md), [Models and Algorithms](customization-center.md) |
-| Authoring/validating generic device/price time-series CSVs or data-generator plugins | [Device Data CSV](formats/device-data-csv.md), [Price Series CSV](formats/price-series-csv.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md) |
+| Authoring/validating generic device/price time-series CSVs or data-generator plugins | [Device Data CSV](formats/device-data-csv.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md) |
 | Self-contained assembly graph, inline device economics, port boundaries, and system equations | [Assembly YAML](formats/assembly-yaml.md), [Network Boundaries and System Equations](formats/network-relations.md) |
 | Regional generic tax rules, tax categories, named amounts, and project evaluation | [Finance YAML](formats/finance-yaml.md), [Named Amounts, Payments, and Assets](formats/finance-relations.md) |
 | Evaluation scope, frozen baselines, and maintenance ownership | [Public Contracts](contracts.md#evaluation-scope-and-frozen-baseline), [Annual Maintenance Sources](contracts.md#annual-maintenance-sources) |

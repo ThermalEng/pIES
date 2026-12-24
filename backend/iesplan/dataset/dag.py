@@ -19,7 +19,7 @@ from iesplan.dataset.contracts import (
 
 _POS_INT_STR_RE = re.compile(r"^[1-9]\d*$")
 _COLUMN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-_ALL_ALLOWED_MODES: tuple[str, ...] = ("data_raw", "data_full", "price_series")
+_ALL_ALLOWED_MODES: tuple[str, ...] = ("data_raw", "data_full")
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,11 +289,7 @@ def describe_dataset_columns(
             return DatasetColumnDescriptor(
                 dataset_id=dataset.id,
                 schema=str(schema) if isinstance(schema, str) else None,
-                source_mode=(
-                    "price_series"
-                    if schema == "ies.price-series"
-                    else (str(source_mode) if isinstance(source_mode, str) else None)
-                ),
+                source_mode=str(source_mode) if isinstance(source_mode, str) else None,
                 resolution=str(resolution) if isinstance(resolution, str) else None,
                 columns=cols,
             )
@@ -310,15 +306,6 @@ def describe_dataset_columns(
     qr = latest_version.quality_report if isinstance(latest_version.quality_report, Mapping) else {}
     schema = qr.get("schema")
     resolution = qr.get("resolution") or latest_version.resolution
-    if schema == "ies.price-series":
-        unit = str(qr.get("unit") or (latest_version.units or {}).get("price") or "")
-        return DatasetColumnDescriptor(
-            dataset_id=dataset.id,
-            schema="ies.price-series",
-            source_mode="price_series",
-            resolution=str(resolution) if isinstance(resolution, str) else None,
-            columns={"price": unit} if unit else {},
-        )
     source_mode = qr.get("source_mode")
     cols = {
         str(k): str(v)
@@ -345,26 +332,17 @@ def validate_reference_compatibility(
             f"引用的上游数据集 #{ref.dataset_id} 尚未上传有效版本或缺少静态输出列声明",
             dataset_id=ref.dataset_id,
         )
-    if target.schema == "ies.price-series":
-        if "price_series" not in ref.allowed_modes:
-            raise _data_ref_error(
-                ref.param_path,
-                f"参数 {ref.param_path} 不允许引用价格序列数据集 #{ref.dataset_id}",
-                dataset_id=ref.dataset_id,
-                allowed_modes=list(ref.allowed_modes),
-            )
-    else:
-        if target.source_mode not in ref.allowed_modes:
-            raise _data_ref_error(
-                ref.param_path,
-                (
-                    f"上游数据集 #{ref.dataset_id} 的模式 {target.source_mode!r} "
-                    f"不在允许列表 {list(ref.allowed_modes)} 中"
-                ),
-                dataset_id=ref.dataset_id,
-                source_mode=target.source_mode,
-                allowed_modes=list(ref.allowed_modes),
-            )
+    if target.source_mode not in ref.allowed_modes:
+        raise _data_ref_error(
+            ref.param_path,
+            (
+                f"上游数据集 #{ref.dataset_id} 的模式 {target.source_mode!r} "
+                f"不在允许列表 {list(ref.allowed_modes)} 中"
+            ),
+            dataset_id=ref.dataset_id,
+            source_mode=target.source_mode,
+            allowed_modes=list(ref.allowed_modes),
+        )
     if ref.column not in target.columns:
         raise _data_ref_error(
             ref.param_path,
@@ -417,20 +395,6 @@ def derive_declared_output(
         output_contract.get("source_mode"), parameters, "output_contract.source_mode"
     )
 
-    if schema == "ies.price-series":
-        if source_mode != "data_full":
-            raise _data_ref_error(
-                "output_contract.source_mode",
-                f"价格序列输出不支持 source_mode={source_mode!r}",
-            )
-        unit = _resolve_from_param(output_contract.get("unit"), parameters, "output_contract.unit")
-        return {
-            "schema": "ies.price-series",
-            "resolution": baseline_resolution,
-            "source_mode": source_mode,
-            "columns": [{"name": "price", "unit": unit}],
-        }
-
     if schema != "ies.device-data":
         raise _data_ref_error("output_contract.schema", f"未知输出契约 schema: {schema!r}")
     if source_mode not in ("data_full", "data_raw"):
@@ -451,7 +415,11 @@ def derive_declared_output(
             if not isinstance(entry, Mapping):
                 raise _data_ref_error("output_contract.columns", "列声明须为对象")
             name = str(entry.get("name") or "").strip()
-            unit = str(entry.get("unit") or "").strip()
+            unit = _resolve_from_param(
+                entry.get("unit"),
+                parameters,
+                f"output_contract.columns.{name or '?'}.unit",
+            )
             if not name or not unit or name == "step" or not _COLUMN_NAME_RE.fullmatch(name):
                 raise _data_ref_error("output_contract.columns", f"输出列声明非法: {entry!r}")
             if name in seen_names:

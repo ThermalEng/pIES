@@ -118,7 +118,7 @@ test.describe('1.5.0 MCP 专用凭证管理、协议隔离与数据转换说明�
 
     const conversionNote = '=SUM(A1:A2) Cleaned from Sheet1 (CNY/kWh)'
     const priceRows = Array.from({ length: 24 }, (_, idx) => `${idx},${idx === 0 ? '-0.05' : '0.65'}`).join('\n')
-    const priceCsv = `# schema: ies.price-series\n# schema_version: 1.0.0\n# resolution: 1h\n# unit: CNY/kWh\nstep,price\n${priceRows}\n`
+    const priceCsv = `# schema: ies.device-data\n# schema_version: 1.0.0\n# dataset_id: tou_price_mcp\n# source_mode: data_raw\n# resolution: 1h\n# unit.price: CNY/kWh\nstep,price\n${priceRows}\n`
     const uploadResp = await page.request.post(`${appUrl}/api/mcp`, {
       headers: { Authorization: `Bearer ${defaultToken}` },
       data: {

@@ -61,13 +61,28 @@ const ref = { data_reference: { kind: 'dataset_column', allowed_modes: ['data_fu
 assert.deepEqual(buildDefaultGeneratorParameters({ properties: { source: ref, scale: { default: 0 } } }),
   { source: { dataset_id: '', column: '' }, scale: 0 })
 const price = { id: 5, generator_recipe: { declared_output: {
-  schema: 'ies.price-series', source_mode: 'data_full', columns: [{ name: 'price', unit: 'CNY/kWh' }],
+  schema: 'ies.device-data', source_mode: 'data_full', columns: [{ name: 'price', unit: 'CNY/kWh' }],
 } } }
-const mixed = { allowedModes: ['price_series', 'data_full'], unitCompatibleWith: [] }
+const mixed = { allowedModes: ['data_full'], unitCompatibleWith: [] }
 assert.deepEqual({
   energy: collectSelectableColumns(datasets, {}, new Set(), readDataReferenceConstraint(ref)).map(o => o.column),
   mixed: collectSelectableColumns([price], {}, new Set(), mixed).map(o => o.column),
 }, { energy: [], mixed: ['price'] })
+
+// output_contract.columns[].unit supports {from_param: "<param>"} (PR11 B3)
+const touPlugin = {
+  parameters_schema: { properties: { unit: { default: 'CNY/kWh' } } },
+  output_contract: {
+    schema: 'ies.device-data',
+    source_mode: 'data_full',
+    kind: 'fixed_columns',
+    columns: [{ name: 'price', unit: { from_param: 'unit' } }],
+  },
+}
+assert.deepEqual(
+  deriveStaticOutputPreview(touPlugin, { unit: 'USD/kWh' }, []),
+  { schema: 'ies.device-data', sourceMode: 'data_full', columns: [{ name: 'price', unit: 'USD/kWh' }] },
+)
 
 // Direct items.data_reference and seasonal_joint's nested source share the same upstream.
 const direct = { type: 'object', data_reference: { kind: 'dataset_column' } }

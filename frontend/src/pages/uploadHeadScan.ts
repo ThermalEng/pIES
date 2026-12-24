@@ -1,6 +1,6 @@
 /** 上传文件头判定(读取前 4KB 判断是否为自描述 step 文件)。 */
 
-export type HeadScanMode = 'generic' | 'device-data' | 'price-series'
+export type HeadScanMode = 'generic' | 'device-data'
 
 export interface HeadScanDecision {
   mode: HeadScanMode
@@ -25,9 +25,6 @@ export function decideHeadMode(head: string): HeadScanDecision {
   }
   if (schema === 'ies.device-data' && resolution) {
     return { mode: 'device-data', resolution }
-  }
-  if (schema === 'ies.price-series' && resolution) {
-    return { mode: 'price-series', resolution }
   }
   return { mode: 'generic', resolution: null }
 }

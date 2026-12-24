@@ -206,7 +206,9 @@ def _artifact_doc(
         pricing = {
             "kind": "time_series",
             "mode": "data_full",
-            "ref": "b" * 64,
+            "path": "datasets/v1.csv",
+            "column": "price",
+            "content": {"object_id": "b" * 64, "media_type": "text/csv"},
             "series_meta": {
                 "resolution": "1h",
                 "point_count": POINTS,

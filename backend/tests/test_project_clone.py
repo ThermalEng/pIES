@@ -720,13 +720,15 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     from iesplan.application.projects.content_objects import load_content_object
     from iesplan.application.tasks import submissions as submissions_mod
 
-    def _price_csv(count: int, value: str) -> bytes:
+    def _price_csv(count: int, value: str, *, dataset_id: str = "clone_price") -> bytes:
         rows = "\n".join(f"{i},{value}" for i in range(count))
         return (
-            "# schema: ies.price-series\n"
+            "# schema: ies.device-data\n"
             "# schema_version: 1.0.0\n"
+            f"# dataset_id: {dataset_id}\n"
+            "# source_mode: data_full\n"
             "# resolution: 1h\n"
-            "# unit: CNY/kWh\n"
+            "# unit.price: CNY/kWh\n"
             "step,price\n"
             f"{rows}\n"
         ).encode()
@@ -737,25 +739,23 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     headers = _h(client, owner)
     pid = _create_project(client, owner, "1.8.0 价格序列克隆源")
 
-    # 两个价格数据集均上传 v1/v2，且均不写入 dataset_bindings；草稿仅引用非最新 v1
+    # 两个价格数据集均上传 v1/v2；草稿仅引用非最新 v1
     ds_ts = create_dataset(db_session, pid, "克隆分时电价", user_id=owner.id)
     ts_v1 = upload_dataset_version(
-        db_session, ds_ts.id, "1h", _price_csv(8760, "0.60"), {}, user_id=owner.id
+        db_session, ds_ts.id, "1h", _price_csv(8760, "0.60", dataset_id="ts_price"), {}, user_id=owner.id
     )
     ts_v2 = upload_dataset_version(
-        db_session, ds_ts.id, "1h", _price_csv(8760, "0.70"), {}, user_id=owner.id
+        db_session, ds_ts.id, "1h", _price_csv(8760, "0.70", dataset_id="ts_price"), {}, user_id=owner.id
     )
-    oid_ts_v1 = ts_v1.quality_report["price_object_id"]
     src_ts_v1_obj_id = dataset_domain.list_files(db_session, ts_v1.id)[0].object_id
 
     ds_md = create_dataset(db_session, pid, "克隆分月典型日电价", user_id=owner.id)
     md_v1 = upload_dataset_version(
-        db_session, ds_md.id, "1h", _price_csv(8760, "0.35"), {}, user_id=owner.id
+        db_session, ds_md.id, "1h", _price_csv(8760, "0.35", dataset_id="md_price"), {}, user_id=owner.id
     )
     md_v2 = upload_dataset_version(
-        db_session, ds_md.id, "1h", _price_csv(8760, "0.45"), {}, user_id=owner.id
+        db_session, ds_md.id, "1h", _price_csv(8760, "0.45", dataset_id="md_price"), {}, user_id=owner.id
     )
-    oid_md_v1 = md_v1.quality_report["price_object_id"]
     src_md_v1_obj_id = dataset_domain.list_files(db_session, md_v1.id)[0].object_id
     assert ts_v2.id != ts_v1.id and md_v2.id != md_v1.id
 
@@ -779,7 +779,8 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": oid_ts_v1,
+                                        "dataset_version_id": ts_v1.id,
+                                        "column": "price",
                                         "series_meta": {
                                             "resolution": "1h",
                                             "point_count": 8760,
@@ -793,7 +794,8 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": oid_md_v1,
+                                        "dataset_version_id": md_v1.id,
+                                        "column": "price",
                                         "series_meta": {
                                             "resolution": "1h",
                                             "point_count": 8760,
@@ -909,13 +911,15 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     assert set(cloned_datasets) == {"克隆分时电价", "克隆分月典型日电价"}
 
     # 两个价格数据集均保留非最新被引用的 v1 与最新 v2，且共享原不可变 StoredObject + 新增 ObjectRef
-    for ds_name, expected_oid, expected_obj_id in (
-        ("克隆分时电价", oid_ts_v1, src_ts_v1_obj_id),
-        ("克隆分月典型日电价", oid_md_v1, src_md_v1_obj_id),
+    cloned_v1_ids: dict[str, int] = {}
+    for ds_name, expected_obj_id in (
+        ("克隆分时电价", src_ts_v1_obj_id),
+        ("克隆分月典型日电价", src_md_v1_obj_id),
     ):
         vers = list(reversed(dataset_domain.list_versions(db_session, cloned_datasets[ds_name].id)))
         assert len(vers) == 2
-        assert vers[0].quality_report["price_object_id"] == expected_oid
+        assert vers[0].quality_report["schema"] == "ies.device-data"
+        cloned_v1_ids[ds_name] = vers[0].id
         cloned_file = dataset_domain.list_files(db_session, vers[0].id)[0]
         assert cloned_file.object_id == expected_obj_id
         ref_ids = {
@@ -925,9 +929,18 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
         }
         assert cloned_file.id in ref_ids
 
-    # 克隆项目固化版本后，_assembly_gate + _check_submit_coverage 无需重读 CSV 即可通过
+    # 克隆草稿中的 dataset_version_id 均已重映射到克隆项目的 v1 版本
     cloned_ver = create_version(db_session, owner, cloned_id, "cloned-v1", "manual_save")
     cloned_content = load_content_object(db_session, cloned_ver.content_object_id)
+    cloned_grid = next(d for d in cloned_content["model"]["devices"] if d["name"] == "grid")
+    assert (
+        cloned_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["dataset_version_id"]
+        == cloned_v1_ids["克隆分时电价"]
+    )
+    assert (
+        cloned_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["dataset_version_id"]
+        == cloned_v1_ids["克隆分月典型日电价"]
+    )
     monkeypatch.setattr(
         submissions_mod,
         "get_object",

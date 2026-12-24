@@ -732,10 +732,12 @@ TOU_YEAR2_PRICE = "0.35"
 def _tou_price_bytes() -> bytes:
     """两年时变购电文件：2023 年 8760 点 0.7，2024 年 8784 点 0.35。"""
     lines = [
-        "# schema: ies.price-series",
+        "# schema: ies.device-data",
         "# schema_version: 1.0.0",
+        "# dataset_id: tou_two_year",
+        "# source_mode: data_full",
         "# resolution: 1h",
-        "# unit: CNY/kWh",
+        "# unit.price: CNY/kWh",
         "step,price",
     ]
     lines += [f"{i},{TOU_YEAR1_PRICE}" for i in range(YEAR1_STEPS)]
@@ -757,6 +759,7 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     接口无电源：负荷母线平衡与进出口互斥把 export 钉在 0，无虚假收益。
     返回（项目 id，价格对象 oid）。
     """
+    from iesplan import dataset as dataset_domain  # noqa: E402
     from iesplan.application import configuration as config_cases  # noqa: E402
     from test_device_data_upload import _make_dataset, _upload  # noqa: E402
     from test_worker_compute_chain import PLANNING_BODY  # noqa: E402
@@ -765,8 +768,11 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     ds_id = _make_dataset(client, pid, user, name="购电时变价格")
     status, resp = _upload(client, pid, user, ds_id, _tou_price_bytes())
     assert status == 201, resp
-    price_oid = resp["quality_report"]["price_object_id"]
-    _declare_tou_finance(db, user, pid, price_oid)
+    price_vid = resp["dataset_version"]["id"]
+    price_obj_id = next(
+        f.object_id for f in dataset_domain.list_files(db, price_vid) if f.file_kind == "data"
+    )
+    _declare_tou_finance(db, user, pid, str(price_obj_id))
     vid = _craft_full_version(db, client, pid, user, "load1全期", raw)
     view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
@@ -788,7 +794,8 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
                             "pricing": {
                                 "kind": "time_series",
                                 "mode": "data_full",
-                                "ref": price_oid,
+                                "dataset_version_id": price_vid,
+                                "column": "price",
                                 "series_meta": {
                                     "resolution": "1h",
                                     "point_count": FULL_STEPS,
@@ -859,7 +866,7 @@ def _prepare_tou_project(client: TestClient, db: Session, user, raw: bytes) -> t
     config_cases.save_planning_config(db, pid, planning, user.id)
     revision = set_explicit_calc(client, pid, user, revision)
     bind_and_freeze(client, pid, user, None, revision=revision)
-    return pid, price_oid
+    return pid, price_obj_id
 
 
 class TestTimeVaryingPriceTrueSolve:
