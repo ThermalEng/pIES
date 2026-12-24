@@ -193,3 +193,158 @@ class TestFormatValue:
     def test_format_from_decimal_str(self):
         # 金额类(展示层用 Decimal)
         assert format_value("12.34", "CNY", "zh") == "12.34 元"
+
+
+class TestFrontendUnitVocabularyParity:
+    """前后端单位与币种词表一致性守卫(防止 contracts/public_format.py 与前端镜像漂移)。"""
+
+    @staticmethod
+    def _repo_root():
+        import os
+        from pathlib import Path
+
+        env_root = os.environ.get("PIES_REPO_ROOT")
+        if env_root:
+            return Path(env_root)
+        return Path(__file__).resolve().parents[2]
+
+    @staticmethod
+    def _parse_frontend_currency_module(text: str) -> tuple[list[str], dict[str, str]]:
+        import re
+
+        cur_match = re.search(
+            r"export const SUPPORTED_CURRENCIES\s*=\s*\[([^\]]+)\]\s*as const",
+            text,
+        )
+        assert cur_match is not None, "SUPPORTED_CURRENCIES not found in frontend/src/shared/units.ts"
+        currencies = re.findall(r"'([^']+)'", cur_match.group(1))
+
+        map_match = re.search(
+            r"export const CURRENCY_ALIAS_MAP[^=]*=\s*\{([^}]+)\}",
+            text,
+            re.DOTALL,
+        )
+        assert map_match is not None, "CURRENCY_ALIAS_MAP not found in frontend/src/shared/units.ts"
+        alias_map: dict[str, str] = {}
+        for line in map_match.group(1).splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("//"):
+                continue
+            entry = re.match(r"^(?:'([^']+)'|\"([^\"]+)\"|([^\s:]+))\s*:\s*'([^']+)'", stripped)
+            assert entry is not None, f"Unable to parse CURRENCY_ALIAS_MAP line: {line!r}"
+            key = entry.group(1) or entry.group(2) or entry.group(3)
+            alias_map[key] = entry.group(4)
+        return currencies, alias_map
+
+    @staticmethod
+    def _parse_generator_dag_units(
+        text: str,
+        currencies: list[str],
+        currency_alias_map: dict[str, str],
+    ) -> tuple[list[tuple[str, str | None, list[str]]], list[str], set[str]]:
+        import re
+
+        vocab_match = re.search(
+            r"const PUBLIC_UNIT_VOCABULARY[^=]*=\s*\[(.*?)\n\]",
+            text,
+            re.DOTALL,
+        )
+        assert vocab_match is not None, "PUBLIC_UNIT_VOCABULARY not found in generatorDag.ts"
+
+        entries: list[tuple[str, str | None, list[str]]] = []
+        body = vocab_match.group(1)
+        idx = 0
+        lines = body.splitlines()
+        while idx < len(lines):
+            stripped = lines[idx].strip()
+            if not stripped or stripped.startswith("//"):
+                idx += 1
+                continue
+            if stripped.startswith("...SUPPORTED_CURRENCIES.map("):
+                for code in currencies:
+                    aliases = [
+                        alias
+                        for alias, target in currency_alias_map.items()
+                        if target == code and alias != code
+                    ]
+                    entries.append((code, f"currency:{code}", aliases))
+                while idx < len(lines) and not lines[idx].strip().endswith("]),"):
+                    idx += 1
+                idx += 1
+                continue
+            row = re.match(
+                r"^\['([^']+)',\s*(null|'[^']+'),\s*\[([^\]]*)\]\],?$",
+                stripped,
+            )
+            assert row is not None, f"Unable to parse PUBLIC_UNIT_VOCABULARY line: {lines[idx]!r}"
+            uid = row.group(1)
+            raw_dim = row.group(2)
+            dim = None if raw_dim == "null" else raw_dim.strip("'")
+            aliases = re.findall(r"'([^']+)'", row.group(3))
+            entries.append((uid, dim, aliases))
+            idx += 1
+
+        mult_match = re.search(
+            r"const UNIT_MULTIPLIER_PREFIXES[^=]*=\s*\[([^\]]+)\]",
+            text,
+        )
+        assert mult_match is not None, "UNIT_MULTIPLIER_PREFIXES not found in generatorDag.ts"
+        multipliers = re.findall(r"'([^']+)'", mult_match.group(1))
+
+        affine_match = re.search(
+            r"const AFFINE_UNIT_IDS\s*=\s*new Set<string>\(\[([^\]]+)\]\)",
+            text,
+        )
+        assert affine_match is not None, "AFFINE_UNIT_IDS not found in generatorDag.ts"
+        affine_ids = set(re.findall(r"'([^']+)'", affine_match.group(1)))
+
+        return entries, multipliers, affine_ids
+
+    def test_frontend_mirrors_match_contracts_public_format(self):
+        from contracts import public_format
+
+        from iesplan.core import econ_units, units
+
+        assert econ_units.units_compatible is units.units_compatible
+
+        root = self._repo_root()
+        shared_units_ts = (root / "frontend/src/shared/units.ts").read_text(encoding="utf-8")
+        generator_dag_ts = (
+            root / "frontend/src/features/datasets/generatorDag.ts"
+        ).read_text(encoding="utf-8")
+
+        fe_currencies, fe_currency_aliases = self._parse_frontend_currency_module(shared_units_ts)
+        expected_currencies = [
+            uid for uid, cat, _ in public_format.PUBLIC_UNIT_VOCABULARY if cat == "currency"
+        ]
+        assert fe_currencies == expected_currencies
+        assert set(fe_currencies) == set(public_format.PUBLIC_CURRENCIES)
+        assert {k.lower(): v for k, v in fe_currency_aliases.items()} == dict(
+            public_format.PUBLIC_CURRENCY_ALIASES
+        )
+
+        fe_vocab, fe_multipliers, fe_affine = self._parse_generator_dag_units(
+            generator_dag_ts,
+            fe_currencies,
+            fe_currency_aliases,
+        )
+        expected_order_and_dims = [
+            (
+                uid,
+                f"currency:{uid}"
+                if category == "currency"
+                else public_format.PUBLIC_UNIT_DIM_BY_CATEGORY[category],
+            )
+            for uid, category, _ in public_format.PUBLIC_UNIT_VOCABULARY
+        ]
+        assert [(uid, dim) for uid, dim, _ in fe_vocab] == expected_order_and_dims
+
+        fe_alias_table: dict[str, str] = {}
+        for uid, _, aliases in fe_vocab:
+            for tok in (uid, *aliases):
+                key = tok.lower()
+                if key not in fe_alias_table:
+                    fe_alias_table[key] = uid
+        assert fe_alias_table == dict(public_format.PUBLIC_UNIT_ALIAS_MAP)
+        assert fe_multipliers == list(public_format.PUBLIC_UNIT_MULTIPLIERS)
+        assert fe_affine == set(public_format.PUBLIC_AFFINE_UNITS)

@@ -667,6 +667,9 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             if path == "frontend/src/features/datasets/generatorDag.ts":
                 frontend.update(("generator_dag.test.mjs", "parameter_bindings.test.mjs"))
                 browser.add("evaluator-bindings.spec.ts")
+                backend.add("test_units.py")
+            if path == "frontend/src/shared/units.ts":
+                backend.add("test_units.py")
             if path == "frontend/src/shared/localizedText.ts":
                 frontend.add("f4_results_evaluators.test.mjs")
                 browser.update(("e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"))
@@ -936,7 +939,8 @@ def self_test() -> None:
           "project_draft_commands.test.mjs")
     check("frontend/src/features/validation/index.ts", "config_validation_mappers.test.mjs")
     check("frontend/src/features/config/parameterBindings.ts", "parameter_bindings.test.mjs", "evaluator-bindings.spec.ts")
-    check("frontend/src/features/datasets/generatorDag.ts", "generator_dag.test.mjs", "parameter_bindings.test.mjs")
+    check("frontend/src/features/datasets/generatorDag.ts", "generator_dag.test.mjs", "parameter_bindings.test.mjs", "test_units.py")
+    check("frontend/src/shared/units.ts", "test_units.py")
     check("frontend/src/shared/localizedText.ts", "f4_results_evaluators.test.mjs", "e5a-open-ecosystem.spec.ts")
     check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts", "economic-bindings-issue03.spec.ts", "quote_localization.test.mjs")
     check("frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
