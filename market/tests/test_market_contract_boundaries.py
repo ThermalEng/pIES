@@ -325,7 +325,7 @@ def test_historical_plugin_compat_syntax_valid_without_pinning_current_version(
     """Market registry validation checks compatibility.pies syntax, not CURRENT_PIES_VERSION."""
     from pies_market._contracts import validate_plugin_package
 
-    seed_plugin = MARKET_ROOT / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.1.0" / "plugin"
+    seed_plugin = MARKET_ROOT / "artifacts" / "ies" / "ies.algorithm.economic_dispatch" / "1.1.1" / "plugin"
     hist_dir = tmp_path / "hist_plugin"
     shutil.copytree(seed_plugin, hist_dir)
     manifest_path = hist_dir / "plugin.yaml"

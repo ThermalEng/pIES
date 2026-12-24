@@ -346,7 +346,7 @@ def _solve(client, db, engine, plane, pid, user, evaluation, key, expected_revis
         client,
         pid,
         user,
-        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}}]),
+        body=_body(evaluators=[{"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}}]),
         expected_revision=expected_revision,
     )
     status, body = submit_task(
