@@ -148,12 +148,11 @@ class TestSchemaFile:
             "predefined_interfaces"
         ]["additionalProperties"]
         branches = entry["oneOf"]
-        assert len(branches) == 3
+        assert len(branches) == 2
         assert all(b["additionalProperties"] is False for b in branches)
         by_mode = {b["properties"]["mode"]["const"]: b for b in branches}
-        assert set(by_mode) == {"constant", "data_repeat", "data_full"}
+        assert set(by_mode) == {"constant", "data_full"}
         assert set(by_mode["constant"]["required"]) == {"mode", "value"}
-        assert set(by_mode["data_repeat"]["required"]) == {"mode", "path"}
         assert set(by_mode["data_full"]["required"]) == {"mode", "path"}
 
     def test_schema_device_economics_closed_defs(self):
@@ -298,8 +297,8 @@ class TestSchemaParserAgreement:
             {"mode": "data_raw", "path": "data/x.data.csv"},
             {"mode": "data_predict", "path": "data/x.data.csv", "target_type": "load"},
             {"mode": "constant", "value": 1.0, "path": "data/x.data.csv"},
-            {"mode": "data_repeat"},
-            {"mode": "data_repeat", "path": "data/x.data.csv", "target_type": "t"},
+            {"mode": "data_full"},
+            {"mode": "data_full", "path": "data/x.data.csv", "target_type": "t"},
             {"mode": "data_guess", "path": "data/x.data.csv"},
             {"path": "data/x.data.csv"},
         ]
@@ -447,7 +446,7 @@ class TestSamples:
             "value": 25,
         }
         assert pv1["predefined_interfaces"]["solar_irradiance"] == {
-            "mode": "data_repeat",
+            "mode": "data_full",
             "path": "data/pv_irradiance.data.csv",
         }
         assert "calculation" not in doc
@@ -663,7 +662,7 @@ class TestDomainGates:
             "# schema: ies.device-data\n"
             "# schema_version: 1.0.0\n"
             "# dataset_id: multi_heat_cool\n"
-            "# source_mode: data_repeat\n"
+            "# source_mode: data_full\n"
             "# resolution: 1h\n"
             "# unit.heat_demand: kW\n"
             "# unit.cool_demand: kW\n"
@@ -671,7 +670,7 @@ class TestDomainGates:
             + "".join(f"{i},10,5\n" for i in range(24))
         ).encode("utf-8")
         doc["devices"]["elec_load"]["predefined_interfaces"]["electricity_demand"] = {
-            "mode": "data_repeat",
+            "mode": "data_full",
             "path": "data/multi_mismatch.data.csv",
         }
         result = validate_assembly_doc(
@@ -886,6 +885,10 @@ class TestFinanceGates:
 
         doc = _campus_tree()
         doc["project_baseline"]["operation_years"] = 5
+        for _d in doc["devices"].values():
+            for _k, _v in list((_d.get("predefined_interfaces") or {}).items()):
+                if _v.get("mode") == "data_full":
+                    _d["predefined_interfaces"][_k] = {"mode": "constant", "value": 100.0}
         doc["devices"]["bat1"]["economics"]["maintenance"].append(
             {
                 "id": "overhaul",
@@ -1242,6 +1245,10 @@ class TestTaxCategoryUsageAndCarrierGates:
 
         doc, snaps = self._campus_with_scoped_finance()
         doc["project_baseline"]["operation_years"] = 5
+        for _d in doc["devices"].values():
+            for _k, _v in list((_d.get("predefined_interfaces") or {}).items()):
+                if _v.get("mode") == "data_full":
+                    _d["predefined_interfaces"][_k] = {"mode": "constant", "value": 100.0}
         if kind == "annual_constant":
             item = {
                 "id": "m_bad",

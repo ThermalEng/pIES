@@ -27,12 +27,81 @@ LEGACY_DRAFT_TOP_KEYS: tuple[str, ...] = (
 )
 
 
+def _unbind_legacy_data_repeat_devices(devices: list[Any]) -> tuple[list[Any], bool]:
+    """返回解绑已退役 data_repeat 绑定后的设备列表副本，不修改原对象。"""
+    changed = False
+    out: list[Any] = []
+    for dev in devices:
+        if not isinstance(dev, Mapping):
+            out.append(dev)
+            continue
+        dev_copy: dict[str, Any] | None = None
+        predef = dev.get("predefined_interfaces")
+        if isinstance(predef, Mapping) and any(
+            isinstance(b, Mapping) and b.get("mode") == "data_repeat" for b in predef.values()
+        ):
+            dev_copy = dict(dev)
+            dev_copy["predefined_interfaces"] = {
+                k: v
+                for k, v in predef.items()
+                if not (isinstance(v, Mapping) and v.get("mode") == "data_repeat")
+            }
+            changed = True
+        econ = (dev_copy if dev_copy is not None else dev).get("economics")
+        tariffs = econ.get("energy_tariffs") if isinstance(econ, Mapping) else None
+        if isinstance(tariffs, Mapping) and any(
+            isinstance(t, Mapping)
+            and isinstance(t.get("pricing"), Mapping)
+            and t["pricing"].get("kind") == "time_series"
+            and t["pricing"].get("mode") == "data_repeat"
+            for t in tariffs.values()
+        ):
+            if dev_copy is None:
+                dev_copy = dict(dev)
+            econ_copy = dict(econ)  # type: ignore[arg-type]
+            new_tariffs: dict[str, Any] = {}
+            for port_name, tariff in tariffs.items():
+                if (
+                    isinstance(tariff, Mapping)
+                    and isinstance(tariff.get("pricing"), Mapping)
+                    and tariff["pricing"].get("kind") == "time_series"
+                    and tariff["pricing"].get("mode") == "data_repeat"
+                ):
+                    tariff_copy = dict(tariff)
+                    meta = tariff["pricing"].get("series_meta")
+                    tariff_copy["pricing"] = {
+                        "kind": "time_series",
+                        "mode": "data_full",
+                        "ref": "",
+                        "series_meta": (
+                            dict(meta)
+                            if isinstance(meta, Mapping)
+                            else {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"}
+                        ),
+                    }
+                    new_tariffs[port_name] = tariff_copy
+                else:
+                    new_tariffs[port_name] = tariff
+            econ_copy["energy_tariffs"] = new_tariffs
+            dev_copy["economics"] = econ_copy
+            changed = True
+        out.append(dev_copy if dev_copy is not None else dev)
+    return out, changed
+
+
 def strip_legacy_draft_keys(content: Mapping[str, Any]) -> dict[str, Any]:
-    """返回去除已退役历史顶层/扩展键后的可编辑草稿副本，不修改入参对象。"""
+    """返回去除已退役历史顶层/扩展键及已退役 data_repeat 绑定后的可编辑草稿副本，不修改入参对象。"""
     cleaned = {k: v for k, v in content.items() if k not in LEGACY_DRAFT_TOP_KEYS}
     extensions = cleaned.get("extensions")
     if isinstance(extensions, Mapping) and "local_device_models" in extensions:
         cleaned["extensions"] = {k: v for k, v in extensions.items() if k != "local_device_models"}
+    model = cleaned.get("model")
+    if isinstance(model, Mapping) and isinstance(model.get("devices"), list):
+        new_devices, dev_changed = _unbind_legacy_data_repeat_devices(model["devices"])
+        if dev_changed:
+            model_copy = dict(model)
+            model_copy["devices"] = new_devices
+            cleaned["model"] = model_copy
     return cleaned
 
 

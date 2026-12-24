@@ -102,7 +102,7 @@ function build8760ElectricLoadCsv(): string {
     '# schema: ies.device-data',
     '# schema_version: 1.0.0',
     '# dataset_id: mcp_live_elec_load',
-    '# source_mode: data_repeat',
+    '# source_mode: data_full',
     '# resolution: 1h',
     '# unit.electricity_demand: kW',
     'step,electricity_demand',
@@ -514,7 +514,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
             predefined_interfaces: {
               ...(clonedByName[devName('electric_load')]?.predefined_interfaces ?? {}),
               electricity_demand: {
-                mode: 'data_repeat',
+                mode: 'data_full',
                 dataset_version_id: datasetVersionId,
                 column: 'electricity_demand',
               },

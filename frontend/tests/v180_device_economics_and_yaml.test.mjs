@@ -187,7 +187,7 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '    tax_category: op_elec',
     '    pricing:',
     '      kind: time_series',
-    '      mode: data_repeat',
+    '      mode: data_full',
   ].join('\n'))
   assert.equal(econEditor.checkFormRepresentableEconomics('existing', unboundTimeSeries.value), null)
 
@@ -214,7 +214,7 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '    tax_category: op_elec',
     '    pricing:',
     '      kind: time_series',
-    '      mode: data_repeat',
+    '      mode: data_full',
     '      ref: 12345',
   ].join('\n'))
   assert.equal(

@@ -47,7 +47,6 @@ from iesplan.devices.datacontract2 import (
     is_device_data_csv,
     parse_data_file_v2,
     read_schema_marker,
-    repeat_cycle_lengths,
     resolve_device_data_column,
 )
 from iesplan.devices.loader import (
@@ -92,7 +91,6 @@ __all__ = [
     "parse_data_file_v2",
     "pack_device_zip",
     "parse_device_zip",
-    "repeat_cycle_lengths",
     "resolve_device_data_column",
     "DeviceData2Result",
     "DeviceData2Meta",

@@ -296,26 +296,13 @@ def test_horizon_coverage_blocks_mismatch_017() -> None:
     assert exc_info.value.params["expected_point_count"] == 8784
 
 
-def test_horizon_coverage_constant_and_data_repeat() -> None:
+def test_horizon_coverage_constant_and_rejects_data_repeat() -> None:
     check_tariff_horizon_coverage(
         baseline_resolution="1h",
         baseline_start_year=2026,
         operation_years=1,
         devices=_devices_with_pricing(
             {"kind": "constant", "value": {"value": "0.7", "unit": "CNY/kWh"}}
-        ),
-    )
-    check_tariff_horizon_coverage(
-        baseline_resolution="1h",
-        baseline_start_year=2026,
-        operation_years=2,
-        devices=_devices_with_pricing(
-            {
-                "kind": "time_series",
-                "mode": "data_repeat",
-                "ref": "a" * 64,
-                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
-            }
         ),
     )
     with pytest.raises(InvalidRequestError) as exc_info:
@@ -328,7 +315,7 @@ def test_horizon_coverage_constant_and_data_repeat() -> None:
                     "kind": "time_series",
                     "mode": "data_repeat",
                     "ref": "a" * 64,
-                    "series_meta": {"resolution": "1h", "point_count": 0, "unit": "CNY/kWh"},
+                    "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
                 }
             ),
         )

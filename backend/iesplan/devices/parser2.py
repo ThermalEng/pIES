@@ -27,7 +27,6 @@ from iesplan.core.econ_units import (
     check_unit_currency_and_dims,
     driver_dimensions,
     parse_money_atom,
-    price_repeat_cycle_lengths,
     resolve_tariff_aggregation,
 )
 from iesplan.core.equation_grammar import (
@@ -372,12 +371,12 @@ def _validate_proto_predefined(
                         field=f"{fld}.value",
                     )
                 )
-        elif mode == "data_repeat":
-            if "ref" in binding or mode == "data_full":
+        elif mode == "data_full":
+            if "ref" in binding:
                 diags.append(
                     _diag(
                         "SYS-CFG-001",
-                        f"{fld}: 设备原型禁止引用数据库 ref 或 data_full",
+                        f"{fld}: 设备原型禁止引用数据库 ref",
                         file=file,
                         field=fld,
                     )
@@ -442,7 +441,7 @@ def _validate_proto_predefined(
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"{fld}.mode={mode!r} 非法（原型仅允许 constant / data_repeat）",
+                    f"{fld}.mode={mode!r} 非法（原型仅允许 constant / data_full）",
                     file=file,
                     field=f"{fld}.mode",
                 )
@@ -498,16 +497,6 @@ def _validate_proto_price_csv(
             file_diags or [_diag("SYS-CFG-001", f"{field}.path 价格文件校验失败", file=file, field=field)]
         )
         return currency
-    allowed = price_repeat_cycle_lengths(parsed.meta.resolution)
-    if len(parsed.values) not in allowed:
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                f"{field}.path: data_repeat 价格序列点数 {len(parsed.values)} 不属于合法周期 {allowed}",
-                file=file,
-                field=f"{field}.path",
-            )
-        )
     resolved_cur, err = check_unit_currency_and_dims(
         parsed.meta.unit,
         currency=currency,
@@ -646,11 +635,11 @@ def _validate_proto_economics(
                         currency = currency or cur_res
             elif pkind == "time_series":
                 path_val = pricing.get("path")
-                if "ref" in pricing or pricing.get("mode") != "data_repeat":
+                if "ref" in pricing or pricing.get("mode") != "data_full":
                     diags.append(
                         _diag(
                             "SYS-CFG-001",
-                            f"{pfield}: 原型仅允许 mode=data_repeat 与 path，禁止 ref/data_full",
+                            f"{pfield}: 原型仅允许 mode=data_full 与 path，禁止 ref",
                             file=file,
                             field=pfield,
                         )
@@ -1014,17 +1003,6 @@ def _validate_all_bundled_csvs(
             for pd in pdiags:
                 if pd.blocking:
                     diags.append(_diag(pd.code, f"{rel_path}: {pd.params}", file=file, field=rel_path))
-            if parsed is not None:
-                allowed = price_repeat_cycle_lengths(parsed.meta.resolution)
-                if len(parsed.values) not in allowed:
-                    diags.append(
-                        _diag(
-                            "SYS-CFG-001",
-                            f"{rel_path}: 种子价格曲线点数 {len(parsed.values)} 不属于合法周期 {allowed}",
-                            file=file,
-                            field=rel_path,
-                        )
-                    )
         else:
             diags.append(
                 _diag(

@@ -1,0 +1,9 @@
+{
+  "source": {
+    "dataset_id": 10,
+    "column": "electricity_demand"
+  },
+  "method": "carry_last",
+  "scale": 1.1,
+  "annual_growth_rate": 0.0
+}

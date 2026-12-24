@@ -95,7 +95,7 @@ def test_project_and_factor_annotations(manifests: dict[str, dict], kind: str) -
     params = {"type": "object", "additionalProperties": False, "properties": properties}
     manifest = {**manifests[kind], "parameters_schema": params}
     PLUGIN.validate(manifest)
-    factor["allowed_modes"] = ["data_repeat", "data_full", "price_series"]
+    factor["allowed_modes"] = ["data_full", "price_series"]
     for aggregation in ("integrate_step", "sum_step"):
         factor["port_aggregation"] = aggregation
         PLUGIN.validate(manifest)
@@ -160,9 +160,9 @@ def test_raw_column_mode_is_reserved_for_data_generators(manifests: dict[str, di
     params = _parameter_schema(branch, column)
     for modes in (
         None,
-        ["data_repeat", "data_full", "price_series"],
+        ["data_full", "price_series"],
         ["data_raw"],
-        ["data_repeat", "data_raw"],
+        ["data_full", "data_raw"],
     ):
         if modes is not None:
             reference["allowed_modes"] = modes
@@ -300,9 +300,9 @@ def test_market_indicator_summary_uses_index_locales_and_evaluator_kind(tmp_path
     by_id = {entry["id"]: entry for entry in index["artifacts"]}
     for plugin_id in ("ies.evaluator.carbon_reliability", "ies.evaluator.sample_carbon"):
         entry = by_id[plugin_id]
-        assert entry["version"] == "1.1.0"
+        assert entry["version"] == "1.2.0"
         manifest = load_plugin_manifest(
-            MARKET_ROOT / "artifacts" / "ies" / plugin_id / "1.1.0" / "plugin" / "plugin.yaml"
+            MARKET_ROOT / "artifacts" / "ies" / plugin_id / "1.2.0" / "plugin" / "plugin.yaml"
         )
         assert entry["indicators"] == [
             {

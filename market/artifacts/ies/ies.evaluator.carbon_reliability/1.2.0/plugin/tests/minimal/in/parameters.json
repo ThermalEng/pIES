@@ -1,0 +1,39 @@
+{
+  "parameters": {
+    "emission_bindings": [
+      {
+        "label": "Grid Electricity",
+        "port": {
+          "instance_id": "grid_1",
+          "interface": "electricity_import"
+        },
+        "factor": {
+          "kind": "constant",
+          "value": 0.5703,
+          "unit": "kgCO2/kWh"
+        }
+      },
+      {
+        "label": "Natural Gas",
+        "port": {
+          "instance_id": "chp_1",
+          "interface": "gas_in"
+        },
+        "factor": {
+          "kind": "constant",
+          "value": 2.162,
+          "unit": "kgCO2/m³"
+        }
+      }
+    ],
+    "renewable_devices": [
+      {"instance_id": "wind_1"}
+    ],
+    "demand_devices": [
+      {"instance_id": "load_1"}
+    ],
+    "grid_import_variable_ids": ["electricity_import", "grid_import_kw"],
+    "generation_variable_ids": ["electric_out"],
+    "demand_variable_ids": ["electricity_in", "load_kw"]
+  }
+}

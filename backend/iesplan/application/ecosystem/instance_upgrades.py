@@ -157,11 +157,22 @@ def _collect_project_instances(db: Session, project_id: int) -> tuple[
                     )
                 )
 
-    datasets_by_id: dict[int, dataset_domain.DatasetRecord] = {}
-    for ds in dataset_domain.list_datasets(db, project_id):
-        if ds.project_id != project_id or ds.status == "deprecated":
-            continue
-        datasets_by_id[ds.id] = ds
+    active_datasets = [
+        ds
+        for ds in dataset_domain.list_datasets(db, project_id)
+        if ds.project_id == project_id and ds.status != "deprecated"
+    ]
+    datasets_by_id: dict[int, dataset_domain.DatasetRecord] = {ds.id: ds for ds in active_datasets}
+    try:
+        ordered_gen_ids = topological_sort_generators(active_datasets)
+        ordered_gen_datasets = [
+            datasets_by_id[ds_id] for ds_id in ordered_gen_ids if ds_id in datasets_by_id
+        ]
+    except DatasetDagCycleError:
+        ordered_gen_datasets = [
+            ds for ds in active_datasets if isinstance(ds.generator_recipe, Mapping)
+        ]
+    for ds in ordered_gen_datasets:
         recipe = ds.generator_recipe
         if not isinstance(recipe, Mapping):
             continue

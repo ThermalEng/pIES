@@ -299,7 +299,12 @@ def test_load_evaluation_and_algorithm_checkpoints_consumed_by_runner(
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "asm-1"},
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single"},
+            "project_baseline": {
+                "resolution": "1h",
+                "start_year": 2026,
+                "operation_years": 1,
+                "scenario_mode": "single",
+            },
             "devices": {},
         }
         receipt_doc = {
@@ -498,16 +503,26 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
     with factory() as db:
         user = make_user(db, "frozen_user", role="admin")
         proj = project_domain.create_project(
-            db, name="Frozen", description="", owner_id=user.id, created_by=user.id, baseline_start_year=2026, baseline_operation_years=1
+            db,
+            name="Frozen",
+            description="",
+            owner_id=user.id,
+            created_by=user.id,
+            baseline_start_year=2026,
+            baseline_operation_years=1,
         )
-        csv_handle = put_object(db, b"step,e_load\n0,10.0\n1,20.0\n", "text/csv", "dataset_file")
+        csv_rows = "\n".join(f"{i},{10.0 if i % 2 == 0 else 20.0}" for i in range(8760))
+        csv_handle = put_object(
+            db, f"step,e_load\n{csv_rows}\n".encode(), "text/csv", "dataset_file"
+        )
+        price_rows = "\n".join(f"{i},0.5" for i in range(8760))
         price_bytes = (
-            b"# schema: ies.price-series\n"
-            b"# schema_version: 1.0.0\n"
-            b"# resolution: 1h\n"
-            b"# unit: CNY/kWh\n"
-            b"step,price\n0,0.5\n"
-        )
+            "# schema: ies.price-series\n"
+            "# schema_version: 1.0.0\n"
+            "# resolution: 1h\n"
+            "# unit: CNY/kWh\n"
+            f"step,price\n{price_rows}\n"
+        ).encode()
         price_handle = put_object(db, price_bytes, "text/csv", "dataset_file")
         profile_payload = {
             **PROFILE_PAYLOAD,
@@ -546,13 +561,18 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             "schema": "ies.assembly",
             "schema_version": "1.0.0",
             "assembly": {"id": "asm-f"},
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single"},
+            "project_baseline": {
+                "resolution": "1h",
+                "start_year": 2026,
+                "operation_years": 1,
+                "scenario_mode": "single",
+            },
             "devices": {
                 "load1": {
                     "asset_origin": "existing",
                     "predefined_interfaces": {
                         "e_load": {
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "content": {"object_id": str(csv_handle.id)},
                         }
                     },
@@ -566,7 +586,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
                                     "ref": price_handle.oid,
                                     "series_meta": {
                                         "resolution": "1h",
-                                        "point_count": 1,
+                                        "point_count": 8760,
                                         "unit": "CNY/kWh",
                                     },
                                 },
@@ -1177,7 +1197,12 @@ def test_runner_checkpoint_hits_cleanup_residual_stages_and_fresh_run_skips(
                     "schema": "ies.assembly",
                     "schema_version": "1.0.0",
                     "assembly": {"id": "asm-clean"},
-                    "project_baseline": {"resolution": "1h", "start_year": 2026, "operation_years": 1, "scenario_mode": "single"},
+                    "project_baseline": {
+                        "resolution": "1h",
+                        "start_year": 2026,
+                        "operation_years": 1,
+                        "scenario_mode": "single",
+                    },
                     "devices": {},
                 }
             ),

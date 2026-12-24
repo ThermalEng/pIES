@@ -450,7 +450,7 @@ def test_bind_unknown_dataset_version_fails_at_input(
                 asset_origin="existing",
                 params={
                     "electricity_demand": {
-                        "mode": "data_repeat",
+                        "mode": "data_full",
                         "dataset_version_id": 999999,
                     }
                 },

@@ -285,7 +285,7 @@ def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) ->
     from test_dataset_api import make_csv
     resp = client.post(
         f"/api/projects/{project_id}/datasets/{dataset_id}/versions", data={"resolution": "1h"},
-        files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
+        files={"file": ("load.csv", make_csv(mode="data_full"), "text/csv")},
         headers=_h(client, user_id),
     )
     assert resp.status_code == 201, resp.text

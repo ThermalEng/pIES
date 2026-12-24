@@ -41,11 +41,11 @@ def _curve_csv() -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: synthetic_curve_issue02",
-        "# source_mode: data_repeat",
+        "# source_mode: data_full",
         "# resolution: 1h",
         "# unit.unit_output: 1",
         "step,unit_output",
-        *(f"{index},{value}" for index, value in enumerate(SYNTHETIC_DAY)),
+        *(f"{index},{value}" for index, value in enumerate(SYNTHETIC_DAY * 365)),
         "",
     ])).encode("utf-8")
 
@@ -94,7 +94,7 @@ def _assembly(capacity_kw: float, *, optimize: bool) -> dict:
                 property_values={"installed_capacity_kw": capacity_kw},
                 predefined_interfaces={
                     "unit_output": {
-                        "mode": "data_repeat",
+                        "mode": "data_full",
                         "path": "data/synthetic_curve.data.csv",
                     }
                 },
@@ -188,7 +188,7 @@ def test_public_model_parser_and_template_instantiator_preserve_units() -> None:
     node = to_assembly_node_dict(parsed.document, asset_origin="new")
     node["properties"]["installed_capacity_kw"]["value"] = 75
     node["predefined_interfaces"] = {
-        "unit_output": {"mode": "data_repeat", "path": "data/synthetic_curve.data.csv"}
+        "unit_output": {"mode": "data_full", "path": "data/synthetic_curve.data.csv"}
     }
     restored = document_from_assembly_node("curve1", node)
     assert restored.properties["installed_capacity_kw"].value == 75

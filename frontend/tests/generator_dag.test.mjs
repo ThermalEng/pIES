@@ -25,7 +25,7 @@ for (const [port, aggregation, factor, product, expected] of [
 
 const column = { name: 'load', unit: 'kW' }
 const source = { dataset_id: 1, column: 'load' }
-const declared_output = { resolution: '15min', schema: 'ies.device-data', source_mode: 'data_repeat', columns: [column] }
+const declared_output = { resolution: '15min', schema: 'ies.device-data', source_mode: 'data_full', columns: [column] }
 const recipe = {
   parameters: { inputs: [{ source }, { source }], ignored: { ...source, dataset_id: 9 } },
   reference_paths: ['inputs.0.source', 'inputs.1.source'],
@@ -57,11 +57,11 @@ assert.deepEqual(collectSelectableColumns(datasets, {}, new Set([1])), [])
 const plugin = { output_contract: { kind: 'from_references', source_param: 'source', source_mode: { from_param: 'mode' } } }
 assert.deepEqual(deriveStaticOutputPreview(plugin, { source, mode: 'data_full' }, options),
   { schema: 'ies.device-data', sourceMode: 'data_full', columns: [column] })
-const ref = { data_reference: { kind: 'dataset_column', allowed_modes: ['data_repeat'], unit_compatible_with: 'kWh' } }
+const ref = { data_reference: { kind: 'dataset_column', allowed_modes: ['data_full'], unit_compatible_with: 'kWh' } }
 assert.deepEqual(buildDefaultGeneratorParameters({ properties: { source: ref, scale: { default: 0 } } }),
   { source: { dataset_id: '', column: '' }, scale: 0 })
 const price = { id: 5, generator_recipe: { declared_output: {
-  schema: 'ies.price-series', source_mode: 'data_repeat', columns: [{ name: 'price', unit: 'CNY/kWh' }],
+  schema: 'ies.price-series', source_mode: 'data_full', columns: [{ name: 'price', unit: 'CNY/kWh' }],
 } } }
 const mixed = { allowedModes: ['price_series', 'data_full'], unitCompatibleWith: [] }
 assert.deepEqual({

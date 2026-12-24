@@ -1,0 +1,24 @@
+{
+  "series_list": [
+    {
+      "source": {
+        "dataset_id": 10,
+        "column": "electricity_demand"
+      },
+      "output_column": "elec_proj",
+      "scale": 1.0,
+      "annual_growth_rate": 0.0
+    },
+    {
+      "source": {
+        "dataset_id": 10,
+        "column": "wind_cf"
+      },
+      "scale": 1.0,
+      "annual_growth_rate": 0.0
+    }
+  ],
+  "season_length": 2,
+  "seasonal_weight": 0.7,
+  "smoothing_window": 4
+}

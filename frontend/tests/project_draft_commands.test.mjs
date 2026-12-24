@@ -181,7 +181,7 @@ globalThis.fetch = async (url, init = {}) => {
               interfaces: { heat_demand: { type: 'predefined', carrier: 'heat', unit: 'kW' } },
               equations: { variables: {}, relations: [] },
               predefined_interfaces: {
-                heat_demand: { mode: 'data_repeat', dataset_version_id: 11, column: 'heat_kw' },
+                heat_demand: { mode: 'data_full', dataset_version_id: 11, column: 'heat_kw' },
               },
               economics: { construction: [{ id: 'equip', tax_category: 'cap_equip', fixed: { value: '500', unit: 'CNY' } }] },
             },
@@ -215,7 +215,7 @@ globalThis.fetch = async (url, init = {}) => {
     {
       name: 'load1',
       predefined_interfaces: {
-        electricity_demand: { mode: 'data_repeat', dataset_version_id: 21, column: 'elec_kw' },
+        electricity_demand: { mode: 'data_full', dataset_version_id: 21, column: 'elec_kw' },
       },
     },
     {
@@ -229,7 +229,7 @@ globalThis.fetch = async (url, init = {}) => {
       economics: {
         energy_tariffs: {
           electricity_import: {
-            pricing: { kind: 'time_series', mode: 'data_repeat', ref: oidA },
+            pricing: { kind: 'time_series', mode: 'data_full', ref: oidA },
           },
           electricity_export: {
             pricing: { kind: 'time_series', mode: 'data_full', ref: oidB },
@@ -242,7 +242,7 @@ globalThis.fetch = async (url, init = {}) => {
       economics: {
         energy_tariffs: {
           electricity_import: {
-            pricing: { kind: 'time_series', mode: 'data_repeat', ref: oidA },
+            pricing: { kind: 'time_series', mode: 'data_full', ref: oidA },
           },
         },
       },

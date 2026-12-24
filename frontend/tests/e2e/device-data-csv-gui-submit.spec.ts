@@ -154,7 +154,7 @@ test.describe('外部数据 CSV 绑定与提交', () => {
           propertyValues: { peak_power_kw: 200 },
           predefinedInterfaces: {
             electricity_demand: {
-              mode: 'data_repeat',
+              mode: 'data_full',
               dataset_version_id: dvid,
               column: 'electricity_demand',
             },

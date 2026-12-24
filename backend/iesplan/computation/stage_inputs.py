@@ -388,11 +388,6 @@ def _resolve_materialized_series(
     if pre_prices:
         return all_series, pre_prices
 
-    baseline = doc["project_baseline"]
-    resolution = str(baseline["resolution"])
-    start_year = int(baseline["start_year"])
-    expected_points = horizon_point_count(resolution, start_year, evaluation.operation_years)
-
     decoded: dict[str, tuple[float, ...]] = {}
 
     def _read_oid(oid: str) -> tuple[float, ...]:
@@ -419,11 +414,9 @@ def _resolve_materialized_series(
             oid = str(pricing["ref"])
             raw_vals = _read_oid(oid)
             mode = str(pricing.get("mode") or "data_full")
-            if mode == "data_repeat":
-                period = len(raw_vals)
-                values = tuple(raw_vals[i % period] for i in range(expected_points))
-            else:
-                values = raw_vals
+            if mode != "data_full":
+                raise ValueError(f"Unsupported price series mode: {mode!r} (only data_full is supported)")
+            values = raw_vals
             meta = pricing["series_meta"]
             source: dict[str, Any] = {
                 "kind": "price_series",

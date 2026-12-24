@@ -198,11 +198,6 @@ def _check_currency_and_dims(
     return unit_currency
 
 
-def _price_repeat_cycle_lengths(resolution: str) -> tuple[int, int, int]:
-    day = _DAY_POINTS[resolution]
-    return (day, day * 7, day * 365)
-
-
 def _is_device_data_csv(raw_bytes: bytes) -> bool:
     return _read_csv_schema_marker(raw_bytes) == "ies.device-data"
 
@@ -364,7 +359,7 @@ def _parse_device_data_csv(
         raise MarketValidationError(f"{label}: expected ies.device-data@1.0.0")
     if not _ID_RE.fullmatch(meta["dataset_id"]):
         raise MarketValidationError(f"{label}: invalid dataset_id {meta['dataset_id']!r}")
-    if meta["source_mode"] not in ("data_repeat", "data_full", "data_raw"):
+    if meta["source_mode"] not in ("data_full", "data_raw"):
         raise MarketValidationError(f"{label}: invalid source_mode {meta['source_mode']!r}")
     if meta["resolution"] not in _DAY_POINTS:
         raise MarketValidationError(f"{label}: invalid resolution {meta['resolution']!r}")
@@ -419,13 +414,6 @@ def _parse_device_data_csv(
         pc_raw = meta.get("point_count")
         if not pc_raw or not pc_raw.isdigit() or int(pc_raw) != len(parsed_rows):
             raise MarketValidationError(f"{label}: prepared=true point_count mismatch")
-    elif meta["source_mode"] == "data_repeat":
-        day = _DAY_POINTS[meta["resolution"]]
-        allowed = (day, day * 7, day * 365, day * 366)
-        if len(parsed_rows) not in allowed:
-            raise MarketValidationError(
-                f"{label}: data_repeat row count {len(parsed_rows)} must be one of {allowed}"
-            )
     return meta, units, data_cols, parsed_rows
 
 
@@ -717,9 +705,9 @@ def _validate_predefined_and_bundled(
         spec = ifaces.get(iid)
         if spec is None or spec.get("type", "blind") != "predefined":
             raise MarketValidationError(f"{fld}: interface {iid!r} is missing or not type 'predefined'")
-        if "ref" in binding or binding.get("mode") == "data_full":
+        if "ref" in binding or binding.get("mode") == "data_repeat":
             raise MarketValidationError(
-                f"{fld}: database 'ref' and 'data_full' are forbidden in device prototypes"
+                f"{fld}: database 'ref' and retired 'data_repeat' are forbidden in device prototypes"
             )
         mode = binding.get("mode")
         if mode == "constant":
@@ -727,7 +715,7 @@ def _validate_predefined_and_bundled(
             lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
             if (lo is not None and val < lo) or (hi is not None and val > hi):
                 raise MarketValidationError(f"{fld}.value={val} out of valid_range [{lo}, {hi}]")
-        elif mode == "data_repeat":
+        elif mode == "data_full":
             path_val = str(binding["path"])
             if bundled_files is None:
                 raise MarketValidationError(
@@ -769,12 +757,7 @@ def _validate_predefined_and_bundled(
         if _is_device_data_csv(raw_bytes):
             _parse_device_data_csv(raw_bytes, label=rel_path)
         elif _is_price_series_csv(raw_bytes):
-            res, _unit, vals = _parse_price_series_csv(raw_bytes, label=rel_path)
-            allowed = _price_repeat_cycle_lengths(res)
-            if len(vals) not in allowed:
-                raise MarketValidationError(
-                    f"{rel_path}: seed price series length {len(vals)} not in repeat cycle {allowed}"
-                )
+            _parse_price_series_csv(raw_bytes, label=rel_path)
         else:
             raise MarketValidationError(
                 f"{rel_path}: unrecognized CSV schema (expected ies.device-data or ies.price-series)"
@@ -820,12 +803,7 @@ def _validate_economics(
         raw_bytes = bundled_files.get(path_val)
         if raw_bytes is None:
             raise MarketValidationError(f"{label}.path={path_val!r} missing from device package data/")
-        res, unit, vals = _parse_price_series_csv(raw_bytes, label=path_val)
-        allowed = _price_repeat_cycle_lengths(res)
-        if len(vals) not in allowed:
-            raise MarketValidationError(
-                f"{label}: data_repeat price length {len(vals)} not in {allowed}"
-            )
+        _res, unit, _vals = _parse_price_series_csv(raw_bytes, label=path_val)
         return _check_currency_and_dims(
             unit,
             currency=currency,
@@ -855,9 +833,9 @@ def _validate_economics(
                     p_unit, currency=currency, extra_dims=expected_qty, label=f"{tlabel}.pricing.value"
                 )
             elif pkind == "time_series":
-                if "ref" in pricing or pricing.get("mode") != "data_repeat":
+                if "ref" in pricing or pricing.get("mode") != "data_full":
                     raise MarketValidationError(
-                        f"{tlabel}.pricing: prototype only allows mode='data_repeat' with path"
+                        f"{tlabel}.pricing: prototype only allows mode='data_full' with path"
                     )
                 currency = _validate_price_csv(
                     str(pricing["path"]),

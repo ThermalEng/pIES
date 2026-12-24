@@ -10,7 +10,7 @@ Device Data CSV supplies device-agnostic time-series inputs with an explicit sam
 # schema: ies.device-data
 # schema_version: 1.0.0
 # dataset_id: deyang_campus_weather_load_2025
-# source_mode: data_repeat
+# source_mode: data_full
 # resolution: 1h
 # unit.solar_irradiance: W/m2
 # unit.ambient_temp: °C
@@ -31,7 +31,7 @@ From top to bottom, the file contains `# `-prefixed metadata lines (each key at 
 | `schema` | Yes | Fixed to `ies.device-data` |
 | `schema_version` | Yes | Fixed to `"1.0.0"` |
 | `dataset_id` | Yes | Stable dataset identifier |
-| `source_mode` | Yes | Source mode: `data_repeat`, `data_full`, or `data_raw` (legacy `data_predict` is retired; `constant` supplies scalar values directly in the node binding with no CSV) |
+| `source_mode` | Yes | Source mode: `data_full` or `data_raw` (`data_repeat` and `data_predict` are retired; `constant` supplies scalar values directly in the node binding with no CSV) |
 | `resolution` | Yes | Sampling interval (`15min`, `30min`, or `1h`); MUST match `project_baseline.resolution` when bound in a project |
 | `unit.<column>` | Yes | Explicit **pure unit string** for each data column `<column>` (follows the public device-model unit grammar: 1–64 chars, no parentheses or numeric prefixes, `°C`/`F` standalone only, use `K` in temperature-difference compounds); MUST be dimensionally compatible with the target `predefined` port `unit` |
 | `prepared` | No | Optional; `true` identifies a prepared step sequence and requires `point_count` |
@@ -57,7 +57,6 @@ Each source mode satisfies distinct coverage rules across assembly and materiali
 | Mode | File Input Coverage Requirement | Assembly Binding and Materialization Behavior |
 |---|---|---|
 | `constant` | No CSV file; scalar value supplied directly in `predefined_interfaces` | Expands into a constant contiguous series over the full horizon |
-| `data_repeat` | Complete contiguous 1-day, 1-week, or 365-day fixed-cycle sequence (no separate period field; the whole file is the repeat baseline; 366-day leap-year measurement files enter as `data_full` for a 1-year leap project or as `data_raw` for a data generator) | Tiles strictly via fixed-length modulo repetition from `step=0` ($y[t] = b[t \bmod L]$) across the project baseline's total operating-period steps; the platform performs no implicit interpolation, Feb 29 padding, or row dropping—series requiring exact Gregorian leap-year calendar alignment, seasonal drift, or multi-year growth MUST be generated explicitly as `data_full` by a `data_generator` |
 | `data_full` | MUST cover every operating-period step uniquely derived from `project_baseline` (`start_year`, `operation_years`, and `resolution`) starting at `step=0` (checked directly at project upload, data generation, and assembly) | Consumed verbatim without tiling, truncation, or extrapolation |
 | `data_raw` | Arbitrary positive contiguous length (row count $\ge 1$) starting at `step=0` for raw historical or intermediate reference series | **Permitted solely in Data Management as an upstream column-reference input to `data_generator` recipes or intermediate generator output; strictly prohibited from binding directly to assembly device `predefined_interfaces`** |
 
@@ -68,12 +67,12 @@ Prior to materialization, sources for different devices do not need equal row co
 The dataset upload endpoint dispatches validation by `# schema:` between `ies.device-data` and `ies.price-series` (a missing or unknown schema returns `DATA-META-003`):
 
 - When `# schema: ies.device-data`, validates `# resolution` against the upload request, valid `# source_mode`, contiguous `step` from `0`, non-empty finite cells, `1..K` data columns, and 1-to-1 `unit.<col>` declarations per this page (violations return `400` `DATA-VAL-001`); when `# schema: ies.price-series`, delegates strictly to the [Price Series CSV](price-series-csv.md) contract (using single `# unit` metadata and fixed `step,price` columns without applying `unit.<col>`, `source_mode`, or `column` rules).
-- Raw `data_repeat` uploads MUST cover exactly one fixed 1-day, 1-week, or 365-day cycle (unified with [Price Series CSV](price-series-csv.md), without switching to 366 days by project start year); `data_full` is checked directly against the project's immutable baseline `(start_year, operation_years, resolution)`; `data_raw` requires at least one contiguous valid data row (including 366-day raw leap-year measurement files).
+- `data_full` uploads are checked directly against the project's immutable baseline `(start_year, operation_years, resolution)`; `data_raw` requires at least one contiguous valid data row (including 24-hour typical days or 366-day raw leap-year measurement files) and is expanded to `data_full` via a data generator before device binding.
 - For `prepared: true` files, upload checks the declared `point_count` against the actual data rows.
 - Dataset versions can store source and conversion details in `provenance.conversion_note`, while versions emitted by unified topological data generation record `{plugin_ref, parameters, upstream_versions}` in `provenance.generator_generation`. Cloning a project, importing seed series from a device prototype, and exchanging a project package all preserve provenance metadata.
-- Specific device node port, `column` dimension, and `source_mode` (`data_repeat` or `data_full` only; `data_raw` rejected) matching is verified when binding nodes in project assembly; a single dataset MAY be shared across multiple device nodes and downstream data generators within a project.
+- Specific device node port, `column` dimension, and `source_mode` (`data_full` only; `data_raw` and retired `data_repeat` rejected) matching is verified when binding nodes in project assembly; a single dataset MAY be shared across multiple device nodes and downstream data generators within a project.
 
-Profiles read the saved step series at its original resolution. Complete `data_full` series aligned to the project start year use calendar months. A standard 365-day `data_repeat` baseline uses non-leap month boundaries, while `data_raw` reference series use relative steps. Zero fractions and flat segments inform review, while the format and binding contracts govern validation.
+Profiles read the saved step series at its original resolution. Complete `data_full` series aligned to the project start year use calendar months, while `data_raw` reference series use relative steps. Zero fractions and flat segments inform review, while the format and binding contracts govern validation.
 
 ## Common Rejection Causes and Remedies
 
@@ -81,8 +80,8 @@ Profiles read the saved step series at its original resolution. Complete `data_f
 |---|---|
 | `step` gaps, duplicates, or non-increasing order | Blocked with offending line number; fix source file and upload a new version |
 | Carries retired `# device_id` or other unknown metadata keys | Blocked; remove `# device_id` and place freeform notes under `# note.*:` |
-| `data_repeat` is not an exact 1-day, 1-week, or 365-day fixed cycle length, or `data_full` mismatches the project baseline full horizon step count | Blocked; complete the fixed periodic baseline, or upload as `data_raw` and emit the target `data_full` / `data_repeat` via a data generator |
-| Binding a `data_raw` reference series directly to device `predefined_interfaces` | Blocked; `data_raw` serves solely as an input to data generators—emit `data_repeat` or `data_full` before binding to a device |
+| `data_full` mismatches the project baseline full horizon step count, or uses retired `data_repeat` | Blocked; supply a full-horizon `data_full` file, or upload as `data_raw` and emit `data_full` via a data generator |
+| Binding a `data_raw` reference series directly to device `predefined_interfaces` | Blocked; `data_raw` serves solely as an input to data generators—emit `data_full` before binding to a device |
 | Resolution mismatches project baseline, or unit-converted values fall outside port `valid_range` | Blocked; preprocess externally and upload a new version |
 | Selected column unit dimensionally incompatible with target port (e.g., `kWh` provided for `kW`) | Blocked; verify selected `column` and port physical dimensions |
 | Multi-column CSV omits `column` and lacks a column matching `<iface>` | Blocked; explicitly specify `predefined_interfaces.<iface>.column` |

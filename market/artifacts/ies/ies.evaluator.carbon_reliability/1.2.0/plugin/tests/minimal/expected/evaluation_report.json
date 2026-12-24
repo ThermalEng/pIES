@@ -1,0 +1,239 @@
+{
+  "charts": [
+    {
+      "chart_type": "line",
+      "id": "hourly_dispatch_and_emissions",
+      "series": [
+        {
+          "id": "total_supply_kw",
+          "label": {
+            "en-US": "Total Supply Power",
+            "zh-CN": "系统总供电功率"
+          },
+          "unit": "kW",
+          "values": [
+            300.0,
+            400.0
+          ]
+        },
+        {
+          "id": "renewable_output_kw",
+          "label": {
+            "en-US": "Renewable Output",
+            "zh-CN": "可再生能源发电功率"
+          },
+          "unit": "kW",
+          "values": [
+            200.0,
+            200.0
+          ]
+        },
+        {
+          "id": "step_co2_kg",
+          "label": {
+            "en-US": "Step CO2",
+            "zh-CN": "步长碳排放"
+          },
+          "unit": "kgCO2",
+          "values": [
+            78.65,
+            157.3
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "Stepwise Supply, Renewable Output & CO2",
+        "zh-CN": "逐时供电、可再生出力与碳排放趋势"
+      },
+      "x_label": {
+        "en-US": "Step",
+        "zh-CN": "时间步"
+      },
+      "x_values": [
+        "t0",
+        "t1"
+      ],
+      "y_label": {
+        "en-US": "Power / CO2",
+        "zh-CN": "功率 / 排放量"
+      },
+      "y_unit": "kW"
+    },
+    {
+      "chart_type": "bar",
+      "id": "co2_source_breakdown",
+      "series": [
+        {
+          "id": "co2_tonnes",
+          "label": {
+            "en-US": "CO2 Emissions",
+            "zh-CN": "碳排放量"
+          },
+          "unit": "tCO2",
+          "values": [
+            0.17109,
+            0.06486
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "CO2 Emissions by Source",
+        "zh-CN": "分源碳排放构成"
+      },
+      "x_label": {
+        "en-US": "Source",
+        "zh-CN": "排放源"
+      },
+      "x_values": [
+        "Grid Electricity",
+        "Natural Gas"
+      ],
+      "y_label": {
+        "en-US": "Emissions",
+        "zh-CN": "碳排放量"
+      },
+      "y_unit": "tCO2"
+    }
+  ],
+  "evaluator": "ies.evaluator.carbon_reliability@1.2.0",
+  "metrics": [
+    {
+      "id": "total_co2_tonnes",
+      "label": {
+        "en-US": "Total CO2 Emissions",
+        "zh-CN": "总二氧化碳排放量"
+      },
+      "unit": "tCO2",
+      "value": 0.23595
+    },
+    {
+      "id": "annual_avg_co2_tonnes",
+      "label": {
+        "en-US": "Annual Average CO2 Emissions",
+        "zh-CN": "年均二氧化碳排放量"
+      },
+      "unit": "tCO2/a",
+      "value": 0.23595
+    },
+    {
+      "id": "supply_reliability_pct",
+      "label": {
+        "en-US": "Supply Reliability",
+        "zh-CN": "供能可靠率"
+      },
+      "unit": "%",
+      "value": 100.0
+    },
+    {
+      "id": "renewable_share_pct",
+      "label": {
+        "en-US": "Renewable Electricity Share",
+        "zh-CN": "可再生能源发电占比"
+      },
+      "unit": "%",
+      "value": 57.1429
+    },
+    {
+      "id": "total_renewable_kwh",
+      "label": {
+        "en-US": "Renewable Electricity Generation",
+        "zh-CN": "可再生能源发电量"
+      },
+      "unit": "kWh",
+      "value": 400.0
+    },
+    {
+      "id": "total_demand_kwh",
+      "label": {
+        "en-US": "Total Electric Demand",
+        "zh-CN": "末端电负荷总量"
+      },
+      "unit": "kWh",
+      "value": 700.0
+    }
+  ],
+  "schema": "ies.evaluation-report",
+  "schema_version": "1.0.0",
+  "summary": {
+    "en-US": "Total CO2: 0.23595 tCO2 (0.23595 tCO2/a); renewable share 57.1429%; supply reliability 100.0%.",
+    "zh-CN": "总碳排放：0.23595 tCO2（年均 0.23595 tCO2/a）；绿电占比 57.1429%；供能可靠率 100.0%。"
+  },
+  "tables": [
+    {
+      "columns": [
+        {
+          "id": "source",
+          "label": {
+            "en-US": "Source",
+            "zh-CN": "排放源"
+          }
+        },
+        {
+          "id": "consumption",
+          "label": {
+            "en-US": "Consumption",
+            "zh-CN": "累计消耗/输入量"
+          }
+        },
+        {
+          "id": "unit",
+          "label": {
+            "en-US": "Unit",
+            "zh-CN": "单位"
+          }
+        },
+        {
+          "id": "co2_tonnes",
+          "label": {
+            "en-US": "CO2",
+            "zh-CN": "碳排放量"
+          },
+          "unit": "tCO2"
+        },
+        {
+          "id": "share_pct",
+          "label": {
+            "en-US": "CO2 Share",
+            "zh-CN": "排放占比"
+          },
+          "unit": "%"
+        }
+      ],
+      "id": "carbon_reliability_summary",
+      "rows": [
+        [
+          "Grid Electricity",
+          300.0,
+          "kWh",
+          0.17109,
+          72.5111
+        ],
+        [
+          "Natural Gas",
+          30.0,
+          "m³",
+          0.06486,
+          27.4889
+        ],
+        [
+          {
+            "en-US": "Total",
+            "zh-CN": "合计"
+          },
+          0.23595,
+          "tCO2",
+          0.23595,
+          100.0
+        ]
+      ],
+      "title": {
+        "en-US": "Carbon & Reliability Summary",
+        "zh-CN": "碳排放与供能可靠性明细表"
+      }
+    }
+  ],
+  "title": {
+    "en-US": "Carbon & Reliability Report",
+    "zh-CN": "碳排放与供能可靠性评价报告"
+  }
+}

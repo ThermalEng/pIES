@@ -72,7 +72,7 @@ devices:
           minimum: 0
     predefined_interfaces:
       electricity_demand:
-        mode: data_repeat
+        mode: data_full
         path: /etc/campus_load.data.csv
     equations:
       relations:

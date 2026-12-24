@@ -43,8 +43,6 @@ from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.devices import (
     DEVICE_CATEGORIES,
     DEVICE_TIERS,
-    pack_device_zip,
-    parse_device_model_v2,
     to_assembly_node_dict,
 )
 from iesplan.identity.contracts import UserRecord
@@ -825,30 +823,43 @@ def _apply_clone_prototype_command(
 
     unbound_notices: list[dict[str, Any]] = []
 
+    from iesplan.core.contracts import horizon_point_count
+
+    expected_horizon = horizon_point_count(
+        project.baseline_resolution,
+        project.baseline_start_year,
+        project.baseline_operation_years,
+    )
+
     predef = node.get("predefined_interfaces") or {}
     for iface_id, binding in list(predef.items()):
         if not isinstance(binding, Mapping):
             continue
         mode = binding.get("mode")
         rel_path = binding.get("path")
-        if mode != "data_repeat" or not isinstance(rel_path, str):
+        if mode != "data_full" or not isinstance(rel_path, str):
             continue
         entry = by_path.get(rel_path)
-        imported = _import_bundled_seed_entry(
-            db,
-            project=project,
-            user=user,
-            record=record,
-            rel_path=rel_path,
-            entry=entry,
+        res_ok = entry is not None and entry.get("resolution") == project.baseline_resolution
+        raw_rc = entry.get("row_count") if entry is not None else None
+        horizon_ok = (
+            not isinstance(raw_rc, int) or isinstance(raw_rc, bool) or raw_rc == expected_horizon
         )
-        if (
-            imported is not None
-            and entry is not None
-            and entry.get("resolution") == project.baseline_resolution
-        ):
+        imported = (
+            _import_bundled_seed_entry(
+                db,
+                project=project,
+                user=user,
+                record=record,
+                rel_path=rel_path,
+                entry=entry,
+            )
+            if (res_ok and horizon_ok)
+            else None
+        )
+        if imported is not None and res_ok and horizon_ok:
             vid, _qr = imported
-            decl: dict[str, Any] = {"mode": mode, "dataset_version_id": vid}
+            decl: dict[str, Any] = {"mode": "data_full", "dataset_version_id": vid}
             if isinstance(binding.get("column"), str) and binding["column"].strip():
                 decl["column"] = binding["column"].strip()
             predef[iface_id] = decl
@@ -860,7 +871,7 @@ def _apply_clone_prototype_command(
                     "path": rel_path,
                     "csv_resolution": entry.get("resolution") if entry else None,
                     "project_resolution": project.baseline_resolution,
-                    "reason": "resolution_mismatch",
+                    "reason": "resolution_mismatch" if not res_ok else "horizon_mismatch",
                 }
             )
 
@@ -1617,161 +1628,57 @@ def save_device_to_library_case(
         identity_domain.set_public_namespace(db, user.id, ns)
     stable_id = f"user.{ns}.device.{slug}"
 
-    bundled_data: dict[str, bytes] = {}
     predef_out: dict[str, Any] = {}
-    project_ds_ids = set(dataset_domain.list_dataset_ids(db, project_id)) if include_seed_data else set()
     for iface_id, decl in (device.get("predefined_interfaces") or {}).items():
         if not isinstance(decl, Mapping):
             continue
         mode = decl.get("mode")
         if mode == "constant":
             predef_out[str(iface_id)] = {"mode": "constant", "value": decl.get("value")}
-        elif include_seed_data and mode == "data_repeat":
-            dvid = decl.get("dataset_version_id")
-            if isinstance(dvid, int) and not isinstance(dvid, bool):
-                ver = dataset_domain.get_version(db, dvid)
-                if ver is None or ver.dataset_id not in project_ds_ids:
-                    raise InvalidRequestError(
-                        "设备引用的数据集版本不存在或不属于当前项目，无法作为原型示例数据打包",
-                        code="PROJ-CMD-005",
-                        message_key="ies.diag.proj.cmd_payload",
-                        fix_hint_key="ies.fix.proj.cmd_payload",
-                        params={
-                            "detail": (
-                                f"Referenced dataset_version_id {dvid} on interface {iface_id!r} "
-                                "does not exist or does not belong to this project"
-                            ),
-                            "interface": str(iface_id),
-                            "dataset_version_id": dvid,
-                        },
-                        location={"field": f"predefined_interfaces.{iface_id}.dataset_version_id"},
-                    )
-                data_file = next(
-                    (f for f in dataset_domain.list_files(db, dvid) if f.file_kind == "data"),
-                    None,
-                )
-                if data_file is None:
-                    raise InvalidRequestError(
-                        "设备引用的数据集版本缺少数据本体，无法作为原型示例数据打包",
-                        code="PROJ-CMD-005",
-                        message_key="ies.diag.proj.cmd_payload",
-                        fix_hint_key="ies.fix.proj.cmd_payload",
-                        params={
-                            "detail": (
-                                f"Dataset version {dvid} on interface {iface_id!r} has no data "
-                                "file to bundle as seed data"
-                            ),
-                            "interface": str(iface_id),
-                            "dataset_version_id": dvid,
-                        },
-                        location={"field": f"predefined_interfaces.{iface_id}.dataset_version_id"},
-                    )
-                rel = f"data/{iface_id}.data.csv"
-                bundled_data[rel] = get_object(db, data_file.object_id)
-                entry: dict[str, Any] = {"mode": mode, "path": rel}
-                if isinstance(decl.get("column"), str) and decl["column"].strip():
-                    entry["column"] = decl["column"].strip()
-                predef_out[str(iface_id)] = entry
+        elif include_seed_data and mode == "data_full":
+            raise InvalidRequestError(
+                "设备原型禁止打包项目级全运营期 (data_full) 序列，请取消携带示例数据后另存",
+                code="PROJ-CMD-005",
+                message_key="ies.diag.proj.cmd_payload",
+                fix_hint_key="ies.fix.proj.cmd_payload",
+                params={
+                    "detail": (
+                        f"Predefined interface {iface_id!r} uses project-horizon data_full; "
+                        "device prototypes do not bundle project-level data_full series"
+                    ),
+                    "interface": str(iface_id),
+                    "mode": mode,
+                },
+                location={"field": "include_seed_data"},
+            )
 
     econ_out: dict[str, Any] | None = None
     if include_economics and isinstance(device.get("economics"), Mapping):
         econ_out = copy.deepcopy(dict(device["economics"]))
         tariffs = econ_out.get("energy_tariffs")
         if isinstance(tariffs, dict):
-            price_by_oid: dict[str, tuple[Any, int]] = {}
-            if include_seed_data:
-                for ds_id in project_ds_ids:
-                    for ver in reversed(dataset_domain.list_versions(db, ds_id)):
-                        qr = ver.quality_report
-                        oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
-                        if not isinstance(oid, str) or not oid or oid in price_by_oid:
-                            continue
-                        data_file = next(
-                            (f for f in dataset_domain.list_files(db, ver.id) if f.file_kind == "data"),
-                            None,
-                        )
-                        if data_file is not None:
-                            price_by_oid[oid] = (ver, data_file.object_id)
-
-            ref_to_rel: dict[str, str] = {}
             for iface_id, t_entry in list(tariffs.items()):
                 if not isinstance(t_entry, dict) or not isinstance(t_entry.get("pricing"), dict):
                     continue
                 pricing = t_entry["pricing"]
                 pkind = pricing.get("kind")
                 if pkind == "time_series":
-                    ref_oid = pricing.get("ref")
                     if include_seed_data:
-                        pmode = pricing.get("mode")
-                        if pmode != "data_repeat":
-                            raise InvalidRequestError(
-                                "设备原型仅支持携带重复周期 (data_repeat) 价格序列；"
-                                "全运营期 (data_full) 请取消携带示例数据后另存",
-                                code="PROJ-CMD-005",
-                                message_key="ies.diag.proj.cmd_payload",
-                                fix_hint_key="ies.fix.proj.cmd_payload",
-                                params={
-                                    "detail": (
-                                        f"Tariff on interface {iface_id!r} uses mode {pmode!r}; "
-                                        "only data_repeat price series can be bundled with "
-                                        "include_seed_data=true"
-                                    ),
-                                    "interface": str(iface_id),
-                                    "mode": pmode,
-                                },
-                                location={"field": "include_seed_data"},
-                            )
-                        resolved = (
-                            price_by_oid.get(ref_oid)
-                            if isinstance(ref_oid, str) and ref_oid
-                            else None
+                        raise InvalidRequestError(
+                            "设备原型禁止打包项目级全运营期 (data_full) 价格序列，请取消携带示例数据后另存",
+                            code="PROJ-CMD-005",
+                            message_key="ies.diag.proj.cmd_payload",
+                            fix_hint_key="ies.fix.proj.cmd_payload",
+                            params={
+                                "detail": (
+                                    f"Tariff on interface {iface_id!r} uses project-horizon data_full; "
+                                    "device prototypes do not bundle project-level data_full price series"
+                                ),
+                                "interface": str(iface_id),
+                                "mode": pricing.get("mode"),
+                            },
+                            location={"field": "include_seed_data"},
                         )
-                        if resolved is None:
-                            raise InvalidRequestError(
-                                "设备价格引用的序列数据集不存在或不属于当前项目，无法作为示例数据打包",
-                                code="PROJ-CMD-005",
-                                message_key="ies.diag.proj.cmd_payload",
-                                fix_hint_key="ies.fix.proj.cmd_payload",
-                                params={
-                                    "detail": (
-                                        f"Price series ref {ref_oid!r} on interface {iface_id!r} "
-                                        "does not exist or does not belong to this project"
-                                    ),
-                                    "interface": str(iface_id),
-                                    "ref": ref_oid,
-                                },
-                                location={"field": f"economics.energy_tariffs.{iface_id}.pricing.ref"},
-                            )
-                        price_ver, file_obj_id = resolved
-                        qr_mode = (
-                            price_ver.quality_report.get("source_mode")
-                            if isinstance(price_ver.quality_report, Mapping)
-                            else None
-                        )
-                        if qr_mode == "data_full":
-                            raise InvalidRequestError(
-                                "全运营期 (data_full) 价格文件不得转为循环原型价格，请取消携带示例数据后另存",
-                                code="PROJ-CMD-005",
-                                message_key="ies.diag.proj.cmd_payload",
-                                fix_hint_key="ies.fix.proj.cmd_payload",
-                                params={
-                                    "detail": (
-                                        f"Price series ref {ref_oid!r} on interface {iface_id!r} "
-                                        "is data_full and cannot be bundled as repeating seed data"
-                                    ),
-                                    "interface": str(iface_id),
-                                    "ref": ref_oid,
-                                },
-                                location={"field": "include_seed_data"},
-                            )
-                        if ref_oid not in ref_to_rel:
-                            rel = f"data/{iface_id}.price.csv"
-                            bundled_data[rel] = get_object(db, file_obj_id)
-                            ref_to_rel[ref_oid] = rel
-                        pricing.pop("ref", None)
-                        pricing.pop("series_meta", None)
-                        pricing["mode"] = "data_repeat"
-                        pricing["path"] = ref_to_rel[ref_oid]
                     else:
                         del tariffs[iface_id]
             if not tariffs:
@@ -1819,24 +1726,6 @@ def save_device_to_library_case(
         proto_dict["extensions"] = copy.deepcopy(dict(device["extensions"]))
 
     raw_yaml = yaml_dump(proto_dict).encode("utf-8")
-    if bundled_data:
-        parsed = parse_device_model_v2(proto_dict, bundled_files=bundled_data)
-        if not parsed.ok or parsed.document is None:
-            details = "; ".join(str(d.params.get("detail") or d.code) for d in parsed.diagnostics[:5])
-            raise InvalidRequestError(
-                f"另存设备原型校验失败: {details}",
-                code="PROJ-CMD-005",
-                message_key="ies.diag.proj.model_validation_failed",
-                fix_hint_key="ies.fix.proj.model_validation",
-                params={"detail": f"Device prototype validation failed: {details}"},
-                location={"field": "device_name"},
-            )
-        zip_bytes = pack_device_zip(
-            parsed.document, raw_yaml_bytes=raw_yaml, bundled_data=bundled_data
-        )
-        return ecosystem_app.import_device_model_case(
-            db, user, zip_bytes=zip_bytes, revision=revision, source_origin="local_upload"
-        )
     return ecosystem_app.import_device_model_case(
         db, user, yaml_text=raw_yaml, revision=revision, source_origin="local_upload"
     )

@@ -157,7 +157,7 @@ def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Pat
                     "load1",
                     "ies.device.electric_load",
                     asset_origin="existing",
-                    params={"electricity_demand": {"mode": "data_repeat", "dataset_version_id": v1.id}},
+                    params={"electricity_demand": {"mode": "data_full", "dataset_version_id": v1.id}},
                     economics={},
                 )
             ],
@@ -180,7 +180,7 @@ def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Pat
                     "load1",
                     "ies.device.electric_load",
                     asset_origin="existing",
-                    params={"electricity_demand": {"mode": "data_repeat", "dataset_version_id": 999999}},
+                    params={"electricity_demand": {"mode": "data_full", "dataset_version_id": 999999}},
                     economics={},
                 )
             ],

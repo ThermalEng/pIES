@@ -203,7 +203,7 @@ def _seed_rich_project(
                 asset_origin="existing",
                 params={
                     "peak_power_kw": 250,
-                    "electricity_demand": {"mode": "data_repeat", "dataset_version_id": v2.id},
+                    "electricity_demand": {"mode": "data_full", "dataset_version_id": v2.id},
                 },
                 position={"x": 360, "y": 80},
             ),
@@ -217,7 +217,7 @@ def _seed_rich_project(
                 "ies.device.pv",
                 asset_origin="new",
                 params={
-                    "solar_irradiance": {"mode": "data_repeat", "dataset_version_id": ds2_v1.id},
+                    "solar_irradiance": {"mode": "data_full", "dataset_version_id": ds2_v1.id},
                 },
                 position={"x": 240, "y": 80},
             ),
@@ -531,7 +531,7 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
                         params={
                             "peak_power_kw": 300,
                             "electricity_demand": {
-                                "mode": "data_repeat",
+                                "mode": "data_full",
                                 "dataset_version_id": cloned_ds1_versions[0].id,
                             },
                         },
@@ -714,7 +714,7 @@ def test_clone_authorization_and_not_found(client: TestClient, db_session: Sessi
 def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """1.8.0 设备内聚计价(time_series data_full / data_repeat)引用非最新价格版本时克隆保留并可提交核对。"""
+    """1.8.0 设备内聚计价(time_series data_full / data_full)引用非最新价格版本时克隆保留并可提交核对。"""
     from device_testkit import seed_official_devices
 
     from iesplan.application.projects.content_objects import load_content_object
@@ -750,10 +750,10 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
 
     ds_md = create_dataset(db_session, pid, "克隆分月典型日电价", user_id=owner.id)
     md_v1 = upload_dataset_version(
-        db_session, ds_md.id, "1h", _price_csv(24, "0.35"), {}, user_id=owner.id
+        db_session, ds_md.id, "1h", _price_csv(8760, "0.35"), {}, user_id=owner.id
     )
     md_v2 = upload_dataset_version(
-        db_session, ds_md.id, "1h", _price_csv(24, "0.45"), {}, user_id=owner.id
+        db_session, ds_md.id, "1h", _price_csv(8760, "0.45"), {}, user_id=owner.id
     )
     oid_md_v1 = md_v1.quality_report["price_object_id"]
     src_md_v1_obj_id = dataset_domain.list_files(db_session, md_v1.id)[0].object_id
@@ -792,11 +792,11 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                                     "tax_category": "op_elec",
                                     "pricing": {
                                         "kind": "time_series",
-                                        "mode": "data_repeat",
+                                        "mode": "data_full",
                                         "ref": oid_md_v1,
                                         "series_meta": {
                                             "resolution": "1h",
-                                            "point_count": 24,
+                                            "point_count": 8760,
                                             "unit": "CNY/kWh",
                                         },
                                     },

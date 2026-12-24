@@ -6,7 +6,7 @@ import { createEngineer, createProject, loginToken } from './setup/api'
 import { OFFICIAL_GENERATOR } from './setup/assembly'
 
 const carbon = parse(readFileSync(
-  new URL('../../../market/artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin/plugin.yaml', import.meta.url),
+  new URL('../../../market/artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin/plugin.yaml', import.meta.url),
   'utf8',
 ))
 const water = {
@@ -91,7 +91,7 @@ async function openConfig(page: Page, request: APIRequestContext, index: number)
     await route.fulfill({ response, json })
   })
   await page.route('**' + path + '/datasets', route => route.fulfill({ json: {
-    datasets: ['data_repeat', 'data_raw'].map((source_mode, i) => ({
+    datasets: ['data_full', 'data_raw'].map((source_mode, i) => ({
       dataset: { id: 41 + i, name: source_mode },
       latest_version: {
         id: 101 + i, dataset_id: 41 + i, resolution: '1h', fields: {},
@@ -126,7 +126,7 @@ async function save(page: Page) {
 }
 
 const first = '#calc-eval-0-emission_bindings-0-'
-test('官方评价器 1.1.0 同时绑定常数与动态列，往返 YAML 并只保存具体值', async ({ page, request }) => {
+test('官方评价器 1.2.0 同时绑定常数与动态列，往返 YAML 并只保存具体值', async ({ page, request }) => {
   await openConfig(page, request, 0)
   const array = page.getByTestId('calc-eval-0-emission_bindings-array')
   await array.getByTestId('binding-array-add').click()

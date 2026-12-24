@@ -1,7 +1,7 @@
 """全周期已物化序列公共契约。
 
 最小确定性物化逻辑：``materialize_non_predictive_series`` 处理
-``constant`` / ``data_repeat`` / ``data_full`` 三种确定性设备数据来源，
+``constant`` / ``data_full`` 两种确定性设备数据来源，
 统一输出 ``MaterializedSeries``（1.10.0 运行期已彻底退役预测阶段）。
 
 输入只消费 ``ValidatedAssemblyArtifact``（已签发事实）、调用方按
@@ -38,8 +38,8 @@ class MaterializedSeries:
     """单个预定义接口的全周期计算序列（不可变值对象）。
 
     ``values`` 按 step 0 起连续排列，长度恒等于 ``point_count``；
-    ``source`` 固定追溯（constant 无外部引用，data_repeat/data_full 记 object_id）。
-    ``mode`` 为 ``constant``、``data_repeat``、``data_full`` 三者之一。
+    ``source`` 固定追溯（constant 无外部引用，data_full 记 object_id）。
+    ``mode`` 为 ``constant`` 或 ``data_full``。
     """
 
     device: str
@@ -55,7 +55,7 @@ class MaterializedSeries:
             raise ValueError(f"device 须为非空字符串: {self.device!r}")
         if not self.interface or not isinstance(self.interface, str):
             raise ValueError(f"interface 须为非空字符串: {self.interface!r}")
-        if self.mode not in ("constant", "data_repeat", "data_full"):
+        if self.mode not in ("constant", "data_full"):
             raise ValueError(f"未知来源模式: {self.mode!r}")
         if len(self.values) != self.point_count:
             raise ValueError(
@@ -220,40 +220,6 @@ def materialize_non_predictive_series(
                         point_count=point_count,
                         values=[binding["value"]] * point_count,
                         source={"kind": "constant"},
-                    )
-                )
-            elif mode == "data_repeat":
-                object_id = binding["content"]["object_id"]
-                if object_id not in resources:
-                    raise ValueError(
-                        "固定资源缺失（必要输入不完整）: "
-                        f"{device_id!r} x {interface_id!r} x object {object_id!r}"
-                    )
-                col_opt = binding.get("column")
-                dev_ifaces = devices[device_id].get("interfaces") or {}
-                iface_unit = (dev_ifaces.get(interface_id) or {}).get("unit")
-                cycle = _project_column(
-                    resources[object_id],
-                    interface_id,
-                    column=str(col_opt) if col_opt is not None else None,
-                    target_unit=str(iface_unit) if iface_unit else None,
-                    resolution=resolution,
-                )
-                if not cycle:
-                    raise ValueError(
-                        "重复基线为空（违反已签发事实）: "
-                        f"{device_id!r} x {interface_id!r} x object {object_id!r}"
-                    )
-                period = len(cycle)
-                series.append(
-                    MaterializedSeries(
-                        device=device_id,
-                        interface=interface_id,
-                        mode=mode,
-                        resolution=resolution,
-                        point_count=point_count,
-                        values=tuple(cycle[i % period] for i in range(point_count)),
-                        source={"kind": "data_repeat", "object_id": object_id},
                     )
                 )
             elif mode == "data_full":
