@@ -1,0 +1,388 @@
+name: Release Multi-Arch Docker Images
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git release tag to build (e.g. v2.0.0; must match backend/pyproject.toml)"
+        required: true
+        type: string
+      sync_mirrors:
+        description: "Sync verified multi-arch images to TCR, ACR, and Docker Hub"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve & Validate Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      checkout_ref: ${{ steps.ref.outputs.checkout_ref }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      pies_version: ${{ steps.meta.outputs.pies_version }}
+      created: ${{ steps.meta.outputs.created }}
+      candidate_tag: ${{ steps.meta.outputs.candidate_tag }}
+      promote_latest: ${{ steps.meta.outputs.promote_latest }}
+      ghcr_prefix: ${{ steps.meta.outputs.ghcr_prefix }}
+      sync_mirrors: ${{ steps.meta.outputs.sync_mirrors }}
+    steps:
+      - name: Resolve target Git ref
+        id: ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            release_tag="$INPUT_TAG"
+            if ! [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+              echo "::error::Manual release tag must be a SemVer tag vX.Y.Z (got '$release_tag'); 'latest' or branch names are forbidden."
+              exit 1
+            fi
+            checkout_ref="refs/tags/${release_tag}"
+          else
+            release_tag="$GITHUB_REF_NAME"
+            checkout_ref="${GITHUB_REF}"
+          fi
+          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=${checkout_ref}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ref.outputs.checkout_ref }}
+
+      - name: Validate tag against backend/pyproject.toml and emit metadata
+        id: meta
+        env:
+          RELEASE_TAG: ${{ steps.ref.outputs.release_tag }}
+          INPUT_SYNC: ${{ inputs.sync_mirrors }}
+          GHCR_REGISTRY: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
+          GHCR_NAMESPACE: ${{ vars.GHCR_NAMESPACE || 'thermaleng' }}
+        run: |
+          set -euo pipefail
+          pies_version="$(python3 -c "import tomllib; print(tomllib.load(open('backend/pyproject.toml','rb'))['project']['version'])")"
+          if [[ "$RELEASE_TAG" != "v${pies_version}" && "$RELEASE_TAG" != "v${pies_version}-"* ]]; then
+            echo "::error::Release tag '${RELEASE_TAG}' does not match backend/pyproject.toml version '${pies_version}'."
+            exit 1
+          fi
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          candidate_tag="ci-candidate-${{ github.run_id }}-${{ github.run_attempt }}"
+          promote_latest="false"
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            promote_latest="true"
+          fi
+          ghcr_prefix="${GHCR_REGISTRY}/${GHCR_NAMESPACE}"
+          ghcr_prefix="${ghcr_prefix,,}"
+
+          {
+            echo "release_tag=${RELEASE_TAG}"
+            echo "pies_version=${pies_version}"
+            echo "created=${created}"
+            echo "candidate_tag=${candidate_tag}"
+            echo "promote_latest=${promote_latest}"
+            echo "ghcr_prefix=${ghcr_prefix}"
+            echo "sync_mirrors=${INPUT_SYNC:-true}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.image }} (${{ matrix.arch }})
+    needs: prepare
+    strategy:
+      fail-fast: true
+      matrix:
+        image: [pies-backend, pies-web, pies-job-runner, pies-plugin-base]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Map image build parameters
+        id: params
+        run: |
+          case "${{ matrix.image }}" in
+            pies-backend)
+              echo "context=."
+              echo "dockerfile=backend/Dockerfile"
+              echo "target=runtime"
+              ;;
+            pies-web)
+              echo "context=."
+              echo "dockerfile=frontend/Dockerfile"
+              echo "target="
+              ;;
+            pies-job-runner)
+              echo "context=./job_runner"
+              echo "dockerfile=./job_runner/Dockerfile"
+              echo "target="
+              ;;
+            pies-plugin-base)
+              echo "context=./docker"
+              echo "dockerfile=./docker/Dockerfile.plugin-base"
+              echo "target="
+              ;;
+          esac >> "$GITHUB_OUTPUT"
+
+      - name: Build and push by digest to GHCR (cross-tag registry cache, provenance/sbom disabled)
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.params.outputs.context }}
+          file: ${{ steps.params.outputs.dockerfile }}
+          target: ${{ steps.params.outputs.target }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          cache-from: type=registry,ref=${{ needs.prepare.outputs.ghcr_prefix }}/buildcache:${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ needs.prepare.outputs.ghcr_prefix }}/buildcache:${{ matrix.image }}-${{ matrix.arch }},mode=max,ignore-error=true
+          build-args: |
+            PIES_VERSION=${{ needs.prepare.outputs.pies_version }}
+            PIES_RELEASE_TAG=${{ needs.prepare.outputs.release_tag }}
+            PIES_BUILD_CREATED=${{ needs.prepare.outputs.created }}
+            PIES_COMPOSE_SCHEMA=1
+          outputs: type=image,name=${{ needs.prepare.outputs.ghcr_prefix }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Record digest artifact
+        run: |
+          mkdir -p digests
+          printf '%s\n' "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.image }}.${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: digests/${{ matrix.image }}.${{ matrix.arch }}
+          retention-days: 1
+
+  merge:
+    name: Merge Multi-Arch Manifests on GHCR
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch candidate index for all 4 images
+        env:
+          GHCR_PREFIX: ${{ needs.prepare.outputs.ghcr_prefix }}
+          CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
+        run: |
+          for img in pies-backend pies-web pies-job-runner pies-plugin-base; do
+            d_amd64="$(tr -d '[:space:]' < "digests/${img}.amd64")"
+            d_arm64="$(tr -d '[:space:]' < "digests/${img}.arm64")"
+            echo "Creating multi-arch manifest ${GHCR_PREFIX}/${img}:${CANDIDATE_TAG}"
+            docker buildx imagetools create \
+              -t "${GHCR_PREFIX}/${img}:${CANDIDATE_TAG}" \
+              "${GHCR_PREFIX}/${img}@${d_amd64}" \
+              "${GHCR_PREFIX}/${img}@${d_arm64}"
+          done
+
+  smoke_test:
+    name: Pure-Image Cold-Start Smoke Test
+    needs: [prepare, merge]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cold-start pure release compose stack and verify readyz, official suite & OCI labels
+        env:
+          PIES_IMAGE_PREFIX: ${{ needs.prepare.outputs.ghcr_prefix }}
+          PIES_VERSION: ${{ needs.prepare.outputs.candidate_tag }}
+          PIES_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          PIES_EXPECTED_VERSION: ${{ needs.prepare.outputs.pies_version }}
+          PIES_INFRA_PREFIX: ""
+          PIES_PORT: "18080"
+          PIES_AUTO_UPGRADE_ENABLED: "false"
+          PIES_DB_PASSWORD: "smoke-test-db-password"
+          PIES_SECRET_KEY: "smoke-test-secret-key-not-for-prod"
+          PIES_DEFAULT_ADMIN_PASSWORD: "Smoke-Admin-2026!"
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cleanup() {
+            docker compose -f "$work/docker-compose.yml" --project-directory "$work" down -v --remove-orphans || true
+            docker run --rm --network none -v "$work:/tmp/w" postgres:16-alpine rm -rf /tmp/w/data || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          cp deploy/docker-compose.release.yml "$work/docker-compose.yml"
+          mkdir -p "$work/data/stages"
+          export PIES_JOB_RUNNER_HOST_STAGE_ROOT="$work/data/stages"
+          export PIES_HOST_DEPLOY_DIR="$work"
+          docker compose -f "$work/docker-compose.yml" --project-directory "$work" pull
+          docker compose -f "$work/docker-compose.yml" --project-directory "$work" up -d --wait
+
+          ready_json="$(curl -fsS http://127.0.0.1:18080/api/readyz)"
+          echo "readyz: $ready_json"
+          python3 -c 'import json, sys; d=json.loads(sys.argv[1]); assert d.get("status") == "ok" and d.get("db") == "ok" and d.get("storage") == "ok" and d.get("job_runner") == "ok", d' "$ready_json"
+          curl -fsS http://127.0.0.1:18080/ | grep -qi "html"
+
+          # Verify official suite convergence via /api/admin/health
+          python3 - <<'PY'
+          import json, os, urllib.request
+          base = "http://127.0.0.1:18080"
+          req = urllib.request.Request(
+              f"{base}/api/auth/login",
+              data=json.dumps({"username": "admin", "password": os.environ["PIES_DEFAULT_ADMIN_PASSWORD"]}).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as r:
+              token = json.loads(r.read().decode())["token"]
+          hreq = urllib.request.Request(
+              f"{base}/api/admin/health",
+              headers={"Authorization": f"Bearer {token}"},
+          )
+          with urllib.request.urlopen(hreq, timeout=15) as r:
+              health = json.loads(r.read().decode())
+          suite = health["official_suite"]
+          assert suite["in_sync"] and suite["synced_pies_version"] == os.environ["PIES_EXPECTED_VERSION"], health
+          assert suite["disabled_official_ids"] == [] and suite["incompatible_artifacts"] == [], suite
+          print("admin health official_suite ok:", suite["synced_pies_version"])
+          PY
+
+          actual_labels="$(docker inspect "${PIES_IMAGE_PREFIX}/pies-backend:${PIES_VERSION}" \
+            --format '{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "fun.maopao.pies.release-tag"}}|{{index .Config.Labels "fun.maopao.pies.compose-schema"}}')"
+          expected_labels="${PIES_EXPECTED_VERSION}|${PIES_RELEASE_TAG}|1"
+          echo "backend labels: $actual_labels"
+          [ "$actual_labels" = "$expected_labels" ] || { echo "::error::Expected labels '$expected_labels', got '$actual_labels'"; exit 1; }
+
+  promote_and_sync:
+    name: Promote Tags & Sync Quad-Registry Mirrors
+    needs: [prepare, merge, smoke_test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+
+      - name: Validate & log in to registries via skopeo
+        env:
+          GHCR_REGISTRY: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TCR_REGISTRY: ${{ vars.TCR_REGISTRY || 'ccr.ccs.tencentyun.com' }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY || 'crpi-ty6fp8mdtqs2ifv2.cn-hangzhou.personal.cr.aliyuncs.com' }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          SYNC_MIRRORS: ${{ needs.prepare.outputs.sync_mirrors }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | skopeo login "$GHCR_REGISTRY" -u "${{ github.actor }}" --password-stdin
+          if [ "$SYNC_MIRRORS" = "true" ]; then
+            if [ -z "$TCR_USERNAME" ] || [ -z "$TCR_PASSWORD" ]; then
+              echo "::error::sync_mirrors=true requires secrets.TCR_USERNAME and secrets.TCR_PASSWORD"
+              exit 1
+            fi
+            if [ -z "$ACR_REGISTRY" ] || [ -z "$ACR_USERNAME" ] || [ -z "$ACR_PASSWORD" ]; then
+              echo "::error::sync_mirrors=true requires ACR_REGISTRY, secrets.ACR_USERNAME, and secrets.ACR_PASSWORD"
+              exit 1
+            fi
+            if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+              echo "::error::sync_mirrors=true requires secrets.DOCKERHUB_USERNAME and secrets.DOCKERHUB_TOKEN"
+              exit 1
+            fi
+            printf '%s' "$TCR_PASSWORD" | skopeo login "$TCR_REGISTRY" -u "$TCR_USERNAME" --password-stdin
+            printf '%s' "$ACR_PASSWORD" | skopeo login "$ACR_REGISTRY" -u "$ACR_USERNAME" --password-stdin
+            printf '%s' "$DOCKERHUB_TOKEN" | skopeo login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
+          fi
+
+      - name: Promote GHCR & sync mirrors (pies-backend:latest published LAST per registry)
+        env:
+          GHCR_PREFIX: ${{ needs.prepare.outputs.ghcr_prefix }}
+          CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          PROMOTE_LATEST: ${{ needs.prepare.outputs.promote_latest }}
+          SYNC_MIRRORS: ${{ needs.prepare.outputs.sync_mirrors }}
+          TCR_PREFIX: ${{ vars.TCR_REGISTRY || 'ccr.ccs.tencentyun.com' }}/${{ vars.TCR_NAMESPACE || 'pies' }}
+          ACR_PREFIX: ${{ vars.ACR_REGISTRY || 'crpi-ty6fp8mdtqs2ifv2.cn-hangzhou.personal.cr.aliyuncs.com' }}/${{ vars.ACR_NAMESPACE || 'pies' }}
+          DOCKERHUB_PREFIX: docker.io/${{ vars.DOCKERHUB_NAMESPACE || 'wcysylmc666' }}
+        run: |
+          set -euo pipefail
+          publish_registry() {
+            local dest_prefix="$1"
+            for img in pies-plugin-base pies-job-runner pies-web pies-backend; do
+              skopeo copy --all --preserve-digests --retry-times 3 \
+                "docker://${GHCR_PREFIX}/${img}:${CANDIDATE_TAG}" \
+                "docker://${dest_prefix}/${img}:${RELEASE_TAG}"
+            done
+            if [ "$PROMOTE_LATEST" = "true" ]; then
+              for img in pies-plugin-base pies-job-runner pies-web; do
+                skopeo copy --all --preserve-digests --retry-times 3 \
+                  "docker://${GHCR_PREFIX}/${img}:${CANDIDATE_TAG}" \
+                  "docker://${dest_prefix}/${img}:latest"
+              done
+              # Publish pies-backend:latest LAST so registry update checks never see a new version before companion images exist
+              skopeo copy --all --preserve-digests --retry-times 3 \
+                "docker://${GHCR_PREFIX}/pies-backend:${CANDIDATE_TAG}" \
+                "docker://${dest_prefix}/pies-backend:latest"
+            fi
+          }
+
+          publish_registry "$GHCR_PREFIX"
+          if [ "$SYNC_MIRRORS" = "true" ]; then
+            publish_registry "$TCR_PREFIX"
+            publish_registry "$ACR_PREFIX"
+            publish_registry "$DOCKERHUB_PREFIX"
+          fi
