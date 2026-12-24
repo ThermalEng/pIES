@@ -273,7 +273,7 @@ def _check_accounts(fin, *, gross, basis, depreciation, vat_paid, levy, income, 
         expected_levy = levy[0] if month == 24 else (levy[1] if month == 36 else 0)
         assert float(derived[month]["assessed"]) == pytest.approx(expected_levy)
         assert derived[month]["payment_period"] == month + 1
-    assert [float(row["tax"]) for row in tax["income"]] == pytest.approx([0.0, *income])
+    assert [float(row["assessed"]) for row in tax["income"]] == pytest.approx([0.0, *income])
     assert [float(cf) for cf in fin["annual_net_flows"]] == pytest.approx(cash)
     assert [float(row["net"]) for row in fin["annual_operation"]] == [0, 0]
 

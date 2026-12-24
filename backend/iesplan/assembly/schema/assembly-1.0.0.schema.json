@@ -687,11 +687,7 @@
               "type": {
                 "type": "string",
                 "enum": [
-                  "load_balance",
-                  "capacity_limit",
-                  "co2_limit",
-                  "annual_purchase_cost_limit",
-                  "ratio",
+                  "scalar_relation",
                   "step_relation",
                   "amount_relation"
                 ],

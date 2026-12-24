@@ -858,7 +858,6 @@ export function ResultDetailView({
                           <th>{t('ies.result.fin_tax_generated')} ({ccy})</th>
                           <th>{t('ies.result.fin_tax_expired')} ({ccy})</th>
                           <th>{t('ies.result.fin_tax_assessed')} ({ccy})</th>
-                          <th>{t('ies.result.fin_tax_tax')} ({ccy})</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -870,7 +869,6 @@ export function ResultDetailView({
                             <td>{row.loss_generated}</td>
                             <td>{row.loss_expired}</td>
                             <td>{row.assessed}</td>
-                            <td>{row.tax}</td>
                           </tr>
                         ))}
                       </tbody>

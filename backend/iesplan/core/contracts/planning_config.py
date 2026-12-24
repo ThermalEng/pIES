@@ -30,13 +30,9 @@ from iesplan.core.diagnostics import Diagnostic, make_diag
 #: 目标方向。
 OBJECTIVE_SENSES: Final[tuple[str, ...]] = ("minimize", "maximize")
 
-#: 约束种类白名单(预定义约束 + 通用比例约束, 0.6.5 规划文档)。
+#: 约束种类白名单（标量关系 / 逐时步关系 / 财务金额关系，ADR-0024）。
 CONSTRAINT_TYPES: Final[tuple[str, ...]] = (
-    "load_balance",
-    "capacity_limit",
-    "co2_limit",
-    "annual_purchase_cost_limit",
-    "ratio",
+    "scalar_relation",
     "step_relation",
     "amount_relation",
 )
@@ -218,8 +214,7 @@ class Constraint:
     """规划/系统约束(命名映射中的一项)。
 
     属性:
-        type: 约束种类白名单(load_balance/capacity_limit/co2_limit/
-            annual_purchase_cost_limit/ratio)。
+        type: 约束种类白名单(scalar_relation/step_relation/amount_relation)。
         expression: 受限声明式表达式。
         enabled: 是否启用(False=保留但不参与规划)。
     """

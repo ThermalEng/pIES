@@ -371,7 +371,8 @@ def test_demand_vat_gross_cash_and_income_scope(tmp_path, basis, deductible):
     assert float(income_year2["taxable_base"]) == pytest.approx(
         -(demand_total - 12 * deductible_input), abs=1e-4,
     )
-    assert float(income_year2["tax"]) == pytest.approx(0.0, abs=1e-4)
+    assert "tax" not in income_year2
+    assert float(income_year2["assessed"]) == pytest.approx(0.0, abs=1e-4)
     assert float(facts["annual_net_flows"][2]) == pytest.approx(
         float(facts["annual_operation"][0]["net"]), abs=1e-4,
     )
@@ -472,7 +473,8 @@ def test_nonzero_sales_vat_income_and_after_tax_npv_by_hand(
         if row["year"] == 2
     )
     assert float(year2["taxable_base"]) == pytest.approx(hand_taxable, abs=1e-4)
-    assert float(year2["tax"]) == pytest.approx(hand_income_paid, abs=1e-4)
+    assert "tax" not in year2
+    assert float(year2["assessed"]) == pytest.approx(hand_income_paid, abs=1e-4)
     assert hand_income_paid > 0
     assert float(facts["annual_operation"][0]["net"]) == pytest.approx(
         gross_revenue - gross_demand_year, abs=1e-4,

@@ -654,20 +654,12 @@ def validate_plugin_zip_preflight(
             if test_id in seen_ids:
                 raise GatewayValidationError(f"Duplicate plugin test id: {test_id!r}")
             seen_ids.add(test_id)
-            if "in" in item:
-                in_rel = check_relative_path(item["in"], f"tests[{test_id!r}].in")
-                exp_rel = check_relative_path(item["expected"], f"tests[{test_id!r}].expected")
-                if in_rel not in dir_prefixes or exp_rel not in dir_prefixes:
-                    raise GatewayValidationError(
-                        f"Directory test {test_id!r} missing in/ or expected/ directory"
-                    )
-            else:
-                in_rel = check_relative_path(item["input"], f"tests[{test_id!r}].input")
-                exp_rel = check_relative_path(item["expected"], f"tests[{test_id!r}].expected")
-                if in_rel not in file_entries or exp_rel not in file_entries:
-                    raise GatewayValidationError(
-                        f"File test {test_id!r} missing input or expected file"
-                    )
+            in_rel = check_relative_path(item["in"], f"tests[{test_id!r}].in")
+            exp_rel = check_relative_path(item["expected"], f"tests[{test_id!r}].expected")
+            if in_rel not in dir_prefixes or exp_rel not in dir_prefixes:
+                raise GatewayValidationError(
+                    f"Directory test {test_id!r} missing in/ or expected/ directory"
+                )
 
         manifest = GatewayPluginManifest(
             plugin_id=plugin_id,

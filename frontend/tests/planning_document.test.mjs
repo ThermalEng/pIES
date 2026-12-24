@@ -25,7 +25,7 @@ variables:
     unit: kW
 constraints:
   scalar:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 2
     enabled: true
   heat_gate:
@@ -61,7 +61,7 @@ constraints:
 const parsed = planningFromYaml(source)
 check('unquoted high-precision decimal retained exactly', parsed.variables.hp_cap.lower_bound === '50.000000000000000000000000000001')
 check('quoted high-precision decimal retained exactly', parsed.variables.hp_cap.upper_bound === '999999999999999999999.000001')
-check('scalar and step coexist', parsed.constraints.scalar.type === 'ratio' && parsed.constraints.heat_gate.type === 'step_relation')
+check('scalar and step coexist', parsed.constraints.scalar.type === 'scalar_relation' && parsed.constraints.heat_gate.type === 'step_relation')
 check('real instance/port ref remains distinct from alias', parsed.constraints.heat_gate.references.heat.instance === 'hp1' && parsed.constraints.heat_gate.references.heat.interface === 'heat_out')
 check('disabled step stays present', parsed.constraints.disabled_gate.enabled === false)
 check('amount aliases retain their kind, ID and explicit periods', parsed.constraints.amount_cap.references.spend.id === 'additional_spend' && parsed.constraints.amount_cap.references.spend.period.year === 2 && parsed.constraints.amount_cap.references.rate.period.kind === 'scalar')
@@ -88,10 +88,10 @@ variables:
     parameter: rated_heat_kw
 constraints:
   c_omitted:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 2
   c_disabled:
-    type: ratio
+    type: scalar_relation
     expression: 1 <= 3
     enabled: false
 `
@@ -140,7 +140,7 @@ const completeDraft = planningDraftToYaml(parsed, Object.entries(parsed.variable
 check('complete form draft preserves the existing planning body', JSON.stringify(planningFromYaml(completeDraft)) === JSON.stringify(parsed))
 for (const [name, invalid] of [
   ['broken YAML', source + '\ninvalid: ['],
-  ['duplicate keys', source.replace('  heat_gate:', '  scalar:\n    type: ratio\n    expression: 1 <= 2\n  heat_gate:')],
+  ['duplicate keys', source.replace('  heat_gate:', '  scalar:\n    type: scalar_relation\n    expression: 1 <= 2\n  heat_gate:')],
 ]) {
   let rejected = false
   try { planningFromYaml(invalid) } catch { rejected = true }
@@ -168,6 +168,15 @@ check('no construction on canvas disables initial CAPEX', ux.buildObjectivePrese
 check('allocation skips occupied IDs', ux.allocateUniqueKey('var_', ['var_2', 'pv_cap', 'var_1']) === 'var_3')
 check('dimensionless and composite constants',
   ux.formatQuantityToken('10', '1') === '10' && ux.formatQuantityToken('10', 'm³/h') === '10 m³/h')
+for (const kind of ['capex_limit', 'purchase_limit', 'scale_sum', 'scale_ratio', 'custom_scalar']) {
+  check(`scalar constraint backend type for ${kind}`, ux.constraintBackendType(kind) === 'scalar_relation')
+}
+check('detectConstraintUi recognizes scalar_relation capex_limit',
+  ux.detectConstraintUi('scalar_relation', 'bat__construction <= 1000 CNY', undefined, new Set(['pv_cap']), 'CNY').uiKind === 'capex_limit')
+check('detectConstraintUi recognizes scalar_relation purchase_limit',
+  ux.detectConstraintUi('scalar_relation', 'grid__buy__energy_purchase <= 500 CNY', undefined, new Set(['pv_cap']), 'CNY').uiKind === 'purchase_limit')
+check('detectConstraintUi recognizes scalar_relation scale_ratio',
+  ux.detectConstraintUi('scalar_relation', 'pv_cap >= 2 * bat_cap', undefined, new Set(['pv_cap', 'bat_cap']), 'CNY').uiKind === 'scale_ratio')
 const context = {
   planningVariables: [{ name: 'var_9' }, { name: 'pv_cap' }],
   planningConstraints: ['scale_sum', 'capex_limit', 'scale_sum'].map((group, i) => ({

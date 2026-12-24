@@ -617,7 +617,6 @@ def _run_docker_plugin_selftest(
         tests = manifest.get("tests") or ()
         for idx, test_spec in enumerate(tests):
             case_id = str(test_spec["id"])
-            is_dir_mode = "in" in test_spec
             case_in = container_run_dir / f"case_{idx}" / "in"
             case_out = container_run_dir / f"case_{idx}" / "out"
             host_case_in = host_run_dir / f"case_{idx}" / "in"
@@ -625,13 +624,9 @@ def _run_docker_plugin_selftest(
             case_out.mkdir(parents=True, exist_ok=True)
             os.chmod(case_out, 0o777)
 
-            src_in = plugin_dir / (test_spec["in"] if is_dir_mode else test_spec["input"])
+            src_in = plugin_dir / test_spec["in"]
             src_exp = plugin_dir / test_spec["expected"]
-            if not is_dir_mode:
-                case_in.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_in, case_in / "request.json")
-            else:
-                shutil.copytree(src_in, case_in)
+            shutil.copytree(src_in, case_in)
             params_path = case_in / "parameters.json"
             if not params_path.is_file():
                 params_payload: dict[str, Any] = {}
@@ -710,16 +705,7 @@ def _run_docker_plugin_selftest(
                 )
 
             validate_stage_outputs(manifest["kind"], case_out, produces=manifest["produces"])
-            if not is_dir_mode:
-                exp_data = read_json_file(src_exp)
-                out_files = [p for p in case_out.iterdir() if p.is_file() and p.suffix == ".json"]
-                if len(out_files) != 1 or read_json_file(out_files[0]) != exp_data:
-                    raise MarketValidationError(
-                        f"Docker self-test output mismatch for {entry.id}@{entry.version} "
-                        f"case {case_id!r}"
-                    )
-            else:
-                _compare_dir_outputs(src_exp, case_out, case_id)
+            _compare_dir_outputs(src_exp, case_out, case_id)
         return len(tests)
     finally:
         if ephemeral_image is not None:
@@ -843,6 +829,39 @@ def scan_and_validate_artifacts(
                     raise MarketValidationError(f"Duplicate artifact entry ({art_id!r}, {ver_key!r})")
                 seen_versions.add((kind, art_id, ver_key))
                 seen_ids_versions.add((art_id, ver_key))
+
+                if delisted:
+                    # Delisted versions are immutable historical archives skipped by build_index,
+                    # packaging, and Docker self-tests; validate meta.yaml & source presence only
+                    # instead of re-validating frozen payloads against tightened current schemas.
+                    source_path = (
+                        ver_dir / f"{art_id}.device.yaml"
+                        if kind == "device_model"
+                        else _resolve_plugin_source(ver_dir, art_id, version or "")
+                    )
+                    if kind == "device_model" and not source_path.is_file():
+                        raise MarketValidationError(
+                            f"Delisted device model missing YAML source: {source_path}"
+                        )
+                    entries.append(
+                        MarketArtifactEntry(
+                            id=art_id,
+                            kind=kind,
+                            publisher=publisher,
+                            scope=parsed.scope,
+                            revision=revision,
+                            version=version,
+                            name=localized_name,
+                            description=description,
+                            license=lic,
+                            compatibility=compat,
+                            delisted=True,
+                            artifact_dir=ver_dir,
+                            source_path=source_path,
+                            readme_path=None,
+                        )
+                    )
+                    continue
 
                 if kind == "device_model":
                     source_path = ver_dir / f"{art_id}.device.yaml"

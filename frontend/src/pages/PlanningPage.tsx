@@ -350,7 +350,7 @@ export default function PlanningPage() {
       const amt = (row.amount ?? '').trim()
       return {
         ...row,
-        type: 'capacity_limit',
+        type: 'scalar_relation',
         expression: terms.length > 0 && amt ? `${terms.join(' + ')} <= ${formatQuantityToken(amt, currency)}` : '',
       }
     }
@@ -359,7 +359,7 @@ export default function PlanningPage() {
       const amt = (row.amount ?? '').trim()
       return {
         ...row,
-        type: 'annual_purchase_cost_limit',
+        type: 'scalar_relation',
         expression: terms.length > 0 && amt ? `${terms.join(' + ')} <= ${formatQuantityToken(amt, currency)}` : '',
       }
     }
@@ -371,7 +371,7 @@ export default function PlanningPage() {
       const unit = firstVar?.unit ?? ''
       return {
         ...row,
-        type: 'capacity_limit',
+        type: 'scalar_relation',
         expression: terms.length > 0 && amt ? `${terms.join(' + ')} ${op} ${formatQuantityToken(amt, unit)}` : '',
       }
     }
@@ -381,14 +381,14 @@ export default function PlanningPage() {
       const op = row.op ?? '>='
       const k = (row.factor ?? '').trim()
       const kNum = Number(k)
-      if (!a || !b || !k || !Number.isFinite(kNum) || kNum <= 0) return { ...row, type: 'ratio', expression: '' }
+      if (!a || !b || !k || !Number.isFinite(kNum) || kNum <= 0) return { ...row, type: 'scalar_relation', expression: '' }
       const dimA = roughUnitDimension(a.unit)
       const dimB = roughUnitDimension(b.unit)
       const needsHour = dimA === 'energy' && dimB === 'power'
-      if (dimA !== dimB && !needsHour) return { ...row, type: 'ratio', expression: '' }
+      if (dimA !== dimB && !needsHour) return { ...row, type: 'scalar_relation', expression: '' }
       return {
         ...row,
-        type: 'ratio',
+        type: 'scalar_relation',
         expression: `${a.name} ${op} ${needsHour ? `${k} h` : k} * ${b.name}`,
       }
     }

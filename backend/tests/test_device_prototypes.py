@@ -641,9 +641,9 @@ def test_demo_heat_pump_edit_reaches_frozen_stage_request(client: TestClient, db
         db,
         [owner],
         refs=(
-            "ies.generator.highs_milp@1.4.0",
-            "ies.solver.highs@1.16.1",
-            "ies.evaluator.finance@1.3.0",
+            "ies.generator.highs_milp@1.4.1",
+            "ies.solver.highs@1.16.2",
+            "ies.evaluator.finance@1.3.1",
         ),
     )
     db.commit()
@@ -2212,9 +2212,9 @@ def test_pv_gas_demo_imports_current_baseline_and_config(client, db):
         db,
         [owner],
         refs=(
-            "ies.generator.highs_milp@1.4.0",
-            "ies.solver.highs@1.16.1",
-            "ies.evaluator.finance@1.3.0",
+            "ies.generator.highs_milp@1.4.1",
+            "ies.solver.highs@1.16.2",
+            "ies.evaluator.finance@1.3.1",
         ),
     )
     db.commit()

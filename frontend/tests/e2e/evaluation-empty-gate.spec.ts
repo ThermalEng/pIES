@@ -94,7 +94,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await expect(page).toHaveURL(/\/config$/)
     await page.locator('#calc-mode').fill('planning')
     await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
-    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.1')
+    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.2')
     await page.locator('#calc-precision').selectOption('medium')
     await page.locator('#calc-time-limit').fill('600')
     await page.locator('#calc-output-solution').check()

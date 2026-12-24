@@ -705,7 +705,6 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         stage_root=stage_root,
         plugin_source_root=build_root,
         stage_outputs={
-            "test-single_json": {"solution.json": expected_bytes},
             "test-dir_case": {"solution.json": expected_bytes, "metrics.json": b'{"gap": 0.0}'},
         },
     )
@@ -718,19 +717,12 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
         requirements="scipy>=1.13\n",
         tests=[
             {
-                "id": "single_json",
-                "input": "tests/single/input.json",
-                "expected": "tests/single/expected.json",
-            },
-            {
                 "id": "dir_case",
                 "in": "tests/dir_case/in",
                 "expected": "tests/dir_case/expected",
             },
         ],
         dir_mode_outputs={
-            "tests/single/input.json": b'{"hello": "world"}',
-            "tests/single/expected.json": expected_bytes,
             "tests/dir_case/in/request.json": b'{"mode": "dir"}',
             "tests/dir_case/expected/solution.json": expected_bytes,
             "tests/dir_case/expected/metrics.json": b'{"gap": 0.0}',
@@ -760,7 +752,7 @@ def test_plugin_zip_security_scheduler_build_dual_selftest_and_calc_config(
     assert res["image_ref"] == "pies-plugin/acme.algorithm.custom_opt:1.0.0"
     assert len(transport.build_calls) == 1
     assert transport.build_calls[0]["pip_index_url"] == "https://mirror.example/simple"
-    assert len(transport.start_calls) == 2
+    assert len(transport.start_calls) == 1
 
     # 3. Validate the declared solution even when the author's sample only compares metrics.
     bad_transport = _FakeJobRunnerTransport(
@@ -1220,7 +1212,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         modes=["planning"],
         precisions=["medium"],
         outputs=["metrics"],
-        composition={"companions": {"solver": "ies.solver.highs@1.16.1"}},
+        composition={"companions": {"solver": "ies.solver.highs@1.16.2"}},
         extensions={
             "unit_system": "SI",
             "seed_semantics": "config.seed injected cleanly",
@@ -1243,7 +1235,7 @@ def test_full_manifest_compatibility_descriptor_projection_and_sdk_pack_fixture(
         "schema_version": "1.0.0",
         "mode": "planning",
         "generator": "acme.generator.custom_milp@1.0.0",
-        "solver": "ies.solver.highs@1.16.1",
+        "solver": "ies.solver.highs@1.16.2",
         "algorithm": None,
         "evaluators": [],
         "precision": "medium",
@@ -1444,7 +1436,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
     base_transport = _FakeJobRunnerTransport(
         stage_root=tmp_path / "stages",
         plugin_source_root=tmp_path / "builds",
-        stage_outputs={"test-single_json": {"solution.json": b'{"mismatch": true}'}},
+        stage_outputs={"test-dir_case": {"solution.json": b'{"mismatch": true}'}},
     )
 
     class _FailFirstDeleteJR:
@@ -1467,14 +1459,14 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
         version="1.0.0",
         tests=[
             {
-                "id": "single_json",
-                "input": "tests/single/input.json",
-                "expected": "tests/single/expected.json",
+                "id": "dir_case",
+                "in": "tests/dir_case/in",
+                "expected": "tests/dir_case/expected",
             }
         ],
         dir_mode_outputs={
-            "tests/single/input.json": b"{}",
-            "tests/single/expected.json": json.dumps({
+            "tests/dir_case/in/request.json": b"{}",
+            "tests/dir_case/expected/solution.json": json.dumps({
                 "schema": "ies.engineering-solution",
                 "schema_version": "1.0.0",
                 "solver_summary": {
@@ -1716,3 +1708,82 @@ def test_default_ecosystem_urls(db: Session) -> None:
     assert cfg.market_mode == "local"
     assert cfg.market_index_url == ecosystem_domain.DEFAULT_MARKET_INDEX_URL
     assert cfg.submission_gateway_url == ecosystem_domain.DEFAULT_SUBMISSION_GATEWAY_URL
+
+
+def test_adr0024_upload_rejects_deprecated_plugin_and_device_fields(
+    db: Session,
+    db_factory: sessionmaker[Session],
+    tmp_path: Path,
+) -> None:
+    """ADR-0024: plugin advanced / tests[].input 与 device compatibility.sdk 在导入边界被严格拒绝。"""
+    admin = make_user(db, "adr0024_eco_admin", role="admin")
+    db.commit()
+
+    jr_client = _FakeJobRunnerTransport(
+        stage_root=tmp_path / "stages",
+        plugin_source_root=tmp_path / "builds",
+    ).make_client()
+
+    # 1. Plugin with retired `advanced` section is rejected
+    bad_adv_zip = _build_plugin_zip_bytes(
+        plugin_id="acme.algorithm.bad_adv",
+        version="1.0.0",
+        advanced={"streaming_bundle": True},
+    )
+    with pytest.raises(EcosystemValidationError, match="advanced"):
+        ecosystem_app.upload_plugin_zip_case(
+            db,
+            admin,
+            zip_bytes=bad_adv_zip,
+            job_runner_client=jr_client,
+            session_factory=db_factory,
+            plugin_source_root=tmp_path / "builds",
+            stage_root=tmp_path / "stages",
+        )
+
+    # 2. Plugin with retired single-file `tests[].input` is rejected
+    bad_input_zip = _build_plugin_zip_bytes(
+        plugin_id="acme.algorithm.bad_input",
+        version="1.0.0",
+        tests=[{"id": "legacy", "input": "tests/in.json", "expected": "tests/exp.json"}],
+        extra_files={"tests/in.json": b"{}", "tests/exp.json": b"{}"},
+    )
+    with pytest.raises(EcosystemValidationError):
+        ecosystem_app.upload_plugin_zip_case(
+            db,
+            admin,
+            zip_bytes=bad_input_zip,
+            job_runner_client=jr_client,
+            session_factory=db_factory,
+            plugin_source_root=tmp_path / "builds",
+            stage_root=tmp_path / "stages",
+        )
+
+    # 3. Device model zip with retired `compatibility.sdk` in meta.yaml is rejected
+    dev_yaml = _sample_device_yaml("acme.device.bad_sdk")
+    meta_yaml = (
+        'schema: "ies.market-artifact"\n'
+        'schema_version: "1.0.0"\n'
+        "id: acme.device.bad_sdk\n"
+        "kind: device_model\n"
+        "revision: 1\n"
+        "name:\n"
+        "  zh_cn: 废弃兼容键设备\n"
+        "  en_us: Bad SDK Device\n"
+        "description: bad compat\n"
+        "publisher: acme\n"
+        "license: MPL-2.0\n"
+        "compatibility:\n"
+        '  pies: ">=2.0.0,<3.0.0"\n'
+        '  sdk: ">=1.0.0"\n'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("acme.device.bad_sdk.device.yaml", dev_yaml)
+        zf.writestr("meta.yaml", meta_yaml)
+    with pytest.raises(EcosystemValidationError, match="sdk"):
+        ecosystem_app.import_device_model_case(
+            db,
+            admin,
+            zip_bytes=buf.getvalue(),
+        )

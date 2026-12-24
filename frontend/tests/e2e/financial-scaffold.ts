@@ -368,7 +368,7 @@ export async function scaffoldProject(
       schema_version: '1.0.0',
       mode: 'planning',
       generator: OFFICIAL_GENERATOR,
-      solver: 'ies.solver.highs@1.16.1',
+      solver: 'ies.solver.highs@1.16.2',
       algorithm: null,
       evaluators: outputs.includes('solution')
         ? [{ evaluator: OFFICIAL_FINANCE_EVALUATOR, parameters: {} }]

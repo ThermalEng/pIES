@@ -300,8 +300,8 @@ def _create_sample_dataset(client: TestClient, user_id: int, project_id: int) ->
 #: 这些字段, 夹具必须经 config.patch 显式声明, 不得依赖回退。
 EXPLICIT_CALC_PATCH = {
     "mode": "fixed_operation",
-    "generator": "ies.generator.highs_milp@1.4.0",
-    "solver": "ies.solver.highs@1.16.1",
+    "generator": "ies.generator.highs_milp@1.4.1",
+    "solver": "ies.solver.highs@1.16.2",
     "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
 }
 
@@ -401,8 +401,8 @@ CALC_PAYLOAD: dict[str, Any] = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "generator": "ies.generator.highs_milp@1.4.0",
-    "solver": "ies.solver.highs@1.16.1",
+    "generator": "ies.generator.highs_milp@1.4.1",
+    "solver": "ies.solver.highs@1.16.2",
     "algorithm": None,
     "evaluators": [],
     "precision": "medium",
@@ -913,7 +913,7 @@ def test_config_gate(client: TestClient, db: Session) -> None:
 
     # 合法保存 → revision 1 → 读回一致
     body = _save_config(client, eng_id, pid)
-    assert body["calculation_config"]["generator"] == "ies.generator.highs_milp@1.4.0"
+    assert body["calculation_config"]["generator"] == "ies.generator.highs_milp@1.4.1"
     resp = client.get(f"/api/projects/{pid}/config", headers=_h(client, eng_id))
     assert resp.status_code == 200, resp.text
     assert resp.json() == body

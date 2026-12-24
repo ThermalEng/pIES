@@ -285,8 +285,45 @@ def freeze_snapshot_version(
     return version
 
 
+_LEGACY_SCALAR_CONSTRAINT_TYPES: frozenset[str] = frozenset(
+    {
+        "load_balance",
+        "capacity_limit",
+        "co2_limit",
+        "annual_purchase_cost_limit",
+        "ratio",
+    }
+)
+
+
+def _normalize_legacy_planning_content(content: Mapping[str, Any]) -> dict[str, Any] | None:
+    """将历史规划修订中已退役的 5 类标量约束标签归一为 scalar_relation（无改动返回 None）。"""
+    constraints = content.get("constraints")
+    if not isinstance(constraints, Mapping):
+        return None
+    changed = False
+    next_constraints: dict[str, Any] = {}
+    for cname, entry in constraints.items():
+        if isinstance(entry, Mapping) and entry.get("type") in _LEGACY_SCALAR_CONSTRAINT_TYPES:
+            updated_entry = dict(entry)
+            updated_entry["type"] = "scalar_relation"
+            next_constraints[str(cname)] = updated_entry
+            changed = True
+        else:
+            next_constraints[str(cname)] = entry
+    if not changed:
+        return None
+    normalized = dict(content)
+    normalized["constraints"] = next_constraints
+    return normalized
+
+
 def _source_pins(
-    db: Session, project_id: int, src_content: Mapping
+    db: Session,
+    project_id: int,
+    src_content: Mapping,
+    *,
+    actor_user_id: int,
 ) -> tuple[tuple[int, str, int, int] | None, int | None]:
     """历史版本冻结 lineage → ((profile行id, profile_id, overrides_rev, eff_rev)|None, plan_rev|None)。
 
@@ -333,7 +370,19 @@ def _source_pins(
                 code="PROJ-PLAN-004",
                 params={"project_id": project_id, "revision": plan.get("revision")},
             )
-        plan_rev = row.revision
+        normalized_plan = _normalize_legacy_planning_content(row.content)
+        if normalized_plan is not None:
+            next_rev = configuration_domain.next_planning_revision(db, project_id)
+            appended = configuration_domain.append_planning(
+                db,
+                project_id=project_id,
+                revision=next_rev,
+                content=normalized_plan,
+                created_by=actor_user_id,
+            )
+            plan_rev = appended.revision
+        else:
+            plan_rev = row.revision
     return eff_lineage, plan_rev
 
 
@@ -364,7 +413,9 @@ def restore_version(
             )
         source = project_domain.require_version(db, project_id, version_id)
         src_content = _load_content_object(db, source.content_object_id)
-        eff_lineage, plan_rev = _source_pins(db, project_id, src_content)
+        eff_lineage, plan_rev = _source_pins(
+            db, project_id, src_content, actor_user_id=user.id
+        )
         draft_content = project_domain.strip_legacy_draft_keys(src_content)
         content_object_id = _store_content_object(db, draft_content)
         new_draft = project_domain.create_draft(
@@ -557,7 +608,9 @@ def apply_scheme(
             else:
                 props[prop_name] = {"value": param["value"], "unit": "1"}
             device["properties"] = props
-        eff_lineage, plan_rev = _source_pins(db, project_id, src_content)
+        eff_lineage, plan_rev = _source_pins(
+            db, project_id, src_content, actor_user_id=user.id
+        )
         content_object_id = _store_content_object(db, draft_content)
         new_draft = project_domain.create_draft(
             db,
@@ -700,7 +753,9 @@ def load_task_into_draft(
             )
         content = _load_content_object(db, version.content_object_id)
         draft_content = project_domain.strip_legacy_draft_keys(content)
-        eff_lineage, plan_rev = _source_pins(db, project_id, content)
+        eff_lineage, plan_rev = _source_pins(
+            db, project_id, content, actor_user_id=user.id
+        )
         project_domain.update_revision_pointers(
             db,
             project.id,

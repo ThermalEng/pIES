@@ -179,7 +179,7 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -309,7 +309,7 @@ def test_third_party_mps_solver_replaceability(tmp_path: Path) -> None:
         generator=GENERATOR_REF,
         solver="acme.solver.custom_mps@1.0.0",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -447,7 +447,7 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
     anchor = '      expression: "grid__electricity_import__energy_purchase <= 900000 CNY"\n'
     pin_line = (
         "    chain_infeasible_pin:\n"
-        "      type: capacity_limit\n"
+        "      type: scalar_relation\n"
         '      expression: "pv_cap >= 5000 kWp"\n'
     )
     assert anchor in source_text
@@ -460,7 +460,7 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},

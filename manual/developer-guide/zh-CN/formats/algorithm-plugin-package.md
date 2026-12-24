@@ -182,9 +182,9 @@ resources:
     timeout_seconds: 3600
     process_limit: 32
 tests:
-  - id: simple_json
-    input: tests/simple_json/input.json
-    expected: tests/simple_json/expected.json
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
 extensions: {}
 ```
 
@@ -205,9 +205,8 @@ extensions: {}
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
 | `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性、数组项及组合分支上标注 `engineering_semantics`、`unit`、`project_reference`、`factor_reference` 与 `data_reference`；运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
-| `advanced` | **可选高级扩展段**：流式分块声明与受信任二进制求解器参数模板（组合约束 `companions` 归属顶层 `composition.companions`） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |
-| `tests` | 无网络自检样例列表（支持单文件 JSON 或 `in/` + `expected/` 目录形态；公共市场投稿必填） |
+| `tests` | 无网络自检样例列表（统一使用 `in/` + `expected/` 目录形态；公共市场投稿必填） |
 
 ## 构建信任边界、断网自检与执行生命周期
 

@@ -399,7 +399,7 @@ def test_chain_infeasible_model_reports_math_status() -> None:
     spec = plan_vars[pinned]
     pin_lines = (
         "    chain_infeasible_pin:\n"
-        "      type: capacity_limit\n"
+        "      type: scalar_relation\n"
         f"      expression: \"{pinned} >= {float(spec['upper_bound']) * 10.0} {spec['unit']}\"\n"
     )
     # 文本级插入（保留装配 YAML 规范风格，json/yaml 来回倒换会破坏

@@ -249,7 +249,7 @@ def _gen_inputs(
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
-        solver="ies.solver.highs@1.16.1",
+        solver="ies.solver.highs@1.16.2",
         precision="medium",
         time_limit_seconds=600,
         outputs=["solution"],

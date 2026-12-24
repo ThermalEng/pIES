@@ -36,6 +36,17 @@
 - **禁止**：删除或重命名已冻结必填字段、收紧已有合法值域、改变既有物理单位量纲或财务计算口径、以隐式旧字段别名/响应并集/静默回退掩盖非法输入。
 - **主版本升版条件**：仅当经 ADR 批准实施破坏性契约重构时，随产品主版本将受影响契约的 `schema_version` 提升至 `"2.0.0"`；未知或不兼容输入始终按当前 Schema 与业务规则显式报错。
 
+### 经批准的 `2.x` 原地收口例外（`ADR-0024`）
+
+参照 `68e98d8a` 提前退役 `monthly_daily` 的先例，在 `2.0.0` 早期窗口经 `ADR-0024` 统一批准对 4 组历史遗留公开契约字段/模式在 `"1.0.0"` 基线内原地收口，避免长期保留双轨垫片：
+
+1. **4 份冻结 Schema 废弃字段清理**：`ies.financial-evaluation` 移除 `tax_cash.income[].tax`（统一使用 `.assessed`）；`ies.platform-semantics` 与规划约束白名单将旧 5 类标量约束标签（`load_balance` / `capacity_limit` / `co2_limit` / `annual_purchase_cost_limit` / `ratio`）收口为 `scalar_relation`（与 `step_relation`、`amount_relation` 对齐）；`ies.algorithm-plugin` 移除 `advanced`（`streaming_bundle` / `binary`）与 `tests[].input`（统一使用 `tests[].in`）；`ies.market-index` 移除 `compatibility.sdk`。
+2. **禁用 `data_repeat`（B2）**：生成器、设备模型、CSV 头与装配契约全面禁止 `data_repeat`，存量活动草稿由迁移脚本转为待重绑 `data_full`。
+3. **合并 `ies.price-series` 与统一 `pricing.ref`（B3）**：保留 `constant` 固定单价与阶梯电价；仅对 `time_series` 计价将 `ies.price-series` 合并进 `ies.device-data`，`pricing.ref` 统一为 `dataset_version_id`，并由迁移脚本自动将库内活动草稿的 `price_object_id` 转为项目数据集版本。
+4. **移除设备原型旧单块 `economics`（B9）**：设备原型 Schema 与解析器仅保留 `regional_economics`，库内自定义原型由迁移脚本按币种自动包装迁移，11 个官方设备统一升版至 `r4`。
+
+**迁移边界（库内优先原则）**：`next_release` 迁移脚本仅负责升级前已在 PostgreSQL 数据库及对象存储中的活动数据（草稿、规划配置、已安装制品元数据与本地原型），不永久背负库外历史离线文件（旧 `.zip` 项目包、旧本地 CSV 或旧 `.device.yaml`）的运行期兼容；持有旧版库外文件的用户应先在对应旧版本导入并备份后再升级。
+
 ## 3. 数据形态分级兼容与生命周期边界
 
 | 数据形态 | 公开版本间升级（`2.0.0 → 后续公开版`） | 降级与追溯语义 |
