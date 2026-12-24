@@ -1,23 +1,17 @@
 #!/usr/bin/env bash
 # pIES 一键安装与启动脚本（Linux / macOS，前提：已安装并启动 Docker 与 Docker Compose v2）
 #
-# 远程一键安装（中国大陆，推荐，通过 EdgeOne + Gitee + 国内源加速）：
+# 远程一键安装（中国大陆，推荐，预构建镜像免编译 + 腾讯云 TCR 主 / 阿里云 ACR 备）：
 #   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 #
-# 远程一键安装（国际 / GitHub 官方源）：
+# 远程一键安装（国际，GHCR 主 / Docker Hub 备）：
 #   curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 #
-# 自定义版本通道（默认交互选择：稳定版最新 Release 或 最新版 master 源码；也可通过 PIES_CHANNEL=stable|latest 非交互指定）：
-#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_CHANNEL=latest bash
+# 指定版本标签或自定义端口：
+#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_TAG=v2.0.0 PIES_PORT=8081 bash
 #
-# 自定义端口远程安装：
-#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash
-#
-# 本地运行（已下载/克隆仓库后）：
-#   bash scripts/install.sh [--mirror cn|global] [--channel stable|latest] [--port 8081] [--dir ./pIES]
-#
-# 版本优先级：--tag > --branch > PIES_TAG/PIES_REF > PIES_BRANCH > --channel/PIES_CHANNEL > 交互选择（非交互默认稳定版最新 Release）
-# 端口优先级：--port 参数 > 环境变量 PIES_PORT > 已有 .env 中 PIES_PORT > 默认 8080
+# 开发者源码构建模式（克隆源码本地构建）：
+#   bash scripts/install.sh --source [--mirror cn|global] [--channel stable|latest] [--port 8081] [--dir ./pIES]
 
 set -euo pipefail
 
@@ -31,6 +25,7 @@ CLI_CHANNEL=""
 ENV_REPO_URL="${PIES_REPO_URL:-}"
 CLI_REPO_URL=""
 ENV_ARCHIVE_BASE="${PIES_ARCHIVE_BASE:-}"
+CLI_ARCHIVE_BASE=""
 ENV_BRANCH="${PIES_BRANCH:-}"
 CLI_BRANCH=""
 ENV_TAG="${PIES_TAG:-${PIES_REF:-}}"
@@ -39,6 +34,7 @@ INSTALL_DIR="${PIES_INSTALL_DIR:-}"
 ENV_PORT_RAW="${PIES_PORT:-}"
 CLI_PORT=""
 WAIT_READY=1
+SOURCE_MODE=0
 
 info()  { printf '\033[1;34m[pIES]\033[0m %s\n' "$*"; }
 ok()    { printf '\033[1;32m[完成]\033[0m %s\n' "$*"; }
@@ -53,15 +49,15 @@ pIES 一键安装脚本（Linux / macOS）
   bash scripts/install.sh [选项]
 
 选项：
-  --mirror <cn|global>    指定下载与构建镜像配置（cn=中国大陆加速源；global=国际官方源，默认 global）
-  --channel <stable|latest>
-                          指定安装版本通道（stable=最新正式 Release；latest=master 分支最新源码；
-                          未显式指定且处于交互终端时将在安装过程中提示选择，非交互默认 stable）
-  --dir <路径>            指定安装目录（默认 ./pIES；若已在项目目录内则直接使用当前目录）
+  --mirror <cn|global>    指定镜像源模式（cn=中国大陆 TCR主/ACR备；global=国际 GHCR主/DockerHub备，默认 global）
+  --dir <路径>            指定安装目录（默认 ./pIES；若已在部署/项目目录内则直接使用当前目录）
   --port <端口>           指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
-  --branch <分支>         显式指定代码分支（如 master；跳过版本选择提示）
-  --tag <标签>            显式指定发布版本标签（如 v2.0.0；优先于 --branch，跳过版本选择提示）
-  --repo <URL>            指定 Git 仓库地址
+  --tag <标签>            显式指定发布版本标签（如 v2.0.0；镜像模式默认拉取 latest 并自动锁定实际版本）
+  --source                使用源码克隆+本地构建模式（开发者模式；传入 --branch 时自动启用）
+  --channel <stable|latest>
+                          源码模式下指定版本通道（stable=最新正式 Release；latest=master 分支源码）
+  --branch <分支>         源码模式下显式指定代码分支（自动启用 --source）
+  --repo <URL>            源码模式下指定 Git 仓库地址
   --no-wait               拉起容器后立即返回，不等待首次初始化就绪
   -h, --help              显示本帮助
 EOF
@@ -70,12 +66,14 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mirror)    [[ $# -ge 2 ]] || fail "--mirror 需要指定 cn 或 global"; CLI_MIRROR="$2"; shift 2 ;;
-    --channel)   [[ $# -ge 2 ]] || fail "--channel 需要指定 stable 或 latest"; CLI_CHANNEL="$2"; shift 2 ;;
+    --channel)   [[ $# -ge 2 ]] || fail "--channel 需要指定 stable 或 latest"; CLI_CHANNEL="$2"; SOURCE_MODE=1; shift 2 ;;
     --dir)       [[ $# -ge 2 ]] || fail "--dir 需要指定路径"; INSTALL_DIR="$2"; shift 2 ;;
     --port)      [[ $# -ge 2 ]] || fail "--port 需要指定端口号"; CLI_PORT="$2"; shift 2 ;;
-    --branch)    [[ $# -ge 2 ]] || fail "--branch 需要指定分支名"; CLI_BRANCH="$2"; shift 2 ;;
+    --branch)    [[ $# -ge 2 ]] || fail "--branch 需要指定分支名"; CLI_BRANCH="$2"; SOURCE_MODE=1; shift 2 ;;
     --tag|--ref) [[ $# -ge 2 ]] || fail "$1 需要指定标签或引用名"; CLI_TAG="$2"; shift 2 ;;
-    --repo)      [[ $# -ge 2 ]] || fail "--repo 需要指定仓库地址"; CLI_REPO_URL="$2"; shift 2 ;;
+    --repo)         [[ $# -ge 2 ]] || fail "--repo 需要指定仓库地址"; CLI_REPO_URL="$2"; SOURCE_MODE=1; shift 2 ;;
+    --archive-base) [[ $# -ge 2 ]] || fail "--archive-base 需要指定压缩包基础地址"; CLI_ARCHIVE_BASE="$2"; SOURCE_MODE=1; shift 2 ;;
+    --source)       SOURCE_MODE=1; shift ;;
     --no-wait)   WAIT_READY=0; shift ;;
     -h|--help)   usage; exit 0 ;;
     *) fail "未知参数：$1（使用 --help 查看用法）" ;;
@@ -112,12 +110,10 @@ is_safe_git_ref() {
 is_interactive_tty() {
   [[ "${PIES_NON_INTERACTIVE:-0}" != "1" ]] || return 1
   [[ "${CI:-}" != "1" && "${CI:-}" != "true" ]] || return 1
-  # 要求 stdout 为交互终端，避免 stdout 重定向到日志文件（如 > install.log）时菜单不可见并阻塞在 /dev/tty
   [[ -t 1 ]] || return 1
   if [[ -t 0 ]]; then
     return 0
   fi
-  # curl ... | bash 管道模式下通过 /dev/tty 读取用户按键
   { exec 3<>/dev/tty; } 2>/dev/null || return 1
   exec 3<&- 3>&-
   return 0
@@ -127,7 +123,7 @@ prompt_install_channel() {
   local choice=""
   local normalized=""
   echo ""
-  info "请选择要安装的 pIES 版本："
+  info "请选择要安装的 pIES 源码版本："
   echo "  [1] 稳定版（最新正式 Release，推荐）"
   echo "  [2] 最新版（直接拉取 ${DEFAULT_LATEST_BRANCH} 分支最新源码）"
   while true; do
@@ -163,6 +159,56 @@ prompt_install_channel() {
   done
 }
 
+fetch_http_text() {
+  local url="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 5 --max-time 15 "$url" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- --timeout=15 --tries=1 "$url" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+download_file() {
+  local url="$1" dest="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 8 --max-time 30 "$url" -o "$dest" 2>/dev/null
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q --timeout=30 --tries=2 -O "$dest" "$url" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+download_from_mirrors() {
+  local rel_path="$1" dest="$2" ref="${3:-master}"
+  local tmp="${dest}.tmp.$$"
+  local urls=()
+  if [[ "$MIRROR" == "cn" ]]; then
+    urls=(
+      "https://gitee.com/ThermalEng/pIES/raw/${ref}/${rel_path}"
+      "https://pies.maopao.fun/${rel_path}"
+      "https://raw.githubusercontent.com/ThermalEng/pIES/${ref}/${rel_path}"
+    )
+  else
+    urls=(
+      "https://raw.githubusercontent.com/ThermalEng/pIES/${ref}/${rel_path}"
+      "https://pies.maopao.fun/${rel_path}"
+      "https://gitee.com/ThermalEng/pIES/raw/${ref}/${rel_path}"
+    )
+  fi
+  local u
+  for u in "${urls[@]}"; do
+    if download_file "$u" "$tmp" && [[ -s "$tmp" ]]; then
+      mv -f "$tmp" "$dest"
+      return 0
+    fi
+    rm -f "$tmp"
+  done
+  return 1
+}
+
 fetch_github_latest_release() {
   local url="https://github.com/ThermalEng/pIES/releases/latest"
   local loc=""
@@ -185,20 +231,8 @@ fetch_github_latest_release() {
   return 1
 }
 
-fetch_http_text() {
-  local url="$1"
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 5 --max-time 10 "$url" 2>/dev/null
-  elif command -v wget >/dev/null 2>&1; then
-    wget -qO- --timeout=10 --tries=1 "$url" 2>/dev/null
-  else
-    return 1
-  fi
-}
-
 fetch_gitee_latest_release() {
   local body="" tag=""
-  # 优先尝试 Gitee Releases 最新正式版接口
   body="$(fetch_http_text "https://gitee.com/api/v5/repos/ThermalEng/pIES/releases/latest" || true)"
   if [[ -n "$body" ]]; then
     tag="$(printf '%s' "$body" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)"$/\1/')"
@@ -207,7 +241,6 @@ fetch_gitee_latest_release() {
       return 0
     fi
   fi
-  # Gitee 镜像通常只同步 Git Tags，回退按语义化版本号取最新稳定 vX.Y.Z 标签
   body="$(fetch_http_text "https://gitee.com/api/v5/repos/ThermalEng/pIES/tags?per_page=100" || true)"
   if [[ -n "$body" ]]; then
     tag="$(printf '%s' "$body" \
@@ -235,14 +268,10 @@ resolve_latest_release_tag() {
   local tag=""
   if [[ "$MIRROR" == "cn" ]]; then
     tag="$(fetch_gitee_latest_release || true)"
-    if [[ -z "$tag" ]]; then
-      tag="$(fetch_github_latest_release || true)"
-    fi
+    [[ -n "$tag" ]] || tag="$(fetch_github_latest_release || true)"
   else
     tag="$(fetch_github_latest_release || true)"
-    if [[ -z "$tag" ]]; then
-      tag="$(fetch_gitee_latest_release || true)"
-    fi
+    [[ -n "$tag" ]] || tag="$(fetch_gitee_latest_release || true)"
   fi
   if [[ -n "$tag" ]]; then
     printf '%s' "$tag"
@@ -280,6 +309,13 @@ elif [[ -n "$ENV_CHANNEL_RAW" ]]; then
   CHANNEL_EXPLICIT=1
 fi
 
+if [[ -n "$ENV_BRANCH" ]]; then
+  SOURCE_MODE=1
+fi
+if [[ "$CHANNEL_EXPLICIT" -eq 1 || -n "${PIES_REPO_URL:-}" || -n "${PIES_ARCHIVE_BASE:-}" || "${PIES_INSTALL_MODE:-}" == "source" ]]; then
+  SOURCE_MODE=1
+fi
+
 REF_EXPLICIT=0
 REF=""
 REF_KIND="tag"
@@ -301,11 +337,17 @@ elif [[ -n "$ENV_BRANCH" ]]; then
   REF_EXPLICIT=1
 fi
 
+# 四仓镜像定义（切片 1）：TCR 主 / ACR 备（国内），GHCR 主 / Docker Hub 备（国际）
+TCR_IMAGE_PREFIX="ccr.ccs.tencentyun.com/pies"
+ACR_IMAGE_PREFIX="crpi-ty6fp8mdtqs2ifv2.cn-hangzhou.personal.cr.aliyuncs.com/pies"
+GHCR_IMAGE_PREFIX="ghcr.io/thermaleng"
+DOCKERHUB_IMAGE_PREFIX="docker.io/wcysylmc666"
+
 CN_DOCKER_REGISTRY_PRIMARY="docker.m.daocloud.io/library/"
 CN_DOCKER_REGISTRY_BACKUP="docker.1ms.run/library/"
-CN_PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+CN_PIP_INDEX_URL="https://mirrors.aliyun.com/pypi/simple"
 CN_NPM_REGISTRY="https://registry.npmmirror.com"
-CN_DEBIAN_MIRROR="https://mirrors.tuna.tsinghua.edu.cn"
+CN_DEBIAN_MIRROR="https://mirrors.aliyun.com"
 
 GITEE_ARCHIVE_BASE="https://gitee.com/ThermalEng/pIES/repository/archive"
 
@@ -328,7 +370,7 @@ fi
 USER_SET_REPO=0
 [[ -n "$CLI_REPO_URL" || -n "$ENV_REPO_URL" ]] && USER_SET_REPO=1
 USER_SET_ARCHIVE=0
-[[ -n "$ENV_ARCHIVE_BASE" ]] && USER_SET_ARCHIVE=1
+[[ -n "$CLI_ARCHIVE_BASE" || -n "$ENV_ARCHIVE_BASE" ]] && USER_SET_ARCHIVE=1
 USER_SET_DOCKER_REGISTRY=0
 [[ -n "${PIES_DOCKER_REGISTRY+x}" ]] && USER_SET_DOCKER_REGISTRY=1
 
@@ -344,9 +386,14 @@ validate_port() {
 [[ -z "$CLI_PORT" ]] || validate_port "$CLI_PORT"
 [[ -z "$ENV_PORT_RAW" ]] || validate_port "$ENV_PORT_RAW"
 
-is_pies_repo() {
+is_pies_source_repo() {
   local d="$1"
   [[ -f "$d/docker-compose.yml" && -f "$d/backend/Dockerfile" && -f "$d/frontend/Dockerfile" ]]
+}
+
+is_pies_release_dir() {
+  local d="$1"
+  [[ -f "$d/docker-compose.yml" && ! -f "$d/backend/Dockerfile" ]] && grep -q 'pies-backend' "$d/docker-compose.yml" 2>/dev/null
 }
 
 random_hex() {
@@ -420,6 +467,63 @@ run_with_timeout() {
   else
     "$@"
   fi
+}
+
+probe_release_image_prefix() {
+  local prefix="$1" tag="$2"
+  local probe_img="${prefix}/pies-backend:${tag}"
+  if docker image inspect "$probe_img" >/dev/null 2>&1; then
+    return 0
+  fi
+  if run_with_timeout 20 docker manifest inspect "$probe_img" >/dev/null 2>&1; then
+    return 0
+  fi
+  run_with_timeout 45 docker pull "${prefix}/pies-plugin-base:${tag}" >/dev/null 2>&1
+}
+
+pull_with_registry_fallback() {
+  local tag="$1"
+  local candidates=()
+  local has_custom_infra=0
+  local custom_infra=""
+  if [[ -n "${PIES_INFRA_PREFIX:-}" ]]; then
+    has_custom_infra=1
+    custom_infra="$(normalize_registry_prefix "${PIES_INFRA_PREFIX}")"
+  fi
+  if [[ -n "${PIES_IMAGE_PREFIX:-}" ]]; then
+    candidates=("${PIES_IMAGE_PREFIX%/}")
+  elif [[ "$MIRROR" == "cn" ]]; then
+    candidates=("$TCR_IMAGE_PREFIX" "$ACR_IMAGE_PREFIX" "$GHCR_IMAGE_PREFIX")
+  else
+    candidates=("$GHCR_IMAGE_PREFIX" "$DOCKERHUB_IMAGE_PREFIX")
+  fi
+  local idx=0 cand cand_infra
+  for cand in "${candidates[@]}"; do
+    if ((has_custom_infra)); then
+      cand_infra="$custom_infra"
+    elif [[ "$cand" == "$TCR_IMAGE_PREFIX" || "$cand" == "$ACR_IMAGE_PREFIX" ]]; then
+      cand_infra="${cand}/"
+    else
+      cand_infra=""
+    fi
+    if [[ "$idx" -eq 0 ]]; then
+      info "4/5 正在拉取预构建镜像（仓库：${cand}，标签：${tag}）..."
+    else
+      warn "主镜像仓库拉取失败，自动切换备用源重试（${cand}）..."
+    fi
+    export PIES_IMAGE_PREFIX="$cand"
+    export PIES_INFRA_PREFIX="$cand_infra"
+    if docker compose pull; then
+      RESOLVED_IMAGE_PREFIX="$cand"
+      RESOLVED_INFRA_PREFIX="$cand_infra"
+      if [[ "$idx" -gt 0 ]]; then
+        ok "已自动切换至可用镜像仓库：${cand}"
+      fi
+      return 0
+    fi
+    idx=$((idx + 1))
+  done
+  return 1
 }
 
 clone_pies_repo() {
@@ -497,8 +601,7 @@ resolve_working_docker_registry() {
     [[ "$dup" -eq 0 ]] && candidates+=("$cand")
   done
 
-  local idx=0
-  local label
+  local idx=0 label
   for cand in "${candidates[@]}"; do
     label="${cand:-Docker Hub 官方源}"
     if [[ "$idx" -eq 0 ]]; then
@@ -519,6 +622,27 @@ resolve_working_docker_registry() {
   return 1
 }
 
+detect_existing_pg_db() {
+  local pg_dir="$1" pg_img="$2"
+  [[ -d "$pg_dir" ]] || return 1
+  if [[ -f "$pg_dir/PG_VERSION" ]]; then
+    return 0
+  fi
+  if [[ ! -r "$pg_dir" || ! -x "$pg_dir" ]]; then
+    if docker image inspect "$pg_img" >/dev/null 2>&1; then
+      docker run --rm --network none -v "${pg_dir}:/pgdata:ro" "$pg_img" test -f /pgdata/PG_VERSION >/dev/null 2>&1
+      return $?
+    fi
+    return 0
+  fi
+  return 1
+}
+
+is_default_local_app_url() {
+  local u="$1"
+  [[ -z "$u" || "$u" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]
+}
+
 echo ""
 echo "=========================================="
 echo "  pIES 综合能源系统规划平台 · 一键安装"
@@ -530,49 +654,280 @@ info "1/5 检查 Docker 环境..."
 if ! command -v docker >/dev/null 2>&1; then
   fail "未检测到 docker 命令。请先安装 Docker（https://docs.docker.com/engine/install/）后重试。"
 fi
-
 if ! docker info >/dev/null 2>&1; then
   fail "Docker 服务未运行，或当前用户无权访问 Docker。
   请尝试：
     1) 启动服务：sudo systemctl start docker
     2) 若提示权限不足：将当前用户加入 docker 组（sudo usermod -aG docker \$USER 后重新登录），或使用 sudo 运行本脚本。"
 fi
-
 if ! docker compose version >/dev/null 2>&1; then
   fail "未检测到 Docker Compose v2 插件（docker compose）。请升级 Docker 或安装 docker-compose-plugin 后重试。"
 fi
 ok "Docker 与 Docker Compose 环境正常。"
 
-# 2. 确定或获取项目目录
-info "2/5 准备 pIES 项目文件..."
-if [[ -z "$INSTALL_DIR" ]]; then
-  SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
-  if [[ -n "$SCRIPT_SOURCE" && -f "$SCRIPT_SOURCE" ]]; then
-    SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
-    REPO_CANDIDATE="$(cd "$SCRIPT_DIR/.." && pwd)"
-    if is_pies_repo "$REPO_CANDIDATE"; then
-      INSTALL_DIR="$REPO_CANDIDATE"
-    fi
+# 判断运行模式：显式 --source 或当前位于源码仓库目录内且未要求仅装部署目录时走源码模式；默认走预构建镜像模式
+LOCAL_SOURCE_REPO=""
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
+if [[ -n "$SCRIPT_SOURCE" && -f "$SCRIPT_SOURCE" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
+  REPO_CANDIDATE="$(cd "$SCRIPT_DIR/.." && pwd)"
+  if is_pies_source_repo "$REPO_CANDIDATE"; then
+    LOCAL_SOURCE_REPO="$REPO_CANDIDATE"
   fi
 fi
 
 if [[ -z "$INSTALL_DIR" ]]; then
-  if is_pies_repo "$(pwd)"; then
+  if [[ "$SOURCE_MODE" -eq 1 && -n "$LOCAL_SOURCE_REPO" ]]; then
+    INSTALL_DIR="$LOCAL_SOURCE_REPO"
+  elif is_pies_release_dir "$(pwd)"; then
+    INSTALL_DIR="$(pwd)"
+  elif [[ "$SOURCE_MODE" -eq 0 && -n "$LOCAL_SOURCE_REPO" && -z "${PIES_INSTALL_DIR:-}" && "${PIES_INSTALL_MODE:-}" != "image" ]]; then
+    # 在源码仓库本地直接运行 scripts/install.sh 时自动保持源码模式
+    SOURCE_MODE=1
+    INSTALL_DIR="$LOCAL_SOURCE_REPO"
+  elif [[ "${PIES_INSTALL_MODE:-}" != "image" ]] && is_pies_source_repo "$(pwd)"; then
+    SOURCE_MODE=1
     INSTALL_DIR="$(pwd)"
   else
     INSTALL_DIR="$(pwd)/pIES"
   fi
+elif is_pies_source_repo "$INSTALL_DIR"; then
+  SOURCE_MODE=1
 fi
 
+if [[ "$SOURCE_MODE" -eq 0 ]]; then
+  # ==================== 预构建 Docker 镜像模式（默认推荐，零源码/零编译） ====================
+  info "2/5 准备 pIES 部署目录与编排文件（预构建镜像模式）..."
+  if [[ -e "$INSTALL_DIR" ]] && ! is_pies_release_dir "$INSTALL_DIR" && [[ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]]; then
+    fail "目标目录 $INSTALL_DIR 已存在且非空，且不是 pIES 部署目录。请通过 --dir 指定其他目录。"
+  fi
+  mkdir -p "$INSTALL_DIR/scripts" "$INSTALL_DIR/backups" "$INSTALL_DIR/data/stages"
+  cd "$INSTALL_DIR"
+  ABS_INSTALL_DIR="$(pwd)"
+
+  ENV_FILE="$ABS_INSTALL_DIR/.env"
+  PULL_TAG="${REF:-latest}"
+  if [[ "$REF_EXPLICIT" -eq 0 ]]; then
+    EXISTING_VERSION="$(get_env_value "$ENV_FILE" "PIES_VERSION")"
+    if [[ -n "$EXISTING_VERSION" ]]; then
+      PULL_TAG="$EXISTING_VERSION"
+    fi
+  fi
+  RAW_REF="master"
+  if [[ "$REF_EXPLICIT" -eq 1 && "$REF_KIND" == "tag" ]]; then
+    RAW_REF="$REF"
+  fi
+
+  if [[ -n "$LOCAL_SOURCE_REPO" && -f "$LOCAL_SOURCE_REPO/deploy/docker-compose.release.yml" ]]; then
+    cp "$LOCAL_SOURCE_REPO/deploy/docker-compose.release.yml" "$ABS_INSTALL_DIR/docker-compose.yml"
+    cp "$LOCAL_SOURCE_REPO/scripts/pies-ops.sh" "$ABS_INSTALL_DIR/scripts/pies-ops.sh"
+  else
+    download_from_mirrors "deploy/docker-compose.release.yml" "$ABS_INSTALL_DIR/docker-compose.yml" "$RAW_REF" \
+      || download_from_mirrors "deploy/docker-compose.release.yml" "$ABS_INSTALL_DIR/docker-compose.yml" "master" \
+      || fail "下载 docker-compose.release.yml 失败，请检查网络连接。"
+    download_from_mirrors "scripts/pies-ops.sh" "$ABS_INSTALL_DIR/scripts/pies-ops.sh" "$RAW_REF" \
+      || download_from_mirrors "scripts/pies-ops.sh" "$ABS_INSTALL_DIR/scripts/pies-ops.sh" "master" \
+      || fail "下载 scripts/pies-ops.sh 失败，请检查网络连接。"
+  fi
+  chmod +x "$ABS_INSTALL_DIR/scripts/pies-ops.sh"
+  ok "部署编排与运维脚本已就绪：$ABS_INSTALL_DIR"
+
+  EXISTING_PORT="$(get_env_value "$ENV_FILE" "PIES_PORT")"
+  if [[ -n "$CLI_PORT" ]]; then
+    PORT="$CLI_PORT"
+  elif [[ -n "$ENV_PORT_RAW" ]]; then
+    PORT="$ENV_PORT_RAW"
+  elif [[ -n "$EXISTING_PORT" ]]; then
+    validate_port "$EXISTING_PORT"
+    PORT="$EXISTING_PORT"
+  else
+    PORT="8080"
+  fi
+
+  RESOLVED_IMAGE_PREFIX="${PIES_IMAGE_PREFIX:-$GHCR_IMAGE_PREFIX}"
+  RESOLVED_IMAGE_PREFIX="${RESOLVED_IMAGE_PREFIX%/}"
+  if [[ -n "${PIES_INFRA_PREFIX:-}" ]]; then
+    RESOLVED_INFRA_PREFIX="$(normalize_registry_prefix "${PIES_INFRA_PREFIX}")"
+  elif [[ "$MIRROR" == "cn" && -z "${PIES_IMAGE_PREFIX:-}" ]]; then
+    RESOLVED_IMAGE_PREFIX="$TCR_IMAGE_PREFIX"
+    RESOLVED_INFRA_PREFIX="${TCR_IMAGE_PREFIX}/"
+  else
+    RESOLVED_INFRA_PREFIX=""
+  fi
+
+  PIP_INDEX_URL="${PIES_PIP_INDEX_URL:-$(get_env_value "$ENV_FILE" "PIES_PIP_INDEX_URL")}"
+  if [[ -z "$PIP_INDEX_URL" && "$MIRROR" == "cn" ]]; then
+    PIP_INDEX_URL="$CN_PIP_INDEX_URL"
+  fi
+
+  HOST_STAGE_ROOT="${ABS_INSTALL_DIR}/data/stages"
+  EXISTING_APP_URL="$(get_env_value "$ENV_FILE" "PIES_APP_URL")"
+  if [[ -n "${PIES_APP_URL:-}" ]]; then
+    APP_URL="$PIES_APP_URL"
+  elif is_default_local_app_url "$EXISTING_APP_URL"; then
+    APP_URL="http://localhost:${PORT}"
+  else
+    APP_URL="$EXISTING_APP_URL"
+  fi
+
+  info "3/5 检查并生成本地配置文件 (.env)..."
+  if [[ ! -f "$ENV_FILE" ]]; then
+    SECRET_KEY="${PIES_SECRET_KEY:-$(random_hex 32)}"
+    DB_PASSWORD="${PIES_DB_PASSWORD:-$(random_hex 16)}"
+    (
+      umask 077
+      cat > "$ENV_FILE" <<EOF
+# 由 pIES 一键安装脚本自动生成（预构建镜像模式，请妥善保管，勿公开提交）
+PIES_PORT=${PORT}
+PIES_APP_URL=${APP_URL}
+PIES_DB_NAME=${PIES_DB_NAME:-pies}
+PIES_DB_USER=${PIES_DB_USER:-pies}
+PIES_DB_PASSWORD=${DB_PASSWORD}
+PIES_SECRET_KEY=${SECRET_KEY}
+PIES_DEFAULT_ADMIN_PASSWORD=${PIES_DEFAULT_ADMIN_PASSWORD:-pies-admin-initial}
+PIES_MIRROR=${MIRROR}
+PIES_IMAGE_PREFIX=${RESOLVED_IMAGE_PREFIX}
+PIES_INFRA_PREFIX=${RESOLVED_INFRA_PREFIX}
+PIES_VERSION=${PULL_TAG}
+PIES_HOST_DEPLOY_DIR=${ABS_INSTALL_DIR}
+PIES_JOB_RUNNER_HOST_STAGE_ROOT=${HOST_STAGE_ROOT}
+PIES_AUTO_UPGRADE_ENABLED=${PIES_AUTO_UPGRADE_ENABLED:-true}
+PIES_PIP_INDEX_URL=${PIP_INDEX_URL}
+EOF
+      chmod 600 "$ENV_FILE" 2>/dev/null || true
+    )
+    ok "已写入本地配置文件 .env（权限 0600，访问端口：${PORT}）。"
+  else
+    upsert_env_value "$ENV_FILE" "PIES_PORT" "$PORT"
+    if is_default_local_app_url "$EXISTING_APP_URL" || [[ -n "${PIES_APP_URL:-}" ]]; then
+      upsert_env_value "$ENV_FILE" "PIES_APP_URL" "$APP_URL"
+    fi
+    upsert_env_value "$ENV_FILE" "PIES_HOST_DEPLOY_DIR" "$ABS_INSTALL_DIR"
+    upsert_env_value "$ENV_FILE" "PIES_JOB_RUNNER_HOST_STAGE_ROOT" "$HOST_STAGE_ROOT"
+    upsert_env_value "$ENV_FILE" "PIES_MIRROR" "$MIRROR"
+    upsert_env_value "$ENV_FILE" "PIES_IMAGE_PREFIX" "$RESOLVED_IMAGE_PREFIX"
+    upsert_env_value "$ENV_FILE" "PIES_INFRA_PREFIX" "$RESOLVED_INFRA_PREFIX"
+    upsert_env_value "$ENV_FILE" "PIES_VERSION" "$PULL_TAG"
+    [[ -n "$PIP_INDEX_URL" ]] && upsert_env_value "$ENV_FILE" "PIES_PIP_INDEX_URL" "$PIP_INDEX_URL"
+    if [[ -z "$(get_env_value "$ENV_FILE" "PIES_SECRET_KEY")" ]]; then
+      upsert_env_value "$ENV_FILE" "PIES_SECRET_KEY" "${PIES_SECRET_KEY:-$(random_hex 32)}"
+    fi
+    if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_PASSWORD")" ]]; then
+      upsert_env_value "$ENV_FILE" "PIES_DB_PASSWORD" "${PIES_DB_PASSWORD:-$(random_hex 16)}"
+    fi
+    if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DEFAULT_ADMIN_PASSWORD")" ]]; then
+      upsert_env_value "$ENV_FILE" "PIES_DEFAULT_ADMIN_PASSWORD" "${PIES_DEFAULT_ADMIN_PASSWORD:-pies-admin-initial}"
+    fi
+    ok "已同步现有 .env 配置与当前路径（权限 0600，访问端口：${PORT}）。"
+  fi
+
+  export PIES_PORT="$PORT"
+  export PIES_APP_URL="$APP_URL"
+  export PIES_MIRROR="$MIRROR"
+  export PIES_VERSION="$PULL_TAG"
+  export PIES_HOST_DEPLOY_DIR="$ABS_INSTALL_DIR"
+  export PIES_JOB_RUNNER_HOST_STAGE_ROOT="$HOST_STAGE_ROOT"
+  export PIES_PIP_INDEX_URL="$PIP_INDEX_URL"
+
+  pull_with_registry_fallback "$PULL_TAG" \
+    || fail "所有内置 Docker 镜像仓库均拉取失败，请检查网络或通过 PIES_IMAGE_PREFIX 指定镜像前缀后重试。"
+  upsert_env_value "$ENV_FILE" "PIES_IMAGE_PREFIX" "$RESOLVED_IMAGE_PREFIX"
+  upsert_env_value "$ENV_FILE" "PIES_INFRA_PREFIX" "$RESOLVED_INFRA_PREFIX"
+  export PIES_IMAGE_PREFIX="$RESOLVED_IMAGE_PREFIX"
+  export PIES_INFRA_PREFIX="$RESOLVED_INFRA_PREFIX"
+
+  PG_IMG="${RESOLVED_INFRA_PREFIX}postgres:16-alpine"
+  HAS_EXISTING_DB=0
+  if detect_existing_pg_db "$ABS_INSTALL_DIR/data/postgres" "$PG_IMG"; then
+    HAS_EXISTING_DB=1
+  fi
+
+  # 若拉取的是 latest，则按后端镜像内嵌的 fun.maopao.pies.release-tag 自动锁定具体版本号（零额外下载）
+  INSTALLED_VERSION_LABEL="$PULL_TAG"
+  if [[ "$PULL_TAG" == "latest" ]]; then
+    PINNED_TAG="$(docker inspect "${RESOLVED_IMAGE_PREFIX}/pies-backend:latest" \
+      --format '{{index .Config.Labels "fun.maopao.pies.release-tag"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$PINNED_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+      for svc_img in pies-backend pies-web pies-job-runner pies-plugin-base; do
+        docker tag "${RESOLVED_IMAGE_PREFIX}/${svc_img}:latest" "${RESOLVED_IMAGE_PREFIX}/${svc_img}:${PINNED_TAG}" 2>/dev/null || true
+      done
+      upsert_env_value "$ENV_FILE" "PIES_VERSION" "$PINNED_TAG"
+      export PIES_VERSION="$PINNED_TAG"
+      INSTALLED_VERSION_LABEL="${PINNED_TAG}（预构建镜像，已自动锁定）"
+      ok "已按镜像元数据自动锁定版本：${PINNED_TAG}"
+    fi
+  else
+    INSTALLED_VERSION_LABEL="${PULL_TAG}（预构建镜像）"
+  fi
+
+  info "正在启动 pIES 容器栈..."
+  docker compose up -d --remove-orphans
+
+  ENV_ADMIN_PW="$(get_env_value "$ENV_FILE" "PIES_DEFAULT_ADMIN_PASSWORD")"
+  INIT_ADMIN_PW="${PIES_DEFAULT_ADMIN_PASSWORD:-${ENV_ADMIN_PW:-pies-admin-initial}}"
+
+  if [[ "$WAIT_READY" -eq 1 ]]; then
+    info "5/5 等待数据库初始化与官方计算插件就绪..."
+    DEADLINE=$(( $(date +%s) + 360 ))
+    ELAPSED=0
+    READY=0
+    while (( $(date +%s) < DEADLINE )); do
+      if http_readyz; then
+        READY=1
+        break
+      fi
+      sleep 3
+      ELAPSED=$(( ELAPSED + 3 ))
+      if (( ELAPSED % 15 == 0 )); then
+        info "仍在初始化中（已等待 ${ELAPSED}s）..."
+      fi
+    done
+    if [[ "$READY" -ne 1 ]]; then
+      warn "等待 6 分钟后尚未检测到 /api/readyz 就绪，请查看日志：cd \"$ABS_INSTALL_DIR\" && docker compose logs --tail=80 backend job_runner"
+      exit 1
+    fi
+    ok "所有核心服务与官方计算套件均已就绪！"
+  else
+    ok "容器已提交启动（已跳过就绪等待）。"
+  fi
+
+  echo ""
+  echo "=========================================="
+  echo "  pIES 安装并启动成功！"
+  echo "=========================================="
+  echo "  Web 控制台：   http://localhost:${PORT}"
+  echo "  内置帮助中心： http://localhost:${PORT}/help/"
+  if [[ "$HAS_EXISTING_DB" -eq 0 ]]; then
+    echo "  管理员账号：   admin"
+    echo "  初始密码：     ${INIT_ADMIN_PW}（首次登录会要求设置新密码）"
+  else
+    echo "  账号登录：     沿用已有账号与密码"
+  fi
+  echo "  安装版本：     ${INSTALLED_VERSION_LABEL}"
+  echo "  镜像源：       ${RESOLVED_IMAGE_PREFIX}"
+  echo "  安装目录：     ${ABS_INSTALL_DIR}"
+  echo ""
+  echo "  常用命令（在安装目录下执行）："
+  echo "    停止服务：   docker compose down"
+  echo "    再次启动：   docker compose up -d"
+  echo "    查看状态：   docker compose ps"
+  echo "    查看日志：   docker compose logs -f backend"
+  echo "    升级/备份：  bash scripts/pies-ops.sh --help"
+  echo "=========================================="
+  echo ""
+  exit 0
+fi
+
+# ==================== 开发者源码构建模式 ====================
+info "2/5 准备 pIES 源码目录..."
 INSTALLED_VERSION_LABEL="本地已有目录"
-if is_pies_repo "$INSTALL_DIR"; then
-  ok "已定位本地 pIES 目录：$INSTALL_DIR"
+if is_pies_source_repo "$INSTALL_DIR"; then
+  ok "已定位本地 pIES 源码目录：$INSTALL_DIR"
 else
   if [[ -e "$INSTALL_DIR" ]] && [[ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]]; then
     fail "目标目录 $INSTALL_DIR 已存在且非空，且不是 pIES 项目目录。请通过 --dir 指定其他目录。"
   fi
 
-  # 确定本次要拉取的版本引用（显式 --tag/--branch > --channel/PIES_CHANNEL > 交互选择 > 非交互默认稳定版）
   if [[ "$REF_EXPLICIT" -eq 1 ]]; then
     if [[ "$REF_KIND" == "tag" ]]; then
       INSTALLED_VERSION_LABEL="${REF}（指定标签）"
@@ -622,21 +977,17 @@ else
     DEFAULT_ARCHIVE_BASE="$GITHUB_ARCHIVE_BASE"
     FALLBACK_ARCHIVE_BASE="$GITEE_ARCHIVE_BASE"
   fi
-  ARCHIVE_BASE="${ENV_ARCHIVE_BASE:-$DEFAULT_ARCHIVE_BASE}"
+  ARCHIVE_BASE="${CLI_ARCHIVE_BASE:-${ENV_ARCHIVE_BASE:-$DEFAULT_ARCHIVE_BASE}}"
 
   mkdir -p "$(dirname "$INSTALL_DIR")"
   if command -v git >/dev/null 2>&1; then
-    if [[ "$MIRROR" == "cn" ]]; then
-      info "正在从国内镜像下载 pIES（引用：$REF，源：$REPO_URL）到 $INSTALL_DIR ..."
-    else
-      info "正在下载 pIES（引用：$REF，源：$REPO_URL）到 $INSTALL_DIR ..."
-    fi
+    info "正在下载 pIES 源码（引用：$REF，源：$REPO_URL）到 $INSTALL_DIR ..."
     if ! clone_pies_repo "$REPO_URL" "$REF" "$INSTALL_DIR"; then
       if [[ "$USER_SET_REPO" -eq 0 && -n "$FALLBACK_REPO_URL" && "$FALLBACK_REPO_URL" != "$REPO_URL" ]]; then
         warn "主源码源（$REPO_URL）拉取失败，正在自动切换备用源（$FALLBACK_REPO_URL）重试..."
         if ! clone_pies_repo "$FALLBACK_REPO_URL" "$REF" "$INSTALL_DIR"; then
           rm -rf "$INSTALL_DIR"
-          fail "主源码源（$REPO_URL）与备用源（$FALLBACK_REPO_URL）均克隆失败，请检查网络连接或手动指定 --repo 后重试。"
+          fail "主源码源与备用源均克隆失败，请检查网络连接或手动指定 --repo 后重试。"
         fi
         ok "已通过备用源码源完成下载：$FALLBACK_REPO_URL"
       else
@@ -711,53 +1062,24 @@ MIRROR_FALLBACK_APPLIED=0
 if [[ "$USER_SET_DOCKER_REGISTRY" -eq 0 ]]; then
   RESOLVED_DOCKER_REGISTRY="$DOCKER_REGISTRY"
   if ! resolve_working_docker_registry "$DOCKER_REGISTRY"; then
-    fail "所有内置 Docker 镜像源（官方源与国内镜像）均拉取失败。请检查网络或代理设置，也可通过环境变量 PIES_DOCKER_REGISTRY=\"你的镜像源/\" 指定可用镜像站后重试。"
+    fail "所有内置 Docker 镜像源均拉取失败。请检查网络或通过 PIES_DOCKER_REGISTRY=\"你的镜像源/\" 指定可用镜像站后重试。"
   fi
   DOCKER_REGISTRY="$RESOLVED_DOCKER_REGISTRY"
   if [[ "$DOCKER_REGISTRY_FALLBACK" -eq 1 ]]; then
     MIRROR_FALLBACK_APPLIED=1
     if [[ -n "$DOCKER_REGISTRY" && "$MIRROR" != "cn" ]]; then
-      warn "直连 Docker Hub 失败，已自动切换国内加速源（如仍需强制国际源，请检查代理或显式设置 PIES_DOCKER_REGISTRY=\"\"）。"
-      if [[ -z "${PIES_PIP_INDEX_URL+x}" && -z "$PIP_INDEX_URL" ]]; then
-        PIP_INDEX_URL="$CN_PIP_INDEX_URL"
-      fi
-      if [[ -z "${PIES_NPM_REGISTRY+x}" && -z "$NPM_REGISTRY" ]]; then
-        NPM_REGISTRY="$CN_NPM_REGISTRY"
-      fi
-      if [[ -z "${PIES_DEBIAN_MIRROR+x}" && -z "$DEBIAN_MIRROR" ]]; then
-        DEBIAN_MIRROR="$CN_DEBIAN_MIRROR"
-      fi
+      warn "直连 Docker Hub 失败，已自动切换国内加速源。"
+      [[ -z "${PIES_PIP_INDEX_URL+x}" && -z "$PIP_INDEX_URL" ]] && PIP_INDEX_URL="$CN_PIP_INDEX_URL"
+      [[ -z "${PIES_NPM_REGISTRY+x}" && -z "$NPM_REGISTRY" ]] && NPM_REGISTRY="$CN_NPM_REGISTRY"
+      [[ -z "${PIES_DEBIAN_MIRROR+x}" && -z "$DEBIAN_MIRROR" ]] && DEBIAN_MIRROR="$CN_DEBIAN_MIRROR"
     fi
   fi
 fi
 
 POSTGRES_IMAGE="${DOCKER_REGISTRY}postgres:16-alpine"
-
-detect_existing_pg_db() {
-  local pg_dir="$1"
-  [[ -d "$pg_dir" ]] || return 1
-  if [[ -f "$pg_dir/PG_VERSION" ]]; then
-    return 0
-  fi
-  if [[ ! -r "$pg_dir" || ! -x "$pg_dir" ]]; then
-    if docker image inspect "$POSTGRES_IMAGE" >/dev/null 2>&1; then
-      docker run --rm --network none -v "${pg_dir}:/pgdata:ro" "$POSTGRES_IMAGE" test -f /pgdata/PG_VERSION >/dev/null 2>&1
-      return $?
-    fi
-    return 0
-  fi
-  return 1
-}
-
-is_default_local_app_url() {
-  local u="$1"
-  [[ -z "$u" || "$u" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]
-}
-
-# 3. 解析端口与生成/补全 .env 本地部署配置
 info "3/5 检查并生成本地配置文件 (.env)..."
 HAS_EXISTING_DB=0
-if detect_existing_pg_db "$ABS_INSTALL_DIR/data/postgres"; then
+if detect_existing_pg_db "$ABS_INSTALL_DIR/data/postgres" "$POSTGRES_IMAGE"; then
   HAS_EXISTING_DB=1
 fi
 
@@ -786,12 +1108,7 @@ fi
 if [[ ! -f "$ENV_FILE" ]]; then
   SECRET_KEY="${PIES_SECRET_KEY:-$(random_hex 32)}"
   if [[ "$HAS_EXISTING_DB" -eq 1 ]]; then
-    if [[ -n "${PIES_DB_PASSWORD:-}" ]]; then
-      DB_PASSWORD="$PIES_DB_PASSWORD"
-    else
-      DB_PASSWORD="pies_dev_password"
-      warn "检测到已有 PostgreSQL 数据目录但缺少 .env，已保留原默认数据库密码以避免认证失败；若此前自定义过数据库密码，请先在 .env 中设置 PIES_DB_PASSWORD。"
-    fi
+    DB_PASSWORD="${PIES_DB_PASSWORD:-pies_dev_password}"
   else
     DB_PASSWORD="${PIES_DB_PASSWORD:-$(random_hex 16)}"
   fi
@@ -820,30 +1137,17 @@ else
   if is_default_local_app_url "$EXISTING_APP_URL" || [[ -n "${PIES_APP_URL:-}" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_APP_URL" "$APP_URL"
   fi
-  # 每次运行都同步当前安装目录对应的阶段路径，保证迁移目录后重跑仍生效
   upsert_env_value "$ENV_FILE" "PIES_JOB_RUNNER_HOST_STAGE_ROOT" "$HOST_STAGE_ROOT"
-
-  if [[ -z "$(get_env_value "$ENV_FILE" "PIES_SECRET_KEY")" ]]; then
-    upsert_env_value "$ENV_FILE" "PIES_SECRET_KEY" "${PIES_SECRET_KEY:-$(random_hex 32)}"
-  fi
+  [[ -z "$(get_env_value "$ENV_FILE" "PIES_SECRET_KEY")" ]] && upsert_env_value "$ENV_FILE" "PIES_SECRET_KEY" "${PIES_SECRET_KEY:-$(random_hex 32)}"
   if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_PASSWORD")" ]]; then
     if [[ "$HAS_EXISTING_DB" -eq 1 ]]; then
-      if [[ -n "${PIES_DB_PASSWORD:-}" ]]; then
-        upsert_env_value "$ENV_FILE" "PIES_DB_PASSWORD" "$PIES_DB_PASSWORD"
-      else
-        upsert_env_value "$ENV_FILE" "PIES_DB_PASSWORD" "pies_dev_password"
-        warn "检测到已有数据库目录且 .env 缺少 PIES_DB_PASSWORD，已补全为原默认密码；若此前自定义过数据库密码，请手动核对 .env。"
-      fi
+      upsert_env_value "$ENV_FILE" "PIES_DB_PASSWORD" "${PIES_DB_PASSWORD:-pies_dev_password}"
     else
       upsert_env_value "$ENV_FILE" "PIES_DB_PASSWORD" "${PIES_DB_PASSWORD:-$(random_hex 16)}"
     fi
   fi
-  if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_NAME")" ]]; then
-    upsert_env_value "$ENV_FILE" "PIES_DB_NAME" "${PIES_DB_NAME:-pies}"
-  fi
-  if [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_USER")" ]]; then
-    upsert_env_value "$ENV_FILE" "PIES_DB_USER" "${PIES_DB_USER:-pies}"
-  fi
+  [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_NAME")" ]] && upsert_env_value "$ENV_FILE" "PIES_DB_NAME" "${PIES_DB_NAME:-pies}"
+  [[ -z "$(get_env_value "$ENV_FILE" "PIES_DB_USER")" ]] && upsert_env_value "$ENV_FILE" "PIES_DB_USER" "${PIES_DB_USER:-pies}"
   if [[ "$MIRROR_EXPLICIT" -eq 1 || "$MIRROR_FALLBACK_APPLIED" -eq 1 || -n "${PIES_DOCKER_REGISTRY+x}" ]]; then
     upsert_env_value "$ENV_FILE" "PIES_DOCKER_REGISTRY" "$DOCKER_REGISTRY"
   fi
@@ -859,7 +1163,6 @@ else
   ok "已同步现有 .env 配置与当前路径（权限 0600，访问端口：${PORT}）。"
 fi
 
-# 统一导出最终生效的端口、路径与构建镜像源，避免外部残留环境变量覆盖 .env
 export PIES_PORT="$PORT"
 export PIES_APP_URL="$APP_URL"
 export PIES_JOB_RUNNER_HOST_STAGE_ROOT="$HOST_STAGE_ROOT"
@@ -868,18 +1171,12 @@ export PIES_PIP_INDEX_URL="$PIP_INDEX_URL"
 export PIES_NPM_REGISTRY="$NPM_REGISTRY"
 export PIES_DEBIAN_MIRROR="$DEBIAN_MIRROR"
 
-if [[ -n "$DOCKER_REGISTRY" || -n "$PIP_INDEX_URL" || -n "$NPM_REGISTRY" || -n "$DEBIAN_MIRROR" ]]; then
-  info "已启用构建镜像加速（Docker: ${DOCKER_REGISTRY:-默认} | PyPI: ${PIP_INDEX_URL:-默认} | npm: ${NPM_REGISTRY:-默认} | Debian: ${DEBIAN_MIRROR:-默认}）"
-fi
-
 ENV_ADMIN_PW="$(get_env_value "$ENV_FILE" "PIES_DEFAULT_ADMIN_PASSWORD")"
 INIT_ADMIN_PW="${PIES_DEFAULT_ADMIN_PASSWORD:-${ENV_ADMIN_PW:-pies-admin-initial}}"
 
-# 4. 构建并启动 Docker 容器栈
 info "4/5 正在构建并启动 pIES 服务（首次启动需要联网构建基础环境与官方计算插件，约 2~5 分钟）..."
 docker compose up -d --build --remove-orphans
 
-# 5. 等待服务就绪
 if [[ "$WAIT_READY" -eq 1 ]]; then
   info "5/5 等待数据库初始化与官方计算插件就绪..."
   DEADLINE=$(( $(date +%s) + 360 ))
@@ -896,10 +1193,8 @@ if [[ "$WAIT_READY" -eq 1 ]]; then
       info "仍在初始化中（已等待 ${ELAPSED}s，首次冷启动会自动构建官方求解与评价插件）..."
     fi
   done
-
   if [[ "$READY" -ne 1 ]]; then
-    warn "等待 6 分钟后尚未检测到 /api/readyz 就绪，容器可能仍在冷启动或遇到网络问题。"
-    warn "请执行查看日志：cd \"$ABS_INSTALL_DIR\" && docker compose logs --tail=80 backend job_runner"
+    warn "等待 6 分钟后尚未检测到 /api/readyz 就绪，请查看日志：cd \"$ABS_INSTALL_DIR\" && docker compose logs --tail=80 backend job_runner"
     exit 1
   fi
   ok "所有核心服务与官方计算套件均已就绪！"

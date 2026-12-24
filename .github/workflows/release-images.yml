@@ -172,6 +172,7 @@ jobs:
             PIES_RELEASE_TAG=${{ needs.prepare.outputs.release_tag }}
             PIES_BUILD_CREATED=${{ needs.prepare.outputs.created }}
             PIES_COMPOSE_SCHEMA=1
+            PIES_MIN_UPGRADE_FROM=2.0.0
           outputs: type=image,name=${{ needs.prepare.outputs.ghcr_prefix }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Record digest artifact
@@ -298,8 +299,8 @@ jobs:
           PY
 
           actual_labels="$(docker inspect "${PIES_IMAGE_PREFIX}/pies-backend:${PIES_VERSION}" \
-            --format '{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "fun.maopao.pies.release-tag"}}|{{index .Config.Labels "fun.maopao.pies.compose-schema"}}')"
-          expected_labels="${PIES_EXPECTED_VERSION}|${PIES_RELEASE_TAG}|1"
+            --format '{{index .Config.Labels "org.opencontainers.image.version"}}|{{index .Config.Labels "fun.maopao.pies.release-tag"}}|{{index .Config.Labels "fun.maopao.pies.compose-schema"}}|{{index .Config.Labels "fun.maopao.pies.min-upgrade-from"}}')"
+          expected_labels="${PIES_EXPECTED_VERSION}|${PIES_RELEASE_TAG}|1|2.0.0"
           echo "backend labels: $actual_labels"
           [ "$actual_labels" = "$expected_labels" ] || { echo "::error::Expected labels '$expected_labels', got '$actual_labels'"; exit 1; }
 

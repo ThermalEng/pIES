@@ -29,7 +29,8 @@ param(
     [string]$ArchiveBase = "",
     [switch]$NoWait,
     [switch]$NoBrowser,
-    [string]$Channel = ""
+    [string]$Channel = "",
+    [switch]$Source
 )
 
 $__piesIsFileInvocation = -not [string]::IsNullOrWhiteSpace($MyInvocation.MyCommand.Path)
@@ -49,6 +50,7 @@ function Invoke-PiesInstall {
         [string]$ArchiveBaseArg,
         [bool]$NoWaitFlag,
         [bool]$NoBrowserFlag,
+        [bool]$SourceFlag,
         [string]$ScriptRootPath,
         [bool]$IsFileInvocation
     )
@@ -289,6 +291,78 @@ function Invoke-PiesInstall {
         return $tag
     }
 
+    function Test-PiesSourceRepo([string]$DirPath) {
+        if ([string]::IsNullOrWhiteSpace($DirPath)) { return $false }
+        return (
+            (Test-Path -LiteralPath (Join-Path $DirPath "docker-compose.yml") -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $DirPath "backend\Dockerfile") -PathType Leaf)
+        )
+    }
+
+    function Test-PiesReleaseDir([string]$DirPath) {
+        if ([string]::IsNullOrWhiteSpace($DirPath)) { return $false }
+        $composeFile = Join-Path $DirPath "docker-compose.yml"
+        if (-not (Test-Path -LiteralPath $composeFile -PathType Leaf)) { return $false }
+        if (Test-Path -LiteralPath (Join-Path $DirPath "backend\Dockerfile") -PathType Leaf) { return $false }
+        return (Select-String -LiteralPath $composeFile -Pattern 'pies-backend' -Quiet)
+    }
+
+    function Download-FromMirrors([string]$RelPath, [string]$DestPath, [string]$GitRef, [string]$MirrorMode) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $giteeUrl = "https://gitee.com/ThermalEng/pIES/raw/$GitRef/$RelPath"
+        $githubUrl = "https://raw.githubusercontent.com/ThermalEng/pIES/$GitRef/$RelPath"
+        $officialUrl = "https://pies.maopao.fun/$RelPath"
+        $urls = if ($MirrorMode -eq "cn") { @($giteeUrl, $githubUrl, $officialUrl) } else { @($githubUrl, $giteeUrl, $officialUrl) }
+        foreach ($u in $urls) {
+            try {
+                Invoke-WebRequest -Uri $u -OutFile $DestPath -UseBasicParsing -TimeoutSec 25
+                if ((Test-Path -LiteralPath $DestPath -PathType Leaf) -and ((Get-Item -LiteralPath $DestPath).Length -gt 0)) {
+                    return $true
+                }
+            } catch {}
+        }
+        return $false
+    }
+
+    function Get-ImageLabel([string]$ImageRef, [string]$LabelKey) {
+        $raw = (& docker inspect $ImageRef --format '{{json .Config.Labels}}' 2>$null)
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($raw -join ""))) {
+            return ""
+        }
+        try {
+            $obj = (($raw -join "`n").Trim() | ConvertFrom-Json)
+            if ($null -ne $obj -and $null -ne $obj.$LabelKey) {
+                return ([string]$obj.$LabelKey).Trim()
+            }
+        } catch {}
+        return ""
+    }
+
+    function Get-ImagePrefixCandidates([string]$MirrorMode) {
+        $tcrPrefix = "ccr.ccs.tencentyun.com/pies"
+        $acrPrefix = "crpi-ty6fp8mdtqs2ifv2.cn-hangzhou.personal.cr.aliyuncs.com/pies"
+        $ghcrPrefix = "ghcr.io/thermaleng"
+        $dockerHubPrefix = "docker.io/wcysylmc666"
+
+        if (-not [string]::IsNullOrWhiteSpace($env:PIES_IMAGE_PREFIX)) {
+            return @($env:PIES_IMAGE_PREFIX.Trim().TrimEnd("/"))
+        }
+        if ($MirrorMode -eq "cn") {
+            return @($tcrPrefix, $acrPrefix, $ghcrPrefix)
+        }
+        return @($ghcrPrefix, $dockerHubPrefix)
+    }
+
+    function Get-InfraPrefixForCandidate([string]$Cand, [string]$CustomInfra) {
+        if (-not [string]::IsNullOrWhiteSpace($CustomInfra)) {
+            return $CustomInfra
+        }
+        if ($Cand -eq "ccr.ccs.tencentyun.com/pies" -or $Cand -eq "crpi-ty6fp8mdtqs2ifv2.cn-hangzhou.personal.cr.aliyuncs.com/pies") {
+            return "$Cand/"
+        }
+        return ""
+    }
+
     function Normalize-RegistryPrefix([string]$Reg) {
         if ([string]::IsNullOrWhiteSpace($Reg)) { return "" }
         $trimmed = $Reg.Trim()
@@ -366,7 +440,7 @@ function Invoke-PiesInstall {
         }
     }
 
-    function Resolve-DockerHostStageRoot([string]$WindowsDataDir, [string]$PostgresImage) {
+    function Resolve-DockerHostPath([string]$WindowsDir, [string]$PostgresImage) {
         # 通过真实 Docker 探测容器按 Destination=="/data" 且 Type=="bind" 精确获取
         # Docker Desktop 引擎侧宿主机挂载路径；退出时使用 docker rm -fv 清理匿名卷。
         $probeName = "pies-path-probe-" + (New-RandomHex 4)
@@ -380,9 +454,9 @@ function Invoke-PiesInstall {
                     Stop-WithError "拉取 $PostgresImage 失败，请检查网络连接或 Docker 镜像源配置后重试。"
                 }
             }
-            $null = & docker create --name $probeName -v "${WindowsDataDir}:/data" $PostgresImage 2>$null
+            $null = & docker create --name $probeName -v "${WindowsDir}:/data" $PostgresImage 2>$null
             if ($LASTEXITCODE -ne 0) {
-                Stop-WithError "无法创建 Docker 挂载探测容器，请确认 Docker Desktop 已启用对目录 $WindowsDataDir 的文件共享权限。"
+                Stop-WithError "无法创建 Docker 挂载探测容器，请确认 Docker Desktop 已启用对目录 $WindowsDir 的文件共享权限。"
             }
             $mountsJson = (& docker inspect -f '{{json .Mounts}}' $probeName 2>$null)
             if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($mountsJson)) {
@@ -398,8 +472,13 @@ function Invoke-PiesInstall {
         }
 
         if ([string]::IsNullOrWhiteSpace($resolvedData) -or -not $resolvedData.StartsWith("/")) {
-            Stop-WithError "未能从 Docker 引擎识别目录 $WindowsDataDir 的宿主机挂载路径（实际返回：'$resolvedData'）。请确认 Docker Desktop 处于 Linux 容器模式并重试。"
+            Stop-WithError "未能从 Docker 引擎识别目录 $WindowsDir 的宿主机挂载路径（实际返回：'$resolvedData'）。请确认 Docker Desktop 处于 Linux 容器模式并重试。"
         }
+        return $resolvedData
+    }
+
+    function Resolve-DockerHostStageRoot([string]$WindowsDataDir, [string]$PostgresImage) {
+        $resolvedData = Resolve-DockerHostPath $WindowsDataDir $PostgresImage
         return "$resolvedData/stages"
     }
 
@@ -450,9 +529,38 @@ function Invoke-PiesInstall {
 
     $CnDockerRegistryPrimary = "docker.m.daocloud.io/library/"
     $CnDockerRegistryBackup  = "docker.1ms.run/library/"
-    $CnPipIndexUrl           = "https://pypi.tuna.tsinghua.edu.cn/simple"
+    $CnPipIndexUrl           = "https://mirrors.aliyun.com/pypi/simple"
     $CnNpmRegistry           = "https://registry.npmmirror.com"
-    $CnDebianMirror          = "https://mirrors.tuna.tsinghua.edu.cn"
+    $CnDebianMirror          = "https://mirrors.aliyun.com"
+
+    $SourceMode = $false
+    if (
+        $SourceFlag -or
+        ($env:PIES_INSTALL_MODE -eq "source") -or
+        (-not [string]::IsNullOrWhiteSpace($BranchArg)) -or
+        (-not [string]::IsNullOrWhiteSpace($env:PIES_BRANCH)) -or
+        ($ChannelExplicit) -or
+        (-not [string]::IsNullOrWhiteSpace($RepoUrlArg)) -or
+        (-not [string]::IsNullOrWhiteSpace($env:PIES_REPO_URL)) -or
+        (-not [string]::IsNullOrWhiteSpace($ArchiveBaseArg)) -or
+        (-not [string]::IsNullOrWhiteSpace($env:PIES_ARCHIVE_BASE))
+    ) {
+        $SourceMode = $true
+    }
+
+    $LocalSourceRepo = ""
+    if (-not [string]::IsNullOrWhiteSpace($ScriptRootPath)) {
+        $parentCand = Split-Path -Parent $ScriptRootPath
+        if (Test-PiesSourceRepo $parentCand) {
+            $LocalSourceRepo = $parentCand
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($LocalSourceRepo)) {
+        $cwdCand = (Get-Location).ProviderPath
+        if (Test-PiesSourceRepo $cwdCand) {
+            $LocalSourceRepo = $cwdCand
+        }
+    }
 
     $GiteeArchiveBase = "https://gitee.com/ThermalEng/pIES/repository/archive"
 
@@ -513,25 +621,251 @@ function Invoke-PiesInstall {
     }
     Write-Ok "Docker Desktop 与 Docker Compose 环境正常。"
 
-    # 2. 确定或获取项目目录（统一使用 -LiteralPath 避免方括号等通配符误匹配）
-    Write-Info "2/5 准备 pIES 项目文件..."
+    # 2. 确定部署模式与项目目录（默认预构建镜像模式，-Source 时走源码构建模式）
     if ([string]::IsNullOrWhiteSpace($InstallDirVal)) {
-        if (-not [string]::IsNullOrWhiteSpace($ScriptRootPath)) {
-            $parentCandidate = Split-Path -Parent $ScriptRootPath
-            if (Test-PiesRepo $parentCandidate) {
-                $InstallDirVal = $parentCandidate
+        if (-not [string]::IsNullOrWhiteSpace($LocalSourceRepo) -and ($env:PIES_INSTALL_MODE -ne "image")) {
+            $InstallDirVal = $LocalSourceRepo
+            $SourceMode = $true
+        } else {
+            $cwd = (Get-Location).ProviderPath
+            if (Test-PiesReleaseDir $cwd) {
+                $InstallDirVal = $cwd
+            } else {
+                $InstallDirVal = Join-Path $cwd "pIES"
             }
         }
+    } elseif (Test-PiesSourceRepo $InstallDirVal) {
+        $SourceMode = $true
     }
 
-    if ([string]::IsNullOrWhiteSpace($InstallDirVal)) {
-        $cwd = (Get-Location).ProviderPath
-        if (Test-PiesRepo $cwd) {
-            $InstallDirVal = $cwd
-        } else {
-            $InstallDirVal = Join-Path $cwd "pIES"
+    if (-not $SourceMode) {
+        Write-Info "2/5 准备 pIES 部署目录与编排文件（预构建镜像模式）..."
+        if ((Test-Path -LiteralPath $InstallDirVal) -and (-not (Test-PiesReleaseDir $InstallDirVal)) -and ((Get-ChildItem -LiteralPath $InstallDirVal -Force | Measure-Object).Count -gt 0)) {
+            Stop-WithError "目标目录 $InstallDirVal 已存在且非空，且不是 pIES 部署目录。请通过 -InstallDir 指定其他目录。"
         }
+        $ScriptsSubDir = Join-Path $InstallDirVal "scripts"
+        $BackupsSubDir = Join-Path $InstallDirVal "backups"
+        $DataDir = Join-Path $InstallDirVal "data"
+        $StagesDir = Join-Path $DataDir "stages"
+        New-Item -ItemType Directory -Force -Path $ScriptsSubDir, $BackupsSubDir, $StagesDir | Out-Null
+        $AbsInstallDir = (Resolve-Path -LiteralPath $InstallDirVal).ProviderPath
+        $DataDir = Join-Path $AbsInstallDir "data"
+        $StagesDir = Join-Path $DataDir "stages"
+
+        $PullTag = if ($RefExplicit -and $RefKind -eq "tag") { $RefVal } else { "latest" }
+        $RawRef = if ($RefExplicit -and $RefKind -eq "tag") { $RefVal } else { "master" }
+        $ComposeDest = Join-Path $AbsInstallDir "docker-compose.yml"
+        $OpsDest = Join-Path $AbsInstallDir "scripts\pies-ops.ps1"
+
+        if ((-not [string]::IsNullOrWhiteSpace($LocalSourceRepo)) -and (Test-Path -LiteralPath (Join-Path $LocalSourceRepo "deploy\docker-compose.release.yml") -PathType Leaf)) {
+            Copy-Item -LiteralPath (Join-Path $LocalSourceRepo "deploy\docker-compose.release.yml") -Destination $ComposeDest -Force
+            Copy-Item -LiteralPath (Join-Path $LocalSourceRepo "scripts\pies-ops.ps1") -Destination $OpsDest -Force
+        } else {
+            if (-not ((Download-FromMirrors "deploy/docker-compose.release.yml" $ComposeDest $RawRef $MirrorVal) -or (Download-FromMirrors "deploy/docker-compose.release.yml" $ComposeDest "master" $MirrorVal))) {
+                Stop-WithError "下载 docker-compose.release.yml 失败，请检查网络连接。"
+            }
+            if (-not ((Download-FromMirrors "scripts/pies-ops.ps1" $OpsDest $RawRef $MirrorVal) -or (Download-FromMirrors "scripts/pies-ops.ps1" $OpsDest "master" $MirrorVal))) {
+                Stop-WithError "下载 scripts/pies-ops.ps1 失败，请检查网络连接。"
+            }
+        }
+        Write-Ok "部署编排与运维脚本已就绪：$AbsInstallDir"
+
+        $EnvPath = Join-Path $AbsInstallDir ".env"
+        $envMap = Read-EnvMap $EnvPath
+        if ((-not $RefExplicit) -and $envMap.Contains("PIES_VERSION") -and -not [string]::IsNullOrWhiteSpace($envMap["PIES_VERSION"])) {
+            $PullTag = $envMap["PIES_VERSION"].Trim()
+        }
+        $existingPort = $null
+        if ($envMap.Contains("PIES_PORT") -and -not [string]::IsNullOrWhiteSpace($envMap["PIES_PORT"])) {
+            $parsed = 0
+            if (-not [int]::TryParse($envMap["PIES_PORT"].Trim(), [ref]$parsed) -or -not (Test-ValidPort $parsed)) {
+                Stop-WithError "已有 .env 中的 PIES_PORT 无效：$($envMap['PIES_PORT'])"
+            }
+            $existingPort = $parsed
+        }
+        $ResolvedPort = if ($HasPortArg) { $PortArg } elseif ($null -ne $envPortParsed) { $envPortParsed } elseif ($null -ne $existingPort) { $existingPort } else { 8080 }
+
+        $candidates = @(Get-ImagePrefixCandidates $MirrorVal)
+        $CustomInfraPrefix = if (-not [string]::IsNullOrWhiteSpace($env:PIES_INFRA_PREFIX)) { Normalize-RegistryPrefix $env:PIES_INFRA_PREFIX } else { "" }
+        $ResolvedImagePrefix = $candidates[0]
+        $ResolvedInfraPrefix = Get-InfraPrefixForCandidate $ResolvedImagePrefix $CustomInfraPrefix
+        $ResolvedPipIndexUrl = if (-not [string]::IsNullOrWhiteSpace($env:PIES_PIP_INDEX_URL)) { $env:PIES_PIP_INDEX_URL } elseif ($envMap.Contains("PIES_PIP_INDEX_URL") -and -not [string]::IsNullOrWhiteSpace($envMap["PIES_PIP_INDEX_URL"])) { $envMap["PIES_PIP_INDEX_URL"] } elseif ($MirrorVal -eq "cn") { $CnPipIndexUrl } else { "" }
+
+        $HasExistingDb = Test-Path -LiteralPath (Join-Path $DataDir "postgres\PG_VERSION")
+
+        $existingAppUrl = if ($envMap.Contains("PIES_APP_URL")) { $envMap["PIES_APP_URL"] } else { "" }
+        $isDefaultLocalUrl = [string]::IsNullOrWhiteSpace($existingAppUrl) -or ($existingAppUrl -match '^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$')
+        $ResolvedAppUrl = if (-not [string]::IsNullOrWhiteSpace($env:PIES_APP_URL)) { $env:PIES_APP_URL.Trim() } elseif ($isDefaultLocalUrl) { "http://localhost:$ResolvedPort" } else { $existingAppUrl }
+
+        Write-Info "3/5 检查并生成本地配置文件 (.env)..."
+        $envMap["PIES_PORT"] = "$ResolvedPort"
+        if ($isDefaultLocalUrl -or -not [string]::IsNullOrWhiteSpace($env:PIES_APP_URL)) {
+            $envMap["PIES_APP_URL"] = $ResolvedAppUrl
+        }
+        if (-not $envMap.Contains("PIES_DB_NAME") -or [string]::IsNullOrWhiteSpace($envMap["PIES_DB_NAME"])) {
+            $envMap["PIES_DB_NAME"] = if ($env:PIES_DB_NAME) { $env:PIES_DB_NAME } else { "pies" }
+        }
+        if (-not $envMap.Contains("PIES_DB_USER") -or [string]::IsNullOrWhiteSpace($envMap["PIES_DB_USER"])) {
+            $envMap["PIES_DB_USER"] = if ($env:PIES_DB_USER) { $env:PIES_DB_USER } else { "pies" }
+        }
+        if (-not $envMap.Contains("PIES_DB_PASSWORD") -or [string]::IsNullOrWhiteSpace($envMap["PIES_DB_PASSWORD"])) {
+            if ($HasExistingDb) {
+                $envMap["PIES_DB_PASSWORD"] = if ($env:PIES_DB_PASSWORD) { $env:PIES_DB_PASSWORD } else { "pies_dev_password" }
+            } else {
+                $envMap["PIES_DB_PASSWORD"] = if ($env:PIES_DB_PASSWORD) { $env:PIES_DB_PASSWORD } else { New-RandomHex 16 }
+            }
+        }
+        if (-not $envMap.Contains("PIES_SECRET_KEY") -or [string]::IsNullOrWhiteSpace($envMap["PIES_SECRET_KEY"])) {
+            $envMap["PIES_SECRET_KEY"] = if ($env:PIES_SECRET_KEY) { $env:PIES_SECRET_KEY } else { New-RandomHex 32 }
+        }
+        if (-not $envMap.Contains("PIES_DEFAULT_ADMIN_PASSWORD") -or [string]::IsNullOrWhiteSpace($envMap["PIES_DEFAULT_ADMIN_PASSWORD"])) {
+            $envMap["PIES_DEFAULT_ADMIN_PASSWORD"] = if ($env:PIES_DEFAULT_ADMIN_PASSWORD) { $env:PIES_DEFAULT_ADMIN_PASSWORD } else { "pies-admin-initial" }
+        }
+        $envMap["PIES_MIRROR"] = $MirrorVal
+        $envMap["PIES_IMAGE_PREFIX"] = $ResolvedImagePrefix
+        $envMap["PIES_INFRA_PREFIX"] = ""
+        $envMap["PIES_VERSION"] = $PullTag
+        if (-not $envMap.Contains("PIES_AUTO_UPGRADE_ENABLED") -or [string]::IsNullOrWhiteSpace($envMap["PIES_AUTO_UPGRADE_ENABLED"])) {
+            $envMap["PIES_AUTO_UPGRADE_ENABLED"] = if ($env:PIES_AUTO_UPGRADE_ENABLED) { $env:PIES_AUTO_UPGRADE_ENABLED } else { "true" }
+        }
+        $envMap["PIES_PIP_INDEX_URL"] = $ResolvedPipIndexUrl
+        Write-EnvFile $EnvPath $envMap
+        Write-Ok "已写入本地配置文件 .env（访问端口：$ResolvedPort）。"
+
+        $savedImgEnv = @{
+            "PIES_PORT"                       = $env:PIES_PORT
+            "PIES_APP_URL"                    = $env:PIES_APP_URL
+            "PIES_MIRROR"                     = $env:PIES_MIRROR
+            "PIES_IMAGE_PREFIX"               = $env:PIES_IMAGE_PREFIX
+            "PIES_INFRA_PREFIX"               = $env:PIES_INFRA_PREFIX
+            "PIES_VERSION"                    = $env:PIES_VERSION
+            "PIES_HOST_DEPLOY_DIR"            = $env:PIES_HOST_DEPLOY_DIR
+            "PIES_JOB_RUNNER_HOST_STAGE_ROOT" = $env:PIES_JOB_RUNNER_HOST_STAGE_ROOT
+            "PIES_PIP_INDEX_URL"              = $env:PIES_PIP_INDEX_URL
+        }
+        Push-Location -LiteralPath $AbsInstallDir
+        try {
+            $env:PIES_PORT = "$ResolvedPort"
+            $env:PIES_APP_URL = $ResolvedAppUrl
+            $env:PIES_MIRROR = $MirrorVal
+            $env:PIES_VERSION = $PullTag
+            $env:PIES_PIP_INDEX_URL = $ResolvedPipIndexUrl
+
+            $pullSucceeded = $false
+            for ($i = 0; $i -lt $candidates.Count; $i++) {
+                $cand = $candidates[$i]
+                $candInfra = Get-InfraPrefixForCandidate $cand $CustomInfraPrefix
+                if ($i -eq 0) {
+                    Write-Info "4/5 正在拉取预构建镜像（仓库：$cand，标签：$PullTag）..."
+                } else {
+                    Write-Warn "主镜像仓库拉取失败，自动切换备用源重试（$cand）..."
+                }
+                $env:PIES_IMAGE_PREFIX = $cand
+                $env:PIES_INFRA_PREFIX = $candInfra
+                & docker compose pull
+                if ($LASTEXITCODE -eq 0) {
+                    $ResolvedImagePrefix = $cand
+                    $ResolvedInfraPrefix = $candInfra
+                    $pullSucceeded = $true
+                    if ($i -gt 0) {
+                        Write-Ok "已自动切换至可用镜像仓库：$cand"
+                    }
+                    break
+                }
+            }
+            if (-not $pullSucceeded) {
+                Stop-WithError "所有内置 Docker 镜像仓库均拉取失败，请检查网络或通过 `$env:PIES_IMAGE_PREFIX 指定镜像前缀后重试。"
+            }
+
+            $PostgresProbeImage = "${ResolvedInfraPrefix}postgres:16-alpine"
+            $HostDeployDir = Resolve-DockerHostPath $AbsInstallDir $PostgresProbeImage
+            $HostStageRoot = "$HostDeployDir/data/stages"
+            $env:PIES_HOST_DEPLOY_DIR = $HostDeployDir
+            $env:PIES_JOB_RUNNER_HOST_STAGE_ROOT = $HostStageRoot
+
+            $envMap["PIES_IMAGE_PREFIX"] = $ResolvedImagePrefix
+            $envMap["PIES_INFRA_PREFIX"] = $ResolvedInfraPrefix
+            $envMap["PIES_HOST_DEPLOY_DIR"] = $HostDeployDir
+            $envMap["PIES_JOB_RUNNER_HOST_STAGE_ROOT"] = $HostStageRoot
+            Write-EnvFile $EnvPath $envMap
+
+            $InstalledVersionLabel = "$PullTag（预构建镜像）"
+            if ($PullTag -eq "latest") {
+                $pinnedTag = Get-ImageLabel "${ResolvedImagePrefix}/pies-backend:latest" "fun.maopao.pies.release-tag"
+                if (-not [string]::IsNullOrWhiteSpace($pinnedTag) -and ($pinnedTag -match '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')) {
+                    foreach ($svcImg in @("pies-backend", "pies-web", "pies-job-runner", "pies-plugin-base")) {
+                        & docker tag "${ResolvedImagePrefix}/${svcImg}:latest" "${ResolvedImagePrefix}/${svcImg}:${pinnedTag}" 2>$null | Out-Null
+                    }
+                    $envMap["PIES_VERSION"] = $pinnedTag
+                    Write-EnvFile $EnvPath $envMap
+                    $env:PIES_VERSION = $pinnedTag
+                    $InstalledVersionLabel = "$pinnedTag（预构建镜像，已自动锁定）"
+                    Write-Ok "已按镜像元数据自动锁定版本：$pinnedTag"
+                }
+            }
+
+            Write-Info "正在启动 pIES 容器栈..."
+            & docker compose up -d --remove-orphans
+            if ($LASTEXITCODE -ne 0) {
+                Stop-WithError "启动 pIES 容器失败，请检查 docker compose logs。"
+            }
+
+            $InitAdminPw = if (-not [string]::IsNullOrWhiteSpace($env:PIES_DEFAULT_ADMIN_PASSWORD)) { $env:PIES_DEFAULT_ADMIN_PASSWORD } elseif (-not [string]::IsNullOrWhiteSpace($envMap["PIES_DEFAULT_ADMIN_PASSWORD"])) { $envMap["PIES_DEFAULT_ADMIN_PASSWORD"] } else { "pies-admin-initial" }
+            $WebUrl = "http://localhost:$ResolvedPort"
+            if (-not $NoWaitFlag) {
+                Write-Info "5/5 等待 pIES 后端与数据库初始化完成（最多等待 240 秒）..."
+                $readyUrl = "http://127.0.0.1:$ResolvedPort/api/readyz"
+                $deadline = (Get-Date).AddSeconds(240)
+                $ready = $false
+                while ((Get-Date) -lt $deadline) {
+                    try {
+                        $resp = Invoke-WebRequest -Uri $readyUrl -UseBasicParsing -TimeoutSec 3
+                        if ($resp.StatusCode -eq 200) { $ready = $true; break }
+                    } catch {}
+                    Start-Sleep -Seconds 3
+                }
+                if (-not $ready) {
+                    Stop-WithError "等待 4 分钟后尚未检测到 /api/readyz 就绪。请执行查看日志：cd `"$AbsInstallDir`"; docker compose logs --tail=80 backend job_runner"
+                }
+                Write-Ok "pIES 服务已启动并就绪！"
+            } else {
+                Write-Info "5/5 已指定 -NoWait，跳过就绪等待。"
+            }
+
+            Write-Host ""
+            Write-Host "==========================================" -ForegroundColor Green
+            Write-Host "  pIES 安装完成！（预构建镜像模式）" -ForegroundColor Green
+            Write-Host "  Web 控制台：   $WebUrl"
+            Write-Host "  内置帮助中心： $WebUrl/help/"
+            if (-not $HasExistingDb) {
+                Write-Host "  管理员账号：   admin"
+                Write-Host "  初始密码：     $InitAdminPw（首次登录会要求设置新密码）"
+            } else {
+                Write-Host "  账号登录：     沿用已有账号与密码"
+            }
+            Write-Host "  安装版本：     $InstalledVersionLabel"
+            Write-Host "  镜像仓库：     $ResolvedImagePrefix"
+            Write-Host "  安装目录：     $AbsInstallDir"
+            Write-Host "==========================================" -ForegroundColor Green
+            Write-Host ""
+            if (-not $NoBrowserFlag -and -not $NoWaitFlag) {
+                try { Start-Process $WebUrl | Out-Null } catch {}
+            }
+        } finally {
+            Pop-Location
+            foreach ($k in $savedImgEnv.Keys) {
+                if ($null -eq $savedImgEnv[$k]) {
+                    Remove-Item "Env:$k" -ErrorAction SilentlyContinue
+                } else {
+                    Set-Item "Env:$k" $savedImgEnv[$k]
+                }
+            }
+        }
+        return
     }
+
+    # 2b. 源码构建模式（-Source）
+    Write-Info "2/5 准备 pIES 项目文件（源码构建模式）..."
 
     $InstalledVersionLabel = "本地已有目录"
     if (Test-PiesRepo $InstallDirVal) {
@@ -913,5 +1247,6 @@ Invoke-PiesInstall `
     -ArchiveBaseArg $ArchiveBase `
     -NoWaitFlag ([bool]$NoWait) `
     -NoBrowserFlag ([bool]$NoBrowser) `
+    -SourceFlag ([bool]$Source) `
     -ScriptRootPath $__piesScriptRoot `
     -IsFileInvocation $__piesIsFileInvocation
