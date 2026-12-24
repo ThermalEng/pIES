@@ -58,7 +58,7 @@ def test_prerequisites_for_empty_existing_and_retired_baseline(pg_engine):
             apply_migrations(conn, **options)
         assert failure.value.missing_prerequisites == ("base",)
         assert migration_status(conn, migrations=options["migrations"])["applied_count"] == 0
-        apply_migrations(conn, migrations=(("base", lambda c: 0),))
+        apply_migrations(conn, migrations=(("base", lambda c: 0),), prerequisites=frozenset())
         assert apply_migrations(conn, **options) == ["now"]
         assert apply_migrations(conn, **options) == []
         status = migration_status(conn, migrations=options["migrations"], retired=required)

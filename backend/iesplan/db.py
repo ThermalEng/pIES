@@ -122,12 +122,13 @@ def bigint_pk() -> MappedColumn:
     return mapped_column(IdentityBigInt(), sa.Identity(always=True), primary_key=True)
 
 def init_db() -> None:
-    """幂等初始化数据库: 建表 + 版本化迁移。"""
+    """幂等初始化数据库: 建表 + 版本化迁移（空库直接登记当前基线，老库按发布段升级）。"""
     if engine.dialect.name != "postgresql":
         Base.metadata.create_all(bind=engine)
         return
     with engine.begin() as conn:
-        Base.metadata.create_all(bind=conn)
-        from iesplan.migrations.runner import apply_migrations
+        from iesplan.migrations.runner import apply_migrations, is_fresh_database
 
-        apply_migrations(conn)
+        fresh = is_fresh_database(conn)
+        Base.metadata.create_all(bind=conn)
+        apply_migrations(conn, fresh_database=fresh)

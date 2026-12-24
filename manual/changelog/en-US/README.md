@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-24 — Refactor Migrations to Public Release Segments Anchored at `v2.0.0`
+
+- **When completed**: 2026-12-24, establishing the post-`2.0.0` release-segment forward migration framework.
+- **What changed**:
+  - **Anchored public baseline at `v2.0.0` and retired unpublished `1.x` scripts**: Removed the 9 unpublished `1.x` transition migration files while keeping their IDs in `RETIRED_MIGRATION_VERSIONS` so real `v2.0.0` production databases upgrade seamlessly via their terminal sentinel row; fresh empty databases stamp the active watermark directly after `create_all` without dry-running historical data rewrites.
+  - **Added version-agnostic rolling bucket & release-segment CLI**: Introduced `iesplan.migrations.{guards,registry,releases/next_release}` using raw SQL and pure JSON (zero evolving ORM model coupling), accumulating post-`2.0.0` changes (`projects/project_versions.region` + multi-currency CHECK constraints and active-draft conversion of retired `monthly_daily` tariffs with structured notices, leaving immutable history untouched) until frozen into `releases/vX_Y_Z.py` at release time; added `--precheck`, `--status`, `--print-min-upgrade-from`, and `--verify-release-ready` CLI flags.
+  - **Synced bilingual specs**: Updated [compatibility-and-migration.md](../developer-guide/en-US/compatibility-and-migration.md) and [deployment.md](../developer-guide/en-US/deployment.md).
+- **What problem it solved**: Decoupled daily PR migration authoring from undecided future version numbers, eliminated multi-hop ORM schema drift, and unified `MIN_UPGRADE_FROM` as a single source of truth for migration guards and CLI release checks.
+- **Release status**: Repository version is `2.0.0`; verified via single-hop/multi-hop chain tests, guard tests, and `v2.0.0` schema-parity upgrade regression.
+
 ### 2026-12-24 — Retire Device-Side `monthly_daily` Pricing and Add Official `ies.data_generator.monthly_tou@1.0.0`
 
 - **When completed**: 2026-12-24, consolidating full-horizon price series expansion under Data Generators and simplifying device port tariffs.

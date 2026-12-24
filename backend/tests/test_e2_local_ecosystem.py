@@ -68,7 +68,7 @@ from iesplan.ecosystem import (
     EcosystemValidationError,
 )
 from iesplan.main import create_app
-from iesplan.migrations.runner import apply_migrations
+from iesplan.migrations.runner import apply_migrations, stamp_current_migrations
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.worker.scheduler import EmbeddedScheduler
@@ -993,6 +993,7 @@ def test_ecosystem_api_endpoints_smoke(engine: Engine, db_factory: sessionmaker[
 
 
 def test_postgres_migration_single_active_upgrade_and_inflight_guard(tmp_path: Path, pg_engine) -> None:
+    stamp_current_migrations(pg_engine)
     PgSession = sessionmaker(bind=pg_engine, autoflush=False, expire_on_commit=False)
     with PgSession() as db:
         from iesplan import storage as storage_domain
@@ -1699,48 +1700,9 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
         )
 
 
-def test_default_ecosystem_urls_and_backfill_migration(db: Session) -> None:
-    """未配置行默认返回官方市场与投稿网关地址；回填迁移仅补齐未人工修改过的默认行。"""
-    from sqlalchemy import text
-
-    from iesplan.migrations.v1_3_0_ecosystem_defaults import upgrade_ecosystem_default_urls
-
-    # 1. 空表安全默认视图直接携带官方市场索引与投稿网关地址，且保持 local 模式
+def test_default_ecosystem_urls(db: Session) -> None:
+    """未配置行默认返回官方市场与投稿网关地址，且保持 local 模式。"""
     cfg = ecosystem_domain.get_settings(db)
     assert cfg.market_mode == "local"
     assert cfg.market_index_url == ecosystem_domain.DEFAULT_MARKET_INDEX_URL
     assert cfg.submission_gateway_url == ecosystem_domain.DEFAULT_SUBMISSION_GATEWAY_URL
-
-    # 2. 模拟旧版 1.2.0 迁移种子行（updated_by IS NULL 且两个 URL 为 NULL）-> 应自动回填
-    db.execute(
-        text(
-            "INSERT INTO ecosystem_settings "
-            "(id, market_mode, local_upload_requires_approval, pip_index_url, "
-            "market_index_url, submission_gateway_url, updated_by, updated_at) "
-            "VALUES (1, 'local', 1, NULL, NULL, NULL, NULL, '2026-12-01T00:00:00+00:00')"
-        )
-    )
-    db.flush()
-    updated_rows = upgrade_ecosystem_default_urls(db.connection())
-    assert updated_rows == 1
-    db.expire_all()
-    backfilled = ecosystem_domain.get_settings(db)
-    assert backfilled.market_index_url == ecosystem_domain.DEFAULT_MARKET_INDEX_URL
-    assert backfilled.submission_gateway_url == ecosystem_domain.DEFAULT_SUBMISSION_GATEWAY_URL
-
-    # 3. 管理员显式清空后（updated_by IS NOT NULL）-> 回填迁移不得覆盖管理员配置
-    admin = make_user(db, "eco_backfill_admin", role="admin")
-    db.commit()
-    ecosystem_app.update_ecosystem_settings_case(
-        db,
-        admin,
-        market_mode="local",
-        local_upload_requires_approval=True,
-        market_index_url=None,
-        submission_gateway_url=None,
-    )
-    assert upgrade_ecosystem_default_urls(db.connection()) == 0
-    db.expire_all()
-    preserved = ecosystem_domain.get_settings(db)
-    assert preserved.market_index_url is None
-    assert preserved.submission_gateway_url is None

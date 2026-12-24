@@ -1,8 +1,9 @@
-"""版本化数据库迁移运行器（独立于 Base.metadata，不污染冷建表契约）。"""
+"""版本化数据库迁移运行器（按公开版本段向前推进，独立于 Base.metadata）。"""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,94 +11,64 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
-from iesplan.migrations.v1_2_0_calc_config import MIGRATION_VERSION, upgrade_calc_configs
-from iesplan.migrations.v1_2_0_ecosystem import (
-    MIGRATION_VERSION as ECOSYSTEM_MIGRATION_VERSION,
+from iesplan.migrations.guards import (
+    FutureMigrationError,
+    MigrationGuardError,
+    UnsupportedUpgradePathError,
+    UpgradeDrainError,
+    assert_no_inflight_tasks,
+    list_inflight_tasks,
 )
-from iesplan.migrations.v1_2_0_ecosystem import upgrade_ecosystem
-from iesplan.migrations.v1_3_0_ecosystem_defaults import (
-    MIGRATION_VERSION as ECOSYSTEM_DEFAULTS_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_3_0_ecosystem_defaults import upgrade_ecosystem_default_urls
-from iesplan.migrations.v1_5_0_mcp_tokens import (
-    MIGRATION_VERSION as MCP_TOKENS_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_5_0_mcp_tokens import upgrade_mcp_tokens
-from iesplan.migrations.v1_5_0_retire_builtin_assessment import (
-    MIGRATION_VERSION as RETIRE_BUILTIN_ASSESSMENT_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_5_0_retire_builtin_assessment import (
-    upgrade_retire_builtin_assessment,
-)
-from iesplan.migrations.v1_5_0_retire_legacy_batch import (
-    MIGRATION_VERSION as RETIRE_LEGACY_BATCH_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_5_0_retire_legacy_batch import upgrade_retire_legacy_batch
-from iesplan.migrations.v1_8_0_device_bound_economics import (
-    MIGRATION_VERSION as DEVICE_BOUND_ECONOMICS_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_8_0_device_bound_economics import upgrade_device_bound_economics
-from iesplan.migrations.v1_9_0_device_prototypes import (
-    MIGRATION_VERSION as DEVICE_PROTOTYPES_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_9_0_device_prototypes import upgrade_device_prototypes
-from iesplan.migrations.v1_10_0_data_generators import (
-    MIGRATION_VERSION as DATA_GENERATORS_MIGRATION_VERSION,
-)
-from iesplan.migrations.v1_10_0_data_generators import upgrade_data_generators
-from iesplan.migrations.v2_0_0_multicurrency_and_region import (
-    MIGRATION_VERSION as MULTICURRENCY_MIGRATION_VERSION,
-)
-from iesplan.migrations.v2_0_0_multicurrency_and_region import upgrade_multicurrency_and_region
-
-MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
-    (MIGRATION_VERSION, upgrade_calc_configs),
-    (ECOSYSTEM_MIGRATION_VERSION, upgrade_ecosystem),
-    (ECOSYSTEM_DEFAULTS_MIGRATION_VERSION, upgrade_ecosystem_default_urls),
-    (MCP_TOKENS_MIGRATION_VERSION, upgrade_mcp_tokens),
-    (RETIRE_LEGACY_BATCH_MIGRATION_VERSION, upgrade_retire_legacy_batch),
-    (RETIRE_BUILTIN_ASSESSMENT_MIGRATION_VERSION, upgrade_retire_builtin_assessment),
-    (DEVICE_BOUND_ECONOMICS_MIGRATION_VERSION, upgrade_device_bound_economics),
-    (DEVICE_PROTOTYPES_MIGRATION_VERSION, upgrade_device_prototypes),
-    (DATA_GENERATORS_MIGRATION_VERSION, upgrade_data_generators),
-    (MULTICURRENCY_MIGRATION_VERSION, upgrade_multicurrency_and_region),
+from iesplan.migrations.registry import (
+    MIGRATIONS,
+    MIN_UPGRADE_FROM,
+    PENDING_RELEASE_VERSION,
+    PREREQUISITE_EQUIVALENTS,
+    REQUIRED_PREREQUISITE_VERSIONS,
+    RETIRED_MIGRATION_VERSIONS,
+    ReleaseMigration,
+    active_release_migrations,
 )
 
-#: 已退役的历史迁移版本集合（老脚本退役后在此登记，避免触发未知未来版本误报）。
-RETIRED_MIGRATION_VERSIONS: frozenset[str] = frozenset()
+_CORE_BUSINESS_TABLES: tuple[str, ...] = ("users", "projects", "local_artifacts")
 
-#: 既有非空库直升当前版本所必需的最低前置迁移版本（随旧脚本退役按需更新）。
-REQUIRED_PREREQUISITE_VERSIONS: frozenset[str] = frozenset()
+MigrationEntry = ReleaseMigration | tuple[str, Callable[[Connection], int | tuple[int, list[str]]]]
 
 
-class MigrationGuardError(RuntimeError):
-    """数据库迁移前置或版本护栏失败（阻断带病启动）。"""
+@dataclass(frozen=True, slots=True)
+class MigrationReport:
+    """一次迁移执行的只读摘要（供 CLI、升级脚本与运维审计输出）。"""
+
+    applied_versions: tuple[str, ...] = ()
+    notices: tuple[str, ...] = ()
+    changed_count: int = 0
+    fresh_stamped: bool = False
+    min_upgrade_from: str = MIN_UPGRADE_FROM
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "min_upgrade_from": self.min_upgrade_from,
+            "fresh_stamped": self.fresh_stamped,
+            "applied_versions": list(self.applied_versions),
+            "changed_count": self.changed_count,
+            "notices": list(self.notices),
+        }
 
 
-class FutureMigrationError(MigrationGuardError):
-    """数据库包含当前代码不识别的更高版本迁移记录（疑似代码降级未回退库）。"""
-
-    def __init__(self, unknown_versions: Sequence[str]) -> None:
-        self.unknown_versions = tuple(sorted(unknown_versions))
-        joined = ", ".join(self.unknown_versions)
-        super().__init__(
-            f"Database contains unrecognized future schema migrations: [{joined}]. "
-            "Refusing to start older pIES code against a newer database; "
-            "restore a matching backup via `scripts/pies-ops.sh rollback` (or `pies-ops.ps1 rollback`) "
-            "or upgrade the application image."
-        )
-
-
-class UnsupportedUpgradePathError(MigrationGuardError):
-    """既有旧库版本低于当前最低可直升基线，需先经过渡版本升级。"""
-
-    def __init__(self, missing_prerequisites: Sequence[str]) -> None:
-        self.missing_prerequisites = tuple(sorted(missing_prerequisites))
-        joined = ", ".join(self.missing_prerequisites)
-        super().__init__(
-            f"Existing database is missing required prerequisite migrations: [{joined}]. "
-            "Upgrade through an intermediate release before jumping to this version."
-        )
+def _normalize_entries(
+    migrations: Sequence[MigrationEntry] | None,
+) -> tuple[ReleaseMigration, ...]:
+    if migrations is None:
+        return active_release_migrations()
+    out: list[ReleaseMigration] = []
+    for item in migrations:
+        if isinstance(item, ReleaseMigration):
+            out.append(item)
+        else:
+            version, fn = item
+            out.append(ReleaseMigration(version=version, summary=version, upgrade=fn))
+    return tuple(out)
 
 
 def _ensure_migrations_table(conn: Connection) -> None:
@@ -115,10 +86,16 @@ def _has_migrations_table(conn: Connection) -> bool:
     return bool(sa_inspect(conn).has_table("schema_migrations"))
 
 
+def is_fresh_database(conn: Connection) -> bool:
+    """判断当前库是否为尚未建表的全新空库（须在 Base.metadata.create_all 前调用）。"""
+    tables = set(sa_inspect(conn).get_table_names())
+    return "schema_migrations" not in tables and not any(t in tables for t in _CORE_BUSINESS_TABLES)
+
+
 def _is_existing_nonempty_database(conn: Connection) -> bool:
-    """判断当前库是否为已有业务数据的既有实例（用于区分冷启动空库与待升级旧库）。"""
+    """判断当前库是否为已有业务数据的既有实例（用于区分空库与待升级旧库）。"""
     inspector = sa_inspect(conn)
-    for table_name in ("users", "projects", "local_artifacts"):
+    for table_name in _CORE_BUSINESS_TABLES:
         if inspector.has_table(table_name):
             row = conn.execute(text(f"SELECT 1 FROM {table_name} LIMIT 1")).first()
             if row is not None:
@@ -126,8 +103,15 @@ def _is_existing_nonempty_database(conn: Connection) -> bool:
     return False
 
 
+def _read_applied_versions_readonly(conn: Connection) -> set[str]:
+    if not _has_migrations_table(conn):
+        return set()
+    rows = conn.execute(text("SELECT version FROM schema_migrations")).fetchall()
+    return {str(row[0]) for row in rows}
+
+
 def applied_versions(conn: Connection) -> set[str]:
-    """返回已应用的迁移版本号集合。"""
+    """返回已应用的迁移版本号集合（确保 schema_migrations 表存在）。"""
     _ensure_migrations_table(conn)
     rows = conn.execute(text("SELECT version FROM schema_migrations")).fetchall()
     return {str(row[0]) for row in rows}
@@ -137,83 +121,258 @@ def _validate_migration_guards(
     conn: Connection,
     done: set[str],
     *,
-    migrations: Sequence[tuple[str, Callable[[Connection], int]]] = MIGRATIONS,
+    entries: Sequence[ReleaseMigration],
     retired: frozenset[str] = RETIRED_MIGRATION_VERSIONS,
     prerequisites: frozenset[str] = REQUIRED_PREREQUISITE_VERSIONS,
+    prerequisite_equivalents: Mapping[str, frozenset[str]] = PREREQUISITE_EQUIVALENTS,
 ) -> None:
-    known = {version for version, _ in migrations} | set(retired)
+    known = {seg.version for seg in entries} | set(retired)
     unknown = sorted(done - known)
     if unknown:
         raise FutureMigrationError(unknown)
-    if prerequisites:
-        missing = sorted(prerequisites - done)
-        if missing and (done or _is_existing_nonempty_database(conn)):
+    if prerequisites and (done or _is_existing_nonempty_database(conn)):
+        missing: list[str] = []
+        for req in sorted(prerequisites):
+            accepted = prerequisite_equivalents.get(req, frozenset({req}))
+            if not (done & accepted):
+                missing.append(req)
+        if missing:
             raise UnsupportedUpgradePathError(missing)
+
+
+def _invoke_upgrade(seg: ReleaseMigration, conn: Connection) -> tuple[int, list[str]]:
+    res = seg.upgrade(conn)
+    if isinstance(res, tuple):
+        return int(res[0]), list(res[1])
+    return int(res), []
+
+
+def _stamp_on_connection(
+    conn: Connection,
+    *,
+    entries: Sequence[ReleaseMigration],
+) -> MigrationReport:
+    done = applied_versions(conn)
+    stamped: list[str] = []
+    now = datetime.now(UTC).isoformat()
+    for seg in entries:
+        if seg.version in done:
+            continue
+        conn.execute(
+            text("INSERT INTO schema_migrations (version, applied_at) VALUES (:v, :at)"),
+            {"v": seg.version, "at": now},
+        )
+        stamped.append(seg.version)
+    return MigrationReport(
+        applied_versions=tuple(stamped),
+        notices=(),
+        changed_count=0,
+        fresh_stamped=True,
+    )
 
 
 def _apply_on_connection(
     conn: Connection,
     *,
-    migrations: Sequence[tuple[str, Callable[[Connection], int]]] = MIGRATIONS,
+    entries: Sequence[ReleaseMigration],
     retired: frozenset[str] = RETIRED_MIGRATION_VERSIONS,
     prerequisites: frozenset[str] = REQUIRED_PREREQUISITE_VERSIONS,
-) -> list[str]:
+    prerequisite_equivalents: Mapping[str, frozenset[str]] = PREREQUISITE_EQUIVALENTS,
+    fresh_database: bool = False,
+    reapply_next: bool = False,
+) -> MigrationReport:
+    if fresh_database:
+        return _stamp_on_connection(conn, entries=entries)
+
     done = applied_versions(conn)
     _validate_migration_guards(
         conn,
         done,
-        migrations=migrations,
+        entries=entries,
         retired=retired,
         prerequisites=prerequisites,
+        prerequisite_equivalents=prerequisite_equivalents,
     )
+
+    to_run = [
+        seg
+        for seg in entries
+        if seg.version not in done
+        or (reapply_next and seg.version == PENDING_RELEASE_VERSION)
+    ]
+    if not to_run:
+        return MigrationReport()
+
+    assert_no_inflight_tasks(conn)
+
     applied_now: list[str] = []
-    for version, fn in migrations:
-        if version in done:
-            continue
-        fn(conn)
-        conn.execute(
-            text("INSERT INTO schema_migrations (version, applied_at) VALUES (:v, :at)"),
-            {"v": version, "at": datetime.now(UTC).isoformat()},
+    all_notices: list[str] = []
+    total_changed = 0
+    for seg in to_run:
+        changed, notices = _invoke_upgrade(seg, conn)
+        total_changed += changed
+        all_notices.extend(notices)
+        now = datetime.now(UTC).isoformat()
+        if seg.version in done:
+            if changed > 0:
+                conn.execute(
+                    text("UPDATE schema_migrations SET applied_at = :at WHERE version = :v"),
+                    {"v": seg.version, "at": now},
+                )
+                applied_now.append(seg.version)
+        else:
+            conn.execute(
+                text("INSERT INTO schema_migrations (version, applied_at) VALUES (:v, :at)"),
+                {"v": seg.version, "at": now},
+            )
+            applied_now.append(seg.version)
+
+    return MigrationReport(
+        applied_versions=tuple(applied_now),
+        notices=tuple(all_notices),
+        changed_count=total_changed,
+        fresh_stamped=False,
+    )
+
+
+def _resolve_target(target: Engine | Connection | None) -> Engine | Connection:
+    if target is not None:
+        return target
+    from iesplan.db import engine as default_engine
+
+    return default_engine
+
+
+def stamp_current_migrations(
+    target: Engine | Connection | None = None,
+    *,
+    migrations: Sequence[MigrationEntry] | None = None,
+) -> list[str]:
+    """全新空库建表后直接登记当前全部有效版本段水位，不空跑历史数据转换脚本。"""
+    entries = _normalize_entries(migrations)
+    resolved = _resolve_target(target)
+    if isinstance(resolved, Connection):
+        return list(_stamp_on_connection(resolved, entries=entries).applied_versions)
+    with resolved.begin() as conn:
+        return list(_stamp_on_connection(conn, entries=entries).applied_versions)
+
+
+def precheck_migrations(
+    target: Engine | Connection | None = None,
+    *,
+    migrations: Sequence[MigrationEntry] | None = None,
+    retired: frozenset[str] = RETIRED_MIGRATION_VERSIONS,
+    prerequisites: frozenset[str] = REQUIRED_PREREQUISITE_VERSIONS,
+    prerequisite_equivalents: Mapping[str, frozenset[str]] = PREREQUISITE_EQUIVALENTS,
+    reapply_next: bool = False,
+) -> dict[str, Any]:
+    """只读预检：不创建表、不提交事务；校验护栏、在途任务排空并收集待迁移提示。"""
+    entries = _normalize_entries(migrations)
+    resolved = _resolve_target(target)
+
+    def _run_precheck(conn: Connection) -> dict[str, Any]:
+        done = _read_applied_versions_readonly(conn)
+        _validate_migration_guards(
+            conn,
+            done,
+            entries=entries,
+            retired=retired,
+            prerequisites=prerequisites,
+            prerequisite_equivalents=prerequisite_equivalents,
         )
-        applied_now.append(version)
-    return applied_now
+        pending = [
+            seg
+            for seg in entries
+            if seg.version not in done
+            or (reapply_next and seg.version == PENDING_RELEASE_VERSION)
+        ]
+        if pending:
+            assert_no_inflight_tasks(conn)
+        notices: list[str] = []
+        for seg in pending:
+            if seg.precheck is not None:
+                notices.extend(seg.precheck(conn))
+        return {
+            "ok": True,
+            "min_upgrade_from": MIN_UPGRADE_FROM,
+            "applied_versions": sorted(done),
+            "pending_versions": [seg.version for seg in pending],
+            "notices": notices,
+        }
+
+    if isinstance(resolved, Connection):
+        return _run_precheck(resolved)
+    with resolved.connect() as conn:
+        return _run_precheck(conn)
+
+
+def run_migrations(
+    target: Engine | Connection | None = None,
+    *,
+    migrations: Sequence[MigrationEntry] | None = None,
+    retired: frozenset[str] = RETIRED_MIGRATION_VERSIONS,
+    prerequisites: frozenset[str] = REQUIRED_PREREQUISITE_VERSIONS,
+    prerequisite_equivalents: Mapping[str, frozenset[str]] = PREREQUISITE_EQUIVALENTS,
+    fresh_database: bool = False,
+    reapply_next: bool = False,
+) -> MigrationReport:
+    """按公开版本段顺序幂等执行未应用的迁移，返回完整 ``MigrationReport``。"""
+    entries = _normalize_entries(migrations)
+    resolved = _resolve_target(target)
+    if isinstance(resolved, Connection):
+        return _apply_on_connection(
+            resolved,
+            entries=entries,
+            retired=retired,
+            prerequisites=prerequisites,
+            prerequisite_equivalents=prerequisite_equivalents,
+            fresh_database=fresh_database,
+            reapply_next=reapply_next,
+        )
+    with resolved.begin() as conn:
+        return _apply_on_connection(
+            conn,
+            entries=entries,
+            retired=retired,
+            prerequisites=prerequisites,
+            prerequisite_equivalents=prerequisite_equivalents,
+            fresh_database=fresh_database,
+            reapply_next=reapply_next,
+        )
 
 
 def apply_migrations(
     target: Engine | Connection | None = None,
     *,
-    migrations: Sequence[tuple[str, Callable[[Connection], int]]] = MIGRATIONS,
+    migrations: Sequence[MigrationEntry] | None = None,
     retired: frozenset[str] = RETIRED_MIGRATION_VERSIONS,
     prerequisites: frozenset[str] = REQUIRED_PREREQUISITE_VERSIONS,
+    prerequisite_equivalents: Mapping[str, frozenset[str]] = PREREQUISITE_EQUIVALENTS,
+    fresh_database: bool = False,
+    reapply_next: bool = False,
 ) -> list[str]:
-    """在指定连接或引擎上按顺序幂等执行未应用的版本化迁移。"""
-    if target is None:
-        from iesplan.db import engine as default_engine
-
-        target = default_engine
-    if isinstance(target, Connection):
-        return _apply_on_connection(
+    """按顺序幂等执行未应用的版本化迁移，返回本次落盘的版本号列表。"""
+    return list(
+        run_migrations(
             target,
             migrations=migrations,
             retired=retired,
             prerequisites=prerequisites,
-        )
-    with target.begin() as conn:
-        return _apply_on_connection(
-            conn,
-            migrations=migrations,
-            retired=retired,
-            prerequisites=prerequisites,
-        )
+            prerequisite_equivalents=prerequisite_equivalents,
+            fresh_database=fresh_database,
+            reapply_next=reapply_next,
+        ).applied_versions
+    )
 
 
 def migration_status(
     conn: Connection,
     *,
-    migrations: Sequence[tuple[str, Callable[[Connection], int]]] = MIGRATIONS,
+    migrations: Sequence[MigrationEntry] | None = None,
     retired: frozenset[str] = RETIRED_MIGRATION_VERSIONS,
 ) -> dict[str, Any]:
     """只读返回当前数据库迁移状态（不创建表、不提交事务），供管理健康视图消费。"""
+    entries = _normalize_entries(migrations)
     if not _has_migrations_table(conn):
         applied_ordered: list[str] = []
     else:
@@ -222,7 +381,7 @@ def migration_status(
         ).fetchall()
         applied_ordered = [str(row[0]) for row in rows]
     applied_set = set(applied_ordered)
-    known_versions = [version for version, _ in migrations]
+    known_versions = [seg.version for seg in entries]
     pending = [version for version in known_versions if version not in applied_set]
     unknown = sorted(applied_set - set(known_versions) - set(retired))
     return {
@@ -238,10 +397,18 @@ __all__ = [
     "FutureMigrationError",
     "MIGRATIONS",
     "MigrationGuardError",
+    "MigrationReport",
     "REQUIRED_PREREQUISITE_VERSIONS",
     "RETIRED_MIGRATION_VERSIONS",
     "UnsupportedUpgradePathError",
+    "UpgradeDrainError",
     "applied_versions",
     "apply_migrations",
+    "assert_no_inflight_tasks",
+    "is_fresh_database",
+    "list_inflight_tasks",
     "migration_status",
+    "precheck_migrations",
+    "run_migrations",
+    "stamp_current_migrations",
 ]

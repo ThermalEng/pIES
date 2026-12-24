@@ -550,14 +550,16 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 if path.endswith(".py"):
                     plugin_files.update(official_consumers({name}))
                 backend_all = True
-        elif path in ("backend/iesplan/migrations/runner.py", "backend/iesplan/migrations/__init__.py"):
+        elif path.startswith("backend/iesplan/migrations/"):
             backend.update(name for name in backend_available if "migration" in name)
-            backend.update(("test_device_prototypes.py", "test_e2_local_ecosystem.py",
-                            "test_package_api.py", "test_f4_pipeline_switch.py", "test_mcp_s1.py"))
+            backend.update((
+                "test_package_api.py",
+                "test_db_immutable_triggers.py",
+                "test_e2_local_ecosystem.py",
+                "test_finance_slice3_multicurrency.py",
+                "test_monthly_daily_prices.py",
+            ))
             browser.add(SMOKE_BROWSER)
-        elif path == "backend/iesplan/migrations/v1_8_0_device_bound_economics.py":
-            backend.update(("test_device_economics_migration.py", "test_device_economics_inputs.py"))
-            startup = True
         elif path.startswith("backend/iesplan/"):
             if path == "backend/iesplan/__init__.py" or path.startswith(
                 (
@@ -893,9 +895,10 @@ def self_test() -> None:
     check("backend/iesplan/application/projects/lifecycle.py", "test_device_prototypes.py")
     check("backend/iesplan/tasks/persistence.py", "test_task_transactions.py", "test_task_retry_pg.py",
           "queued-task-cancel.spec.ts")
-    check("backend/iesplan/migrations/v1_8_0_device_bound_economics.py", "test_device_economics_migration.py")
     for path in ("scripts/pies-ops.sh", "scripts/pies-ops.ps1", ".github/ci/test-ops.sh",
                  ".github/ci/ops_probe.py", "backend/iesplan/migrations/runner.py",
+                 "backend/iesplan/migrations/registry.py",
+                 "backend/iesplan/migrations/releases/next_release.py",
                  "backend/iesplan/application/ecosystem/bootstrap_suite.py",
                  "market/pies_market/official_suite.py"):
         plan = pick([path])
@@ -903,8 +906,19 @@ def self_test() -> None:
     assert full["ops_run"] == "true"
     assert pick(["scripts/pies-ops.sh"])["browser_run"] == "false"
     assert pick(["backend/iesplan/main.py"])["ops_run"] == "false"
-    check("backend/iesplan/migrations/runner.py", "test_migration_guards_pg.py",
-          "test_data_generator_migration_pg.py", "test_retire_legacy_batch_migration.py")
+    for mig_path in (
+        "backend/iesplan/migrations/runner.py",
+        "backend/iesplan/migrations/registry.py",
+        "backend/iesplan/migrations/guards.py",
+        "backend/iesplan/migrations/__main__.py",
+        "backend/iesplan/migrations/releases/next_release.py",
+    ):
+        check(
+            mig_path,
+            "test_migration_guards_pg.py",
+            "test_release_migrations_pg.py",
+            "test_package_api.py",
+        )
     check("backend/iesplan/application/health.py", "test_package_api.py")
     check("backend/iesplan/application/ecosystem/bootstrap_suite.py",
           "test_ecosystem_detail.py", "test_bootstrap_official_suite.py")
