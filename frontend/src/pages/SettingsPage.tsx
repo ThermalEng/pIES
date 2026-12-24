@@ -31,6 +31,7 @@ import {
   getServiceVersion,
   getStorageStatus,
   setRegistrationEnabled,
+  SystemUpdatePanel,
 } from '../features/admin'
 import type { StorageStatus } from '../features/admin'
 import { BrandMark } from '../components/BrandMark'
@@ -621,6 +622,11 @@ export default function SettingsPage() {
               )}
               </Card>
             </div>
+
+            <div className="ies-settings-section-label">
+              {zh ? '系统版本与更新' : 'System Version & Updates'}
+            </div>
+            <SystemUpdatePanel />
           </>
         ) : null}
 

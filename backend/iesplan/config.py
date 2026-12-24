@@ -20,7 +20,15 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -133,6 +141,15 @@ class Settings(BaseSettings):
         return value
     #: 是否在 backend lifespan 中启停嵌入式后台任务调度器
     embedded_scheduler: bool = False
+    #: 预构建镜像分发配置（仅镜像部署模式由 docker-compose.release.yml 注入）
+    image_prefix: str = ""
+    infra_prefix: str = ""
+    mirror: str = Field(
+        default="global",
+        validation_alias=AliasChoices("PIES_IMAGE_MIRROR", "PIES_MIRROR", "mirror"),
+    )
+    auto_upgrade_enabled: bool = False
+    compose_schema_version: int = 1
 
     # --- 应用运行层：部署文件唯一权威（禁环境变量，禁程序内默认）---
     # 有效性约束只设在本边界一次：槽数/窗口/上限/TTL/资源上限/表单初值为正数，

@@ -145,3 +145,75 @@ export interface AuditListResponseDto {
   items: AuditEntryDto[]
   next_cursor: number | string | null
 }
+
+/** 预置镜像源条目 DTO。 */
+export interface RegistryPresetDto {
+  id: string
+  region: 'cn' | 'global' | string
+  label_zh: string
+  label_en: string
+  image_prefix: string
+  infra_prefix: string
+}
+
+/** 自动升级任务阶段。 */
+export type SystemUpgradePhase =
+  | 'idle'
+  | 'pulling'
+  | 'backing_up'
+  | 'switching'
+  | 'verifying'
+  | 'succeeded'
+  | 'rolled_back'
+  | 'failed'
+
+/** 系统自动升级状态 DTO(POST/GET /api/admin/system/upgrade)。 */
+export interface SystemUpgradeJobDto {
+  job_id?: string | null
+  status: SystemUpgradePhase
+  target_tag?: string | null
+  pinned_tag?: string | null
+  image_prefix?: string | null
+  infra_prefix?: string | null
+  from_version?: string | null
+  started_at?: string | null
+  updated_at?: string | null
+  finished_at?: string | null
+  backup_path?: string | null
+  error?: string | null
+  logs: string[]
+}
+
+/** 系统版本检测与升级资格 DTO(GET /api/admin/system/update-status)。 */
+export interface SystemUpdateStatusDto {
+  current_version: string
+  latest_version: string | null
+  latest_tag: string | null
+  update_available: boolean
+  release_created_at: string | null
+  changelog_url: string
+  mirror: string
+  image_prefix: string
+  infra_prefix: string
+  available_registries: RegistryPresetDto[]
+  deployment_mode: 'image' | 'source'
+  auto_upgrade_enabled: boolean
+  can_auto_upgrade: boolean
+  compose_schema_compatible: boolean
+  local_compose_schema: number
+  target_compose_schema: number
+  min_upgrade_from: string | null
+  min_upgrade_satisfied: boolean
+  active_tasks_count: number
+  registry_reachable: boolean
+  registry_error: string | null
+  checked_at: string
+  upgrade_job: SystemUpgradeJobDto
+}
+
+/** 触发系统自动升级请求体(POST /api/admin/system/upgrade)。 */
+export interface SystemUpgradeRequestDto {
+  target_tag: string
+  image_prefix?: string
+  infra_prefix?: string
+}

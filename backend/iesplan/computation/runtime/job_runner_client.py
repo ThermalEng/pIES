@@ -191,6 +191,60 @@ class CleanupStageResult:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class SystemUpgradeStatus:
+    """Response from POST/GET /v1/system/upgrade."""
+
+    job_id: str | None
+    status: str
+    target_tag: str | None
+    pinned_tag: str | None
+    image_prefix: str | None
+    infra_prefix: str | None
+    from_version: str | None
+    started_at: str | None
+    updated_at: str | None
+    finished_at: str | None
+    backup_path: str | None
+    error: str | None
+    logs: tuple[str, ...]
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SystemUpgradeStatus:
+        return cls(
+            job_id=data.get("job_id"),
+            status=str(data.get("status") or "idle"),
+            target_tag=data.get("target_tag"),
+            pinned_tag=data.get("pinned_tag"),
+            image_prefix=data.get("image_prefix"),
+            infra_prefix=data.get("infra_prefix"),
+            from_version=data.get("from_version"),
+            started_at=data.get("started_at"),
+            updated_at=data.get("updated_at"),
+            finished_at=data.get("finished_at"),
+            backup_path=data.get("backup_path"),
+            error=data.get("error"),
+            logs=tuple(str(line) for line in (data.get("logs") or ())),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "status": self.status,
+            "target_tag": self.target_tag,
+            "pinned_tag": self.pinned_tag,
+            "image_prefix": self.image_prefix,
+            "infra_prefix": self.infra_prefix,
+            "from_version": self.from_version,
+            "started_at": self.started_at,
+            "updated_at": self.updated_at,
+            "finished_at": self.finished_at,
+            "backup_path": self.backup_path,
+            "error": self.error,
+            "logs": list(self.logs),
+        }
+
+
 class JobRunnerClient:
     """Synchronous HTTP client for job_runner's fixed 5-operation proxy API."""
 
@@ -401,6 +455,34 @@ class JobRunnerClient:
         )
         return CleanupStageResult.from_dict(data)
 
+    def start_system_upgrade(
+        self,
+        *,
+        target_tag: str,
+        image_prefix: str,
+        infra_prefix: str = "",
+        from_version: str = "unknown",
+        compose_schema_version: int = 1,
+    ) -> SystemUpgradeStatus:
+        """Trigger out-of-band system upgrade via POST /v1/system/upgrade."""
+        data = self._request(
+            "POST",
+            "/v1/system/upgrade",
+            json_body={
+                "target_tag": target_tag,
+                "image_prefix": image_prefix,
+                "infra_prefix": infra_prefix,
+                "from_version": from_version,
+                "compose_schema_version": int(compose_schema_version),
+            },
+        )
+        return SystemUpgradeStatus.from_dict(data)
+
+    def get_system_upgrade_status(self) -> SystemUpgradeStatus:
+        """Poll current or last system upgrade status via GET /v1/system/upgrade."""
+        data = self._request("GET", "/v1/system/upgrade")
+        return SystemUpgradeStatus.from_dict(data)
+
 
 __all__ = [
     "BuildPluginResult",
@@ -414,4 +496,5 @@ __all__ = [
     "JobRunnerUnavailableError",
     "StageInspection",
     "StartStageSpec",
+    "SystemUpgradeStatus",
 ]

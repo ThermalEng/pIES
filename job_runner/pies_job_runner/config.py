@@ -45,6 +45,9 @@ class JobRunnerSettings(BaseSettings):
 
     stage_root: Path = Field(default=Path("/data/stages"))
     host_stage_root: Path | None = Field(default=None)
+    host_deploy_dir: Path | None = Field(default=None)
+    system_status_dir: Path = Field(default=Path("/data/system"))
+    updater_image: str = Field(default="")
     plugin_source_root: Path = Field(default=Path("/data/plugin_builds"))
     plugin_base_image: str = Field(default="pies-plugin-base:latest")
     plugin_image_prefix: str = Field(default="pies-plugin")

@@ -1,6 +1,6 @@
 # 公开契约兼容与数据迁移政策
 
-> 文档状态：生效规范；规范版本：`1.0.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)（`1.30.0`）
+> 文档状态：生效规范；规范版本：`1.0.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)（`1.31.0`）
 
 本页是 pIES 自 `2.0.0` 公众正式版起的**唯一权威**版本演进、公开契约冻结、数据升级迁移与第三方制品兼容政策。
 
@@ -54,9 +54,9 @@
 
 ## 4. 升级与回滚操作边界
 
-单机 Docker 部署的升级、备份与回退统一通过 `scripts/pies-ops.sh`（Linux/macOS）或 `scripts/pies-ops.ps1`（Windows）执行（命令细节见 [部署与运行](deployment.md)）：
+单机 Docker 部署的升级、备份与回退统一通过 `scripts/pies-ops.sh`（Linux/macOS）、`scripts/pies-ops.ps1`（Windows）或预构建镜像模式下的「系统设置 → 系统版本与更新」一键升级入口执行（架构与命令细节见 [部署与运行](deployment.md)）：
 
-1. **升级前强制备份**：`pies-ops upgrade` 自动暂停写入、生成 `ies.ops-backup@1.0.0` 一致性归档（覆盖 PostgreSQL 逻辑转储、`/data/objects`、`.env` / 部署配置与外层 `.sha256`）并保留当前应用及已就绪插件镜像回滚标签。
+1. **升级前强制备份与预拉分离**：命令行 `pies-ops upgrade` 与浏览器一键自动升级共用同一套语义——镜像模式下先不停服预拉目标版本镜像，再暂停写入、生成 `ies.ops-backup@1.0.0` 一致性归档（覆盖 PostgreSQL 逻辑转储、`/data/objects`、`.env` / 部署配置与外层 `.sha256`）并保留当前应用及已就绪插件镜像回滚标签；若目标版本 `fun.maopao.pies.compose-schema` 高于本地编排版本，浏览器拒绝覆写 `docker-compose.yml` 并交由人工按终端指引升级。
 2. **回滚与独立恢复的职责区分**：严禁仅回退应用代码/镜像而沿用已迁移的新库，且跨数据库、对象存储与容器镜像的恢复步骤不构成跨子系统整体 ACID 事务：
    - **`pies-ops rollback`**：专用于回退最近一次 `pies-ops upgrade`，会按升级阶段保留的 `pies-rollback-*` 标签回切匹配的应用与插件镜像，随后以单事务恢复数据库并替换 `/data/objects`（默认保留既有部署配置 `.env` 不覆盖）；
    - **`pies-ops restore`**：仅从指定归档恢复数据库（单事务还原）、`/data/objects` 与可选配置（显式传入 `--restore-env` / `-RestoreEnv` 时覆盖），**不会自动回切应用或插件镜像**（若当前宿主机缺少对应插件镜像仅输出告警）；跨版本单独执行 `restore` 时，运维人员须先自行切回匹配版本的应用与插件镜像。

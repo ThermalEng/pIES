@@ -63,10 +63,10 @@ pIES Windows 单机一键一致性运维工具
            校验后按需先还原配置并自动打 pre-restore 兜底快照，在单个 PostgreSQL 事务内清库并还原 db.dump、原子替换 /data/objects 并拉起全栈
 
   upgrade  [-Tag <标签> | -Branch <分支>] [-AllowDirty] [-AutoRollback]
-           保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份（切换期间不重新开放写入），严格拉取目标代码并重建验证 /api/readyz
+           保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份（切换期间不重新开放写入），源码模式拉取代码重建，镜像模式预拉取并校验最低前置版本后切换验证 /api/readyz
 
   rollback [-Archive <备份包.tar.gz>] [-Yes]
-           读取最近一次 upgrade 记录，切回原提交、优先复用本地 pies-rollback-* 应用与插件镜像并恢复升级前快照
+           读取最近一次 upgrade 记录，切回原提交（或恢复镜像版本 PIES_VERSION）、优先复用本地 pies-rollback-* 应用与插件镜像并恢复升级前快照
 
 通用选项：
   -RepoDir <路径>           指定 pIES 仓库目录（默认脚本上级目录）
@@ -124,6 +124,67 @@ function Get-ComposeBaseArgs {
         $argsList.Add($f)
     }
     return ,$argsList.ToArray()
+}
+
+function Upsert-EnvVar([string]$Key, [string]$Val) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $replaced = $false
+    if (Test-Path -LiteralPath $EnvFile) {
+        foreach ($line in (Get-Content -LiteralPath $EnvFile -Encoding UTF8)) {
+            if (-not $replaced -and $line -match "^$([regex]::Escape($Key))=") {
+                $lines.Add("$Key=$Val")
+                $replaced = $true
+            } else {
+                $lines.Add($line)
+            }
+        }
+    }
+    if (-not $replaced) {
+        $lines.Add("$Key=$Val")
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($EnvFile, (($lines -join "`n") + "`n"), $utf8NoBom)
+}
+
+function Get-ImageLabel([string]$ImageRef, [string]$LabelKey) {
+    $raw = (& docker inspect $ImageRef --format '{{json .Config.Labels}}' 2>$null)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($raw -join ""))) {
+        return ""
+    }
+    try {
+        $obj = (($raw -join "`n").Trim() | ConvertFrom-Json)
+        if ($null -ne $obj -and $null -ne $obj.$LabelKey) {
+            return ([string]$obj.$LabelKey).Trim()
+        }
+    } catch {}
+    return ""
+}
+
+function Test-ImageDeployment {
+    if ((Test-Path -LiteralPath $ComposeFile[0] -PathType Leaf) -and (Select-String -LiteralPath $ComposeFile[0] -Pattern '^\s*build:' -Quiet)) {
+        return $false
+    }
+    $dockerfile = Join-Path (Join-Path $RepoDir "backend") "Dockerfile"
+    if (-not (Test-Path -LiteralPath $dockerfile -PathType Leaf)) {
+        return $true
+    }
+    $prefix = Read-EnvVar "PIES_IMAGE_PREFIX" ""
+    if (-not [string]::IsNullOrWhiteSpace($prefix)) {
+        return $true
+    }
+    return $false
+}
+
+function Test-SemverLt([string]$A, [string]$B) {
+    $ca = ($A -replace '^v', '') -replace '-.*$', ''
+    $cb = ($B -replace '^v', '') -replace '-.*$', ''
+    if ($ca -notmatch '^(\d+)\.(\d+)\.(\d+)$') { return $false }
+    $a1 = [int]$Matches[1]; $a2 = [int]$Matches[2]; $a3 = [int]$Matches[3]
+    if ($cb -notmatch '^(\d+)\.(\d+)\.(\d+)$') { return $false }
+    $b1 = [int]$Matches[1]; $b2 = [int]$Matches[2]; $b3 = [int]$Matches[3]
+    if ($a1 -ne $b1) { return ($a1 -lt $b1) }
+    if ($a2 -ne $b2) { return ($a2 -lt $b2) }
+    return ($a3 -lt $b3)
 }
 
 function Invoke-DC {
@@ -321,6 +382,13 @@ function Get-PiesVersion {
         foreach ($line in Get-Content -LiteralPath $pyproj -Encoding UTF8) {
             if ($line -match '^\s*version\s*=\s*"([^"]+)"') { return $Matches[1] }
         }
+    }
+    $imgInfo = Get-ServiceImageInfo "backend"
+    if (-not [string]::IsNullOrWhiteSpace($imgInfo.name)) {
+        $lblVer = Get-ImageLabel $imgInfo.name "org.opencontainers.image.version"
+        if (-not [string]::IsNullOrWhiteSpace($lblVer)) { return $lblVer }
+        $lblTag = Get-ImageLabel $imgInfo.name "fun.maopao.pies.release-tag"
+        if (-not [string]::IsNullOrWhiteSpace($lblTag)) { return $lblTag }
     }
     return "unknown"
 }
@@ -700,12 +768,23 @@ function Invoke-Restore([string]$ArchivePath, [bool]$YesFlag, [bool]$SkipSafetyF
 }
 
 function Invoke-Upgrade {
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Fail "upgrade 需要 git 命令" }
+    $imageMode = Test-ImageDeployment
+    if ($imageMode) {
+        if (-not [string]::IsNullOrWhiteSpace($Branch)) {
+            Stop-Fail "预构建镜像部署模式不支持 -Branch，请使用 -Tag <vX.Y.Z|latest>"
+        }
+        if ([string]::IsNullOrWhiteSpace($Tag)) {
+            Stop-Fail "预构建镜像部署模式请指定目标标签，例如：-Tag v2.1.0"
+        }
+    } else {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Fail "upgrade 需要 git 命令" }
+    }
+
     $dbName = Read-EnvVar "PIES_DB_NAME" "pies"
     $dbUser = Read-EnvVar "PIES_DB_USER" "pies"
     Ensure-PostgresReady -DbUser $dbUser -DbName $dbName
 
-    if (-not $AllowDirty) {
+    if ((-not $imageMode) -and (-not $AllowDirty)) {
         $dirty = (& git -C $RepoDir status --porcelain)
         if (-not [string]::IsNullOrWhiteSpace(($dirty -join ""))) {
             Stop-Fail "仓库工作区存在未提交改动，请先提交/暂存或传入 -AllowDirty"
@@ -716,9 +795,52 @@ function Invoke-Upgrade {
     $ts = $nowUtc.ToString("yyyyMMddTHHmmssZ")
     $tsTag = $nowUtc.ToString("yyyyMMddHHmmss")
     $prevVer = Get-PiesVersion
-    $prevCommit = (& git -C $RepoDir rev-parse HEAD).Trim()
-    $prevRef = (& git -C $RepoDir symbolic-ref --short HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prevRef)) { $prevRef = "detached" } else { $prevRef = $prevRef.Trim() }
+    $prevPiesVersion = Read-EnvVar "PIES_VERSION" "latest"
+    $prevCommit = ""
+    $prevRef = ""
+    $imagePrefix = "ghcr.io/thermaleng"
+    $targetBackendImg = ""
+
+    if (-not $imageMode) {
+        $prevCommit = (& git -C $RepoDir rev-parse HEAD).Trim()
+        $prevRef = (& git -C $RepoDir symbolic-ref --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prevRef)) { $prevRef = "detached" } else { $prevRef = $prevRef.Trim() }
+    } else {
+        Write-Info "预拉取目标版本镜像 ($Tag)..."
+        $oldVerEnv = $env:PIES_VERSION
+        try {
+            $env:PIES_VERSION = $Tag
+            Invoke-DC @("pull")
+        } catch {
+            Stop-Fail "预拉取目标版本镜像失败：$Tag（当前运行服务未受影响）：$($_.Exception.Message)"
+        } finally {
+            if ($null -eq $oldVerEnv) { Remove-Item Env:PIES_VERSION -ErrorAction SilentlyContinue } else { $env:PIES_VERSION = $oldVerEnv }
+        }
+
+        $imagePrefix = (Read-EnvVar "PIES_IMAGE_PREFIX" "ghcr.io/thermaleng").TrimEnd('/')
+        $targetBackendImg = "${imagePrefix}/pies-backend:$Tag"
+        $minUpgradeFrom = Get-ImageLabel $targetBackendImg "fun.maopao.pies.min-upgrade-from"
+        if (-not [string]::IsNullOrWhiteSpace($minUpgradeFrom)) {
+            $curSemver = $prevVer
+            if ($curSemver -eq "unknown" -and -not [string]::IsNullOrWhiteSpace($prevPiesVersion)) {
+                $prevImg = "${imagePrefix}/pies-backend:$prevPiesVersion"
+                $curSemver = Get-ImageLabel $prevImg "org.opencontainers.image.version"
+                if ([string]::IsNullOrWhiteSpace($curSemver)) {
+                    $curSemver = Get-ImageLabel $prevImg "fun.maopao.pies.release-tag"
+                }
+                if ([string]::IsNullOrWhiteSpace($curSemver) -and ($prevPiesVersion -match '^v?\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')) {
+                    $curSemver = $prevPiesVersion
+                }
+            }
+            $normCur = ($curSemver -replace '^v', '') -replace '-.*$', ''
+            if ($normCur -notmatch '^\d+\.\d+\.\d+$') {
+                Stop-Fail "无法识别当前运行版本（请先启动 backend 或在 .env 中锁定 PIES_VERSION），无法校验目标版本最低前置版本 ($minUpgradeFrom)。"
+            }
+            if (Test-SemverLt $curSemver $minUpgradeFrom) {
+                Stop-Fail "当前运行版本 ($curSemver) 低于目标版本 ($Tag) 要求的最低前置版本 ($minUpgradeFrom)，禁止跨版本直跳；请先升级至 $minUpgradeFrom 后再继续升级。"
+            }
+        }
+    }
 
     $imgBackend = Get-ServiceImageInfo "backend"
     $imgWeb = Get-ServiceImageInfo "web"
@@ -766,8 +888,10 @@ function Invoke-Upgrade {
     $state = [ordered]@{
         schema                 = "ies.ops-upgrade-state"
         schema_version         = "1.0.0"
+        mode                   = if ($imageMode) { "image" } else { "source" }
         recorded_at            = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         prev_version           = $prevVer
+        prev_pies_version      = $prevPiesVersion
         prev_git_ref           = $prevRef
         prev_git_commit        = $prevCommit
         pre_upgrade_backup     = $preBackup
@@ -785,25 +909,50 @@ function Invoke-Upgrade {
 
     $upgradeOk = $true
     try {
-        if (-not [string]::IsNullOrWhiteSpace($Tag)) {
-            Write-Info "拉取并切换至发布标签 $Tag..."
-            & git -C $RepoDir fetch --tags origin
-            if ($LASTEXITCODE -ne 0) { throw "git fetch tags failed" }
-            & git -C $RepoDir checkout "tags/$Tag"
-            if ($LASTEXITCODE -ne 0) { throw "git checkout tags/$Tag failed" }
-        } elseif (-not [string]::IsNullOrWhiteSpace($Branch)) {
-            Write-Info "拉取并切换至分支 $Branch..."
-            & git -C $RepoDir fetch origin $Branch
-            if ($LASTEXITCODE -ne 0) { throw "git fetch origin $Branch failed" }
-            & git -C $RepoDir checkout $Branch
-            if ($LASTEXITCODE -ne 0) { throw "git checkout $Branch failed" }
-            & git -C $RepoDir pull --ff-only origin $Branch
-            if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only origin $Branch failed" }
-        }
+        if ($imageMode) {
+            $targetPinned = $Tag
+            if ($Tag -eq "latest" -and -not [string]::IsNullOrWhiteSpace($targetBackendImg)) {
+                $detectedTag = Get-ImageLabel $targetBackendImg "fun.maopao.pies.release-tag"
+                if (-not [string]::IsNullOrWhiteSpace($detectedTag) -and ($detectedTag -match '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$')) {
+                    if (-not [string]::IsNullOrWhiteSpace($imagePrefix)) {
+                        foreach ($svcImg in @("pies-backend", "pies-web", "pies-job-runner", "pies-plugin-base")) {
+                            & docker tag "$($imagePrefix.TrimEnd('/'))/${svcImg}:latest" "$($imagePrefix.TrimEnd('/'))/${svcImg}:${detectedTag}" 2>$null | Out-Null
+                        }
+                    }
+                    $targetPinned = $detectedTag
+                }
+            }
+            Upsert-EnvVar "PIES_VERSION" $targetPinned
+            Write-Info "切换 PIES_VERSION=$targetPinned 并重启目标版本容器栈..."
+            $oldVerSwitch = $env:PIES_VERSION
+            try {
+                $env:PIES_VERSION = $targetPinned
+                Invoke-DC @("up", "-d", "--remove-orphans")
+                if (-not (Wait-BackendReady 240)) { $upgradeOk = $false }
+            } finally {
+                if ($null -eq $oldVerSwitch) { Remove-Item Env:PIES_VERSION -ErrorAction SilentlyContinue } else { $env:PIES_VERSION = $oldVerSwitch }
+            }
+        } else {
+            if (-not [string]::IsNullOrWhiteSpace($Tag)) {
+                Write-Info "拉取并切换至发布标签 $Tag..."
+                & git -C $RepoDir fetch --tags origin
+                if ($LASTEXITCODE -ne 0) { throw "git fetch tags failed" }
+                & git -C $RepoDir checkout "tags/$Tag"
+                if ($LASTEXITCODE -ne 0) { throw "git checkout tags/$Tag failed" }
+            } elseif (-not [string]::IsNullOrWhiteSpace($Branch)) {
+                Write-Info "拉取并切换至分支 $Branch..."
+                & git -C $RepoDir fetch origin $Branch
+                if ($LASTEXITCODE -ne 0) { throw "git fetch origin $Branch failed" }
+                & git -C $RepoDir checkout $Branch
+                if ($LASTEXITCODE -ne 0) { throw "git checkout $Branch failed" }
+                & git -C $RepoDir pull --ff-only origin $Branch
+                if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only origin $Branch failed" }
+            }
 
-        Write-Info "重建并启动目标版本容器栈..."
-        Invoke-DC @("up", "-d", "--build")
-        if (-not (Wait-BackendReady 240)) { $upgradeOk = $false }
+            Write-Info "重建并启动目标版本容器栈..."
+            Invoke-DC @("up", "-d", "--build")
+            if (-not (Wait-BackendReady 240)) { $upgradeOk = $false }
+        }
     } catch {
         Write-Warn "升级过程出错：$($_.Exception.Message)"
         $upgradeOk = $false
@@ -841,66 +990,84 @@ function Invoke-Rollback([string]$ExplicitArchive, [bool]$YesFlag) {
 
     $prevCommit = if ($null -ne $state) { [string]$state.prev_git_commit } else { "" }
     $prevRef = if ($null -ne $state) { [string]$state.prev_git_ref } else { "" }
+    $stateMode = if ($null -ne $state -and $null -ne $state.mode) { [string]$state.mode } else { "" }
+    $prevPiesVersion = if ($null -ne $state -and $null -ne $state.prev_pies_version) { [string]$state.prev_pies_version } else { "" }
+    $rollbackImageMode = ($stateMode -eq "image") -or (Test-ImageDeployment)
 
     if (-not $YesFlag) {
-        $ans = Read-Host "即将回滚至快照 $targetArchive（代码目标：$prevCommit），是否继续？[y/N]"
+        $targetDesc = if ($rollbackImageMode -and -not [string]::IsNullOrWhiteSpace($prevPiesVersion)) { "PIES_VERSION=$prevPiesVersion" } else { $prevCommit }
+        $ans = Read-Host "即将回滚至快照 $targetArchive（目标：$targetDesc），是否继续？[y/N]"
         if ($ans -notin @("y", "Y", "yes")) { Stop-Fail "用户取消回滚" }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($prevCommit) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        Write-Info "切回升级前代码版本 ($prevRef @ $($prevCommit.Substring(0, [Math]::Min(8, $prevCommit.Length))))..."
-        $refSha = if ($prevRef -and $prevRef -ne "detached") { (& git -C $RepoDir rev-parse --verify "refs/heads/$prevRef" 2>$null) } else { "" }
-        if ($refSha -and $refSha.Trim() -eq $prevCommit) {
-            & git -C $RepoDir checkout $prevRef 2>$null
-        } else {
-            & git -C $RepoDir checkout --detach $prevCommit
+    $oldVerRollback = $env:PIES_VERSION
+    try {
+        if ($rollbackImageMode) {
+            if (-not [string]::IsNullOrWhiteSpace($prevPiesVersion)) {
+                Write-Info "恢复 .env 中 PIES_VERSION=$prevPiesVersion..."
+                Upsert-EnvVar "PIES_VERSION" $prevPiesVersion
+                $env:PIES_VERSION = $prevPiesVersion
+            }
+        } elseif (-not [string]::IsNullOrWhiteSpace($prevCommit) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+            Write-Info "切回升级前代码版本 ($prevRef @ $($prevCommit.Substring(0, [Math]::Min(8, $prevCommit.Length))))..."
+            $refSha = if ($prevRef -and $prevRef -ne "detached") { (& git -C $RepoDir rev-parse --verify "refs/heads/$prevRef" 2>$null) } else { "" }
+            if ($refSha -and $refSha.Trim() -eq $prevCommit) {
+                & git -C $RepoDir checkout $prevRef 2>$null
+            } else {
+                & git -C $RepoDir checkout --detach $prevCommit
+            }
         }
-    }
 
-    $reusedAll = $true
-    if ($null -ne $state -and $null -ne $state.rollback_images) {
-        foreach ($svc in @("backend", "web", "job_runner")) {
-            $entry = $state.rollback_images.$svc
-            if ($null -ne $entry -and $entry.tag -and $entry.original) {
-                & docker image inspect $entry.tag 2>$null | Out-Null
-                if ($LASTEXITCODE -eq 0) {
-                    & docker tag $entry.tag $entry.original
-                    if ($LASTEXITCODE -ne 0) { Stop-Fail "还原 $svc 回滚镜像标签失败：$($entry.tag) -> $($entry.original)" }
+        $reusedAll = $true
+        if ($null -ne $state -and $null -ne $state.rollback_images) {
+            foreach ($svc in @("backend", "web", "job_runner")) {
+                $entry = $state.rollback_images.$svc
+                if ($null -ne $entry -and $entry.tag -and $entry.original) {
+                    & docker image inspect $entry.tag 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        & docker tag $entry.tag $entry.original
+                        if ($LASTEXITCODE -ne 0) { Stop-Fail "还原 $svc 回滚镜像标签失败：$($entry.tag) -> $($entry.original)" }
+                    } else {
+                        $reusedAll = $false
+                    }
                 } else {
                     $reusedAll = $false
                 }
-            } else {
-                $reusedAll = $false
             }
+        } else {
+            $reusedAll = $false
         }
-    } else {
-        $reusedAll = $false
-    }
 
-    $restoredPlugins = 0
-    if ($null -ne $state -and $null -ne $state.rollback_plugin_images) {
-        foreach ($p in $state.rollback_plugin_images) {
-            if ($p.tag -and $p.original) {
-                & docker image inspect $p.tag 2>$null | Out-Null
-                if ($LASTEXITCODE -eq 0) {
-                    & docker tag $p.tag $p.original
-                    if ($LASTEXITCODE -ne 0) { Stop-Fail "还原插件回滚镜像标签失败：$($p.tag) -> $($p.original)" }
-                    $restoredPlugins += 1
+        $restoredPlugins = 0
+        if ($null -ne $state -and $null -ne $state.rollback_plugin_images) {
+            foreach ($p in $state.rollback_plugin_images) {
+                if ($p.tag -and $p.original) {
+                    & docker image inspect $p.tag 2>$null | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        & docker tag $p.tag $p.original
+                        if ($LASTEXITCODE -ne 0) { Stop-Fail "还原插件回滚镜像标签失败：$($p.tag) -> $($p.original)" }
+                        $restoredPlugins += 1
+                    }
                 }
             }
         }
-    }
 
-    if ($reusedAll) {
-        Write-Info "已复用本地保留的升级前应用镜像与 $restoredPlugins 个插件镜像，跳过重编译"
-    } else {
-        Write-Info "本地回滚应用镜像不完整，正在按回退后代码重新构建镜像（已还原 $restoredPlugins 个插件镜像）..."
-        Invoke-DC @("build")
-    }
+        if ($reusedAll) {
+            Write-Info "已复用本地保留的升级前应用镜像与 $restoredPlugins 个插件镜像，跳过重编译"
+        } elseif ($rollbackImageMode) {
+            Write-Info "本地回滚应用镜像不完整，正在按 PIES_VERSION=$prevPiesVersion 重新拉取镜像（已还原 $restoredPlugins 个插件镜像）..."
+            Invoke-DC @("pull")
+        } else {
+            Write-Info "本地回滚应用镜像不完整，正在按回退后代码重新构建镜像（已还原 $restoredPlugins 个插件镜像）..."
+            Invoke-DC @("build")
+        }
 
-    Invoke-Restore -ArchivePath $targetArchive -YesFlag $true -SkipSafetyFlag $true -RestoreEnvFlag $false
-    $restoredVer = Get-PiesVersion
-    Write-Ok "回滚完成，当前运行版本：$restoredVer"
+        Invoke-Restore -ArchivePath $targetArchive -YesFlag $true -SkipSafetyFlag $true -RestoreEnvFlag $false
+        $restoredVer = Get-PiesVersion
+        Write-Ok "回滚完成，当前运行版本：$restoredVer"
+    } finally {
+        if ($null -eq $oldVerRollback) { Remove-Item Env:PIES_VERSION -ErrorAction SilentlyContinue } else { $env:PIES_VERSION = $oldVerRollback }
+    }
 }
 
 switch ($Command) {
