@@ -81,15 +81,6 @@ export interface DeviceSummaryPropertyDto {
   label?: string | Record<string, string> | null
 }
 
-export interface DeviceSummarySeedDatasetDto {
-  path: string
-  kind?: 'device_data'
-  resolution?: string | null
-  point_count?: number | null
-  unit?: string | null
-  columns?: Array<{ name: string; unit?: string | null }>
-}
-
 export interface DeviceSummaryEconomicsDto {
   currency?: string
   quote_region?: string | null
@@ -125,10 +116,8 @@ export interface DeviceSummaryDto {
   ports?: DeviceSummaryPortDto[]
   key_properties?: DeviceSummaryPropertyDto[]
   has_economics?: boolean
-  economics_summary?: DeviceSummaryEconomicsDto | null
   supported_regions?: string[]
   regional_economics_summary?: Record<string, DeviceSummaryEconomicsDto> | null
-  seed_datasets?: DeviceSummarySeedDatasetDto[]
 }
 
 /** 本地生态制品条目(对应 backend serialize_artifact)。 */
@@ -153,7 +142,6 @@ export interface LocalArtifactDto {
     has_economics?: boolean
     names?: Record<string, string>
     device_summary?: DeviceSummaryDto
-    seed_datasets?: DeviceSummarySeedDatasetDto[]
     indicators?: PluginIndicatorDto[]
     factor_presets?: PluginFactorPresetDto[]
     parameter_presets?: PluginParameterPresetDto[]
@@ -185,7 +173,6 @@ export interface DeviceModelValidateResponseDto {
   has_economics?: boolean
   receipt?: Record<string, unknown>
   device_summary?: DeviceSummaryDto
-  seed_datasets?: DeviceSummarySeedDatasetDto[]
 }
 
 /** 本地生态列表响应(GET /api/ecosystem/artifacts)。 */

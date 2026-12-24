@@ -115,29 +115,6 @@ def detect_economics_currency(economics: Mapping[str, Any] | None) -> str | None
     return None
 
 
-def collect_economics_price_paths(economics: Mapping[str, Any] | None) -> list[str]:
-    """按出现顺序去重收集单个经济预设引用的包内价格 CSV path 列表。"""
-    if not isinstance(economics, Mapping) or not economics:
-        return []
-    seen: set[str] = set()
-    paths: list[str] = []
-    tariffs = economics.get("energy_tariffs")
-    if isinstance(tariffs, Mapping):
-        for tariff in tariffs.values():
-            if not isinstance(tariff, Mapping):
-                continue
-            pricing = tariff.get("pricing")
-            if not isinstance(pricing, Mapping):
-                continue
-            pkind = pricing.get("kind")
-            if pkind == "time_series" and isinstance(pricing.get("path"), str):
-                p = pricing["path"].strip()
-                if p and p not in seen:
-                    seen.add(p)
-                    paths.append(p)
-    return paths
-
-
 def _thaw(value: Any) -> Any:
     """递归将 MappingProxyType/tuple 解冻为普通可变 dict/list，避免 copy.deepcopy 崩溃。"""
     if isinstance(value, Mapping):
@@ -158,19 +135,15 @@ def strip_quote_metadata(economics: Mapping[str, Any] | None) -> dict[str, Any] 
 
 
 def evaluate_region_preset_match(
-    economics: Mapping[str, Any] | None,
     regional_economics: Mapping[str, Mapping[str, Any]] | None,
     *,
     project_currency: str,
     project_region: str | None,
     project_price_basis: str | None,
-    preset_currencies_by_region: Mapping[str, set[str]] | None = None,
-    fallback_quote_currency: str | None = None,
 ) -> dict[str, Any]:
     """无汇率多地区 Copy-on-Drop 确定性匹配判定（Case A / Case B / Case C）。"""
     has_regional = isinstance(regional_economics, Mapping) and bool(regional_economics)
-    has_single = isinstance(economics, Mapping) and bool(economics)
-    if not has_regional and not has_single:
+    if not has_regional:
         return {
             "action": "no_economics",
             "reason": "no_economics",
@@ -185,122 +158,33 @@ def evaluate_region_preset_match(
         else None
     )
 
-    if has_regional and isinstance(regional_economics, Mapping):
-        supported = list(regional_economics.keys())
-        base: dict[str, Any] = {
-            "project_region": norm_project_region,
-            "project_currency": project_currency,
-            "project_price_basis": project_price_basis,
-            "supported_regions": supported,
-        }
-        if not norm_project_region or norm_project_region == "CUSTOM":
-            return {
-                **base,
-                "action": "unmatched_empty",
-                "reason": "region_not_supported",
-                "matched_economics": None,
-                "matched_region": None,
-            }
-        preset = regional_economics.get(norm_project_region)
-        if not isinstance(preset, Mapping):
-            return {
-                **base,
-                "action": "unmatched_empty",
-                "reason": "region_not_supported",
-                "matched_economics": None,
-                "matched_region": None,
-            }
-        preset_currencies = set(
-            (preset_currencies_by_region or {}).get(norm_project_region)
-            or collect_economics_currencies(preset)
-        )
-        foreign = sorted(c for c in preset_currencies if c != project_currency)
-        if foreign:
-            return {
-                **base,
-                "action": "unmatched_empty",
-                "reason": "currency_mismatch",
-                "matched_economics": None,
-                "matched_region": None,
-                "quote_currency": foreign[0],
-            }
-        pb_raw = preset.get("price_basis")
-        quote_basis = pb_raw if isinstance(pb_raw, str) and pb_raw in PRICE_BASIS_VALUES else None
-        if project_price_basis is not None and quote_basis != project_price_basis:
-            return {
-                **base,
-                "action": "unmatched_empty",
-                "reason": "price_basis_mismatch" if quote_basis else "price_basis_unknown",
-                "matched_economics": None,
-                "matched_region": None,
-                "quote_price_basis": quote_basis,
-            }
-        return {
-            **base,
-            "action": "matched",
-            "reason": "matched",
-            "matched_economics": preset,
-            "matched_region": norm_project_region,
-            "quote_currency": next(iter(sorted(preset_currencies)), project_currency),
-            "quote_price_basis": quote_basis,
-        }
-
-    # 单块 economics
-    assert isinstance(economics, Mapping)
-    qr_raw = economics.get("quote_region")
-    quote_region = qr_raw.strip() if isinstance(qr_raw, str) and qr_raw.strip() else None
-    pb_raw = economics.get("price_basis")
-    quote_basis = pb_raw if isinstance(pb_raw, str) and pb_raw in PRICE_BASIS_VALUES else None
-    quote_currencies = set(collect_economics_currencies(economics))
-    if not quote_currencies and fallback_quote_currency:
-        quote_currencies.add(fallback_quote_currency)
-    supported = [quote_region] if quote_region and is_valid_region_code(quote_region) else []
-    base = {
+    assert isinstance(regional_economics, Mapping)
+    supported = list(regional_economics.keys())
+    base: dict[str, Any] = {
         "project_region": norm_project_region,
         "project_currency": project_currency,
         "project_price_basis": project_price_basis,
-        "quote_region": quote_region,
-        "quote_price_basis": quote_basis,
         "supported_regions": supported,
     }
-    # 完整来源检查：项目已设地区或已绑财税时，单块报价缺少 quote_region 或 price_basis 任一即视为未知
-    if norm_project_region or project_price_basis is not None:
-        if quote_region is None:
-            return {
-                **base,
-                "action": "unmatched_empty",
-                "reason": "quote_region_unknown",
-                "matched_economics": None,
-                "matched_region": None,
-            }
-        if quote_basis is None:
-            return {
-                **base,
-                "action": "unmatched_empty",
-                "reason": "price_basis_unknown",
-                "matched_economics": None,
-                "matched_region": None,
-            }
-    # 地区检查
-    if norm_project_region and quote_region != norm_project_region:
+    if not norm_project_region or norm_project_region == "CUSTOM":
         return {
             **base,
             "action": "unmatched_empty",
-            "reason": "region_mismatch",
+            "reason": "region_not_supported",
             "matched_economics": None,
             "matched_region": None,
         }
-    # 含税口径检查
-    if project_price_basis is not None and quote_basis != project_price_basis:
+    preset = regional_economics.get(norm_project_region)
+    if not isinstance(preset, Mapping):
         return {
             **base,
             "action": "unmatched_empty",
-            "reason": "price_basis_mismatch",
+            "reason": "region_not_supported",
             "matched_economics": None,
             "matched_region": None,
         }
-    # 币种检查
-    foreign = sorted(c for c in quote_currencies if c != project_currency)
+    preset_currencies = set(collect_economics_currencies(preset))
+    foreign = sorted(c for c in preset_currencies if c != project_currency)
     if foreign:
         return {
             **base,
@@ -310,13 +194,25 @@ def evaluate_region_preset_match(
             "matched_region": None,
             "quote_currency": foreign[0],
         }
+    pb_raw = preset.get("price_basis")
+    quote_basis = pb_raw if isinstance(pb_raw, str) and pb_raw in PRICE_BASIS_VALUES else None
+    if project_price_basis is not None and quote_basis != project_price_basis:
+        return {
+            **base,
+            "action": "unmatched_empty",
+            "reason": "price_basis_mismatch" if quote_basis else "price_basis_unknown",
+            "matched_economics": None,
+            "matched_region": None,
+            "quote_price_basis": quote_basis,
+        }
     return {
         **base,
         "action": "matched",
         "reason": "matched",
-        "matched_economics": economics,
-        "matched_region": quote_region,
-        "quote_currency": next(iter(sorted(quote_currencies)), project_currency),
+        "matched_economics": preset,
+        "matched_region": norm_project_region,
+        "quote_currency": next(iter(sorted(preset_currencies)), project_currency),
+        "quote_price_basis": quote_basis,
     }
 
 
@@ -517,7 +413,6 @@ def route_missing_tax_categories(
 __all__ = [
     "REGION_CODE_RE",
     "collect_economics_currencies",
-    "collect_economics_price_paths",
     "detect_economics_currency",
     "evaluate_region_preset_match",
     "is_valid_region_code",

@@ -102,19 +102,5 @@ export function buildReferenceQuotes(
     }
     return out
   }
-  if (summary.economics_summary) {
-    const block = summary.economics_summary
-    const qr = block.quote_region ?? null
-    if (excludeRegion && qr === excludeRegion) return []
-    const rows = extractSummaryRows(block)
-    if (rows.length > 0) {
-      out.push({
-        regionCode: qr,
-        currency: block.currency ?? null,
-        priceBasis: block.price_basis ?? null,
-        rows,
-      })
-    }
-  }
   return out
 }

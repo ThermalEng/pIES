@@ -453,8 +453,6 @@ def create_app(
                     ).encode()
                 for asset_rel, asset_bytes in dev_pkg.assets.items():
                     files_to_commit[f"{base_dir}/{asset_rel}"] = asset_bytes
-                for data_rel, data_bytes in dev_pkg.bundled_data.items():
-                    files_to_commit[f"{base_dir}/{data_rel}"] = data_bytes
                 submission_payload: dict[str, Any] = {
                     "schema": MARKET_SUBMISSION_SCHEMA,
                     "schema_version": MARKET_SUBMISSION_VERSION,

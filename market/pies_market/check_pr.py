@@ -24,7 +24,6 @@ from pies_market._contracts import (
     OPTIONAL_DOC_FILENAMES,
     PLUGIN_KINDS,
     MarketError,
-    collect_dir_data_files,
     collect_dir_docs_and_media,
     extract_submission_metadata_from_pr_body,
     load_plugin_manifest,
@@ -869,7 +868,6 @@ def scan_and_validate_artifacts(
                         "meta.yaml",
                         f"{art_id}.device.yaml",
                         "assets",
-                        "data",
                         *OPTIONAL_DOC_FILENAMES.values(),
                     }
                     for child in sorted(ver_dir.iterdir()):
@@ -897,9 +895,8 @@ def scan_and_validate_artifacts(
                                     f"Device directory {ver_dir} exceeds max uncompressed size "
                                     f"({MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES} bytes)"
                                 )
-                    bundled_data = collect_dir_data_files(ver_dir)
                     device_doc = validate_device_model_file(
-                        source_path, allow_user_namespace=False, bundled_files=bundled_data
+                        source_path, allow_user_namespace=False
                     )
                     if device_doc["device"]["id"] != art_id:
                         raise MarketValidationError(
@@ -914,7 +911,7 @@ def scan_and_validate_artifacts(
                             f"Device model artifact missing non-empty README.md: {ver_dir}"
                         )
                     docs_map, media_paths = collect_dir_docs_and_media(ver_dir)
-                    device_summary = build_device_summary(device_doc, bundled_files=bundled_data)
+                    device_summary = build_device_summary(device_doc)
                     entries.append(
                         MarketArtifactEntry(
                             id=art_id,

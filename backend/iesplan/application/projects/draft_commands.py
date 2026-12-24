@@ -75,10 +75,8 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
         },
         "update_semantics": (
             "Appends a new self-contained device node named `name` (fails if `name` already "
-            "exists). Bundled seed CSVs are imported at their native resolution first; slots "
-            "are auto-bound ONLY when native resolution matches project.baseline_resolution, "
-            "otherwise slots stay unbound and are reported in unbound_notices while imported "
-            "dataset versions remain available."
+            "exists). Copies constant predefined defaults and matches regional_economics against "
+            "the project region, currency, and price basis."
         ),
         "minimal_example": {
             "unit": "model",

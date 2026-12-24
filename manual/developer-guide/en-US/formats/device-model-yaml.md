@@ -2,7 +2,7 @@
 
 > Contract ID: `ies.device-model`; Target `schema_version`: `"1.0.0"` (`1.9.0` Effective Target Contract); Recommended Filenames: standalone `<device-id>.device.yaml`, full prototype package `<device-id>-r<revision>.device.zip`
 
-`ies.device-model` defines a reusable **self-contained engineering device prototype** structurally isomorphic to a project assembly device node (`assembly.devices.<instance_id>`): in addition to stable identity and library classification metadata (`device`), time-invariant technical parameters (`properties`), five-kind time-series ports (`interfaces`), and restricted declarative technical equations (`equations`), a prototype MAY optionally carry a default asset origin (`asset_origin`), isomorphic default economic parameters (`economics`), and default predefined-port source bindings (`predefined_interfaces`), and MAY be packaged as a `.device.zip` archive bundling standard seed data/price CSV files (`data/*.csv`), bilingual documentation, and schematic diagrams.
+`ies.device-model` defines a reusable **self-contained engineering device prototype** structurally isomorphic to a project assembly device node (`assembly.devices.<instance_id>`): in addition to stable identity and library classification metadata (`device`), time-invariant technical parameters (`properties`), five-kind time-series ports (`interfaces`), and restricted declarative technical equations (`equations`), a prototype MAY optionally carry a default asset origin (`asset_origin`), region-keyed economic presets (`regional_economics`), and constant default predefined-port bindings (`predefined_interfaces`, `constant` only), and MAY be packaged as a `.device.zip` archive bundling bilingual documentation and schematic diagrams (device prototypes are decoupled from project time-series data; bundling `data/*.csv` inside `.device.zip` is prohibited).
 
 Device prototypes carry no per-device semantic version (identified instead by stable namespaced ID and positive integer release `revision`), retiring uninstantiated template `inputs` and per-project `_N` private model tables. Prototypes **MUST NOT** embed regional VAT rates, depreciation regimes, evaluation horizons/discount-rate assumptions, solver precision, algorithm choices, or any executable code paths.
 
@@ -64,19 +64,21 @@ equations:
 
 predefined_interfaces: {}
 
-economics:
-  construction:
-    - id: equipment
-      tax_category: equip_10y
-      linear:
-        - property: rated_heat_kw
-          unit_cost: {value: "1450", unit: CNY/kW}
-  maintenance:
-    - id: routine_om
-      kind: annual_constant
-      tax_category: om_service
-      property: rated_heat_kw
-      unit_cost: {value: "28", unit: CNY/kW/a}
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_exclusive
+    construction:
+      - id: equipment
+        tax_category: equip_10y
+        linear:
+          - property: rated_heat_kw
+            unit_cost: {value: "1450", unit: CNY/kW}
+    maintenance:
+      - id: routine_om
+        kind: annual_constant
+        tax_category: om_service
+        property: rated_heat_kw
+        unit_cost: {value: "28", unit: CNY/kW/a}
 
 extensions: {}
 ```
@@ -93,9 +95,9 @@ The top-level schema is closed (rejecting unknown core fields as well as retired
 | `properties` | Yes | Time-invariant scalar technical parameter definitions |
 | `interfaces` | Yes | Step-varying five-kind series port definitions |
 | `equations` | Yes | Restricted declarative relations across `properties`, interfaces, and internal state variables |
-| `asset_origin` | No | Default asset origin: `existing` (existing/virtual boundary) or `new` (new build); defaults to `new` when omitted, and **MUST be explicitly declared whenever `economics` is non-empty** |
-| `predefined_interfaces` | No | Default source bindings for zero, some, or all `predefined` ports (omitting equals `{}`; unbound slots are bound to project datasets by the user after dropping onto a canvas) |
-| `economics` | No | Default economic parameters completely isomorphic to [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) (omitting equals `{}`), strictly obeying the `existing` / `new` bipartite partition |
+| `asset_origin` | No | Default asset origin: `existing` (existing/virtual boundary) or `new` (new build); defaults to `new` when omitted, and **MUST be explicitly declared whenever `regional_economics` is non-empty** |
+| `predefined_interfaces` | No | Default constant bindings (`{mode: "constant", value}` only) for zero, some, or all `predefined` ports (omitting equals `{}`; unbound slots are bound to project datasets by the user after dropping onto a canvas) |
+| `regional_economics` | No | Region-keyed economic presets (`{ <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }`), where each preset's fee blocks are isomorphic to [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) (omitting equals `{}`), strictly obeying the `existing` / `new` bipartite partition |
 | `extensions` | No | Namespaced extension map (omitting equals `{}`; MUST NOT alter core computation or security semantics) |
 
 ## `device` Identity and Library Classification Metadata
@@ -108,7 +110,7 @@ The top-level schema is closed (rejecting unknown core fields as well as retired
 | `tier` | No | Specificity tier (defaults to `generic` when omitted):<br>• `generic`: **Generic base prototype** (clean standard physics and general bounds suited as cross-project building blocks)<br>• `specialized`: **Specialized prefab prototype** (vendor-specific models, regional TOU tariff presets, project quoted capex, or local TMY bundles; "Save to Device Library" from a project canvas defaults to `specialized`) |
 | `tags` | No | Freeform search tag array `string[]` (defaults to `[]`; at most 16 unique trimmed non-empty strings of `1..32` characters each) |
 
-Energy carriers (`carriers`), default asset origin, presence of default economics, and bundled seed-series counts are derived automatically from `interfaces`, `economics`, and `data/` without manual duplication inside `device`.
+Energy carriers (`carriers`), default asset origin, presence of default economics, and supported economic regions are derived automatically from `interfaces` and `regional_economics` without manual duplication inside `device`.
 
 ## `properties`
 
@@ -146,7 +148,7 @@ All step-varying series are defined under `interfaces`, declaring `carrier`, `un
 | `blind` | Neither connects externally nor accepts external data; determined solely by the device's `equations` |
 
 - `valid_range` bounds on interfaces and internal variables accept finite numbers, `null`, or `{property_ref: <property_id>}` (resolved dynamically against the node's actual `property` value or planning variable; canonical persistence and cloning MUST preserve the reference verbatim without expanding or nulling it).
-- `interfaces` entries define physical port contracts only; data file paths and tariff rules reside in top-level `predefined_interfaces` and `economics`, respectively.
+- `interfaces` entries define physical port contracts only; default constant bindings and regional economic presets reside in top-level `predefined_interfaces` and `regional_economics`, respectively.
 
 ## `equations`
 
@@ -181,19 +183,18 @@ When a referenced property is controlled by a planning decision variable, the in
 
 ## Isomorphic Default Economics and Predefined Series Bindings
 
-To deliver ready-to-inspect engineering selection cards and drop-in runnable defaults without inventing a second shadow economic schema, device prototypes reuse the exact same `economics` and `predefined_interfaces` structures as project assembly nodes:
+To deliver ready-to-inspect engineering selection cards and drop-in runnable defaults without inventing a second shadow economic schema, device prototypes reuse the exact same fee structures as project assembly nodes under `regional_economics` and constant defaults under `predefined_interfaces`:
 
 1. **Strict `existing` / `new` bipartite rule and assembly-aligned dimensional formulas**:
-   - `asset_origin: new` permits only `economics.construction[]` and `economics.maintenance[]`;
-   - `asset_origin: existing` permits only `economics.energy_tariffs` (with optional `max_capacity_charge`) on non-negative unidirectional `in`/`out` ports of this device;
-   - A prototype MAY declare either a single `economics` block (with optional `quote_region` and `price_basis`) or per-region presets under `regional_economics: { <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }` (mutually exclusive via `not`/`oneOf` in JSON Schema; `price_basis` is **required** inside every `regional_economics` entry, and nested `quote_region` is **forbidden**):
+   - `asset_origin: new` permits only `construction[]` and `maintenance[]` inside each regional preset;
+   - `asset_origin: existing` permits only `energy_tariffs` (with optional `max_capacity_charge`) on non-negative unidirectional `in`/`out` ports of this device;
+   - A prototype declares per-region presets exclusively under `regional_economics: { <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }` (legacy top-level single-block `economics` is retired; `price_basis` is **required** inside every `regional_economics` entry, and nested `quote_region` is **forbidden**):
      - **`<region_code>` syntax**: ISO 3166-1 alpha-2 or `<ISO2>-<Subregion>` (regex `^[A-Z]{2}(?:-[A-Za-z0-9]+)?$`, e.g., `CN-Mainland`, `US`, `EU`, `US-CA`); placeholder `CUSTOM` is forbidden as a prototype economics key;
-     - **Per-preset single currency & isolated CSV validation**: Every monetary, rate, and unit-cost atom **within a single regional preset** (and each bundled `data/*.csv` price file referenced by that preset) MUST share **one consistent currency code** (different regional presets MAY use their respective local currencies, e.g., `CN-Mainland` in `CNY`, `US` in `USD`, `EU` in `EUR`). Multi-region `.device.zip` validation and currency detection MUST isolate by each preset's referenced `path` entries—**never scanning `bundled_data` blindly**; unreferenced candidate price CSVs do not bind a preset currency. Each fee entry is checked against its corresponding dimensional formula in [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) (`construction[].fixed` and property-free `annual_series` in `currency`; `construction[].linear[].unit_cost × property` and property-scaled `annual_series` in `currency`; property-free `annual_constant` in `currency/year` and `unit_cost × property` in `currency/year`; `interface_flow` and `energy_tariffs.pricing` multiplied by aggregated port flow/energy in `currency`; `max_capacity_charge.rate × port_power` in `currency`);
+     - **Per-preset single currency**: Every monetary, rate, and unit-cost atom **within a single regional preset** MUST share **one consistent currency code** (different regional presets MAY use their respective local currencies, e.g., `CN-Mainland` in `CNY`, `US` in `USD`, `EU` in `EUR`). Each fee entry is checked against its corresponding dimensional formula in [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) (`construction[].fixed` and property-free `annual_series` in `currency`; `construction[].linear[].unit_cost × property` and property-scaled `annual_series` in `currency`; property-free `annual_constant` in `currency/year` and `unit_cost × property` in `currency/year`; `interface_flow` and `energy_tariffs.pricing` multiplied by aggregated port flow/energy in `currency`; `max_capacity_charge.rate × port_power` in `currency`);
    - `tax_category` fields hold `lower_snake_case` tax-category slot IDs (recommended to align with the target region template's slots, e.g., China `equip_capex` / `om_service`, US `macrs_5y` / `om_expense`, Europe `equip_capex` / `om_vat`, while custom project category IDs are also permitted): prototype ingestion validates identifier syntax and structural completeness only (without duplicating a tax-category dictionary inside `devices`); when dropping a matched regional preset, missing or inapplicable categories initialize once from the project's `default_tax_categories`; Assembly Stage 4 checks that each referenced category exists in `EffectiveFinanceConfig` and that its `kind` matches the fee.
-2. **Permitted seed-series references in prototypes**:
-   - Database object `ref` pointers and project-horizon-dependent `data_full` series are prohibited inside device prototypes;
-   - **Standalone `<id>.device.yaml`**: having no archive container, `predefined_interfaces` permits only `{mode: "constant", value}` and `energy_tariffs.*.pricing` permits only `constant` and `monthly_tiered` (any `path` reference is rejected with a hint to package as `.device.zip`);
-   - **Prototype package `<id>-r<revision>.device.zip`**: `predefined_interfaces.<iface>` permits `{mode: "constant", value}` or `{mode: "data_full", path: "data/<file>.data.csv", column?: "<col>"}` (legacy `data_predict` and `data_repeat` are retired; `path` resolves to a valid [Device Data CSV](device-data-csv.md) whose selected column is dimensionally compatible with port `unit` and satisfies port `valid_range` after unit conversion; unbound candidate attachments under `data/` MAY also include `data_raw` reference CSVs for import into Data Management as data-generator inputs); `energy_tariffs.<iface>.pricing` additionally permits `time_series` (`mode: "data_full"` only, `path: "data/<file>.data.csv"` with optional `column`), unified under the [Device Data CSV](device-data-csv.md) contract (permitting legitimate negative spot prices, checked for tariff dimensional compatibility and shared currency **without** applying the physical power port's non-negative `valid_range`).
+2. **Permitted predefined-port and tariff bindings in prototypes**:
+   - Device prototypes are completely decoupled from project time-series data: whether authored as standalone `<id>.device.yaml` or packaged as `<id>-r<revision>.device.zip`, `predefined_interfaces` permits only `{mode: "constant", value}` and `energy_tariffs.*.pricing` permits only `constant` and `monthly_tiered` (`time_series`, `path`, `ref`, `data_full`, `data_repeat`, and any bundled `data/*.csv` are prohibited);
+   - Time-varying physical profiles and dynamic/TOU electricity or fuel tariffs are authored or generated inside project Data Management (`data_generator` plugins or CSV imports as `ies.device-data@1.0.0`) and bound to project nodes after dropping onto the canvas.
 
 ## `.device.zip` Prototype Package Layout
 
@@ -207,15 +208,12 @@ The public market distributes device prototypes atomically as `<id>-r<revision>.
 ├── README.zh-CN.md           # Optional: Chinese documentation
 ├── CHANGELOG.md              # Optional: English revision notes
 ├── CHANGELOG.zh-CN.md        # Optional: Chinese revision notes
-├── assets/                   # Optional: schematics & figures (sanitized .svg / .png / .jpg / .webp, max 10 files)
-│   └── schematic.svg
-└── data/                     # Optional: bundled seed series library (zero device_id coupling, unified ies.device-data@1.0.0)
-    └── sample_series.data.csv # ies.device-data@1.0.0 (data_full or generator-input data_raw; physical or price columns)
+└── assets/                   # Optional: schematics & figures (sanitized .svg / .png / .jpg / .webp, max 10 files)
+    └── schematic.svg
 ```
 
 - **Manifest consistency**: When `meta.yaml` is present, `meta.id` MUST equal `device.id` in `<id>.device.yaml`, `meta.kind` MUST be `"device_model"`, and `meta.revision` MUST be a positive integer. Local imports omitting `meta.yaml` extract identity from `<id>.device.yaml` and default to `revision = 1` (unless specified by the import parameter).
-- **Candidate seed series library**: Beyond CSVs bound by default in `predefined_interfaces` or `economics`, `data/` MAY bundle additional candidate seed series (such as regional TMY files `chengdu_tmy.data.csv`, `beijing_tmy.data.csv`); all `data/*.csv` files undergo full CSV contract validation upon ingestion and remain available as prototype attachments for curve preview and on-demand project import.
-- **Archive safety boundary**: Absolute paths, `..` traversal, symlinks, duplicate archive entries, oversized uncompressed payloads, and files outside the allowlisted layout above are strictly rejected.
+- **Archive safety boundary**: Absolute paths, `..` traversal, symlinks, duplicate archive entries, oversized uncompressed payloads, any `data/` directory or `data/*.csv` files, and files outside the allowlisted layout above are strictly rejected.
 
 ## Validation, Copy-on-Drop Cloning, and Save-to-Library
 
@@ -227,7 +225,7 @@ Whether originating from the dual-mode editor, a standalone `.device.yaml`, an o
 2. `device` stable ID, localized names, and `category` / `tier` / `tags` enum and length checks;
 3. `properties` scalar/unit/range checks and five-kind `interfaces` carrier/dimension/reference checks;
 4. `equations` variables, symbol references, dimensional reduction, and `[t]`/`[t-1]` first-order time indexing;
-5. Optional `asset_origin`, `predefined_interfaces`, `economics` bipartite rules, per-fee dimensional formulas, and single-currency consistency, plus bundled `data/*.csv` (unified `ies.device-data`: column dimensions & port `valid_range` for physical columns, tariff dimensions & currency consistency for price columns) checks.
+5. Optional `asset_origin`, constant-only `predefined_interfaces`, and `regional_economics` bipartite rules, per-fee dimensional formulas, and per-preset single-currency consistency checks.
 
 ### 2. Copy-on-Drop Prototype Cloning and Zero Project Reference Locks
 
@@ -236,14 +234,11 @@ Dropping a prototype from the Device Library onto a project canvas (or adding a 
 - Clones `names`, `properties`, `interfaces`, `equations`, `asset_origin`, `predefined_interfaces`, the matched regional economics preset (when applicable), and `extensions` into a **self-contained device node** under `assembly.devices.<instance_id>` (cloning technical parameters, interfaces, and equations losslessly and preserving `constant` bindings under `predefined_interfaces`), recording read-only non-semantic provenance `source_prototype: {id, revision}` (creating no per-project `_N` private model rows and performing no global library lookups during assembly or solve time).
 - **Decoupled multi-region economic presets and FX-free initialization (identical GUI and MCP semantics)**: The platform **does not perform exchange-rate conversion**—forbidding cross-currency division, currency string substitution, or copying one region's specific lifecycle/tariff assumptions (such as a 10-year cell replacement schedule or TOU tiers) as a skeleton for another region. Prototype metadata (synchronized across `device-model-1.0.0.schema.json` and `market-index-1.0.0.schema.json` `device_summary`) summarizes declared economic regions in `supported_regions` and per-region summaries (Market selection cards under Models & Algorithms and the read-only sidebar reference card derive flag emojis generically from the leading two ISO-2 letters via Unicode Regional Indicators, falling back to plain text badges when no flag applies, while the modeling canvas Palette and Library Drawer stay compact without region emojis):
   1. **No economic presets**: clone the physical node directly;
-  2. **Matched project region and currency** (`regional_economics[project.region]` exists, or single `economics.quote_region` equals `project.region` with preset currency equal to `project.currency`; a single `economics` block omitting `quote_region` or `price_basis` is treated as unknown region/basis and never auto-populates into projects with a region or bound finance config, remaining read-only reference only; when the project **has** an `EffectiveFinanceConfig`, preset `price_basis` MUST also match `effective_finance.price_basis`; when the project has **no** bound `EffectiveFinanceConfig` yet, matching region and currency allows auto-populating, and the UI shows a non-blocking price-basis review notice upon the first `FinanceProfile` binding if canvas devices already carry `economics`): clone that regional preset directly into `node.economics` (stripping `quote_region` / `price_basis`) and initialize any `tax_category` absent from or inapplicable under the project's active `EffectiveFinanceConfig` once via `default_tax_categories`;
-  3. **Unmatched region, currency, or `price_basis`**: **never block with a modal**—drop the node directly onto the canvas with **`node.economics` left empty (omitted / `null`)** (unless the caller explicitly supplies a `project.currency`-compliant `economics` override in `clone_prototype`), without importing foreign-currency or cross-region price CSVs; the device sidebar "Economics" panel reads the prototype's other-region presets via `source_prototype` and displays them in a read-only reference card (showing region, currency, and tax basis) above the local editor so the engineer can author local project-currency costs cleanly. **Strict zero-reference lock**: when the source prototype is uninstalled, disabled, or absent locally after importing a `.pies.zip` archive, the sidebar silently omits the reference card without erroring or blocking local editing.
-- **Save-to-Library provenance backfill**: When saving a canvas node to the Device Library with `economics` included, automatically backfill `quote_region` and `price_basis` from the current project's `project.region` (when not `CUSTOM`) and `effective_finance.price_basis` (leaving them omitted when unset rather than fabricating values) so saved prototypes round-trip cleanly into matching projects.
-- When the prototype's default `predefined_interfaces` or a **matched regional preset's** `economics.energy_tariffs` reference bundled `data/*.csv` seed files:
-  - If `# resolution` matches `project_baseline.resolution`, import it automatically as a project dataset/price version (recording prototype provenance and attachment path in `provenance.conversion_note` and deduplicating repeated drops of the same prototype attachment) and bind the new node slot;
-  - If `# resolution` differs from the project baseline, the device node still clones cleanly onto the canvas while leaving that series slot unbound with an explicit UI notice and assembly diagnostic—**never performing implicit resampling or interpolation**.
+  2. **Matched project region and currency** (`regional_economics[project.region]` exists with preset currency equal to `project.currency`; when the project **has** an `EffectiveFinanceConfig`, preset `price_basis` MUST also match `effective_finance.price_basis`; when the project has **no** bound `EffectiveFinanceConfig` yet, matching region and currency allows auto-populating, and the UI shows a non-blocking price-basis review notice upon the first `FinanceProfile` binding if canvas devices already carry `economics`): clone that regional preset directly into `node.economics` (stripping `price_basis`) and initialize any `tax_category` absent from or inapplicable under the project's active `EffectiveFinanceConfig` once via `default_tax_categories`;
+  3. **Unmatched region, currency, or `price_basis`**: **never block with a modal**—drop the node directly onto the canvas with **`node.economics` left empty (omitted / `null`)** (unless the caller explicitly supplies a `project.currency`-compliant `economics` override in `clone_prototype`); the device sidebar "Economics" panel reads the prototype's other-region presets via `source_prototype` and displays them in a read-only reference card (showing region, currency, and tax basis) above the local editor so the engineer can author local project-currency costs cleanly. **Strict zero-reference lock**: when the source prototype is uninstalled, disabled, or absent locally after importing a `.pies.zip` archive, the sidebar silently omits the reference card without erroring or blocking local editing.
+- **Save-to-Library regional wrapping**: When saving a canvas node to the Device Library with `economics` included, the backend wraps `node.economics` into `regional_economics[project.region]` using `effective_finance.price_basis` (defaulting to `tax_exclusive` when no finance config is bound). Saving economics from a project whose `project.region` is missing or `CUSTOM` is rejected explicitly (`PROJ-CMD-005`) rather than fabricating a region.
 - When switching an existing project's `FinanceProfile` invalidates `tax_category` bindings on already-authored canvas nodes, existing assumptions are never overwritten silently; instead the UI presents a pending-review list for explicit user mapping.
-- Once cloned, a project node is completely decoupled from the global Device Library: upgrading, disabling, or uninstalling library prototypes **never breaks or silently mutates** existing project drafts or historical snapshots. Unlocking "Advanced: Ports & Equations" on the canvas edits only that project node; only an explicit "Save to Device Library" action extracts and validates the node (with optional checkboxes to include current `economics` and bound `data_repeat` / intraday TOU CSVs) into a `user.<public_namespace>.device.<slug>` library prototype (defaulting to `tier: specialized`).
+- Once cloned, a project node is completely decoupled from the global Device Library: upgrading, disabling, or uninstalling library prototypes **never breaks or silently mutates** existing project drafts or historical snapshots. Unlocking "Advanced: Ports & Equations" on the canvas edits only that project node; only an explicit "Save to Device Library" action extracts and validates the node (with an optional checkbox to include current `economics`, dropping any project-bound time-series data references) into a `user.<public_namespace>.device.<slug>` library prototype (defaulting to `tier: specialized`).
 
 ### Engineering Semantics
 

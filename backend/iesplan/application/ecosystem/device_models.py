@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
 
-from contracts import public_format
 from sqlalchemy.orm import Session
 
+from contracts import public_format
 from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
@@ -94,7 +94,6 @@ def _parse_and_validate_payload(
     DeviceModelDocument,
     dict[str, Any],
     bytes,
-    Mapping[str, bytes],
     dict[str, str],
     list[tuple[str, bytes, str, dict[str, str] | None]],
     Mapping[str, Any] | None,
@@ -121,7 +120,7 @@ def _parse_and_validate_payload(
         doc = pkg.document
         assert doc.device is not None
         validate_artifact_stable_id(doc.device.id, expected_kind="device_model")
-        summary = build_device_summary(doc, bundled_data=pkg.bundled_data)
+        summary = build_device_summary(doc)
         zip_docs = {
             _DOC_FILENAME_TO_KEY[fname]: text
             for fname, text in pkg.docs.items()
@@ -131,7 +130,7 @@ def _parse_and_validate_payload(
             (path, content, _infer_media_type(path), default_media_caption(path))
             for path, content in sorted(pkg.media.items())
         ]
-        return doc, summary, raw_bytes, pkg.bundled_data, zip_docs, zip_media, pkg.meta_raw
+        return doc, summary, raw_bytes, zip_docs, zip_media, pkg.meta_raw
 
     if len(raw_bytes) > MAX_DEVICE_YAML_BYTES:
         raise EcosystemValidationError(
@@ -159,7 +158,7 @@ def _parse_and_validate_payload(
     assert doc.device is not None
     validate_artifact_stable_id(doc.device.id, expected_kind="device_model")
     summary = build_device_summary(doc)
-    return doc, summary, raw_bytes, {}, {}, [], None
+    return doc, summary, raw_bytes, {}, [], None
 
 
 def validate_device_model_case(
@@ -170,7 +169,7 @@ def validate_device_model_case(
     """纯静态校验设备原型 YAML 或 `.device.zip` 原型包（不写库、不改变实例目录）。"""
     payload: str | bytes = zip_bytes if zip_bytes is not None else (yaml_text or b"")
     try:
-        doc, summary, _, _, _, _, _ = _parse_and_validate_payload(
+        doc, summary, _, _, _, _ = _parse_and_validate_payload(
             payload, force_zip=zip_bytes is not None
         )
     except EcosystemValidationError as exc:
@@ -213,40 +212,7 @@ def validate_device_model_case(
         "has_economics": receipt["has_economics"],
         "receipt": receipt,
         "device_summary": summary,
-        "seed_datasets": list(summary.get("seed_datasets") or []),
     }
-
-
-def _store_bundled_seed_data(
-    db: Session,
-    *,
-    artifact_id: int,
-    user_id: int,
-    bundled_data: Mapping[str, bytes],
-    seed_summaries: Sequence[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    by_path = {str(item["path"]): dict(item) for item in seed_summaries if item.get("path")}
-    records: list[dict[str, Any]] = []
-    for rel_path, csv_bytes in sorted(bundled_data.items()):
-        obj = put_object(
-            db,
-            csv_bytes,
-            "text/csv",
-            source_category="ecosystem_device_seed_data",
-        )
-        attach(
-            db,
-            obj.id,
-            "local_artifact",
-            artifact_id,
-            ref_entity_type="local_artifacts",
-            purpose=f"设备原型示例序列:{rel_path}",
-        )
-        meta_entry = by_path.get(rel_path, {"path": rel_path})
-        meta_entry["object_id"] = obj.oid
-        meta_entry["size_bytes"] = len(csv_bytes)
-        records.append(meta_entry)
-    return records
 
 
 def _detach_artifact_seed_and_media(db: Session, artifact_id: int) -> None:
@@ -280,7 +246,7 @@ def import_device_model_case(
         raise EcosystemValidationError(f"不支持的来源: {source_origin!r}")
 
     payload: str | bytes = zip_bytes if zip_bytes is not None else yaml_text
-    doc, summary, _raw_bytes, bundled_data, zip_docs, zip_media, meta_raw = _parse_and_validate_payload(
+    doc, summary, _raw_bytes, zip_docs, zip_media, meta_raw = _parse_and_validate_payload(
         payload, force_zip=zip_bytes is not None
     )
     assert doc.device is not None
@@ -331,11 +297,10 @@ def import_device_model_case(
         "tier": doc.device.tier,
         "tags": list(doc.device.tags),
         "asset_origin": doc.asset_origin,
-        "has_economics": bool(doc.economics) or bool(doc.regional_economics),
+        "has_economics": bool(doc.regional_economics),
         "device": canonical_receipt(doc),
         "names": dict(doc.device.names),
         "device_summary": summary,
-        "seed_datasets": list(summary.get("seed_datasets") or []),
     }
     if merged_docs:
         metadata["docs"] = merged_docs
@@ -397,14 +362,6 @@ def import_device_model_case(
                 source_category="ecosystem_device_model",
             )
             _detach_artifact_seed_and_media(db, existing.id)
-            if bundled_data:
-                metadata["bundled_data"] = _store_bundled_seed_data(
-                    db,
-                    artifact_id=existing.id,
-                    user_id=user.id,
-                    bundled_data=bundled_data,
-                    seed_summaries=summary.get("seed_datasets") or [],
-                )
             if merged_media:
                 metadata["media"] = store_artifact_media_objects(db, existing.id, merged_media)
             record = ecosystem_domain.update_artifact(
@@ -469,20 +426,11 @@ def import_device_model_case(
                 ref_entity_type="local_artifacts",
                 purpose="设备原型规范文档",
             )
-            if bundled_data or merged_media:
+            if merged_media:
                 updated_meta = dict(record.metadata_json)
-                if bundled_data:
-                    updated_meta["bundled_data"] = _store_bundled_seed_data(
-                        db,
-                        artifact_id=record.id,
-                        user_id=user.id,
-                        bundled_data=bundled_data,
-                        seed_summaries=summary.get("seed_datasets") or [],
-                    )
-                if merged_media:
-                    updated_meta["media"] = store_artifact_media_objects(
-                        db, record.id, merged_media
-                    )
+                updated_meta["media"] = store_artifact_media_objects(
+                    db, record.id, merged_media
+                )
                 record = ecosystem_domain.update_artifact(
                     db, record.id, metadata_json=updated_meta
                 )
@@ -545,23 +493,7 @@ def export_device_model_case(
     rev_num = int(record.version) if record.version.isdigit() else 1
 
     meta = record.metadata_json or {}
-    has_path_refs = any(
-        isinstance(b, Mapping) and isinstance(b.get("path"), str)
-        for b in doc.predefined_interfaces.values()
-    ) or any(
-        isinstance(t, Mapping)
-        and isinstance(t.get("pricing"), Mapping)
-        and isinstance(t["pricing"].get("path"), str)
-        for block in (doc.economics, *(doc.regional_economics or {}).values())
-        if isinstance(block, Mapping)
-        for t in (block.get("energy_tariffs") or {}).values()
-    )
     if export_format == "yaml":
-        if (meta.get("bundled_data") or has_path_refs):
-            raise EcosystemValidationError(
-                "该设备原型包含包内示例数据或路径引用，请使用 format='zip' 导出 .device.zip 原型包",
-                params={"artifact_id": record.id, "stable_id": record.stable_id, "suggested_format": "zip"},
-            )
         return {
             "artifact_id": record.id,
             "stable_id": record.stable_id,
@@ -572,11 +504,6 @@ def export_device_model_case(
 
     if export_format != "zip":
         raise EcosystemValidationError(f"不支持的导出格式: {export_format!r}")
-
-    bundled_data: dict[str, bytes] = {}
-    for entry in meta.get("bundled_data") or []:
-        if isinstance(entry, Mapping) and isinstance(entry.get("path"), str) and entry.get("object_id"):
-            bundled_data[entry["path"]] = get_object(db, str(entry["object_id"]))
 
     readme_files: dict[str, str] = {}
     raw_docs = meta.get("docs")
@@ -630,7 +557,6 @@ def export_device_model_case(
     zip_bytes = pack_device_zip(
         doc,
         meta_yaml=meta_yaml,
-        bundled_data=bundled_data or None,
         readme_files=readme_files or None,
         media_files=media_files or None,
     )
@@ -674,29 +600,3 @@ def get_enabled_device_prototype(
         )
     canon = json.loads(get_object(db, record.object_id).decode("utf-8"))
     return record, from_dict(canon)
-
-
-def get_device_seed_data_case(
-    db: Session,
-    user: UserRecord,
-    artifact_id: int,
-    seed_path: str,
-) -> tuple[bytes, str]:
-    """安全读取设备原型包内已登记 `data/*.csv` 初始序列内容。"""
-    del user
-    record = ecosystem_domain.get_artifact(db, artifact_id)
-    if record is None or record.kind != "device_model":
-        raise EcosystemArtifactNotFoundError("设备原型不存在", params={"artifact_id": artifact_id})
-
-    cleaned = seed_path.strip().lstrip("/")
-    if not cleaned or "\\" in cleaned or ".." in PurePosixPath(cleaned).parts:
-        raise EcosystemArtifactNotFoundError("设备初始序列不存在", params={"path": seed_path})
-    expected_path = cleaned if cleaned.startswith("data/") else f"data/{cleaned}"
-
-    for entry in (record.metadata_json or {}).get("bundled_data") or []:
-        if isinstance(entry, Mapping) and entry.get("path") == expected_path:
-            oid = entry.get("object_id")
-            if isinstance(oid, str) and oid.strip():
-                return get_object(db, oid), "text/csv; charset=utf-8"
-
-    raise EcosystemArtifactNotFoundError("设备初始序列不存在", params={"path": seed_path})

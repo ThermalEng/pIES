@@ -3,7 +3,7 @@
 ## 职责（1.9.0）
 
 - 通过 `projects` 的唯一草稿命令通道（`PUT /api/projects/{pid}/draft`）读写自包含设备节点与拓扑连接：
-  - `model.clone_prototype`（Copy-on-Drop，返回 `unbound_notices`）
+  - `model.clone_prototype`（Copy-on-Drop，克隆原型结构、常值默认与匹配 `regional_economics`）
   - `model.upsert_device`（属性、预定义端口绑定、经济参数及高级端口/方程保存）
   - `model.duplicate_device` / `model.rename_device` / `model.remove_device`
   - `model.upsert_connection` / `model.remove_connection`

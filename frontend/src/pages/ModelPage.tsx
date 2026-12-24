@@ -45,7 +45,6 @@ import {
   upsertDevice,
   validateModel,
 } from '../features/modeling'
-import type { UnboundSeedNoticeDto } from '../features/modeling'
 import {
   DeviceEconomicsEditor,
 } from '../features/modeling/components/DeviceEconomicsEditor'
@@ -59,7 +58,7 @@ import {
   parseTaxCategoryOptions,
 } from '../features/finance'
 import type { DefaultTaxCategories, TaxCategoryOption } from '../features/finance'
-import { importProjectSeedDataset, listDatasets, listVersions } from '../features/datasets'
+import { listDatasets, listVersions } from '../features/datasets'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type {
   DeviceCategory,
@@ -421,7 +420,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const devicePatchQueue = useRef<Promise<LocalDevice | undefined>>(Promise.resolve(undefined))
 
   const [issues, setIssues] = useState<IssueItem[]>([])
-  const [unboundNotices, setUnboundNotices] = useState<UnboundSeedNoticeDto[]>([])
   const [validateResult, setValidateResult] = useState<Diagnostic[] | null>(null)
   const [validating, setValidating] = useState(false)
   const validatingRef = useRef(false)
@@ -561,9 +559,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           name,
           position,
         })
-        if (cloneRes.unboundNotices.length > 0) {
-          setUnboundNotices(cloneRes.unboundNotices)
-        }
         const view = await getModel(projectId)
         const saved = (view.model.devices ?? []).find((d) => d.name === name)
         if (!saved) throw new Error(lt('load.created_missing'))
@@ -577,15 +572,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         setCloneRefreshSeq((n) => n + 1)
         setSaveState('saved')
         setAutosave('saved')
-        const hasAutoSeedPredef = Object.values(saved.predefined_interfaces ?? {}).some(
-          (b) => b && typeof b === 'object' && 'dataset_version_id' in b,
-        )
-        const hasAutoSeedTariff = Object.values((saved.economics as { energy_tariffs?: Record<string, { pricing?: Record<string, unknown> }> } | undefined)?.energy_tariffs ?? {}).some(
-          (tf) =>
-            tf?.pricing &&
-            typeof tf.pricing.dataset_version_id === 'number' &&
-            tf.pricing.dataset_version_id > 0,
-        )
         if (cloneRes.quoteMatch?.action === 'unmatched_empty') {
           showFlash(
             locale === 'zh'
@@ -597,12 +583,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
             locale === 'zh'
               ? `已添加「${name}」，并按当前地区财税模板映射 ${cloneRes.taxCategoryRemappings.length} 项默认科目`
               : `Added ${name} and mapped ${cloneRes.taxCategoryRemappings.length} default tax category slot(s)`,
-          )
-        } else if ((hasAutoSeedPredef || hasAutoSeedTariff) && cloneRes.unboundNotices.length === 0) {
-          showFlash(
-            locale === 'zh'
-              ? `已添加「${name}」并自动导入原型示例数据`
-              : `Added ${name} with prototype seed data`,
           )
         } else {
           showFlash(t('ies.modeling.device_added', { name }))
@@ -1094,23 +1074,6 @@ function ModelCanvas({ projectId }: { projectId: number }) {
       {saveState === 'error' && lastError ? (
         <Alert variant="error" closable onClose={() => setLastError(null)}>
           {lastError}
-        </Alert>
-      ) : null}
-
-      {unboundNotices.length > 0 ? (
-        <Alert variant="warning" closable onClose={() => setUnboundNotices([])}>
-          <div>{lt('clone.unbound_title')}</div>
-          <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
-            {unboundNotices.map((n, idx) => (
-              <li key={`${n.slot}-${idx}`}>
-                {lt('clone.unbound_item', {
-                  slot: n.slot,
-                  csvRes: n.csv_resolution ?? '?',
-                  projRes: n.project_resolution ?? '?',
-                })}
-              </li>
-            ))}
-          </ul>
         </Alert>
       ) : null}
 
@@ -1712,7 +1675,6 @@ function SaveToLibraryDialog({
   const [tagsText, setTagsText] = useState('')
   const [revisionText, setRevisionText] = useState('')
   const [includeEcon, setIncludeEcon] = useState(true)
-  const [includeSeed, setIncludeSeed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
 
@@ -1732,7 +1694,6 @@ function SaveToLibraryDialog({
     setTagsText('')
     setRevisionText('')
     setIncludeEcon(Boolean(device.economics && Object.keys(device.economics).length > 0))
-    setIncludeSeed(false)
     setErrMsg(null)
     setBusy(false)
   }, [open, device, prototypes])
@@ -1766,7 +1727,6 @@ function SaveToLibraryDialog({
         tier,
         tags,
         include_economics: includeEcon,
-        include_seed_data: includeSeed,
         ...(parsedRev !== undefined ? { revision: parsedRev } : {}),
       })
       onSaved(res)
@@ -1851,12 +1811,6 @@ function SaveToLibraryDialog({
           onChange={(e) => setIncludeEcon(e.target.checked)}
           label={lt('sidebar.save_lib_econ')}
         />
-        <Checkbox
-          id="mp-save-lib-seed"
-          checked={includeSeed}
-          onChange={(e) => setIncludeSeed(e.target.checked)}
-          label={lt('sidebar.save_lib_seed')}
-        />
       </div>
     </Dialog>
   )
@@ -1870,8 +1824,6 @@ type DatasetVersionOption = {
   id: number
   label: string
   columns: string[]
-  isSeed: boolean
-  seedNote: string | null
   sourceMode: string | null
   pointCount: number | null
 }
@@ -1950,11 +1902,8 @@ function DeviceSidebar({
   // -- 数据集版本 & 多列选项 --
   const [datasetVersions, setDatasetVersions] = useState<DatasetVersionOption[]>([])
   const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
-  const [importedSeedNotes, setImportedSeedNotes] = useState<Set<string>>(() => new Set())
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [datasetVersionsReload, setDatasetVersionsReload] = useState(0)
-  const [seedImportBusyPath, setSeedImportBusyPath] = useState<string | null>(null)
-  const [seedImportErr, setSeedImportErr] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -1966,25 +1915,14 @@ function DeviceSidebar({
         const priceOpts: PriceSeriesOption[] = []
         const seenPriceKeys = new Set<string>()
         const currencyUnitRe = /^(?:[百千万亿])?(?:CNY|USD|EUR|JPY|GBP|元|人民币|美元|欧元|日元|英镑)\s*\//i
-        const seedNotes = new Set<string>()
         for (const dataset of datasets.items) {
           const versions = await listVersions(projectId, dataset.id)
           for (const version of versions) {
-            const prov = version.provenance as Record<string, unknown> | null
-            const seedNote =
-              typeof prov?.conversion_note === 'string' && prov.conversion_note.startsWith('seed:')
-                ? prov.conversion_note
-                : null
-            if (seedNote) {
-              seedNotes.add(seedNote)
-            }
             if (projectResolution && version.resolution && version.resolution !== projectResolution) {
               continue
             }
             const sourceMode = version.quality_report?.source_mode
-            const isSeed = prov?.source_category === 'prototype_seed' || Boolean(seedNote)
-            const seedSuffix = isSeed ? (locale === 'zh' ? ' [原型示例]' : ' [Seed]') : ''
-            const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}${seedSuffix}`
+            const verLabel = `${dataset.name} v${version.version_no}${version.resolution ? ` (${version.resolution})` : ''}`
             const colSet = new Set<string>([
               ...Object.keys(version.units ?? {}),
               ...Object.keys(version.fields ?? {}),
@@ -1997,8 +1935,6 @@ function DeviceSidebar({
                 id: version.id,
                 label: verLabel,
                 columns: colList,
-                isSeed,
-                seedNote,
                 sourceMode: sourceMode ?? null,
                 pointCount: version.quality_report?.row_count ?? null,
               })
@@ -2019,14 +1955,12 @@ function DeviceSidebar({
                   point_count: ptCount,
                   unit: colUnit,
                   source_mode: sourceMode ?? null,
-                  isSeed,
                 })
               }
             }
           }
         }
         if (!cancelled) {
-          setImportedSeedNotes(seedNotes)
           setDatasetVersions(items)
           setPriceSeriesOptions(priceOpts)
           setDatasetVersionsState('ready')
@@ -2039,63 +1973,6 @@ function DeviceSidebar({
       cancelled = true
     }
   }, [projectId, projectResolution, currency, locale, datasetVersionsReload, cloneRefreshSeq])
-
-  const sourceProto = useMemo(() => {
-    if (!device.sourcePrototype?.id) return null
-    return prototypes.find((p) => p.stable_id === device.sourcePrototype!.id) ?? null
-  }, [device.sourcePrototype?.id, prototypes])
-
-  const candidateSeeds = useMemo(() => {
-    const raw = sourceProto?.metadata?.seed_datasets ?? sourceProto?.metadata?.device_summary?.seed_datasets
-    return Array.isArray(raw) ? raw : []
-  }, [sourceProto])
-
-  const isPriceSeedDataset = (ds: { unit?: string | null; columns?: Array<{ name: string; unit?: string | null }> }): boolean => {
-    const currencyUnitRe = /^(?:[百千万亿])?(?:CNY|USD|EUR|JPY|GBP|元|人民币|美元|欧元|日元|英镑)\s*\//i
-    if (ds.unit && currencyUnitRe.test(ds.unit)) return true
-    return Array.isArray(ds.columns) && ds.columns.some((c) => Boolean(c.unit && currencyUnitRe.test(c.unit)))
-  }
-
-  const unimportedMatchingDeviceSeeds = useMemo(() => {
-    if (!sourceProto) return []
-    return candidateSeeds.filter((ds) => {
-      if (isPriceSeedDataset(ds)) return false
-      const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
-      if (importedSeedNotes.has(expectedNote)) return false
-      if (projectResolution && ds.resolution && ds.resolution !== projectResolution) return false
-      return true
-    })
-  }, [candidateSeeds, importedSeedNotes, projectResolution, sourceProto])
-
-  const unimportedMatchingPriceSeeds = useMemo(() => {
-    if (!sourceProto) return []
-    return candidateSeeds.filter((ds) => {
-      if (!isPriceSeedDataset(ds)) return false
-      const expectedNote = `seed:${sourceProto.stable_id}@r${sourceProto.version}:${ds.path}`
-      if (importedSeedNotes.has(expectedNote)) return false
-      if (projectResolution && ds.resolution && ds.resolution !== projectResolution) return false
-      return true
-    })
-  }, [candidateSeeds, importedSeedNotes, projectResolution, sourceProto])
-
-  const handleImportCandidateSeedsBatch = async (seeds: Array<{ path: string }>, key: string) => {
-    if (!sourceProto || seeds.length === 0) return
-    setSeedImportBusyPath(key)
-    setSeedImportErr(null)
-    try {
-      for (const ds of seeds) {
-        await importProjectSeedDataset(projectId, {
-          artifact_id: sourceProto.id,
-          seed_path: ds.path,
-        })
-      }
-      setDatasetVersionsReload((n) => n + 1)
-    } catch (err) {
-      setSeedImportErr(errorMessage(err))
-    } finally {
-      setSeedImportBusyPath(null)
-    }
-  }
 
   useEffect(() => {
     const switched = previousDevice.current.editorId !== device.editorId
@@ -2723,13 +2600,6 @@ function DeviceSidebar({
                               size="sm"
                               label={locale === 'zh' ? '全周期' : 'Full horizon'}
                             />
-                            {selectedVersion?.isSeed ? (
-                              <Badge
-                                variant="warning"
-                                size="sm"
-                                label={locale === 'zh' ? '原型示例' : 'Seed'}
-                              />
-                            ) : null}
                           </div>
                         ) : null}
                       </>
@@ -2741,22 +2611,10 @@ function DeviceSidebar({
                 )
               })}
               <div className="mp-source" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
                 <div className="ies-flex" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                   <Link className="ies-link" to={`/projects/${projectId}/data`} style={{ fontSize: 'var(--ies-fs-xs)' }}>
                     {locale === 'zh' ? '去数据管理生成 / 上传数据 →' : 'Generate or upload datasets in Data →'}
                   </Link>
-                  {unimportedMatchingDeviceSeeds.length > 0 ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={seedImportBusyPath === '__device_seeds__'}
-                      disabled={seedImportBusyPath !== null}
-                      onClick={() => void handleImportCandidateSeedsBatch(unimportedMatchingDeviceSeeds, '__device_seeds__')}
-                    >
-                      {locale === 'zh' ? '导入本设备默认示例数据' : 'Import default seed data'}
-                    </Button>
-                  ) : null}
                 </div>
               </div>
             </>
@@ -2772,22 +2630,10 @@ function DeviceSidebar({
         >
           {device.kind === 'existing' ? (
             <div className="mp-source" style={{ marginBottom: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {seedImportErr ? <Alert variant="error" title={seedImportErr} /> : null}
               <div className="ies-flex" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                 <Link className="ies-link" to={`/projects/${projectId}/data`} style={{ fontSize: 'var(--ies-fs-xs)' }}>
                   {locale === 'zh' ? '去数据管理生成 / 上传价格数据 →' : 'Generate or upload price series in Data →'}
                 </Link>
-                {unimportedMatchingPriceSeeds.length > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    loading={seedImportBusyPath === '__price_seeds__'}
-                    disabled={seedImportBusyPath !== null}
-                    onClick={() => void handleImportCandidateSeedsBatch(unimportedMatchingPriceSeeds, '__price_seeds__')}
-                  >
-                    {locale === 'zh' ? '导入默认示例电价/气价' : 'Import default price seeds'}
-                  </Button>
-                ) : null}
               </div>
             </div>
           ) : null}

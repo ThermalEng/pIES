@@ -134,9 +134,9 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 49
+    assert res["artifacts_checked"] == 62
     assert res["active_artifacts"] == 29
-    assert res["delisted_artifacts"] == 20
+    assert res["delisted_artifacts"] == 33
     assert res["docker_tests_run"] == 0
 
     seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
@@ -167,7 +167,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 50
+    assert check_market_pr(active_market)["artifacts_checked"] == 63
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -193,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 50
+    assert check_market_pr(active_market)["artifacts_checked"] == 63
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -271,14 +271,14 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     assert parsed["device"]["id"] == "ies.device.solar_pv_sample"
     parsed_no_predef = {**parsed, "predefined_interfaces": {}}
 
-    # Standalone device.yaml mapping without bundled_files must reject path binding
+    # Standalone device.yaml mapping must reject non-constant predefined_interfaces (e.g., data_full/path)
     with_path_binding = {
         **parsed,
         "predefined_interfaces": {
             "solar_irradiance": {"mode": "data_full", "path": "data/solar.data.csv"}
         },
     }
-    with pytest.raises(MarketValidationError, match="package as .device.zip"):
+    with pytest.raises(MarketValidationError, match="predefined_interfaces"):
         validate_device_model_mapping(with_path_binding)
 
     # Valid storage equations with ^ exponentiation, [t], [t-1], step_duration, and composite initial dims
@@ -555,7 +555,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 21
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 34
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -592,7 +592,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 49
+    assert json.loads(chk.stdout)["artifacts_checked"] == 62
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -988,10 +988,10 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         pkg = suite1 / item["file"]
         assert pkg.read_bytes() == (suite2 / item["file"]).read_bytes()
         if item["kind"] == "device_model":
-            expected_rev = 4 if item["id"] in {"ies.device.grid_connection", "ies.device.pv"} else 3
-            assert item["revision"] == expected_rev
+            assert item["revision"] == 4
             assert pkg.name.endswith(".device.zip")
             with zipfile.ZipFile(pkg) as zf:
+                assert not any(name.startswith("data/") for name in zf.namelist())
                 model = load_safe_yaml(
                     zf.read(f"{item['id']}.device.yaml").decode("utf-8"),
                 )
@@ -1004,7 +1004,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 49
+    assert summary["exported_count"] == 62
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1175,7 +1175,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 21
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 34
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1259,7 +1259,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     git("commit", "-am", "delist acme r1")
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 21
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 34
 
     git("checkout", "-b", "acme-new-r2", "main")
     acme_r2 = repo / "artifacts" / "acme" / "acme.device.pump" / "r2"
@@ -1496,7 +1496,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 
     # Unsafe SVG containing <script> must be rejected during market scan and plugin packaging
     bad_market = _copy_market(tmp_path / "bad_svg_market")
-    bad_svg = bad_market / "artifacts/ies/ies.device.heat_pump/r3/assets/overview.svg"
+    bad_svg = bad_market / "artifacts/ies/ies.device.heat_pump/r4/assets/overview.svg"
     bad_svg.write_text(
         '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
         encoding="utf-8",
@@ -1554,22 +1554,10 @@ def test_generator_output_contract_rejects_bad_rows(tmp_path, slug, version, sch
         validate_stage_outputs("data_generator", tmp_path, produces=[f"{schema}@1.0.0"])
 
 
-def test_regional_economics_validation_csv_isolation_and_market_summary() -> None:
+def test_regional_economics_validation_csv_isolation_and_market_summary(tmp_path: Path) -> None:
     import copy
 
     from pies_market.device_validate import build_device_summary
-
-    def _price_csv(unit: str, val: str, *, dataset_id: str = "mkt_price") -> bytes:
-        header = (
-            "# schema: ies.device-data\n"
-            "# schema_version: 1.0.0\n"
-            f"# dataset_id: {dataset_id}\n"
-            "# source_mode: data_full\n"
-            "# resolution: 1h\n"
-            f"# unit.price: {unit}\n"
-            "step,price\n"
-        )
-        return (header + "\n".join(f"{i},{val}" for i in range(24)) + "\n").encode("utf-8")
 
     base_doc = {
         "schema": "ies.device-model",
@@ -1599,9 +1587,8 @@ def test_regional_economics_validation_csv_isolation_and_market_summary() -> Non
                         "direction": "purchase",
                         "tax_category": "power_trade",
                         "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/cn_tou.price.csv",
+                            "kind": "constant",
+                            "value": {"value": "0.65", "unit": "CNY/kWh"},
                         },
                     }
                 },
@@ -1613,58 +1600,71 @@ def test_regional_economics_validation_csv_isolation_and_market_summary() -> Non
                         "direction": "purchase",
                         "tax_category": "energy_purchase_tax",
                         "pricing": {
-                            "kind": "time_series",
-                            "mode": "data_full",
-                            "path": "data/us_tou.price.csv",
+                            "kind": "constant",
+                            "value": {"value": "0.12", "unit": "USD/kWh"},
                         },
                     }
                 },
             },
         },
     }
-    bundled = {
-        "data/cn_tou.price.csv": _price_csv("CNY/kWh", "0.65"),
-        "data/us_tou.price.csv": _price_csv("USD/kWh", "0.12"),
-        # Unreferenced candidate CSV in a third currency must NOT pollute preset validation or summary
-        "data/eu_unused.price.csv": _price_csv("EUR/kWh", "0.22"),
-    }
-    validated = validate_device_model_mapping(base_doc, bundled_files=bundled)
-    summary = build_device_summary(validated, bundled_files=bundled)
+    validated = validate_device_model_mapping(base_doc)
+    summary = build_device_summary(validated)
     assert summary["has_economics"] is True
-    assert summary["economics_summary"] is None
+    assert "economics_summary" not in summary
+    assert "seed_datasets" not in summary
     assert summary["supported_regions"] == ["CN-Mainland", "US"]
     assert summary["regional_economics_summary"]["CN-Mainland"]["currency"] == "CNY"
     assert summary["regional_economics_summary"]["CN-Mainland"]["price_basis"] == "tax_inclusive"
     assert summary["regional_economics_summary"]["US"]["currency"] == "USD"
     assert summary["regional_economics_summary"]["US"]["price_basis"] == "tax_exclusive"
 
-    # When bundled_files is omitted and pricing has no series_meta,
-    # currency must be omitted (no 'CNY' fallback)
-    summary_no_csv = build_device_summary(validated, bundled_files={})
-    assert "currency" not in summary_no_csv["regional_economics_summary"]["US"]
+    # Reject retired single-block economics (standalone or alongside regional_economics)
+    single_only = copy.deepcopy(base_doc)
+    del single_only["regional_economics"]
+    single_only["economics"] = copy.deepcopy(base_doc["regional_economics"]["CN-Mainland"])
+    with pytest.raises(MarketError):
+        validate_device_model_mapping(single_only)
 
-    # Reject mutual exclusivity: both economics and regional_economics
     both = copy.deepcopy(base_doc)
     both["economics"] = {"price_basis": "tax_inclusive"}
     with pytest.raises(MarketError):
-        validate_device_model_mapping(both, bundled_files=bundled)
+        validate_device_model_mapping(both)
+
+    # Reject time_series / path pricing in device prototype
+    ts_pricing = copy.deepcopy(base_doc)
+    ts_pricing["regional_economics"]["CN-Mainland"]["energy_tariffs"]["elec_in"]["pricing"] = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "path": "data/cn_tou.price.csv",
+    }
+    with pytest.raises(MarketError):
+        validate_device_model_mapping(ts_pricing)
+
+    # Reject bundled data/*.csv directory in active market device artifact
+    bad_csv_market = _copy_market(tmp_path / "bad_csv_market")
+    data_dir = bad_csv_market / "artifacts/ies/ies.device.pv/r4/data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "seed.csv").write_text("step,v\n0,1.0\n", encoding="utf-8")
+    with pytest.raises(MarketError, match="Unauthorized entry"):
+        check_market_pr(bad_csv_market, docker_selftest=False)
 
     # Reject CUSTOM key, invalid region code, nested quote_region, missing price_basis
     for bad_key in ("CUSTOM", "cn-mainland", "USA", "12"):
         bad = copy.deepcopy(base_doc)
         bad["regional_economics"] = {bad_key: copy.deepcopy(base_doc["regional_economics"]["US"])}
         with pytest.raises(MarketError):
-            validate_device_model_mapping(bad, bundled_files=bundled)
+            validate_device_model_mapping(bad)
 
     nested_qr = copy.deepcopy(base_doc)
     nested_qr["regional_economics"]["US"]["quote_region"] = "US"
     with pytest.raises(MarketError):
-        validate_device_model_mapping(nested_qr, bundled_files=bundled)
+        validate_device_model_mapping(nested_qr)
 
     missing_pb = copy.deepcopy(base_doc)
     del missing_pb["regional_economics"]["US"]["price_basis"]
     with pytest.raises(MarketError):
-        validate_device_model_mapping(missing_pb, bundled_files=bundled)
+        validate_device_model_mapping(missing_pb)
 
 
 def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
@@ -1675,7 +1675,7 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
     #    and passes check_market_pr cleanly.
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["delisted_artifacts"] == 20
+    assert res["delisted_artifacts"] == 33
 
     # 2. Active plugin with retired `advanced.streaming_bundle` is strictly rejected
     bad_adv = _copy_market(tmp_path / "active_adv")

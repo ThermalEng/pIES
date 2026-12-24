@@ -154,7 +154,6 @@ export default function CustomizationPage() {
   const [modelCarrierFilter, setModelCarrierFilter] = useState<string>('all')
   const [modelEconFilter, setModelEconFilter] = useState<'all' | 'yes' | 'no'>('all')
   const [modelStateFilter, setModelStateFilter] = useState<'all' | 'local_installed' | 'local_uninstalled' | 'remote'>('all')
-  const [modelSeedFilter, setModelSeedFilter] = useState<'all' | 'yes' | 'no'>('all')
 
   // 1.9.0 设备包编辑器工作台草稿 & .algorithm.zip 上传
   const [pkgDraft, setPkgDraft] = useState<DevicePackageDraft>(() =>
@@ -399,12 +398,9 @@ export default function CustomizationPage() {
         if (modelEconFilter === 'yes' && !ds?.has_economics) return false
         if (modelEconFilter === 'no' && ds?.has_economics) return false
         if (modelStateFilter !== 'all' && entry.memberState !== modelStateFilter) return false
-        const hasSeed = Boolean(ds?.seed_datasets && ds.seed_datasets.length > 0)
-        if (modelSeedFilter === 'yes' && !hasSeed) return false
-        if (modelSeedFilter === 'no' && hasSeed) return false
         return true
       }),
-    [modelEntries, modelCatFilter, modelTierFilter, modelCarrierFilter, modelEconFilter, modelStateFilter, modelSeedFilter],
+    [modelEntries, modelCatFilter, modelTierFilter, modelCarrierFilter, modelEconFilter, modelStateFilter],
   )
 
   const pluginEntries = useMemo(
@@ -592,15 +588,6 @@ export default function CustomizationPage() {
                       <option value="local_uninstalled">{pt('ies.eco.state_local_uninstalled')}</option>
                       <option value="remote">{pt('ies.eco.state_remote')}</option>
                     </Select>
-                    <Select
-                      aria-label={pt('ies.eco.filter_seed')}
-                      value={modelSeedFilter}
-                      onChange={(e) => setModelSeedFilter(e.target.value as 'all' | 'yes' | 'no')}
-                    >
-                      <option value="all">{pt('ies.eco.filter_seed')}: {pt('ies.eco.all')}</option>
-                      <option value="yes">{pt('ies.eco.yes')}</option>
-                      <option value="no">{pt('ies.eco.no')}</option>
-                    </Select>
                   </div>
                 ) : null}
               </div>
@@ -707,9 +694,9 @@ export default function CustomizationPage() {
                                   {(() => {
                                     const regMap = entry.deviceSummary.regional_economics_summary
                                     const regEntries = regMap ? Object.entries(regMap).filter(([, b]) => Boolean(b)) : []
-                                    const primaryEcon = entry.deviceSummary.economics_summary ?? regEntries[0]?.[1] ?? null
+                                    const primaryEcon = regEntries[0]?.[1] ?? null
                                     if (!primaryEcon) return null
-                                    const prefix = !entry.deviceSummary.economics_summary && regEntries.length > 1 && regEntries[0]?.[0]
+                                    const prefix = regEntries.length > 1 && regEntries[0]?.[0]
                                       ? `[${regEntries[0][0]}] `
                                       : ''
                                     const parts = [
@@ -732,9 +719,6 @@ export default function CustomizationPage() {
                                     )
                                   })()}
                                 </>
-                              ) : null}
-                              {entry.deviceSummary.seed_datasets && entry.deviceSummary.seed_datasets.length > 0 ? (
-                                <Badge variant="info" size="sm" label={pt('ies.eco.summary_seeds', { count: entry.deviceSummary.seed_datasets.length })} />
                               ) : null}
                               {entry.tags.length > 0 ? (
                                 <span className="ies-text-note">#{entry.tags.join(' #')}</span>

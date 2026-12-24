@@ -79,7 +79,6 @@ export function MarketSubmitDialog({
     revision: number
     license: string
     description: string
-    dataCount: number
     mediaCount: number
     hasReadme: boolean
   } | null>(null)
@@ -243,7 +242,6 @@ export function MarketSubmitDialog({
           revision: parsed.meta.revision,
           license: parsed.meta.license || 'MPL-2.0',
           description: parsed.meta.description || '',
-          dataCount: parsed.dataFiles.length,
           mediaCount: parsed.mediaFiles.length,
           hasReadme: Boolean(parsed.docs.readmeEn.trim() || parsed.docs.readmeZh.trim()),
         })
@@ -407,7 +405,6 @@ export function MarketSubmitDialog({
                     </span>
                   </div>
                   <div className="ies-custom-card__meta" style={{ marginTop: '6px' }}>
-                    <span>{`${zh ? '数据序列' : 'Data CSV'}: ${effectiveWorkbenchPack.targetDraft.dataFiles.length}`}</span>
                     <span>{`${zh ? '配图' : 'Media'}: ${effectiveWorkbenchPack.targetDraft.mediaFiles.length}`}</span>
                     <span>
                       {`${zh ? '说明文档' : 'Docs'}: ${
@@ -460,7 +457,7 @@ export function MarketSubmitDialog({
                     <Badge variant="primary" size="sm" label={uploadPreview.id} />
                     <Badge variant="neutral" size="sm" label={`r${uploadPreview.revision}`} />
                     <Badge variant="neutral" size="sm" label={uploadPreview.license} />
-                    <span>{`data: ${uploadPreview.dataCount} · assets: ${uploadPreview.mediaCount}`}</span>
+                    <span>{`assets: ${uploadPreview.mediaCount}`}</span>
                   </div>
                 </div>
               ) : null}

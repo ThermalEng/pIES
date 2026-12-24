@@ -73,13 +73,6 @@ class GeneratorRecipeUpdate(BaseModel):
     generator_recipe: dict = Field(description="数据生成器配方")
 
 
-class SeedDatasetImportRequest(BaseModel):
-    """从设备原型包导入候选种子 CSV 至项目数据集请求。"""
-
-    artifact_id: int = Field(ge=1, description="源设备原型制品 ID")
-    seed_path: str = Field(min_length=1, max_length=256, description="包内相对 CSV 路径 (data/*.csv)")
-
-
 # ---------------------------------------------------------------------------
 # 工具
 # ---------------------------------------------------------------------------
@@ -234,35 +227,6 @@ def regenerate_datasets(project_id: int, db: DbSession, user: CurrentUser):
 def get_dataset_regeneration_status(project_id: int, db: DbSession, user: CurrentUser) -> dict:
     """查询最近一次重新生成任务状态与各活跃数据集的实时 generation_status。"""
     return dataset_ops.get_dataset_regeneration_status_case(db, user, project_id=project_id)
-
-
-@router.post(
-    "/projects/{project_id}/datasets/import-seed",
-    status_code=201,
-    summary="从设备原型包导入候选种子 CSV",
-)
-def import_seed_dataset(
-    project_id: int,
-    body: SeedDatasetImportRequest,
-    db: DbSession,
-    user: CurrentUser,
-):
-    """将已登记设备原型包内的 `data/*.csv` 候选序列导入项目（幂等按 conversion_note 去重）。"""
-    try:
-        version = dataset_ops.import_seed_dataset_case(
-            db,
-            user,
-            project_id=project_id,
-            artifact_id=body.artifact_id,
-            seed_path=body.seed_path,
-        )
-    except DataValidationError as exc:
-        return _validation_response(exc)
-    return {
-        "dataset_id": version.dataset_id,
-        "dataset_version": _version_dict(version),
-        "quality_report": version.quality_report,
-    }
 
 
 @router.get("/projects/{project_id}/datasets/{dataset_id}", summary="数据集详情(版本列表+质量报告)")

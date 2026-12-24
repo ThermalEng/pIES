@@ -328,7 +328,6 @@ test.describe('pIES-Market static site', () => {
               device_summary: {
                 ...item.device_summary,
                 has_economics: true,
-                economics_summary: null,
                 supported_regions: ['CN-Mainland', 'US'],
                 regional_economics_summary: {
                   'CN-Mainland': {
