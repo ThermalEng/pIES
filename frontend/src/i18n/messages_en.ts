@@ -178,6 +178,23 @@ export const messagesEn: Record<string, string> = {
   'ies.import.refresh_failed': 'Import succeeded, but refreshing the project list failed; retry the refresh or open the new project directly.',
   'ies.import.retry_refresh': 'Retry list refresh',
   'ies.import.open_project': 'Open new project',
+  'ies.plugin_compat.title_upgrade_prompt': 'Plugin instance incompatible — upgrade now?',
+  'ies.plugin_compat.title_incompatible': 'Plugin instance incompatible',
+  'ies.plugin_compat.upgradeable_hint': 'The following plugin instances do not match the installed plugin version and can be upgraded:',
+  'ies.plugin_compat.incompatible_hint': 'The following plugin instances are incompatible and have no applicable upgrade script or ready plugin:',
+  'ies.plugin_compat.action_upgrade': 'Upgrade',
+  'ies.plugin_compat.action_later': 'Not now',
+  'ies.plugin_compat.action_skip': 'Skip',
+  'ies.plugin_compat.action_next': 'Next',
+  'ies.plugin_compat.upgrading': 'Upgrading plugin instances…',
+  'ies.plugin_compat.upgrade_failed': 'Plugin instance upgrade failed',
+  'ies.plugin_compat.upgrade_partial_failed': 'Some plugin instances failed to upgrade',
+  'ies.plugin_compat.mode_auto': 'Schema-compatible auto-upgrade',
+  'ies.plugin_compat.mode_script': 'Plugin migration script',
+  'ies.plugin_compat.scope_calc_config': 'Calculation config ({slot})',
+  'ies.plugin_compat.scope_data_generator': 'Data generator ({name})',
+  'ies.plugin_compat.import_auto_upgraded': 'Automatically upgraded {count} official plugin instance(s)',
+  'ies.plugin_compat.import_official_failed': '{count} official plugin instance(s) could not be automatically upgraded',
 
   // -------------------------------------------------------------------------
   // Auth / account

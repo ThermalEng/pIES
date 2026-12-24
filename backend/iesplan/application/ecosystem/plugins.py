@@ -18,10 +18,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
-from contracts import public_format
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
+from contracts import public_format
 from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
@@ -32,6 +32,9 @@ from iesplan.application.ecosystem.common import (
     require_admin,
     serialize_artifact,
     validate_artifact_stable_id,
+)
+from iesplan.application.ecosystem.compat import (
+    check_plugin_contracts_compatibility,
 )
 from iesplan.computation.contracts.common import check_finite_json, validate_parameters_schema
 from iesplan.computation.contracts.compatibility import (
@@ -443,6 +446,60 @@ def _validate_manifest_dict(
     _check_version_constraint(
         __version__, str(compat["pies"]), target_name="pies"
     )
+    check_plugin_contracts_compatibility(
+        consumes=list(manifest.get("consumes") or ()),
+        produces=list(manifest.get("produces") or ()),
+        kind=kind,
+        schema_version=str(manifest.get("schema_version") or "1.0.0"),
+        artifact_label=f"{plugin_id}@{manifest.get('version', '')}",
+    )
+
+    migration = manifest.get("migration")
+    if isinstance(migration, Mapping):
+        mig_entry = migration.get("entrypoint")
+        if (
+            not isinstance(mig_entry, list)
+            or not mig_entry
+            or any(
+                not isinstance(tok, str) or not tok.strip() or "\x00" in tok or "\\" in tok
+                for tok in mig_entry
+            )
+        ):
+            raise EcosystemValidationError(
+                f"plugin.yaml migration.entrypoint 须为非空命令数组: {mig_entry!r}"
+            )
+        first_name = PurePosixPath(mig_entry[0]).name
+        interpreters = {"python", "python3", "sh", "bash", "node"}
+        script_tok: str | None = None
+        if first_name in interpreters:
+            for tok in mig_entry[1:]:
+                if tok in ("-c", "-m", "-e"):
+                    raise EcosystemValidationError(
+                        f"migration.entrypoint 不允许使用内联/模块参数 {tok!r}，须指向包内脚本文件"
+                    )
+                if tok.startswith("-"):
+                    continue
+                script_tok = tok
+                break
+            if script_tok is None:
+                raise EcosystemValidationError(
+                    f"migration.entrypoint 须指定插件包内的相对路径迁移脚本: {mig_entry!r}"
+                )
+        else:
+            script_tok = mig_entry[0]
+        norm_tok = _normalize_zip_rel(script_tok, is_dir=False)
+        if norm_tok is None or norm_tok not in files:
+            raise EcosystemValidationError(
+                f"migration.entrypoint 引用的脚本文件不存在于插件包内或路径非法: {script_tok!r}"
+            )
+        raw_from = str(migration.get("from_versions") or "").strip()
+        try:
+            public_format.parse_version_constraint_clauses(raw_from, target_name="migration.from_versions")
+        except public_format.PublicFormatError as exc:
+            raise EcosystemValidationError(
+                f"plugin.yaml migration.from_versions 语法非法: {exc}",
+                params={"clause": raw_from},
+            ) from exc
 
     runtime = manifest["runtime"]
     raw_entrypoint = runtime.get("entrypoint")
@@ -574,6 +631,11 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         "advanced": dict(manifest.get("advanced") or {}),
         "extensions": dict(manifest.get("extensions") or {}),
     }
+    if isinstance(manifest.get("migration"), Mapping):
+        meta["migration"] = {
+            "entrypoint": [str(tok) for tok in manifest["migration"]["entrypoint"]],
+            "from_versions": str(manifest["migration"]["from_versions"]).strip(),
+        }
     if manifest.get("output_contract") is not None:
         meta["output_contract"] = dict(manifest["output_contract"])
     if manifest.get("modes") is not None:

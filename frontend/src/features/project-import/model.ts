@@ -5,7 +5,7 @@
  * 不复制后端字段。
  */
 
-import type { ImportProposal, Project } from '../../types'
+import type { ImportPluginCompatibilitySummary, ImportProposal, Project } from '../../types'
 
 /** 提案展示快照(名称/币种/暂存对象数; 任一缺失即 null, 不伪造)。 */
 export interface ProposalView {
@@ -29,4 +29,11 @@ export type ImportFlowState =
    * 导入已成功(不可逆业务成功); refresh 只跟踪其后列表刷新的展示状态,
    * 刷新失败不改变导入成功事实, 仅允许单独重试列表读取。
    */
-  | { status: 'done'; proposal: ImportProposal; view: ProposalView; project: Project; refresh: 'pending' | 'ok' | 'failed' }
+  | {
+      status: 'done'
+      proposal: ImportProposal
+      view: ProposalView
+      project: Project
+      pluginCompatibility: ImportPluginCompatibilitySummary | null
+      refresh: 'pending' | 'ok' | 'failed'
+    }

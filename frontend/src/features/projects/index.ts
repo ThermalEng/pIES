@@ -11,13 +11,25 @@ export {
   createProject,
   deleteProject,
   getProject,
+  getProjectPluginCompatibility,
   listProjects,
   putDraftCommands,
   sendDraftCommand,
   unarchiveProject,
+  upgradeProjectPluginInstances,
 } from './api'
 export { CloneProjectDialog } from './CloneProjectDialog'
 export type { CloneProjectDialogProps } from './CloneProjectDialog'
+export {
+  ProjectPluginCompatibilityDialog,
+  SequentialPluginCompatDialog,
+  consumeImportCompatHandled,
+  markImportCompatHandled,
+} from './PluginCompatibilityDialog'
+export type {
+  ProjectPluginCompatibilityDialogProps,
+  SequentialPluginCompatDialogProps,
+} from './PluginCompatibilityDialog'
 export {
   cloneRequestFromInput,
   collectDraftDatasetUsage,
