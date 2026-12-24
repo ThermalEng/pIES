@@ -1,6 +1,6 @@
 # Extension System
 
-> Status: Effective Blueprint; Spec Version: `1.2.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md)
+> Status: Effective Blueprint; Spec Version: `1.2.0`; Governing Spec: Architecture Constitution
 
 pIES separates "declarative business content" from "executable computation capabilities": device models plug in as pure data documents, whereas computation generation, controlled execution, result adaptation, and storage register via their owning module's public `Protocol`.
 

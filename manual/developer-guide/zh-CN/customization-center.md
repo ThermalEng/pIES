@@ -1,6 +1,6 @@
 # 模型与算法扩展指南
 
-> 文档状态：生效规范；产品版本：`2.0.0`；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)；相关格式：[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[算法插件包](formats/algorithm-plugin-package.md)、[计算配置](formats/calculation-config.md)
+> 文档状态：生效规范；产品版本：`2.0.0`；上位规范：架构宪法；相关格式：[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[算法插件包](formats/algorithm-plugin-package.md)、[计算配置](formats/calculation-config.md)
 
 本指南规定自包含设备原型（`.device.yaml` / `.device.zip`）、分层设备库管理、算法插件包与独立公共市场 **pIES Market** 的长期交付标准、市场索引与无状态投稿契约、身份与单当前生效版本模型、正交运行模式与审批机制及安全隔离边界。
 
@@ -40,7 +40,7 @@
 
 ### 外部完整性校验边界
 
-严格遵守[架构宪法](ARCHITECTURE_CONSTITUTION.md#26-校验只设在真实边界)，仅在**公共市场远端下载**入库前核对一次 `index.json` 声明的 `sha256` 并执行归档安全与契约校验；本地上传与离线导入不要求、不校验 `expected_sha256`。
+严格遵守架构宪法“校验只设在真实边界”原则，仅在**公共市场远端下载**入库前核对一次 `index.json` 声明的 `sha256` 并执行归档安全与契约校验；本地上传与离线导入不要求、不校验 `expected_sha256`。
 
 完成上述外部入口校验并写入受管对象存储获得不可变 `ObjectId` 后，pIES 数据库、快照与运行期交接**一律不存储、不重算、不比对 SHA-256**，也不以内容摘要作为业务身份。
 

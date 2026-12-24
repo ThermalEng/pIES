@@ -8,7 +8,7 @@ This page defines the role and sole authoritative owner of each document categor
 
 | Directory / Document | Authoritative Content | Excluded Content |
 |---|---|---|
-| [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md) | Global principles, module boundaries, conflict precedence order | Release schedule, work slices, progress status |
+| Architecture Constitution (maintainer-internal, not tracked in Git) | Global principles, module boundaries, conflict precedence order | Release schedule, work slices, progress status |
 | Remaining Developer Guide chapters | Long-term architecture, public contracts, file formats, extension mechanisms | Execution process, Roadmap, current completion status |
 | [User Guide](../../user-guide/en-US/README.md) | Operations executable directly in the current GUI and current limits | Backend internals, private jargon, unreleased features |
 | [`manual/changelog/en-US/`](../../changelog/en-US/README.md) | Accepted change history and release development plan (Roadmap) | Long-term architecture and format specs |

@@ -1,6 +1,6 @@
 # Models and Algorithms Extension Guide
 
-> Status: Effective Specification; Product Version: `2.0.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md); Related Formats: [Device Model YAML and Prototype Package](formats/device-model-yaml.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md), [Calculation Config](formats/calculation-config.md)
+> Status: Effective Specification; Product Version: `2.0.0`; Governing Spec: Architecture Constitution; Related Formats: [Device Model YAML and Prototype Package](formats/device-model-yaml.md), [Algorithm Plugin Package](formats/algorithm-plugin-package.md), [Calculation Config](formats/calculation-config.md)
 
 This guide defines the long-term delivery standards, public market index and stateless submission contracts, identity and single-active-version model, orthogonal operating mode and approval controls, and security isolation boundaries for self-contained device prototypes (`.device.yaml` / `.device.zip`), layered Device Library management, algorithm plugin packages, and the independent public **pIES Market**.
 
@@ -40,7 +40,7 @@ The models and algorithms ecosystem comprises **local management (`ThermalEng/pI
 
 ### External Integrity Verification Boundary
 
-In strict compliance with the [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md#26-validate-only-at-true-boundaries), only **public market remote downloads** verify the `sha256` declared in `index.json` alongside archive safety and contract validation once prior to ingestion; local uploads and offline imports do not require or check `expected_sha256`.
+In strict compliance with the Architecture Constitution's "validate only at true boundaries" principle, only **public market remote downloads** verify the `sha256` declared in `index.json` alongside archive safety and contract validation once prior to ingestion; local uploads and offline imports do not require or check `expected_sha256`.
 
 Once ingested into managed object storage under an immutable `ObjectId`, pIES database tables, snapshots, and runtime handoffs **never store, recompute, or compare SHA-256 digests**, nor use content digests as business identifiers.
 

@@ -43,7 +43,7 @@ pIES runs and tests entirely inside **Docker & Docker Compose v2** so host machi
 ### 3. Architecture & Pull Request Workflow
 
 Before opening a non-trivial PR, please read:
-- [Architecture Constitution](manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md) (module boundaries, container-isolated plugins, zero runtime hot-loading into API/Worker processes)
+- [System Architecture Blueprint](manual/developer-guide/en-US/architecture.md) (module boundaries, container-isolated plugins, zero runtime hot-loading into API/Worker processes)
 - [Public Contract Compatibility and Migration Policy](manual/developer-guide/en-US/compatibility-and-migration.md) (frozen `1.0.0` contract schemas under `contracts/schemas/` and `2.x` compatibility rules)
 
 **PR Guidelines**:
@@ -107,7 +107,7 @@ pIES 坚持 **Docker 化构建与测试**，无需在宿主机配置复杂的 Py
 ### 三、架构约束与 PR 协作流程
 
 在提交功能性或跨模块 PR 前，请先阅读：
-- [架构宪法](manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)（模块边界、第三方插件容器隔离、严禁在 API/Worker 进程热加载外部代码）
+- [系统架构蓝图](manual/developer-guide/zh-CN/architecture.md)（模块边界、第三方插件容器隔离、严禁在 API/Worker 进程热加载外部代码）
 - [公开契约兼容与迁移政策](manual/developer-guide/zh-CN/compatibility-and-migration.md)（`contracts/schemas/` 冻结的 `1.0.0` 公开契约基线与 `2.x` 演进规则）
 
 **PR 提交建议**：

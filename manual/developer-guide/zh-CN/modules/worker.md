@@ -1,6 +1,6 @@
 # Worker（异步调度与临时容器编排）
 
-> 代码边界：`backend/iesplan/worker/`；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
+> 代码边界：`backend/iesplan/worker/`；上位规范：架构宪法
 
 `worker`（作为轻量化单进程异步调度层收敛于 `backend` 控制面）负责长时后台作业（项目数据集 DAG 整体拓扑生成、全周期规划计算与单项评价器重试）的队列调度与状态机推进，基于唯一任务所有权（`TaskAttempt` 状态）确保单次有效执行与完整证据可追溯。
 

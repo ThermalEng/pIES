@@ -1,6 +1,6 @@
 # 网络边界与系统方程
 
-> 所有者：`assembly`（端口边界与引用）、`modeling`（方程 AST 与数学贡献）；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
+> 所有者：`assembly`（端口边界与引用）、`modeling`（方程 AST 与数学贡献）；上位规范：架构宪法
 
 本页定义装配 YAML 中的**完整网络边界语义**与可选 **`system_equations` 系统方程块**契约；基础连接与 `step_relation` 约束定义见[装配 YAML](assembly-yaml.md)。
 

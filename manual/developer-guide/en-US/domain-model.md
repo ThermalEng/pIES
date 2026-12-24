@@ -1,6 +1,6 @@
 # Domain Model and Traceability Chain
 
-> Status: Effective Blueprint; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md)
+> Status: Effective Blueprint; Governing Spec: Architecture Constitution
 
 ## Data Lifecycle Classification
 

@@ -1,6 +1,6 @@
 # pIES 开发者指南
 
-本指南分为两部分：**内置帮助中心**收录面向生态扩展开发者、系统集成方与运维人员的文件格式标准、公共契约、扩展与插件规范、MCP 协同及部署文档；**核心源码维护文档**（架构宪法、系统架构蓝图、14 篇后端模块手册与前端实现细则）保留于 GitHub 源码仓库供核心贡献者查阅。
+本指南分为两部分：**内置帮助中心**收录面向生态扩展开发者、系统集成方与运维人员的文件格式标准、公共契约、扩展与插件规范、MCP 协同及部署文档；**核心源码维护文档**（系统架构蓝图、14 篇后端模块手册与前端实现细则）保留于 GitHub 源码仓库供核心贡献者查阅。
 
 ## 生态扩展、格式标准与公共契约（内置帮助中心收录）
 
@@ -29,7 +29,6 @@
 
 参与 pIES 后端或前端核心源码设计与修改前，请前往 GitHub 源码仓库查阅完整开发规范：
 
-- [架构宪法（`ARCHITECTURE_CONSTITUTION.md`）](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)：全局强制原则与冲突裁决顺序。
 - [系统架构蓝图（`architecture.md`）](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/zh-CN/architecture.md)：系统分层、端到端业务链、模块边界与依赖方向。
 - [模块开发手册（`module-development.md` 与 `modules/*.md`）](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/zh-CN/module-development.md)：后端 14 个核心模块的详细职责与边界规范。
 - [领域模型与追溯链（`domain-model.md`）](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/zh-CN/domain-model.md)、[前端与帮助中心（`frontend.md`）](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/zh-CN/frontend.md) 与 [规范索引（`normative-index.md`）](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/zh-CN/normative-index.md)。

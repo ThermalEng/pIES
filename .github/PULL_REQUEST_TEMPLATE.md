@@ -25,7 +25,7 @@
 ## Checklist / 提交前检查
 
 - [ ] Branched from `master` with focused, well-scoped commits / 基于 `master` 创建分支，提交范围清晰聚焦
-- [ ] Follows `manual/developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md` and `compatibility-and-migration.md` / 遵守架构宪法与公开契约兼容政策
+- [ ] Follows `manual/developer-guide/en-US/architecture.md` and `compatibility-and-migration.md` / 遵守系统架构蓝图与公开契约兼容政策
 - [ ] Updated bilingual user/developer docs or UI strings if user-facing behavior changed / 如涉及用户可见变更，已同步更新中英文文档或界面文案
 - [ ] Confirmed no secrets, tokens, host-specific absolute paths, or confidential/blind-test datasets are included / 已确认不含密钥、凭证、宿主机绝对路径或涉密测试数据
 - [ ] Contributions are submitted under the repository license (`MPL-2.0`, see `LICENSE`) / 确认所提交内容遵循仓库开源协议（`MPL-2.0`）

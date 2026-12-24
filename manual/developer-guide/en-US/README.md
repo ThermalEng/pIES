@@ -1,6 +1,6 @@
 # pIES Developer Guide
 
-This guide is organized into two layers: the **in-app Help Center** bundles file format standards, public contracts, extension/plugin specs, MCP integration, and deployment guides for extension authors, integrators, and operators; **core source-code contributor docs** (Architecture Constitution, System Architecture Blueprint, 14 backend module manuals, and frontend internals) remain in the GitHub source repository.
+This guide is organized into two layers: the **in-app Help Center** bundles file format standards, public contracts, extension/plugin specs, MCP integration, and deployment guides for extension authors, integrators, and operators; **core source-code contributor docs** (System Architecture Blueprint, 14 backend module manuals, and frontend internals) remain in the GitHub source repository.
 
 ## Extensions, File Formats, and Public Contracts (Bundled in Help Center)
 
@@ -29,7 +29,6 @@ This guide is organized into two layers: the **in-app Help Center** bundles file
 
 Before modifying pIES backend or frontend core source code, consult the full maintainer specs in the GitHub repository:
 
-- [Architecture Constitution (`ARCHITECTURE_CONSTITUTION.md`)](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/en-US/ARCHITECTURE_CONSTITUTION.md): Global mandatory principles and conflict resolution precedence.
 - [System Architecture Blueprint (`architecture.md`)](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/en-US/architecture.md): System layering, end-to-end business chains, module boundaries, and dependency direction.
 - [Module Development Manual (`module-development.md` & `modules/*.md`)](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/en-US/module-development.md): Detailed boundaries for all 14 backend modules.
 - [Domain Model (`domain-model.md`)](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/en-US/domain-model.md), [Frontend & Help Center (`frontend.md`)](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/en-US/frontend.md), and [Normative Index (`normative-index.md`)](https://github.com/ThermalEng/pIES/blob/master/manual/developer-guide/en-US/normative-index.md).

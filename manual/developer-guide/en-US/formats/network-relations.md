@@ -1,6 +1,6 @@
 # Network Boundaries and System Equations
 
-> Owners: `assembly` (port boundaries and references), `modeling` (equation AST and math contributions); Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Owners: `assembly` (port boundaries and references), `modeling` (equation AST and math contributions); Governing Spec: Architecture Constitution
 
 This page defines **complete network boundary semantics** and the optional **`system_equations` block** contract inside Assembly YAML; basic connections and `step_relation` constraints appear in [Assembly YAML](assembly-yaml.md).
 

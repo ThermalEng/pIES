@@ -1,6 +1,6 @@
 # File Format Standards
 
-> Status: Effective Contract; Spec Version: `1.2.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md)
+> Status: Effective Contract; Spec Version: `1.2.0`; Governing Spec: Architecture Constitution
 
 Core pIES business documents and offline interchange packages use standalone, verifiable public formats whose field-level definitions live in the corresponding authoritative pages under `formats/`.
 

@@ -1,6 +1,6 @@
 # Object Storage
 
-> Code Boundary: `backend/iesplan/storage/`; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Code Boundary: `backend/iesplan/storage/`; Governing Spec: Architecture Constitution
 
 `storage` uniformly manages immutable large objects—dataset files, calculation bundle assets, execution outputs, result evidence, and export archives—isolating physical filesystem or object-store implementations from business modules and maintaining reference-manifest object lifecycles.
 
