@@ -18,6 +18,9 @@ import type {
   SecuritySettingsResponseDto,
   SecuritySettingsUpdateRequestDto,
   StorageStatusResponseDto,
+  SystemUpdateStatusDto,
+  SystemUpgradeJobDto,
+  SystemUpgradeRequestDto,
   UserDeletePreviewResponseDto,
   UserDeleteResponseDto,
   UsersListResponseDto,
@@ -170,4 +173,36 @@ export async function queryAudit(params?: AuditListParams): Promise<PageResult<A
     next_cursor: res.next_cursor !== null && res.next_cursor !== undefined ? String(res.next_cursor) : null,
     limit: params?.limit ?? res.items.length,
   }
+}
+
+/**
+ * 查询系统最新版本与升级资格(管理员，静默容错断网)。
+ */
+export async function getSystemUpdateStatus(options?: {
+  forceRefresh?: boolean
+  imagePrefix?: string
+}): Promise<SystemUpdateStatusDto> {
+  const query: Record<string, unknown> = {}
+  if (options?.forceRefresh) query.force_refresh = true
+  if (options?.imagePrefix) query.image_prefix = options.imagePrefix
+  return request<SystemUpdateStatusDto>('/admin/system/update-status', { query })
+}
+
+/**
+ * 触发应用内一键自动升级(管理员，返回初始升级任务状态)。
+ */
+export async function triggerSystemUpgrade(
+  payload: SystemUpgradeRequestDto,
+): Promise<SystemUpgradeJobDto> {
+  return request<SystemUpgradeJobDto>('/admin/system/upgrade', {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+/**
+ * 轮询系统自动升级进度与日志(管理员)。
+ */
+export async function getSystemUpgradeStatus(): Promise<SystemUpgradeJobDto> {
+  return request<SystemUpgradeJobDto>('/admin/system/upgrade')
 }

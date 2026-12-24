@@ -37,6 +37,8 @@ import {
 } from 'react-router-dom'
 
 import { getMe, logout, refreshSession, startSessionActivity } from './features/auth'
+import { getSystemUpdateStatus } from './features/admin'
+import type { SystemUpdateStatusDto } from './features/admin'
 import { hasSession, setUnauthorizedHandler } from './shared/http'
 import { BrandMark } from './components/BrandMark'
 import { ThemeToggle } from './components/ThemeToggle'
@@ -114,6 +116,14 @@ function AppShell() {
   const [userLoaded, setUserLoaded] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
+  const [updateBanner, setUpdateBanner] = useState<SystemUpdateStatusDto | null>(null)
+  const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('pies.dismissed_update_tag') || ''
+    } catch {
+      return ''
+    }
+  })
 
   // 会话失效(401)统一处理:清除会话并跳转登录页
   useEffect(() => {
@@ -151,6 +161,41 @@ function AppShell() {
   }, [])
 
   const isAdmin = userLoaded ? currentUser?.role === 'admin' : null
+
+  // 仅交互式管理员在后台低频检测新版本（断网或失败静默忽略，不打扰业务操作）
+  useEffect(() => {
+    if (isAdmin !== true) return
+    let cancelled = false
+    getSystemUpdateStatus()
+      .then((res) => {
+        if (!cancelled && res.update_available && res.latest_tag) {
+          setUpdateBanner(res)
+        }
+      })
+      .catch(() => {
+        // 离线/内网静默容错
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin])
+
+  const handleDismissUpdate = (tag: string) => {
+    setDismissedUpdateTag(tag)
+    try {
+      window.localStorage.setItem('pies.dismissed_update_tag', tag)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  const showUpdateBanner =
+    isAdmin === true &&
+    updateBanner !== null &&
+    updateBanner.update_available &&
+    Boolean(updateBanner.latest_tag) &&
+    updateBanner.latest_tag !== dismissedUpdateTag &&
+    location.pathname !== '/settings'
 
   const handleLogout = () => {
     setLogoutError(null)
@@ -211,6 +256,35 @@ function AppShell() {
         <div className="ies-content">
           {logoutError !== null ? <Alert variant="error">{logoutError}</Alert> : null}
           {sessionError !== null ? <Alert variant="error">{sessionError}</Alert> : null}
+          {showUpdateBanner && updateBanner?.latest_tag ? (
+            <div className="ies-update-banner" data-testid="system-update-banner">
+              <Alert variant="info">
+                <div className="ies-update-banner__row">
+                  <span>
+                    {locale === 'zh'
+                      ? `发现 pIES 新版本 ${updateBanner.latest_tag}（当前 v${updateBanner.current_version}），可前往系统设置查看详情并一键升级。`
+                      : `A new pIES release ${updateBanner.latest_tag} is available (current v${updateBanner.current_version}). Open Settings to view details and upgrade.`}
+                  </span>
+                  <div className="ies-update-banner__actions">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => navigate('/settings#system-update')}
+                    >
+                      {locale === 'zh' ? '前往设置更新' : 'Open Update Settings'}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleDismissUpdate(updateBanner.latest_tag!)}
+                    >
+                      {locale === 'zh' ? '忽略此版本' : 'Dismiss'}
+                    </Button>
+                  </div>
+                </div>
+              </Alert>
+            </div>
+          ) : null}
           <Outlet context={{ isAdmin }} />
         </div>
       </main>

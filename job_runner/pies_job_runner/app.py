@@ -20,6 +20,8 @@ from pies_job_runner.models import (
     StageListResponse,
     StartStageRequest,
     StopStageRequest,
+    SystemUpgradeRequest,
+    SystemUpgradeStatusResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -127,6 +129,17 @@ def create_app(
     ) -> CleanupStageResponse:
         req = payload or CleanupStageRequest()
         return svc.cleanup_stage(stage_execution_id, force=req.force)
+
+    @app.post("/v1/system/upgrade", response_model=SystemUpgradeStatusResponse)
+    def start_system_upgrade(
+        payload: SystemUpgradeRequest,
+        svc: ServiceDep,
+    ) -> SystemUpgradeStatusResponse:
+        return svc.start_system_upgrade(payload)
+
+    @app.get("/v1/system/upgrade", response_model=SystemUpgradeStatusResponse)
+    def get_system_upgrade(svc: ServiceDep) -> SystemUpgradeStatusResponse:
+        return svc.get_system_upgrade_status()
 
     return app
 
