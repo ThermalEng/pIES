@@ -3,9 +3,6 @@
 U07 项目校验流程（旧 ``iesplan.services.validation`` 已删除；计算前完整预检）：
 - ``validate_project``（聚合模型完整性/参数变量/数据绑定与质量/配置兼容与
   IRR 硬约束/计算就绪，一次返回全部诊断）；
-- ``mark_baseline_confirmed``（财务基准确认审计追加，仅供独立审计与评价确认
-  流程使用；预检门禁不要求先调用该确认接口——评价确认在计算提交边界
-  类型化校验并冻结，见 application.tasks.submissions）；
 - ``store_validation_report`` / ``get_latest_validation_report``
   （校验报告对象存储持久化与读取）。
 
@@ -15,13 +12,13 @@ U07 项目校验流程（旧 ``iesplan.services.validation`` 已删除；计算�
   ``require_current_draft`` / ``parse_content_object``）；
 - 设备契约与拓扑/数值校验经 ``devices`` 公开门面与装配自包含节点对齐。
 - 计算配置能力经 ``application.configuration`` 用例改接；其余 ``project`` /
-  ``dataset`` / ``audit`` 域调用经域公开门面。
+  ``dataset`` 域调用经域公开门面。
 
-事务：写用例（``mark_baseline_confirmed`` / ``store_validation_report``）
+事务：写用例（``store_validation_report``）
 顶层函数拥有提交/回滚；``validate_project`` 与读取函数为只读，不提交事务。
 
 调用方向：``api → application.validations.precheck → {project, dataset,
-audit, storage} 域公开门面 + devices 公开门面``；不导入 ORM、不导入其他域
+storage} 域公开门面 + devices 公开门面``；不导入 ORM、不导入其他域
 内部模块。
 """
 
@@ -36,7 +33,6 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import project as project_domain
@@ -47,7 +43,6 @@ from iesplan.application.configuration import (
 )
 from iesplan.application.ecosystem import resolve_stage_specs_for_user
 from iesplan.assembly import parse_predefined_source_declaration
-from iesplan.audit.contracts import AuditRecord
 from iesplan.core.diagnostics import (
     CONN_NODE_ORPHAN,
     PARAM_CONFLICT,
@@ -69,7 +64,6 @@ from iesplan.devices import (
     PropertySpec,
     document_from_assembly_node,
 )
-from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord
 from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
 
@@ -132,9 +126,6 @@ _register_diag_codes()
 # ---------------------------------------------------------------------------
 # 常量
 # ---------------------------------------------------------------------------
-
-#: 财务基准确认审计动作(追加式, 不可覆盖; 架构宪法 §16 安全与审计 + domain-model §对象生命周期 确认证据)
-BASELINE_ACTION: str = "project.baseline_confirmed"
 
 #: 预检覆盖的负荷载体集合(电/热/冷；燃气等外生供给载体汇-only 合法，不检查)
 _CHECKED_LOAD_CARRIERS: frozenset[str] = frozenset({"electricity", "heat", "cool"})
@@ -1074,13 +1065,11 @@ def _check_data(
 
 def _current_draft_content(db: Session, project_id: int) -> dict:
     """当前草稿内容文档(经 project 域公开门面取草稿 + storage 门面读对象，
-    内容解析经 project 域 ``parse_content_object``；命令簿记不外泄)。"""
+    内容解析经 project 域 ``parse_content_object``)。"""
     project = project_domain.require_project(db, project_id)
     draft = project_domain.require_current_draft(db, project)
     raw = get_object(db, draft.content_object_id)
-    content = project_domain.parse_content_object(raw)
-    content.pop("applied_commands", None)
-    return content
+    return project_domain.parse_content_object(raw)
 
 
 def _quality_blocking_codes(report: dict) -> list[str]:
@@ -1130,64 +1119,6 @@ def _check_readiness(project: ProjectRecord, diags: list[Diagnostic]) -> None:
                 location=loc,
             )
         )
-
-
-# ---------------------------------------------------------------------------
-# 财务基准确认写入(证据由 U11 消费; 本单元只记录, 不覆盖)
-# ---------------------------------------------------------------------------
-
-
-def _mark_baseline_confirmed(
-    db: Session,
-    project_id: int,
-    user: UserRecord,
-    assumptions: dict | None = None,
-) -> AuditRecord:
-    """记录财务基准确认(只 flush，不提交)。
-
-    证据以审计事件追加式记录(不可覆盖, 架构宪法 §16 + domain-model §对象生命周期),
-    供 U11 指标单元与校验门禁读取。
-
-    参数:
-        db: 数据库会话。
-        project_id: 项目 id(不存在或已删除抛 NotFoundError)。
-        user: 确认人(记录 id 与确认时间)。
-        assumptions: 可选的假设原文, 一并记录便于复核与前端回显。
-    返回:
-        新增的审计记录。
-    """
-    project = project_domain.require_project(db, project_id)
-    now = datetime.now(UTC)
-    return audit_domain.append_entry(
-        db,
-        actor_id=user.id if user is not None else None,
-        action=BASELINE_ACTION,
-        entity_type="project",
-        entity_id=project_id,
-        actor_type="user",
-        extra={
-            "assumptions": dict(assumptions or {}),
-            "confirmed_by": user.id if user is not None else None,
-            "confirmed_at": now.isoformat(),
-            "project_version_id": project.current_version_id,
-        },
-    )
-
-
-def mark_baseline_confirmed(
-    db: Session,
-    project_id: int,
-    user: UserRecord,
-    assumptions: dict | None = None,
-) -> AuditRecord:
-    """事务型财务基准确认；application 层统一提交或回滚。"""
-    try:
-        record = _mark_baseline_confirmed(db, project_id, user, assumptions)
-        db.commit()
-        return record
-    except Exception:
-        db.rollback()
-        raise
 
 
 # ---------------------------------------------------------------------------
@@ -1242,10 +1173,8 @@ def get_latest_validation_report(db: Session, project_id: int) -> dict | None:
 
 
 __all__ = [
-    "BASELINE_ACTION",
     "ValidationReport",
     "get_latest_validation_report",
-    "mark_baseline_confirmed",
     "store_validation_report",
     "validate_project",
 ]

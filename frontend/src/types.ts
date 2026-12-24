@@ -201,7 +201,6 @@ export interface ProjectDraft {
   is_current: boolean
   updated_by: EntityId
   updated_at: ISO8601
-  created_at: ISO8601
   /** 当前草稿模型设备实际引用的数据集版本与价格序列索引（唯一事实源）。 */
   dataset_usage: DraftDatasetUsage
   /**
@@ -562,7 +561,7 @@ export type InterfaceDirection = 'in' | 'out' | 'bidirectional' | 'predefined' |
 // 数据集(U05 数据集写入单元)
 // ---------------------------------------------------------------------------
 
-export type DatasetStatus = 'draft' | 'published' | 'deprecated'
+export type DatasetStatus = 'draft' | 'deprecated'
 
 export type DatasetGenerationStatus = 'source' | 'not_generated' | 'stale' | 'up_to_date'
 
@@ -637,9 +636,7 @@ export interface DatasetVersion {
   id: EntityId
   dataset_id: EntityId
   version_no: number
-  timeline: Timeline
   resolution: string
-  fixed_utc_offset_minutes: number
   /** 字段定义(名称 -> 字段)。 */
   fields: Record<string, DatasetField>
   /** 字段单位表(与 fields 一一对应)。 */
@@ -656,7 +653,6 @@ export interface DatasetUploadInput {
   project_id?: EntityId
   name: string
   description?: string
-  timeline?: Timeline
   file: File
 }
 
@@ -782,11 +778,11 @@ export interface TaskCreateInput {
   type: TaskType
   /** 计算类任务必填: 本项目已保存 CalculationConfig 的 revision(冻结进快照)。 */
   config_revision?: number
-  /** 计算类任务必填: 评价确认(E=K+N/折现率 0..1 比例/付款比例, 均无默认值; 维护费已内聚到新建设备 economics.maintenance[])。 */
+  /** 计算类任务必填: 评价确认(E=K+N/折现率 0..1 比例/付款比例; operation_years 可省略并由项目基线推导; 维护费已内聚到新建设备 economics.maintenance[])。 */
   evaluation?: {
     evaluation_years: number
     construction_period: number
-    operation_years: number
+    operation_years?: number
     discount_rate: number
     construction_payments: EvaluationConstructionPayment[]
     comparison?: EvaluationComparison
@@ -1304,8 +1300,6 @@ export interface PlanningSolution {
 export interface ValidationResult {
   valid: boolean
   diagnostics: Diagnostic[]
-  /** 基准方案可运行性确认状态(阻断级问题需显式确认)。 */
-  baseline_confirmed?: boolean
 }
 
 // ---------------------------------------------------------------------------

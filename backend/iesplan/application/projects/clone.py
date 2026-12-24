@@ -194,8 +194,6 @@ def _clone_datasets(
         new_ver = dataset_domain.create_version(
             db,
             dataset_id=new_ds_id,
-            timeline=ver.timeline,
-            fixed_utc_offset_minutes=ver.fixed_utc_offset_minutes,
             fields=copy.deepcopy(ver.fields),
             units=copy.deepcopy(ver.units),
             created_by=user_id,

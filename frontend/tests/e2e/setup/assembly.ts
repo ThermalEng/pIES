@@ -26,7 +26,6 @@ export async function seedAssembly(
       },
     ],
     (byName) => [
-      EXPLICIT_CALC_PATCH,
       {
         id: 'c-dem-electric',
         unit: 'model',
@@ -75,19 +74,6 @@ export async function seedAssembly(
     planning_config: PLANNING_PAYLOAD,
     expected_revision: null,
   }, token)
-}
-
-/** 现行装配边界要求的显式计算声明(与后端契约测试同值, 经 draft 命令声明)。 */
-const EXPLICIT_CALC_PATCH = {
-  id: 'c-calc',
-  unit: 'config',
-  type: 'config.patch',
-  payload: {
-    mode: 'fixed_operation',
-    generator: OFFICIAL_GENERATOR,
-    solver: 'ies.solver.highs@1.16.1',
-    time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
-  },
 }
 
 /** 规划配置(单变量, 与后端契约测试同构)。 */

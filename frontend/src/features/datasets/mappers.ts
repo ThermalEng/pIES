@@ -2,8 +2,8 @@
  * 数据集 feature 纯 mapper: 版本/质量 DTO → 前端领域模型。
  *
  * 全部函数为纯函数: 不访问网络、缓存或 React 状态, 不导入 HTTP 层。
- * 可信响应直接消费: id/dataset_id/version_no/timeline/offset/created_by/created_at
- * 在后端均为非空列, 不补 0/'hourly'/480 等猜测值; 字段条目一律带 type,
+ * 可信响应直接消费: id/dataset_id/version_no/created_by/created_at
+ * 在后端均为非空列, 不补 0 等猜测值; 字段条目一律带 type,
  * 说明只取已发布的 description_zh(后端从不发布裸 description 键);
  * resolution 可空列保留空字符串缺席语义, quality/provenance/license/created_reason
  * 可空列保留 null。畸形体不做形状兼容, 自然抛错可见。
@@ -38,9 +38,7 @@ export function datasetVersionFromServer(v: DatasetVersionDto): DatasetVersion {
     id: v.id,
     dataset_id: v.dataset_id,
     version_no: v.version_no,
-    timeline: v.timeline,
     resolution: v.resolution ?? '',
-    fixed_utc_offset_minutes: v.fixed_utc_offset_minutes,
     fields: Object.fromEntries(
       Object.entries(v.fields).map(([name, f]) => [
         name,

@@ -134,9 +134,9 @@ globalThis.fetch = async (url, init = {}) => {
 // 2. sendDraftCommand: 直接 PUT 草稿命令
 // ---------------------------------------------------------------------------
 {
-  const res = await sendDraftCommand(10, 'config.patch', { mode: 'planning' })
+  const res = await sendDraftCommand(10, 'layout.patch', { viewport: { zoom: 1.2 } })
   check('sendDraftCommand: 不发送 expected_revision', !('expected_revision' in lastRequest.body))
-  check('sendDraftCommand: 命令 unit 派生为 config', lastRequest.body.commands[0].unit === 'config')
+  check('sendDraftCommand: 命令 unit 派生为 layout', lastRequest.body.commands[0].unit === 'layout')
   check('sendDraftCommand: 成功直接返回新修订号', res.revision === 5)
 }
 

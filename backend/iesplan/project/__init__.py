@@ -15,7 +15,6 @@ from iesplan.project.access import (
 )
 from iesplan.project.contracts import (
     DraftRecord,
-    MaintenanceActionRecord,
     ProjectConflictError,
     ProjectNotFoundError,
     ProjectPage,
@@ -44,18 +43,17 @@ initial_content = _content.initial_content
 parse_content_object = _content.parse_content_object
 referenced_dataset_version_ids = _content.referenced_dataset_version_ids
 referenced_price_oids = _content.referenced_price_oids
+strip_legacy_draft_keys = _content.strip_legacy_draft_keys
 get_current_draft = persistence.get_current_draft
 get_draft = persistence.get_draft
 get_draft_revision = persistence.get_draft_revision
 get_project = persistence.get_project
 get_project_version_content_id = persistence.get_project_version_content_id
 get_version = persistence.get_version
-list_maintenance_actions = persistence.list_maintenance_actions
 list_projects = persistence.list_projects
 list_version_refs = persistence.list_version_refs
 list_versions = persistence.list_versions
 project_name_exists = persistence.project_name_exists
-record_maintenance_action = persistence.record_maintenance_action
 set_project_status = persistence.set_project_status
 update_draft_content_ref = persistence.update_draft_content_ref
 update_project_region = persistence.update_project_region
@@ -67,7 +65,6 @@ IMMUTABLE_TABLES = persistence.IMMUTABLE_TABLES
 
 __all__ = [
     "DraftRecord",
-    "MaintenanceActionRecord",
     "OWNER_CAPABILITIES",
     "ProjectConflictError",
     "ProjectNotFoundError",
@@ -93,16 +90,15 @@ __all__ = [
     "get_version",
     "initial_content",
     "InvalidRequestError",
-    "list_maintenance_actions",
     "list_projects",
     "list_version_refs",
     "list_versions",
     "parse_content_object",
     "project_name_exists",
     "project_to_dict",
-    "record_maintenance_action",
     "referenced_dataset_version_ids",
     "referenced_price_oids",
+    "strip_legacy_draft_keys",
     "require_current_draft",
     "require_project",
     "require_version",

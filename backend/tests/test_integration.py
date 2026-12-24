@@ -307,20 +307,8 @@ EXPLICIT_CALC_PATCH = {
 
 
 def _set_explicit_calc(client: TestClient, user_id: int, project_id: int, revision: int) -> int:
-    """经 config.patch 显式声明计算装配字段, 返回新修订号。"""
-    resp = client.put(
-        f"/api/projects/{project_id}/draft",
-        json={
-            "expected_revision": revision,
-            "commands": [
-                {"id": "calc-explicit", "project_id": project_id, "unit": "config",
-                 "type": "config.patch", "payload": EXPLICIT_CALC_PATCH}
-            ],
-        },
-        headers=_h(client, user_id),
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["revision"]
+    """历史草稿 config.patch 命令已移除；计算配置以 PUT /config 为唯一真源。"""
+    return revision
 
 
 def _declare_finance(db: Session, user_id: int, pid: int) -> None:
@@ -451,17 +439,8 @@ CONFIRM_ASSUMPTIONS: dict[str, Any] = {
 
 
 def _baseline_confirm(client: TestClient, user_id: int, project_id: int) -> None:
-    """财务基准确认: 调用方显式提供假设原文。"""
-    resp = client.post(
-        f"/api/projects/{project_id}/validation/baseline-confirm",
-        json={"assumptions": CONFIRM_ASSUMPTIONS},
-        headers=_h(client, user_id),
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["confirmed"] is True
-    assert body["confirmed_by"] == user_id
-    assert body["confirmed_at"]
+    """旧 baseline-confirm 路由已移除; 保留占位避免无关测试签名改动。"""
+    _ = (client, user_id, project_id)
 
 
 def _submit_calc_task(

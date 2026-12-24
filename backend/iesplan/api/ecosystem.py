@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -26,20 +26,6 @@ class EcosystemSettingsUpdateRequest(BaseModel):
     pip_index_url: str | None = Field(default=None, description="可选单源 HTTP(S) pip index URL")
     market_index_url: str | None = Field(default=None, description="可选公共市场 index.json URL")
     submission_gateway_url: str | None = Field(default=None, description="可选无状态投稿网关 URL")
-
-
-class DeviceModelValidateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    yaml_text: str = Field(description="ies.device-model@1.0.0 YAML 文本")
-
-
-class DeviceModelImportRequest(BaseModel):
-    yaml_text: str = Field(description="ies.device-model@1.0.0 YAML 文本")
-    revision: int = Field(default=1, ge=1, description="发布正整数修订号")
-    source_origin: Literal["local_upload", "offline_import"] = Field(
-        default="local_upload",
-        description="来源：local_upload | offline_import（公共市场下载不经本上传端点）",
-    )
 
 
 class RejectArtifactRequest(BaseModel):
@@ -185,15 +171,6 @@ def get_artifact_asset_endpoint(
     )
 
 
-@router.post("/device-models/validate", summary="纯静态校验设备原型 YAML（不写库）")
-def validate_device_model_endpoint(
-    body: DeviceModelValidateRequest,
-    user: CurrentUser,
-) -> dict[str, Any]:
-    _ = user
-    return ecosystem_app.validate_device_model_case(yaml_text=body.yaml_text)
-
-
 @router.post(
     "/device-models/validate-package",
     summary="纯静态校验 .device.zip 原型包或 .device.yaml（不写库）",
@@ -209,21 +186,6 @@ async def validate_device_package_endpoint(
         ecosystem_app.validate_device_model_case,
         yaml_text=None if is_zip else raw_bytes,
         zip_bytes=raw_bytes if is_zip else None,
-    )
-
-
-@router.post("/device-models/import", status_code=201, summary="导入或上传本地设备模型 YAML")
-def import_device_model_endpoint(
-    body: DeviceModelImportRequest,
-    db: Annotated[Session, Depends(get_request_db)],
-    user: CurrentUser,
-) -> dict[str, Any]:
-    return ecosystem_app.import_device_model_case(
-        db,
-        user,
-        yaml_text=body.yaml_text,
-        revision=body.revision,
-        source_origin=body.source_origin,
     )
 
 

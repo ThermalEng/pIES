@@ -1,8 +1,8 @@
 """Wave 2 W2-A: application/validations 用例测试。
 
 覆盖：
-- 用例可独立执行并提交事务（确认证据与报告在新会话可读）；
-- 收敛后行为（关键路径：完整预检诊断码集合、财务基准确认；
+- 用例可独立执行并提交事务（报告在新会话可读）；
+- 收敛后行为（关键路径：完整预检诊断码集合、旧 baseline-confirm 已退役；
   旧 services.validation 已删除，对照基准即用例自身在独立项目上的运行）。
 """
 
@@ -87,30 +87,25 @@ def test_precheck_repeatable_consistent(db_session: Session) -> None:
     assert "VALID-CONFIG-001" in _codes(new_report)
 
 
-def test_baseline_confirm_flow_and_commit(engine: Engine, db_session: Session) -> None:
+def test_validation_report_store_and_read_roundtrip(engine: Engine, db_session: Session) -> None:
     owner = make_user(db_session, "w2a_val_owner2")
-    project = projects_uc.create_project(db_session, owner, "W2A 确认项目", **BASELINE)
+    project = projects_uc.create_project(db_session, owner, "W2A 校验报告项目", **BASELINE)
 
-    before = validations_uc.validate_project(db_session, project.id)
-    # 预检不要求旧 baseline-confirm 审计证据(0.15 S0)
-    assert "VALID-FIN-001" not in _codes(before)
+    # 旧 baseline-confirm 已退役，预检不要求该审计证据
+    assert not hasattr(validations_uc, "mark_baseline_confirmed")
+    assert not hasattr(validations_uc, "BASELINE_ACTION")
 
-    record = validations_uc.mark_baseline_confirmed(db_session, project.id, owner, {"note": "v1"})
-    assert record.action == validations_uc.BASELINE_ACTION
+    report = validations_uc.validate_project(db_session, project.id)
+    assert "VALID-FIN-001" not in _codes(report)
 
-    # 独立执行并提交事务：新会话可见确认证据(审计独立用途, 预检不依赖)
-    with _new_session(engine) as fresh:
-        after = validations_uc.validate_project(fresh, project.id)
-        assert "VALID-FIN-001" not in _codes(after)
-
-    # 报告持久化往返 + 提交证据
-    stored = validations_uc.store_validation_report(db_session, project.id, after)
+    # 报告持久化往返 + 提交证据（跨会话可读）
+    stored = validations_uc.store_validation_report(db_session, project.id, report)
     assert "object_id" in stored
     with _new_session(engine) as fresh:
         latest = validations_uc.get_latest_validation_report(fresh, project.id)
         assert latest is not None
         assert latest["project_id"] == str(project.id)
-        assert latest["status"] == after.status
+        assert latest["status"] == report.status
 
 
 def test_precheck_recognizes_v180_price_series_tariffs(

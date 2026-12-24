@@ -1243,8 +1243,6 @@ export default function ResultsPage() {
                 fin={finEval}
                 finAbsence={finAbsence}
                 outcome={outcome}
-                metrics={metrics}
-                currency={currency}
                 onOpenDetail={handleOpenDetail}
               />
             ) : null}

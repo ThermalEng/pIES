@@ -47,7 +47,6 @@ import {
 } from '../components/ui'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
-import { resolutionOption } from '../lib/datasetCsv'
 import { formatDateTime, formatPercent } from '../lib/format'
 import type {
   Dataset,
@@ -231,7 +230,6 @@ function runUpload(opts: {
     project_id: opts.projectId,
     name: opts.name,
     description: opts.description || undefined,
-    timeline: resolutionOption(opts.resolution).timeline,
     resolution: opts.resolution,
     license: opts.license || undefined,
     conversion_note: opts.conversionNote.trim() || undefined,
@@ -649,7 +647,6 @@ function VersionsDialog({
           <TR>
             <TH>#</TH>
             <TH>{t('ies.common.created_at')}</TH>
-            <TH>{t('ies.data.timeline')}</TH>
             <TH>{pt('ies.data.resolution')}</TH>
             <TH>{pt('ies.data.quality')}</TH>
             <TH>{pt('ies.data.license')}</TH>
@@ -659,7 +656,7 @@ function VersionsDialog({
         <TBody>
           {sorted.length === 0 ? (
             <TR>
-              <TD colSpan={7}>{pt('ies.data.no_versions')}</TD>
+              <TD colSpan={6}>{pt('ies.data.no_versions')}</TD>
             </TR>
           ) : (
             sorted.map((v) => {
@@ -675,7 +672,6 @@ function VersionsDialog({
                     </div>
                   </TD>
                   <TD>{formatDateTime(v.created_at)}</TD>
-                  <TD>{t(`ies.data.timeline_${v.timeline}`)}</TD>
                   <TD>
                     <span className="ies-mono">{v.resolution}</span>
                   </TD>

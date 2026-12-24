@@ -283,18 +283,7 @@ def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> N
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["revision"] == 1
-    # 4) 财务基准确认审计(独立用途, 非预检门禁)
-    resp = client.post(
-        f"/api/projects/{pid}/validation/baseline-confirm",
-        json={"assumptions": DEFAULT_ASSUMPTIONS},
-        headers=_headers(client),
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["confirmed"] is True
-    # 假设原文逐字存入审计(无摘要机制), 响应仅回确认人/时间
-    assert body["confirmed_by"] == 2  # 种子工程师(项目持有者)
-    # 5) 预检通过: 无阻断(未连接设备的孤立警告不阻断提交)
+    # 4) 预检通过: 无阻断(未连接设备的孤立警告不阻断提交; 旧 baseline-confirm 端点已移除)
     report = _run_report(client, pid)
     assert report["status"] in ("ok", "warnings"), report["diagnostics"]
     assert report["blocks_submit"] is False
@@ -307,15 +296,12 @@ def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> N
 
 
 def test_baseline_confirm_no_precheck_gate(client: TestClient, factory: sessionmaker) -> None:
-    """确认接口仍记录审计(独立用途); 预检不要求旧确认证据(0.15 S0)。
-
-    未调用 baseline-confirm 的空项目不应出现 VALID-FIN-001(评价确认在计算提交
-    边界类型化校验并冻结); 调用后也不因此产生/消除预检诊断。
-    """
+    """旧 baseline-confirm 路由已移除(返回 404/405), 预检不要求旧确认证据。"""
     pid = _create_project(factory)
     report = _run_report(client, pid)
     codes = _diag_codes(report["diagnostics"])
     assert "VALID-FIN-001" not in codes
+    assert "VALID-FIN-002" not in codes
     # 模型缺失, 继续阻断
     assert report["blocks_submit"] is True
     assert "VALID-MODEL-002" in codes
@@ -324,43 +310,7 @@ def test_baseline_confirm_no_precheck_gate(client: TestClient, factory: sessionm
         json={"assumptions": DEFAULT_ASSUMPTIONS},
         headers=_headers(client),
     )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["confirmed"] is True
-    report = _run_report(client, pid)
-    codes = _diag_codes(report["diagnostics"])
-    assert "VALID-FIN-001" not in codes
-    # 模型仍缺失, 继续阻断
-    assert report["blocks_submit"] is True
-    assert "VALID-MODEL-002" in codes
-
-
-def test_baseline_confirm_with_explicit_assumptions(
-    client: TestClient, factory: sessionmaker
-) -> None:
-    """显式假设确认成功; 预检不再做过期比对(无 VALID-FIN-002 码)。
-
-    过期比对已随旧形态经济参数移除而暂停, 待独立评价输入流程重建。
-    """
-    pid = _create_project(factory)
-    assumptions = {
-        "discount_rate": 0.05,
-        "tax_rate": 0.2,
-        "project_years": 15,
-        "depreciation_years": 5,
-        "currency": "CNY",
-        "irr_floor": 0.06,
-    }
-    resp = client.post(
-        f"/api/projects/{pid}/validation/baseline-confirm",
-        json={"assumptions": assumptions},
-        headers=_headers(client),
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["confirmed"] is True
-    report = _run_report(client, pid)
-    codes = _diag_codes(report["diagnostics"])
-    assert "VALID-FIN-001" not in codes
-    assert "VALID-FIN-002" not in codes
+    assert resp.status_code in (404, 405), resp.text
 
 
 def test_get_latest_validation_report(
@@ -512,31 +462,6 @@ def test_blocking_errors_not_downgraded_by_warnings(
 # ---------------------------------------------------------------------------
 # 财务基准确认: 假设原文逐字存入审计(摘要机制已退役, 无规范化哈希)
 # ---------------------------------------------------------------------------
-
-
-def test_baseline_confirm_records_assumptions_verbatim(
-    client: TestClient, factory: sessionmaker
-) -> None:
-    """确认假设逐字落审计 after.assumptions(可复核与前端回显), 不做摘要。"""
-    from iesplan.audit.persistence import AuditLog
-
-    pid = _create_project(factory)
-    assumptions = {"target_irr": 0.08, "note": "基准确认"}
-    resp = client.post(
-        f"/api/projects/{pid}/validation/baseline-confirm",
-        json={"assumptions": assumptions},
-        headers=_headers(client),
-    )
-    assert resp.status_code == 200, resp.text
-    with factory() as session:
-        rows = (
-            session.query(AuditLog)
-            .filter_by(entity_type="project", entity_id=pid, action="project.baseline_confirmed")
-            .order_by(AuditLog.id.desc())
-            .all()
-        )
-    assert rows, "确认必须落审计记录"
-    assert rows[0].after["assumptions"] == assumptions
 
 
 # ---------------------------------------------------------------------------

@@ -21,7 +21,6 @@ import type {
   Diagnostic,
   GeneratorRecipe,
   TaskStatus,
-  Timeline,
 } from '../../types'
 
 // ---------------------------------------------------------------------------
@@ -63,10 +62,8 @@ export interface DatasetVersionDto {
   id: number
   dataset_id: number
   version_no: number
-  timeline: Timeline
   /** 可空列: 缺席保留 null, 领域映射为空字符串(见 mappers)。 */
   resolution: string | null
-  fixed_utc_offset_minutes: number
   fields: Record<string, DatasetFieldDto>
   units: Record<string, string>
   quality_report: QualityReportDto | null

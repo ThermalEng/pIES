@@ -44,7 +44,6 @@ class OverridesRevisionRecord:
     revision: int
     content: dict[str, Any]
     profile_id: str
-    receipt_object_id: int | None = None
     created_by: int = 0
 
 
@@ -58,7 +57,6 @@ class EffectiveRevisionRecord:
     content: dict[str, Any]
     profile_id: str
     content_object_id: int
-    receipt_object_id: int | None = None
     created_by: int = 0
 
 
@@ -70,7 +68,6 @@ class PlanningRevisionRecord:
     project_id: int
     revision: int
     content: dict[str, Any]
-    receipt_object_id: int | None = None
     created_by: int = 0
 
 

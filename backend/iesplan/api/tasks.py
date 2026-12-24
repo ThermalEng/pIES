@@ -45,7 +45,8 @@ class TaskCreateRequest(BaseModel):
         config 内): evaluation_years 必填正整数(含建设期的财务评价总年限,
         须等于 construction_period + operation_years),
         construction_period 必填非负整数(建设期年数, 显式 0 合法),
-        operation_years 必填正整数(投产后运营年限, 运行点数唯一口径),
+        operation_years 可选正整数(投产后运营年限, 缺省时由项目基线
+        project_baseline.operation_years 推导; 显式传入时须与基线一致),
         discount_rate 必填 0..1 区间内有限数
         (确认的折现率, 宪法 §7.3 比例口径),
         construction_payments 必填付款比例清单(十进制求和精确为 1),

@@ -98,7 +98,7 @@ At computation task submission, `CalcSnapshot@1.0.0` freezes the following indep
 |---|---|
 | `evaluation_years` | Positive integer total financial evaluation years; MUST equal `construction_period + operation_years` |
 | `construction_period` | Non-negative integer years (floats prohibited) |
-| `operation_years` | Positive integer operating years after commissioning; MUST strictly equal the project's immutable `project_baseline.operation_years` (mismatches fail with `400 TASK-REQ-015`) |
+| `operation_years` | Optional positive integer operating years after commissioning; defaults to the project's immutable `project_baseline.operation_years` when omitted, and MUST strictly equal the baseline if provided (mismatches fail with `400 TASK-REQ-015`) |
 | `discount_rate` | Dimensionless ratio (`0..1`; `0` is valid) |
 | `construction_payments` | Construction payment ratio list `[{t, ratio}]`; `t` is integer year offset `0..construction_period` from construction start; ratios MUST sum to `1.0` in exact decimal arithmetic |
 | `comparison` | Optional evaluation comparison input; omitting is equivalent to `{mode: "absolute"}` |
