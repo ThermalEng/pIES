@@ -364,13 +364,13 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
         assert set(body_a) == {"data_generators", "generators", "solvers", "evaluators", "algorithms"}
 
         assert body_a["data_generators"] == []
-        assert body_a["generators"][0]["ref"] == "ies.generator.highs_milp@1.3.1"
+        assert body_a["generators"][0]["ref"] == "ies.generator.highs_milp@1.4.0"
         assert body_a["solvers"][0]["ref"] == "ies.solver.highs@1.16.1"
         assert body_a["algorithms"] == []
 
         eval_by_ref = {item["ref"]: item for item in body_a["evaluators"]}
-        assert set(eval_by_ref) == {"ies.evaluator.finance@1.2.0", "acme.evaluator.carbon@1.2.0"}
-        assert eval_by_ref["ies.evaluator.finance@1.2.0"]["source"] == "ecosystem"
+        assert set(eval_by_ref) == {"ies.evaluator.finance@1.3.0", "acme.evaluator.carbon@1.2.0"}
+        assert eval_by_ref["ies.evaluator.finance@1.3.0"]["source"] == "ecosystem"
         eco_item = eval_by_ref["acme.evaluator.carbon@1.2.0"]
         assert eco_item == {
             "ref": "acme.evaluator.carbon@1.2.0",
@@ -389,7 +389,7 @@ def test_stage_catalog_merges_official_suite_and_user_enabled_ready_plugins(
         # Query stage-catalog as member_b: sees ONLY builtins (nothing installed for member_b)
         resp_b = client.get("/api/ecosystem/stage-catalog", headers=login_headers(client, member_b))
         assert resp_b.status_code == 200
-        assert [x["ref"] for x in resp_b.json()["evaluators"]] == ["ies.evaluator.finance@1.2.0"]
+        assert [x["ref"] for x in resp_b.json()["evaluators"]] == ["ies.evaluator.finance@1.3.0"]
 
 
 def test_local_mode_blocks_remote_market_and_submission_with_zero_network(
@@ -960,7 +960,7 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
         "financial_evaluation": sealed_fin,
         "evaluator_results": [
             {
-                "evaluator": "ies.evaluator.finance@1.2.0",
+                "evaluator": "ies.evaluator.finance@1.3.0",
                 "status": "succeeded",
                 "contract": "ies.financial-evaluation@1.0.0",
                 "error": None,
@@ -1049,7 +1049,7 @@ def test_excel_export_renders_independent_evaluator_sheets_and_preserves_financi
     snap = CalcSnapshot(
         project_version_id=version_id,
         dataset_version_ids=[],
-        calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.3.1"},
+        calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.4.0"},
         program_version="1.2.0",
         extension_versions={},
         random_seed=7,

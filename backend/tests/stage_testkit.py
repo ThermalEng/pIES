@@ -55,9 +55,9 @@ from iesplan.core.yamlmini import load as yaml_load
 from iesplan.storage import put_object
 
 OFFICIAL_NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
-OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.3.1"
+OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.4.0"
 OFFICIAL_SOLVER_REF = "ies.solver.highs@1.16.1"
-OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.2.0"
+OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.3.0"
 _OFFICIAL_STAGE_REFS = (OFFICIAL_GENERATOR_REF, OFFICIAL_SOLVER_REF, OFFICIAL_EVALUATOR_FINANCE_REF)
 
 _OFFICIAL_SUITE_CACHE: dict[str, Path] | None = None

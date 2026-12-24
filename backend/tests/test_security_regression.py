@@ -237,7 +237,7 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "id": "c-calc", "unit": "config", "type": "config.patch",
             "payload": {
                 "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.3.1",
+                "generator": "ies.generator.highs_milp@1.4.0",
                 "solver": "ies.solver.highs@1.16.1",
                 "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
             },
@@ -269,7 +269,7 @@ def test_non_owner_cannot_cancel_or_retry_task(client: TestClient, db: Session) 
             "schema": "ies.calculation-config",
             "schema_version": "1.0.0",
             "mode": "planning",
-            "generator": "ies.generator.highs_milp@1.3.1",
+            "generator": "ies.generator.highs_milp@1.4.0",
             "solver": "ies.solver.highs@1.16.1",
             "algorithm": None,
             "evaluators": [],

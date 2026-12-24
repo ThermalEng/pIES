@@ -209,7 +209,7 @@ def test_frozen_series_inputs_missing_object_fails_visibly(tmp_path: Path) -> No
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
