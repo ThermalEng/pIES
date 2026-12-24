@@ -64,6 +64,7 @@ import type {
 } from '../features/config'
 import { downloadBlob } from '../shared/download'
 import { resolveLocalizedText } from '../shared/localizedText'
+import { regionCodeToFlagEmoji } from '../shared/units'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 
@@ -517,7 +518,22 @@ export default function ArtifactDetailPage() {
     : []
   const deviceSummary = entry?.deviceSummary ?? localArt?.metadata?.device_summary ?? null
   const economicsSummary = deviceSummary?.economics_summary ?? null
-  const rawEconomics = specs.economics && typeof specs.economics === 'object' ? (specs.economics as Record<string, unknown>) : null
+  const regionalEconomicsSummary = deviceSummary?.regional_economics_summary ?? null
+  const regionalEconomicsEntries = regionalEconomicsSummary
+    ? Object.entries(regionalEconomicsSummary).filter(([, v]) => Boolean(v && typeof v === 'object'))
+    : []
+  const rawEconomics =
+    specs.economics && typeof specs.economics === 'object' && !Array.isArray(specs.economics)
+      && Object.keys(specs.economics as Record<string, unknown>).length > 0
+      ? (specs.economics as Record<string, unknown>)
+      : null
+  const rawRegionalEconomics =
+    specs.regional_economics && typeof specs.regional_economics === 'object' && !Array.isArray(specs.regional_economics)
+      && Object.keys(specs.regional_economics as Record<string, unknown>).length > 0
+      ? (specs.regional_economics as Record<string, unknown>)
+      : null
+  const rawEconData = rawRegionalEconomics ?? rawEconomics
+  const rawEconKey = rawRegionalEconomics ? 'regional_economics' : 'economics'
   const seedDatasets: DeviceSummarySeedDatasetDto[] =
     (localArt?.metadata?.seed_datasets && Array.isArray(localArt.metadata.seed_datasets)
       ? localArt.metadata.seed_datasets
@@ -899,42 +915,95 @@ export default function ArtifactDetailPage() {
                 </Card>
               ) : null}
 
-              {(economicsSummary || (deviceSummary?.has_economics && rawEconomics)) ? (
+              {(regionalEconomicsEntries.length > 0 || economicsSummary || (deviceSummary?.has_economics && rawEconData)) ? (
                 <Card title={pt('ies.eco.detail_specs_economics')}>
                   <div className="ies-stack--sm">
-                    <div className="ies-text-note">Currency: {economicsSummary?.currency ?? 'CNY'}</div>
-                    {economicsSummary?.construction?.map((c) => (
-                      <div key={c.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
-                        construction.{c.id}
-                        {c.fixed ? `: fixed=${c.fixed.value} ${c.fixed.unit}` : ''}
-                        {c.linear?.length ? ` linear=[${c.linear.map((l) => `${l.property}*${l.unit_cost.value} ${l.unit_cost.unit}`).join(', ')}]` : ''}
-                      </div>
-                    ))}
-                    {economicsSummary?.maintenance?.map((m) => (
-                      <div key={m.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
-                        maintenance.{m.id} ({m.kind})
-                        {m.unit_cost ? `: ${m.unit_cost.value} ${m.unit_cost.unit}` : ''}
-                      </div>
-                    ))}
-                    {economicsSummary?.energy_tariffs?.map((tf) => (
-                      <div key={tf.interface} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
-                        tariff.{tf.interface} ({tf.direction} · {tf.pricing_kind})
-                        {tf.value ? `: ${tf.value.value} ${tf.value.unit}` : ''}
-                      </div>
-                    ))}
-                    {rawEconomics ? (
-                      economicsSummary ? (
+                    {regionalEconomicsEntries.length > 0 ? (
+                      regionalEconomicsEntries.map(([regionCode, regionEcon]) => {
+                        const flag = regionCodeToFlagEmoji(regionCode)
+                        return (
+                          <div
+                            key={regionCode}
+                            className="ies-stack--xs"
+                            style={
+                              regionalEconomicsEntries.length > 1
+                                ? {
+                                    padding: 'var(--ies-space-2)',
+                                    border: '1px solid var(--ies-color-border)',
+                                    borderRadius: '6px',
+                                  }
+                                : undefined
+                            }
+                          >
+                            <div className="ies-text-note">
+                              <strong>{flag ? `${flag} ` : ''}{regionCode}</strong>
+                              {' · '}Currency: {regionEcon.currency ?? '—'}
+                              {regionEcon.price_basis ? ` · ${regionEcon.price_basis}` : ''}
+                            </div>
+                            {regionEcon.construction?.map((c) => (
+                              <div key={c.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                                construction.{c.id}
+                                {c.fixed ? `: fixed=${c.fixed.value} ${c.fixed.unit}` : ''}
+                                {c.linear?.length ? ` linear=[${c.linear.map((l) => `${l.property}*${l.unit_cost.value} ${l.unit_cost.unit}`).join(', ')}]` : ''}
+                              </div>
+                            ))}
+                            {regionEcon.maintenance?.map((m) => (
+                              <div key={m.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                                maintenance.{m.id} ({m.kind})
+                                {m.unit_cost ? `: ${m.unit_cost.value} ${m.unit_cost.unit}` : ''}
+                              </div>
+                            ))}
+                            {regionEcon.energy_tariffs?.map((tf) => (
+                              <div key={tf.interface} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                                tariff.{tf.interface} ({tf.direction} · {tf.pricing_kind})
+                                {tf.value ? `: ${tf.value.value} ${tf.value.unit}` : ''}
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      })
+                    ) : economicsSummary ? (
+                      <>
+                        <div className="ies-text-note">
+                          Currency: {economicsSummary.currency ?? '—'}
+                          {economicsSummary.price_basis ? ` · ${economicsSummary.price_basis}` : ''}
+                        </div>
+                        {economicsSummary.construction?.map((c) => (
+                          <div key={c.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                            construction.{c.id}
+                            {c.fixed ? `: fixed=${c.fixed.value} ${c.fixed.unit}` : ''}
+                            {c.linear?.length ? ` linear=[${c.linear.map((l) => `${l.property}*${l.unit_cost.value} ${l.unit_cost.unit}`).join(', ')}]` : ''}
+                          </div>
+                        ))}
+                        {economicsSummary.maintenance?.map((m) => (
+                          <div key={m.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                            maintenance.{m.id} ({m.kind})
+                            {m.unit_cost ? `: ${m.unit_cost.value} ${m.unit_cost.unit}` : ''}
+                          </div>
+                        ))}
+                        {economicsSummary.energy_tariffs?.map((tf) => (
+                          <div key={tf.interface} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                            tariff.{tf.interface} ({tf.direction} · {tf.pricing_kind})
+                            {tf.value ? `: ${tf.value.value} ${tf.value.unit}` : ''}
+                          </div>
+                        ))}
+                      </>
+                    ) : null}
+                    {rawEconData ? (
+                      (regionalEconomicsEntries.length > 0 || economicsSummary) ? (
                         <details style={{ marginTop: 'var(--ies-space-2)' }}>
                           <summary className="ies-text-note" style={{ cursor: 'pointer' }}>
-                            {locale === 'zh' ? '展开完整原始经济配置 (economics)' : 'Show full raw economics spec'}
+                            {locale === 'zh'
+                              ? `展开完整原始经济配置 (${rawEconKey})`
+                              : `Show full raw ${rawEconKey} spec`}
                           </summary>
                           <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>
-                            {JSON.stringify(rawEconomics, null, 2)}
+                            {JSON.stringify(rawEconData, null, 2)}
                           </pre>
                         </details>
                       ) : (
                         <pre className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)', margin: 0, whiteSpace: 'pre-wrap' }}>
-                          {JSON.stringify(rawEconomics, null, 2)}
+                          {JSON.stringify(rawEconData, null, 2)}
                         </pre>
                       )
                     ) : null}

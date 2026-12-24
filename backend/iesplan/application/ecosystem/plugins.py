@@ -1615,6 +1615,11 @@ def _build_device_detail_specs(db: Session, record: LocalArtifactRecord) -> dict
         "interfaces": dict(doc_dict.get("interfaces") or {}),
         "predefined_interfaces": dict(doc_dict.get("predefined_interfaces") or {}),
         "economics": dict(doc_dict.get("economics") or {}),
+        **(
+            {"regional_economics": dict(doc_dict["regional_economics"])}
+            if doc_dict.get("regional_economics")
+            else {}
+        ),
         "equations": eq,
         "equations_summary": {
             "variable_count": len(eq.get("variables") or {}),
