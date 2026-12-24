@@ -105,12 +105,12 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
 
   const pricingKind = econPanel.getByRole('combobox', { name: '计价方式' })
   await expect(pricingKind.getByRole('option')).toHaveText([
-    '固定单价', '分时价格序列（单条周期或全期 CSV）', '月度阶梯计价（按月累计用能分档）',
+    '固定单价', '分时价格序列（全运营期 CSV）', '月度阶梯计价（按月累计用能分档）',
   ])
 
   // 切换到分时价格序列：仅展示下拉绑定控件（无 64-hex 文本框）
   await pricingKind.selectOption('time_series')
-  await expect(econPanel.getByText(/按周期循环或由数据生成器生成的全运营期序列/)).toBeVisible()
+  await expect(econPanel.getByText(/绑定一条全运营期价格 CSV 序列/)).toBeVisible()
   await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toBeVisible()
   await expect(page.locator('#mp-tariff-ts-ref-electricity_import')).toHaveCount(0)
 
