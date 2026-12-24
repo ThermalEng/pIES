@@ -96,14 +96,19 @@ def test_price_output_uses_parameter_unit():
     from iesplan.dataset.dag import derive_declared_output
 
     output = derive_declared_output(
-        {"schema": "ies.price-series", "unit": {"from_param": "unit"}, "source_mode": "data_full"},
+        {
+            "schema": "ies.device-data",
+            "source_mode": "data_full",
+            "kind": "fixed_columns",
+            "columns": [{"name": "price", "unit": {"from_param": "unit"}}],
+        },
         {"unit": "CNY/kWh"},
         [],
         {},
         baseline_resolution="30min",
     )
     assert output == {
-        "schema": "ies.price-series",
+        "schema": "ies.device-data",
         "source_mode": "data_full",
         "resolution": "30min",
         "columns": [{"name": "price", "unit": "CNY/kWh"}],

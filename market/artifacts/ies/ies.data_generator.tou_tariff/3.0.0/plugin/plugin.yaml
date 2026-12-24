@@ -1,0 +1,114 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.data_generator.tou_tariff
+version: 3.0.0
+kind: data_generator
+name:
+  zh_cn: 分时电价参数化合成器
+  en_us: Parametric TOU Tariff Generator
+description: Deterministic time-of-use energy price series generator producing standard
+  ies.device-data CSV with optional annual escalation.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+consumes:
+- ies.data-generator-input@1.0.0
+produces:
+- ies.device-data@1.0.0
+output_contract:
+  schema: ies.device-data
+  source_mode: data_full
+  kind: fixed_columns
+  columns:
+  - name: price
+    unit:
+      from_param: unit
+migration:
+  entrypoint:
+    - python3
+    - migrate.py
+  from_versions: '>=1.0.0,<3.0.0'
+runtime:
+  entrypoint:
+  - python3
+  - generate.py
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    unit:
+      type: string
+      enum:
+      - CNY/kWh
+      - USD/kWh
+      default: CNY/kWh
+      engineering_semantics:
+        label:
+          zh-CN: 电价单位
+          en-US: Price unit
+        description:
+          zh-CN: 生成价格序列的货币/能量单位。
+          en-US: Energy price unit for the output ies.device-data CSV.
+    valley_price:
+      type: number
+      minimum: 0
+      default: 0.32
+      engineering_semantics:
+        label:
+          zh-CN: 谷段电价
+          en-US: Valley price
+        description:
+          zh-CN: 22:00-07:00 低谷时段电价。
+          en-US: Tariff rate during off-peak hours (22:00-07:00).
+    flat_price:
+      type: number
+      minimum: 0
+      default: 0.68
+      engineering_semantics:
+        label:
+          zh-CN: 平段电价
+          en-US: Flat price
+        description:
+          zh-CN: 07:00-09:00、12:00-14:00 及 18:00-22:00 平段电价。
+          en-US: Tariff rate during shoulder/flat hours.
+    peak_price:
+      type: number
+      minimum: 0
+      default: 1.05
+      engineering_semantics:
+        label:
+          zh-CN: 峰段电价
+          en-US: Peak price
+        description:
+          zh-CN: 09:00-12:00 及 14:00-18:00 高峰时段电价。
+          en-US: Tariff rate during peak hours (09:00-12:00, 14:00-18:00).
+    annual_escalation:
+      type: number
+      minimum: -0.5
+      maximum: 1.0
+      default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 年均电价涨幅
+          en-US: Annual price escalation
+        description:
+          zh-CN: 在 data_full 模式下按运营年逐年复利调整的比例。
+          en-US: Compound annual price escalation applied in data_full mode.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+- id: minimal
+  in: tests/minimal/in
+  expected: tests/minimal/expected
+extensions: {}

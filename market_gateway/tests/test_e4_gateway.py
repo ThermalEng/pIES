@@ -2126,21 +2126,34 @@ def test_gateway_preflight_csv_utf8_and_symlink_guards(tmp_path: Path) -> None:
         validate_device_zip_preflight(device_symlink_zip)
 
 
-@pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint", "resample"])
-def test_data_generator_preflight(tmp_path, slug):
+@pytest.mark.parametrize(
+    ("slug", "expected_version"),
+    [
+        ("sample_load", "2.0.0"),
+        ("tou_tariff", "3.0.0"),
+        ("monthly_tou", "2.0.0"),
+        ("naive", "2.0.0"),
+        ("seasonal_joint", "2.0.0"),
+        ("resample", "2.0.0"),
+    ],
+)
+def test_data_generator_preflight(tmp_path, slug, expected_version):
     import shutil
 
     from pies_market_gateway.contracts import validate_plugin_zip_preflight
 
     pid = f"ies.data_generator.{slug}"
     root = Path(__file__).resolve().parents[2]
-    plugin = root / "market/artifacts/ies" / pid / "2.0.0/plugin"
+    plugin = root / "market/artifacts/ies" / pid / expected_version / "plugin"
     archive = shutil.make_archive(str(tmp_path / pid), "zip", plugin)
     manifest, _ = validate_plugin_zip_preflight(Path(archive))
-    assert (manifest.kind, manifest.plugin_id, manifest.version) == ("data_generator", pid, "2.0.0")
+    assert (manifest.kind, manifest.plugin_id, manifest.version) == (
+        "data_generator",
+        pid,
+        expected_version,
+    )
     assert manifest.consumes == ("ies.data-generator-input@1.0.0",)
-    schema = "ies.price-series" if slug == "tou_tariff" else "ies.device-data"
-    assert manifest.produces == (f"{schema}@1.0.0",)
+    assert manifest.produces == ("ies.device-data@1.0.0",)
 
 
 @pytest.mark.parametrize("forbidden_name", ["Dockerfile", "sub/dockerfile", ".dockerignore"])

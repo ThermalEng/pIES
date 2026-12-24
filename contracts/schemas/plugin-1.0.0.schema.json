@@ -219,10 +219,7 @@
             "minItems": 1,
             "maxItems": 1,
             "items": {
-              "enum": [
-                "ies.device-data@1.0.0",
-                "ies.price-series@1.0.0"
-              ]
+              "const": "ies.device-data@1.0.0"
             }
           }
         }
@@ -248,23 +245,6 @@
         "properties": {
           "output_contract": {
             "properties": { "schema": { "const": "ies.device-data" } },
-            "required": ["schema"]
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "kind": { "const": "data_generator" },
-          "produces": { "contains": { "const": "ies.price-series@1.0.0" } }
-        },
-        "required": ["kind", "produces"]
-      },
-      "then": {
-        "properties": {
-          "output_contract": {
-            "properties": { "schema": { "const": "ies.price-series" } },
             "required": ["schema"]
           }
         }
@@ -395,7 +375,7 @@
       }
     },
     "computation_series_mode": {
-      "enum": ["data_full", "price_series"]
+      "enum": ["data_full"]
     },
     "no_data_raw_semantics": {
       "properties": {
@@ -549,7 +529,7 @@
               "minItems": 1,
               "uniqueItems": true,
               "items": {
-                "enum": ["data_raw", "data_full", "price_series"]
+                "enum": ["data_raw", "data_full"]
               }
             }
           }
@@ -602,26 +582,6 @@
       "oneOf": [
         {
           "type": "object",
-          "required": ["schema", "source_mode", "unit"],
-          "additionalProperties": false,
-          "properties": {
-            "schema": { "const": "ies.price-series" },
-            "source_mode": {
-              "oneOf": [
-                { "enum": ["data_full"] },
-                { "$ref": "#/$defs/from_param_ref" }
-              ]
-            },
-            "unit": {
-              "oneOf": [
-                { "type": "string", "minLength": 1 },
-                { "$ref": "#/$defs/from_param_ref" }
-              ]
-            }
-          }
-        },
-        {
-          "type": "object",
           "required": ["schema", "source_mode", "kind", "columns"],
           "additionalProperties": false,
           "properties": {
@@ -645,7 +605,12 @@
                     "type": "string",
                     "pattern": "^[a-z][a-z0-9_]*$"
                   },
-                  "unit": { "type": "string", "minLength": 1 }
+                  "unit": {
+                    "oneOf": [
+                      { "type": "string", "minLength": 1 },
+                      { "$ref": "#/$defs/from_param_ref" }
+                    ]
+                  }
                 }
               }
             }

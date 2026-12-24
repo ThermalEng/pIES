@@ -2703,7 +2703,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     ),
     _ToolSpec(
         "upload_dataset_version",
-        "Upload a canonical ies.device-data or ies.price-series step CSV version via in-payload "
+        "Upload a canonical ies.device-data step CSV version via in-payload "
         "UTF-8 text (csv_text) or Base64 bytes (csv_base64), optionally recording verbatim "
         "provenance.conversion_note. Never accepts server file paths.",
         {
@@ -3452,7 +3452,7 @@ _PROMPTS: tuple[dict[str, Any], ...] = (
         "name": "clean_excel_to_dataset",
         "description": (
             "Guided workflow for transforming a local non-standard Excel workbook into a "
-            "contract-compliant pIES step CSV (ies.device-data or ies.price-series)."
+            "contract-compliant pIES step CSV (ies.device-data)."
         ),
         "arguments": [
             {
@@ -3729,7 +3729,7 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
         target_hint = f"Target `project_id={pid}`. " if pid is not None else ""
         if kind == "price":
             return {
-                "description": "Step-by-step Excel cleaning workflow for pIES ies.price-series CSV.",
+                "description": "Step-by-step Excel cleaning workflow for pIES ies.device-data price CSV.",
                 "messages": [
                     {
                         "role": "user",
@@ -3737,19 +3737,21 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "type": "text",
                             "text": (
                                 f"{target_hint}Clean the local Excel workbook into a canonical "
-                                "pIES `ies.price-series` CSV:\n"
-                                "1. Call `get_help_doc(doc_id='price-series-csv')` and `get_project` "
+                                "pIES `ies.device-data` CSV carrying energy price column(s):\n"
+                                "1. Call `get_help_doc(doc_id='device-data-csv')` and `get_project` "
                                 "(if `project_id` is known) to confirm `baseline_resolution`, "
                                 "`baseline_start_year`, project `currency`, and required step count.\n"
                                 "2. Verify tariff structure, currency/rate units (e.g., `CNY/kWh`, "
-                                "`CNY/m3`), and confirm the full-horizon (`data_full`) step count.\n"
+                                "`CNY/m³`), and confirm whether to upload a full-horizon (`data_full`) "
+                                "series or raw curves (`data_raw`) for a data generator.\n"
                                 "3. Transform the local workbook into contiguous 0-based `step` rows "
-                                "with explicit `# schema: ies.price-series` / `# schema_version: 1.0.0` "
-                                "headers and unit declarations.\n"
+                                "with explicit `# schema: ies.device-data`, `# schema_version: 1.0.0`, "
+                                "`# dataset_id:`, `# source_mode:`, `# resolution:`, and "
+                                "`# unit.price:` (or named price column) headers.\n"
                                 "4. Call `create_dataset` and `upload_dataset_version` (passing "
                                 "`csv_text` or `csv_base64` with a concise verbatim `conversion_note`), "
-                                "then bind the returned `price_object_id` onto `existing` devices' "
-                                "`economics.energy_tariffs` via `update_project_draft` "
+                                "then bind the returned `dataset_version_id` (and optional `column`) onto "
+                                "`existing` devices' `economics.energy_tariffs` via `update_project_draft` "
                                 "(`model.upsert_device`).\n"
                                 "5. Inspect `get_dataset_profile` to verify price range, peaks, and "
                                 "representative windows."
@@ -4324,7 +4326,7 @@ _GUIDE_RESOURCES: dict[str, dict[str, str]] = {
             "- Manuals: `pies://manual/en-US/system-modeling`, `pies://manual/en-US/data-preparation`, "
             "`pies://manual/en-US/calculation-configuration`, `pies://manual/en-US/finance-yaml` "
             "(or `zh-CN`)\n"
-            "- CSV formats: `pies://manual/en-US/device-data-csv`, `pies://manual/en-US/price-series-csv`\n"
+            "- CSV format: `pies://manual/en-US/device-data-csv`\n"
             "- Schema: `pies://contracts/calculation-config-1.0.0.schema.json`\n"
         ),
     },

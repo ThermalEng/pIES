@@ -44,7 +44,7 @@ pIES 将“声明式业务内容”与“可执行计算能力”分开扩展：
 
 计算全流程通过清晰的容器阶段与平台还原层解耦数学构模、求解执行与多维评价（详见[算法插件包](formats/algorithm-plugin-package.md)与[模型与算法](customization-center.md)）：
 
-- **数据生成插件（`data_generator`）**：归属「数据管理」阶段，通过 `output_contract` 静态声明或推导输出列与物理单位，按项目数据集逻辑列引用 DAG 的确定性拓扑序运行，直接产出标准单列/多列 `ies.device-data` 或 `ies.price-series` CSV 版本。
+- **数据生成插件（`data_generator`）**：归属「数据管理」阶段，通过 `output_contract` 静态声明或推导输出列与物理单位，按项目数据集逻辑列引用 DAG 的确定性拓扑序运行，直接产出标准单列/多列 `ies.device-data` CSV 版本（含设备运行序列与时变价格列）。
 - **核心优化求解插件（`generator` / `solver` / `algorithm`）**：求解包生成器（`generator`）执行唯一业务单位到求解内部单位的正向转换并产出求解输入与 `variable_map`；`solver` 仅消费模型文件并输出求解器无关的标准原变量解；`algorithm` 跳过 `generator + solver` 拆分直接输出业务单位标准工程解。
 - **`backend` 受限子进程结果还原（`ResultAdapter`）**：在分步模式 `solver` 结束后由 `backend` 在独立受限子进程中流式结合 `variable_map` 与执行回执完成唯一反向单位换算，忠实还原出与 `algorithm` 完全同构的业务单位标准工程解（退出即释放内存，不替第三方求解器做重新验算）。
 - **并联评价插件（`evaluator`）**：`0..N` 个独立评价器并联只读标准工程解及框架零拷贝硬链接的冻结上下文；官方内置财务评价器输出标准财务评价事实，第三方评价器按自描述 `metrics` / `charts` / `tables` 协议输出报告块并由前端通用渲染。

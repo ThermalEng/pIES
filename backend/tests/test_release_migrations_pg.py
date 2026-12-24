@@ -503,13 +503,13 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
             assert tariffs["import"]["pricing"] == {
                 "kind": "time_series",
                 "mode": "data_full",
-                "ref": "",
+                "dataset_version_id": None,
                 "series_meta": {"resolution": "15min", "point_count": 96, "unit": "USD/MWh"},
             }
             assert tariffs["export"]["pricing"] == {
                 "kind": "time_series",
                 "mode": "data_full",
-                "ref": "",
+                "dataset_version_id": None,
                 "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
             }
 
@@ -607,7 +607,8 @@ def test_rolling_draft_migration_on_sqlite(tmp_path: Path, monkeypatch: pytest.M
             assert current.parent_draft_id == old_did and current.revision == 2
             converted = json.loads(get_object(db, current.content_object_id))
             pricing = converted["model"]["devices"][0]["economics"]["energy_tariffs"]["import"]["pricing"]
-            assert pricing["kind"] == "time_series" and pricing["ref"] == ""
+            assert pricing["kind"] == "time_series" and pricing["dataset_version_id"] is None
+            assert "ref" not in pricing
             assert json.loads(get_object(db, old_object.id)) == content
         assert run_migrations(eng, reapply_next=True).changed_count == 0
     finally:
@@ -2183,7 +2184,7 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
             assert devs["grid_1"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] == {
                 "kind": "time_series",
                 "mode": "data_full",
-                "ref": "",
+                "dataset_version_id": None,
                 "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
             }
             assert devs["grid_1"]["economics"]["energy_tariffs"]["electricity_export"]["pricing"] == {
@@ -2235,7 +2236,7 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
             assert r_devs["grid_1"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] == {
                 "kind": "time_series",
                 "mode": "data_full",
-                "ref": "",
+                "dataset_version_id": None,
                 "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
             }
             # Historical ProjectVersion remains completely unchanged
@@ -2243,3 +2244,480 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
             assert ver_after is not None and ver_after.content_object_id == ver_oid
             ver_after_doc = json.loads(get_object(db, ver_after.content_object_id).decode("utf-8"))
             assert ver_after_doc == legacy_repeat_doc
+
+
+def test_unify_price_series_to_device_data_migration_pg16(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR11 (ADR-0024 B3) PG16 migration regression:
+
+    - Full-horizon ies.price-series -> ies.device-data@1.0.0 (data_full) &
+      draft pricing.ref -> dataset_version_id;
+    - projects.current_draft_id updated & parent_draft_id linked;
+    - Short 24h ies.price-series -> ies.device-data@1.0.0 (data_raw) &
+      draft pricing.ref -> dataset_version_id=None;
+    - Two projects with identical CSV bytes never cross-bind across projects;
+    - Historical immutable ProjectVersion with pricing.ref stays untouched in DB,
+      and restore_version cleans it via strip_legacy_draft_keys to dataset_version_id=None;
+    - Re-running & reapply_next are strictly idempotent.
+    """
+    from iesplan.application.projects import versions as project_versions_app
+    from iesplan.dataset.persistence import Dataset, DatasetFile, DatasetVersion
+    from iesplan.identity.contracts import UserRecord
+    from iesplan.storage import attach
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+
+    full_price_csv = (
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        "step,price\n"
+        + "".join(f"{i},0.65\n" for i in range(8760))
+    ).encode("utf-8")
+    short_price_csv = (
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        "step,price\n"
+        + "".join(f"{i},0.55\n" for i in range(24))
+    ).encode("utf-8")
+
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version VARCHAR(64) PRIMARY KEY, applied_at VARCHAR(64) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        with Session(eng) as db:
+            user = User(username="b3_pg_user", display_name="B3 PG", status="active")
+            db.add(user)
+            db.flush()
+
+            proj_a = Project(
+                name="b3_proj_a",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            proj_b = Project(
+                name="b3_proj_b",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add_all([proj_a, proj_b])
+            db.flush()
+
+            # Project A: 1 full-horizon (8760h) + 1 short (24h) legacy ies.price-series
+            obj_a_full = put_object(db, full_price_csv, "text/csv", "dataset")
+            obj_a_short = put_object(db, short_price_csv, "text/csv", "dataset")
+            # Project B: identical full_price_csv content (separate stored object, plus a ref pointing
+            # at Project A's oid to prove cross-project isolation!)
+            obj_b_full = put_object(db, full_price_csv, "text/csv", "dataset")
+
+            ds_a_full = Dataset(project_id=proj_a.id, name="a_full", status="draft", created_by=user.id)
+            ds_a_short = Dataset(project_id=proj_a.id, name="a_short", status="draft", created_by=user.id)
+            ds_b_full = Dataset(project_id=proj_b.id, name="b_full", status="draft", created_by=user.id)
+            db.add_all([ds_a_full, ds_a_short, ds_b_full])
+            db.flush()
+
+            dv_a_full = DatasetVersion(
+                dataset_id=ds_a_full.id,
+                version_no=1,
+                resolution="1h",
+                fields={
+                    "step": {"type": "integer", "unit": "step"},
+                    "price": {"type": "decimal", "unit": "CNY/kWh"},
+                },
+                units={"step": "step", "price": "CNY/kWh"},
+                quality_report={
+                    "schema": "ies.price-series",
+                    "schema_version": "1.0.0",
+                    "resolution": "1h",
+                    "unit": "CNY/kWh",
+                    "row_count": 8760,
+                    "price_object_id": obj_a_full.oid,
+                },
+                created_by=user.id,
+            )
+            dv_a_short = DatasetVersion(
+                dataset_id=ds_a_short.id,
+                version_no=1,
+                resolution="1h",
+                fields={
+                    "step": {"type": "integer", "unit": "step"},
+                    "price": {"type": "decimal", "unit": "CNY/kWh"},
+                },
+                units={"step": "step", "price": "CNY/kWh"},
+                quality_report={
+                    "schema": "ies.price-series",
+                    "schema_version": "1.0.0",
+                    "resolution": "1h",
+                    "unit": "CNY/kWh",
+                    "row_count": 24,
+                    "price_object_id": obj_a_short.oid,
+                },
+                created_by=user.id,
+            )
+            dv_b_full = DatasetVersion(
+                dataset_id=ds_b_full.id,
+                version_no=1,
+                resolution="1h",
+                fields={
+                    "step": {"type": "integer", "unit": "step"},
+                    "price": {"type": "decimal", "unit": "CNY/kWh"},
+                },
+                units={"step": "step", "price": "CNY/kWh"},
+                quality_report={
+                    "schema": "ies.price-series",
+                    "schema_version": "1.0.0",
+                    "resolution": "1h",
+                    "unit": "CNY/kWh",
+                    "row_count": 8760,
+                    "price_object_id": obj_b_full.oid,
+                },
+                created_by=user.id,
+            )
+            db.add_all([dv_a_full, dv_a_short, dv_b_full])
+            db.flush()
+
+            data_files = [
+                DatasetFile(
+                    dataset_version_id=dv_a_full.id,
+                    object_id=obj_a_full.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=8760,
+                    size_bytes=len(full_price_csv),
+                ),
+                DatasetFile(
+                    dataset_version_id=dv_a_short.id,
+                    object_id=obj_a_short.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=24,
+                    size_bytes=len(short_price_csv),
+                ),
+                DatasetFile(
+                    dataset_version_id=dv_b_full.id,
+                    object_id=obj_b_full.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=8760,
+                    size_bytes=len(full_price_csv),
+                ),
+            ]
+            db.add_all(data_files)
+            db.flush()
+            for data_file in data_files:
+                attach(
+                    db,
+                    data_file.object_id,
+                    "dataset_file",
+                    data_file.id,
+                    ref_entity_type="dataset_files",
+                    purpose="数据集版本数据本体",
+                )
+
+            draft_a_doc = {
+                "schema_version": 1,
+                "language": "zh-CN",
+                "model": {
+                    "devices": [
+                        {
+                            "name": "grid_a",
+                            "asset_origin": "existing",
+                            "economics": {
+                                "energy_tariffs": {
+                                    "electricity_import": {
+                                        "direction": "purchase",
+                                        "tax_category": "op_elec",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_full",
+                                            "ref": obj_a_full.oid,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 8760,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        },
+                                    },
+                                    "electricity_export": {
+                                        "direction": "sale",
+                                        "tax_category": "op_elec",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_full",
+                                            "ref": obj_a_short.oid,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 24,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        },
+                                    },
+                                }
+                            },
+                        }
+                    ],
+                    "connections": [],
+                },
+            }
+            # Project B references its own obj_b_full AND tries to reference Project A's obj_a_full
+            draft_b_doc = {
+                "schema_version": 1,
+                "language": "zh-CN",
+                "model": {
+                    "devices": [
+                        {
+                            "name": "grid_b",
+                            "asset_origin": "existing",
+                            "economics": {
+                                "energy_tariffs": {
+                                    "electricity_import": {
+                                        "direction": "purchase",
+                                        "tax_category": "op_elec",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_full",
+                                            "ref": obj_b_full.oid,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 8760,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        },
+                                    },
+                                    "electricity_export": {
+                                        "direction": "sale",
+                                        "tax_category": "op_elec",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_full",
+                                            "ref": obj_a_full.oid,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 8760,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        },
+                                    },
+                                }
+                            },
+                        }
+                    ],
+                    "connections": [],
+                },
+            }
+
+            def _put_json(doc: dict[str, Any]) -> int:
+                raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                h = put_object(db, raw, "application/json", "project_content")
+                attach(db, h.id, "draft_content", h.id, ref_entity_type="drafts", purpose="draft")
+                return int(h.id)
+
+            oid_draft_a = _put_json(draft_a_doc)
+            oid_draft_b = _put_json(draft_b_doc)
+            oid_ver_a = _put_json(draft_a_doc)
+
+            da = Draft(
+                project_id=proj_a.id,
+                revision=1,
+                content_object_id=oid_draft_a,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db_draft = Draft(
+                project_id=proj_b.id,
+                revision=1,
+                content_object_id=oid_draft_b,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db.add_all([da, db_draft])
+            db.flush()
+            proj_a.current_draft_id = da.id
+            proj_b.current_draft_id = db_draft.id
+
+            pv_a = ProjectVersion(
+                project_id=proj_a.id,
+                version_no=1,
+                name="frozen-legacy-ref-v1",
+                created_by=user.id,
+                source_draft_id=da.id,
+                source_draft_revision=1,
+                reason="manual_save",
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                schema_version=1,
+                content_object_id=oid_ver_a,
+            )
+            db.add(pv_a)
+            db.flush()
+            db.commit()
+
+            uid = user.id
+            pid_a, pid_b = proj_a.id, proj_b.id
+            da_id, db_id = da.id, db_draft.id
+            dv_a_full_id, dv_a_short_id, dv_b_full_id = dv_a_full.id, dv_a_short.id, dv_b_full.id
+            old_data_object_ids = {
+                dv_a_full_id: obj_a_full.id,
+                dv_a_short_id: obj_a_short.id,
+                dv_b_full_id: obj_b_full.id,
+            }
+            pv_a_id = pv_a.id
+
+        # 1. Read-only precheck identifies all 3 legacy dataset versions & both active drafts
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any(f"dataset_version #{dv_a_full_id}" in n for n in pre["notices"])
+        assert any(f"dataset_version #{dv_a_short_id}" in n for n in pre["notices"])
+        assert any(f"dataset_version #{dv_b_full_id}" in n for n in pre["notices"])
+        assert any(f"project #{pid_a}" in n and "pricing.ref" in n for n in pre["notices"])
+        assert any(f"project #{pid_b}" in n and "pricing.ref" in n for n in pre["notices"])
+
+        # 2. Apply migration
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 5
+
+        with Session(eng) as db:
+            # Verify converted dataset versions & CSV bytes
+            v_af = db.get(DatasetVersion, dv_a_full_id)
+            v_as = db.get(DatasetVersion, dv_a_short_id)
+            v_bf = db.get(DatasetVersion, dv_b_full_id)
+            assert v_af is not None and v_as is not None and v_bf is not None
+            assert v_af.quality_report["schema"] == "ies.device-data"
+            assert v_af.quality_report["source_mode"] == "data_full"
+            assert "price_object_id" not in v_af.quality_report
+            assert v_as.quality_report["schema"] == "ies.device-data"
+            assert v_as.quality_report["source_mode"] == "data_raw"
+            assert "price_object_id" not in v_as.quality_report
+            assert v_bf.quality_report["schema"] == "ies.device-data"
+            assert v_bf.quality_report["source_mode"] == "data_full"
+
+            for dv, exp_mode in ((v_af, "data_full"), (v_as, "data_raw"), (v_bf, "data_full")):
+                df = db.execute(
+                    text(
+                        "SELECT id, object_id FROM dataset_files "
+                        "WHERE dataset_version_id = :vid AND file_kind = 'data'"
+                    ),
+                    {"vid": dv.id},
+                ).mappings().one()
+                file_id = int(df["id"])
+                new_object_id = int(df["object_id"])
+                csv_text = get_object(db, new_object_id).decode("utf-8")
+                assert "# schema: ies.device-data" in csv_text
+                assert f"# source_mode: {exp_mode}" in csv_text
+                assert "# unit.price: CNY/kWh" in csv_text
+                new_refs = db.execute(
+                    text(
+                        "SELECT ref_type, ref_entity_type, ref_entity_id "
+                        "FROM object_refs WHERE object_id = :object_id"
+                    ),
+                    {"object_id": new_object_id},
+                ).mappings().all()
+                assert new_refs == [
+                    {
+                        "ref_type": "dataset_file",
+                        "ref_entity_type": "dataset_files",
+                        "ref_entity_id": str(file_id),
+                    }
+                ]
+                old_refs = db.execute(
+                    text("SELECT 1 FROM object_refs WHERE object_id = :object_id"),
+                    {"object_id": old_data_object_ids[dv.id]},
+                ).all()
+                assert old_refs == []
+                old_status = db.execute(
+                    text("SELECT status FROM objects WHERE id = :object_id"),
+                    {"object_id": old_data_object_ids[dv.id]},
+                ).scalar_one()
+                assert old_status == "orphaned"
+
+            # Verify Project A active draft updated, parent_draft_id linked, current_draft_id synced
+            pa = db.get(Project, pid_a)
+            assert pa is not None and pa.current_draft_id != da_id
+            new_da = db.get(Draft, pa.current_draft_id)
+            assert new_da is not None and new_da.parent_draft_id == da_id and new_da.is_current is True
+            old_da = db.get(Draft, da_id)
+            assert old_da is not None and old_da.is_current is False
+
+            migrated_a = json.loads(get_object(db, new_da.content_object_id).decode("utf-8"))
+            tariffs_a = migrated_a["model"]["devices"][0]["economics"]["energy_tariffs"]
+            assert "ref" not in tariffs_a["electricity_import"]["pricing"]
+            assert tariffs_a["electricity_import"]["pricing"]["dataset_version_id"] == dv_a_full_id
+            assert "ref" not in tariffs_a["electricity_export"]["pricing"]
+            assert tariffs_a["electricity_export"]["pricing"]["dataset_version_id"] is None
+
+            # Verify Project B binds ONLY its own dv_b_full_id, never Project A's dv_a_full_id
+            pb = db.get(Project, pid_b)
+            assert pb is not None and pb.current_draft_id != db_id
+            new_db = db.get(Draft, pb.current_draft_id)
+            assert new_db is not None and new_db.parent_draft_id == db_id and new_db.is_current is True
+            migrated_b = json.loads(get_object(db, new_db.content_object_id).decode("utf-8"))
+            tariffs_b = migrated_b["model"]["devices"][0]["economics"]["energy_tariffs"]
+            assert tariffs_b["electricity_import"]["pricing"]["dataset_version_id"] == dv_b_full_id
+            assert tariffs_b["electricity_export"]["pricing"]["dataset_version_id"] is None
+
+            # Verify immutable ProjectVersion untouched
+            pv_row = db.get(ProjectVersion, pv_a_id)
+            assert pv_row is not None and pv_row.content_object_id == oid_ver_a
+            assert json.loads(get_object(db, pv_row.content_object_id).decode("utf-8")) == draft_a_doc
+
+        # 3. Idempotent re-run & reapply_next
+        assert run_migrations(eng).changed_count == 0
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+
+        # 4. Restoring frozen historical ProjectVersion strips pricing.ref -> dataset_version_id=None
+        with Session(eng) as db:
+            owner_rec = UserRecord(
+                id=uid,
+                username="b3_pg_user",
+                display_name="B3 PG",
+                status="active",
+                is_system=False,
+            )
+            restored = project_versions_app.restore_version(db, owner_rec, pid_a, pv_a_id)
+            restored_draft_row = db.get(Draft, int(restored["draft"]["id"]))
+            assert restored_draft_row is not None
+            restored_doc = json.loads(get_object(db, restored_draft_row.content_object_id).decode("utf-8"))
+            r_tariffs = restored_doc["model"]["devices"][0]["economics"]["energy_tariffs"]
+            for port in ("electricity_import", "electricity_export"):
+                p = r_tariffs[port]["pricing"]
+                assert "ref" not in p
+                assert p["dataset_version_id"] is None
+            # Historical ProjectVersion remains byte-for-byte intact
+            pv_after = db.get(ProjectVersion, pv_a_id)
+            assert pv_after is not None
+            assert json.loads(get_object(db, pv_after.content_object_id).decode("utf-8")) == draft_a_doc

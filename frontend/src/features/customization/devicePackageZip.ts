@@ -47,7 +47,7 @@ export interface DevicePackageDraft {
 
 export interface CsvEntrySummary {
   path: string
-  kind: 'device_data' | 'price_series' | 'unknown'
+  kind: 'device_data' | 'unknown'
   resolution: string | null
   rowCount: number
   columns: string[]
@@ -625,7 +625,6 @@ export function summarizeCsvEntry(path: string, bytes: Uint8Array): CsvEntrySumm
         const val = body.slice(sep + 1).trim()
         if (key === 'schema') {
           if (val === 'ies.device-data') kind = 'device_data'
-          else if (val === 'ies.price-series') kind = 'price_series'
         } else if (key === 'resolution') {
           resolution = val
         } else if (key === 'unit') {

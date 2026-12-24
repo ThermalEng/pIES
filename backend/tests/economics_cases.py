@@ -236,9 +236,11 @@ def stage_inputs(
     descriptors: dict[str, Any],
     contribs_by_dev_id: dict[str, DeviceMathContribution],
     resources: dict[str, bytes] | None = None,
+    dataset_contents: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     validated = validate_assembly_doc(
         doc,
+        dataset_contents=dataset_contents,
         device_documents=descriptors,
         finance_snapshots={"fin-snap": finance},
         operation_years=evaluation.operation_years,
@@ -315,7 +317,9 @@ def signed_spot_price() -> dict[str, Any]:
                             "pricing": {
                                 "kind": "time_series",
                                 "mode": "data_full",
-                                "ref": "a" * 64,
+                                "path": "datasets/spot_price.csv",
+                                "column": "price",
+                                "content": {"object_id": "a" * 64, "media_type": "text/csv"},
                                 "series_meta": {"resolution": "1h", "point_count": 8760, "unit": "CNY/kWh"},
                             },
                         }
@@ -356,20 +360,30 @@ def signed_spot_price() -> dict[str, Any]:
     )
     tariff_binding = doc["devices"]["grid"]["economics"]["energy_tariffs"]["import_e"]["pricing"]
     price_data = (
-        "# schema: ies.price-series\n"
+        "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
+        "# dataset_id: spot_price\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
-        "# unit: CNY/kWh\n"
+        "# unit.price: CNY/kWh\n"
         "step,price\n"
         + "".join(f"{step},{value}\n" for step, value in enumerate(spot_vals))
     ).encode()
+    oid = tariff_binding["content"]["object_id"]
     return stage_inputs(
         doc=doc,
         finance=finance,
         evaluation=evaluation,
         descriptors=descriptors,
         contribs_by_dev_id=contribs,
-        resources={tariff_binding["ref"]: price_data},
+        resources={oid: price_data},
+        dataset_contents={
+            tariff_binding["path"]: {
+                "object_id": oid,
+                "media_type": "text/csv",
+                "data": price_data,
+            }
+        },
     )
 
 

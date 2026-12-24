@@ -849,7 +849,7 @@ def _check_data(
     """数据集与价格序列预检: 以模型设备实例显式引用为唯一事实源。
 
     - 设备预定义接口须已声明有限常量或数据集版本来源(缺省报 VALID-DATA-001);
-    - 设备 params 引用的全部 dataset_version_id 与 economics 引用的全部 price_object_id
+    - 设备预定义接口与能源计价引用的全部 dataset_version_id
       须真实存在、归属本项目且质量报告无阻断错误(fail-closed, 不产生 500)。
     """
     if content is None:
@@ -925,8 +925,7 @@ def _check_data(
                 )
 
     version_ids = project_domain.referenced_dataset_version_ids(content)
-    price_oids = project_domain.referenced_price_oids(content)
-    if not version_ids and not price_oids:
+    if not version_ids:
         return
 
     project_dataset_ids = set(dataset_domain.list_dataset_ids(db, project.id))
@@ -1008,57 +1007,6 @@ def _check_data(
                             "codes": blocking_codes,
                         },
                         location=loc,
-                    )
-                )
-
-    if price_oids:
-        price_versions_by_oid: dict[str, Any] = {}
-        for ds_id in project_dataset_ids:
-            for ver in reversed(dataset_domain.list_versions(db, ds_id)):
-                qr = ver.quality_report
-                oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
-                if isinstance(oid, str) and oid and oid not in price_versions_by_oid:
-                    price_versions_by_oid[oid] = ver
-        for oid in price_oids:
-            ver = price_versions_by_oid.get(oid)
-            if ver is None:
-                diags.append(
-                    make_diag(
-                        VALID_DATA_BINDING_BROKEN,
-                        severity=SEVERITY_ERROR,
-                        params={
-                            "price_object_id": oid,
-                            "reason_code": "price_series_missing",
-                        },
-                        location={
-                            "object_type": "project",
-                            "object_id": str(project.id),
-                            "field": "energy_tariffs",
-                        },
-                    )
-                )
-                continue
-            report = ver.quality_report
-            blocking_codes = (
-                _quality_blocking_codes(report)
-                if isinstance(report, dict)
-                else ["QUALITY-REPORT-STRUCT"]
-            )
-            if not isinstance(report, dict) or report.get("has_blocking_errors") or blocking_codes:
-                diags.append(
-                    make_diag(
-                        VALID_DATA_VERSION_INVALID,
-                        severity=SEVERITY_ERROR,
-                        params={
-                            "dataset_id": ver.dataset_id,
-                            "version_no": ver.version_no,
-                            "codes": blocking_codes,
-                        },
-                        location={
-                            "object_type": "dataset_version",
-                            "object_id": str(ver.id),
-                            "field": "quality_report",
-                        },
                     )
                 )
 

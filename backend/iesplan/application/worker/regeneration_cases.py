@@ -69,10 +69,6 @@ from iesplan.devices import (
     check_device_data_row_count,
     parse_data_file_v2,
 )
-from iesplan.finance import (
-    emit_price_series_csv,
-    parse_price_series_file,
-)
 from iesplan.storage import add_ref, get_object, put_object
 from iesplan.tasks import TaskStateError
 
@@ -344,60 +340,6 @@ def validate_generator_output_csv(
         if isinstance(c, Mapping)
     ]
 
-    if expected_schema == "ies.price-series":
-        parsed, parse_diags = parse_price_series_file(raw_bytes)
-        diags = list(parse_diags)
-        if parsed is None or any(d.blocking for d in diags):
-            raise DataValidationError(diags)
-        if parsed.meta.resolution != expected_resolution:
-            raise _validation_error(
-                "resolution",
-                f"输出价格序列分辨率 {parsed.meta.resolution!r} 与预期 {expected_resolution!r} 不一致",
-            )
-        expected_unit = expected_cols[0][1] if expected_cols else ""
-        if parsed.meta.unit != expected_unit:
-            raise _validation_error(
-                "unit",
-                f"输出价格序列单位 {parsed.meta.unit!r} 与预期 {expected_unit!r} 不一致",
-            )
-        row_count = len(parsed.values)
-        if expected_mode == "data_full":
-            if row_count != expected_horizon:
-                raise _validation_error(
-                    "row_count",
-                    f"data_full 价格序列长度 {row_count} 与项目运营期总点数 {expected_horizon} 不一致",
-                )
-
-        else:
-            raise _validation_error("source_mode", f"价格序列不支持 source_mode={expected_mode!r}")
-
-        canonical = emit_price_series_csv(parsed.meta, parsed.values)
-        fields_info: dict[str, Any] = {
-            "step": {
-                "type": "integer",
-                "unit": "step",
-                "description_zh": "行序号",
-                "description_en": "Row step index",
-            },
-            "price": {
-                "type": "decimal",
-                "unit": parsed.meta.unit,
-                "description_zh": "能源价格",
-                "description_en": "Energy price",
-            },
-        }
-        units_map = {"step": "step", "price": parsed.meta.unit}
-        report = {
-            "schema": "ies.price-series",
-            "schema_version": "1.0.0",
-            "resolution": parsed.meta.resolution,
-            "source_mode": expected_mode,
-            "unit": parsed.meta.unit,
-            "row_count": row_count,
-            "diagnostics": [d.to_dict() for d in diags if not d.blocking],
-        }
-        return canonical, row_count, fields_info, units_map, report
-
     if expected_schema != "ies.device-data":
         raise _validation_error("schema", f"未知预期输出 schema: {expected_schema!r}")
 
@@ -589,7 +531,7 @@ def run_dataset_regeneration_node(
             ds_ver_id: int | None = None
             up_schema = st.schema
             up_res = st.resolution
-            up_mode = "price_series" if st.schema == "ies.price-series" else st.source_mode
+            up_mode = st.source_mode
             up_unit = str(st.units[col])
             up_rows = st.row_count
         else:
@@ -598,7 +540,7 @@ def run_dataset_regeneration_node(
             ds_ver_id = ps.dataset_version_id
             up_schema = ps.schema
             up_res = ps.resolution
-            up_mode = "price_series" if ps.schema == "ies.price-series" else ps.source_mode
+            up_mode = ps.source_mode
             up_unit = str(ps.columns[col])
             up_rows = ps.row_count
 
@@ -719,8 +661,6 @@ def _advance_draft_bindings(
     *,
     old_vid_to_ds_id: Mapping[int, int],
     new_version_ids: Mapping[int, int],
-    old_price_oid_to_ds_id: Mapping[str, int],
-    new_price_meta: Mapping[int, tuple[str, int, str, str]],
     new_source_modes: Mapping[int, str] | None = None,
 ) -> bool:
     """将活跃草稿中指向已重算数据集旧版本的设备数据/价格引用推进至本次新版本，并同步 mode。"""
@@ -763,25 +703,22 @@ def _advance_draft_bindings(
                     continue
                 pkind = pricing.get("kind")
                 if pkind == "time_series":
-                    ref = pricing.get("ref")
-                    if isinstance(ref, str) and ref in old_price_oid_to_ds_id:
-                        ds_id = old_price_oid_to_ds_id[ref]
-                        if ds_id in new_price_meta:
-                            new_oid, pt_count, res, unit = new_price_meta[ds_id]
-                            pricing["ref"] = new_oid
-                            pricing["series_meta"] = {
-                                "point_count": pt_count,
-                                "resolution": res,
-                                "unit": unit,
-                            }
-                            if new_source_modes is not None:
-                                new_mode = new_source_modes.get(ds_id)
-                                if (
-                                    new_mode == "data_full"
-                                    and pricing.get("mode") != new_mode
-                                ):
-                                    pricing["mode"] = new_mode
+                    vid = pricing.get("dataset_version_id")
+                    if isinstance(vid, int) and not isinstance(vid, bool) and vid in old_vid_to_ds_id:
+                        ds_id = old_vid_to_ds_id[vid]
+                        new_vid = new_version_ids.get(ds_id)
+                        if new_vid is not None and new_vid != vid:
+                            pricing["dataset_version_id"] = new_vid
+                            pricing.pop("series_meta", None)
                             changed = True
+                        if new_source_modes is not None:
+                            new_mode = new_source_modes.get(ds_id)
+                            if (
+                                new_mode == "data_full"
+                                and pricing.get("mode") != new_mode
+                            ):
+                                pricing["mode"] = new_mode
+                                changed = True
     return changed
 
 
@@ -806,20 +743,13 @@ def commit_regeneration_batch(
                 params={"task_id": claim.task_id, "attempt_id": claim.attempt_id},
             )
 
-        # 收集每个被重算数据集的历史版本 ID 与价格对象 OID，用于活跃草稿绑定自动推进
+        # 收集每个被重算数据集的历史版本 ID，用于活跃草稿绑定自动推进
         old_vid_to_ds_id: dict[int, int] = {}
-        old_price_oid_to_ds_id: dict[str, int] = {}
         for ds_id in topo_ids:
             for prev_ver in dataset_domain.list_versions(db, ds_id):
                 old_vid_to_ds_id[prev_ver.id] = ds_id
-                qr = prev_ver.quality_report
-                if isinstance(qr, Mapping):
-                    p_oid = qr.get("price_object_id")
-                    if isinstance(p_oid, str) and p_oid:
-                        old_price_oid_to_ds_id[p_oid] = ds_id
 
         new_version_ids: dict[int, int] = {}
-        new_price_meta: dict[int, tuple[str, int, str, str]] = {}
         new_source_modes: dict[int, str] = {}
 
         for ds_id in topo_ids:
@@ -846,14 +776,6 @@ def commit_regeneration_batch(
                 source_category="data_generator",
             )
             quality_report = dict(item.quality_report)
-            if item.schema == "ies.price-series":
-                quality_report["price_object_id"] = obj.oid
-                new_price_meta[ds_id] = (
-                    obj.oid,
-                    item.row_count,
-                    item.resolution,
-                    str(item.units.get("price") or ""),
-                )
 
             provenance = {
                 "source_category": "data_generator",
@@ -923,8 +845,6 @@ def commit_regeneration_batch(
                     content,
                     old_vid_to_ds_id=old_vid_to_ds_id,
                     new_version_ids=new_version_ids,
-                    old_price_oid_to_ds_id=old_price_oid_to_ds_id,
-                    new_price_meta=new_price_meta,
                     new_source_modes=new_source_modes,
                 ):
                     new_content_oid = store_content_object(db, content)

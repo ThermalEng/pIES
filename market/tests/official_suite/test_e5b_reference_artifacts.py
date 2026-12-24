@@ -538,7 +538,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         "ies.data_generator.seasonal_joint": "2.0.0",
         "ies.solver.highspy_ref": "1.1.0",
         "ies.algorithm.economic_dispatch": "1.1.1",
-        "ies.evaluator.carbon_reliability": "1.2.0",
+        "ies.evaluator.carbon_reliability": "1.3.0",
     }
     for pid in _PLUGIN_IDS:
         plugin_dir = market_dir / pid / _plugin_versions[pid] / "plugin"
@@ -678,8 +678,8 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     )
     assert algo_proj.compute_result.math_status in ("solved", "feasible")
 
-    # 5. Execute ies.evaluator.carbon_reliability@1.2.0 with explicit semantic selectors
-    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.2.0" / "plugin"
+    # 5. Execute ies.evaluator.carbon_reliability@1.3.0 with explicit semantic selectors
+    eval_dir = market_dir / "ies.evaluator.carbon_reliability" / "1.3.0" / "plugin"
     grid_binding = {
         "port": {"instance_id": "grid", "interface": "electricity_import"},
         "factor": {"kind": "constant", "value": 0.5703, "unit": "kgCO2/kWh"},
@@ -706,7 +706,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         run_plugin(manifest_path=eval_dir / "plugin.yaml", work_in=eval_in, work_out=eval_out)
         doc = json.loads((eval_out / "evaluation_report.json").read_text(encoding="utf-8"))
         return validate_evaluation_report_doc(
-            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.2.0"
+            doc, expected_evaluator="ies.evaluator.carbon_reliability@1.3.0"
         )
 
     # 5a. Solver-restored solution: wind is the renewable source, elec_load the bound demand
@@ -789,7 +789,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
                         "kpis": [],
                         "evaluator_results": [
                             {
-                                "evaluator": "ies.evaluator.carbon_reliability@1.2.0",
+                                "evaluator": "ies.evaluator.carbon_reliability@1.3.0",
                                 "status": "succeeded",
                                 "contract": "ies.evaluation-report@1.0.0",
                                 "error": None,
@@ -849,7 +849,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             title_sheet = validated_report["title"]["zh-CN"][:31]
             assert title_sheet in wb.sheetnames
             text = "\n".join(str(c.value) for row in wb[title_sheet].iter_rows() for c in row)
-            assert "ies.evaluator.carbon_reliability@1.2.0" in text
+            assert "ies.evaluator.carbon_reliability@1.3.0" in text
             assert "供能可靠率" in text
             assert grid_row[1] in [c.value for row in wb[title_sheet].iter_rows() for c in row]
     finally:
@@ -863,7 +863,7 @@ def test_carbon_reliability_evaluator_downsamples_large_horizon_and_preserves_mi
     import importlib.util
 
     market_root = Path(__file__).resolve().parents[2]
-    plugin_dir = market_root / "artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin"
+    plugin_dir = market_root / "artifacts/ies/ies.evaluator.carbon_reliability/1.3.0/plugin"
     spec = importlib.util.spec_from_file_location("carbon_eval_test", plugin_dir / "evaluate.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -924,15 +924,14 @@ def test_official_data_generator(tmp_path, slug):
     from pies_market.official_suite import assemble_official_plugin
 
     market = _repo_root() / "market"
-    ver_str = "1.0.0" if slug == "monthly_tou" else "2.0.0"
+    ver_str = "3.0.0" if slug == "tou_tariff" else "2.0.0"
     version = market / "artifacts/ies" / f"ies.data_generator.{slug}" / ver_str
     plugin = tmp_path / "plugin"
     assemble_official_plugin(version, plugin, market_root=market)
     case = plugin / "tests/minimal"
     out = tmp_path / "out"
     run_plugin(manifest_path=plugin / "plugin.yaml", work_in=case / "in", work_out=out)
-    schema = "ies.price-series" if slug in ("tou_tariff", "monthly_tou") else "ies.device-data"
-    validate_stage_outputs("data_generator", out, produces=[f"{schema}@1.0.0"])
+    validate_stage_outputs("data_generator", out, produces=["ies.device-data@1.0.0"])
     assert [p.name for p in out.iterdir()] == ["output.csv"]
     assert (out / "output.csv").read_bytes() == (case / "expected/output.csv").read_bytes()
 
@@ -944,7 +943,7 @@ def test_data_generator_rejects_cross_resolution(tmp_path, slug, resolution_sour
 
     market = _repo_root() / "market"
     plugin = tmp_path / "plugin"
-    ver_str = "1.0.0" if slug == "monthly_tou" else "2.0.0"
+    ver_str = "2.0.0"
     assemble_official_plugin(market / "artifacts/ies" / f"ies.data_generator.{slug}" / ver_str,
                              plugin, market_root=market)
     work_in = plugin / "tests/minimal/in"

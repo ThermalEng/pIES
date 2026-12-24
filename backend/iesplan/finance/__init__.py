@@ -1,6 +1,6 @@
 """财务契约与配置模块门面（见 ARCHITECTURE_CONSTITUTION.md §4.6 与 modules/finance.md，1.8.0）。
 
-定位: 2 层独立包，承载地区通用财务三件套契约解析/合并、价格 CSV/月日曲线展开、
+定位: 2 层独立包，承载地区通用财务三件套契约解析/合并、
 评价确认值对象与比较基准冻结；纯财务计算（税则/折旧/NPV/IRR/回收期）
 全部由官方评价器插件与共享纯计算模块执行。
 """
@@ -26,20 +26,6 @@ from iesplan.finance.comparison import (
 from iesplan.finance.confirmation import (
     ConstructionPayment,
     EvaluationInput,
-)
-from iesplan.finance.pricecsv import (
-    SCHEMA_ID as PRICE_SERIES_SCHEMA_ID,
-)
-from iesplan.finance.pricecsv import (
-    SCHEMA_VERSION as PRICE_SERIES_SCHEMA_VERSION,
-)
-from iesplan.finance.pricecsv import (
-    ParsedPriceFile,
-    PriceSeriesMeta,
-    emit_price_series_csv,
-    is_price_series_csv,
-    parse_price_series_file,
-    read_trusted_price_values,
 )
 from iesplan.finance.quote_localization import (
     REGION_CODE_RE,
@@ -222,12 +208,4 @@ __all__ = [
     "parse_amount_period",
     "parse_amount_reference",
     "parse_financial_time_point",
-    "PRICE_SERIES_SCHEMA_ID",
-    "PRICE_SERIES_SCHEMA_VERSION",
-    "ParsedPriceFile",
-    "PriceSeriesMeta",
-    "emit_price_series_csv",
-    "is_price_series_csv",
-    "parse_price_series_file",
-    "read_trusted_price_values",
 ]

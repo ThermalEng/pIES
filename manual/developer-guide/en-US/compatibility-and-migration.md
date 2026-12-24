@@ -26,7 +26,7 @@ The product version is anchored to package metadata (`backend/pyproject.toml` as
 
 Outside `contracts/schemas/`, standalone public file and archive contracts are likewise frozen at the `"1.0.0"` baseline:
 
-- **CSV Time-Series Headers (`# schema` / `# schema_version: 1.0.0`)**: `ies.device-data`, `ies.price-series`
+- **CSV Time-Series Headers (`# schema` / `# schema_version: 1.0.0`)**: `ies.device-data` (unified for both device time series and energy price columns)
 - **Offline Project Package**: `ies.project-package` (manifest uses `format_version: "1.0.0"`)
 - **Single-Node Ops Archive**: `ies.ops-backup` (manifest uses `schema_version: "1.0.0"`)
 
@@ -42,7 +42,7 @@ Following the `68e98d8a` precedent that retired `monthly_daily`, `ADR-0024` appr
 
 1. **Deprecated fields in 4 frozen schemas**: remove `tax_cash.income[].tax` from `ies.financial-evaluation` (use `.assessed` only); unify the 5 legacy scalar constraint labels (`load_balance`, `capacity_limit`, `co2_limit`, `annual_purchase_cost_limit`, `ratio`) into `scalar_relation` alongside `step_relation` and `amount_relation`; remove `advanced` (`streaming_bundle`, `binary`) and `tests[].input` (use `tests[].in` only) from `ies.algorithm-plugin`; remove `compatibility.sdk` from `ies.market-index`.
 2. **Retire `data_repeat` (B2)**: prohibit `data_repeat` across data generators, device models, CSV headers, and assembly contracts; release migrations convert active draft bindings to unbound `data_full`.
-3. **Merge `ies.price-series` & unify `pricing.ref` (B3)**: keep `constant` fixed prices and tiered tariffs intact; for `time_series` tariffs, merge `ies.price-series` into `ies.device-data`, unify `pricing.ref` to `dataset_version_id`, and automatically migrate in-DB active draft `price_object_id` CSVs into project dataset versions.
+3. **Merge `ies.price-series` & replace `pricing.ref` (B3)**: keep `constant` fixed prices and tiered tariffs intact; for `time_series` tariffs, merge `ies.price-series` into `ies.device-data`, replace `pricing.ref` with `pricing.dataset_version_id` (with optional `column`), and automatically migrate legacy `ies.price-series` datasets and in-DB active draft `price_object_id` references into project `ies.device-data` dataset versions.
 4. **Remove legacy single-block `economics` from device prototypes (B9)**: require `regional_economics` in device prototype schemas and parsers, auto-wrap locally imported DB prototypes by currency in release migrations, and upgrade all 11 official devices to `r4`.
 
 **Migration Boundary (In-DB Scope)**: release migration scripts govern only active data already stored in PostgreSQL and object storage (drafts, planning configs, installed artifact metadata, and local prototypes). External legacy files (old `.zip` project packages, local CSVs, or `.device.yaml` files) are outside runtime compatibility; import them on a matching older release first, then upgrade.

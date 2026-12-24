@@ -214,7 +214,7 @@
       "additionalProperties": false,
       "properties": {
         "path": { "$ref": "#/$defs/relative_path" },
-        "kind": { "enum": ["device_data", "price_series"] },
+        "kind": { "const": "device_data" },
         "resolution": { "enum": ["15min", "30min", "1h"] },
         "point_count": { "type": "integer", "minimum": 1 },
         "unit": { "type": "string", "minLength": 1 },

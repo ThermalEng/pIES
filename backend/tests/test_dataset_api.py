@@ -820,10 +820,14 @@ def test_prepared_output_still_requires_complete_period(mode):
 def test_draft_price_bindings_advance_together():
     from iesplan.application.worker.regeneration_cases import _advance_draft_bindings
 
-    old, new, unrelated = "a" * 64, "b" * 64, "c" * 64
-    series_purchase = {"kind": "time_series", "mode": "data_full", "ref": old}
-    series_sale = {"kind": "time_series", "mode": "data_full", "ref": old}
-    series_other = {"kind": "time_series", "mode": "data_full", "ref": unrelated}
+    series_purchase = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "dataset_version_id": 10,
+        "series_meta": {"point_count": 24, "resolution": "1h", "unit": "CNY/kWh"},
+    }
+    series_sale = {"kind": "time_series", "mode": "data_full", "dataset_version_id": 10}
+    series_other = {"kind": "time_series", "mode": "data_full", "dataset_version_id": 99}
     tariffs = {
         "purchase": {"pricing": series_purchase},
         "sale": {"pricing": series_sale},
@@ -832,23 +836,20 @@ def test_draft_price_bindings_advance_together():
     content = {"model": {"devices": [{"economics": {"energy_tariffs": tariffs}}]}}
     assert _advance_draft_bindings(
         content,
-        old_vid_to_ds_id={},
-        new_version_ids={},
-        old_price_oid_to_ds_id={old: 1},
-        new_price_meta={1: (new, 24, "1h", "CNY/kWh")},
+        old_vid_to_ds_id={10: 1},
+        new_version_ids={1: 11},
     )
     for item in (series_purchase, series_sale):
-        assert item["ref"] == new
-        assert item["series_meta"] == {"point_count": 24, "resolution": "1h", "unit": "CNY/kWh"}
-    assert series_other == {"kind": "time_series", "mode": "data_full", "ref": unrelated}
+        assert item["dataset_version_id"] == 11
+        assert "series_meta" not in item
+    assert series_other == {"kind": "time_series", "mode": "data_full", "dataset_version_id": 99}
 
 
 def test_draft_bindings_sync_source_mode():
     from iesplan.application.worker.regeneration_cases import _advance_draft_bindings
 
-    old_p, new_p = "d" * 64, "e" * 64
     predef_binding = {"mode": "data_full", "dataset_version_id": 10, "column": "load"}
-    price_series = {"kind": "time_series", "mode": "data_full", "ref": old_p}
+    price_series = {"kind": "time_series", "mode": "data_full", "dataset_version_id": 20}
     content = {
         "model": {
             "devices": [
@@ -861,15 +862,13 @@ def test_draft_bindings_sync_source_mode():
     }
     assert _advance_draft_bindings(
         content,
-        old_vid_to_ds_id={10: 1},
-        new_version_ids={1: 11},
-        old_price_oid_to_ds_id={old_p: 2},
-        new_price_meta={2: (new_p, 8760, "1h", "CNY/kWh")},
+        old_vid_to_ds_id={10: 1, 20: 2},
+        new_version_ids={1: 11, 2: 21},
         new_source_modes={1: "data_full", 2: "data_full"},
     )
     assert predef_binding["dataset_version_id"] == 11
     assert predef_binding["mode"] == "data_full"
-    assert price_series["ref"] == new_p
+    assert price_series["dataset_version_id"] == 21
     assert price_series["mode"] == "data_full"
 
 

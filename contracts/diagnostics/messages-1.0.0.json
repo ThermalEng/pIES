@@ -1245,7 +1245,7 @@
     "ies.fix.asm.tariff.invalid": {
       "zh-CN": "请检查并修正：能源计费绑定配置无效。",
       "en-US": "Inspect and fix: Invalid energy tariff binding.",
-      "agent": "Check existing device economics.energy_tariffs pricing mode, port, carrier, and price_object_id."
+      "agent": "Check existing device economics.energy_tariffs pricing mode, port, carrier, and dataset_version_id (with optional column)."
     },
     "ies.fix.conn.node_no_incoming": {
       "zh-CN": "若设备依赖太阳辐射等外部环境资源且无需上游连线，可忽略此提示；否则请补全上游能源汇入连接",
@@ -1272,9 +1272,9 @@
       "agent": "Declare a valid physical unit in `# unit.<column>: <unit>` header matching the device port/interface."
     },
     "ies.fix.data.device_data_contract": {
-      "zh-CN": "请参照 ies.device-data / ies.price-series 契约修正 CSV 元数据头、列名、单位与从 0 连续的 step 序列。",
-      "en-US": "Fix CSV metadata headers, column names, units, and contiguous 0-based steps per ies.device-data / ies.price-series contracts.",
-      "agent": "Call get_help_doc(doc_id=\"device-data-csv\") or get_help_doc(doc_id=\"price-series-csv\") and align resolution, units, and contiguous 0-based steps."
+      "zh-CN": "请参照 ies.device-data 契约修正 CSV 元数据头、列名、单位与从 0 连续的 step 序列。",
+      "en-US": "Fix CSV metadata headers, column names, units, and contiguous 0-based steps per the ies.device-data contract.",
+      "agent": "Call get_help_doc(doc_id=\"device-data-csv\") and align resolution, units, and contiguous 0-based steps."
     },
     "ies.fix.data.ts_dup": {
       "zh-CN": "删除重复时间戳行,保留首个",
@@ -1525,7 +1525,7 @@
     "ies.fix.valid.data_fix_binding": {
       "zh-CN": "在系统建模设备侧栏重新选择本项目有效的数据集版本或价格序列",
       "en-US": "Re-select a valid dataset version or price series from this project in System Modeling.",
-      "agent": "Call list_project_datasets to find valid dataset_version_id or price_object_id values in this project, then re-bind via update_project_draft(model.upsert_device)."
+      "agent": "Call list_project_datasets to find valid dataset_version_id values in this project, then re-bind via update_project_draft(model.upsert_device)."
     },
     "ies.fix.valid.data_fix_version": {
       "zh-CN": "修复数据集版本质量问题或重新上传",

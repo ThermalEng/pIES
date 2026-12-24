@@ -527,6 +527,7 @@
             "kind": { "const": "time_series" },
             "mode": { "const": "data_full" },
             "path": { "$ref": "#/$defs/package_csv_path" },
+            "column": { "type": "string", "minLength": 1 },
             "series_meta": { "$ref": "#/$defs/seriesMeta" }
           }
         },

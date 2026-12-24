@@ -188,12 +188,12 @@ equations:
    - `asset_origin: existing` 仅允许在本设备非负单向 `in`/`out` 端口声明 `economics.energy_tariffs`（含可选 `max_capacity_charge`）；
    - 原型支持单块 `economics`（可选声明 `quote_region` 与 `price_basis`）或按地区声明多套预设 `regional_economics: { <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }`（两者在 Schema 中通过 `not`/`oneOf` 强制互斥；`regional_economics` 下每个地区块**必填** `price_basis`，且**禁止**再重复嵌套 `quote_region`）：
      - **`<region_code>` 语法规范**：采用 ISO 3166-1 alpha-2 或 `<ISO2>-<Subregion>`（正则 `^[A-Z]{2}(?:-[A-Za-z0-9]+)?$`，如 `CN-Mainland`、`US`、`EU`、`US-CA`）；禁止将占位符 `CUSTOM` 作为原型经济预设键；
-     - **同预设内单一币种与 CSV 隔离校验**：**同一地区预设内**的所有金额、费率与单价原子（及该地区预设各自引用的包内 `data/*.price.csv`）必须共享**单一一致币种**（不同地区预设可各自采用当地币种，如 `CN-Mainland` 用 `CNY`、`US` 用 `USD`、`EU` 用 `EUR`）；多地区 `.device.zip` 的币种校验与推断必须按各地区预设实际引用的 `path` 独立隔离，**严禁盲扫整个 `bundled_data`**；未被任何预设引用的候选价格 CSV 不参与预设币种绑定；各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验（`construction[].fixed` 与 `annual_series` 无属性项为 `currency`；`construction[].linear[].unit_cost × property` 与 `annual_series` 带属性项为 `currency`；`annual_constant` 无属性项为 `currency/year`、带属性项 `unit_cost × property` 为 `currency/year`；`interface_flow` 与 `energy_tariffs.pricing` 乘端口聚合流量/能量为 `currency`；`max_capacity_charge.rate × port_power` 为 `currency`）；
+     - **同预设内单一币种与 CSV 隔离校验**：**同一地区预设内**的所有金额、费率与单价原子（及该地区预设各自引用的包内 `data/*.csv` 价格文件）必须共享**单一一致币种**（不同地区预设可各自采用当地币种，如 `CN-Mainland` 用 `CNY`、`US` 用 `USD`、`EU` 用 `EUR`）；多地区 `.device.zip` 的币种校验与推断必须按各地区预设实际引用的 `path` 独立隔离，**严禁盲扫整个 `bundled_data`**；未被任何预设引用的候选价格 CSV 不参与预设币种绑定；各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验（`construction[].fixed` 与 `annual_series` 无属性项为 `currency`；`construction[].linear[].unit_cost × property` 与 `annual_series` 带属性项为 `currency`；`annual_constant` 无属性项为 `currency/year`、带属性项 `unit_cost × property` 为 `currency/year`；`interface_flow` 与 `energy_tariffs.pricing` 乘端口聚合流量/能量为 `currency`；`max_capacity_charge.rate × port_power` 为 `currency`）；
    - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID（推荐对齐目标地区模板槽位，如中国 `equip_capex` / `om_service`、美国 `macrs_5y` / `om_expense`、欧洲 `equip_capex` / `om_vat`，亦允许引用项目自定义科目 ID）：设备库入库边界仅校验标识符语法与字段完整性（不在 `devices` 模块复制财税科目字典）；拖入命中地区预设时，缺失或不适用科目按项目当前 `default_tax_categories` 自动初始化；项目装配第 4 阶段依据 `EffectiveFinanceConfig` 核对科目是否存在及其 `kind` 是否匹配费用用途。
 2. **原型允许的默认序列引用边界**：
    - 禁止在设备原型中写入数据库对象引用 `ref` 或依赖特定项目起止年限的 `data_full` 全运营期序列；
    - **单文件 `<id>.device.yaml`**：无外部文件载体，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（出现 `path` 引用时直接拒绝并提示打包为 `.device.zip`）；
-   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}` 或 `{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}`（已退役 `data_predict`；`path` 须指向包内合法 [设备数据 CSV](device-data-csv.md)，所选数据列与端口 `unit` 量纲兼容且换算后满足端口 `valid_range`；未直接预绑定端口的包内 `data/` 候选序列另可携带 `data_raw` 供导入「数据管理」后作为数据生成器输入）；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_repeat"`，`path: "data/<file>.price.csv"`），其中价格文件遵循[价格序列 CSV](price-series-csv.md) 契约（允许合法负现货价格，按价格单价量纲与统一币种核对，**不**套用物理功率端口的非负 `valid_range`）。
+   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}` 或 `{mode: "data_full", path: "data/<file>.data.csv", column?: "<col>"}`（已退役 `data_predict` 与 `data_repeat`；`path` 须指向包内合法 [设备数据 CSV](device-data-csv.md)，所选数据列与端口 `unit` 量纲兼容且换算后满足端口 `valid_range`；未直接预绑定端口的包内 `data/` 候选序列另可携带 `data_raw` 供导入「数据管理」后作为数据生成器输入）；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_full"`，`path: "data/<file>.data.csv"` 与可选 `column`），统一遵循[设备数据 CSV](device-data-csv.md) 契约（允许合法负现货价格，按价格单价量纲与统一币种核对，**不**套用物理功率端口的非负 `valid_range`）。
 
 ## `.device.zip` 设备原型包结构
 
@@ -209,9 +209,8 @@ equations:
 ├── CHANGELOG.zh-CN.md        # 可选：中文修订说明
 ├── assets/                   # 可选：设备原理图与配图（经消毒的 .svg / .png / .jpg / .webp，最多 10 张）
 │   └── schematic.svg
-└── data/                     # 可选：自带标准初始序列库（零 device_id 耦合）
-    ├── typical_year.data.csv # ies.device-data@1.0.0（默认绑定限 data_repeat；候选库另可含 data_raw）
-    └── tou_tariff.price.csv  # ies.price-series@1.0.0（data_repeat 或日内分时曲线）
+└── data/                     # 可选：自带标准初始序列库（零 device_id 耦合，统一 ies.device-data@1.0.0）
+    └── sample_series.data.csv # ies.device-data@1.0.0（data_full 或供生成器消费的 data_raw，可含物理或价格列）
 ```
 
 - **清单一致性**：携带 `meta.yaml` 时，`meta.id` 必须与 `<id>.device.yaml` 的 `device.id` 完全一致，`meta.kind` 固定为 `"device_model"`，`meta.revision` 为正整数。无 `meta.yaml` 的本地导入从 `<id>.device.yaml` 提取身份，默认记 `revision = 1`（或按显式导入参数指定）。
@@ -228,7 +227,7 @@ equations:
 2. `device` 稳定 ID、本地化名称与 `category` / `tier` / `tags` 枚举及长度检查；
 3. `properties` 标量/单位/值域与五类 `interfaces` 载体/量纲/引用检查；
 4. `equations` 变量、符号引用、量纲约简与 `[t]`/`[t-1]` 一阶时间索引检查；
-5. 可选 `asset_origin`、`predefined_interfaces`、`economics` 二分结构、按费用种类的量纲公式与单一币种一致性，以及包内 `data/*.data.csv`（列量纲与端口 `valid_range`）和 `data/*.price.csv`（价格契约与单价量纲）检查。
+5. 可选 `asset_origin`、`predefined_interfaces`、`economics` 二分结构、按费用种类的量纲公式与单一币种一致性，以及包内 `data/*.csv`（统一 `ies.device-data`：物理列量纲与端口 `valid_range`，价格列单价量纲与币种一致性）检查。
 
 ### 2. Copy-on-Drop 纯原型克隆与项目零引用锁
 

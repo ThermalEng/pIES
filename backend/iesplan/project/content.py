@@ -27,8 +27,8 @@ LEGACY_DRAFT_TOP_KEYS: tuple[str, ...] = (
 )
 
 
-def _unbind_legacy_data_repeat_devices(devices: list[Any]) -> tuple[list[Any], bool]:
-    """返回解绑已退役 data_repeat 绑定后的设备列表副本，不修改原对象。"""
+def _normalize_legacy_draft_devices(devices: list[Any]) -> tuple[list[Any], bool]:
+    """返回清洗已退役 data_repeat 绑定与历史 pricing.ref 后的设备列表副本，不修改原对象。"""
     changed = False
     out: list[Any] = []
     for dev in devices:
@@ -53,7 +53,7 @@ def _unbind_legacy_data_repeat_devices(devices: list[Any]) -> tuple[list[Any], b
             isinstance(t, Mapping)
             and isinstance(t.get("pricing"), Mapping)
             and t["pricing"].get("kind") == "time_series"
-            and t["pricing"].get("mode") == "data_repeat"
+            and (t["pricing"].get("mode") == "data_repeat" or "ref" in t["pricing"])
             for t in tariffs.values()
         ):
             if dev_copy is None:
@@ -65,20 +65,38 @@ def _unbind_legacy_data_repeat_devices(devices: list[Any]) -> tuple[list[Any], b
                     isinstance(tariff, Mapping)
                     and isinstance(tariff.get("pricing"), Mapping)
                     and tariff["pricing"].get("kind") == "time_series"
-                    and tariff["pricing"].get("mode") == "data_repeat"
+                    and (
+                        tariff["pricing"].get("mode") == "data_repeat"
+                        or "ref" in tariff["pricing"]
+                    )
                 ):
                     tariff_copy = dict(tariff)
-                    meta = tariff["pricing"].get("series_meta")
-                    tariff_copy["pricing"] = {
+                    raw_pricing = tariff["pricing"]
+                    meta = raw_pricing.get("series_meta")
+                    new_pricing: dict[str, Any] = {
                         "kind": "time_series",
                         "mode": "data_full",
-                        "ref": "",
-                        "series_meta": (
-                            dict(meta)
-                            if isinstance(meta, Mapping)
-                            else {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"}
+                        "dataset_version_id": (
+                            None
+                            if raw_pricing.get("mode") == "data_repeat"
+                            else raw_pricing.get("dataset_version_id")
                         ),
                     }
+                    if (
+                        raw_pricing.get("mode") != "data_repeat"
+                        and isinstance(raw_pricing.get("column"), str)
+                        and raw_pricing["column"].strip()
+                    ):
+                        new_pricing["column"] = raw_pricing["column"].strip()
+                    if isinstance(meta, Mapping):
+                        new_pricing["series_meta"] = dict(meta)
+                    elif raw_pricing.get("mode") == "data_repeat":
+                        new_pricing["series_meta"] = {
+                            "resolution": "1h",
+                            "point_count": 24,
+                            "unit": "CNY/kWh",
+                        }
+                    tariff_copy["pricing"] = new_pricing
                     new_tariffs[port_name] = tariff_copy
                 else:
                     new_tariffs[port_name] = tariff
@@ -90,14 +108,14 @@ def _unbind_legacy_data_repeat_devices(devices: list[Any]) -> tuple[list[Any], b
 
 
 def strip_legacy_draft_keys(content: Mapping[str, Any]) -> dict[str, Any]:
-    """返回去除已退役历史顶层/扩展键及已退役 data_repeat 绑定后的可编辑草稿副本，不修改入参对象。"""
+    """返回去除已退役历史顶层/扩展键、data_repeat 绑定及 pricing.ref 后的可编辑草稿副本，不修改入参对象。"""
     cleaned = {k: v for k, v in content.items() if k not in LEGACY_DRAFT_TOP_KEYS}
     extensions = cleaned.get("extensions")
     if isinstance(extensions, Mapping) and "local_device_models" in extensions:
         cleaned["extensions"] = {k: v for k, v in extensions.items() if k != "local_device_models"}
     model = cleaned.get("model")
     if isinstance(model, Mapping) and isinstance(model.get("devices"), list):
-        new_devices, dev_changed = _unbind_legacy_data_repeat_devices(model["devices"])
+        new_devices, dev_changed = _normalize_legacy_draft_devices(model["devices"])
         if dev_changed:
             model_copy = dict(model)
             model_copy["devices"] = new_devices
@@ -121,7 +139,7 @@ def initial_content(language: str = "zh-CN") -> dict:
 
 
 def referenced_dataset_version_ids(content: Mapping[str, Any]) -> list[int]:
-    """从项目内容自包含设备预定义接口提取全部显式引用的数据集版本 ID(去重保序，唯一事实源)。"""
+    """从项目内容自包含设备预定义接口与能源计价提取全部显式引用的数据集版本 ID(去重保序，唯一事实源)。"""
     out: list[int] = []
     seen: set[int] = set()
     model = content.get("model") if isinstance(content, Mapping) else None
@@ -132,48 +150,27 @@ def referenced_dataset_version_ids(content: Mapping[str, Any]) -> list[int]:
         if not isinstance(device, Mapping):
             continue
         predef = device.get("predefined_interfaces")
-        if not isinstance(predef, Mapping):
-            continue
-        for decl in predef.values():
-            if not isinstance(decl, Mapping):
-                continue
-            vid = decl.get("dataset_version_id")
-            if isinstance(vid, int) and not isinstance(vid, bool) and vid not in seen:
-                seen.add(vid)
-                out.append(vid)
-    return out
-
-
-def referenced_price_oids(content: Mapping[str, Any]) -> list[str]:
-    """从项目内容取出设备内聚计价引用的价格序列对象 oid 清单(去重保序)。"""
-    oids: list[str] = []
-    seen: set[str] = set()
-    model = content.get("model") if isinstance(content, Mapping) else None
-    devices = model.get("devices") if isinstance(model, Mapping) else None
-    if not isinstance(devices, list):
-        return oids
-    for device in devices:
-        if not isinstance(device, Mapping):
-            continue
+        if isinstance(predef, Mapping):
+            for decl in predef.values():
+                if not isinstance(decl, Mapping):
+                    continue
+                vid = decl.get("dataset_version_id")
+                if isinstance(vid, int) and not isinstance(vid, bool) and vid not in seen:
+                    seen.add(vid)
+                    out.append(vid)
         economics = device.get("economics")
-        if not isinstance(economics, Mapping):
-            continue
-        tariffs = economics.get("energy_tariffs")
-        if not isinstance(tariffs, Mapping):
-            continue
-        for entry in tariffs.values():
-            if not isinstance(entry, Mapping):
-                continue
-            pricing = entry.get("pricing")
-            if not isinstance(pricing, Mapping):
-                continue
-            pkind = pricing.get("kind")
-            if pkind == "time_series":
-                ref = pricing.get("ref")
-                if isinstance(ref, str) and ref and ref not in seen:
-                    seen.add(ref)
-                    oids.append(ref)
-    return oids
+        tariffs = economics.get("energy_tariffs") if isinstance(economics, Mapping) else None
+        if isinstance(tariffs, Mapping):
+            for entry in tariffs.values():
+                if not isinstance(entry, Mapping):
+                    continue
+                pricing = entry.get("pricing")
+                if isinstance(pricing, Mapping) and pricing.get("kind") == "time_series":
+                    vid = pricing.get("dataset_version_id")
+                    if isinstance(vid, int) and not isinstance(vid, bool) and vid not in seen:
+                        seen.add(vid)
+                        out.append(vid)
+    return out
 
 
 def content_to_bytes(content: dict) -> bytes:
