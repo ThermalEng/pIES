@@ -446,7 +446,6 @@ def _descriptor_unit(
 
 #: 数据序列来源声明允许的形态(支持可选 column 字段)。
 _SOURCE_DECL_REQUIRED_KEYS: dict[str, frozenset] = {
-    "data_repeat": frozenset({"mode", "dataset_version_id"}),
     "data_full": frozenset({"mode", "dataset_version_id"}),
 }
 
@@ -454,12 +453,11 @@ _SOURCE_DECL_REQUIRED_KEYS: dict[str, frozenset] = {
 def parse_predefined_source_declaration(value: Mapping) -> tuple[dict | None, str | None]:
     """来源声明纯解析: 映射 → (绑定声明, None), 形态不符 → (None, reason)。
 
-    接受 ``{"mode": "data_repeat", "dataset_version_id": int, "column"?: str}`` 或
-    ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}``；
+    接受 ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}``；
     路径由构造器按版本合成(``dataset_export_path``)。
     """
     mode = value.get("mode")
-    if mode not in ("data_repeat", "data_full"):
+    if mode != "data_full":
         return None, "unknown_source_mode"
     req_keys = _SOURCE_DECL_REQUIRED_KEYS[mode]
     allowed_keys = req_keys | {"column"}

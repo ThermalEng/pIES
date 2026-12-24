@@ -72,7 +72,7 @@ import type {
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../shared/yamlDoc'
-import { computeProjectHorizonSteps, stepsPerDayForResolution } from '../shared/units'
+import { computeProjectHorizonSteps } from '../shared/units'
 import {
   Alert,
   Badge,
@@ -2564,10 +2564,6 @@ function DeviceSidebar({
                 const selectedVersion = datasetVersions.find((v) => String(v.id) === draft.datasetVersionId)
                 const colOptions = selectedVersion?.columns ?? []
                 const uiMode = draft.mode.startsWith('data_') ? 'data' : draft.mode
-                const effectiveDataMode =
-                  selectedVersion?.sourceMode === 'data_full' || draft.mode === 'data_full'
-                    ? 'data_full'
-                    : 'data_repeat'
                 const showColumnSelect =
                   Boolean(draft.datasetVersionId)
                   && (colOptions.length > 1 || (Boolean(draft.column) && !colOptions.includes(draft.column)))
@@ -2600,12 +2596,7 @@ function DeviceSidebar({
                           setSourceErrors((prev) => ({ ...prev, [portName]: null }))
                           return
                         }
-                        const derivedMode =
-                          selectedVersion?.sourceMode === 'data_full' || selectedVersion?.sourceMode === 'data_repeat'
-                            ? selectedVersion.sourceMode
-                            : draft.mode === 'data_full'
-                              ? 'data_full'
-                              : 'data_repeat'
+                        const derivedMode = 'data_full'
                         const next = { ...draft, mode: derivedMode }
                         patchSource(portName, { mode: derivedMode })
                         persistSource(portName, next)
@@ -2661,17 +2652,7 @@ function DeviceSidebar({
                               : cols.length === 1
                                 ? cols[0]
                                 : ''
-                            const nextMode = (() => {
-                              if (ver?.sourceMode === 'data_full' || ver?.sourceMode === 'data_repeat') return ver.sourceMode
-                              if (projectHorizonSteps && ver?.pointCount === projectHorizonSteps) return 'data_full'
-                              if (ver?.pointCount) {
-                                const stepsPerDay = stepsPerDayForResolution(projectResolution)
-                                if (ver.pointCount === stepsPerDay || ver.pointCount === 7 * stepsPerDay || ver.pointCount === 365 * stepsPerDay) {
-                                  return 'data_repeat'
-                                }
-                              }
-                              return draft.mode === 'data_full' && draft.datasetVersionId === vidStr ? 'data_full' : 'data_repeat'
-                            })()
+                            const nextMode = 'data_full'
                             const next = { ...draft, mode: nextMode, datasetVersionId: vidStr, column: nextCol }
                             patchSource(portName, { mode: nextMode, datasetVersionId: vidStr, column: nextCol })
                             persistSource(portName, next)
@@ -2725,11 +2706,7 @@ function DeviceSidebar({
                             <Badge
                               variant="neutral"
                               size="sm"
-                              label={
-                                effectiveDataMode === 'data_full'
-                                  ? (locale === 'zh' ? '全周期' : 'Full horizon')
-                                  : (locale === 'zh' ? '周期循环' : 'Cyclic repeat')
-                              }
+                              label={locale === 'zh' ? '全周期' : 'Full horizon'}
                             />
                             {selectedVersion?.isSeed ? (
                               <Badge

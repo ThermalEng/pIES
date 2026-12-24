@@ -111,7 +111,7 @@
           "required": ["kind", "mode", "path"],
           "properties": {
             "kind": {"const": "time_series"},
-            "mode": {"type": "string", "enum": ["data_repeat", "data_full"]},
+            "mode": {"const": "data_full"},
             "path": {"type": "string", "minLength": 1},
             "series_meta": {"$ref": "#/$defs/seriesMeta"}
           },
@@ -122,7 +122,7 @@
           "required": ["kind", "mode", "ref", "series_meta"],
           "properties": {
             "kind": {"const": "time_series"},
-            "mode": {"type": "string", "enum": ["data_repeat", "data_full"]},
+            "mode": {"const": "data_full"},
             "ref": {"type": "string", "minLength": 1},
             "series_meta": {"$ref": "#/$defs/seriesMeta"}
           },
@@ -460,27 +460,6 @@
                   "properties": {
                     "mode": {
                       "const": "data_full"
-                    },
-                    "path": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "项目目录内 CSV 相对路径"
-                    },
-                    "column": {
-                      "type": "string",
-                      "minLength": 1
-                    }
-                  },
-                  "required": [
-                    "mode",
-                    "path"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "properties": {
-                    "mode": {
-                      "const": "data_repeat"
                     },
                     "path": {
                       "type": "string",

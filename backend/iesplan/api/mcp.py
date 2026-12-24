@@ -2753,7 +2753,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
         "unit='layout' for layout.patch). Device nodes are self-contained (`asset_origin`, "
         "`properties`, `interfaces`, `equations`, `predefined_interfaces` supporting "
-        "`{mode: 'constant', value}` / `{mode: 'data_repeat'|'data_full', dataset_version_id, column?}`, "
+        "`{mode: 'constant', value}` / `{mode: 'data_full', dataset_version_id, column?}`, "
         "and optional `economics`; pass economics=null to clear).",
         {
             "type": "object",
@@ -3742,8 +3742,7 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                                 "(if `project_id` is known) to confirm `baseline_resolution`, "
                                 "`baseline_start_year`, project `currency`, and required step count.\n"
                                 "2. Verify tariff structure, currency/rate units (e.g., `CNY/kWh`, "
-                                "`CNY/m3`), and whether the series is repeating (`data_repeat`) or "
-                                "full-horizon (`data_full`).\n"
+                                "`CNY/m3`), and confirm the full-horizon (`data_full`) step count.\n"
                                 "3. Transform the local workbook into contiguous 0-based `step` rows "
                                 "with explicit `# schema: ies.price-series` / `# schema_version: 1.0.0` "
                                 "headers and unit declarations.\n"
@@ -3938,7 +3937,7 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
         )
         fmt_note = (
             "Package as `.device.zip` (containing `<id>.device.yaml` plus seed `data/*.csv` "
-            "for `data_repeat` predefined interfaces or tariffs) and pass `zip_base64`."
+            "for `data_full` predefined interfaces or tariffs) and pass `zip_base64`."
             if pkg_fmt == "zip"
             else "Author a standalone `.device.yaml` document and pass `yaml_text`."
         )

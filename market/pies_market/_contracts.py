@@ -980,7 +980,7 @@ def validate_plugin_package(
         if tok.startswith(("-", "/")) or "\\" in tok:
             continue
         if tok.startswith("./") or tok.endswith((".py", ".sh")):
-            rel_tok = tok.lstrip("./") if tok.startswith("./") else tok
+            rel_tok = tok.removeprefix("./") if tok.startswith("./") else tok
             norm_tok = check_relative_path(rel_tok, "runtime.entrypoint")
             if norm_tok not in files:
                 raise MarketError(f"runtime.entrypoint script not found in plugin package: {tok!r}")
@@ -990,6 +990,55 @@ def validate_plugin_package(
         norm_req = check_relative_path(req_rel, "runtime.requirements")
         if norm_req not in files:
             raise MarketError(f"runtime.requirements file missing: {req_rel!r}")
+
+    migration = manifest.get("migration")
+    if isinstance(migration, Mapping):
+        validate_version_constraint_syntax(
+            str(migration["from_versions"]), target_name="migration.from_versions"
+        )
+        mig_entry = migration["entrypoint"]
+        if not isinstance(mig_entry, list) or not mig_entry:
+            raise MarketError("migration.entrypoint must be a non-empty command array")
+        mig_script_found = False
+        for idx, raw_tok in enumerate(mig_entry):
+            tok = str(raw_tok)
+            if "\\" in tok:
+                raise MarketError(f"migration.entrypoint contains illegal backslash: {tok!r}")
+            if idx == 0:
+                if tok.startswith(("/", "./")) or "/" in tok or tok.endswith((".py", ".sh")):
+                    if tok.startswith("/"):
+                        raise MarketError(
+                            f"migration.entrypoint must use package-relative script path: {tok!r}"
+                        )
+                    rel_tok = tok.removeprefix("./") if tok.startswith("./") else tok
+                    norm_tok = check_relative_path(rel_tok, "migration.entrypoint")
+                    if norm_tok not in files:
+                        raise MarketError(
+                            f"migration.entrypoint script not found in plugin package: {tok!r}"
+                        )
+                    mig_script_found = True
+                    break
+                continue
+            if tok in ("-c", "-m", "-e"):
+                raise MarketError(
+                    f"migration.entrypoint forbids inline/module flag {tok!r}; declare a script file"
+                )
+            if tok.startswith("-"):
+                continue
+            if tok.startswith("/"):
+                raise MarketError(
+                    f"migration.entrypoint must use package-relative script path: {tok!r}"
+                )
+            rel_tok = tok.removeprefix("./") if tok.startswith("./") else tok
+            norm_tok = check_relative_path(rel_tok, "migration.entrypoint")
+            if norm_tok not in files:
+                raise MarketError(
+                    f"migration.entrypoint script not found in plugin package: {tok!r}"
+                )
+            mig_script_found = True
+            break
+        if not mig_script_found:
+            raise MarketError("migration.entrypoint must reference a script file in the plugin package")
 
     tests = manifest.get("tests") or ()
     if require_market_fields and not tests:
@@ -1260,7 +1309,7 @@ def _validate_data_generator_csv(
             raise MarketError("data_generator output.csv expected ies.device-data@1.0.0")
         if not meta.get("dataset_id"):
             raise MarketError("data_generator output.csv missing '# dataset_id:' metadata")
-        if meta.get("source_mode") not in ("data_repeat", "data_full", "data_raw"):
+        if meta.get("source_mode") not in ("data_full", "data_raw"):
             raise MarketError(f"data_generator output.csv invalid source_mode: {meta.get('source_mode')!r}")
         if meta.get("resolution") not in ("15min", "30min", "1h"):
             raise MarketError(f"data_generator output.csv invalid resolution: {meta.get('resolution')!r}")

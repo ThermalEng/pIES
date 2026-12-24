@@ -111,7 +111,7 @@ class TestMetadata:
 
     def test_repeat_declares_no_period_field(self) -> None:
         # 0.6.5 条目 3: 不设周期字段; 声明 period 属未知核心字段
-        text = _csv_text(source_mode="data_repeat").replace(
+        text = _csv_text(source_mode="data_full").replace(
             "# resolution: 1h", "# resolution: 1h\n# period: year"
         )
         result = canonicalize_device_data_v2(text.encode(), _device_doc())
@@ -170,12 +170,12 @@ class TestDialectAndSteps:
 
 
 class TestPreassemblyCadence:
-    """0.6.5 条目 3: data_repeat 完整来源序列只能是完整日/周/年(无周期字段)。"""
+    """data_repeat 已退役，仅允许 data_full / data_raw / constant，且基线分辨率不匹配须拒绝。"""
 
-    def _repeat_csv(
+    def _full_csv(
         self,
         *,
-        source_mode: str = "data_repeat",
+        source_mode: str = "data_full",
         resolution: str = "1h",
         n: int = 8760,
     ) -> bytes:
@@ -184,86 +184,21 @@ class TestPreassemblyCadence:
             rows=[f"{i},{15 + (i % 10)}" for i in range(n)],
         ).encode()
 
-    def test_1h_day_week_year_accepted(self) -> None:
-        # 1h: 完整日 24 / 完整周 168 / 完整年 8760 通过
-        for n in (24, 168, 8760):
-            ok = canonicalize_device_data_v2(
-                self._repeat_csv(n=n), _device_doc(),
-                baseline_resolution="1h",
-            )
-            assert not _codes(ok), n
-        assert len(canonicalize_device_data_v2(
-            self._repeat_csv(n=168), _device_doc(),
+    def test_data_repeat_source_mode_is_rejected(self) -> None:
+        result = canonicalize_device_data_v2(
+            self._full_csv(source_mode="data_repeat", n=24), _device_doc(),
             baseline_resolution="1h",
-        ).steps) == 168
-
-    def test_1h_partial_lengths_rejected(self) -> None:
-        # 非完整周期(23/25/167/169/4380/8759/8761/17520)一律阻断;
-        # 17520(两整年)也不再接受: 重复基线只能是一个完整周期
-        for n in (23, 25, 167, 169, 4380, 8759, 8761, 17520):
-            result = canonicalize_device_data_v2(
-                self._repeat_csv(n=n), _device_doc(),
-                baseline_resolution="1h",
-            )
-            assert "DATA-STEP-006" in _codes(result), n
-
-    def test_leap_year_baseline_counts(self) -> None:
-        # 重复年固定 365 天，即使基线起始年是闰年。
-        wrong = canonicalize_device_data_v2(
-            self._repeat_csv(n=8784), _device_doc(),
-            baseline_resolution="1h", baseline_start_year=2024,
         )
-        assert "DATA-STEP-006" in _codes(wrong)
-        for n in (24, 168, 8760):
-            ok = canonicalize_device_data_v2(
-                self._repeat_csv(n=n), _device_doc(),
-                baseline_resolution="1h", baseline_start_year=2024,
-            )
-            assert not _codes(ok), n
-
-    def test_15min_and_30min_cycle_counts(self) -> None:
-        # 15min: 日 96 / 周 672 / 年 35040(闰年 35136);
-        # 30min: 日 48 / 周 336 / 年 17520(闰年 17568)
-        for resolution, day, week, year in (
-            ("15min", 96, 672, 35040), ("30min", 48, 336, 17520),
-        ):
-            for n in (day, week, year):
-                ok = canonicalize_device_data_v2(
-                    self._repeat_csv(resolution=resolution, n=n), _device_doc(),
-                    baseline_resolution=resolution,
-                )
-                assert not _codes(ok), (resolution, n)
-            bad = canonicalize_device_data_v2(
-                self._repeat_csv(resolution=resolution, n=year - 1), _device_doc(),
-                baseline_resolution=resolution,
-            )
-            assert "DATA-STEP-006" in _codes(bad), resolution
-        leap_15 = canonicalize_device_data_v2(
-            self._repeat_csv(resolution="15min", n=35136), _device_doc(),
-            baseline_resolution="15min", baseline_start_year=2024,
-        )
-        assert "DATA-STEP-006" in _codes(leap_15)
+        assert "DATA-META-004" in _codes(result)
 
     def test_resolution_must_match_project_baseline(self) -> None:
         # 不同采样间隔不在导入时自动对齐: 结构化拒绝(用户导入前自行整理)
         result = canonicalize_device_data_v2(
-            self._repeat_csv(resolution="30min", n=17520), _device_doc(),
+            self._full_csv(resolution="30min", n=17520), _device_doc(),
             baseline_resolution="15min",
         )
         assert "DATA-META-004" in _codes(result)
         assert result.meta.resolution == "30min"
-
-    def test_without_baseline_cycle_rule_still_applies(self) -> None:
-        # 纯单文件校验: 周期规则是文件内在口径, 无基线参数仍执行;
-        # 24 行(1h 完整日)通过, 25 行阻断
-        ok = canonicalize_device_data_v2(
-            self._repeat_csv(n=24), _device_doc(),
-        )
-        assert not _codes(ok)
-        bad = canonicalize_device_data_v2(
-            self._repeat_csv(n=25), _device_doc(),
-        )
-        assert "DATA-STEP-006" in _codes(bad)
 
 
 class TestBindingColumnsAndValues:
@@ -301,7 +236,7 @@ class TestBindingColumnsAndValues:
 
     def test_units_check_dimension(self) -> None:
         good = _csv_text(
-            source_mode="data_repeat", units={"electric_demand": "W"},
+            source_mode="data_full", units={"electric_demand": "W"},
             rows=[f"{i},{i}" for i in range(24)],
         )
         assert not _codes(canonicalize_device_data_v2(good.encode(), _device_doc()))

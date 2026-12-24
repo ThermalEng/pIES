@@ -1,0 +1,31 @@
+{
+  "charts": [],
+  "evaluator": "ies.evaluator.sample_carbon@1.2.0",
+  "metrics": [
+    {
+      "id": "total_grid_import_kwh",
+      "label": {
+        "en-US": "Total Grid Import Energy",
+        "zh-CN": "外购总电量"
+      },
+      "unit": "kWh",
+      "value": 1000.0
+    },
+    {
+      "id": "total_co2_tonnes",
+      "label": {
+        "en-US": "Total CO2 Emissions",
+        "zh-CN": "总二氧化碳排放量"
+      },
+      "unit": "tCO2",
+      "value": 0.5
+    }
+  ],
+  "schema": "ies.evaluation-report",
+  "schema_version": "1.0.0",
+  "tables": [],
+  "title": {
+    "en-US": "Sample Carbon Emission Report",
+    "zh-CN": "示例碳排放评价报告"
+  }
+}

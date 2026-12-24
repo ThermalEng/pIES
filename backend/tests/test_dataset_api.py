@@ -251,11 +251,11 @@ def test_api_upload_obsolete_device_model_metadata_rejected(client: TestClient, 
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: valid_step_upload",
-        "# source_mode: data_repeat",
+        "# source_mode: data_full",
         "# resolution: 1h",
         "# unit.electricity_demand: kW",
     ]
-    rows = ["step,electricity_demand", *(f"{i},48" for i in range(24))]
+    rows = ["step,electricity_demand", *(f"{i},48" for i in range(8760))]
     valid_csv = ("\n".join([*metadata, *rows]) + "\n").encode("utf-8")
     resp = client.post(
         f"/api/projects/{proj.id}/datasets/{ds_id}/versions",
@@ -433,7 +433,7 @@ def recipe_pair(client, session):
     }
     contract = {
         "schema": "ies.device-data",
-        "source_mode": "data_repeat",
+        "source_mode": "data_full",
         "kind": "fixed_columns",
         "columns": [{"name": "electricity_demand", "unit": "kW"}],
     }
@@ -547,7 +547,7 @@ def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
 
     _, _, a, b, pid, uid = recipe_pair
     ids = (a["id"], b["id"])
-    raw = make_csv(n=24, mode="data_repeat")
+    raw = make_csv(n=8760, mode="data_full")
     staged = {}
     for item in (a, b):
         recipe = item["generator_recipe"]
@@ -561,7 +561,7 @@ def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
             item["id"],
             "ies.device-data",
             "1h",
-            "data_repeat",
+            "data_full",
             csv,
             count,
             fields,
@@ -599,7 +599,7 @@ def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
             "devices": [
                 {
                     "predefined_interfaces": {
-                        "electricity_demand": {"mode": "data_repeat", "dataset_version_id": old[ids[1]]}
+                        "electricity_demand": {"mode": "data_full", "dataset_version_id": old[ids[1]]}
                     }
                 }
             ]
@@ -674,7 +674,7 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
         # Both generators propagate their source unit instead of declaring fixed kW.
         plugin = ecosystem.get_artifact_by_identity(session, "data_generator", "acme.load", "1.0.0")
         contract = {
-            "schema": "ies.device-data", "source_mode": "data_repeat",
+            "schema": "ies.device-data", "source_mode": "data_full",
             "kind": "from_references", "source_param": "source",
         }
         ecosystem.update_artifact(
@@ -722,7 +722,7 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
         contexts.append(context)
         calls.append(context["target_dataset_id"])
         inputs.append(spec.input_files)
-        raw = make_csv(n=24, mode="data_repeat").replace(
+        raw = make_csv(n=8760, mode="data_full").replace(
             b"test_electric_load", context["output_csv_dataset_id"].encode()
         )
         if case == "compatible_unit":
@@ -799,7 +799,7 @@ def test_kahn_layer_order_after_recipe_edit(client, session, recipe_pair):
     assert topological_sort_generators(records) == [b["id"], c["id"], a["id"]]
 
 
-@pytest.mark.parametrize("mode", ["data_repeat", "data_full"])
+@pytest.mark.parametrize("mode", ["data_full", "data_full"])
 def test_prepared_output_still_requires_complete_period(mode):
     from iesplan.application.worker.regeneration_cases import validate_generator_output_csv
     from iesplan.dataset.contracts import DataValidationError
@@ -822,8 +822,8 @@ def test_draft_price_bindings_advance_together():
 
     old, new, unrelated = "a" * 64, "b" * 64, "c" * 64
     series_purchase = {"kind": "time_series", "mode": "data_full", "ref": old}
-    series_sale = {"kind": "time_series", "mode": "data_repeat", "ref": old}
-    series_other = {"kind": "time_series", "mode": "data_repeat", "ref": unrelated}
+    series_sale = {"kind": "time_series", "mode": "data_full", "ref": old}
+    series_other = {"kind": "time_series", "mode": "data_full", "ref": unrelated}
     tariffs = {
         "purchase": {"pricing": series_purchase},
         "sale": {"pricing": series_sale},
@@ -840,15 +840,15 @@ def test_draft_price_bindings_advance_together():
     for item in (series_purchase, series_sale):
         assert item["ref"] == new
         assert item["series_meta"] == {"point_count": 24, "resolution": "1h", "unit": "CNY/kWh"}
-    assert series_other == {"kind": "time_series", "mode": "data_repeat", "ref": unrelated}
+    assert series_other == {"kind": "time_series", "mode": "data_full", "ref": unrelated}
 
 
 def test_draft_bindings_sync_source_mode():
     from iesplan.application.worker.regeneration_cases import _advance_draft_bindings
 
     old_p, new_p = "d" * 64, "e" * 64
-    predef_binding = {"mode": "data_repeat", "dataset_version_id": 10, "column": "load"}
-    price_series = {"kind": "time_series", "mode": "data_repeat", "ref": old_p}
+    predef_binding = {"mode": "data_full", "dataset_version_id": 10, "column": "load"}
+    price_series = {"kind": "time_series", "mode": "data_full", "ref": old_p}
     content = {
         "model": {
             "devices": [

@@ -430,7 +430,7 @@ def _prepare_load_project(
         from test_dataset_api import make_csv
         ver_resp = client.post(
             f"/api/projects/{pid}/datasets/{ds_id}/versions", data={"resolution": "1h"},
-            files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
+            files={"file": ("load.csv", make_csv(mode="data_full"), "text/csv")},
             headers=_h(client, owner),
         )
         assert ver_resp.status_code == 201, ver_resp.text
@@ -595,7 +595,7 @@ def test_predefined_source_declaration_passes_precheck(
     owner = make_user(db, "owner_decl_ok")
     pid = _prepare_load_project(
         client, db, owner,
-        lambda vid: {"electricity_demand": {"mode": "data_repeat", "dataset_version_id": vid}},
+        lambda vid: {"electricity_demand": {"mode": "data_full", "dataset_version_id": vid}},
     )
     report = _run_validation(client, pid, owner)
     assert _blocking(report, "PARAM-UNIT-002") == [], report.get("diagnostics")

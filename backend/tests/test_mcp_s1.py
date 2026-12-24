@@ -293,7 +293,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     from test_dataset_api import make_csv
     r_sample = client.post(
         f"/api/projects/{project_id}/datasets/{dataset_id}/versions", data={"resolution": "1h"},
-        files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
+        files={"file": ("load.csv", make_csv(mode="data_full"), "text/csv")},
         headers=alice_hdrs,
     )
     assert r_sample.status_code == 201, r_sample.text

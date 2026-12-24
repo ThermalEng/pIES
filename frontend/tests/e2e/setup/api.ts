@@ -139,14 +139,36 @@ export async function probeSession(ctx: APIRequestContext): Promise<void> {
   }
 }
 
-/** Create an immutable load version using the public CSV upload endpoint. */
-export async function uploadLoad(ctx: APIRequestContext, path: string, token: string) {
+/** Create an immutable full-horizon load version using the public CSV upload endpoint. */
+export async function uploadLoad(
+  ctx: APIRequestContext,
+  path: string,
+  token: string,
+  operationYears = 1,
+) {
+  let buffer: Buffer
+  if (operationYears === 1) {
+    buffer = readFileSync(resolve('device-data-external/electric_load_repeat_24h.csv'))
+  } else {
+    const steps = 8760 * operationYears
+    const lines = [
+      '# schema: ies.device-data',
+      '# schema_version: 1.0.0',
+      '# dataset_id: e2e_load_full',
+      '# source_mode: data_full',
+      '# resolution: 1h',
+      '# unit.electricity_demand: kW',
+      'step,electricity_demand',
+      ...Array.from({ length: steps }, (_, i) => `${i},${i % 2 === 0 ? 30 : 50}`),
+      '',
+    ]
+    buffer = Buffer.from(lines.join('\n'), 'utf8')
+  }
   const res = await ctx.post(BASE + path + '/versions', {
     headers: { Authorization: 'Bearer ' + token },
     multipart: {
       resolution: '1h',
-      file: { name: 'load.csv', mimeType: 'text/csv',
-        buffer: readFileSync(resolve('device-data-external/electric_load_repeat_24h.csv')) },
+      file: { name: 'load.csv', mimeType: 'text/csv', buffer },
     },
   })
   if (!res.ok()) throw new Error(await res.text())

@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.data_generator.resample
+kind: data_generator
+version: 2.0.0
+name:
+  zh_cn: 跨分辨率时间序列重采样生成器
+  en_us: Cross-Resolution Time-Series Resampler
+description: Deterministic single-column data generator resampling an upstream 15min/30min/1h series to the project baseline resolution using explicit physical upsampling (step_hold/linear/split_equal) or downsampling (mean/sum/max/min) methods.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

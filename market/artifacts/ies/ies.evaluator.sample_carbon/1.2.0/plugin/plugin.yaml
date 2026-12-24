@@ -1,0 +1,149 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.evaluator.sample_carbon
+version: 1.2.0
+kind: evaluator
+name:
+  zh_cn: 示例碳排放评价器
+  en_us: Sample Carbon Evaluator
+description: Self-describing evaluator computing CO2 emissions from bound grid electricity ports with constant or dynamic factor series.
+license: MPL-2.0
+compatibility:
+  pies: '>=1.12.0,<3.0.0'
+consumes: [ies.engineering-solution@1.0.0]
+produces: [ies.evaluation-report@1.0.0]
+outputs: [metrics]
+indicators:
+  - id: total_grid_import_kwh
+    label:
+      zh-CN: 外购总电量
+      en-US: Total Grid Import Energy
+    unit: kWh
+    description:
+      zh-CN: 绑定电网购电端口在评价期内的累计外购电量。
+      en-US: Cumulative electricity imported through the bound grid port over the evaluation horizon.
+  - id: total_co2_tonnes
+    label:
+      zh-CN: 总二氧化碳排放量
+      en-US: Total CO2 Emissions
+    unit: tCO2
+    description:
+      zh-CN: 基于常数或逐时动态排放因子核算的间接电碳排放总量。
+      en-US: Total Scope-2 CO2 emissions evaluated using the bound constant or dynamic emission factor.
+factor_presets:
+  - id: cn_grid_2022
+    label:
+      zh-CN: 中国全国电网平均排放因子（参考）
+      en-US: China National Grid Average Factor (Ref)
+    carrier: electricity
+    value: 0.5703
+    unit: kgCO2/kWh
+    basis:
+      zh-CN: 全国电网平均碳排放参考因子（0.5703 kgCO2/kWh = 0.5703 tCO2/MWh）。
+      en-US: National grid average emission factor reference (0.5703 kgCO2/kWh = 0.5703 tCO2/MWh).
+  - id: cn_grid_green
+    label:
+      zh-CN: 高绿电园区参考因子
+      en-US: High-Renewable Grid Factor (Ref)
+    carrier: electricity
+    value: 0.35
+    unit: kgCO2/kWh
+    basis:
+      zh-CN: 高比例可再生能源外购电力示例参考值。
+      en-US: Illustrative low-carbon grid mix factor.
+runtime:
+  entrypoint: [python3, evaluate.py]
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  required: [grid_import_port, emission_factor]
+  properties:
+    grid_import_port:
+      type: object
+      additionalProperties: false
+      required: [instance_id, interface]
+      properties:
+        instance_id:
+          type: string
+          minLength: 1
+        interface:
+          type: string
+          minLength: 1
+      project_reference:
+        kind: device_interface
+        allowed_categories: [boundary]
+        allowed_interface_types: [out, bidirectional]
+        allowed_carriers: [electricity]
+        unit_compatible_with: kW
+      engineering_semantics:
+        label:
+          zh-CN: 外购电端口
+          en-US: Grid import port
+        description:
+          zh-CN: 选择画布中代表电网购电输出的设备与端口（如 grid_1.electricity_import）。
+          en-US: Select the boundary device and electricity output port representing grid imports (e.g. grid_1.electricity_import).
+        impact:
+          zh-CN: 评价器仅统计该绑定端口的电量，不再按变量名硬编码猜测。
+          en-US: Only the bound port is integrated; no variable-name heuristics are used.
+    emission_factor:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, value, unit]
+          properties:
+            kind:
+              const: constant
+            value:
+              type: number
+              minimum: 0
+            unit:
+              type: string
+              minLength: 1
+        - type: object
+          additionalProperties: false
+          required: [kind, dataset_id, column]
+          properties:
+            kind:
+              const: dataset_column
+            dataset_id:
+              type: integer
+              minimum: 1
+            column:
+              type: string
+              minLength: 1
+      factor_reference:
+        port_field: grid_import_port
+        port_aggregation: integrate_step
+        product_unit_compatible_with: kgCO2
+        allowed_modes: [data_full, price_series]
+      engineering_semantics:
+        label:
+          zh-CN: 电量排放因子
+          en-US: Electricity emission factor
+        description:
+          zh-CN: 为外购电端口指定常数排放因子（如 0.5703 kgCO2/kWh）或项目内逐时动态因子数据集列。
+          en-US: Specify either a constant emission factor (e.g. 0.5703 kgCO2/kWh) or a dynamic time-series dataset column.
+        impact:
+          zh-CN: 可从预设一键拷贝（Copy-on-Pick）或绑定逐时碳因子曲线；仅影响评价报告，不改变优化调度。
+          en-US: Supports Copy-on-Pick presets or dynamic hourly factor series; affects evaluation reports only without altering dispatch.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 128
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 512
+    timeout_seconds: 120
+    process_limit: 16
+tests:
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
+  - id: quarter_hour
+    in: tests/quarter_hour/in
+    expected: tests/quarter_hour/expected
+extensions: {}

@@ -38,8 +38,19 @@ OFFICIAL_DEVICE_IDS = (
 def official_device_path(type_id: str) -> Path:
     market = Path(__file__).resolve().parents[2] / "market" / "artifacts" / "ies"
     if market.is_dir():
-        path, = (market / type_id).glob(f"r*/{type_id}.device.yaml")
-        return path
+        candidates = sorted(
+            (market / type_id).glob(f"r*/{type_id}.device.yaml"),
+            key=lambda p: int(p.parent.name.removeprefix("r")),
+        )
+        active = [
+            p
+            for p in candidates
+            if not (p.parent / "meta.yaml").is_file()
+            or "delisted: true" not in (p.parent / "meta.yaml").read_text(encoding="utf-8")
+        ]
+        if active:
+            return active[-1]
+        return candidates[-1]
     suite = Path("/app/official-suite")
     manifest = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))
     return suite / next(item["file"] for item in manifest["artifacts"] if item["id"] == type_id)

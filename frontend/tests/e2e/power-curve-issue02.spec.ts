@@ -13,11 +13,11 @@ function syntheticCsv(): string {
     '# schema: ies.device-data',
     '# schema_version: 1.0.0',
     '# dataset_id: synthetic_output_issue02',
-    '# source_mode: data_repeat',
+    '# source_mode: data_full',
     '# resolution: 1h',
     '# unit.unit_output: 1',
     'step,unit_output',
-    ...Array.from({ length: 24 }, (_, i) => `${i},${[0, 0.25, 0.75, 1][i % 4]}`),
+    ...Array.from({ length: 8760 }, (_, i) => `${i},${[0, 0.25, 0.75, 1][i % 4]}`),
     '',
   ].join('\n')
 }
@@ -82,7 +82,7 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   await page.locator('#mp-source-mode-unit_output').selectOption('data')
   await page.locator('#mp-source-version-unit_output').selectOption(String(versionId))
   await expect(page.locator('#mp-source-column-unit_output')).toHaveCount(0)
-  await expect(page.getByTestId('mp-source-unit_output')).toContainText(/周期循环|Cyclic repeat/)
+  await expect(page.getByTestId('mp-source-unit_output')).toContainText(/全周期|Full horizon/)
   await expect(page.locator('.mp-save-state--saved, .wb-autosave--saved').first()).toBeVisible({ timeout: 20_000 })
   // 只读核对真实公开草稿，不用 API 注入被测步骤。
   await expect.poll(async () => {
@@ -98,7 +98,7 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
       device.predefined_interfaces?.unit_output?.dataset_version_id,
       device.predefined_interfaces?.unit_output?.column,
     ] : null
-  }).toEqual([240, 'data_repeat', versionId, 'unit_output'])
+  }).toEqual([240, 'data_full', versionId, 'unit_output'])
 
   await page.reload()
   const reopened = page.locator('.react-flow__node', { hasText: '单位装机出力' }).first()
@@ -108,7 +108,7 @@ test('select curve model, edit capacity, bind unit-output dataset and reopen', a
   await expect(page.locator('#mp-source-mode-unit_output')).toHaveValue('data')
   await expect(page.locator('#mp-source-version-unit_output')).toHaveValue(String(versionId))
   await expect(page.locator('#mp-source-column-unit_output')).toHaveCount(0)
-  await expect(page.getByTestId('mp-source-unit_output')).toContainText(/周期循环|Cyclic repeat/)
+  await expect(page.getByTestId('mp-source-unit_output')).toContainText(/全周期|Full horizon/)
   session.assertNoErrors([
     // 未保存计算配置的工作台请求属于预期 404，其他错误仍严格拦截。
     { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404 },

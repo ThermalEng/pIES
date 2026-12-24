@@ -12,7 +12,7 @@ RUN npm install --no-audit --no-fund
 # 复制测试代码与共享文件
 COPY frontend/tests/e2e/ ./
 # 用正式清单驱动配置页，不在浏览器用例中复制一套碳评价器 Schema。
-COPY market/artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin/plugin.yaml /market/artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin/plugin.yaml
+COPY market/artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin/plugin.yaml /market/artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin/plugin.yaml
 
 # 测试结果挂载目录(失败 trace/screenshot/html 报告)
 ENV E2E_OUTPUT_DIR=/app/e2e/test-results

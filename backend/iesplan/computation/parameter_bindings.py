@@ -32,7 +32,7 @@ from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import UnitError, dims_of
 
 _POS_INT_STR_RE = re.compile(r"^[1-9]\d*$")
-_COMPUTATION_ALLOWED_MODES: tuple[str, ...] = ("data_repeat", "data_full", "price_series")
+_COMPUTATION_ALLOWED_MODES: tuple[str, ...] = ("data_full", "price_series")
 _SLOT_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 

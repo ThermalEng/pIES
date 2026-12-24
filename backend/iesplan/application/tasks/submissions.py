@@ -82,7 +82,6 @@ from iesplan.core.diagnostics import (
     TASK_DATA_SNAPSHOT_MISSING,
     TASK_QUEUED,
 )
-from iesplan.core.econ_units import price_repeat_cycle_lengths
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 from iesplan.core.idgen import new_id
 from iesplan.core.jsonutil import jsonable
@@ -636,28 +635,11 @@ def _assemble_snapshot(
                         },
                         location=binding_loc,
                     )
-            elif binding.source_mode == "data_repeat":
-                if not isinstance(rc, int) or isinstance(rc, bool) or rc < 1:
-                    raise InvalidRequestError(
-                        f"计算配置参数 {binding.param_path} 引用的重复周期数据集 "
-                        f"#{binding.dataset_id} 点数非法",
-                        code="TASK-REQ-017",
-                        params={
-                            "project_id": project_id,
-                            "param_path": binding.param_path,
-                            "dataset_id": binding.dataset_id,
-                            "mode": binding.source_mode,
-                            "series_point_count": rc,
-                        },
-                        location=binding_loc,
-                    )
             elif binding.source_mode == "price_series":
-                valid_cycles = price_repeat_cycle_lengths(baseline_resolution)
-                if rc != expected_horizon and rc not in valid_cycles:
+                if rc != expected_horizon:
                     raise InvalidRequestError(
                         f"计算配置参数 {binding.param_path} 引用的价格序列数据集 #{binding.dataset_id} "
-                        f"点数 ({rc}) 既不等于运营期总点数 ({expected_horizon}) "
-                        f"也不在合法周期 {list(valid_cycles)} 中",
+                        f"点数 ({rc}) 与运营期总点数 ({expected_horizon}) 不一致",
                         code="TASK-REQ-017",
                         params={
                             "project_id": project_id,
@@ -1251,7 +1233,7 @@ def _check_submit_coverage(
     evaluation: Mapping[str, Any],
 ) -> None:
     """The unique horizon & source-metadata validation at submit (1.8.0)."""
-    from iesplan.finance import parse_price_series_file, price_repeat_cycle_lengths
+    from iesplan.finance import parse_price_series_file
     from iesplan.storage.contracts import ObjectCorruptError
 
     canonical = json.loads(artifact.canonical_text)
@@ -1284,11 +1266,18 @@ def _check_submit_coverage(
             if pkind != "time_series":
                 continue
             mode = pricing.get("mode")
-            expected_points: tuple[int, ...] = (
-                (expected_horizon,)
-                if mode == "data_full"
-                else price_repeat_cycle_lengths(resolution)
-            )
+            if mode != "data_full":
+                raise InvalidRequestError(
+                    f"不支持的时变价格序列模式 {mode!r}（仅支持 data_full）",
+                    code="TASK-REQ-017",
+                    params={"instance": inst, "interface": iface, "mode": mode},
+                    location={
+                        "object_type": "device",
+                        "object_id": str(inst),
+                        "field": f"devices.{inst}.economics.energy_tariffs.{iface}.pricing",
+                    },
+                )
+            expected_points: tuple[int, ...] = (expected_horizon,)
             oid = pricing.get("ref")
             declared = pricing.get("series_meta")
             field = f"devices.{inst}.economics.energy_tariffs.{iface}.pricing"

@@ -210,7 +210,7 @@ def _bind_load_version(
                         params={
                             "peak_power_kw": 200,
                             "electricity_demand": {
-                                "mode": "data_repeat",
+                                "mode": "data_full",
                                 "dataset_version_id": version_id,
                             },
                         },
@@ -346,7 +346,7 @@ def _create_sample_version(client: TestClient, pid: int, name: str = "样例数�
     resp = client.post(
         f"/api/projects/{pid}/datasets/{ds_id}/versions",
         data={"resolution": "1h"},
-        files={"file": ("load.csv", make_csv(mode="data_repeat"), "text/csv")},
+        files={"file": ("load.csv", make_csv(mode="data_full"), "text/csv")},
         headers=_headers(client),
     )
     assert resp.status_code == 201, resp.text
@@ -389,7 +389,7 @@ def test_foreign_dataset_version_binding_blocked(
                         asset_origin="existing",
                         params={
                             "electricity_demand": {
-                                "mode": "data_repeat",
+                                "mode": "data_full",
                                 "dataset_version_id": version_b,
                             },
                         },

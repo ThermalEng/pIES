@@ -370,7 +370,7 @@ def _materialize_stage_parameter_series(
                 column=col,
                 unit=str(entry["unit"]),
                 resolution=str(entry.get("resolution") or resolution),
-                source_mode=str(entry.get("source_mode") or "data_repeat"),
+                source_mode=str(entry.get("source_mode") or "data_full"),
                 point_count=expected_points,
                 values=values,
             )
@@ -455,14 +455,9 @@ def _materialize_price_series(
     operation_years: int,
 ) -> tuple[MaterializedPriceSeries, ...]:
     """Restore device-bound time_series price series (1.8.0)."""
-    from iesplan.core.contracts import horizon_point_count
     from iesplan.finance import read_trusted_price_values
 
     doc = json.loads(artifact.canonical_text)
-    baseline = doc["project_baseline"]
-    resolution = str(baseline["resolution"])
-    start_year = int(baseline["start_year"])
-    expected_points = horizon_point_count(resolution, start_year, operation_years)
     specs = _iter_device_price_specs(doc)
     decoded: dict[str, tuple[float, ...]] = {}
 
@@ -477,11 +472,9 @@ def _materialize_price_series(
         oid = str(pricing["ref"])
         raw_vals = read_oid(oid)
         mode = str(pricing.get("mode") or "data_full")
-        if mode == "data_repeat":
-            period = len(raw_vals)
-            values = tuple(raw_vals[i % period] for i in range(expected_points))
-        else:
-            values = raw_vals
+        if mode != "data_full":
+            raise ValueError(f"Unsupported price series mode: {mode!r} (only data_full is supported)")
+        values = raw_vals
         meta = pricing["series_meta"]
         source: dict[str, Any] = {
             "kind": "price_series",

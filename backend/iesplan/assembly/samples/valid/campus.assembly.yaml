@@ -292,7 +292,7 @@ devices:
           minimum: 0
     predefined_interfaces:
       electricity_demand:
-        mode: data_repeat
+        mode: data_full
         path: data/campus_load.data.csv
     equations:
       relations:
@@ -465,7 +465,7 @@ devices:
           minimum: 0
     predefined_interfaces:
       heat_demand:
-        mode: data_repeat
+        mode: data_full
         path: data/campus_heat.data.csv
     equations:
       relations:
@@ -716,7 +716,7 @@ devices:
         mode: constant
         value: 25
       solar_irradiance:
-        mode: data_repeat
+        mode: data_full
         path: data/pv_irradiance.data.csv
     equations:
       relations:

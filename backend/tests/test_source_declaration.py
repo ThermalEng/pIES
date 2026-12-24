@@ -58,8 +58,8 @@ def _binding(params: dict):
 
 class TestSourceDeclaration:
     def test_repeat_dict_declares_synthesized_path(self, devices) -> None:
-        assert _binding({"electricity_demand": {"mode": "data_repeat", "dataset_version_id": 7}}) == {
-            "mode": "data_repeat",
+        assert _binding({"electricity_demand": {"mode": "data_full", "dataset_version_id": 7}}) == {
+            "mode": "data_full",
             "path": "data/ds7.data.csv",
         }
 
@@ -70,10 +70,10 @@ class TestSourceDeclaration:
         "decl",
         [
             {"mode": "data_guess", "dataset_version_id": 7},
-            {"mode": "data_repeat", "dataset_version_id": "7"},
-            {"mode": "data_repeat", "dataset_version_id": True},
-            {"mode": "data_repeat"},
-            {"mode": "data_repeat", "dataset_version_id": 7, "target_type": "load"},
+            {"mode": "data_full", "dataset_version_id": "7"},
+            {"mode": "data_full", "dataset_version_id": True},
+            {"mode": "data_full"},
+            {"mode": "data_full", "dataset_version_id": 7, "target_type": "load"},
             {"mode": "data_predict", "dataset_version_id": 7},
             {"mode": "data_predict", "dataset_version_id": 7, "target_type": ""},
             {"mode": "data_predict", "dataset_version_id": 7, "target_type": "load", "path": "x"},
@@ -87,7 +87,7 @@ class TestSourceDeclaration:
 
 #: 合法来源声明形态(与构造器单元测试同集合)。
 _VALID_DECLS: tuple[dict, ...] = (
-    {"mode": "data_repeat", "dataset_version_id": 7},
+    {"mode": "data_full", "dataset_version_id": 7},
     {"mode": "data_full", "dataset_version_id": 7},
 )
 
@@ -96,10 +96,10 @@ _MALFORMED_DECLS: tuple[dict, ...] = (
     {"mode": "data_raw", "dataset_version_id": 7},
     {"mode": "data_predict", "dataset_version_id": 7, "target_type": "load"},
     {"mode": "data_guess", "dataset_version_id": 7},
-    {"mode": "data_repeat", "dataset_version_id": "7"},
-    {"mode": "data_repeat", "dataset_version_id": True},
-    {"mode": "data_repeat"},
-    {"mode": "data_repeat", "dataset_version_id": 7, "target_type": "load"},
+    {"mode": "data_full", "dataset_version_id": "7"},
+    {"mode": "data_full", "dataset_version_id": True},
+    {"mode": "data_full"},
+    {"mode": "data_full", "dataset_version_id": 7, "target_type": "load"},
     {"mode": "data_predict", "dataset_version_id": 7},
     {"mode": "data_predict", "dataset_version_id": 7, "target_type": ""},
     {"mode": "data_predict", "dataset_version_id": 7, "target_type": "load", "path": "x"},
@@ -149,12 +149,12 @@ def _repeat_csv() -> bytes:
         "# schema: ies.device-data",
         "# schema_version: 1.0.0",
         "# dataset_id: load_repeat_day",
-        "# source_mode: data_repeat",
+        "# source_mode: data_full",
         "# resolution: 1h",
         "# unit.electricity_demand: kW",
         "step,electricity_demand",
     ]
-    lines += [f"{i},{48.0 + (i % 5)}" for i in range(24)]
+    lines += [f"{i},{48.0 + (i % 5)}" for i in range(8760)]
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -193,7 +193,7 @@ def _gate_repeat_artifact():
                     asset_origin="new",
                     params={
                         "peak_power_kw": 100,
-                        "electricity_demand": {"mode": "data_repeat", "dataset_version_id": 9},
+                        "electricity_demand": {"mode": "data_full", "dataset_version_id": 9},
                     },
                     economics={},
                 ),
@@ -235,7 +235,7 @@ class TestGateAndMaterialize:
         artifact, _raw = _gate_repeat_artifact()
         doc = json.loads(artifact.canonical_text)
         binding = doc["devices"]["load1"]["predefined_interfaces"]["electricity_demand"]
-        assert binding["mode"] == "data_repeat"
+        assert binding["mode"] == "data_full"
         assert binding["path"] == "data/ds9.data.csv"
         assert binding["content"]["object_id"] == "obj-repeat-9"
 
@@ -247,11 +247,11 @@ class TestGateAndMaterialize:
         )
         series = [s for s in materialized.series if s.device == "load1"]
         assert len(series) == 1
-        assert series[0].mode == "data_repeat"
+        assert series[0].mode == "data_full"
         assert series[0].point_count == 8760
         assert series[0].values[0] == 48.0
-        assert series[0].values[24] == 48.0
-        assert series[0].source == {"kind": "data_repeat", "object_id": "obj-repeat-9"}
+        assert series[0].values[24] == 52.0
+        assert series[0].source == {"kind": "data_full", "object_id": "obj-repeat-9"}
 
     def test_db_meta_enforces_valid_range_via_column_bounds(self, devices) -> None:
         """已入库 db_meta 路径经 column_bounds 校验 valid_range（不回读 CSV 字节）。"""
@@ -268,7 +268,7 @@ class TestGateAndMaterialize:
             "# schema: ies.device-data",
             "# schema_version: 1.0.0",
             "# dataset_id: load_repeat_neg",
-            "# source_mode: data_repeat",
+            "# source_mode: data_full",
             "# resolution: 1h",
             "# unit.electricity_demand: kW",
             "step,electricity_demand",
@@ -316,7 +316,7 @@ class TestGateAndMaterialize:
                         asset_origin="new",
                         params={
                             "peak_power_kw": 100,
-                            "electricity_demand": {"mode": "data_repeat", "dataset_version_id": 9},
+                            "electricity_demand": {"mode": "data_full", "dataset_version_id": 9},
                         },
                         economics={},
                     ),
@@ -369,7 +369,7 @@ class TestGateAndMaterialize:
         def _payload(min_mw: float, max_mw: float) -> dict[str, object]:
             return {
                 "meta": {
-                    "source_mode": "data_repeat",
+                    "source_mode": "data_full",
                     "resolution": "1h",
                     "row_count": 24,
                     "column_order": ["electricity_demand"],
@@ -384,7 +384,7 @@ class TestGateAndMaterialize:
             "ies.device.electric_load",
             "electricity_demand",
             iface,
-            {"mode": "data_repeat"},
+            {"mode": "data_full"},
             _payload(0.1, 0.5),
             "1h",
             2026,
@@ -398,7 +398,7 @@ class TestGateAndMaterialize:
             "ies.device.electric_load",
             "electricity_demand",
             iface,
-            {"mode": "data_repeat"},
+            {"mode": "data_full"},
             _payload(0.1, 2.0),
             "1h",
             2026,
@@ -428,11 +428,11 @@ class TestGateAndMaterialize:
                 "# schema: ies.device-data",
                 "# schema_version: 1.0.0",
                 "# dataset_id: load_repeat_mw",
-                "# source_mode: data_repeat",
+                "# source_mode: data_full",
                 "# resolution: 1h",
                 "# unit.electricity_demand: MW",
                 "step,electricity_demand",
-            ] + [f"{step},{value_mw}" for step in range(24)]
+            ] + [f"{step},{value_mw}" for step in range(8760)]
             return ("\n".join(rows) + "\n").encode("utf-8")
 
         ok_diags: list[object] = []
@@ -441,7 +441,7 @@ class TestGateAndMaterialize:
             "ies.device.electric_load",
             "electricity_demand",
             iface,
-            {"mode": "data_repeat"},
+            {"mode": "data_full"},
             {"data": _csv_bytes(0.4)},
             "1h",
             2026,
@@ -455,7 +455,7 @@ class TestGateAndMaterialize:
             "ies.device.electric_load",
             "electricity_demand",
             iface,
-            {"mode": "data_repeat"},
+            {"mode": "data_full"},
             {"data": _csv_bytes(0.6)},
             "1h",
             2026,

@@ -1,0 +1,13 @@
+{
+  "parameters": {
+    "grid_import_port": {
+      "instance_id": "grid_1",
+      "interface": "grid_import_kw"
+    },
+    "emission_factor": {
+      "kind": "dataset_column",
+      "dataset_id": 12,
+      "column": "grid_ef"
+    }
+  }
+}

@@ -416,8 +416,8 @@
           "en-US": "Defines how a device's predefined input interface (load, irradiance, ambient temperature, wind resource) is materialized at freeze time without implicit interpolation or resampling."
         },
         "impact": {
-          "zh-CN": "恒定负荷选 constant；只有 1 天/1 周/1 年典型曲线想用于多年运营选 data_repeat；拥有多年逐点完整数据（含数据生成器产出的全期序列）选 data_full。",
-          "en-US": "Pick constant for flat baselines, data_repeat to tile a 1-day/1-week/365-day typical profile across all operating years, or data_full for full-horizon records (including generated full-horizon series)."
+          "zh-CN": "恒定负荷选 constant；拥有逐点完整数据（含数据生成器产出的全运营期序列）选 data_full。",
+          "en-US": "Pick constant for flat baselines, or data_full for full-horizon records (including generated full-horizon series)."
         },
         "options": {
           "constant": {
@@ -429,17 +429,6 @@
             "impact": {
               "zh-CN": "适合恒定工艺基荷或初步敏试算。",
               "en-US": "Best for constant industrial baseloads or quick sanity checks."
-            }
-          },
-          "data_repeat": {
-            "label": { "zh-CN": "周期重复（data_repeat）", "en-US": "Periodic Repeat (data_repeat)" },
-            "description": {
-              "zh-CN": "绑定完整连续的 1 天、1 周或 1 年（365 天）标准 step CSV，从 step=0 起循环展开至全运营期总点数。",
-              "en-US": "Binds a complete 1-day, 1-week, or 365-day step CSV and tiles it cyclically from step=0 across the full operating horizon."
-            },
-            "impact": {
-              "zh-CN": "最常用模式：通常用 1 年 8760 小时典型年负荷与气象文件，自动推演 15～25 年运营期。",
-              "en-US": "Most common mode: upload one 8760-hour typical year of load or weather data to drive a 15–25 year study."
             }
           },
           "data_full": {
@@ -491,8 +480,8 @@
           "time_series": {
             "label": { "zh-CN": "分时序列直绑（time_series）", "en-US": "Direct Time Series (time_series)" },
             "description": {
-              "zh-CN": "直接在端口绑定标准价格 CSV（支持 data_repeat 周期重复或 data_full 全运营期原样覆盖），允许负现货电价。",
-              "en-US": "Binds a standard price CSV directly to the port (supporting data_repeat cyclic tiling or data_full exact horizon coverage), permitting negative spot prices."
+              "zh-CN": "直接在端口绑定标准全运营期价格 CSV（data_full 精确覆盖项目基线全运营期），允许负现货电价。",
+              "en-US": "Binds a standard full-horizon price CSV directly to the port (data_full exact horizon coverage), permitting negative spot prices."
             },
             "impact": {
               "zh-CN": "适用于 8760 小时现货电价、典型周/日分时电价或逐年演进电价预测。",

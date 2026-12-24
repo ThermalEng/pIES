@@ -52,7 +52,7 @@
       "properties": {
         "schema": { "enum": ["ies.device-data", "ies.price-series"] },
         "resolution": { "enum": ["15min", "30min", "1h"] },
-        "source_mode": { "enum": ["data_repeat", "data_full", "data_raw"] },
+        "source_mode": { "enum": ["data_full", "data_raw"] },
         "columns": {
           "type": "array",
           "minItems": 1,
@@ -94,7 +94,7 @@
           "column": { "type": "string", "minLength": 1 },
           "schema": { "enum": ["ies.device-data", "ies.price-series"] },
           "resolution": { "enum": ["15min", "30min", "1h"] },
-          "source_mode": { "enum": ["data_raw", "data_repeat", "data_full", "price_series"] },
+          "source_mode": { "enum": ["data_raw", "data_full", "price_series"] },
           "unit": { "type": "string", "minLength": 1 },
           "row_count": { "type": "integer", "minimum": 1 },
           "source_stage": { "enum": ["persisted", "current_batch"] },

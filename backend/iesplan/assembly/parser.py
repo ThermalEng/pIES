@@ -71,16 +71,14 @@ _DEVICE_KEYS: tuple[str, ...] = (
 #: 存量/新增身份(不得推断，缺失阻断)
 _ASSET_ORIGINS: tuple[str, ...] = ("existing", "new")
 #: 预定义来源模式判别联合
-_PREDEFINED_MODES: tuple[str, ...] = ("constant", "data_repeat", "data_full")
+_PREDEFINED_MODES: tuple[str, ...] = ("constant", "data_full")
 #: 各模式允许的必填/可选精确键集合
 _PREDEFINED_REQUIRED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
-    "data_repeat": frozenset({"mode", "path"}),
     "data_full": frozenset({"mode", "path"}),
 }
 _PREDEFINED_ALLOWED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
-    "data_repeat": frozenset({"mode", "path", "column"}),
     "data_full": frozenset({"mode", "path", "column"}),
 }
 
@@ -91,7 +89,7 @@ _OUTPUTS_KEYS: tuple[str, ...] = ("series", "metrics", "system_series")
 _AGGREGATIONS: tuple[str, ...] = ("integrate_positive", "sum_positive")
 _TARIFF_DIRECTIONS: tuple[str, ...] = ("purchase", "sale")
 _PRICING_KINDS: tuple[str, ...] = ("constant", "time_series", "monthly_tiered")
-_PRICE_SERIES_MODES: tuple[str, ...] = ("data_repeat", "data_full")
+_PRICE_SERIES_MODES: tuple[str, ...] = ("data_full",)
 _MAINTENANCE_KINDS: tuple[str, ...] = ("annual_constant", "annual_series", "interface_flow")
 #: planning 章节键(objective 必需；variables/constraints 缺席视为空)
 _PLANNING_KEYS: tuple[str, ...] = ("objective", "variables", "constraints", "construction_units")

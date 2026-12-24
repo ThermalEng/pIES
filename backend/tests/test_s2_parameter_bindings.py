@@ -67,7 +67,7 @@ DEVICES = {
     )
 }
 DS = ProjectDatasetInfo(
-    7, "ies.device-data", "data_repeat", "1h", {"carbon": "kgCO2/kWh"}, version_id=9, object_id="11"
+    7, "ies.device-data", "data_full", "1h", {"carbon": "kgCO2/kWh"}, version_id=9, object_id="11"
 )
 CONSTANT = {"kind": "constant", "value": 0.5, "unit": "kgCO2/kWh"}
 FACTOR = {
@@ -351,9 +351,9 @@ def test_invalid_port_or_factor(port, factor, reason):
 @pytest.mark.parametrize(
     ("port_unit", "aggregation", "factor_unit", "product", "mode"),
     [
-        ("kg/h", "integrate_step", "GJ/kg", "GJ", "data_repeat"),
+        ("kg/h", "integrate_step", "GJ/kg", "GJ", "data_full"),
         ("m³/h", "integrate_step", "CNY/m³", "CNY", "data_full"),
-        ("kWh", "sum_step", "%", "MWh", "data_repeat"),
+        ("kWh", "sum_step", "%", "MWh", "data_full"),
         ("kW", "integrate_step", "CNY/kWh", "CNY", "price_series"),
     ],
 )

@@ -230,7 +230,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
                 "电负荷1",
                 "ies.device.electric_load",
                 asset_origin="existing",
-                params={"electricity_demand": {"mode": "data_repeat", "dataset_version_id": dvid}},
+                params={"electricity_demand": {"mode": "data_full", "dataset_version_id": dvid}},
                 economics={},
                 position={"x": 200, "y": 200},
             ),

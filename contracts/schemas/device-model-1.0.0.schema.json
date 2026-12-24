@@ -427,7 +427,7 @@
     },
     "predefined_interfaces": {
       "type": "object",
-      "description": "可选默认预定义接口来源（仅允许 constant 与 data_repeat；path 仅允许包内相对路径，禁止 ref、data_full 与 data_raw）。",
+      "description": "可选默认预定义接口来源（仅允许 constant 与 data_full；path 仅允许包内相对路径，禁止 ref 与 data_raw）。",
       "additionalProperties": {
         "oneOf": [
           {
@@ -444,7 +444,7 @@
             "additionalProperties": false,
             "required": ["mode", "path"],
             "properties": {
-              "mode": { "const": "data_repeat" },
+              "mode": { "const": "data_full" },
               "path": { "$ref": "#/$defs/package_csv_path" },
               "column": { "type": "string", "minLength": 1 }
             }
@@ -525,7 +525,7 @@
           "required": ["kind", "mode", "path"],
           "properties": {
             "kind": { "const": "time_series" },
-            "mode": { "const": "data_repeat" },
+            "mode": { "const": "data_full" },
             "path": { "$ref": "#/$defs/package_csv_path" },
             "series_meta": { "$ref": "#/$defs/seriesMeta" }
           }

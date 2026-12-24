@@ -134,14 +134,14 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 35
+    assert res["artifacts_checked"] == 45
     assert res["active_artifacts"] == 29
-    assert res["delisted_artifacts"] == 6
+    assert res["delisted_artifacts"] == 16
     assert res["docker_tests_run"] == 0
 
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 3", "revision: 1"
+        "revision: 4", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
@@ -166,9 +166,8 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
-    shutil.copytree(seed_dev_dir / "data", acme_dir / "data")
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 36
+    assert check_market_pr(active_market)["artifacts_checked"] == 46
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -194,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 36
+    assert check_market_pr(active_market)["artifacts_checked"] == 46
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -223,7 +222,6 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         seed_yaml_text.replace("ies.device.solar_pv_sample", f"user.{ns}.device.pv"),
         encoding="utf-8",
     )
-    shutil.copytree(seed_dev_dir / "data", u_dir / "data")
     (u_dir / "README.md").write_text("# User PV\n", encoding="utf-8")
     with pytest.raises(MarketError, match="forbidden in public market"):
         check_market_pr(user_market)
@@ -236,7 +234,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
     )
     for rel_remove in missing_targets:
         broken = _copy_market(tmp_path / f"broken_{Path(rel_remove).name}")
-        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0" / rel_remove
+        target = broken / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0" / rel_remove
         if target.is_dir():
             shutil.rmtree(target)
         else:
@@ -248,7 +246,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
 def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> None:
     mkt = _copy_market(tmp_path / "no_exec_market")
     sentinel = tmp_path / "executed.flag"
-    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0/plugin/evaluate.py"
+    eval_py = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0/plugin/evaluate.py"
     eval_py.write_text(
         (
             "from pathlib import Path\n"
@@ -267,15 +265,21 @@ def test_static_check_never_executes_untrusted_plugin_code(tmp_path: Path) -> No
 
 def test_device_validator_ast_equations_and_forbidden_fields() -> None:
     seed_dev = (
-        MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r3/ies.device.solar_pv_sample.device.yaml"
+        MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r4/ies.device.solar_pv_sample.device.yaml"
     )
     parsed = validate_device_model_file(seed_dev, allow_user_namespace=False)
     assert parsed["device"]["id"] == "ies.device.solar_pv_sample"
     parsed_no_predef = {**parsed, "predefined_interfaces": {}}
 
     # Standalone device.yaml mapping without bundled_files must reject path binding
+    with_path_binding = {
+        **parsed,
+        "predefined_interfaces": {
+            "solar_irradiance": {"mode": "data_full", "path": "data/solar.data.csv"}
+        },
+    }
     with pytest.raises(MarketValidationError, match="package as .device.zip"):
-        validate_device_model_mapping(parsed)
+        validate_device_model_mapping(with_path_binding)
 
     # Valid storage equations with ^ exponentiation, [t], [t-1], step_duration, and composite initial dims
     storage_doc = {
@@ -430,7 +434,7 @@ def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     for other in (mkt / "artifacts/ies").iterdir():
         if other.name != "ies.evaluator.sample_carbon":
             shutil.rmtree(other)
-    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0/plugin"
+    plugin_dir = mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0/plugin"
     (plugin_dir / "requirements.txt").write_text("jsonschema>=4.0\n", encoding="utf-8")
     plugin_yaml = plugin_dir / "plugin.yaml"
     manifest = load_strict_yaml(plugin_yaml, label=plugin_yaml.name)
@@ -546,12 +550,12 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     # Delisted artifact must be excluded and stale children in out_dir cleaned safely
     delisted_market = _copy_market(tmp_path / "delisted_market")
-    dev_meta = delisted_market / "artifacts/ies/ies.device.solar_pv_sample/r3/meta.yaml"
+    dev_meta = delisted_market / "artifacts/ies/ies.device.solar_pv_sample/r4/meta.yaml"
     dev_meta.write_text(
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 7
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 17
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -562,7 +566,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert sorted({a["id"] for a in delisted_idx["artifacts"]}) == sorted(
         expected_official_ids - {"ies.device.solar_pv_sample"}
     )
-    assert not (dist_delisted / "artifacts/ies.device.solar_pv_sample-r3.device.zip").exists()
+    assert not (dist_delisted / "artifacts/ies.device.solar_pv_sample-r4.device.zip").exists()
 
 
 def test_zero_iesplan_backend_imports() -> None:
@@ -588,7 +592,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 35
+    assert json.loads(chk.stdout)["artifacts_checked"] == 45
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -624,7 +628,7 @@ def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
-    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0/plugin"
+    plugin_dir = slow_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0/plugin"
     (plugin_dir / "evaluate.py").write_text(
         "import time\ntime.sleep(10)\n",
         encoding="utf-8",
@@ -917,7 +921,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
     )
 
     # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
-    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.1.0/plugin/plugin.yaml"
+    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.2.0/plugin/plugin.yaml"
     eval_in = tmp_path / "eval_unbound_in"
     eval_in.mkdir()
     (eval_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -984,7 +988,8 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         pkg = suite1 / item["file"]
         assert pkg.read_bytes() == (suite2 / item["file"]).read_bytes()
         if item["kind"] == "device_model":
-            assert item["revision"] == 3
+            expected_rev = 4 if item["id"] in {"ies.device.grid_connection", "ies.device.pv"} else 3
+            assert item["revision"] == expected_rev
             assert pkg.name.endswith(".device.zip")
             with zipfile.ZipFile(pkg) as zf:
                 model = load_safe_yaml(
@@ -999,7 +1004,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 35
+    assert summary["exported_count"] == 45
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1029,8 +1034,8 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.1.0"
-    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.1.0"
+    src_eval = bad_mkt / "artifacts/ies/ies.evaluator.sample_carbon/1.2.0"
+    acme_art = bad_mkt / "artifacts/acme/acme.evaluator.evil/1.2.0"
     shutil.copytree(src_eval, acme_art)
     (acme_art / "meta.yaml").write_text(
         (acme_art / "meta.yaml")
@@ -1116,9 +1121,9 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
     """PR check with --base-ref blocks new/edited artifacts by suspended publishers,
     while allowing admin PRs that only edit publishers.yaml or set delisted: true."""
     repo = _copy_market(tmp_path / "git_market")
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 3", "revision: 1"
+        "revision: 4", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
@@ -1137,7 +1142,6 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
-    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump r1\n", encoding="utf-8")
 
     diff_state: dict[str, bytes] = {"stdout": b""}
@@ -1171,7 +1175,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 7
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 17
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1188,12 +1192,10 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         (acme_r1 / "acme.device.pump.device.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    shutil.copytree(acme_r1 / "data", acme_r2 / "data")
     (acme_r2 / "README.md").write_text("# ACME Pump r2\n", encoding="utf-8")
     diff_state["stdout"] = (
         b"A\x00artifacts/acme/acme.device.pump/r2/meta.yaml\x00"
         b"A\x00artifacts/acme/acme.device.pump/r2/acme.device.pump.device.yaml\x00"
-        b"A\x00artifacts/acme/acme.device.pump/r2/data/typical_solar_1h.data.csv\x00"
     )
     with pytest.raises(MarketValidationError, match="explicit status='active'"):
         check_market_pr(repo, base_ref="main")
@@ -1203,9 +1205,9 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
 def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
     """Real git CLI end-to-end verification of `--base-ref` diff & `git show` behavior."""
     repo = _copy_market(tmp_path / "real_git_market")
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 3", "revision: 1"
+        "revision: 4", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(encoding="utf-8")
 
@@ -1226,7 +1228,6 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
-    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump r1\n", encoding="utf-8")
 
     def git(*args: str) -> None:
@@ -1258,7 +1259,7 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     git("commit", "-am", "delist acme r1")
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 7
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 17
 
     git("checkout", "-b", "acme-new-r2", "main")
     acme_r2 = repo / "artifacts" / "acme" / "acme.device.pump" / "r2"
@@ -1274,7 +1275,6 @@ def test_incremental_base_ref_real_git_repo(tmp_path: Path) -> None:
         (acme_r1 / "acme.device.pump.device.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    shutil.copytree(acme_r1 / "data", acme_r2 / "data")
     (acme_r2 / "README.md").write_text("# ACME Pump r2\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "submit acme r2 while suspended")
@@ -1287,9 +1287,9 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     """Real git verification of published-version immutability, registry diff guards,
     and pre-merge maintainer ownership re-checks against main."""
     repo = _copy_market(tmp_path / "immutability_git_market")
-    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r3"
+    seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 3", "revision: 1"
+        "revision: 4", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(
         encoding="utf-8"
@@ -1322,7 +1322,6 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     r1_yaml = seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump")
     (acme_r1 / "meta.yaml").write_text(r1_meta, encoding="utf-8")
     (acme_r1 / "acme.device.pump.device.yaml").write_text(r1_yaml, encoding="utf-8")
-    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump r1\n", encoding="utf-8")
 
     def git(*args: str) -> None:
@@ -1356,7 +1355,6 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     acme_r2.mkdir(parents=True)
     (acme_r2 / "meta.yaml").write_text(r1_meta.replace("revision: 1", "revision: 2"), encoding="utf-8")
     (acme_r2 / "acme.device.pump.device.yaml").write_text(r1_yaml, encoding="utf-8")
-    shutil.copytree(seed_dev_dir / "data", acme_r2 / "data")
     (acme_r2 / "README.md").write_text("# ACME Pump r2\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "submit acme r2")
@@ -1436,7 +1434,6 @@ def test_pr_immutability_and_submission_ownership_real_git_repo(tmp_path: Path) 
     (beta_r1 / "beta.device.pump.device.yaml").write_text(
         r1_yaml.replace("acme.device.pump", "beta.device.pump"), encoding="utf-8"
     )
-    shutil.copytree(seed_dev_dir / "data", beta_r1 / "data")
     (beta_r1 / "README.md").write_text("# Beta Pump r1\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "register beta and submit r1")
@@ -1507,7 +1504,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     with pytest.raises(MarketError, match="forbidden active/scriptable SVG"):
         check_market_pr(bad_market)
 
-    bad_plugin_dir = bad_market / "artifacts/ies/ies.data_generator.naive/1.0.0/plugin"
+    bad_plugin_dir = bad_market / "artifacts/ies/ies.data_generator.naive/2.0.0/plugin"
     (bad_plugin_dir / "assets/overview.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', encoding="utf-8"
     )
@@ -1548,7 +1545,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 def test_generator_output_contract_rejects_bad_rows(tmp_path, slug, schema, bad_row, reason):
     from pies_market._contracts import validate_stage_outputs
 
-    plugin = MARKET_ROOT / "artifacts/ies" / f"ies.data_generator.{slug}" / "1.0.0/plugin"
+    plugin = MARKET_ROOT / "artifacts/ies" / f"ies.data_generator.{slug}" / "2.0.0/plugin"
     lines = (plugin / "tests/minimal/expected/output.csv").read_text(encoding="utf-8").splitlines()
     first = next(i for i, row in enumerate(lines) if row.startswith("0,"))
     lines[first] = bad_row
@@ -1601,7 +1598,7 @@ def test_regional_economics_validation_csv_isolation_and_market_summary() -> Non
                         "tax_category": "power_trade",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/cn_tou.price.csv",
                         },
                     }
@@ -1615,7 +1612,7 @@ def test_regional_economics_validation_csv_isolation_and_market_summary() -> Non
                         "tax_category": "energy_purchase_tax",
                         "pricing": {
                             "kind": "time_series",
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "path": "data/us_tou.price.csv",
                         },
                     }
@@ -1676,7 +1673,7 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
     #    and passes check_market_pr cleanly.
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["delisted_artifacts"] == 6
+    assert res["delisted_artifacts"] == 16
 
     # 2. Active plugin with retired `advanced.streaming_bundle` is strictly rejected
     bad_adv = _copy_market(tmp_path / "active_adv")
@@ -1712,3 +1709,44 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
     )
     with pytest.raises(MarketError, match="sdk"):
         check_market_pr(bad_sdk, docker_selftest=False)
+
+
+def test_migration_entrypoint_rejects_illegal_paths_and_flags(tmp_path: Path) -> None:
+    """Market validator rejects missing, absolute, traversal, inline-flag, and invalid migration specs."""
+    from pies_market._contracts import validate_plugin_package
+
+    src = MARKET_ROOT / "artifacts/ies/ies.data_generator.naive/2.0.0/plugin"
+    valid_dir = tmp_path / "valid_mig"
+    shutil.copytree(src, valid_dir)
+    valid_res = validate_plugin_package(valid_dir, require_market_fields=True)
+    assert valid_res["plugin_id"] == "ies.data_generator.naive"
+
+    bad_entrypoints: list[list[str]] = [
+        ["python3", "missing_migrate.py"],
+        ["python3", "/etc/passwd"],
+        ["/usr/bin/python3", "migrate.py"],
+        ["python3", "../migrate.py"],
+        ["python3", "./../migrate.py"],
+        ["python3", "sub\\migrate.py"],
+        ["python3", "-c", "print(1)"],
+        ["python3", "-m", "migrate"],
+        ["python3"],
+    ]
+    base_yaml = (src / "plugin.yaml").read_text(encoding="utf-8")
+    for idx, bad_cmd in enumerate(bad_entrypoints):
+        case_dir = tmp_path / f"bad_mig_{idx}"
+        shutil.copytree(src, case_dir)
+        manifest = load_safe_yaml(base_yaml)
+        manifest["migration"]["entrypoint"] = bad_cmd
+        (case_dir / "plugin.yaml").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        with pytest.raises(MarketError):
+            validate_plugin_package(case_dir, require_market_fields=True)
+
+    # Invalid migration.from_versions syntax is also rejected
+    bad_ver_dir = tmp_path / "bad_mig_ver"
+    shutil.copytree(src, bad_ver_dir)
+    manifest = load_safe_yaml(base_yaml)
+    manifest["migration"]["from_versions"] = "not-a-semver"
+    (bad_ver_dir / "plugin.yaml").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(MarketError):
+        validate_plugin_package(bad_ver_dir, require_market_fields=True)
