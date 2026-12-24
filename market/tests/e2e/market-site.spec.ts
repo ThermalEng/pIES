@@ -97,7 +97,7 @@ test.describe('pIES-Market static site', () => {
     const solarReleases = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]')
     const carbonReleases = page.locator('.market-card[data-artifact-id="ies.evaluator.sample_carbon"]')
     const solarCard = solarReleases.filter({ has: page.getByText('r4', { exact: true }) })
-    const carbonCard = carbonReleases.filter({ has: page.getByText('v1.2.0', { exact: true }) })
+    const carbonCard = carbonReleases.filter({ has: page.getByText('v1.3.0', { exact: true }) })
     await expect(solarCard).toBeVisible()
     await expect(carbonCard).toBeVisible()
     const summary = carbonCard.getByTestId('card-indicators-summary')
@@ -176,7 +176,7 @@ test.describe('pIES-Market static site', () => {
     const indexRes = await page.request.get(`${baseUrl}/index.json`)
     expect(indexRes.ok()).toBe(true)
     const indexJson = await indexRes.json()
-    const carbonEntry = indexJson.artifacts.find((a) => a.id === 'ies.evaluator.sample_carbon' && a.version === '1.2.0')
+    const carbonEntry = indexJson.artifacts.find((a) => a.id === 'ies.evaluator.sample_carbon' && a.version === '1.3.0')
     expect(carbonEntry).toBeTruthy()
 
     await carbonCard.locator('[data-action="details"]').click()

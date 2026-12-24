@@ -5,7 +5,7 @@ Validates:
 - `device-model-1.0.0.schema.json` (including `device.category`/`tier`/`tags`, retired `inputs`)
 - properties, interfaces, equations, `predefined_interfaces`, `economics` (`existing`/`new`,
   single currency, dimensional consistency), and bundled `data/*.csv` (`ies.device-data@1.0.0`
-  and `ies.price-series@1.0.0` without `# device_id:`)
+  without `# device_id:`)
 - `.device.zip` archive layout, safety bounds, SVG/media checks, and `meta.yaml` consistency
 - `device_summary` projection matching `market-index-1.0.0.schema.json`
 """
@@ -24,13 +24,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 from contracts.public_format import (
     PUBLIC_UNIT_DIMS,
     PublicFormatError,
     parse_public_unit_tokens,
 )
-from jsonschema import Draft202012Validator
-
 from pies_market._common import MarketValidationError
 from pies_market._contracts import (
     BUNDLED_CSV_SCHEMAS,
@@ -202,10 +202,6 @@ def _is_device_data_csv(raw_bytes: bytes) -> bool:
     return _read_csv_schema_marker(raw_bytes) == "ies.device-data"
 
 
-def _is_price_series_csv(raw_bytes: bytes) -> bool:
-    return _read_csv_schema_marker(raw_bytes) == "ies.price-series"
-
-
 def _read_csv_schema_marker(raw_bytes: bytes) -> str | None:
     try:
         text = raw_bytes.decode("utf-8-sig")
@@ -226,72 +222,14 @@ def _read_csv_schema_marker(raw_bytes: bytes) -> str | None:
     return None
 
 
-def _parse_price_series_csv(raw_bytes: bytes, *, label: str) -> tuple[str, str, tuple[Decimal, ...]]:
-    try:
-        text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise MarketValidationError(f"{label}: invalid UTF-8 ({exc})") from exc
-
-    meta: dict[str, str] = {}
-    header: list[str] | None = None
-    rows: list[list[str]] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            if header is not None:
-                raise MarketValidationError(f"{label}: comment lines are forbidden after CSV header")
-            body = stripped[1:].strip()
-            if ":" not in body:
-                continue
-            key, _, val = body.partition(":")
-            key = key.strip()
-            if key == "device_id":
-                raise MarketValidationError(f"{label}: retired '# device_id:' metadata is forbidden")
-            if key in meta:
-                raise MarketValidationError(f"{label}: duplicate metadata key {key!r}")
-            meta[key] = val.strip()
-            continue
-        cells = [c.strip() for c in stripped.split(",")]
-        if header is None:
-            header = cells
-        else:
-            rows.append(cells)
-
-    required = ("schema", "schema_version", "resolution", "unit")
-    missing = [k for k in required if k not in meta]
-    if missing:
-        raise MarketValidationError(f"{label}: missing required price metadata {missing!r}")
-    unknown = sorted(set(meta) - set(required))
-    if unknown:
-        raise MarketValidationError(f"{label}: unknown price metadata keys {unknown!r}")
-    expected_price_ver = BUNDLED_CSV_SCHEMAS["ies.price-series"]
-    if meta["schema"] != "ies.price-series" or meta["schema_version"] != expected_price_ver:
-        raise MarketValidationError(f"{label}: expected ies.price-series@1.0.0")
-    resolution = meta["resolution"]
-    if resolution not in _DAY_POINTS:
-        raise MarketValidationError(f"{label}: invalid resolution {resolution!r}")
-    unit = meta["unit"]
-    if not is_known_unit(unit) or extract_currency(unit) is None:
-        raise MarketValidationError(f"{label}: invalid price unit {unit!r}")
-    if header != ["step", "price"]:
-        raise MarketValidationError(f"{label}: expected header ['step', 'price'], got {header!r}")
-    if not rows:
-        raise MarketValidationError(f"{label}: price CSV has no data rows")
-
-    values: list[Decimal] = []
-    for idx, cells in enumerate(rows):
-        if len(cells) != 2 or not _STEP_INT_RE.fullmatch(cells[0]) or int(cells[0]) != idx:
-            raise MarketValidationError(f"{label}: invalid step at row {idx}")
-        try:
-            dec = Decimal(cells[1])
-        except InvalidOperation as exc:
-            raise MarketValidationError(f"{label}: invalid decimal price at row {idx}: {cells[1]!r}") from exc
-        if not dec.is_finite():
-            raise MarketValidationError(f"{label}: non-finite price at row {idx}")
-        values.append(dec)
-    return resolution, unit, tuple(values)
+def _resolve_price_column(data_cols: tuple[str, ...], explicit_col: str | None) -> str | None:
+    if explicit_col:
+        return explicit_col if explicit_col in data_cols else None
+    if len(data_cols) == 1:
+        return data_cols[0]
+    if "price" in data_cols:
+        return "price"
+    return None
 
 
 def _parse_device_data_csv(
@@ -756,11 +694,9 @@ def _validate_predefined_and_bundled(
             raise MarketValidationError(f"Invalid bundled data path: {rel_path!r}")
         if _is_device_data_csv(raw_bytes):
             _parse_device_data_csv(raw_bytes, label=rel_path)
-        elif _is_price_series_csv(raw_bytes):
-            _parse_price_series_csv(raw_bytes, label=rel_path)
         else:
             raise MarketValidationError(
-                f"{rel_path}: unrecognized CSV schema (expected ies.device-data or ies.price-series)"
+                f"{rel_path}: unrecognized CSV schema (expected ies.device-data)"
             )
 
 
@@ -794,6 +730,7 @@ def _validate_economics(
         label: str,
         port_unit: str,
         aggregation: str,
+        column: str | None = None,
     ) -> str:
         nonlocal currency
         if bundled_files is None:
@@ -803,7 +740,19 @@ def _validate_economics(
         raw_bytes = bundled_files.get(path_val)
         if raw_bytes is None:
             raise MarketValidationError(f"{label}.path={path_val!r} missing from device package data/")
-        _res, unit, _vals = _parse_price_series_csv(raw_bytes, label=path_val)
+        if not _is_device_data_csv(raw_bytes):
+            raise MarketValidationError(f"{label}.path={path_val!r} must be ies.device-data CSV")
+        meta, units, data_cols, _rows = _parse_device_data_csv(raw_bytes, label=path_val)
+        if meta.get("source_mode") != "data_full":
+            raise MarketValidationError(
+                f"{label}.path={path_val!r}: price CSV must use source_mode='data_full'"
+            )
+        col = _resolve_price_column(data_cols, column)
+        if col is None:
+            raise MarketValidationError(
+                f"{label}: unable to resolve price column {column!r} from {list(data_cols)!r}"
+            )
+        unit = units.get(col, "")
         return _check_currency_and_dims(
             unit,
             currency=currency,
@@ -842,6 +791,7 @@ def _validate_economics(
                     label=f"{tlabel}.pricing",
                     port_unit=str(spec["unit"]),
                     aggregation=agg,
+                    column=pricing.get("column") if isinstance(pricing.get("column"), str) else None,
                 )
             elif pkind == "monthly_tiered":
                 tiers = pricing.get("tiers") or []
@@ -1266,13 +1216,32 @@ def _detect_currency(econ: Mapping[str, Any], bundled_files: Mapping[str, bytes]
                     if cur:
                         return cur
     if bundled_files:
-        for rel_path in _econ_referenced_price_paths(econ):
-            raw_bytes = bundled_files.get(rel_path)
-            if raw_bytes is not None and _is_price_series_csv(raw_bytes):
-                _, unit, _ = _parse_price_series_csv(raw_bytes, label=rel_path)
-                cur = extract_currency(unit)
-                if cur:
-                    return cur
+        tariffs = econ.get("energy_tariffs") or {}
+        if isinstance(tariffs, Mapping):
+            for entry in tariffs.values():
+                if not isinstance(entry, Mapping):
+                    continue
+                pricing = entry.get("pricing")
+                if not isinstance(pricing, Mapping) or pricing.get("kind") != "time_series":
+                    continue
+                rel_path = pricing.get("path")
+                if not isinstance(rel_path, str):
+                    continue
+                raw_bytes = bundled_files.get(rel_path.strip())
+                if raw_bytes is not None and _is_device_data_csv(raw_bytes):
+                    _meta, units, data_cols, _rows = _parse_device_data_csv(
+                        raw_bytes, label=rel_path
+                    )
+                    explicit_col = (
+                        pricing.get("column")
+                        if isinstance(pricing.get("column"), str)
+                        else None
+                    )
+                    col = _resolve_price_column(data_cols, explicit_col)
+                    if col and col in units:
+                        cur = extract_currency(units[col])
+                        if cur:
+                            return cur
     return None
 
 
@@ -1281,18 +1250,7 @@ def _summarize_seed_datasets(bundled_files: Mapping[str, bytes] | None) -> list[
     for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
         if not rel_path.endswith(".csv"):
             continue
-        if _is_price_series_csv(raw_bytes):
-            res, unit, values = _parse_price_series_csv(raw_bytes, label=rel_path)
-            summaries.append(
-                {
-                    "path": rel_path,
-                    "kind": "price_series",
-                    "resolution": res,
-                    "point_count": len(values),
-                    "unit": unit,
-                }
-            )
-        elif _is_device_data_csv(raw_bytes):
+        if _is_device_data_csv(raw_bytes):
             meta, units, data_cols, rows = _parse_device_data_csv(raw_bytes, label=rel_path)
             summaries.append(
                 {

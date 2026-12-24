@@ -193,22 +193,9 @@ def _resolve_project_inputs(
 def _referenced_snapshot_dataset_ids(
     db: Session, project_id: int, content: dict,
 ) -> list[int]:
-    """从项目内容模型设备提取实际引用的全部数据集版本 ID(设备预定义数据 + 价格序列，去重保序)。"""
-    ids = list(project_domain.referenced_dataset_version_ids(content))
-    seen = set(ids)
-    price_oids = set(project_domain.referenced_price_oids(content))
-    if price_oids:
-        matched_oids: set[str] = set()
-        for ds_id in dataset_domain.list_dataset_ids(db, project_id):
-            for ver in reversed(dataset_domain.list_versions(db, ds_id)):
-                qr = ver.quality_report
-                oid = qr.get("price_object_id") if isinstance(qr, Mapping) else None
-                if isinstance(oid, str) and oid in price_oids and oid not in matched_oids:
-                    matched_oids.add(oid)
-                    if ver.id not in seen:
-                        seen.add(ver.id)
-                        ids.append(ver.id)
-    return ids
+    """从项目内容模型设备提取实际引用的全部数据集版本 ID(设备预定义数据 + 时变价格序列，去重保序)。"""
+    _ = (db, project_id)
+    return list(project_domain.referenced_dataset_version_ids(content))
 
 
 def _derive_random_seed(version_id: int) -> int:
@@ -624,22 +611,6 @@ def _assemble_snapshot(
                     raise InvalidRequestError(
                         f"计算配置参数 {binding.param_path} 引用的全周期数据集 #{binding.dataset_id} "
                         f"点数 ({rc}) 不等于运营期总点数 ({expected_horizon})",
-                        code="TASK-REQ-017",
-                        params={
-                            "project_id": project_id,
-                            "param_path": binding.param_path,
-                            "dataset_id": binding.dataset_id,
-                            "mode": binding.source_mode,
-                            "series_point_count": rc,
-                            "expected_point_count": expected_horizon,
-                        },
-                        location=binding_loc,
-                    )
-            elif binding.source_mode == "price_series":
-                if rc != expected_horizon:
-                    raise InvalidRequestError(
-                        f"计算配置参数 {binding.param_path} 引用的价格序列数据集 #{binding.dataset_id} "
-                        f"点数 ({rc}) 与运营期总点数 ({expected_horizon}) 不一致",
                         code="TASK-REQ-017",
                         params={
                             "project_id": project_id,
@@ -1202,10 +1173,10 @@ def _check_system_capabilities(artifact: Any, generator_ref: object, capabilitie
         )
 
 
-def _used_price_oids(artifact: Any) -> list[str]:
+def _used_price_oids(artifact: Any) -> list[int | str]:
     """Distinct frozen object refs actually used by device energy_tariffs."""
     canonical = json.loads(artifact.canonical_text)
-    oids: list[str] = []
+    oids: list[int | str] = []
     for _inst, dev in sorted((canonical.get("devices") or {}).items()):
         if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
             continue
@@ -1220,9 +1191,16 @@ def _used_price_oids(artifact: Any) -> list[str]:
             pkind = pricing.get("kind")
             if pkind != "time_series":
                 continue
-            ref = pricing.get("ref")
-            if isinstance(ref, str) and ref and ref not in oids:
-                oids.append(ref)
+            content_block = pricing.get("content")
+            raw_oid = (
+                content_block.get("object_id")
+                if isinstance(content_block, Mapping)
+                else None
+            )
+            if isinstance(raw_oid, str) and raw_oid:
+                key: int | str = int(raw_oid) if raw_oid.isdigit() else raw_oid
+                if key not in oids:
+                    oids.append(key)
     return oids
 
 
@@ -1233,7 +1211,11 @@ def _check_submit_coverage(
     evaluation: Mapping[str, Any],
 ) -> None:
     """The unique horizon & source-metadata validation at submit (1.8.0)."""
-    from iesplan.finance import parse_price_series_file
+    from iesplan.core.unitparse import UnitParseError, parse_unit_string
+    from iesplan.devices.datacontract2 import (
+        canonicalize_device_data_v2,
+        resolve_device_data_column,
+    )
     from iesplan.storage.contracts import ObjectCorruptError
 
     canonical = json.loads(artifact.canonical_text)
@@ -1249,7 +1231,7 @@ def _check_submit_coverage(
     expected_horizon = horizon_point_count(
         resolution, baseline["start_year"], evaluation["operation_years"],
     )
-    source_meta_by_oid: dict[str, tuple[int, str, str]] = {}
+    source_meta_by_key: dict[tuple[str, str | None], tuple[int, str, str]] = {}
     for inst in sorted(devices):
         dev = devices[inst]
         if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
@@ -1278,7 +1260,17 @@ def _check_submit_coverage(
                     },
                 )
             expected_points: tuple[int, ...] = (expected_horizon,)
-            oid = pricing.get("ref")
+            content_block = pricing.get("content")
+            oid = (
+                content_block.get("object_id")
+                if isinstance(content_block, Mapping)
+                else None
+            )
+            col_opt = (
+                pricing.get("column")
+                if isinstance(pricing.get("column"), str) and pricing["column"].strip()
+                else None
+            )
             declared = pricing.get("series_meta")
             field = f"devices.{inst}.economics.energy_tariffs.{iface}.pricing"
             if not isinstance(oid, str) or not oid or not isinstance(declared, Mapping):
@@ -1288,9 +1280,11 @@ def _check_submit_coverage(
                     params={"instance": inst, "interface": iface},
                     location={"object_type": "device", "object_id": str(inst), "field": field},
                 )
-            if oid not in source_meta_by_oid:
+            cache_key = (oid, col_opt)
+            if cache_key not in source_meta_by_key:
+                obj_key: int | str = int(oid) if oid.isdigit() else oid
                 try:
-                    obj = object_info(db, oid)
+                    obj = object_info(db, obj_key)
                 except NotFoundError:
                     raise InvalidRequestError(
                         "价格来源对象不存在或不可读取",
@@ -1309,7 +1303,7 @@ def _check_submit_coverage(
                 ver = dataset_domain.get_version_by_object_id(db, obj["id"])
                 if ver is not None:
                     qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
-                    if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
+                    if qr.get("schema") != "ies.device-data" or qr.get("row_count") is None:
                         raise InvalidRequestError(
                             "价格来源对象内容不可解析",
                             code="TASK-REQ-017",
@@ -1324,14 +1318,32 @@ def _check_submit_coverage(
                                 "field": field,
                             },
                         )
-                    source_meta_by_oid[oid] = (
+                    cols = [
+                        c
+                        for c in (
+                            qr.get("column_order")
+                            or list((ver.units or {}).keys())
+                        )
+                        if c != "step"
+                    ]
+                    col_name, _ = resolve_device_data_column(cols, "price", col_opt)
+                    raw_unit = str(
+                        ((qr.get("units") or {}).get(col_name) if col_name else None)
+                        or ((ver.units or {}).get(col_name) if col_name else None)
+                        or ""
+                    )
+                    try:
+                        canon_unit, _ = parse_unit_string(raw_unit)
+                    except UnitParseError:
+                        canon_unit = raw_unit
+                    source_meta_by_key[cache_key] = (
                         int(qr["row_count"]),
                         str(qr.get("resolution") or ver.resolution or ""),
-                        str(qr.get("unit") or (ver.units or {}).get("price") or ""),
+                        canon_unit,
                     )
                 else:
                     try:
-                        raw = get_object(db, oid)
+                        raw = get_object(db, obj_key)
                     except (NotFoundError, ObjectCorruptError):
                         raise InvalidRequestError(
                             "价格来源对象不存在或不可读取",
@@ -1347,8 +1359,8 @@ def _check_submit_coverage(
                                 "field": field,
                             },
                         ) from None
-                    parsed, diagnostics = parse_price_series_file(raw)
-                    if parsed is None or any(d.blocking for d in diagnostics):
+                    res = canonicalize_device_data_v2(raw)
+                    if any(d.blocking for d in res.diagnostics):
                         raise InvalidRequestError(
                             "价格来源对象内容不可解析",
                             code="TASK-REQ-017",
@@ -1363,15 +1375,30 @@ def _check_submit_coverage(
                                 "field": field,
                             },
                         )
-                    source_meta_by_oid[oid] = (
-                        len(parsed.values),
-                        parsed.meta.resolution,
-                        parsed.meta.unit,
+                    cols = [c for c in res.column_order if c != "step"]
+                    col_name, _ = resolve_device_data_column(cols, "price", col_opt)
+                    raw_unit = str(res.meta.units.get(col_name) if col_name else "")
+                    try:
+                        canon_unit, _ = parse_unit_string(raw_unit)
+                    except UnitParseError:
+                        canon_unit = raw_unit
+                    source_meta_by_key[cache_key] = (
+                        len(res.steps),
+                        res.meta.resolution,
+                        canon_unit,
                     )
-            actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
+            actual_count, actual_resolution, actual_unit = source_meta_by_key[cache_key]
             decl_count = declared.get("point_count")
             decl_res = declared.get("resolution")
-            decl_unit = declared.get("unit")
+            raw_decl_unit = declared.get("unit")
+            try:
+                decl_unit = (
+                    parse_unit_string(raw_decl_unit)[0]
+                    if isinstance(raw_decl_unit, str)
+                    else raw_decl_unit
+                )
+            except UnitParseError:
+                decl_unit = raw_decl_unit
             count_bad = actual_count not in expected_points or decl_count != actual_count
             if (
                 count_bad

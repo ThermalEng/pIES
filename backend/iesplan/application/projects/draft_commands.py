@@ -164,10 +164,13 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
                 "field": "datasets[].latest_version.id",
                 "note": "Must belong to the same project.",
             },
-            "economics.energy_tariffs.<iface>.pricing.ref": {
-                "tool": "upload_dataset_version",
-                "field": "quality_report.price_object_id",
-                "note": "Opaque price_object_id for ies.price-series time_series.",
+            "economics.energy_tariffs.<iface>.pricing.dataset_version_id": {
+                "tool": "list_project_datasets",
+                "field": "datasets[].latest_version.id",
+                "note": (
+                    "Same project ies.device-data dataset_version_id for time_series pricing "
+                    "(optional column)."
+                ),
             },
             "economics.*.*.tax_category": {
                 "tool": "get_project_effective_finance",

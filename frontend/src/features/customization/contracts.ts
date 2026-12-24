@@ -83,7 +83,7 @@ export interface DeviceSummaryPropertyDto {
 
 export interface DeviceSummarySeedDatasetDto {
   path: string
-  kind?: 'price_series' | 'device_data'
+  kind?: 'device_data'
   resolution?: string | null
   point_count?: number | null
   unit?: string | null

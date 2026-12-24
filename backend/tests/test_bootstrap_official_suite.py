@@ -180,10 +180,12 @@ def _create_fake_suite_dir(
         + "".join(f"{step},100.0\n" for step in range(24))
     )
     sample_price_csv = (
-        "# schema: ies.price-series\n"
+        "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
+        "# dataset_id: dataset_1\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
-        "# unit: CNY/kWh\n"
+        "# unit.price: CNY/kWh\n"
         "step,price\n"
         + "".join(f"{step},0.5\n" for step in range(24))
     )
@@ -198,9 +200,12 @@ def _create_fake_suite_dir(
     ]
     price_series_contract = [
         "output_contract:",
-        "  schema: ies.price-series",
+        "  schema: ies.device-data",
         "  source_mode: data_full",
-        "  unit: CNY/kWh",
+        "  kind: fixed_columns",
+        "  columns:",
+        "    - name: price",
+        "      unit: CNY/kWh",
     ]
     specs: list[tuple[str, str, str, list[str], list[str], str, dict[str, Any] | str, list[str] | None]] = [
         (
@@ -216,9 +221,9 @@ def _create_fake_suite_dir(
         (
             "data_generator",
             "ies.data_generator.tou_tariff",
-            "1.0.0",
+            "3.0.0",
             ["ies.data-generator-input@1.0.0"],
-            ["ies.price-series@1.0.0"],
+            ["ies.device-data@1.0.0"],
             "output.csv",
             sample_price_csv,
             price_series_contract,
@@ -226,9 +231,9 @@ def _create_fake_suite_dir(
         (
             "data_generator",
             "ies.data_generator.monthly_tou",
-            "1.0.0",
+            "2.0.0",
             ["ies.data-generator-input@1.0.0"],
-            ["ies.price-series@1.0.0"],
+            ["ies.device-data@1.0.0"],
             "output.csv",
             sample_price_csv,
             price_series_contract,

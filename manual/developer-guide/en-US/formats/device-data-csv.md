@@ -64,9 +64,9 @@ Prior to materialization, sources for different devices do not need equal row co
 
 ## Upload Endpoint Recognition (`POST …/datasets/{id}/versions`)
 
-The dataset upload endpoint dispatches validation by `# schema:` between `ies.device-data` and `ies.price-series` (a missing or unknown schema returns `DATA-META-003`):
+The dataset upload endpoint accepts `# schema: ies.device-data` exclusively (unified for both physical device time series and energy price columns; a missing or unknown schema returns `DATA-META-003`):
 
-- When `# schema: ies.device-data`, validates `# resolution` against the upload request, valid `# source_mode`, contiguous `step` from `0`, non-empty finite cells, `1..K` data columns, and 1-to-1 `unit.<col>` declarations per this page (violations return `400` `DATA-VAL-001`); when `# schema: ies.price-series`, delegates strictly to the [Price Series CSV](price-series-csv.md) contract (using single `# unit` metadata and fixed `step,price` columns without applying `unit.<col>`, `source_mode`, or `column` rules).
+- Validates `# resolution` against the upload request, valid `# source_mode` (`data_full` or `data_raw`), contiguous `step` from `0`, non-empty finite cells, `1..K` data columns, and 1-to-1 `unit.<col>` declarations per this page (currency/rate units such as `CNY/kWh` or `USD/MWh` for energy price columns; violations return `400` `DATA-VAL-001`).
 - `data_full` uploads are checked directly against the project's immutable baseline `(start_year, operation_years, resolution)`; `data_raw` requires at least one contiguous valid data row (including 24-hour typical days or 366-day raw leap-year measurement files) and is expanded to `data_full` via a data generator before device binding.
 - For `prepared: true` files, upload checks the declared `point_count` against the actual data rows.
 - Dataset versions can store source and conversion details in `provenance.conversion_note`, while versions emitted by unified topological data generation record `{plugin_ref, parameters, upstream_versions}` in `provenance.generator_generation`. Cloning a project, importing seed series from a device prototype, and exchanging a project package all preserve provenance metadata.

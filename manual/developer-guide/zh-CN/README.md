@@ -17,7 +17,7 @@
 | 任务 | 对应参考文档 |
 |---|---|
 | 新增设备原型或维护分层设备库目录 | [设备模型 YAML 与设备原型包](formats/device-model-yaml.md)、[模型与算法](customization-center.md) |
-| 编写、校验通用设备/价格时序 CSV 或开发数据生成器插件 | [设备数据 CSV](formats/device-data-csv.md)、[价格序列 CSV](formats/price-series-csv.md)、[算法插件包](formats/algorithm-plugin-package.md) |
+| 编写、校验通用设备/价格时序 CSV 或开发数据生成器插件 | [设备数据 CSV](formats/device-data-csv.md)、[算法插件包](formats/algorithm-plugin-package.md) |
 | 自包含装配图、设备内聚经济配置、端口网络边界与系统方程 | [装配 YAML](formats/assembly-yaml.md)、[网络边界与系统方程](formats/network-relations.md) |
 | 地区通用财税规则、标准财税科目、命名金额与项目评价 | [财务 YAML](formats/finance-yaml.md)、[命名金额、支付与资产](formats/finance-relations.md) |
 | 评估范围、冻结基准与维护费归口说明 | [公共契约](contracts.md#评价范围与冻结基准)、[年度维护金额来源](contracts.md#年度维护金额来源) |

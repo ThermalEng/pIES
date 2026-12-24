@@ -31,7 +31,7 @@ const STEP_HEAD = [
   'step,electricity_demand',
   '0,48',
 ].join('\n')
-const PRICE_HEAD = [
+const LEGACY_PRICE_HEAD = [
   '# schema: ies.price-series',
   '# schema_version: 1.0.0',
   '# resolution: 1h',
@@ -43,7 +43,7 @@ const GENERIC_HEAD = 'timestamp,e_load\n2025-01-01 00:00,100\n'
 
 check('step 头判为 device-data', JSON.stringify(decideHeadMode(STEP_HEAD)) === JSON.stringify({ mode: 'device-data', resolution: '1h' }))
 check('通用头判为 generic', JSON.stringify(decideHeadMode(GENERIC_HEAD)) === JSON.stringify({ mode: 'generic', resolution: null }))
-check('价格头判为 price-series', JSON.stringify(decideHeadMode(PRICE_HEAD)) === JSON.stringify({ mode: 'price-series', resolution: '1h' }))
+check('已退役 ies.price-series 头判为 generic', JSON.stringify(decideHeadMode(LEGACY_PRICE_HEAD)) === JSON.stringify({ mode: 'generic', resolution: null }))
 check('价格无 resolution 不判 step', decideHeadMode('# schema: ies.price-series\nstep,price\n').mode === 'generic')
 check('有 schema 无 resolution 不判 step', decideHeadMode('# schema: ies.device-data\nstep,x\n').mode === 'generic')
 check('空头判为 generic', decideHeadMode('').mode === 'generic')

@@ -2167,22 +2167,25 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     from iesplan.application.tasks import submissions as submissions_mod
     from iesplan.storage import object_info
 
-    def _price_csv(count: int, value: str) -> bytes:
+    def _price_csv(count: int, value: str, *, dataset_id: str = "pkg_price") -> bytes:
         rows = "\n".join(f"{i},{value}" for i in range(count))
         return (
-            "# schema: ies.price-series\n"
+            "# schema: ies.device-data\n"
             "# schema_version: 1.0.0\n"
+            f"# dataset_id: {dataset_id}\n"
+            "# source_mode: data_full\n"
             "# resolution: 1h\n"
-            "# unit: CNY/kWh\n"
+            "# unit.price: CNY/kWh\n"
             "step,price\n"
             f"{rows}\n"
         ).encode()
 
-    def _repeat_pricing(oid: str) -> dict:
+    def _repeat_pricing(vid: int) -> dict:
         return {
             "kind": "time_series",
             "mode": "data_full",
-            "ref": oid,
+            "dataset_version_id": vid,
+            "column": "price",
             "series_meta": {
                 "resolution": "1h",
                 "point_count": 8760,
@@ -2220,25 +2223,23 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     )
     assert r_plan.status_code == 200, r_plan.text
 
-    # 上传两个价格数据集（均不写入 dataset_bindings），其中分月日曲线包含 v1/v2 两个版本
+    # 上传两个价格数据集，其中分月日曲线包含 v1/v2 两个版本
     ds_ts = create_dataset(db, pid, "全年分时电价", user_id=owner.id)
     ver_ts = upload_dataset_version(
-        db, ds_ts.id, "1h", _price_csv(8760, "0.65"), {}, user_id=owner.id
+        db, ds_ts.id, "1h", _price_csv(8760, "0.65", dataset_id="ts_price"), {}, user_id=owner.id
     )
-    old_ts_oid = ver_ts.quality_report["price_object_id"]
 
     ds_md = create_dataset(db, pid, "分月典型日电价", user_id=owner.id)
     ver_md_v1 = upload_dataset_version(
-        db, ds_md.id, "1h", _price_csv(8760, "0.38"), {}, user_id=owner.id
+        db, ds_md.id, "1h", _price_csv(8760, "0.38", dataset_id="md_price"), {}, user_id=owner.id
     )
-    old_md_v1_oid = ver_md_v1.quality_report["price_object_id"]
     ver_md_v2 = upload_dataset_version(
-        db, ds_md.id, "1h", _price_csv(8760, "0.42"), {}, user_id=owner.id
+        db, ds_md.id, "1h", _price_csv(8760, "0.42", dataset_id="md_price"), {}, user_id=owner.id
     )
-    old_md_v2_oid = ver_md_v2.quality_report["price_object_id"]
-    assert len({old_ts_oid, old_md_v1_oid, old_md_v2_oid}) == 3
+    old_vids = {ver_ts.id, ver_md_v1.id, ver_md_v2.id}
+    assert len(old_vids) == 3
 
-    def _tariffs(ts_oid: str, md_oid: str) -> dict:
+    def _tariffs(ts_vid: int, md_vid: int) -> dict:
         return {
             "energy_tariffs": {
                 "electricity_import": {
@@ -2247,7 +2248,8 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                     "pricing": {
                         "kind": "time_series",
                         "mode": "data_full",
-                        "ref": ts_oid,
+                        "dataset_version_id": ts_vid,
+                        "column": "price",
                         "series_meta": {
                             "resolution": "1h",
                             "point_count": 8760,
@@ -2258,7 +2260,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                 "electricity_export": {
                     "direction": "sale",
                     "tax_category": "op_elec",
-                    "pricing": _repeat_pricing(md_oid),
+                    "pricing": _repeat_pricing(md_vid),
                 },
             }
         }
@@ -2275,7 +2277,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                         "grid",
                         "ies.device.grid_connection",
                         asset_origin="existing",
-                        economics=_tariffs(old_ts_oid, old_md_v1_oid),
+                        economics=_tariffs(ver_ts.id, ver_md_v1.id),
                     ),
                 },
                 {
@@ -2356,7 +2358,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                     "type": "model.upsert_device",
                     "payload": {
                         "name": "grid",
-                        "economics": _tariffs(old_ts_oid, old_md_v2_oid),
+                        "economics": _tariffs(ver_ts.id, ver_md_v2.id),
                     },
                 }
             ]
@@ -2376,36 +2378,40 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     imported = packages_uc.confirm_import(db, importer, proposal.id)
     db.commit()
 
-    # 校验导入项目重建的 3 个价格版本均持有新 oid，且与 DatasetFile(data) 对象 oid 一致
+    # 校验导入项目重建的 3 个价格版本均持有新 dataset_version_id，且均为 ies.device-data
     imported_ds_ids = dataset_domain.list_dataset_ids(db, imported.id)
     assert len(imported_ds_ids) == 2
-    imported_price_oids: dict[tuple[int, int], str] = {}
+    imported_vids: dict[tuple[str, int], int] = {}
     for ds_id in imported_ds_ids:
         ds = dataset_domain.get_dataset(db, ds_id)
         assert ds is not None
         for ver in dataset_domain.list_versions(db, ds_id):
-            new_oid = ver.quality_report["price_object_id"]
-            assert new_oid not in {old_ts_oid, old_md_v1_oid, old_md_v2_oid}
+            assert ver.id not in old_vids
+            assert ver.quality_report["schema"] == "ies.device-data"
             data_file = next(f for f in dataset_domain.list_files(db, ver.id) if f.file_kind == "data")
-            assert object_info(db, data_file.object_id)["oid"] == new_oid
-            imported_price_oids[(ds.name, ver.version_no)] = new_oid
+            assert object_info(db, data_file.object_id)["oid"]
+            imported_vids[(ds.name, ver.version_no)] = ver.id
 
-    new_ts_oid = imported_price_oids[("全年分时电价", 1)]
-    new_md_v1_oid = imported_price_oids[("分月典型日电价", 1)]
-    new_md_v2_oid = imported_price_oids[("分月典型日电价", 2)]
+    new_ts_vid = imported_vids[("全年分时电价", 1)]
+    new_md_v1_vid = imported_vids[("分月典型日电价", 1)]
+    new_md_v2_vid = imported_vids[("分月典型日电价", 2)]
 
-    # 校验导入草稿与历史版本中的 pricing.ref 均已精确重映射
+    # 校验导入草稿与历史版本中的 pricing.dataset_version_id 均已精确重映射
     imported_view = client.get(f"/api/projects/{imported.id}", headers=_h(client, importer)).json()
     imported_grid = next(
         d for d in imported_view["draft"]["content"]["model"]["devices"] if d["name"] == "grid"
     )
     assert (
-        imported_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
-        == new_ts_oid
+        imported_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"][
+            "dataset_version_id"
+        ]
+        == new_ts_vid
     )
     assert (
-        imported_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["ref"]
-        == new_md_v2_oid
+        imported_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"][
+            "dataset_version_id"
+        ]
+        == new_md_v2_vid
     )
 
     hist_versions = project_domain.list_versions(db, imported.id)
@@ -2413,12 +2419,16 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     hist_content = load_content_object(db, hist_versions[0].content_object_id)
     hist_grid = next(d for d in hist_content["model"]["devices"] if d["name"] == "grid")
     assert (
-        hist_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
-        == new_ts_oid
+        hist_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"][
+            "dataset_version_id"
+        ]
+        == new_ts_vid
     )
     assert (
-        hist_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["ref"]
-        == new_md_v1_oid
+        hist_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"][
+            "dataset_version_id"
+        ]
+        == new_md_v1_vid
     )
 
     # 冻结当前导入草稿为版本，并对历史版本与当前版本分别跑 _assembly_gate + _check_submit_coverage
@@ -2457,8 +2467,8 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
     pid = _create_project(client, owner)
     _setup_finance(client, owner, pid)
 
-    # 1) 草稿引用项目中不存在的价格序列 OID -> 导出必须明确拒绝(不静默跳过)
-    ghost_oid = "f" * 64
+    # 1) 草稿引用项目中不存在的数据集版本 ID -> 导出必须明确拒绝(不静默跳过)
+    ghost_vid = 999999
     r_ghost = client.put(
         f"/api/projects/{pid}/draft",
         json={
@@ -2480,10 +2490,11 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": ghost_oid,
+                                        "dataset_version_id": ghost_vid,
+                                        "column": "price",
                                         "series_meta": {
                                             "resolution": "1h",
-                                            "point_count": 24,
+                                            "point_count": 8760,
                                             "unit": "CNY/kWh",
                                         },
                                     },
@@ -2502,22 +2513,23 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
     )
     assert r_bad_export.status_code == 400, r_bad_export.text
     assert r_bad_export.json()["error"]["code"] == "PROJ-EXP-002"
-    assert ghost_oid in r_bad_export.json()["error"]["params"]["missing_price_oids"]
+    assert ghost_vid in r_bad_export.json()["error"]["params"]["missing_dataset_version_ids"]
 
     # 2) 上传真实价格序列并正常导出，再从 ZIP 中剥离该价格数据集 -> 上传导入必须在边界拒绝
     from iesplan.application.datasets import create_dataset, upload_dataset_version
 
     ds = create_dataset(db, pid, "分时电价", user_id=owner.id)
     price_csv = (
-        "# schema: ies.price-series\n"
+        "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
+        "# dataset_id: closed_price\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
-        "# unit: CNY/kWh\n"
+        "# unit.price: CNY/kWh\n"
         "step,price\n"
-        + "".join(f"{i},0.55\n" for i in range(24))
+        + "".join(f"{i},0.55\n" for i in range(8760))
     ).encode("utf-8")
     ver = upload_dataset_version(db, ds.id, "1h", price_csv, {}, user_id=owner.id)
-    real_oid = ver.quality_report["price_object_id"]
     r_real = client.put(
         f"/api/projects/{pid}/draft",
         json={
@@ -2536,10 +2548,11 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
                                     "pricing": {
                                         "kind": "time_series",
                                         "mode": "data_full",
-                                        "ref": real_oid,
+                                        "dataset_version_id": ver.id,
+                                        "column": "price",
                                         "series_meta": {
                                             "resolution": "1h",
-                                            "point_count": 24,
+                                            "point_count": 8760,
                                             "unit": "CNY/kWh",
                                         },
                                     },
@@ -2581,4 +2594,4 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
     )
     assert r_imp.status_code == 400, r_imp.text
     reasons = r_imp.json()["error"]["params"]["reasons"]
-    assert any(real_oid in r for r in reasons), reasons
+    assert any(str(ver.id) in r for r in reasons), reasons

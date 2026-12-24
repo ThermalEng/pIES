@@ -188,13 +188,46 @@ def test_changed_column_blocks_precheck_and_submission(project):
 
 @pytest.mark.parametrize("column", [COLUMN, "price"])
 def test_submit_checks_parameter_time_axis(project, column):
+    from iesplan import dataset as dataset_domain
+    from iesplan.storage import put_object
+
     if column == "price":
-        _upload(project, _price_bytes(["0,0.5", "1,0.7"]))
+        raw_short = _price_bytes(["0,0.5", "1,0.7"], source_mode="data_full")
+        obj_short = put_object(project["db"], raw_short, "text/csv", source_category="dataset")
+        ver = dataset_domain.create_version(
+            project["db"],
+            dataset_id=project["ds"].id,
+            fields={
+                "step": {"type": "integer", "unit": "step"},
+                "price": {"type": "float", "unit": "CNY/kWh"},
+            },
+            units={"step": "step", "price": "CNY/kWh"},
+            created_by=project["user"].id,
+            resolution="1h",
+            quality_report={
+                "schema": "ies.device-data",
+                "schema_version": "1.0.0",
+                "source_mode": "data_full",
+                "resolution": "1h",
+                "row_count": 2,
+                "column_order": ["step", "price"],
+                "ok": True,
+                "diagnostics": [],
+            },
+            provenance={"source_category": "dataset"},
+        )
+        dataset_domain.add_file(
+            project["db"],
+            dataset_version_id=ver.id,
+            object_id=obj_short.id,
+            file_kind="data",
+            format="csv",
+            row_count=2,
+            size_bytes=len(raw_short),
+        )
+        project["db"].commit()
         ds_id = project["ds"].id
     else:
-        from iesplan import dataset as dataset_domain
-        from iesplan.storage import put_object
-
         ds_30 = dataset_domain.create_dataset(
             project["db"],
             name="seed-30min",

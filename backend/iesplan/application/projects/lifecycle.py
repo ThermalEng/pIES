@@ -609,7 +609,7 @@ def _import_seed_csv(
     rel_path: str,
     object_id: str,
     resolution: str | None = None,
-) -> tuple[int, dict[str, Any]]:
+) -> tuple[int, dict[str, Any], dict[str, str]]:
     from iesplan.application import datasets as datasets_app
 
     csv_bytes = get_object(db, object_id)
@@ -623,7 +623,7 @@ def _import_seed_csv(
         csv_bytes=csv_bytes,
         conversion_note=note,
     )
-    return ver.id, dict(ver.quality_report or {})
+    return ver.id, dict(ver.quality_report or {}), dict(ver.units or {})
 
 
 def _import_bundled_seed_entry(
@@ -634,8 +634,8 @@ def _import_bundled_seed_entry(
     record: Any,
     rel_path: str,
     entry: Mapping[str, Any] | None,
-    cache: dict[str, tuple[int, dict[str, Any]]] | None = None,
-) -> tuple[int, dict[str, Any]] | None:
+    cache: dict[str, tuple[int, dict[str, Any], dict[str, str]]] | None = None,
+) -> tuple[int, dict[str, Any], dict[str, str]] | None:
     """按设备包附件自身分辨率导入示例 CSV（按 conversion_note 复用已有版本）。"""
     if cache is not None and rel_path in cache:
         return cache[rel_path]
@@ -723,7 +723,6 @@ def _apply_clone_prototype_command(
 
     from iesplan.finance import (
         collect_economics_currencies,
-        collect_economics_price_paths,
         evaluate_region_preset_match,
         route_missing_tax_categories,
         strip_quote_metadata,
@@ -742,8 +741,38 @@ def _apply_clone_prototype_command(
 
     # 按各地区预设各自引用的 price CSV 路径独立提取币种，禁止盲扫 bundled_data
     from iesplan.core.econ_units import extract_currency
+    from iesplan.core.unitparse import UnitParseError, parse_unit_string
+    from iesplan.devices.datacontract2 import resolve_device_data_column
 
-    def _entry_currency(ent: Mapping[str, Any] | None) -> str | None:
+    def _iter_price_path_columns(econ: Mapping[str, Any] | None) -> list[tuple[str, str | None]]:
+        if not isinstance(econ, Mapping) or not econ:
+            return []
+        tariffs = econ.get("energy_tariffs")
+        if not isinstance(tariffs, Mapping):
+            return []
+        items: list[tuple[str, str | None]] = []
+        seen: set[tuple[str, str | None]] = set()
+        for tariff in tariffs.values():
+            if not isinstance(tariff, Mapping):
+                continue
+            pricing = tariff.get("pricing")
+            if not isinstance(pricing, Mapping) or pricing.get("kind") != "time_series":
+                continue
+            raw_path = pricing.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                continue
+            raw_col = pricing.get("column")
+            col = raw_col.strip() if isinstance(raw_col, str) and raw_col.strip() else None
+            key = (raw_path.strip(), col)
+            if key not in seen:
+                seen.add(key)
+                items.append(key)
+        return items
+
+    def _entry_currency(
+        ent: Mapping[str, Any] | None,
+        explicit_col: str | None = None,
+    ) -> str | None:
         if not isinstance(ent, Mapping):
             return None
         cur = ent.get("currency")
@@ -752,6 +781,25 @@ def _apply_clone_prototype_command(
         unit = ent.get("unit")
         if isinstance(unit, str) and unit.strip():
             return extract_currency(unit)
+        columns = ent.get("columns")
+        if isinstance(columns, (list, tuple)):
+            col_units: dict[str, str] = {}
+            for item in columns:
+                if isinstance(item, Mapping) and isinstance(item.get("name"), str):
+                    col_units[item["name"]] = str(item.get("unit") or "")
+            if col_units:
+                col_name, _ = resolve_device_data_column(
+                    list(col_units.keys()), "price", explicit_col
+                )
+                if col_name and col_name in col_units:
+                    detected = extract_currency(col_units[col_name])
+                    if detected:
+                        return detected
+                if explicit_col is None and col_name is None:
+                    for col_unit in col_units.values():
+                        detected = extract_currency(col_unit)
+                        if detected:
+                            return detected
         return None
 
     preset_currencies_by_region: dict[str, set[str]] = {}
@@ -760,16 +808,16 @@ def _apply_clone_prototype_command(
             if not isinstance(r_preset, Mapping):
                 continue
             curs = set(collect_economics_currencies(r_preset))
-            for rel_p in collect_economics_price_paths(r_preset):
-                cur = _entry_currency(by_path.get(rel_p))
+            for rel_p, explicit_col in _iter_price_path_columns(r_preset):
+                cur = _entry_currency(by_path.get(rel_p), explicit_col)
                 if cur:
                     curs.add(cur)
             preset_currencies_by_region[str(r_code)] = curs
 
     single_fallback_currency: str | None = None
     if isinstance(raw_econ, Mapping) and raw_econ:
-        for rel_p in collect_economics_price_paths(raw_econ):
-            cur = _entry_currency(by_path.get(rel_p))
+        for rel_p, explicit_col in _iter_price_path_columns(raw_econ):
+            cur = _entry_currency(by_path.get(rel_p), explicit_col)
             if cur:
                 single_fallback_currency = cur
                 break
@@ -858,7 +906,7 @@ def _apply_clone_prototype_command(
             else None
         )
         if imported is not None and res_ok and horizon_ok:
-            vid, _qr = imported
+            vid, _qr, _units = imported
             decl: dict[str, Any] = {"mode": "data_full", "dataset_version_id": vid}
             if isinstance(binding.get("column"), str) and binding["column"].strip():
                 decl["column"] = binding["column"].strip()
@@ -880,7 +928,7 @@ def _apply_clone_prototype_command(
         economics.get("energy_tariffs"), dict
     ):
         tariffs = economics["energy_tariffs"]
-        imported_prices: dict[str, tuple[int, dict[str, Any]]] = {}
+        imported_prices: dict[str, tuple[int, dict[str, Any], dict[str, str]]] = {}
         for iface_id, tariff in list(tariffs.items()):
             if not isinstance(tariff, dict) or not isinstance(tariff.get("pricing"), dict):
                 continue
@@ -889,28 +937,59 @@ def _apply_clone_prototype_command(
             if pkind == "time_series" and isinstance(pricing.get("path"), str):
                 rel_path = pricing.pop("path")
                 entry = by_path.get(rel_path)
-                imported = _import_bundled_seed_entry(
-                    db,
-                    project=project,
-                    user=user,
-                    record=record,
-                    rel_path=rel_path,
-                    entry=entry,
-                    cache=imported_prices,
+                res_ok = entry is not None and entry.get("resolution") == project.baseline_resolution
+                raw_rc = entry.get("row_count") if entry is not None else None
+                horizon_ok = (
+                    not isinstance(raw_rc, int)
+                    or isinstance(raw_rc, bool)
+                    or raw_rc == expected_horizon
                 )
-                if (
-                    imported is not None
-                    and entry is not None
-                    and entry.get("resolution") == project.baseline_resolution
-                ):
-                    _vid, qr = imported
-                    pricing["ref"] = qr["price_object_id"]
+                imported = (
+                    _import_bundled_seed_entry(
+                        db,
+                        project=project,
+                        user=user,
+                        record=record,
+                        rel_path=rel_path,
+                        entry=entry,
+                        cache=imported_prices,
+                    )
+                    if (res_ok and horizon_ok)
+                    else None
+                )
+                if imported is not None and res_ok and horizon_ok:
+                    vid, qr, units_map = imported
+                    pricing["dataset_version_id"] = vid
+                    explicit_col = (
+                        pricing.get("column").strip()
+                        if isinstance(pricing.get("column"), str) and pricing["column"].strip()
+                        else None
+                    )
+                    cols = [c for c in (qr.get("column_order") or ()) if c != "step"]
+                    if not cols and units_map:
+                        cols = list(units_map.keys())
+                    col_name, _ = resolve_device_data_column(cols, "price", explicit_col)
+                    if col_name:
+                        pricing["column"] = col_name
+                    raw_unit = str(
+                        (units_map.get(col_name) if col_name else None)
+                        or qr.get("unit")
+                        or ""
+                    ).strip()
+                    if raw_unit:
+                        try:
+                            unit_val, _ = parse_unit_string(raw_unit)
+                        except UnitParseError:
+                            unit_val = raw_unit
+                    else:
+                        unit_val = ""
                     pricing["series_meta"] = {
                         "resolution": qr["resolution"],
                         "point_count": qr["row_count"],
-                        "unit": qr["unit"],
+                        "unit": unit_val,
                     }
                 else:
+                    pricing["dataset_version_id"] = None
                     pricing.pop("ref", None)
                     pricing.pop("series_meta", None)
                     unbound_notices.append(
@@ -919,7 +998,7 @@ def _apply_clone_prototype_command(
                             "path": rel_path,
                             "csv_resolution": entry.get("resolution") if entry else None,
                             "project_resolution": project.baseline_resolution,
-                            "reason": "resolution_mismatch",
+                            "reason": "resolution_mismatch" if not res_ok else "horizon_mismatch",
                         }
                     )
         if not tariffs:

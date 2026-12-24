@@ -208,9 +208,7 @@ globalThis.fetch = async (url, init = {}) => {
       && project.draft.dataset_usage.byVersionId[11][0].target === 'heat_demand',
   )
 
-  // collectDraftDatasetUsage: 从 1.9.0 predefined_interfaces 收集数据集+column，支持一对多复用及价格去重
-  const oidA = 'a'.repeat(64)
-  const oidB = 'b'.repeat(64)
+  // collectDraftDatasetUsage: 从 predefined_interfaces 与能源计价收集 dataset_version_id+column，支持一对多复用
   const usage = collectDraftDatasetUsage([
     {
       name: 'load1',
@@ -229,10 +227,10 @@ globalThis.fetch = async (url, init = {}) => {
       economics: {
         energy_tariffs: {
           electricity_import: {
-            pricing: { kind: 'time_series', mode: 'data_full', ref: oidA },
+            pricing: { kind: 'time_series', mode: 'data_full', dataset_version_id: 31, column: 'price' },
           },
           electricity_export: {
-            pricing: { kind: 'time_series', mode: 'data_full', ref: oidB },
+            pricing: { kind: 'time_series', mode: 'data_full', dataset_version_id: 32, column: 'export_price' },
           },
         },
       },
@@ -242,7 +240,7 @@ globalThis.fetch = async (url, init = {}) => {
       economics: {
         energy_tariffs: {
           electricity_import: {
-            pricing: { kind: 'time_series', mode: 'data_full', ref: oidA },
+            pricing: { kind: 'time_series', mode: 'data_full', dataset_version_id: 31, column: 'price' },
           },
         },
       },
@@ -254,13 +252,14 @@ globalThis.fetch = async (url, init = {}) => {
       'load1.electricity_demand:elec_kw,load2.heat_demand:heat_kw',
   )
   check(
-    'collectDraftDatasetUsage: 价格序列一对多复用(time_series)',
-    usage.byPriceOid[oidA]?.map((r) => `${r.device}.${r.target}`).join(',')
-      === 'grid1.electricity_import,grid2.electricity_import',
+    'collectDraftDatasetUsage: 价格序列一对多复用(time_series.dataset_version_id)',
+    usage.byVersionId[31]?.map((r) => `${r.device}.${r.target}:${r.column}`).join(',')
+      === 'grid1.electricity_import:price,grid2.electricity_import:price',
   )
   check(
     'collectDraftDatasetUsage: 第二条价格序列独立记录(data_full)',
-    usage.byPriceOid[oidB]?.map((r) => `${r.device}.${r.target}`).join(',') === 'grid1.electricity_export',
+    usage.byVersionId[32]?.map((r) => `${r.device}.${r.target}:${r.column}`).join(',')
+      === 'grid1.electricity_export:export_price',
   )
 
   // 空模型

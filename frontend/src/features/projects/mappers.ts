@@ -69,9 +69,7 @@ export function collectDraftDatasetUsage(
   devices: readonly DraftContentDeviceDto[] | null | undefined,
 ): DraftDatasetUsage {
   const byVersionId: Record<number, DatasetUsageRef[]> = {}
-  const byPriceOid: Record<string, DatasetUsageRef[]> = {}
   const seenVersionKeys = new Set<string>()
-  const seenPriceKeys = new Set<string>()
 
   for (const device of devices ?? []) {
     const devName = device?.name
@@ -104,21 +102,29 @@ export function collectDraftDatasetUsage(
       for (const [port, tariff] of Object.entries(tariffs)) {
         const pricing = tariff?.pricing
         if (!pricing || typeof pricing !== 'object') continue
-        const refs: string[] = []
-        if (pricing.kind === 'time_series' && typeof pricing.ref === 'string' && pricing.ref) {
-          refs.push(pricing.ref)
-        }
-        for (const oid of refs) {
-          const dedupeKey = `${oid}:${devName}.${port}`
-          if (!seenPriceKeys.has(dedupeKey)) {
-            seenPriceKeys.add(dedupeKey)
-            ;(byPriceOid[oid] ??= []).push({ device: devName, target: port, kind: 'price' })
+        if (pricing.kind === 'time_series') {
+          const vid = pricing.dataset_version_id
+          if (typeof vid === 'number' && Number.isInteger(vid) && vid >= 1) {
+            const column =
+              typeof pricing.column === 'string' && pricing.column.trim()
+                ? pricing.column.trim()
+                : undefined
+            const dedupeKey = `${vid}:${devName}.${port}:${column ?? ''}:price`
+            if (!seenVersionKeys.has(dedupeKey)) {
+              seenVersionKeys.add(dedupeKey)
+              ;(byVersionId[vid] ??= []).push({
+                device: devName,
+                target: port,
+                kind: 'price',
+                ...(column ? { column } : {}),
+              })
+            }
           }
         }
       }
     }
   }
-  return { byVersionId, byPriceOid }
+  return { byVersionId }
 }
 
 /** 视图草稿 → 前端 ProjectDraft。 */

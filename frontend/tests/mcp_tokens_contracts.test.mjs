@@ -297,11 +297,12 @@ function readZipEntries(buf) {
       !/JSON[- ]number\s+`construction_payments`/i.test(skillMd),
   )
   check(
-    'excel-cleaning-checklist.md 明确区分 price-series 禁止 # dataset_id 且涵盖 ies.data_generator.monthly_tou',
+    'excel-cleaning-checklist.md 统一使用 ies.device-data 且涵盖 ies.data_generator.monthly_tou',
     excelMd.includes('ies.data_generator.monthly_tou') &&
       !excelMd.includes('monthly_daily') &&
-      excelMd.includes('price-series-csv') &&
-      excelMd.includes('do **not** add `# dataset_id`'),
+      !excelMd.includes('price-series-csv') &&
+      excelMd.includes('device-data-csv') &&
+      excelMd.includes('# dataset_id'),
   )
   check(
     '官方 Skill 不引用不存在的 get_dataset_window 工具',

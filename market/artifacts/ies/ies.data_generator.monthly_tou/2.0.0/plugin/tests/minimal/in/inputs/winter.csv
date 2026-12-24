@@ -1,0 +1,31 @@
+# schema: ies.device-data
+# schema_version: 1.0.0
+# dataset_id: winter_daily_price
+# source_mode: data_raw
+# resolution: 1h
+# unit.price: CNY/kWh
+step,price
+0,0.35
+1,0.35
+2,0.35
+3,0.35
+4,0.35
+5,0.35
+6,0.35
+7,0.68
+8,0.68
+9,1.05
+10,1.05
+11,1.05
+12,0.68
+13,0.68
+14,1.05
+15,1.05
+16,1.05
+17,1.05
+18,0.68
+19,0.68
+20,0.68
+21,0.68
+22,0.35
+23,0.35

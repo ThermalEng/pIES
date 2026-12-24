@@ -19,9 +19,10 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
-from jsonschema import Draft202012Validator
 
 CURRENT_PIES_VERSION = "2.0.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
@@ -1292,32 +1293,19 @@ def _validate_data_generator_csv(
     if not data_lines:
         raise MarketError("data_generator output.csv must contain at least 1 data row")
 
-    is_price = "ies.price-series@1.0.0" in produces
-    if is_price:
-        if meta.get("schema") != "ies.price-series" or meta.get("schema_version") != "1.0.0":
-            raise MarketError("data_generator output.csv expected ies.price-series@1.0.0")
-        if meta.get("resolution") not in ("15min", "30min", "1h"):
-            raise MarketError(f"data_generator output.csv invalid resolution: {meta.get('resolution')!r}")
-        if not meta.get("unit"):
-            raise MarketError("data_generator output.csv missing '# unit:' metadata")
-        if "dataset_id" in meta or "source_mode" in meta:
-            raise MarketError("ies.price-series output.csv must not declare dataset_id or source_mode")
-        if header != ["step", "price"]:
-            raise MarketError(f"ies.price-series output.csv header must be ['step', 'price'], got {header!r}")
-    else:
-        if meta.get("schema") != "ies.device-data" or meta.get("schema_version") != "1.0.0":
-            raise MarketError("data_generator output.csv expected ies.device-data@1.0.0")
-        if not meta.get("dataset_id"):
-            raise MarketError("data_generator output.csv missing '# dataset_id:' metadata")
-        if meta.get("source_mode") not in ("data_full", "data_raw"):
-            raise MarketError(f"data_generator output.csv invalid source_mode: {meta.get('source_mode')!r}")
-        if meta.get("resolution") not in ("15min", "30min", "1h"):
-            raise MarketError(f"data_generator output.csv invalid resolution: {meta.get('resolution')!r}")
-        if len(header) < 2 or header[0] != "step":
-            raise MarketError(f"ies.device-data output.csv invalid header: {header!r}")
-        for col in header[1:]:
-            if not units.get(col):
-                raise MarketError(f"ies.device-data output.csv missing '# unit.{col}:' metadata")
+    if meta.get("schema") != "ies.device-data" or meta.get("schema_version") != "1.0.0":
+        raise MarketError("data_generator output.csv expected ies.device-data@1.0.0")
+    if not meta.get("dataset_id"):
+        raise MarketError("data_generator output.csv missing '# dataset_id:' metadata")
+    if meta.get("source_mode") not in ("data_full", "data_raw"):
+        raise MarketError(f"data_generator output.csv invalid source_mode: {meta.get('source_mode')!r}")
+    if meta.get("resolution") not in ("15min", "30min", "1h"):
+        raise MarketError(f"data_generator output.csv invalid resolution: {meta.get('resolution')!r}")
+    if len(header) < 2 or header[0] != "step":
+        raise MarketError(f"ies.device-data output.csv invalid header: {header!r}")
+    for col in header[1:]:
+        if not units.get(col):
+            raise MarketError(f"ies.device-data output.csv missing '# unit.{col}:' metadata")
 
     reader = csv.reader(data_lines)
     for expected_step, row in enumerate(reader):

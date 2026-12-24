@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
-from iesplan.storage import attach, get_object, put_object
+from iesplan.storage import ReferenceNotFoundError, attach, detach, get_object, put_object
 
 _SUPPORTED_CURRENCIES: tuple[str, ...] = ("CNY", "USD", "EUR", "JPY", "GBP")
 _CURRENCY_CHECK_SQL = "('CNY','USD','EUR','JPY','GBP')"
@@ -172,7 +173,7 @@ def _rewrite_monthly_daily_in_content(content: dict[str, Any]) -> list[tuple[str
                 tariff["pricing"] = {
                     "kind": "time_series",
                     "mode": "data_full",
-                    "ref": "",
+                    "dataset_version_id": None,
                     "series_meta": meta,
                 }
                 converted.append((dev_name, str(port_name)))
@@ -919,7 +920,7 @@ def _rewrite_data_repeat_in_content(content: dict[str, Any]) -> list[tuple[str, 
                     tariff["pricing"] = {
                         "kind": "time_series",
                         "mode": "data_full",
-                        "ref": "",
+                        "dataset_version_id": None,
                         "series_meta": meta,
                     }
                     converted.append((dev_name, "energy_tariff", str(port_name)))
@@ -1057,6 +1058,455 @@ def _upgrade_retire_data_repeat_drafts(conn: Connection) -> tuple[int, list[str]
     return changed, notices
 
 
+_MIG_DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
+
+
+def _mig_horizon_points(
+    resolution: str | None,
+    start_year: int | None,
+    operation_years: int | None,
+) -> int | None:
+    if (
+        not isinstance(resolution, str)
+        or resolution not in _MIG_DAY_POINTS
+        or not isinstance(start_year, int)
+        or not isinstance(operation_years, int)
+        or operation_years < 1
+    ):
+        return None
+    days = sum(
+        366 if calendar.isleap(start_year + idx) else 365
+        for idx in range(operation_years)
+    )
+    return days * _MIG_DAY_POINTS[resolution]
+
+
+def _convert_price_series_csv_to_device_data(
+    raw: bytes,
+    *,
+    fallback_dataset_id: str,
+    expected_horizon: int | None,
+) -> tuple[bytes, str | None, str | None, str, int]:
+    """将旧版 ies.price-series@1.0.0 CSV 字节流转换为规范 ies.device-data@1.0.0 CSV。
+
+    严格纯标准库实现，不导入业务模块；合并 PR10（data_repeat 退役）后，
+    行数匹配项目全运营期步数时标记为 ``data_full``，其余短周期/典型日标记为 ``data_raw``。
+    返回 ``(converted_bytes, unit_str, resolution_str, source_mode_str, data_rows)``。
+    """
+    text_body = raw.decode("utf-8-sig")
+    lines = text_body.splitlines()
+    data_rows = sum(
+        1
+        for ln in lines
+        if ln.strip()
+        and not ln.strip().startswith("#")
+        and not ln.strip().lower().startswith("step,")
+    )
+    resolved_mode = (
+        "data_full"
+        if (expected_horizon is not None and data_rows == expected_horizon)
+        else "data_raw"
+    )
+
+    out_lines: list[str] = []
+    seen_dataset_id = False
+    seen_source_mode = False
+    seen_unit_price = False
+    unit_val: str | None = None
+    resolution_val: str | None = None
+    in_header = True
+
+    for line in lines:
+        stripped = line.strip()
+        if in_header and stripped.startswith("#"):
+            kv = stripped[1:].strip()
+            if ":" in kv:
+                k, v = kv.split(":", 1)
+                key = k.strip().lower()
+                val = v.strip()
+                if key == "schema":
+                    out_lines.append("# schema: ies.device-data")
+                    continue
+                if key == "schema_version":
+                    out_lines.append("# schema_version: 1.0.0")
+                    continue
+                if key == "dataset_id":
+                    seen_dataset_id = True
+                    out_lines.append(f"# dataset_id: {val or fallback_dataset_id}")
+                    continue
+                if key == "source_mode":
+                    seen_source_mode = True
+                    out_lines.append(f"# source_mode: {resolved_mode}")
+                    continue
+                if key == "resolution":
+                    resolution_val = val
+                    out_lines.append(f"# resolution: {val}")
+                    continue
+                if key == "unit":
+                    unit_val = val
+                    if not seen_unit_price:
+                        out_lines.append(f"# unit.price: {val}")
+                        seen_unit_price = True
+                    continue
+                if key == "unit.price":
+                    unit_val = val
+                    seen_unit_price = True
+                    out_lines.append(f"# unit.price: {val}")
+                    continue
+            out_lines.append(line)
+        else:
+            if in_header and stripped:
+                in_header = False
+                if not seen_dataset_id:
+                    out_lines.append(f"# dataset_id: {fallback_dataset_id}")
+                if not seen_source_mode:
+                    out_lines.append(f"# source_mode: {resolved_mode}")
+            out_lines.append(line)
+
+    converted = ("\n".join(out_lines) + "\n").encode("utf-8")
+    return converted, unit_val, resolution_val, resolved_mode, data_rows
+
+
+def _legacy_price_series_version_rows(conn: Connection) -> list[dict[str, Any]]:
+    tables = set(sa_inspect(conn).get_table_names())
+    if not {"datasets", "dataset_versions", "dataset_files", "objects", "projects"}.issubset(tables):
+        return []
+    rows = conn.execute(
+        text(
+            "SELECT dv.id AS version_id, dv.dataset_id, d.project_id, "
+            "p.baseline_resolution, p.baseline_start_year, p.baseline_operation_years, "
+            "dv.resolution, dv.fields, dv.units, dv.quality_report, "
+            "df.id AS file_id, df.object_id AS data_object_id, o.oid AS data_oid "
+            "FROM dataset_versions dv "
+            "JOIN datasets d ON d.id = dv.dataset_id "
+            "JOIN projects p ON p.id = d.project_id "
+            "LEFT JOIN dataset_files df ON df.dataset_version_id = dv.id AND df.file_kind = 'data' "
+            "LEFT JOIN objects o ON o.id = df.object_id "
+            "ORDER BY dv.id"
+        )
+    ).mappings().all()
+    matched: list[dict[str, Any]] = []
+    for row in rows:
+        qr = _decode_json_dict(row.get("quality_report"))
+        if qr is None:
+            continue
+        if qr.get("schema") == "ies.price-series" or "price_object_id" in qr:
+            item = dict(row)
+            item["_qr"] = qr
+            matched.append(item)
+    return matched
+
+
+def _find_legacy_pricing_ref_ports(content: dict[str, Any]) -> list[tuple[str, str, str]]:
+    found: list[tuple[str, str, str]] = []
+    model = content.get("model")
+    if not isinstance(model, dict):
+        return found
+    for dev in model.get("devices") or []:
+        if not isinstance(dev, dict):
+            continue
+        dev_name = str(dev.get("name") or dev.get("id") or "<unknown>")
+        econ = dev.get("economics")
+        tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
+        if not isinstance(tariffs, dict):
+            continue
+        for port_name, tariff in sorted(tariffs.items()):
+            if not isinstance(tariff, dict):
+                continue
+            pricing = tariff.get("pricing")
+            if isinstance(pricing, dict) and pricing.get("kind") == "time_series" and "ref" in pricing:
+                found.append((dev_name, str(port_name), str(pricing.get("ref") or "")))
+    return found
+
+
+def _precheck_unify_price_series_to_device_data(conn: Connection) -> list[str]:
+    """只读预检：列出需迁移为 ies.device-data 的旧价格序列数据集版本与含 pricing.ref 的活动草稿。"""
+    notices: list[str] = []
+    for row in _legacy_price_series_version_rows(conn):
+        notices.append(
+            f"dataset_version #{row['version_id']} (project #{row['project_id']}): "
+            "legacy ies.price-series will be converted to ies.device-data@1.0.0"
+        )
+    rows = _active_draft_rows(conn)
+    if rows:
+        with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+            for row in rows:
+                raw = get_object(db, int(row["content_object_id"]))
+                parsed = json.loads(raw.decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    continue
+                for dev_name, port_name, ref_val in _find_legacy_pricing_ref_ports(parsed):
+                    notices.append(
+                        f"project #{row['project_id']} device {dev_name!r} port {port_name!r}: "
+                        f"legacy time_series pricing.ref ({ref_val!r}) will be migrated to dataset_version_id"
+                    )
+    return notices
+
+
+def _upgrade_unify_price_series_to_device_data(conn: Connection) -> tuple[int, list[str]]:
+    """将存量 ies.price-series 数据集与活动草稿 pricing.ref 统一迁移为 ies.device-data 与 dataset_version_id。
+
+    仅改写 dataset_versions/dataset_files 与活动草稿（is_current=TRUE），绝不跨项目解析对象引用，
+    不触碰不可变历史项目版本或证据包。
+    """
+    is_pg = conn.dialect.name == "postgresql"
+    json_cast = "CAST(:val AS jsonb)" if is_pg else ":val"
+    changed = 0
+    notices: list[str] = []
+
+    # 1) 构建当前项目内 (project_id, oid) -> (dataset_version_id, source_mode) 映射
+    oid_to_ver_by_project: dict[int, dict[str, tuple[int, str | None]]] = {}
+    tables = set(sa_inspect(conn).get_table_names())
+    if {"datasets", "dataset_versions", "dataset_files", "objects"}.issubset(tables):
+        all_files = conn.execute(
+            text(
+                "SELECT d.project_id, dv.id AS version_id, dv.quality_report, o.oid AS data_oid "
+                "FROM dataset_versions dv "
+                "JOIN datasets d ON d.id = dv.dataset_id "
+                "JOIN dataset_files df ON df.dataset_version_id = dv.id AND df.file_kind = 'data' "
+                "JOIN objects o ON o.id = df.object_id "
+                "ORDER BY dv.id"
+            )
+        ).mappings().all()
+        for frow in all_files:
+            pid = int(frow["project_id"])
+            vid = int(frow["version_id"])
+            oid = str(frow["data_oid"] or "")
+            qr = _decode_json_dict(frow.get("quality_report")) or {}
+            sm = qr.get("source_mode") if isinstance(qr.get("source_mode"), str) else None
+            if oid:
+                oid_to_ver_by_project.setdefault(pid, {})[oid] = (vid, sm)
+
+    now = datetime.now(UTC)
+    legacy_versions = _legacy_price_series_version_rows(conn)
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        # 2) 迁移旧 ies.price-series 数据集版本 CSV 与元数据
+        for row in legacy_versions:
+            vid = int(row["version_id"])
+            ds_id = int(row["dataset_id"])
+            pid = int(row["project_id"])
+            qr = dict(row["_qr"])
+            old_price_oid = qr.pop("price_object_id", None)
+            expected_horizon = _mig_horizon_points(
+                row.get("baseline_resolution"),
+                row.get("baseline_start_year"),
+                row.get("baseline_operation_years"),
+            )
+
+            unit_str: str | None = str(qr.get("unit") or "") or None
+            resolved_mode: str = "data_raw"
+            data_object_id = row.get("data_object_id")
+            file_id = row.get("file_id")
+            if data_object_id is not None and file_id is not None:
+                old_obj_id = int(data_object_id)
+                target_file_id = int(file_id)
+                raw_csv = get_object(db, old_obj_id)
+                converted_csv, parsed_unit, parsed_res, resolved_mode, _ = (
+                    _convert_price_series_csv_to_device_data(
+                        raw_csv,
+                        fallback_dataset_id=f"price_ds_{ds_id}",
+                        expected_horizon=expected_horizon,
+                    )
+                )
+                if parsed_unit:
+                    unit_str = parsed_unit
+                if parsed_res and not qr.get("resolution"):
+                    qr["resolution"] = parsed_res
+                handle = put_object(
+                    db,
+                    converted_csv,
+                    "text/csv",
+                    source_category="dataset",
+                )
+                attach(
+                    db,
+                    handle.id,
+                    "dataset_file",
+                    target_file_id,
+                    ref_entity_type="dataset_files",
+                    purpose="数据集版本数据本体",
+                )
+                if int(handle.id) != old_obj_id:
+                    try:
+                        detach(
+                            db,
+                            old_obj_id,
+                            "dataset_file",
+                            target_file_id,
+                            ref_entity_type="dataset_files",
+                        )
+                    except ReferenceNotFoundError:
+                        pass
+                db.flush()
+                conn.execute(
+                    text(
+                        "UPDATE dataset_files SET object_id = :obj_id, size_bytes = :size_bytes "
+                        "WHERE id = :file_id"
+                    ),
+                    {
+                        "obj_id": int(handle.id),
+                        "size_bytes": len(converted_csv),
+                        "file_id": target_file_id,
+                    },
+                )
+            else:
+                row_count = qr.get("row_count")
+                if (
+                    isinstance(row_count, int)
+                    and expected_horizon is not None
+                    and row_count == expected_horizon
+                ):
+                    resolved_mode = "data_full"
+
+            if isinstance(old_price_oid, str) and old_price_oid:
+                oid_to_ver_by_project.setdefault(pid, {})[old_price_oid] = (vid, resolved_mode)
+            data_oid = row.get("data_oid")
+            if isinstance(data_oid, str) and data_oid:
+                oid_to_ver_by_project.setdefault(pid, {})[data_oid] = (vid, resolved_mode)
+
+            qr["schema"] = "ies.device-data"
+            qr["schema_version"] = "1.0.0"
+            qr["source_mode"] = resolved_mode
+            if not qr.get("columns"):
+                qr["columns"] = ["price"]
+            if not qr.get("column_order"):
+                qr["column_order"] = ["step", "price"]
+            fields_dict = _decode_json_dict(row.get("fields")) or {"price": "number"}
+            units_dict = _decode_json_dict(row.get("units")) or {}
+            if unit_str and "price" not in units_dict:
+                units_dict["price"] = unit_str
+            if unit_str and "units" not in qr:
+                qr["units"] = {"price": unit_str}
+
+            conn.execute(
+                text(
+                    f"UPDATE dataset_versions "
+                    f"SET quality_report = {json_cast.replace(':val', ':qr')}, "
+                    f"fields = {json_cast.replace(':val', ':fields')}, "
+                    f"units = {json_cast.replace(':val', ':units')} "
+                    f"WHERE id = :vid"
+                ),
+                {
+                    "qr": json.dumps(qr, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                    "fields": json.dumps(
+                        fields_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                    ),
+                    "units": json.dumps(
+                        units_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                    ),
+                    "vid": vid,
+                },
+            )
+            changed += 1
+            notices.append(
+                f"dataset_version #{vid} (project #{pid}): converted ies.price-series -> "
+                f"ies.device-data@1.0.0 ({resolved_mode})"
+            )
+
+        # 3) 迁移活动草稿中的 pricing.ref -> pricing.dataset_version_id（仅限当前项目内 data_full 版本）
+        for row in _active_draft_rows(conn):
+            draft_id = int(row["id"])
+            project_id = int(row["project_id"])
+            updated_by = int(row["updated_by"])
+            raw = get_object(db, int(row["content_object_id"]))
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                continue
+            ports = _find_legacy_pricing_ref_ports(parsed)
+            if not ports:
+                continue
+
+            proj_map = oid_to_ver_by_project.get(project_id, {})
+            migrated_ports: list[str] = []
+            for dev in (parsed.get("model") or {}).get("devices") or []:
+                if not isinstance(dev, dict):
+                    continue
+                dev_name = str(dev.get("name") or dev.get("id") or "<unknown>")
+                econ = dev.get("economics")
+                tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
+                if not isinstance(tariffs, dict):
+                    continue
+                for port_name, tariff in sorted(tariffs.items()):
+                    if not isinstance(tariff, dict):
+                        continue
+                    pricing = tariff.get("pricing")
+                    if not (
+                        isinstance(pricing, dict)
+                        and pricing.get("kind") == "time_series"
+                        and "ref" in pricing
+                    ):
+                        continue
+                    old_ref = str(pricing.pop("ref") or "")
+                    if pricing.get("dataset_version_id") is None:
+                        matched = proj_map.get(old_ref) if old_ref else None
+                        if matched is not None and matched[1] == "data_full":
+                            pricing["dataset_version_id"] = matched[0]
+                        else:
+                            pricing["dataset_version_id"] = None
+                    migrated_ports.append(
+                        f"{dev_name}.{port_name} -> dataset_version_id={pricing.get('dataset_version_id')}"
+                    )
+
+            payload = json.dumps(
+                parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            handle = put_object(
+                db,
+                payload,
+                "application/json",
+                source_category="project_content",
+            )
+            attach(
+                db,
+                handle.id,
+                "draft_content",
+                handle.id,
+                ref_entity_type="drafts",
+                purpose="草稿内容文档",
+            )
+            db.flush()
+
+            max_rev = conn.execute(
+                text("SELECT COALESCE(MAX(revision), 0) FROM drafts WHERE project_id = :pid"),
+                {"pid": project_id},
+            ).scalar()
+            next_rev = int(max_rev or 0) + 1
+            conn.execute(
+                text("UPDATE drafts SET is_current = FALSE WHERE id = :old_id"),
+                {"old_id": draft_id},
+            )
+            new_draft_id = conn.execute(
+                text(
+                    "INSERT INTO drafts "
+                    "(project_id, revision, content_object_id, parent_draft_id, "
+                    "is_current, updated_by, updated_at) "
+                    "VALUES (:pid, :rev, :oid, :parent_id, TRUE, :uid, :now) "
+                    "RETURNING id"
+                ),
+                {
+                    "pid": project_id,
+                    "rev": next_rev,
+                    "oid": int(handle.id),
+                    "parent_id": draft_id,
+                    "uid": updated_by,
+                    "now": now,
+                },
+            ).scalar_one()
+            conn.execute(
+                text(
+                    "UPDATE projects SET current_draft_id = :did, updated_at = :now "
+                    "WHERE id = :pid"
+                ),
+                {"did": int(new_draft_id), "now": now, "pid": project_id},
+            )
+            changed += 1
+            notices.append(
+                f"project #{project_id} draft rev {next_rev}: migrated {', '.join(migrated_ports)}"
+            )
+
+    return changed, notices
+
+
 #: 当前待发布版本段的有序幂等步骤清单（每次发版冻结后重置为空元组 ()）。
 STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
@@ -1107,6 +1557,15 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         summary="将活动草稿中的已退役 data_repeat 绑定解绑并转为待重绑 data_full",
         upgrade=_upgrade_retire_data_repeat_drafts,
         precheck=_precheck_retire_data_repeat_drafts,
+    ),
+    PendingMigrationStep(
+        name="unify_price_series_to_device_data",
+        summary=(
+            "将存量 ies.price-series 数据集与活动草稿 pricing.ref 统一迁移为 "
+            "ies.device-data 与 dataset_version_id"
+        ),
+        upgrade=_upgrade_unify_price_series_to_device_data,
+        precheck=_precheck_unify_price_series_to_device_data,
     ),
 )
 

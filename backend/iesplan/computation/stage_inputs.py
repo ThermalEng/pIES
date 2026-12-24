@@ -74,7 +74,6 @@ from iesplan.finance import (
     EffectiveFinanceConfig,
     EvaluationInput,
     cash_movement_occurrences,
-    read_trusted_price_values,
 )
 from iesplan.modeling import (
     DeviceMathContribution,
@@ -388,12 +387,25 @@ def _resolve_materialized_series(
     if pre_prices:
         return all_series, pre_prices
 
-    decoded: dict[str, tuple[float, ...]] = {}
+    from iesplan.computation.sequences import project_column
 
-    def _read_oid(oid: str) -> tuple[float, ...]:
-        if oid not in decoded:
-            decoded[oid] = read_trusted_price_values(raw_bytes[oid])
-        return decoded[oid]
+    baseline = doc.get("project_baseline") or {}
+    resolution = str(baseline.get("resolution") or "1h")
+    decoded: dict[tuple[str, str | None], tuple[float, ...]] = {}
+
+    def _read_oid_col(oid: str, col: str | None) -> tuple[float, ...]:
+        key = (oid, col)
+        if key not in decoded:
+            decoded[key] = tuple(
+                project_column(
+                    raw_bytes[oid],
+                    "price",
+                    column=col,
+                    target_unit=None,
+                    resolution=resolution,
+                )
+            )
+        return decoded[key]
 
     out_prices: list[MaterializedPriceSeries] = []
     devices = doc.get("devices") or {}
@@ -411,8 +423,14 @@ def _resolve_materialized_series(
             if pkind != "time_series":
                 continue
             price_id = f"{inst}__{iface}"
-            oid = str(pricing["ref"])
-            raw_vals = _read_oid(oid)
+            content_block = pricing.get("content")
+            if not isinstance(content_block, Mapping) or not content_block.get("object_id"):
+                raise ValueError(
+                    f"Missing pricing.content.object_id on {inst}.{iface} time_series pricing"
+                )
+            oid = str(content_block["object_id"])
+            col_opt = pricing.get("column") if isinstance(pricing.get("column"), str) else None
+            raw_vals = _read_oid_col(oid, col_opt)
             mode = str(pricing.get("mode") or "data_full")
             if mode != "data_full":
                 raise ValueError(f"Unsupported price series mode: {mode!r} (only data_full is supported)")

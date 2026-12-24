@@ -26,7 +26,7 @@
 
 除上述目录外，其余独立公开文件与归档契约同样冻结于 `"1.0.0"` 基线：
 
-- **CSV 时序数据头（`# schema` / `# schema_version: 1.0.0`）**：`ies.device-data`、`ies.price-series`
+- **CSV 时序数据头（`# schema` / `# schema_version: 1.0.0`）**：`ies.device-data`（统一承载设备运行数据与时变价格列）
 - **离线项目包**：`ies.project-package`（清单使用 `format_version: "1.0.0"`）
 - **单机运维归档包**：`ies.ops-backup`（清单使用 `schema_version: "1.0.0"`）
 
@@ -42,7 +42,7 @@
 
 1. **4 份冻结 Schema 废弃字段清理**：`ies.financial-evaluation` 移除 `tax_cash.income[].tax`（统一使用 `.assessed`）；`ies.platform-semantics` 与规划约束白名单将旧 5 类标量约束标签（`load_balance` / `capacity_limit` / `co2_limit` / `annual_purchase_cost_limit` / `ratio`）收口为 `scalar_relation`（与 `step_relation`、`amount_relation` 对齐）；`ies.algorithm-plugin` 移除 `advanced`（`streaming_bundle` / `binary`）与 `tests[].input`（统一使用 `tests[].in`）；`ies.market-index` 移除 `compatibility.sdk`。
 2. **禁用 `data_repeat`（B2）**：生成器、设备模型、CSV 头与装配契约全面禁止 `data_repeat`，存量活动草稿由迁移脚本转为待重绑 `data_full`。
-3. **合并 `ies.price-series` 与统一 `pricing.ref`（B3）**：保留 `constant` 固定单价与阶梯电价；仅对 `time_series` 计价将 `ies.price-series` 合并进 `ies.device-data`，`pricing.ref` 统一为 `dataset_version_id`，并由迁移脚本自动将库内活动草稿的 `price_object_id` 转为项目数据集版本。
+3. **合并 `ies.price-series` 与替换 `pricing.ref`（B3）**：保留 `constant` 固定单价与阶梯电价；仅对 `time_series` 计价将 `ies.price-series` 合并进 `ies.device-data`，`pricing.ref` 替换为 `pricing.dataset_version_id`（并支持可选 `column`），并由迁移脚本自动将库内旧价格数据集与活动草稿的 `price_object_id` 迁移为项目 `ies.device-data` 数据集版本。
 4. **移除设备原型旧单块 `economics`（B9）**：设备原型 Schema 与解析器仅保留 `regional_economics`，库内自定义原型由迁移脚本按币种自动包装迁移，11 个官方设备统一升版至 `r4`。
 
 **迁移边界（库内优先原则）**：`next_release` 迁移脚本仅负责升级前已在 PostgreSQL 数据库及对象存储中的活动数据（草稿、规划配置、已安装制品元数据与本地原型），不永久背负库外历史离线文件（旧 `.zip` 项目包、旧本地 CSV 或旧 `.device.yaml`）的运行期兼容；持有旧版库外文件的用户应先在对应旧版本导入并备份后再升级。

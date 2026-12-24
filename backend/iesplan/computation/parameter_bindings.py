@@ -32,7 +32,7 @@ from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import UnitError, dims_of
 
 _POS_INT_STR_RE = re.compile(r"^[1-9]\d*$")
-_COMPUTATION_ALLOWED_MODES: tuple[str, ...] = ("data_full", "price_series")
+_COMPUTATION_ALLOWED_MODES: tuple[str, ...] = ("data_full",)
 _SLOT_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
@@ -822,7 +822,7 @@ def validate_parameter_bindings(
                     params={"dataset_id": ds_id, "dataset_version_id": ds_info.version_id},
                 )
 
-        effective_mode = "price_series" if ds_info.schema == "ies.price-series" else ds_info.source_mode
+        effective_mode = ds_info.source_mode
         if effective_mode == "data_raw":
             raise ParameterBindingError(
                 f"{field_label} 禁止直接引用原始观测数据集 (data_raw) #{ds_id}",
