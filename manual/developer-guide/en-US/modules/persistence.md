@@ -1,6 +1,6 @@
 # Persistence
 
-> Code Boundary: Domain modules' `persistence.py` / `tables.py` and `backend/iesplan/migrations/`; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Code Boundary: Domain modules' `persistence.py` / `tables.py` and `backend/iesplan/migrations/`; Governing Spec: Architecture Constitution
 
 The persistence layer reliably persists domain state and enforces uniqueness, referential integrity, and immutability via database constraints. Every database table and Repository belongs to a single authoritative domain owner and MUST NOT be queried arbitrarily as a shared cross-module table model.
 

@@ -1,6 +1,6 @@
 # MCP 协同适配
 
-> 文档状态：生效目标规范；上位规范：[架构宪法](ARCHITECTURE_CONSTITUTION.md)；关联契约：[API 适配](modules/api.md)、[公共契约](contracts.md)、[模型与算法扩展指南](customization-center.md)
+> 文档状态：生效目标规范；上位规范：架构宪法；关联契约：[API 适配](modules/api.md)、[公共契约](contracts.md)、[模型与算法扩展指南](customization-center.md)
 
 本章规定外部 AI 客户端经 Model Context Protocol（MCP）接入 pIES 的协议边界、专用受限凭证、操作权限归属、文件内容交接及协同知识分工。
 

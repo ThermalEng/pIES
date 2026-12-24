@@ -1,6 +1,6 @@
 # Composition Root and Bootstrap
 
-> Code Boundary: `backend/iesplan/bootstrap/` and process entry points; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Code Boundary: `backend/iesplan/bootstrap/` and process entry points; Governing Spec: Architecture Constitution
 
 `bootstrap` is the sole assembly layer in the system that knows which concrete implementations are active in a deployment. It reads deployment configuration, discovers and constructs each module's Providers and infrastructure connections, wires dependencies, and publishes aggregated readiness (`readyz`), ensuring business modules never self-discover implementations via environment variables or implicit global state.
 

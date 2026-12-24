@@ -1,6 +1,6 @@
 # 应用用例
 
-> 代码边界：`backend/iesplan/application/`；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
+> 代码边界：`backend/iesplan/application/`；上位规范：架构宪法
 
 `application` 编排跨模块的完整用户业务动作，持有数据库事务边界与业务级授权检查，同时为 `api`（同步请求）与控制面异步调度（分阶段命令）提供与传输协议无关的公开用例入口。
 

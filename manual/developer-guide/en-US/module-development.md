@@ -8,7 +8,7 @@ This manual provides the entry index and collaboration workflow for backend modu
 
 When picking up single-module development work, build context in this order:
 
-1. Read the [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md) to understand non-negotiable cross-module boundaries;
+1. Read the [System Architecture Blueprint](architecture.md) to understand system layering and non-negotiable cross-module boundaries;
 2. Read the corresponding module manual;
 3. Inspect the module's public facade (`__init__.py` / `contracts.py`) and corresponding test suite;
 4. Dive into module internals.

@@ -1,6 +1,6 @@
 # 组合根与启动
 
-> 代码边界：`backend/iesplan/bootstrap/` 与进程入口；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
+> 代码边界：`backend/iesplan/bootstrap/` 与进程入口；上位规范：架构宪法
 
 `bootstrap` 是系统唯一知晓“本次部署采用哪些具体实现”的装配层。它读取部署配置，发现并构造各模块的 Provider 与基础设施连接，完成依赖注入并汇总就绪状态（`readyz`），避免业务模块通过环境变量或隐式全局状态自行发现实现。
 

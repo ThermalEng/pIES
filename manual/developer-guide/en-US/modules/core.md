@@ -1,6 +1,6 @@
 # Core Fundamentals
 
-> Code Boundary: `backend/iesplan/core/`; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Code Boundary: `backend/iesplan/core/`; Governing Spec: Architecture Constitution
 
 `core` provides the stateless common foundation shared across all backend business modules, allowing modules to exchange semantically consistent primitive value objects and error structures without depending on one another. The criterion for whether a capability belongs in `core` is: **does it remain valid without any notion of projects, devices, tasks, or users?**
 

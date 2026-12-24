@@ -1,6 +1,6 @@
 # 持久化
 
-> 代码边界：各领域模块的 `persistence.py` / `tables.py` 与 `backend/iesplan/migrations/`；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
+> 代码边界：各领域模块的 `persistence.py` / `tables.py` 与 `backend/iesplan/migrations/`；上位规范：架构宪法
 
 持久化层负责将领域状态可靠落库，并通过数据库约束保护数据唯一性、引用完整性与不可变性。每张数据库表和 Repository 属于唯一领域所有者，禁止作为跨模块共享表模型直接查询。
 

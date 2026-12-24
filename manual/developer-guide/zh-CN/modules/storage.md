@@ -1,6 +1,6 @@
 # 对象存储
 
-> 代码边界：`backend/iesplan/storage/`；上位规范：[架构宪法](../ARCHITECTURE_CONSTITUTION.md)
+> 代码边界：`backend/iesplan/storage/`；上位规范：架构宪法
 
 `storage` 统一管理数据集文件、计算包资产、执行输出、结果证据与导出归档等不可变大对象，把具体文件系统或对象存储实现与业务模块隔离开，并维护基于引用清单的对象生命周期。
 

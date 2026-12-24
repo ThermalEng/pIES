@@ -1,6 +1,6 @@
 # Frontend and Help Center
 
-> Status: Effective Blueprint; Code Boundary: `frontend/src/`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md)
+> Status: Effective Blueprint; Code Boundary: `frontend/src/`; Governing Spec: Architecture Constitution
 
 The frontend maps public backend contracts into clear interactive screens and manages unsubmitted forms and UI display preferences; it holds no authoritative business state and does not replicate domain calculations or authorization logic client-side.
 

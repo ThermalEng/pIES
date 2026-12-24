@@ -1,6 +1,6 @@
 # Public Contract Compatibility and Data Migration Policy
 
-> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md) (`1.31.0`)
+> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: Architecture Constitution (`1.31.0`)
 
 This page is the **sole authoritative** specification governing product versioning, public contract freeze boundaries, data upgrade/migration guarantees, and third-party artifact compatibility starting with the `2.0.0` general public release.
 

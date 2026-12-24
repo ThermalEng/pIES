@@ -367,7 +367,7 @@
 
 ### 2026-11-29 — 工程科研定位与适度防御架构收口（`ADR-0018` / `C1–C8`）
 
-- **什么时候完成**：2026-11-29 完成依据 `ADR-0018` 与[架构宪法](../developer-guide/zh-CN/ARCHITECTURE_CONSTITUTION.md)（`1.24.1`）规划的阶段二全仓收口（`C1–C8`），在 Docker CI、Ruff 与前后端回归验证后合入主线（产品版本保持 **`1.2.0`**）。
+- **什么时候完成**：2026-11-29 完成依据 `ADR-0018` 与架构宪法（`1.24.1`）规划的阶段二全仓收口（`C1–C8`），在 Docker CI、Ruff 与前后端回归验证后合入主线（产品版本保持 **`1.2.0`**）。
 - **更新了什么**：
   - **单活动版本制品与模板生命周期（`C1`）**：移除插件/设备模型与模型模板发布中的 `expected_version` CAS、`stale_image_ref`/多接口重试清理状态、`409 ECO-UNINSTALL-IN-USE` 两步阻塞、重复本地 `expected_sha256`/同版本字节比对、`claim_template_publish` 三次幂等查重及冗余草稿 Blob 写入，保留单一活动版本与 `delete_plugin_image` best-effort 清理。
   - **边界单点校验收敛（`C2`、`C6`）**：将 `market/pies_market/device_validate.py` 收缩为 Schema 结构与必填字段检查；安全 YAML 解析统一基于 `PyYAML` 并移除镜像式财务子表逐格复验及本地冗余文件系统拦截；`ResultAdapter` 保留极简 `spawn` 子进程还原并去除 `RLIMIT_AS` 探针与多级临时物化；移除正向财务仿射区间与跨边界重复校验、求解器未加速路径纯 Python LP 复验（保留 `on_demand_mutex` 松弛内部核查），并清理提交期 CSV 全量回读、读库重验及 `api/wrapper_keys.py`、`computation/registry.py` 等零调用死代码。

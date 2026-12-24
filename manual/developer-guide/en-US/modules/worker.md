@@ -1,6 +1,6 @@
 # Worker (Asynchronous Scheduling & Ephemeral Container Orchestration)
 
-> Code Boundary: `backend/iesplan/worker/`; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Code Boundary: `backend/iesplan/worker/`; Governing Spec: Architecture Constitution
 
 `worker` (converged into a lightweight single-process asynchronous scheduling layer inside the `backend` control plane) drives queue discovery and state transitions for long-running background jobs (project dataset DAG unified topological generation, full-horizon planning solves, and single-evaluator retries), relying on unique task ownership (`TaskAttempt` state) to ensure single effective execution and complete evidence traceability.
 

@@ -1,6 +1,6 @@
 # System Architecture Blueprint
 
-> Status: Effective Blueprint; Spec Version: 1.3.0; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md)
+> Status: Effective Blueprint; Spec Version: 1.3.0; Governing Spec: Architecture Constitution
 
 ## System Overview
 

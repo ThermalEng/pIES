@@ -1,6 +1,6 @@
 # MCP Collaboration Adapter
 
-> Status: Effective Target Specification; Governing Authority: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md); Related Contracts: [API Adapter](modules/api.md), [Public Contracts](contracts.md), [Models and Algorithms](customization-center.md)
+> Status: Effective Target Specification; Governing Authority: Architecture Constitution; Related Contracts: [API Adapter](modules/api.md), [Public Contracts](contracts.md), [Models and Algorithms](customization-center.md)
 
 This chapter specifies the protocol boundary, purpose-scoped credentials, operation permission mapping, file payload handoff, and collaborative knowledge division for external AI clients connecting to pIES over the Model Context Protocol (MCP).
 

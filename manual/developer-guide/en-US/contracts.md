@@ -1,6 +1,6 @@
 # Public Contracts
 
-> Status: Effective Blueprint; Spec Version: 1.0.0; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md)
+> Status: Effective Blueprint; Spec Version: 1.0.0; Governing Spec: Architecture Constitution
 
 This chapter defines the transport and business input contracts shared across processes, across modules, and between frontend and backend. Authoritative HTTP paths and field tables come from the running version's OpenAPI specification and schemas; this manual does not maintain a duplicate API field reference.
 

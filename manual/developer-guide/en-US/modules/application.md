@@ -1,6 +1,6 @@
 # Application Use Cases
 
-> Code Boundary: `backend/iesplan/application/`; Governing Spec: [Architecture Constitution](../ARCHITECTURE_CONSTITUTION.md)
+> Code Boundary: `backend/iesplan/application/`; Governing Spec: Architecture Constitution
 
 `application` orchestrates complete cross-module user business actions, owning database transaction boundaries and business-level authorization checks while exposing transport-agnostic public use-case entry points for both `api` (synchronous requests) and control-plane asynchronous scheduling (staged commands).
 
