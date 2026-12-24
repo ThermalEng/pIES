@@ -530,15 +530,28 @@ def test_package_restores_calculation_config_after_enabling_dependencies(
         assert config_files == {"calculation_config": "calculation_config.json"}
         assert json.loads(zf.read(config_files["calculation_config"])) == config
 
+    # Under Entry 3 plugin-instance compatibility, importing a package whose solver is
+    # disabled succeeds at proposal/confirm time and surfaces the incompatibility in
+    # `plugin_compatibility` (instead of hard-blocking upload with 400).
     response = client.post(
         "/api/projects/import",
         files={"file": ("pkg.zip", archive, "application/zip")},
         headers=_h(client, importer),
     )
-    assert response.status_code == 400, response.text
-    error = response.json()["error"]
-    assert error["message_key"] == "ies.import.missing_dependencies"
-    assert error["params"]["reasons"] == [OFFICIAL_SOLVER_REF]
+    assert response.status_code == 201, response.text
+    prop_id = response.json()["proposal"]["id"]
+    confirm_disabled = client.post(
+        f"/api/projects/import/{prop_id}/confirm",
+        headers=_h(client, importer),
+    )
+    assert confirm_disabled.status_code == 201, confirm_disabled.text
+    pc = confirm_disabled.json()["plugin_compatibility"]
+    assert pc["pending_items"] == []
+    assert [f["stable_id"] for f in pc["failed_official"]] == ["ies.solver.highs"]
+    assert pc["failed_official"][0]["reason_code"] == "plugin_not_enabled"
+    assert pc["report"]["compatible"] is False
+    solver_item = next(i for i in pc["report"]["items"] if i["stable_id"] == "ies.solver.highs")
+    assert solver_item["reason_code"] == "plugin_not_enabled"
 
     for artifact in (grid, solver):
         ecosystem_domain.set_member_install_enabled(db, importer.id, artifact.id, enabled=True)
@@ -547,6 +560,12 @@ def test_package_restores_calculation_config_after_enabling_dependencies(
     response = client.get(f"/api/projects/{target}/config", headers=_h(client, importer))
     assert response.status_code == 200, response.text
     assert response.json() == {"calculation_config": config, "revision": 1}
+    compat_after = client.get(
+        f"/api/projects/{target}/plugin-compatibility",
+        headers=_h(client, importer),
+    )
+    assert compat_after.status_code == 200, compat_after.text
+    assert compat_after.json()["compatible"] is True
 
 
 def test_package_rejects_invalid_calculation_config(db: Session) -> None:

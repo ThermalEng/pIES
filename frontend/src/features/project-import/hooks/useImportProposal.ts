@@ -13,7 +13,7 @@
 import { useCallback, useRef, useState } from 'react'
 
 import { errorMessage } from '../../../i18n'
-import type { ImportProposal, Project } from '../../../types'
+import type { ImportPluginCompatibilitySummary, ImportProposal, Project } from '../../../types'
 import { confirmImport, proposeImport } from '../api'
 import { errorReasons, proposalSnapshot } from '../mappers'
 import type { ImportFlowState, ProposalView } from '../model'
@@ -33,6 +33,7 @@ interface DoneBase {
   proposal: ImportProposal
   view: ProposalView
   project: Project
+  pluginCompatibility: ImportPluginCompatibilitySummary | null
 }
 
 export function useImportProposal(onImported: () => Promise<boolean>): {
@@ -90,7 +91,15 @@ export function useImportProposal(onImported: () => Promise<boolean>): {
     void confirmImport(proposal.id).then(
       (result) => {
         if (seq !== seqRef.current) return
-        runRefresh({ proposal, view, project: result.project }, seq)
+        runRefresh(
+          {
+            proposal,
+            view,
+            project: result.project,
+            pluginCompatibility: result.pluginCompatibility ?? null,
+          },
+          seq,
+        )
       },
       (err: unknown) => {
         if (seq !== seqRef.current) return
@@ -103,7 +112,15 @@ export function useImportProposal(onImported: () => Promise<boolean>): {
     const current = stateRef.current
     if (current.status !== 'done' || current.refresh !== 'failed') return
     const seq = ++seqRef.current
-    runRefresh({ proposal: current.proposal, view: current.view, project: current.project }, seq)
+    runRefresh(
+      {
+        proposal: current.proposal,
+        view: current.view,
+        project: current.project,
+        pluginCompatibility: current.pluginCompatibility,
+      },
+      seq,
+    )
   }, [runRefresh])
 
   const reset = useCallback(() => {

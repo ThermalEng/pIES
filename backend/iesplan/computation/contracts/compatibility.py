@@ -246,72 +246,111 @@ def _check_supported_outputs(
         )
 
 
+def _resolve_plugin_optional(
+    plugins: Mapping[str, StagePluginSpec],
+    ref: str,
+    expected_kind: str,
+    *,
+    allow_missing: bool,
+) -> StagePluginSpec | None:
+    if allow_missing and ref not in plugins:
+        return None
+    return _resolve_plugin(plugins, ref, expected_kind)
+
+
 def validate_stage_compatibility(
     config: CalculationConfig,
     plugins: Mapping[str, StagePluginSpec],
+    *,
+    check_parameters: bool = True,
+    allow_missing_plugins: bool = False,
 ) -> None:
-    """Verify static consumes/produces compatibility, capabilities, and per-stage parameters_schema."""
+    """Verify static consumes/produces compatibility, capabilities, companions, and parameters_schema.
+
+    - ``check_parameters=False``: defers per-slot parameter schema checks (e.g. before running a
+      plugin migration script), while still enforcing consumes/produces, mode/precision, outputs,
+      and ``composition.companions``.
+    - ``allow_missing_plugins=True``: validates every constraint determinable from installed/resolved
+      specs without failing solely because an unrelated plugin is not yet installed.
+    """
     selected_specs: list[StagePluginSpec] = []
+    core_spec: StagePluginSpec | None = None
+    missing_evaluator = False
 
     # 1. Resolve core optimization stage (stepped generator+solver vs unified algorithm).
     if config.is_unified:
         assert config.algorithm is not None
-        core_spec = _resolve_plugin(plugins, config.algorithm, "algorithm")
-        selected_specs.append(core_spec)
-        if STAGE_INPUT_CONTRACT not in core_spec.consumes:
-            raise ComputationUnavailableError(
-                f"一体化算法 {core_spec.ref!r} 须声明消费阶段输入契约 {STAGE_INPUT_CONTRACT!r}",
-                reason="incompatible-contracts",
-            )
-        if ENGINEERING_SOLUTION_CONTRACT not in core_spec.produces:
-            raise ComputationUnavailableError(
-                f"一体化算法 {core_spec.ref!r} 须声明产出 {ENGINEERING_SOLUTION_CONTRACT!r}",
-                reason="incompatible-contracts",
-            )
-        check_parameters_against_schema(
-            core_spec.parameters_schema,
-            config.slot_options("algorithm"),
-            location_label="options/algorithm",
+        core_spec = _resolve_plugin_optional(
+            plugins, config.algorithm, "algorithm", allow_missing=allow_missing_plugins
         )
-        downstream_available_contracts = set(core_spec.produces)
+        if core_spec is None:
+            downstream_available_contracts: set[str] | None = None
+        else:
+            selected_specs.append(core_spec)
+            if STAGE_INPUT_CONTRACT not in core_spec.consumes:
+                raise ComputationUnavailableError(
+                    f"一体化算法 {core_spec.ref!r} 须声明消费阶段输入契约 {STAGE_INPUT_CONTRACT!r}",
+                    reason="incompatible-contracts",
+                )
+            if ENGINEERING_SOLUTION_CONTRACT not in core_spec.produces:
+                raise ComputationUnavailableError(
+                    f"一体化算法 {core_spec.ref!r} 须声明产出 {ENGINEERING_SOLUTION_CONTRACT!r}",
+                    reason="incompatible-contracts",
+                )
+            if check_parameters:
+                check_parameters_against_schema(
+                    core_spec.parameters_schema,
+                    config.slot_options("algorithm"),
+                    location_label="options/algorithm",
+                )
+            downstream_available_contracts = set(core_spec.produces)
     else:
         assert config.generator is not None and config.solver is not None
-        gen_spec = _resolve_plugin(plugins, config.generator, "generator")
-        sol_spec = _resolve_plugin(plugins, config.solver, "solver")
+        gen_spec = _resolve_plugin_optional(
+            plugins, config.generator, "generator", allow_missing=allow_missing_plugins
+        )
+        sol_spec = _resolve_plugin_optional(
+            plugins, config.solver, "solver", allow_missing=allow_missing_plugins
+        )
         core_spec = gen_spec
-        selected_specs.extend([gen_spec, sol_spec])
-
-        if STAGE_INPUT_CONTRACT not in gen_spec.consumes:
-            raise ComputationUnavailableError(
-                f"生成器 {gen_spec.ref!r} 须声明消费阶段输入契约 {STAGE_INPUT_CONTRACT!r}",
-                reason="incompatible-contracts",
-            )
-        if not gen_spec.produces:
-            raise ComputationUnavailableError(
-                f"生成器 {gen_spec.ref!r} 未声明 produces 求解包契约",
-                reason="incompatible-contracts",
-            )
-        if not sol_spec.consumes or not (set(gen_spec.produces) & set(sol_spec.consumes)):
-            raise ComputationUnavailableError(
-                f"生成器 {gen_spec.ref!r} produces={list(gen_spec.produces)!r} "
-                f"与求解器 {sol_spec.ref!r} consumes={list(sol_spec.consumes)!r} 不匹配",
-                reason="incompatible-contracts",
-            )
-        if PRIMAL_SOLUTION_CONTRACT not in sol_spec.produces:
-            raise ComputationUnavailableError(
-                f"求解器 {sol_spec.ref!r} 须声明产出 {PRIMAL_SOLUTION_CONTRACT!r}",
-                reason="incompatible-contracts",
-            )
-        check_parameters_against_schema(
-            gen_spec.parameters_schema,
-            config.slot_options("generator"),
-            location_label="options/generator",
-        )
-        check_parameters_against_schema(
-            sol_spec.parameters_schema,
-            config.slot_options("solver"),
-            location_label="options/solver",
-        )
+        if gen_spec is not None:
+            selected_specs.append(gen_spec)
+            if STAGE_INPUT_CONTRACT not in gen_spec.consumes:
+                raise ComputationUnavailableError(
+                    f"生成器 {gen_spec.ref!r} 须声明消费阶段输入契约 {STAGE_INPUT_CONTRACT!r}",
+                    reason="incompatible-contracts",
+                )
+            if not gen_spec.produces:
+                raise ComputationUnavailableError(
+                    f"生成器 {gen_spec.ref!r} 未声明 produces 求解包契约",
+                    reason="incompatible-contracts",
+                )
+            if check_parameters:
+                check_parameters_against_schema(
+                    gen_spec.parameters_schema,
+                    config.slot_options("generator"),
+                    location_label="options/generator",
+                )
+        if sol_spec is not None:
+            selected_specs.append(sol_spec)
+            if PRIMAL_SOLUTION_CONTRACT not in sol_spec.produces:
+                raise ComputationUnavailableError(
+                    f"求解器 {sol_spec.ref!r} 须声明产出 {PRIMAL_SOLUTION_CONTRACT!r}",
+                    reason="incompatible-contracts",
+                )
+            if check_parameters:
+                check_parameters_against_schema(
+                    sol_spec.parameters_schema,
+                    config.slot_options("solver"),
+                    location_label="options/solver",
+                )
+        if gen_spec is not None and sol_spec is not None:
+            if not sol_spec.consumes or not (set(gen_spec.produces) & set(sol_spec.consumes)):
+                raise ComputationUnavailableError(
+                    f"生成器 {gen_spec.ref!r} produces={list(gen_spec.produces)!r} "
+                    f"与求解器 {sol_spec.ref!r} consumes={list(sol_spec.consumes)!r} 不匹配",
+                    reason="incompatible-contracts",
+                )
         # Backend restricted-subprocess ResultAdapter restores primal-solution -> engineering-solution.
         downstream_available_contracts = {ENGINEERING_SOLUTION_CONTRACT}
 
@@ -320,15 +359,21 @@ def validate_stage_compatibility(
     financial_eval_refs: list[str] = []
     for idx, ev in enumerate(config.evaluators):
         ev_ref = str(ev["evaluator"])
-        ev_spec = _resolve_plugin(plugins, ev_ref, "evaluator")
+        ev_spec = _resolve_plugin_optional(
+            plugins, ev_ref, "evaluator", allow_missing=allow_missing_plugins
+        )
+        if ev_spec is None:
+            missing_evaluator = True
+            continue
         selected_specs.append(ev_spec)
         eval_specs.append(ev_spec)
-        if ENGINEERING_SOLUTION_CONTRACT not in ev_spec.consumes or not (
-            set(ev_spec.consumes) & downstream_available_contracts
+        if ENGINEERING_SOLUTION_CONTRACT not in ev_spec.consumes or (
+            downstream_available_contracts is not None
+            and not (set(ev_spec.consumes) & downstream_available_contracts)
         ):
             raise ComputationUnavailableError(
                 f"评价器 {ev_ref!r} consumes={list(ev_spec.consumes)!r} "
-                f"与上游产出 {sorted(downstream_available_contracts)!r} 不匹配",
+                f"与上游产出 {sorted(downstream_available_contracts or ())!r} 不匹配",
                 reason="incompatible-contracts",
             )
         if not (set(ev_spec.produces) & SUPPORTED_EVALUATOR_OUTPUT_CONTRACTS):
@@ -339,11 +384,12 @@ def validate_stage_compatibility(
             )
         if FINANCIAL_EVALUATION_CONTRACT in ev_spec.produces:
             financial_eval_refs.append(ev_spec.ref)
-        check_parameters_against_schema(
-            ev_spec.parameters_schema,
-            ev["parameters"],  # type: ignore[arg-type]
-            location_label=f"evaluators/{idx}/parameters",
-        )
+        if check_parameters:
+            check_parameters_against_schema(
+                ev_spec.parameters_schema,
+                ev["parameters"],  # type: ignore[arg-type]
+                location_label=f"evaluators/{idx}/parameters",
+            )
 
     if len(financial_eval_refs) > 1:
         raise ComputationUnavailableError(
@@ -353,7 +399,21 @@ def validate_stage_compatibility(
         )
 
     # 4. Check explicit mode, precision, outputs, and optional companions constraints.
-    _check_mode_and_precision(core_spec, selected_specs, config)
-    _check_supported_outputs(core_spec, eval_specs, config)
+    if core_spec is not None:
+        _check_mode_and_precision(core_spec, selected_specs, config)
+        if not missing_evaluator:
+            _check_supported_outputs(core_spec, eval_specs, config)
+    else:
+        for spec in selected_specs:
+            if spec.modes and config.mode not in spec.modes:
+                raise ComputationUnavailableError(
+                    f"插件 {spec.ref!r} 不支持计算模式 {config.mode!r}",
+                    reason="incompatible-mode",
+                )
+            if spec.precisions and config.precision not in spec.precisions:
+                raise ComputationUnavailableError(
+                    f"插件 {spec.ref!r} 不支持计算精度 {config.precision!r}",
+                    reason="incompatible-precision",
+                )
     for spec in selected_specs:
         _check_companions(spec, config)

@@ -807,7 +807,19 @@ def test_first_upgrade_adds_missing_items_then_refreshes_only_changed_official_i
         status = ecosystem_app.official_suite_status(db, suite)
         assert status["in_sync"] and status["synced_pies_version"] == __version__
         assert status["disabled_official_ids"] == [disabled.stable_id]
-        assert status["incompatible_artifacts"] == [{
-            "id": local.stable_id, "kind": "device_model", "version": "1",
-            "required_pies": "<1.0.0", "actual_pies": __version__,
-        }]
+        assert len(status["incompatible_artifacts"]) == 1
+        incompat = status["incompatible_artifacts"][0]
+        assert {
+            "id": incompat["id"],
+            "kind": incompat["kind"],
+            "version": incompat["version"],
+            "required_pies": incompat["required_pies"],
+            "actual_pies": incompat["actual_pies"],
+        } == {
+            "id": local.stable_id,
+            "kind": "device_model",
+            "version": "1",
+            "required_pies": "<1.0.0",
+            "actual_pies": __version__,
+        }
+        assert "<1.0.0" in incompat["reason"]

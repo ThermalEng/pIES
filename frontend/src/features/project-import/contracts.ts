@@ -9,7 +9,7 @@
  * 或预建展示); 只有确认成功返回才表示已导入。
  */
 
-import type { ProjectRole } from '../../types'
+import type { ImportPluginCompatibilitySummary, ProjectRole } from '../../types'
 import type { ProjectDto } from '../projects'
 
 /** 导入提案主体(与后端 _proposal_to_dict 一一对应)。 */
@@ -29,10 +29,11 @@ export interface ImportProposalResponseDto {
   proposal: ImportProposalDto
 }
 
-/** 确认响应: 精确 {project, my_role}(project 与项目主体同形, 经 projects 映射)。 */
+/** 确认响应: {project, my_role, plugin_compatibility?}(project 与项目主体同形, 经 projects 映射)。 */
 export interface ImportConfirmResponseDto {
   project: ProjectDto
   my_role: unknown
+  plugin_compatibility?: ImportPluginCompatibilitySummary | null
 }
 
 /** 确认后角色(字符串才采用, 其余为 null, 不猜测)。 */
