@@ -591,6 +591,9 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.getByTestId('mp-browse-library').click()
     await page.getByTestId('drawer-proto-ies.device.grid_connection')
       .getByRole('button', { name: /克隆到画布|Clone to canvas/i }).click()
+    // 旧项目未指定地区，需先确认示例电价。
+    await expect(page.getByTestId('mp-quote-confirm-dialog')).toContainText('CN-Mainland')
+    await page.getByRole('button', { name: /确认并添加设备|Confirm and add/i }).click()
     const economics = page.locator('#mp-device-sidebar-tab-economics')
     await economics.click()
     const link = page.getByRole('link', { name: /去数据管理生成.*上传价格数据/ })
@@ -618,6 +621,141 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     expect(await source()).toEqual(original)
     session.assertNoErrors()
   })
+
+  test('地区推荐、独立结算币种、跨地区电价换算与模板切换', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('fx-grid'), strongPassword('Quote'))
+    const session = await createSession(page, eng.username, eng.password)
+    await page.getByRole('button', { name: '新建项目', exact: true }).first().click()
+    await page.locator('#pp-create-name').fill(uniqueName('fx-project'))
+    await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('10')
+    const currency = page.locator('#pp-create-currency')
+    for (const [region, code, template] of [
+      ['DE', 'EUR', 'de-commercial'],
+      ['GB', 'GBP', 'gb-commercial'],
+      ['JP', 'JPY', 'jp-general-industrial'],
+      ['CN-Mainland', 'CNY', 'cn-general-industrial'],
+      ['US', 'USD', 'us-commercial-macrs'],
+    ] as const) {
+      await page.locator('#pp-create-region').selectOption(region)
+      await expect(currency).toHaveValue(code)
+      await expect(page.locator('#pp-create-template')).toHaveValue(template)
+    }
+    await currency.selectOption('EUR')
+    const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST')
+    await page.getByRole('button', { name: '确认', exact: true }).click()
+    const { project } = await (await created).json()
+    expect(project).toMatchObject({ region: 'US', currency: 'EUR' })
+    const path = `/projects/${project.id}`
+    const readProfile = async () =>
+      (await requestJson(page.request, 'GET', `/api${path}/finance-profile`)).finance_profile.profile
+    const original = await readProfile()
+    expect(original).toMatchObject({ region: 'US', currency: 'EUR', price_basis: 'tax_exclusive' })
+    await page.goto(`${path}/model`)
+    await page.getByTestId('mp-browse-library').click()
+    await page.getByTestId('drawer-proto-ies.device.grid_connection')
+      .getByRole('button', { name: '克隆到画布' }).click()
+    const dialog = page.getByTestId('mp-quote-confirm-dialog')
+    await expect(dialog).toContainText('CN-Mainland')
+    await expect(dialog).toContainText('tax_exclusive')
+    const confirm = page.getByRole('button', { name: '确认并添加设备' })
+    await page.locator('#mp-quote-fx-rate').fill('0')
+    await confirm.click()
+    await expect(dialog).toContainText('正数汇率')
+    await page.locator('#mp-quote-fx-rate').fill('7.20')
+    await page.locator('#mp-quote-save-rate').check()
+    await page.locator('#mp-quote-convert-csv').check()
+    const saved = page.waitForResponse(r => r.url().endsWith(`/api${path}/draft`) && r.request().method() === 'PUT')
+    await confirm.click()
+    expect((await saved).status()).toBe(200)
+    const state = await requestJson(page.request, 'GET', `/api${path}`)
+    expect(state.project.exchange_rates).toEqual({ CNY: '7.20' })
+    const tariffs = state.draft.content.model.devices[0].economics.energy_tariffs
+    expect(tariffs.electricity_import.pricing.series_meta.unit).toBe('EUR/kWh')
+    expect(tariffs.electricity_import.max_capacity_charge.rate.unit).toBe('EUR/kW')
+    expect(tariffs.electricity_export.pricing.value.unit).toBe('EUR/kWh')
+    await page.goto(`${path}/finance`)
+    await page.locator('#finance-template-select').selectOption('cn-general-industrial')
+    await page.getByRole('button', { name: '实例化并应用' }).click()
+    await expect(page.getByText(/已按项目结算币种/).first()).toBeVisible()
+    expect(await readProfile()).toMatchObject({ region: 'CN-Mainland', currency: 'EUR' })
+    expect((await requestJson(page.request, 'GET', `/api${path}`)).project.region).toBe('US')
+    session.assertNoErrors()
+  })
+
+  test('模板目录不可用时按提示创建未绑定项目', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('fx-offline'), strongPassword('Quote'))
+    await createSession(page, eng.username, eng.password)
+    await page.route('**/api/finance-profiles/templates', route =>
+      route.fulfill({ status: 503, json: { detail: 'unavailable' } }))
+    await page.getByRole('button', { name: '新建项目', exact: true }).first().click()
+    await expect(page.getByText('地区与财税模板目录加载失败')).toBeVisible()
+    await page.locator('#pp-create-name').fill(uniqueName('no-template'))
+    await page.locator('#pp-create-start-year').fill('2026')
+    await page.locator('#pp-create-operation-years').fill('10')
+    const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST')
+    await page.getByRole('button', { name: '确认', exact: true }).click()
+    const { project } = await (await created).json()
+    const profile = await page.request.get(`/api/projects/${project.id}/finance-profile`)
+    expect(profile.status()).toBe(404)
+  })
+
+  for (const bindLocal of [true, false]) {
+    test(`手填美元电网报价并${bindLocal ? '绑定本地日循环电价' : '保留待绑定电价'}`, async ({ page, request }) => {
+      const eng = await createEngineer(request, uniqueName('fx-manual'), strongPassword('Quote'))
+      const session = await createSession(page, eng.username, eng.password)
+      const { project } = await requestJson(page.request, 'POST', '/api/projects', {
+        name: uniqueName('local-quote'), region: 'US', currency: 'USD',
+        baseline_resolution: '1h', baseline_start_year: 2026,
+        baseline_operation_years: 10, baseline_scenario_mode: 'single',
+      })
+      const root = `/api/projects/${project.id}`
+      if (bindLocal) {
+        // 先按显式汇率导入一条项目币种的 24 点价格序列。
+        await requestJson(page.request, 'PUT', `${root}/draft`, {
+          expected_revision: 1,
+          commands: [{
+            id: 'seed', unit: 'model', type: 'model.clone_prototype',
+            payload: {
+              prototype_id: 'ies.device.grid_connection', name: 'seed',
+              fx_rate: '7.2', confirm_quote: true, convert_price_series: true,
+            },
+          }],
+        })
+      }
+      await page.goto(`/projects/${project.id}/model`)
+      await page.getByTestId('mp-browse-library').click()
+      await page.getByTestId('drawer-proto-ies.device.grid_connection')
+        .getByRole('button', { name: '克隆到画布' }).click()
+      await page.locator('#mp-quote-mode-manual').check()
+      const panel = page.getByTestId('mp-quote-manual-panel')
+      await panel.locator('input[id$=".pricing.value"]').fill('0.06')
+      await panel.locator('input[id$=".max_capacity_charge.rate"]').fill('12.34')
+      const series = panel.locator('#mp-quote-price-series-electricity_import')
+      if (bindLocal) await series.selectOption({ index: 1 })
+      const oid = await series.inputValue()
+      const saved = page.waitForResponse(r => r.url().endsWith(`${root}/draft`) && r.request().method() === 'PUT')
+      await page.getByRole('button', { name: '确认并添加设备' }).click()
+      const response = await saved
+      expect(response.status(), await response.text()).toBe(200)
+      const state = await requestJson(page.request, 'GET', root)
+      const tariffs = state.draft.content.model.devices.at(-1).economics.energy_tariffs
+      expect(tariffs.electricity_export.pricing.value).toEqual({ value: '0.06', unit: 'USD/kWh' })
+      expect(tariffs.electricity_import.max_capacity_charge.rate).toEqual({ value: '12.34', unit: 'USD/kW' })
+      const pricing = tariffs.electricity_import.pricing
+      expect(pricing).not.toHaveProperty('path')
+      if (bindLocal) {
+        expect(pricing).toMatchObject({
+          kind: 'time_series', mode: 'data_repeat', ref: oid,
+          series_meta: { resolution: '1h', point_count: 24, unit: 'USD/kWh' },
+        })
+      } else {
+        expect(pricing).not.toHaveProperty('series_meta')
+        expect(pricing).not.toHaveProperty('ref')
+      }
+      session.assertNoErrors()
+    })
+  }
 
   test('分层选框与设备库 Copy-on-Drop、多列绑定、高级方程解锁、复制节点、另存入库与卸载独立性', async ({ browser }) => {
     const username = uniqueName('es-v190-model')
@@ -809,7 +947,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
           id: 'e2e-clone-grid',
           unit: 'model',
           type: 'model.clone_prototype',
-          payload: { prototype_id: 'ies.device.grid_connection', name: 'grid_check', position: { x: 40, y: 120 } },
+          payload: { prototype_id: 'ies.device.grid_connection', name: 'grid_check', confirm_quote: true, position: { x: 40, y: 120 } },
         },
         {
           id: 'e2e-wire-load',

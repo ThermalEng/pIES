@@ -147,6 +147,8 @@ predefined_interfaces:
     mode: constant
     value: 25
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: equipment
       tax_category: equip_10y

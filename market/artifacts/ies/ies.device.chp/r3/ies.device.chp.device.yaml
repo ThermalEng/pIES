@@ -135,6 +135,8 @@ equations:
   variables: {}
   relations: [{id: electric_generation, expression: 'electric_out[t] = gas_in[t] * lhv_kwh_per_m3 * electric_efficiency'}, {id: heat_generation, expression: 'heat_out[t] = gas_in[t] * lhv_kwh_per_m3 * thermal_efficiency'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: equipment
       tax_category: equip_10y

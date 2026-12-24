@@ -21,7 +21,36 @@ export interface FinanceProfileRowDto {
   id: number
   profile_id: string
   region: string
+  currency?: string | null
   object_id: number | null
+}
+
+/** 内置地区信息 DTO（静态目录）。 */
+export interface RegionInfoDto {
+  code: string
+  name_zh: string
+  name_en: string
+  default_currency: string | null
+  default_template_id: string
+}
+
+/** 内置币种无关财税模板摘要 DTO。 */
+export interface RegionFinanceTemplateDto {
+  template_id: string
+  region: string
+  name_zh: string
+  name_en: string
+  summary_zh: string
+  summary_en: string
+  default_currency: string | null
+  price_basis: string
+  uses_schedule_depreciation: boolean
+}
+
+/** 地区与模板目录响应 DTO。 */
+export interface FinanceTemplateCatalogDto {
+  regions: RegionInfoDto[]
+  templates: RegionFinanceTemplateDto[]
 }
 
 /** 已登记列表响应 DTO。 */

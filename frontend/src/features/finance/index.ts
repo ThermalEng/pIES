@@ -4,11 +4,13 @@
 
 export { parseYamlOrJsonObject, serializeFinanceYaml } from './document'
 export {
+  applyFinanceTemplate,
   deleteFinanceOverrides,
   getEffectiveFinance,
   getFinanceOverrides,
   getProjectFinanceProfile,
   listFinanceProfiles,
+  listFinanceTemplates,
   registerFinanceProfile,
   saveFinanceOverrides,
   setProjectFinanceProfile,
@@ -43,6 +45,9 @@ export type {
   FinanceProfileEnvelopeDto,
   FinanceProfileListDto,
   FinanceProfileRowDto,
+  FinanceTemplateCatalogDto,
+  RegionFinanceTemplateDto,
+  RegionInfoDto,
   SaveOverridesEnvelopeDto,
   SetProjectProfileDto,
 } from './contracts'

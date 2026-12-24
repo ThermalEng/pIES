@@ -30,10 +30,22 @@ from iesplan.core.expression import (
     ExpressionSyntaxError,
     parse_expr,
 )
+from iesplan.core.unitparse import NUMBER_RE
+from iesplan.core.units import CATEGORY_CURRENCY, UNITS
 
-#: 金额字面量(数值 + 币种词)：只核已知币种词汇（与装配规划闸门同模式）。
+#: 金额字面量(数值 + 币种词)：数字语法复用 unitparse.NUMBER_RE（含科学计数法），
+#: 币种集合从公共单位目录派生，不硬编码固定枚举。
+_CURRENCY_CODES: tuple[str, ...] = tuple(
+    sorted(
+        (sym for sym, spec in UNITS.items() if spec.category == CATEGORY_CURRENCY),
+        key=len,
+        reverse=True,
+    )
+)
+_CURRENCY_PATTERN = "|".join(re.escape(c) for c in _CURRENCY_CODES)
+_NUMBER_BODY = NUMBER_RE.pattern.removeprefix("[+-]?")
 _CURRENCY_LITERAL_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])\d[\d_]*(?:\.\d+)?\s*(CNY|USD)(?![A-Za-z0-9_])"
+    rf"(?<![A-Za-z0-9_.])(?:{_NUMBER_BODY})\s*({_CURRENCY_PATTERN})(?![A-Za-z0-9_])"
 )
 
 #: 别名改写前缀(引擎安全：不含被禁子串；与 qconst 内部名前缀不冲突)。

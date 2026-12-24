@@ -9,6 +9,7 @@
 
 import { getLocale, translate } from '../i18n'
 import type { Locale } from '../i18n'
+import type { Currency } from '../types'
 
 // ---------------------------------------------------------------------------
 // Intl 缓存
@@ -131,7 +132,7 @@ export interface MoneyOptions {
 /** 金额格式化(按币种与语言)。 */
 export function formatMoney(
   value: number | null | undefined,
-  currency: 'CNY' | 'USD' = 'CNY',
+  currency: Currency = 'CNY',
   opts: MoneyOptions = {},
 ): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
@@ -147,9 +148,8 @@ export function formatMoney(
   return `${sign}${symbolOf(currency)}${body}`
 }
 
-function symbolOf(currency: 'CNY' | 'USD'): string {
-  if (getLocale() === 'zh') return currency === 'CNY' ? '¥' : 'US$'
-  return currency === 'CNY' ? 'CN¥' : '$'
+function symbolOf(currency: Currency): string {
+  return `${currency} `
 }
 
 // ---------------------------------------------------------------------------

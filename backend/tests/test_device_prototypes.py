@@ -557,7 +557,9 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
         {
             "name": "incompatible_device_data_units",
             "model": bad_draft["model"],
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+            "project_baseline": {
+                "resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
+            },
         },
         dataset_contents=_dataset_contents_for(db, pid, bad_draft),
         finance=fin_ref,
@@ -586,7 +588,9 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
             {
                 "name": f"device_data_{col}",
                 "model": draft_content["model"],
-                "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+                "project_baseline": {
+                    "resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
+                },
             },
             dataset_contents=_dataset_contents_for(db, pid, draft_content),
             finance=fin_ref,
@@ -854,7 +858,11 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
                     "id": "clone-1h",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"prototype_id": "ies.device.custom_feeder_1h", "name": "feeder_a"},
+                    "payload": {
+                        "prototype_id": "ies.device.custom_feeder_1h",
+                        "name": "feeder_a",
+                        "confirm_quote": True,
+                    },
                 }
             ],
         },
@@ -896,7 +904,11 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
                     "id": "clone-15m",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"prototype_id": "ies.device.custom_feeder_15m", "name": "feeder_b"},
+                    "payload": {
+                        "prototype_id": "ies.device.custom_feeder_15m",
+                        "name": "feeder_b",
+                        "confirm_quote": True,
+                    },
                 }
             ],
         },
@@ -1154,7 +1166,11 @@ def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
                     "id": "c-feeder",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"prototype_id": "ies.device.pkg_feeder", "name": "feeder1"},
+                    "payload": {
+                        "prototype_id": "ies.device.pkg_feeder",
+                        "name": "feeder1",
+                        "confirm_quote": True,
+                    },
                 }
             ],
         },
@@ -1580,13 +1596,21 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                     "id": "clone-grid",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"prototype_id": "ies.device.grid_connection", "name": "grid1"},
+                    "payload": {
+                        "prototype_id": "ies.device.grid_connection",
+                        "name": "grid1",
+                        "confirm_quote": True,
+                    },
                 },
                 {
                     "id": "clone-monthly",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"prototype_id": "acme.device.monthly_grid", "name": "grid_m"},
+                    "payload": {
+                        "prototype_id": "acme.device.monthly_grid",
+                        "name": "grid_m",
+                        "confirm_quote": True,
+                    },
                 },
             ],
         },
@@ -1625,7 +1649,9 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         {
             "name": "unbound_grid",
             "model": reloaded_only_grid1["model"],
-            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+            "project_baseline": {
+                "resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
+            },
         },
         finance=fin_ref,
         planning=planning_cfg,
@@ -1660,7 +1686,9 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         {
             "name": "rebound_grid",
             "model": {"devices": [grid1_rebound], "connections": []},
-            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+            "project_baseline": {
+                "resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
+            },
         },
         finance=fin_ref,
         planning=planning_cfg,
@@ -1757,7 +1785,9 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         {
             "name": "kwh_mismatch",
             "model": bad_load_draft["model"],
-            "project_baseline": {"resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+            "project_baseline": {
+                "resolution": "15min", "start_year": 2026, "scenario_mode": "single", "operation_years": 1,
+            },
         },
         dataset_contents=_dataset_contents_for(db, pid, bad_load_draft),
         finance=fin_ref,
@@ -2021,7 +2051,9 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "id": "clone-r3-grid",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": r3_art["id"], "name": "grid_r3"},
+                    "payload": {
+                        "artifact_id": r3_art["id"], "name": "grid_r3", "confirm_quote": True,
+                    },
                 }
             ],
         },
@@ -2059,7 +2091,9 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "id": "reclone-ts",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": saved_ts["id"], "name": "grid_ts_reused"},
+                    "payload": {
+                        "artifact_id": saved_ts["id"], "name": "grid_ts_reused", "confirm_quote": True,
+                    },
                 }
             ],
         },
@@ -2149,7 +2183,9 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "id": "reclone-m",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": saved_m["id"], "name": "grid_m_reused"},
+                    "payload": {
+                        "artifact_id": saved_m["id"], "name": "grid_m_reused", "confirm_quote": True,
+                    },
                 }
             ],
         },

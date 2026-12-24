@@ -55,14 +55,21 @@ export interface ClonePrototypePayloadDto {
   name: string
   asset_origin?: DeviceKind
   position?: { x: number; y: number }
+  fx_rate?: string
+  save_exchange_rate?: boolean
+  confirm_quote?: boolean
+  convert_price_series?: boolean
+  economics?: DeviceEconomics
 }
 
-/** Copy-on-Drop 分辨率不匹配未绑定提示。 */
+/** Copy-on-Drop 种子数据未绑定提示（分辨率不匹配或外币价格未换算）。 */
 export interface UnboundSeedNoticeDto {
   slot: string
   path?: string | null
   csv_resolution?: string | null
   project_resolution?: string | null
+  quote_currency?: string | null
+  project_currency?: string | null
   reason: string
 }
 

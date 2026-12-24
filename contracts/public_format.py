@@ -152,6 +152,9 @@ PUBLIC_UNIT_VOCABULARY: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # Currency
     ("CNY", "currency", ("元", "人民币")),
     ("USD", "currency", ("美元",)),
+    ("EUR", "currency", ("欧元",)),
+    ("JPY", "currency", ("日元",)),
+    ("GBP", "currency", ("英镑",)),
     # Duration
     ("s", "duration", ("s", "sec", "秒")),
     ("min", "duration", ("分钟", "minute", "分")),

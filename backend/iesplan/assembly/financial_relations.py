@@ -231,7 +231,7 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
                 for asid, asset in finance.assets.items():
                     cat = finance.tax_categories[asset.tax_category]
                     start = construction_period + asset.available_from
-                    if start <= period < start + cat.depreciation.life_years:
+                    if start <= period < start + cat.depreciation.effective_life_years:
                         edges.append(
                             FinancialDependencyEdge(
                                 ("asset", asid, "scalar", 0, "basis"),

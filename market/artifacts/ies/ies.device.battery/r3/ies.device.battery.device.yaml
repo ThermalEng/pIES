@@ -199,6 +199,8 @@ equations:
           property_ref: rated_power_kw
   relations: [{id: power_balance, expression: 'electricity[t] = discharge[t] - charge[t]'}, {id: charge_discharge_exclusivity, expression: 'charge[t] * discharge[t] = 0'}, {id: energy_update, expression: 'stored_energy[t] = stored_energy[t-1] + (charge[t] * charge_efficiency - discharge[t] / discharge_efficiency) * step_duration'}, {id: minimum_energy, expression: 'above_minimum[t] = stored_energy[t] - min_soc * capacity_kwh'}, {id: maximum_energy, expression: 'below_maximum[t] = max_soc * capacity_kwh - stored_energy[t]'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: equipment
       tax_category: equip_10y

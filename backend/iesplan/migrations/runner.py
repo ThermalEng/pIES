@@ -45,6 +45,10 @@ from iesplan.migrations.v1_10_0_data_generators import (
     MIGRATION_VERSION as DATA_GENERATORS_MIGRATION_VERSION,
 )
 from iesplan.migrations.v1_10_0_data_generators import upgrade_data_generators
+from iesplan.migrations.v2_0_0_multicurrency_and_region import (
+    MIGRATION_VERSION as MULTICURRENCY_MIGRATION_VERSION,
+)
+from iesplan.migrations.v2_0_0_multicurrency_and_region import upgrade_multicurrency_and_region
 
 MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (MIGRATION_VERSION, upgrade_calc_configs),
@@ -56,6 +60,7 @@ MIGRATIONS: tuple[tuple[str, Callable[[Connection], int]], ...] = (
     (DEVICE_BOUND_ECONOMICS_MIGRATION_VERSION, upgrade_device_bound_economics),
     (DEVICE_PROTOTYPES_MIGRATION_VERSION, upgrade_device_prototypes),
     (DATA_GENERATORS_MIGRATION_VERSION, upgrade_data_generators),
+    (MULTICURRENCY_MIGRATION_VERSION, upgrade_multicurrency_and_region),
 )
 
 #: 已退役的历史迁移版本集合（老脚本退役后在此登记，避免触发未知未来版本误报）。

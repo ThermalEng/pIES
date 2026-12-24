@@ -1098,6 +1098,35 @@ def _rezip_mutate(zip_bytes: bytes, mutations: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
+def test_import_rejects_cross_currency_project_and_history_profiles(client: TestClient, db: Session) -> None:
+    owner = make_user(db, "fx_pkg_owner")
+    importer = make_user(db, "fx_pkg_importer")
+    pid = _create_project(client, owner)
+    _setup_finance(client, owner, pid)
+    _save_planning(client, owner, pid)
+    _create_hist_version(client, owner, pid, "cny-history")
+    package = _export_zip(client, owner, pid)
+    headers = _h(client, importer)
+    for history_only in (False, True):
+        def change_currency(manifest, history_only=history_only):
+            manifest["project"]["currency"] = "EUR"
+            if history_only:
+                manifest["files"].pop("configs")
+
+        bad = _rezip_with_manifest(package, change_currency)
+        resp = client.post(
+            "/api/projects/import",
+            files={"file": ("pkg.zip", bad, "application/zip")},
+            headers=headers,
+        )
+        assert resp.status_code == 400, resp.text
+        reasons = resp.json()["error"]["params"]["reasons"]
+        assert any(
+            "CNY" in reason and "EUR" in reason and ("0001" in reason) == history_only
+            for reason in reasons
+        ), reasons
+
+
 def test_import_rejects_illegal_history_overrides(client: TestClient, db: Session) -> None:
     """历史 Overrides 非法字头 → 上传 400, reasons 指明版本与原因。"""
     owner = make_user(db, "ill_owner")

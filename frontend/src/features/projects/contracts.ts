@@ -49,6 +49,8 @@ export interface ProjectDto {
   status: ProjectStatus
   owner_id: number
   currency: Currency
+  region?: string | null
+  exchange_rates?: Record<string, string>
   project_baseline: ProjectBaselineDto
   schema_version: number
   current_draft_id: number | null
@@ -74,6 +76,8 @@ export interface ProjectCreateRequestDto {
   name: string
   description: string | null
   currency: string
+  region?: string | null
+  finance_template_id?: string | null
   baseline_resolution: string
   baseline_start_year: number
   baseline_operation_years: number

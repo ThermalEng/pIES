@@ -423,6 +423,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         payload: {
           prototype_id: specOf(kw).stable_id,
           name: devName(kw),
+          ...(kw === 'grid_connection' ? { confirm_quote: true } : {}),
           asset_origin: kw === 'grid_connection' ? 'existing' : 'new',
         },
       }))

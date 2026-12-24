@@ -373,6 +373,11 @@ def restore_version(
             content_object_id=content_object_id,
             updated_by=user.id,
         )
+        project_domain.update_project_exchange_rates(
+            db,
+            project.id,
+            dict(source.exchange_rates or {}),
+        )
         project_domain.update_revision_pointers(
             db,
             project.id,

@@ -1403,6 +1403,8 @@ def build_device_summary(
 
         econ_summary = {
             "currency": currency,
+            "quote_region": econ.get("quote_region") if isinstance(econ.get("quote_region"), str) else None,
+            "price_basis": econ.get("price_basis") if isinstance(econ.get("price_basis"), str) else None,
             "construction": construction_sum,
             "maintenance": maintenance_sum,
             "energy_tariffs": tariff_sum,

@@ -30,6 +30,7 @@ export async function cloneAndConfigureDevices(
       payload: {
         prototype_id: spec.prototypeId,
         name: spec.name,
+        ...(spec.prototypeId === 'ies.device.grid_connection' ? { confirm_quote: true } : {}),
         ...(spec.assetOrigin ? { asset_origin: spec.assetOrigin } : {}),
         ...(spec.position ? { position: spec.position } : {}),
       },

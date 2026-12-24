@@ -55,10 +55,27 @@ def test_compile_currency_mismatch_rejected() -> None:
         compile_planning_expression("pv_cap * 2 + 100 USD", SYMBOLS, currency="CNY")
 
 
+@pytest.mark.parametrize("currency", ["USD", "EUR", "JPY", "GBP"])
+def test_planning_budget_requires_project_currency(currency: str) -> None:
+    source = f"pv1__upfront_capex - 100 {currency}"
+    assert compile_planning_expression(source, SYMBOLS, currency=currency).dimension == (
+        ("currency", 1),
+    )
+    with pytest.raises(ExpressionDimensionError):
+        compile_planning_expression(source, SYMBOLS, currency="CNY")
+
+
 def test_compile_currency_skipped_when_none() -> None:
     # 单位字面量直接编译为 SI 数值 num 节点，不保留 qconst 变量
     expr = compile_planning_expression("100 USD", {}, currency=None)
     assert expr.ir == ("num", 100.0)
+
+
+def test_scientific_budget_requires_project_currency() -> None:
+    source = "pv1__upfront_capex - 1e6 EUR"
+    assert compile_planning_expression(source, SYMBOLS, currency="EUR").dimension == (("currency", 1),)
+    with pytest.raises(ExpressionDimensionError):
+        compile_planning_expression(source, SYMBOLS, currency="CNY")
 
 
 def test_compile_reports_root_dimension() -> None:

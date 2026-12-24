@@ -2,7 +2,7 @@ import { uploadLoad } from './setup/api'
 // 1.8.0 E2E 共享脚手架: 项目/地区财税画像/模型(设备内聚 economics)/冻结/配置走公开 API,
 // 评价确认/提交/结果查看走 UI。不注入前端状态, 不 mock 求解。
 
-import { OFFICIAL_GENERATOR } from './setup/assembly'
+import { OFFICIAL_FINANCE_EVALUATOR, OFFICIAL_GENERATOR } from './setup/assembly'
 import type { APIRequestContext } from '@playwright/test'
 import { cloneAndConfigureDevices, type ClonedDeviceSpec } from './setup/devices'
 import { financeProfile } from './setup/finance'
@@ -392,7 +392,7 @@ export async function scaffoldProject(
       solver: 'ies.solver.highs@1.16.1',
       algorithm: null,
       evaluators: outputs.includes('solution')
-        ? [{ evaluator: 'ies.evaluator.finance@1.2.0', parameters: {} }]
+        ? [{ evaluator: OFFICIAL_FINANCE_EVALUATOR, parameters: {} }]
         : [],
       precision: 'medium',
       time_limit_seconds: 600,

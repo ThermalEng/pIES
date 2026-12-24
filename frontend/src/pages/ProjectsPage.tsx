@@ -23,6 +23,8 @@ import {
   listProjects,
   unarchiveProject,
 } from '../features/projects'
+import { listFinanceTemplates } from '../features/finance'
+import type { RegionFinanceTemplateDto, RegionInfoDto } from '../features/finance'
 import { ImportProposalDialog } from '../features/project-import'
 import { listTasks } from '../features/tasks'
 import { translateError, useI18n } from '../i18n'
@@ -66,7 +68,8 @@ const PAGE_SIZE = 50
 const BASELINE_RESOLUTIONS: BaselineResolution[] = ['15min', '30min', '1h']
 
 export default function ProjectsPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
   const navigate = useNavigate()
 
   // 列表
@@ -83,7 +86,14 @@ export default function ProjectsPage() {
   // 新建项目对话框
   const [createOpen, setCreateOpen] = useState(false)
   const [createName, setCreateName] = useState('')
+  const [createRegion, setCreateRegion] = useState<string>('CN-Mainland')
   const [createCurrency, setCreateCurrency] = useState<Currency>('CNY')
+  const [createTemplateId, setCreateTemplateId] = useState<string>('cn-general-industrial')
+  const [regionCatalog, setRegionCatalog] = useState<RegionInfoDto[]>([])
+  const [templateCatalog, setTemplateCatalog] = useState<RegionFinanceTemplateDto[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogError, setCatalogError] = useState<string | null>(null)
+  const [catalogReload, setCatalogReload] = useState(0)
   const [createResolution, setCreateResolution] = useState<BaselineResolution>('1h')
   const [createStartYear, setCreateStartYear] = useState('')
   const [createStartYearError, setCreateStartYearError] = useState<string | null>(null)
@@ -159,6 +169,37 @@ export default function ProjectsPage() {
   useEffect(() => {
     void loadProjects(false)
   }, [statusFilter])
+
+  useEffect(() => {
+    if (!createOpen || regionCatalog.length > 0) return
+    let cancelled = false
+    setCatalogLoading(true)
+    setCatalogError(null)
+    void (async () => {
+      try {
+        const res = await listFinanceTemplates()
+        if (cancelled) return
+        setRegionCatalog(res.regions)
+        setTemplateCatalog(res.templates)
+        setCatalogError(null)
+        if (!createRegion && res.regions.length > 0) {
+          const def = res.regions.find((r) => r.code === 'CN-Mainland') ?? res.regions[0]
+          setCreateRegion(def.code)
+          setCreateTemplateId(def.default_template_id)
+        }
+      } catch (err) {
+        if (cancelled) return
+        setCatalogError(translateError(err as ApiError))
+        setCreateRegion('')
+        setCreateTemplateId('')
+      } finally {
+        if (!cancelled) setCatalogLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [createOpen, regionCatalog.length, catalogReload])
 
   // 成功/失败提示自动消失
   useEffect(() => {
@@ -252,9 +293,12 @@ export default function ProjectsPage() {
     setCreateOperationYearsError(null)
     setCreating(true)
     try {
+      const catalogUnavailable = Boolean(catalogError) || regionCatalog.length === 0
       await createProject({
         name,
         currency: createCurrency,
+        region: catalogUnavailable ? null : (createRegion || null),
+        finance_template_id: catalogUnavailable ? null : (createTemplateId || null),
         baseline_resolution: createResolution,
         baseline_start_year: startYear,
         baseline_operation_years: operationYears,
@@ -262,7 +306,9 @@ export default function ProjectsPage() {
       })
       setCreateOpen(false)
       setCreateName('')
+      setCreateRegion('CN-Mainland')
       setCreateCurrency('CNY')
+      setCreateTemplateId(regionCatalog.length > 0 ? 'cn-general-industrial' : '')
       setCreateResolution('1h')
       setCreateStartYear('')
       setCreateStartYearError(null)
@@ -534,6 +580,51 @@ export default function ProjectsPage() {
             }}
           />
         </FormField>
+        {catalogError ? (
+          <Alert variant="error" title={zh ? '地区与财税模板目录加载失败' : 'Failed to load region and tax templates'}>
+            <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+              <span>{catalogError}</span>
+              <div className="ies-flex" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={catalogLoading}
+                  onClick={() => setCatalogReload((n) => n + 1)}
+                >
+                  {t('ies.common.retry')}
+                </Button>
+                <span className="ies-text-secondary" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                  {zh ? '当前未自动绑定默认财税模板，可重试或创建后再配置。' : 'No default tax template will be attached unless you retry or configure later.'}
+                </span>
+              </div>
+            </div>
+          </Alert>
+        ) : null}
+        {regionCatalog.length > 0 ? (
+          <FormField label={t('ies.project.region')} htmlFor="pp-create-region">
+            <Select
+              id="pp-create-region"
+              value={createRegion}
+              onChange={(event) => {
+                const nextRegion = event.target.value
+                setCreateRegion(nextRegion)
+                const info = regionCatalog.find((r) => r.code === nextRegion)
+                if (info) {
+                  if (info.default_currency) {
+                    setCreateCurrency(info.default_currency as Currency)
+                  }
+                  setCreateTemplateId(info.default_template_id)
+                }
+              }}
+            >
+              {regionCatalog.map((r) => (
+                <option key={r.code} value={r.code}>
+                  {zh ? r.name_zh : r.name_en}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        ) : null}
         <FormField label={t('ies.project.currency')} htmlFor="pp-create-currency">
           <Select
             id="pp-create-currency"
@@ -542,6 +633,9 @@ export default function ProjectsPage() {
           >
             <option value="CNY">{t('ies.project.currency_cny')}</option>
             <option value="USD">{t('ies.project.currency_usd')}</option>
+            <option value="EUR">{t('ies.project.currency_eur')}</option>
+            <option value="JPY">{t('ies.project.currency_jpy')}</option>
+            <option value="GBP">{t('ies.project.currency_gbp')}</option>
           </Select>
         </FormField>
         <FormField
@@ -599,6 +693,35 @@ export default function ProjectsPage() {
             ))}
           </Select>
         </FormField>
+        {templateCatalog.length > 0 ? (
+          <details className="ies-disclosure" style={{ marginTop: 'var(--ies-space-2)' }}>
+            <summary className="ies-disclosure__summary">
+              <span>
+                {t('ies.project.finance_template_advanced')}
+                {(() => {
+                  const chosen = templateCatalog.find((tpl) => tpl.template_id === createTemplateId)
+                  if (!chosen) return ''
+                  return zh ? `：${chosen.name_zh}` : `: ${chosen.name_en}`
+                })()}
+              </span>
+            </summary>
+            <div className="ies-disclosure__body" style={{ paddingTop: 'var(--ies-space-2)' }}>
+              <FormField label={zh ? '默认财税模板（币种无关）' : 'Default tax template'} htmlFor="pp-create-template">
+                <Select
+                  id="pp-create-template"
+                  value={createTemplateId}
+                  onChange={(event) => setCreateTemplateId(event.target.value)}
+                >
+                  {templateCatalog.map((tpl) => (
+                    <option key={tpl.template_id} value={tpl.template_id}>
+                      {zh ? `${tpl.name_zh}（${tpl.summary_zh}）` : `${tpl.name_en} (${tpl.summary_en})`}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+            </div>
+          </details>
+        ) : null}
       </Dialog>
 
       {/* 归档确认 */}

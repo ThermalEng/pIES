@@ -535,6 +535,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "quote_region": { "type": "string", "minLength": 1 },
+        "price_basis": { "type": "string", "enum": ["tax_inclusive", "tax_exclusive"] },
         "energy_tariffs": {
           "type": "object",
           "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
@@ -565,6 +567,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "quote_region": { "type": "string", "minLength": 1 },
+        "price_basis": { "type": "string", "enum": ["tax_inclusive", "tax_exclusive"] },
         "construction": {
           "type": "array",
           "items": {

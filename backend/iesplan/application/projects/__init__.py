@@ -36,6 +36,7 @@ from iesplan.application.projects.lifecycle import (
     save_device_to_library_case,
     unarchive_project_case,
     update_draft,
+    update_project_exchange_rates,
     version_to_dict,
 )
 from iesplan.application.projects.versions import (
@@ -80,5 +81,6 @@ __all__ = [
     "store_content_object",
     "unarchive_project_case",
     "update_draft",
+    "update_project_exchange_rates",
     "version_to_dict",
 ]

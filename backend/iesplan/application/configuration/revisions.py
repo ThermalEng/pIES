@@ -51,6 +51,7 @@ from iesplan.core.diagnostics import SEVERITY_ERROR
 from iesplan.core.errors import AppError, NotFoundError
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.finance import (
+    FIN_TRIPLET_INVALID,
     EffectiveFinanceConfig,
     FinanceOverrides,
     FinanceProfile,
@@ -189,10 +190,13 @@ def get_finance_profile_by_ref(db: Session, profile_id: str) -> tuple[FinancePro
 
 def profile_row_dict(row: FinanceProfileRecord) -> dict:
     """注册 Profile 行 → 公开字典(API/审计用; 不含 ORM 内部字段)。"""
+    profile_meta = row.content.get("profile") if isinstance(row.content, dict) else None
+    currency = profile_meta.get("currency") if isinstance(profile_meta, dict) else None
     return {
         "id": row.id,
         "profile_id": row.profile_id,
         "region": row.region,
+        "currency": currency,
         "object_id": row.object_id,
     }
 
@@ -295,13 +299,88 @@ def _set_project_finance_profile(
     (空覆盖 → Effective == Profile 内容)。
     """
     project = project_domain.require_project(db, project_id)
-    profile_row, _ = get_finance_profile_by_ref(db, profile_id)
+    profile_row, profile = get_finance_profile_by_ref(db, profile_id)
+    if profile.currency != project.currency:
+        raise InvalidRequestError(
+            f"财税预设币种 ({profile.currency}) 与项目结算币种 ({project.currency}) 不一致；"
+            "跨地区允许，但禁止跨币种直接引用",
+            code=FIN_TRIPLET_INVALID,
+            params={
+                "profile_id": profile_id,
+                "profile_currency": profile.currency,
+                "project_currency": project.currency,
+            },
+            location={"object_type": "finance_profile", "field": "profile_ref.id"},
+        )
     # 失效旧 Planning 由 _set_project_profile + save_finance_overrides_empty 共同保证
     _set_project_profile(db, project, profile_row)
     overrides_rev, eff_row, effective = _save_finance_overrides_empty(
         db, project_id, user_id
     )
     return overrides_rev, eff_row, effective
+
+
+def _apply_region_template_to_project(
+    db: Session,
+    project_id: int,
+    template_id: str,
+    user_id: int,
+    *,
+    base_year: int | None = None,
+) -> tuple[FinanceProfileRecord, FinanceProfile, int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
+    """按项目结算币种实例化内置币种无关地区模板（生成独立稳定唯一 ID）并绑定至项目。"""
+    from iesplan.finance.region_templates import instantiate_region_template
+
+    project = project_domain.require_project(db, project_id)
+    year = base_year if base_year is not None else project.baseline_start_year
+    try:
+        profile = instantiate_region_template(
+            template_id,
+            currency=project.currency,
+            base_year=year,
+        )
+    except FinanceTripletError as exc:
+        raise InvalidRequestError(
+            str(exc),
+            code=FIN_TRIPLET_INVALID,
+            params={"template_id": template_id, "detail": str(exc)},
+            location={"object_type": "finance_profile", "field": "template_id"},
+        ) from exc
+    profile_row, registered = _register_finance_profile(db, profile.to_dict(), user_id)
+    overrides_rev, eff_row, effective = _set_project_finance_profile(
+        db, project_id, registered.profile_id, user_id
+    )
+    return profile_row, registered, overrides_rev, eff_row, effective
+
+
+def apply_region_template_in_transaction(
+    db: Session,
+    project_id: int,
+    template_id: str,
+    user_id: int,
+    *,
+    base_year: int | None = None,
+) -> tuple[FinanceProfileRecord, FinanceProfile, int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
+    """在调用方事务内实例化并绑定内置地区财税模板（仅 flush，不 commit）。"""
+    return _apply_region_template_to_project(
+        db, project_id, template_id, user_id, base_year=base_year
+    )
+
+
+def apply_region_template_to_project(
+    db: Session,
+    project_id: int,
+    template_id: str,
+    user_id: int,
+) -> tuple[FinanceProfileRecord, FinanceProfile, int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
+    """事务型实例化并绑定内置地区财税模板。"""
+    try:
+        result = _apply_region_template_to_project(db, project_id, template_id, user_id)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
 
 
 def set_project_finance_profile(

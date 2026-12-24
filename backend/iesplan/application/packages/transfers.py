@@ -381,6 +381,8 @@ def _build_package_zip(
             "description": project.description,
             "status": project.status,
             "currency": project.currency,
+            "region": project.region,
+            "exchange_rates": dict(project.exchange_rates or {}),
             "project_baseline": {
                 "resolution": project.baseline_resolution,
                 "start_year": project.baseline_start_year,
@@ -469,6 +471,8 @@ def _build_package_zip(
                         "scenario_mode": version.baseline_scenario_mode,
                     },
                     "currency": version.currency,
+                    "region": version.region,
+                    "exchange_rates": dict(version.exchange_rates or {}),
                     "schema_version": version.schema_version,
                     "created_at": version.created_at,
                     "source_draft_revision": version.source_draft_revision,
@@ -1153,6 +1157,8 @@ def _check_version_dependencies(
     baseline: ProjectBaseline,
     content_docs: list[tuple[str, dict]],
     calculation_config: Mapping[str, Any] | None = None,
+    *,
+    project_currency: str | None = None,
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
 
@@ -1197,6 +1203,19 @@ def _check_version_dependencies(
             raise ImportValidationError(
                 [f"包内版本 {version_no} 项目计算基线与项目不一致(版本必须与项目共享同一基线)"]
             )
+        if "region" in ver_meta:
+            ver_region = ver_meta.get("region")
+            if ver_region is not None and (not isinstance(ver_region, str) or not ver_region.strip()):
+                raise ImportValidationError([f"包内版本 {version_no} 项目地区非法: {ver_region!r}"])
+        if "exchange_rates" in ver_meta and project_currency is not None:
+            from iesplan.finance import FinanceTripletError, validate_exchange_rates
+
+            try:
+                validate_exchange_rates(ver_meta.get("exchange_rates"), project_currency)
+            except FinanceTripletError as exc:
+                raise ImportValidationError(
+                    [f"包内版本 {version_no} 手动汇率 exchange_rates 非法: {exc}"]
+                ) from exc
         key = version_path.removeprefix("versions/").removesuffix(".json")
         content = doc.get("content") or {}
         eff = content.get("effective_finance") or {}
@@ -1226,6 +1245,13 @@ def _check_version_dependencies(
             if eff.get("profile_id") != group["profile"].profile_id:
                 raise ImportValidationError(
                     [f"版本 {key} 的冻结 Effective 引用与历史依赖 Profile 来源不一致"]
+                )
+            if project_currency is not None and group["profile"].currency != project_currency:
+                raise ImportValidationError(
+                    [
+                        f"版本 {key} 的财税预设币种 ({group['profile'].currency}) "
+                        f"与项目结算币种 ({project_currency}) 不一致"
+                    ]
                 )
         if plan and "planning" not in group:
             raise ImportValidationError([f"版本 {key} 的规划依赖文件缺失"])
@@ -1509,9 +1535,20 @@ def import_proposal(
     # 普通项目(确认时才创建新项目身份, 导入者成为所有者, 原授权不迁移)。
     project_meta = manifest.get("project") or {}
     name = str(project_meta.get("name") or "导入项目")
+    from iesplan.finance import CURRENCIES as _FIN_CURRENCIES
+    from iesplan.finance import FinanceTripletError, validate_exchange_rates
+
     currency = project_meta.get("currency") or "CNY"
-    if currency not in ("CNY", "USD"):
+    if currency not in _FIN_CURRENCIES:
         raise ImportValidationError([f"包内币种非法: {currency}"])
+    region = project_meta.get("region")
+    if region is not None and (not isinstance(region, str) or not region.strip()):
+        raise ImportValidationError([f"包内项目地区非法: {region!r}"])
+    exchange_rates_raw = project_meta.get("exchange_rates")
+    try:
+        exchange_rates = validate_exchange_rates(exchange_rates_raw, currency)
+    except FinanceTripletError as exc:
+        raise ImportValidationError([f"包内手动汇率 exchange_rates 非法: {exc}"]) from exc
     try:
         # 基线为用户输入口径(不含内部派生摘要); 契约校验失败即拒绝导入。
         baseline = ProjectBaseline.from_dict(project_meta.get("project_baseline"))
@@ -1520,6 +1557,13 @@ def import_proposal(
     content_docs = _package_content_docs(entries, manifest)
     _check_content_structures(content_docs)
     package_configs = parse_config_files(entries, manifest)
+    if "profile" in package_configs and package_configs["profile"].currency != currency:
+        raise ImportValidationError(
+            [
+                f"包内财税预设币种 ({package_configs['profile'].currency}) "
+                f"与项目结算币种 ({currency}) 不一致"
+            ]
+        )
     calculation = package_configs.get("calculation")
     calc_dict = calculation.to_dict() if calculation is not None else None
     _check_ecosystem_dependencies(
@@ -1527,7 +1571,12 @@ def import_proposal(
     )
     # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列与计算配置数据集完整闭环。
     _check_version_dependencies(
-        entries, manifest, baseline, content_docs, calculation_config=calc_dict,
+        entries,
+        manifest,
+        baseline,
+        content_docs,
+        calculation_config=calc_dict,
+        project_currency=currency,
     )
     if "planning" in package_configs:
         _check_package_step_relations(
@@ -1589,6 +1638,8 @@ def import_proposal(
             "project_snapshot": {
                 "name": name,
                 "currency": currency,
+                "region": region.strip() if isinstance(region, str) else None,
+                "exchange_rates": exchange_rates,
                 "description": project_meta.get("description"),
                 "project_baseline": baseline.to_dict(),
                 "schema_version": schema_version,
@@ -1721,6 +1772,8 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         created_by=user.id,
         description=snapshot.get("description"),
         currency=snapshot["currency"],
+        region=snapshot.get("region"),
+        exchange_rates=snapshot.get("exchange_rates") or {},
         baseline_resolution=snap_baseline["resolution"],
         baseline_start_year=snap_baseline["start_year"],
         baseline_operation_years=snap_baseline["operation_years"],
@@ -2093,16 +2146,20 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         if plan is not None:
             plan["revision"] = config_rev_map[("planning", plan.get("revision"))]
         content_object_id = _store_content_object(db, version_content)
-        version = project_domain.create_version(
-            db,
-            project_id=project.id,
-            name=str(ver_meta.get("name") or f"导入版本 {ver_meta.get('version_no', 1)}"),
-            reason="imported",
-            created_by=user.id,
-            content_object_id=content_object_id,
-            parent_version_id=prev_version.id if prev_version is not None else None,
-            description=ver_meta.get("description"),
-        )
+        version_kwargs: dict[str, Any] = {
+            "project_id": project.id,
+            "name": str(ver_meta.get("name") or f"导入版本 {ver_meta.get('version_no', 1)}"),
+            "reason": "imported",
+            "created_by": user.id,
+            "content_object_id": content_object_id,
+            "parent_version_id": prev_version.id if prev_version is not None else None,
+            "description": ver_meta.get("description"),
+        }
+        if "region" in ver_meta:
+            version_kwargs["region"] = ver_meta.get("region")
+        if "exchange_rates" in ver_meta:
+            version_kwargs["exchange_rates"] = ver_meta.get("exchange_rates")
+        version = project_domain.create_version(db, **version_kwargs)
         prev_version = version
 
     # 6) 当前工作状态配置: 上传边界已做唯一正式校验, 此处只解码消费,

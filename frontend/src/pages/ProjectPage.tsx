@@ -202,7 +202,15 @@ export default function ProjectPage() {
   const projectName = project?.name ?? t('ies.nav.workbench')
   const currencyLabel = project
     ? (() => {
-        const localized = project.currency === 'CNY' ? t('ies.unit.cny') : t('ies.unit.usd')
+        const keyMap: Record<string, string> = {
+          CNY: 'ies.unit.cny',
+          USD: 'ies.unit.usd',
+          EUR: 'ies.unit.eur',
+          JPY: 'ies.unit.jpy',
+          GBP: 'ies.unit.gbp',
+        }
+        const key = keyMap[project.currency]
+        const localized = key ? t(key) : project.currency
         return localized === project.currency ? project.currency : `${localized} (${project.currency})`
       })()
     : null

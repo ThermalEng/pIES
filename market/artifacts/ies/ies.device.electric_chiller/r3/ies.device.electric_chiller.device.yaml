@@ -85,6 +85,8 @@ equations:
   variables: {}
   relations: [{id: cooling_generation, expression: 'cool_out[t] = electricity_in[t] * cop'}]
 economics:
+  quote_region: CN-Mainland
+  price_basis: tax_inclusive
   construction:
     - id: equipment
       tax_category: equip_10y

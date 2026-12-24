@@ -516,7 +516,7 @@ function maintenanceIdPrefix(kind: MaintenanceItemSpec['kind']): string {
   return 'maint_const_'
 }
 
-function inferPriceSeriesMode(
+export function inferPriceSeriesMode(
   sourceMode: string | null | undefined,
   pointCount: number | null | undefined,
   resolution: string | null | undefined,

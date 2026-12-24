@@ -9,6 +9,7 @@ import { runValidation } from '../validation'
 import { request } from '../../shared/http'
 import type {
   ConnectionInput,
+  DeviceEconomics,
   DeviceInput,
   DeviceKind,
   DraftModelSection,
@@ -47,6 +48,11 @@ export async function clonePrototype(
     name: string
     assetOrigin?: DeviceKind
     position?: { x: number; y: number }
+    fxRate?: string
+    saveExchangeRate?: boolean
+    confirmQuote?: boolean
+    convertPriceSeries?: boolean
+    economics?: DeviceEconomics
   },
 ): Promise<{
   revision: number
@@ -60,6 +66,11 @@ export async function clonePrototype(
     ...(input.prototypeId !== undefined ? { prototype_id: input.prototypeId } : {}),
     ...(input.assetOrigin !== undefined ? { asset_origin: input.assetOrigin } : {}),
     ...(input.position !== undefined ? { position: input.position } : {}),
+    ...(input.fxRate ? { fx_rate: input.fxRate } : {}),
+    ...(input.saveExchangeRate ? { save_exchange_rate: true } : {}),
+    ...(input.confirmQuote ? { confirm_quote: true } : {}),
+    ...(input.convertPriceSeries ? { convert_price_series: true } : {}),
+    ...(input.economics !== undefined ? { economics: input.economics } : {}),
   }
   const { revision, results } = await sendCommands(projectId, [
     { type: 'model.clone_prototype', payload: payload as unknown as Record<string, unknown> },

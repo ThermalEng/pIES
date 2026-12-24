@@ -68,6 +68,32 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
                     "type": "object",
                     "description": "Optional canvas layout coordinates (e.g. {x, y}).",
                 },
+                "fx_rate": {
+                    "type": "string",
+                    "description": (
+                        "Optional manual FX rate (1 project_currency = X quote_currency) "
+                        "used for one-time quote localization."
+                    ),
+                },
+                "save_exchange_rate": {
+                    "type": "boolean",
+                    "description": "When true, persist fx_rate into project.exchange_rates.",
+                },
+                "confirm_quote": {
+                    "type": "boolean",
+                    "description": "Explicitly confirm quote basis / cross-region energy pricing.",
+                },
+                "economics": {
+                    "type": "object",
+                    "description": "Optional localized economics overrides applied on drop.",
+                },
+                "convert_price_series": {
+                    "type": "boolean",
+                    "description": (
+                        "When true with fx_rate, convert bundled price CSV into a new "
+                        "project price version recording conversion_note."
+                    ),
+                },
             },
             "oneOf": [
                 {"required": ["artifact_id"]},

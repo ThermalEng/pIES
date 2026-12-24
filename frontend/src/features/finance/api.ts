@@ -11,9 +11,28 @@ import type {
   FinanceOverridesEnvelopeDto,
   FinanceProfileEnvelopeDto,
   FinanceProfileListDto,
+  FinanceTemplateCatalogDto,
   SaveOverridesEnvelopeDto,
   SetProjectProfileDto,
 } from './contracts'
+
+/** 内置地区与币种无关财税模板目录。 */
+export async function listFinanceTemplates(region?: string): Promise<FinanceTemplateCatalogDto> {
+  return request<FinanceTemplateCatalogDto>('/finance-profiles/templates', {
+    query: region ? { region } : undefined,
+  })
+}
+
+/** 按项目结算币种实例化内置地区财税模板并绑定至项目。 */
+export async function applyFinanceTemplate(
+  projectId: number,
+  templateId: string,
+): Promise<SetProjectProfileDto> {
+  return request<SetProjectProfileDto>(`/projects/${projectId}/finance-profile/from-template`, {
+    method: 'POST',
+    body: { template_id: templateId },
+  })
+}
 
 /** 已登记 Profile 列表。 */
 export async function listFinanceProfiles(): Promise<FinanceProfileListDto> {
