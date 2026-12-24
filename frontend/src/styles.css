@@ -3751,3 +3751,64 @@ button {
 .ies-about-links .ies-btn {
   text-decoration: none;
 }
+
+.ies-update-banner {
+  margin-bottom: var(--ies-space-4);
+}
+
+.ies-update-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ies-space-3);
+  flex-wrap: wrap;
+}
+
+.ies-update-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ies-space-2);
+  flex-shrink: 0;
+}
+
+.ies-update-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ies-space-2);
+  margin-top: var(--ies-space-2);
+}
+
+.ies-update-step {
+  padding: 2px 10px;
+  border-radius: var(--ies-radius-sm);
+  border: 1px solid var(--ies-color-border);
+  background: var(--ies-color-surface);
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-secondary);
+}
+
+.ies-update-step--active {
+  border-color: var(--ies-primary);
+  color: var(--ies-primary-text);
+  font-weight: 600;
+}
+
+.ies-update-step--done {
+  border-color: var(--ies-color-success, #16a34a);
+  color: var(--ies-color-success, #16a34a);
+}
+
+.ies-update-logs {
+  margin: 0;
+  padding: var(--ies-space-3);
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-sm);
+  background: var(--ies-color-surface-2);
+  font-family: var(--ies-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--ies-fs-xs);
+  line-height: 1.5;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

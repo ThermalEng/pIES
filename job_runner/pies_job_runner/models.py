@@ -129,3 +129,73 @@ class CleanupStageResponse(_StrictModel):
     status: Literal["cleaned"] = "cleaned"
     container_removed: bool
     workspace_removed: bool
+
+
+UpgradeStatus = Literal[
+    "idle",
+    "pulling",
+    "backing_up",
+    "switching",
+    "verifying",
+    "succeeded",
+    "rolled_back",
+    "failed",
+]
+
+
+class SystemUpgradeRequest(_StrictModel):
+    target_tag: str = Field(min_length=1, max_length=64)
+    image_prefix: str = Field(min_length=1, max_length=256)
+    infra_prefix: str = Field(default="", max_length=256)
+    from_version: str = Field(default="unknown", max_length=64)
+    compose_schema_version: int = Field(default=1, ge=1, le=99)
+
+    @field_validator("target_tag")
+    @classmethod
+    def _validate_target_tag(cls, value: str) -> str:
+        import re
+
+        cleaned = value.strip()
+        if cleaned == "latest" or re.fullmatch(
+            r"v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?", cleaned
+        ):
+            return cleaned
+        raise ValueError("target_tag must be 'latest' or a SemVer tag like v2.1.0")
+
+    @field_validator("image_prefix")
+    @classmethod
+    def _validate_image_prefix(cls, value: str) -> str:
+        import re
+
+        cleaned = value.strip().rstrip("/")
+        if not cleaned or ".." in cleaned or not re.fullmatch(r"[A-Za-z0-9._:/-]+", cleaned):
+            raise ValueError("image_prefix contains invalid characters")
+        return cleaned
+
+    @field_validator("infra_prefix")
+    @classmethod
+    def _validate_infra_prefix(cls, value: str) -> str:
+        import re
+
+        cleaned = value.strip()
+        if not cleaned:
+            return ""
+        if ".." in cleaned or not re.fullmatch(r"[A-Za-z0-9._:/-]+", cleaned):
+            raise ValueError("infra_prefix contains invalid characters")
+        return cleaned if cleaned.endswith("/") else f"{cleaned}/"
+
+
+class SystemUpgradeStatusResponse(_StrictModel):
+    job_id: str | None = None
+    status: UpgradeStatus = "idle"
+    target_tag: str | None = None
+    pinned_tag: str | None = None
+    image_prefix: str | None = None
+    infra_prefix: str | None = None
+    from_version: str | None = None
+    started_at: str | None = None
+    updated_at: str | None = None
+    finished_at: str | None = None
+    backup_path: str | None = None
+    error: str | None = None
+    logs: list[str] = Field(default_factory=list)
