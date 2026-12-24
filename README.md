@@ -126,7 +126,7 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
 
 ## 🤖 AI 助理直连：从原始数据到报告直出
 
-pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)），开放 59 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，基于只读封存证据直出完整方案报告。
+pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)），开放 61 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，基于只读封存证据直出完整方案报告。
 
 ### 如何连接 AI 助手
 

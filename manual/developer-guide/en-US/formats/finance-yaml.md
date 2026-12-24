@@ -2,7 +2,7 @@
 
 > Contract IDs: `ies.finance-profile`, `ies.finance-overrides`, `ies.effective-finance-config`; Target `schema_version`: `"1.0.0"` (`1.8.0` Effective Target Contract); Recommended Project Package Filenames: `finance_profile.yaml`, `finance_overrides.yaml`, `effective_finance.yaml`
 
-This page is the sole field-level normative reference for the Finance Triplet (regional generic tax baseline `FinanceProfile`, sparse project overrides `FinanceOverrides`, and deterministic merged snapshot `EffectiveFinanceConfig`). Overall financial boundaries and planning/evaluation rules appear in [Finance Calculation](../modules/finance.md), and versioning rules in [Single Current Contract](../file-formats.md#single-current-contract-and-project-package-dependencies).
+This page is the sole field-level normative reference for the Finance Triplet (regional generic tax baseline `FinanceProfile`, sparse project overrides `FinanceOverrides`, and deterministic merged snapshot `EffectiveFinanceConfig`). Overall financial boundaries and planning/evaluation rules appear in [Finance Calculation](../modules/finance.md), and versioning rules in [Frozen Contract Baseline and Project Package Dependencies](../file-formats.md#frozen-contract-baseline-and-project-package-dependencies).
 
 ```text
 FinanceProfile (regional generic tax baseline; no project instance IDs allowed; hand-authored in YAML)

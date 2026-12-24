@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.finance-profile`、`ies.finance-overrides`、`ies.effective-finance-config`；目标 `schema_version`：`"1.0.0"`（`1.8.0` 生效目标契约）；项目包推荐文件名：`finance_profile.yaml`、`finance_overrides.yaml`、`effective_finance.yaml`
 
-本页是财务三件套（地区通用财税预设 `FinanceProfile`、项目稀疏覆盖 `FinanceOverrides` 与确定性合并快照 `EffectiveFinanceConfig`）的唯一字段级正文。整体财务边界与规划/评价规则见[财务计算](../modules/finance.md)，配套版本规则见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
+本页是财务三件套（地区通用财税预设 `FinanceProfile`、项目稀疏覆盖 `FinanceOverrides` 与确定性合并快照 `EffectiveFinanceConfig`）的唯一字段级正文。整体财务边界与规划/评价规则见[财务计算](../modules/finance.md)，配套版本规则见[冻结契约基线与项目包依赖](../file-formats.md#冻结契约基线与项目包依赖)。
 
 ```text
 FinanceProfile（地区通用财税预设，禁止引用具体项目设备 ID，人工以 YAML 编写）

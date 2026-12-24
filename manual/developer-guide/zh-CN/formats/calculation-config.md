@@ -41,12 +41,12 @@
   "schema": "ies.calculation-config",
   "schema_version": "1.0.0",
   "mode": "planning",
-  "generator": "ies.generator.highs_milp@1.3.1",
+  "generator": "ies.generator.highs_milp@1.4.0",
   "solver": "ies.solver.highs@1.16.1",
   "algorithm": null,
   "evaluators": [
     {
-      "evaluator": "ies.evaluator.finance@1.2.0",
+      "evaluator": "ies.evaluator.finance@1.3.0",
       "parameters": {}
     }
   ],

@@ -12,7 +12,7 @@ description: Operational workflow methodology for collaborating with pIES via it
 Before creating models, datasets, configurations, or extensions, query the live instance using **summary-by-default, expand-on-demand** calls:
 
 1. **Orientation & Guides**: Read `initialize.instructions` (confirms `allow_task_submission` scope) and lightweight navigation resources `pies://guide/{start,concepts,modeling,results,extensions}`. Built-in intent prompts: `inspect_project`, `model_energy_project`, `clean_excel_to_dataset`, `configure_planning`, `review_before_submission`, `analyze_task_results`, `author_device_model`, `author_algorithm_plugin`.
-2. **Platform semantics & bilingual manuals**: `get_platform_semantics` (summary index by default; narrow with `domain` / `field`), `list_help_docs`, `get_help_doc` (or `pies://manual/{locale}/{doc_id}`), `list_finance_profiles`, `get_finance_profile(profile_id)`.
+2. **Platform semantics & bilingual manuals**: `get_platform_semantics` (summary index by default; narrow with `domain` / `field`), `list_help_docs`, `get_help_doc` (or `pies://manual/{locale}/{doc_id}`), `list_finance_templates`, `list_finance_profiles`, `get_finance_profile(profile_id)`.
 3. **Authoritative schemas & draft command specs**: `list_public_contracts`, `get_public_contract` (or `pies://contracts/<filename>`), and `get_draft_command_schema(command_type=...)` before any `update_project_draft` call.
 4. **Active user catalog**: `list_enabled_devices` (default summary cards; expand via `detail="full"` or `get_local_artifact(artifact_id, detail="full")`) and `list_available_plugins` (5-bucket summary; expand via `detail="full"` or `plugin_ref`).
 
@@ -20,7 +20,7 @@ Before creating models, datasets, configurations, or extensions, query the live 
 
 Follow this sequence when building or modifying a project via MCP:
 
-1. **Create, inspect, or clone project**: `create_project` (confirm immutable 4-field baseline: `baseline_resolution`, `baseline_start_year`, `baseline_operation_years`, `baseline_scenario_mode`, plus `currency`) or `clone_project`. Discover and inspect existing projects with `list_projects` and `get_project` (default summary includes `draft.devices_summary[].ref`, `configs_status`, and `versions_summary`; expand via `device_name`, `sections`, or `detail="full"`; archive lifecycle: `archive_project`, `unarchive_project`).
+1. **Create, inspect, or clone project**: `create_project` (confirm immutable 4-field baseline: `baseline_resolution`, `baseline_start_year`, `baseline_operation_years`, `baseline_scenario_mode`, plus `currency` in `CNY`/`USD`/`EUR`/`JPY`/`GBP` and optional `region` / `finance_template_id`) or `clone_project`. Discover and inspect existing projects with `list_projects` and `get_project` (default summary includes `draft.devices_summary[].ref`, `configs_status`, and `versions_summary`; expand via `device_name`, `sections`, or `detail="full"`; archive lifecycle: `archive_project`, `unarchive_project`).
 2. **Prepare datasets (upload or Data Generators)**:
    - Inspect existing project datasets via `list_project_datasets`.
    - Clean local spreadsheets into canonical `ies.device-data` or `ies.price-series` step CSV files using [`references/excel-cleaning-checklist.md`](references/excel-cleaning-checklist.md).
@@ -35,7 +35,7 @@ Follow this sequence when building or modifying a project via MCP:
    - Author device-bound `economics` directly inside the device node: `existing` devices take `energy_tariffs` (`constant` / `time_series` / `monthly_tiered` pricing and optional `max_capacity_charge`; to expand 12 monthly typical-day TOU curves into a full-horizon `data_full` price series, use `ies.data_generator.monthly_tou` in Data Management and bind via `time_series`); `new` devices take `construction[]` and `maintenance[]` (`annual_constant` / `annual_series` / `interface_flow`).
    - Node edits stay local to the project; call `save_device_to_library` only when you explicitly want to promote a project node into your reusable user device library (`user.<public_namespace>.device.<slug>`).
 4. **Configure regional finance, planning, and calculation**:
-   - Bind or inspect a regional generic `FinanceProfile` (`set_project_finance_profile` using string business `profile_ref.id` from `list_finance_profiles`, `get_project_finance_profile`, or `register_finance_profile`), manage project-level `FinanceOverrides` (`save_project_finance_overrides`, `get_project_finance_overrides`, `clear_project_finance_overrides`), and inspect merged `EffectiveFinanceConfig` via `get_project_effective_finance`.
+   - Bind or inspect a regional generic `FinanceProfile` (apply a built-in regional template via `list_finance_templates` + `apply_finance_template`, or bind/register a profile via `set_project_finance_profile` using string business `profile_ref.id` from `list_finance_profiles`, `get_project_finance_profile`, or `register_finance_profile`), manage project-level `FinanceOverrides` (`save_project_finance_overrides`, `get_project_finance_overrides`, `clear_project_finance_overrides`), and inspect merged `EffectiveFinanceConfig` via `get_project_effective_finance`.
    - Read or save planning configs (`get_project_planning_config`, `save_project_planning_config` — `objective`, `variables`, optional `constraints`/`construction_units`, no `schema`/`schema_version` header) and 12-field calculation configs (`get_project_calculation_config`, `save_project_calculation_config` using exact `plugin@version` refs from `list_available_plugins`, inspecting evaluator `indicators`/`factor_presets`/`parameter_presets` and binding `project_reference` `{instance_id}`/`{instance_id, interface}` and `factor_reference` Copy-on-Pick `{kind: "constant", value, unit}` or `{kind: "dataset_column", dataset_id, column}`).
    - Snapshot or roll back working state with `create_project_version` / `restore_project_version`.
 5. **Validate & self-correct across 3 diagnostic channels**:
@@ -52,7 +52,7 @@ Follow this sequence when building or modifying a project via MCP:
 
 ## 3. Credential Scope, Annotations & Payload Boundaries
 
-- **Tool annotations & output contracts**: Respect MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) across all 59 tools and `outputSchema` on the 14 core handoff tools.
+- **Tool annotations & output contracts**: Respect MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) across all 61 tools and `outputSchema` on the 14 core handoff tools.
 - **Default MCP credentials**: Full read/discovery, project/draft/config/version authoring, payload dataset upload, validation, `apply_task_result`, and artifact validation/local-catalog import.
 - **Compute-authorized credentials (`allow_task_submission=true`)**: Additionally enable `submit_task`, `cancel_task`, `retry_task`, `retry_task_evaluator`, and `select_task_result`.
 - **Never exposed via MCP**: Project deletion, `/admin` governance/approvals, password changes, and MCP credential management. MCP tokens are rejected on general REST routes.
