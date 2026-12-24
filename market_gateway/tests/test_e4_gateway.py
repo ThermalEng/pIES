@@ -507,8 +507,7 @@ class _MockGitHubServer:
         self._server.server_close()
 
 
-def _sample_device_yaml(device_id: str = "acme.device.chp_unit", *, include_category: bool = True) -> str:
-    cat_line = "  category: conversion\n  tier: generic\n" if include_category else ""
+def _sample_device_yaml(device_id: str = "acme.device.chp_unit") -> str:
     return (
         "schema: ies.device-model\n"
         'schema_version: "1.0.0"\n'
@@ -517,7 +516,8 @@ def _sample_device_yaml(device_id: str = "acme.device.chp_unit", *, include_cate
         "  names:\n"
         "    zh-CN: 热电联产机组\n"
         "    en-US: CHP Unit\n"
-        f"{cat_line}"
+        "  category: conversion\n"
+        "  tier: generic\n"
         "properties:\n"
         "  elec_eff:\n"
         "    value: 0.4\n"
@@ -639,29 +639,150 @@ def _build_plugin_zip(
     return _pack_plugin_dir(src, out_zip)
 
 
-@pytest.mark.parametrize(
-    ("field", "entries", "message"),
-    [
-        ("indicators", [{"unit": "tCO2"}] * 2, "Duplicate indicator id"),
-        ("factor_presets", [{"value": 0.5, "unit": "kgCO2/kWh"}] * 2, "Duplicate factor_preset id"),
-        ("parameter_presets", [{"values": {}}] * 2, "Duplicate parameter_preset id"),
-        ("indicators", [{"unit": "kgCO2/unknown"}], "Invalid unit"),
-        ("factor_presets", [{"value": 0.5, "unit": "1 kgCO2/kWh"}], "Invalid unit"),
-        ("parameter_presets", [{"values": {"unknown": 1}}], "values invalid"),
-    ],
-)
-def test_gateway_evaluator_metadata_preflight(
-    tmp_path: Path, field: str, entries: list[dict], message: str
-) -> None:
-    archive = _build_plugin_zip(tmp_path)
-    src = tmp_path / "acme.evaluator.carbon-1.0.0-src"
-    common = {"id": "carbon", "label": {"zh-CN": "碳排放", "en-US": "Emissions"}}
-    items = [{**common, **entry} for entry in entries]
-    with (src / "plugin.yaml").open("a", encoding="utf-8") as stream:
-        stream.write(f"{field}: {json.dumps(items, ensure_ascii=False)}\n")
-    _pack_plugin_dir(src, archive)
-    with pytest.raises(GatewayValidationError, match=message):
-        validate_plugin_zip_preflight(archive)
+def test_gateway_domain_agnostic_passthrough_and_envelope_guards(tmp_path: Path) -> None:
+    """Gateway passes through unknown/future domain fields while enforcing minimal routing envelopes."""
+    initial_pub = (
+        'schema: ies.publishers\nschema_version: "1.0.0"\n'
+        "publishers:\n"
+        "  acme:\n"
+        '    email: "owner@acme.org"\n'
+        '    created_at: "2026-12-01T00:00:00Z"\n'
+        "    status: active\n"
+    )
+    future_device_yaml = (
+        b"schema: ies.device-model\n"
+        b'schema_version: "1.0.0"\n'
+        b"device:\n"
+        b"  id: acme.device.future_unit\n"
+        b"inputs:\n"
+        b"  legacy_field: true\n"
+        b"regional_economics:\n"
+        b"  currency: FUTURE_CUR\n"
+        b"  capex_unit: FUTURE_CUR/kW\n"
+        b"migration:\n"
+        b'  from_version: "1.9.0"\n'
+    )
+    custom_csv = b"\xef\xbb\xbfcustom_col,value\n0,42.5\n"
+    future_device_zip = _sample_device_zip(
+        "acme.device.future_unit",
+        yaml_bytes=future_device_yaml,
+        extra_files={"data/custom_future.csv": custom_csv},
+    )
+
+    # Plugin with unknown/future domain fields and NO tests/, LICENSE, README.md, runtime, or resources
+    minimal_plugin_zip = tmp_path / "acme.evaluator.future-1.0.0.algorithm.zip"
+    future_plugin_yaml = (
+        b"schema: ies.algorithm-plugin\n"
+        b'schema_version: "1.0.0"\n'
+        b"plugin_id: acme.evaluator.future\n"
+        b'version: "1.0.0"\n'
+        b"kind: evaluator\n"
+        b"name:\n"
+        b"  en_us: Future Evaluator\n"
+        b"description: Future domain schema passthrough.\n"
+        b"license: MPL-2.0\n"
+        b"compatibility:\n"
+        b'  pies: ">=2.0.0,<3.0.0"\n'
+        b"regional_economics:\n"
+        b"  currency: FUTURE_CUR\n"
+        b"migration:\n"
+        b"  notes: future-only\n"
+        b"indicators:\n"
+        b"  - id: dup\n"
+        b"    unit: kgCO2/unknown_future_unit\n"
+        b"  - id: dup\n"
+        b"    unit: 1 kgCO2/kWh\n"
+    )
+    with zipfile.ZipFile(minimal_plugin_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("plugin.yaml", future_plugin_yaml)
+        zf.writestr("run.py", b"print('ok')\n")
+
+    parsed_manifest, readme_bytes = validate_plugin_zip_preflight(minimal_plugin_zip)
+    assert parsed_manifest.plugin_id == "acme.evaluator.future"
+    assert parsed_manifest.version == "1.0.0"
+    assert parsed_manifest.consumes == ()
+    assert parsed_manifest.produces == ()
+    assert readme_bytes is None
+
+    # End-to-end submission for both future device (missing device.names fallback) and minimal plugin
+    with _LocalSmtpServer() as smtp, _MockGitHubServer(initial_pub) as gh:
+        client = TestClient(create_app(_make_settings(smtp.port, gh.base_url)))
+        owner_token = issue_submission_token(email="owner@acme.org", hmac_secret=SECRET)
+
+        r_dev = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "device_model", "revision": "1"},
+            files={"file": ("acme.device.future_unit-r1.device.zip", future_device_zip)},
+        )
+        assert r_dev.status_code == 201, r_dev.text
+        dev_branch = r_dev.json()["branch"]
+        dev_meta = load_safe_yaml(
+            gh.branches[dev_branch]["artifacts/acme/acme.device.future_unit/r1/meta.yaml"].decode("utf-8")
+        )
+        assert dev_meta["name"] == {"en_us": "acme.device.future_unit"}
+        assert (
+            gh.branches[dev_branch]["artifacts/acme/acme.device.future_unit/r1/data/custom_future.csv"]
+            == custom_csv
+        )
+
+        r_plug = client.post(
+            "/v1/submissions",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            data={"kind": "evaluator"},
+            files={"file": ("acme.evaluator.future-1.0.0.algorithm.zip", minimal_plugin_zip.read_bytes())},
+        )
+        assert r_plug.status_code == 201, r_plug.text
+        plug_branch = r_plug.json()["branch"]
+        assert (
+            "artifacts/acme/acme.evaluator.future/1.0.0/README.md"
+            not in gh.branches[plug_branch]
+        )
+        assert (
+            "artifacts/acme/acme.evaluator.future/1.0.0/acme.evaluator.future-1.0.0.algorithm.zip"
+            in gh.branches[plug_branch]
+        )
+
+    # Device envelope guards: missing device.id or non-mapping device.names rejected
+    with pytest.raises(GatewayValidationError, match="device.id"):
+        validate_device_model_mapping({"device": {"names": {"en-US": "Missing ID"}}})
+    with pytest.raises(GatewayValidationError, match="device.names"):
+        validate_device_model_mapping({"device": {"id": "acme.device.badnames", "names": ["bad"]}})
+
+    # Plugin envelope guards: invalid README encoding/size, duplicate entry, missing required routing fields
+    bad_readme_zip = tmp_path / "bad_readme.algorithm.zip"
+    with zipfile.ZipFile(bad_readme_zip, "w") as zf:
+        zf.writestr("plugin.yaml", future_plugin_yaml)
+        zf.writestr("README.md", b"\xff\xfeinvalid-utf8")
+    with pytest.raises(GatewayValidationError, match="README.md must be valid UTF-8"):
+        validate_plugin_zip_preflight(bad_readme_zip)
+
+    dup_entry_zip = tmp_path / "dup.algorithm.zip"
+    with zipfile.ZipFile(dup_entry_zip, "w") as zf:
+        zf.writestr("plugin.yaml", future_plugin_yaml)
+        zf.writestr("plugin.yaml", future_plugin_yaml)
+    with pytest.raises(GatewayValidationError, match="Duplicate entry"):
+        validate_plugin_zip_preflight(dup_entry_zip)
+
+    missing_name_zip = tmp_path / "missing_name.algorithm.zip"
+    with zipfile.ZipFile(missing_name_zip, "w") as zf:
+        zf.writestr(
+            "plugin.yaml",
+            (
+                "schema: ies.algorithm-plugin\n"
+                'schema_version: "1.0.0"\n'
+                "plugin_id: acme.evaluator.noname\n"
+                'version: "1.0.0"\n'
+                "kind: evaluator\n"
+                "name: {}\n"
+                "description: Missing name.\n"
+                "license: MPL-2.0\n"
+                "compatibility:\n"
+                '  pies: ">=2.0.0,<3.0.0"\n'
+            ),
+        )
+    with pytest.raises(GatewayValidationError, match="name"):
+        validate_plugin_zip_preflight(missing_name_zip)
 
 
 def _make_settings(smtp_port: int, github_url: str, **overrides: Any) -> GatewaySettings:
@@ -799,6 +920,12 @@ def test_otp_requires_explicit_public_email_consent() -> None:
         assert r_ok.status_code == 200
         assert len(smtp.parsed_messages) == 1
         assert smtp.parsed_messages[0]["to"] == "dev@acme.org"
+        otp_body = smtp.parsed_messages[0]["body"]
+        assert "系统自动发送验证码" in otp_body
+        assert "请勿直接回复" in otp_body
+        assert "sent automatically by pIES Market" in otp_body
+        assert "Please do not reply directly" in otp_body
+        assert "pies@team.maopao.fun" in otp_body
 
 
 def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_resubmit(
@@ -1719,7 +1846,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
             )
             assert r_forb.status_code == 403
 
-        # 4) Malformed YAML, missing category, or # device_id CSV in .device.zip -> sanitized 422 (never 500)
+        # 4) Malformed YAML, missing device.id, or non-UTF-8 CSV in .device.zip -> sanitized 422 (never 500)
         assert (
             client.post(
                 "/v1/submissions",
@@ -1741,12 +1868,10 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                 data={"kind": "device_model", "revision": "1"},
                 files={
                     "file": (
-                        "nocat.device.zip",
+                        "noid.device.zip",
                         _sample_device_zip(
-                            "acme.device.nocat",
-                            yaml_bytes=_sample_device_yaml(
-                                "acme.device.nocat", include_category=False
-                            ).encode(),
+                            "acme.device.noid",
+                            yaml_bytes=b"schema: ies.device-model\ndevice:\n  names:\n    en-US: No ID\n",
                         ),
                     )
                 },
@@ -1760,7 +1885,7 @@ def test_publisher_conflicts_overrides_and_size_bounds(tmp_path: Path) -> None:
                 data={"kind": "device_model", "revision": "1"},
                 files={
                     "file": (
-                        "legacycsv.device.zip",
+                        "badcsv.device.zip",
                         _sample_device_zip(
                             "acme.device.legcsv",
                             extra_files={
@@ -1949,13 +2074,13 @@ def test_zero_iesplan_and_database_imports() -> None:
                 assert root not in _FORBIDDEN_MODULE_PREFIXES, f"{py_file} imports {node.module}"
 
 
-def test_gateway_preflight_checks_bundled_csv_schema_header(tmp_path: Path) -> None:
-    """Gateway preflight enforces minimal `# schema:` / `# schema_version:` headers on bundled CSVs."""
+def test_gateway_preflight_csv_utf8_and_symlink_guards(tmp_path: Path) -> None:
+    """Gateway accepts any valid UTF-8 bundled CSV (no domain header check) and blocks symlinks."""
     import io
 
-    from pies_market_gateway.contracts import GatewayValidationError, validate_device_zip_preflight
+    from pies_market_gateway.contracts import validate_device_zip_preflight
 
-    def _build_zip(csv_bytes: bytes, name: str) -> Path:
+    def _build_device_zip_with_csv(csv_bytes: bytes, name: str) -> Path:
         zip_path = tmp_path / name
         with zipfile.ZipFile(zip_path, "w") as zf:
             with zipfile.ZipFile(io.BytesIO(_sample_device_zip()), "r") as base:
@@ -1964,42 +2089,41 @@ def test_gateway_preflight_checks_bundled_csv_schema_header(tmp_path: Path) -> N
             zf.writestr("data/sample.csv", csv_bytes)
         return zip_path
 
-    # Missing `# schema:` header must fail fast at Gateway preflight
-    missing_header_zip = _build_zip(b"step,value\n0,1.0\n", "missing_schema.device.zip")
-    with pytest.raises(GatewayValidationError, match="schema"):
-        validate_device_zip_preflight(missing_header_zip)
+    # Arbitrary valid UTF-8 CSVs (no # schema:, unknown future schema, or UTF-8 BOM) pass through
+    for name, payload in (
+        ("no_header.device.zip", b"step,value\n0,1.0\n"),
+        ("future_schema.device.zip", b"# schema: ies.future-series\n# schema_version: 2.0.0\nx,y\n1,2\n"),
+        ("bom_utf8.device.zip", b"\xef\xbb\xbf# schema: ies.device-data\nstep,p\n0,1.0\n"),
+    ):
+        pkg = validate_device_zip_preflight(_build_device_zip_with_csv(payload, name))
+        assert pkg.bundled_data["data/sample.csv"] == payload
 
-    # Unsupported CSV schema must be rejected
-    bad_schema_zip = _build_zip(
-        b"# schema: ies.unknown\n# schema_version: 1.0.0\nstep,value\n0,1.0\n",
-        "bad_schema.device.zip",
-    )
-    with pytest.raises(GatewayValidationError, match="unsupported bundled CSV schema"):
-        validate_device_zip_preflight(bad_schema_zip)
+    # Non-UTF-8 bundled CSV is rejected
+    bad_utf8_zip = _build_device_zip_with_csv(b"\xff\xfe\x00\x01", "bad_utf8.device.zip")
+    with pytest.raises(GatewayValidationError, match="valid UTF-8"):
+        validate_device_zip_preflight(bad_utf8_zip)
 
-    # UTF-8 BOM on ies.device-data must be rejected
-    bom_zip = _build_zip(
-        b"\xef\xbb\xbf# schema: ies.device-data\n# schema_version: 1.0.0\nstep,p\n0,1.0\n",
-        "bom.device.zip",
-    )
-    with pytest.raises(GatewayValidationError, match="BOM"):
-        validate_device_zip_preflight(bom_zip)
+    # Symlinks are rejected in both plugin ZIPs and device ZIPs
+    plugin_symlink_zip = _build_plugin_zip(tmp_path / "plug_sym")
+    with zipfile.ZipFile(plugin_symlink_zip, "a") as zf:
+        sym_info = zipfile.ZipInfo("link.py")
+        sym_info.create_system = 3
+        sym_info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(sym_info, b"/etc/passwd")
+    with pytest.raises(GatewayValidationError, match="Symlink forbidden"):
+        validate_plugin_zip_preflight(plugin_symlink_zip)
 
-    # Valid ies.device-data@1.0.0 and ies.price-series@1.0.0 headers pass Gateway preflight
-    valid_dev_zip = _build_zip(
-        b"# schema: ies.device-data\n# schema_version: 1.0.0\nstep,p\n0,1.0\n",
-        "valid_dev.device.zip",
-    )
-    assert "data/sample.csv" in validate_device_zip_preflight(valid_dev_zip).bundled_data
-
-    valid_price_zip = _build_zip(
-        (
-            b"# schema: ies.price-series\n# schema_version: 1.0.0\n"
-            b"# resolution: 1h\n# unit: CNY/kWh\nstep,price\n0,0.5\n"
-        ),
-        "valid_price.device.zip",
-    )
-    assert "data/sample.csv" in validate_device_zip_preflight(valid_price_zip).bundled_data
+    device_symlink_zip = tmp_path / "dev_sym.device.zip"
+    with zipfile.ZipFile(device_symlink_zip, "w") as zf:
+        with zipfile.ZipFile(io.BytesIO(_sample_device_zip()), "r") as base:
+            for info in base.infolist():
+                zf.writestr(info, base.read(info.filename))
+        sym_info = zipfile.ZipInfo("data/link.csv")
+        sym_info.create_system = 3
+        sym_info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(sym_info, b"/etc/passwd")
+    with pytest.raises(GatewayValidationError, match="Symlink forbidden"):
+        validate_device_zip_preflight(device_symlink_zip)
 
 
 @pytest.mark.parametrize("slug", ["sample_load", "tou_tariff", "naive", "seasonal_joint", "resample"])

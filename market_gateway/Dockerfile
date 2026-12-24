@@ -17,7 +17,8 @@ WORKDIR /app
 RUN groupadd --gid 10001 pies \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pies
 
-COPY contracts /app/contracts
+COPY contracts/__init__.py contracts/public_format.py /app/contracts/
+COPY contracts/schemas/publishers-1.0.0.schema.json contracts/schemas/market-submission-1.0.0.schema.json /app/contracts/schemas/
 COPY LICENSE NOTICE TRADEMARKS.md /usr/share/licenses/pies/
 ENV PYTHONPATH=/app
 COPY market_gateway /tmp/market_gateway
