@@ -460,13 +460,9 @@
   function collectRegionalEconBlocks(ds) {
     if (!ds || typeof ds !== 'object') return [];
     if (ds.regional_economics_summary && typeof ds.regional_economics_summary === 'object') {
-      const entries = Object.entries(ds.regional_economics_summary)
+      return Object.entries(ds.regional_economics_summary)
         .filter(([, block]) => block && typeof block === 'object')
         .map(([region, summary]) => ({ region, summary }));
-      if (entries.length > 0) return entries;
-    }
-    if (ds.economics_summary && typeof ds.economics_summary === 'object') {
-      return [{ region: ds.economics_summary.quote_region || null, summary: ds.economics_summary }];
     }
     return [];
   }
@@ -580,14 +576,6 @@
           el('span', {
             className: 'market-badge',
             textContent: econParts.length > 0 ? `${prefix}${econParts.slice(0, 2).join(' · ')}` : msg('summaryEconYes'),
-          }),
-        );
-      }
-      if (Array.isArray(ds.seed_datasets) && ds.seed_datasets.length > 0) {
-        tagRow.appendChild(
-          el('span', {
-            className: 'market-badge market-badge--neutral',
-            textContent: msg('summarySeeds', { count: ds.seed_datasets.length }),
           }),
         );
       }
@@ -785,20 +773,6 @@
         }
       }
       dom.modalDeviceSummary.appendChild(el('div', null, econChildren));
-    }
-
-    if (Array.isArray(ds.seed_datasets) && ds.seed_datasets.length > 0) {
-      dom.modalDeviceSummary.appendChild(
-        renderSpecTable(
-          msg('seedsTitle'),
-          [msg('colName'), msg('colType'), msg('colDetails')],
-          ds.seed_datasets.map((s) => [
-            s.path,
-            `${s.kind ?? '—'} · ${s.resolution ?? '—'}`,
-            s.columns ? s.columns.map((c) => `${c.name}(${c.unit ?? ''})`).join(', ') : (s.unit ?? `${s.point_count ?? '—'}`),
-          ]),
-        ),
-      );
     }
   }
 

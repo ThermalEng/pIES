@@ -29,7 +29,6 @@ import {
   TR,
 } from '../components/ui'
 import {
-  downloadDeviceSeedData,
   exportDeviceModel,
   exportDeviceModelZip,
   getEcosystemArtifactDetail,
@@ -50,7 +49,6 @@ import type {
   ArtifactDocsDto,
   ArtifactKindDto,
   ArtifactMediaItemDto,
-  DeviceSummarySeedDatasetDto,
   EcosystemSettingsDto,
   LocalArtifactDto,
   MarketArtifactDetailResponseDto,
@@ -517,27 +515,17 @@ export default function ArtifactDetailPage() {
     ? Object.entries(equationsSpec.variables)
     : []
   const deviceSummary = entry?.deviceSummary ?? localArt?.metadata?.device_summary ?? null
-  const economicsSummary = deviceSummary?.economics_summary ?? null
   const regionalEconomicsSummary = deviceSummary?.regional_economics_summary ?? null
   const regionalEconomicsEntries = regionalEconomicsSummary
     ? Object.entries(regionalEconomicsSummary).filter(([, v]) => Boolean(v && typeof v === 'object'))
     : []
-  const rawEconomics =
-    specs.economics && typeof specs.economics === 'object' && !Array.isArray(specs.economics)
-      && Object.keys(specs.economics as Record<string, unknown>).length > 0
-      ? (specs.economics as Record<string, unknown>)
-      : null
   const rawRegionalEconomics =
     specs.regional_economics && typeof specs.regional_economics === 'object' && !Array.isArray(specs.regional_economics)
       && Object.keys(specs.regional_economics as Record<string, unknown>).length > 0
       ? (specs.regional_economics as Record<string, unknown>)
       : null
-  const rawEconData = rawRegionalEconomics ?? rawEconomics
-  const rawEconKey = rawRegionalEconomics ? 'regional_economics' : 'economics'
-  const seedDatasets: DeviceSummarySeedDatasetDto[] =
-    (localArt?.metadata?.seed_datasets && Array.isArray(localArt.metadata.seed_datasets)
-      ? localArt.metadata.seed_datasets
-      : deviceSummary?.seed_datasets) ?? []
+  const rawEconData = rawRegionalEconomics
+  const rawEconKey = 'regional_economics'
   const pluginParamSchema = specs.parameters_schema && typeof specs.parameters_schema === 'object'
     ? ((specs.parameters_schema as Record<string, unknown>).properties as Record<string, Record<string, unknown>> | undefined)
     : undefined
@@ -915,7 +903,7 @@ export default function ArtifactDetailPage() {
                 </Card>
               ) : null}
 
-              {(regionalEconomicsEntries.length > 0 || economicsSummary || (deviceSummary?.has_economics && rawEconData)) ? (
+              {(regionalEconomicsEntries.length > 0 || (deviceSummary?.has_economics && rawEconData)) ? (
                 <Card title={pt('ies.eco.detail_specs_economics')}>
                   <div className="ies-stack--sm">
                     {regionalEconomicsEntries.length > 0 ? (
@@ -962,35 +950,9 @@ export default function ArtifactDetailPage() {
                           </div>
                         )
                       })
-                    ) : economicsSummary ? (
-                      <>
-                        <div className="ies-text-note">
-                          Currency: {economicsSummary.currency ?? '—'}
-                          {economicsSummary.price_basis ? ` · ${economicsSummary.price_basis}` : ''}
-                        </div>
-                        {economicsSummary.construction?.map((c) => (
-                          <div key={c.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
-                            construction.{c.id}
-                            {c.fixed ? `: fixed=${c.fixed.value} ${c.fixed.unit}` : ''}
-                            {c.linear?.length ? ` linear=[${c.linear.map((l) => `${l.property}*${l.unit_cost.value} ${l.unit_cost.unit}`).join(', ')}]` : ''}
-                          </div>
-                        ))}
-                        {economicsSummary.maintenance?.map((m) => (
-                          <div key={m.id} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
-                            maintenance.{m.id} ({m.kind})
-                            {m.unit_cost ? `: ${m.unit_cost.value} ${m.unit_cost.unit}` : ''}
-                          </div>
-                        ))}
-                        {economicsSummary.energy_tariffs?.map((tf) => (
-                          <div key={tf.interface} className="ies-mono" style={{ fontSize: 'var(--ies-fs-xs)' }}>
-                            tariff.{tf.interface} ({tf.direction} · {tf.pricing_kind})
-                            {tf.value ? `: ${tf.value.value} ${tf.value.unit}` : ''}
-                          </div>
-                        ))}
-                      </>
                     ) : null}
                     {rawEconData ? (
-                      (regionalEconomicsEntries.length > 0 || economicsSummary) ? (
+                      regionalEconomicsEntries.length > 0 ? (
                         <details style={{ marginTop: 'var(--ies-space-2)' }}>
                           <summary className="ies-text-note" style={{ cursor: 'pointer' }}>
                             {locale === 'zh'
@@ -1008,51 +970,6 @@ export default function ArtifactDetailPage() {
                       )
                     ) : null}
                   </div>
-                </Card>
-              ) : null}
-
-              {seedDatasets.length > 0 ? (
-                <Card title={pt('ies.eco.detail_seed_datasets')}>
-                  <Table>
-                    <THead>
-                      <TR>
-                        <TH>Path</TH>
-                        <TH>{pt('ies.eco.detail_col_type')}</TH>
-                        <TH>Resolution</TH>
-                        <TH>Rows / Columns</TH>
-                        <TH className="ies-th-right">{pt('ies.eco.col_actions')}</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {seedDatasets.map((ds) => (
-                        <TR key={ds.path}>
-                          <TD className="ies-mono">{ds.path}</TD>
-                          <TD className="ies-mono">{ds.kind ?? '—'}</TD>
-                          <TD className="ies-mono">{ds.resolution ?? '—'}</TD>
-                          <TD className="ies-mono">
-                            {ds.point_count ?? '—'}
-                            {ds.columns?.length ? ` · [${ds.columns.map((c) => `${c.name}${c.unit ? `(${c.unit})` : ''}`).join(', ')}]` : ''}
-                            {ds.unit ? ` · ${ds.unit}` : ''}
-                          </TD>
-                          <TD align="right">
-                            {localArt ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={async () => {
-                                  const blob = await downloadDeviceSeedData(localArt.id, ds.path)
-                                  const fname = ds.path.split('/').pop() || 'seed.csv'
-                                  downloadBlob(blob, fname)
-                                }}
-                              >
-                                {pt('ies.eco.detail_download_seed')}
-                              </Button>
-                            ) : '—'}
-                          </TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
                 </Card>
               ) : null}
             </>

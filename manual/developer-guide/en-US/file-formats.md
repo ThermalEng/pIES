@@ -8,8 +8,8 @@ Core pIES business documents and offline interchange packages use standalone, ve
 
 | Format Contract | Recommended Filename / Suffix | Responsibility | Primary Consumers |
 |---|---|---|---|
-| [Device Model YAML and Prototype Package](formats/device-model-yaml.md) | `*.device.yaml` / `*.device.zip` | Self-contained prototype identity & layered classification, physical parameters, five port classes, equations, isomorphic default economics, and optional bundled seed series | Device Library Center, Device Market selection cards, canvas Copy-on-Drop cloning |
-| [Device Data CSV](formats/device-data-csv.md) | `*.data.csv` | `# device_id`-free generic step time series with explicit resolution and per-column physical or currency/rate units (covering both device inputs and energy price columns; uploaded, imported from prototypes, or emitted by data generators) | Data import, data-generator DAG, assembly port/tariff column binding, series & price materialization |
+| [Device Model YAML and Prototype Package](formats/device-model-yaml.md) | `*.device.yaml` / `*.device.zip` | Self-contained prototype identity & layered classification, physical parameters, five port classes, equations, constant defaults, and region-keyed `regional_economics` | Device Library Center, Device Market selection cards, canvas Copy-on-Drop cloning |
+| [Device Data CSV](formats/device-data-csv.md) | `*.data.csv` | `# device_id`-free generic step time series with explicit resolution and per-column physical or currency/rate units (covering both device inputs and energy price columns; uploaded or emitted by data generators) | Data import, data-generator DAG, assembly port/tariff column binding, series & price materialization |
 | [Finance YAML Contract](formats/finance-yaml.md) | `finance_profile.yaml` / `finance_overrides.yaml` / `effective_finance.yaml` | Regional generic tax rules, standard tax/depreciation category dictionary, and sparse project overrides snapshot | Finance merger, assembly tax-category checks, generation, evaluation |
 | [Assembly YAML](formats/assembly-yaml.md) | `*.assembly.yaml` | Four-field project baseline (including `operation_years`), self-contained device nodes (inline parameters/ports/equations/source bindings & `economics`), connection topology, and planning config | Assembly validator |
 | [Network Boundaries and System Equations](formats/network-relations.md) | `system_equations` inside assembly | Cross-instance allocation, auxiliary technical variables, and closed unconnected-port semantics | Assembly validator, common technical contributions, solver bundle generators |
@@ -72,7 +72,7 @@ Starting with the `2.0.0` public release, proprietary public file contracts are 
 
 Delivering new engineering device prototype content SHOULD supply a minimal self-contained set passing validation independently:
 
-1. `*.device.yaml` or a `*.device.zip` prototype package bundling `meta.yaml`, `data/*.csv`, and schematics;
+1. `*.device.yaml` or a `*.device.zip` prototype package bundling `meta.yaml`, documentation, and schematics;
 2. Minimal valid and typical `# device_id`-free `*.data.csv` samples (covering physical and price columns);
 3. Minimal self-contained `*.assembly.yaml` cloning or inlining that device node;
 4. Contract tests covering valid cases, common invalid cases, and a verifiable calculation baseline.

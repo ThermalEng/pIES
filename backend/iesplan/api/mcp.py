@@ -291,9 +291,6 @@ def _summarize_enabled_device(item: Mapping[str, Any]) -> dict[str, Any]:
         for p in (dev_sum.get("key_properties") or ())
         if isinstance(p, Mapping) and p.get("id")
     ]
-    raw_seeds = dev_sum.get("seed_datasets")
-    if not isinstance(raw_seeds, list):
-        raw_seeds = meta.get("seed_datasets") if isinstance(meta.get("seed_datasets"), list) else []
     has_econ = (
         bool(dev_sum["has_economics"])
         if "has_economics" in dev_sum
@@ -313,7 +310,6 @@ def _summarize_enabled_device(item: Mapping[str, Any]) -> dict[str, Any]:
         "ports": ports,
         "key_property_names": key_property_names,
         "has_economics": has_econ,
-        "seed_dataset_count": len(raw_seeds),
         "in_palette": bool(item.get("in_palette")),
         "pinned": bool(item.get("pinned")),
     }
@@ -1684,7 +1680,6 @@ def _tool_save_device_to_library(
             tier=args.get("tier", "specialized"),
             tags=tuple(args.get("tags") or ()),
             include_economics=bool(args.get("include_economics", False)),
-            include_seed_data=bool(args.get("include_seed_data", False)),
             revision=int(args.get("revision", 1)),
         )
     }
@@ -2828,7 +2823,6 @@ _TOOLS: tuple[_ToolSpec, ...] = (
                 "tier": {"type": "string", "enum": ["generic", "specialized"], "default": "specialized"},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "include_economics": {"type": "boolean", "default": False},
-                "include_seed_data": {"type": "boolean", "default": False},
                 "revision": {"type": "integer", "minimum": 1, "default": 1},
             },
             "additionalProperties": False,
@@ -3938,8 +3932,8 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
             "package_format", args, _PROMPT_PACKAGE_FORMATS, default="yaml"
         )
         fmt_note = (
-            "Package as `.device.zip` (containing `<id>.device.yaml` plus seed `data/*.csv` "
-            "for `data_full` predefined interfaces or tariffs) and pass `zip_base64`."
+            "Package as `.device.zip` (containing `<id>.device.yaml`, optional `meta.yaml`, "
+            "docs, and `assets/*` media) and pass `zip_base64`."
             if pkg_fmt == "zip"
             else "Author a standalone `.device.yaml` document and pass `yaml_text`."
         )

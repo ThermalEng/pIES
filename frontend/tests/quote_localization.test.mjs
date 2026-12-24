@@ -112,9 +112,9 @@ assert.deepEqual(buildReferenceQuotes({ has_economics: false }), [])
   assert.deepEqual(exclUs.map((q) => q.regionCode), ['CN-Mainland', 'EU'])
 }
 
-// 5. buildReferenceQuotes: single-block economics_summary (including unknown quote_region)
+// 5. buildReferenceQuotes: legacy single-block economics_summary is ignored (ADR-0024 B9)
 {
-  const singleSummary = {
+  const legacyOnlySummary = {
     has_economics: true,
     supported_regions: ['CN-Mainland'],
     economics_summary: {
@@ -126,49 +126,36 @@ assert.deepEqual(buildReferenceQuotes({ has_economics: false }), [])
       energy_tariffs: [],
     },
   }
-  assert.equal(buildReferenceQuotes(singleSummary, 'US').length, 1)
-  assert.deepEqual(buildReferenceQuotes(singleSummary, 'CN-Mainland'), [])
-  assert.equal(buildReferenceQuotes(singleSummary, null).length, 1)
-
-  const unknownRegionSummary = {
-    has_economics: true,
-    supported_regions: [],
-    economics_summary: {
-      currency: 'CNY',
-      quote_region: null,
-      price_basis: null,
-      construction: [{ id: 'capex', fixed: { value: '8000', unit: 'CNY' } }],
-    },
-  }
-  const refs = buildReferenceQuotes(unknownRegionSummary, 'CN-Mainland')
-  assert.equal(refs.length, 1)
-  assert.equal(refs[0].regionCode, null)
+  assert.deepEqual(buildReferenceQuotes(legacyOnlySummary, 'US'), [])
+  assert.deepEqual(buildReferenceQuotes(legacyOnlySummary, null), [])
 }
 
-// 6. buildReferenceQuotes: non-constant TOU tariff-only preset still renders reference quote
+// 6. buildReferenceQuotes: monthly_tiered / max_capacity_charge tariff-only preset still renders reference quote
 {
-  const touOnlySummary = {
+  const tariffOnlySummary = {
     has_economics: true,
     supported_regions: ['CN-Mainland'],
-    economics_summary: {
-      currency: 'CNY',
-      quote_region: 'CN-Mainland',
-      price_basis: 'tax_inclusive',
-      construction: [],
-      maintenance: [],
-      energy_tariffs: [
-        {
-          interface: 'electricity_import',
-          direction: 'purchase',
-          pricing_kind: 'time_series',
-          has_max_capacity_charge: true,
-        },
-      ],
+    regional_economics_summary: {
+      'CN-Mainland': {
+        currency: 'CNY',
+        quote_region: 'CN-Mainland',
+        price_basis: 'tax_inclusive',
+        construction: [],
+        maintenance: [],
+        energy_tariffs: [
+          {
+            interface: 'electricity_import',
+            direction: 'purchase',
+            pricing_kind: 'monthly_tiered',
+            has_max_capacity_charge: true,
+          },
+        ],
+      },
     },
   }
-  const touRefs = buildReferenceQuotes(touOnlySummary, 'US')
-  assert.equal(touRefs.length, 1)
-  assert.ok(touRefs[0].rows.length > 0)
+  const refs = buildReferenceQuotes(tariffOnlySummary, 'US')
+  assert.equal(refs.length, 1)
+  assert.ok(refs[0].rows.length > 0)
 }
 
 // 7. ISO currency display in formatMoney (CNY vs JPY never collide on ¥)

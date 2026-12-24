@@ -8,7 +8,7 @@ pIES 将“声明式业务内容”与“可执行计算能力”分开扩展：
 
 | 扩展类型 | 所属模块 | 固定内容与版本机制 | 发现与运行方式 |
 |---|---|---|---|
-| 自包含设备原型 | `devices` | 稳定 `device.id` + 发布 `revision` + 统一 `ies.device-model` schema（单文件 `.device.yaml` 或 `.device.zip` 原型包，无单设备语义版本） | 声明式 YAML/ZIP 解析发布，支持携带分类分层、默认经济与自带序列，拖入项目即 Copy-on-Drop 克隆 |
+| 自包含设备原型 | `devices` | 稳定 `device.id` + 发布 `revision` + 统一 `ies.device-model` schema（单文件 `.device.yaml` 或 `.device.zip` 原型包，无单设备语义版本） | 声明式 YAML/ZIP 解析发布，支持携带分类分层、常值默认与 `regional_economics`，拖入项目即 Copy-on-Drop 克隆 |
 | 计算环节与算法插件（`1.10.0` 生效） | `computation` / `customization` | 统一 `ies.algorithm-plugin@1.0.0`（`plugin.yaml`），覆盖 `data_generator`、`generator`、`solver`、`evaluator` 与 `algorithm` 五类，按 `(kind, stable_id)` 维护唯一当前生效语义版本 | 内置与第三方插件统一封装为计算镜像，由 `backend` 经 `job_runner` 拉起临时断网容器执行，永不热加载进控制面进程 |
 | 存储适配器 | `storage` | 命名空间 ID + 三段式语义版本 | 组合根注入，仅负责字节级存取与健康状态 |
 
@@ -25,7 +25,7 @@ pIES 将“声明式业务内容”与“可执行计算能力”分开扩展：
 
 ## 设备原型接入
 
-设备描述符来源于[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)，统一承载分类分层元数据（`category` / `tier` / `tags`）、标量技术参数（`properties`）、五类时序接口（`interfaces`）、受限声明式方程（`equations`）以及可选同构默认 `asset_origin`、`predefined_interfaces`、`economics` 与 `data/*.csv` 标准初始序列。
+设备描述符来源于[设备模型 YAML 与设备原型包](formats/device-model-yaml.md)，统一承载分类分层元数据（`category` / `tier` / `tags`）、标量技术参数（`properties`）、五类时序接口（`interfaces`）、受限声明式方程（`equations`）以及可选同构默认 `asset_origin`、`predefined_interfaces`（仅 `constant`）与按地区分键的 `regional_economics`。
 
 - 设备原型禁止内嵌地区税率、折旧制度、计算精度或代码执行路径；
 - 原型拖入项目画布后即克隆为项目内自包含节点（Copy-on-Drop），对全局设备库零运行期卸载锁；

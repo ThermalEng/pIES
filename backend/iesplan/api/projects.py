@@ -125,7 +125,6 @@ class SaveDeviceToLibraryRequest(BaseModel):
     tier: Literal["generic", "specialized"] = "specialized"
     tags: list[str] = Field(default_factory=list)
     include_economics: bool = False
-    include_seed_data: bool = False
     revision: int = Field(default=1, ge=1)
 
 
@@ -352,7 +351,6 @@ def save_device_to_library_endpoint(
         tier=payload.tier,
         tags=payload.tags,
         include_economics=payload.include_economics,
-        include_seed_data=payload.include_seed_data,
         revision=payload.revision,
     )
 

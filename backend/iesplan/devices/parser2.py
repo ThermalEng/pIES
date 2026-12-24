@@ -34,7 +34,6 @@ from iesplan.core.equation_grammar import (
     reference_atoms,
     split_relation,
 )
-from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import dims_of, normalize_unit
 from iesplan.devices.contracts2 import (
     DEVICE_CATEGORIES,
@@ -51,10 +50,6 @@ from iesplan.devices.contracts2 import (
     InterfaceSpec,
     PropertySpec,
     is_valid_id,
-)
-from iesplan.devices.datacontract2 import (
-    canonicalize_device_data_v2,
-    is_device_data_csv,
 )
 
 SCHEMA_FILE = "device-model-1.0.0.schema.json"
@@ -322,7 +317,6 @@ def _validate_proto_predefined(
     predef_raw: Mapping[str, Any],
     document: DeviceModelDocument,
     *,
-    bundled_files: Mapping[str, bytes] | None,
     file: str,
     diags: list[Diagnostic],
 ) -> None:
@@ -370,173 +364,15 @@ def _validate_proto_predefined(
                         field=f"{fld}.value",
                     )
                 )
-        elif mode == "data_full":
-            if "ref" in binding:
-                diags.append(
-                    _diag(
-                        "SYS-CFG-001",
-                        f"{fld}: 设备原型禁止引用数据库 ref",
-                        file=file,
-                        field=fld,
-                    )
-                )
-                continue
-            path_val = binding.get("path")
-            if not isinstance(path_val, str) or not path_val:
-                diags.append(_diag("SYS-CFG-001", f"{fld}.path 缺失", file=file, field=f"{fld}.path"))
-                continue
-            if bundled_files is None:
-                diags.append(
-                    _diag(
-                        "SYS-CFG-001",
-                        f"{fld}.path: 单文件 .device.yaml 不允许外部 CSV 路径"
-                        f" {path_val!r}，请打包为 .device.zip",
-                        file=file,
-                        field=f"{fld}.path",
-                    )
-                )
-                continue
-            raw_bytes = bundled_files.get(path_val)
-            if raw_bytes is None:
-                diags.append(
-                    _diag(
-                        "SYS-CFG-001",
-                        f"{fld}.path: .device.zip 中缺少数据文件 {path_val!r}",
-                        file=file,
-                        field=f"{fld}.path",
-                    )
-                )
-                continue
-            if not is_device_data_csv(raw_bytes):
-                diags.append(
-                    _diag(
-                        "SYS-CFG-001",
-                        f"{fld}.path: {path_val!r} 不是有效的 ies.device-data CSV",
-                        file=file,
-                        field=f"{fld}.path",
-                    )
-                )
-                continue
-            col_opt = binding.get("column")
-            res = canonicalize_device_data_v2(
-                raw_bytes,
-                document,
-                expected_interfaces=[iid],
-                column_bindings={iid: str(col_opt) if col_opt is not None else None},
-            )
-            if res.meta.source_mode != mode:
-                diags.append(
-                    _diag(
-                        "SYS-CFG-001",
-                        f"{fld}.path: CSV source_mode={res.meta.source_mode!r} 与绑定 mode={mode!r} 不一致",
-                        file=file,
-                        field=f"{fld}.path",
-                    )
-                )
-            for cd in res.diagnostics:
-                if cd.blocking:
-                    diags.append(cd)
         else:
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"{fld}.mode={mode!r} 非法（原型仅允许 constant / data_full）",
+                    f"{fld}.mode={mode!r} 非法（设备原型仅允许 constant 常数默认）",
                     file=file,
                     field=f"{fld}.mode",
                 )
             )
-
-
-def _validate_proto_price_csv(
-    path_val: str,
-    *,
-    field: str,
-    bundled_files: Mapping[str, bytes] | None,
-    port_unit: str,
-    aggregation: str,
-    currency: str | None,
-    file: str,
-    diags: list[Diagnostic],
-    column: str | None = None,
-) -> str | None:
-    from iesplan.devices.datacontract2 import resolve_device_data_column
-
-    if bundled_files is None:
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                f"{field}.path: 单文件 .device.yaml 不允许引用外部价格 CSV"
-                f" {path_val!r}，请打包为 .device.zip",
-                file=file,
-                field=f"{field}.path",
-            )
-        )
-        return currency
-    raw_bytes = bundled_files.get(path_val)
-    if raw_bytes is None:
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                f"{field}.path: .device.zip 中缺少价格文件 {path_val!r}",
-                file=file,
-                field=f"{field}.path",
-            )
-        )
-        return currency
-    if not is_device_data_csv(raw_bytes):
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                f"{field}.path: {path_val!r} 不是有效的 ies.device-data CSV",
-                file=file,
-                field=f"{field}.path",
-            )
-        )
-        return currency
-    res = canonicalize_device_data_v2(raw_bytes)
-    if any(d.blocking for d in res.diagnostics):
-        diags.extend(d for d in res.diagnostics if d.blocking)
-        return currency
-    if res.meta.source_mode != "data_full":
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                f"{field}.path: 价格 CSV 必须为 data_full 模式（实际 {res.meta.source_mode!r}）",
-                file=file,
-                field=f"{field}.path",
-            )
-        )
-        return currency
-    cols = [c for c in res.column_order if c != "step"]
-    col_name, col_err = resolve_device_data_column(cols, "price", column)
-    if col_name is None:
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                f"{field}.path: 无法解析价格列 ({col_err})",
-                file=file,
-                field=f"{field}.column" if column else f"{field}.path",
-            )
-        )
-        return currency
-    raw_unit = str(res.meta.units.get(col_name) or "")
-    try:
-        canon_unit, _ = parse_unit_string(raw_unit)
-    except UnitParseError as exc:
-        diags.append(
-            _diag("SYS-CFG-001", f"{field}.path 价格单位非法 ({exc})", file=file, field=f"{field}.path")
-        )
-        return currency
-    resolved_cur, err = check_unit_currency_and_dims(
-        canon_unit,
-        currency=currency,
-        extra_dims=driver_dimensions(port_unit, aggregation),
-    )
-    if err is not None:
-        diags.append(
-            _diag("SYS-CFG-001", f"{field}.path 价格单位/币种错误 ({err})", file=file, field=f"{field}.path")
-        )
-    return currency or resolved_cur
 
 
 def _validate_proto_economics(
@@ -544,7 +380,6 @@ def _validate_proto_economics(
     asset_origin: str | None,
     document: DeviceModelDocument,
     *,
-    bundled_files: Mapping[str, bytes] | None,
     file: str,
     diags: list[Diagnostic],
 ) -> None:
@@ -552,7 +387,7 @@ def _validate_proto_economics(
         diags.append(
             _diag(
                 "SYS-CFG-001",
-                "声明默认 economics 时必须同步声明 asset_origin（existing / new）",
+                "声明默认 regional_economics 时必须同步声明 asset_origin（existing / new）",
                 file=file,
                 field="asset_origin",
             )
@@ -663,38 +498,6 @@ def _validate_proto_economics(
                         )
                     else:
                         currency = currency or cur_res
-            elif pkind == "time_series":
-                path_val = pricing.get("path")
-                if "ref" in pricing or pricing.get("mode") != "data_full":
-                    diags.append(
-                        _diag(
-                            "SYS-CFG-001",
-                            f"{pfield}: 原型仅允许 mode=data_full 与 path，禁止 ref",
-                            file=file,
-                            field=pfield,
-                        )
-                    )
-                elif not isinstance(path_val, str) or not path_val.strip():
-                    diags.append(
-                        _diag(
-                            "SYS-CFG-001",
-                            f"{pfield}.path: 缺少有效的电价 CSV 路径",
-                            file=file,
-                            field=f"{pfield}.path",
-                        )
-                    )
-                else:
-                    currency = _validate_proto_price_csv(
-                        path_val,
-                        field=pfield,
-                        bundled_files=bundled_files,
-                        port_unit=spec.unit,
-                        aggregation=agg,
-                        currency=currency,
-                        file=file,
-                        diags=diags,
-                        column=pricing.get("column") if isinstance(pricing.get("column"), str) else None,
-                    )
             elif pkind == "monthly_tiered":
                 tiers = pricing.get("tiers") or []
                 expected_qty = driver_dimensions(spec.unit, agg)
@@ -1007,46 +810,12 @@ def _validate_proto_economics(
                 currency = currency or cur_res
 
 
-def _validate_all_bundled_csvs(
-    bundled_files: Mapping[str, bytes] | None,
-    *,
-    file: str,
-    diags: list[Diagnostic],
-) -> None:
-    """校验包内全部 data/*.csv（含未默认绑定的候选种子数据），确保统一通过 CSV 契约检查。"""
-    if not bundled_files:
-        return
-    for rel_path, raw_bytes in sorted(bundled_files.items()):
-        if is_device_data_csv(raw_bytes):
-            res = canonicalize_device_data_v2(raw_bytes)
-            for cd in res.diagnostics:
-                if cd.blocking:
-                    diags.append(
-                        _diag(
-                            cd.code,
-                            f"{rel_path}: {cd.params}",
-                            file=file,
-                            field=rel_path,
-                        )
-                    )
-        else:
-            diags.append(
-                _diag(
-                    "SYS-CFG-001",
-                    f"{rel_path}: 无法识别的 CSV schema（仅允许 ies.device-data）",
-                    file=file,
-                    field=rel_path,
-                )
-            )
-
-
 def parse_device_model_v2(
     raw: Mapping[str, Any],
     *,
     file: str = "",
-    bundled_files: Mapping[str, bytes] | None = None,
 ) -> DeviceModelParseResult:
-    """五阶段校验 1.9.0 自包含设备原型 → 不可变 ``DeviceModelDocument``。"""
+    """五阶段校验自包含设备原型 → 不可变 ``DeviceModelDocument``。"""
     file = file or "<device-model>"
     diags: list[Diagnostic] = []
 
@@ -1364,11 +1133,6 @@ def parse_device_model_v2(
         )
         predef_raw = {}
 
-    econ_raw = raw.get("economics") or {}
-    if not isinstance(econ_raw, Mapping):
-        diags.append(_diag("SYS-CFG-001", "economics 必须是 mapping", file=file, field="economics"))
-        econ_raw = {}
-
     reg_econ_raw = raw.get("regional_economics") or {}
     if not isinstance(reg_econ_raw, Mapping):
         diags.append(
@@ -1380,15 +1144,6 @@ def parse_device_model_v2(
             )
         )
         reg_econ_raw = {}
-    if econ_raw and reg_econ_raw:
-        diags.append(
-            _diag(
-                "SYS-CFG-001",
-                "economics 与 regional_economics 互斥，请仅声明其中一种",
-                file=file,
-                field="regional_economics",
-            )
-        )
 
     ext_raw = raw.get("extensions") or {}
     if not isinstance(ext_raw, Mapping):
@@ -1417,7 +1172,6 @@ def parse_device_model_v2(
         equations=equations,
         asset_origin=asset_origin,
         predefined_interfaces=predef_raw,
-        economics=econ_raw,
         regional_economics=reg_econ_raw,
         extensions=ext_raw,
     )
@@ -1426,16 +1180,6 @@ def parse_device_model_v2(
         _validate_proto_predefined(
             predef_raw,
             candidate_doc,
-            bundled_files=bundled_files,
-            file=file,
-            diags=diags,
-        )
-    if econ_raw:
-        _validate_proto_economics(
-            econ_raw,
-            raw_asset_origin,
-            candidate_doc,
-            bundled_files=bundled_files,
             file=file,
             diags=diags,
         )
@@ -1485,11 +1229,9 @@ def parse_device_model_v2(
                 r_block,
                 raw_asset_origin,
                 candidate_doc,
-                bundled_files=bundled_files,
                 file=file,
                 diags=diags,
             )
-    _validate_all_bundled_csvs(bundled_files, file=file, diags=diags)
 
     if diags:
         return DeviceModelParseResult(document=None, diagnostics=diags)

@@ -15,7 +15,6 @@ export {
   deleteDataset,
   regenerateDatasets,
   getDatasetRegenerationStatus,
-  importProjectSeedDataset,
   datasetProfile,
 } from './api'
 export type {

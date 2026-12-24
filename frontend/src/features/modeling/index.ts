@@ -34,6 +34,5 @@ export type {
   DraftDeviceDto,
   DuplicateDevicePayloadDto,
   SaveDeviceToLibraryRequestDto,
-  UnboundSeedNoticeDto,
   ValidRangeDto,
 } from './contracts'

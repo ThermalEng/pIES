@@ -111,12 +111,6 @@ export async function importDevicePackage(input: {
   })
 }
 
-/** 设备原型内置种子 CSV 下载路径（带认证由 fetch/download 消费）。 */
-export function seedDataDownloadUrl(artifactId: number, seedPath: string): string {
-  const clean = seedPath.replace(/^\/+/, '')
-  return `/api/ecosystem/device-models/${artifactId}/seed-data/${clean}`
-}
-
 /** 设备原型 `.device.zip` 导出下载地址。 */
 export function exportDeviceModelZipUrl(artifactId: number): string {
   return `/api/ecosystem/device-models/${artifactId}/export?format=zip`
@@ -150,11 +144,6 @@ export async function exportDeviceModel(
 /** 导出 `.device.zip` 完整原型包字节流。 */
 export async function exportDeviceModelZip(artifactId: number): Promise<Blob> {
   return requestBlob(`/ecosystem/device-models/${artifactId}/export?format=zip`)
-}
-
-/** 下载设备原型内置种子数据 CSV 字节流。 */
-export async function downloadDeviceSeedData(artifactId: number, seedPath: string): Promise<Blob> {
-  return requestBlob(seedDataDownloadUrl(artifactId, seedPath).replace(/^\/api/, ''))
 }
 
 /** 上传算法插件 ZIP。 */

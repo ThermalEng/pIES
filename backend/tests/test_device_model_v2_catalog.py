@@ -13,7 +13,7 @@ from device_testkit import (
     get_device,
     list_devices,
     official_device_path,
-    read_official_device_bundle,
+    read_official_device_yaml,
 )
 
 from iesplan.core.yamlmini import load as yaml_load
@@ -92,7 +92,7 @@ class TestSixFieldsAndNoLegacy:
     def test_each_file_has_six_fields_and_no_banned(self):
         for type_id in OFFICIAL_DEVICE_IDS:
             path = official_device_path(type_id)
-            text, bundled = read_official_device_bundle(type_id)
+            text = read_official_device_yaml(type_id)
             raw = yaml_load(text)
             assert raw.get("schema") == "ies.device-model"
             assert raw.get("schema_version") == "1.0.0"
@@ -111,7 +111,6 @@ class TestSixFieldsAndNoLegacy:
             res = parse_device_model_v2(
                 raw,
                 file=str(path),
-                bundled_files=bundled or None,
             )
             assert (
                 res.ok

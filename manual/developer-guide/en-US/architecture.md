@@ -70,7 +70,7 @@ Independent Calculation Config ────────────────�
 
 | Stage | Input | Output | Downstream Guarantee |
 |---|---|---|---|
-| Device Prototype Library | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | Classification metadata, `properties`/`interfaces`/`equations`, default economics, and seed series valid for Copy-on-Drop cloning |
+| Device Prototype Library | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | Classification metadata, `properties`/`interfaces`/`equations`, constant defaults, and `regional_economics` valid for Copy-on-Drop cloning |
 | Equation Parsing | Self-contained device node or system equations | Common AST and mathematical contributions | Variables, relations, units, and interface references unambiguous |
 | Assembly & Validation | Self-contained Assembly YAML/project graph, baseline, data bindings, planning config, `EffectiveFinanceConfig` | Diagnostics or `ValidatedAssemblyArtifact` | Inline nodes, connection topology, column dimensions, finance bindings, and planning inputs complete and valid |
 | Series Materialization | Canonical assembly and four-field project baseline | Full-horizon contiguous `MaterializedSet` | `constant`/`data_repeat`/`data_full` (including materialized data-generator versions) aligned to the same full-horizon `step` axis |
@@ -90,7 +90,7 @@ Independent Calculation Config ────────────────�
 | Module | Core Responsibilities | Non-Responsibilities |
 |---|---|---|
 | [core](modules/core.md) | Stateless primitive types, diagnostics, units, time axis, and canonical JSON | Business defaults, provider registration, persistence |
-| [devices](modules/devices.md) | Self-contained device prototype parsing, classification/tiers, default economics/seed-series checks, and library catalog publishing | Cloned project node runtime state, regional tax regimes, calculation precision |
+| [devices](modules/devices.md) | Self-contained device prototype parsing, classification/tiers, constant-default and `regional_economics` checks, and library catalog publishing | Cloned project node runtime state, regional tax regimes, calculation precision |
 | [modeling](modules/modeling.md) | Restricted technical equation parsing, semantic validation, and common math contributions | Device catalog paths, price objectives, solver execution |
 | [assembly](modules/assembly.md) | Interface network assembly, four-stage validation, and issuing `ValidatedAssemblyArtifact` | Solver files, command lines, algorithm selection |
 | [generators](modules/generators.md) | Mathematical lowering, unit conversion, and Solver Bundle generation | Process spawning, database access, task status |

@@ -8,12 +8,12 @@ This guide defines the long-term delivery standards, public market index and sta
 
 The models and algorithms ecosystem comprises **local management (`ThermalEng/pIES`)** and an **independent public marketplace (`ThermalEng/pIES-Market`)**:
 
-- **Local device prototype library & plugin management**: Manages layered self-contained engineering device prototypes (`ies.device-model`, unified across bidirectional forms for identity/classification/`properties`/`interfaces`/`economics`, online YAML editing, and both standalone `.device.yaml` and `.device.zip` prototype package import/export; Form view displays dynamic order-based numbers for construction/maintenance items and `equations.relations[]` while preserving all existing internal IDs verbatim and assigning unique IDs only to newly added entries, with cursor-position symbol insertion for device equations) and algorithm plugins (`ies.algorithm-plugin` ZIPs built under controlled isolation, offline self-tested, and executed along the single-chain container pipeline). All public `.schema.json` contracts reside in single-source `contracts/schemas/`, and plugins execute as zero-SDK, language-agnostic command-line processes.
+- **Local device prototype library & plugin management**: Manages layered self-contained engineering device prototypes (`ies.device-model`, unified across bidirectional forms for identity/classification/`properties`/`interfaces`/`regional_economics`, online YAML editing, and both standalone `.device.yaml` and `.device.zip` prototype package import/export; Form view displays dynamic order-based numbers for construction/maintenance items and `equations.relations[]` while preserving all existing internal IDs verbatim and assigning unique IDs only to newly added entries, with cursor-position symbol insertion for device equations) and algorithm plugins (`ies.algorithm-plugin` ZIPs built under controlled isolation, offline self-tested, and executed along the single-chain container pipeline). All public `.schema.json` contracts reside in single-source `contracts/schemas/`, and plugins execute as zero-SDK, language-agnostic command-line processes.
 - **pIES Market (public marketplace)**: Decoupled from any pIES deployment instance, composed of a static JSON index (`index.json`), artifact distribution with a co-hosted pure static browse/download page (allowing unauthenticated filtering, engineering selection spec/README/license/`sha256` inspection, and offline `.device.zip` or `.algorithm.zip` downloads), and an independent self-hostable thin stateless submission gateway. The public market MUST NOT become a runtime dependency for local pIES computation—when the market is disabled, unreachable, or offline, locally installed device prototypes, plugins, and offline import/export continue operating normally.
 - **Public contracts** live in the pIES `contracts/` package. The standalone Market pins a full pIES commit SHA in `contracts.ref`. PR checks and static builds mount that revision’s contracts read-only. Update the pin to adopt a new revision. The static site and offline installations require no source repository access at runtime.
 - **Separated "Device Models vs. Algorithm Plugins" views in `/custom` & admin console split**: The unified `/custom` ("Models & Algorithms") entry separates **engineering device prototype selection** from **software algorithm plugins** according to their distinct workflows:
   - **"Market & Installed"** (with URL-backed **"Device Models"** and **"Algorithm Plugins"** sub-views):
-    - **Device Models sub-view (Engineering Selection & Device Library Center)**: Uses an engineering equipment selection card grid displaying schematic figures (`assets/*`), input→output port flows and carriers, required external `predefined` data slots, key default parameters, default `economics` summaries, and bundled seed-series badges; supports filtering by 6 functional categories (`category`), specificity tier (`tier`: `generic` / `specialized`), energy carriers (`carriers`), presence of economics or seed data, freeform `tags`, and installation state, plus per-member **star/pin (`pinned`)** and **canvas quick-palette resident (`in_palette`)** toggles on installed prototypes; the Level-2 detail page (`/custom/artifacts/device_model/:artifactId`) renders bilingual `README` / `CHANGELOG`, figure galleries, full port/equation/economics tables, and interactive curve previews plus CSV downloads for bundled `data/*.csv` seed series (importable on demand inside projects);
+    - **Device Models sub-view (Engineering Selection & Device Library Center)**: Uses an engineering equipment selection card grid displaying schematic figures (`assets/*`), input→output port flows and carriers, required external `predefined` data slots, key default parameters, and per-region `regional_economics` summaries; supports filtering by 6 functional categories (`category`), specificity tier (`tier`: `generic` / `specialized`), energy carriers (`carriers`), presence of economics, freeform `tags`, and installation state, plus per-member **star/pin (`pinned`)** and **canvas quick-palette resident (`in_palette`)** toggles on installed prototypes; the Level-2 detail page (`/custom/artifacts/device_model/:artifactId`) renders bilingual `README` / `CHANGELOG`, figure galleries, and full port/equation/regional-economics tables;
     - **Algorithm Plugins sub-view**: Focused on the five software plugin kinds (`data_generator` Data Generator / `generator` Solver Bundle Generator / `solver` Solver / `evaluator` Evaluator / `algorithm` Unified Algorithm), highlighting semantic version, `consumes` / `produces` contract badges, evaluator static `indicators` summaries, license, `sha256`, and Level-2 README/CHANGELOG/parameter-schema/reference-preset details;
     - Both sub-views mark each entry with one of three primary badges: **`Remote`** (visible in Online mode only), **`Local (Not Installed)`** (local catalog `ready` but not installed by the current member), or **`Local (Installed)`** (installed into the current member's Device Library or plugin catalog).
   - **"My Creations / Drafts"**: Hosts the personal self-contained device prototype editor (form/YAML/file import-export, draft saving, library publication, and specialized prototypes saved from project canvases via "Save to Device Library") alongside local submission records and backend lifecycle states (`pending_approval` / `building` / `ready` / `build_failed` / `disabled`) with diagnostics.
@@ -61,7 +61,7 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
       "kind": "device_model",
       "revision": 2,
       "name": { "zh_cn": "燃气热电联产机组", "en_us": "Gas CHP Unit" },
-      "description": "Self-contained gas CHP prototype bundling default capex/O&M and sample heat load data.",
+      "description": "Self-contained gas CHP prototype with region-keyed default capex and O&M presets.",
       "publisher": "acme",
       "maintainer_email": "maintainer@acme.example",
       "license": "MPL-2.0",
@@ -84,25 +84,20 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
           { "id": "electric_efficiency", "value": 0.38, "unit": "1", "label": { "zh_cn": "发电效率", "en_us": "Electric Efficiency" } }
         ],
         "has_economics": true,
-        "economics_summary": {
-          "currency": "CNY",
-          "construction": [
-            { "id": "equipment", "linear": [{ "property": "rated_electric_kw", "unit_cost": { "value": "4500", "unit": "CNY/kW" } }] }
-          ],
-          "maintenance": [
-            { "id": "routine_om", "kind": "annual_constant", "property": "rated_electric_kw", "unit_cost": { "value": "120", "unit": "CNY/kW/a" } }
-          ],
-          "energy_tariffs": []
-        },
-        "seed_datasets": [
-          {
-            "path": "data/typical_industrial_heat.data.csv",
-            "kind": "device_data",
-            "resolution": "1h",
-            "point_count": 8760,
-            "columns": [{ "name": "heat_demand", "unit": "kW" }]
+        "supported_regions": ["CN-Mainland"],
+        "regional_economics_summary": {
+          "CN-Mainland": {
+            "price_basis": "tax_exclusive",
+            "currency": "CNY",
+            "construction": [
+              { "id": "equipment", "linear": [{ "property": "rated_electric_kw", "unit_cost": { "value": "4500", "unit": "CNY/kW" } }] }
+            ],
+            "maintenance": [
+              { "id": "routine_om", "kind": "annual_constant", "property": "rated_electric_kw", "unit_cost": { "value": "120", "unit": "CNY/kW/a" } }
+            ],
+            "energy_tariffs": []
           }
-        ]
+        }
       },
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size_bytes": 28672
@@ -128,10 +123,10 @@ Once ingested into managed object storage under an immutable `ObjectId`, pIES da
 }
 ```
 
-- **Version markers & atomic `.device.zip` packaging**: Without adding a parallel artifact `kind`, device prototypes keep `kind: "device_model"` and positive integer `revision`; index builds package the entire device directory into `artifacts/<id>-r<revision>.device.zip` (`sha256` and `size_bytes` cover the whole ZIP so model, seed CSVs, default economics, and figures stay atomically consistent) and extract a read-only `device_summary` projection from packaged `.device.yaml` and `data/*.csv` so uninstalled remote items render complete engineering selection cards without pre-downloading archives (requiring zero extra manual summary fields in `.device.yaml`):
+- **Version markers & atomic `.device.zip` packaging**: Without adding a parallel artifact `kind`, device prototypes keep `kind: "device_model"` and positive integer `revision`; index builds package the entire device directory into `artifacts/<id>-r<revision>.device.zip` (`sha256` and `size_bytes` cover the whole ZIP so model, regional economics, documentation, and figures stay atomically consistent) and extract a read-only `device_summary` projection from packaged `.device.yaml` so uninstalled remote items render complete engineering selection cards without pre-downloading archives (requiring zero extra manual summary fields in `.device.yaml`):
   - `key_properties` projects up to the first 6 declared entries of `.device.yaml` `properties` in declaration order;
   - `ports[]` and `key_properties[]` automatically project optional `label` from each item's `engineering_semantics.label` (UI falls back to the ID when omitted);
-  - `economics_summary` (`null` or omitted when `economics` is empty) projects display-ready selection cost summaries: unified `currency`, `construction[]` (`{id, fixed?, linear?}`), `maintenance[]` (`annual_constant` / `annual_series` with `schedule_count` / `interface_flow`), and `energy_tariffs[]` (`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`). The five algorithm plugin kinds continue using three-part semantic `version` and `.algorithm.zip`; when a `kind: evaluator` plugin declares static `indicators` in `plugin.yaml`, `build_index` automatically projects optional `indicators[]` (`{id, label: {zh_cn?, en_us?}, unit}`) onto `index.json` for uninstalled remote previews (prohibited on other plugin kinds).
+  - `supported_regions` and `regional_economics_summary` (`null` or omitted when `regional_economics` is empty) project display-ready per-region selection cost summaries: `price_basis`, unified `currency`, `construction[]` (`{id, fixed?, linear?}`), `maintenance[]` (`annual_constant` / `annual_series` with `schedule_count` / `interface_flow`), and `energy_tariffs[]` (`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`). The five algorithm plugin kinds continue using three-part semantic `version` and `.algorithm.zip`; when a `kind: evaluator` plugin declares static `indicators` in `plugin.yaml`, `build_index` automatically projects optional `indicators[]` (`{id, label: {zh_cn?, en_us?}, unit}`) onto `index.json` for uninstalled remote previews (prohibited on other plugin kinds).
 - **Public maintainer email & decoupled governance**: `build_index` projects optional `maintainer_email` live from `publishers.yaml` onto each active index item (omitted when unconfigured, such as official `ies` without an email) for clickable `mailto:` links on the static market page and pIES Customization Center. Publisher `status: suspended` blocks only new or modified third-party submissions without breaking full-repo builds or historical artifact downloads, while per-version delisting is controlled independently via `delisted: true` in each version's `meta.yaml`.
 - **Delisting isolation**: Delisting in the public market removes or marks entries for remote distribution only and **never remotely revokes or breaks artifacts already installed on local pIES instances**.
 
@@ -147,7 +142,7 @@ The submission gateway requires no database or account system, treating GitHub P
 
 ## Self-Contained Device Prototype Library and Layered Palette Rules
 
-1. **Isomorphic self-contained prototypes and dual-format import/export**: Follow [Device Model YAML and Prototype Package](formats/device-model-yaml.md), carrying classification metadata (`category` / `tier` / `tags`), physical ports and equations, default `asset_origin`, isomorphic default `economics`, and optional bundled `data/*.csv` seed series inside `.device.zip` (retiring `inputs` templates while prohibiting embedded regional tax rates, depreciation regimes, precision, or executable code). Local uploads, offline imports, and "My Creations / Drafts" accept both standalone `.device.yaml` files and `.device.zip` packages.
+1. **Isomorphic self-contained prototypes and dual-format import/export**: Follow [Device Model YAML and Prototype Package](formats/device-model-yaml.md), carrying classification metadata (`category` / `tier` / `tags`), physical ports and equations, default `asset_origin`, constant-only `predefined_interfaces`, and region-keyed `regional_economics` (retiring `inputs` templates and bundled `data/*.csv` seed files while prohibiting embedded regional tax rates, depreciation regimes, precision, or executable code). Local uploads, offline imports, and "My Creations / Drafts" accept both standalone `.device.yaml` files and `.device.zip` packages.
 2. **Layered classification and anti-clutter canvas quick palette**:
    - Per `(user_id, artifact_id)`, members track library installation (`installed`), **canvas quick-palette residency (`in_palette`)**, and **star/pin state (`pinned`)**;
    - Newly installed `tier: generic` base prototypes default to `in_palette = true` and appear in collapsible 6-category sections in the Modeling Canvas left quick palette; newly installed or canvas-saved `tier: specialized` prefab prototypes enter the member's Device Library with `in_palette = false` by default (toggleable to `in_palette = true` anytime, or draggable on demand via the canvas "+ More from Device Library…" drawer);
@@ -184,6 +179,6 @@ Administrators configure two **mutually orthogonal** instance policies under `/a
 
 ## External Delivery Self-Check List
 
-- **Before submitting a device prototype**: Confirm `1.0.0` schema and five-stage validation compliance, accurate `category` / `tier`, absence of regional tax rates/precision/code fields, `# device_id`-free dimensionally valid `data/*.csv` seed files (if bundled), and readable `<publisher>` prefix, `meta.yaml`, and explicit license for market submissions.
+- **Before submitting a device prototype**: Confirm `1.0.0` schema and five-stage validation compliance, accurate `category` / `tier`, use of `regional_economics` and `constant`-only `predefined_interfaces`, absence of regional tax rates/precision/code fields and `data/*.csv` files, and readable `<publisher>` prefix, `meta.yaml`, and explicit license for market submissions.
 - **Before submitting an algorithm plugin**: Confirm `plugin.yaml` sits directly at the ZIP root (declaring a valid `runtime.entrypoint` command array, `compatibility.pies` version constraint, and matching `consumes`/`produces` contracts) and passes `--network=none` self-tests via local upload or `pies_market.check_pr --docker-selftest`; include a clear `README.md`, explicit license, and at least one network-free `tests` case for public market submissions.
 - **MCP-assisted development and local import**: Public contract lookups and stateless static validations never mutate the active local catalog; formal local-catalog imports invoke the standard import/upload use cases independently, inheriting `local_upload_requires_approval`, single-active-version rules, and `--network=none` self-test gates verbatim (see [MCP Collaboration Adapter](mcp.md)).

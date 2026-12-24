@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.device-model`；目标 `schema_version`：`"1.0.0"`（`1.9.0` 生效目标契约）；推荐文件名：单文件 `<device-id>.device.yaml`，完整原型包 `<device-id>-r<revision>.device.zip`
 
-`ies.device-model` 定义可复用的**自包含工程设备原型**，与项目装配中的设备节点（`assembly.devices.<instance_id>`）结构完全同构：除稳定身份与分类元数据（`device`）、非时变技术参数（`properties`）、五类序列接口（`interfaces`）和受限声明式技术方程（`equations`）外，允许可选携带默认资产属性（`asset_origin`）、同构默认经济参数（`economics`）与默认预定义接口来源绑定（`predefined_interfaces`），并可通过 `.device.zip` 原型包附带标准初始数据/价格序列 CSV（`data/*.csv`）、双语说明文档与原理示意图。
+`ies.device-model` 定义可复用的**自包含工程设备原型**，与项目装配中的设备节点（`assembly.devices.<instance_id>`）结构同构：除稳定身份与分类元数据（`device`）、非时变技术参数（`properties`）、五类序列接口（`interfaces`）和受限声明式技术方程（`equations`）外，允许可选携带默认资产属性（`asset_origin`）、按地区分键的经济预设（`regional_economics`）与常数默认预定义接口绑定（`predefined_interfaces`，仅 `constant`），并可通过 `.device.zip` 原型包附带双语说明文档与原理示意图（设备原型与项目时序数据彻底解耦，禁止在 `.device.zip` 中捆绑 `data/*.csv`）。
 
 设备原型不设单设备语义版本（由稳定命名空间 ID 与正整数发布 `revision` 标识），退役未实例化模板 `inputs` 与项目私有 `_N` 模型表。原型文件中**严禁**内嵌地区具体增值税率、折旧制度、评价期/折现率假设、求解精度、算法选择或任何可执行代码路径。
 
@@ -64,19 +64,21 @@ equations:
 
 predefined_interfaces: {}
 
-economics:
-  construction:
-    - id: equipment
-      tax_category: equip_10y
-      linear:
-        - property: rated_heat_kw
-          unit_cost: {value: "1450", unit: CNY/kW}
-  maintenance:
-    - id: routine_om
-      kind: annual_constant
-      tax_category: om_service
-      property: rated_heat_kw
-      unit_cost: {value: "28", unit: CNY/kW/a}
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    construction:
+      - id: equipment
+        tax_category: equip_10y
+        linear:
+          - property: rated_heat_kw
+            unit_cost: {value: "1450", unit: CNY/kW}
+    maintenance:
+      - id: routine_om
+        kind: annual_constant
+        tax_category: om_service
+        property: rated_heat_kw
+        unit_cost: {value: "28", unit: CNY/kW/a}
 
 extensions: {}
 ```
@@ -93,9 +95,9 @@ extensions: {}
 | `properties` | 是 | 不随时间变化的标量技术参数定义 |
 | `interfaces` | 是 | 随计算步变化的五类序列端口定义 |
 | `equations` | 是 | `properties`、接口序列与内部状态变量之间的受限声明式关系 |
-| `asset_origin` | 否 | 默认资产属性：`existing`（已建/虚拟边界）或 `new`（新建）；省略时规范化为 `new`，**当 `economics` 非空时必须显式声明** |
-| `predefined_interfaces` | 否 | 对部分或全部 `predefined` 端口的默认来源绑定（省略等价于 `{}`；未预绑定的端口在拖入项目后由用户绑定） |
-| `economics` | 否 | 与[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 完全同构的默认经济参数（省略等价于 `{}`），严格遵守 `existing` / `new` 二分规则 |
+| `asset_origin` | 否 | 默认资产属性：`existing`（已建/虚拟边界）或 `new`（新建）；省略时规范化为 `new`，**当 `regional_economics` 非空时必须显式声明** |
+| `predefined_interfaces` | 否 | 对部分或全部 `predefined` 端口的默认来源绑定（仅允许 `mode: constant`；省略等价于 `{}`；时序序列在项目数据管理中绑定） |
+| `regional_economics` | 否 | 按地区分键的多地区默认经济预设 `{<region_code>: {price_basis, construction?, maintenance?, energy_tariffs?}}`（已退役旧单块 `economics`），严格遵守 `existing` / `new` 二分规则 |
 | `extensions` | 否 | 命名空间化扩展区（省略等价于 `{}`，不得改变核心计算或安全语义） |
 
 ## `device` 身份与设备库分类元数据
@@ -108,7 +110,7 @@ extensions: {}
 | `tier` | 否 | 设备通用度分层（省略默认为 `generic`）：<br>• `generic`：**基础通用原型**（标准物理方程与通用边界，适合作为跨项目基础建模积木）<br>• `specialized`：**专有预制原型**（带特定厂家型号、园区/地区分时电价、项目询价造价或地方典型年序列的预制件；从项目画布「另存为设备库原型」时默认置为 `specialized`） |
 | `tags` | 否 | 自由检索标签列表 `string[]`（省略默认为 `[]`；最多 16 项去首尾空白的非空短字符串，单项不超过 32 个字符，禁止重复） |
 
-能源介质集合（`carriers`）、默认资产属性、是否含默认经济参数以及附带初始序列数量由平台从 `interfaces`、`economics` 与包内 `data/` 自动派生，不在 `device` 内手工重复维护。
+能源介质集合（`carriers`）、默认资产属性、是否含默认经济参数以及支持地区列表（`supported_regions`）由平台从 `interfaces` 与 `regional_economics` 自动派生，不在 `device` 内手工重复维护。
 
 ## `properties`
 
@@ -179,21 +181,20 @@ equations:
 
 当所引用属性被规划变量接管时，初值保留对该规划变量的符号关联（是否可求解取决于所选生成器对线性或双线性表达式的支持能力）。
 
-## 同构默认经济参数与预定义序列绑定
+## 同构默认地区经济预设与预定义常值绑定
 
-为实现“选型即见成本与典型曲线、拖入画布即具备完整初值”，设备原型直接复用与项目装配节点完全一致的 `economics` 和 `predefined_interfaces` 结构，不另设影子经济 Schema：
+为实现“选型即见各地区成本、拖入画布即具备匹配初值”，设备原型在 `regional_economics` 下直接复用项目装配节点的经济结构，并仅在 `predefined_interfaces` 允许无时间轴耦合的常数默认值：
 
 1. **严格遵循 `existing` / `new` 二分与装配同源量纲规则**：
-   - `asset_origin: new` 仅允许声明 `economics.construction[]` 与 `economics.maintenance[]`；
-   - `asset_origin: existing` 仅允许在本设备非负单向 `in`/`out` 端口声明 `economics.energy_tariffs`（含可选 `max_capacity_charge`）；
-   - 原型支持单块 `economics`（可选声明 `quote_region` 与 `price_basis`）或按地区声明多套预设 `regional_economics: { <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }`（两者在 Schema 中通过 `not`/`oneOf` 强制互斥；`regional_economics` 下每个地区块**必填** `price_basis`，且**禁止**再重复嵌套 `quote_region`）：
+   - `asset_origin: new` 仅允许声明 `construction[]` 与 `maintenance[]`；
+   - `asset_origin: existing` 仅允许在本设备非负单向 `in`/`out` 端口声明 `energy_tariffs`（含可选 `max_capacity_charge`）；
+   - 原型统一使用按地区分键的 `regional_economics: { <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }`（已退役旧单块 `economics`；每个地区块**必填** `price_basis`，且**禁止**再重复嵌套 `quote_region`）：
      - **`<region_code>` 语法规范**：采用 ISO 3166-1 alpha-2 或 `<ISO2>-<Subregion>`（正则 `^[A-Z]{2}(?:-[A-Za-z0-9]+)?$`，如 `CN-Mainland`、`US`、`EU`、`US-CA`）；禁止将占位符 `CUSTOM` 作为原型经济预设键；
-     - **同预设内单一币种与 CSV 隔离校验**：**同一地区预设内**的所有金额、费率与单价原子（及该地区预设各自引用的包内 `data/*.csv` 价格文件）必须共享**单一一致币种**（不同地区预设可各自采用当地币种，如 `CN-Mainland` 用 `CNY`、`US` 用 `USD`、`EU` 用 `EUR`）；多地区 `.device.zip` 的币种校验与推断必须按各地区预设实际引用的 `path` 独立隔离，**严禁盲扫整个 `bundled_data`**；未被任何预设引用的候选价格 CSV 不参与预设币种绑定；各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验（`construction[].fixed` 与 `annual_series` 无属性项为 `currency`；`construction[].linear[].unit_cost × property` 与 `annual_series` 带属性项为 `currency`；`annual_constant` 无属性项为 `currency/year`、带属性项 `unit_cost × property` 为 `currency/year`；`interface_flow` 与 `energy_tariffs.pricing` 乘端口聚合流量/能量为 `currency`；`max_capacity_charge.rate × port_power` 为 `currency`）；
-   - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID（推荐对齐目标地区模板槽位，如中国 `equip_capex` / `om_service`、美国 `macrs_5y` / `om_expense`、欧洲 `equip_capex` / `om_vat`，亦允许引用项目自定义科目 ID）：设备库入库边界仅校验标识符语法与字段完整性（不在 `devices` 模块复制财税科目字典）；拖入命中地区预设时，缺失或不适用科目按项目当前 `default_tax_categories` 自动初始化；项目装配第 4 阶段依据 `EffectiveFinanceConfig` 核对科目是否存在及其 `kind` 是否匹配费用用途。
-2. **原型允许的默认序列引用边界**：
-   - 禁止在设备原型中写入数据库对象引用 `ref` 或依赖特定项目起止年限的 `data_full` 全运营期序列；
-   - **单文件 `<id>.device.yaml`**：无外部文件载体，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（出现 `path` 引用时直接拒绝并提示打包为 `.device.zip`）；
-   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}` 或 `{mode: "data_full", path: "data/<file>.data.csv", column?: "<col>"}`（已退役 `data_predict` 与 `data_repeat`；`path` 须指向包内合法 [设备数据 CSV](device-data-csv.md)，所选数据列与端口 `unit` 量纲兼容且换算后满足端口 `valid_range`；未直接预绑定端口的包内 `data/` 候选序列另可携带 `data_raw` 供导入「数据管理」后作为数据生成器输入）；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_full"`，`path: "data/<file>.data.csv"` 与可选 `column`），统一遵循[设备数据 CSV](device-data-csv.md) 契约（允许合法负现货价格，按价格单价量纲与统一币种核对，**不**套用物理功率端口的非负 `valid_range`）。
+     - **同预设内单一币种与量纲校验**：**同一地区预设内**的所有金额、费率与单价原子必须共享**单一一致币种**（不同地区预设可各自采用当地币种，如 `CN-Mainland` 用 `CNY`、`US` 用 `USD`、`EU` 用 `EUR`）；各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验；
+   - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID：设备库入库边界仅校验标识符语法与字段完整性；拖入命中地区预设时，缺失或不适用科目按项目当前 `default_tax_categories` 自动初始化；项目装配第 4 阶段依据 `EffectiveFinanceConfig` 核对科目是否存在及其 `kind` 是否匹配费用用途。
+2. **设备原型与项目时序数据彻底解耦**：
+   - 无论单文件 `<id>.device.yaml` 还是原型包 `<id>-r<revision>.device.zip`，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（禁止 `time_series`、`path`、`ref`、`data_full`、`data_repeat` 或任何包内 `data/*.csv`）；
+   - 时序负荷、气象与分时电价统一在项目「数据管理」通过上传真实数据或运行数据生成器（如 `ies.data_generator.tou_tariff`、`ies.data_generator.monthly_tou`）按项目基线生成后绑定。
 
 ## `.device.zip` 设备原型包结构
 
@@ -207,15 +208,12 @@ equations:
 ├── README.zh-CN.md           # 可选：中文功能与工况说明
 ├── CHANGELOG.md              # 可选：英文修订说明
 ├── CHANGELOG.zh-CN.md        # 可选：中文修订说明
-├── assets/                   # 可选：设备原理图与配图（经消毒的 .svg / .png / .jpg / .webp，最多 10 张）
-│   └── schematic.svg
-└── data/                     # 可选：自带标准初始序列库（零 device_id 耦合，统一 ies.device-data@1.0.0）
-    └── sample_series.data.csv # ies.device-data@1.0.0（data_full 或供生成器消费的 data_raw，可含物理或价格列）
+└── assets/                   # 可选：设备原理图与配图（经消毒的 .svg / .png / .jpg / .webp，最多 10 张）
+    └── schematic.svg
 ```
 
 - **清单一致性**：携带 `meta.yaml` 时，`meta.id` 必须与 `<id>.device.yaml` 的 `device.id` 完全一致，`meta.kind` 固定为 `"device_model"`，`meta.revision` 为正整数。无 `meta.yaml` 的本地导入从 `<id>.device.yaml` 提取身份，默认记 `revision = 1`（或按显式导入参数指定）。
-- **候选初始序列库**：`data/` 下除被 `predefined_interfaces` 或 `economics` 默认引用的 CSV 外，允许额外存放多组同设备适用的候选典型序列（如不同气候区典型气象年 `chengdu_tmy.data.csv`、`beijing_tmy.data.csv`），入库时全部执行 CSV 契约校验并作为原型附件保存，供用户在项目内预览曲线并按需导入绑定。
-- **归档安全边界**：拒绝绝对路径、`..` 路径穿越、符号链接、重复条目、超限解压体积及上述目录白名单之外的未知文件类型。
+- **归档安全边界**：拒绝绝对路径、`..` 路径穿越、符号链接、重复条目、超限解压体积、任何 `data/*.csv` 数据目录及上述目录白名单之外的未知文件类型。
 
 ## 校验、Copy-on-Drop 原型克隆与另存入库
 
@@ -227,23 +225,20 @@ equations:
 2. `device` 稳定 ID、本地化名称与 `category` / `tier` / `tags` 枚举及长度检查；
 3. `properties` 标量/单位/值域与五类 `interfaces` 载体/量纲/引用检查；
 4. `equations` 变量、符号引用、量纲约简与 `[t]`/`[t-1]` 一阶时间索引检查；
-5. 可选 `asset_origin`、`predefined_interfaces`、`economics` 二分结构、按费用种类的量纲公式与单一币种一致性，以及包内 `data/*.csv`（统一 `ies.device-data`：物理列量纲与端口 `valid_range`，价格列单价量纲与币种一致性）检查。
+5. 可选 `asset_origin`、`predefined_interfaces`（仅 `constant`）、`regional_economics` 二分结构、按费用种类的量纲公式与同地区单一币种一致性检查。
 
 ### 2. Copy-on-Drop 纯原型克隆与项目零引用锁
 
 从设备库将原型拖入项目画布（或经 MCP 添加设备节点）时，执行**纯原型克隆（Copy-on-Drop）**：
 
-- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`、匹配的地区经济参数（若有）与 `extensions` 克隆为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**（其中技术参数、接口与方程保持完整无损克隆；`predefined_interfaces` 的 `constant` 绑定直接保留），并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不再创建项目私有 `_N` 模型表，也不在装配或计算时回查全局设备库）。
-- **按地区解耦的多地区经济预设与无汇率初始化（GUI 与 MCP 同一语义）**：平台**不设汇率换算**，禁止跨币种除算、替换币种字符串或将某一地区的特定寿命/计价结构（如第 10 年电芯更换或分时电价档位）硬拷为另一地区的默认骨架。设备原型元数据（同步纳入 `device-model-1.0.0.schema.json` 与 `market-index-1.0.0.schema.json` 的 `device_summary`）汇总已声明经济预设的地区列表 `supported_regions` 及多地区摘要（在「模型与算法」市场选型卡片与右侧只读参考报价中按 `<region_code>` 前两位 ISO-2 字母经 Unicode Regional Indicator 通用派生旗帜 Emoji，无法派生时降级为纯文本徽标；系统建模左侧候选选框与设备库抽屉保持简洁不展示地区 Emoji）：
+- 将原型的 `names`、`properties`、`interfaces`、`equations`、`asset_origin`、`predefined_interfaces`（常值默认）、匹配的地区经济参数（若有）与 `extensions` 克隆为项目 `assembly.devices.<instance_id>` 下的**自包含设备节点**，并写入只读非语义溯源字段 `source_prototype: {id, revision}`（不触碰项目数据集表，不导入任何 CSV，不返回 `unbound_notices`）。
+- **按地区解耦的多地区经济预设与无汇率初始化（GUI 与 MCP 同一语义）**：平台**不设汇率换算**，禁止跨币种除算、替换币种字符串或伪造地区归属。设备原型元数据（同步纳入 `device-model-1.0.0.schema.json` 与 `market-index-1.0.0.schema.json` 的 `device_summary`）汇总 `supported_regions` 与 `regional_economics_summary`：
   1. **无任何经济参数**：直接克隆物理节点；
-  2. **命中项目地区且币种匹配**（`regional_economics[project.region]` 存在，或单块 `economics` 的 `quote_region` 等于 `project.region` 且预设币种等于 `project.currency`；单块 `economics` 省略 `quote_region` 或 `price_basis` 时视为地区/口径未知，拖入已设地区或已绑财税的项目均不自动带入，仅作只读参考；若项目**已绑定** `EffectiveFinanceConfig`，预设 `price_basis` 还须与 `effective_finance.price_basis` 一致；若项目**尚未绑定** `EffectiveFinanceConfig`，地区与币种匹配即可直接带入，待后续首次绑定 `FinanceProfile` 时若画布已有带 `economics` 的设备节点，界面须弹出非阻断提醒核对价格含税口径）：直接将该地区预设克隆为节点 `economics`（剥离 `quote_region` / `price_basis`），并将当前项目 `EffectiveFinanceConfig` 中缺失或不适用该角色/介质的 `tax_category` 按 `default_tax_categories` 一次性初始化映射；
-  3. **未命中地区，或币种 / `price_basis` 不一致**：**不弹窗阻断**，节点直接上画布且 **`economics` 初始化为空（省略 / `null`）**（除非调用方在 `clone_prototype` 中显式传入符合 `project.currency` 的 `economics` 覆盖），同时不自动导入外币/异地区价格 CSV；前端设备侧栏「经济参数」面板通过 `source_prototype` 读取原型已有的其他地区预设，在表单上方以只读卡片展示其他地区/币种参考报价（标明地区、币种与含税口径），由工程师按当地实际工程条件添加项目币种费用项。**严守项目零引用锁**：当源原型已在本机卸载/停用或离线导入 `.pies.zip` 导致本机缺失该原型时，侧栏静默不展示参考报价卡片，绝不报错或阻断本地编辑。
-- **「另存为设备库原型」回填规则**：用户从画布勾选携带 `economics` 另存为设备库原型时，自动从当前项目的 `project.region`（非 `CUSTOM`）与 `effective_finance.price_basis` 回填 `quote_region` 与 `price_basis`（若项目未设 `region` 或未绑定财税，则不伪造并留空），确保保存后的原型可无损闭环复用于同地区同口径项目。
-- 若原型的默认 `predefined_interfaces` 或**已命中地区预设**的 `economics.energy_tariffs` 绑定了包内 `data/*.csv` 初始序列：
-  - 当该 CSV 的 `# resolution` 与当前项目 `project_baseline.resolution` 一致时，自动将其导入为当前项目的数据集/价格版本（在既有 `provenance.conversion_note` 记录来源原型与附件路径；同一项目内多次拖入同一原型修订的同一附件自动复用已导入数据集，不重复膨胀），并将新节点槽位绑定至该引用；
-  - 当 `# resolution` 与项目基线不一致时，节点本体仍正常克隆上画布，对应序列槽位保持未绑定并给出明确交互提示与装配诊断，**绝不执行隐式重采样或插值**。
+  2. **命中项目地区且币种匹配**（`regional_economics[project.region]` 存在且预设币种等于 `project.currency`；若项目已绑定 `EffectiveFinanceConfig`，预设 `price_basis` 还须与 `effective_finance.price_basis` 一致）：直接将该地区预设克隆为节点 `economics`（剥离 `price_basis`），并将当前项目 `EffectiveFinanceConfig` 中缺失或不适用该角色/介质的 `tax_category` 按 `default_tax_categories` 一次性初始化映射；
+  3. **未命中地区，或币种 / `price_basis` 不一致**：**不弹窗阻断**，节点直接上画布且 **`economics` 初始化为空（省略 / `null`）**（除非调用方在 `clone_prototype` 中显式传入符合 `project.currency` 的 `economics` 覆盖）；前端设备侧栏「经济参数」面板通过 `source_prototype` 读取原型已有的其他地区预设以只读卡片展示参考报价。**严守项目零引用锁**：当源原型已在本机卸载/停用或缺失时，侧栏静默不展示参考报价卡片。
+- **「另存为设备库原型」规则**：用户从画布勾选携带 `economics` 另存为设备库原型时，仅允许在具备合法 ISO2/子地区代码（非 `CUSTOM`）的项目中导出，并自动包装为 `regional_economics.<project.region>`（回填 `price_basis`，剥离时序价格项）；`CUSTOM` 或未设地区的项目携带经济参数另存将被显式拒绝（不伪造地区）。
 - 当切换已有项目的 `FinanceProfile` 导致画布既有设备节点的 `tax_category` 失效时，绝不静默改写既有用户假设，由界面展示待确认科目清单供用户映射或调整。
-- 项目一旦完成节点克隆即与全局设备库彻底解耦：设备库原型的覆盖升级、停用或卸载**绝不破坏或静默篡改**任何既有项目草稿与历史快照。画布内解锁「高级：端口与方程」仅修改当前项目节点；仅当用户显式执行「另存为设备库原型」时，才将所选节点（可勾选是否携带当前 `economics` 及已绑定的 `data_repeat` / 日内分时 CSV）提取校验并发布为 `user.<public_namespace>.device.<slug>` 设备库原型（默认 `tier: specialized`）。
+- 项目一旦完成节点克隆即与全局设备库彻底解耦：设备库原型的覆盖升级、停用或卸载**绝不破坏或静默篡改**任何既有项目草稿与历史快照。
 
 ### 工程语义
 

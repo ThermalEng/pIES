@@ -446,7 +446,7 @@ def test_device_unit_cost_rejects_quantity_in_unit_field(monkeypatch: pytest.Mon
     from pies_market import MarketValidationError, validate_device_model_mapping
 
     doc = yaml.safe_load(read_official_device_yaml("ies.device.heat_pump"))
-    cost = doc["economics"]["construction"][0]["linear"][0]["unit_cost"]
+    cost = doc["regional_economics"]["CN-Mainland"]["construction"][0]["linear"][0]["unit_cost"]
     cost.update(value="1450", unit="元/kW")
     validate_device_model_mapping(doc, allow_user_namespace=False)
     assert ecosystem_app.validate_device_model_case(yaml_text=yaml.safe_dump(doc))["valid"]

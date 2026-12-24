@@ -1651,7 +1651,6 @@ def _build_device_detail_specs(db: Session, record: LocalArtifactRecord) -> dict
         "properties": dict(doc_dict.get("properties") or {}),
         "interfaces": dict(doc_dict.get("interfaces") or {}),
         "predefined_interfaces": dict(doc_dict.get("predefined_interfaces") or {}),
-        "economics": dict(doc_dict.get("economics") or {}),
         **(
             {"regional_economics": dict(doc_dict["regional_economics"])}
             if doc_dict.get("regional_economics")
@@ -1663,7 +1662,6 @@ def _build_device_detail_specs(db: Session, record: LocalArtifactRecord) -> dict
             "relation_count": len(eq.get("relations") or []),
         },
         "device_summary": dict(meta.get("device_summary") or {}),
-        "seed_datasets": list(meta.get("seed_datasets") or []),
     }
 
 

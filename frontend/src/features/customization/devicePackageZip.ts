@@ -1,20 +1,14 @@
 /**
- * 1.9.0 自包含设备原型包（`.device.zip`）浏览器端打包、解包、发布重命名与轻量 CSV 摘要（零外部依赖）。
+ * 自包含设备原型包（`.device.zip`）浏览器端打包、解包与发布重命名（零外部依赖）。
  *
  * 与后端 `iesplan/devices/package.py` 与 `market/pies_market/device_validate.py` 布局对齐：
  * - `<device.id>.device.yaml`
  * - `meta.yaml` (`ies.market-artifact-meta@1.0.0`)
  * - 可选 `README.md` / `README.zh-CN.md` / `CHANGELOG.md` / `CHANGELOG.zh-CN.md`
- * - 可选 `data/*.csv`
  * - 可选 `assets/*`
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-
-export interface DevicePackageDataFile {
-  path: string
-  bytes: Uint8Array
-}
 
 export interface DevicePackageMediaFile {
   path: string
@@ -41,19 +35,7 @@ export interface DevicePackageDraft {
   yamlText: string
   meta: DevicePackageMetaDraft
   docs: DevicePackageDocsDraft
-  dataFiles: DevicePackageDataFile[]
   mediaFiles: DevicePackageMediaFile[]
-}
-
-export interface CsvEntrySummary {
-  path: string
-  kind: 'device_data' | 'unknown'
-  resolution: string | null
-  rowCount: number
-  columns: string[]
-  unit: string | null
-  sizeBytes: number
-  previewLines: string[]
 }
 
 export const MAX_PACKAGE_MEDIA_FILES = 10
@@ -92,7 +74,7 @@ export function sanitizeArchiveFilename(rawName: string): string {
   return base
 }
 
-function normalizePackageSubpath(nameOrPath: string, rootPrefix: 'data/' | 'assets/'): string {
+function normalizePackageSubpath(nameOrPath: string, rootPrefix: 'assets/'): string {
   const normalized = nameOrPath.replace(/\\/g, '/').trim().replace(/^\/+/, '')
   const rel = normalized.startsWith(rootPrefix) ? normalized.slice(rootPrefix.length) : normalized
   const rawSegments = rel
@@ -101,11 +83,6 @@ function normalizePackageSubpath(nameOrPath: string, rootPrefix: 'data/' | 'asse
     .filter((seg) => seg && seg !== '.' && seg !== '..')
   const safeSegments = (rawSegments.length > 0 ? rawSegments : ['file']).map(sanitizeArchiveFilename)
   return `${rootPrefix}${safeSegments.join('/')}`
-}
-
-export function normalizeDataPath(nameOrPath: string): string {
-  const joined = normalizePackageSubpath(nameOrPath, 'data/')
-  return joined.toLowerCase().endsWith('.csv') ? joined : `${joined}.csv`
 }
 
 export function normalizeAssetPath(nameOrPath: string): string {
@@ -157,7 +134,6 @@ export function createEmptyDevicePackageDraft(initialYaml: string): DevicePackag
       changelogEn: '',
       changelogZh: '',
     },
-    dataFiles: [],
     mediaFiles: [],
   }
 }
@@ -472,9 +448,6 @@ export function buildDevicePackageZip(draft: DevicePackageDraft): {
     if (body.trim()) entries.set(docName, enc.encode(body))
   }
 
-  for (const df of draft.dataFiles) {
-    entries.set(normalizeDataPath(df.path), df.bytes)
-  }
   for (const mf of draft.mediaFiles) {
     entries.set(normalizeAssetPath(mf.path), mf.bytes)
   }
@@ -526,12 +499,12 @@ export async function readDevicePackageZip(
       : DEFAULT_COMPAT_PIES
   const inferredPub = derivePublicPublisherFromDeviceId(deviceId)
 
-  const dataFiles: DevicePackageDataFile[] = []
   const mediaFiles: DevicePackageMediaFile[] = []
   for (const [path, bytes] of [...entries.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (path.startsWith('data/') && path.toLowerCase().endsWith('.csv')) {
-      dataFiles.push({ path, bytes })
-    } else if (path.startsWith('assets/')) {
+    if (path.startsWith('data/')) {
+      throw new Error(`Device ZIP must not contain bundled data/ files (${path}); manage time-series in Data Management`)
+    }
+    if (path.startsWith('assets/')) {
       mediaFiles.push({ path, bytes, mediaType: inferMediaType(path) })
     }
   }
@@ -556,7 +529,6 @@ export async function readDevicePackageZip(
       changelogEn: decodeOpt('CHANGELOG.md'),
       changelogZh: decodeOpt('CHANGELOG.zh-CN.md'),
     },
-    dataFiles,
     mediaFiles,
   }
 }
@@ -596,59 +568,10 @@ export function rewritePackageForPublicRelease(
       compatibilityPies: draft.meta.compatibilityPies.trim() || DEFAULT_COMPAT_PIES,
     },
     docs: { ...draft.docs },
-    dataFiles: draft.dataFiles.map((df) => ({ path: df.path, bytes: new Uint8Array(df.bytes) })),
     mediaFiles: draft.mediaFiles.map((mf) => ({
       path: mf.path,
       bytes: new Uint8Array(mf.bytes),
       mediaType: mf.mediaType,
     })),
-  }
-}
-
-export function summarizeCsvEntry(path: string, bytes: Uint8Array): CsvEntrySummary {
-  const text = new TextDecoder('utf-8').decode(bytes).replace(/^\ufeff/, '')
-  const lines = text.split(/\r?\n/)
-  let kind: CsvEntrySummary['kind'] = 'unknown'
-  let resolution: string | null = null
-  let unit: string | null = null
-  let headerCols: string[] = []
-  let rowCount = 0
-
-  for (const raw of lines) {
-    const trimmed = raw.trim()
-    if (!trimmed) continue
-    if (trimmed.startsWith('#')) {
-      const body = trimmed.slice(1).trim()
-      const sep = body.indexOf(':')
-      if (sep > 0) {
-        const key = body.slice(0, sep).trim()
-        const val = body.slice(sep + 1).trim()
-        if (key === 'schema') {
-          if (val === 'ies.device-data') kind = 'device_data'
-        } else if (key === 'resolution') {
-          resolution = val
-        } else if (key === 'unit') {
-          unit = val
-        }
-      }
-      continue
-    }
-    if (headerCols.length === 0) {
-      headerCols = trimmed.split(',').map((c) => c.trim())
-    } else {
-      rowCount += 1
-    }
-  }
-
-  const columns = headerCols.filter((c) => c && c.toLowerCase() !== 'step')
-  return {
-    path,
-    kind,
-    resolution,
-    rowCount,
-    columns,
-    unit,
-    sizeBytes: bytes.length,
-    previewLines: lines.slice(0, 15),
   }
 }
