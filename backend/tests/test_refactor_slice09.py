@@ -1,7 +1,7 @@
 """解耦重构切片 9: 审计直写收敛到 audit 域测试。
 
 - application.projects.archive 审计经 audit 域写入；
-- application.validations 基准确认写入与证据回读(经公开预检能力)；
+- 旧 baseline-confirm 接口与审计辅助函数已退役；
 - storage put_object 不再直接写审计（反向依赖已移除；对象管理审计由
   application.objects 用例在成功路径记录）；
 - results 选中解读取经 audit 域（由切片 5 选中流程覆盖，此处直测读面）。
@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,14 +79,9 @@ def test_project_archive_audit_through_domain(db: Session) -> None:
     assert rows[0].actor_id == 7 and rows[0].after == {"status": "archived"}
 
 
-def test_baseline_confirm_records_through_domain(db: Session, data_dir: Path) -> None:
-    user = SimpleNamespace(id=7)
-    project = _project(db, "slice9-confirm")
-    record = validations_uc.mark_baseline_confirmed(db, project.id, user, assumptions={"k": "v"})
-    assert record.after["confirmed_by"] == 7
-    assert record.after["assumptions"] == {"k": "v"}
-    assert "confirmed_at" in record.after
-    # 旧 baseline-confirm 审计已不是预检门禁证据(0.15 S0): 预检不再读取该证据
+def test_baseline_confirm_retired_from_validations() -> None:
+    assert not hasattr(validations_uc, "mark_baseline_confirmed")
+    assert not hasattr(validations_uc, "BASELINE_ACTION")
 
 
 def test_storage_put_object_no_direct_audit(db: Session, data_dir: Path) -> None:

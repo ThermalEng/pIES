@@ -37,8 +37,6 @@ class UserRecord:
     email: str | None = None
     status: str = "active"
     locale: str = "zh-CN"
-    timezone: str = "Asia/Shanghai"
-    fixed_utc_offset_minutes: int = 480
     credential_version: int = 0
     is_system: bool = False
     public_namespace: str | None = None

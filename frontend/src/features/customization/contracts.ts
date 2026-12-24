@@ -193,13 +193,6 @@ export interface ArtifactListResponseDto {
   items: LocalArtifactDto[]
 }
 
-/** 本地设备模型导入请求(POST /api/ecosystem/device-models/import)。 */
-export interface DeviceModelImportRequestDto {
-  yaml_text: string
-  revision?: number
-  source_origin?: 'local_upload' | 'offline_import'
-}
-
 /** 本地设备模型导出响应(GET /api/ecosystem/device-models/{id}/export)。 */
 export interface DeviceModelExportResponseDto {
   artifact_id: number

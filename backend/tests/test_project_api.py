@@ -172,7 +172,9 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     assert body["my_role"] == "owner"
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     assert view["draft"]["revision"] == 1
-    assert view["draft"]["content"]["calc_config"]["params"] == {}
+    assert "calc_config" not in view["draft"]["content"]
+    assert "unit_system" not in view["draft"]["content"]
+    assert view["draft"]["content"]["layout"] == {}
     assert view["versions"] == []
 
     # 2. 非所有者不可见/不可编辑(0.8.0 起无共享成员, 权限仅属所有者)
@@ -219,8 +221,8 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
             ),
         },
         {
-            "id": "cmd-2", "unit": "config", "type": "config.patch",
-            "payload": {"params": {"tariff": 0.6}},
+            "id": "cmd-2", "unit": "layout", "type": "layout.patch",
+            "payload": {"viewport": {"zoom": 1.2}},
         },
         {
             "id": "cmd-3", "unit": "model", "type": "model.upsert_device",
@@ -248,7 +250,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     # 草稿内容可见
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     assert view["draft"]["revision"] == 2
-    assert view["draft"]["content"]["calc_config"]["params"]["tariff"] == 0.6
+    assert view["draft"]["content"]["layout"]["viewport"]["zoom"] == 1.2
     assert view["draft"]["content"]["model"]["devices"][0]["name"] == "热泵1"
     load_dev = next(d for d in view["draft"]["content"]["model"]["devices"] if d["name"] == "电负荷1")
     assert load_dev["predefined_interfaces"]["electricity_demand"]["dataset_version_id"] == dvid
@@ -275,7 +277,8 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
     }
     assert "fixed_utc_offset_minutes" not in vcontent
     assert vcontent["model"]["devices"][0]["name"] == "热泵1"
-    assert vcontent["calc_config"]["params"]["tariff"] == 0.6
+    assert vcontent["layout"]["viewport"]["zoom"] == 1.2
+    assert "calc_config" not in vcontent
     assert "applied_commands" not in vcontent
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     assert view["project"]["current_version_id"] == version["id"]
@@ -326,8 +329,8 @@ def test_restore_version(client: TestClient, db_session: Session) -> None:
     commands = [
         _device_cmd("r-cmd-1", "光伏1", "ies.device.pv", "new"),
         {
-            "id": "r-cmd-2", "unit": "config", "type": "config.patch",
-            "payload": {"params": {"tariff": 0.5}},
+            "id": "r-cmd-2", "unit": "layout", "type": "layout.patch",
+            "payload": {"viewport": {"zoom": 1.5}},
         },
     ]
     resp = client.put(
@@ -496,11 +499,23 @@ def test_invalid_commands(client: TestClient, db_session: Session) -> None:
     )
     assert resp.status_code == 400
 
+    # 已退市的 config.patch / config.set_variable 命令必须当场拒绝(400)
+    for retired_cmd in (
+        {"id": "c-ret-1", "unit": "config", "type": "config.patch", "payload": {"params": {"a": 1}}},
+        {"id": "c-ret-2", "unit": "config", "type": "config.set_variable", "payload": {"name": "v1"}},
+    ):
+        resp = client.put(
+            f"/api/projects/{pid}/draft",
+            json={"commands": [retired_cmd]},
+            headers=owner_h,
+        )
+        assert resp.status_code == 400
+
     # 单所有者最后写胜出: 连续命令推进草稿修订
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"commands": [
-            {"id": "c-1", "unit": "config", "type": "config.patch", "payload": {"params": {"a": 1}}},
+            {"id": "c-1", "unit": "layout", "type": "layout.patch", "payload": {"viewport": {"x": 1}}},
         ]},
         headers=owner_h,
     )
@@ -508,7 +523,7 @@ def test_invalid_commands(client: TestClient, db_session: Session) -> None:
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={"commands": [
-            {"id": "c-2", "unit": "config", "type": "config.patch", "payload": {"params": {"b": 2}}},
+            {"id": "c-2", "unit": "layout", "type": "layout.patch", "payload": {"viewport": {"x": 2}}},
         ]},
         headers=owner_h,
     )
@@ -969,9 +984,11 @@ def test_clone_prototype_requires_exactly_one_typed_selector(client, db_session)
     url = f"/api/projects/{pid}"
     before = client.get(url, headers=headers).json()["draft"]
     for selectors in (
-        {}, {"artifact_id": 1, "prototype_id": "ies.device.pv"},
-        {"artifact_id": True}, {"artifact_id": 0}, {"artifact_id": "1"},
-        {"prototype_id": "  "}, {"prototype_id": 1},
+        {},
+        {"artifact_id": 1},
+        {"artifact_id": 1, "prototype_id": "ies.device.pv"},
+        {"prototype_id": "  "},
+        {"prototype_id": 1},
     ):
         cmd = {"type": "model.clone_prototype", "unit": "model", "payload": {"name": "pv", **selectors}}
         response = client.put(

@@ -272,7 +272,8 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
       const t2body = creates[1].body as Record<string, unknown>
       const t2eval = t2body.evaluation as Record<string, unknown>
       expect(t2body.task_type).toBe('optimization')
-      expect(t2eval.operation_years).toBe(2)
+      expect(t2eval).not.toHaveProperty('operation_years')
+      expect(t2eval.evaluation_years).toBe(3)
       expect(t2eval.construction_period).toBe(1)
       expect(t2eval.discount_rate).toBe(0.09)
       expect(t2eval.construction_payments).toEqual([
@@ -675,7 +676,7 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     expect(creates.length).toBe(2)
     // 直达前草稿即 T2 时代工作输入（失败后须原样不变）。
     const beforeWorking = await readDraftWorking(page, soloPid)
-    expect(beforeWorking?.operation_years).toBe('1')
+    expect(beforeWorking).not.toHaveProperty('operation_years')
     expect(beforeWorking?.discount_rate).toBe('0.09')
 
     // 只让第一份载入 500；其余放行（供显式重试成功）。

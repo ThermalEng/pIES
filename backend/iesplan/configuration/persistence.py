@@ -70,7 +70,6 @@ def _row_to_overrides(row: FinanceOverridesRevision) -> OverridesRevisionRecord:
         revision=row.revision,
         content=row.content,
         profile_id=row.profile_id,
-        receipt_object_id=row.receipt_object_id,
         created_by=row.created_by,
     )
 
@@ -82,7 +81,6 @@ def _row_to_effective(row: EffectiveFinanceRevision) -> EffectiveRevisionRecord:
         revision=row.revision,
         content=row.content,
         profile_id=row.profile_id,
-        receipt_object_id=row.receipt_object_id,
         content_object_id=row.content_object_id,
         created_by=row.created_by,
     )
@@ -94,7 +92,6 @@ def _row_to_planning(row: PlanningConfigRevision) -> PlanningRevisionRecord:
         project_id=row.project_id,
         revision=row.revision,
         content=row.content,
-        receipt_object_id=row.receipt_object_id,
         created_by=row.created_by,
     )
 
@@ -201,7 +198,6 @@ def append_overrides(
     content: dict[str, Any],
     profile_id: str,
     created_by: int,
-    receipt_object_id: int | None = None,
 ) -> OverridesRevisionRecord:
     """追加 Overrides revision 行；(project_id, revision) 冲突抛 ConfigurationConflictError。"""
     row = FinanceOverridesRevision(
@@ -210,7 +206,6 @@ def append_overrides(
         content=content,
         profile_id=profile_id,
         created_by=created_by,
-        receipt_object_id=receipt_object_id,
     )
     db.add(row)
     try:
@@ -263,7 +258,6 @@ def append_effective(
     profile_id: str,
     created_by: int,
     content_object_id: int,
-    receipt_object_id: int | None = None,
 ) -> EffectiveRevisionRecord:
     """追加 Effective revision 行；(project_id, revision) 冲突抛 ConfigurationConflictError。"""
     row = EffectiveFinanceRevision(
@@ -272,7 +266,6 @@ def append_effective(
         content=content,
         profile_id=profile_id,
         created_by=created_by,
-        receipt_object_id=receipt_object_id,
         content_object_id=content_object_id,
     )
     db.add(row)
@@ -324,7 +317,6 @@ def append_planning(
     revision: int,
     content: dict[str, Any],
     created_by: int,
-    receipt_object_id: int | None = None,
 ) -> PlanningRevisionRecord:
     """追加规划配置 revision 行；(project_id, revision) 冲突抛 ConfigurationConflictError。"""
     row = PlanningConfigRevision(
@@ -332,7 +324,6 @@ def append_planning(
         revision=revision,
         content=content,
         created_by=created_by,
-        receipt_object_id=receipt_object_id,
     )
     db.add(row)
     try:
@@ -490,8 +481,6 @@ class FinanceOverridesRevision(Base):
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     content: Mapped[dict] = mapped_column(JSONB, nullable=False)
     profile_id: Mapped[str] = mapped_column(Text, nullable=False)
-    #: 可审计回执对象引用(objects.id; 0011 起新行必备, 存量开发行可空)
-    receipt_object_id: Mapped[int | None] = mapped_column(ForeignKey("objects.id"))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
@@ -516,10 +505,8 @@ class EffectiveFinanceRevision(Base):
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     content: Mapped[dict] = mapped_column(JSONB, nullable=False)
     profile_id: Mapped[str] = mapped_column(Text, nullable=False)
-    #: 可审计回执对象引用(objects.id; 0011 起新行必备, 存量开发行可空)
-    receipt_object_id: Mapped[int | None] = mapped_column(ForeignKey("objects.id"))
     #: 快照内容对象引用(objects.id; 有效快照 YAML 内容对象, 装配精确引用
-    #: 的真实对象身份来源; receipt 只存校验回执, 不冒充内容对象。
+    #: 的真实对象身份来源。
     #: 新鲜建表即非空: 签发流程先创建内容对象再创建 revision，不保留
     #: 签发前旧行，不加旧库迁移)
     content_object_id: Mapped[int] = mapped_column(ForeignKey("objects.id"), nullable=False)
@@ -551,8 +538,6 @@ class PlanningConfigRevision(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     content: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    #: 可审计回执对象引用(objects.id; 0011 起新行必备, 存量开发行可空)
-    receipt_object_id: Mapped[int | None] = mapped_column(ForeignKey("objects.id"))
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()

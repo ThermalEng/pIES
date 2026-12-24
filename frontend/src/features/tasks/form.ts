@@ -51,7 +51,6 @@ export function workingOfForm(f: CreateForm): Record<string, unknown> {
   return {
     task_type: f.type,
     construction_period: f.constructionPeriod,
-    operation_years: f.operationYears,
     discount_rate: f.discountRate,
     construction_payments: f.constructionPayments,
     comparison: f.comparison,
@@ -107,11 +106,10 @@ export function hasSavedConfig(cfg: CalcConfig | null): boolean {
   return cfg !== null && typeof cfg.revision === 'number' && cfg.revision > 0
 }
 
-/** 评价确认解析结果(1.8.0 提交边界必填形态; 维护费已归属新建设备 economics.maintenance[])。 */
+/** 评价确认解析结果(operation_years 由项目基线推导，提交时不再重复上传)。 */
 export interface ParsedEvaluation {
   evaluation_years: number
   construction_period: number
-  operation_years: number
   discount_rate: number
   construction_payments: EvaluationConstructionPayment[]
   comparison?: EvaluationComparison
@@ -353,7 +351,6 @@ export function parseEvaluation(f: CreateForm): ParsedEvaluation | null {
   return {
     evaluation_years: period + operation,
     construction_period: period,
-    operation_years: operation,
     discount_rate: Number(f.discountRate.trim()),
     construction_payments: constructionPayments,
     ...(f.comparison?.trim() ? { comparison: JSON.parse(f.comparison) as EvaluationComparison } : {}),

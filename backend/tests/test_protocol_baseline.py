@@ -149,21 +149,7 @@ def _declare_explicit_calc(
     拦截，此处不用)。与 test_tasks_api.EXPLICIT_CALC_PATCH 同值。
     仅需提交计算任务的用例调用; PUT /config(计算配置 revision)不推进草稿修订号。
     """
-    resp = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"expected_revision": 1, "commands": [{
-            "id": "c-calc", "unit": "config", "type": "config.patch",
-            "payload": {
-                "mode": "fixed_operation",
-                "generator": "ies.generator.highs_milp@1.4.0",
-                "solver": "ies.solver.highs@1.16.1",
-                "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
-            },
-        }]},
-        headers=_bearer(token),
-    )
-    assert resp.status_code == 200, resp.text
-    revision = resp.json()["revision"]
+    revision = 1
 
     from assembly_fixture import declare_compute_device, save_compute_planning
     from test_config_revisions import PROFILE_PAYLOAD

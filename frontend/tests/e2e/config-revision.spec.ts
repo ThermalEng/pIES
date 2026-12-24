@@ -180,9 +180,6 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     const projectId = createdProj.project?.id ?? createdProj.id
     await buildMinimalModel(apiCtx.request, projectId, setupToken)
     await seedAssembly(apiCtx.request, projectId, setupToken, profileId)
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${projectId}/validation/baseline-confirm`, {
-      assumptions: { period_years: 20, discount_rate: 0.08, currency: 'CNY' },
-    }, setupToken)
     await apiCtx.close()
 
     const context: BrowserContext = await browser.newContext()

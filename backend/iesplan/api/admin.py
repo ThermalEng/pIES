@@ -12,8 +12,7 @@
 集成说明: /admin/storage 与 /admin/health 由 U11(iesplan.api.objects)统一提供
 (双认证兼容 + 两版视图并集), 本模块不再重复定义, 避免路径遮蔽。
 
-全部维护操作写不可变审计(audit_log, actor_type='admin')与
-admin_maintenance_actions(domain-model §快照任务结果/对象生命周期 + modules/persistence.md)。
+全部维护操作写不可变审计(audit_log, actor_type='admin')。
 
 W5-admin 收尾: 本层不再直接导入 ORM 与组织 DB 写, 诊断取数与解锁
 事务(含提交)全部经 application.tasks.maintenance 用例, 审计查询

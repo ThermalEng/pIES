@@ -98,7 +98,7 @@
 |---|---|
 | `evaluation_years` | 正整数，财务评价总年限，必须等于 `construction_period + operation_years` |
 | `construction_period` | 非负整数年，不得为浮点数 |
-| `operation_years` | 正整数，投产后的运营年限，必须严格等于当前项目不可变基线 `project_baseline.operation_years`（不一致时以 `400 TASK-REQ-015` 拒绝） |
+| `operation_years` | 可选正整数，投产后的运营年限；缺省时由当前项目不可变基线 `project_baseline.operation_years` 推导，显式传入时须严格等于基线（不一致以 `400 TASK-REQ-015` 拒绝） |
 | `discount_rate` | 无量纲比例（`0..1`，`0` 合法） |
 | `construction_payments` | 建设付款比例列表 `[{t, ratio}]`；`t` 为自开工起的整数年 `0..construction_period`，`ratio` 按十进制精确求和须为 `1.0` |
 | `comparison` | 可选评价比较输入，省略等价于 `{mode: "absolute"}` |

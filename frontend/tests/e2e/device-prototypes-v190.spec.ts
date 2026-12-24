@@ -709,11 +709,20 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     const project = await createProject(apiCtx.request, engToken, projectName)
 
     // Admin 导入一个自定义全局原型并安装给该成员（稍后测试卸载不影响已克隆项目节点）
-    const extArtifact = await requestJson(apiCtx.request, 'POST', '/api/ecosystem/device-models/import', {
-      yaml_text: CUSTOM_PROTO_YAML(customProtoId),
-      revision: 1,
-      source_origin: 'offline_import',
-    }, adminTok)
+    const extImportRes = await apiCtx.request.post(`${APP}/api/ecosystem/device-models/import-package`, {
+      headers: { Authorization: `Bearer ${adminTok}` },
+      multipart: {
+        file: {
+          name: `${customProtoId}.device.yaml`,
+          mimeType: 'application/x-yaml',
+          buffer: Buffer.from(CUSTOM_PROTO_YAML(customProtoId), 'utf-8'),
+        },
+        revision: '1',
+        source_origin: 'offline_import',
+      },
+    })
+    expect(extImportRes.ok()).toBeTruthy()
+    const extArtifact = await extImportRes.json()
     await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${extArtifact.id}/install`, undefined, engToken)
 
     // 先上传单列数据集 single-col-load-a (col_electric_a)，再上传多列共用数据集 multi-col-shared-load (col_electric_a, col_electric_b)

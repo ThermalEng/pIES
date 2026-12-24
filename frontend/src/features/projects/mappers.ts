@@ -133,7 +133,6 @@ export function draftFromView(draft: DraftViewDto): ProjectDraft {
     is_current: draft.is_current,
     updated_by: draft.updated_by,
     updated_at: draft.updated_at,
-    created_at: draft.created_at,
     dataset_usage: datasetUsage,
     task_working_inputs: working,
     system_equations: draft.content.system_equations,

@@ -50,8 +50,7 @@ export interface DraftConnectionDto {
 
 /** Copy-on-Drop 克隆请求载荷（model.clone_prototype，严格拒绝额外字段）。 */
 export interface ClonePrototypePayloadDto {
-  artifact_id?: number
-  prototype_id?: string
+  prototype_id: string
   name: string
   asset_origin?: DeviceKind
   position?: { x: number; y: number }

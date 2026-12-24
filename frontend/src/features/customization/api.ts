@@ -10,7 +10,6 @@ import type {
   ArtifactKindDto,
   ArtifactListResponseDto,
   DeviceModelExportResponseDto,
-  DeviceModelImportRequestDto,
   DeviceModelValidateResponseDto,
   EcosystemSettingsDto,
   EcosystemSettingsUpdateRequestDto,
@@ -86,14 +85,6 @@ export async function setArtifactPreferences(
   })
 }
 
-/** 1.9.0 纯静态校验设备原型 YAML（不写库）。 */
-export async function validateDeviceModel(yamlText: string): Promise<DeviceModelValidateResponseDto> {
-  return request<DeviceModelValidateResponseDto>('/ecosystem/device-models/validate', {
-    method: 'POST',
-    body: { yaml_text: yamlText },
-  })
-}
-
 /** 1.9.0 纯静态校验 `.device.zip` 或 `.device.yaml` 文件（不写库）。 */
 export async function validateDevicePackage(file: File): Promise<DeviceModelValidateResponseDto> {
   const formData = new FormData()
@@ -129,16 +120,6 @@ export function seedDataDownloadUrl(artifactId: number, seedPath: string): strin
 /** 设备原型 `.device.zip` 导出下载地址。 */
 export function exportDeviceModelZipUrl(artifactId: number): string {
   return `/api/ecosystem/device-models/${artifactId}/export?format=zip`
-}
-
-/** 导入或上传本地 ies.device-model@1.0.0 YAML。 */
-export async function importDeviceModel(
-  body: DeviceModelImportRequestDto,
-): Promise<LocalArtifactDto> {
-  return request<LocalArtifactDto>('/ecosystem/device-models/import', {
-    method: 'POST',
-    body,
-  })
 }
 
 /** 读取本地生态制品二级详情、中英文说明、配图与规格。 */

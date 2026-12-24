@@ -1,6 +1,6 @@
 """草稿语义命令单一权威规格源（application/projects.draft_commands）。
 
-由本模块唯一声明全部 14 种草稿命令的写入单元、payload 结构、必填字段、字段来源、
+由本模块唯一声明全部 12 种草稿命令的写入单元、payload 结构、必填字段、字段来源、
 更新语义与最小有效示例，同时派生 MCP `update_project_draft` 枚举与只读发现工具
 `get_draft_command_schema` 的投影，确保命令契约与 `lifecycle.py` 处理器集合严格一致。
 """
@@ -20,7 +20,6 @@ DRAFT_COMMAND_UNITS: tuple[str, ...] = (
     "model",
     "assembly",
     "layout",
-    "config",
     "project",
     "task",
 )
@@ -33,26 +32,15 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
             "Copy-on-Drop clone an installed & enabled device prototype from the library "
             "into a self-contained project device node."
         ),
-        "required_fields": ["name"],
+        "required_fields": ["prototype_id", "name"],
         "payload_schema": {
             "type": "object",
-            "required": ["name"],
+            "required": ["prototype_id", "name"],
             "properties": {
-                "artifact_id": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": (
-                        "Numeric device artifact id from list_enabled_devices "
-                        "(mutually exclusive with prototype_id)."
-                    ),
-                },
                 "prototype_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": (
-                        "Device prototype stable_id from list_enabled_devices "
-                        "(mutually exclusive with artifact_id)."
-                    ),
+                    "description": "Device prototype stable_id from list_enabled_devices.",
                 },
                 "name": {
                     "type": "string",
@@ -76,22 +64,13 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
                     ),
                 },
             },
-            "oneOf": [
-                {"required": ["artifact_id"]},
-                {"required": ["prototype_id"]},
-            ],
             "additionalProperties": False,
         },
         "field_sources": {
-            "artifact_id": {
-                "tool": "list_enabled_devices",
-                "field": "devices[].id",
-                "note": "Use exactly one of artifact_id or prototype_id (XOR).",
-            },
             "prototype_id": {
                 "tool": "list_enabled_devices",
                 "field": "devices[].stable_id",
-                "note": "Use exactly one of artifact_id or prototype_id (XOR).",
+                "note": "Use the stable prototype_id from list_enabled_devices.",
             },
         },
         "update_semantics": (
@@ -465,53 +444,6 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
         "related_tools": ["get_project", "update_project_draft"],
     },
     {
-        "type": "config.patch",
-        "unit": "config",
-        "summary": "Merge-patch the draft's working calc_config scratchpad.",
-        "required_fields": [],
-        "payload_schema": {"type": "object", "additionalProperties": True},
-        "field_sources": {},
-        "update_semantics": (
-            "Applies RFC 7396 JSON Merge Patch onto draft `calc_config`. Authoritative "
-            "CalculationConfig revisions for task submission are saved via "
-            "save_project_calculation_config."
-        ),
-        "minimal_example": {
-            "unit": "config",
-            "type": "config.patch",
-            "payload": {"precision": "medium"},
-        },
-        "related_tools": [
-            "save_project_calculation_config",
-            "get_project_calculation_config",
-            "update_project_draft",
-        ],
-    },
-    {
-        "type": "config.set_variable",
-        "unit": "config",
-        "summary": "Upsert a variable entry in draft calc_config.variables by name.",
-        "required_fields": ["name"],
-        "payload_schema": {
-            "type": "object",
-            "required": ["name"],
-            "properties": {"name": {"type": "string", "minLength": 1}},
-            "additionalProperties": True,
-        },
-        "field_sources": {},
-        "update_semantics": (
-            "Updates existing attributes of the named entry in draft `calc_config.variables` "
-            "(or appends a new entry if absent). Authoritative planning variables are saved "
-            "via save_project_planning_config."
-        ),
-        "minimal_example": {
-            "unit": "config",
-            "type": "config.set_variable",
-            "payload": {"name": "pv_cap", "lower": 0, "upper": 500},
-        },
-        "related_tools": ["save_project_planning_config", "update_project_draft"],
-    },
-    {
         "type": "project.set_language",
         "unit": "project",
         "summary": "Set the project draft language (zh-CN or en).",
@@ -644,7 +576,7 @@ def validate_draft_command_payload(command_type: str, payload: Mapping[str, Any]
 
 
 def list_draft_command_schemas() -> dict[str, Any]:
-    """返回全部 14 种草稿命令的精简索引目录。"""
+    """返回全部 12 种草稿命令的精简索引目录。"""
     return {
         "commands": [
             {

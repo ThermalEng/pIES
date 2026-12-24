@@ -73,8 +73,6 @@ def _row_to_version(row: DatasetVersion) -> DatasetVersionRecord:
         id=row.id,
         dataset_id=row.dataset_id,
         version_no=row.version_no,
-        timeline=row.timeline,
-        fixed_utc_offset_minutes=row.fixed_utc_offset_minutes,
         fields=row.fields,
         units=row.units,
         resolution=row.resolution,
@@ -256,8 +254,6 @@ def create_version(
     db: Session,
     *,
     dataset_id: int,
-    timeline: str,
-    fixed_utc_offset_minutes: int,
     fields: dict[str, Any],
     units: dict[str, Any],
     created_by: int,
@@ -274,9 +270,7 @@ def create_version(
     row = DatasetVersion(
         dataset_id=dataset_id,
         version_no=(max_no or 0) + 1,
-        timeline=timeline,
         resolution=resolution,
-        fixed_utc_offset_minutes=fixed_utc_offset_minutes,
         fields=fields,
         units=units,
         quality_report=quality_report,
@@ -368,7 +362,7 @@ class Dataset(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft','published','deprecated')", name="ck_datasets_status"
+            "status IN ('draft','deprecated')", name="ck_datasets_status"
         ),
         # 表达式唯一索引: 共享数据集(project_id NULL)按 (name) 全局去重
         Index(
@@ -389,9 +383,7 @@ class DatasetVersion(Base):
     id: Mapped[int] = bigint_pk()
     dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), nullable=False)
     version_no: Mapped[int] = mapped_column(Integer, nullable=False)
-    timeline: Mapped[str] = mapped_column(Text, nullable=False)
     resolution: Mapped[str | None] = mapped_column(Text)
-    fixed_utc_offset_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     fields: Mapped[dict] = mapped_column(JSONB, nullable=False)
     units: Mapped[dict] = mapped_column(JSONB, nullable=False)
     quality_report: Mapped[dict | None] = mapped_column(JSONB)
@@ -404,13 +396,6 @@ class DatasetVersion(Base):
     created_reason: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
-        CheckConstraint(
-            "timeline IN ('hourly','quarter_hourly','daily','monthly','yearly','custom')",
-            name="ck_dataset_versions_timeline",
-        ),
-        CheckConstraint(
-            "fixed_utc_offset_minutes BETWEEN -720 AND 840", name="ck_dataset_versions_utc_offset"
-        ),
         UniqueConstraint("dataset_id", "version_no", name="uq_dataset_versions_version"),
         Index("idx_dataset_versions_dataset", "dataset_id", sa.text("version_no DESC")),
     )

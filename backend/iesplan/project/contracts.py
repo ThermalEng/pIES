@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from iesplan.core.errors import ConflictError, NotFoundError
 
@@ -61,9 +60,6 @@ class DraftRecord:
     is_current: bool = False
     updated_by: int = 0
     updated_at: str | None = None
-    # drafts 表无 created_at 列（以 updated_at 为准）；恒为 None，仅为兼容既有
-    # API 输出形状（旧 ORM 缺失属性读值为 None）。
-    created_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,20 +96,6 @@ class VersionRefRecord:
     ref_type: str
     object_id: int
     ref_key: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class MaintenanceActionRecord:
-    """管理员维护操作（admin_maintenance_actions 表公开视图，不可变）。"""
-
-    id: int
-    action_type: str
-    performed_by: int
-    status: str
-    started_at: str | None = None
-    finished_at: str | None = None
-    params: dict[str, Any] | None = None
-    result: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

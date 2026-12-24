@@ -20,13 +20,13 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Annotated, Any
 
-from contracts.public_format import PUBLIC_CURRENCIES
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from contracts.public_format import PUBLIC_CURRENCIES
 from iesplan import __version__
 from iesplan.api.datasets import MAX_UPLOAD_BYTES
 from iesplan.api.deps import get_request_db
@@ -156,7 +156,6 @@ def _dataset_version_summary(v: Any) -> dict[str, Any]:
         "id": v.id,
         "dataset_id": v.dataset_id,
         "version_no": v.version_no,
-        "timeline": v.timeline,
         "resolution": v.resolution,
         "fields": v.fields,
         "units": v.units,
@@ -1880,7 +1879,6 @@ _EVALUATION_INPUT_SCHEMA: dict[str, Any] = {
     "required": [
         "evaluation_years",
         "construction_period",
-        "operation_years",
         "discount_rate",
         "construction_payments",
     ],
@@ -1898,7 +1896,10 @@ _EVALUATION_INPUT_SCHEMA: dict[str, Any] = {
         "operation_years": {
             "type": "integer",
             "minimum": 1,
-            "description": "Positive integer operating horizon matching project_baseline.operation_years.",
+            "description": (
+                "Optional positive integer operating horizon; defaults to "
+                "project_baseline.operation_years when omitted (must match baseline if provided)."
+            ),
         },
         "discount_rate": {
             "type": "number",
@@ -1978,8 +1979,9 @@ _EVALUATION_INPUT_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "description": (
         "Mandatory top-level evaluation confirmation inputs (evaluation_years, "
-        "construction_period, operation_years, discount_rate, construction_payments, "
-        "optional comparison; does NOT accept maintenance_expenses, which belongs in "
+        "construction_period, discount_rate, construction_payments, optional "
+        "operation_years defaulting to project_baseline.operation_years, and optional "
+        "comparison; does NOT accept maintenance_expenses, which belongs in "
         "new devices' economics.maintenance[])."
     ),
 }
@@ -2749,7 +2751,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "(e.g. unit='model' for model.clone_prototype / model.duplicate_device / "
         "model.upsert_device / model.remove_device / model.upsert_connection / "
         "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
-        "unit='config' for config.patch). Device nodes are self-contained (`asset_origin`, "
+        "unit='layout' for layout.patch). Device nodes are self-contained (`asset_origin`, "
         "`properties`, `interfaces`, `equations`, `predefined_interfaces` supporting "
         "`{mode: 'constant', value}` / `{mode: 'data_repeat'|'data_full', dataset_version_id, column?}`, "
         "and optional `economics`; pass economics=null to clear).",
@@ -3859,8 +3861,9 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "`save_project_calculation_config`, as `submit_task` "
                             "`config.config_revision`).\n"
                             "4. Confirm every `evaluation` confirmation field with the user: "
-                            "`evaluation_years`, `construction_period`, `operation_years` (must "
-                            "equal `project_baseline.operation_years`), `discount_rate`, "
+                            "`evaluation_years`, `construction_period`, optional `operation_years` "
+                            "(defaults to `project_baseline.operation_years`; must match if "
+                            "provided), `discount_rate`, "
                             "`construction_payments` (array of `{t, ratio}` objects where integer "
                             "`t` is in `0..construction_period` and `ratio` is a JSON number in "
                             "`[0, 1]` with all `ratio` values summing to 1.0), and optional "
@@ -4304,7 +4307,7 @@ _GUIDE_RESOURCES: dict[str, dict[str, str]] = {
             "4. **Topology & Economics Draft**:\n"
             "   - Inspect command contract first via `get_draft_command_schema(command_type=...)`.\n"
             "   - Apply ordered commands via `update_project_draft` (`model.clone_prototype` requires "
-            "`artifact_id` XOR `prototype_id`; `model.upsert_device` uses `asset_origin`).\n"
+            "`prototype_id`; `model.upsert_device` uses `asset_origin`).\n"
             "5. **Finance, Planning & Calculation Configs**:\n"
             "   - Bind regional profile (`set_project_finance_profile`), optional overrides "
             "(`save_project_finance_overrides`), inspect merged `get_project_effective_finance`.\n"

@@ -365,7 +365,7 @@ def restore_version(
         source = project_domain.require_version(db, project_id, version_id)
         src_content = _load_content_object(db, source.content_object_id)
         eff_lineage, plan_rev = _source_pins(db, project_id, src_content)
-        draft_content = dict(src_content)
+        draft_content = project_domain.strip_legacy_draft_keys(src_content)
         content_object_id = _store_content_object(db, draft_content)
         new_draft = project_domain.create_draft(
             db,
@@ -531,7 +531,7 @@ def apply_scheme(
                 location={"object_type": "task", "object_id": task_id},
             )
         src_content = _load_content_object(db, source.content_object_id)
-        draft_content = dict(src_content)
+        draft_content = project_domain.strip_legacy_draft_keys(src_content)
         from iesplan.assembly import device_instance_refs
 
         devices = draft_content["model"]["devices"]
@@ -699,7 +699,7 @@ def load_task_into_draft(
                 "快照引用的项目版本缺失(数据损坏)", object_id=snapshot.project_version_id
             )
         content = _load_content_object(db, version.content_object_id)
-        draft_content = dict(content)
+        draft_content = project_domain.strip_legacy_draft_keys(content)
         eff_lineage, plan_rev = _source_pins(db, project_id, content)
         project_domain.update_revision_pointers(
             db,

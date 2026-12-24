@@ -109,6 +109,68 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
                     "CHECK (currency IS NULL OR currency IN ('CNY','USD'))"
                 )
             )
+            # Re-add v2.0.0 legacy columns/constraints/table removed in next_release.
+            conn.execute(text("ALTER TABLE datasets DROP CONSTRAINT ck_datasets_status"))
+            conn.execute(
+                text(
+                    "ALTER TABLE datasets ADD CONSTRAINT ck_datasets_status "
+                    "CHECK (status IN ('draft','published','deprecated'))"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE dataset_versions ADD COLUMN timeline TEXT NOT NULL DEFAULT 'hourly'"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE dataset_versions "
+                    "ADD COLUMN fixed_utc_offset_minutes INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE dataset_versions ADD CONSTRAINT ck_dataset_versions_timeline "
+                    "CHECK (timeline IN ('hourly','quarter_hourly','daily','monthly','yearly','custom'))"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE dataset_versions ADD CONSTRAINT ck_dataset_versions_utc_offset "
+                    "CHECK (fixed_utc_offset_minutes BETWEEN -720 AND 840)"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai'"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN fixed_utc_offset_minutes INTEGER NOT NULL DEFAULT 480"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE users ADD CONSTRAINT ck_users_utc_offset "
+                    "CHECK (fixed_utc_offset_minutes BETWEEN -720 AND 840)"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE drafts ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+                )
+            )
+            for tbl in ("finance_overrides", "effective_finance_revisions", "planning_configs"):
+                conn.execute(
+                    text(f"ALTER TABLE {tbl} ADD COLUMN receipt_object_id BIGINT REFERENCES objects(id)")
+                )
+            conn.execute(
+                text(
+                    "CREATE TABLE admin_maintenance_actions ("
+                    "id BIGINT PRIMARY KEY, action_type TEXT NOT NULL)"
+                )
+            )
             conn.execute(
                 text(
                     "CREATE TABLE schema_migrations ("
@@ -355,13 +417,24 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
         assert report.changed_count >= 5
         assert len(report.notices) == 2
 
-        # 3. Schema parity with fresh pg_engine (columns + 5-currency CHECK constraints)
+        # 3. Schema parity with fresh pg_engine (columns + 5-currency & narrowed status CHECK constraints)
         fresh_insp = inspect(pg_engine)
         upg_insp = inspect(v200_eng)
-        for tbl in ("projects", "project_versions"):
+        assert not upg_insp.has_table("admin_maintenance_actions")
+        for tbl in (
+            "projects",
+            "project_versions",
+            "datasets",
+            "dataset_versions",
+            "users",
+            "drafts",
+            "finance_overrides",
+            "effective_finance_revisions",
+            "planning_configs",
+        ):
             assert {c["name"] for c in upg_insp.get_columns(tbl)} == {
                 c["name"] for c in fresh_insp.get_columns(tbl)
-            }
+            }, tbl
         with pg_engine.connect() as fconn, v200_eng.connect() as uconn:
             for tbl, cname in (
                 ("projects", "ck_projects_currency"),
@@ -373,6 +446,9 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
                 for cur in ("CNY", "USD", "EUR", "JPY", "GBP"):
                     assert f"'{cur}'" in upg_def
                     assert f"'{cur}'" in fresh_def
+            ds_status_def = _visible_pg_constraint_def(uconn, "datasets", "ck_datasets_status")
+            assert ds_status_def is not None and "'published'" not in ds_status_def
+            assert "'draft'" in ds_status_def and "'deprecated'" in ds_status_def
 
         # Verify widened currencies actually work on upgraded PG tables
         with Session(v200_eng) as db:
@@ -889,3 +965,609 @@ def test_release_workflow_migration_guard(tmp_path: Path) -> None:
         invalid_res = _run_guard(tmp_path / "ok")
         assert invalid_res.returncode == 1
         assert "Invalid or missing MIN_UPGRADE_FROM" in invalid_res.stderr
+
+
+def test_drop_legacy_db_columns_and_enum_idempotent_sqlite() -> None:
+    """SQLite unit test for next_release drop_legacy_db_columns_and_enum step & idempotency."""
+    eng = sa.create_engine("sqlite+pysqlite://")
+    with eng.begin() as conn:
+        # Simulate v2.0.0 legacy tables/columns and a dataset with status='published'.
+        conn.execute(
+            text(
+                "CREATE TABLE users ("
+                "id INTEGER PRIMARY KEY, username TEXT NOT NULL, "
+                "timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai', "
+                "fixed_utc_offset_minutes INTEGER NOT NULL DEFAULT 480)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE datasets ("
+                "id INTEGER PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL)"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO datasets (id, name, status) VALUES (1, 'ds_pub', 'published')")
+        )
+        conn.execute(
+            text("INSERT INTO datasets (id, name, status) VALUES (2, 'ds_dep', 'deprecated')")
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE dataset_versions ("
+                "id INTEGER PRIMARY KEY, dataset_id INTEGER NOT NULL, "
+                "timeline TEXT NOT NULL DEFAULT 'hourly', "
+                "fixed_utc_offset_minutes INTEGER NOT NULL DEFAULT 0)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE drafts ("
+                "id INTEGER PRIMARY KEY, created_at TEXT)"
+            )
+        )
+        for tbl in ("finance_overrides", "effective_finance_revisions", "planning_configs"):
+            conn.execute(
+                text(f"CREATE TABLE {tbl} (id INTEGER PRIMARY KEY, receipt_object_id INTEGER)")
+            )
+        conn.execute(
+            text("CREATE TABLE admin_maintenance_actions (id INTEGER PRIMARY KEY, action_type TEXT)")
+        )
+
+        changed1, notices1 = next_release._upgrade_drop_legacy_db_columns_and_enum(conn)
+        assert changed1 > 0
+        assert any("status='published'" in n for n in notices1)
+
+        statuses = dict(conn.execute(text("SELECT id, status FROM datasets")).all())
+        assert statuses == {1: "draft", 2: "deprecated"}
+
+        insp = inspect(conn)
+        assert not insp.has_table("admin_maintenance_actions")
+        assert "timezone" not in {c["name"] for c in insp.get_columns("users")}
+        assert "fixed_utc_offset_minutes" not in {c["name"] for c in insp.get_columns("users")}
+        assert "timeline" not in {c["name"] for c in insp.get_columns("dataset_versions")}
+        assert "fixed_utc_offset_minutes" not in {
+            c["name"] for c in insp.get_columns("dataset_versions")
+        }
+        assert "created_at" not in {c["name"] for c in insp.get_columns("drafts")}
+        for tbl in ("finance_overrides", "effective_finance_revisions", "planning_configs"):
+            assert "receipt_object_id" not in {c["name"] for c in insp.get_columns(tbl)}
+
+        # Re-running must be a pure no-op (idempotent).
+        changed2, notices2 = next_release._upgrade_drop_legacy_db_columns_and_enum(conn)
+        assert changed2 == 0
+        assert notices2 == []
+
+def test_strip_legacy_draft_keys_migration_on_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """strip_legacy_draft_keys strips legacy keys from active drafts only, leaving versions intact."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    eng = sa.create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(eng)
+        legacy_content = {
+            "schema_version": 1,
+            "language": "zh-CN",
+            "unit_system": "si",
+            "calc_config": {"params": {"tariff": 0.6}, "variables": []},
+            "applied_commands": {"c-1": {"revision": 1}},
+            "dataset_bindings": {"d1": 10},
+            "project_models": [{"id": "old"}],
+            "local_device_models": [{"id": "old_local"}],
+            "extensions": {
+                "local_device_models": [{"id": "nested_old"}],
+                "vendor.keep": {"flag": True},
+            },
+            "model": {"devices": [], "connections": []},
+            "layout": {"viewport": {"zoom": 1.0}},
+        }
+        with Session(eng) as db:
+            user = User(username="strip_mig", display_name="Strip", status="active")
+            db.add(user)
+            db.flush()
+            project = Project(
+                name="strip_project",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add(project)
+            db.flush()
+            draft_obj = put_object(
+                db, json.dumps(legacy_content).encode(), "application/json", "project_content"
+            )
+            ver_obj = put_object(
+                db, json.dumps(legacy_content).encode(), "application/json", "project_content"
+            )
+            draft = Draft(
+                project_id=project.id,
+                revision=1,
+                content_object_id=draft_obj.id,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db.add(draft)
+            db.flush()
+            version = ProjectVersion(
+                project_id=project.id,
+                version_no=1,
+                name="v1",
+                reason="milestone",
+                source_draft_revision=1,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                schema_version=1,
+                content_object_id=ver_obj.id,
+                created_by=user.id,
+            )
+            db.add(version)
+            db.flush()
+            project.current_draft_id = draft.id
+            project.current_version_id = version.id
+            db.commit()
+            pid, old_did, old_draft_oid, ver_oid = project.id, draft.id, draft_obj.id, ver_obj.id
+
+        with eng.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+            )
+            conn.execute(
+                text("INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any("calc_config" in n and "extensions.local_device_models" in n for n in pre["notices"])
+
+        report = run_migrations(eng)
+        assert report.changed_count == 1
+
+        with Session(eng) as db:
+            project = db.get(Project, pid)
+            current = db.get(Draft, project.current_draft_id)
+            assert current.parent_draft_id == old_did and current.revision == 2
+            cleaned = json.loads(get_object(db, current.content_object_id))
+            for key in (
+                "calc_config",
+                "unit_system",
+                "applied_commands",
+                "dataset_bindings",
+                "project_models",
+                "local_device_models",
+            ):
+                assert key not in cleaned
+            assert "local_device_models" not in cleaned["extensions"]
+            assert cleaned["extensions"] == {"vendor.keep": {"flag": True}}
+            assert cleaned["layout"] == {"viewport": {"zoom": 1.0}}
+            # Old draft object & immutable ProjectVersion remain byte-for-byte untouched
+            assert json.loads(get_object(db, old_draft_oid)) == legacy_content
+            assert json.loads(get_object(db, ver_oid)) == legacy_content
+
+        assert run_migrations(eng, reapply_next=True).changed_count == 0
+    finally:
+        eng.dispose()
+
+
+def test_backfill_finance_profile_tax_routing_on_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """backfill_finance_profile_tax_routing populates missing usage and unambiguous defaults."""
+    from iesplan.configuration.persistence import FinanceProfile
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    eng = sa.create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(eng)
+        legacy_single = {
+            "tax_categories": {
+                "op_energy": {"kind": "operating", "display_name": "能源"},
+                "op_maint": {"kind": "operating", "display_name": "运维", "usage": "maintenance"},
+                "cap_equip": {"kind": "capital", "display_name": "设备"},
+            }
+        }
+        legacy_ambiguous = {
+            "tax_categories": {
+                "op_a": {"kind": "operating", "display_name": "A"},
+                "op_b": {"kind": "operating", "display_name": "B"},
+                "cap_a": {"kind": "capital", "display_name": "CapA"},
+                "cap_b": {"kind": "capital", "display_name": "CapB"},
+            }
+        }
+        with Session(eng) as db:
+            user = User(username="fin_mig", display_name="Fin", status="active")
+            db.add(user)
+            db.flush()
+            obj1 = put_object(db, b"schema: ies.finance-profile\n", "text/yaml", "finance_profile")
+            obj2 = put_object(db, b"schema: ies.finance-profile\n", "text/yaml", "finance_profile")
+            db.add(
+                FinanceProfile(
+                    profile_id="legacy-single",
+                    region="CN",
+                    content=legacy_single,
+                    object_id=obj1.id,
+                    created_by=user.id,
+                )
+            )
+            db.add(
+                FinanceProfile(
+                    profile_id="legacy-ambiguous",
+                    region="CN",
+                    content=legacy_ambiguous,
+                    object_id=obj2.id,
+                    created_by=user.id,
+                )
+            )
+            db.commit()
+
+        with eng.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+            )
+            conn.execute(
+                text("INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any("legacy-single" in n for n in pre["notices"])
+        assert any("legacy-ambiguous" in n for n in pre["notices"])
+
+        report = run_migrations(eng)
+        assert report.changed_count == 2
+
+        with Session(eng) as db:
+            r1 = db.execute(
+                sa.select(FinanceProfile).where(
+                    FinanceProfile.profile_id == "legacy-single"
+                )
+            ).scalar_one()
+            c1 = r1.content if isinstance(r1.content, dict) else json.loads(r1.content)
+            assert c1["tax_categories"]["op_energy"]["usage"] == "general"
+            assert c1["tax_categories"]["op_maint"]["usage"] == "maintenance"
+            assert c1["default_tax_categories"] == {
+                "construction": "cap_equip",
+                "energy_default": "op_energy",
+                "maintenance": "op_maint",
+            }
+
+            r2 = db.execute(
+                sa.select(FinanceProfile).where(
+                    FinanceProfile.profile_id == "legacy-ambiguous"
+                )
+            ).scalar_one()
+            c2 = r2.content if isinstance(r2.content, dict) else json.loads(r2.content)
+            assert c2["tax_categories"]["op_a"]["usage"] == "general"
+            assert c2["tax_categories"]["op_b"]["usage"] == "general"
+            assert c2["default_tax_categories"] == {}
+
+        assert run_migrations(eng, reapply_next=True).changed_count == 0
+    finally:
+        eng.dispose()
+
+
+def test_pg_next_release_strip_legacy_draft_keys_and_backfill_finance_profile(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real PG coverage for strip_legacy_draft_keys, finance tax backfill, and status narrowing."""
+    from iesplan.configuration.persistence import FinanceProfile
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(text("ALTER TABLE datasets DROP CONSTRAINT ck_datasets_status"))
+            conn.execute(
+                text(
+                    "ALTER TABLE datasets ADD CONSTRAINT ck_datasets_status "
+                    "CHECK (status IN ('draft','published','deprecated'))"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        legacy_draft = {
+            "schema_version": 1,
+            "language": "zh-CN",
+            "unit_system": "si",
+            "calc_config": {"params": {"tariff": 0.6}, "variables": []},
+            "applied_commands": {"c-1": {"revision": 1}},
+            "dataset_bindings": {"d1": 10},
+            "project_models": [{"id": "old"}],
+            "local_device_models": [{"id": "old_local"}],
+            "extensions": {
+                "local_device_models": [{"id": "nested_old"}],
+                "vendor.keep": {"flag": True},
+            },
+            "model": {"devices": [], "connections": []},
+            "layout": {"viewport": {"zoom": 1.0}},
+        }
+        legacy_single = {
+            "tax_categories": {
+                "op_energy": {"kind": "operating", "display_name": "能源"},
+                "op_maint": {"kind": "operating", "display_name": "运维", "usage": "maintenance"},
+                "cap_equip": {"kind": "capital", "display_name": "设备"},
+            }
+        }
+        legacy_ambiguous = {
+            "tax_categories": {
+                "op_a": {"kind": "operating", "display_name": "A"},
+                "op_b": {"kind": "operating", "display_name": "B"},
+                "cap_a": {"kind": "capital", "display_name": "CapA"},
+                "cap_b": {"kind": "capital", "display_name": "CapB"},
+            }
+        }
+        raw_yaml_single = b"schema: ies.finance-profile\n# original single\n"
+        raw_yaml_ambiguous = b"schema: ies.finance-profile\n# original ambiguous\n"
+
+        with Session(eng) as db:
+            user = User(username="pg_next_mig", display_name="PG Next", status="active")
+            db.add(user)
+            db.flush()
+
+            project = Project(
+                name="pg_strip_project",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add(project)
+            db.flush()
+
+            draft_raw = json.dumps(legacy_draft, sort_keys=True, separators=(",", ":")).encode()
+            draft_obj = put_object(db, draft_raw, "application/json", "project_content")
+            ver_obj = put_object(db, draft_raw, "application/json", "project_content")
+            attach(db, draft_obj.id, "draft_content", draft_obj.id, ref_entity_type="drafts", purpose="draft")
+
+            old_draft = Draft(
+                project_id=project.id,
+                revision=1,
+                content_object_id=draft_obj.id,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db.add(old_draft)
+            db.flush()
+            version = ProjectVersion(
+                project_id=project.id,
+                version_no=1,
+                name="v1",
+                reason="milestone",
+                source_draft_id=old_draft.id,
+                source_draft_revision=1,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                schema_version=1,
+                content_object_id=ver_obj.id,
+                created_by=user.id,
+            )
+            db.add(version)
+            db.flush()
+            project.current_draft_id = old_draft.id
+            project.current_version_id = version.id
+
+            # Seed dataset with legacy status='published'
+            ds_id = int(
+                db.execute(
+                    text(
+                        "INSERT INTO datasets (project_id, name, status, created_by) "
+                        "VALUES (:pid, 'legacy_pub_ds', 'published', :uid) RETURNING id"
+                    ),
+                    {"pid": project.id, "uid": user.id},
+                ).scalar_one()
+            )
+
+            # Seed two JSONB FinanceProfiles (unambiguous + ambiguous)
+            obj_single = put_object(db, raw_yaml_single, "text/yaml", "finance_profile")
+            obj_ambig = put_object(db, raw_yaml_ambiguous, "text/yaml", "finance_profile")
+            db.add_all(
+                [
+                    FinanceProfile(
+                        profile_id="pg-legacy-single",
+                        region="CN",
+                        content=legacy_single,
+                        object_id=obj_single.id,
+                        created_by=user.id,
+                    ),
+                    FinanceProfile(
+                        profile_id="pg-legacy-ambiguous",
+                        region="CN",
+                        content=legacy_ambiguous,
+                        object_id=obj_ambig.id,
+                        created_by=user.id,
+                    ),
+                ]
+            )
+            db.commit()
+            pid, old_did, old_draft_oid, ver_oid = (
+                project.id,
+                old_draft.id,
+                draft_obj.id,
+                ver_obj.id,
+            )
+            single_oid, ambig_oid = obj_single.id, obj_ambig.id
+
+        # 1. Read-only precheck flags draft keys + both finance profiles without mutating
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any("calc_config" in n and "extensions.local_device_models" in n for n in pre["notices"])
+        assert any("pg-legacy-single" in n for n in pre["notices"])
+        assert any("pg-legacy-ambiguous" in n for n in pre["notices"])
+
+        # 2. Apply migrations on real PostgreSQL (exercises CAST(:content AS jsonb))
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 5
+
+        with Session(eng) as db:
+            # Active draft stripped; old draft object & immutable ProjectVersion untouched
+            proj = db.get(Project, pid)
+            assert proj is not None
+            cur = db.get(Draft, proj.current_draft_id)
+            assert cur is not None and cur.id != old_did
+            assert cur.parent_draft_id == old_did and cur.revision == 2
+            cleaned = json.loads(get_object(db, cur.content_object_id).decode("utf-8"))
+            for key in (
+                "calc_config",
+                "unit_system",
+                "applied_commands",
+                "dataset_bindings",
+                "project_models",
+                "local_device_models",
+            ):
+                assert key not in cleaned
+            assert cleaned["extensions"] == {"vendor.keep": {"flag": True}}
+            assert cleaned["layout"] == {"viewport": {"zoom": 1.0}}
+            assert json.loads(get_object(db, old_draft_oid).decode("utf-8")) == legacy_draft
+            assert json.loads(get_object(db, ver_oid).decode("utf-8")) == legacy_draft
+
+            # Finance profiles backfilled in JSONB; original YAML objects untouched
+            fp_single = db.execute(
+                sa.select(FinanceProfile).where(FinanceProfile.profile_id == "pg-legacy-single")
+            ).scalar_one()
+            assert isinstance(fp_single.content, dict)
+            assert fp_single.content["tax_categories"]["op_energy"]["usage"] == "general"
+            assert fp_single.content["tax_categories"]["op_maint"]["usage"] == "maintenance"
+            assert fp_single.content["default_tax_categories"] == {
+                "construction": "cap_equip",
+                "energy_default": "op_energy",
+                "maintenance": "op_maint",
+            }
+            assert fp_single.object_id == single_oid
+            assert get_object(db, single_oid) == raw_yaml_single
+
+            fp_ambig = db.execute(
+                sa.select(FinanceProfile).where(FinanceProfile.profile_id == "pg-legacy-ambiguous")
+            ).scalar_one()
+            assert isinstance(fp_ambig.content, dict)
+            assert fp_ambig.content["tax_categories"]["op_a"]["usage"] == "general"
+            assert fp_ambig.content["tax_categories"]["op_b"]["usage"] == "general"
+            assert fp_ambig.content["default_tax_categories"] == {}
+            assert fp_ambig.object_id == ambig_oid
+            assert get_object(db, ambig_oid) == raw_yaml_ambiguous
+
+            # Dataset status migrated & CHECK constraint now rejects 'published'
+            ds_status = db.execute(
+                text("SELECT status FROM datasets WHERE id = :id"), {"id": ds_id}
+            ).scalar_one()
+            assert ds_status == "draft"
+
+        with pytest.raises(sa.exc.IntegrityError):
+            with eng.begin() as conn:
+                conn.execute(
+                    text("UPDATE datasets SET status = 'published' WHERE id = :id"),
+                    {"id": ds_id},
+                )
+
+        # 3. Replaying next_release is a strict no-op (idempotent)
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+
+
+def test_pg_legacy_sources_create_clean_editable_drafts(pg_engine, tmp_path, monkeypatch):
+    """历史版本、方案、任务和旧项目包均只清理新草稿，保留原始对象。"""
+    import io
+    import zipfile
+
+    from auth_helpers import make_user
+    from fastapi.testclient import TestClient
+    from test_package_api import _create_project
+    from test_results_api import _prepare_apply_task
+
+    from iesplan import project
+    from iesplan.api.deps import get_request_db
+    from iesplan.application.packages import operations as packages
+    from iesplan.application.projects import lifecycle, versions
+    from iesplan.tasks import queue
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    queue.force_memory()
+    legacy = {
+        "calc_config": {"variables": []}, "unit_system": "si", "applied_commands": {},
+        "dataset_bindings": {}, "local_device_models": [],
+    }
+    vendor = {"vendor.keep": {"flag": True}}
+    initial = project.initial_content
+
+    def old_content(language):
+        return {**initial(language), **legacy, "extensions": {**vendor, "local_device_models": []}}
+
+    with Session(pg_engine, expire_on_commit=False, autoflush=False) as db:
+        app = iesplan.main.create_app()
+        app.dependency_overrides[get_request_db] = lambda: db
+        owner = make_user(db, "legacy_source")
+        with TestClient(app) as client, monkeypatch.context() as seed:
+            seed.setattr(project, "initial_content", lambda lang: {**old_content(lang), "project_models": []})
+            pid, tid, evidence = _prepare_apply_task(client, db, owner)
+            # 上传边界已拒绝 project_models；旧包保留其余历史键。
+            seed.setattr(project, "initial_content", old_content)
+            package_pid = _create_project(client, owner)
+
+        def clean_draft(project_id):
+            content = lifecycle.get_current_draft_content(db, project_id)
+            assert set(content).isdisjoint({*legacy, "project_models"})
+            assert content["extensions"] == vendor
+            return content
+
+        source = project.require_project(db, pid).current_version_id
+        oid = project.require_version(db, pid, source).content_object_id
+        original = get_object(db, oid)
+        evidence_bytes = get_object(db, evidence.object_id)
+        assert {*legacy, "project_models"} <= json.loads(original).keys()
+        assert "local_device_models" in json.loads(original)["extensions"]
+
+        versions.restore_version(db, owner, pid, source)
+        clean_draft(pid)
+        versions.apply_scheme(db, owner, pid, tid, solution_id=0)
+        battery = next(d for d in clean_draft(pid)["model"]["devices"] if d["name"] == "bat1")
+        assert battery["properties"]["capacity_kwh"]["value"] == 320
+        versions.load_task_into_draft(db, owner, pid, tid)
+        assert clean_draft(pid)["task_working_inputs"]["task_type"] == "optimization"
+        assert project.require_version(db, pid, source).content_object_id == oid
+        assert get_object(db, oid) == original
+        assert get_object(db, evidence.object_id) == evidence_bytes
+
+        package = packages.export_package(db, owner, package_pid)
+        raw = get_object(db, package.object_id)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            packaged = json.loads(archive.read("draft.json"))["content"]
+            assert set(legacy) <= packaged.keys()
+            assert "local_device_models" in packaged["extensions"]
+        proposal = packages.propose_import(db, owner, raw)
+        imported = packages.confirm_import(db, owner, proposal.id)
+        clean_draft(imported.id)
+        assert get_object(db, package.object_id) == raw

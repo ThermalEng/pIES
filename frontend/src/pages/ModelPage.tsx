@@ -557,7 +557,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
         const baseName = protoName(proto, locale)
         const name = uniqueDeviceName(baseName)
         const cloneRes = await clonePrototype(projectId, {
-          artifactId: proto.id,
+          prototypeId: proto.stable_id,
           name,
           position,
         })

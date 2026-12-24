@@ -415,19 +415,6 @@ def _author_computable_project_via_mcp(
                         "to_port": "electricity_in",
                     },
                 },
-                {
-                    "id": "cmd-calc",
-                    "unit": "config",
-                    "type": "config.patch",
-                    "payload": {
-                        "patch": {
-                            "mode": "fixed_operation",
-                            "generator": "ies.generator.highs_milp@1.4.0",
-                            "solver": "ies.solver.highs@1.16.1",
-                            "time_axis": {"resolution": "1h", "start": "2025-01-01T00:00:00Z"},
-                        }
-                    },
-                },
             ],
         },
     )
@@ -1077,6 +1064,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         assert all(e["path"].startswith("evaluation") for e in errors)
     for change in (
         {"evaluation_years": 3},
+        {"evaluation_years": 3, "operation_years": 2},  # E = K + N，但 N 与项目基线不符
         {"construction_payments": [{"t": 0, "ratio": 0.7}]},
         {"construction_payments": [{"t": 2, "ratio": 1}]},
     ):
@@ -1094,7 +1082,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
             "project_id": pid,
             "task_type": "optimization",
             "config": {"config_revision": rev},
-            "evaluation": _valid_evaluation(),
+            "evaluation": {k: v for k, v in _valid_evaluation().items() if k != "operation_years"},
             "idempotency_key": "mcp-s2-opt-1",
         },
         req_id=21,
@@ -1136,6 +1124,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
     )
     assert res_inputs["isError"] is False, inputs_body
     frozen_eval = inputs_body["inputs"]["snapshot"]["evaluation"]
+    assert frozen_eval["operation_years"] == 1
     assert frozen_eval["confirmed_by"] == alice.id
     assert frozen_eval["confirmation_channel"] == "mcp_token"
     assert frozen_eval["mcp_token_id"] == compute_tok_id
@@ -2177,7 +2166,7 @@ def test_mcp_blank_project_name_has_correction_hint(client, mcp_project):
 @pytest.mark.parametrize("command,payload,field", [
     ("model.rename_device", {"name": "pv", "new_name": " "}, "new_name"),
     ("model.duplicate_device", {"source_name": "pv", "name": " "}, "name"),
-    ("model.clone_prototype", {"name": "pv", "artifact_id": False}, "artifact_id"),
+    ("model.clone_prototype", {"name": "pv", "prototype_id": " "}, "prototype_id"),
     ("model.upsert_device", {"name": "pv", "properties": {"power": 1}}, "properties.power"),
     ("assembly.set_system_equations", {"system_equations": {}, "outputs": []}, "outputs"),
 ])
@@ -2195,8 +2184,9 @@ def test_mcp_draft_error_channels(client, mcp_project):
     token, pid = mcp_project
     for unit, command, payload, error in (
         ("invalid", "model.upsert_device", {}, -32602),
+        ("config", "config.patch", {}, -32602),
         ("model", "model.unknown", {}, -32602),
-        ("config", "project.set_language", {"language": "en"}, "PROJ-CMD-002"),
+        ("layout", "project.set_language", {"language": "en"}, "PROJ-CMD-002"),
         ("model", "model.upsert_device", {"name": "pv", "asset_origin": "new"}, "PROJ-CMD-005"),
         ("model", "model.clone_prototype", {"name": "x", "artifact_id": False}, "PROJ-CMD-005"),
         (
@@ -2216,31 +2206,17 @@ def test_mcp_draft_error_channels(client, mcp_project):
     assert data["draft"]["revision"] == 1 and data["draft"]["device_count"] == 0
 
 
-def test_clone_rejects_float_artifact_id_before_copy(client, mcp_project):
-    token, pid = mcp_project
-    _, catalog = _mcp_call(client, token, "list_enabled_devices")
-    artifact_id = next(d["id"] for d in catalog["devices"] if d["stable_id"] == "ies.device.battery")
-    cmd = {"unit": "model", "type": "model.clone_prototype",
-           "payload": {"name": "battery", "artifact_id": float(artifact_id)}}
-    result, data = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]})
-    assert result["isError"] and data["error"]["code"] == "PROJ-CMD-005", data
-    assert data["error"]["location"]["field"] == "commands[0].payload.artifact_id"
-    _, project = _mcp_call(client, token, "get_project", {"project_id": pid})
-    assert project["draft"]["device_count"] == 0 and project["draft"]["revision"] == 1
-
-
-@pytest.mark.parametrize("null_key", ["artifact_id", "prototype_id"])
-def test_mcp_clone_xor_rejects_explicit_null_second_selector(client, mcp_project, null_key):
+def test_mcp_clone_rejects_legacy_artifact_id_selector(client, mcp_project):
     token, pid = mcp_project
     _, catalog = _mcp_call(client, token, "list_enabled_devices")
     device = next(item for item in catalog["devices"] if item["stable_id"] == "ies.device.battery")
-    payload = {"name": "battery", "prototype_id": device["stable_id"], "artifact_id": device["id"]}
-    payload[null_key] = None
-    cmd = {"unit": "model", "type": "model.clone_prototype", "payload": payload}
+    cmd = {
+        "unit": "model",
+        "type": "model.clone_prototype",
+        "payload": {"name": "battery", "artifact_id": device["id"]},
+    }
     res, body = _mcp_call(client, token, "update_project_draft", {"project_id": pid, "commands": [cmd]})
     assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
-    # 两个选择器并传违反 payload 的 XOR，错误属于这一对选择器。
-    assert body["error"]["location"]["field"] == "commands[0].payload"
     assert body["error"]["params"]["detail"]
     _, project = _mcp_call(client, token, "get_project", {"project_id": pid})
     assert project["draft"]["device_count"] == 0
@@ -2319,16 +2295,6 @@ def test_mcp_closed_payload_rejects_unknown_keys(client, mcp_project, command, p
         ),
         (
             [
-                ("config.set_variable", {"name": "pv_cap", "lower": 0}),
-                ("config.patch", {"variables": None}),
-                ("config.set_variable", {"name": "bat_cap", "lower": 1}),
-            ],
-            "calc_config",
-            "variables",
-            [{"name": "bat_cap", "lower": 1}],
-        ),
-        (
-            [
                 ("project.set_extensions", {"extensions": {"vendor.custom": {"a": 1, "b": 2, "c": 3}}}),
                 (
                     "project.set_extensions",
@@ -2348,7 +2314,7 @@ def test_mcp_closed_payload_rejects_unknown_keys(client, mcp_project, command, p
             {"b": 2, "c": {"keep": 4}, "new": {"items": [None, 5]}},
         ),
     ],
-    ids=["layout", "variables", "extensions"],
+    ids=["layout", "extensions"],
 )
 def test_mcp_draft_merge_patch_null(client, mcp_project, commands, section, field, expected):
     """发现目录承诺 RFC 7396 删除语义。清空位置或变量后仍应能继续编辑。"""

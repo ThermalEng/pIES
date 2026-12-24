@@ -876,8 +876,6 @@ def commit_regeneration_batch(
             version = dataset_domain.create_version(
                 db,
                 dataset_id=ds_id,
-                timeline=dataset_domain.TIMELINE_MAP[item.resolution],
-                fixed_utc_offset_minutes=0,
                 fields=item.fields,
                 units=item.units,
                 created_by=actor_id,

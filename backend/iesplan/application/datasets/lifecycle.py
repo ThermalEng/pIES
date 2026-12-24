@@ -27,7 +27,6 @@ from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.dataset import (
     DATA_MEDIA_TYPE,
     DEFAULT_SOURCE_CATEGORY,
-    TIMELINE_MAP,
     DataValidationError,
     compute_dataset_staleness,
 )
@@ -266,8 +265,6 @@ def _commit_version(
     version = dataset_domain.create_version(
         db,
         dataset_id=dataset.id,
-        timeline=TIMELINE_MAP[resolution],
-        fixed_utc_offset_minutes=0,
         fields=fields,
         units=units,
         created_by=actor_id if actor_id is not None else default_user(db).id,

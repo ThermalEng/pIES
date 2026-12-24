@@ -452,6 +452,24 @@ def test_snapshot_freezes_evaluation_and_identity(  # noqa: F811
     # 同输入复用快照
     replay = _submit_eval(_k1n2(), "eval-snap-2")
     assert replay["calc_snapshot_id"] == first["calc_snapshot_id"]
+    # 省略 evaluation.operation_years 时由项目固定基线推导，且与显式同值复用同一快照
+    omitted_op = _k1n2()
+    omitted_op.pop("operation_years")
+    derived = _submit_eval(omitted_op, "eval-snap-omitted-op")
+    assert derived["calc_snapshot_id"] == first["calc_snapshot_id"]
+    # 显式传入与项目基线不符的 operation_years 仍被拒绝
+    bad_op = _k1n2()
+    bad_op["operation_years"] = 3
+    bad_op["evaluation_years"] = 4
+    bad_resp = _post(
+        client,
+        pid,
+        owner,
+        {"config_revision": rev},
+        "eval-snap-bad-op",
+        evaluation=bad_op,
+    )
+    assert bad_resp.status_code == 400
     # 折现率不同 → 新快照
     other = _submit_eval(_k1n2(rate=0.05), "eval-snap-3")
     assert other["calc_snapshot_id"] != first["calc_snapshot_id"]
