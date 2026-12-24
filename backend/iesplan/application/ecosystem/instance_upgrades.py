@@ -28,7 +28,7 @@ from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import project as project_domain
-from iesplan.application.configuration.binding_context import (
+from iesplan.application.configuration import (
     build_device_infos_from_draft,
     build_project_dataset_infos,
 )
