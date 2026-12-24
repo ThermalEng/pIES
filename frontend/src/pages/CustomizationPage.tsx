@@ -19,6 +19,7 @@ import AdminEcosystemPage from './AdminEcosystemPage'
 
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { pt } from '../i18n/pageMessages'
+import { regionCodeToFlagEmoji } from '../shared/units'
 import {
   Alert,
   Badge,
@@ -692,6 +693,17 @@ export default function CustomizationPage() {
                               {entry.deviceSummary.has_economics ? (
                                 <>
                                   <Badge variant="info" size="sm" label={pt('ies.eco.summary_econ')} />
+                                  {(entry.deviceSummary.supported_regions ?? []).map((rCode) => {
+                                    const flag = regionCodeToFlagEmoji(rCode)
+                                    return (
+                                      <Badge
+                                        key={rCode}
+                                        variant="neutral"
+                                        size="sm"
+                                        label={flag ? `${flag} ${rCode}` : rCode}
+                                      />
+                                    )
+                                  })}
                                   {entry.deviceSummary.economics_summary ? (
                                     <span className="ies-text-note">
                                       {[

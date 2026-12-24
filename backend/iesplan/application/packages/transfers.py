@@ -382,7 +382,6 @@ def _build_package_zip(
             "status": project.status,
             "currency": project.currency,
             "region": project.region,
-            "exchange_rates": dict(project.exchange_rates or {}),
             "project_baseline": {
                 "resolution": project.baseline_resolution,
                 "start_year": project.baseline_start_year,
@@ -472,7 +471,6 @@ def _build_package_zip(
                     },
                     "currency": version.currency,
                     "region": version.region,
-                    "exchange_rates": dict(version.exchange_rates or {}),
                     "schema_version": version.schema_version,
                     "created_at": version.created_at,
                     "source_draft_revision": version.source_draft_revision,
@@ -1207,15 +1205,6 @@ def _check_version_dependencies(
             ver_region = ver_meta.get("region")
             if ver_region is not None and (not isinstance(ver_region, str) or not ver_region.strip()):
                 raise ImportValidationError([f"包内版本 {version_no} 项目地区非法: {ver_region!r}"])
-        if "exchange_rates" in ver_meta and project_currency is not None:
-            from iesplan.finance import FinanceTripletError, validate_exchange_rates
-
-            try:
-                validate_exchange_rates(ver_meta.get("exchange_rates"), project_currency)
-            except FinanceTripletError as exc:
-                raise ImportValidationError(
-                    [f"包内版本 {version_no} 手动汇率 exchange_rates 非法: {exc}"]
-                ) from exc
         key = version_path.removeprefix("versions/").removesuffix(".json")
         content = doc.get("content") or {}
         eff = content.get("effective_finance") or {}
@@ -1536,7 +1525,6 @@ def import_proposal(
     project_meta = manifest.get("project") or {}
     name = str(project_meta.get("name") or "导入项目")
     from iesplan.finance import CURRENCIES as _FIN_CURRENCIES
-    from iesplan.finance import FinanceTripletError, validate_exchange_rates
 
     currency = project_meta.get("currency") or "CNY"
     if currency not in _FIN_CURRENCIES:
@@ -1544,11 +1532,6 @@ def import_proposal(
     region = project_meta.get("region")
     if region is not None and (not isinstance(region, str) or not region.strip()):
         raise ImportValidationError([f"包内项目地区非法: {region!r}"])
-    exchange_rates_raw = project_meta.get("exchange_rates")
-    try:
-        exchange_rates = validate_exchange_rates(exchange_rates_raw, currency)
-    except FinanceTripletError as exc:
-        raise ImportValidationError([f"包内手动汇率 exchange_rates 非法: {exc}"]) from exc
     try:
         # 基线为用户输入口径(不含内部派生摘要); 契约校验失败即拒绝导入。
         baseline = ProjectBaseline.from_dict(project_meta.get("project_baseline"))
@@ -1639,7 +1622,6 @@ def import_proposal(
                 "name": name,
                 "currency": currency,
                 "region": region.strip() if isinstance(region, str) else None,
-                "exchange_rates": exchange_rates,
                 "description": project_meta.get("description"),
                 "project_baseline": baseline.to_dict(),
                 "schema_version": schema_version,
@@ -1773,7 +1755,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         description=snapshot.get("description"),
         currency=snapshot["currency"],
         region=snapshot.get("region"),
-        exchange_rates=snapshot.get("exchange_rates") or {},
         baseline_resolution=snap_baseline["resolution"],
         baseline_start_year=snap_baseline["start_year"],
         baseline_operation_years=snap_baseline["operation_years"],
@@ -2157,8 +2138,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         }
         if "region" in ver_meta:
             version_kwargs["region"] = ver_meta.get("region")
-        if "exchange_rates" in ver_meta:
-            version_kwargs["exchange_rates"] = ver_meta.get("exchange_rates")
         version = project_domain.create_version(db, **version_kwargs)
         prev_version = version
 

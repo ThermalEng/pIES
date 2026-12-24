@@ -1,5 +1,11 @@
 # 更新日志 — HiGHS MILP 求解包生成器
 
+## 1.4.0 (v2.0.0)
+
+- 支持比例表 / MACRS 加速折旧（`finance.schedule_depreciation`）与无抵扣池销售税科目。
+- 默认财务评价器引用更新为 `ies.evaluator.finance@1.3.0`。
+- 兼容平台版本更新为 `>=1.9.0,<3.0.0`。
+
 ## 1.3.1 (v1.9.0)
 
 - 优化按月阶梯电价分段变量与上界缩放策略，改善不同计费单位（如 kWh 与 GWh）下的 MPS 矩阵数值条件并保障 `on_demand_mutex` 加速路径可行性。

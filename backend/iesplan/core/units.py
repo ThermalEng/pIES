@@ -82,7 +82,8 @@ MULTIPLIERS: Final[dict[str, float]] = {"百": 1e2, "千": 1e3, "万": 1e4, "亿
 AFFINE_UNITS: Final[frozenset[str]] = public_format.PUBLIC_AFFINE_UNITS
 
 #: 汇率为非固定换算、禁止自动折算的币种(01 §9.4;to_si/from_si/convert 抛 UnitError)
-NON_CONVERTIBLE_CURRENCIES: Final[frozenset[str]] = frozenset({"USD", "EUR", "JPY", "GBP"})
+#: 在 UNITS 定义完成后自动派生（除 SI_BASE_SYMBOL[CATEGORY_CURRENCY] 外全部币种）。
+NON_CONVERTIBLE_CURRENCIES: Final[frozenset[str]]
 
 #: 各类别对应的 SI 基准单位符号(Quantity.si_unit 展示用)
 SI_BASE_SYMBOL: Final[dict[str, str]] = {
@@ -245,6 +246,13 @@ UNITS: dict[str, UnitSpec] = {
     "d": _spec("d", "ies.unit.d", CATEGORY_DURATION, "天", "d", 86400.0, precision=0),
     "月": _spec("月", "ies.unit.month", CATEGORY_DURATION, "月", "月", 2_592_000.0, precision=0),
 }
+
+# 汇率为非固定换算、禁止自动折算的币种(01 §9.4; 由 UNITS 自动派生，排除基准币种)
+NON_CONVERTIBLE_CURRENCIES = frozenset(
+    sym
+    for sym, spec in UNITS.items()
+    if spec.category == CATEGORY_CURRENCY and sym != SI_BASE_SYMBOL[CATEGORY_CURRENCY]
+)
 
 # 别名 → 标准单位 id(直接复用单源公开词表,04 §8.2;大小写不敏感,先注册者优先)
 ALIAS_MAP: dict[str, str] = dict(public_format.PUBLIC_UNIT_ALIAS_MAP)
@@ -433,8 +441,8 @@ def _check_convertible(canonical: str) -> None:
     for token in canonical.replace("·", "/").split("/"):
         if token in NON_CONVERTIBLE_CURRENCIES:
             raise UnitError(
-                f"{canonical} 含非固定汇率币种 {token}, 禁止自动折算(汇率走经济参数配置)",
-                params={"unit": canonical, "expected": "经汇率配置折算"},
+                f"{canonical} 含非固定汇率币种 {token}, 禁止跨币种自动折算",
+                params={"unit": canonical, "expected": "使用项目结算币种"},
             )
 
 

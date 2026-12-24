@@ -44,7 +44,6 @@ export function projectFromDto(p: ProjectDto, myRole: unknown): Project {
     owner_id: p.owner_id,
     currency: p.currency,
     region: p.region ?? null,
-    exchange_rates: p.exchange_rates ?? {},
     project_baseline: p.project_baseline,
     schema_version: p.schema_version,
     current_draft_id: p.current_draft_id,

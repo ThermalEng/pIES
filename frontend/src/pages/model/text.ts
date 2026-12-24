@@ -43,21 +43,9 @@ const TEXTS: Record<string, Entry> = {
     zh: '部分内置示例数据与项目分辨率不匹配，未自动绑定（请上传或手工绑定目标列）：',
     en: 'Some bundled seed datasets did not match the project resolution and remain unbound:',
   },
-  'clone.unbound_title_currency': {
-    zh: '部分原型示例价格与项目结算币种不同且未执行汇率换算，未自动绑定（请选择本地价格序列或重新拖入并勾选换算）：',
-    en: 'Some bundled seed price series use a foreign currency and were not converted; they remain unbound:',
-  },
-  'clone.unbound_title_mixed': {
-    zh: '部分原型示例数据未自动绑定：',
-    en: 'Some bundled seed datasets were not automatically bound:',
-  },
   'clone.unbound_item': {
     zh: '{slot}（示例 {csvRes} ≠ 项目 {projRes}）',
     en: '{slot} (seed {csvRes} != project {projRes})',
-  },
-  'clone.unbound_item_currency': {
-    zh: '{slot}（示例币种 {quoteCur} ≠ 项目币种 {projCur}，请选择本地价格或勾选汇率换算）',
-    en: '{slot} (seed {quoteCur} != project {projCur}; choose a local price series or enable FX conversion)',
   },
 
   // 工具栏

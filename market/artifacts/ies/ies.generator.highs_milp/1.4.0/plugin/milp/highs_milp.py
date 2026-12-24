@@ -1,4 +1,4 @@
-"""Official GeneratorProvider: ``ies.generator.highs_milp@1.3.1`` (1.9.0 zero-SDK).
+"""Official GeneratorProvider: ``ies.generator.highs_milp@1.4.0`` (zero-SDK).
 
 Consumes normalized flat `/work/in/request.json` + flat numeric `series/*.csv`
 prepared by `backend/iesplan/computation/stage_inputs.py` and emits a complete
@@ -546,7 +546,7 @@ def generate_highs_bundle_from_normalized(
     bundle_contract: str = SOLVER_BUNDLE_MPS_CONTRACT,
     stop: StopProbe | None = None,
 ) -> SolverBundle:
-    """Compile normalized flat stage input into a 1.3.1 ``SolverBundle``."""
+    """Compile normalized flat stage input into a 1.4.0 ``SolverBundle``."""
     doc, _ = load_artifact_doc_and_receipt(stage_input["artifact"])
     _check_tariffs(doc)
     _check_stop(stop)

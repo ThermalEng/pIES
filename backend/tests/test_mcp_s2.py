@@ -1466,6 +1466,7 @@ def test_mcp_s2_cross_user_permission_intersection(client: TestClient, db: Sessi
 
     # Bob 即使拥有 allow_task_submission=True，也不能访问或写入 Alice 的项目
     for tool_name, args in (
+        ("apply_finance_template", {"project_id": pid, "template_id": "us-commercial-macrs"}),
         ("update_project_draft", {"project_id": pid, "commands": []}),
         ("create_dataset", {"project_id": pid, "name": "Intrusion"}),
         (
@@ -1877,13 +1878,12 @@ def test_mcp_clone_example_and_topology_hints(client, mcp_project):
     )
     grid = spec["minimal_example"]
     assert grid["payload"] == {"prototype_id": "ies.device.grid_connection", "name": "grid_1"}
-    # 项目未指定地区，不能直接套用电网原型的示例电价。
-    res, body = _mcp_call(
-        client, token, "update_project_draft", {"project_id": pid, "commands": [grid]}
+    # 已退役的 confirm_quote 参数须被闭合 payload schema 拒绝；minimal_example 本身无弹窗直接生效。
+    bad_grid = {**grid, "payload": {**grid["payload"], "confirm_quote": True}}
+    res_bad, body_bad = _mcp_call(
+        client, token, "update_project_draft", {"project_id": pid, "commands": [bad_grid]}
     )
-    assert res["isError"] and body["error"]["code"] == "PROJ-CMD-005", body
-    assert body["error"]["location"]["field"] == "commands[0].payload.confirm_quote"
-    grid = {**grid, "payload": {**grid["payload"], "confirm_quote": True}}
+    assert res_bad["isError"] and body_bad["error"]["code"] == "PROJ-CMD-005", body_bad
 
     # 普通光伏和带辅助供电输入的自定义设备都有出线，只有后者缺少汇入连接。
     load = make_draft_device("load", "ies.device.electric_load")

@@ -1,4 +1,4 @@
-"""Lightweight flat-JSON input readers and container I/O for `ies.generator.highs_milp@1.3.1`.
+"""Lightweight flat-JSON input readers and container I/O for `ies.generator.highs_milp@1.4.0`.
 
 Consumes the normalized `/work/in/request.json` + flat numeric `series/*.csv`
 prepared by `backend/iesplan/computation/stage_inputs.py`.

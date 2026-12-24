@@ -91,7 +91,6 @@ def _create_project(
     *,
     region: str | None = None,
     finance_template_id: str | None = None,
-    exchange_rates: Mapping[str, str] | None = None,
     baseline_resolution: str,
     baseline_start_year: int,
     baseline_operation_years: int,
@@ -122,9 +121,7 @@ def _create_project(
         )
     from iesplan.finance import (
         CURRENCIES,
-        FinanceTripletError,
         get_region_info,
-        validate_exchange_rates,
     )
 
     if currency not in CURRENCIES:
@@ -140,15 +137,6 @@ def _create_project(
             location={"field": "currency"},
         )
     normalized_region = region.strip() if isinstance(region, str) and region.strip() else None
-    try:
-        validated_rates = validate_exchange_rates(exchange_rates, currency)
-    except FinanceTripletError as exc:
-        raise InvalidRequestError(
-            str(exc),
-            code="PROJ-CMD-001",
-            params={"detail": str(exc)},
-            location={"field": "exchange_rates"},
-        ) from exc
     if (
         not isinstance(baseline_start_year, int)
         or isinstance(baseline_start_year, bool)
@@ -192,7 +180,6 @@ def _create_project(
         description=description,
         currency=currency,
         region=normalized_region,
-        exchange_rates=validated_rates,
         baseline_resolution=baseline.resolution,
         baseline_start_year=baseline.start_year,
         baseline_operation_years=baseline.operation_years,
@@ -252,7 +239,6 @@ def create_project(
     *,
     region: str | None = None,
     finance_template_id: str | None = None,
-    exchange_rates: Mapping[str, str] | None = None,
     baseline_resolution: str,
     baseline_start_year: int,
     baseline_operation_years: int,
@@ -269,7 +255,6 @@ def create_project(
             currency,
             region=region,
             finance_template_id=finance_template_id,
-            exchange_rates=exchange_rates,
             baseline_resolution=baseline_resolution,
             baseline_start_year=baseline_start_year,
             baseline_operation_years=baseline_operation_years,
@@ -279,43 +264,6 @@ def create_project(
         )
         db.commit()
         return project
-    except Exception:
-        db.rollback()
-        raise
-
-
-def update_project_exchange_rates(
-    db: Session,
-    user: UserRecord,
-    project_id: int,
-    exchange_rates: Mapping[str, str],
-) -> ProjectRecord:
-    """更新项目级手动报价换算汇率（不影响已有设备节点）。"""
-    from iesplan.finance import FinanceTripletError, validate_exchange_rates
-
-    try:
-        ensure_access(db, user, project_id, "edit")
-        project = require_project(db, project_id)
-        try:
-            validated = validate_exchange_rates(exchange_rates, project.currency)
-        except FinanceTripletError as exc:
-            raise InvalidRequestError(
-                str(exc),
-                code="PROJ-CMD-001",
-                params={"detail": str(exc)},
-                location={"field": "exchange_rates"},
-            ) from exc
-        updated = project_domain.update_project_exchange_rates(db, project_id, validated)
-        _audit(
-            db,
-            "project",
-            project_id,
-            "project.exchange_rates_updated",
-            user.id,
-            after={"exchange_rates": validated},
-        )
-        db.commit()
-        return updated
     except Exception:
         db.rollback()
         raise
@@ -663,29 +611,11 @@ def _import_seed_csv(
     rel_path: str,
     object_id: str,
     resolution: str | None = None,
-    fx_source_currency: str | None = None,
-    fx_rate: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     from iesplan.application import datasets as datasets_app
-    from iesplan.finance import convert_price_series_csv
 
     csv_bytes = get_object(db, object_id)
-    if fx_source_currency and fx_rate:
-        csv_bytes = convert_price_series_csv(
-            csv_bytes,
-            source_currency=fx_source_currency,
-            target_currency=project.currency,
-            rate_str=fx_rate,
-        )
-        note = (
-            f"prototype:{stable_id}@r{rev_str}:{rel_path} | "
-            f"FX {fx_source_currency}->{project.currency} "
-            f"@ 1 {project.currency} = {fx_rate} {fx_source_currency}"
-        )
-        dedup = False
-    else:
-        note = f"seed:{stable_id}@r{rev_str}:{rel_path}"
-        dedup = True
+    note = f"seed:{stable_id}@r{rev_str}:{rel_path}"
     ver = datasets_app.import_seed_dataset_in_transaction(
         db,
         project_id=project.id,
@@ -694,7 +624,6 @@ def _import_seed_csv(
         resolution=resolution or project.baseline_resolution,
         csv_bytes=csv_bytes,
         conversion_note=note,
-        deduplicate_by_note=dedup,
     )
     return ver.id, dict(ver.quality_report or {})
 
@@ -708,10 +637,8 @@ def _import_bundled_seed_entry(
     rel_path: str,
     entry: Mapping[str, Any] | None,
     cache: dict[str, tuple[int, dict[str, Any]]] | None = None,
-    fx_source_currency: str | None = None,
-    fx_rate: str | None = None,
 ) -> tuple[int, dict[str, Any]] | None:
-    """按设备包附件自身分辨率导入示例 CSV（显式汇率换算时新建价格版本，不复用旧汇率）。"""
+    """按设备包附件自身分辨率导入示例 CSV（按 conversion_note 复用已有版本）。"""
     if cache is not None and rel_path in cache:
         return cache[rel_path]
     if entry is None or not entry.get("object_id"):
@@ -728,8 +655,6 @@ def _import_bundled_seed_entry(
         rel_path=rel_path,
         object_id=str(entry["object_id"]),
         resolution=csv_res.strip(),
-        fx_source_currency=fx_source_currency,
-        fx_rate=fx_rate,
     )
     if cache is not None:
         cache[rel_path] = result
@@ -804,32 +729,57 @@ def _apply_clone_prototype_command(
     node["name"] = name
 
     from iesplan.finance import (
-        FinanceTripletError,
         collect_economics_currencies,
-        detect_economics_currency,
-        evaluate_quote_localization,
-        localize_device_economics,
+        collect_economics_price_paths,
+        evaluate_region_preset_match,
+        route_missing_tax_categories,
         strip_quote_metadata,
-        validate_exchange_rates,
     )
 
-    fx_rate_raw = payload.get("fx_rate")
-    fx_rate = fx_rate_raw.strip() if isinstance(fx_rate_raw, str) and fx_rate_raw.strip() else None
-    confirm_quote = bool(payload.get("confirm_quote", False))
-    convert_price_series = bool(payload.get("convert_price_series", False))
-    save_fx_rate = bool(payload.get("save_exchange_rate", False))
     economics_override = payload.get("economics")
     meta = record.metadata_json or {}
-    raw_econ = node.get("economics")
-    summary_currency = None
-    if isinstance(meta.get("device_summary"), Mapping):
-        econ_sum = meta["device_summary"].get("economics_summary")
-        if isinstance(econ_sum, Mapping) and isinstance(econ_sum.get("currency"), str):
-            summary_currency = econ_sum["currency"]
-    quote_currency = (
-        (detect_economics_currency(raw_econ) if isinstance(raw_econ, Mapping) else None)
-        or summary_currency
-    )
+    raw_econ = getattr(doc, "economics", None)
+    raw_regional = getattr(doc, "regional_economics", None)
+
+    by_path = {
+        str(entry["path"]): entry
+        for entry in (meta.get("bundled_data") or ())
+        if isinstance(entry, Mapping) and isinstance(entry.get("path"), str)
+    }
+
+    # 按各地区预设各自引用的 price CSV 路径独立提取币种，禁止盲扫 bundled_data
+    from iesplan.core.econ_units import extract_currency
+
+    def _entry_currency(ent: Mapping[str, Any] | None) -> str | None:
+        if not isinstance(ent, Mapping):
+            return None
+        cur = ent.get("currency")
+        if isinstance(cur, str) and cur.strip():
+            return cur.strip()
+        unit = ent.get("unit")
+        if isinstance(unit, str) and unit.strip():
+            return extract_currency(unit)
+        return None
+
+    preset_currencies_by_region: dict[str, set[str]] = {}
+    if isinstance(raw_regional, Mapping):
+        for r_code, r_preset in raw_regional.items():
+            if not isinstance(r_preset, Mapping):
+                continue
+            curs = set(collect_economics_currencies(r_preset))
+            for rel_p in collect_economics_price_paths(r_preset):
+                cur = _entry_currency(by_path.get(rel_p))
+                if cur:
+                    curs.add(cur)
+            preset_currencies_by_region[str(r_code)] = curs
+
+    single_fallback_currency: str | None = None
+    if isinstance(raw_econ, Mapping) and raw_econ:
+        for rel_p in collect_economics_price_paths(raw_econ):
+            cur = _entry_currency(by_path.get(rel_p))
+            if cur:
+                single_fallback_currency = cur
+                break
 
     project_price_basis: str | None = None
     eff_row = configuration_domain.get_current_effective(db, project.id)
@@ -840,31 +790,17 @@ def _apply_clone_prototype_command(
         if isinstance(raw_pb, str) and raw_pb.strip():
             project_price_basis = raw_pb.strip()
 
-    decision = evaluate_quote_localization(
+    match_result = evaluate_region_preset_match(
         raw_econ if isinstance(raw_econ, Mapping) else None,
+        raw_regional if isinstance(raw_regional, Mapping) else None,
         project_currency=project.currency,
         project_region=project.region,
         project_price_basis=project_price_basis,
-        project_exchange_rates=project.exchange_rates,
-        fallback_quote_currency=summary_currency,
+        preset_currencies_by_region=preset_currencies_by_region,
+        fallback_quote_currency=single_fallback_currency,
     )
 
-    if fx_rate is not None and quote_currency and quote_currency != project.currency:
-        try:
-            validated_single = validate_exchange_rates({quote_currency: fx_rate}, project.currency)
-            fx_rate = validated_single[quote_currency]
-        except FinanceTripletError as exc:
-            raise InvalidRequestError(
-                str(exc),
-                code="PROJ-CMD-005",
-                params={"detail": str(exc)},
-                location={"field": "payload.fx_rate"},
-            ) from exc
-        if save_fx_rate:
-            next_rates = dict(project.exchange_rates or {})
-            next_rates[quote_currency] = fx_rate
-            project = project_domain.update_project_exchange_rates(db, project.id, next_rates)
-
+    quote_matched = False
     if isinstance(economics_override, Mapping):
         override_currencies = collect_economics_currencies(economics_override)
         foreign = sorted(c for c in override_currencies if c != project.currency)
@@ -883,99 +819,15 @@ def _apply_clone_prototype_command(
                 location={"field": "payload.economics"},
             )
         node["economics"] = strip_quote_metadata(economics_override) or {}
-    elif isinstance(raw_econ, Mapping) and raw_econ:
-        action = decision["action"]
-        effective_fx_rate = fx_rate
-        if action == "auto_fx" and effective_fx_rate is None:
-            effective_fx_rate = decision.get("saved_exchange_rate")
-        elif action in ("confirm_local_tariff", "confirm_basis"):
-            if not confirm_quote:
-                raise InvalidRequestError(
-                    "跨地区能源价格或含税口径差异/未知需 confirm_quote=true 或提供本地 economics",
-                    code="PROJ-CMD-005",
-                    params={
-                        "detail": f"Quote confirmation required ({decision['reason']})",
-                        "action": action,
-                        "reason": decision["reason"],
-                    },
-                    location={"field": "payload.confirm_quote"},
-                )
-            if decision.get("currency_mismatch") and effective_fx_rate is None:
-                effective_fx_rate = decision.get("saved_exchange_rate")
-            if decision.get("currency_mismatch") and effective_fx_rate is None:
-                raise InvalidRequestError(
-                    f"报价币种 {quote_currency} 与项目币种 {project.currency} 不同，需提供 fx_rate",
-                    code="PROJ-CMD-005",
-                    params={
-                        "detail": (
-                            f"fx_rate required to convert {quote_currency} to {project.currency}"
-                        ),
-                        "quote_currency": quote_currency,
-                        "project_currency": project.currency,
-                    },
-                    location={"field": "payload.fx_rate"},
-                )
-        elif action == "confirm_fx":
-            if effective_fx_rate is None:
-                if confirm_quote and decision.get("saved_exchange_rate"):
-                    effective_fx_rate = decision["saved_exchange_rate"]
-                else:
-                    raise InvalidRequestError(
-                        f"报价币种 {quote_currency} 与项目币种 {project.currency} 不同，需提供 fx_rate",
-                        code="PROJ-CMD-005",
-                        params={
-                            "detail": (
-                                f"fx_rate required to convert {quote_currency} to "
-                                f"{project.currency}"
-                            ),
-                            "quote_currency": quote_currency,
-                            "project_currency": project.currency,
-                        },
-                        location={"field": "payload.fx_rate"},
-                    )
-            elif decision.get("cross_region") and not confirm_quote:
-                raise InvalidRequestError(
-                    "跨地区设备报价需核对当地造价并显式确认（confirm_quote=true）",
-                    code="PROJ-CMD-005",
-                    params={
-                        "detail": "confirm_quote=true required for cross-region quote",
-                        "action": action,
-                        "reason": decision["reason"],
-                    },
-                    location={"field": "payload.confirm_quote"},
-                )
+    elif match_result["action"] == "matched" and isinstance(
+        match_result.get("matched_economics"), Mapping
+    ):
+        node["economics"] = strip_quote_metadata(match_result["matched_economics"]) or {}
+        quote_matched = True
+    else:
+        # Case A（无经济预设）或 Case C（不匹配/未知）：落盘为空，不阻塞拖入
+        node.pop("economics", None)
 
-        if effective_fx_rate is not None and quote_currency and quote_currency != project.currency:
-            try:
-                node["economics"] = localize_device_economics(
-                    raw_econ,
-                    source_currency=quote_currency,
-                    target_currency=project.currency,
-                    rate_str=effective_fx_rate,
-                )
-            except FinanceTripletError as exc:
-                raise InvalidRequestError(
-                    str(exc),
-                    code="PROJ-CMD-005",
-                    params={"detail": str(exc)},
-                    location={"field": "payload.fx_rate"},
-                ) from exc
-            fx_rate = effective_fx_rate
-        else:
-            node["economics"] = strip_quote_metadata(raw_econ) or {}
-
-    fx_csv_src = (
-        quote_currency
-        if convert_price_series and fx_rate and quote_currency and quote_currency != project.currency
-        else None
-    )
-    fx_csv_rate = fx_rate if fx_csv_src is not None else None
-
-    by_path = {
-        str(entry["path"]): entry
-        for entry in (meta.get("bundled_data") or ())
-        if isinstance(entry, Mapping) and isinstance(entry.get("path"), str)
-    }
     unbound_notices: list[dict[str, Any]] = []
 
     predef = node.get("predefined_interfaces") or {}
@@ -1018,7 +870,9 @@ def _apply_clone_prototype_command(
             )
 
     economics = node.get("economics")
-    if isinstance(economics, dict) and isinstance(economics.get("energy_tariffs"), dict):
+    if quote_matched and isinstance(economics, dict) and isinstance(
+        economics.get("energy_tariffs"), dict
+    ):
         tariffs = economics["energy_tariffs"]
         imported_prices: dict[str, tuple[int, dict[str, Any]]] = {}
         for iface_id, tariff in list(tariffs.items()):
@@ -1029,23 +883,6 @@ def _apply_clone_prototype_command(
             if pkind == "time_series" and isinstance(pricing.get("path"), str):
                 rel_path = pricing.pop("path")
                 entry = by_path.get(rel_path)
-                if (
-                    quote_currency
-                    and quote_currency != project.currency
-                    and not (fx_csv_src and fx_csv_rate)
-                ):
-                    pricing.pop("ref", None)
-                    pricing.pop("series_meta", None)
-                    unbound_notices.append(
-                        {
-                            "slot": f"economics.energy_tariffs.{iface_id}",
-                            "path": rel_path,
-                            "quote_currency": quote_currency,
-                            "project_currency": project.currency,
-                            "reason": "currency_mismatch",
-                        }
-                    )
-                    continue
                 imported = _import_bundled_seed_entry(
                     db,
                     project=project,
@@ -1054,8 +891,6 @@ def _apply_clone_prototype_command(
                     rel_path=rel_path,
                     entry=entry,
                     cache=imported_prices,
-                    fx_source_currency=fx_csv_src,
-                    fx_rate=fx_csv_rate,
                 )
                 if (
                     imported is not None
@@ -1102,21 +937,7 @@ def _apply_clone_prototype_command(
                         all_match = False
                         mismatched_path = r_path
                         mismatched_res = entry.get("resolution") if entry else None
-                if (
-                    quote_currency
-                    and quote_currency != project.currency
-                    and not (fx_csv_src and fx_csv_rate)
-                ):
-                    pricing["months"] = {}
-                    unbound_notices.append(
-                        {
-                            "slot": f"economics.energy_tariffs.{iface_id}",
-                            "path": resolved_months[0][1] if resolved_months else None,
-                            "quote_currency": quote_currency,
-                            "project_currency": project.currency,
-                            "reason": "currency_mismatch",
-                        }
-                    )
+                if not resolved_months:
                     continue
                 for _m_entry, rel_path, entry in resolved_months:
                     _import_bundled_seed_entry(
@@ -1127,8 +948,6 @@ def _apply_clone_prototype_command(
                         rel_path=rel_path,
                         entry=entry,
                         cache=imported_prices,
-                        fx_source_currency=fx_csv_src,
-                        fx_rate=fx_csv_rate,
                     )
                 if all_match:
                     for m_entry, rel_path, _entry in resolved_months:
@@ -1156,14 +975,37 @@ def _apply_clone_prototype_command(
             if not economics:
                 node.pop("economics", None)
 
+    tax_category_remappings: list[dict[str, str]] = []
+    if (
+        isinstance(node.get("economics"), Mapping)
+        and node["economics"]
+        and eff_row is not None
+        and isinstance(eff_row.content, Mapping)
+    ):
+        routed_econ, tax_category_remappings = route_missing_tax_categories(
+            node["economics"],
+            eff_row.content,
+            interfaces=node.get("interfaces") if isinstance(node.get("interfaces"), Mapping) else None,
+        )
+        if routed_econ is not None:
+            node["economics"] = routed_econ
+
     devices.append(node)
     if "position" in payload:
         content["layout"].setdefault("positions", {})[name] = payload["position"]
+    quote_match_info = {
+        "action": "override" if isinstance(economics_override, Mapping) else match_result["action"],
+        "reason": "manual_override" if isinstance(economics_override, Mapping) else match_result["reason"],
+        "matched_region": match_result.get("matched_region"),
+        "supported_regions": match_result.get("supported_regions") or [],
+    }
     return {
         "device": name,
         "stored": True,
         "source_prototype": node.get("source_prototype"),
         "unbound_notices": unbound_notices,
+        "quote_match": quote_match_info,
+        **({"tax_category_remappings": tax_category_remappings} if tax_category_remappings else {}),
     }
 
 
@@ -2101,6 +1943,22 @@ def save_device_to_library_case(
         "predefined_interfaces": predef_out,
     }
     if econ_out:
+        from iesplan.finance import is_valid_region_code
+
+        if (
+            "quote_region" not in econ_out
+            and isinstance(project.region, str)
+            and is_valid_region_code(project.region.strip())
+        ):
+            econ_out["quote_region"] = project.region.strip()
+        if "price_basis" not in econ_out:
+            eff_row = configuration_domain.get_current_effective(db, project.id)
+            if eff_row is not None and isinstance(eff_row.content, Mapping):
+                pb = eff_row.content.get("price_basis")
+                if not isinstance(pb, str) and isinstance(eff_row.content.get("profile"), Mapping):
+                    pb = eff_row.content["profile"].get("price_basis")
+                if isinstance(pb, str) and pb in ("tax_inclusive", "tax_exclusive"):
+                    econ_out["price_basis"] = pb
         proto_dict["economics"] = econ_out
     if isinstance(device.get("extensions"), Mapping) and device["extensions"]:
         proto_dict["extensions"] = copy.deepcopy(dict(device["extensions"]))

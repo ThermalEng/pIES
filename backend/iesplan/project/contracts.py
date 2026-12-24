@@ -38,7 +38,6 @@ class ProjectRecord:
     baseline_scenario_mode: str
     schema_version: int
     region: str | None = None
-    exchange_rates: dict[str, str] | None = None
     finance_profile_id: int | None = None
     overrides_revision: int | None = None
     effective_finance_revision: int | None = None
@@ -87,7 +86,6 @@ class ProjectVersionRecord:
     baseline_scenario_mode: str = "single"
     currency: str | None = None
     region: str | None = None
-    exchange_rates: dict[str, str] | None = None
     schema_version: int = 1
     content_object_id: int = 0
     created_at: str | None = None

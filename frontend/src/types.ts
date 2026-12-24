@@ -127,7 +127,9 @@ export interface PublicAuthSettings {
 
 export type ProjectStatus = 'active' | 'archived' | 'deleted'
 
-export type Currency = 'CNY' | 'USD' | 'EUR' | 'JPY' | 'GBP'
+import type { SupportedCurrency } from './shared/units'
+
+export type Currency = SupportedCurrency
 
 export type ProjectRole = 'owner'
 
@@ -139,7 +141,6 @@ export interface Project {
   owner_id: EntityId
   currency: Currency
   region?: string | null
-  exchange_rates?: Record<string, string>
   project_baseline: { resolution: string; start_year: number; operation_years: number; scenario_mode: string }
   schema_version: number
   current_draft_id: EntityId | null

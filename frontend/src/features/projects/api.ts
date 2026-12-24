@@ -77,18 +77,6 @@ export async function unarchiveProject(id: number): Promise<Project> {
   return projectFromMutation(body)
 }
 
-/** 更新项目手动报价换算汇率（1 单位项目结算币种 = X 单位外币）。 */
-export async function updateProjectExchangeRates(
-  projectId: number,
-  exchangeRates: Record<string, string>,
-): Promise<Project> {
-  const body = await request<ProjectMutationResponseDto>(`/projects/${projectId}/exchange-rates`, {
-    method: 'PUT',
-    body: { exchange_rates: exchangeRates },
-  })
-  return projectFromMutation(body)
-}
-
 /** 删除项目。 */
 export async function deleteProject(id: number): Promise<void> {
   await request<void>(`/projects/${id}`, { method: 'DELETE' })

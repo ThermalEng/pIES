@@ -264,6 +264,18 @@
           "type": ["object", "null"],
           "additionalProperties": true
         },
+        "supported_regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}(?:-[A-Za-z0-9]+)?$",
+            "not": { "const": "CUSTOM" }
+          }
+        },
+        "regional_economics_summary": {
+          "type": ["object", "null"],
+          "additionalProperties": true
+        },
         "seed_datasets": {
           "type": "array",
           "items": { "$ref": "#/$defs/device_summary_seed_dataset" }

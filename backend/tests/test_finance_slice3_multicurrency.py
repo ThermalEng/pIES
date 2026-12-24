@@ -1,20 +1,22 @@
-"""Slice 3 多国财税能力、多币种扩展、地区模板、报价本地化、无池销售税与加速折旧测试。
+"""Slice 3 无汇率多国财税框架、多币种扩展、多地区设备预设、无池销售税与加速折旧测试。
 
 覆盖契约：
-1. 版本化迁移 ``v2_0_0_multicurrency_and_region``（列新增、默认值、幂等性、在途任务阻断）；
-2. 6 个内置币种无关地区模板实例化（5 币种、独立唯一 profile.id、US MACRS 5/7y + 无池销售税）；
+1. 版本化迁移 ``v2_0_0_multicurrency_and_region``（仅新增 ``region`` 列、无 ``exchange_rates``、
+   幂等性、在途任务阻断）；
+2. 3+1 个内置币种无关地区财税模板（5 币种、独立唯一 profile.id、US MACRS 5/7y + 无池销售税，
+   移除旧 3 国模板）；
 3. 自定义 FinanceProfile 绑定币种门禁（跨地区允许、跨币种拒绝）与模板绑定 API；
-4. 无池不可抵扣销售税端到端（FinanceProfile -> merge_effective -> assembly 采购/建设放行、外售/inflow 拒绝）；
-5. ``DepreciationSpec`` ``schedule`` 校验（合法/非法和、长度 0/101、可选/冲突 ``life_years``）
-   与 Overrides 方法切换合并；
-6. ``quote_localization`` 5 步优先级、汇率校验、价格 CSV 换算、``strip_quote_metadata``；
-7. Copy-on-Drop ``clone_prototype``（剥离元数据、换算 CSV 新建版本防旧汇率复用、
-   不换算时拒绑外币 CSV、``monthly_daily``）及 ``region`` / ``exchange_rates`` 在项目克隆、
-   版本快照/恢复、离线包导出/导入中的保留与边界校验；
-8. ``_check_tax_capabilities`` 统一门禁（generator / algorithm / 第三方及官方财务评价器、
-   不阻断非财务评价器）；
-9. 官方共享内核 ``schedule_period_amount`` 与 ``ies.evaluator.finance@1.3.0`` /
-   ``ies.generator.highs_milp@1.4.0`` 清单与版本核对。
+4. 无池不可抵扣销售税端到端（FinanceProfile -> merge_effective -> assembly 采购/建设放行、
+   外售/inflow 拒绝）；
+5. ``DepreciationSpec`` ``schedule`` 校验与 Overrides 方法切换合并；
+6. 设备原型 ``regional_economics`` 校验、多地区 ``.device.zip`` CSV 币种隔离与
+   ``build_device_summary`` / ``canonical_receipt``；
+7. 无汇率 ``evaluate_region_preset_match``（Case A / B / C）与 ``strip_quote_metadata``
+   （含递归冻结 ``MappingProxyType``）；
+8. Copy-on-Drop ``clone_prototype``（Case A/B/C、CSV 币种隔离、Option 1 默认税目路由、手工同币种覆盖）、
+   另存为设备库回填 ``quote_region`` / ``price_basis``、以及 ``region`` 在项目克隆、版本恢复与离线包中的保留；
+9. ``_check_tax_capabilities`` 统一门禁、官方共享内核 ``schedule_period_amount``、
+   官方插件 1.4.0/1.3.0 与 MCP 3+1 模板闭环。
 """
 
 from __future__ import annotations
@@ -23,6 +25,9 @@ import copy
 import io
 import json
 import os
+import shutil
+import subprocess
+import sys
 import zipfile
 from collections.abc import Iterator
 from decimal import Decimal
@@ -34,7 +39,7 @@ os.environ.setdefault("PIES_QUEUE", "memory")
 
 import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
-from device_testkit import make_draft_device  # noqa: E402
+from device_testkit import make_draft_device, seed_official_devices  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from market.official_shared.ies_official_compute import schedule_period_amount  # noqa: E402
 from sqlalchemy import create_engine, inspect, text  # noqa: E402
@@ -55,30 +60,45 @@ from iesplan.application.projects import (  # noqa: E402
     clone_project,
     create_version,
     restore_version,
+    save_device_to_library_case,
 )
 from iesplan.application.tasks.submissions import _check_tax_capabilities  # noqa: E402
 from iesplan.assembly import validate_project_export  # noqa: E402
+from iesplan.computation import (  # noqa: E402
+    CalculationConfig,
+    ExecutionReceipt,
+    materialize_non_predictive_series,
+)
+from iesplan.computation.result_adapters import restore_from_bundle_dir  # noqa: E402
+from iesplan.computation.stage_inputs import build_normalized_stage_input  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.core.contracts import PlanningConfig  # noqa: E402
-from iesplan.core.pricecsv import parse_price_series_file  # noqa: E402
 from iesplan.core.yamlmini import dump as yaml_dump  # noqa: E402
 from iesplan.core.yamlmini import load as yaml_load  # noqa: E402
 from iesplan.db import Base  # noqa: E402
-from iesplan.devices import pack_device_zip, parse_device_model_v2  # noqa: E402
+from iesplan.devices import (  # noqa: E402
+    build_device_summary,
+    canonical_receipt,
+    document_from_assembly_node,
+    pack_device_zip,
+    parse_device_model_v2,
+)
 from iesplan.finance import (  # noqa: E402
     BUILTIN_REGION_TEMPLATES,
     CURRENCIES,
+    REGIONS,
     DepreciationSpec,
+    EvaluationInput,
     FinanceOverrides,
     FinanceProfile,
     FinanceTripletError,
-    convert_price_series_csv,
-    evaluate_quote_localization,
+    collect_economics_price_paths,
+    evaluate_region_preset_match,
     instantiate_region_template,
-    localize_device_economics,
+    is_valid_region_code,
     merge_effective,
+    route_missing_tax_categories,
     strip_quote_metadata,
-    validate_exchange_rates,
 )
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
@@ -89,6 +109,7 @@ from iesplan.migrations.v2_0_0_multicurrency_and_region import (  # noqa: E402
 from iesplan.migrations.v2_0_0_multicurrency_and_region import (  # noqa: E402
     upgrade_multicurrency_and_region,
 )
+from iesplan.modeling import build_math_contribution  # noqa: E402
 from iesplan.package import ImportValidationError  # noqa: E402
 from iesplan.storage import get_object  # noqa: E402
 from iesplan.tasks.contracts import InvalidRequestError as TaskInvalidRequestError  # noqa: E402
@@ -188,21 +209,17 @@ def test_v200_migration_adds_columns_defaults_and_idempotent() -> None:
         )
 
         changed_first = upgrade_multicurrency_and_region(conn)
-        assert changed_first == 4
+        assert changed_first == 2
 
         proj_cols = {c["name"] for c in inspect(conn).get_columns("projects")}
         ver_cols = {c["name"] for c in inspect(conn).get_columns("project_versions")}
-        assert {"region", "exchange_rates"} <= proj_cols
-        assert {"region", "exchange_rates"} <= ver_cols
+        assert "region" in proj_cols and "exchange_rates" not in proj_cols
+        assert "region" in ver_cols and "exchange_rates" not in ver_cols
 
-        row = conn.execute(text("SELECT region, exchange_rates FROM projects WHERE id = 1")).one()
+        row = conn.execute(text("SELECT region FROM projects WHERE id = 1")).one()
         assert row[0] is None
-        assert json.loads(row[1]) == {}
-        vrow = conn.execute(
-            text("SELECT region, exchange_rates FROM project_versions WHERE id = 10")
-        ).one()
+        vrow = conn.execute(text("SELECT region FROM project_versions WHERE id = 10")).one()
         assert vrow[0] is None
-        assert json.loads(vrow[1]) == {}
 
         # Idempotent second execution
         assert upgrade_multicurrency_and_region(conn) == 0
@@ -257,6 +274,19 @@ def test_all_builtin_region_templates_instantiate_for_all_currencies(tpl, curren
     assert eff.price_basis == tpl.price_basis
 
 
+def test_builtin_3_plus_1_region_templates_and_retired_templates_removed() -> None:
+    assert {r.code for r in REGIONS} == {"CN-Mainland", "EU", "US", "CUSTOM"}
+    assert {t.template_id for t in BUILTIN_REGION_TEMPLATES} == {
+        "cn-general-industrial",
+        "eu-commercial-vat",
+        "us-commercial-macrs",
+        "intl-pre-tax-benchmark",
+    }
+    for retired in ("jp-general-industrial", "de-commercial", "gb-commercial"):
+        with pytest.raises(FinanceTripletError):
+            instantiate_region_template(retired, currency="EUR", base_year=2026)
+
+
 def test_us_commercial_macrs_template_details() -> None:
     prof = instantiate_region_template("us-commercial-macrs", currency="USD", base_year=2026)
     assert prof.price_basis == "tax_exclusive"
@@ -286,13 +316,13 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     user = make_user(db, "slice3_fin_user")
     hdrs = login_headers(client, user)
 
-    # Create EUR project in DE with custom template (or no auto template initially)
+    # Create EUR project in EU
     resp = client.post(
         "/api/projects",
         json={
-            "name": "DE EUR Plant",
+            "name": "EU EUR Plant",
             "currency": "EUR",
-            "region": "DE",
+            "region": "EU",
             "baseline_resolution": "1h",
             "baseline_start_year": 2026,
             "baseline_operation_years": 2,
@@ -303,21 +333,22 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     assert resp.status_code == 201, resp.text
     proj = resp.json()["project"]
     assert proj["currency"] == "EUR"
-    assert proj["region"] == "DE"
+    assert proj["region"] == "EU"
+    assert "exchange_rates" not in proj
     pid = proj["id"]
 
-    # Register two custom profiles: one USD (wrong currency), one EUR in JP (cross-region, same currency)
+    # Register two custom profiles: one USD (wrong currency), one EUR in US (cross-region, same currency)
     usd_prof = instantiate_region_template(
         "intl-pre-tax-benchmark", currency="USD", base_year=2026, profile_id="custom.usd.profile"
     ).to_dict()
-    eur_jp_prof = instantiate_region_template(
-        "jp-general-industrial", currency="EUR", base_year=2026, profile_id="custom.jp.eur.profile"
+    eur_us_prof = instantiate_region_template(
+        "us-commercial-macrs", currency="EUR", base_year=2026, profile_id="custom.us.eur.profile"
     ).to_dict()
     assert client.post(
         "/api/finance-profiles", json={"finance_profile": usd_prof}, headers=hdrs
     ).status_code in (200, 201)
     assert client.post(
-        "/api/finance-profiles", json={"finance_profile": eur_jp_prof}, headers=hdrs
+        "/api/finance-profiles", json={"finance_profile": eur_us_prof}, headers=hdrs
     ).status_code in (200, 201)
 
     # Cross-currency binding must be rejected
@@ -328,27 +359,27 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     )
     assert bad.status_code == 400
 
-    # Cross-region same-currency binding must succeed; project.region remains DE while profile.region is JP
+    # Cross-region same-currency binding must succeed; project.region remains EU while profile.region is US
     ok = client.put(
         f"/api/projects/{pid}/finance-profile",
-        json={"profile_ref": {"id": "custom.jp.eur.profile"}},
+        json={"profile_ref": {"id": "custom.us.eur.profile"}},
         headers=hdrs,
     )
     assert ok.status_code == 200, ok.text
     proj_after = client.get(f"/api/projects/{pid}", headers=hdrs).json()["project"]
-    assert proj_after["region"] == "DE"
+    assert proj_after["region"] == "EU"
 
     # Applying built-in template via endpoint creates unique EUR profile
     tpl_resp = client.post(
         f"/api/projects/{pid}/finance-profile/from-template",
-        json={"template_id": "gb-commercial"},
+        json={"template_id": "cn-general-industrial"},
         headers=hdrs,
     )
     assert tpl_resp.status_code == 200, tpl_resp.text
     bound = tpl_resp.json()["finance_profile"]
     assert bound["profile"]["currency"] == "EUR"
-    assert bound["profile"]["region"] == "GB"
-    assert bound["profile"]["id"] != "gb-commercial"
+    assert bound["profile"]["region"] == "CN-Mainland"
+    assert bound["profile"]["id"] != "cn-general-industrial"
 
     # The package boundary must enforce the same settlement currency as direct binding.
     exported = package_ops.export_package(db, user, pid)
@@ -629,157 +660,36 @@ def test_schedule_depreciation_spec_validation_and_overrides_switch() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 6. Quote Localization Pure Logic & CSV Conversion
+# 6. Regional Economics Validation, CSV Currency Isolation & Match Pure Logic
 # ---------------------------------------------------------------------------
 
 
-def test_quote_localization_five_step_priority_and_csv_conversion() -> None:
-    # Step 1: no economics -> direct
-    assert evaluate_quote_localization(
-        None, project_currency="USD", project_region="US", project_price_basis="tax_exclusive",
-        project_exchange_rates={},
-    )["action"] == "direct"
-
-    # Step 2: cross-region energy tariff (even same currency & same basis!) -> confirm_local_tariff
-    de_grid_econ = {
-        "quote_region": "DE",
-        "price_basis": "tax_exclusive",
-        "energy_tariffs": {
-            "electricity_import": {
-                "direction": "purchase",
-                "tax_category": "energy_vat",
-                "pricing": {"kind": "constant", "value": {"value": "0.25", "unit": "EUR/kWh"}},
-            }
+def test_regional_economics_parser_csv_isolation_and_summary_contracts() -> None:
+    base_doc = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.multi_region_grid",
+            "names": {"zh-CN": "多地区电网", "en-US": "Multi-Region Grid"},
+            "category": "boundary",
+            "tier": "specialized",
+            "tags": ["grid"],
         },
-    }
-    assert evaluate_quote_localization(
-        de_grid_econ, project_currency="EUR", project_region="FR",
-        project_price_basis="tax_exclusive", project_exchange_rates={},
-    )["action"] == "confirm_local_tariff"
-
-    # Step 3: price basis mismatch or unknown -> confirm_basis
-    cn_pv_econ = {
-        "quote_region": "CN-Mainland",
-        "price_basis": "tax_inclusive",
-        "construction": [{"id": "eq", "fixed": {"value": "7200", "unit": "CNY"}}],
-    }
-    assert evaluate_quote_localization(
-        cn_pv_econ, project_currency="CNY", project_region="CN-Mainland",
-        project_price_basis="tax_exclusive", project_exchange_rates={},
-    )["action"] == "confirm_basis"
-
-    unknown_basis_econ = {"construction": [{"id": "eq", "fixed": {"value": "7200", "unit": "CNY"}}]}
-    assert evaluate_quote_localization(
-        unknown_basis_econ, project_currency="CNY", project_region="CN-Mainland",
-        project_price_basis="tax_inclusive", project_exchange_rates={},
-    )["action"] == "confirm_basis"
-
-    # Step 4: currency mismatch -> same-region + saved rate => auto_fx; else confirm_fx
-    assert evaluate_quote_localization(
-        cn_pv_econ, project_currency="USD", project_region="CN-Mainland",
-        project_price_basis="tax_inclusive", project_exchange_rates={"CNY": "7.20"},
-    )["action"] == "auto_fx"
-
-    assert evaluate_quote_localization(
-        cn_pv_econ, project_currency="USD", project_region="US",
-        project_price_basis="tax_inclusive", project_exchange_rates={"CNY": "7.20"},
-    )["action"] == "confirm_fx"
-
-    assert evaluate_quote_localization(
-        cn_pv_econ, project_currency="USD", project_region="CN-Mainland",
-        project_price_basis="tax_inclusive", project_exchange_rates={},
-    )["action"] == "confirm_fx"
-
-    # Step 5: matched -> direct
-    assert evaluate_quote_localization(
-        cn_pv_econ, project_currency="CNY", project_region="CN-Mainland",
-        project_price_basis="tax_inclusive", project_exchange_rates={},
-    )["action"] == "direct"
-
-    # Strip quote metadata
-    stripped = strip_quote_metadata(cn_pv_econ)
-    assert stripped is not None and "quote_region" not in stripped and "price_basis" not in stripped
-
-    # Validate exchange rates
-    assert validate_exchange_rates({"CNY": "7.20", "JPY": "150"}, "USD") == {"CNY": "7.20", "JPY": "150"}
-    with pytest.raises(FinanceTripletError):
-        validate_exchange_rates({"USD": "1"}, "USD")
-    with pytest.raises(FinanceTripletError):
-        validate_exchange_rates({"CNY": "-7.2"}, "USD")
-
-    # Localize economics
-    loc = localize_device_economics(cn_pv_econ, source_currency="CNY", target_currency="USD", rate_str="7.2")
-    assert loc["construction"][0]["fixed"] == {"value": "1000", "unit": "USD"}
-    assert "quote_region" not in loc and "price_basis" not in loc
-
-    # Convert price CSV
-    raw_csv = _price_csv("CNY/kWh", ["0.72", "1.44"] * 12)
-    conv_bytes = convert_price_series_csv(
-        raw_csv, source_currency="CNY", target_currency="USD", rate_str="7.2"
-    )
-    parsed, diags = parse_price_series_file(conv_bytes)
-    assert parsed is not None and not diags
-    assert parsed.meta.unit == "USD/kWh"
-    assert parsed.values[0] == Decimal("0.1")
-    assert parsed.values[1] == Decimal("0.2")
-
-
-def test_localize_money_unit_alias_accepted_by_prototype_parser() -> None:
-    economics = {
-        "construction": [{
-            "id": "equipment",
-            "tax_category": "equip_capex",
-            "linear": [{"property": "capacity_kwh", "unit_cost": {"value": "720", "unit": "元/kWh"}}],
-        }],
-    }
-    localized = localize_device_economics(
-        economics, source_currency="CNY", target_currency="USD", rate_str="7.20"
-    )
-    assert localized["construction"][0]["linear"][0]["unit_cost"] == {
-        "value": "100",
-        "unit": "USD/kWh",
-    }
-
-
-# ---------------------------------------------------------------------------
-# 7. Copy-on-Drop FX CSV Versioning + Clone / Version Restore / Package Transfer
-# ---------------------------------------------------------------------------
-
-
-def test_clone_prototype_fx_csv_creates_new_version_and_skips_unconverted_foreign_csv(
-    client: TestClient, db: Session
-) -> None:
-    admin = make_user(db, "slice3_drop_admin", role="admin")
-    user = make_user(db, "slice3_drop_user")
-    hdrs = login_headers(client, user)
-
-    # Import a grid prototype bundle with bundled CNY time_series + monthly_daily CSV
-    yaml_text = yaml_dump(
-        {
-            "schema": "ies.device-model",
-            "schema_version": "1.0.0",
-            "device": {
-                "id": "acme.device.fx_grid",
-                "names": {"zh-CN": "汇率测试电网", "en-US": "FX Test Grid"},
-                "category": "boundary",
-                "tier": "specialized",
-                "tags": ["grid"],
+        "asset_origin": "existing",
+        "properties": {
+            "max_p": {"value": 1000, "unit": "kW", "valid_range": {"minimum": 0, "maximum": 10000}},
+        },
+        "interfaces": {
+            "elec_in": {
+                "type": "out",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_p"}},
             },
-            "asset_origin": "existing",
-            "properties": {
-                "max_p": {"value": 1000, "unit": "kW", "valid_range": {"minimum": 0, "maximum": 10000}},
-            },
-            "interfaces": {
-                "elec_in": {
-                    "type": "out",
-                    "carrier": "electricity",
-                    "unit": "kW",
-                    "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_p"}},
-                },
-            },
-            "equations": {"variables": {}, "relations": []},
-            "economics": {
-                "quote_region": "CN-Mainland",
+        },
+        "equations": {"variables": {}, "relations": []},
+        "regional_economics": {
+            "CN-Mainland": {
                 "price_basis": "tax_inclusive",
                 "energy_tariffs": {
                     "elec_in": {
@@ -789,45 +699,346 @@ def test_clone_prototype_fx_csv_creates_new_version_and_skips_unconverted_foreig
                         "pricing": {
                             "kind": "time_series",
                             "mode": "data_repeat",
-                            "path": "data/tou.price.csv",
-                            "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
-                        },
-                        "max_capacity_charge": {
-                            "rate": {"value": "72", "unit": "CNY/kW"},
-                            "tax_category": "power_trade",
+                            "path": "data/cn_tou.price.csv",
                         },
                     }
                 },
             },
-        }
+            "US": {
+                "price_basis": "tax_exclusive",
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "energy_purchase_tax",
+                        "aggregation": "integrate_positive",
+                        "pricing": {
+                            "kind": "time_series",
+                            "mode": "data_repeat",
+                            "path": "data/us_tou.price.csv",
+                        },
+                    }
+                },
+            },
+        },
+    }
+    bundled = {
+        "data/cn_tou.price.csv": _price_csv("CNY/kWh", ["0.72"] * 24),
+        "data/us_tou.price.csv": _price_csv("USD/kWh", ["0.12"] * 24),
+        # Unreferenced candidate CSV in a third currency must NOT interfere with preset validation
+        "data/eu_candidate.price.csv": _price_csv("EUR/kWh", ["0.25"] * 24),
+    }
+
+    parsed = parse_device_model_v2(base_doc, bundled_files=bundled)
+    assert parsed.ok and parsed.document is not None, parsed.diagnostics
+    doc = parsed.document
+
+    # Summary & canonical receipt must both expose has_economics=True and regional summaries
+    summary = build_device_summary(doc, bundled_data=bundled)
+    assert summary["has_economics"] is True
+    assert summary["economics_summary"] is None
+    assert summary["supported_regions"] == ["CN-Mainland", "US"]
+    assert summary["regional_economics_summary"]["CN-Mainland"]["currency"] == "CNY"
+    assert summary["regional_economics_summary"]["CN-Mainland"]["price_basis"] == "tax_inclusive"
+    assert summary["regional_economics_summary"]["US"]["currency"] == "USD"
+    assert summary["regional_economics_summary"]["US"]["price_basis"] == "tax_exclusive"
+    assert canonical_receipt(doc)["has_economics"] is True
+
+    # strip_quote_metadata must safely handle recursively frozen MappingProxyType
+    stripped = strip_quote_metadata(doc.regional_economics["CN-Mainland"])
+    assert isinstance(stripped, dict)
+    assert "price_basis" not in stripped and "quote_region" not in stripped
+    assert stripped["energy_tariffs"]["elec_in"]["pricing"]["path"] == "data/cn_tou.price.csv"
+
+    # collect_economics_price_paths only collects paths referenced by that preset
+    assert collect_economics_price_paths(doc.regional_economics["CN-Mainland"]) == [
+        "data/cn_tou.price.csv"
+    ]
+    assert collect_economics_price_paths(doc.regional_economics["US"]) == ["data/us_tou.price.csv"]
+
+    # Mutual exclusivity: declaring both economics and regional_economics is rejected
+    both = copy.deepcopy(base_doc)
+    both["economics"] = {"price_basis": "tax_inclusive"}
+    assert not parse_device_model_v2(both, bundled_files=bundled).ok
+
+    # Invalid region codes & CUSTOM forbidden
+    assert is_valid_region_code("CN-Mainland") and is_valid_region_code("US") and is_valid_region_code("EU")
+    assert not is_valid_region_code("CUSTOM")
+    for bad_key in ("CUSTOM", "cn-mainland", "USA", "1A"):
+        bad = copy.deepcopy(base_doc)
+        bad["regional_economics"] = {bad_key: copy.deepcopy(base_doc["regional_economics"]["US"])}
+        assert not parse_device_model_v2(bad, bundled_files=bundled).ok
+
+    # Required price_basis and forbidden nested quote_region in regional_economics
+    missing_pb = copy.deepcopy(base_doc)
+    del missing_pb["regional_economics"]["US"]["price_basis"]
+    assert not parse_device_model_v2(missing_pb, bundled_files=bundled).ok
+
+    nested_qr = copy.deepcopy(base_doc)
+    nested_qr["regional_economics"]["US"]["quote_region"] = "US"
+    assert not parse_device_model_v2(nested_qr, bundled_files=bundled).ok
+
+
+def test_evaluate_region_preset_match_case_a_b_c() -> None:
+    # Case A: no economics
+    res_a = evaluate_region_preset_match(
+        None, None, project_currency="USD", project_region="US", project_price_basis="tax_exclusive"
     )
-    price_bytes = _price_csv("CNY/kWh", ["0.72"] * 24)
-    parsed_res = parse_device_model_v2(
-        yaml_load(yaml_text),
-        bundled_files={"data/tou.price.csv": price_bytes},
+    assert res_a["action"] == "no_economics"
+
+    # Case B & C with regional_economics
+    reg_presets = {
+        "CN-Mainland": {
+            "price_basis": "tax_inclusive",
+            "construction": [{"id": "eq", "fixed": {"value": "7200", "unit": "CNY"}}],
+        },
+        "US": {
+            "price_basis": "tax_exclusive",
+            "construction": [{"id": "eq", "fixed": {"value": "1000", "unit": "USD"}}],
+        },
+    }
+    assert (
+        evaluate_region_preset_match(
+            None,
+            reg_presets,
+            project_currency="USD",
+            project_region="US",
+            project_price_basis="tax_exclusive",
+        )["action"]
+        == "matched"
     )
+    # Unbound project (project_price_basis=None) matches when region + currency match
+    assert (
+        evaluate_region_preset_match(
+            None,
+            reg_presets,
+            project_currency="CNY",
+            project_region="CN-Mainland",
+            project_price_basis=None,
+        )["action"]
+        == "matched"
+    )
+    # Unmatched region / CUSTOM / currency mismatch / basis mismatch -> Case C unmatched_empty
+    assert (
+        evaluate_region_preset_match(
+            None,
+            reg_presets,
+            project_currency="EUR",
+            project_region="EU",
+            project_price_basis="tax_exclusive",
+        )["reason"]
+        == "region_not_supported"
+    )
+    assert (
+        evaluate_region_preset_match(
+            None,
+            reg_presets,
+            project_currency="USD",
+            project_region="CUSTOM",
+            project_price_basis="tax_exclusive",
+        )["reason"]
+        == "region_not_supported"
+    )
+    assert (
+        evaluate_region_preset_match(
+            None,
+            reg_presets,
+            project_currency="EUR",
+            project_region="US",
+            project_price_basis="tax_exclusive",
+        )["reason"]
+        == "currency_mismatch"
+    )
+    assert (
+        evaluate_region_preset_match(
+            None,
+            reg_presets,
+            project_currency="USD",
+            project_region="US",
+            project_price_basis="tax_inclusive",
+        )["reason"]
+        == "price_basis_mismatch"
+    )
+
+    # Single-block economics: omitted quote_region or price_basis treated as unknown
+    single_unknown = {"construction": [{"id": "eq", "fixed": {"value": "7200", "unit": "CNY"}}]}
+    # Either project setting requires both provenance fields. Check region first
+    # when both are absent, and isolate each missing field in the other cases.
+    for region, basis, metadata, reason in (
+        ("CN-Mainland", "tax_inclusive", {}, "quote_region_unknown"),
+        (None, "tax_inclusive", {}, "quote_region_unknown"),
+        (None, "tax_inclusive", {"quote_region": "CN-Mainland"}, "price_basis_unknown"),
+        (None, "tax_inclusive", {"price_basis": "tax_inclusive"}, "quote_region_unknown"),
+        ("CN-Mainland", None, {"quote_region": "CN-Mainland"}, "price_basis_unknown"),
+    ):
+        result = evaluate_region_preset_match(
+            {**single_unknown, **metadata},
+            None,
+            project_currency="CNY",
+            project_region=region,
+            project_price_basis=basis,
+        )
+        assert result["action"] == "unmatched_empty"
+        assert result["reason"] == reason
+        assert result["matched_economics"] is None
+    # Legacy unset region + unbound finance still allows matching single-block same currency
+    assert (
+        evaluate_region_preset_match(
+            single_unknown,
+            None,
+            project_currency="CNY",
+            project_region=None,
+            project_price_basis=None,
+        )["action"]
+        == "matched"
+    )
+    # CUSTOM project must NOT silently match a region-specific single-block preset
+    single_us = {
+        "quote_region": "US",
+        "price_basis": "tax_exclusive",
+        "construction": [{"id": "eq", "fixed": {"value": "1000", "unit": "USD"}}],
+    }
+    assert (
+        evaluate_region_preset_match(
+            single_us,
+            None,
+            project_currency="USD",
+            project_region="CUSTOM",
+            project_price_basis="tax_exclusive",
+        )["action"]
+        == "unmatched_empty"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 7. FX-Free Copy-on-Drop (Case A/B/C), Save Backfill, Version Restore & Package
+# ---------------------------------------------------------------------------
+
+
+def test_clone_prototype_fx_free_case_a_b_c_and_csv_currency_isolation(
+    client: TestClient, db: Session
+) -> None:
+    admin = make_user(db, "slice3_drop_admin", role="admin")
+    user = make_user(db, "slice3_drop_user")
+    hdrs = login_headers(client, user)
+
+    # 1) Multi-region grid prototype (NO inline series_meta -> currency comes strictly from CSV!)
+    multi_doc = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.multi_grid",
+            "names": {"zh-CN": "多地区电网", "en-US": "Multi-Region Grid"},
+            "category": "boundary",
+            "tier": "specialized",
+            "tags": ["grid"],
+        },
+        "asset_origin": "existing",
+        "properties": {
+            "max_p": {"value": 1000, "unit": "kW", "valid_range": {"minimum": 0, "maximum": 10000}},
+        },
+        "interfaces": {
+            "elec_in": {
+                "type": "out",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_p"}},
+            },
+        },
+        "equations": {"variables": {}, "relations": []},
+        "regional_economics": {
+            "CN-Mainland": {
+                "price_basis": "tax_inclusive",
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "legacy_cn_cat",
+                        "aggregation": "integrate_positive",
+                        "pricing": {
+                            "kind": "time_series",
+                            "mode": "data_repeat",
+                            "path": "data/cn_tou.price.csv",
+                        },
+                    }
+                },
+            },
+            "US": {
+                "price_basis": "tax_exclusive",
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "legacy_us_cat",
+                        "aggregation": "integrate_positive",
+                        "pricing": {
+                            "kind": "time_series",
+                            "mode": "data_repeat",
+                            "path": "data/us_tou.price.csv",
+                        },
+                    }
+                },
+            },
+        },
+    }
+    bundled = {
+        "data/cn_tou.price.csv": _price_csv("CNY/kWh", ["0.72"] * 24),
+        "data/us_tou.price.csv": _price_csv("USD/kWh", ["0.12"] * 24),
+        "data/eu_unused.price.csv": _price_csv("EUR/kWh", ["0.25"] * 24),
+    }
+    parsed_res = parse_device_model_v2(multi_doc, bundled_files=bundled)
     assert parsed_res.document is not None and not parsed_res.diagnostics, parsed_res.diagnostics
     zip_bytes = pack_device_zip(
         parsed_res.document,
-        raw_yaml_bytes=yaml_text.encode("utf-8"),
-        bundled_data={"data/tou.price.csv": price_bytes},
+        raw_yaml_bytes=yaml_dump(multi_doc).encode("utf-8"),
+        bundled_data=bundled,
     )
     imported = ecosystem_app.import_device_model_case(
         db, admin, zip_bytes=zip_bytes, source_origin="offline_import"
     )
+    assert imported["metadata"]["has_economics"] is True
     artifact_id = imported["id"]
     art_rec = ecosystem_domain.get_artifact(db, artifact_id)
     assert art_rec is not None
     ecosystem_domain.upsert_member_install(db, user_id=user.id, artifact=art_rec, enabled=True)
+
+    # 2) Case A prototype (no economics)
+    plain_yaml = yaml_dump(
+        {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "acme.device.plain_load",
+                "names": {"zh-CN": "纯负荷", "en-US": "Plain Load"},
+                "category": "load",
+                "tier": "generic",
+            },
+            "asset_origin": "existing",
+            "properties": {"p_max": {"value": 100, "unit": "kW"}},
+            "interfaces": {
+                "elec_in": {
+                    "type": "in",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": {"property_ref": "p_max"}},
+                }
+            },
+            "equations": {"variables": {}, "relations": []},
+        }
+    )
+    plain_imp = ecosystem_app.import_device_model_case(
+        db, admin, yaml_text=plain_yaml, source_origin="offline_import"
+    )
+    plain_rec = ecosystem_domain.get_artifact(db, plain_imp["id"])
+    assert plain_rec is not None
+    ecosystem_domain.upsert_member_install(db, user_id=user.id, artifact=plain_rec, enabled=True)
     db.commit()
 
-    # Create USD project in US
-    proj_resp = client.post(
+    # Case A + Case B in US USD project
+    us_proj = client.post(
         "/api/projects",
         json={
-            "name": "US FX Project",
+            "name": "US Matched Project",
             "currency": "USD",
             "region": "US",
+            "finance_template_id": "us-commercial-macrs",
             "baseline_resolution": "1h",
             "baseline_start_year": 2026,
             "baseline_operation_years": 1,
@@ -835,141 +1046,349 @@ def test_clone_prototype_fx_csv_creates_new_version_and_skips_unconverted_foreig
         },
         headers=hdrs,
     )
-    assert proj_resp.status_code == 201, proj_resp.text
-    pid = proj_resp.json()["project"]["id"]
+    assert us_proj.status_code == 201, us_proj.text
+    us_pid = us_proj.json()["project"]["id"]
 
-    rev0 = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["revision"]
-
-    # Drop #1: convert_price_series=True @ rate 7.20 + save_exchange_rate=True
-    cmd1 = client.put(
-        f"/api/projects/{pid}/draft",
+    drop_us = client.put(
+        f"/api/projects/{us_pid}/draft",
         json={
-            "expected_revision": rev0,
             "commands": [
                 {
-                    "id": "fx-1",
+                    "id": "drop-case-a",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {
-                        "artifact_id": artifact_id,
-                        "name": "grid_fx_1",
-                        "fx_rate": "7.20",
-                        "save_exchange_rate": True,
-                        "confirm_quote": True,
-                        "convert_price_series": True,
-                    },
-                }
-            ],
+                    "payload": {"artifact_id": plain_imp["id"], "name": "load_a"},
+                },
+                {
+                    "id": "drop-case-b",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": artifact_id, "name": "grid_us"},
+                },
+            ]
         },
         headers=hdrs,
     )
-    assert cmd1.status_code == 200, cmd1.text
-    proj_after = client.get(f"/api/projects/{pid}", headers=hdrs).json()["project"]
-    assert proj_after["exchange_rates"] == {"CNY": "7.20"}
-
-    # Drop #2: convert_price_series=True @ rate 8.00 -> MUST create a NEW price version
-    cmd2 = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": cmd1.json()["revision"],
-            "commands": [
-                {
-                    "id": "fx-2",
-                    "unit": "model",
-                    "type": "model.clone_prototype",
-                    "payload": {
-                        "artifact_id": artifact_id,
-                        "name": "grid_fx_2",
-                        "fx_rate": "8.00",
-                        "confirm_quote": True,
-                        "convert_price_series": True,
-                    },
-                }
-            ],
-        },
-        headers=hdrs,
-    )
-    assert cmd2.status_code == 200, cmd2.text
-
-    # Drop #3: convert_price_series=False @ rate 7.20 -> scalar rate converted, foreign CNY CSV NOT bound!
-    cmd3 = client.put(
-        f"/api/projects/{pid}/draft",
-        json={
-            "expected_revision": cmd2.json()["revision"],
-            "commands": [
-                {
-                    "id": "fx-3",
-                    "unit": "model",
-                    "type": "model.clone_prototype",
-                    "payload": {
-                        "artifact_id": artifact_id,
-                        "name": "grid_no_csv",
-                        "fx_rate": "7.20",
-                        "confirm_quote": True,
-                        "convert_price_series": False,
-                    },
-                }
-            ],
-        },
-        headers=hdrs,
-    )
-    assert cmd3.status_code == 200, cmd3.text
-
-    draft_resp = client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"]
-    by_name = {d["name"]: d for d in draft_resp["model"]["devices"]}
-    g1, g2, g3 = by_name["grid_fx_1"], by_name["grid_fx_2"], by_name["grid_no_csv"]
-
-    # quote_region / price_basis stripped
-    for g in (g1, g2, g3):
-        assert "quote_region" not in g["economics"]
-        assert "price_basis" not in g["economics"]
-
-    # Scalar conversion checks
-    assert g1["economics"]["energy_tariffs"]["elec_in"]["max_capacity_charge"]["rate"] == {
-        "value": "10",
-        "unit": "USD/kW",
-    }
-    assert g2["economics"]["energy_tariffs"]["elec_in"]["max_capacity_charge"]["rate"] == {
-        "value": "9",
-        "unit": "USD/kW",
-    }
-
-    # Converted price CSVs must be distinct USD/kWh objects with FX conversion_note
-    p1 = g1["economics"]["energy_tariffs"]["elec_in"]["pricing"]
-    p2 = g2["economics"]["energy_tariffs"]["elec_in"]["pricing"]
-    assert p1["series_meta"]["unit"] == "USD/kWh"
-    assert p2["series_meta"]["unit"] == "USD/kWh"
-    assert p1["ref"] != p2["ref"]
-
-    all_notes = [
-        (ver.provenance or {}).get("conversion_note", "")
-        for ds in dataset_domain.list_datasets(db, pid)
-        for ver in dataset_domain.list_versions(db, ds.id)
+    assert drop_us.status_code == 200, drop_us.text
+    res_a = drop_us.json()["results"][0]["result"]
+    res_b = drop_us.json()["results"][1]["result"]
+    assert res_a["quote_match"]["action"] == "no_economics"
+    assert res_b["quote_match"]["action"] == "matched"
+    assert res_b["quote_match"]["matched_region"] == "US"
+    assert res_b["tax_category_remappings"] == [
+        {
+            "slot": "energy_tariffs.elec_in",
+            "from_category": "legacy_us_cat",
+            "to_category": "energy_purchase_tax",
+            "source": "route",
+        }
     ]
-    assert any("FX CNY->USD @ 1 USD = 7.20 CNY" in n for n in all_notes)
-    assert any("FX CNY->USD @ 1 USD = 8.00 CNY" in n for n in all_notes)
 
-    # Drop #3 with convert_price_series=False must NOT bind unconverted CNY CSV
-    p3 = g3["economics"]["energy_tariffs"]["elec_in"]["pricing"]
-    assert "ref" not in p3
-    assert p3.get("series_meta") is None
+    us_draft = client.get(f"/api/projects/{us_pid}", headers=hdrs).json()["draft"]["content"]
+    by_name = {d["name"]: d for d in us_draft["model"]["devices"]}
+    assert "economics" not in by_name["load_a"]
+    grid_us_econ = by_name["grid_us"]["economics"]
+    assert "price_basis" not in grid_us_econ and "quote_region" not in grid_us_econ
+    assert grid_us_econ["energy_tariffs"]["elec_in"]["tax_category"] == "energy_purchase_tax"
+    assert grid_us_econ["energy_tariffs"]["elec_in"]["pricing"]["series_meta"]["unit"] == "USD/kWh"
+    # Only US CSV imported, NOT CN or EU CSVs
+    us_ds_names = [ds.name for ds in dataset_domain.list_datasets(db, us_pid)]
+    assert len(us_ds_names) == 1 and "us_tou.price.csv" in us_ds_names[0]
 
-    # A saved rate does not waive confirmation of a cross-region energy quote.
-    unconfirmed = client.put(
-        f"/api/projects/{pid}/draft",
-        json={"commands": [{
-            "id": "fx-unconfirmed",
-            "unit": "model",
-            "type": "model.clone_prototype",
-            "payload": {"artifact_id": artifact_id, "name": "foreign_quote"},
-        }]},
+    # Case C-1: Unmatched region (EU EUR project) -> drops cleanly with empty economics & NO CSV imported
+    eu_proj = client.post(
+        "/api/projects",
+        json={
+            "name": "EU Unmatched Region",
+            "currency": "EUR",
+            "region": "EU",
+            "finance_template_id": "eu-commercial-vat",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
         headers=hdrs,
     )
-    assert unconfirmed.status_code == 400, unconfirmed.text
-    assert client.get(f"/api/projects/{pid}", headers=hdrs).json()["draft"]["content"] == draft_resp
+    assert eu_proj.status_code == 201, eu_proj.text
+    eu_pid = eu_proj.json()["project"]["id"]
+    drop_eu = client.put(
+        f"/api/projects/{eu_pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "drop-case-c-region",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": artifact_id, "name": "grid_eu"},
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert drop_eu.status_code == 200, drop_eu.text
+    assert drop_eu.json()["results"][0]["result"]["quote_match"]["action"] == "unmatched_empty"
+    eu_draft = client.get(f"/api/projects/{eu_pid}", headers=hdrs).json()["draft"]["content"]
+    assert "economics" not in eu_draft["model"]["devices"][0]
+    assert dataset_domain.list_datasets(db, eu_pid) == []
+
+    # Case C-2: Same region (US) but different currency (EUR) with CSV-only currency (no series_meta)
+    # Must detect USD from bundled_data unit and NOT clone/import USD CSV into EUR project!
+    us_eur_proj = client.post(
+        "/api/projects",
+        json={
+            "name": "US EUR Currency Mismatch",
+            "currency": "EUR",
+            "region": "US",
+            "finance_template_id": "us-commercial-macrs",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert us_eur_proj.status_code == 201, us_eur_proj.text
+    us_eur_pid = us_eur_proj.json()["project"]["id"]
+    drop_mismatch = client.put(
+        f"/api/projects/{us_eur_pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "drop-case-c-cur",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": artifact_id, "name": "grid_cur_mismatch"},
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert drop_mismatch.status_code == 200, drop_mismatch.text
+    qm = drop_mismatch.json()["results"][0]["result"]["quote_match"]
+    assert qm["action"] == "unmatched_empty"
+    assert qm["reason"] == "currency_mismatch"
+    assert dataset_domain.list_datasets(db, us_eur_pid) == []
+
+    # Retired FX keys must be rejected by closed payload schema; foreign manual override rejected;
+    # same-currency manual override accepted
+    for bad_payload in (
+        {"artifact_id": artifact_id, "name": "bad_fx", "fx_rate": "7.20"},
+        {"artifact_id": artifact_id, "name": "bad_confirm", "confirm_quote": True},
+        {
+            "artifact_id": artifact_id,
+            "name": "bad_foreign_override",
+            "economics": {
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "energy_purchase_tax",
+                        "pricing": {"kind": "constant", "value": {"value": "0.10", "unit": "USD/kWh"}},
+                    }
+                }
+            },
+        },
+    ):
+        bad_res = client.put(
+            f"/api/projects/{us_eur_pid}/draft",
+            json={
+                "commands": [
+                    {
+                        "id": "bad",
+                        "unit": "model",
+                        "type": "model.clone_prototype",
+                        "payload": bad_payload,
+                    }
+                ]
+            },
+            headers=hdrs,
+        )
+        assert bad_res.status_code == 400, bad_res.text
+
+    good_override = client.put(
+        f"/api/projects/{us_eur_pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "good-ov",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {
+                        "artifact_id": artifact_id,
+                        "name": "grid_eur_manual",
+                        "economics": {
+                            "energy_tariffs": {
+                                "elec_in": {
+                                    "direction": "purchase",
+                                    "tax_category": "energy_purchase_tax",
+                                    "pricing": {
+                                        "kind": "constant",
+                                        "value": {"value": "0.18", "unit": "EUR/kWh"},
+                                    },
+                                }
+                            }
+                        },
+                    },
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert good_override.status_code == 200, good_override.text
+    assert good_override.json()["results"][0]["result"]["quote_match"]["action"] == "override"
 
 
-def test_region_and_exchange_rates_preserved_across_clone_version_restore_and_package_transfer(
+def test_save_device_to_library_backfills_quote_region_and_price_basis(
+    client: TestClient, db: Session
+) -> None:
+    user = make_user(db, "slice3_save_backfill", role="admin")
+    hdrs = login_headers(client, user)
+
+    # 1) US project with us-commercial-macrs (tax_exclusive) -> backfills quote_region & price_basis
+    us_resp = client.post(
+        "/api/projects",
+        json={
+            "name": "US Backfill Source",
+            "currency": "USD",
+            "region": "US",
+            "finance_template_id": "us-commercial-macrs",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert us_resp.status_code == 201, us_resp.text
+    us_pid = us_resp.json()["project"]["id"]
+
+    dev_payload = {
+        "name": "us_chiller",
+        "asset_origin": "new",
+        "properties": {"cap_kw": {"value": 500, "unit": "kW"}},
+        "interfaces": {
+            "elec_in": {
+                "type": "in",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "cap_kw"}},
+            }
+        },
+        "equations": {"variables": {}, "relations": []},
+        "economics": {
+            "construction": [
+                {
+                    "id": "equip",
+                    "tax_category": "macrs_5y",
+                    "linear": [{"property": "cap_kw", "unit_cost": {"value": "450", "unit": "USD/kW"}}],
+                }
+            ]
+        },
+    }
+    put = client.put(
+        f"/api/projects/{us_pid}/draft",
+        json={
+            "commands": [
+                {"id": "add", "unit": "model", "type": "model.upsert_device", "payload": dev_payload}
+            ]
+        },
+        headers=hdrs,
+    )
+    assert put.status_code == 200, put.text
+
+    saved = save_device_to_library_case(
+        db,
+        user,
+        us_pid,
+        "us_chiller",
+        slug="us_chiller_backfill",
+        category="conversion",
+        include_economics=True,
+    )
+    econ_sum = saved["metadata"]["device_summary"]["economics_summary"]
+    assert econ_sum["quote_region"] == "US"
+    assert econ_sum["price_basis"] == "tax_exclusive"
+    assert saved["metadata"]["device_summary"]["supported_regions"] == ["US"]
+
+    # Round-trip re-clone into another US USD project matches cleanly
+    ecosystem_app.install_artifact_for_user_case(db, user, saved["id"], enabled=True)
+    us_resp2 = client.post(
+        "/api/projects",
+        json={
+            "name": "US Backfill Target",
+            "currency": "USD",
+            "region": "US",
+            "finance_template_id": "us-commercial-macrs",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert us_resp2.status_code == 201, us_resp2.text
+    us_pid2 = us_resp2.json()["project"]["id"]
+    reclone = client.put(
+        f"/api/projects/{us_pid2}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "reclone",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": saved["id"], "name": "us_chiller_reused"},
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert reclone.status_code == 200, reclone.text
+    assert reclone.json()["results"][0]["result"]["quote_match"]["action"] == "matched"
+
+    # 2) CUSTOM region & unbound finance -> does NOT fabricate quote_region or price_basis
+    custom_resp = client.post(
+        "/api/projects",
+        json={
+            "name": "Custom Unbound Source",
+            "currency": "EUR",
+            "region": "CUSTOM",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert custom_resp.status_code == 201, custom_resp.text
+    custom_pid = custom_resp.json()["project"]["id"]
+    eur_dev = copy.deepcopy(dev_payload)
+    eur_dev["name"] = "custom_chiller"
+    eur_dev["economics"]["construction"][0]["linear"][0]["unit_cost"]["unit"] = "EUR/kW"
+    client.put(
+        f"/api/projects/{custom_pid}/draft",
+        json={
+            "commands": [
+                {"id": "add", "unit": "model", "type": "model.upsert_device", "payload": eur_dev}
+            ]
+        },
+        headers=hdrs,
+    )
+    saved_custom = save_device_to_library_case(
+        db,
+        user,
+        custom_pid,
+        "custom_chiller",
+        slug="custom_chiller_no_region",
+        category="conversion",
+        include_economics=True,
+    )
+    custom_sum = saved_custom["metadata"]["device_summary"]["economics_summary"]
+    assert custom_sum["quote_region"] is None
+    assert custom_sum["price_basis"] == "tax_exclusive"
+    assert saved_custom["metadata"]["device_summary"]["supported_regions"] == []
+
+
+def test_region_preserved_across_clone_version_restore_and_package_transfer(
     client: TestClient, db: Session
 ) -> None:
     user = make_user(db, "slice3_meta_user")
@@ -978,10 +1397,9 @@ def test_region_and_exchange_rates_preserved_across_clone_version_restore_and_pa
     resp = client.post(
         "/api/projects",
         json={
-            "name": "JP JPY Study",
-            "currency": "JPY",
-            "region": "JP",
-            "exchange_rates": {"CNY": "0.048"},
+            "name": "EU EUR Study",
+            "currency": "EUR",
+            "region": "EU",
             "baseline_resolution": "1h",
             "baseline_start_year": 2026,
             "baseline_operation_years": 1,
@@ -991,49 +1409,47 @@ def test_region_and_exchange_rates_preserved_across_clone_version_restore_and_pa
     )
     assert resp.status_code == 201, resp.text
     pid = resp.json()["project"]["id"]
+    assert "exchange_rates" not in resp.json()["project"]
 
-    # 1. Version snapshot + exchange_rate mutation + restore_version
+    # 1. Version snapshot + region mutation + restore_version restores source.region
     v1 = create_version(db, user, pid, name="v1_initial")
-    assert v1.region == "JP"
-    assert v1.exchange_rates == {"CNY": "0.048"}
+    assert v1.region == "EU"
 
-    upd = client.put(
-        f"/api/projects/{pid}/exchange-rates",
-        json={"exchange_rates": {"CNY": "0.050", "USD": "0.0067"}},
-        headers=hdrs,
-    )
-    assert upd.status_code == 200
-    assert upd.json()["project"]["exchange_rates"] == {"CNY": "0.050", "USD": "0.0067"}
-    historical = create_version(db, user, pid, name="changed_rates")
+    project_domain.update_project_region(db, pid, "US")
+    db.commit()
+    v_mutated = create_version(db, user, pid, name="v_us_region")
+    assert v_mutated.region == "US"
 
     restored = restore_version(db, user, pid, v1.id, name="v2_restored")
     proj_after_restore = project_domain.require_project(db, pid)
-    assert proj_after_restore.region == "JP"
-    assert proj_after_restore.exchange_rates == {"CNY": "0.048"}
-    assert restored["version"]["exchange_rates"] == {"CNY": "0.048"}
+    assert proj_after_restore.region == "EU"
+    assert restored["version"]["region"] == "EU"
+    assert "exchange_rates" not in restored["version"]
 
-    # 2. Project clone preserves region & exchange_rates
-    cloned = clone_project(db, user, pid, name="JP JPY Clone")
-    assert cloned.currency == "JPY"
-    assert cloned.region == "JP"
-    assert cloned.exchange_rates == {"CNY": "0.048"}
+    # 2. Project clone preserves region
+    cloned = clone_project(db, user, pid, name="EU EUR Clone")
+    assert cloned.currency == "EUR"
+    assert cloned.region == "EU"
 
-    # 3. Offline package export/import preserves region & exchange_rates
+    # 3. Offline package export/import preserves region on project & historical versions
     exp = package_ops.export_package(db, user, pid)
     pkg_bytes = get_object(db, exp.object_id)
     with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as zf:
         manifest = json.loads(zf.read("manifest.json"))
-        assert manifest["project"]["currency"] == "JPY"
-        assert manifest["project"]["region"] == "JP"
-        assert manifest["project"]["exchange_rates"] == {"CNY": "0.048"}
+        assert manifest["project"]["currency"] == "EUR"
+        assert manifest["project"]["region"] == "EU"
+        assert "exchange_rates" not in manifest["project"]
 
     proposal = package_ops.propose_import(db, user, pkg_bytes)
     imported_proj = package_ops.confirm_import(db, user, proposal.id)
-    assert imported_proj.currency == "JPY"
-    assert imported_proj.region == "JP"
-    assert imported_proj.exchange_rates == {"CNY": "0.048"}
+    assert imported_proj.currency == "EUR"
+    assert imported_proj.region == "EU"
 
-    # 4. Legacy package (missing region & exchange_rates) imports cleanly with defaults
+    versions = project_domain.list_versions(db, imported_proj.id)
+    imported_history = next(v for v in versions if v.name == v_mutated.name)
+    assert imported_history.region == "US"
+
+    # 4. Legacy package (missing region) imports cleanly with region=None
     buf_legacy = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as src_zf, zipfile.ZipFile(buf_legacy, "w") as dst_zf:
         for item in src_zf.infolist():
@@ -1041,32 +1457,11 @@ def test_region_and_exchange_rates_preserved_across_clone_version_restore_and_pa
             if item.filename == "manifest.json":
                 m = json.loads(data)
                 m["project"].pop("region", None)
-                m["project"].pop("exchange_rates", None)
                 data = json.dumps(m).encode("utf-8")
             dst_zf.writestr(item, data)
     legacy_prop = package_ops.propose_import(db, user, buf_legacy.getvalue())
     legacy_proj = package_ops.confirm_import(db, user, legacy_prop.id)
     assert legacy_proj.region is None
-    assert legacy_proj.exchange_rates == {}
-
-    # 5. Package with invalid exchange_rates (negative rate) is rejected at import boundary
-    buf_bad = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as src_zf, zipfile.ZipFile(buf_bad, "w") as dst_zf:
-        for item in src_zf.infolist():
-            data = src_zf.read(item.filename)
-            if item.filename == "manifest.json":
-                m = json.loads(data)
-                m["project"]["exchange_rates"] = {"CNY": "-0.05"}
-                data = json.dumps(m).encode("utf-8")
-            dst_zf.writestr(item, data)
-    with pytest.raises(ImportValidationError):
-        package_ops.propose_import(db, user, buf_bad.getvalue())
-
-    # The restored draft and the older snapshot must keep their own rates.
-    versions = project_domain.list_versions(db, imported_proj.id)
-    imported_history = next(v for v in versions if v.name == historical.name)
-    assert imported_history.region == historical.region
-    assert imported_history.exchange_rates == {"CNY": "0.050", "USD": "0.0067"}
 
 
 # ---------------------------------------------------------------------------
@@ -1256,3 +1651,837 @@ def test_schedule_period_amount_and_official_plugin_releases() -> None:
     # Generator Python module constant must match plugin.yaml version (no stale 1.3.1 in emitted bundles!)
     highs_py = (gen_dir / "milp/highs_milp.py").read_text(encoding="utf-8")
     assert 'GENERATOR_VERSION = "1.4.0"' in highs_py
+
+
+# ---------------------------------------------------------------------------
+# 10. Copy-on-Drop Option 1 Default Tax Routing & Review Closure Regressions
+# ---------------------------------------------------------------------------
+
+
+def test_route_missing_tax_categories_option1_on_clone_prototype(
+    client: TestClient, db: Session
+) -> None:
+    user = make_user(db, "slice3_route_user")
+    hdrs = login_headers(client, user)
+    seed_official_devices(db, user.id)
+    db.commit()
+
+    pv_art = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", "ies.device.pv")
+    grid_art = ecosystem_domain.get_artifact_by_stable_id(
+        db, "device_model", "ies.device.grid_connection"
+    )
+    assert pv_art is not None and grid_art is not None
+
+    # 1) CN project (cn-general-industrial): r3 PV equip_10y -> equip_capex, valid om_service kept
+    cn_proj = client.post(
+        "/api/projects",
+        json={
+            "name": "CN Option1 Route",
+            "currency": "CNY",
+            "region": "CN-Mainland",
+            "finance_template_id": "cn-general-industrial",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert cn_proj.status_code == 201, cn_proj.text
+    cn_pid = cn_proj.json()["project"]["id"]
+
+    cn_drop = client.put(
+        f"/api/projects/{cn_pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "drop-pv-cn",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {"artifact_id": pv_art.id, "name": "pv_cn"},
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert cn_drop.status_code == 200, cn_drop.text
+    cn_res = cn_drop.json()["results"][0]["result"]
+    assert cn_res["tax_category_remappings"] == [
+        {
+            "slot": "construction.equipment",
+            "from_category": "equip_10y",
+            "to_category": "equip_capex",
+            "source": "route",
+        }
+    ]
+    cn_draft = client.get(f"/api/projects/{cn_pid}", headers=hdrs).json()["draft"]["content"]
+    pv_cn = next(d for d in cn_draft["model"]["devices"] if d["name"] == "pv_cn")
+    assert pv_cn["economics"]["construction"][0]["tax_category"] == "equip_capex"
+    assert pv_cn["economics"]["maintenance"][0]["tax_category"] == "om_service"
+
+    # 2) US project (us-commercial-macrs): explicit US-currency economics with legacy tax categories
+    #    routed cleanly to US defaults (Case B / manual override, zero FX)
+    us_proj = client.post(
+        "/api/projects",
+        json={
+            "name": "US Option1 Route",
+            "currency": "USD",
+            "region": "US",
+            "finance_template_id": "us-commercial-macrs",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert us_proj.status_code == 201, us_proj.text
+    us_pid = us_proj.json()["project"]["id"]
+
+    us_drop = client.put(
+        f"/api/projects/{us_pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "drop-pv-us",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {
+                        "artifact_id": pv_art.id,
+                        "name": "pv_us",
+                        "economics": {
+                            "construction": [
+                                {
+                                    "id": "equipment",
+                                    "tax_category": "equip_10y",
+                                    "fixed": {"value": "10000", "unit": "USD"},
+                                }
+                            ],
+                            "maintenance": [
+                                {
+                                    "id": "routine_om",
+                                    "kind": "annual_constant",
+                                    "tax_category": "om_service",
+                                    "unit_cost": {"value": "200", "unit": "USD/a"},
+                                }
+                            ],
+                        },
+                    },
+                },
+                {
+                    "id": "drop-grid-us",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {
+                        "artifact_id": grid_art.id,
+                        "name": "grid_us",
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "tax_category": "power_trade",
+                                    "aggregation": "integrate_positive",
+                                    "pricing": {
+                                        "kind": "constant",
+                                        "value": {"value": "0.12", "unit": "USD/kWh"},
+                                    },
+                                    "max_capacity_charge": {
+                                        "rate": {"value": "15", "unit": "USD/kW"},
+                                        "tax_category": "power_trade",
+                                    },
+                                },
+                                "electricity_export": {
+                                    "direction": "sale",
+                                    "tax_category": "power_trade",
+                                    "aggregation": "integrate_positive",
+                                    "pricing": {
+                                        "kind": "constant",
+                                        "value": {"value": "0.05", "unit": "USD/kWh"},
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+            ]
+        },
+        headers=hdrs,
+    )
+    assert us_drop.status_code == 200, us_drop.text
+    pv_us_res = us_drop.json()["results"][0]["result"]
+    grid_us_res = us_drop.json()["results"][1]["result"]
+    assert {(r["slot"], r["to_category"]) for r in pv_us_res["tax_category_remappings"]} == {
+        ("construction.equipment", "macrs_5y"),
+        ("maintenance.routine_om", "om_expense"),
+    }
+    assert {(r["slot"], r["to_category"]) for r in grid_us_res["tax_category_remappings"]} == {
+        ("energy_tariffs.electricity_import", "energy_purchase_tax"),
+        ("energy_tariffs.electricity_import.max_capacity_charge", "energy_purchase_tax"),
+        ("energy_tariffs.electricity_export", "energy_sale_exempt"),
+    }
+    us_draft = client.get(f"/api/projects/{us_pid}", headers=hdrs).json()["draft"]["content"]
+    by_name = {d["name"]: d for d in us_draft["model"]["devices"]}
+    assert by_name["pv_us"]["economics"]["construction"][0]["tax_category"] == "macrs_5y"
+    assert by_name["pv_us"]["economics"]["maintenance"][0]["tax_category"] == "om_expense"
+    us_tariffs = by_name["grid_us"]["economics"]["energy_tariffs"]
+    assert us_tariffs["electricity_import"]["tax_category"] == "energy_purchase_tax"
+    assert (
+        us_tariffs["electricity_import"]["max_capacity_charge"]["tax_category"]
+        == "energy_purchase_tax"
+    )
+    assert us_tariffs["electricity_export"]["tax_category"] == "energy_sale_exempt"
+
+    # 3) Ambiguous overhaul (annual_series in US has no default & 3 candidates) stays unmapped for manual pick
+    us_eff = merge_effective(
+        instantiate_region_template("us-commercial-macrs", currency="USD", base_year=2026), None
+    ).to_dict()
+    econ_overhaul = {
+        "maintenance": [
+            {
+                "id": "stack_replace",
+                "kind": "annual_series",
+                "tax_category": "overhaul_10y",
+                "schedule": {"5": {"value": "1000", "unit": "USD"}},
+            }
+        ]
+    }
+    routed_ov, remaps_ov = route_missing_tax_categories(econ_overhaul, us_eff)
+    assert routed_ov is not None
+    assert routed_ov["maintenance"][0]["tax_category"] == "overhaul_10y"
+    assert remaps_ov == []
+
+
+def test_route_missing_tax_categories_max_capacity_charge_optional_and_outflow_semantics() -> None:
+    cn_eff = merge_effective(
+        instantiate_region_template("cn-general-industrial", currency="CNY", base_year=2026), None
+    ).to_dict()
+    us_eff = merge_effective(
+        instantiate_region_template("us-commercial-macrs", currency="USD", base_year=2026), None
+    ).to_dict()
+
+    # 1) Omitting optional max_capacity_charge.tax_category inherits parent tariff and must NOT be mutated
+    econ_optional_mcc = {
+        "energy_tariffs": {
+            "electricity_import": {
+                "direction": "purchase",
+                "tax_category": "power_trade",
+                "pricing": {"kind": "constant", "value": {"value": "0.65", "unit": "CNY/kWh"}},
+                "max_capacity_charge": {"rate": {"value": "38", "unit": "CNY/kW"}},
+            }
+        }
+    }
+    routed_cn, remaps_cn = route_missing_tax_categories(
+        econ_optional_mcc,
+        cn_eff,
+        interfaces={"electricity_import": {"carrier": "electricity"}},
+    )
+    assert routed_cn is not None
+    assert remaps_cn == []
+    assert "tax_category" not in routed_cn["energy_tariffs"]["electricity_import"]["max_capacity_charge"]
+
+    # 2) max_capacity_charge on a sale port is an outflow (purchase cost): US energy_purchase_tax is legal
+    econ_sale_mcc = {
+        "energy_tariffs": {
+            "electricity_export": {
+                "direction": "sale",
+                "tax_category": "energy_sale_exempt",
+                "pricing": {"kind": "constant", "value": {"value": "0.05", "unit": "USD/kWh"}},
+                "max_capacity_charge": {
+                    "rate": {"value": "5", "unit": "USD/kW"},
+                    "tax_category": "energy_purchase_tax",
+                },
+            }
+        }
+    }
+    routed_us, remaps_us = route_missing_tax_categories(
+        econ_sale_mcc,
+        us_eff,
+        interfaces={"electricity_export": {"carrier": "electricity"}},
+    )
+    assert routed_us is not None
+    assert remaps_us == []
+    assert (
+        routed_us["energy_tariffs"]["electricity_export"]["max_capacity_charge"]["tax_category"]
+        == "energy_purchase_tax"
+    )
+
+
+def test_cn_template_general_energy_fallback_and_energy_default_forbids_carrier_whitelist() -> None:
+    cn_prof = instantiate_region_template("cn-general-industrial", currency="CNY", base_year=2026)
+    assert "general_energy_trade" in cn_prof.tax_categories
+    assert cn_prof.tax_categories["general_energy_trade"].carriers is None
+    assert cn_prof.default_tax_categories.energy_default == "general_energy_trade"
+    for carrier in ("electricity", "gas", "heat", "cooling", "steam"):
+        assert carrier in cn_prof.default_tax_categories.energy_by_carrier
+
+    # New carrier (e.g. hydrogen) falls back to general_energy_trade
+    cn_eff = merge_effective(cn_prof, None).to_dict()
+    econ_h2 = {
+        "energy_tariffs": {
+            "h2_in": {
+                "direction": "purchase",
+                "tax_category": "legacy_missing",
+                "pricing": {"kind": "constant", "value": {"value": "30", "unit": "CNY/kg"}},
+            }
+        }
+    }
+    routed, remaps = route_missing_tax_categories(
+        econ_h2, cn_eff, interfaces={"h2_in": {"carrier": "hydrogen"}}
+    )
+    assert routed is not None
+    assert routed["energy_tariffs"]["h2_in"]["tax_category"] == "general_energy_trade"
+    assert len(remaps) == 1 and remaps[0]["to_category"] == "general_energy_trade"
+
+    # Setting a carrier-restricted category as default_tax_categories.energy_default must fail
+    bad_doc = cn_prof.to_dict()
+    bad_doc["default_tax_categories"]["energy_default"] = "power_trade"
+    with pytest.raises(FinanceTripletError, match="carriers"):
+        FinanceProfile.from_dict(bad_doc)
+
+
+def test_monthly_daily_empty_months_override_no_currency_mismatch_notice(
+    client: TestClient, db: Session
+) -> None:
+    admin = make_user(db, "slice3_md_admin", role="admin")
+    user = make_user(db, "slice3_md_user")
+    hdrs = login_headers(client, user)
+
+    yaml_text = yaml_dump(
+        {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "acme.device.md_grid",
+                "names": {"zh-CN": "分月电网", "en-US": "Monthly Daily Grid"},
+                "category": "boundary",
+                "tier": "specialized",
+                "tags": ["grid"],
+            },
+            "asset_origin": "existing",
+            "properties": {
+                "max_p": {"value": 1000, "unit": "kW", "valid_range": {"minimum": 0, "maximum": 5000}},
+            },
+            "interfaces": {
+                "elec_in": {
+                    "type": "out",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_p"}},
+                },
+            },
+            "equations": {"variables": {}, "relations": []},
+            "economics": {
+                "quote_region": "CN-Mainland",
+                "price_basis": "tax_inclusive",
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "power_trade",
+                        "aggregation": "integrate_positive",
+                        "pricing": {
+                            "kind": "monthly_daily",
+                            "months": {
+                                str(m): {
+                                    "path": "data/day.price.csv",
+                                    "series_meta": {
+                                        "resolution": "1h",
+                                        "point_count": 24,
+                                        "unit": "CNY/kWh",
+                                    },
+                                }
+                                for m in range(1, 13)
+                            },
+                        },
+                    }
+                },
+            },
+        }
+    )
+    price_bytes = _price_csv("CNY/kWh", ["0.65"] * 24)
+    parsed = parse_device_model_v2(yaml_load(yaml_text), bundled_files={"data/day.price.csv": price_bytes})
+    assert parsed.document is not None and not parsed.diagnostics, parsed.diagnostics
+    zip_bytes = pack_device_zip(
+        parsed.document,
+        raw_yaml_bytes=yaml_text.encode("utf-8"),
+        bundled_data={"data/day.price.csv": price_bytes},
+    )
+    imported = ecosystem_app.import_device_model_case(
+        db, admin, zip_bytes=zip_bytes, source_origin="offline_import"
+    )
+    art = ecosystem_domain.get_artifact(db, imported["id"])
+    assert art is not None
+    ecosystem_domain.upsert_member_install(db, user_id=user.id, artifact=art, enabled=True)
+    db.commit()
+
+    us_proj = client.post(
+        "/api/projects",
+        json={
+            "name": "US Monthly Daily Manual",
+            "currency": "USD",
+            "region": "US",
+            "finance_template_id": "us-commercial-macrs",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 1,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert us_proj.status_code == 201, us_proj.text
+    pid = us_proj.json()["project"]["id"]
+
+    drop = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "commands": [
+                {
+                    "id": "md-manual",
+                    "unit": "model",
+                    "type": "model.clone_prototype",
+                    "payload": {
+                        "artifact_id": imported["id"],
+                        "name": "grid_md",
+                        "economics": {
+                            "energy_tariffs": {
+                                "elec_in": {
+                                    "direction": "purchase",
+                                    "tax_category": "power_trade",
+                                    "aggregation": "integrate_positive",
+                                    "pricing": {"kind": "monthly_daily", "months": {}},
+                                }
+                            }
+                        },
+                    },
+                }
+            ]
+        },
+        headers=hdrs,
+    )
+    assert drop.status_code == 200, drop.text
+    res = drop.json()["results"][0]["result"]
+    assert res["unbound_notices"] == []
+
+
+def test_contracts2_device_summary_omits_currency_when_undetectable() -> None:
+    doc = document_from_assembly_node(
+        "grid_nocur",
+        {
+            "asset_origin": "existing",
+            "source_prototype": {"id": "acme.device.nocur", "revision": 1},
+            "properties": {"max_p": {"value": 100, "unit": "kW"}},
+            "interfaces": {
+                "elec_in": {
+                    "type": "out",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": {"property_ref": "max_p"}},
+                },
+            },
+            "equations": {"variables": {}, "relations": []},
+            "predefined_interfaces": {},
+            "economics": {
+                "quote_region": "CUSTOM",
+                "price_basis": "tax_exclusive",
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "energy_pretax",
+                        "aggregation": "integrate_positive",
+                        "pricing": {"kind": "time_series", "mode": "data_repeat", "path": "data/p.price.csv"},
+                    }
+                },
+            },
+        },
+    )
+    summary = build_device_summary(doc, bundled_data={})
+    econ_sum = summary["economics_summary"]
+    assert econ_sum is not None
+    assert "currency" not in econ_sum
+
+
+def test_mcp_finance_templates_closure_and_fx_removed(
+    client: TestClient, db: Session
+) -> None:
+    user = make_user(db, "slice3_mcp_user")
+    hdrs = login_headers(client, user)
+    tok = client.post(
+        "/api/auth/mcp-tokens",
+        json={"name": "Slice3 MCP", "expires_in_days": 30, "allow_task_submission": False},
+        headers=hdrs,
+    ).json()["plaintext_token"]
+
+    def _call(tool_name: str, arguments: dict | None = None) -> tuple[dict, dict]:
+        resp = client.post(
+            "/api/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": arguments or {}},
+            },
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "Accept": "application/json, text/event-stream",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        if "error" in body:
+            return {"isError": True}, body
+        res = body["result"]
+        return res, json.loads(res["content"][0]["text"])
+
+    # 1) list_finance_templates (3+1 regions & templates)
+    r_all, d_all = _call("list_finance_templates")
+    assert r_all["isError"] is False, d_all
+    assert {r["code"] for r in d_all["regions"]} == {"CN-Mainland", "EU", "US", "CUSTOM"}
+    assert {t["template_id"] for t in d_all["templates"]} == {
+        "cn-general-industrial",
+        "eu-commercial-vat",
+        "us-commercial-macrs",
+        "intl-pre-tax-benchmark",
+    }
+
+    r_us, d_us = _call("list_finance_templates", {"region": "US"})
+    assert r_us["isError"] is False, d_us
+    assert {t["template_id"] for t in d_us["templates"]} == {
+        "us-commercial-macrs",
+        "intl-pre-tax-benchmark",
+    }
+
+    # 2) create_project with region (no exchange_rates accepted)
+    r_bad_fx_arg, _ = _call(
+        "create_project",
+        {
+            "name": "MCP Bad FX Project",
+            "currency": "USD",
+            "region": "US",
+            "exchange_rates": {"CNY": "7.20"},
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 2,
+            "baseline_scenario_mode": "single",
+        },
+    )
+    assert r_bad_fx_arg["isError"] is True
+
+    r_cp, d_cp = _call(
+        "create_project",
+        {
+            "name": "MCP US Project",
+            "currency": "USD",
+            "region": "US",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 2,
+            "baseline_scenario_mode": "single",
+        },
+    )
+    assert r_cp["isError"] is False, d_cp
+    pid = d_cp["project"]["id"]
+    assert d_cp["project"]["currency"] == "USD"
+    assert d_cp["project"]["region"] == "US"
+    assert "exchange_rates" not in d_cp["project"]
+
+    # 3) Retired update_project_exchange_rates tool must not exist
+    r_retired, _ = _call(
+        "update_project_exchange_rates",
+        {"project_id": pid, "exchange_rates": {"CNY": "7.25"}},
+    )
+    assert r_retired["isError"] is True
+
+    # 4) apply_finance_template: bind US MACRS & EU VAT templates & reject unknown/retired templates
+    r_tpl, d_tpl = _call(
+        "apply_finance_template",
+        {"project_id": pid, "template_id": "us-commercial-macrs"},
+    )
+    assert r_tpl["isError"] is False, d_tpl
+    assert d_tpl["finance_profile"]["profile"]["currency"] == "USD"
+    assert d_tpl["finance_profile"]["profile"]["region"] == "US"
+    assert d_tpl["effective_finance_config"]["price_basis"] == "tax_exclusive"
+    assert "macrs_5y" in d_tpl["effective_finance_config"]["tax_categories"]
+
+    for bad_tpl in ("nonexistent-tpl", "jp-general-industrial", "de-commercial", "gb-commercial"):
+        r_bad_tpl, _ = _call(
+            "apply_finance_template",
+            {"project_id": pid, "template_id": bad_tpl},
+        )
+        assert r_bad_tpl["isError"] is True
+
+
+def _assemble_plugin_with_shared(src_plugin_dir: Path, dst_dir: Path) -> Path:
+    shutil.copytree(src_plugin_dir, dst_dir)
+    shared_src = _REPO_ROOT / "market/official_shared/ies_official_compute"
+    shared_dst = dst_dir / "_ies_shared"
+    shared_dst.mkdir(exist_ok=True)
+    for mod in ("__init__.py", "finance_rules.py", "metrics.py"):
+        shutil.copy2(shared_src / mod, shared_dst / mod)
+    return dst_dir
+
+
+def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path) -> None:
+    """Real E2E MACRS 5y + pool-less sales tax solve: generator@1.4.0 -> HiGHS -> evaluator@1.3.0."""
+    prof = instantiate_region_template("us-commercial-macrs", currency="USD", base_year=2026)
+    eff = merge_effective(prof, None)
+
+    gen_dev = {
+        "name": "gen1",
+        "asset_origin": "new",
+        "source_prototype": {"id": "acme.device.us_macrs_gen", "revision": 1},
+        "properties": {"cap_kw": {"value": 10, "unit": "kW"}},
+        "interfaces": {
+            "out_e": {
+                "type": "out",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0.0, "maximum": {"property_ref": "cap_kw"}},
+            }
+        },
+        "equations": {"variables": {}, "relations": []},
+        "predefined_interfaces": {},
+        "economics": {
+            "construction": [
+                {
+                    "id": "equip",
+                    "tax_category": "macrs_5y",
+                    "fixed": {"value": "10000", "unit": "USD"},
+                    "linear": [
+                        {"property": "cap_kw", "unit_cost": {"value": "1000", "unit": "USD/kW"}}
+                    ],
+                }
+            ],
+            "maintenance": [
+                {
+                    "id": "om",
+                    "kind": "annual_constant",
+                    "tax_category": "om_expense",
+                    "unit_cost": {"value": "500", "unit": "USD/a"},
+                }
+            ],
+        },
+    }
+    grid_dev = {
+        "name": "grid1",
+        "asset_origin": "existing",
+        "source_prototype": {"id": "acme.device.us_macrs_grid", "revision": 1},
+        "properties": {"max_kw": {"value": 100, "unit": "kW"}},
+        "interfaces": {
+            "export_e": {
+                "type": "in",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0.0, "maximum": {"property_ref": "max_kw"}},
+            }
+        },
+        "equations": {"variables": {}, "relations": []},
+        "predefined_interfaces": {},
+        "economics": {
+            "energy_tariffs": {
+                "export_e": {
+                    "direction": "sale",
+                    "tax_category": "energy_sale_exempt",
+                    "aggregation": "integrate_positive",
+                    "pricing": {"kind": "constant", "value": {"value": "0.10", "unit": "USD/kWh"}},
+                }
+            }
+        },
+    }
+    planning = PlanningConfig.from_dict(
+        {
+            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+            "variables": {
+                "cap_v": {
+                    "device_ref": "gen1",
+                    "parameter": "cap_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "10",
+                    "unit": "kW",
+                }
+            },
+            "constraints": {},
+        }
+    )
+    baseline = {
+        "resolution": "1h",
+        "start_year": 2026,
+        "operation_years": 3,
+        "scenario_mode": "single",
+    }
+    fin_ref = {
+        "profile_id": eff.profile_id,
+        "revision": 1,
+        "ref": {"kind": "object", "object_id": "eff-us-macrs-e2e"},
+    }
+    validated = validate_project_export(
+        {
+            "name": "us_macrs_e2e",
+            "model": {
+                "devices": [gen_dev, grid_dev],
+                "connections": [
+                    {
+                        "name": "c1",
+                        "from_device": "gen1",
+                        "from_port": "out_e",
+                        "to_device": "grid1",
+                        "to_port": "export_e",
+                    }
+                ],
+            },
+            "project_baseline": baseline,
+        },
+        finance=fin_ref,
+        planning=planning.to_dict(),
+        finance_snapshots={"eff-us-macrs-e2e": eff},
+        operation_years=3,
+    )
+    assert validated.ok and validated.artifact is not None, validated.diagnostics
+    artifact = validated.artifact
+
+    doc = json.loads(artifact.canonical_text)
+    models = {}
+    for inst, dev in doc["devices"].items():
+        built = build_math_contribution(document_from_assembly_node(inst, dev))
+        assert built.ok, (inst, built.diagnostics)
+        models[inst] = built.contribution
+
+    materialized = materialize_non_predictive_series(artifact, {}, operation_years=3)
+    evaluation = EvaluationInput(
+        evaluation_years=3,
+        construction_period=0,
+        operation_years=3,
+        discount_rate=0.08,
+        construction_payments=(),
+    )
+    calc_cfg = CalculationConfig(
+        mode="planning",
+        generator="ies.generator.highs_milp@1.4.0",
+        solver="ies.solver.highs@1.16.1",
+        algorithm=None,
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        precision="medium",
+        time_limit_seconds=60,
+        options={"generator": {}, "solver": {}},
+        seed=0,
+        outputs=("solution", "metrics"),
+    )
+
+    gen_in = tmp_path / "gen_in"
+    gen_out = tmp_path / "gen_out"
+    gen_in.mkdir()
+    req, files = build_normalized_stage_input(
+        artifact=artifact,
+        models=models,
+        materialized=materialized,
+        finance=eff,
+        evaluation=evaluation,
+        config=calc_cfg,
+    )
+    for rel, content in files.items():
+        dest = gen_in / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content if isinstance(content, bytes) else content.read_bytes())
+    (gen_in / "request.json").write_text(json.dumps(req), encoding="utf-8")
+
+    gen_dir = _assemble_plugin_with_shared(
+        _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.0/plugin",
+        tmp_path / "plugin_gen_140",
+    )
+    ev_dir = _assemble_plugin_with_shared(
+        _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.0/plugin",
+        tmp_path / "plugin_ev_130",
+    )
+    solver_dir = _REPO_ROOT / "market/artifacts/ies/ies.solver.highs/1.16.1/plugin"
+
+    # 1) Generator 1.4.0
+    p_gen = subprocess.run(
+        [sys.executable, "generator_stage.py"],
+        cwd=gen_dir,
+        env={**os.environ, "PIES_WORK_IN": str(gen_in), "PIES_WORK_OUT": str(gen_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_gen.returncode == 0, p_gen.stderr or p_gen.stdout
+    bundle_dir = gen_out / "bundle"
+    assert (bundle_dir / "bundle.yaml").is_file()
+
+    # 2) HiGHS Solver 1.16.1
+    solver_in = tmp_path / "solver_in"
+    solver_out = tmp_path / "solver_out"
+    solver_in.mkdir()
+    (solver_in / "bundle").symlink_to(bundle_dir)
+    (solver_in / "request.json").write_text(
+        json.dumps({"time_limit_seconds": 60, "seed": 0, "parameters": {"threads": 1}}),
+        encoding="utf-8",
+    )
+    p_sol = subprocess.run(
+        [sys.executable, "solver_stage.py"],
+        cwd=solver_dir,
+        env={**os.environ, "PIES_WORK_IN": str(solver_in), "PIES_WORK_OUT": str(solver_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_sol.returncode == 0, p_sol.stderr or p_sol.stdout
+
+    # 3) ResultAdapter -> ies.engineering-solution@1.0.0
+    sol_path = tmp_path / "solution.json"
+    exec_receipt = ExecutionReceipt(
+        receipt_id="macrs-e2e-rec",
+        bundle_id="macrs-e2e-bnd",
+        assembly_id="us_macrs_e2e",
+        calculation_config_id="macrs-e2e-cfg",
+        attempt_id="macrs-e2e-att",
+        generator_ref="ies.generator.highs_milp@1.4.0",
+        solver_ref="ies.solver.highs@1.16.1",
+        executor_ref="ies.executor.highs@1.16.1",
+        executable_ref="ies.solver.highs@1.16.1",
+        result_adapter_ref=None,
+        status="succeeded",
+        exit_code=0,
+        termination_reason="exited",
+        started_at="2026-01-01T00:00:00Z",
+        ended_at="2026-01-01T00:00:01Z",
+    )
+    outcome = restore_from_bundle_dir(
+        bundle_dir,
+        solver_out / "primal_solution.json",
+        exec_receipt,
+        solution_output_path=sol_path,
+    )
+    assert outcome.compute_result.math_status == "solved"
+    sol_doc = json.loads(sol_path.read_text(encoding="utf-8"))
+    milp_npv = float(sol_doc["solver_summary"]["objective_value"])
+
+    # 4) Official Financial Evaluator 1.3.0
+    ev_in = tmp_path / "ev_in"
+    ev_out = tmp_path / "ev_out"
+    shutil.copytree(gen_in, ev_in)
+    shutil.copy2(sol_path, ev_in / "solution.json")
+    p_ev = subprocess.run(
+        [sys.executable, "finance_evaluator_stage.py"],
+        cwd=ev_dir,
+        env={**os.environ, "PIES_WORK_IN": str(ev_in), "PIES_WORK_OUT": str(ev_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert p_ev.returncode == 0, p_ev.stderr or p_ev.stdout
+    fin_eval = json.loads((ev_out / "financial_evaluation.json").read_text(encoding="utf-8"))
+    assert fin_eval["schema"] == "ies.financial-evaluation"
+    assert fin_eval["currency"] == "USD"
+
+    # Cross-check: MILP objective (generator 1.4.0) == forward evaluator 1.3.0 after-tax NPV
+    eval_npv = float(Decimal(fin_eval["evaluation"]["npv"]))
+    assert eval_npv == pytest.approx(milp_npv, rel=1e-6, abs=1e-4)
+
+    # Verify MACRS 5y accelerated depreciation schedule (20% / 32% / 19.2%) is non-uniform across years 1..3
+    dep_by_year = {
+        int(entry["year"]): Decimal(entry["amount"])
+        for entry in fin_eval["tax_cash"]["depreciation"]
+        if entry["tax_category"] == "macrs_5y"
+    }
+    dep_y1, dep_y2, dep_y3 = dep_by_year[1], dep_by_year[2], dep_by_year[3]
+    assert dep_y1 > 0
+    assert float(dep_y2 / dep_y1) == pytest.approx(0.32 / 0.20, rel=1e-6)
+    assert float(dep_y3 / dep_y1) == pytest.approx(0.192 / 0.20, rel=1e-6)

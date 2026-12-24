@@ -568,12 +568,14 @@ def _validate_proto_economics(
                 )
             )
     if "quote_region" in econ:
+        from iesplan.devices.contracts2 import is_valid_region_code
+
         qr = econ["quote_region"]
-        if not isinstance(qr, str) or not qr.strip():
+        if not is_valid_region_code(qr):
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"economics.quote_region 必须为非空字符串: {qr!r}",
+                    f"economics.quote_region 须符合 ISO2 或 ISO2-Subregion 且禁止 CUSTOM: {qr!r}",
                     file=file,
                     field="economics.quote_region",
                 )
@@ -1424,6 +1426,27 @@ def parse_device_model_v2(
         diags.append(_diag("SYS-CFG-001", "economics 必须是 mapping", file=file, field="economics"))
         econ_raw = {}
 
+    reg_econ_raw = raw.get("regional_economics") or {}
+    if not isinstance(reg_econ_raw, Mapping):
+        diags.append(
+            _diag(
+                "SYS-CFG-001",
+                "regional_economics 必须是 mapping",
+                file=file,
+                field="regional_economics",
+            )
+        )
+        reg_econ_raw = {}
+    if econ_raw and reg_econ_raw:
+        diags.append(
+            _diag(
+                "SYS-CFG-001",
+                "economics 与 regional_economics 互斥，请仅声明其中一种",
+                file=file,
+                field="regional_economics",
+            )
+        )
+
     ext_raw = raw.get("extensions") or {}
     if not isinstance(ext_raw, Mapping):
         diags.append(_diag("SYS-CFG-001", "extensions 必须是 mapping", file=file, field="extensions"))
@@ -1452,6 +1475,7 @@ def parse_device_model_v2(
         asset_origin=asset_origin,
         predefined_interfaces=predef_raw,
         economics=econ_raw,
+        regional_economics=reg_econ_raw,
         extensions=ext_raw,
     )
 
@@ -1472,6 +1496,56 @@ def parse_device_model_v2(
             file=file,
             diags=diags,
         )
+    if reg_econ_raw:
+        from iesplan.devices.contracts2 import is_valid_region_code
+
+        for r_code, r_block in reg_econ_raw.items():
+            if not is_valid_region_code(r_code):
+                diags.append(
+                    _diag(
+                        "SYS-CFG-001",
+                        f"regional_economics 键 {r_code!r} 须符合 ISO2 或 ISO2-Subregion 且禁止 CUSTOM",
+                        file=file,
+                        field=f"regional_economics.{r_code}",
+                    )
+                )
+                continue
+            if not isinstance(r_block, Mapping):
+                diags.append(
+                    _diag(
+                        "SYS-CFG-001",
+                        f"regional_economics.{r_code} 必须是 mapping",
+                        file=file,
+                        field=f"regional_economics.{r_code}",
+                    )
+                )
+                continue
+            if "quote_region" in r_block:
+                diags.append(
+                    _diag(
+                        "SYS-CFG-001",
+                        f"regional_economics.{r_code} 禁止重复嵌套 quote_region",
+                        file=file,
+                        field=f"regional_economics.{r_code}.quote_region",
+                    )
+                )
+            if r_block.get("price_basis") not in ("tax_inclusive", "tax_exclusive"):
+                diags.append(
+                    _diag(
+                        "SYS-CFG-001",
+                        f"regional_economics.{r_code}.price_basis 必填且须为 tax_inclusive 或 tax_exclusive",
+                        file=file,
+                        field=f"regional_economics.{r_code}.price_basis",
+                    )
+                )
+            _validate_proto_economics(
+                r_block,
+                raw_asset_origin,
+                candidate_doc,
+                bundled_files=bundled_files,
+                file=file,
+                diags=diags,
+            )
     _validate_all_bundled_csvs(bundled_files, file=file, diags=diags)
 
     if diags:

@@ -18,7 +18,9 @@ import type {
 } from '../../types'
 import type {
   ClonePrototypePayloadDto,
+  QuoteMatchInfoDto,
   SaveDeviceToLibraryRequestDto,
+  TaxCategoryRemappingDto,
   UnboundSeedNoticeDto,
 } from './contracts'
 import { connectionName, modelSectionFromView } from './mappers'
@@ -48,10 +50,6 @@ export async function clonePrototype(
     name: string
     assetOrigin?: DeviceKind
     position?: { x: number; y: number }
-    fxRate?: string
-    saveExchangeRate?: boolean
-    confirmQuote?: boolean
-    convertPriceSeries?: boolean
     economics?: DeviceEconomics
   },
 ): Promise<{
@@ -59,6 +57,8 @@ export async function clonePrototype(
   deviceName: string
   sourcePrototype: SourcePrototypeRef | null
   unboundNotices: UnboundSeedNoticeDto[]
+  quoteMatch: QuoteMatchInfoDto | null
+  taxCategoryRemappings: TaxCategoryRemappingDto[]
 }> {
   const payload: ClonePrototypePayloadDto = {
     name: input.name,
@@ -66,10 +66,6 @@ export async function clonePrototype(
     ...(input.prototypeId !== undefined ? { prototype_id: input.prototypeId } : {}),
     ...(input.assetOrigin !== undefined ? { asset_origin: input.assetOrigin } : {}),
     ...(input.position !== undefined ? { position: input.position } : {}),
-    ...(input.fxRate ? { fx_rate: input.fxRate } : {}),
-    ...(input.saveExchangeRate ? { save_exchange_rate: true } : {}),
-    ...(input.confirmQuote ? { confirm_quote: true } : {}),
-    ...(input.convertPriceSeries ? { convert_price_series: true } : {}),
     ...(input.economics !== undefined ? { economics: input.economics } : {}),
   }
   const { revision, results } = await sendCommands(projectId, [
@@ -79,12 +75,19 @@ export async function clonePrototype(
   const notices = Array.isArray(cmdResult.unbound_notices)
     ? (cmdResult.unbound_notices as UnboundSeedNoticeDto[])
     : []
+  const remappings = Array.isArray(cmdResult.tax_category_remappings)
+    ? (cmdResult.tax_category_remappings as TaxCategoryRemappingDto[])
+    : []
+  const quoteMatch =
+    cmdResult.quote_match && typeof cmdResult.quote_match === 'object'
+      ? (cmdResult.quote_match as QuoteMatchInfoDto)
+      : null
   const sourceProto =
     cmdResult.source_prototype && typeof cmdResult.source_prototype === 'object'
       ? (cmdResult.source_prototype as SourcePrototypeRef)
       : null
   const deviceName = typeof cmdResult.device === 'string' && cmdResult.device ? cmdResult.device : input.name
-  return { revision, deviceName, sourcePrototype: sourceProto, unboundNotices: notices }
+  return { revision, deviceName, sourcePrototype: sourceProto, unboundNotices: notices, quoteMatch, taxCategoryRemappings: remappings }
 }
 
 /** 画布节点深拷贝（model.duplicate_device）。 */

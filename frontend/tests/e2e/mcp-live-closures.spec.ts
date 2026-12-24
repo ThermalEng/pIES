@@ -318,7 +318,11 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       measureSummary('tools/list', catalog, 65000)
       const toolNames = catalog.result.tools.map((t: any) => t.name)
       expect(toolNames).toContain('install_local_artifact')
-      expect(toolNames).toHaveLength(59)
+      expect(toolNames).toHaveLength(61)
+      expect(toolNames).toEqual(expect.arrayContaining([
+        'list_finance_templates', 'apply_finance_template',
+      ]))
+      expect(toolNames).not.toContain('update_project_exchange_rates')
       expect(toolNames).toContain('get_draft_command_schema')
       const commands = await mcpCall(request, defaultCred.plaintext, 'get_draft_command_schema')
       expect(commands.data.total).toBe(14)
@@ -423,7 +427,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
         payload: {
           prototype_id: specOf(kw).stable_id,
           name: devName(kw),
-          ...(kw === 'grid_connection' ? { confirm_quote: true } : {}),
           asset_origin: kw === 'grid_connection' ? 'existing' : 'new',
         },
       }))

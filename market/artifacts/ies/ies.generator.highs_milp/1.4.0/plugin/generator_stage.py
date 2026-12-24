@@ -1,4 +1,4 @@
-"""Official `ies.generator.highs_milp@1.3.1` stage plugin CLI (zero SDK)."""
+"""Official `ies.generator.highs_milp@1.4.0` stage plugin CLI (zero SDK)."""
 
 from __future__ import annotations
 

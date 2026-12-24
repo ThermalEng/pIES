@@ -316,8 +316,11 @@ export default function FinancePage(props: FinancePageProps) {
       const listed = await listFinanceProfiles()
       setOptions(mapProfileRowsToOptions(listed.items))
       await refreshOverlays(projectIdNum)
+      const hasDeviceEconomics = projectDevices.some((d) => Boolean(d.economics && Object.keys(d.economics).length > 0))
       if (prevBasis && nextBasis && prevBasis !== nextBasis) {
         setPriceBasisChanged({ from: prevBasis, to: nextBasis })
+      } else if (!prevBasis && nextBasis && hasDeviceEconomics) {
+        setPriceBasisChanged({ from: 'unknown', to: nextBasis })
       } else {
         setPriceBasisChanged(null)
       }
@@ -361,8 +364,11 @@ export default function FinancePage(props: FinancePageProps) {
       setBoundId(typeof profile?.id === 'string' ? (profile.id as string) : selectedId)
       setBoundProfile(doc)
       await refreshOverlays(projectIdNum)
+      const hasDeviceEconomics = projectDevices.some((d) => Boolean(d.economics && Object.keys(d.economics).length > 0))
       if (prevBasis && nextBasis && prevBasis !== nextBasis) {
         setPriceBasisChanged({ from: prevBasis, to: nextBasis })
+      } else if (!prevBasis && nextBasis && hasDeviceEconomics) {
+        setPriceBasisChanged({ from: 'unknown', to: nextBasis })
       } else {
         setPriceBasisChanged(null)
       }
@@ -542,8 +548,12 @@ export default function FinancePage(props: FinancePageProps) {
       {priceBasisChanged ? (
         <Alert variant="warning" closable onClose={() => setPriceBasisChanged(null)}>
           {zh
-            ? `含税口径已从 ${priceBasisChanged.from === 'tax_inclusive' ? '含税价' : '不含税价'} 切换为 ${priceBasisChanged.to === 'tax_inclusive' ? '含税价' : '不含税价'}。系统不会静默改写设备价格，请在「系统建模」中重新核对各设备报价与电价。`
-            : `Price basis changed from ${priceBasisChanged.from} to ${priceBasisChanged.to}. Existing device prices were not rewritten; please review device costs and tariffs in System Modeling.`}
+            ? priceBasisChanged.from === 'unknown'
+              ? `首次绑定财税预设（${priceBasisChanged.to === 'tax_inclusive' ? '含税价' : '不含税价'}），当前画布已有设备携带经济参数。系统不会静默改写设备价格，请在「系统建模」中核对价格口径。`
+              : `含税口径已从 ${priceBasisChanged.from === 'tax_inclusive' ? '含税价' : '不含税价'} 切换为 ${priceBasisChanged.to === 'tax_inclusive' ? '含税价' : '不含税价'}。系统不会静默改写设备价格，请在「系统建模」中重新核对各设备报价与电价。`
+            : priceBasisChanged.from === 'unknown'
+              ? `Bound finance profile (${priceBasisChanged.to}) while canvas devices already carry economics. Please review price basis in System Modeling.`
+              : `Price basis changed from ${priceBasisChanged.from} to ${priceBasisChanged.to}. Existing device prices were not rewritten; please review device costs and tariffs in System Modeling.`}
         </Alert>
       ) : null}
       {deviceScanError ? (
@@ -647,7 +657,6 @@ export default function FinancePage(props: FinancePageProps) {
       ) : null}
       <PlatformSemanticsAlert error={semanticsError} />
 
-      {/* 1. 选择地区财务模板 */}
       <Card title={pt('ies.finance.profile_section')}>
         <dl className="ies-kv">
           <dt>{pt('ies.finance.profile_current')}</dt>

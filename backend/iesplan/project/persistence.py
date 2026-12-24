@@ -71,7 +71,6 @@ def _row_to_project(row: Project) -> ProjectRecord:
         baseline_scenario_mode=row.baseline_scenario_mode,
         schema_version=row.schema_version,
         region=row.region,
-        exchange_rates=dict(row.exchange_rates) if isinstance(row.exchange_rates, dict) else {},
         finance_profile_id=row.finance_profile_id,
         overrides_revision=row.overrides_revision,
         effective_finance_revision=row.effective_finance_revision,
@@ -115,7 +114,6 @@ def _row_to_version(row: ProjectVersion) -> ProjectVersionRecord:
         baseline_scenario_mode=row.baseline_scenario_mode,
         currency=row.currency,
         region=row.region,
-        exchange_rates=dict(row.exchange_rates) if isinstance(row.exchange_rates, dict) else {},
         schema_version=row.schema_version,
         content_object_id=row.content_object_id,
         created_at=_iso(row.created_at),
@@ -191,7 +189,6 @@ def create_project(
     description: str | None = None,
     currency: str = "CNY",
     region: str | None = None,
-    exchange_rates: dict[str, str] | None = None,
     baseline_resolution: str = "1h",
     baseline_start_year: int,
     baseline_operation_years: int,
@@ -206,7 +203,6 @@ def create_project(
         owner_id=owner_id,
         currency=currency,
         region=region,
-        exchange_rates=dict(exchange_rates) if exchange_rates else {},
         baseline_resolution=baseline_resolution,
         baseline_start_year=baseline_start_year,
         baseline_operation_years=baseline_operation_years,
@@ -234,16 +230,16 @@ def set_project_status(db: Session, project_id: int, status: str) -> ProjectReco
     return _row_to_project(row)
 
 
-def update_project_exchange_rates(
+def update_project_region(
     db: Session,
     project_id: int,
-    exchange_rates: dict[str, str],
+    region: str | None,
 ) -> ProjectRecord:
-    """更新项目手动报价换算汇率映射（不影响已有画布设备）。"""
+    """更新项目所在地区（用于版本恢复等场景）。"""
     row = db.get(Project, project_id)
     if row is None:
         raise ProjectConflictError("项目不存在", params={"project_id": project_id})
-    row.exchange_rates = dict(exchange_rates)
+    row.region = region
     row.updated_at = _now()
     db.flush()
     return _row_to_project(row)
@@ -367,7 +363,6 @@ def create_version(
     description: str | None = None,
     parent_version_id: int | None = None,
     region: Any = _UNSET,
-    exchange_rates: Any = _UNSET,
 ) -> ProjectVersionRecord:
     """追加不可变版本（含 version_no 分配、内容引用行、current 指针移动）。"""
     project_row = db.get(Project, project_id)
@@ -377,14 +372,6 @@ def create_version(
         select(func.max(ProjectVersion.version_no)).where(ProjectVersion.project_id == project_id)
     ).scalar()
     resolved_region = project_row.region if region is _UNSET else region
-    if exchange_rates is _UNSET:
-        resolved_rates = (
-            dict(project_row.exchange_rates)
-            if isinstance(project_row.exchange_rates, dict)
-            else {}
-        )
-    else:
-        resolved_rates = dict(exchange_rates) if isinstance(exchange_rates, dict) else {}
     row = ProjectVersion(
         project_id=project_id,
         version_no=(max_no or 0) + 1,
@@ -403,7 +390,6 @@ def create_version(
         baseline_scenario_mode=project_row.baseline_scenario_mode,
         currency=project_row.currency,
         region=resolved_region,
-        exchange_rates=resolved_rates,
         schema_version=project_row.schema_version,
         content_object_id=content_object_id,
     )
@@ -556,9 +542,6 @@ class Project(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     currency: Mapped[str] = mapped_column(Text, nullable=False, server_default="CNY")
     region: Mapped[str | None] = mapped_column(Text)
-    exchange_rates: Mapped[dict[str, str]] = mapped_column(
-        JSONB, nullable=False, server_default=sa.text("'{}'")
-    )
     # 项目计算基线(0.6.5 事项 1): 创建时一次性固定, 创建后不可修改
     # (宪法 7.5: 计算序列不使用时间戳或时区, 统一从 0 开始的连续 step)。
     baseline_resolution: Mapped[str] = mapped_column(Text, nullable=False)
@@ -666,9 +649,6 @@ class ProjectVersion(Base):
     baseline_scenario_mode: Mapped[str] = mapped_column(Text, nullable=False)
     currency: Mapped[str | None] = mapped_column(Text)
     region: Mapped[str | None] = mapped_column(Text)
-    exchange_rates: Mapped[dict[str, str]] = mapped_column(
-        JSONB, nullable=False, server_default=sa.text("'{}'")
-    )
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
     content_object_id: Mapped[int] = mapped_column(ForeignKey("objects.id"), nullable=False)
 
