@@ -13,6 +13,6 @@
 
 ## 数据库变更与迁移规范
 
-1. Schema 调整须归属明确领域并编写版本化 Alembic 迁移脚本，禁止在生产或运行时以 `create_all` 替代正式迁移。
+1. Schema 与持久化契约调整须归属明确领域，并在 `backend/iesplan/migrations/` 下编写幂等向前版本化迁移脚本（`schema_migrations` 跟踪；未发布版本变更合入 `releases/next_release.py`），禁止在生产或运行时以 `create_all` 替代正式迁移。
 2. 唯一性、外键关联与状态枚举由数据库约束保障，历史记录不可变性由 Repository 只增不改接口保障。
 3. 所有 Repository 与迁移测试必须在真实 PostgreSQL Docker 容器中验证升级、幂等重放与外键约束。

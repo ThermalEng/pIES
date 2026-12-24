@@ -35,6 +35,7 @@
 | `technical.step_constraints` | 启用的跨实例逐步约束 `step_relation` |
 | `network.closed_ports` / `modeling.system_equations` / `outputs.system_series` | 未连接端口关闭语义、系统技术方程块与辅助序列输出 |
 | `finance.vat` / `finance.construction_input_vat` / `finance.income_tax` / `finance.credit_pools` | 增值税、建设进项、所得税与共享抵扣池规则 |
+| `finance.schedule_depreciation` | 资本化资产的法定比例表 / 加速折旧（如美国 MACRS `method: schedule`，生成器、一体化算法与主财务评价器统一门禁） |
 | `finance.monthly_demand` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | 端口自然月最大使用容量计费、按月梯度（凸与非凸分段）计价、新建设备线性/序列混合维护项 |
 | `finance.amount_references` / `finance.cash_movements` / `finance.assets` / `finance.derived_tax` / `finance.amount_constraints` | 全局金额定义、具名收付、组合资产、派生附加税与 `amount_relation` |
 | `finance.frozen_baseline` / `finance.cashflow_difference` | 非 `absolute` 评价比较基准及税后差额现金流 |
@@ -70,13 +71,13 @@
 
 ### 求解加速结构元数据导出
 
-生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.1.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速官方内置-highs-质量控制)）。
+生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.4.0` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速官方内置-highs-质量控制)）。
 
 ### 生成阶段协作停止
 
-常规生成接口保持纯输入签名；支持长时构模中断的 Provider 可实现 `generate_with_stop(..., stop)` 扩展。当外部任务取消、超时或管理员撤销租约时，停止探针返回停止原因，生成器及时中止构模与文件流出并抛出带对应原因的 `ComputationUnavailableError`，避免继续消耗资源或产出半成品 Bundle。
+常规生成接口保持纯输入签名；支持长时构模中断的 Provider 可实现 `generate_with_stop(..., stop)` 扩展。当外部任务取消或超时时，停止探针返回停止原因，生成器及时中止构模与文件流出并抛出带对应原因的 `ComputationUnavailableError`，避免继续消耗资源或产出半成品 Bundle。
 
-## 官方默认生成器：`ies.generator.highs_milp@1.1.0`
+## 官方默认生成器：`ies.generator.highs_milp@1.4.0`
 
 | 协议项 | 约束与语义 |
 |---|---|

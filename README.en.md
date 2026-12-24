@@ -126,7 +126,7 @@ Every screenshot below comes from a live run of our **10-year industrial campus 
 
 ## 🤖 Direct AI Assistant: From Raw Data to Report
 
-pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)), exposing 59 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting grounded directly in sealed solver outputs.
+pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)), exposing 61 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting grounded directly in sealed solver outputs.
 
 ### How to Connect Your AI Assistant
 
