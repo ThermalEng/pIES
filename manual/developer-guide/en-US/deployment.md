@@ -95,7 +95,8 @@ Release builds embed standard and namespaced OCI labels on `pies-backend`:
 - `org.opencontainers.image.version`: Semantic product version (e.g. `2.1.0`);
 - `org.opencontainers.image.created`: ISO 8601 UTC build timestamp;
 - `fun.maopao.pies.release-tag`: Git release tag (e.g. `v2.1.0`);
-- `fun.maopao.pies.compose-schema`: Compose topology compatibility integer string (currently `"1"`).
+- `fun.maopao.pies.compose-schema`: Compose topology compatibility integer string (currently `"1"`);
+- `fun.maopao.pies.min-upgrade-from`: Minimum running product version allowed to upgrade directly to this release (currently `"2.0.0"`, enabling pre-pull skip-upgrade guards when obsolete migrations are retired).
 
 **Registry-authoritative update detection & version pinning**:
 

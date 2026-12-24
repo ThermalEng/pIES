@@ -95,7 +95,8 @@ pIES 同时提供国内与国际两套免登录公开镜像仓库，全部自有
 - `org.opencontainers.image.version`：语义化产品版本（如 `2.1.0`）；
 - `org.opencontainers.image.created`：ISO 8601 UTC 构建时间戳；
 - `fun.maopao.pies.release-tag`：对应 Git 发布标签（如 `v2.1.0`）；
-- `fun.maopao.pies.compose-schema`：编排结构兼容主版本（正整数字符串，当前为 `"1"`）。
+- `fun.maopao.pies.compose-schema`：编排结构兼容主版本（正整数字符串，当前为 `"1"`）；
+- `fun.maopao.pies.min-upgrade-from`：允许直接升级到本版本的最低产品版本号（默认 `"2.0.0"`；未来跨主版本退役旧迁移脚本时用于拉镜像前阻断跳级升级）。
 
 **同源版本检测与版本锁定**：
 

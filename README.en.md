@@ -169,7 +169,7 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 
 ## ⚡ One-Command Install (Windows / Linux / macOS)
 
-**Only prerequisite**: **Docker and Docker Compose v2** installed and running locally, with internet access on first install to build base images and plugins. No Python, Node.js, or external solver setup is required on your host machine.
+**Only prerequisite**: **Docker and Docker Compose v2** installed and running locally. By default, pIES pulls **prebuilt multi-arch images** (`linux/amd64` / `linux/arm64`) with zero local compilation—no Git, Python, Node.js, or external solver setup is required on your host machine.
 
 > **Need to install Docker first?** Follow the official installation guide for your OS, start Docker, then run the command below:
 > - **Windows**: [Install Docker Desktop on Windows](https://docs.docker.com/desktop/setup/install/windows-install/)
@@ -179,38 +179,38 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 
 ### Windows One-Click Install
 
-- **Option A (Recommended, no Git needed)**: Open **PowerShell**, paste and run for your region:
+- **Option A (Recommended, Prebuilt Images, no Git / no build)**: Open **PowerShell**, paste and run for your region:
 
-  **International (GitHub + official upstream registries)**:
+  **International (GHCR official images + Docker Hub fallback)**:
   ```powershell
   (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
 
-  **China Mainland (Gitee + China Docker/PyPI/npm/Debian mirrors)**:
+  **China Mainland (Tencent Cloud TCR primary + Alibaba Cloud ACR fallback)**:
   ```powershell
   $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
-- **Option B (Double-click)**: Download and unzip this repository, then double-click `scripts\install.bat` (or run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Mirror cn` for China mirrors).
+- **Option B (Local Source Build for Contributors)**: Clone or unzip this repository, then double-click `scripts\install.bat` or run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source`.
 
 ### Linux / macOS One-Click Install
 
-Open a terminal and run (automatically downloads an archive even if `git` is not installed):
+Open a terminal and run (pulls prebuilt images by default; `git` is not required):
 
-**International (GitHub + official upstream registries)**:
+**International (GHCR official images + Docker Hub fallback)**:
 
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```
 
-**China Mainland (Gitee + China mirrors)**:
+**China Mainland (Tencent Cloud TCR primary + Alibaba Cloud ACR fallback)**:
 
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```
 
 > [!NOTE]
-> - **Version Selection**: On a fresh download, the installer prompts you to choose **[1] Stable (latest official Release, recommended)** or **[2] Latest (`master` branch source)** (running inside an already extracted/cloned repository folder—such as double-clicking `install.bat`—reuses the local directory directly); you can also preselect via `PIES_CHANNEL=stable|latest` or `--channel` / `--tag` / `--branch` (Windows: `-Channel` / `-Tag` / `-Branch`), and non-interactive runs default to Stable.
-> - First launch downloads and builds the container environment and official calculation plugins (typically **2–5 minutes**); subsequent restarts take only a few seconds.
+> - **Prebuilt Images & Auto Version Pinning**: After pulling `:latest`, the installer reads the embedded release tag from image metadata and automatically pins `PIES_VERSION` in `.env` (for example `v2.0.0`), typically completing in **30–60 seconds**.
+> - **Source-Build Mode**: To build locally from source for development, pass `--source` (or `--branch master`), or `-Source` (`-Branch master`) on Windows; running the installer inside an already cloned source repository also selects source mode automatically.
 > - To use another port instead of `8080`, pass `PIES_PORT=8081` (Linux / macOS: `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
 > - Both installation profiles connect to the same unified public market (`https://market.pies.maopao.fun/`) and submission gateway (`https://api.pies.maopao.fun`).
 
@@ -226,25 +226,22 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 
 ### Version Upgrade & Rollback (Inside the `pIES` Folder)
 
-- **Upgrade to a release tag or the latest `master` branch** (pauses writes & backs up automatically + tags rollback images + rebuilds & verifies `/api/readyz`):
+- **Upgrade to a release tag** (Git-free in image mode: pre-pulls images online, checks `min-upgrade-from` compatibility, pauses writes & backs up, pins `PIES_VERSION`, and verifies `/api/readyz`):
   - **Linux / macOS**:
     ```bash
     bash scripts/pies-ops.sh upgrade --tag <new-version-tag> --auto-rollback
-    # Or upgrade to the latest master branch:
+    # Source-build deployments only: upgrade to the latest master branch:
     bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
     ```
   - **Windows (PowerShell)**:
     ```powershell
     powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <new-version-tag> -AutoRollback
-    # Or upgrade to the latest master branch:
+    # Source-build deployments only: upgrade to the latest master branch:
     powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
     ```
-- **Manual rollback to the pre-upgrade version**:
+- **Manual rollback to the pre-upgrade version** (restores `PIES_VERSION`, local `pies-rollback-*` tags, and the pre-upgrade snapshot):
   - **Linux / macOS**: `bash scripts/pies-ops.sh rollback` (add `--yes` to skip confirmation)
   - **Windows (PowerShell)**: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback` (add `-Yes` to skip confirmation)
-
-> [!NOTE]
-> **Archive-Installed Instance Notice**: `pies-ops upgrade` requires a Git repository. If `git` was not installed on your machine during initial setup and the installer extracted a source archive instead, back up your data first (via `bash scripts/pies-ops.sh backup` / `.\scripts\pies-ops.ps1 backup`, or by preserving `data/` and `.env`), then re-clone the repository or replace the code directory and run `docker compose up -d --build`.
 
 > [!CAUTION]
 > **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md).

@@ -95,6 +95,7 @@ ARG PIES_VERSION="2.0.0"
 ARG PIES_RELEASE_TAG=""
 ARG PIES_BUILD_CREATED=""
 ARG PIES_COMPOSE_SCHEMA="1"
+ARG PIES_MIN_UPGRADE_FROM="2.0.0"
 
 LABEL org.opencontainers.image.title="pIES Backend" \
       org.opencontainers.image.description="pIES Integrated Energy System Planning & Financial Workbench Backend" \
@@ -104,7 +105,8 @@ LABEL org.opencontainers.image.title="pIES Backend" \
       org.opencontainers.image.version="${PIES_VERSION}" \
       org.opencontainers.image.created="${PIES_BUILD_CREATED}" \
       fun.maopao.pies.release-tag="${PIES_RELEASE_TAG}" \
-      fun.maopao.pies.compose-schema="${PIES_COMPOSE_SCHEMA}"
+      fun.maopao.pies.compose-schema="${PIES_COMPOSE_SCHEMA}" \
+      fun.maopao.pies.min-upgrade-from="${PIES_MIN_UPGRADE_FROM}"
 
 # 测试目标从 runtime-base 并行分叉：dev 依赖先于业务源码安装，避免改动 iesplan/ 时重装 dev 依赖
 FROM runtime-base AS test

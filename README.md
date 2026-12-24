@@ -169,7 +169,7 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 
 ## ⚡ 一键安装（Windows / Linux / macOS）
 
-**唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**，且首次安装需联网构建运行环境。无需在宿主机安装 Python、Node.js 或任何数学求解器。
+**唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**。默认通过**预构建多架构镜像**（`linux/amd64` / `linux/arm64`）秒级拉取启动，无需安装 Git、Python、Node.js 或任何数学求解器，也无需在本地编译镜像。
 
 > **还没安装 Docker？** 请按你的操作系统参考安装教程（安装完成并启动 Docker 后再执行下方命令）：
 > - **Windows**：[Docker Desktop 官方安装教程](https://docs.docker.com/desktop/setup/install/windows-install/)
@@ -179,38 +179,38 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 
 ### Windows 一键安装
 
-- **方式 A（推荐，免装 Git）**：按 `Win + X` 打开 **终端 / PowerShell**，按所在网络环境复制运行：
+- **方式 A（推荐，预构建镜像，免装 Git / 免编译）**：按 `Win + X` 打开 **终端 / PowerShell**，按所在网络环境复制运行：
 
-  **中国大陆（推荐，Gitee 源码 + 国内 Docker/PyPI/npm/Debian 加速源）**：
+  **中国大陆（推荐，腾讯云 TCR 主镜像源 + 阿里云 ACR 自动回退）**：
   ```powershell
   $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
 
-  **国际 / GitHub 官方源**：
+  **国际 / GitHub GHCR 官方镜像源（Docker Hub 自动回退）**：
   ```powershell
   (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
   ```
-- **方式 B（双击运行）**：下载本仓库 ZIP 并解压后，直接双击 `scripts\install.bat`（国内用户可先在 PowerShell 运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Mirror cn`）。
+- **方式 B（本地源码开发构建）**：克隆或下载解压本仓库后，双击 `scripts\install.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source -Mirror cn`。
 
 ### Linux / macOS 一键安装
 
-打开终端，按所在网络环境复制运行（未安装 `git` 时也会自动下载安装包）：
+打开终端，按所在网络环境复制运行（默认拉取预构建镜像，无需安装 `git`）：
 
-**中国大陆（推荐，Gitee 源码 + 国内加速源）**：
+**中国大陆（推荐，腾讯云 TCR 主镜像源 + 阿里云 ACR 自动回退）**：
 
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```
 
-**国际 / GitHub 官方源**：
+**国际 / GitHub GHCR 官方镜像源（Docker Hub 自动回退）**：
 
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```
 
 > [!NOTE]
-> - **版本选择**：首次拉取代码时，安装脚本会提示选择 **[1] 稳定版（自动获取最新正式 Release，推荐）** 或 **[2] 最新版（直接拉取 `master` 分支最新源码）**（若已在解压/克隆好的本地仓库目录内运行或双击 `install.bat`，则直接复用本地目录不再重复下载）；也支持通过环境变量 `PIES_CHANNEL=stable|latest` 或本地参数 `--channel` / `--tag` / `--branch`（Windows 对应 `-Channel` / `-Tag` / `-Branch`）直接指定，无交互终端自动默认稳定版。
-> - 首次安装会自动联网构建基础镜像与官方计算插件，通常需要 **2–5 分钟**；后续启动仅需几秒。
+> - **预构建镜像与版本锁定**：默认拉取 `latest` 预构建镜像后，安装脚本会自动读取镜像内嵌的正式发布标签并锁定到 `.env` 中的 `PIES_VERSION`（例如 `v2.0.0`），通常仅需 **30–60 秒** 即可启动就绪。
+> - **源码构建模式**：如需从源码本地编译开发版本，可附加 `--source`（或 `--branch master`），Windows 对应 `-Source`（或 `-Branch master`）；在已克隆的源码仓库内直接运行脚本也会自动启用源码模式。
 > - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
 > - 无论选择中国大陆源还是国际源，安装完成后访问的官方社区市场（`https://market.pies.maopao.fun/`）与投稿接口（`https://api.pies.maopao.fun`）完全一致。
 
@@ -226,25 +226,22 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 
 ### 版本升级与回滚（在 `pIES` 目录执行）
 
-- **升级到指定版本或 `master` 最新版**（自动停写备份 + 保留旧镜像 + 重建验证）：
+- **升级到指定发布版本**（镜像模式免 Git：先在线预拉取并校验最低前置版本契约，再停写备份、保留旧镜像标签、更新 `PIES_VERSION` 并验证 `/api/readyz`）：
   - **Linux / macOS**：
     ```bash
     bash scripts/pies-ops.sh upgrade --tag <新版本标签> --auto-rollback
-    # 或升级到 master 最新版：
+    # 仅源码部署模式支持升级到 master 分支：
     bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
     ```
   - **Windows（PowerShell）**：
     ```powershell
     powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <新版本标签> -AutoRollback
-    # 或升级到 master 最新版：
+    # 仅源码部署模式支持升级到 master 分支：
     powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
     ```
-- **手动回滚到升级前版本**：
+- **手动回滚到升级前版本**（自动恢复 `PIES_VERSION`、本地 `pies-rollback-*` 镜像标签与升级前数据快照）：
   - **Linux / macOS**：`bash scripts/pies-ops.sh rollback`（跳过确认可加 `--yes`）
   - **Windows（PowerShell）**：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback`（跳过确认可加 `-Yes`）
-
-> [!NOTE]
-> **非 Git 压缩包安装升级提醒**：`pies-ops` 的 `upgrade` 依赖 Git 仓库。若首次安装时本机未装 `git`、安装脚本是通过压缩包解压安装的，请先备份数据（如执行 `bash scripts/pies-ops.sh backup` / `.\scripts\pies-ops.ps1 backup`，或保留 `data/` 与 `.env`），再重新克隆仓库或替换代码目录后执行 `docker compose up -d --build`。
 
 > [!CAUTION]
 > **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
