@@ -284,7 +284,8 @@ class TestDeviceDataUploadAccepted:
         version = body["dataset_version"]
         assert version["version_no"] == 1
         assert version["resolution"] == "1h"
-        assert version["timeline"] == "hourly"
+        assert "timeline" not in version
+        assert "fixed_utc_offset_minutes" not in version
         assert version["fields"]["electricity_demand"]["unit"] == "kW"
         report = body["quality_report"]
         assert report["schema"] == "ies.device-data"

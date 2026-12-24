@@ -395,7 +395,8 @@ test.describe('全局任务选择：默认最新完成、无回退、显式提�
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 60_000 })
     expect(creates.length).toBe(1)
     const frozen = (creates[0].body as Record<string, unknown>)?.evaluation as Record<string, unknown>
-    expect(frozen).toMatchObject({ construction_period: 1, operation_years: 2, discount_rate: 0.08 })
+    expect(frozen).not.toHaveProperty('operation_years')
+    expect(frozen).toMatchObject({ evaluation_years: 3, construction_period: 1, discount_rate: 0.08 })
 
     await soloCtx.close()
     session.assertNoErrors()

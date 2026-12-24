@@ -3,35 +3,17 @@
 外部 API、Worker 及其他应用用例族只经本公开门面消费生态能力。
 """
 
+# ruff: noqa: I001
 from __future__ import annotations
 
-from iesplan.application.ecosystem.bootstrap_suite import (
-    KEY_OFFICIAL_SUITE_INITIALIZED,
-    KEY_OFFICIAL_SUITE_SYNC_STATE,
-    OFFICIAL_STAGE_PLUGIN_IDS,
-    bootstrap_official_suite,
-    enable_official_suite_for_user,
-    official_suite_status,
-)
+# 注: compat/integration/settings/device_models/plugins/market_remote 为无
+# application.configuration 依赖的叶模块，须置于 instance_upgrades 与
+# bootstrap_suite 之前，避免先导入 bootstrap_suite/instance_upgrades 经
+# application.configuration.calc_config 回引 augment_stage_registries_for_user 时成环。
 from iesplan.application.ecosystem.compat import (
     assess_artifact_platform_compatibility,
     check_artifact_pies_compatibility,
     check_plugin_contracts_compatibility,
-)
-from iesplan.application.ecosystem.device_models import (
-    MAX_DEVICE_PACKAGE_BYTES,
-    MAX_DEVICE_YAML_BYTES,
-    export_device_model_case,
-    get_device_seed_data_case,
-    get_enabled_device_prototype,
-    import_device_model_case,
-    validate_device_model_case,
-)
-from iesplan.application.ecosystem.instance_upgrades import (
-    assess_project_plugin_compatibility,
-    is_official_plugin,
-    upgrade_all_projects_for_official_plugins,
-    upgrade_project_plugin_instances,
 )
 from iesplan.application.ecosystem.integration import (
     augment_stage_registries_for_user,
@@ -42,14 +24,18 @@ from iesplan.application.ecosystem.integration import (
     resolve_stage_specs_for_user,
     verify_submission_ecosystem_artifacts,
 )
-from iesplan.application.ecosystem.market_remote import (
-    get_market_artifact_detail_case,
-    get_market_index_case,
-    get_stage_catalog_case,
-    install_from_market_case,
-    request_market_otp_case,
-    submit_to_market_case,
-    verify_market_otp_case,
+from iesplan.application.ecosystem.settings import (
+    get_ecosystem_settings_case,
+    update_ecosystem_settings_case,
+)
+from iesplan.application.ecosystem.device_models import (
+    MAX_DEVICE_PACKAGE_BYTES,
+    MAX_DEVICE_YAML_BYTES,
+    export_device_model_case,
+    get_device_seed_data_case,
+    get_enabled_device_prototype,
+    import_device_model_case,
+    validate_device_model_case,
 )
 from iesplan.application.ecosystem.plugins import (
     MAX_PLUGIN_ZIP_BYTES,
@@ -67,9 +53,28 @@ from iesplan.application.ecosystem.plugins import (
     upload_plugin_zip_case,
     validate_plugin_package_case,
 )
-from iesplan.application.ecosystem.settings import (
-    get_ecosystem_settings_case,
-    update_ecosystem_settings_case,
+from iesplan.application.ecosystem.market_remote import (
+    get_market_artifact_detail_case,
+    get_market_index_case,
+    get_stage_catalog_case,
+    install_from_market_case,
+    request_market_otp_case,
+    submit_to_market_case,
+    verify_market_otp_case,
+)
+from iesplan.application.ecosystem.instance_upgrades import (
+    assess_project_plugin_compatibility,
+    is_official_plugin,
+    upgrade_all_projects_for_official_plugins,
+    upgrade_project_plugin_instances,
+)
+from iesplan.application.ecosystem.bootstrap_suite import (
+    KEY_OFFICIAL_SUITE_INITIALIZED,
+    KEY_OFFICIAL_SUITE_SYNC_STATE,
+    OFFICIAL_STAGE_PLUGIN_IDS,
+    bootstrap_official_suite,
+    enable_official_suite_for_user,
+    official_suite_status,
 )
 
 __all__ = [

@@ -260,13 +260,13 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await page.getByRole('dialog').getByRole('button', { name: /取消|Cancel/i }).click({ timeout: 30_000 })
     await expect(page.getByRole('dialog')).toBeHidden({ timeout: 10_000 })
     await expect
-      .poll(
-        async () =>
-          (await (await page.request.get(`/api/projects/${pid}`)).json() as Json)
-            .draft?.content?.task_working_inputs?.operation_years ?? null,
-        { timeout: 30_000 },
-      )
-      .toBe('2')
+      .poll(async () => (await guiDraft(page, pid)).working?.discount_rate ?? null, {
+        timeout: 30_000,
+      })
+      .toBe('0.08')
+    const savedWorking = (await guiDraft(page, pid)).working
+    expect(savedWorking.construction_period).toBe('1')
+    expect(savedWorking).not.toHaveProperty('operation_years')
     // 离开再回来 + 重载：工作输入不丢失（草稿权威，非页面本地态）。
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('结果分析').click({ timeout: 30_000 })
     await page.getByRole('navigation', { name: /工作台|Workspace/i }).getByText('任务中心').click({ timeout: 30_000 })
@@ -277,6 +277,8 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await expect
       .poll(async () => page.locator('#task-operation-years').inputValue(), { timeout: 30_000 })
       .toBe('2')
+    await expect(page.locator('#task-construction-period')).toHaveValue('1', { timeout: 30_000 })
+    await expect(page.locator('#task-discount-rate')).toHaveValue('0.08', { timeout: 30_000 })
     await expect(page.locator('#task-construction-payment-0')).toHaveValue('0.6', { timeout: 30_000 })
     await expect(page.locator('#task-construction-payment-1')).toHaveValue('0.4', { timeout: 30_000 })
     await page.getByRole('dialog').getByRole('button', { name: /提交任务|Submit task/i }).click({ timeout: 30_000 })

@@ -303,7 +303,7 @@ def _craft_full_version(
     ds_id = resp.json()["dataset"]["id"]
     handle = put_object(db, raw, "text/csv", source_category="test", purpose="full-horizon")
     version = dataset_store.create_version(
-        db, dataset_id=ds_id, timeline="hourly", fixed_utc_offset_minutes=480,
+        db, dataset_id=ds_id,
         fields={"electricity_demand": {"unit": "kW"}}, units={"electricity_demand": "kW"},
         created_by=user.id, resolution="1h",
     )
@@ -993,7 +993,7 @@ def _craft_series_version(
     ds_id = resp.json()["dataset"]["id"]
     handle = put_object(db, raw, "text/csv", source_category="test", purpose="annual-build")
     version = dataset_store.create_version(
-        db, dataset_id=ds_id, timeline="hourly", fixed_utc_offset_minutes=480,
+        db, dataset_id=ds_id,
         fields={field: {"unit": unit}}, units={field: unit},
         created_by=user.id, resolution="1h",
     )
