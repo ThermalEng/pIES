@@ -31,7 +31,7 @@ def manifests() -> dict[str, dict]:
         "data_generator.resample",
     ):
         root = MARKET_ROOT / "artifacts" / "ies" / f"ies.{slug}"
-        (path,) = root.glob("*/plugin/plugin.yaml")
+        path = sorted(root.glob("*/plugin/plugin.yaml"))[-1]
         manifest = load_plugin_manifest(path, check_compat=False)
         result[manifest["kind"]] = manifest
     return result

@@ -204,6 +204,9 @@ def make_draft_device(
         predefined_interfaces=predef,
         economics=economics,
     )
+    if isinstance(node.get("economics"), dict):
+        node["economics"].pop("quote_region", None)
+        node["economics"].pop("price_basis", None)
     if position is not None:
         node["position"] = position
     return node

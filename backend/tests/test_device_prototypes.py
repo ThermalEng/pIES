@@ -219,6 +219,7 @@ def _custom_grid_dict(
             }
         },
         "economics": {
+            "quote_region": "CN-Mainland",
             "price_basis": "tax_inclusive",
             "energy_tariffs": {
                 "power_out": {
@@ -281,11 +282,19 @@ def _pack_custom_device_zip(
     )
 
 
-def _create_project(client: TestClient, hdrs: dict[str, str], name: str, resolution: str = "1h") -> int:
+def _create_project(
+    client: TestClient,
+    hdrs: dict[str, str],
+    name: str,
+    resolution: str = "1h",
+    *,
+    region: str | None = "CN-Mainland",
+) -> int:
     resp = client.post(
         "/api/projects",
         json={
             "name": name,
+            "region": region,
             "baseline_resolution": resolution,
             "baseline_start_year": 2026, "baseline_operation_years": 1,
             "baseline_scenario_mode": "single",
@@ -1557,6 +1566,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         },
         "equations": {"variables": {}, "relations": []},
         "economics": {
+            "quote_region": "CN-Mainland",
             "price_basis": "tax_inclusive",
             "energy_tariffs": {
                 "elec_out": {
