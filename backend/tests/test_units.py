@@ -117,6 +117,22 @@ class TestMultiCurrencyUnits:
         with pytest.raises(UnitError):
             convert(10.0, code, code)
 
+    def test_non_convertible_currencies_derived_from_units(self):
+        from iesplan.core.units import (
+            CATEGORY_CURRENCY,
+            NON_CONVERTIBLE_CURRENCIES,
+            SI_BASE_SYMBOL,
+            UNITS,
+        )
+
+        expected = frozenset(
+            sym
+            for sym, spec in UNITS.items()
+            if spec.category == CATEGORY_CURRENCY and sym != SI_BASE_SYMBOL[CATEGORY_CURRENCY]
+        )
+        assert NON_CONVERTIBLE_CURRENCIES == expected
+        assert SI_BASE_SYMBOL[CATEGORY_CURRENCY] not in NON_CONVERTIBLE_CURRENCIES
+
 
 class TestConvertErrors:
     """拒绝非法输入。"""

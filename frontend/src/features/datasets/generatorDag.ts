@@ -15,6 +15,7 @@ import type {
   GeneratorRecipe,
 } from '../../types'
 import type { StageCatalogEntryDto } from '../config'
+import { CURRENCY_ALIAS_MAP, SUPPORTED_CURRENCIES } from '../../shared/units'
 
 export interface DataReferenceSchemaConstraint {
   allowedModes: string[]
@@ -151,12 +152,14 @@ const PUBLIC_UNIT_VOCABULARY: readonly (readonly [string, string | null, readonl
   ['K', 'temperature', ['k', '开尔文']],
   ['C', 'temperature', ['c', '℃', '摄氏度', '°c']],
   ['F', 'temperature', ['f', '华氏度']],
-  // Currency (distinct currencies are not linearly convertible)
-  ['CNY', 'currency:CNY', ['元', '人民币']],
-  ['USD', 'currency:USD', ['美元']],
-  ['EUR', 'currency:EUR', ['欧元']],
-  ['JPY', 'currency:JPY', ['日元']],
-  ['GBP', 'currency:GBP', ['英镑']],
+  // Currency (distinct currencies are not linearly convertible; single-source from shared/units)
+  ...SUPPORTED_CURRENCIES.map((code): [string, string, string[]] => [
+    code,
+    `currency:${code}`,
+    Object.entries(CURRENCY_ALIAS_MAP)
+      .filter(([alias, target]) => target === code && alias !== code)
+      .map(([alias]) => alias),
+  ]),
   // Duration -> time
   ['s', 'time', ['s', 'sec', '秒']],
   ['min', 'time', ['分钟', 'minute', '分']],

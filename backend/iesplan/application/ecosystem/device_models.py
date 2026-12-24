@@ -331,7 +331,7 @@ def import_device_model_case(
         "tier": doc.device.tier,
         "tags": list(doc.device.tags),
         "asset_origin": doc.asset_origin,
-        "has_economics": bool(doc.economics),
+        "has_economics": bool(doc.economics) or bool(doc.regional_economics),
         "device": canonical_receipt(doc),
         "names": dict(doc.device.names),
         "device_summary": summary,

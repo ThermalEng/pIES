@@ -50,7 +50,6 @@ export interface ProjectDto {
   owner_id: number
   currency: Currency
   region?: string | null
-  exchange_rates?: Record<string, string>
   project_baseline: ProjectBaselineDto
   schema_version: number
   current_draft_id: number | null

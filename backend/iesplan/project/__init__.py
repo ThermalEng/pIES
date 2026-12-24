@@ -58,7 +58,7 @@ project_name_exists = persistence.project_name_exists
 record_maintenance_action = persistence.record_maintenance_action
 set_project_status = persistence.set_project_status
 update_draft_content_ref = persistence.update_draft_content_ref
-update_project_exchange_rates = persistence.update_project_exchange_rates
+update_project_region = persistence.update_project_region
 update_revision_pointers = persistence.update_revision_pointers
 
 #: 领域不可变表清单(唯一真相归 persistence 所有, 本门面只做引用重导出)。
@@ -108,7 +108,7 @@ __all__ = [
     "require_version",
     "set_project_status",
     "update_draft_content_ref",
-    "update_project_exchange_rates",
+    "update_project_region",
     "update_revision_pointers",
     "version_to_dict",
     "IMMUTABLE_TABLES",

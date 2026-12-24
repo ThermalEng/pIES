@@ -69,7 +69,6 @@ def project_to_dict(project: ProjectRecord) -> dict:
         "owner_id": project.owner_id,
         "currency": project.currency,
         "region": project.region,
-        "exchange_rates": dict(project.exchange_rates or {}),
         "project_baseline": {
             "resolution": project.baseline_resolution,
             "start_year": project.baseline_start_year,
@@ -121,7 +120,6 @@ def version_to_dict(version: ProjectVersionRecord) -> dict:
         },
         "currency": version.currency,
         "region": version.region,
-        "exchange_rates": dict(version.exchange_rates or {}),
         "schema_version": version.schema_version,
         "content_object_id": version.content_object_id,
     }

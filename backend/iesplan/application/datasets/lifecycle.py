@@ -606,15 +606,13 @@ def import_seed_dataset_in_transaction(
     resolution: str,
     csv_bytes: bytes,
     conversion_note: str,
-    deduplicate_by_note: bool = True,
 ) -> DatasetVersionRecord:
-    """Copy-on-Drop 原子导入设备原型示例序列（未换算按 conversion_note 去重；显式汇率换算新建版本）。"""
-    if deduplicate_by_note:
-        for ds in dataset_domain.list_datasets(db, project_id):
-            for ver in dataset_domain.list_versions(db, ds.id):
-                prov = ver.provenance
-                if isinstance(prov, dict) and prov.get("conversion_note") == conversion_note:
-                    return ver
+    """Copy-on-Drop 原子导入设备原型示例序列（按 conversion_note 去重复用已有版本）。"""
+    for ds in dataset_domain.list_datasets(db, project_id):
+        for ver in dataset_domain.list_versions(db, ds.id):
+            prov = ver.provenance
+            if isinstance(prov, dict) and prov.get("conversion_note") == conversion_note:
+                return ver
 
     existing_names = {ds.name for ds in dataset_domain.list_datasets(db, project_id)}
     candidate_name = name

@@ -51,6 +51,7 @@ import {
   TaskOutcomeBadge,
   TaskStatusBadge,
 } from '../components/ui'
+import { SUPPORTED_CURRENCIES, regionCodeToFlagEmoji } from '../shared/units'
 import { ApiError } from '../types'
 import type { BaselineResolution, Currency, Project, ProjectListParams, Task } from '../types'
 
@@ -306,9 +307,10 @@ export default function ProjectsPage() {
       })
       setCreateOpen(false)
       setCreateName('')
-      setCreateRegion('CN-Mainland')
-      setCreateCurrency('CNY')
-      setCreateTemplateId(regionCatalog.length > 0 ? 'cn-general-industrial' : '')
+      const defaultRegion = regionCatalog.find((r) => r.code === createRegion) ?? regionCatalog[0] ?? null
+      setCreateRegion(defaultRegion?.code ?? '')
+      setCreateCurrency((defaultRegion?.default_currency as Currency | null) ?? 'CNY')
+      setCreateTemplateId(defaultRegion?.default_template_id ?? '')
       setCreateResolution('1h')
       setCreateStartYear('')
       setCreateStartYearError(null)
@@ -617,11 +619,15 @@ export default function ProjectsPage() {
                 }
               }}
             >
-              {regionCatalog.map((r) => (
-                <option key={r.code} value={r.code}>
-                  {zh ? r.name_zh : r.name_en}
-                </option>
-              ))}
+              {regionCatalog.map((r) => {
+                const flag = regionCodeToFlagEmoji(r.code)
+                const label = zh ? r.name_zh : r.name_en
+                return (
+                  <option key={r.code} value={r.code}>
+                    {flag ? `${flag} ${label}` : r.code === 'CUSTOM' ? `🌐 ${label}` : label}
+                  </option>
+                )
+              })}
             </Select>
           </FormField>
         ) : null}
@@ -631,11 +637,11 @@ export default function ProjectsPage() {
             value={createCurrency}
             onChange={(event) => setCreateCurrency(event.target.value as Currency)}
           >
-            <option value="CNY">{t('ies.project.currency_cny')}</option>
-            <option value="USD">{t('ies.project.currency_usd')}</option>
-            <option value="EUR">{t('ies.project.currency_eur')}</option>
-            <option value="JPY">{t('ies.project.currency_jpy')}</option>
-            <option value="GBP">{t('ies.project.currency_gbp')}</option>
+            {SUPPORTED_CURRENCIES.map((code) => (
+              <option key={code} value={code}>
+                {t(`ies.project.currency_${code.toLowerCase()}`)}
+              </option>
+            ))}
           </Select>
         </FormField>
         <FormField

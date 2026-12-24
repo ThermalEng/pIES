@@ -785,8 +785,9 @@ def _validate_economics(
     doc: Mapping[str, Any],
     *,
     bundled_files: Mapping[str, bytes] | None,
+    econ_override: Mapping[str, Any] | None = None,
 ) -> None:
-    econ = doc.get("economics") or {}
+    econ = econ_override if econ_override is not None else (doc.get("economics") or {})
     if not econ:
         return
     asset_origin = doc.get("asset_origin")
@@ -1063,6 +1064,13 @@ def validate_device_model_mapping(
     _validate_structure_and_equations(doc)
     _validate_predefined_and_bundled(doc, bundled_files=bundled_files)
     _validate_economics(doc, bundled_files=bundled_files)
+    reg_econ = doc.get("regional_economics") or {}
+    if isinstance(reg_econ, Mapping):
+        for r_code, r_block in reg_econ.items():
+            if not re.fullmatch(r"^[A-Z]{2}(?:-[A-Za-z0-9]+)?$", str(r_code)) or str(r_code) == "CUSTOM":
+                raise MarketValidationError(f"Invalid regional_economics key: {r_code!r}")
+            if isinstance(r_block, Mapping):
+                _validate_economics(doc, bundled_files=bundled_files, econ_override=r_block)
     return doc
 
 
@@ -1227,6 +1235,31 @@ def _summary_label(semantics: Mapping[str, Any] | None) -> dict[str, str] | None
     return out or None
 
 
+def _econ_referenced_price_paths(econ: Mapping[str, Any]) -> list[str]:
+    paths: list[str] = []
+    seen: set[str] = set()
+    for entry in (econ.get("energy_tariffs") or {}).values():
+        if not isinstance(entry, Mapping):
+            continue
+        pricing = entry.get("pricing") or {}
+        if not isinstance(pricing, Mapping):
+            continue
+        pkind = pricing.get("kind")
+        if pkind == "time_series" and isinstance(pricing.get("path"), str):
+            p = pricing["path"].strip()
+            if p and p not in seen:
+                seen.add(p)
+                paths.append(p)
+        elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
+            for m_entry in pricing["months"].values():
+                if isinstance(m_entry, Mapping) and isinstance(m_entry.get("path"), str):
+                    p = m_entry["path"].strip()
+                    if p and p not in seen:
+                        seen.add(p)
+                        paths.append(p)
+    return paths
+
+
 def _detect_currency(econ: Mapping[str, Any], bundled_files: Mapping[str, bytes] | None) -> str | None:
     for item in econ.get("construction") or ():
         if isinstance(item, Mapping):
@@ -1284,12 +1317,14 @@ def _detect_currency(econ: Mapping[str, Any], bundled_files: Mapping[str, bytes]
                     cur = extract_currency(u)
                     if cur:
                         return cur
-    for rel_path, raw_bytes in sorted((bundled_files or {}).items()):
-        if _is_price_series_csv(raw_bytes):
-            _, unit, _ = _parse_price_series_csv(raw_bytes, label=rel_path)
-            cur = extract_currency(unit)
-            if cur:
-                return cur
+    if bundled_files:
+        for rel_path in _econ_referenced_price_paths(econ):
+            raw_bytes = bundled_files.get(rel_path)
+            if raw_bytes is not None and _is_price_series_csv(raw_bytes):
+                _, unit, _ = _parse_price_series_csv(raw_bytes, label=rel_path)
+                cur = extract_currency(unit)
+                if cur:
+                    return cur
     return None
 
 
@@ -1360,23 +1395,28 @@ def build_device_summary(
         key_properties.append(prop_entry)
 
     econ = doc.get("economics") or {}
-    has_econ = bool(econ)
+    reg_econ = doc.get("regional_economics") or {}
+    has_econ = bool(econ) or bool(reg_econ)
     econ_summary: dict[str, Any] | None = None
-    if has_econ:
-        currency = _detect_currency(econ, bundled_files) or "CNY"
+    reg_summary: dict[str, Any] | None = None
+    supported_regions: list[str] = []
+
+    def _sum_block(block: Mapping[str, Any], region_code: str | None = None) -> dict[str, Any]:
+        currency = _detect_currency(block, bundled_files)
         construction_sum: list[dict[str, Any]] = []
-        for item in econ.get("construction") or []:
+        for item in block.get("construction") or []:
             c_entry: dict[str, Any] = {"id": item["id"]}
             if item.get("fixed") is not None:
                 c_entry["fixed"] = dict(item["fixed"])
             if item.get("linear"):
                 c_entry["linear"] = [
-                    {"property": f["property"], "unit_cost": dict(f["unit_cost"])} for f in item["linear"]
+                    {"property": f["property"], "unit_cost": dict(f["unit_cost"])}
+                    for f in item["linear"]
                 ]
             construction_sum.append(c_entry)
 
         maintenance_sum: list[dict[str, Any]] = []
-        for item in econ.get("maintenance") or []:
+        for item in block.get("maintenance") or []:
             m_entry: dict[str, Any] = {"id": item["id"], "kind": item["kind"]}
             if item.get("property") is not None:
                 m_entry["property"] = item["property"]
@@ -1389,7 +1429,7 @@ def build_device_summary(
             maintenance_sum.append(m_entry)
 
         tariff_sum: list[dict[str, Any]] = []
-        for iface_id, entry in sorted((econ.get("energy_tariffs") or {}).items()):
+        for iface_id, entry in sorted((block.get("energy_tariffs") or {}).items()):
             pricing = entry.get("pricing") or {}
             t_entry: dict[str, Any] = {
                 "interface": iface_id,
@@ -1401,14 +1441,33 @@ def build_device_summary(
                 t_entry["value"] = dict(pricing["value"])
             tariff_sum.append(t_entry)
 
-        econ_summary = {
-            "currency": currency,
-            "quote_region": econ.get("quote_region") if isinstance(econ.get("quote_region"), str) else None,
-            "price_basis": econ.get("price_basis") if isinstance(econ.get("price_basis"), str) else None,
+        qr = region_code or (
+            block.get("quote_region") if isinstance(block.get("quote_region"), str) else None
+        )
+        return {
+            **({"currency": currency} if currency is not None else {}),
+            "quote_region": qr,
+            "price_basis": block.get("price_basis") if isinstance(block.get("price_basis"), str) else None,
             "construction": construction_sum,
             "maintenance": maintenance_sum,
             "energy_tariffs": tariff_sum,
         }
+
+    if isinstance(reg_econ, Mapping) and reg_econ:
+        reg_summary = {}
+        for r_code, r_block in reg_econ.items():
+            if (
+                re.fullmatch(r"^[A-Z]{2}(?:-[A-Za-z0-9]+)?$", str(r_code))
+                and str(r_code) != "CUSTOM"
+                and isinstance(r_block, Mapping)
+            ):
+                supported_regions.append(str(r_code))
+                reg_summary[str(r_code)] = _sum_block(r_block, region_code=str(r_code))
+    elif econ:
+        econ_summary = _sum_block(econ)
+        qr = econ.get("quote_region")
+        if isinstance(qr, str) and qr != "CUSTOM" and re.fullmatch(r"^[A-Z]{2}(?:-[A-Za-z0-9]+)?$", qr):
+            supported_regions.append(qr)
 
     return {
         "category": str(dev["category"]),
@@ -1420,5 +1479,7 @@ def build_device_summary(
         "key_properties": key_properties,
         "has_economics": has_econ,
         "economics_summary": econ_summary,
+        "supported_regions": supported_regions,
+        "regional_economics_summary": reg_summary,
         "seed_datasets": _summarize_seed_datasets(bundled_files),
     }

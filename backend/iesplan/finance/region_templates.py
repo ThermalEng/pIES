@@ -159,15 +159,19 @@ def _cap_sched(
 
 
 # ---------------------------------------------------------------------------
-# 6 个内置地区与对应币种无关财税模板
+# 3+1 个内置地区财税框架模板（中国增值税含税 / 欧盟增值税不含税 / 美国无池销售税+MACRS / 通用税前）
 # ---------------------------------------------------------------------------
 
 REGIONS: Final[tuple[RegionInfo, ...]] = (
     RegionInfo("CN-Mainland", "中国大陆", "China (Mainland)", "CNY", "cn-general-industrial"),
-    RegionInfo("US", "美国", "United States", "USD", "us-commercial-macrs"),
-    RegionInfo("JP", "日本", "Japan", "JPY", "jp-general-industrial"),
-    RegionInfo("DE", "德国", "Germany", "EUR", "de-commercial"),
-    RegionInfo("GB", "英国", "United Kingdom", "GBP", "gb-commercial"),
+    RegionInfo("EU", "欧洲（增值税框架）", "Europe (VAT Framework)", "EUR", "eu-commercial-vat"),
+    RegionInfo(
+        "US",
+        "美国（销售税+MACRS）",
+        "United States (Sales Tax + MACRS)",
+        "USD",
+        "us-commercial-macrs",
+    ),
     RegionInfo("CUSTOM", "其他 / 自定义", "Other / Custom", None, "intl-pre-tax-benchmark"),
 )
 
@@ -199,6 +203,10 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
         _body={
             "has_pool": True,
             "tax_categories": {
+                "general_energy_trade": _op(
+                    "通用能源与货物交易 (13%)", "0.13", "1", "main_pool",
+                    usage="energy",
+                ),
                 "power_trade": _op(
                     "电力购售交易 (13%)", "0.13", "1", "main_pool",
                     usage="energy", carriers=["electricity"],
@@ -212,11 +220,13 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                 "overhaul_10y": _cap_sl("设备大修更换 (13%, 10年)", "0.13", "1", "main_pool", 10, "0", False),
             },
             "default_tax_categories": {
-                "energy_default": "power_trade",
+                "energy_default": "general_energy_trade",
                 "energy_by_carrier": {
                     "electricity": "power_trade",
                     "gas": "gas_heat_trade",
                     "heat": "gas_heat_trade",
+                    "cooling": "gas_heat_trade",
+                    "steam": "gas_heat_trade",
                 },
                 "maintenance": "om_service",
                 "overhaul": "overhaul_10y",
@@ -289,42 +299,12 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
         },
     ),
     RegionFinanceTemplate(
-        template_id="jp-general-industrial",
-        region="JP",
-        name_zh="日本一般工商业",
-        name_en="Japan General Industrial",
-        summary_zh="不含税口径；消费税 10%、直线折旧 15年、法人税 23.2%（10年亏损结转）",
-        summary_en="Tax-exclusive; JCT 10%, 15y straight-line depreciation, CIT 23.2% (10y carryforward)",
-        default_currency="JPY",
-        price_basis="tax_exclusive",
-        uses_schedule_depreciation=False,
-        _body={
-            "has_pool": True,
-            "tax_categories": {
-                "energy_jct": _op("能源购售消费税 (10%)", "0.10", "1", "main_pool", usage="energy"),
-                "om_jct": _op("日常运维消费税 (10%)", "0.10", "1", "main_pool", usage="maintenance"),
-                "equip_capex": _cap_sl("设备投资折旧 (10%, 15年)", "0.10", "1", "main_pool", 15, "0.05"),
-                "overhaul_capex": _cap_sl(
-                    "设备大修折旧 (10%, 10年)", "0.10", "1", "main_pool", 10, "0", False
-                ),
-            },
-            "default_tax_categories": {
-                "energy_default": "energy_jct",
-                "maintenance": "om_jct",
-                "overhaul": "overhaul_capex",
-                "construction": "equip_capex",
-            },
-            "surtaxes": {},
-            "income_tax": {"enabled": True, "rate": _m("0.232"), "loss_carryforward_years": 10},
-        },
-    ),
-    RegionFinanceTemplate(
-        template_id="de-commercial",
-        region="DE",
-        name_zh="德国工商业",
-        name_en="Germany Commercial",
-        summary_zh="不含税口径；增值税 19%、直线折旧 20年、综合企业所得税 30%",
-        summary_en="Tax-exclusive; VAT 19%, 20y straight-line depreciation, combined CIT 30%",
+        template_id="eu-commercial-vat",
+        region="EU",
+        name_zh="欧洲工商业（标准增值税框架）",
+        name_en="Europe Commercial (Standard VAT Framework)",
+        summary_zh="不含税口径；标准增值税抵扣池 19%（可按国别覆盖）、直线折旧 20年、所得税 25%",
+        summary_en="Tax-exclusive; standard VAT credit pool 19% (overridable), 20y straight-line, CIT 25%",
         default_currency="EUR",
         price_basis="tax_exclusive",
         uses_schedule_depreciation=False,
@@ -336,36 +316,6 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                 "equip_capex": _cap_sl("设备投资折旧 (19%, 20年)", "0.19", "1", "main_pool", 20, "0"),
                 "overhaul_capex": _cap_sl(
                     "设备大修折旧 (19%, 10年)", "0.19", "1", "main_pool", 10, "0", False
-                ),
-            },
-            "default_tax_categories": {
-                "energy_default": "energy_vat",
-                "maintenance": "om_vat",
-                "overhaul": "overhaul_capex",
-                "construction": "equip_capex",
-            },
-            "surtaxes": {},
-            "income_tax": {"enabled": True, "rate": _m("0.30"), "loss_carryforward_years": 20},
-        },
-    ),
-    RegionFinanceTemplate(
-        template_id="gb-commercial",
-        region="GB",
-        name_zh="英国工商业",
-        name_en="United Kingdom Commercial",
-        summary_zh="不含税口径；增值税 20%、直线折旧 20年、公司所得税 25%",
-        summary_en="Tax-exclusive; VAT 20%, 20y straight-line depreciation, CIT 25%",
-        default_currency="GBP",
-        price_basis="tax_exclusive",
-        uses_schedule_depreciation=False,
-        _body={
-            "has_pool": True,
-            "tax_categories": {
-                "energy_vat": _op("能源购售增值税 (20%)", "0.20", "1", "main_pool", usage="energy"),
-                "om_vat": _op("日常运维增值税 (20%)", "0.20", "1", "main_pool", usage="maintenance"),
-                "equip_capex": _cap_sl("设备投资折旧 (20%, 20年)", "0.20", "1", "main_pool", 20, "0"),
-                "overhaul_capex": _cap_sl(
-                    "设备大修折旧 (20%, 10年)", "0.20", "1", "main_pool", 10, "0", False
                 ),
             },
             "default_tax_categories": {

@@ -1,5 +1,10 @@
 # 更新日志 — 官方财务评价器
 
+## 1.3.0 (v2.0.0)
+
+- 支持比例表 / MACRS 加速折旧（`finance.schedule_depreciation`），复用共享内核 `schedule_period_amount`。
+- 兼容平台版本更新为 `>=1.9.0,<3.0.0`。
+
 ## 1.2.0 (v1.9.0)
 
 - 适配 1.9.0 自包含设备节点（`source_prototype` 溯源，无旧版 `definition` 字段）。

@@ -1,90 +1,43 @@
-"""设备报价本地化与手动汇率换算纯逻辑（GUI 与 MCP 共用同一语义）。
+"""设备报价地区匹配与默认税目路由纯逻辑（GUI 与 MCP 共用同一语义，无汇率换算）。
 
 契约约束：
-1. 统一汇率定义：``1`` 单位项目结算币种 = ``X`` 单位外币（仅手动指定，无实时汇率）。
-2. 严禁直接替换币种字符串而不按确认汇率换算。
-3. 5 步确定性判定优先级：
-   ① 无经济参数 → 直接拖入；
-   ② 跨地区能源价格 → 优先确认当地计价；
-   ③ 含税口径不同或未知 → 显式确认；
-   ④ 币种不同 → 按确认汇率换算；
-   ⑤ 其余情况 → 直接克隆。
-4. ``quote_region`` 与 ``price_basis`` 仅用于导入与确认，写入项目节点前剥离。
+1. 严禁任何跨币种汇率换算或直接替换币种字符串。
+2. 原型支持单块 ``economics`` 或多地区 ``regional_economics``（互斥）：
+   - 多地区 ``regional_economics``：键须符合 ``^[A-Z]{2}(?:-[A-Za-z0-9]+)?$`` 且禁止 ``CUSTOM``，
+     每项必填 ``price_basis`` 且禁止嵌套 ``quote_region``。
+   - 单块 ``economics``：省略 ``quote_region`` 或 ``price_basis`` 视为未知，拖入已设地区或
+     已绑财税的项目均不自动带入，仅作只读参考。
+3. 拖入匹配规则（无阻塞弹窗）：
+   - Case A（无任何经济预设）：直接克隆物理节点；
+   - Case B（地区与币种匹配；若项目已绑财税则 ``price_basis`` 亦须匹配）：克隆该预设、
+     导入该预设引用的同分辨率示例价格 CSV，并按 ``default_tax_categories`` 自动补齐缺失科目；
+   - Case C（任一不匹配或未知）：落盘为空 ``economics``（除非调用方显式传入同币种覆盖），
+     不导入跨地区价格 CSV，侧栏按 ``source_prototype`` 展示只读参考报价。
+4. ``quote_region`` 与 ``price_basis`` 仅用于导入匹配，写入项目节点前剥离。
 """
 
 from __future__ import annotations
 
-import copy
+import re
 from collections.abc import Mapping
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from iesplan.core.econ_units import extract_currency
-from iesplan.core.units import UnitError, normalize_unit
-from iesplan.finance.pricecsv import PriceSeriesMeta, emit_price_series_csv, parse_price_series_file
-from iesplan.finance.triplet import CURRENCIES, PRICE_BASIS_VALUES, FinanceTripletError
+from iesplan.finance.triplet import PRICE_BASIS_VALUES
 
-_PRICE_QUANT = Decimal("0.0001")
+REGION_CODE_RE = re.compile(r"^[A-Z]{2}(?:-[A-Za-z0-9]+)?$")
 
 
-def _parse_positive_decimal(raw: object, field: str) -> Decimal:
-    if not isinstance(raw, str) or raw.strip() != raw or not raw:
-        raise FinanceTripletError(f"{field}: 汇率必须为非空正十进制字符串: {raw!r}")
-    try:
-        val = Decimal(raw)
-    except (InvalidOperation, ValueError) as exc:
-        raise FinanceTripletError(f"{field}: 汇率十进制解析失败: {raw!r}") from exc
-    if not val.is_finite() or val <= 0:
-        raise FinanceTripletError(f"{field}: 汇率必须为有限正数: {raw!r}")
-    return val
-
-
-def validate_exchange_rates(
-    rates: Mapping[str, Any] | None,
-    project_currency: str,
-) -> dict[str, str]:
-    """校验项目手动报价换算汇率映射（1 project_currency = X foreign_currency）。"""
-    if rates is None:
-        return {}
-    if not isinstance(rates, Mapping):
-        raise FinanceTripletError("exchange_rates 必须为币种到十进制字符串的映射")
-    out: dict[str, str] = {}
-    for raw_code, raw_rate in sorted(rates.items()):
-        if not isinstance(raw_code, str) or raw_code not in CURRENCIES:
-            raise FinanceTripletError(f"exchange_rates: 不支持的币种代码 {raw_code!r}")
-        if raw_code == project_currency:
-            raise FinanceTripletError(
-                f"exchange_rates: 无需配置项目结算币种自身的汇率 ({project_currency})"
-            )
-        _parse_positive_decimal(raw_rate, f"exchange_rates.{raw_code}")
-        out[raw_code] = raw_rate
-    return out
-
-
-def _format_decimal_trim(val: Decimal) -> str:
-    text = format(val, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return text or "0"
+def is_valid_region_code(code: object) -> bool:
+    """校验设备原型经济预设地区代码（ISO2 或 ISO2-Subregion，禁止 CUSTOM）。"""
+    return isinstance(code, str) and code != "CUSTOM" and bool(REGION_CODE_RE.match(code))
 
 
 def _unit_currency(unit: object) -> str | None:
     if not isinstance(unit, str) or not unit.strip():
         return None
     return extract_currency(unit)
-
-
-def _rewrite_unit_currency(unit: str, source_currency: str, target_currency: str) -> str:
-    """将单位串中的源币种前缀替换为目标币种，复用 core 规范化支持中文别名。"""
-    raw = unit.strip()
-    try:
-        canonical = normalize_unit(raw)
-    except UnitError:
-        canonical = raw
-    head, sep, tail = canonical.partition("/")
-    if extract_currency(head) != source_currency:
-        return raw
-    return f"{target_currency}{sep}{tail.strip()}" if sep else target_currency
 
 
 def _iter_economics_units(economics: Mapping[str, Any] | None) -> list[str]:
@@ -131,7 +84,9 @@ def _iter_economics_units(economics: Mapping[str, Any] | None) -> list[str]:
                         units.append(u)
                 elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
                     for m_entry in pricing["months"].values():
-                        if isinstance(m_entry, Mapping) and isinstance(m_entry.get("series_meta"), Mapping):
+                        if isinstance(m_entry, Mapping) and isinstance(
+                            m_entry.get("series_meta"), Mapping
+                        ):
                             u = m_entry["series_meta"].get("unit")
                             if isinstance(u, str):
                                 units.append(u)
@@ -168,217 +123,419 @@ def detect_economics_currency(economics: Mapping[str, Any] | None) -> str | None
     return None
 
 
-def convert_money_atom(
-    atom: Mapping[str, Any],
-    *,
-    source_currency: str,
-    target_currency: str,
-    rate: Decimal,
-) -> dict[str, str]:
-    """按 1 target_currency = rate source_currency 换算 {value, unit}。"""
-    unit = str(atom.get("unit") or "")
-    cur = _unit_currency(unit)
-    if cur != source_currency:
-        return {"value": str(atom.get("value") or "0"), "unit": unit}
-    raw_val = str(atom.get("value") or "0")
-    dec = Decimal(raw_val)
-    with localcontext() as ctx:
-        ctx.prec = 34
-        converted = (dec / rate).quantize(_PRICE_QUANT, rounding=ROUND_HALF_UP)
-    new_unit = _rewrite_unit_currency(unit, source_currency, target_currency)
-    return {"value": _format_decimal_trim(converted), "unit": new_unit}
+def collect_economics_price_paths(economics: Mapping[str, Any] | None) -> list[str]:
+    """按出现顺序去重收集单个经济预设引用的包内价格 CSV path 列表。"""
+    if not isinstance(economics, Mapping) or not economics:
+        return []
+    seen: set[str] = set()
+    paths: list[str] = []
+    tariffs = economics.get("energy_tariffs")
+    if isinstance(tariffs, Mapping):
+        for tariff in tariffs.values():
+            if not isinstance(tariff, Mapping):
+                continue
+            pricing = tariff.get("pricing")
+            if not isinstance(pricing, Mapping):
+                continue
+            pkind = pricing.get("kind")
+            if pkind == "time_series" and isinstance(pricing.get("path"), str):
+                p = pricing["path"].strip()
+                if p and p not in seen:
+                    seen.add(p)
+                    paths.append(p)
+            elif pkind == "monthly_daily" and isinstance(pricing.get("months"), Mapping):
+                for m_entry in pricing["months"].values():
+                    if isinstance(m_entry, Mapping) and isinstance(m_entry.get("path"), str):
+                        p = m_entry["path"].strip()
+                        if p and p not in seen:
+                            seen.add(p)
+                            paths.append(p)
+    return paths
 
 
-def convert_price_series_csv(
-    csv_bytes: bytes,
-    *,
-    source_currency: str,
-    target_currency: str,
-    rate_str: str,
-) -> bytes:
-    """按确认汇率换算 ies.price-series CSV 并输出目标币种的新版本 CSV 字节。"""
-    rate = _parse_positive_decimal(rate_str, "fx_rate")
-    parsed, diags = parse_price_series_file(csv_bytes)
-    if parsed is None or any(d.blocking for d in diags):
-        raise FinanceTripletError("价格序列 CSV 解析失败，无法执行汇率换算")
-    old_unit = parsed.meta.unit
-    cur = _unit_currency(old_unit)
-    if cur != source_currency:
-        raise FinanceTripletError(
-            f"价格序列币种 ({old_unit}) 与源报价币种 ({source_currency}) 不一致"
-        )
-    new_unit = _rewrite_unit_currency(old_unit, source_currency, target_currency)
-    with localcontext() as ctx:
-        ctx.prec = 34
-        new_values = [
-            _format_decimal_trim((Decimal(str(v)) / rate).quantize(_PRICE_QUANT, rounding=ROUND_HALF_UP))
-            for v in parsed.values
-        ]
-    return emit_price_series_csv(
-        PriceSeriesMeta(resolution=parsed.meta.resolution, unit=new_unit),
-        tuple(Decimal(v) for v in new_values),
-    )
+def _thaw(value: Any) -> Any:
+    """递归将 MappingProxyType/tuple 解冻为普通可变 dict/list，避免 copy.deepcopy 崩溃。"""
+    if isinstance(value, Mapping):
+        return {str(k): _thaw(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thaw(item) for item in value]
+    return value
 
 
 def strip_quote_metadata(economics: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """写入项目自包含设备节点前剥离仅服务于导入确认的报价来源字段。"""
+    """写入项目自包含设备节点前剥离仅服务于导入匹配的报价来源字段。"""
     if not isinstance(economics, Mapping) or not economics:
         return None
-    cleaned = copy.deepcopy(dict(economics))
+    cleaned = _thaw(economics)
     cleaned.pop("quote_region", None)
     cleaned.pop("price_basis", None)
     return cleaned or None
 
 
-def localize_device_economics(
-    economics: Mapping[str, Any],
-    *,
-    source_currency: str,
-    target_currency: str,
-    rate_str: str,
-    convert_energy: bool = True,
-) -> dict[str, Any]:
-    """按确认汇率换算设备 economics 中的金额原子（剥离 quote_region / price_basis）。"""
-    rate = _parse_positive_decimal(rate_str, "fx_rate")
-    out = strip_quote_metadata(economics) or {}
-
-    for item in out.get("construction") or ():
-        if not isinstance(item, dict):
-            continue
-        if isinstance(item.get("fixed"), dict):
-            item["fixed"] = convert_money_atom(
-                item["fixed"], source_currency=source_currency,
-                target_currency=target_currency, rate=rate,
-            )
-        for term in item.get("linear") or ():
-            if isinstance(term, dict) and isinstance(term.get("unit_cost"), dict):
-                term["unit_cost"] = convert_money_atom(
-                    term["unit_cost"], source_currency=source_currency,
-                    target_currency=target_currency, rate=rate,
-                )
-
-    for item in out.get("maintenance") or ():
-        if not isinstance(item, dict):
-            continue
-        if isinstance(item.get("unit_cost"), dict):
-            item["unit_cost"] = convert_money_atom(
-                item["unit_cost"], source_currency=source_currency,
-                target_currency=target_currency, rate=rate,
-            )
-        sched = item.get("schedule")
-        if isinstance(sched, dict):
-            for yr, atom in list(sched.items()):
-                if isinstance(atom, dict):
-                    sched[yr] = convert_money_atom(
-                        atom, source_currency=source_currency,
-                        target_currency=target_currency, rate=rate,
-                    )
-
-    if convert_energy and isinstance(out.get("energy_tariffs"), dict):
-        for tariff in out["energy_tariffs"].values():
-            if not isinstance(tariff, dict):
-                continue
-            pricing = tariff.get("pricing")
-            if isinstance(pricing, dict):
-                if pricing.get("kind") == "constant" and isinstance(pricing.get("value"), dict):
-                    pricing["value"] = convert_money_atom(
-                        pricing["value"], source_currency=source_currency,
-                        target_currency=target_currency, rate=rate,
-                    )
-                elif pricing.get("kind") == "monthly_tiered":
-                    for tier in pricing.get("tiers") or ():
-                        if isinstance(tier, dict) and isinstance(tier.get("price"), dict):
-                            tier["price"] = convert_money_atom(
-                                tier["price"], source_currency=source_currency,
-                                target_currency=target_currency, rate=rate,
-                            )
-            mcc = tariff.get("max_capacity_charge")
-            if isinstance(mcc, dict) and isinstance(mcc.get("rate"), dict):
-                mcc["rate"] = convert_money_atom(
-                    mcc["rate"], source_currency=source_currency,
-                    target_currency=target_currency, rate=rate,
-                )
-    return out
-
-
-def evaluate_quote_localization(
+def evaluate_region_preset_match(
     economics: Mapping[str, Any] | None,
+    regional_economics: Mapping[str, Mapping[str, Any]] | None,
     *,
     project_currency: str,
     project_region: str | None,
     project_price_basis: str | None,
-    project_exchange_rates: Mapping[str, str] | None,
+    preset_currencies_by_region: Mapping[str, set[str]] | None = None,
     fallback_quote_currency: str | None = None,
 ) -> dict[str, Any]:
-    """按 5 步确定性优先级评估设备拖入项目时的报价确认策略。"""
-    if not isinstance(economics, Mapping) or not economics:
-        return {"action": "direct", "reason": "no_economics"}
-
-    quote_currency = detect_economics_currency(economics) or fallback_quote_currency
-    quote_region_raw = economics.get("quote_region")
-    quote_region = (
-        quote_region_raw.strip()
-        if isinstance(quote_region_raw, str) and quote_region_raw.strip()
-        else None
-    )
-    price_basis_raw = economics.get("price_basis")
-    quote_basis = (
-        price_basis_raw
-        if isinstance(price_basis_raw, str) and price_basis_raw in PRICE_BASIS_VALUES
-        else None
-    )
-    has_energy_tariffs = bool(economics.get("energy_tariffs"))
-    cross_region = quote_region != project_region if (quote_region or project_region) else False
-    basis_mismatch = (
-        quote_basis is None
-        or (project_price_basis is not None and quote_basis != project_price_basis)
-    )
-    currency_mismatch = bool(quote_currency and quote_currency != project_currency)
-    saved_rate = (project_exchange_rates or {}).get(quote_currency) if quote_currency else None
-
-    base_info: dict[str, Any] = {
-        "quote_currency": quote_currency,
-        "project_currency": project_currency,
-        "quote_region": quote_region,
-        "project_region": project_region,
-        "quote_price_basis": quote_basis,
-        "project_price_basis": project_price_basis,
-        "saved_exchange_rate": saved_rate,
-        "has_energy_tariffs": has_energy_tariffs,
-        "cross_region": cross_region,
-        "basis_mismatch": basis_mismatch,
-        "currency_mismatch": currency_mismatch,
-    }
-
-    # 步骤 2: 跨地区能源价格 -> 优先确认当地计价
-    if has_energy_tariffs and cross_region:
-        return {**base_info, "action": "confirm_local_tariff", "reason": "cross_region_energy_tariff"}
-
-    # 步骤 3: 含税口径不同或未知 -> 显式确认
-    if basis_mismatch:
-        return {**base_info, "action": "confirm_basis", "reason": "price_basis_mismatch_or_unknown"}
-
-    # 步骤 4: 币种不同 -> 有同地区汇率则自动换算，否则或跨地区则要求确认
-    if currency_mismatch:
-        if saved_rate and not cross_region:
-            return {**base_info, "action": "auto_fx", "reason": "saved_exchange_rate_same_region"}
+    """无汇率多地区 Copy-on-Drop 确定性匹配判定（Case A / Case B / Case C）。"""
+    has_regional = isinstance(regional_economics, Mapping) and bool(regional_economics)
+    has_single = isinstance(economics, Mapping) and bool(economics)
+    if not has_regional and not has_single:
         return {
-            **base_info,
-            "action": "confirm_fx",
-            "reason": "cross_region_fx" if cross_region else "fx_rate_required",
+            "action": "no_economics",
+            "reason": "no_economics",
+            "matched_economics": None,
+            "matched_region": None,
+            "supported_regions": [],
         }
 
-    # 步骤 5: 其余情况 -> 直接克隆
-    return {**base_info, "action": "direct", "reason": "matched"}
+    norm_project_region = (
+        project_region.strip()
+        if isinstance(project_region, str) and project_region.strip()
+        else None
+    )
+
+    if has_regional and isinstance(regional_economics, Mapping):
+        supported = list(regional_economics.keys())
+        base: dict[str, Any] = {
+            "project_region": norm_project_region,
+            "project_currency": project_currency,
+            "project_price_basis": project_price_basis,
+            "supported_regions": supported,
+        }
+        if not norm_project_region or norm_project_region == "CUSTOM":
+            return {
+                **base,
+                "action": "unmatched_empty",
+                "reason": "region_not_supported",
+                "matched_economics": None,
+                "matched_region": None,
+            }
+        preset = regional_economics.get(norm_project_region)
+        if not isinstance(preset, Mapping):
+            return {
+                **base,
+                "action": "unmatched_empty",
+                "reason": "region_not_supported",
+                "matched_economics": None,
+                "matched_region": None,
+            }
+        preset_currencies = set(
+            (preset_currencies_by_region or {}).get(norm_project_region)
+            or collect_economics_currencies(preset)
+        )
+        foreign = sorted(c for c in preset_currencies if c != project_currency)
+        if foreign:
+            return {
+                **base,
+                "action": "unmatched_empty",
+                "reason": "currency_mismatch",
+                "matched_economics": None,
+                "matched_region": None,
+                "quote_currency": foreign[0],
+            }
+        pb_raw = preset.get("price_basis")
+        quote_basis = pb_raw if isinstance(pb_raw, str) and pb_raw in PRICE_BASIS_VALUES else None
+        if project_price_basis is not None and quote_basis != project_price_basis:
+            return {
+                **base,
+                "action": "unmatched_empty",
+                "reason": "price_basis_mismatch" if quote_basis else "price_basis_unknown",
+                "matched_economics": None,
+                "matched_region": None,
+                "quote_price_basis": quote_basis,
+            }
+        return {
+            **base,
+            "action": "matched",
+            "reason": "matched",
+            "matched_economics": preset,
+            "matched_region": norm_project_region,
+            "quote_currency": next(iter(sorted(preset_currencies)), project_currency),
+            "quote_price_basis": quote_basis,
+        }
+
+    # 单块 economics
+    assert isinstance(economics, Mapping)
+    qr_raw = economics.get("quote_region")
+    quote_region = qr_raw.strip() if isinstance(qr_raw, str) and qr_raw.strip() else None
+    pb_raw = economics.get("price_basis")
+    quote_basis = pb_raw if isinstance(pb_raw, str) and pb_raw in PRICE_BASIS_VALUES else None
+    quote_currencies = set(collect_economics_currencies(economics))
+    if not quote_currencies and fallback_quote_currency:
+        quote_currencies.add(fallback_quote_currency)
+    supported = [quote_region] if quote_region and is_valid_region_code(quote_region) else []
+    base = {
+        "project_region": norm_project_region,
+        "project_currency": project_currency,
+        "project_price_basis": project_price_basis,
+        "quote_region": quote_region,
+        "quote_price_basis": quote_basis,
+        "supported_regions": supported,
+    }
+    # 完整来源检查：项目已设地区或已绑财税时，单块报价缺少 quote_region 或 price_basis 任一即视为未知
+    if norm_project_region or project_price_basis is not None:
+        if quote_region is None:
+            return {
+                **base,
+                "action": "unmatched_empty",
+                "reason": "quote_region_unknown",
+                "matched_economics": None,
+                "matched_region": None,
+            }
+        if quote_basis is None:
+            return {
+                **base,
+                "action": "unmatched_empty",
+                "reason": "price_basis_unknown",
+                "matched_economics": None,
+                "matched_region": None,
+            }
+    # 地区检查
+    if norm_project_region and quote_region != norm_project_region:
+        return {
+            **base,
+            "action": "unmatched_empty",
+            "reason": "region_mismatch",
+            "matched_economics": None,
+            "matched_region": None,
+        }
+    # 含税口径检查
+    if project_price_basis is not None and quote_basis != project_price_basis:
+        return {
+            **base,
+            "action": "unmatched_empty",
+            "reason": "price_basis_mismatch",
+            "matched_economics": None,
+            "matched_region": None,
+        }
+    # 币种检查
+    foreign = sorted(c for c in quote_currencies if c != project_currency)
+    if foreign:
+        return {
+            **base,
+            "action": "unmatched_empty",
+            "reason": "currency_mismatch",
+            "matched_economics": None,
+            "matched_region": None,
+            "quote_currency": foreign[0],
+        }
+    return {
+        **base,
+        "action": "matched",
+        "reason": "matched",
+        "matched_economics": economics,
+        "matched_region": quote_region,
+        "quote_currency": next(iter(sorted(quote_currencies)), project_currency),
+    }
+
+
+def _is_purchase_only_cat_dict(cat: Mapping[str, Any]) -> bool:
+    if cat.get("kind") != "operating" or cat.get("credit_pool") is not None:
+        return False
+    vat = cat.get("vat_rate")
+    raw_val = str(vat.get("value") or "0") if isinstance(vat, Mapping) else "0"
+    try:
+        return Decimal(raw_val) > 0
+    except (InvalidOperation, ValueError):
+        return False
+
+
+def _matches_tax_role(
+    cat: Mapping[str, Any],
+    *,
+    role: str,
+    carrier: str | None = None,
+    direction: str | None = None,
+) -> bool:
+    kind = cat.get("kind")
+    usage = cat.get("usage")
+    if role == "construction":
+        return kind == "capital"
+    if role == "maintenance":
+        return kind == "operating" and usage != "energy"
+    if role == "overhaul":
+        return kind == "capital" or (kind == "operating" and usage != "energy")
+    if role == "energy":
+        if kind != "operating" or usage == "maintenance":
+            return False
+        carriers = cat.get("carriers")
+        if carrier and isinstance(carriers, list) and carriers and carrier not in carriers:
+            return False
+        if direction == "sale" and _is_purchase_only_cat_dict(cat):
+            return False
+        return True
+    return False
+
+
+def _resolve_tax_category_for_role(
+    tax_categories: Mapping[str, Mapping[str, Any]],
+    defaults: Mapping[str, Any],
+    *,
+    role: str,
+    carrier: str | None = None,
+    direction: str | None = None,
+) -> tuple[str | None, str | None]:
+    def _valid(cat_id: Any) -> str | None:
+        if not isinstance(cat_id, str) or cat_id not in tax_categories:
+            return None
+        if _matches_tax_role(
+            tax_categories[cat_id], role=role, carrier=carrier, direction=direction
+        ):
+            return cat_id
+        return None
+
+    if role == "construction":
+        picked = _valid(defaults.get("construction"))
+        if picked:
+            return picked, "route"
+    elif role == "maintenance":
+        picked = _valid(defaults.get("maintenance"))
+        if picked:
+            return picked, "route"
+    elif role == "overhaul":
+        picked = _valid(defaults.get("overhaul"))
+        if picked:
+            return picked, "route"
+    elif role == "energy":
+        if direction == "sale":
+            by_sale = defaults.get("energy_sale_by_carrier")
+            if isinstance(by_sale, Mapping) and carrier:
+                picked = _valid(by_sale.get(carrier))
+                if picked:
+                    return picked, "route"
+        by_carrier = defaults.get("energy_by_carrier")
+        if isinstance(by_carrier, Mapping) and carrier:
+            picked = _valid(by_carrier.get(carrier))
+            if picked:
+                return picked, "route"
+        picked = _valid(defaults.get("energy_default"))
+        if picked:
+            return picked, "route"
+
+    candidates = [
+        cat_id
+        for cat_id, cat in tax_categories.items()
+        if isinstance(cat, Mapping)
+        and _matches_tax_role(cat, role=role, carrier=carrier, direction=direction)
+    ]
+    if len(candidates) == 1:
+        return candidates[0], "single_candidate"
+    return None, None
+
+
+def route_missing_tax_categories(
+    economics: Mapping[str, Any] | None,
+    effective_finance: Mapping[str, Any] | None,
+    *,
+    interfaces: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+    """在拖入全新原型时，将当前项目财税配置中缺失/不适用的 tax_category 按默认路由初始化。
+
+    已合法的科目保持原样；仅当无法唯一确定合法目标时保持原值供后续人工选择。
+    切换已有项目财税预设时不调用本函数，仍走待确认清单。
+    """
+    if not isinstance(economics, Mapping) or not economics:
+        return None, []
+    if not isinstance(effective_finance, Mapping):
+        return _thaw(economics), []
+    raw_cats = effective_finance.get("tax_categories")
+    if not isinstance(raw_cats, Mapping) or not raw_cats:
+        return _thaw(economics), []
+    defaults = effective_finance.get("default_tax_categories")
+    if not isinstance(defaults, Mapping):
+        defaults = {}
+
+    out = _thaw(economics)
+    remappings: list[dict[str, str]] = []
+
+    def _maybe_remap(
+        container: dict[str, Any],
+        slot: str,
+        *,
+        role: str,
+        carrier: str | None = None,
+        direction: str | None = None,
+    ) -> None:
+        current = container.get("tax_category")
+        if (
+            isinstance(current, str)
+            and current in raw_cats
+            and isinstance(raw_cats[current], Mapping)
+            and _matches_tax_role(
+                raw_cats[current], role=role, carrier=carrier, direction=direction
+            )
+        ):
+            return
+        target, source = _resolve_tax_category_for_role(
+            raw_cats, defaults, role=role, carrier=carrier, direction=direction
+        )
+        if target is not None and source is not None:
+            remappings.append(
+                {
+                    "slot": slot,
+                    "from_category": str(current or ""),
+                    "to_category": target,
+                    "source": source,
+                }
+            )
+            container["tax_category"] = target
+
+    for idx, item in enumerate(out.get("construction") or ()):
+        if isinstance(item, dict):
+            _maybe_remap(item, f"construction.{item.get('id', idx)}", role="construction")
+
+    for idx, item in enumerate(out.get("maintenance") or ()):
+        if isinstance(item, dict):
+            role = "overhaul" if item.get("kind") == "annual_series" else "maintenance"
+            _maybe_remap(item, f"maintenance.{item.get('id', idx)}", role=role)
+
+    tariffs = out.get("energy_tariffs")
+    if isinstance(tariffs, dict):
+        for iface_id, tariff in tariffs.items():
+            if not isinstance(tariff, dict):
+                continue
+            direction = (
+                tariff.get("direction") if isinstance(tariff.get("direction"), str) else None
+            )
+            iface_spec = interfaces.get(iface_id) if isinstance(interfaces, Mapping) else None
+            carrier = (
+                iface_spec.get("carrier")
+                if isinstance(iface_spec, Mapping) and isinstance(iface_spec.get("carrier"), str)
+                else None
+            )
+            _maybe_remap(
+                tariff,
+                f"energy_tariffs.{iface_id}",
+                role="energy",
+                carrier=carrier,
+                direction=direction,
+            )
+            mcc = tariff.get("max_capacity_charge")
+            if isinstance(mcc, dict) and mcc.get("tax_category") is not None:
+                _maybe_remap(
+                    mcc,
+                    f"energy_tariffs.{iface_id}.max_capacity_charge",
+                    role="energy",
+                    carrier=carrier,
+                    direction="purchase",
+                )
+
+    return out, remappings
 
 
 __all__ = [
+    "REGION_CODE_RE",
     "collect_economics_currencies",
-    "convert_money_atom",
-    "convert_price_series_csv",
+    "collect_economics_price_paths",
     "detect_economics_currency",
-    "evaluate_quote_localization",
-    "localize_device_economics",
+    "evaluate_region_preset_match",
+    "is_valid_region_code",
+    "route_missing_tax_categories",
     "strip_quote_metadata",
-    "validate_exchange_rates",
 ]

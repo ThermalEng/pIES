@@ -767,6 +767,12 @@ def _validate_default_tax_categories(
 
     if defaults.energy_default is not None:
         _check_energy_cat(defaults.energy_default, "default_tax_categories.energy_default")
+        default_cat = tax_categories[defaults.energy_default]
+        if isinstance(default_cat, OperatingTaxCategory) and default_cat.carriers:
+            raise FinanceTripletError(
+                f"default_tax_categories.energy_default: 全局默认能源科目 {defaults.energy_default!r} "
+                f"不可限定 carriers 白名单 {list(default_cat.carriers)}"
+            )
     for carrier, cat_id in defaults.energy_by_carrier.items():
         _check_energy_cat(
             cat_id, f"default_tax_categories.energy_by_carrier.{carrier}", carrier=carrier

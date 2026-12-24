@@ -1,5 +1,10 @@
 # Changelog — Official Financial Evaluator
 
+## 1.3.0 (v2.0.0)
+
+- Support scheduled / MACRS depreciation (`finance.schedule_depreciation`) using shared `schedule_period_amount`.
+- Updated platform compatibility to `>=1.9.0,<3.0.0`.
+
 ## 1.2.0 (v1.9.0)
 
 - Support 1.9.0 self-contained inline device nodes (`source_prototype` without legacy `definition`).

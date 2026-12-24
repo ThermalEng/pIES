@@ -57,20 +57,11 @@ class ProjectCreateRequest(BaseModel):
     currency: Literal["CNY", "USD", "EUR", "JPY", "GBP"] = "CNY"
     region: str | None = Field(default=None, max_length=64)
     finance_template_id: str | None = Field(default=None, max_length=100)
-    exchange_rates: dict[str, str] | None = None
     baseline_resolution: Literal["15min", "30min", "1h"]
     baseline_start_year: int = Field(ge=1, le=9999)
     baseline_operation_years: int = Field(ge=1)
     baseline_scenario_mode: Literal["single"]
     description: str | None = Field(default=None, max_length=2000)
-
-
-class ProjectExchangeRatesRequest(BaseModel):
-    """更新项目手动报价换算汇率（1 单位项目结算币种 = X 单位外币）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    exchange_rates: dict[str, str]
 
 
 class ProjectCloneRequest(BaseModel):
@@ -159,7 +150,6 @@ def create_project_endpoint(
         currency=payload.currency,
         region=payload.region,
         finance_template_id=payload.finance_template_id,
-        exchange_rates=payload.exchange_rates,
         baseline_resolution=payload.baseline_resolution,
         baseline_start_year=payload.baseline_start_year,
         baseline_operation_years=payload.baseline_operation_years,
@@ -167,20 +157,6 @@ def create_project_endpoint(
         description=payload.description,
     )
     return {"project": project_ops.project_to_dict(project), "my_role": "owner"}
-
-
-@router.put("/{project_id}/exchange-rates", summary="更新项目手动报价换算汇率")
-def update_project_exchange_rates_endpoint(
-    project_id: int,
-    payload: ProjectExchangeRatesRequest,
-    db: Annotated[Session, Depends(get_request_db)],
-    user: CurrentUser,
-) -> dict:
-    """更新项目级可选手动报价汇率（仅影响后续导入设备的报价换算）。"""
-    project = project_ops.update_project_exchange_rates(
-        db, user, project_id, payload.exchange_rates
-    )
-    return {"project": project_ops.project_to_dict(project)}
 
 
 @router.get("", summary="我可见的项目列表")

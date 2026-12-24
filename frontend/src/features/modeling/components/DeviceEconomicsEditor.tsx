@@ -21,6 +21,9 @@ import type {
   TaxCategoryOption,
 } from '../../finance/taxRouting'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../../../shared/yamlDoc'
+import { stepsPerDayForResolution } from '../../../shared/units'
+import { formatRegionBadge } from '../quoteLocalization'
+import type { RegionalReferenceQuote } from '../quoteLocalization'
 
 export type { TaxCategoryOption }
 import type {
@@ -71,6 +74,8 @@ export interface DeviceEconomicsEditorProps {
   onRetryPriceSeries?: () => void
   /** 项目基线全运营期总步数（用于缺失 source_mode 的手工上传序列判定 data_full / data_repeat）。 */
   projectHorizonSteps?: number | null
+  /** 只读「其他地区参考报价」（来源于本机仍安装的 source_prototype；缺失时静默不展示）。 */
+  referenceQuotes?: RegionalReferenceQuote[]
   embeddedInTab?: boolean
   onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
@@ -526,7 +531,7 @@ export function inferPriceSeriesMode(
   if (sourceMode === 'data_full' || sourceMode === 'data_repeat') return sourceMode
   if (projectHorizonSteps && pointCount === projectHorizonSteps) return 'data_full'
   if (pointCount) {
-    const stepsPerDay = resolution === '15min' ? 96 : resolution === '30min' ? 48 : 24
+    const stepsPerDay = stepsPerDayForResolution(resolution)
     if (pointCount === stepsPerDay || pointCount === 7 * stepsPerDay || pointCount === 365 * stepsPerDay) {
       return 'data_repeat'
     }
@@ -569,6 +574,7 @@ export function DeviceEconomicsEditor({
   priceSeriesState = 'ready',
   onRetryPriceSeries,
   projectHorizonSteps = null,
+  referenceQuotes = [],
   embeddedInTab = false,
   onDirtyChange,
   disabled = false,
@@ -966,6 +972,55 @@ export function DeviceEconomicsEditor({
           : { marginTop: 'var(--ies-space-4)', borderTop: '1px solid var(--ies-border)', paddingTop: 'var(--ies-space-3)' }
       }
     >
+      {referenceQuotes.length > 0 ? (
+        <details
+          data-testid="mp-reference-quotes-card"
+          style={{
+            marginBottom: 'var(--ies-space-2)',
+            padding: 'var(--ies-space-2)',
+            borderRadius: 'var(--ies-radius-sm)',
+            border: '1px solid var(--ies-border)',
+            background: 'var(--ies-surface-2, transparent)',
+            fontSize: 'var(--ies-fs-xs)',
+          }}
+        >
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+            {zh ? '其他地区参考报价（只读）' : 'Other-region reference quotes (read-only)'}
+          </summary>
+          <div className="ies-stack" style={{ gap: '8px', marginTop: '8px' }}>
+            {referenceQuotes.map((rq, idx) => (
+              <div key={`${rq.regionCode ?? 'unknown'}-${idx}`} className="ies-stack" style={{ gap: '4px' }}>
+                <div className="ies-flex" style={{ gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Badge
+                    variant="neutral"
+                    label={rq.regionCode ? formatRegionBadge(rq.regionCode) : (zh ? '未标注地区' : 'Unspecified region')}
+                  />
+                  {rq.currency ? <span className="ies-mono">{rq.currency}</span> : null}
+                  {rq.priceBasis ? (
+                    <span className="ies-text-secondary">
+                      {rq.priceBasis === 'tax_inclusive'
+                        ? (zh ? '含税价' : 'Tax-incl.')
+                        : (zh ? '不含税价' : 'Tax-excl.')}
+                    </span>
+                  ) : null}
+                </div>
+                <table className="ies-metric-table" style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                  <tbody>
+                    {rq.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        <td className="ies-mono">{row.label}</td>
+                        <td className="ies-mono" style={{ textAlign: 'right' }}>
+                          {row.value} {row.unit}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
       <div className="mp-param__head" style={{ marginBottom: 'var(--ies-space-2)', alignItems: 'center' }}>
         <span className="mp-sidebar__section" style={{ margin: 0 }}>
           {embeddedInTab

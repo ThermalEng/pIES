@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Annotated, Any
 
+from contracts.public_format import PUBLIC_CURRENCIES
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from jsonschema import Draft202012Validator
@@ -66,6 +67,8 @@ from iesplan.core.schemas import (
 from iesplan.dataset.contracts import DataValidationError
 from iesplan.identity.contracts import McpTokenRecord, UserRecord
 from iesplan.tasks.contracts import IDEMPOTENCY_KEY_RE
+
+_FIN_CURRENCIES: tuple[str, ...] = tuple(sorted(PUBLIC_CURRENCIES))
 
 logger = logging.getLogger(__name__)
 
@@ -1267,6 +1270,20 @@ def _tool_register_finance_profile(
     return config_app.register_finance_profile_case(db, user, args["finance_profile"])
 
 
+def _tool_list_finance_templates(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.list_finance_templates_case(db, user, region=args.get("region"))
+
+
+def _tool_apply_finance_template(
+    db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
+) -> dict[str, Any]:
+    return config_app.apply_finance_template_case(
+        db, user, args["project_id"], args["template_id"]
+    )
+
+
 def _tool_set_project_finance_profile(
     db: Session, user: UserRecord, _tok: McpTokenRecord, _req: Request, args: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1830,7 +1847,7 @@ _COMPARISON_DECLARED_REFERENCE_BASELINE_SCHEMA: dict[str, Any] = {
     "required": ["kind", "currency", "evaluation_years", "annual_net_flows", "facts"],
     "properties": {
         "kind": {"const": "declared"},
-        "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"]},
+        "currency": {"type": "string", "enum": list(_FIN_CURRENCIES)},
         "evaluation_years": {"type": "integer", "minimum": 1},
         "annual_net_flows": {"type": "null"},
         "facts": {"type": "object"},
@@ -1843,7 +1860,7 @@ _COMPARISON_DECLARED_DIFFERENCE_BASELINE_SCHEMA: dict[str, Any] = {
     "required": ["kind", "currency", "evaluation_years", "annual_net_flows", "facts"],
     "properties": {
         "kind": {"const": "declared"},
-        "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"]},
+        "currency": {"type": "string", "enum": list(_FIN_CURRENCIES)},
         "evaluation_years": {"type": "integer", "minimum": 1},
         "annual_net_flows": {
             "type": "array",
@@ -1988,7 +2005,7 @@ _FINANCE_PROFILE_SCHEMA: dict[str, Any] = {
             "properties": {
                 "id": {"type": "string", "minLength": 1},
                 "region": {"type": "string", "minLength": 1},
-                "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"]},
+                "currency": {"type": "string", "enum": list(_FIN_CURRENCIES)},
                 "base_year": {"type": "integer", "minimum": 1900, "maximum": 2999},
                 "price_basis": {"type": "string", "enum": ["tax_inclusive", "tax_exclusive"]},
             },
@@ -2297,6 +2314,16 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         _tool_list_finance_profiles,
     ),
     _ToolSpec(
+        "list_finance_templates",
+        "List built-in currency-agnostic regional finance templates and supported regions.",
+        {
+            "type": "object",
+            "properties": {"region": {"type": "string", "maxLength": 64}},
+            "additionalProperties": False,
+        },
+        _tool_list_finance_templates,
+    ),
+    _ToolSpec(
         "get_finance_profile",
         "Read a registered regional FinanceProfile by profile_id.",
         {
@@ -2573,7 +2600,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
             ],
             "properties": {
                 "name": {"type": "string", "minLength": 1, "maxLength": 200},
-                "currency": {"type": "string", "enum": ["CNY", "USD", "EUR", "JPY", "GBP"], "default": "CNY"},
+                "currency": {"type": "string", "enum": list(_FIN_CURRENCIES), "default": "CNY"},
                 "region": {"type": "string", "maxLength": 64},
                 "finance_template_id": {"type": "string", "maxLength": 100},
                 "baseline_resolution": {"type": "string", "enum": ["15min", "30min", "1h"]},
@@ -2833,6 +2860,21 @@ _TOOLS: tuple[_ToolSpec, ...] = (
             "additionalProperties": False,
         },
         _tool_set_project_finance_profile,
+    ),
+    _ToolSpec(
+        "apply_finance_template",
+        "Instantiate a built-in currency-agnostic regional finance template for the project's "
+        "settlement currency and bind it to the project (creates a unique FinanceProfile ID).",
+        {
+            "type": "object",
+            "required": ["project_id", "template_id"],
+            "properties": {
+                "project_id": {"type": "integer", "minimum": 1},
+                "template_id": {"type": "string", "minLength": 1, "maxLength": 100},
+            },
+            "additionalProperties": False,
+        },
+        _tool_apply_finance_template,
     ),
     _ToolSpec(
         "save_project_finance_overrides",
@@ -3281,6 +3323,7 @@ _TOOL_ANNOTATIONS: dict[str, Mapping[str, bool]] = {
     "list_enabled_devices": _ANN_READ_ONLY,
     "list_available_plugins": _ANN_READ_ONLY,
     "list_finance_profiles": _ANN_READ_ONLY,
+    "list_finance_templates": _ANN_READ_ONLY,
     "get_finance_profile": _ANN_READ_ONLY,
     # Project (8)
     "list_projects": _ANN_READ_ONLY,
@@ -3309,6 +3352,7 @@ _TOOL_ANNOTATIONS: dict[str, Mapping[str, bool]] = {
     "get_project_effective_finance": _ANN_READ_ONLY,
     "register_finance_profile": _ANN_CREATE,
     "set_project_finance_profile": _ANN_DESTRUCTIVE,
+    "apply_finance_template": _ANN_DESTRUCTIVE,
     "save_project_finance_overrides": _ANN_DESTRUCTIVE,
     "clear_project_finance_overrides": _ANN_DESTRUCTIVE,
     # Planning & Calc Config (4)

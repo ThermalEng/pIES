@@ -126,6 +126,8 @@ export interface DeviceSummaryDto {
   key_properties?: DeviceSummaryPropertyDto[]
   has_economics?: boolean
   economics_summary?: DeviceSummaryEconomicsDto | null
+  supported_regions?: string[]
+  regional_economics_summary?: Record<string, DeviceSummaryEconomicsDto> | null
   seed_datasets?: DeviceSummarySeedDatasetDto[]
 }
 

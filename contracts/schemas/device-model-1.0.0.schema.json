@@ -15,9 +15,22 @@
   ],
   "allOf": [
     {
+      "not": {
+        "required": ["economics", "regional_economics"]
+      }
+    },
+    {
       "if": {
-        "required": ["economics"],
-        "properties": { "economics": { "type": "object", "minProperties": 1 } }
+        "anyOf": [
+          {
+            "required": ["economics"],
+            "properties": { "economics": { "type": "object", "minProperties": 1 } }
+          },
+          {
+            "required": ["regional_economics"],
+            "properties": { "regional_economics": { "type": "object", "minProperties": 1 } }
+          }
+        ]
       },
       "then": { "required": ["asset_origin"] }
     },
@@ -37,6 +50,32 @@
       },
       "then": {
         "properties": { "economics": { "$ref": "#/$defs/deviceEconomicsNew" } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "asset_origin": { "const": "existing" } },
+        "required": ["asset_origin", "regional_economics"]
+      },
+      "then": {
+        "properties": {
+          "regional_economics": {
+            "additionalProperties": { "$ref": "#/$defs/deviceRegionalEconomicsExisting" }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "asset_origin": { "const": "new" } },
+        "required": ["asset_origin", "regional_economics"]
+      },
+      "then": {
+        "properties": {
+          "regional_economics": {
+            "additionalProperties": { "$ref": "#/$defs/deviceRegionalEconomicsNew" }
+          }
+        }
       }
     }
   ],
@@ -415,7 +454,14 @@
     },
     "economics": {
       "type": "object",
-      "description": "可选默认设备内聚经济配置，按 asset_origin 严格二分；内部序列仅允许包内相对 path，禁止 ref 与 data_full。"
+      "description": "可选默认设备内聚经济配置（单地区），与 regional_economics 互斥；按 asset_origin 严格二分，内部序列仅允许包内相对 path，禁止 ref 与 data_full。省略 quote_region 或 price_basis 视为未知，不自动带入已设地区或已绑财税的项目。"
+    },
+    "regional_economics": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/region_code" },
+      "additionalProperties": { "type": "object" },
+      "description": "可选按地区分键的设备内聚经济预设，与单块 economics 互斥；键须符合 ISO2 或 ISO2-Subregion 且禁止 CUSTOM，每项必填 price_basis 且禁止嵌套 quote_region。"
     },
     "extensions": {
       "type": "object",
@@ -424,6 +470,12 @@
     }
   },
   "$defs": {
+    "region_code": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}(?:-[A-Za-z0-9]+)?$",
+      "not": { "const": "CUSTOM" },
+      "description": "地区代码：ISO 3166-1 alpha-2 或 <ISO2>-<Subregion>（如 CN-Mainland、US、EU、US-CA），禁止 CUSTOM。"
+    },
     "package_csv_path": {
       "type": "string",
       "pattern": "^data/(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*//)[A-Za-z0-9._/-]+\\.csv$"
@@ -535,7 +587,39 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "quote_region": { "type": "string", "minLength": 1 },
+        "quote_region": { "$ref": "#/$defs/region_code" },
+        "price_basis": { "type": "string", "enum": ["tax_inclusive", "tax_exclusive"] },
+        "energy_tariffs": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["direction", "tax_category", "pricing"],
+            "properties": {
+              "direction": { "type": "string", "enum": ["purchase", "sale"] },
+              "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "aggregation": { "type": "string", "enum": ["integrate_positive", "sum_positive"] },
+              "pricing": { "$ref": "#/$defs/energyPricing" },
+              "max_capacity_charge": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["rate"],
+                "properties": {
+                  "rate": { "$ref": "#/$defs/nonnegMoney" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "deviceRegionalEconomicsExisting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["price_basis"],
+      "properties": {
         "price_basis": { "type": "string", "enum": ["tax_inclusive", "tax_exclusive"] },
         "energy_tariffs": {
           "type": "object",
@@ -567,7 +651,91 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "quote_region": { "type": "string", "minLength": 1 },
+        "quote_region": { "$ref": "#/$defs/region_code" },
+        "price_basis": { "type": "string", "enum": ["tax_inclusive", "tax_exclusive"] },
+        "construction": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "tax_category"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "fixed": { "$ref": "#/$defs/nonnegMoney" },
+              "linear": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["property", "unit_cost"],
+                  "properties": {
+                    "property": { "type": "string", "minLength": 1 },
+                    "unit_cost": { "$ref": "#/$defs/nonnegMoney" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "maintenance": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "tax_category", "unit_cost"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "kind": { "const": "annual_constant" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "property": { "type": "string", "minLength": 1 },
+                  "unit_cost": { "$ref": "#/$defs/nonnegMoney" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "tax_category", "schedule"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "kind": { "const": "annual_series" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "property": { "type": "string", "minLength": 1 },
+                  "schedule": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "patternProperties": {
+                      "^[1-9][0-9]*$": { "$ref": "#/$defs/nonnegMoney" }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "kind", "tax_category", "interface", "aggregation", "unit_cost"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "kind": { "const": "interface_flow" },
+                  "tax_category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                  "interface": { "type": "string", "minLength": 1 },
+                  "aggregation": { "type": "string", "enum": ["integrate_positive", "sum_positive"] },
+                  "unit_cost": { "$ref": "#/$defs/nonnegMoney" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "deviceRegionalEconomicsNew": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["price_basis"],
+      "properties": {
         "price_basis": { "type": "string", "enum": ["tax_inclusive", "tax_exclusive"] },
         "construction": {
           "type": "array",

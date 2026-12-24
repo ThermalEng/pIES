@@ -413,7 +413,7 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
     catalog = r_tools.json()
     tools = {t["name"]: t["inputSchema"] for t in catalog["result"]["tools"]}
     tool_names = set(tools)
-    assert len(tool_names) == len(catalog["result"]["tools"]) == 59
+    assert len(tool_names) == len(catalog["result"]["tools"]) == 61
     _measure("tools/list", catalog, 65000)
     client.output_validators = output_validators(catalog["result"]["tools"])
     _assert_tool_annotations(catalog["result"]["tools"])
@@ -775,7 +775,8 @@ def _assert_tool_annotations(tools):
         (True, False, True, False): """
             get_platform_semantics list_public_contracts get_public_contract list_help_docs
             get_help_doc get_draft_command_schema list_enabled_devices list_available_plugins
-            list_finance_profiles get_finance_profile list_projects get_project list_project_datasets
+            list_finance_profiles list_finance_templates get_finance_profile list_projects
+            get_project list_project_datasets
             get_dataset_regeneration_status get_dataset_profile get_project_finance_profile
             get_project_finance_overrides get_project_effective_finance get_project_planning_config
             get_project_calculation_config validate_project list_project_tasks get_task_detail
@@ -790,11 +791,12 @@ def _assert_tool_annotations(tools):
         """,
         (False, True, False, False): """
             restore_project_version delete_dataset update_project_draft set_project_finance_profile
-            save_project_finance_overrides clear_project_finance_overrides
+            apply_finance_template save_project_finance_overrides clear_project_finance_overrides
             select_task_result apply_task_result
         """,
         (False, False, True, False): """
-            archive_project unarchive_project install_local_artifact set_artifact_preferences
+            archive_project unarchive_project
+            install_local_artifact set_artifact_preferences
         """,
         (False, True, True, False): "update_dataset_generator_recipe cancel_task",
         (False, False, False, True): "import_plugin_package",

@@ -219,6 +219,7 @@ def _custom_grid_dict(
             }
         },
         "economics": {
+            "price_basis": "tax_inclusive",
             "energy_tariffs": {
                 "power_out": {
                     "direction": "purchase",
@@ -861,7 +862,6 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
                     "payload": {
                         "prototype_id": "ies.device.custom_feeder_1h",
                         "name": "feeder_a",
-                        "confirm_quote": True,
                     },
                 }
             ],
@@ -907,7 +907,6 @@ def test_copy_on_drop_seed_provenance_dedup_mismatch_and_catalog_isolation(
                     "payload": {
                         "prototype_id": "ies.device.custom_feeder_15m",
                         "name": "feeder_b",
-                        "confirm_quote": True,
                     },
                 }
             ],
@@ -1169,7 +1168,6 @@ def test_zero_device_lock_package_roundtrip_and_migration_idempotency(
                     "payload": {
                         "prototype_id": "ies.device.pkg_feeder",
                         "name": "feeder1",
-                        "confirm_quote": True,
                     },
                 }
             ],
@@ -1559,6 +1557,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         },
         "equations": {"variables": {}, "relations": []},
         "economics": {
+            "price_basis": "tax_inclusive",
             "energy_tariffs": {
                 "elec_out": {
                     "direction": "purchase",
@@ -1599,7 +1598,6 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                     "payload": {
                         "prototype_id": "ies.device.grid_connection",
                         "name": "grid1",
-                        "confirm_quote": True,
                     },
                 },
                 {
@@ -1609,7 +1607,6 @@ def test_tariff_preservation_units_headers_and_asset_origin(
                     "payload": {
                         "prototype_id": "acme.device.monthly_grid",
                         "name": "grid_m",
-                        "confirm_quote": True,
                     },
                 },
             ],
@@ -2052,7 +2049,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": r3_art["id"], "name": "grid_r3", "confirm_quote": True,
+                        "artifact_id": r3_art["id"], "name": "grid_r3",
                     },
                 }
             ],
@@ -2092,7 +2089,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": saved_ts["id"], "name": "grid_ts_reused", "confirm_quote": True,
+                        "artifact_id": saved_ts["id"], "name": "grid_ts_reused",
                     },
                 }
             ],
@@ -2184,7 +2181,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": saved_m["id"], "name": "grid_m_reused", "confirm_quote": True,
+                        "artifact_id": saved_m["id"], "name": "grid_m_reused",
                     },
                 }
             ],

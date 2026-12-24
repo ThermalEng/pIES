@@ -1,5 +1,11 @@
 # Changelog — HiGHS MILP Bundle Generator
 
+## 1.4.0 (v2.0.0)
+
+- Support scheduled / MACRS depreciation (`finance.schedule_depreciation`) and pool-less sales tax categories.
+- Updated default financial evaluator reference to `ies.evaluator.finance@1.3.0`.
+- Updated platform compatibility to `>=1.9.0,<3.0.0`.
+
 ## 1.3.1 (v1.9.0)
 
 - Scale monthly tiered tariff variables and bounds in exported MPS models to keep matrix coefficients well-conditioned across billing units (e.g., kWh and GWh) and preserve feasibility under `on_demand_mutex` acceleration.
