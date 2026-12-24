@@ -149,6 +149,36 @@ class TestConvertErrors:
         assert convert(1.0, "KWH", "J") == pytest.approx(3.6e6)
 
 
+class TestUnitsCompatible:
+    """iesplan.core.units.units_compatible 严格同量纲且同币种判定。"""
+
+    def test_compatible_and_incompatible_pairs(self):
+        from iesplan.core.units import units_compatible
+
+        assert units_compatible("kW", "MW") is True
+        assert units_compatible("kWh", "MWh") is True
+        assert units_compatible("", "1") is True
+        assert units_compatible(None, "-") is True
+        assert units_compatible("USD", "USD") is True
+        assert units_compatible("USD/kWh", "USD/kWh") is True
+        for left, right in (
+            ("USD/MWh", "USD/kWh"),
+            ("EUR/MW", "EUR/kW"),
+            ("万元/kW", "CNY/MW"),
+        ):
+            assert units_compatible(left, right) is True
+            assert units_compatible(right, left) is True
+
+        assert units_compatible("kWh", "kW") is False
+        assert units_compatible("USD/MWh", "USD/kW") is False
+        assert units_compatible("EUR/MW", "GBP/kW") is False
+        assert units_compatible("CNY", "USD") is False
+        assert units_compatible("CNY/kWh", "USD/kWh") is False
+        assert units_compatible("EUR/kW", "GBP/kW") is False
+        assert units_compatible("kW", "unknown_unit") is False
+        assert units_compatible("unknown_a", "unknown_b") is False
+
+
 class TestFormatValue:
     """中英展示格式(仅展示,不用于计算)。"""
 

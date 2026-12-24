@@ -2017,3 +2017,28 @@ def test_data_generator_preflight(tmp_path, slug):
     assert manifest.consumes == ("ies.data-generator-input@1.0.0",)
     schema = "ies.price-series" if slug == "tou_tariff" else "ies.device-data"
     assert manifest.produces == (f"{schema}@1.0.0",)
+
+
+@pytest.mark.parametrize("forbidden_name", ["Dockerfile", "sub/dockerfile", ".dockerignore"])
+def test_gateway_preflight_rejects_forbidden_docker_files(
+    tmp_path: Path, forbidden_name: str
+) -> None:
+    """Gateway archive preflight rejects Dockerfile / .dockerignore in both plugin and device ZIPs."""
+    import io
+
+    from pies_market_gateway.contracts import validate_device_zip_preflight
+
+    plugin_zip = _build_plugin_zip(tmp_path / "plug")
+    with zipfile.ZipFile(plugin_zip, "a") as zf:
+        zf.writestr(forbidden_name, b"FROM scratch\n")
+    with pytest.raises(GatewayValidationError, match="Forbidden file"):
+        validate_plugin_zip_preflight(plugin_zip)
+
+    device_zip = tmp_path / "dev_forbidden.device.zip"
+    with zipfile.ZipFile(device_zip, "w") as zf:
+        with zipfile.ZipFile(io.BytesIO(_sample_device_zip()), "r") as base:
+            for info in base.infolist():
+                zf.writestr(info, base.read(info.filename))
+        zf.writestr(forbidden_name, b"FROM scratch\n")
+    with pytest.raises(GatewayValidationError, match="Forbidden file"):
+        validate_device_zip_preflight(device_zip)

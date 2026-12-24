@@ -531,17 +531,48 @@ def assert_same_dims(unit_a: str, unit_b: str) -> None:
         )
 
 
-def units_compatible(declared: str, model: str) -> bool:
-    """单位量纲兼容(大小写不敏感; 未注册单位按字符串一致判断)。
+def units_compatible(declared: str | None, model: str | None) -> bool:
+    """严格同量纲且同币种的单位兼容判定。
 
-    供 services 层做同一量纲判定(上传 fields 声明与描述符权威单位的一致性校验收敛到同一规则)。
+    直接比对分解后的物理量纲与币种多重集，不执行数值换算：支持同币种复合单位倍率缩放
+    （如 USD/MWh ↔ USD/kWh、EUR/MW ↔ EUR/kW），拒绝跨币种（如 USD ↔ CNY）及未知不同单位。
     """
+    a, b = (declared or "").strip(), (model or "").strip()
+    if a == b:
+        return True
+    a_eff = "-" if a == "" else a
+    b_eff = "-" if b == "" else b
+    up = _unitparse()
     try:
-        return dict(dims_of(declared)) == dict(dims_of(model))
-    except UnitError:
-        return " ".join(declared.strip().lower().split()) == " ".join(
-            model.strip().lower().split()
+        num_a, den_a = up.decompose(a_eff)
+        num_b, den_b = up.decompose(b_eff)
+    except up.UnitParseError:
+        return False
+
+    def _signature(
+        numerator: list[tuple[str, str, UnitSpec]],
+        denominator: list[tuple[str, str, UnitSpec]],
+    ) -> tuple[Counter, Counter]:
+        dims: Counter = Counter()
+        currencies: Counter = Counter()
+        for _, _, spec in numerator:
+            key = dim_key_of(spec.category)
+            if key is not None:
+                dims[key] += 1
+            if spec.category == CATEGORY_CURRENCY:
+                currencies[spec.id] += 1
+        for _, _, spec in denominator:
+            key = dim_key_of(spec.category)
+            if key is not None:
+                dims[key] -= 1
+            if spec.category == CATEGORY_CURRENCY:
+                currencies[spec.id] -= 1
+        return (
+            Counter({k: v for k, v in dims.items() if v != 0}),
+            Counter({k: v for k, v in currencies.items() if v != 0}),
         )
+
+    return _signature(num_a, den_a) == _signature(num_b, den_b)
 
 
 def convert(value: float, from_unit: str, to_unit: str) -> float:
