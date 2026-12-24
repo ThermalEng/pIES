@@ -35,6 +35,7 @@ At task submission, the application layer checks features actively used by the s
 | `technical.step_constraints` | Enabled cross-instance step constraints `step_relation` |
 | `network.closed_ports` / `modeling.system_equations` / `outputs.system_series` | Unconnected closed-port semantics, system equation blocks, auxiliary series outputs |
 | `finance.vat` / `finance.construction_input_vat` / `finance.income_tax` / `finance.credit_pools` | VAT, construction input VAT, income tax, and shared credit pool rules |
+| `finance.schedule_depreciation` | Statutory rate-schedule / accelerated depreciation on capitalized assets (e.g., US MACRS `method: schedule`; gated uniformly across generators, unified algorithms, and primary financial evaluators) |
 | `finance.monthly_demand` / `finance.monthly_tiered_prices` / `finance.affine_maintenance` | Port calendar-month max-used-capacity charges, calendar-month tiered (convex and non-convex piecewise) pricing, new-device linear/series composable maintenance |
 | `finance.amount_references` / `finance.cash_movements` / `finance.assets` / `finance.derived_tax` / `finance.amount_constraints` | Global amount definitions, cash movements, composite assets, derived surtaxes, and `amount_relation` |
 | `finance.frozen_baseline` / `finance.cashflow_difference` | Non-`absolute` comparison baselines and after-tax cash-flow differences |
@@ -70,13 +71,13 @@ VAT paid/credit and income profit/generated-loss splits first bound the complete
 
 ### Structural Metadata Export for Solver Acceleration
 
-Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.1.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
+Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.4.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
 
 ### Cooperative Cancellation During Generation
 
-Standard generation entry points retain pure input signatures; Providers supporting mid-generation cancellation implement `generate_with_stop(..., stop)`. When external task cancellation, timeout, or lease fencing occurs, the stop probe returns the stop reason and the generator aborts modeling and file emission promptly by raising `ComputationUnavailableError` with that cause, avoiding wasted work or half-built Bundles.
+Standard generation entry points retain pure input signatures; Providers supporting mid-generation cancellation implement `generate_with_stop(..., stop)`. When external task cancellation or timeout occurs, the stop probe returns the stop reason and the generator aborts modeling and file emission promptly by raising `ComputationUnavailableError` with that cause, avoiding wasted work or half-built Bundles.
 
-## Official Default Generator: `ies.generator.highs_milp@1.1.0`
+## Official Default Generator: `ies.generator.highs_milp@1.4.0`
 
 | Protocol Aspect | Constraints and Semantics |
 |---|---|

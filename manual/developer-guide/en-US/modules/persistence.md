@@ -13,6 +13,6 @@ The persistence layer reliably persists domain state and enforces uniqueness, re
 
 ## Database Evolution and Migration Rules
 
-1. Schema changes belong clearly to a domain owner and ship as versioned Alembic migrations; using `create_all` instead of formal migrations in production or runtime paths is prohibited.
+1. Schema and persistence contract changes belong clearly to a domain owner and ship as idempotent forward versioned migrations under `backend/iesplan/migrations/` (tracked via `schema_migrations`, with unreleased changes consolidated in `releases/next_release.py`); using `create_all` instead of formal migrations in production or runtime paths is prohibited.
 2. Uniqueness, foreign keys, and status enums are enforced by DB constraints, while historical immutability is guaranteed by append-only repository interfaces.
 3. All Repository and migration tests MUST verify upgrades, idempotent replay, and foreign-key constraints against real PostgreSQL Docker containers.

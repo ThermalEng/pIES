@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.assembly`；目标 `schema_version`：`"1.0.0"`（`1.10.0` 生效目标契约）；推荐文件名：`<assembly-id>.assembly.yaml`
 
-装配 YAML 描述完整可校验的系统建模、自包含设备节点、经济绑定与规划输入：项目计算基线、自包含设备节点（内联技术参数、端口、方程、数据源与内聚经济配置 `economics`）、真实端口连接、对不可变地区通用有效财税快照（`EffectiveFinanceConfig`）的精确引用以及规划配置。它不依赖外部全局设备库查找，也不包含计算器运行选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或宿主机路径。配套版本关系见[单一当前契约](../file-formats.md#单一当前契约与项目包依赖)。
+装配 YAML 描述完整可校验的系统建模、自包含设备节点、经济绑定与规划输入：项目计算基线、自包含设备节点（内联技术参数、端口、方程、数据源与内聚经济配置 `economics`）、真实端口连接、对不可变地区通用有效财税快照（`EffectiveFinanceConfig`）的精确引用以及规划配置。它不依赖外部全局设备库查找，也不包含计算器运行选项（`generator`/`solver`/精度等，归 `CalculationConfig`）、Shell 命令或宿主机路径。配套版本关系见[冻结契约基线与项目包依赖](../file-formats.md#冻结契约基线与项目包依赖)。
 
 ## 最小结构示例
 

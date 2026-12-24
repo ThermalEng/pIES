@@ -11,7 +11,7 @@ Use this methodology whenever transforming raw engineering spreadsheets into `ie
 ## 2. Local Spreadsheet Cleaning Checklist
 
 - **Time grid alignment**: Resample or aggregate raw timestamps to the exact project `baseline_resolution` without silently changing physical quantities (average power/temperature/price; sum energy when aggregating, or divide by step hours when converting interval energy to power).
-- **Zero-based contiguous `step` index**: Emit integer `step` starting at `0` (`0, 1, ..., N-1`) with no missing or duplicated rows. Confirm the exact required step count from the live help doc and target usage: full calendar span (`baseline_start_year`, including leap years), standard 365-day repeat baseline, prediction history series, or one full representative day (`24`/`48`/`96` rows) as input to `ies.data_generator.monthly_tou`.
+- **Zero-based contiguous `step` index**: Emit integer `step` starting at `0` (`0, 1, ..., N-1`) with no missing or duplicated rows. Confirm the exact required step count from the live help doc and target usage: full calendar span (`baseline_start_year`, including leap years), standard 365-day repeat baseline, unanchored `data_raw` upstream input series for data generators, or one full representative day (`24`/`48`/`96` rows) as input to `ies.data_generator.monthly_tou`.
 - **Explicit units & physical signs**:
   - Convert units explicitly to match the target interface or tariff unit (e.g., `MW` to `kW`, `MWh/h` to `kW`, `CNY/MWh` to `CNY/kWh`).
   - **Preserve legitimate negative engineering values** such as negative ambient temperatures, negative electricity prices, and negative charging/reverse-flow power on bidirectional ports.
