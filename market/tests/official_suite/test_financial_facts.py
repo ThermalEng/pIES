@@ -212,7 +212,8 @@ def test_facts_mix_seal_matches_hand_and_objective(tmp_path) -> None:
     row_y3 = income_rows[3]
     assert _amount(row_y3["taxable_base"]) == pytest.approx(float(base_y3), rel=1e-6)
     assert _amount(row_y3["loss_used"]) == pytest.approx(float(-base_y2), rel=1e-6)
-    assert _amount(row_y3["tax"]) == pytest.approx(float(tax), rel=1e-6)
+    assert "tax" not in row_y3
+    assert _amount(row_y3["assessed"]) == pytest.approx(float(tax), rel=1e-6)
     assert float(sealed["construction_total"]) == pytest.approx(6000.0, rel=1e-6)
     assert [float(p["amount"]) for p in sealed["payments_applied"]] == [
         pytest.approx(3600.0, rel=1e-6),
@@ -436,7 +437,7 @@ def test_facts_post_period_refund_retained_not_cash(tmp_path) -> None:
     assert value == pytest.approx(float(expected), rel=1e-6)
     assert float(sealed["evaluation"]["npv"]) == pytest.approx(float(expected), rel=1e-6)
     assert len(sealed["tax_cash"]["income"]) == 3
-    assert all(row["tax"] == "0" and row["assessed"] == "0" for row in sealed["tax_cash"]["income"])
+    assert all("tax" not in row and row["assessed"] == "0" for row in sealed["tax_cash"]["income"])
 
 
 def test_facts_empty_rules_full_cashflow(tmp_path) -> None:
@@ -469,7 +470,6 @@ def test_facts_empty_rules_full_cashflow(tmp_path) -> None:
                 "loss_generated": "0",
                 "loss_expired": "0",
                 "assessed": "0",
-                "tax": "0",
             }
             for yr in (1, 2, 3)
         ],

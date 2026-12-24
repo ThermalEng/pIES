@@ -106,7 +106,7 @@ When `solution` output is enabled and a usable primal solution exists, the adapt
 | `tax_cash.vat` | `[{pool, month, output_tax, deductible_input, paid, refund_claimed, refund_arrived, carry, receivable}]` (recorded by pool and month `1..12E`) |
 | `tax_cash.vat_categories` | `[{tax_category, pool, month, output_tax, deductible_input}]` (recognized amounts by tax category without splitting pool cash paid) |
 | `tax_cash.refunds` | `[{pool, period, arrival_period, amount}]` |
-| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed, tax}]` (one row per year `1..E`; amounts fix to `"0"` when `income_tax.enabled: false`) |
+| `tax_cash.income` | `[{year, taxable_base, loss_used, loss_generated, loss_expired, assessed}]` (one row per year `1..E`; amounts fix to `"0"` when `income_tax.enabled: false`) |
 | `tax_cash.depreciation` | `[{tax_category, base_from, year, amount}]`; `base_from` uses stable asset IDs (`construction:<instance_id>:<item_id>` for construction items, `maintenance:<instance_id>:<item_id>:op_year_<j>` for capitalized overhauls in operating year `j`, and `<asset_id>` for global composite assets), independent of `income_tax.enabled` |
 | `tax_cash.loss_balances` | `[{vintage_id, year, last_usable_year, amount}]` |
 | `annual_net_flows` | Full after-tax cash flow list across `t=0..evaluation_years` |

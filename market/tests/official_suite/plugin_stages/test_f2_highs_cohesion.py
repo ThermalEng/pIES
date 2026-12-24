@@ -97,7 +97,7 @@ def _write_bundle(
             "schema: ies.solver-bundle",
             "schema_version: 1.0.0",
             "bundle:",
-            "  generator: ies.generator.highs_milp@1.4.0",
+            "  generator: ies.generator.highs_milp@1.4.1",
             "  contract: ies.solver-bundle.mps@1.0.0",
             "inputs:",
             *[
@@ -427,10 +427,10 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     )
     target_cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
-        solver="ies.solver.highs@1.16.1",
+        generator="ies.generator.highs_milp@1.4.1",
+        solver="ies.solver.highs@1.16.2",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},

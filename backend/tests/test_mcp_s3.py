@@ -154,14 +154,14 @@ def _sample_plugin_files(
         "    process_limit: 16\n"
         "tests:\n"
         "  - id: case1\n"
-        "    input: tests/in.json\n"
-        "    expected: tests/expected.json\n"
+        "    in: tests/case1/in\n"
+        "    expected: tests/case1/expected\n"
     )
     return {
         "plugin.yaml": manifest,
         "main.py": "print('ok')\n",
-        "tests/in.json": json.dumps({"parameters": {"factor": 0.5}}),
-        "tests/expected.json": _sample_eval_report_json(score=expected_score),
+        "tests/case1/in/request.json": json.dumps({"parameters": {"factor": 0.5}}),
+        "tests/case1/expected/evaluation_report.json": _sample_eval_report_json(score=expected_score),
     }
 
 

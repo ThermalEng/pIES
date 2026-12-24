@@ -128,7 +128,7 @@ def test_two_named_items_same_driver_have_separate_tax_and_31_year_fee(tmp_path)
     assert float(material["net_basis"]) == pytest.approx(6 - 6 / 11)
     income = recovered["tax_cash"]["income"]
     assert [float(row["taxable_base"]) for row in income] == pytest.approx([-31 + 6 / 11] * 2)
-    assert [float(row["tax"]) for row in income] == pytest.approx([0, 0], abs=1e-8)
+    assert [float(row["assessed"]) for row in income] == pytest.approx([0, 0], abs=1e-8)
     assert [float(cf) for cf in recovered["annual_net_flows"]] == pytest.approx([0, -31, -31])
     sealed = build_financial_evaluation(
         SimpleNamespace(

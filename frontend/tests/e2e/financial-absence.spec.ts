@@ -3,7 +3,7 @@
 // A: outputs=["metrics"] 的真实合法任务 → 真实 Worker 完成 → 结果页明确
 //    “未请求 solution 所以未评价”, 不显示封存财务卡/零现金流/“评价通过”;
 //    HTTP financial_evaluation=null、financial_absence=solution_not_requested。
-// B: 合法 capacity_limit 约束 pin(变量上界 10 倍, 公开装配通过)→ 真实
+// B: 合法 scalar_relation 约束 pin(变量上界 10 倍, 公开装配通过)→ 真实
 //    HiGHS 不可行 → 业务结局无推荐方案 → 结果页显示非正常原因, 财务不伪装
 //    完成; HTTP 与页面一致。不是非法装配 422, 不 mock、不注库、不注状态。
 // C(missing_unknown): 不人为破坏可信封存流程, 无浏览器场景, 保留后端定向
@@ -120,7 +120,7 @@ test.describe('缺席验收: 未评价不伪装通过', () => {
     const pid = await scaffoldProject(requestJson, apiCtx.request, token, projectName, profileId, {
       operationYears: 2,
       planningConstraints: {
-        e2e_inf_pin: { type: 'capacity_limit', expression: 'hp_cap >= 10000 kW' },
+        e2e_inf_pin: { type: 'scalar_relation', expression: 'hp_cap >= 10000 kW' },
       },
     })
     const precheck = await requestJson(apiCtx.request, 'POST', `/api/projects/${pid}/validation/run`, {}, token)

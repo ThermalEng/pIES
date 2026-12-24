@@ -182,9 +182,9 @@ resources:
     timeout_seconds: 3600
     process_limit: 32
 tests:
-  - id: simple_json
-    input: tests/simple_json/input.json
-    expected: tests/simple_json/expected.json
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
 extensions: {}
 ```
 
@@ -205,9 +205,8 @@ extensions: {}
 | `runtime` | Required `entrypoint` non-empty string command array (e.g. `["python3", "solve.py"]`, executed directly inside `/plugin` with zero shell interpolation, reading `PIES_WORK_IN` default `/work/in` and writing `PIES_WORK_OUT` default `/work/out`), plus optional `language`, `python`, and relative `requirements` path; `pies-plugin-base` (`docker/Dockerfile.plugin-base`) provides a pure generic runtime (`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`) with zero pIES private packages and no preset runner `ENTRYPOINT`, allowing dependency-free plugins to build with `--network=none` |
 | `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`generator_recipe.parameters`, `options.<kind>`, or `evaluators[].parameters`, supporting `engineering_semantics`, `unit`, `project_reference`, `factor_reference`, and `data_reference` annotations across properties, array items, and schema combinators; materialized at runtime into `/work/in/parameters.json`) |
 | `resources` | Default and maximum resource requests, capped by deployment policy ceilings |
-| `advanced` | **Optional advanced section**: streaming bundle flags and trusted solver binary argument templates (`companions` belongs under top-level `composition.companions`) |
 | `iteration` | **Optional internal-loop interface**: single-container iterative progress reporting (appending NDJSON to `/work/out/iterations.jsonl`) |
-| `tests` | Network-free self-test fixtures (single JSON or `in/` + `expected/` directory form; required for public market submissions) |
+| `tests` | Network-free self-test fixtures (`in/` + `expected/` directory form; required for public market submissions) |
 
 ## Build Trust Boundary, Network-Disabled Self-Test, and Execution Lifecycle
 

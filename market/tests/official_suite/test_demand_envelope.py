@@ -223,7 +223,7 @@ def test_shared_peak_considers_all_bindings_and_positive_total_cost():
         _npv(doc, profile)
         doc["planning"]["constraints"] = {
             "fee_floor": {
-                "type": "annual_purchase_cost_limit",
+                "type": "scalar_relation",
                 "enabled": True,
                 "expression": "heater1__electricity_in__max_capacity_charge >= 1000 CNY",
             },
@@ -388,7 +388,7 @@ def test_shared_zero_rate_constrained_keeps_exact_encoding():
         _npv(doc, _profile)
         doc["planning"]["constraints"] = {
             "zero_floor": {
-                "type": "annual_purchase_cost_limit",
+                "type": "scalar_relation",
                 "enabled": True,
                 "expression": "heater1__electricity_in__max_capacity_charge >= 0 CNY",
             },
@@ -500,7 +500,7 @@ def test_special_references_assets_cashflows_taxes_and_disabled_constraints():
                 "references": {"bill": {"kind": "amount", "id": "fee", "period": {"kind": "scalar"}}},
             },
             "off_scalar": {
-                "type": "annual_purchase_cost_limit", "enabled": False,
+                "type": "scalar_relation", "enabled": False,
                 "expression": "grid1__supply__max_capacity_charge >= 100 CNY",
             },
         }
@@ -624,12 +624,13 @@ def test_lagged_surcharge_and_discounted_cross_year_hand_check(tmp_path, monkeyp
     taxable_y3 = (rev_y3 - out_vat_y3) - util_y3 - (demand_yr - in_vat_yr) - surcharge_assessed_y3
     inc_y2 = next(r for r in facts["tax_cash"]["income"] if r["year"] == 2)
     inc_y3 = next(r for r in facts["tax_cash"]["income"] if r["year"] == 3)
+    assert "tax" not in inc_y2 and "tax" not in inc_y3
     assert float(inc_y2["loss_used"]) == pytest.approx(20000.0, abs=1e-4)
-    assert float(inc_y2["tax"]) == pytest.approx((taxable_y2 - 20000.0) * 0.25, abs=1e-4)
+    assert float(inc_y2["assessed"]) == pytest.approx((taxable_y2 - 20000.0) * 0.25, abs=1e-4)
     assert float(inc_y3["loss_used"]) == pytest.approx(0.0, abs=1e-5)
-    assert float(inc_y3["tax"]) == pytest.approx(taxable_y3 * 0.25, abs=1e-4)
-    cf2 = op_y2 - float(inc_y2["tax"])
-    cf3 = op_y3 - vat_paid_y3 - surcharge_paid_in_y3 - float(inc_y3["tax"])
+    assert float(inc_y3["assessed"]) == pytest.approx(taxable_y3 * 0.25, abs=1e-4)
+    cf2 = op_y2 - float(inc_y2["assessed"])
+    cf3 = op_y3 - vat_paid_y3 - surcharge_paid_in_y3 - float(inc_y3["assessed"])
     assert [float(v) for v in facts["annual_net_flows"]] == pytest.approx([0.0, 0.0, cf2, cf3], abs=1e-3)
     hand_npv = cf2 / (1.07 ** 2) + cf3 / (1.07 ** 3)
     assert float(sealed["evaluation"]["npv"]) == pytest.approx(hand_npv, abs=1e-3)

@@ -700,7 +700,6 @@ export const messagesEn: Record<string, string> = {
   'ies.result.fin_tax_used': 'used',
   'ies.result.fin_tax_generated': 'generated',
   'ies.result.fin_tax_expired': 'expired',
-  'ies.result.fin_tax_tax': 'tax',
   'ies.result.fin_tax_last_usable': 'usable through y={y}',
   'ies.result.fin_tax_depreciation_note': 'Depreciation only explains taxable income, not a cash outflow; never double-deducted.',
   'ies.result.fin_metrics': 'Metrics (sealed)',

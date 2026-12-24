@@ -319,11 +319,11 @@ def _artifact_doc(
             },
             "constraints": {
                 "om_cap": {
-                    "type": "capacity_limit",
+                    "type": "scalar_relation",
                     "expression": "tank_cap <= 400 kW",
                 },
                 "om_off": {
-                    "type": "ratio",
+                    "type": "scalar_relation",
                     "expression": "tank_cap >= 0 kW",
                     "enabled": False,
                 },

@@ -404,7 +404,10 @@ def test_highs_solve_optional_construction_zero_and_active(tmp_path) -> None:
     assert all(float(item["amount"]) == 0.0 for item in sealed["payments_applied"])
     assert all(float(item["amount"]) == 0.0 for item in sealed["salvage_recoveries"])
     assert all(float(item["amount"]) == 0.0 for item in sealed["tax_cash"]["depreciation"])
-    assert all(float(item["tax"]) == 0.0 for item in sealed["tax_cash"]["income"])
+    assert all(
+        "tax" not in item and float(item["assessed"]) == 0.0
+        for item in sealed["tax_cash"]["income"]
+    )
     assert all(float(value) == 0.0 for value in sealed["annual_net_flows"])
     assert sealed["construction_units"] == [{
         "unit_id": "gen_build", "instance_id": "gen1", "mode": "optional", "built": False,

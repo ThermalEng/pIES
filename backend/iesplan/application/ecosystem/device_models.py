@@ -348,20 +348,22 @@ def import_device_model_case(
             metadata["publisher"] = meta_raw["publisher"].strip()
         raw_compat = meta_raw.get("compatibility")
         if isinstance(raw_compat, Mapping) and raw_compat:
-            compat_clean = {
-                str(k): str(v)
-                for k, v in raw_compat.items()
-                if isinstance(k, str) and isinstance(v, str) and v.strip()
-            }
-            if compat_clean:
-                if "pies" in compat_clean:
-                    check_pies_compatibility(
-                        __version__,
-                        compat_clean["pies"],
-                        target_name="pies",
-                        artifact_label=f"设备原型 {stable_id!r}",
-                    )
-                metadata["compatibility"] = compat_clean
+            unknown_compat_keys = sorted(str(k) for k in raw_compat if k != "pies")
+            if unknown_compat_keys:
+                raise EcosystemValidationError(
+                    f"设备原型 {stable_id!r} compatibility 包含不支持的字段: "
+                    f"{unknown_compat_keys!r}（仅允许 pies）",
+                    params={"stable_id": stable_id, "keys": unknown_compat_keys},
+                )
+            pies_spec = raw_compat.get("pies")
+            if isinstance(pies_spec, str) and pies_spec.strip():
+                check_pies_compatibility(
+                    __version__,
+                    pies_spec,
+                    target_name="pies",
+                    artifact_label=f"设备原型 {stable_id!r}",
+                )
+                metadata["compatibility"] = {"pies": pies_spec}
 
     try:
         existing = ecosystem_domain.get_artifact_by_stable_id(db, "device_model", stable_id)

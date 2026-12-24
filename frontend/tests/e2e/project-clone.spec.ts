@@ -50,7 +50,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         generator: OFFICIAL_GENERATOR,
-        solver: 'ies.solver.highs@1.16.1',
+        solver: 'ies.solver.highs@1.16.2',
         algorithm: null,
         evaluators: [],
         precision: 'medium',

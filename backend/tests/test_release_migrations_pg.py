@@ -1571,3 +1571,294 @@ def test_pg_legacy_sources_create_clean_editable_drafts(pg_engine, tmp_path, mon
         imported = packages.confirm_import(db, owner, proposal.id)
         clean_draft(imported.id)
         assert get_object(db, package.object_id) == raw
+
+
+def test_adr0024_deprecated_metadata_and_constraint_migrations_on_pg(pg_engine) -> None:
+    """Real PG coverage for ADR-0024 artifact metadata & planning constraint migrations."""
+    from datetime import UTC, datetime, timedelta
+
+    from iesplan.configuration.persistence import PlanningConfigRevision
+    from iesplan.ecosystem.persistence import LocalArtifact
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+            # Install real append-only trigger on planning_configs so any UPDATE/DELETE fails.
+            conn.execute(
+                text(
+                    "CREATE OR REPLACE FUNCTION _test_forbid_planning_mutation() "
+                    "RETURNS trigger AS $$ BEGIN "
+                    "RAISE EXCEPTION 'planning_configs is append-only'; "
+                    "END; $$ LANGUAGE plpgsql"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TRIGGER trg_planning_configs_append_only "
+                    "BEFORE UPDATE OR DELETE ON planning_configs "
+                    "FOR EACH ROW EXECUTE FUNCTION _test_forbid_planning_mutation()"
+                )
+            )
+
+        old_ts = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC) - timedelta(days=1)
+        with Session(eng) as db:
+            user = User(username="adr0024_pg_user", display_name="ADR0024", status="active")
+            db.add(user)
+            db.flush()
+
+            art_dirty = LocalArtifact(
+                kind="solver",
+                stable_id="ies.solver.highs",
+                version="1.16.1",
+                source_origin="offline_import",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=user.id,
+                object_id="obj-solver-1161",
+                metadata_json={
+                    "compatibility": {"pies": ">=2.0.0,<3.0.0", "sdk": ">=1.2.0"},
+                    "advanced": {"streaming_bundle": True},
+                    "tests": [
+                        {"id": "legacy_single", "input": "tests/in.json", "expected": "tests/exp.json"},
+                        {
+                            "id": "mixed_case",
+                            "in": "tests/mixed/in",
+                            "input": "tests/mixed/legacy.json",
+                            "expected": "tests/mixed/expected",
+                        },
+                        {"id": "clean_dir", "in": "tests/dir/in", "expected": "tests/dir/expected"},
+                    ],
+                },
+                created_at=old_ts,
+                updated_at=old_ts,
+            )
+            art_sdk_only = LocalArtifact(
+                kind="device_model",
+                stable_id="acme.device.legacy_sdk_only",
+                version="1",
+                source_origin="offline_import",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=user.id,
+                object_id="obj-dev-sdk",
+                metadata_json={"compatibility": {"sdk": ">=1.0.0"}, "category": "pv"},
+                created_at=old_ts,
+                updated_at=old_ts,
+            )
+            art_clean = LocalArtifact(
+                kind="evaluator",
+                stable_id="ies.evaluator.finance",
+                version="1.3.1",
+                source_origin="offline_import",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=user.id,
+                object_id="obj-fin-131",
+                metadata_json={
+                    "compatibility": {"pies": ">=2.0.0,<3.0.0"},
+                    "tests": [
+                        {
+                            "id": "minimal",
+                            "in": "tests/minimal/in",
+                            "expected": "tests/minimal/expected",
+                        }
+                    ],
+                },
+                created_at=old_ts,
+                updated_at=old_ts,
+            )
+            db.add_all([art_dirty, art_sdk_only, art_clean])
+
+            proj_legacy = Project(
+                name="adr0024_legacy_constraints",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                planning_revision=1,
+                updated_at=old_ts,
+            )
+            proj_clean = Project(
+                name="adr0024_clean_constraints",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                planning_revision=2,
+                updated_at=old_ts,
+            )
+            db.add_all([proj_legacy, proj_clean])
+            db.flush()
+
+            db.add_all(
+                [
+                    PlanningConfigRevision(
+                        project_id=proj_legacy.id,
+                        revision=1,
+                        content={
+                            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+                            "variables": {},
+                            "constraints": {
+                                "c_load": {"type": "load_balance", "expression": "v1 == 10 kW"},
+                                "c_cap": {"type": "capacity_limit", "expression": "v1 <= 100 kW"},
+                                "c_co2": {"type": "co2_limit", "expression": "v1 <= 50 kW"},
+                                "c_buy": {
+                                    "type": "annual_purchase_cost_limit",
+                                    "expression": "g__buy__energy_purchase <= 1000 CNY",
+                                },
+                                "c_ratio": {"type": "ratio", "expression": "v2 >= 2 * v1"},
+                                "c_step": {"type": "step_relation", "expression": "p[t] <= 10 kW"},
+                                "c_amt": {"type": "amount_relation", "expression": "a <= 100 CNY"},
+                            },
+                        },
+                        created_by=user.id,
+                        created_at=old_ts,
+                    ),
+                    # Historical rev 1 on proj_clean has legacy type, active rev 2 is already clean:
+                    PlanningConfigRevision(
+                        project_id=proj_clean.id,
+                        revision=1,
+                        content={
+                            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+                            "variables": {},
+                            "constraints": {"old_c": {"type": "ratio", "expression": "1 <= 2"}},
+                        },
+                        created_by=user.id,
+                        created_at=old_ts,
+                    ),
+                    PlanningConfigRevision(
+                        project_id=proj_clean.id,
+                        revision=2,
+                        content={
+                            "objective": {"sense": "maximize", "expression": "system.after_tax_npv"},
+                            "variables": {},
+                            "constraints": {"ok_c": {"type": "scalar_relation", "expression": "1 <= 2"}},
+                        },
+                        created_by=user.id,
+                        created_at=old_ts,
+                    ),
+                ]
+            )
+            db.commit()
+            dirty_id, sdk_only_id, clean_art_id = art_dirty.id, art_sdk_only.id, art_clean.id
+            legacy_pid, clean_pid = proj_legacy.id, proj_clean.id
+
+        # 1. Read-only precheck reports notices without mutating DB
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any(
+            "ies.solver.highs@1.16.1" in n
+            and "compatibility.sdk" in n
+            and "advanced" in n
+            and "tests[].input" in n
+            for n in pre["notices"]
+        )
+        assert any("acme.device.legacy_sdk_only@1" in n and "compatibility.sdk" in n for n in pre["notices"])
+        assert any(
+            f"project #{legacy_pid}" in n
+            and "c_load(load_balance->scalar_relation)" in n
+            and "c_cap(capacity_limit->scalar_relation)" in n
+            and "c_co2(co2_limit->scalar_relation)" in n
+            and "c_buy(annual_purchase_cost_limit->scalar_relation)" in n
+            and "c_ratio(ratio->scalar_relation)" in n
+            for n in pre["notices"]
+        )
+        assert not any(f"project #{clean_pid}" in n for n in pre["notices"])
+
+        # Confirm append-only trigger genuinely blocks direct UPDATE on planning_configs
+        with pytest.raises(sa.exc.DBAPIError, match="append-only"):
+            with eng.begin() as conn:
+                conn.execute(
+                    text(
+                        "UPDATE planning_configs SET revision = 99 "
+                        "WHERE project_id = :pid AND revision = 1"
+                    ),
+                    {"pid": legacy_pid},
+                )
+
+        # 2. Apply migrations on real PG (JSONB writes + append-only planning_configs insert)
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 3
+
+        with Session(eng) as db:
+            dirty_row = db.get(LocalArtifact, dirty_id)
+            assert dirty_row is not None
+            assert dirty_row.metadata_json["compatibility"] == {"pies": ">=2.0.0,<3.0.0"}
+            assert "advanced" not in dirty_row.metadata_json
+            assert dirty_row.metadata_json["tests"] == [
+                {"id": "mixed_case", "in": "tests/mixed/in", "expected": "tests/mixed/expected"},
+                {"id": "clean_dir", "in": "tests/dir/in", "expected": "tests/dir/expected"},
+            ]
+            assert dirty_row.updated_at > old_ts
+
+            sdk_row = db.get(LocalArtifact, sdk_only_id)
+            assert sdk_row is not None
+            assert "compatibility" not in sdk_row.metadata_json
+            assert sdk_row.metadata_json["category"] == "pv"
+            assert sdk_row.updated_at > old_ts
+
+            clean_row = db.get(LocalArtifact, clean_art_id)
+            assert clean_row is not None and clean_row.updated_at == old_ts
+
+            p_legacy = db.get(Project, legacy_pid)
+            assert p_legacy is not None and p_legacy.planning_revision == 2
+            assert p_legacy.updated_at is not None and p_legacy.updated_at > old_ts
+
+            p_clean = db.get(Project, clean_pid)
+            assert p_clean is not None and p_clean.planning_revision == 2
+            assert p_clean.updated_at == old_ts
+
+            pc_r1 = db.execute(
+                sa.select(PlanningConfigRevision).where(
+                    PlanningConfigRevision.project_id == legacy_pid,
+                    PlanningConfigRevision.revision == 1,
+                )
+            ).scalar_one()
+            # Immutable historical revision 1 stays untouched
+            assert pc_r1.content["constraints"]["c_cap"]["type"] == "capacity_limit"
+
+            pc_r2 = db.execute(
+                sa.select(PlanningConfigRevision).where(
+                    PlanningConfigRevision.project_id == legacy_pid,
+                    PlanningConfigRevision.revision == 2,
+                )
+            ).scalar_one()
+            for cname in ("c_load", "c_cap", "c_co2", "c_buy", "c_ratio"):
+                assert pc_r2.content["constraints"][cname]["type"] == "scalar_relation"
+            assert pc_r2.content["constraints"]["c_step"]["type"] == "step_relation"
+            assert pc_r2.content["constraints"]["c_amt"]["type"] == "amount_relation"
+
+            # Historical rev 1 on clean project also untouched
+            clean_r1 = db.execute(
+                sa.select(PlanningConfigRevision).where(
+                    PlanningConfigRevision.project_id == clean_pid,
+                    PlanningConfigRevision.revision == 1,
+                )
+            ).scalar_one()
+            assert clean_r1.content["constraints"]["old_c"]["type"] == "ratio"
+
+        # 3. Replay is strictly idempotent (zero changes, zero notices)
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()
