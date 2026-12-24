@@ -84,6 +84,60 @@ const DEVICE_CATEGORIES: readonly DeviceCategory[] = [
   'network',
 ]
 
+const SUPPORTED_ECON_CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'GBP'] as const
+const COMMON_ECON_REGIONS = ['CN-Mainland', 'US', 'EU', 'JP', 'GB'] as const
+const REGION_CODE_RE = /^[A-Z]{2}(?:-[A-Za-z0-9]+)?$/
+
+function isValidRegionCode(code: string): boolean {
+  return REGION_CODE_RE.test(code) && code !== 'CUSTOM'
+}
+
+function isPriceBasis(value: unknown): value is 'tax_inclusive' | 'tax_exclusive' {
+  return value === 'tax_inclusive' || value === 'tax_exclusive'
+}
+
+function extractCurrencyFromUnit(unit: unknown): string | null {
+  if (typeof unit !== 'string') return null
+  const m = unit.trim().match(/^(CNY|USD|EUR|JPY|GBP)\b/)
+  return m ? m[1] : null
+}
+
+function inferCurrencyFromEconomics(econ: Record<string, unknown>): string | null {
+  const construction = Array.isArray(econ.construction) ? econ.construction : []
+  for (const item of construction) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const fixed = rec.fixed && typeof rec.fixed === 'object' ? (rec.fixed as Record<string, unknown>) : null
+    const fixedCur = extractCurrencyFromUnit(fixed?.unit)
+    if (fixedCur) return fixedCur
+    const linear = Array.isArray(rec.linear) ? rec.linear : []
+    for (const fac of linear) {
+      if (!fac || typeof fac !== 'object') continue
+      const uc = (fac as Record<string, unknown>).unit_cost
+      const ucCur = uc && typeof uc === 'object' ? extractCurrencyFromUnit((uc as Record<string, unknown>).unit) : null
+      if (ucCur) return ucCur
+    }
+  }
+  const maintenance = Array.isArray(econ.maintenance) ? econ.maintenance : []
+  for (const m of maintenance) {
+    if (!m || typeof m !== 'object') continue
+    const uc = (m as Record<string, unknown>).unit_cost
+    const ucCur = uc && typeof uc === 'object' ? extractCurrencyFromUnit((uc as Record<string, unknown>).unit) : null
+    if (ucCur) return ucCur
+  }
+  if (econ.energy_tariffs && typeof econ.energy_tariffs === 'object' && !Array.isArray(econ.energy_tariffs)) {
+    for (const tf of Object.values(econ.energy_tariffs as Record<string, unknown>)) {
+      if (!tf || typeof tf !== 'object') continue
+      const pricing = (tf as Record<string, unknown>).pricing
+      if (!pricing || typeof pricing !== 'object') continue
+      const val = (pricing as Record<string, unknown>).value
+      const valCur = val && typeof val === 'object' ? extractCurrencyFromUnit((val as Record<string, unknown>).unit) : null
+      if (valCur) return valCur
+    }
+  }
+  return null
+}
+
 function categoryLabel(cat: DeviceCategory, zh: boolean): string {
   const map: Record<DeviceCategory, [string, string]> = {
     generation: ['能量生产 (generation)', 'Generation'],
@@ -293,6 +347,26 @@ export function DevicePackageWorkbench({
   const economicsObj = (docRecord?.economics && typeof docRecord.economics === 'object' && !Array.isArray(docRecord.economics))
     ? (docRecord.economics as Record<string, unknown>)
     : {}
+  const regionalEconomicsMap = (docRecord?.regional_economics && typeof docRecord.regional_economics === 'object' && !Array.isArray(docRecord.regional_economics))
+    ? (docRecord.regional_economics as Record<string, Record<string, unknown>>)
+    : null
+  const regionalRegionKeys = regionalEconomicsMap ? Object.keys(regionalEconomicsMap) : []
+  const isRegionalEcon = regionalEconomicsMap !== null
+  const [activeEconRegion, setActiveEconRegion] = useState<string>('')
+  const [newEconRegion, setNewEconRegion] = useState<string>('')
+  const [newEconRegionErr, setNewEconRegionErr] = useState<string | null>(null)
+  const [econCurrencyOverride, setEconCurrencyOverride] = useState<string | null>(null)
+  const effectiveEconRegion = isRegionalEcon
+    ? (activeEconRegion && Object.prototype.hasOwnProperty.call(regionalEconomicsMap, activeEconRegion)
+        ? activeEconRegion
+        : (regionalRegionKeys[0] ?? ''))
+    : ''
+  const activeEconObj: Record<string, unknown> = isRegionalEcon
+    ? (effectiveEconRegion && regionalEconomicsMap?.[effectiveEconRegion] && typeof regionalEconomicsMap[effectiveEconRegion] === 'object' && !Array.isArray(regionalEconomicsMap[effectiveEconRegion])
+        ? regionalEconomicsMap[effectiveEconRegion]
+        : {})
+    : economicsObj
+  const activeCurrency = econCurrencyOverride ?? inferCurrencyFromEconomics(activeEconObj) ?? 'CNY'
 
   const csvSummaries = useMemo(
     () => draft.dataFiles.map((df) => summarizeCsvEntry(df.path, df.bytes)),
@@ -310,12 +384,13 @@ export function DevicePackageWorkbench({
 
   useEffect(() => {
     if (econRawOpen) {
+      const sourceObj = isRegionalEcon ? regionalEconomicsMap : economicsObj
       setEconRawText(
-        Object.keys(economicsObj).length > 0 ? stringifyYaml(economicsObj, { lineWidth: 0 }) : '',
+        sourceObj && Object.keys(sourceObj).length > 0 ? stringifyYaml(sourceObj, { lineWidth: 0 }) : '',
       )
       setEconRawErr(null)
     }
-  }, [econRawOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [econRawOpen, isRegionalEcon]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Source handlers
   const handleNewPrototype = () => {
@@ -556,34 +631,68 @@ export function DevicePackageWorkbench({
     { id: 'changelog', label: pt('ies.eco.pkg_sec_changelog') },
   ]
 
-  // Economics helpers for new vs existing
-  const constructionItems = Array.isArray(economicsObj.construction)
-    ? (economicsObj.construction as Array<Record<string, unknown>>)
+  // Economics helpers for new vs existing (supports both economics & regional_economics)
+  const constructionItems = Array.isArray(activeEconObj.construction)
+    ? (activeEconObj.construction as Array<Record<string, unknown>>)
     : []
-  const maintenanceItems = Array.isArray(economicsObj.maintenance)
-    ? (economicsObj.maintenance as Array<Record<string, unknown>>)
+  const maintenanceItems = Array.isArray(activeEconObj.maintenance)
+    ? (activeEconObj.maintenance as Array<Record<string, unknown>>)
     : []
   const tariffsMap =
-    economicsObj.energy_tariffs && typeof economicsObj.energy_tariffs === 'object' && !Array.isArray(economicsObj.energy_tariffs)
-      ? (economicsObj.energy_tariffs as Record<string, Record<string, unknown>>)
+    activeEconObj.energy_tariffs && typeof activeEconObj.energy_tariffs === 'object' && !Array.isArray(activeEconObj.energy_tariffs)
+      ? (activeEconObj.energy_tariffs as Record<string, Record<string, unknown>>)
       : {}
+
+  const mutateActiveEcon = (mutator: (econ: Record<string, unknown>) => void) => {
+    mutateYamlDoc((doc) => {
+      if (doc.regional_economics && typeof doc.regional_economics === 'object' && !Array.isArray(doc.regional_economics)) {
+        const regMap = { ...(doc.regional_economics as Record<string, Record<string, unknown>>) }
+        const regionKey = effectiveEconRegion || Object.keys(regMap)[0] || 'CN-Mainland'
+        const econ = (regMap[regionKey] && typeof regMap[regionKey] === 'object' && !Array.isArray(regMap[regionKey]))
+          ? { ...regMap[regionKey] }
+          : {}
+        mutator(econ)
+        regMap[regionKey] = econ
+        doc.regional_economics = regMap
+        delete doc.economics
+      } else {
+        const econ = (doc.economics && typeof doc.economics === 'object' && !Array.isArray(doc.economics))
+          ? { ...(doc.economics as Record<string, unknown>) }
+          : {}
+        mutator(econ)
+        if (Object.keys(econ).length === 0) delete doc.economics
+        else doc.economics = econ
+      }
+    })
+  }
 
   const applyRawEconomicsYaml = () => {
     setEconRawErr(null)
     if (!econRawText.trim()) {
       mutateYamlDoc((doc) => {
         delete doc.economics
+        delete doc.regional_economics
       })
       return
     }
     try {
       const parsed = parseYaml(econRawText) as unknown
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        setEconRawErr(zh ? 'economics 必须是 YAML mapping 对象' : 'economics must be a YAML mapping')
+        setEconRawErr(
+          isRegionalEcon
+            ? (zh ? 'regional_economics 必须是 YAML mapping 对象' : 'regional_economics must be a YAML mapping')
+            : (zh ? 'economics 必须是 YAML mapping 对象' : 'economics must be a YAML mapping'),
+        )
         return
       }
       mutateYamlDoc((doc) => {
-        doc.economics = parsed
+        if (isRegionalEcon) {
+          doc.regional_economics = parsed
+          delete doc.economics
+        } else {
+          doc.economics = parsed
+          delete doc.regional_economics
+        }
       })
     } catch (err) {
       setEconRawErr(errorMessage(err))
@@ -747,6 +856,7 @@ export function DevicePackageWorkbench({
                             mutateYamlDoc((doc) => {
                               doc.asset_origin = nextOrigin
                               delete doc.economics
+                              delete doc.regional_economics
                             })
                           }}
                         >
@@ -1035,8 +1145,17 @@ export function DevicePackageWorkbench({
                                   <option value="">{zh ? '不预设来源' : 'Unbound'}</option>
                                   <option value="constant">constant</option>
                                   <option value="data_repeat">data_repeat (CSV)</option>
-                                  <option value="data_full">data_full (CSV)</option>
+                                  {mode === 'data_full' ? (
+                                    <option value="data_full" disabled>
+                                      {zh ? 'data_full (已退役，请切换)' : 'data_full (retired)'}
+                                    </option>
+                                  ) : null}
                                 </Select>
+                                {mode === 'data_full' ? (
+                                  <span className="ies-custom-warn">
+                                    {zh ? 'data_full 在 2.0 设备原型中不可用，请切换为 data_repeat 或 constant' : 'data_full is not allowed in 2.0 prototypes; switch to data_repeat or constant'}
+                                  </span>
+                                ) : null}
                                 {mode === 'constant' ? (
                                   <Input
                                     value={val}
@@ -1300,16 +1419,184 @@ export function DevicePackageWorkbench({
                   {/* 子选项卡 4: 默认经济参数 */}
                   {subTab === 'economics' ? (
                     <div className="ies-stack">
-                      <div className="ies-flex" style={{ justifyContent: 'space-between' }}>
+                      <div className="ies-flex ies-flex--wrap" style={{ justifyContent: 'space-between', gap: '8px', alignItems: 'center' }}>
                         <span className="ies-text-secondary">
                           {deviceForm.assetOrigin === 'existing'
                             ? (zh ? '存量/边界设备仅配置端口能源价格 (energy_tariffs)' : 'Existing device: energy_tariffs')
                             : (zh ? '新建设备配置建设费 (construction[]) 与运维费 (maintenance[])' : 'New device: construction[] & maintenance[]')}
                         </span>
-                        <Button size="sm" variant="ghost" onClick={() => setEconRawOpen((v) => !v)}>
-                          {econRawOpen ? (zh ? '收起 YAML 片段' : 'Hide YAML') : (zh ? '直接编辑 YAML 片段' : 'Edit YAML snippet')}
-                        </Button>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', alignItems: 'center' }}>
+                          <Select
+                            aria-label={zh ? '默认货币' : 'Default currency'}
+                            value={activeCurrency}
+                            style={{ width: '92px' }}
+                            onChange={(e) => setEconCurrencyOverride(e.target.value)}
+                          >
+                            {SUPPORTED_ECON_CURRENCIES.map((cur) => (
+                              <option key={cur} value={cur}>{cur}</option>
+                            ))}
+                          </Select>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEconCurrencyOverride(null)
+                              setNewEconRegionErr(null)
+                              if (isRegionalEcon) {
+                                mutateYamlDoc((doc) => {
+                                  if (doc.regional_economics && typeof doc.regional_economics === 'object' && !Array.isArray(doc.regional_economics)) {
+                                    const regMap = doc.regional_economics as Record<string, Record<string, unknown>>
+                                    const keepKey = effectiveEconRegion || Object.keys(regMap)[0]
+                                    const kept = keepKey && regMap[keepKey] && typeof regMap[keepKey] === 'object' ? { ...regMap[keepKey] } : {}
+                                    if (keepKey && isValidRegionCode(keepKey)) {
+                                      kept.quote_region = keepKey
+                                    }
+                                    delete doc.regional_economics
+                                    if (Object.keys(kept).length > 0) doc.economics = kept
+                                    else delete doc.economics
+                                  }
+                                })
+                                setActiveEconRegion('')
+                              } else {
+                                const curSingle = docRecord?.economics && typeof docRecord.economics === 'object' && !Array.isArray(docRecord.economics)
+                                  ? (docRecord.economics as Record<string, unknown>)
+                                  : {}
+                                const rawQuoteRegion = typeof curSingle.quote_region === 'string' ? curSingle.quote_region.trim() : ''
+                                const targetRegion = isValidRegionCode(rawQuoteRegion) ? rawQuoteRegion : 'CN-Mainland'
+                                mutateYamlDoc((doc) => {
+                                  const curEcon = doc.economics && typeof doc.economics === 'object' && !Array.isArray(doc.economics)
+                                    ? { ...(doc.economics as Record<string, unknown>) }
+                                    : {}
+                                  delete curEcon.quote_region
+                                  if (!isPriceBasis(curEcon.price_basis)) {
+                                    curEcon.price_basis = 'tax_inclusive'
+                                  }
+                                  delete doc.economics
+                                  doc.regional_economics = { [targetRegion]: curEcon }
+                                })
+                                setActiveEconRegion(targetRegion)
+                              }
+                            }}
+                          >
+                            {isRegionalEcon
+                              ? (zh ? '切回单区 economics' : 'Switch to single economics')
+                              : (zh ? '启用多区 regional_economics' : 'Enable regional_economics')}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setEconRawOpen((v) => !v)}>
+                            {econRawOpen ? (zh ? '收起 YAML 片段' : 'Hide YAML') : (zh ? '直接编辑 YAML 片段' : 'Edit YAML snippet')}
+                          </Button>
+                        </div>
                       </div>
+
+                      {isRegionalEcon && !econRawOpen ? (
+                        <div className="ies-subblock">
+                          <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                            <strong style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                              {zh ? '当前报价区域:' : 'Active region:'}
+                            </strong>
+                            <Select
+                              aria-label={zh ? '当前报价区域' : 'Active region'}
+                              value={effectiveEconRegion}
+                              style={{ width: '150px' }}
+                              onChange={(e) => {
+                                setActiveEconRegion(e.target.value)
+                                setEconCurrencyOverride(null)
+                                setNewEconRegionErr(null)
+                              }}
+                            >
+                              {regionalRegionKeys.map((rk) => (
+                                <option key={rk} value={rk}>{rk}</option>
+                              ))}
+                            </Select>
+                            <strong style={{ fontSize: 'var(--ies-fs-xs)' }}>
+                              {zh ? '含税口径:' : 'Price basis:'}
+                            </strong>
+                            <Select
+                              aria-label={zh ? '价格含税口径' : 'Price basis'}
+                              value={isPriceBasis(activeEconObj.price_basis) ? activeEconObj.price_basis : 'tax_inclusive'}
+                              style={{ width: '155px' }}
+                              onChange={(e) => {
+                                const nextBasis = e.target.value === 'tax_exclusive' ? 'tax_exclusive' : 'tax_inclusive'
+                                mutateActiveEcon((econ) => {
+                                  econ.price_basis = nextBasis
+                                })
+                              }}
+                            >
+                              <option value="tax_inclusive">{zh ? '含税 (tax_inclusive)' : 'Tax inclusive'}</option>
+                              <option value="tax_exclusive">{zh ? '不含税 (tax_exclusive)' : 'Tax exclusive'}</option>
+                            </Select>
+                            <Input
+                              value={newEconRegion}
+                              placeholder={zh ? '新增区域 (如 US, EU, JP)' : 'Add region (e.g. US, EU)'}
+                              list="ies-common-econ-regions"
+                              style={{ width: '165px' }}
+                              onChange={(e) => {
+                                setNewEconRegion(e.target.value)
+                                if (newEconRegionErr) setNewEconRegionErr(null)
+                              }}
+                            />
+                            <datalist id="ies-common-econ-regions">
+                              {COMMON_ECON_REGIONS.filter((r) => !regionalRegionKeys.includes(r)).map((r) => (
+                                <option key={r} value={r} />
+                              ))}
+                            </datalist>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                const code = newEconRegion.trim()
+                                if (!code) return
+                                if (!isValidRegionCode(code)) {
+                                  setNewEconRegionErr(
+                                    zh
+                                      ? `区域码 "${code}" 不合法，须符合 ISO2 或 ISO2-Subregion（如 US、CN-Mainland）且禁止 CUSTOM`
+                                      : `Invalid region code "${code}": use ISO2 or ISO2-Subregion (e.g. US, CN-Mainland), not CUSTOM`,
+                                  )
+                                  return
+                                }
+                                setNewEconRegionErr(null)
+                                mutateYamlDoc((doc) => {
+                                  const regMap = (doc.regional_economics && typeof doc.regional_economics === 'object' && !Array.isArray(doc.regional_economics))
+                                    ? { ...(doc.regional_economics as Record<string, Record<string, unknown>>) }
+                                    : {}
+                                  if (!Object.prototype.hasOwnProperty.call(regMap, code)) {
+                                    regMap[code] = { price_basis: 'tax_inclusive' }
+                                  }
+                                  doc.regional_economics = regMap
+                                  delete doc.economics
+                                })
+                                setActiveEconRegion(code)
+                                setEconCurrencyOverride(null)
+                                setNewEconRegion('')
+                              }}
+                            >
+                              + {zh ? '添加区域' : 'Add region'}
+                            </Button>
+                            {regionalRegionKeys.length > 1 && effectiveEconRegion ? (
+                              <Button
+                                size="sm"
+                                variant="danger-outline"
+                                onClick={() => {
+                                  const removing = effectiveEconRegion
+                                  mutateYamlDoc((doc) => {
+                                    if (!doc.regional_economics || typeof doc.regional_economics !== 'object') return
+                                    const regMap = { ...(doc.regional_economics as Record<string, Record<string, unknown>>) }
+                                    delete regMap[removing]
+                                    doc.regional_economics = regMap
+                                  })
+                                  setActiveEconRegion('')
+                                  setEconCurrencyOverride(null)
+                                }}
+                              >
+                                {zh ? '删除当前区域' : 'Remove region'}
+                              </Button>
+                            ) : null}
+                          </div>
+                          {newEconRegionErr ? (
+                            <p className="ies-custom-warn" style={{ marginTop: '4px' }}>{newEconRegionErr}</p>
+                          ) : null}
+                        </div>
+                      ) : null}
 
                       {econRawOpen ? (
                         <div className="ies-subblock">
@@ -1323,7 +1610,9 @@ export function DevicePackageWorkbench({
                           {econRawErr ? <p className="ies-custom-warn">{econRawErr}</p> : null}
                           <div style={{ marginTop: '6px' }}>
                             <Button size="sm" variant="secondary" onClick={applyRawEconomicsYaml}>
-                              {zh ? '应用 economics 片段' : 'Apply economics YAML'}
+                              {isRegionalEcon
+                                ? (zh ? '应用 regional_economics 片段' : 'Apply regional_economics YAML')
+                                : (zh ? '应用 economics 片段' : 'Apply economics YAML')}
                             </Button>
                           </div>
                         </div>
@@ -1336,10 +1625,7 @@ export function DevicePackageWorkbench({
                               size="sm"
                               variant="secondary"
                               onClick={() =>
-                                mutateYamlDoc((doc) => {
-                                  const econ = (doc.economics && typeof doc.economics === 'object')
-                                    ? ({ ...(doc.economics as Record<string, unknown>) })
-                                    : {}
+                                mutateActiveEcon((econ) => {
                                   const list: Array<Record<string, unknown>> = Array.isArray(econ.construction)
                                     ? [...(econ.construction as Array<Record<string, unknown>>)]
                                     : []
@@ -1353,14 +1639,13 @@ export function DevicePackageWorkbench({
                                           linear: [
                                             {
                                               property: firstProp.name,
-                                              unit_cost: { value: '1000', unit: `CNY/${firstProp.unit || 'kW'}` },
+                                              unit_cost: { value: '1000', unit: `${activeCurrency}/${firstProp.unit || 'kW'}` },
                                             },
                                           ],
                                         }
-                                      : { fixed: { value: '10000', unit: 'CNY' } }),
+                                      : { fixed: { value: '10000', unit: activeCurrency } }),
                                   })
                                   econ.construction = list
-                                  doc.economics = econ
                                 })
                               }
                             >
@@ -1369,11 +1654,11 @@ export function DevicePackageWorkbench({
                           </div>
                           {constructionItems.map((item, idx) => {
                             const fixed = item.fixed && typeof item.fixed === 'object' ? (item.fixed as Record<string, unknown>) : null
-                            const fixedCacheKey = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `#${idx}`
+                            const fixedCacheKey = `${effectiveEconRegion || '_'}:${typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `#${idx}`}`
                             const fixedHintUnit =
                               (fixed && typeof fixed.unit === 'string' && fixed.unit.trim() ? fixed.unit : '')
                               || fixedUnitCacheRef.current[fixedCacheKey]
-                              || 'CNY'
+                              || activeCurrency
                             const linear = Array.isArray(item.linear) ? (item.linear as Array<Record<string, unknown>>) : []
                             return (
                               <div key={typeof item.id === 'string' && item.id ? item.id : idx} className="ies-subblock">
@@ -1386,12 +1671,10 @@ export function DevicePackageWorkbench({
                                     placeholder="tax_category (equip_10y)"
                                     style={{ width: '150px' }}
                                     onChange={(e) =>
-                                      mutateYamlDoc((doc) => {
-                                        const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                      mutateActiveEcon((econ) => {
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                         list[idx] = { ...list[idx], tax_category: e.target.value }
                                         econ.construction = list
-                                        doc.economics = econ
                                       })
                                     }
                                   />
@@ -1405,20 +1688,18 @@ export function DevicePackageWorkbench({
                                     style={{ width: '110px' }}
                                     onChange={(e) => {
                                       const v = e.target.value.trim()
-                                      mutateYamlDoc((doc) => {
-                                        const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                      mutateActiveEcon((econ) => {
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                         const next = { ...list[idx] }
                                         const curFixed = next.fixed && typeof next.fixed === 'object' ? (next.fixed as Record<string, unknown>) : null
-                                        const cacheKey = typeof next.id === 'string' && next.id.trim() ? next.id.trim() : `#${idx}`
+                                        const cacheKey = `${effectiveEconRegion || '_'}:${typeof next.id === 'string' && next.id.trim() ? next.id.trim() : `#${idx}`}`
                                         const liveUnit = typeof curFixed?.unit === 'string' && curFixed.unit.trim() ? curFixed.unit : ''
                                         if (liveUnit) fixedUnitCacheRef.current[cacheKey] = liveUnit
-                                        const curUnit = liveUnit || fixedUnitCacheRef.current[cacheKey] || 'CNY'
+                                        const curUnit = liveUnit || fixedUnitCacheRef.current[cacheKey] || activeCurrency
                                         if (v) next.fixed = { value: v, unit: curUnit }
                                         else delete next.fixed
                                         list[idx] = next
                                         econ.construction = list
-                                        doc.economics = econ
                                       })
                                     }}
                                   />
@@ -1426,15 +1707,12 @@ export function DevicePackageWorkbench({
                                     size="sm"
                                     variant="danger-outline"
                                     onClick={() =>
-                                      mutateYamlDoc((doc) => {
-                                        const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                      mutateActiveEcon((econ) => {
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
-                                        delete fixedUnitCacheRef.current[typeof list[idx]?.id === 'string' && (list[idx].id as string).trim() ? (list[idx].id as string).trim() : `#${idx}`]
+                                        delete fixedUnitCacheRef.current[`${effectiveEconRegion || '_'}:${typeof list[idx]?.id === 'string' && (list[idx].id as string).trim() ? (list[idx].id as string).trim() : `#${idx}`}`]
                                         list.splice(idx, 1)
                                         if (list.length === 0) delete econ.construction
                                         else econ.construction = list
-                                        if (Object.keys(econ).length === 0) delete doc.economics
-                                        else doc.economics = econ
                                       })
                                     }
                                   >
@@ -1448,14 +1726,12 @@ export function DevicePackageWorkbench({
                                       <Select
                                         value={typeof fac.property === 'string' ? fac.property : ''}
                                         onChange={(e) =>
-                                          mutateYamlDoc((doc) => {
-                                            const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                          mutateActiveEcon((econ) => {
                                             const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                             const lins = [...((list[idx]?.linear as Array<Record<string, unknown>>) ?? [])]
                                             lins[lidx] = { ...lins[lidx], property: e.target.value }
                                             list[idx] = { ...list[idx], linear: lins }
                                             econ.construction = list
-                                            doc.economics = econ
                                           })
                                         }
                                       >
@@ -1468,8 +1744,7 @@ export function DevicePackageWorkbench({
                                         placeholder="unit_cost value"
                                         style={{ width: '100px' }}
                                         onChange={(e) =>
-                                          mutateYamlDoc((doc) => {
-                                            const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                          mutateActiveEcon((econ) => {
                                             const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                             const lins = [...((list[idx]?.linear as Array<Record<string, unknown>>) ?? [])]
                                             lins[lidx] = {
@@ -1478,17 +1753,15 @@ export function DevicePackageWorkbench({
                                             }
                                             list[idx] = { ...list[idx], linear: lins }
                                             econ.construction = list
-                                            doc.economics = econ
                                           })
                                         }
                                       />
                                       <Input
-                                        value={String(uc.unit ?? 'CNY/kW')}
-                                        placeholder="CNY/kW"
+                                        value={String(uc.unit ?? `${activeCurrency}/kW`)}
+                                        placeholder={`${activeCurrency}/kW`}
                                         style={{ width: '110px' }}
                                         onChange={(e) =>
-                                          mutateYamlDoc((doc) => {
-                                            const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                          mutateActiveEcon((econ) => {
                                             const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                             const lins = [...((list[idx]?.linear as Array<Record<string, unknown>>) ?? [])]
                                             lins[lidx] = {
@@ -1497,7 +1770,6 @@ export function DevicePackageWorkbench({
                                             }
                                             list[idx] = { ...list[idx], linear: lins }
                                             econ.construction = list
-                                            doc.economics = econ
                                           })
                                         }
                                       />
@@ -1515,10 +1787,7 @@ export function DevicePackageWorkbench({
                               size="sm"
                               variant="secondary"
                               onClick={() =>
-                                mutateYamlDoc((doc) => {
-                                  const econ = (doc.economics && typeof doc.economics === 'object')
-                                    ? ({ ...(doc.economics as Record<string, unknown>) })
-                                    : {}
+                                mutateActiveEcon((econ) => {
                                   const list: Array<Record<string, unknown>> = Array.isArray(econ.maintenance)
                                     ? [...(econ.maintenance as Array<Record<string, unknown>>)]
                                     : []
@@ -1531,11 +1800,10 @@ export function DevicePackageWorkbench({
                                     ...(firstProp ? { property: firstProp.name } : {}),
                                     unit_cost: {
                                       value: '25',
-                                      unit: firstProp ? `CNY/${firstProp.unit || 'kW'}/a` : 'CNY/a',
+                                      unit: firstProp ? `${activeCurrency}/${firstProp.unit || 'kW'}/a` : `${activeCurrency}/a`,
                                     },
                                   })
                                   econ.maintenance = list
-                                  doc.economics = econ
                                 })
                               }
                             >
@@ -1559,12 +1827,10 @@ export function DevicePackageWorkbench({
                                   placeholder="om_service"
                                   style={{ width: '120px' }}
                                   onChange={(e) =>
-                                    mutateYamlDoc((doc) => {
-                                      const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                    mutateActiveEcon((econ) => {
                                       const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
                                       list[idx] = { ...list[idx], tax_category: e.target.value }
                                       econ.maintenance = list
-                                      doc.economics = econ
                                     })
                                   }
                                 />
@@ -1575,32 +1841,28 @@ export function DevicePackageWorkbench({
                                       placeholder="25"
                                       style={{ width: '90px' }}
                                       onChange={(e) =>
-                                        mutateYamlDoc((doc) => {
-                                          const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                        mutateActiveEcon((econ) => {
                                           const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
                                           list[idx] = {
                                             ...list[idx],
                                             unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), value: e.target.value },
                                           }
                                           econ.maintenance = list
-                                          doc.economics = econ
                                         })
                                       }
                                     />
                                     <Input
-                                      value={String(uc.unit ?? 'CNY/kW/a')}
-                                      placeholder="CNY/kW/a"
+                                      value={String(uc.unit ?? `${activeCurrency}/kW/a`)}
+                                      placeholder={`${activeCurrency}/kW/a`}
                                       style={{ width: '120px' }}
                                       onChange={(e) =>
-                                        mutateYamlDoc((doc) => {
-                                          const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                        mutateActiveEcon((econ) => {
                                           const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
                                           list[idx] = {
                                             ...list[idx],
                                             unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), unit: e.target.value },
                                           }
                                           econ.maintenance = list
-                                          doc.economics = econ
                                         })
                                       }
                                     />
@@ -1612,14 +1874,11 @@ export function DevicePackageWorkbench({
                                   size="sm"
                                   variant="danger-outline"
                                   onClick={() =>
-                                    mutateYamlDoc((doc) => {
-                                      const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                    mutateActiveEcon((econ) => {
                                       const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
                                       list.splice(idx, 1)
                                       if (list.length === 0) delete econ.maintenance
                                       else econ.maintenance = list
-                                      if (Object.keys(econ).length === 0) delete doc.economics
-                                      else doc.economics = econ
                                     })
                                   }
                                 >
@@ -1665,10 +1924,7 @@ export function DevicePackageWorkbench({
                                         value={pkind}
                                         onChange={(e) => {
                                           const nextKind = e.target.value
-                                          mutateYamlDoc((doc) => {
-                                            const econ = (doc.economics && typeof doc.economics === 'object')
-                                              ? ({ ...(doc.economics as Record<string, unknown>) })
-                                              : {}
+                                          mutateActiveEcon((econ) => {
                                             const map = (econ.energy_tariffs && typeof econ.energy_tariffs === 'object')
                                               ? ({ ...(econ.energy_tariffs as Record<string, unknown>) })
                                               : {}
@@ -1685,7 +1941,7 @@ export function DevicePackageWorkbench({
                                                 tax_category: activeTaxCat,
                                                 pricing: {
                                                   kind: 'constant',
-                                                  value: { value: '0.65', unit: `CNY/${defaultVolumeUnit(port.unit)}` },
+                                                  value: { value: '0.65', unit: `${activeCurrency}/${defaultVolumeUnit(port.unit)}` },
                                                 },
                                               }
                                             } else if (nextKind === 'time_series') {
@@ -1702,8 +1958,6 @@ export function DevicePackageWorkbench({
                                             }
                                             if (Object.keys(map).length === 0) delete econ.energy_tariffs
                                             else econ.energy_tariffs = map
-                                            if (Object.keys(econ).length === 0) delete doc.economics
-                                            else doc.economics = econ
                                           })
                                         }}
                                       >
@@ -1718,8 +1972,7 @@ export function DevicePackageWorkbench({
                                           value={String(valObj.value ?? '')}
                                           style={{ width: '90px' }}
                                           onChange={(e) =>
-                                            mutateYamlDoc((doc) => {
-                                              const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                            mutateActiveEcon((econ) => {
                                               const map = { ...((econ.energy_tariffs as Record<string, Record<string, unknown>>) ?? {}) }
                                               const cur = { ...(map[port.name] ?? {}) }
                                               const pr = { ...((cur.pricing as Record<string, unknown>) ?? {}) }
@@ -1727,7 +1980,6 @@ export function DevicePackageWorkbench({
                                               cur.pricing = pr
                                               map[port.name] = cur
                                               econ.energy_tariffs = map
-                                              doc.economics = econ
                                             })
                                           }
                                         />
@@ -1735,8 +1987,7 @@ export function DevicePackageWorkbench({
                                           value={String(valObj.unit ?? '')}
                                           style={{ width: '110px' }}
                                           onChange={(e) =>
-                                            mutateYamlDoc((doc) => {
-                                              const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                            mutateActiveEcon((econ) => {
                                               const map = { ...((econ.energy_tariffs as Record<string, Record<string, unknown>>) ?? {}) }
                                               const cur = { ...(map[port.name] ?? {}) }
                                               const pr = { ...((cur.pricing as Record<string, unknown>) ?? {}) }
@@ -1744,7 +1995,6 @@ export function DevicePackageWorkbench({
                                               cur.pricing = pr
                                               map[port.name] = cur
                                               econ.energy_tariffs = map
-                                              doc.economics = econ
                                             })
                                           }
                                         />
@@ -1754,8 +2004,7 @@ export function DevicePackageWorkbench({
                                       <Select
                                         value={typeof pricing?.path === 'string' ? pricing.path : ''}
                                         onChange={(e) =>
-                                          mutateYamlDoc((doc) => {
-                                            const econ = { ...((doc.economics as Record<string, unknown>) ?? {}) }
+                                          mutateActiveEcon((econ) => {
                                             const map = { ...((econ.energy_tariffs as Record<string, Record<string, unknown>>) ?? {}) }
                                             const cur = { ...(map[port.name] ?? {}) }
                                             const pr = { ...((cur.pricing as Record<string, unknown>) ?? {}) }
@@ -1763,7 +2012,6 @@ export function DevicePackageWorkbench({
                                             cur.pricing = pr
                                             map[port.name] = cur
                                             econ.energy_tariffs = map
-                                            doc.economics = econ
                                           })
                                         }
                                       >

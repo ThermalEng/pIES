@@ -704,22 +704,33 @@ export default function CustomizationPage() {
                                       />
                                     )
                                   })}
-                                  {entry.deviceSummary.economics_summary ? (
-                                    <span className="ies-text-note">
-                                      {[
-                                        ...(entry.deviceSummary.economics_summary.construction ?? []).flatMap((c) => [
-                                          ...(c.fixed ? [`${c.id}:${c.fixed.value}${c.fixed.unit}`] : []),
-                                          ...(c.linear ?? []).map((l) => `${l.property}:${l.unit_cost.value}${l.unit_cost.unit}`),
-                                        ]),
-                                        ...(entry.deviceSummary.economics_summary.maintenance ?? [])
-                                          .filter((m) => m.unit_cost)
-                                          .map((m) => `${m.id}:${m.unit_cost!.value}${m.unit_cost!.unit}`),
-                                        ...(entry.deviceSummary.economics_summary.energy_tariffs ?? []).map(
-                                          (tf) => `${tf.interface}:${tf.value ? `${tf.value.value}${tf.value.unit}` : tf.pricing_kind}`,
-                                        ),
-                                      ].join(' · ')}
-                                    </span>
-                                  ) : null}
+                                  {(() => {
+                                    const regMap = entry.deviceSummary.regional_economics_summary
+                                    const regEntries = regMap ? Object.entries(regMap).filter(([, b]) => Boolean(b)) : []
+                                    const primaryEcon = entry.deviceSummary.economics_summary ?? regEntries[0]?.[1] ?? null
+                                    if (!primaryEcon) return null
+                                    const prefix = !entry.deviceSummary.economics_summary && regEntries.length > 1 && regEntries[0]?.[0]
+                                      ? `[${regEntries[0][0]}] `
+                                      : ''
+                                    const parts = [
+                                      ...(primaryEcon.construction ?? []).flatMap((c) => [
+                                        ...(c.fixed ? [`${c.id}:${c.fixed.value}${c.fixed.unit}`] : []),
+                                        ...(c.linear ?? []).map((l) => `${l.property}:${l.unit_cost.value}${l.unit_cost.unit}`),
+                                      ]),
+                                      ...(primaryEcon.maintenance ?? [])
+                                        .filter((m) => m.unit_cost)
+                                        .map((m) => `${m.id}:${m.unit_cost!.value}${m.unit_cost!.unit}`),
+                                      ...(primaryEcon.energy_tariffs ?? []).map(
+                                        (tf) => `${tf.interface}:${tf.value ? `${tf.value.value}${tf.value.unit}` : tf.pricing_kind}`,
+                                      ),
+                                    ]
+                                    if (parts.length === 0) return null
+                                    return (
+                                      <span className="ies-text-note">
+                                        {prefix}{parts.join(' · ')}
+                                      </span>
+                                    )
+                                  })()}
                                 </>
                               ) : null}
                               {entry.deviceSummary.seed_datasets && entry.deviceSummary.seed_datasets.length > 0 ? (

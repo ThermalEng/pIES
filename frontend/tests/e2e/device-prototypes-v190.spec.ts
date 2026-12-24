@@ -1,6 +1,7 @@
 // 1.9.0 自包含设备原型、Copy-on-Drop 节点与分层设备库端到端验收（真实 Chromium UI）。
 
 import { test, expect } from '@playwright/test'
+import { parse as parseYaml } from 'yaml'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
 import { APP_URL as APP } from './fixtures/env'
@@ -958,5 +959,170 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     session.assertNoErrors()
     await context.close()
     await apiCtx.close()
+  })
+
+  test('多区 regional_economics 工作台编辑、市场卡片与详情页渲染闭环', async ({ page, request }) => {
+    const eng = await createEngineer(request, uniqueName('es-reg-econ'), strongPassword('RegEcon'))
+    const session = await createSession(page, eng.username, eng.password)
+    await page.goto('/custom')
+
+    const deviceId = `acme.device.${uniqueName('regecon')}`
+    const initialYaml = `schema: ies.device-model
+schema_version: "1.0.0"
+device:
+  id: ${deviceId}
+  names:
+    zh-CN: 多区光伏测试原型
+    en-US: Multi-Region PV Prototype
+  category: generation
+  tier: specialized
+asset_origin: new
+properties:
+  rated_kw:
+    value: 100
+    unit: kW
+interfaces:
+  irradiance:
+    type: predefined
+    carrier: solar
+    unit: W/m²
+    valid_range: { minimum: 0, maximum: null }
+  electric_out:
+    type: out
+    carrier: electricity
+    unit: kW
+    valid_range: { minimum: 0, maximum: { property_ref: rated_kw } }
+equations:
+  variables: {}
+  relations:
+    - id: out_cap
+      expression: "electric_out[t] <= rated_kw"
+economics:
+  quote_region: JP
+  construction:
+    - id: capex_1
+      tax_category: equip_10y
+      linear:
+        - property: rated_kw
+          unit_cost: { value: "150000", unit: "JPY/kW" }
+`
+    await page.getByTestId('pkg-toggle-yaml').click()
+    await page.locator('#ies-custom-yaml').fill(initialYaml)
+    await page.getByTestId('pkg-toggle-yaml').click()
+
+    // 1. predefined_interfaces 选项已移除 data_full (CSV)
+    await page.getByRole('tab', { name: /端口定义|Interfaces/i }).click()
+    const predefSelect = page.locator('.ies-subblock', { hasText: 'predefined_interfaces' }).locator('select').first()
+    await expect(predefSelect).toBeVisible()
+    const predefOptions = await predefSelect.locator('option').allTextContents()
+    expect(predefOptions.join(' ')).not.toContain('data_full')
+    expect(predefOptions.join(' ')).toContain('data_repeat')
+
+    // 2. 启用多区 regional_economics：自动沿用 quote_region=JP、剥离嵌套 quote_region 并初始化 price_basis
+    await page.getByRole('tab', { name: /默认经济参数|Economics/i }).click()
+    await page.getByRole('button', { name: /启用多区 regional_economics|Enable regional_economics/i }).click()
+
+    const regionSelect = page.getByLabel(/当前报价区域|Active region/i)
+    const priceBasisSelect = page.getByLabel(/价格含税口径|Price basis/i)
+    await expect(regionSelect).toHaveValue('JP')
+    await expect(priceBasisSelect).toHaveValue('tax_inclusive')
+
+    // 修改 JP 的 price_basis 为 tax_exclusive
+    await priceBasisSelect.selectOption('tax_exclusive')
+    await expect(priceBasisSelect).toHaveValue('tax_exclusive')
+
+    // JP 多区 → 单区 → 多区，核对两种文档结构及实际报价单位。
+    const readPackage = async () => {
+      await page.getByTestId('pkg-toggle-yaml').click()
+      const doc = parseYaml(await page.locator('#ies-custom-yaml').inputValue())
+      await page.getByTestId('pkg-toggle-yaml').click()
+      return doc
+    }
+    await page.getByRole('button', { name: /切回单区 economics|Switch to single economics/i }).click()
+    const single = await readPackage()
+    expect(single.regional_economics).toBeUndefined()
+    expect(single.economics.quote_region).toBe('JP')
+    expect(single.economics.price_basis).toBe('tax_exclusive')
+    expect(single.economics.construction[0].linear[0].unit_cost.unit).toBe('JPY/kW')
+
+    await page.getByRole('button', { name: /启用多区 regional_economics|Enable regional_economics/i }).click()
+    await expect(regionSelect).toHaveValue('JP')
+    await expect(priceBasisSelect).toHaveValue('tax_exclusive')
+    await expect(page.getByLabel(/默认货币|Default currency/i)).toHaveValue('JPY')
+    const roundTrip = await readPackage()
+    expect(roundTrip.economics).toBeUndefined()
+    expect(roundTrip.regional_economics.JP.quote_region).toBeUndefined()
+    expect(roundTrip.regional_economics.JP.price_basis).toBe('tax_exclusive')
+    expect(roundTrip.regional_economics.JP.construction[0].linear[0].unit_cost.unit).toBe('JPY/kW')
+
+    // 3. 拦截非法区域码（CUSTOM 与非法格式）
+    const addRegionInput = page.getByPlaceholder(/新增区域|Add region/i)
+    const addRegionBtn = page.getByRole('button', { name: /添加区域|Add region/i })
+    await addRegionInput.fill('CUSTOM')
+    await addRegionBtn.click()
+    await expect(page.locator('.ies-custom-warn')).toContainText(/CUSTOM/i)
+    await expect(regionSelect.locator('option')).toHaveCount(1)
+
+    await addRegionInput.fill('bad_region')
+    await addRegionBtn.click()
+    await expect(page.locator('.ies-custom-warn')).toContainText(/bad_region/i)
+    await expect(regionSelect.locator('option')).toHaveCount(1)
+
+    // 4. 添加合法区域 US，切换币种为 USD 并新增建设费条目
+    await addRegionInput.fill('US')
+    await addRegionBtn.click()
+    await expect(regionSelect).toHaveValue('US')
+    await expect(priceBasisSelect).toHaveValue('tax_inclusive')
+    await page.getByLabel(/默认货币|Default currency/i).selectOption('USD')
+    await page.getByRole('button', { name: /添加建设费项|Add construction item/i }).click()
+    await expect(page.locator('input[placeholder="USD/kW"]')).toHaveValue('USD/kW')
+
+    // 5. 添加并移除临时区域 EU，验证剩余区域为 JP 与 US
+    await addRegionInput.fill('EU')
+    await addRegionBtn.click()
+    await expect(regionSelect).toHaveValue('EU')
+    await page.getByRole('button', { name: /删除当前区域|Remove region/i }).click()
+    const remainingRegions = await regionSelect.locator('option').allTextContents()
+    expect(remainingRegions).toEqual(['JP', 'US'])
+
+    // 切到 YAML 校验结构：无嵌套 quote_region，且两区 price_basis 准确落盘
+    await page.getByTestId('pkg-toggle-yaml').click()
+    const yamlOut = await page.locator('#ies-custom-yaml').inputValue()
+    expect(yamlOut).toContain('regional_economics:')
+    expect(yamlOut).not.toContain('quote_region:')
+    expect(yamlOut).toContain('price_basis: tax_exclusive')
+    expect(yamlOut).toContain('price_basis: tax_inclusive')
+    await page.getByTestId('pkg-toggle-yaml').click()
+
+    // 6. 保存到设备库（真实后端校验 + 持久化）
+    const savePromise = page.waitForResponse((res) => res.url().endsWith('/device-models/import-package'))
+    await page.getByRole('button', { name: /保存到设备库|Save to Library/i }).click()
+    const saveResp = await savePromise
+    expect(saveResp.status()).toBe(201)
+    const savedArt = await saveResp.json()
+    if (savedArt.approval_status === 'pending') {
+      const admTok = await adminToken(request)
+      await requestJson(request, 'POST', `/api/ecosystem/artifacts/${savedArt.id}/approve`, {}, admTok)
+    }
+
+    // 7. 市场与已安装卡片：展示多区旗帜与 [JP] 摘要前缀
+    await page.goto('/custom?tab=market')
+    const card = page.locator(`.ies-custom-card[data-artifact-key*="${deviceId}"]`).first()
+    await expect(card).toBeVisible({ timeout: 10_000 })
+    await expect(card.getByText('🇯🇵 JP', { exact: true })).toBeVisible()
+    await expect(card.getByText('🇺🇸 US', { exact: true })).toBeVisible()
+    await expect(card).toContainText('[JP] rated_kw:150000JPY/kW')
+
+    // 8. 详情页 ArtifactDetailPage：多区分别展示旗帜/币种/含税口径与原始 regional_economics
+    await card.locator('[data-testid="artifact-detail-link"]').click()
+    await expect(page).toHaveURL(new RegExp(`/custom/artifacts/device_model/${deviceId.replace(/\./g, '\\.')}`))
+    await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+    await expect(page.locator('body')).toContainText('JP')
+    await expect(page.locator('body')).toContainText('Currency: JPY · tax_exclusive')
+    await expect(page.locator('body')).toContainText('US')
+    await expect(page.locator('body')).toContainText('Currency: USD · tax_inclusive')
+    await expect(page.locator('body')).toContainText('regional_economics')
+
+    session.assertNoErrors()
   })
 })

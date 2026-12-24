@@ -310,4 +310,71 @@ test.describe('pIES-Market static site', () => {
     await expect(page.locator('#empty-box')).toBeHidden()
     await expect(page.locator('.market-card')).toHaveCount(0)
   })
+
+  test('renders multi-region regional_economics_summary badges on cards and per-region blocks in modal', async ({ page }) => {
+    const errors = []
+    page.on('pageerror', (err) => errors.push(err.message))
+
+    await page.route('**/index.json', async (route) => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.artifacts = data.artifacts.map((item) =>
+        item.id === 'ies.device.solar_pv_sample'
+          ? {
+              ...item,
+              device_summary: {
+                ...item.device_summary,
+                has_economics: true,
+                economics_summary: null,
+                supported_regions: ['CN-Mainland', 'US'],
+                regional_economics_summary: {
+                  'CN-Mainland': {
+                    currency: 'CNY',
+                    price_basis: 'tax_inclusive',
+                    construction: [
+                      {
+                        id: 'capex',
+                        linear: [{ property: 'rated_capacity_kwp', unit_cost: { value: '3500', unit: 'CNY/kW' } }],
+                      },
+                    ],
+                  },
+                  US: {
+                    currency: 'USD',
+                    price_basis: 'tax_exclusive',
+                    construction: [
+                      {
+                        id: 'capex',
+                        linear: [{ property: 'rated_capacity_kwp', unit_cost: { value: '900', unit: 'USD/kW' } }],
+                      },
+                    ],
+                  },
+                },
+              },
+            }
+          : item,
+      )
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(data),
+      })
+    })
+
+    await page.goto(baseUrl)
+    const solarCard = page.locator('.market-card[data-artifact-id="ies.device.solar_pv_sample"]').first()
+    await expect(solarCard).toBeVisible()
+    await expect(solarCard.getByText('CN-Mainland', { exact: true })).toBeVisible()
+    await expect(solarCard.getByText('US', { exact: true })).toBeVisible()
+    await expect(solarCard).toContainText('[CN-Mainland] rated_capacity_kwp: 3500 CNY/kW')
+
+    await solarCard.locator('[data-action="details"]').click()
+    const modalSummary = page.locator('#modal-device-summary')
+    await expect(modalSummary).toContainText('CN-Mainland · CNY · tax_inclusive')
+    await expect(modalSummary).toContainText('US · USD · tax_exclusive')
+    await expect(modalSummary).toContainText('3500 CNY/kW')
+    await expect(modalSummary).toContainText('900 USD/kW')
+    await page.locator('#modal-close').click()
+
+    expect(errors).toEqual([])
+  })
 })
