@@ -210,7 +210,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 
 > [!NOTE]
 > - **Prebuilt Images & Auto Version Pinning**: After pulling `:latest`, the installer reads the embedded release tag from image metadata and automatically pins `PIES_VERSION` in `.env` (for example `v2.0.0`), typically completing in **30–60 seconds**.
-> - **Source-Build Mode**: To build locally from source for development, pass `--source` (or `--branch master`), or `-Source` (`-Branch master`) on Windows; running the installer inside an already cloned source repository also selects source mode automatically.
+> - **Source-Build Mode**: To build locally from source for development, pass `--source` (or `--branch master`), or `-Source` (`-Branch master`) on Windows; running the installer inside an already cloned source repository also selects source mode automatically. **Source-build installations cannot be upgraded inside the app—pull the latest source code and rebuild** (for example `bash scripts/pies-ops.sh upgrade` or `git pull && docker compose up -d --build`; database migrations run automatically on backend startup).
 > - To use another port instead of `8080`, pass `PIES_PORT=8081` (Linux / macOS: `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
 > - Both installation profiles connect to the same unified public market (`https://market.pies.maopao.fun/`) and submission gateway (`https://api.pies.maopao.fun`).
 

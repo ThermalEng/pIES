@@ -210,7 +210,7 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 
 > [!NOTE]
 > - **预构建镜像与版本锁定**：默认拉取 `latest` 预构建镜像后，安装脚本会自动读取镜像内嵌的正式发布标签并锁定到 `.env` 中的 `PIES_VERSION`（例如 `v2.0.0`），通常仅需 **30–60 秒** 即可启动就绪。
-> - **源码构建模式**：如需从源码本地编译开发版本，可附加 `--source`（或 `--branch master`），Windows 对应 `-Source`（或 `-Branch master`）；在已克隆的源码仓库内直接运行脚本也会自动启用源码模式。
+> - **源码构建模式**：如需从源码本地编译开发版本，可附加 `--source`（或 `--branch master`），Windows 对应 `-Source`（或 `-Branch master`）；在已克隆的源码仓库内直接运行脚本也会自动启用源码模式。**源码构建安装无法通过程序内一键升级，后续升级需重新拉取代码并重新构建**（如 `bash scripts/pies-ops.sh upgrade` 或 `git pull && docker compose up -d --build`；重启时会自动执行数据库迁移）。
 > - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
 > - 无论选择中国大陆源还是国际源，安装完成后访问的官方社区市场（`https://market.pies.maopao.fun/`）与投稿接口（`https://api.pies.maopao.fun`）完全一致。
 
