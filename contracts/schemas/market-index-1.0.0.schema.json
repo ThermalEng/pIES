@@ -208,30 +208,6 @@
         "label": { "$ref": "#/$defs/localized_name" }
       }
     },
-    "device_summary_seed_dataset": {
-      "type": "object",
-      "required": ["path", "kind", "resolution", "point_count"],
-      "additionalProperties": false,
-      "properties": {
-        "path": { "$ref": "#/$defs/relative_path" },
-        "kind": { "const": "device_data" },
-        "resolution": { "enum": ["15min", "30min", "1h"] },
-        "point_count": { "type": "integer", "minimum": 1 },
-        "unit": { "type": "string", "minLength": 1 },
-        "columns": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["name", "unit"],
-            "additionalProperties": false,
-            "properties": {
-              "name": { "type": "string", "minLength": 1 },
-              "unit": { "type": "string", "minLength": 1 }
-            }
-          }
-        }
-      }
-    },
     "device_summary": {
       "type": "object",
       "required": [
@@ -241,8 +217,7 @@
         "carriers",
         "ports",
         "key_properties",
-        "has_economics",
-        "seed_datasets"
+        "has_economics"
       ],
       "additionalProperties": false,
       "properties": {
@@ -260,10 +235,6 @@
           "items": { "$ref": "#/$defs/device_summary_property" }
         },
         "has_economics": { "type": "boolean" },
-        "economics_summary": {
-          "type": ["object", "null"],
-          "additionalProperties": true
-        },
         "supported_regions": {
           "type": "array",
           "items": {
@@ -275,10 +246,6 @@
         "regional_economics_summary": {
           "type": ["object", "null"],
           "additionalProperties": true
-        },
-        "seed_datasets": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/device_summary_seed_dataset" }
         }
       }
     }

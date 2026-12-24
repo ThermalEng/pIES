@@ -65,17 +65,6 @@ export interface QuoteMatchInfoDto {
   supported_regions: string[]
 }
 
-/** Copy-on-Drop 种子数据未绑定提示（分辨率不匹配或外币价格未换算）。 */
-export interface UnboundSeedNoticeDto {
-  slot: string
-  path?: string | null
-  csv_resolution?: string | null
-  project_resolution?: string | null
-  quote_currency?: string | null
-  project_currency?: string | null
-  reason: string
-}
-
 /** Copy-on-Drop 拖入全新原型时自动按项目地区默认路由初始化财税科目的记录。 */
 export interface TaxCategoryRemappingDto {
   slot: string
@@ -89,7 +78,6 @@ export interface ClonePrototypeResultDto {
   device: string
   stored: boolean
   source_prototype?: SourcePrototypeRef | null
-  unbound_notices: UnboundSeedNoticeDto[]
   quote_match?: QuoteMatchInfoDto
   tax_category_remappings?: TaxCategoryRemappingDto[]
 }
@@ -108,6 +96,5 @@ export interface SaveDeviceToLibraryRequestDto {
   tier: DeviceTier
   tags: string[]
   include_economics: boolean
-  include_seed_data: boolean
   revision?: number
 }

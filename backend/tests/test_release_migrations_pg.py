@@ -2721,3 +2721,393 @@ def test_unify_price_series_to_device_data_migration_pg16(
             pv_after = db.get(ProjectVersion, pv_a_id)
             assert pv_after is not None
             assert json.loads(get_object(db, pv_after.content_object_id).decode("utf-8")) == draft_a_doc
+
+
+def test_migrate_device_prototypes_b9_pg(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PG16 end-to-end test for ADR-0024 B9 migrate_device_prototypes_b9 & object_refs cleanup."""
+    from iesplan.ecosystem.persistence import LocalArtifact
+    from iesplan.storage import attach
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations "
+                    "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text("INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        legacy_doc = {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "acme.device.legacy_b9_grid",
+                "names": {"zh-CN": "旧电网", "en-US": "Legacy Grid"},
+                "category": "boundary",
+                "tier": "specialized",
+            },
+            "asset_origin": "existing",
+            "properties": {"max_kw": {"value": 500, "unit": "kW"}},
+            "interfaces": {
+                "elec_in": {
+                    "type": "out",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 500},
+                },
+                "elec_out": {
+                    "type": "in",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 500},
+                },
+                "ambient_sig": {
+                    "type": "predefined",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 500},
+                },
+                "const_sig": {
+                    "type": "predefined",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 500},
+                },
+            },
+            "equations": {"variables": {}, "relations": []},
+            "predefined_interfaces": {
+                "ambient_sig": {"mode": "data_full", "path": "data/seed.csv"},
+                "const_sig": {"mode": "constant", "value": 42.0},
+            },
+            "economics": {
+                "quote_region": "CN-Mainland",
+                "price_basis": "tax_inclusive",
+                "energy_tariffs": {
+                    "elec_in": {
+                        "direction": "purchase",
+                        "tax_category": "power_trade",
+                        "pricing": {
+                            "kind": "time_series",
+                            "mode": "data_full",
+                            "path": "data/tou.price.csv",
+                        },
+                    },
+                    "elec_out": {
+                        "direction": "sale",
+                        "tax_category": "power_trade",
+                        "pricing": {
+                            "kind": "constant",
+                            "value": {"value": "0.35", "unit": "CNY/kWh"},
+                        },
+                    },
+                },
+            },
+        }
+        modern_doc = {
+            "schema": "ies.device-model",
+            "schema_version": "1.0.0",
+            "device": {
+                "id": "acme.device.modern_b9_load",
+                "names": {"zh-CN": "新负荷", "en-US": "Modern Load"},
+                "category": "load",
+                "tier": "generic",
+            },
+            "asset_origin": "existing",
+            "properties": {"peak_kw": {"value": 100, "unit": "kW"}},
+            "interfaces": {
+                "elec_in": {
+                    "type": "in",
+                    "carrier": "electricity",
+                    "unit": "kW",
+                    "valid_range": {"minimum": 0, "maximum": 100},
+                }
+            },
+            "equations": {"variables": {}, "relations": []},
+            "regional_economics": {
+                "US": {
+                    "price_basis": "tax_exclusive",
+                    "construction": [
+                        {"id": "cap", "tax_category": "macrs_5y", "fixed": {"value": "1000", "unit": "USD"}}
+                    ],
+                }
+            },
+        }
+
+        with Session(eng) as db:
+            user = User(username="b9_pg_user", display_name="B9 PG", status="active")
+            db.add(user)
+            db.flush()
+
+            old_doc_obj = put_object(
+                db,
+                json.dumps(legacy_doc, ensure_ascii=False, sort_keys=True).encode("utf-8"),
+                "application/json",
+                "ecosystem_device_model",
+            )
+            seed_csv_obj = put_object(
+                db,
+                b"step,v\n0,1.0\n",
+                "text/csv",
+                "ecosystem_device_seed",
+            )
+            modern_doc_obj = put_object(
+                db,
+                json.dumps(modern_doc, ensure_ascii=False, sort_keys=True).encode("utf-8"),
+                "application/json",
+                "ecosystem_device_model",
+            )
+
+            legacy_art = LocalArtifact(
+                kind="device_model",
+                stable_id="acme.device.legacy_b9_grid",
+                version="3",
+                source_origin="local_upload",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=user.id,
+                object_id=old_doc_obj.oid,
+                metadata_json={
+                    "bundled_data": [{"path": "data/seed.csv", "object_id": seed_csv_obj.oid}],
+                    "seed_datasets": [{"path": "data/seed.csv"}],
+                    "device_summary": {
+                        "has_economics": True,
+                        "seed_datasets": [{"path": "data/seed.csv"}],
+                        "economics_summary": {
+                            "currency": "CNY",
+                            "quote_region": "CN-Mainland",
+                            "price_basis": "tax_inclusive",
+                        },
+                    },
+                },
+            )
+            modern_art = LocalArtifact(
+                kind="device_model",
+                stable_id="acme.device.modern_b9_load",
+                version="4",
+                source_origin="local_upload",
+                approval_status="approved",
+                install_status="ready",
+                uploaded_by=user.id,
+                object_id=modern_doc_obj.oid,
+                metadata_json={
+                    "device_summary": {
+                        "has_economics": True,
+                        "supported_regions": ["US"],
+                        "regional_economics_summary": {
+                            "US": {"currency": "USD", "price_basis": "tax_exclusive"}
+                        },
+                    }
+                },
+            )
+            db.add_all([legacy_art, modern_art])
+            db.flush()
+
+            attach(
+                db,
+                old_doc_obj.id,
+                "local_artifact",
+                legacy_art.id,
+                ref_entity_type="local_artifacts",
+                purpose="设备原型规范文档",
+            )
+            attach(
+                db,
+                seed_csv_obj.id,
+                "local_artifact",
+                legacy_art.id,
+                ref_entity_type="local_artifacts",
+                purpose="设备原型自带数据",
+            )
+            attach(
+                db,
+                modern_doc_obj.id,
+                "local_artifact",
+                modern_art.id,
+                ref_entity_type="local_artifacts",
+                purpose="设备原型规范文档",
+            )
+            db.commit()
+
+            legacy_art_id = legacy_art.id
+            modern_art_id = modern_art.id
+            old_doc_id, old_doc_oid = old_doc_obj.id, old_doc_obj.oid
+            seed_csv_id = seed_csv_obj.id
+            modern_doc_oid = modern_doc_obj.oid
+
+        # 1. Precheck reports only legacy artifact
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any("acme.device.legacy_b9_grid" in n for n in pre["notices"])
+        assert not any("acme.device.modern_b9_load" in n for n in pre["notices"])
+
+        # 2. Run migration
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 1
+        assert any("acme.device.legacy_b9_grid" in n for n in report.notices)
+
+        with Session(eng) as db:
+            migrated_art = db.get(LocalArtifact, legacy_art_id)
+            untouched_art = db.get(LocalArtifact, modern_art_id)
+            assert migrated_art is not None and untouched_art is not None
+
+            # Modern artifact stays untouched
+            assert untouched_art.object_id == modern_doc_oid
+
+            # Legacy artifact points to new canonical document object
+            assert migrated_art.object_id != old_doc_oid
+            new_doc = json.loads(get_object(db, migrated_art.object_id).decode("utf-8"))
+            assert "economics" not in new_doc
+            assert list(new_doc["regional_economics"].keys()) == ["CN-Mainland"]
+            cn_econ = new_doc["regional_economics"]["CN-Mainland"]
+            assert "quote_region" not in cn_econ
+            assert cn_econ["price_basis"] == "tax_inclusive"
+            assert "elec_in" not in cn_econ["energy_tariffs"]
+            assert cn_econ["energy_tariffs"]["elec_out"]["pricing"] == {
+                "kind": "constant",
+                "value": {"value": "0.35", "unit": "CNY/kWh"},
+            }
+            assert new_doc["predefined_interfaces"] == {
+                "const_sig": {"mode": "constant", "value": 42.0}
+            }
+
+            # Metadata cleaned and regional_economics_summary backfilled
+            meta = migrated_art.metadata_json
+            assert "bundled_data" not in meta
+            assert "seed_datasets" not in meta
+            dev_sum = meta["device_summary"]
+            assert "seed_datasets" not in dev_sum
+            assert "economics_summary" not in dev_sum
+            assert dev_sum["supported_regions"] == ["CN-Mainland"]
+            assert "CN-Mainland" in dev_sum["regional_economics_summary"]
+
+            # object_refs switched cleanly: new doc attached, old doc & bundled CSV detached/orphaned
+            new_obj_id = db.execute(
+                text("SELECT id FROM objects WHERE oid = :oid"),
+                {"oid": migrated_art.object_id},
+            ).scalar_one()
+            new_refs = db.execute(
+                text(
+                    "SELECT ref_type, ref_entity_type, ref_entity_id "
+                    "FROM object_refs WHERE object_id = :oid"
+                ),
+                {"oid": int(new_obj_id)},
+            ).mappings().all()
+            assert new_refs == [
+                {
+                    "ref_type": "local_artifact",
+                    "ref_entity_type": "local_artifacts",
+                    "ref_entity_id": str(legacy_art_id),
+                }
+            ]
+            for detached_id in (old_doc_id, seed_csv_id):
+                refs = db.execute(
+                    text("SELECT 1 FROM object_refs WHERE object_id = :oid"),
+                    {"oid": detached_id},
+                ).all()
+                assert refs == []
+                status = db.execute(
+                    text("SELECT status FROM objects WHERE id = :oid"),
+                    {"oid": detached_id},
+                ).scalar_one()
+                assert status == "orphaned"
+
+        # 3. Idempotent re-run & reapply_next
+        assert run_migrations(eng).changed_count == 0
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+
+
+@pytest.mark.parametrize("quote_region", [None, "CUSTOM"])
+def test_migrate_device_prototypes_b9_unattributable_economics_pg(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quote_region: str | None
+) -> None:
+    """B9 drops regionless/currencyless economics with a notice and matching metadata."""
+    from iesplan.ecosystem.persistence import LocalArtifact
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    economics: dict[str, Any] = {"price_basis": "tax_exclusive"}
+    if quote_region is not None:
+        economics["quote_region"] = quote_region
+    legacy_doc = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {"id": "acme.device.no_region", "names": {"en-US": "No region"}, "category": "load"},
+        "asset_origin": "existing",
+        "properties": {},
+        "interfaces": {},
+        "equations": {"variables": {}, "relations": []},
+        "economics": economics,
+    }
+    with Session(pg_engine) as db:
+        user = User(username="b9_no_region", display_name="B9 No Region", status="active")
+        db.add(user)
+        db.flush()
+        old_obj = put_object(
+            db, json.dumps(legacy_doc).encode(), "application/json", "ecosystem_device_model"
+        )
+        artifact = LocalArtifact(
+            kind="device_model",
+            stable_id="acme.device.no_region",
+            version="3",
+            source_origin="local_upload",
+            approval_status="approved",
+            install_status="ready",
+            uploaded_by=user.id,
+            object_id=old_obj.oid,
+            metadata_json={
+                "has_economics": True,
+                "device": {"has_economics": True},
+                "device_summary": {
+                    "has_economics": True,
+                    "economics_summary": {"price_basis": "tax_exclusive"},
+                    "supported_regions": [],
+                    "regional_economics_summary": None,
+                },
+            },
+        )
+        db.add(artifact)
+        db.flush()
+        art_id, old_oid, old_object_id = artifact.id, old_obj.oid, old_obj.id
+        attach(db, old_obj.id, "local_artifact", art_id, ref_entity_type="local_artifacts")
+        db.commit()
+
+    with pg_engine.begin() as conn:
+        changed, notices = next_release._upgrade_migrate_device_prototypes_b9(conn)
+    assert changed == 1
+    assert any("dropped unattributable legacy economics" in notice for notice in notices)
+    assert any("please re-enter regional_economics manually" in notice for notice in notices)
+    with Session(pg_engine) as db:
+        migrated = db.get(LocalArtifact, art_id)
+        assert migrated is not None and migrated.object_id != old_oid
+        doc = json.loads(get_object(db, migrated.object_id))
+        assert "economics" not in doc
+        assert "regional_economics" not in doc
+        meta = migrated.metadata_json
+        assert meta["has_economics"] is False
+        assert meta["device"]["has_economics"] is False
+        assert meta["device_summary"] == {
+            "has_economics": False,
+            "supported_regions": [],
+            "regional_economics_summary": None,
+        }
+        assert db.execute(
+            text("SELECT COUNT(*) FROM object_refs WHERE object_id = :oid"), {"oid": old_object_id}
+        ).scalar_one() == 0
+        # The prior document remains available for an operator to recover its original data.
+        assert json.loads(get_object(db, old_oid)) == legacy_doc
+    with pg_engine.begin() as conn:
+        assert next_release._upgrade_migrate_device_prototypes_b9(conn) == (0, [])

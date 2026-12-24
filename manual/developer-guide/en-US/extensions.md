@@ -8,7 +8,7 @@ pIES separates "declarative business content" from "executable computation capab
 
 | Extension Type | Owning Module | Pinning and Versioning Mechanism | Discovery and Runtime Behavior |
 |---|---|---|---|
-| Self-Contained Device Prototype | `devices` | Stable `device.id` + publication `revision` + unified `ies.device-model` schema (standalone `.device.yaml` or `.device.zip` package, no per-device semver) | Published via declarative YAML/ZIP parsing with classification/tiers, default economics, and seed series; cloned via Copy-on-Drop into projects |
+| Self-Contained Device Prototype | `devices` | Stable `device.id` + publication `revision` + unified `ies.device-model` schema (standalone `.device.yaml` or `.device.zip` package, no per-device semver) | Published via declarative YAML/ZIP parsing with classification/tiers, constant defaults, and `regional_economics`; cloned via Copy-on-Drop into projects |
 | Computation Stages & Algorithm Plugins (effective `1.10.0`) | `computation` / `customization` | Unified `ies.algorithm-plugin@1.0.0` (`plugin.yaml`) covering `data_generator`, `generator`, `solver`, `evaluator`, and `algorithm`, maintaining a single current active semantic version per `(kind, stable_id)` | Both built-in and third-party plugins package into computation images launched by `backend` via `job_runner` as ephemeral network-disabled containers; never hot-loaded into control-plane processes |
 | Storage Adapter | `storage` | Namespaced ID + three-part semantic version | Injected by composition root; handles byte-level I/O and health state only |
 
@@ -25,7 +25,7 @@ Trusted platform infrastructure capabilities (such as storage adapters, `job_run
 
 ## Device Prototype Integration
 
-Device descriptors originate from [Device Model YAML and Prototype Package](formats/device-model-yaml.md), unifying classification metadata (`category` / `tier` / `tags`), scalar technical `properties`, five classes of time-series `interfaces`, restricted declarative `equations`, and optional isomorphic default `asset_origin`, `predefined_interfaces`, `economics`, and bundled `data/*.csv` seed series.
+Device descriptors originate from [Device Model YAML and Prototype Package](formats/device-model-yaml.md), unifying classification metadata (`category` / `tier` / `tags`), scalar technical `properties`, five classes of time-series `interfaces`, restricted declarative `equations`, and optional isomorphic default `asset_origin`, constant-only `predefined_interfaces`, and region-keyed `regional_economics`.
 
 - Device prototypes MUST NOT embed regional tax rates, depreciation regimes, calculation precision, or executable paths;
 - Dropping a prototype onto a project canvas performs Copy-on-Drop into a self-contained project node with zero runtime uninstall lock on the global Device Library;

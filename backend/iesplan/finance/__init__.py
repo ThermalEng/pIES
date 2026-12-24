@@ -30,7 +30,6 @@ from iesplan.finance.confirmation import (
 from iesplan.finance.quote_localization import (
     REGION_CODE_RE,
     collect_economics_currencies,
-    collect_economics_price_paths,
     detect_economics_currency,
     evaluate_region_preset_match,
     is_valid_region_code,
@@ -199,7 +198,6 @@ __all__ = [
     "list_region_templates",
     "REGION_CODE_RE",
     "collect_economics_currencies",
-    "collect_economics_price_paths",
     "detect_economics_currency",
     "evaluate_region_preset_match",
     "is_valid_region_code",

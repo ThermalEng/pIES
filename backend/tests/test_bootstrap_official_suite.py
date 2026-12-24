@@ -398,20 +398,12 @@ def _create_fake_suite_dir(
         })
         expected_by_image[f"pies-plugin/{pid}:{ver}"] = (exp_rel, exp_body)
 
-    from device_testkit import get_device, read_official_device_bundle
-
-    from iesplan.devices import pack_device_zip
+    from device_testkit import read_official_device_yaml
 
     for type_id in OFFICIAL_DEVICE_IDS:
-        yaml_text, bundled = read_official_device_bundle(type_id)
-        if bundled:
-            filename = f"{type_id}-r1.device.zip"
-            (suite_dir / filename).write_bytes(
-                pack_device_zip(get_device(type_id), bundled_data=bundled)
-            )
-        else:
-            filename = f"{type_id}-r1.device.yaml"
-            (suite_dir / filename).write_bytes(yaml_text.encode("utf-8"))
+        yaml_text = read_official_device_yaml(type_id)
+        filename = f"{type_id}-r1.device.yaml"
+        (suite_dir / filename).write_bytes(yaml_text.encode("utf-8"))
         manifest_entries.append({"kind": "device_model", "id": type_id, "revision": 1, "file": filename})
 
     (suite_dir / "manifest.json").write_text(

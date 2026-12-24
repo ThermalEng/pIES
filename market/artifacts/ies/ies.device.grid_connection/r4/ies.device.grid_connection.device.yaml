@@ -86,30 +86,30 @@ interfaces:
 equations:
   variables: {}
   relations: [{id: import_export_exclusivity, expression: 'electricity_export[t] * electricity_import[t] = 0'}]
-economics:
-  quote_region: CN-Mainland
-  price_basis: tax_inclusive
-  energy_tariffs:
-    electricity_import:
-      direction: purchase
-      tax_category: power_trade
-      aggregation: integrate_positive
-      pricing:
-        kind: constant
-        value:
-          value: "0.75"
-          unit: CNY/kWh
-      max_capacity_charge:
-        rate:
-          value: "38"
-          unit: CNY/kW
+regional_economics:
+  CN-Mainland:
+    price_basis: tax_inclusive
+    energy_tariffs:
+      electricity_import:
+        direction: purchase
         tax_category: power_trade
-    electricity_export:
-      direction: sale
-      tax_category: power_trade
-      aggregation: integrate_positive
-      pricing:
-        kind: constant
-        value:
-          value: "0.35"
-          unit: CNY/kWh
+        aggregation: integrate_positive
+        pricing:
+          kind: constant
+          value:
+            value: '0.75'
+            unit: CNY/kWh
+        max_capacity_charge:
+          rate:
+            value: '38'
+            unit: CNY/kW
+          tax_category: power_trade
+      electricity_export:
+        direction: sale
+        tax_category: power_trade
+        aggregation: integrate_positive
+        pricing:
+          kind: constant
+          value:
+            value: '0.35'
+            unit: CNY/kWh

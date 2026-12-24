@@ -18,7 +18,6 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Mapping, Sequence
-from pathlib import PurePosixPath
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -60,7 +59,6 @@ from iesplan.project.contracts import (
     DraftRecord,
     ProjectRecord,
 )
-from iesplan.storage import get_object
 
 # ---------------------------------------------------------------------------
 # 访问控制（跨域组合授权唯一实现归属 application.projects.authorization；
@@ -599,66 +597,6 @@ _COMMAND_HANDLERS: dict[str, Any] = {}
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
-def _import_seed_csv(
-    db: Session,
-    *,
-    project: ProjectRecord,
-    user: UserRecord,
-    stable_id: str,
-    rev_str: str,
-    rel_path: str,
-    object_id: str,
-    resolution: str | None = None,
-) -> tuple[int, dict[str, Any], dict[str, str]]:
-    from iesplan.application import datasets as datasets_app
-
-    csv_bytes = get_object(db, object_id)
-    note = f"seed:{stable_id}@r{rev_str}:{rel_path}"
-    ver = datasets_app.import_seed_dataset_in_transaction(
-        db,
-        project_id=project.id,
-        user_id=user.id,
-        name=f"{stable_id}:{PurePosixPath(rel_path).name}",
-        resolution=resolution or project.baseline_resolution,
-        csv_bytes=csv_bytes,
-        conversion_note=note,
-    )
-    return ver.id, dict(ver.quality_report or {}), dict(ver.units or {})
-
-
-def _import_bundled_seed_entry(
-    db: Session,
-    *,
-    project: ProjectRecord,
-    user: UserRecord,
-    record: Any,
-    rel_path: str,
-    entry: Mapping[str, Any] | None,
-    cache: dict[str, tuple[int, dict[str, Any], dict[str, str]]] | None = None,
-) -> tuple[int, dict[str, Any], dict[str, str]] | None:
-    """按设备包附件自身分辨率导入示例 CSV（按 conversion_note 复用已有版本）。"""
-    if cache is not None and rel_path in cache:
-        return cache[rel_path]
-    if entry is None or not entry.get("object_id"):
-        return None
-    csv_res = entry.get("resolution")
-    if not isinstance(csv_res, str) or not csv_res.strip():
-        return None
-    result = _import_seed_csv(
-        db,
-        project=project,
-        user=user,
-        stable_id=record.stable_id,
-        rev_str=record.version,
-        rel_path=rel_path,
-        object_id=str(entry["object_id"]),
-        resolution=csv_res.strip(),
-    )
-    if cache is not None:
-        cache[rel_path] = result
-    return result
-
-
 def _apply_clone_prototype_command(
     db: Session,
     user: UserRecord,
@@ -666,7 +604,7 @@ def _apply_clone_prototype_command(
     content: dict,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    """Copy-on-Drop：克隆已安装启用设备原型为自包含草稿节点并自动导入分辨率匹配序列。"""
+    """Copy-on-Drop：克隆已安装启用设备原型为自包含草稿节点（含地区报价匹配与财税科目路由）。"""
     from iesplan.application import ecosystem as ecosystem_app
 
     name = payload.get("name")
@@ -729,98 +667,7 @@ def _apply_clone_prototype_command(
     )
 
     economics_override = payload.get("economics")
-    meta = record.metadata_json or {}
-    raw_econ = getattr(doc, "economics", None)
     raw_regional = getattr(doc, "regional_economics", None)
-
-    by_path = {
-        str(entry["path"]): entry
-        for entry in (meta.get("bundled_data") or ())
-        if isinstance(entry, Mapping) and isinstance(entry.get("path"), str)
-    }
-
-    # 按各地区预设各自引用的 price CSV 路径独立提取币种，禁止盲扫 bundled_data
-    from iesplan.core.econ_units import extract_currency
-    from iesplan.core.unitparse import UnitParseError, parse_unit_string
-    from iesplan.devices.datacontract2 import resolve_device_data_column
-
-    def _iter_price_path_columns(econ: Mapping[str, Any] | None) -> list[tuple[str, str | None]]:
-        if not isinstance(econ, Mapping) or not econ:
-            return []
-        tariffs = econ.get("energy_tariffs")
-        if not isinstance(tariffs, Mapping):
-            return []
-        items: list[tuple[str, str | None]] = []
-        seen: set[tuple[str, str | None]] = set()
-        for tariff in tariffs.values():
-            if not isinstance(tariff, Mapping):
-                continue
-            pricing = tariff.get("pricing")
-            if not isinstance(pricing, Mapping) or pricing.get("kind") != "time_series":
-                continue
-            raw_path = pricing.get("path")
-            if not isinstance(raw_path, str) or not raw_path.strip():
-                continue
-            raw_col = pricing.get("column")
-            col = raw_col.strip() if isinstance(raw_col, str) and raw_col.strip() else None
-            key = (raw_path.strip(), col)
-            if key not in seen:
-                seen.add(key)
-                items.append(key)
-        return items
-
-    def _entry_currency(
-        ent: Mapping[str, Any] | None,
-        explicit_col: str | None = None,
-    ) -> str | None:
-        if not isinstance(ent, Mapping):
-            return None
-        cur = ent.get("currency")
-        if isinstance(cur, str) and cur.strip():
-            return cur.strip()
-        unit = ent.get("unit")
-        if isinstance(unit, str) and unit.strip():
-            return extract_currency(unit)
-        columns = ent.get("columns")
-        if isinstance(columns, (list, tuple)):
-            col_units: dict[str, str] = {}
-            for item in columns:
-                if isinstance(item, Mapping) and isinstance(item.get("name"), str):
-                    col_units[item["name"]] = str(item.get("unit") or "")
-            if col_units:
-                col_name, _ = resolve_device_data_column(
-                    list(col_units.keys()), "price", explicit_col
-                )
-                if col_name and col_name in col_units:
-                    detected = extract_currency(col_units[col_name])
-                    if detected:
-                        return detected
-                if explicit_col is None and col_name is None:
-                    for col_unit in col_units.values():
-                        detected = extract_currency(col_unit)
-                        if detected:
-                            return detected
-        return None
-
-    preset_currencies_by_region: dict[str, set[str]] = {}
-    if isinstance(raw_regional, Mapping):
-        for r_code, r_preset in raw_regional.items():
-            if not isinstance(r_preset, Mapping):
-                continue
-            curs = set(collect_economics_currencies(r_preset))
-            for rel_p, explicit_col in _iter_price_path_columns(r_preset):
-                cur = _entry_currency(by_path.get(rel_p), explicit_col)
-                if cur:
-                    curs.add(cur)
-            preset_currencies_by_region[str(r_code)] = curs
-
-    single_fallback_currency: str | None = None
-    if isinstance(raw_econ, Mapping) and raw_econ:
-        for rel_p, explicit_col in _iter_price_path_columns(raw_econ):
-            cur = _entry_currency(by_path.get(rel_p), explicit_col)
-            if cur:
-                single_fallback_currency = cur
-                break
 
     project_price_basis: str | None = None
     eff_row = configuration_domain.get_current_effective(db, project.id)
@@ -832,16 +679,12 @@ def _apply_clone_prototype_command(
             project_price_basis = raw_pb.strip()
 
     match_result = evaluate_region_preset_match(
-        raw_econ if isinstance(raw_econ, Mapping) else None,
         raw_regional if isinstance(raw_regional, Mapping) else None,
         project_currency=project.currency,
         project_region=project.region,
         project_price_basis=project_price_basis,
-        preset_currencies_by_region=preset_currencies_by_region,
-        fallback_quote_currency=single_fallback_currency,
     )
 
-    quote_matched = False
     if isinstance(economics_override, Mapping):
         override_currencies = collect_economics_currencies(economics_override)
         foreign = sorted(c for c in override_currencies if c != project.currency)
@@ -864,147 +707,9 @@ def _apply_clone_prototype_command(
         match_result.get("matched_economics"), Mapping
     ):
         node["economics"] = strip_quote_metadata(match_result["matched_economics"]) or {}
-        quote_matched = True
     else:
         # Case A（无经济预设）或 Case C（不匹配/未知）：落盘为空，不阻塞拖入
         node.pop("economics", None)
-
-    unbound_notices: list[dict[str, Any]] = []
-
-    from iesplan.core.contracts import horizon_point_count
-
-    expected_horizon = horizon_point_count(
-        project.baseline_resolution,
-        project.baseline_start_year,
-        project.baseline_operation_years,
-    )
-
-    predef = node.get("predefined_interfaces") or {}
-    for iface_id, binding in list(predef.items()):
-        if not isinstance(binding, Mapping):
-            continue
-        mode = binding.get("mode")
-        rel_path = binding.get("path")
-        if mode != "data_full" or not isinstance(rel_path, str):
-            continue
-        entry = by_path.get(rel_path)
-        res_ok = entry is not None and entry.get("resolution") == project.baseline_resolution
-        raw_rc = entry.get("row_count") if entry is not None else None
-        horizon_ok = (
-            not isinstance(raw_rc, int) or isinstance(raw_rc, bool) or raw_rc == expected_horizon
-        )
-        imported = (
-            _import_bundled_seed_entry(
-                db,
-                project=project,
-                user=user,
-                record=record,
-                rel_path=rel_path,
-                entry=entry,
-            )
-            if (res_ok and horizon_ok)
-            else None
-        )
-        if imported is not None and res_ok and horizon_ok:
-            vid, _qr, _units = imported
-            decl: dict[str, Any] = {"mode": "data_full", "dataset_version_id": vid}
-            if isinstance(binding.get("column"), str) and binding["column"].strip():
-                decl["column"] = binding["column"].strip()
-            predef[iface_id] = decl
-        else:
-            del predef[iface_id]
-            unbound_notices.append(
-                {
-                    "slot": f"predefined_interfaces.{iface_id}",
-                    "path": rel_path,
-                    "csv_resolution": entry.get("resolution") if entry else None,
-                    "project_resolution": project.baseline_resolution,
-                    "reason": "resolution_mismatch" if not res_ok else "horizon_mismatch",
-                }
-            )
-
-    economics = node.get("economics")
-    if quote_matched and isinstance(economics, dict) and isinstance(
-        economics.get("energy_tariffs"), dict
-    ):
-        tariffs = economics["energy_tariffs"]
-        imported_prices: dict[str, tuple[int, dict[str, Any], dict[str, str]]] = {}
-        for iface_id, tariff in list(tariffs.items()):
-            if not isinstance(tariff, dict) or not isinstance(tariff.get("pricing"), dict):
-                continue
-            pricing = tariff["pricing"]
-            pkind = pricing.get("kind")
-            if pkind == "time_series" and isinstance(pricing.get("path"), str):
-                rel_path = pricing.pop("path")
-                entry = by_path.get(rel_path)
-                res_ok = entry is not None and entry.get("resolution") == project.baseline_resolution
-                raw_rc = entry.get("row_count") if entry is not None else None
-                horizon_ok = (
-                    not isinstance(raw_rc, int)
-                    or isinstance(raw_rc, bool)
-                    or raw_rc == expected_horizon
-                )
-                imported = (
-                    _import_bundled_seed_entry(
-                        db,
-                        project=project,
-                        user=user,
-                        record=record,
-                        rel_path=rel_path,
-                        entry=entry,
-                        cache=imported_prices,
-                    )
-                    if (res_ok and horizon_ok)
-                    else None
-                )
-                if imported is not None and res_ok and horizon_ok:
-                    vid, qr, units_map = imported
-                    pricing["dataset_version_id"] = vid
-                    explicit_col = (
-                        pricing.get("column").strip()
-                        if isinstance(pricing.get("column"), str) and pricing["column"].strip()
-                        else None
-                    )
-                    cols = [c for c in (qr.get("column_order") or ()) if c != "step"]
-                    if not cols and units_map:
-                        cols = list(units_map.keys())
-                    col_name, _ = resolve_device_data_column(cols, "price", explicit_col)
-                    if col_name:
-                        pricing["column"] = col_name
-                    raw_unit = str(
-                        (units_map.get(col_name) if col_name else None)
-                        or qr.get("unit")
-                        or ""
-                    ).strip()
-                    if raw_unit:
-                        try:
-                            unit_val, _ = parse_unit_string(raw_unit)
-                        except UnitParseError:
-                            unit_val = raw_unit
-                    else:
-                        unit_val = ""
-                    pricing["series_meta"] = {
-                        "resolution": qr["resolution"],
-                        "point_count": qr["row_count"],
-                        "unit": unit_val,
-                    }
-                else:
-                    pricing["dataset_version_id"] = None
-                    pricing.pop("ref", None)
-                    pricing.pop("series_meta", None)
-                    unbound_notices.append(
-                        {
-                            "slot": f"economics.energy_tariffs.{iface_id}",
-                            "path": rel_path,
-                            "csv_resolution": entry.get("resolution") if entry else None,
-                            "project_resolution": project.baseline_resolution,
-                            "reason": "resolution_mismatch" if not res_ok else "horizon_mismatch",
-                        }
-                    )
-        if not tariffs:
-            economics.pop("energy_tariffs", None)
-            if not economics:
-                node.pop("economics", None)
 
     tax_category_remappings: list[dict[str, str]] = []
     if (
@@ -1034,7 +739,6 @@ def _apply_clone_prototype_command(
         "device": name,
         "stored": True,
         "source_prototype": node.get("source_prototype"),
-        "unbound_notices": unbound_notices,
         "quote_match": quote_match_info,
         **({"tax_category_remappings": tax_category_remappings} if tax_category_remappings else {}),
     }
@@ -1641,7 +1345,6 @@ def save_device_to_library_case(
     tier: str = "specialized",
     tags: Sequence[str] = (),
     include_economics: bool = False,
-    include_seed_data: bool = False,
     revision: int = 1,
 ) -> dict[str, Any]:
     """将项目画布上的自包含设备节点提取、五步校验并另存到用户设备库（user.<ns>.device.<slug>）。"""
@@ -1711,25 +1414,8 @@ def save_device_to_library_case(
     for iface_id, decl in (device.get("predefined_interfaces") or {}).items():
         if not isinstance(decl, Mapping):
             continue
-        mode = decl.get("mode")
-        if mode == "constant":
+        if decl.get("mode") == "constant":
             predef_out[str(iface_id)] = {"mode": "constant", "value": decl.get("value")}
-        elif include_seed_data and mode == "data_full":
-            raise InvalidRequestError(
-                "设备原型禁止打包项目级全运营期 (data_full) 序列，请取消携带示例数据后另存",
-                code="PROJ-CMD-005",
-                message_key="ies.diag.proj.cmd_payload",
-                fix_hint_key="ies.fix.proj.cmd_payload",
-                params={
-                    "detail": (
-                        f"Predefined interface {iface_id!r} uses project-horizon data_full; "
-                        "device prototypes do not bundle project-level data_full series"
-                    ),
-                    "interface": str(iface_id),
-                    "mode": mode,
-                },
-                location={"field": "include_seed_data"},
-            )
 
     econ_out: dict[str, Any] | None = None
     if include_economics and isinstance(device.get("economics"), Mapping):
@@ -1739,27 +1425,8 @@ def save_device_to_library_case(
             for iface_id, t_entry in list(tariffs.items()):
                 if not isinstance(t_entry, dict) or not isinstance(t_entry.get("pricing"), dict):
                     continue
-                pricing = t_entry["pricing"]
-                pkind = pricing.get("kind")
-                if pkind == "time_series":
-                    if include_seed_data:
-                        raise InvalidRequestError(
-                            "设备原型禁止打包项目级全运营期 (data_full) 价格序列，请取消携带示例数据后另存",
-                            code="PROJ-CMD-005",
-                            message_key="ies.diag.proj.cmd_payload",
-                            fix_hint_key="ies.fix.proj.cmd_payload",
-                            params={
-                                "detail": (
-                                    f"Tariff on interface {iface_id!r} uses project-horizon data_full; "
-                                    "device prototypes do not bundle project-level data_full price series"
-                                ),
-                                "interface": str(iface_id),
-                                "mode": pricing.get("mode"),
-                            },
-                            location={"field": "include_seed_data"},
-                        )
-                    else:
-                        del tariffs[iface_id]
+                if t_entry["pricing"].get("kind") == "time_series":
+                    del tariffs[iface_id]
             if not tariffs:
                 econ_out.pop("energy_tariffs", None)
 
@@ -1786,13 +1453,25 @@ def save_device_to_library_case(
     if econ_out:
         from iesplan.finance import is_valid_region_code
 
-        if (
-            "quote_region" not in econ_out
-            and isinstance(project.region, str)
-            and is_valid_region_code(project.region.strip())
-        ):
-            econ_out["quote_region"] = project.region.strip()
-        if "price_basis" not in econ_out:
+        raw_region = (project.region or "").strip() if isinstance(project.region, str) else ""
+        if not is_valid_region_code(raw_region):
+            raise InvalidRequestError(
+                "自定义地区 (CUSTOM) 或未设地区的项目不支持直接携带地区经济预设另存，"
+                "请取消勾选携带经济参数或在标准地区项目中另存",
+                code="PROJ-CMD-005",
+                message_key="ies.diag.proj.cmd_payload",
+                fix_hint_key="ies.fix.proj.cmd_payload",
+                params={
+                    "detail": (
+                        f"Cannot export regional_economics from project region {project.region!r}; "
+                        "set a valid ISO2/subregion or set include_economics=False"
+                    ),
+                    "region": project.region,
+                },
+                location={"field": "include_economics"},
+            )
+        econ_out.pop("quote_region", None)
+        if econ_out.get("price_basis") not in ("tax_inclusive", "tax_exclusive"):
             eff_row = configuration_domain.get_current_effective(db, project.id)
             if eff_row is not None and isinstance(eff_row.content, Mapping):
                 pb = eff_row.content.get("price_basis")
@@ -1800,7 +1479,9 @@ def save_device_to_library_case(
                     pb = eff_row.content["profile"].get("price_basis")
                 if isinstance(pb, str) and pb in ("tax_inclusive", "tax_exclusive"):
                     econ_out["price_basis"] = pb
-        proto_dict["economics"] = econ_out
+        if econ_out.get("price_basis") not in ("tax_inclusive", "tax_exclusive"):
+            econ_out["price_basis"] = "tax_inclusive"
+        proto_dict["regional_economics"] = {raw_region: econ_out}
     if isinstance(device.get("extensions"), Mapping) and device["extensions"]:
         proto_dict["extensions"] = copy.deepcopy(dict(device["extensions"]))
 

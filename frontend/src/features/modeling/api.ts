@@ -21,7 +21,6 @@ import type {
   QuoteMatchInfoDto,
   SaveDeviceToLibraryRequestDto,
   TaxCategoryRemappingDto,
-  UnboundSeedNoticeDto,
 } from './contracts'
 import { connectionName, modelSectionFromView } from './mappers'
 
@@ -55,7 +54,6 @@ export async function clonePrototype(
   revision: number
   deviceName: string
   sourcePrototype: SourcePrototypeRef | null
-  unboundNotices: UnboundSeedNoticeDto[]
   quoteMatch: QuoteMatchInfoDto | null
   taxCategoryRemappings: TaxCategoryRemappingDto[]
 }> {
@@ -70,9 +68,6 @@ export async function clonePrototype(
     { type: 'model.clone_prototype', payload: payload as unknown as Record<string, unknown> },
   ])
   const cmdResult = results?.[0]?.result ?? {}
-  const notices = Array.isArray(cmdResult.unbound_notices)
-    ? (cmdResult.unbound_notices as UnboundSeedNoticeDto[])
-    : []
   const remappings = Array.isArray(cmdResult.tax_category_remappings)
     ? (cmdResult.tax_category_remappings as TaxCategoryRemappingDto[])
     : []
@@ -85,7 +80,7 @@ export async function clonePrototype(
       ? (cmdResult.source_prototype as SourcePrototypeRef)
       : null
   const deviceName = typeof cmdResult.device === 'string' && cmdResult.device ? cmdResult.device : input.name
-  return { revision, deviceName, sourcePrototype: sourceProto, unboundNotices: notices, quoteMatch, taxCategoryRemappings: remappings }
+  return { revision, deviceName, sourcePrototype: sourceProto, quoteMatch, taxCategoryRemappings: remappings }
 }
 
 /** 画布节点深拷贝（model.duplicate_device）。 */
@@ -189,7 +184,6 @@ export async function saveDeviceToLibrary(
     tier: body.tier,
     tags: body.tags,
     include_economics: body.include_economics,
-    include_seed_data: body.include_seed_data,
   }
   if (body.revision !== undefined) {
     payload.revision = body.revision

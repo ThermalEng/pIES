@@ -635,7 +635,8 @@ def test_mcp_streamable_http_protocol_and_discovery_closure(
         assert "metadata" not in card and "docs" not in card
         original = by_id[card["id"]]
         assert card["key_property_names"] == [p["id"] for p in original["key_properties"]]
-        assert card["seed_dataset_count"] == len(original["seed_datasets"])
+        assert "seed_dataset_count" not in card
+        assert "seed_datasets" not in original
     _, empty = _mcp_tool_call(client, alice_mcp, "list_enabled_devices", {"q": "no_such_device_xyz"})
     assert empty == {"count": 0, "detail": "summary", "devices": []}
 

@@ -662,11 +662,9 @@ def test_gateway_domain_agnostic_passthrough_and_envelope_guards(tmp_path: Path)
         b"migration:\n"
         b'  from_version: "1.9.0"\n'
     )
-    custom_csv = b"\xef\xbb\xbfcustom_col,value\n0,42.5\n"
     future_device_zip = _sample_device_zip(
         "acme.device.future_unit",
         yaml_bytes=future_device_yaml,
-        extra_files={"data/custom_future.csv": custom_csv},
     )
 
     # Plugin with unknown/future domain fields and NO tests/, LICENSE, README.md, runtime, or resources
@@ -721,10 +719,6 @@ def test_gateway_domain_agnostic_passthrough_and_envelope_guards(tmp_path: Path)
             gh.branches[dev_branch]["artifacts/acme/acme.device.future_unit/r1/meta.yaml"].decode("utf-8")
         )
         assert dev_meta["name"] == {"en_us": "acme.device.future_unit"}
-        assert (
-            gh.branches[dev_branch]["artifacts/acme/acme.device.future_unit/r1/data/custom_future.csv"]
-            == custom_csv
-        )
 
         r_plug = client.post(
             "/v1/submissions",
@@ -1013,16 +1007,6 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         updated_zip = _sample_device_zip(
             yaml_bytes=updated_yaml,
             extra_files={
-                "data/typical.data.csv": (
-                    b"# schema: ies.device-data\n"
-                    b"# schema_version: 1.0.0\n"
-                    b"# dataset_id: typical_chp\n"
-                    b"# source_mode: data_full\n"
-                    b"# resolution: 1h\n"
-                    b"# unit.power: kW\n"
-                    b"step,power\n"
-                    + b"".join(f"{i},{100.0 + i}\n".encode() for i in range(24))
-                ),
                 "assets/overview.svg": b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
             },
         )
@@ -1051,10 +1035,6 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         assert pr1_second_head != pr1_first_head
         assert gh.commits[pr1_second_head]["parents"] == [pr1_first_head]
         assert stale_path not in gh.branches[dev_body["branch"]]
-        assert (
-            "artifacts/acme/acme.device.chp_unit/r1/data/typical.data.csv"
-            in gh.branches[dev_body["branch"]]
-        )
         assert "artifacts/acme/acme.device.chp_unit/r1/assets/overview.svg" in gh.branches[dev_body["branch"]]
         assert len(gh.pulls) == 1
         pr1_updated_meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])
@@ -2075,7 +2055,7 @@ def test_zero_iesplan_and_database_imports() -> None:
 
 
 def test_gateway_preflight_csv_utf8_and_symlink_guards(tmp_path: Path) -> None:
-    """Gateway accepts any valid UTF-8 bundled CSV (no domain header check) and blocks symlinks."""
+    """Gateway rejects bundled data/*.csv in .device.zip (PR12) and blocks symlinks."""
     import io
 
     from pies_market_gateway.contracts import validate_device_zip_preflight
@@ -2089,19 +2069,13 @@ def test_gateway_preflight_csv_utf8_and_symlink_guards(tmp_path: Path) -> None:
             zf.writestr("data/sample.csv", csv_bytes)
         return zip_path
 
-    # Arbitrary valid UTF-8 CSVs (no # schema:, unknown future schema, or UTF-8 BOM) pass through
+    # Bundled data/*.csv is forbidden in .device.zip
     for name, payload in (
         ("no_header.device.zip", b"step,value\n0,1.0\n"),
-        ("future_schema.device.zip", b"# schema: ies.future-series\n# schema_version: 2.0.0\nx,y\n1,2\n"),
         ("bom_utf8.device.zip", b"\xef\xbb\xbf# schema: ies.device-data\nstep,p\n0,1.0\n"),
     ):
-        pkg = validate_device_zip_preflight(_build_device_zip_with_csv(payload, name))
-        assert pkg.bundled_data["data/sample.csv"] == payload
-
-    # Non-UTF-8 bundled CSV is rejected
-    bad_utf8_zip = _build_device_zip_with_csv(b"\xff\xfe\x00\x01", "bad_utf8.device.zip")
-    with pytest.raises(GatewayValidationError, match="valid UTF-8"):
-        validate_device_zip_preflight(bad_utf8_zip)
+        with pytest.raises(GatewayValidationError, match="Unauthorized entry in device ZIP"):
+            validate_device_zip_preflight(_build_device_zip_with_csv(payload, name))
 
     # Symlinks are rejected in both plugin ZIPs and device ZIPs
     plugin_symlink_zip = _build_plugin_zip(tmp_path / "plug_sym")

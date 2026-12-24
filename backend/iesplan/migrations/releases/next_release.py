@@ -1507,6 +1507,320 @@ def _upgrade_unify_price_series_to_device_data(conn: Connection) -> tuple[int, l
     return changed, notices
 
 
+_MIG_REGION_CODE_PATTERN = (
+    "^[A-Z]{2}(?:-[A-Za-z0-9]+)?$"
+)
+_MIG_CURRENCY_DEFAULT_REGION: dict[str, str] = {
+    "CNY": "CN-Mainland",
+    "USD": "US",
+    "EUR": "EU",
+    "JPY": "JP",
+    "GBP": "GB",
+}
+
+
+def _mig_is_valid_region(val: Any) -> bool:
+    import re as _re
+
+    return isinstance(val, str) and val != "CUSTOM" and bool(_re.fullmatch(_MIG_REGION_CODE_PATTERN, val))
+
+
+def _mig_infer_econ_region(econ: dict[str, Any]) -> str | None:
+    qr = econ.get("quote_region")
+    if _mig_is_valid_region(qr):
+        return str(qr)
+
+    def _scan_units(obj: Any) -> str | None:
+        if isinstance(obj, dict):
+            unit = obj.get("unit")
+            if isinstance(unit, str) and unit.strip():
+                head = unit.strip().split("/", 1)[0].strip().upper()
+                for cur, reg in _MIG_CURRENCY_DEFAULT_REGION.items():
+                    if head.endswith(cur) or head == cur:
+                        return reg
+                if "元" in head:
+                    return "CN-Mainland"
+            for v in obj.values():
+                hit = _scan_units(v)
+                if hit:
+                    return hit
+        elif isinstance(obj, list):
+            for item in obj:
+                hit = _scan_units(item)
+                if hit:
+                    return hit
+        return None
+
+    return _scan_units(econ)
+
+
+def _mig_strip_proto_time_series_tariffs(econ_block: dict[str, Any]) -> bool:
+    tariffs = econ_block.get("energy_tariffs")
+    if not isinstance(tariffs, dict):
+        return False
+    removed = False
+    for iface_id, tariff in list(tariffs.items()):
+        if (
+            isinstance(tariff, dict)
+            and isinstance(tariff.get("pricing"), dict)
+            and tariff["pricing"].get("kind") == "time_series"
+        ):
+            del tariffs[iface_id]
+            removed = True
+    if removed and not tariffs:
+        econ_block.pop("energy_tariffs", None)
+    return removed
+
+
+def _mig_transform_device_prototype_doc(doc: dict[str, Any]) -> tuple[bool, str | None, bool]:
+    """原地将旧单块 economics 包装为 regional_economics 并清理原型内 CSV/path 绑定。
+
+    当旧单块 economics 既无合法 quote_region 也无任何可识别币种时，严禁伪造地区，
+    清除该不可归属的旧经济块并返回 dropped_unattributable_econ=True 交由迁移报告提示人工处理。
+    """
+    mutated = False
+    wrapped_region: str | None = None
+    dropped_unattributable_econ = False
+
+    predef = doc.get("predefined_interfaces")
+    if isinstance(predef, dict):
+        for iid, binding in list(predef.items()):
+            if not isinstance(binding, dict) or binding.get("mode") != "constant":
+                del predef[iid]
+                mutated = True
+        if not predef:
+            doc.pop("predefined_interfaces", None)
+
+    raw_econ = doc.pop("economics", None)
+    if isinstance(raw_econ, dict) and raw_econ:
+        mutated = True
+        if not isinstance(doc.get("regional_economics"), dict) or not doc["regional_economics"]:
+            region = _mig_infer_econ_region(raw_econ)
+            if region is None:
+                dropped_unattributable_econ = True
+            else:
+                wrapped_region = region
+                econ_copy = dict(raw_econ)
+                econ_copy.pop("quote_region", None)
+                if econ_copy.get("price_basis") not in ("tax_inclusive", "tax_exclusive"):
+                    econ_copy["price_basis"] = "tax_inclusive"
+                _mig_strip_proto_time_series_tariffs(econ_copy)
+                doc["regional_economics"] = {region: econ_copy}
+                if doc.get("asset_origin") not in ("existing", "new"):
+                    doc["asset_origin"] = "existing" if "energy_tariffs" in econ_copy else "new"
+
+    reg_econ = doc.get("regional_economics")
+    if isinstance(reg_econ, dict):
+        for r_block in reg_econ.values():
+            if isinstance(r_block, dict):
+                if _mig_strip_proto_time_series_tariffs(r_block):
+                    mutated = True
+                if "quote_region" in r_block:
+                    r_block.pop("quote_region", None)
+                    mutated = True
+                if r_block.get("price_basis") not in ("tax_inclusive", "tax_exclusive"):
+                    r_block["price_basis"] = "tax_inclusive"
+                    mutated = True
+
+    return mutated, wrapped_region, dropped_unattributable_econ
+
+
+def _precheck_migrate_device_prototypes_b9(conn: Connection) -> list[str]:
+    tables = set(sa_inspect(conn).get_table_names())
+    if "local_artifacts" not in tables:
+        return []
+    rows = conn.execute(
+        text(
+            "SELECT id, stable_id, version, object_id, metadata_json "
+            "FROM local_artifacts WHERE kind = 'device_model' ORDER BY id"
+        )
+    ).mappings().all()
+    notices: list[str] = []
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        for row in rows:
+            meta = _decode_json_dict(row.get("metadata_json")) or {}
+            dev_sum = meta.get("device_summary") if isinstance(meta.get("device_summary"), dict) else {}
+            needs_meta = bool(
+                "bundled_data" in meta
+                or "seed_datasets" in meta
+                or "seed_datasets" in dev_sum
+                or "economics_summary" in dev_sum
+            )
+            needs_doc = False
+            oid = row.get("object_id")
+            if isinstance(oid, str) and oid:
+                try:
+                    doc = json.loads(get_object(db, oid).decode("utf-8"))
+                    if isinstance(doc, dict):
+                        has_legacy_econ = isinstance(doc.get("economics"), dict) and bool(doc["economics"])
+                        has_non_const = isinstance(doc.get("predefined_interfaces"), dict) and any(
+                            not isinstance(b, dict) or b.get("mode") != "constant"
+                            for b in doc["predefined_interfaces"].values()
+                        )
+                        needs_doc = has_legacy_econ or has_non_const
+                except Exception:
+                    needs_doc = False
+            if needs_doc or needs_meta:
+                notices.append(
+                    f"device_model {row['stable_id']}@r{row['version']} (#{row['id']}): "
+                    "will migrate legacy economics/bundled_data to regional_economics without seed CSVs"
+                )
+    return notices
+
+
+def _upgrade_migrate_device_prototypes_b9(conn: Connection) -> tuple[int, list[str]]:
+    """将库内本地设备原型从单块 economics 迁移至 regional_economics 并剥离自带示例 CSV（ADR-0024 B9）。"""
+    tables = set(sa_inspect(conn).get_table_names())
+    if "local_artifacts" not in tables:
+        return 0, []
+    is_pg = conn.dialect.name == "postgresql"
+    json_cast = "CAST(:val AS jsonb)" if is_pg else ":val"
+    rows = conn.execute(
+        text(
+            "SELECT id, stable_id, version, object_id, metadata_json "
+            "FROM local_artifacts WHERE kind = 'device_model' ORDER BY id"
+        )
+    ).mappings().all()
+    changed = 0
+    notices: list[str] = []
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        for row in rows:
+            art_id = int(row["id"])
+            old_oid = str(row["object_id"] or "")
+            new_oid = old_oid
+            doc_mutated = False
+            wrapped_region: str | None = None
+            dropped_unattributable_econ = False
+            doc_obj: dict[str, Any] | None = None
+            if old_oid:
+                try:
+                    parsed = json.loads(get_object(db, old_oid).decode("utf-8"))
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    doc_obj = parsed
+                    doc_mutated, wrapped_region, dropped_unattributable_econ = (
+                        _mig_transform_device_prototype_doc(doc_obj)
+                    )
+                    if doc_mutated:
+                        canon_bytes = json.dumps(
+                            doc_obj, ensure_ascii=False, sort_keys=True
+                        ).encode("utf-8")
+                        handle = put_object(
+                            db,
+                            canon_bytes,
+                            "application/json",
+                            source_category="ecosystem_device_model",
+                        )
+                        attach(
+                            db,
+                            handle.id,
+                            "local_artifact",
+                            art_id,
+                            ref_entity_type="local_artifacts",
+                            purpose="设备原型规范文档",
+                        )
+                        if handle.oid != old_oid:
+                            try:
+                                detach(
+                                    db,
+                                    old_oid,
+                                    "local_artifact",
+                                    art_id,
+                                    ref_entity_type="local_artifacts",
+                                )
+                            except ReferenceNotFoundError:
+                                pass
+                        db.flush()
+                        new_oid = handle.oid
+
+            meta = _decode_json_dict(row.get("metadata_json")) or {}
+            meta_mutated = False
+            bundled = meta.pop("bundled_data", None)
+            if bundled is not None:
+                meta_mutated = True
+                if isinstance(bundled, list):
+                    for item in bundled:
+                        if isinstance(item, dict) and item.get("object_id"):
+                            try:
+                                detach(
+                                    db,
+                                    str(item["object_id"]),
+                                    "local_artifact",
+                                    art_id,
+                                    ref_entity_type="local_artifacts",
+                                )
+                            except ReferenceNotFoundError:
+                                pass
+                    db.flush()
+            if "seed_datasets" in meta:
+                meta.pop("seed_datasets", None)
+                meta_mutated = True
+
+            if dropped_unattributable_econ:
+                meta["has_economics"] = False
+                if isinstance(meta.get("device"), dict):
+                    meta["device"]["has_economics"] = False
+                meta_mutated = True
+
+            dev_sum = meta.get("device_summary")
+            if isinstance(dev_sum, dict):
+                if "seed_datasets" in dev_sum:
+                    dev_sum.pop("seed_datasets", None)
+                    meta_mutated = True
+                old_econ_sum = dev_sum.pop("economics_summary", None)
+                if old_econ_sum is not None:
+                    meta_mutated = True
+                if dropped_unattributable_econ:
+                    dev_sum["has_economics"] = False
+                    dev_sum["supported_regions"] = []
+                    dev_sum["regional_economics_summary"] = None
+                    meta_mutated = True
+                elif (
+                    isinstance(old_econ_sum, dict)
+                    and not dev_sum.get("regional_economics_summary")
+                ):
+                    reg_key = wrapped_region or (
+                        str(old_econ_sum["quote_region"])
+                        if _mig_is_valid_region(old_econ_sum.get("quote_region"))
+                        else None
+                    )
+                    if reg_key is not None:
+                        dev_sum["regional_economics_summary"] = {reg_key: old_econ_sum}
+                        dev_sum["supported_regions"] = [reg_key]
+                        meta_mutated = True
+                elif doc_obj is not None and isinstance(doc_obj.get("regional_economics"), dict):
+                    reg_keys = list(doc_obj["regional_economics"].keys())
+                    if reg_keys and dev_sum.get("supported_regions") != reg_keys:
+                        dev_sum["supported_regions"] = reg_keys
+                        meta_mutated = True
+
+            if doc_mutated or meta_mutated:
+                conn.execute(
+                    text(
+                        f"UPDATE local_artifacts SET object_id = :oid, "
+                        f"metadata_json = {json_cast} WHERE id = :id"
+                    ),
+                    {
+                        "oid": new_oid,
+                        "val": json.dumps(meta, ensure_ascii=False),
+                        "id": art_id,
+                    },
+                )
+                changed += 1
+                if dropped_unattributable_econ:
+                    notices.append(
+                        f"device_model {row['stable_id']}@r{row['version']} (#{art_id}): "
+                        "dropped unattributable legacy economics (missing valid quote_region "
+                        "and recognizable currency); please re-enter regional_economics manually"
+                    )
+                else:
+                    notices.append(
+                        f"device_model {row['stable_id']}@r{row['version']} (#{art_id}): migrated"
+                    )
+    return changed, notices
+
+
 #: 当前待发布版本段的有序幂等步骤清单（每次发版冻结后重置为空元组 ()）。
 STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
@@ -1566,6 +1880,15 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         ),
         upgrade=_upgrade_unify_price_series_to_device_data,
         precheck=_precheck_unify_price_series_to_device_data,
+    ),
+    PendingMigrationStep(
+        name="migrate_device_prototypes_b9",
+        summary=(
+            "将库内设备原型旧单块 economics 包装迁移为 regional_economics "
+            "并剥离自带示例 CSV（ADR-0024 B9）"
+        ),
+        upgrade=_upgrade_migrate_device_prototypes_b9,
+        precheck=_precheck_migrate_device_prototypes_b9,
     ),
 )
 
