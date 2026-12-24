@@ -28,13 +28,18 @@ RUN npm run build
 
 FROM ${DOCKER_REGISTRY}nginx:1.27-alpine
 
+COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY LICENSE NOTICE TRADEMARKS.md /usr/share/licenses/pies/
+COPY LICENSE NOTICE TRADEMARKS.md /usr/share/nginx/html/legal/
+COPY --from=build /app/dist /usr/share/nginx/html
+
+ARG PIES_VERSION="2.0.0"
+ARG PIES_BUILD_CREATED=""
+
 LABEL org.opencontainers.image.title="pIES Web Frontend" \
       org.opencontainers.image.description="pIES Integrated Energy System Planning & Financial Workbench Web UI" \
       org.opencontainers.image.url="https://pies.maopao.fun" \
       org.opencontainers.image.source="https://github.com/ThermalEng/pIES" \
-      org.opencontainers.image.licenses="MPL-2.0"
-
-COPY --from=build /app/dist /usr/share/nginx/html
-COPY LICENSE NOTICE TRADEMARKS.md /usr/share/licenses/pies/
-COPY LICENSE NOTICE TRADEMARKS.md /usr/share/nginx/html/legal/
-COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+      org.opencontainers.image.licenses="MPL-2.0" \
+      org.opencontainers.image.version="${PIES_VERSION}" \
+      org.opencontainers.image.created="${PIES_BUILD_CREATED}"

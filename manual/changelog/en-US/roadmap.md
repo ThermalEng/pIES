@@ -38,7 +38,21 @@ Third-Party Attack Surface & Public Boundaries (0.2–0.4)
 
 *(See the [Changelog](README.md) for releases from `0.2.0` through `2.0.0`.)*
 
-## `2.0.0` Release Finalization & `2.x` Evolution
+## `2.1.0` Plan: Dual-Region, Four-Registry Prebuilt Docker Distribution & In-App Auto-Upgrade
 
-- Remaining release step: push the official `v2.0.0` tag to GitHub and Gitee, publish the GitHub Release, and verify default-ref cold install once `refs/tags/v2.0.0` is live;
+Delivered in three slices per [Deployment and Operations (`1.3.0`)](../../developer-guide/en-US/deployment.md) and moved to the Changelog upon acceptance:
+
+1. **Slice 1: Image Layering Optimization & Quad-Registry Multi-Arch Release Pipeline**
+   - Split `backend/Dockerfile` into `runtime` and `test` targets, remove `pip --upgrade pip` from dependency layers, optimize layer ordering across all four Dockerfiles atop a shared `python:3.12-slim` base, and embed standard OCI version metadata labels on `pies-backend`;
+   - Add pure-image `deploy/docker-compose.release.yml` and GitHub Actions workflows (`release-images.yml`, `sync-base-images.yml`) for `v*`-tag-triggered native `amd64`/`arm64` builds, GHCR cold-start smoke verification, and lossless `skopeo` sync to Tencent TCR (China primary), Alibaba ACR (China backup), and Docker Hub (global backup).
+2. **Slice 2: Dual-Registry One-Click Image Installer & Git-Free Ops Upgrade**
+   - Upgrade `scripts/install.sh` / `scripts/install.ps1` to default to prebuilt image installation (China `TCR → ACR → GHCR` and global `GHCR → Docker Hub` fallback, auto-pinning `PIES_VERSION` from local `:latest` OCI labels) while preserving source-build mode;
+   - Upgrade `scripts/pies-ops.sh` / `scripts/pies-ops.ps1` for Git-free image-mode pre-pull, pause-write backup, switch, and auto-rollback, and update bilingual root READMEs.
+3. **Slice 3: Direct OCI Update Checks, Top-Bar Alerts & Settings One-Click Auto-Upgrade**
+   - Add admin-only `/api/admin/system/update-status` and upgrade orchestration endpoints querying OCI Labels on `pies-backend:latest` directly from the active registry (cached and offline-tolerant);
+   - Extend `job_runner` with controlled `/v1/system/upgrade` launching an ephemeral standalone `pies-updater` container (reusing the `pies-job-runner` image) for pre-pull, pause-write backup, version switch, `/api/readyz` verification, and automatic rollback;
+   - Add admin top-bar update alerts linking to **Settings → System Version & Updates** with registry switching, live reconnect feedback, and Docker Playwright real-browser acceptance.
+
+## Subsequent `2.x` Evolution
+
 - Subsequent `2.x` releases evolve backward-compatibly under [Compatibility and Migration Policy](../../developer-guide/en-US/compatibility-and-migration.md) across device models, domain evaluators, and engineering workflows.

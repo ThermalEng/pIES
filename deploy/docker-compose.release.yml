@@ -1,0 +1,117 @@
+# pIES - 预构建镜像分发编排（1.3.0 五容器架构，零源码/零本地编译）
+# 组件: PostgreSQL(事务事实) / Redis(可重建缓存) / job_runner(容器代理) / backend(控制面与调度) / web(nginx)
+# 使用方式: 请在包含 docker-compose.yml 与 .env 的部署目录内直接执行 `docker compose up -d`
+#   (若从其他目录调用，须显式设置 PIES_HOST_DEPLOY_DIR 与 PIES_JOB_RUNNER_HOST_STAGE_ROOT，并配合 --project-directory)
+# 镜像前缀约定:
+#   - PIES_IMAGE_PREFIX 不带尾部 '/' (如 ccr.ccs.tencentyun.com/pies 或 ghcr.io/thermaleng)
+#   - PIES_INFRA_PREFIX 非空时须带尾部 '/' (如 ccr.ccs.tencentyun.com/pies/)，留空则拉取 Docker Hub 官方镜像
+# 数据卷位于 ./data, 容器重建不丢数据；首次启动时由 Compose 自动创建。
+name: pies
+
+services:
+  postgres:
+    image: ${PIES_INFRA_PREFIX:-}postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${PIES_DB_NAME:-pies}
+      POSTGRES_USER: ${PIES_DB_USER:-pies}
+      POSTGRES_PASSWORD: ${PIES_DB_PASSWORD:?请在 .env 中配置 PIES_DB_PASSWORD}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PIES_DB_USER:-pies} -d ${PIES_DB_NAME:-pies}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: ${PIES_INFRA_PREFIX:-}redis:7-alpine
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  plugin_base:
+    image: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}/pies-plugin-base:${PIES_VERSION:-latest}
+    command: ["python3", "-c", "pass"]
+    restart: "no"
+
+  job_runner:
+    image: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}/pies-job-runner:${PIES_VERSION:-latest}
+    command: uvicorn pies_job_runner.app:app --host 0.0.0.0 --port 8090
+    environment:
+      PIES_JOB_RUNNER_STAGE_ROOT: /data/stages
+      PIES_JOB_RUNNER_HOST_STAGE_ROOT: ${PIES_JOB_RUNNER_HOST_STAGE_ROOT:-${PWD}/data/stages}
+      PIES_JOB_RUNNER_PLUGIN_SOURCE_ROOT: /data/plugin_builds
+      PIES_JOB_RUNNER_PLUGIN_BASE_IMAGE: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}/pies-plugin-base:${PIES_VERSION:-latest}
+      PIES_JOB_RUNNER_REQUIRED_IMAGES: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}/pies-plugin-base:${PIES_VERSION:-latest}
+      PIES_JOB_RUNNER_HOST_DEPLOY_DIR: ${PIES_HOST_DEPLOY_DIR:-${PWD}}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    depends_on:
+      plugin_base:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  backend:
+    image: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}/pies-backend:${PIES_VERSION:-latest}
+    command: uvicorn iesplan.main:app --host 0.0.0.0 --port 8000 --workers 1
+    environment:
+      PIES_DB_URL: postgresql+psycopg://${PIES_DB_USER:-pies}:${PIES_DB_PASSWORD:?请在 .env 中配置 PIES_DB_PASSWORD}@postgres:5432/${PIES_DB_NAME:-pies}
+      PIES_REDIS_URL: redis://redis:6379/0
+      PIES_DATA_DIR: /data
+      PIES_SECRET_KEY: ${PIES_SECRET_KEY:?请在 .env 中配置 PIES_SECRET_KEY}
+      PIES_APP_URL: ${PIES_APP_URL:-http://localhost:${PIES_PORT:-8080}}
+      PIES_DEFAULT_ADMIN_PASSWORD: ${PIES_DEFAULT_ADMIN_PASSWORD:?请在 .env 中配置 PIES_DEFAULT_ADMIN_PASSWORD}
+      PIES_JOB_RUNNER_URL: http://job_runner:8090
+      PIES_STAGE_ROOT: /data/stages
+      PIES_OFFICIAL_SUITE_DIR: /app/official-suite
+      PIES_EMBEDDED_SCHEDULER: "true"
+      PIES_PIP_INDEX_URL: ${PIES_PIP_INDEX_URL:-}
+      PIES_IMAGE_PREFIX: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}
+      PIES_INFRA_PREFIX: ${PIES_INFRA_PREFIX:-}
+      PIES_IMAGE_MIRROR: ${PIES_MIRROR:-global}
+      PIES_COMPOSE_SCHEMA_VERSION: "1"
+      PIES_AUTO_UPGRADE_ENABLED: "${PIES_AUTO_UPGRADE_ENABLED:-true}"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      job_runner:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    image: ${PIES_IMAGE_PREFIX:-ghcr.io/thermaleng}/pies-web:${PIES_VERSION:-latest}
+    ports:
+      - "${PIES_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
