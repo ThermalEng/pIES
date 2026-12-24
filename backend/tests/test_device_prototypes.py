@@ -648,7 +648,15 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
 def test_demo_heat_pump_edit_reaches_frozen_stage_request(client: TestClient, db: Session) -> None:
     owner = make_user(db, "demo_cop_owner")
     hdrs = login_headers(client, owner)
-    seed_official_stage_plugins(db, [owner])
+    seed_official_stage_plugins(
+        db,
+        [owner],
+        refs=(
+            "ies.generator.highs_milp@1.4.0",
+            "ies.solver.highs@1.16.1",
+            "ies.evaluator.finance@1.3.0",
+        ),
+    )
     db.commit()
 
     root = Path(os.environ.get("PIES_REPO_ROOT", Path(__file__).resolve().parents[2]))
@@ -2209,7 +2217,15 @@ def test_save_to_library_revision_independent_of_project_draft(
 def test_pv_gas_demo_imports_current_baseline_and_config(client, db):
     owner = make_user(db, "demo_pv_gas")
     headers = login_headers(client, owner)
-    seed_official_stage_plugins(db, [owner])
+    seed_official_stage_plugins(
+        db,
+        [owner],
+        refs=(
+            "ies.generator.highs_milp@1.4.0",
+            "ies.solver.highs@1.16.1",
+            "ies.evaluator.finance@1.3.0",
+        ),
+    )
     db.commit()
     demo = Path(__file__).resolve().parents[2] / "frontend/public/examples/campus-pv-gas.zip"
     proposal = client.post("/api/projects/import", headers=headers,

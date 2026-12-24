@@ -145,8 +145,19 @@ def get_unpacked_official_plugins() -> dict[str, Path]:
 
 
 def _load_official_manifest(ref: str) -> dict[str, Any]:
-    plugin_dir = get_unpacked_official_plugins()[ref]
-    data = yaml_load((plugin_dir / "plugin.yaml").read_text(encoding="utf-8"))
+    unpacked = get_unpacked_official_plugins()
+    if ref in unpacked:
+        plugin_dir = unpacked[ref]
+        manifest_path = plugin_dir / "plugin.yaml"
+    else:
+        repo_root = _find_repo_root()
+        if repo_root is None or "@" not in ref:
+            raise KeyError(ref)
+        plugin_id, version = ref.split("@", 1)
+        manifest_path = (
+            repo_root / "market" / "artifacts" / "ies" / plugin_id / version / "plugin" / "plugin.yaml"
+        )
+    data = yaml_load(manifest_path.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
     return data
 
@@ -233,6 +244,7 @@ def seed_official_stage_plugins(
     users: list[Any] | tuple[Any, ...] | None = None,
     *,
     image_prefix: str = "pies-plugin",
+    refs: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Register the official stage plugins into `local_artifacts` as approved+ready and enable them.
 
@@ -247,7 +259,7 @@ def seed_official_stage_plugins(
     uploader_id = target_users[0].id if target_users else 1
 
     artifacts: dict[str, Any] = {}
-    for ref in _OFFICIAL_STAGE_REFS:
+    for ref in (refs if refs is not None else _OFFICIAL_STAGE_REFS):
         manifest = _load_official_manifest(ref)
         kind = str(manifest["kind"])
         stable_id = str(manifest["plugin_id"])

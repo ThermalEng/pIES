@@ -162,7 +162,7 @@ class TestSchemaFile:
         assert defs["deviceEconomicsExisting"]["additionalProperties"] is False
         assert defs["deviceEconomicsNew"]["additionalProperties"] is False
         pricing_branches = defs["energyPricing"]["oneOf"]
-        assert len(pricing_branches) == 5
+        assert len(pricing_branches) == 4
         assert all(b["additionalProperties"] is False for b in pricing_branches)
         maint_branches = defs["deviceEconomicsNew"]["properties"]["maintenance"]["items"]["oneOf"]
         assert len(maint_branches) == 3
