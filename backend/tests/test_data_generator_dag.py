@@ -84,7 +84,7 @@ def test_static_columns_from_array_references_without_running_plugin():
     validate_reference_compatibility(ref, desc)
     contract = {
         "schema": "ies.device-data",
-        "source_mode": "data_repeat",
+        "source_mode": "data_full",
         "kind": "from_references",
         "source_param": "series_list",
     }
@@ -123,5 +123,5 @@ def test_reference_compatible_compound_dimensions(unit, expected):
         "data_reference": {"kind": "dataset_column", "unit_compatible_with": expected},
     }}}
     _, (ref,) = normalize_and_extract_references(schema, {"source": {"dataset_id": 7, "column": "value"}})
-    desc = DatasetColumnDescriptor(7, "ies.device-data", "data_repeat", "1h", {"value": unit})
+    desc = DatasetColumnDescriptor(7, "ies.device-data", "data_full", "1h", {"value": unit})
     validate_reference_compatibility(ref, desc)

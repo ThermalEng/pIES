@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from iesplan.core.econ_units import (
     DAY_POINTS,
-    price_repeat_cycle_lengths,
 )
 from iesplan.finance.comparison import (
     BaselineFact,
@@ -202,7 +201,6 @@ __all__ = [
     "effective_from_yaml",
     "effective_to_yaml",
     "expand_amount_period",
-    "price_repeat_cycle_lengths",
     "merge_effective",
     "BUILTIN_REGION_TEMPLATES",
     "REGIONS",

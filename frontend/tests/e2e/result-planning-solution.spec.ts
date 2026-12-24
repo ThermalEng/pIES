@@ -50,7 +50,7 @@ test.describe('S3-A: 规划解参数预览与历史来源', () => {
     })
     await patchDeviceNode(apiCtx.request, pid, token, 'load1', {
       propertyValues: { peak_power_kw: 2500 },
-      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: sampleVid } },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_full', column: 'electricity_demand', dataset_version_id: sampleVid } },
       commandId: 's3a-load1-sample',
     })
     const put2Rev = await cloneAndConfigureDevices(

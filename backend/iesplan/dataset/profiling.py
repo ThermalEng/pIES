@@ -11,9 +11,7 @@ from iesplan.core.units import UnitError, dims_of, to_si
 
 
 def _month_segments(n: int, per_day: int, source_mode: str, start_year: int | None):
-    if source_mode == "data_repeat" and n == 365 * per_day:
-        start_year = 2001
-    elif source_mode not in ("data_full", "price") or n < 365 * per_day:
+    if source_mode not in ("data_full", "price") or n < 365 * per_day:
         return []
     if start_year is None:
         return []
@@ -91,7 +89,7 @@ def profile_series(
     monthly = []
     for month, left, right in _month_segments(n, per_day, source_mode, start_year):
         value = float(totals[left:right].sum()) if totals is not None else float(series[left:right].mean())
-        monthly.append({"month": month[-2:] if source_mode == "data_repeat" else month, "value": value})
+        monthly.append({"month": month, "value": value})
     per_week = 7 * per_day
     starts = {
         "first_week": 0,

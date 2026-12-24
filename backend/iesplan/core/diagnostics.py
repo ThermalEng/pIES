@@ -143,10 +143,6 @@ NEW_DIAG_CODES: dict[str, str] = {
         "装配前原始输入 step 必须从 0 开始连续递增到 N-1, 不允许稀疏/缺口: "
         "实际起始 {actual_start}, 实际截止 {actual_end}"
     ),
-    "DATA-STEP-006": (
-        "data_repeat 必须为完整日/周/年序列: {resolution} 下允许点数"
-        " {expected}, 实际 {actual}"
-    ),
     "DATA-TIME-001": "timeline 时间戳未严格递增或重复",
     "DATA-TIME-002": "timeline 时间戳与声明分辨率不对齐",
     "DATA-TIME-003": "同文件混用带 Z/带偏移/无偏移时间戳",
@@ -331,7 +327,6 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
             "DATA-STEP-003": "step_not_contiguous",
             "DATA-STEP-004": "step_count_mismatch",
             "DATA-STEP-005": "step_not_contiguous_raw",
-            "DATA-STEP-006": "repeat_length_invalid",
             "DATA-TIME-001": "time_not_monotonic",
             "DATA-TIME-002": "time_not_aligned",
             "DATA-TIME-003": "time_mixed_zone",
@@ -446,7 +441,6 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
             "DATA-STEP-003",
             "DATA-STEP-004",
             "DATA-STEP-005",
-            "DATA-STEP-006",
             "DATA-TIME-001",
             "DATA-TIME-002",
             "DATA-TIME-003",

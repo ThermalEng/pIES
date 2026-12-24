@@ -32,6 +32,4 @@ def test_monthly_buckets_respect_calendar_anchor_and_leap_day():
     full = profile(year, "kWh", mode="data_full")
     assert full["monthly"][1] == {"month": "2024-02", "value": 29 * 48}
     assert profile(year, "kWh")["monthly"] == []
-    assert profile(year[:365 * 48], "kWh", mode="data_repeat")["monthly"][1] == {
-        "month": "02", "value": 28 * 48,
-    }
+    assert profile(year[:365 * 48], "kWh", mode="data_raw")["monthly"] == []

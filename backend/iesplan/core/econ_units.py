@@ -27,12 +27,6 @@ DAY_POINTS: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
 AGGREGATIONS: tuple[str, ...] = ("integrate_positive", "sum_positive")
 
 
-def price_repeat_cycle_lengths(resolution: str) -> tuple[int, int, int]:
-    """S1 price-series-csv.md: legal cycle lengths for data_repeat (day / week / 365-day year)."""
-    day = DAY_POINTS[resolution]
-    return (day, day * 7, day * 365)
-
-
 def unit_category(unit: str | None) -> str | None:
     """Return registered category of ``unit``, or None if composite/unknown."""
     if not unit or not unit.strip():
@@ -188,7 +182,6 @@ __all__ = [
     "driver_dimensions",
     "extract_currency",
     "parse_money_atom",
-    "price_repeat_cycle_lengths",
     "resolve_tariff_aggregation",
     "unit_category",
     "units_compatible",

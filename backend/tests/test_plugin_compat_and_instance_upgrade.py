@@ -857,7 +857,7 @@ def test_layer2_upgrade_appends_calc_revision_and_updates_active_generator_recip
         users=[owner],
         output_contract={
             "schema": "ies.device-data",
-            "source_mode": "data_repeat",
+            "source_mode": "data_full",
             "kind": "fixed_columns",
             "columns": [{"name": "p_load", "unit": "kW"}],
         },
@@ -890,7 +890,7 @@ def test_layer2_upgrade_appends_calc_revision_and_updates_active_generator_recip
             "declared_output": {
                 "schema": "ies.device-data",
                 "resolution": "1h",
-                "source_mode": "data_repeat",
+                "source_mode": "data_full",
                 "columns": [{"name": "p_load", "unit": "kW"}],
             },
         },
@@ -1085,7 +1085,7 @@ def test_layer2_data_generator_upgrade_recomputes_declared_output_and_reference_
         users=[owner],
         output_contract={
             "schema": "ies.device-data",
-            "source_mode": "data_repeat",
+            "source_mode": "data_full",
             "kind": "fixed_columns",
             "columns": [
                 {"name": "p_load", "unit": "kW"},
@@ -1111,7 +1111,7 @@ def test_layer2_data_generator_upgrade_recomputes_declared_output_and_reference_
             "declared_output": {
                 "schema": "ies.device-data",
                 "resolution": "1h",
-                "source_mode": "data_repeat",
+                "source_mode": "data_full",
                 "columns": [{"name": "p_load", "unit": "kW"}],
             },
         },
@@ -1450,3 +1450,326 @@ def test_entry3_confirm_import_auto_upgrades_official_and_returns_nonofficial_pe
     assert latest is not None
     assert latest.content["generator"] == "ies.generator.highs_milp@1.4.0"
     assert latest.content["evaluators"][0]["evaluator"] == "acme.evaluator.custom@1.0.0"
+
+
+# ---------------------------------------------------------------------------
+# PR10: Official 2.0.0 data_generator migrate.py scripts & DAG topological upgrade
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("slug", "v1_params", "expected_v2_params"),
+    [
+        (
+            "naive",
+            {
+                "source": {"dataset_id": 1, "column": "electricity_demand"},
+                "method": "repeat_cycle",
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+                "scale": 1.2,
+                "annual_growth_rate": 0.03,
+            },
+            {
+                "source": {"dataset_id": 1, "column": "electricity_demand"},
+                "method": "repeat_cycle",
+                "scale": 1.2,
+                "annual_growth_rate": 0.03,
+            },
+        ),
+        (
+            "resample",
+            {
+                "source": {"dataset_id": 2, "column": "electricity_demand"},
+                "upsample_method": "linear",
+                "downsample_method": "mean",
+                "output_mode": "data_repeat",
+                "repeat_span": "week",
+            },
+            {
+                "source": {"dataset_id": 2, "column": "electricity_demand"},
+                "upsample_method": "linear",
+                "downsample_method": "mean",
+            },
+        ),
+        (
+            "sample_load",
+            {
+                "output_mode": "data_repeat",
+                "repeat_span": "year",
+                "peak_kw": 850.0,
+                "base_ratio": 0.4,
+                "seasonal_amp": 0.12,
+                "weekday_factor": 1.05,
+                "annual_growth_rate": 0.02,
+            },
+            {
+                "peak_kw": 850.0,
+                "base_ratio": 0.4,
+                "seasonal_amp": 0.12,
+                "weekday_factor": 1.05,
+                "annual_growth_rate": 0.02,
+            },
+        ),
+        (
+            "seasonal_joint",
+            {
+                "series_list": [
+                    {
+                        "source": {"dataset_id": 3, "column": "electricity_demand"},
+                        "output_column": "demand_out",
+                        "scale": 1.1,
+                        "annual_growth_rate": 0.01,
+                    }
+                ],
+                "season_length": 24,
+                "seasonal_weight": 0.65,
+                "smoothing_window": 48,
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+            },
+            {
+                "series_list": [
+                    {
+                        "source": {"dataset_id": 3, "column": "electricity_demand"},
+                        "output_column": "demand_out",
+                        "scale": 1.1,
+                        "annual_growth_rate": 0.01,
+                    }
+                ],
+                "season_length": 24,
+                "seasonal_weight": 0.65,
+                "smoothing_window": 48,
+            },
+        ),
+        (
+            "tou_tariff",
+            {
+                "unit": "CNY/kWh",
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+                "valley_price": 0.3,
+                "flat_price": 0.65,
+                "peak_price": 1.1,
+                "annual_escalation": 0.02,
+            },
+            {
+                "unit": "CNY/kWh",
+                "valley_price": 0.3,
+                "flat_price": 0.65,
+                "peak_price": 1.1,
+                "annual_escalation": 0.02,
+            },
+        ),
+    ],
+)
+def test_official_v2_data_generator_migrate_scripts(
+    tmp_path: Path,
+    slug: str,
+    v1_params: dict[str, Any],
+    expected_v2_params: dict[str, Any],
+) -> None:
+    """All 5 official 2.0.0 data_generator migrate.py scripts strip output_mode/repeat_span."""
+    import subprocess
+    import sys
+
+    import yaml
+
+    from iesplan.computation.contracts.common import check_parameters_against_schema
+
+    repo_root = Path(os.environ.get("PIES_REPO_ROOT", Path(__file__).resolve().parents[2]))
+    plugin_dir = (
+        repo_root / "market" / "artifacts" / "ies" / f"ies.data_generator.{slug}" / "2.0.0" / "plugin"
+    )
+    if not plugin_dir.is_dir():
+        pytest.skip(f"market plugin dir not available: {plugin_dir}")
+
+    manifest = yaml.safe_load((plugin_dir / "plugin.yaml").read_text(encoding="utf-8"))
+    assert manifest["migration"] == {
+        "entrypoint": ["python3", "migrate.py"],
+        "from_versions": ">=1.0.0,<2.0.0",
+    }
+
+    work_in = tmp_path / "in"
+    work_out = tmp_path / "out"
+    work_in.mkdir()
+    (work_in / "migration_request.json").write_text(
+        json.dumps(
+            {
+                "kind": "data_generator",
+                "stable_id": f"ies.data_generator.{slug}",
+                "scope": "data_generator",
+                "slot": None,
+                "from_version": "1.0.0",
+                "to_version": "2.0.0",
+                "parameters": v1_params,
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, str(plugin_dir / "migrate.py")],
+        env={**os.environ, "PIES_WORK_IN": str(work_in), "PIES_WORK_OUT": str(work_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads((work_out / "migration_result.json").read_text(encoding="utf-8"))
+    assert result == {"parameters": expected_v2_params}
+    check_parameters_against_schema(
+        manifest["parameters_schema"],
+        result["parameters"],
+        location_label=f"data_generator/ies.data_generator.{slug}@2.0.0",
+    )
+
+
+def test_layer2_data_generator_dag_upgrades_in_topological_order_when_downstream_id_smaller(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A (sample_load@1.0.0) -> B (naive@1.0.0) with B.id < A.id upgrades A before B cleanly."""
+    import subprocess
+    import sys
+
+    import yaml
+
+    monkeypatch.setattr(upgrade_mod, "_MIGRATION_TIMEOUT_SECONDS", 5.0)
+    monkeypatch.setattr(upgrade_mod, "_MIGRATION_POLL_INTERVAL", 0.01)
+
+    repo_root = Path(os.environ.get("PIES_REPO_ROOT", Path(__file__).resolve().parents[2]))
+    market_ies = repo_root / "market" / "artifacts" / "ies"
+    sl_dir = market_ies / "ies.data_generator.sample_load" / "2.0.0" / "plugin"
+    nv_dir = market_ies / "ies.data_generator.naive" / "2.0.0" / "plugin"
+    if not (sl_dir.is_dir() and nv_dir.is_dir()):
+        pytest.skip("market 2.0.0 data_generator plugins not available")
+
+    sl_manifest = yaml.safe_load((sl_dir / "plugin.yaml").read_text(encoding="utf-8"))
+    nv_manifest = yaml.safe_load((nv_dir / "plugin.yaml").read_text(encoding="utf-8"))
+
+    owner = make_user(db, "dag_topo_owner")
+    proj = _make_project(db, owner, name="DAG拓扑序升级")
+
+    _seed_plugin(
+        db,
+        kind="data_generator",
+        stable_id="ies.data_generator.sample_load",
+        version="2.0.0",
+        users=[owner],
+        parameters_schema=sl_manifest["parameters_schema"],
+        output_contract=sl_manifest["output_contract"],
+        migration=sl_manifest["migration"],
+    )
+    _seed_plugin(
+        db,
+        kind="data_generator",
+        stable_id="ies.data_generator.naive",
+        version="2.0.0",
+        users=[owner],
+        parameters_schema=nv_manifest["parameters_schema"],
+        output_contract=nv_manifest["output_contract"],
+        migration=nv_manifest["migration"],
+    )
+
+    # Create B first so B.id < A.id, then wire B -> A (upstream A has legacy data_repeat declared_output)
+    ds_b = dataset_domain.create_dataset(
+        db,
+        name="downstream_b",
+        project_id=proj.id,
+        created_by=owner.id,
+        generator_recipe=None,
+    )
+    ds_a = dataset_domain.create_dataset(
+        db,
+        name="upstream_a",
+        project_id=proj.id,
+        created_by=owner.id,
+        generator_recipe={
+            "plugin_ref": "ies.data_generator.sample_load@1.0.0",
+            "parameters": {
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+                "peak_kw": 500.0,
+            },
+            "seed": 1,
+            "reference_paths": [],
+            "declared_output": {
+                "schema": "ies.device-data",
+                "resolution": "1h",
+                "source_mode": "data_repeat",
+                "columns": [{"name": "electricity_demand", "unit": "kW"}],
+            },
+        },
+    )
+    assert ds_b.id < ds_a.id
+    dataset_domain.update_dataset_recipe(
+        db,
+        ds_b.id,
+        {
+            "plugin_ref": "ies.data_generator.naive@1.0.0",
+            "parameters": {
+                "source": {"dataset_id": ds_a.id, "column": "electricity_demand"},
+                "method": "repeat_cycle",
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+                "scale": 1.15,
+            },
+            "seed": 2,
+            "reference_paths": ["source"],
+            "declared_output": {
+                "schema": "ies.device-data",
+                "resolution": "1h",
+                "source_mode": "data_repeat",
+                "columns": [{"name": "electricity_demand", "unit": "kW"}],
+            },
+        },
+    )
+    db.commit()
+
+    scripts_by_id = {
+        "ies.data_generator.sample_load": sl_dir / "migrate.py",
+        "ies.data_generator.naive": nv_dir / "migrate.py",
+    }
+    execution_order: list[str] = []
+
+    def _run_real_migrate(in_dir: Path, out_dir: Path, spec: StartStageSpec) -> int:
+        req = json.loads((in_dir / "migration_request.json").read_text(encoding="utf-8"))
+        stable_id = str(req["stable_id"])
+        execution_order.append(stable_id)
+        proc = subprocess.run(
+            [sys.executable, str(scripts_by_id[stable_id])],
+            env={**os.environ, "PIES_WORK_IN": str(in_dir), "PIES_WORK_OUT": str(out_dir)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode
+
+    stage_root = tmp_path / "dag_topo_stages"
+    runner = _FakeMigrationRunner(stage_root, _run_real_migrate)
+    res = ecosystem_app.upgrade_project_plugin_instances(
+        db,
+        project_id=proj.id,
+        actor_user_id=owner.id,
+        user_id_for_enablement=owner.id,
+        job_runner_client=runner,
+        stage_root=stage_root,
+        commit=True,
+    )
+    assert res["failed"] == []
+    assert res["report"]["compatible"] is True
+    assert execution_order == ["ies.data_generator.sample_load", "ies.data_generator.naive"]
+    assert [u["dataset_id"] for u in res["upgraded"]] == [ds_a.id, ds_b.id]
+
+    a_after = dataset_domain.get_dataset(db, ds_a.id)
+    b_after = dataset_domain.get_dataset(db, ds_b.id)
+    assert a_after is not None and b_after is not None
+    assert a_after.generator_recipe["plugin_ref"] == "ies.data_generator.sample_load@2.0.0"
+    assert a_after.generator_recipe["parameters"] == {"peak_kw": 500.0}
+    assert a_after.generator_recipe["declared_output"]["source_mode"] == "data_full"
+    assert b_after.generator_recipe["plugin_ref"] == "ies.data_generator.naive@2.0.0"
+    assert b_after.generator_recipe["parameters"] == {
+        "source": {"dataset_id": ds_a.id, "column": "electricity_demand"},
+        "method": "repeat_cycle",
+        "scale": 1.15,
+    }
+    assert b_after.generator_recipe["declared_output"]["source_mode"] == "data_full"

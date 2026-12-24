@@ -77,7 +77,7 @@ def test_device_equation_grammar_cycle_and_package_limits(tmp_path: Path) -> Non
     csv_body = (
         "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
-        "# source_mode: data_repeat\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
         "# unit.val: kW\n"
         "step,val\n"
@@ -139,9 +139,9 @@ def test_official_immutability_in_check_pr_and_export(tmp_path: Path) -> None:
 def test_pr_trust_boundary_lanes_fork_and_actor_checks(tmp_path: Path) -> None:
     """P1: Distinguish trusted gateway submission PRs from maintainer direct PRs."""
     repo = _copy_market(tmp_path / "trust_boundary_git")
-    seed_dev_dir = MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r3"
+    seed_dev_dir = MARKET_ROOT / "artifacts/ies/ies.device.solar_pv_sample/r4"
     seed_meta_text = (seed_dev_dir / "meta.yaml").read_text(encoding="utf-8").replace(
-        "revision: 3", "revision: 1"
+        "revision: 4", "revision: 1"
     )
     seed_yaml_text = (seed_dev_dir / "ies.device.solar_pv_sample.device.yaml").read_text(
         encoding="utf-8"
@@ -175,7 +175,6 @@ def test_pr_trust_boundary_lanes_fork_and_actor_checks(tmp_path: Path) -> None:
         seed_yaml_text.replace("ies.device.solar_pv_sample", "acme.device.pump"),
         encoding="utf-8",
     )
-    shutil.copytree(seed_dev_dir / "data", acme_r1 / "data")
     (acme_r1 / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "submit acme pump r1")

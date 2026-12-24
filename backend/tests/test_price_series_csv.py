@@ -399,7 +399,7 @@ def _stored_price(db, tmp_path, values: list[str], count: int) -> str:
     return put_object(db, raw, "text/csv", "user_upload").oid
 
 
-def test_worker_materializes_only_time_series_and_supports_data_repeat(db, tmp_path) -> None:
+def test_worker_materializes_only_time_series_and_rejects_data_repeat(db, tmp_path) -> None:
     from iesplan.application.worker.compute_cases import _materialize_price_series  # noqa: E402
 
     oid = _stored_price(db, tmp_path, ["0.4", "0.45"], 8760)
@@ -413,12 +413,10 @@ def test_worker_materializes_only_time_series_and_supports_data_repeat(db, tmp_p
     assert prices[0].source["kind"] == "price_series"
     assert prices[0].source["object_id"] == oid
 
-    # data_repeat 24-hour pattern expands to full operation horizon (8760)
     short_oid = _stored_price(db, tmp_path, ["0.3", "0.6"], 24)
     art_rep = _artifact_with_tariffs(_ts_pricing(short_oid, 24, mode="data_repeat"))
-    rep_prices = _materialize_price_series(db, art_rep, operation_years=1)
-    assert rep_prices[0].point_count == 8760
-    assert rep_prices[0].values[:4] == (0.3, 0.6, 0.3, 0.6)
+    with pytest.raises(ValueError, match="Unsupported price series mode"):
+        _materialize_price_series(db, art_rep, operation_years=1)
 
 
 def test_worker_skips_without_time_series(db, tmp_path) -> None:
@@ -523,37 +521,13 @@ def test_materialized_carries_prices() -> None:
     assert completed.prices[0].values == (0.4, 0.45)
 
 
-@pytest.mark.parametrize("bad_count", [3, 23, 25, 167, 8784])
-def test_data_repeat_rejects_incomplete_cycle_lengths_at_submit(db, tmp_path, bad_count: int) -> None:
-    """S1 price-series-csv.md: data_repeat allows only 1-day, 1-week, or 365-day lengths."""
-    oid = _stored_price(db, tmp_path, ["0.3", "0.6"], bad_count)
-    art = _artifact_with_tariffs(_ts_pricing(oid, bad_count, mode="data_repeat"))
+def test_data_repeat_rejected_at_submit(db, tmp_path) -> None:
+    """data_repeat is retired and rejected with TASK-REQ-017 at submit."""
+    oid = _stored_price(db, tmp_path, ["0.3", "0.6"], 24)
+    art = _artifact_with_tariffs(_ts_pricing(oid, 24, mode="data_repeat"))
     with pytest.raises(InvalidRequestError) as exc_info:
         _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 1})
     assert exc_info.value.code == "TASK-REQ-017"
-    assert exc_info.value.params["actual_point_count"] == bad_count
-    assert exc_info.value.params["expected_point_count"] == [24, 168, 8760]
-
-
-def test_data_repeat_accepts_legal_cycles_and_aligns_365d_across_leap_year(db, tmp_path) -> None:
-    """1h data_repeat accepts 24/168/8760 and deterministically wraps 365d over leap year 2024."""
-    from iesplan.application.worker.compute_cases import _materialize_price_series  # noqa: E402
-
-    for legal_count in (24, 168, 8760):
-        oid = _stored_price(db, tmp_path, ["0.3", "0.6"], legal_count)
-        art = _artifact_with_tariffs(_ts_pricing(oid, legal_count, mode="data_repeat"))
-        _check_submit_coverage(db=db, artifact=art, evaluation={"operation_years": 1})
-
-    # 365-day baseline repeated over 2 years starting in leap year 2024 (8784 + 8760 = 17544 steps)
-    year_rows = [f"{i / 10000:.4f}" for i in range(8760)]
-    oid_365 = _stored_price(db, tmp_path, year_rows, 8760)
-    art_leap = _artifact_with_tariffs(
-        _ts_pricing(oid_365, 8760, mode="data_repeat"), start_year=2024, operation_years=2
-    )
-    _check_submit_coverage(db=db, artifact=art_leap, evaluation={"operation_years": 2})
-    prices = _materialize_price_series(db, art_leap, operation_years=2)
-    assert prices[0].point_count == 8784 + 8760
-    assert prices[0].values[:24] == prices[0].values[8760:8784]
 
 
 def test_maintenance_capability_required_only_when_declared() -> None:

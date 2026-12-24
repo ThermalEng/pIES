@@ -72,7 +72,6 @@ from iesplan.devices import (
 from iesplan.finance import (
     emit_price_series_csv,
     parse_price_series_file,
-    price_repeat_cycle_lengths,
 )
 from iesplan.storage import add_ref, get_object, put_object
 from iesplan.tasks import TaskStateError
@@ -224,7 +223,7 @@ def load_regeneration_plan(
                 dataset_version_id=ver.id,
                 schema=col_desc.schema or "ies.device-data",
                 resolution=col_desc.resolution or ver.resolution or project.baseline_resolution,
-                source_mode=col_desc.source_mode or "data_repeat",
+                source_mode=col_desc.source_mode or "data_full",
                 columns=dict(col_desc.columns),
                 row_count=row_count,
                 object_id=data_file.object_id,
@@ -368,13 +367,7 @@ def validate_generator_output_csv(
                     "row_count",
                     f"data_full 价格序列长度 {row_count} 与项目运营期总点数 {expected_horizon} 不一致",
                 )
-        elif expected_mode == "data_repeat":
-            allowed_lengths = price_repeat_cycle_lengths(expected_resolution)
-            if row_count not in allowed_lengths:
-                raise _validation_error(
-                    "row_count",
-                    f"data_repeat 价格序列长度 {row_count} 不在允许周期长度 {list(allowed_lengths)} 内",
-                )
+
         else:
             raise _validation_error("source_mode", f"价格序列不支持 source_mode={expected_mode!r}")
 
@@ -755,7 +748,7 @@ def _advance_draft_bindings(
                         changed = True
                     if new_source_modes is not None:
                         new_mode = new_source_modes.get(ds_id)
-                        if new_mode in ("data_repeat", "data_full") and binding.get("mode") != new_mode:
+                        if new_mode == "data_full" and binding.get("mode") != new_mode:
                             binding["mode"] = new_mode
                             changed = True
 
@@ -784,7 +777,7 @@ def _advance_draft_bindings(
                             if new_source_modes is not None:
                                 new_mode = new_source_modes.get(ds_id)
                                 if (
-                                    new_mode in ("data_repeat", "data_full")
+                                    new_mode == "data_full"
                                     and pricing.get("mode") != new_mode
                                 ):
                                     pricing["mode"] = new_mode
@@ -917,7 +910,7 @@ def commit_regeneration_batch(
                 )
             new_version_ids[ds_id] = version.id
             src_mode = quality_report.get("source_mode")
-            if isinstance(src_mode, str) and src_mode in ("data_repeat", "data_full"):
+            if src_mode == "data_full":
                 new_source_modes[ds_id] = src_mode
 
         # 同事务推进活跃草稿绑定（历史 ProjectVersion / CalcSnapshot 保持不可变）

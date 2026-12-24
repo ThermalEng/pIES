@@ -848,6 +848,215 @@ def _upgrade_migrate_legacy_planning_constraint_types(conn: Connection) -> tuple
     return changed, notices
 
 
+def _find_data_repeat_bindings(content: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Return list of (dev_name, kind, slot_name) using retired data_repeat."""
+    found: list[tuple[str, str, str]] = []
+    model = content.get("model")
+    if not isinstance(model, dict):
+        return found
+    devices = model.get("devices")
+    if not isinstance(devices, list):
+        return found
+    for dev in devices:
+        if not isinstance(dev, dict):
+            continue
+        dev_name = str(dev.get("name") or dev.get("id") or "<unknown>")
+        predef = dev.get("predefined_interfaces")
+        if isinstance(predef, dict):
+            for iface_id, binding in sorted(predef.items()):
+                if isinstance(binding, dict) and binding.get("mode") == "data_repeat":
+                    found.append((dev_name, "predefined_interface", str(iface_id)))
+        econ = dev.get("economics")
+        tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
+        if isinstance(tariffs, dict):
+            for port_name, tariff in sorted(tariffs.items()):
+                if not isinstance(tariff, dict):
+                    continue
+                pricing = tariff.get("pricing")
+                if (
+                    isinstance(pricing, dict)
+                    and pricing.get("kind") == "time_series"
+                    and pricing.get("mode") == "data_repeat"
+                ):
+                    found.append((dev_name, "energy_tariff", str(port_name)))
+    return found
+
+
+def _rewrite_data_repeat_in_content(content: dict[str, Any]) -> list[tuple[str, str, str]]:
+    converted: list[tuple[str, str, str]] = []
+    model = content.get("model")
+    if not isinstance(model, dict):
+        return converted
+    devices = model.get("devices")
+    if not isinstance(devices, list):
+        return converted
+    for dev in devices:
+        if not isinstance(dev, dict):
+            continue
+        dev_name = str(dev.get("name") or dev.get("id") or "<unknown>")
+        predef = dev.get("predefined_interfaces")
+        if isinstance(predef, dict):
+            for iface_id in sorted(list(predef.keys())):
+                binding = predef.get(iface_id)
+                if isinstance(binding, dict) and binding.get("mode") == "data_repeat":
+                    del predef[iface_id]
+                    converted.append((dev_name, "predefined_interface", str(iface_id)))
+        econ = dev.get("economics")
+        tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
+        if isinstance(tariffs, dict):
+            for port_name, tariff in sorted(tariffs.items()):
+                if not isinstance(tariff, dict):
+                    continue
+                pricing = tariff.get("pricing")
+                if (
+                    isinstance(pricing, dict)
+                    and pricing.get("kind") == "time_series"
+                    and pricing.get("mode") == "data_repeat"
+                ):
+                    meta = pricing.get("series_meta")
+                    if not isinstance(meta, dict):
+                        meta = {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"}
+                    tariff["pricing"] = {
+                        "kind": "time_series",
+                        "mode": "data_full",
+                        "ref": "",
+                        "series_meta": meta,
+                    }
+                    converted.append((dev_name, "energy_tariff", str(port_name)))
+    return converted
+
+
+def _precheck_retire_data_repeat_drafts(conn: Connection) -> list[str]:
+    """只读预检：列出仍含已退役 data_repeat 绑定的活动项目草稿与手工上传的旧 data_repeat 数据集。"""
+    notices: list[str] = []
+    rows = _active_draft_rows(conn)
+    if rows:
+        with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+            for row in rows:
+                raw = get_object(db, int(row["content_object_id"]))
+                parsed = json.loads(raw.decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    continue
+                for dev_name, kind, slot_name in _find_data_repeat_bindings(parsed):
+                    notices.append(
+                        f"project #{row['project_id']} device {dev_name!r} {kind} {slot_name!r}: "
+                        "uses retired data_repeat mode and will be unbound (regenerate a data_full "
+                        "series via a data generator and rebind)"
+                    )
+    tables = set(sa_inspect(conn).get_table_names())
+    if "datasets" in tables and "dataset_versions" in tables:
+        ds_rows = conn.execute(
+            text(
+                "SELECT d.id, d.project_id, d.name, d.generator_recipe, dv.quality_report "
+                "FROM datasets d "
+                "JOIN dataset_versions dv ON dv.dataset_id = d.id "
+                "WHERE d.status != 'deprecated' "
+                "  AND dv.version_no = ("
+                "    SELECT MAX(v2.version_no) FROM dataset_versions v2 WHERE v2.dataset_id = d.id"
+                "  ) "
+                "ORDER BY d.id"
+            )
+        ).mappings().all()
+        for row in ds_rows:
+            recipe = row["generator_recipe"]
+            if isinstance(recipe, str):
+                recipe = json.loads(recipe)
+            if recipe is not None:
+                continue
+            qr = row["quality_report"]
+            if isinstance(qr, str):
+                qr = json.loads(qr)
+            if isinstance(qr, dict) and qr.get("source_mode") == "data_repeat":
+                notices.append(
+                    f"project #{row['project_id']} dataset {row['name']!r} (#{row['id']}): "
+                    "manually uploaded legacy data_repeat dataset cannot be bound or consumed "
+                    "by 2.0.0 data generators (re-upload as data_raw and expand via generator)"
+                )
+    return notices
+
+
+def _upgrade_retire_data_repeat_drafts(conn: Connection) -> tuple[int, list[str]]:
+    """将活动草稿中的已退役 data_repeat 绑定解绑并转为待重绑 data_full，不触碰历史快照/证据。"""
+    rows = _active_draft_rows(conn)
+    if not rows:
+        return 0, []
+    changed = 0
+    notices: list[str] = []
+    now = datetime.now(UTC)
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        for row in rows:
+            draft_id = int(row["id"])
+            project_id = int(row["project_id"])
+            updated_by = int(row["updated_by"])
+            raw = get_object(db, int(row["content_object_id"]))
+            parsed = json.loads(raw.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                continue
+            converted = _rewrite_data_repeat_in_content(parsed)
+            if not converted:
+                continue
+
+            payload = json.dumps(
+                parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            handle = put_object(
+                db,
+                payload,
+                "application/json",
+                source_category="project_content",
+            )
+            attach(
+                db,
+                handle.id,
+                "draft_content",
+                handle.id,
+                ref_entity_type="drafts",
+                purpose="草稿内容文档",
+            )
+            db.flush()
+
+            max_rev = conn.execute(
+                text("SELECT COALESCE(MAX(revision), 0) FROM drafts WHERE project_id = :pid"),
+                {"pid": project_id},
+            ).scalar()
+            next_rev = int(max_rev or 0) + 1
+            conn.execute(
+                text("UPDATE drafts SET is_current = FALSE WHERE id = :old_id"),
+                {"old_id": draft_id},
+            )
+            new_draft_id = conn.execute(
+                text(
+                    "INSERT INTO drafts "
+                    "(project_id, revision, content_object_id, parent_draft_id, "
+                    "is_current, updated_by, updated_at) "
+                    "VALUES (:pid, :rev, :oid, :parent_id, TRUE, :uid, :now) "
+                    "RETURNING id"
+                ),
+                {
+                    "pid": project_id,
+                    "rev": next_rev,
+                    "oid": int(handle.id),
+                    "parent_id": draft_id,
+                    "uid": updated_by,
+                    "now": now,
+                },
+            ).scalar_one()
+            conn.execute(
+                text(
+                    "UPDATE projects SET current_draft_id = :did, updated_at = :now "
+                    "WHERE id = :pid"
+                ),
+                {"did": int(new_draft_id), "now": now, "pid": project_id},
+            )
+            changed += 1
+            for dev_name, kind, slot_name in converted:
+                notices.append(
+                    f"project #{project_id} device {dev_name!r} {kind} {slot_name!r}: "
+                    "retired data_repeat unbound (regenerate a data_full series and rebind)"
+                )
+    return changed, notices
+
+
 #: 当前待发布版本段的有序幂等步骤清单（每次发版冻结后重置为空元组 ()）。
 STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
@@ -892,6 +1101,12 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         summary="将活动规划配置中的旧 5 类标量约束标签迁移为 scalar_relation（ADR-0024）",
         upgrade=_upgrade_migrate_legacy_planning_constraint_types,
         precheck=_precheck_migrate_legacy_planning_constraint_types,
+    ),
+    PendingMigrationStep(
+        name="retire_data_repeat_drafts",
+        summary="将活动草稿中的已退役 data_repeat 绑定解绑并转为待重绑 data_full",
+        upgrade=_upgrade_retire_data_repeat_drafts,
+        precheck=_precheck_retire_data_repeat_drafts,
     ),
 )
 

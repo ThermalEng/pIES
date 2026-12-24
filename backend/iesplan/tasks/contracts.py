@@ -354,9 +354,8 @@ def check_tariff_horizon_coverage(
 
     仅核对 ``existing`` 设备 ``economics.energy_tariffs.<iface>.pricing`` 中
     ``kind: time_series`` 的条目：
-    - ``mode: data_full`` 要求 ``series_meta.point_count == horizon_point_count``，
-      不等 → 400 TASK-REQ-017，不重采样；
-    - ``mode: data_repeat`` 要求 ``series_meta.point_count >= 1``。
+    - ``mode`` 仅允许 ``data_full``，且要求 ``series_meta.point_count == horizon_point_count``，
+      不等 → 400 TASK-REQ-017，不重采样。
     """
     from iesplan.core.contracts import horizon_point_count
 
@@ -396,23 +395,21 @@ def check_tariff_horizon_coverage(
                             "field": f"economics.energy_tariffs.{iface}.pricing",
                         },
                     )
-            elif mode == "data_repeat":
-                if not isinstance(point_count, int) or isinstance(point_count, bool) or point_count < 1:
-                    raise InvalidRequestError(
-                        "重复周期时变价格序列点数须为正整数",
-                        code="TASK-REQ-017",
-                        params={
-                            "instance": inst,
-                            "interface": iface,
-                            "mode": mode,
-                            "series_point_count": point_count,
-                        },
-                        location={
-                            "object_type": "device",
-                            "object_id": str(inst),
-                            "field": f"economics.energy_tariffs.{iface}.pricing",
-                        },
-                    )
+            else:
+                raise InvalidRequestError(
+                    f"不支持的时变价格序列模式 {mode!r}（仅支持 data_full）",
+                    code="TASK-REQ-017",
+                    params={
+                        "instance": inst,
+                        "interface": iface,
+                        "mode": mode,
+                    },
+                    location={
+                        "object_type": "device",
+                        "object_id": str(inst),
+                        "field": f"economics.energy_tariffs.{iface}.pricing",
+                    },
+                )
 
 
 @dataclass(frozen=True, slots=True)

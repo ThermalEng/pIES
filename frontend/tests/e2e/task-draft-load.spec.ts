@@ -227,7 +227,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     })
     await patchDeviceNode(req, pid, token, 'load1', {
       propertyValues: { peak_power_kw: 2500 },
-      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: v1 } },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_full', column: 'electricity_demand', dataset_version_id: v1 } },
       commandId: 'e2e-load1-v1',
     })
     const cfg1 = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
@@ -302,11 +302,11 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     })
     const ds2 = await api(req, 'POST', `/api/projects/${pid}/datasets`, { name: 'e2e-second' }, token)
     const ds2id = Number(ds2.dataset?.id ?? ds2.id)
-    const sampled2 = await uploadLoad(req, `/api/projects/${pid}/datasets/${ds2id}`, token)
+    const sampled2 = await uploadLoad(req, `/api/projects/${pid}/datasets/${ds2id}`, token, 2)
     const v2 = Number(sampled2.dataset_version?.id)
     await patchDeviceNode(req, pid, token, 'load1', {
       propertyValues: { peak_power_kw: 2500 },
-      predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: v2 } },
+      predefinedInterfaces: { electricity_demand: { mode: 'data_full', column: 'electricity_demand', dataset_version_id: v2 } },
       commandId: 'e2e-load1-v2',
     })
     const cfgLive = await api(req, 'GET', `/api/projects/${pid}/config`, undefined, token)
@@ -420,7 +420,7 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
           name: 'load2',
           assetOrigin: 'new',
           propertyValues: { peak_power_kw: 2500 },
-          predefinedInterfaces: { electricity_demand: { mode: 'data_repeat', column: 'electricity_demand', dataset_version_id: v2 } },
+          predefinedInterfaces: { electricity_demand: { mode: 'data_full', column: 'electricity_demand', dataset_version_id: v2 } },
           position: { x: 2.0, y: 2.0 },
         },
       ],

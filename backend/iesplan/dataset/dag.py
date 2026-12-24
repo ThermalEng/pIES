@@ -19,7 +19,7 @@ from iesplan.dataset.contracts import (
 
 _POS_INT_STR_RE = re.compile(r"^[1-9]\d*$")
 _COLUMN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-_ALL_ALLOWED_MODES: tuple[str, ...] = ("data_raw", "data_repeat", "data_full", "price_series")
+_ALL_ALLOWED_MODES: tuple[str, ...] = ("data_raw", "data_full", "price_series")
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,7 +418,7 @@ def derive_declared_output(
     )
 
     if schema == "ies.price-series":
-        if source_mode not in ("data_repeat", "data_full"):
+        if source_mode != "data_full":
             raise _data_ref_error(
                 "output_contract.source_mode",
                 f"价格序列输出不支持 source_mode={source_mode!r}",
@@ -433,7 +433,7 @@ def derive_declared_output(
 
     if schema != "ies.device-data":
         raise _data_ref_error("output_contract.schema", f"未知输出契约 schema: {schema!r}")
-    if source_mode not in ("data_repeat", "data_full", "data_raw"):
+    if source_mode not in ("data_full", "data_raw"):
         raise _data_ref_error(
             "output_contract.source_mode",
             f"设备数据输出不支持 source_mode={source_mode!r}",

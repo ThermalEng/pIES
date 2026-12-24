@@ -684,7 +684,7 @@ def _bind_version(client: TestClient, user, pid: int, dvid: int, expected_revisi
                     asset_origin="existing",
                     params={
                         "electricity_demand": {
-                            "mode": "data_repeat",
+                            "mode": "data_full",
                             "dataset_version_id": dvid,
                         },
                     },
@@ -758,12 +758,12 @@ def test_imported_history_versions_restore_original_deps(client: TestClient, db:
     profile, _, _ = _setup_finance(client, owner, pid)  # 覆盖 rev2: 电价 0.75
     _save_planning(client, owner, pid)  # 规划 rev1: 上界 1000
     dsid = _create_dataset(client, owner, pid)
-    dvid1 = _upload_version(client, owner, pid, dsid, make_csv("1h", n=8760, mode="data_repeat"))
+    dvid1 = _upload_version(client, owner, pid, dsid, make_csv("1h", n=8760, mode="data_full"))
     rev = _bind_version(client, owner, pid, dvid1, 1, "a")
     _create_hist_version(client, owner, pid, "hist-a")
     _put_overrides(client, owner, pid, profile, "0.95", 2)  # 覆盖 rev3(规划指针随之清空)
     _put_planning(client, owner, pid, _planning_payload_with_bound("2000"), None)  # 规划 rev2
-    csv_b = make_csv("1h", n=8760, mode="data_repeat").replace(b",100\n", b",1100\n")
+    csv_b = make_csv("1h", n=8760, mode="data_full").replace(b",100\n", b",1100\n")
     dvid2 = _upload_version(client, owner, pid, dsid, csv_b)
     _bind_version(client, owner, pid, dvid2, rev, "b")
     _create_hist_version(client, owner, pid, "hist-b")
@@ -2149,7 +2149,7 @@ def test_step_relation_import_proposal_rejects_invalid_historical_dependency(
 def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_coverage(
     client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """1.8.0 设备内聚计价(time_series data_full / data_repeat)包导出导入全链路：
+    """1.8.0 设备内聚计价(time_series data_full / data_full)包导出导入全链路：
 
     - 价格数据集未写入 dataset_bindings 仍随草稿与历史版本引用自动打包；
     - 导入后新版本 quality_report.price_object_id 与草稿/历史版本 pricing.ref
@@ -2181,11 +2181,11 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     def _repeat_pricing(oid: str) -> dict:
         return {
             "kind": "time_series",
-            "mode": "data_repeat",
+            "mode": "data_full",
             "ref": oid,
             "series_meta": {
                 "resolution": "1h",
-                "point_count": 24,
+                "point_count": 8760,
                 "unit": "CNY/kWh",
             },
         }
@@ -2229,11 +2229,11 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
 
     ds_md = create_dataset(db, pid, "分月典型日电价", user_id=owner.id)
     ver_md_v1 = upload_dataset_version(
-        db, ds_md.id, "1h", _price_csv(24, "0.38"), {}, user_id=owner.id
+        db, ds_md.id, "1h", _price_csv(8760, "0.38"), {}, user_id=owner.id
     )
     old_md_v1_oid = ver_md_v1.quality_report["price_object_id"]
     ver_md_v2 = upload_dataset_version(
-        db, ds_md.id, "1h", _price_csv(24, "0.42"), {}, user_id=owner.id
+        db, ds_md.id, "1h", _price_csv(8760, "0.42"), {}, user_id=owner.id
     )
     old_md_v2_oid = ver_md_v2.quality_report["price_object_id"]
     assert len({old_ts_oid, old_md_v1_oid, old_md_v2_oid}) == 3
@@ -2479,7 +2479,7 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
                                     "tax_category": "op_elec",
                                     "pricing": {
                                         "kind": "time_series",
-                                        "mode": "data_repeat",
+                                        "mode": "data_full",
                                         "ref": ghost_oid,
                                         "series_meta": {
                                             "resolution": "1h",
@@ -2535,7 +2535,7 @@ def test_package_price_oid_missing_rejected_on_export_and_import(
                                     "tax_category": "op_elec",
                                     "pricing": {
                                         "kind": "time_series",
-                                        "mode": "data_repeat",
+                                        "mode": "data_full",
                                         "ref": real_oid,
                                         "series_meta": {
                                             "resolution": "1h",

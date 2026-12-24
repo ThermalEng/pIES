@@ -18,7 +18,6 @@ import type { SelectableColumnOption } from '../datasets/generatorDag'
 import type { PluginFactorPresetDto } from './contracts'
 
 export const COMPUTATION_ALLOWED_SERIES_MODES: readonly string[] = [
-  'data_repeat',
   'data_full',
   'price_series',
 ]

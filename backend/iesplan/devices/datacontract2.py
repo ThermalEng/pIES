@@ -31,7 +31,7 @@ from iesplan.devices.contracts2 import DeviceModelDocument
 SCHEMA_ID = "ies.device-data"
 SCHEMA_VERSION = public_format.BUNDLED_CSV_SCHEMAS[SCHEMA_ID]
 STEP_COL = "step"
-SOURCE_MODES = ("constant", "data_repeat", "data_full", "data_raw")
+SOURCE_MODES = ("constant", "data_full", "data_raw")
 RESOLUTION_VALUES = tuple(RESOLUTIONS)
 MAX_ROWS_PER_DIAG = 5
 
@@ -45,16 +45,6 @@ _REQUIRED_META_KEYS = (
 _OPTIONAL_META_KEYS = frozenset({"point_count", "prepared"})
 _ID_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 _COL_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-
-
-def repeat_cycle_lengths(
-    resolution: str, *, start_year: int | None = None
-) -> tuple[int, int, int]:
-    """data_repeat 完整日/周/年固定周期点数（固定 1 日 / 7 日 / 365 日，不做闰年特殊分支）。"""
-    _ = start_year
-    yearly, _, _ = RESOLUTIONS[resolution]
-    day = yearly // 365
-    return day, day * 7, yearly
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,19 +429,7 @@ def check_device_data_row_count(
             return _diag(
                 "DATA-STEP-004", {"expected": meta.point_count, "actual": row_count}, field_name=STEP_COL,
             )
-    if meta.source_mode == "data_repeat":
-        day, week, year_365 = repeat_cycle_lengths(meta.resolution)
-        if row_count not in (day, week, year_365):
-            return _diag(
-                "DATA-STEP-006",
-                {
-                    "expected": f"完整日 {day} / 完整周 {week} / 完整年 {year_365}",
-                    "actual": row_count,
-                    "resolution": meta.resolution,
-                },
-                field_name=STEP_COL,
-            )
-    elif meta.source_mode == "data_full" and expected_horizon is not None:
+    if meta.source_mode == "data_full" and expected_horizon is not None:
         if row_count != expected_horizon:
             return _diag(
                 "DATA-STEP-004",
@@ -725,7 +703,6 @@ __all__ = [
     "is_device_data_csv",
     "read_schema_marker",
     "resolve_device_data_column",
-    "repeat_cycle_lengths",
     "canonical_table_bytes_v2",
     "check_device_data_row_count",
     "canonicalize_device_data_v2",

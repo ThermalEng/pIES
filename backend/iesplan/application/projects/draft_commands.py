@@ -138,7 +138,7 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
                     "type": "object",
                     "description": (
                         "Map of predefined interface id to {mode: 'constant', value} or "
-                        "{mode: 'data_repeat'|'data_full', dataset_version_id, column?}."
+                        "{mode: 'data_full', dataset_version_id, column?}."
                     ),
                 },
                 "economics": {
@@ -187,7 +187,7 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
             "payload": {
                 "name": "load_1",
                 "predefined_interfaces": {
-                    "p_el": {"mode": "data_repeat", "dataset_version_id": 5, "column": "p_el"}
+                    "p_el": {"mode": "data_full", "dataset_version_id": 5, "column": "p_el"}
                 },
             },
         },

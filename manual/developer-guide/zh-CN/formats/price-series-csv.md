@@ -37,5 +37,5 @@ step,price
 
 1. 上传入口根据 `# schema: ies.price-series` 识别文件，校验合格后写入对象存储并在质量报告返回不透明对象标识 `price_object_id`。
 2. 已建设备端口的 `devices.<id>.economics.energy_tariffs.<port>.pricing` 直接通过相对路径 `path` 或对象引用 `ref`（及 `series_meta`：`resolution`、`point_count`、`unit`）绑定价格序列（详见[三类能源定价方式](assembly-yaml.md#三类能源定价方式-pricing)）：
-   - 用于端口分时序列（`time_series`）时，`data_repeat` 须为完整单日、单周或 365 天平年固定周期基线，物化时从 `step=0` 起按固定周期纯取模循环展开（$y[t] = b[t \bmod L]$），不做隐式插值、2 月 29 日补点或删点；凡需按 1～12 月分月典型日展开、精确公历跨闰年对齐或逐年涨跌的价格序列，须在「数据管理」通过数据生成器（如 `ies.data_generator.monthly_tou`）显式产出 `data_full`，其实长须严格等于项目计算基线（`start_year`、`operation_years`、`resolution`）确定的全运营期总步数。
+   - 用于端口分时序列（`time_series`）时，仅支持全运营期 `data_full`（`data_repeat` 已退役），其实长须严格等于项目计算基线（`start_year`、`operation_years`、`resolution`）确定的全运营期总步数；凡需按单日分时、1～12 月分月典型日展开、精确公历跨闰年对齐或逐年涨跌的价格序列，须在「数据管理」通过数据生成器（如 `ies.data_generator.tou_tariff`、`ies.data_generator.monthly_tou`）显式产出 `data_full`。
 3. 计价时按已物化序列与同轴能量逐点相乘求和（`Σ price[t] * e[t]`），正/零/负价按价格条目的 `direction`（`purchase` / `sale`）统一决定会计记账符号。

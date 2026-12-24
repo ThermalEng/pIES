@@ -16,7 +16,7 @@ const schema = { $defs: {
 const meter = { $ref: '#/$defs/meter' }
 const rate = { factor_reference: {
   port_field: 'meter', product_unit_compatible_with: 'm³', port_aggregation: 'integrate_step',
-  allowed_modes: ['data_full', 'data_repeat'],
+  allowed_modes: ['data_full'],
 } }
 const climate = { type: 'object', properties: {
   losses: { type: 'object', data_reference: { kind: 'dataset_column' } },

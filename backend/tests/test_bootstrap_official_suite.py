@@ -173,7 +173,7 @@ def _create_fake_suite_dir(
         "# schema: ies.device-data\n"
         "# schema_version: 1.0.0\n"
         "# dataset_id: dataset_1\n"
-        "# source_mode: data_repeat\n"
+        "# source_mode: data_full\n"
         "# resolution: 1h\n"
         "# unit.electricity_demand: kW\n"
         "step,electricity_demand\n"
@@ -190,7 +190,7 @@ def _create_fake_suite_dir(
     device_data_contract = [
         "output_contract:",
         "  schema: ies.device-data",
-        "  source_mode: data_repeat",
+        "  source_mode: data_full",
         "  kind: fixed_columns",
         "  columns:",
         "    - name: electricity_demand",
@@ -199,7 +199,7 @@ def _create_fake_suite_dir(
     price_series_contract = [
         "output_contract:",
         "  schema: ies.price-series",
-        "  source_mode: data_repeat",
+        "  source_mode: data_full",
         "  unit: CNY/kWh",
     ]
     specs: list[tuple[str, str, str, list[str], list[str], str, dict[str, Any] | str, list[str] | None]] = [

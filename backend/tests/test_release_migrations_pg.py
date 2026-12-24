@@ -1862,3 +1862,384 @@ def test_adr0024_deprecated_metadata_and_constraint_migrations_on_pg(pg_engine) 
         replay = run_migrations(eng, reapply_next=True)
         assert replay.changed_count == 0
         assert replay.notices == ()
+
+
+def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real PG coverage for `retire_data_repeat_drafts` + historical version restore unbinding."""
+    from iesplan.application.projects import versions as project_versions_app
+    from iesplan.dataset.persistence import Dataset, DatasetVersion
+    from iesplan.identity.contracts import UserRecord
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        legacy_repeat_doc: dict[str, Any] = {
+            "schema_version": 1,
+            "language": "zh-CN",
+            "extensions": {},
+            "layout": {},
+            "model": {
+                "devices": [
+                    {
+                        "name": "pv_1",
+                        "predefined_interfaces": {
+                            "solar_irradiance": {
+                                "mode": "data_repeat",
+                                "dataset_version_id": 101,
+                                "column": "solar_irradiance",
+                            },
+                            "ambient_temperature": {"mode": "constant", "value": 25},
+                        },
+                    },
+                    {
+                        "name": "grid_1",
+                        "predefined_interfaces": {},
+                        "economics": {
+                            "energy_tariffs": {
+                                "electricity_import": {
+                                    "direction": "purchase",
+                                    "pricing": {
+                                        "kind": "time_series",
+                                        "mode": "data_repeat",
+                                        "ref": "legacy-price-oid",
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 24,
+                                            "unit": "CNY/kWh",
+                                        },
+                                    },
+                                },
+                                "electricity_export": {
+                                    "direction": "sale",
+                                    "pricing": {
+                                        "kind": "constant",
+                                        "value": {"value": "0.35", "unit": "CNY/kWh"},
+                                    },
+                                },
+                            }
+                        },
+                    },
+                ],
+                "connections": [],
+            },
+        }
+        clean_full_doc: dict[str, Any] = {
+            "schema_version": 1,
+            "language": "zh-CN",
+            "extensions": {},
+            "layout": {},
+            "model": {
+                "devices": [
+                    {
+                        "name": "load_clean",
+                        "predefined_interfaces": {
+                            "electricity_demand": {
+                                "mode": "data_full",
+                                "dataset_version_id": 202,
+                                "column": "electricity_demand",
+                            }
+                        },
+                    }
+                ],
+                "connections": [],
+            },
+        }
+
+        with Session(eng) as db:
+            user = User(username="dr_pg_user", display_name="DR PG", status="active")
+            db.add(user)
+            db.flush()
+
+            proj_dirty = Project(
+                name="dr_dirty_proj",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            proj_clean = Project(
+                name="dr_clean_proj",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add_all([proj_dirty, proj_clean])
+            db.flush()
+
+            def _put_doc(doc: dict[str, Any]) -> int:
+                raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                h = put_object(db, raw, "application/json", "project_content")
+                attach(db, h.id, "draft_content", h.id, ref_entity_type="drafts", purpose="draft")
+                return int(h.id)
+
+            hist_oid = _put_doc(legacy_repeat_doc)
+            cur_dirty_oid = _put_doc(legacy_repeat_doc)
+            ver_oid = _put_doc(legacy_repeat_doc)
+            clean_oid = _put_doc(clean_full_doc)
+
+            d_hist = Draft(
+                project_id=proj_dirty.id,
+                revision=1,
+                content_object_id=hist_oid,
+                is_current=False,
+                updated_by=user.id,
+            )
+            d_cur = Draft(
+                project_id=proj_dirty.id,
+                revision=2,
+                content_object_id=cur_dirty_oid,
+                is_current=True,
+                updated_by=user.id,
+            )
+            d_clean = Draft(
+                project_id=proj_clean.id,
+                revision=1,
+                content_object_id=clean_oid,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db.add_all([d_hist, d_cur, d_clean])
+            db.flush()
+            proj_dirty.current_draft_id = d_cur.id
+            proj_clean.current_draft_id = d_clean.id
+
+            pv = ProjectVersion(
+                project_id=proj_dirty.id,
+                version_no=1,
+                name="frozen-repeat-v1",
+                created_by=user.id,
+                source_draft_id=d_cur.id,
+                source_draft_revision=2,
+                reason="manual_save",
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                schema_version=1,
+                content_object_id=ver_oid,
+            )
+            db.add(pv)
+            db.flush()
+
+            snap = CalcSnapshot(
+                project_version_id=pv.id,
+                dataset_version_ids=[],
+                calc_config_snapshot={"data_repeat_preserved": True},
+                schema_version="1.0.0",
+                result_adapter="ies.result-adapter.highs@1.0.0",
+                executor="ies.executor.local_process@1.0.0",
+                extension_versions={},
+                random_seed=1,
+                device_models={"pv_1": {"mode": "data_repeat"}},
+                evaluation={"operation_years": 1},
+                created_by=user.id,
+            )
+            db.add(snap)
+
+            # Seed datasets:
+            # 1) Active manually uploaded legacy data_repeat dataset -> reported by precheck
+            ds_manual = Dataset(
+                project_id=proj_dirty.id,
+                name="legacy_manual_repeat",
+                status="draft",
+                created_by=user.id,
+                generator_recipe=None,
+            )
+            # 2) Generator-backed dataset with old data_repeat version -> NOT reported as manual upload
+            ds_gen = Dataset(
+                project_id=proj_dirty.id,
+                name="gen_repeat",
+                status="draft",
+                created_by=user.id,
+                generator_recipe={"plugin_ref": "ies.data_generator.sample_load@1.0.0"},
+            )
+            # 3) Deprecated manual data_repeat dataset -> NOT reported
+            ds_dep = Dataset(
+                project_id=proj_dirty.id,
+                name="deprecated_manual_repeat",
+                status="deprecated",
+                created_by=user.id,
+                generator_recipe=None,
+            )
+            db.add_all([ds_manual, ds_gen, ds_dep])
+            db.flush()
+            db.add_all(
+                [
+                    DatasetVersion(
+                        dataset_id=ds_manual.id,
+                        version_no=1,
+                        resolution="1h",
+                        fields={},
+                        units={"p": "kW"},
+                        quality_report={"schema": "ies.device-data", "source_mode": "data_repeat"},
+                        created_by=user.id,
+                    ),
+                    DatasetVersion(
+                        dataset_id=ds_gen.id,
+                        version_no=1,
+                        resolution="1h",
+                        fields={},
+                        units={"p": "kW"},
+                        quality_report={"schema": "ies.device-data", "source_mode": "data_repeat"},
+                        created_by=user.id,
+                    ),
+                    DatasetVersion(
+                        dataset_id=ds_dep.id,
+                        version_no=1,
+                        resolution="1h",
+                        fields={},
+                        units={"p": "kW"},
+                        quality_report={"schema": "ies.device-data", "source_mode": "data_repeat"},
+                        created_by=user.id,
+                    ),
+                ]
+            )
+            db.commit()
+            uid = user.id
+            dirty_pid, clean_pid = proj_dirty.id, proj_clean.id
+            d_hist_id, d_cur_id, d_clean_id = d_hist.id, d_cur.id, d_clean.id
+            ver_id, snap_id = pv.id, snap.id
+            ds_manual_id = ds_manual.id
+
+        # 1. Read-only precheck reports active draft bindings + manually uploaded data_repeat dataset
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any(
+            f"project #{dirty_pid}" in n
+            and "pv_1" in n
+            and "predefined_interface 'solar_irradiance'" in n
+            and "data_repeat" in n
+            for n in pre["notices"]
+        )
+        assert any(
+            f"project #{dirty_pid}" in n
+            and "grid_1" in n
+            and "energy_tariff 'electricity_import'" in n
+            and "data_repeat" in n
+            for n in pre["notices"]
+        )
+        assert any(
+            f"dataset 'legacy_manual_repeat' (#{ds_manual_id})" in n
+            and "manually uploaded legacy data_repeat dataset" in n
+            for n in pre["notices"]
+        )
+        assert not any("gen_repeat" in n for n in pre["notices"])
+        assert not any("deprecated_manual_repeat" in n for n in pre["notices"])
+        assert not any(f"project #{clean_pid}" in n for n in pre["notices"])
+
+        # 2. Apply migration: active draft unbound, historical draft / version / snapshot untouched
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 1
+        assert any("pv_1" in n and "retired data_repeat unbound" in n for n in report.notices)
+        assert any("grid_1" in n and "retired data_repeat unbound" in n for n in report.notices)
+
+        with Session(eng) as db:
+            p_dirty = db.get(Project, dirty_pid)
+            p_clean = db.get(Project, clean_pid)
+            assert p_dirty is not None and p_clean is not None
+            assert p_clean.current_draft_id == d_clean_id
+
+            old_cur = db.get(Draft, d_cur_id)
+            assert old_cur is not None and old_cur.is_current is False
+            new_cur = db.get(Draft, p_dirty.current_draft_id)
+            assert new_cur is not None and new_cur.id != d_cur_id
+            assert new_cur.revision == 3 and new_cur.parent_draft_id == d_cur_id
+            assert new_cur.is_current is True
+
+            migrated = json.loads(get_object(db, new_cur.content_object_id).decode("utf-8"))
+            devs = {d["name"]: d for d in migrated["model"]["devices"]}
+            assert devs["pv_1"]["predefined_interfaces"] == {
+                "ambient_temperature": {"mode": "constant", "value": 25}
+            }
+            assert devs["grid_1"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] == {
+                "kind": "time_series",
+                "mode": "data_full",
+                "ref": "",
+                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
+            }
+            assert devs["grid_1"]["economics"]["energy_tariffs"]["electricity_export"]["pricing"] == {
+                "kind": "constant",
+                "value": {"value": "0.35", "unit": "CNY/kWh"},
+            }
+
+            # Inactive draft, ProjectVersion, and CalcSnapshot remain byte-for-byte immutable
+            hist_row = db.get(Draft, d_hist_id)
+            assert hist_row is not None and hist_row.content_object_id == hist_oid
+            assert json.loads(get_object(db, hist_row.content_object_id).decode("utf-8")) == legacy_repeat_doc
+
+            ver_row = db.get(ProjectVersion, ver_id)
+            assert ver_row is not None and ver_row.content_object_id == ver_oid
+            assert json.loads(get_object(db, ver_row.content_object_id).decode("utf-8")) == legacy_repeat_doc
+
+            snap_row = db.get(CalcSnapshot, snap_id)
+            assert snap_row is not None and snap_row.device_models == {"pv_1": {"mode": "data_repeat"}}
+
+        # 3. Idempotent re-run & reapply_next
+        second = run_migrations(eng)
+        assert second.applied_versions == ()
+        assert second.changed_count == 0
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+        pre_after = precheck_migrations(eng, reapply_next=True)
+        assert not any("predefined_interface" in n or "energy_tariff" in n for n in pre_after["notices"])
+        assert any("legacy_manual_repeat" in n for n in pre_after["notices"])
+
+        # 4. Restoring frozen historical ProjectVersion automatically unbinds data_repeat via
+        #    strip_legacy_draft_keys while preserving the frozen ProjectVersion content immutably.
+        with Session(eng) as db:
+            owner_rec = UserRecord(
+                id=uid,
+                username="dr_pg_user",
+                display_name="DR PG",
+                status="active",
+                is_system=False,
+            )
+            restored = project_versions_app.restore_version(db, owner_rec, dirty_pid, ver_id)
+            restored_draft_row = db.get(Draft, int(restored["draft"]["id"]))
+            assert restored_draft_row is not None
+            restored_doc = json.loads(get_object(db, restored_draft_row.content_object_id).decode("utf-8"))
+            r_devs = {d["name"]: d for d in restored_doc["model"]["devices"]}
+            assert r_devs["pv_1"]["predefined_interfaces"] == {
+                "ambient_temperature": {"mode": "constant", "value": 25}
+            }
+            assert r_devs["grid_1"]["economics"]["energy_tariffs"]["electricity_import"]["pricing"] == {
+                "kind": "time_series",
+                "mode": "data_full",
+                "ref": "",
+                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
+            }
+            # Historical ProjectVersion remains completely unchanged
+            ver_after = db.get(ProjectVersion, ver_id)
+            assert ver_after is not None and ver_after.content_object_id == ver_oid
+            ver_after_doc = json.loads(get_object(db, ver_after.content_object_id).decode("utf-8"))
+            assert ver_after_doc == legacy_repeat_doc

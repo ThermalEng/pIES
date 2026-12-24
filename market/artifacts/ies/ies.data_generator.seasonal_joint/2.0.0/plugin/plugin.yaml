@@ -1,0 +1,136 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.data_generator.seasonal_joint
+version: 2.0.0
+kind: data_generator
+name:
+  zh_cn: 季节性多列联合数据生成器
+  en_us: Seasonal Multi-Column Joint Data Generator
+description: Deterministic seasonal moving-average multi-column data generator preserving
+  cross-series phase alignment across 1..K referenced columns.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+consumes:
+- ies.data-generator-input@1.0.0
+produces:
+- ies.device-data@1.0.0
+output_contract:
+  schema: ies.device-data
+  source_mode: data_full
+  kind: from_references
+  source_param: series_list
+migration:
+  entrypoint:
+    - python3
+    - migrate.py
+  from_versions: '>=1.0.0,<2.0.0'
+runtime:
+  entrypoint:
+  - python3
+  - generate.py
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - series_list
+  properties:
+    series_list:
+      type: array
+      minItems: 1
+      items:
+        type: object
+        additionalProperties: false
+        required:
+        - source
+        properties:
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - dataset_id
+            - column
+            data_reference:
+              kind: dataset_column
+              allowed_modes:
+              - data_raw
+              - data_full
+            properties:
+              dataset_id:
+                type: integer
+                minimum: 1
+              column:
+                type: string
+                minLength: 1
+          output_column:
+            type: string
+            pattern: ^[a-z][a-z0-9_]*$
+          scale:
+            type: number
+            minimum: 0
+            default: 1.0
+          annual_growth_rate:
+            type: number
+            minimum: -0.9
+            maximum: 5.0
+            default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 联合生成列清单
+          en-US: Series list
+        description:
+          zh-CN: 选择 1..K 个上游数据列并可选重命名输出列及配置独立缩放/增长率。
+          en-US: Select 1..K upstream columns with optional output renaming, scaling,
+            and annual growth.
+    season_length:
+      type: integer
+      minimum: 1
+      default: 24
+      engineering_semantics:
+        label:
+          zh-CN: 季节周期步数
+          en-US: Season length (steps)
+        description:
+          zh-CN: 用于同相位均值计算的周期长度（如 1h 分辨率下日周期为 24）。
+          en-US: Cycle length in steps for same-phase seasonal averaging.
+    seasonal_weight:
+      type: number
+      minimum: 0
+      maximum: 1
+      default: 0.7
+      engineering_semantics:
+        label:
+          zh-CN: 季节分量权重
+          en-US: Seasonal weight
+        description:
+          zh-CN: 同相位季节均值与近期滑动均值之间的加权系数（0..1）。
+          en-US: Blend weight between seasonal phase mean and trailing moving average.
+    smoothing_window:
+      type: integer
+      minimum: 1
+      default: 24
+      engineering_semantics:
+        label:
+          zh-CN: 近期平滑窗口步数
+          en-US: Smoothing window (steps)
+        description:
+          zh-CN: 近期趋势基线所取尾部样本步数。
+          en-US: Trailing window length for recent trend baseline.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+- id: minimal
+  in: tests/minimal/in
+  expected: tests/minimal/expected
+extensions: {}
