@@ -360,7 +360,7 @@ export async function scaffoldProject(
     name: 'e2e-sample',
   }, token)
   const dsid: number = ds.dataset?.id ?? ds.id
-  await uploadLoad(api, `/api/projects/${pid}/datasets/${dsid}`, token, opts.operationYears ?? 1)
+  await uploadLoad(api, `/api/projects/${pid}/datasets/${dsid}`, token, opts.operationYears ?? 1, 2025)
   const outputs = opts.outputs ?? ['solution']
   await requestJson(api, 'PUT', `/api/projects/${pid}/config`, {
     calculation_config: {

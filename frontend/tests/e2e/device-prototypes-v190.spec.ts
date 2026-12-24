@@ -624,7 +624,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     session.assertNoErrors()
   })
 
-  test('15min 项目保留带示例光伏 1h 序列，区分已导入与可绑定', async ({ page, request }) => {
+  test('15min 项目跳过不匹配 1h 示例自动导入，对已导入 1h 原始序列区分展示与可绑定', async ({ page, request }) => {
     const admTok = await adminToken(request)
     const protoId = `acme.device.seeded_pv_res_${Date.now().toString(36)}`
     const imp = await request.post(`${APP}/api/ecosystem/device-models/import-package`, {
@@ -668,10 +668,39 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(mode).toHaveValue('')
     await mode.selectOption('data')
     await expect(page.locator('#mp-source-version-solar_irradiance')).not.toContainText('typical_solar_1h')
+
+    // PR10 契约：分辨率不匹配的 data_full 原型示例在克隆时跳过导入；上传 1h data_raw 序列验证数据页筛选与画布不可绑定。
+    const projectId = page.url().match(/\/projects\/(\d+)/)![1]
+    const afterClone = await requestJson(page.request, 'GET', `/api/projects/${projectId}/datasets`)
+    expect(afterClone.datasets ?? []).toHaveLength(0)
+
+    const rawSolarName = 'raw_solar_1h.data.csv'
+    const rawSolarCsv = [
+      '# schema: ies.device-data',
+      '# schema_version: 1.0.0',
+      '# dataset_id: v190_raw_solar_1h',
+      '# source_mode: data_raw',
+      '# resolution: 1h',
+      '# unit.solar_irradiance: W/m2',
+      'step,solar_irradiance',
+      ...Array.from({ length: 24 }, (_, step) => `${step},${step >= 6 && step <= 18 ? 500 : 0}`),
+    ].join('\n') + '\n'
+    const dsCreated = await requestJson(page.request, 'POST', `/api/projects/${projectId}/datasets`, {
+      name: rawSolarName,
+    })
+    const dsId: number = dsCreated.dataset?.id ?? dsCreated.id
+    const uploaded = await page.request.post(`${APP}/api/projects/${projectId}/datasets/${dsId}/versions`, {
+      multipart: {
+        resolution: '1h',
+        file: { name: rawSolarName, mimeType: 'text/csv', buffer: Buffer.from(rawSolarCsv, 'utf8') },
+      },
+    })
+    expect(uploaded.status()).toBe(201)
+
     await nav.getByText('数据管理', { exact: true }).click()
     const filter = page.getByRole('checkbox', { name: /隐藏分辨率不匹配的数据/ })
     await expect(filter).toBeChecked()
-    const row = page.getByRole('row').filter({ hasText: 'typical_solar_1h.data.csv' })
+    const row = page.getByRole('row').filter({ hasText: rawSolarName })
     await expect(page.getByRole('button', { name: '显示全部数据' })).toBeVisible()
     await expect(row).toHaveCount(0)
     await filter.uncheck()
@@ -679,9 +708,10 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(row).toContainText('1h')
     await nav.getByText('系统建模', { exact: true }).click()
     await page.locator('.react-flow__node').click()
+    await page.locator('#mp-source-mode-solar_irradiance').selectOption('data')
+    await expect(page.locator('#mp-source-version-solar_irradiance')).not.toContainText(rawSolarName)
     await expect(page.getByRole('link', { name: /去数据管理生成.*上传数据/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /导入本设备默认示例数据/ })).toHaveCount(0)
-    const projectId = page.url().match(/\/projects\/(\d+)/)![1]
     session.assertNoErrors([
       { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404, times: 1 },
     ])
