@@ -2,7 +2,8 @@
 # Pure language runtime with common scientific packages; zero pIES private SDK or backend code.
 # Plugins without extra requirements.txt build strictly offline (--network=none) atop this image.
 ARG DOCKER_REGISTRY=""
-FROM ${DOCKER_REGISTRY}python:3.12-slim
+ARG PYTHON_BASE_IMAGE="python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76"
+FROM ${DOCKER_REGISTRY}${PYTHON_BASE_IMAGE}
 ARG PIP_INDEX_URL=""
 
 ENV PYTHONUNBUFFERED=1 \
@@ -11,9 +12,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 RUN pip install --no-cache-dir --retries 10 --timeout 120 ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} \
     "numpy>=1.26" \
+    "pyyaml>=6.0"
+
+RUN pip install --no-cache-dir --retries 10 --timeout 120 ${PIP_INDEX_URL:+--index-url "$PIP_INDEX_URL"} \
     "highspy==1.16.1" \
     "highspy-extras==1.16.1" \
-    "pyyaml>=6.0" \
     && groupadd --gid 10001 pies \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pies \
     && mkdir -p /plugin /work/in /work/out \
@@ -21,3 +24,14 @@ RUN pip install --no-cache-dir --retries 10 --timeout 120 ${PIP_INDEX_URL:+--ind
 
 WORKDIR /plugin
 USER pies
+
+ARG PIES_VERSION="2.0.0"
+ARG PIES_BUILD_CREATED=""
+
+LABEL org.opencontainers.image.title="pIES Plugin Base" \
+      org.opencontainers.image.description="Official Generic Runtime Base Image for pIES Algorithm Plugins" \
+      org.opencontainers.image.url="https://pies.maopao.fun" \
+      org.opencontainers.image.source="https://github.com/ThermalEng/pIES" \
+      org.opencontainers.image.licenses="MPL-2.0" \
+      org.opencontainers.image.version="${PIES_VERSION}" \
+      org.opencontainers.image.created="${PIES_BUILD_CREATED}"

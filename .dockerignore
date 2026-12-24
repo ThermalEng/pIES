@@ -1,10 +1,16 @@
 data/
+backups/
+worktrees/
 .git/
 node_modules/
 dist/
 **/__pycache__/
 **/*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
 .claude/
+.playwright-cli/
 docs/
 docs/archive/design-input/IES-Plan-Design-Input.rpd
 

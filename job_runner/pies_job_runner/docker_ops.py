@@ -8,14 +8,16 @@ import json
 import multiprocessing
 import os
 import shutil
+import socket
 import tarfile
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic as _monotonic
 from typing import Any
 
 import docker
-from docker.errors import APIError, DockerException, ImageNotFound
+from docker.errors import APIError, DockerException, ImageNotFound, NotFound
 from docker.types import Mount
 
 from pies_job_runner.config import JobRunnerSettings
@@ -30,6 +32,8 @@ from pies_job_runner.models import (
     StageListResponse,
     StartStageRequest,
     StopReason,
+    SystemUpgradeRequest,
+    SystemUpgradeStatusResponse,
     TerminationReason,
 )
 from pies_job_runner.paths import UnsafePathError, resolve_relative_subpath
@@ -833,3 +837,188 @@ class DockerJobRunnerService:
             container_removed=container_removed,
             workspace_removed=workspace_removed,
         )
+
+    # ------------------------------------------------------------------
+    # System self-upgrade via ephemeral detached ``pies-updater`` container
+    # ------------------------------------------------------------------
+
+    def _updater_container_name(self) -> str:
+        prefix = self.settings.container_name_prefix.strip().rstrip("-")
+        return f"{prefix}-updater" if prefix else "pies-updater"
+
+    def _upgrade_status_file(self) -> Path:
+        return self.settings.system_status_dir / "upgrade-status.json"
+
+    def _read_upgrade_status_file(self) -> dict[str, Any] | None:
+        path = self._upgrade_status_file()
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, json.JSONDecodeError):
+            return None
+        return None
+
+    def _write_upgrade_status_file(self, payload: dict[str, Any]) -> None:
+        path = self._upgrade_status_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _resolve_updater_image(self, client: docker.DockerClient) -> str:
+        if self.settings.updater_image.strip():
+            return self.settings.updater_image.strip()
+        hostname = socket.gethostname().strip()
+        if hostname:
+            try:
+                self_container = client.containers.get(hostname)
+                image = ((self_container.attrs or {}).get("Config") or {}).get("Image")
+                if isinstance(image, str) and image.strip():
+                    return image.strip()
+            except DockerException:
+                pass
+        raise BadRequestError(
+            "unable to determine updater image automatically; set PIES_JOB_RUNNER_UPDATER_IMAGE"
+        )
+
+    def _resolve_host_data_dir(self, host_deploy_dir: Path) -> Path:
+        if self.settings.host_stage_root is not None:
+            return self.settings.host_stage_root.parent
+        return host_deploy_dir / "data"
+
+    def start_system_upgrade(
+        self,
+        payload: SystemUpgradeRequest,
+    ) -> SystemUpgradeStatusResponse:
+        """Spawn a detached ephemeral ``pies-updater`` container outside Compose lifecycle."""
+        host_deploy_dir = self.settings.host_deploy_dir
+        if host_deploy_dir is None or not str(host_deploy_dir).strip():
+            raise BadRequestError(
+                "system auto-upgrade is not configured (PIES_JOB_RUNNER_HOST_DEPLOY_DIR missing)"
+            )
+
+        client = self._get_client()
+        container_name = self._updater_container_name()
+        try:
+            existing = client.containers.get(container_name)
+            existing.reload()
+            if ((existing.attrs or {}).get("State") or {}).get("Running"):
+                raise ConflictError("a system upgrade is already in progress")
+            existing.remove(force=True)
+        except NotFound:
+            pass
+        except ConflictError:
+            raise
+        except DockerException as exc:
+            raise DockerUnavailableError(f"failed to inspect existing updater: {exc}") from exc
+
+        updater_image = self._resolve_updater_image(client)
+        host_data_dir = self._resolve_host_data_dir(host_deploy_dir)
+        job_id = f"upg-{uuid.uuid4().hex[:12]}"
+        now = _utc_now_iso()
+        initial_state: dict[str, Any] = {
+            "job_id": job_id,
+            "status": "pulling",
+            "target_tag": payload.target_tag,
+            "pinned_tag": None,
+            "image_prefix": payload.image_prefix,
+            "infra_prefix": payload.infra_prefix,
+            "from_version": payload.from_version,
+            "started_at": now,
+            "updated_at": now,
+            "finished_at": None,
+            "backup_path": None,
+            "error": None,
+            "logs": [f"[{now}] 已启动独立升级容器 ({container_name})，准备拉取 {payload.target_tag}"],
+        }
+        self._write_upgrade_status_file(initial_state)
+
+        status_file_in_updater = "/data/system/upgrade-status.json"
+        cmd = [
+            "python3",
+            "-m",
+            "pies_job_runner.updater",
+            "--deploy-dir",
+            str(host_deploy_dir),
+            "--data-dir",
+            "/data",
+            "--status-file",
+            status_file_in_updater,
+            "--job-id",
+            job_id,
+            "--target-tag",
+            payload.target_tag,
+            "--image-prefix",
+            payload.image_prefix,
+            "--infra-prefix",
+            payload.infra_prefix,
+            "--from-version",
+            payload.from_version,
+            "--compose-schema",
+            str(payload.compose_schema_version),
+        ]
+        mounts = [
+            Mount(target="/var/run/docker.sock", source="/var/run/docker.sock", type="bind"),
+            Mount(target=str(host_deploy_dir), source=str(host_deploy_dir), type="bind"),
+            Mount(target="/data", source=str(host_data_dir), type="bind"),
+        ]
+        try:
+            container = client.containers.create(
+                image=updater_image,
+                command=cmd,
+                name=container_name,
+                working_dir=str(host_deploy_dir),
+                mounts=mounts,
+                auto_remove=True,
+                labels={
+                    LABEL_MANAGED: "true",
+                    "pies.role": "system-updater",
+                    "pies.upgrade_job_id": job_id,
+                },
+            )
+            container.start()
+        except DockerException as exc:
+            initial_state["status"] = "failed"
+            initial_state["error"] = f"启动升级容器失败：{exc}"
+            initial_state["finished_at"] = _utc_now_iso()
+            initial_state["updated_at"] = initial_state["finished_at"]
+            self._write_upgrade_status_file(initial_state)
+            raise DockerUnavailableError(f"failed to launch system updater container: {exc}") from exc
+
+        return SystemUpgradeStatusResponse.model_validate(initial_state)
+
+    def get_system_upgrade_status(self) -> SystemUpgradeStatusResponse:
+        """Read current or most recent system upgrade status from shared /data/system."""
+        data = self._read_upgrade_status_file()
+        if data is None:
+            return SystemUpgradeStatusResponse(status="idle")
+
+        in_progress = {"pulling", "backing_up", "switching", "verifying"}
+        if data.get("status") in in_progress:
+            try:
+                client = self._get_client()
+                container = client.containers.get(self._updater_container_name())
+                container.reload()
+                running = bool(((container.attrs or {}).get("State") or {}).get("Running"))
+            except NotFound:
+                running = False
+            except DockerException:
+                running = True
+
+            if not running:
+                # Re-read once to avoid race where updater wrote terminal state right before exit
+                fresh = self._read_upgrade_status_file()
+                if fresh is not None:
+                    data = fresh
+                if data.get("status") in in_progress:
+                    now = _utc_now_iso()
+                    data["status"] = "failed"
+                    data["error"] = data.get("error") or "升级容器异常退出，请检查宿主机容器与备份状态。"
+                    data["finished_at"] = now
+                    data["updated_at"] = now
+                    self._write_upgrade_status_file(data)
+
+        return SystemUpgradeStatusResponse.model_validate(data)

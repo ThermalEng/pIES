@@ -1,6 +1,6 @@
 # Public Contract Compatibility and Data Migration Policy
 
-> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md) (`1.30.0`)
+> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: [Architecture Constitution](ARCHITECTURE_CONSTITUTION.md) (`1.31.0`)
 
 This page is the **sole authoritative** specification governing product versioning, public contract freeze boundaries, data upgrade/migration guarantees, and third-party artifact compatibility starting with the `2.0.0` general public release.
 
@@ -54,9 +54,9 @@ Outside `contracts/schemas/`, standalone public file and archive contracts are l
 
 ## 4. Upgrade and Rollback Operational Boundaries
 
-Single-host Docker upgrades, backups, and rollbacks run uniformly through `scripts/pies-ops.sh` (Linux/macOS) or `scripts/pies-ops.ps1` (Windows) (see [Deployment and Operations](deployment.md) for full CLI usage):
+Single-host Docker upgrades, backups, and rollbacks run uniformly through `scripts/pies-ops.sh` (Linux/macOS), `scripts/pies-ops.ps1` (Windows), or the in-app **Settings → System Version & Updates** one-click upgrade entry in prebuilt image deployments (see [Deployment and Operations](deployment.md) for architecture and CLI usage):
 
-1. **Mandatory Pre-Upgrade Backup**: `pies-ops upgrade` pauses writes, creates a consistent `ies.ops-backup@1.0.0` archive (covering PostgreSQL custom dump, `/data/objects`, `.env` / deploy config, and outer `.sha256`), and tags rollback images for both application services and ready plugins.
+1. **Mandatory Pre-Upgrade Backup & Pre-Pull Separation**: CLI `pies-ops upgrade` and browser one-click upgrades share the exact same contract—in image mode, target images are pre-pulled online before pausing writes, creating a consistent `ies.ops-backup@1.0.0` archive (covering PostgreSQL custom dump, `/data/objects`, `.env` / deploy config, and outer `.sha256`), and tagging rollback images for both application services and ready plugins; when the target image's `fun.maopao.pies.compose-schema` exceeds the local compose schema, browser auto-upgrade refuses to overwrite `docker-compose.yml` and defers to terminal instructions.
 2. **Rollback vs. Standalone Restore Boundaries**: Operators MUST NOT roll back application code/images alone against an already migrated database; note also that recovery across database, object storage, and container images is not a single cross-subsystem ACID transaction:
    - **`pies-ops rollback`**: Designed to undo the most recent `pies-ops upgrade`—it restores the matched application and ready plugin images from the `pies-rollback-*` tags saved during upgrade, then runs a single-transaction database restore and replaces `/data/objects` (existing `.env` / deploy config is preserved by default);
    - **`pies-ops restore`**: Restores only the database (single transaction), `/data/objects`, and optional config (overwritten only when `--restore-env` / `-RestoreEnv` is passed) from a given archive and **does not switch application or plugin images** (missing plugin images emit warnings only). When running standalone `restore` across versions, operators MUST switch back to matching application and plugin images separately.

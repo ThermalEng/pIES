@@ -38,7 +38,21 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
 
 *(注：`0.2.0`～`2.0.0` 的变更记录详见[更新日志](README.md)。)*
 
-## `2.0.0` 发布收尾与 `2.x` 演进
+## `2.1.0` 规划：预构建 Docker 镜像双体系分发与应用内自动升级
 
-- 待发布收尾项：在 GitHub / Gitee 正式推送 `v2.0.0` Tag、发布 GitHub Release，并在标签可下载后完成无参数冷安装最终复验；
+按 [部署与运行（`1.3.0`）](../developer-guide/zh-CN/deployment.md) 分三个切片交付，完成后转入更新日志：
+
+1. **切片 1：镜像分层瘦身与四仓多架构发版流水线**
+   - `backend/Dockerfile` 拆分 `runtime`/`test` 目标并移除依赖层 `pip --upgrade pip`，按变更频率重排 4 个镜像分层并锁定共享 `python:3.12-slim` 底座，为 `pies-backend` 写入标准 OCI 版本元数据标签；
+   - 新增纯镜像编排 `deploy/docker-compose.release.yml` 与 GitHub Actions 流水线（`release-images.yml`、`sync-base-images.yml`），实现 `v*` Tag 触发的原生 `amd64`/`arm64` 构建、GHCR 冷启动冒烟验收与 `skopeo` 无损同步至腾讯云 TCR（国内主）、阿里云 ACR（国内备）及 Docker Hub（国外备）。
+2. **切片 2：双体系一键镜像安装与无 Git 运维升级**
+   - 升级 `scripts/install.sh` / `scripts/install.ps1` 默认采用预构建镜像分发（国内 TCR→ACR→GHCR、国际 GHCR→Docker Hub 自动探测回退，拉取 `:latest` 后按 OCI Label 自动锁定 `PIES_VERSION`），保留源码构建模式；
+   - 升级 `scripts/pies-ops.sh` / `scripts/pies-ops.ps1` 支持无 Git 依赖的镜像模式“先预拉、再停写备份切换与自动回滚”，并同步更新中英文根 `README`。
+3. **切片 3：OCI 版本检测、前端新版本告警与设置页一键自动升级**
+   - 后端新增管理员专用 `/api/admin/system/update-status` 与升级编排接口，直查当前 Docker 仓库 `pies-backend:latest` OCI Labels（低频缓存、断网静默容错）；
+   - `job_runner` 扩展受控 `/v1/system/upgrade` 契约，复用 `pies-job-runner` 镜像启动一次性独立 `pies-updater` 容器完成预拉、停写备份、版本切换、`/api/readyz` 验收与失败自动回滚；
+   - 前端顶栏管理员新版本提示跳转「系统设置 → 系统版本与更新」完成镜像源切换与一键升级闭环，并通过 Docker Playwright 真浏览器验收。
+
+## 后续 `2.x` 演进
+
 - 后续 `2.x` 按[兼容与迁移政策](../developer-guide/zh-CN/compatibility-and-migration.md)以向后兼容方式持续扩展设备生态、行业评价插件与工程建模能力。

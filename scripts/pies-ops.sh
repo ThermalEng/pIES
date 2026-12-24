@@ -68,10 +68,10 @@ pIES 单机一键一致性运维工具（Linux / macOS）
            校验后按需先还原配置并自动打 pre-restore 兜底快照，在单个 PostgreSQL 事务内清库并还原 db.dump、原子替换 /data/objects 并拉起全栈
 
   upgrade  [--tag <标签> | --branch <分支>] [--allow-dirty] [--auto-rollback]
-           保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份（切换期间不重新开放写入），严格拉取目标代码并重建验证 /api/readyz
+           保留应用与全部就绪插件旧镜像标签 pies-rollback-*，停写备份（切换期间不重新开放写入），源码模式拉取代码重建，镜像模式预拉取并校验最低前置版本后切换验证 /api/readyz
 
   rollback [<备份包.tar.gz>] [--yes]
-           读取最近一次 upgrade 记录，切回原提交、优先复用本地 pies-rollback-* 应用与插件镜像并恢复升级前快照
+           读取最近一次 upgrade 记录，切回原提交（或恢复镜像版本 PIES_VERSION）、优先复用本地 pies-rollback-* 应用与插件镜像并恢复升级前快照
 EOF
 }
 
@@ -156,6 +156,66 @@ read_env_var() {
   printf '%s' "$default_val"
 }
 
+upsert_env_var() {
+  local key="$1" val="$2"
+  local file="$ENV_FILE"
+  local tmp="${file}.tmp.$$"
+  (
+    umask 077
+    if [[ -f "$file" ]] && grep -q "^${key}=" "$file"; then
+      awk -v k="$key" -v v="$val" '
+        BEGIN { replaced = 0 }
+        {
+          if (!replaced && index($0, k "=") == 1) {
+            print k "=" v
+            replaced = 1
+          } else {
+            print
+          }
+        }
+      ' "$file" > "$tmp"
+    else
+      if [[ -f "$file" ]]; then
+        awk '{ print }' "$file" > "$tmp"
+      else
+        : > "$tmp"
+      fi
+      printf '%s=%s\n' "$key" "$val" >> "$tmp"
+    fi
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv "$tmp" "$file"
+    chmod 600 "$file" 2>/dev/null || true
+  )
+}
+
+is_image_deployment() {
+  if grep -qE '^[[:space:]]*build:' "${COMPOSE_FILES[0]}" 2>/dev/null; then
+    return 1
+  fi
+  if [[ ! -f "${REPO_DIR}/backend/Dockerfile" ]]; then
+    return 0
+  fi
+  if [[ -n "$(read_env_var "PIES_IMAGE_PREFIX" "")" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+semver_lt() {
+  local a="${1#v}" b="${2#v}"
+  a="${a%%-*}"; b="${b%%-*}"
+  [[ "$a" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$b" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  local a1 a2 a3 b1 b2 b3
+  IFS='.' read -r a1 a2 a3 <<< "$a"
+  IFS='.' read -r b1 b2 b3 <<< "$b"
+  ((10#$a1 < 10#$b1)) && return 0
+  ((10#$a1 > 10#$b1)) && return 1
+  ((10#$a2 < 10#$b2)) && return 0
+  ((10#$a2 > 10#$b2)) && return 1
+  ((10#$a3 < 10#$b3)) && return 0
+  return 1
+}
+
 dc() {
   local args=(docker compose)
   if [[ -n "$COMPOSE_PROJECT" ]]; then
@@ -195,6 +255,16 @@ detect_pies_version() {
   ver="$(dc exec -T backend python3 -c "import iesplan; print(iesplan.__version__)" 2>/dev/null | tr -d '[:space:]' || true)"
   if [[ -z "$ver" && -f "${REPO_DIR}/backend/pyproject.toml" ]]; then
     ver="$(awk -F'"' '/^version[[:space:]]*=/ {print $2; exit}' "${REPO_DIR}/backend/pyproject.toml" 2>/dev/null || true)"
+  fi
+  if [[ -z "$ver" ]]; then
+    local img_ref=""
+    img_ref="$(service_image_info backend | cut -d'|' -f1)"
+    if [[ -n "$img_ref" ]]; then
+      ver="$(docker inspect "$img_ref" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+      if [[ -z "$ver" ]]; then
+        ver="$(docker inspect "$img_ref" --format '{{index .Config.Labels "fun.maopao.pies.release-tag"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+      fi
+    fi
   fi
   printf '%s' "${ver:-unknown}"
 }
@@ -645,23 +715,68 @@ cmd_restore() {
 }
 
 cmd_upgrade() {
-  require_cmd git
+  local image_mode=0
+  if is_image_deployment; then
+    image_mode=1
+  fi
+
+  if ((image_mode)); then
+    [[ -z "$UPGRADE_BRANCH" ]] || fail "预构建镜像部署模式不支持 --branch，请使用 --tag <vX.Y.Z|latest>"
+    [[ -n "$UPGRADE_TAG" ]] || fail "预构建镜像部署模式请指定目标标签，例如：--tag v2.1.0"
+  else
+    require_cmd git
+  fi
+
   resolve_db_creds
   ensure_postgres_ready
 
-  if ((ALLOW_DIRTY == 0)); then
+  if ((image_mode == 0 && ALLOW_DIRTY == 0)); then
     if [[ -n "$(git -C "$REPO_DIR" status --porcelain)" ]]; then
       fail "仓库工作区存在未提交改动，请先提交/暂存或显式传入 --allow-dirty"
     fi
   fi
 
-  local ts ts_tag prev_ver prev_ref prev_commit
+  local ts ts_tag prev_ver prev_ref="" prev_commit="" prev_pies_version=""
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
   ts_tag="$(date -u +%Y%m%d%H%M%S)"
   prev_ver="$(detect_pies_version)"
-  detect_git_meta
-  prev_ref="$GIT_REF"
-  prev_commit="$GIT_COMMIT"
+  prev_pies_version="$(read_env_var "PIES_VERSION" "latest")"
+  if ((image_mode == 0)); then
+    detect_git_meta
+    prev_ref="$GIT_REF"
+    prev_commit="$GIT_COMMIT"
+  else
+    # 在停服前先在线预拉取目标镜像，并校验最低前置版本契约 fun.maopao.pies.min-upgrade-from
+    info "预拉取目标版本镜像 (${UPGRADE_TAG})..."
+    PIES_VERSION="$UPGRADE_TAG" dc pull || fail "预拉取目标版本镜像失败：${UPGRADE_TAG}（当前运行服务未受影响）"
+
+    local image_prefix target_backend_img min_upgrade_from=""
+    image_prefix="$(read_env_var "PIES_IMAGE_PREFIX" "ghcr.io/thermaleng")"
+    image_prefix="${image_prefix%/}"
+    target_backend_img="${image_prefix}/pies-backend:${UPGRADE_TAG}"
+    min_upgrade_from="$(docker inspect "$target_backend_img" --format '{{index .Config.Labels "fun.maopao.pies.min-upgrade-from"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ -n "$min_upgrade_from" ]]; then
+      local cur_semver="$prev_ver"
+      if [[ "$cur_semver" == "unknown" && -n "$prev_pies_version" ]]; then
+        local prev_img="${image_prefix}/pies-backend:${prev_pies_version}"
+        cur_semver="$(docker inspect "$prev_img" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ -z "$cur_semver" ]]; then
+          cur_semver="$(docker inspect "$prev_img" --format '{{index .Config.Labels "fun.maopao.pies.release-tag"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+        fi
+        if [[ -z "$cur_semver" && "$prev_pies_version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+          cur_semver="$prev_pies_version"
+        fi
+      fi
+      local norm_cur="${cur_semver#v}"
+      norm_cur="${norm_cur%%-*}"
+      if [[ ! "$norm_cur" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        fail "无法识别当前运行版本（请先启动 backend 或在 .env 中锁定 PIES_VERSION），无法校验目标版本最低前置版本 (${min_upgrade_from})。"
+      fi
+      if semver_lt "$cur_semver" "$min_upgrade_from"; then
+        fail "当前运行版本 (${cur_semver}) 低于目标版本 (${UPGRADE_TAG}) 要求的最低前置版本 (${min_upgrade_from})，禁止跨版本直跳；请先升级至 ${min_upgrade_from} 后再继续升级。"
+      fi
+    fi
+  fi
 
   # 1. 为现有应用镜像和所有已就绪插件镜像打本地回滚标签（仓库名全小写，时间戳置于 tag 段）
   local rb_backend="pies-rollback-backend:${ts_tag}"
@@ -727,8 +842,10 @@ cmd_upgrade() {
 {
   "schema": "ies.ops-upgrade-state",
   "schema_version": "1.0.0",
+  "mode": "$( ((image_mode)) && printf 'image' || printf 'source' )",
   "recorded_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "prev_version": "$(json_escape "$prev_ver")",
+  "prev_pies_version": "$(json_escape "$prev_pies_version")",
   "prev_git_ref": "$(json_escape "$prev_ref")",
   "prev_git_commit": "$(json_escape "$prev_commit")",
   "pre_upgrade_backup": "$(json_escape "$pre_backup")",
@@ -744,26 +861,50 @@ cmd_upgrade() {
 EOF
   chmod 600 "$state_file"
 
-  # 4. 严格拉取并切换目标版本代码（不吞 Git 错误），随后重建并验收
+  # 4. 切换目标版本并启动验收
   local upgrade_ok=1
-  if [[ -n "$UPGRADE_TAG" ]]; then
-    info "拉取并切换至发布标签 ${UPGRADE_TAG}..."
-    if ! git -C "$REPO_DIR" fetch --tags origin || ! git -C "$REPO_DIR" checkout "tags/${UPGRADE_TAG}"; then
-      upgrade_ok=0
+  if ((image_mode)); then
+    local target_pinned="$UPGRADE_TAG"
+    if [[ "$UPGRADE_TAG" == "latest" && -n "${target_backend_img:-}" ]]; then
+      local detected_tag
+      detected_tag="$(docker inspect "$target_backend_img" --format '{{index .Config.Labels "fun.maopao.pies.release-tag"}}' 2>/dev/null | tr -d '[:space:]' || true)"
+      if [[ "$detected_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+        if [[ -n "${image_prefix:-}" ]]; then
+          for svc_img in pies-backend pies-web pies-job-runner pies-plugin-base; do
+            docker tag "${image_prefix%/}/${svc_img}:latest" "${image_prefix%/}/${svc_img}:${detected_tag}" 2>/dev/null || true
+          done
+        fi
+        target_pinned="$detected_tag"
+      fi
     fi
-  elif [[ -n "$UPGRADE_BRANCH" ]]; then
-    info "拉取并切换至分支 ${UPGRADE_BRANCH}..."
-    if ! git -C "$REPO_DIR" fetch origin "$UPGRADE_BRANCH" || ! git -C "$REPO_DIR" checkout "$UPGRADE_BRANCH" || ! git -C "$REPO_DIR" pull --ff-only origin "$UPGRADE_BRANCH"; then
-      upgrade_ok=0
-    fi
-  fi
-
-  if ((upgrade_ok)); then
-    info "重建并启动目标版本容器栈..."
-    if ! dc up -d --build; then
+    upsert_env_var "PIES_VERSION" "$target_pinned"
+    export PIES_VERSION="$target_pinned"
+    info "切换 PIES_VERSION=${target_pinned} 并重启目标版本容器栈..."
+    if ! dc up -d --remove-orphans; then
       upgrade_ok=0
     elif ! wait_backend_ready 240; then
       upgrade_ok=0
+    fi
+  else
+    if [[ -n "$UPGRADE_TAG" ]]; then
+      info "拉取并切换至发布标签 ${UPGRADE_TAG}..."
+      if ! git -C "$REPO_DIR" fetch --tags origin || ! git -C "$REPO_DIR" checkout "tags/${UPGRADE_TAG}"; then
+        upgrade_ok=0
+      fi
+    elif [[ -n "$UPGRADE_BRANCH" ]]; then
+      info "拉取并切换至分支 ${UPGRADE_BRANCH}..."
+      if ! git -C "$REPO_DIR" fetch origin "$UPGRADE_BRANCH" || ! git -C "$REPO_DIR" checkout "$UPGRADE_BRANCH" || ! git -C "$REPO_DIR" pull --ff-only origin "$UPGRADE_BRANCH"; then
+        upgrade_ok=0
+      fi
+    fi
+
+    if ((upgrade_ok)); then
+      info "重建并启动目标版本容器栈..."
+      if ! dc up -d --build; then
+        upgrade_ok=0
+      elif ! wait_backend_ready 240; then
+        upgrade_ok=0
+      fi
     fi
   fi
 
@@ -772,7 +913,11 @@ EOF
       warn "升级失败，按 --auto-rollback 自动回滚至升级前状态（切换期间无新写入丢失）..."
       ASSUME_YES=1
       cmd_rollback "$pre_backup"
-      fail "升级失败并已自动回滚至升级前状态 (${prev_ver} / ${prev_commit:0:8})"
+      local rollback_desc="${prev_ver} / ${prev_commit:0:8}"
+      if ((image_mode)); then
+        rollback_desc="${prev_ver} / ${prev_pies_version:-latest}"
+      fi
+      fail "升级失败并已自动回滚至升级前状态 (${rollback_desc})"
     fi
     fail "升级失败（web/backend 已保持暂停或未就绪，写入面未被污染）；请执行一键回滚：bash scripts/pies-ops.sh rollback --yes"
   fi
@@ -786,6 +931,7 @@ cmd_rollback() {
   local explicit_archive="${1:-}"
   local state_file="${REPO_DIR}/backups/state/last-upgrade.json"
   local archive="$explicit_archive"
+  local state_mode="" prev_pies_version=""
   local prev_commit="" prev_ref=""
   local rb_backend="" orig_backend="" rb_web="" orig_web="" rb_jr="" orig_jr=""
   local plugin_pairs=()
@@ -806,6 +952,8 @@ vals = [
     (rb.get("web") or {}).get("original") or "",
     (rb.get("job_runner") or {}).get("tag") or "",
     (rb.get("job_runner") or {}).get("original") or "",
+    d.get("mode") or "",
+    d.get("prev_pies_version") or "",
 ]
 for v in vals:
     print(v)
@@ -829,6 +977,8 @@ for item in (d.get("rollback_plugin_images") or []):
           6) orig_web="$line" ;;
           7) rb_jr="$line" ;;
           8) orig_jr="$line" ;;
+          9) state_mode="$line" ;;
+          10) prev_pies_version="$line" ;;
           *)
             if [[ "$line" == PLUGIN\|* ]]; then
               plugin_pairs+=("${line#PLUGIN|}")
@@ -842,14 +992,29 @@ for item in (d.get("rollback_plugin_images") or []):
 
   [[ -n "$archive" && -f "$archive" ]] || fail "未找到可用的回滚备份包（请显式传入路径或先通过 upgrade 生成状态）"
 
+  local rollback_image_mode=0
+  if [[ "$state_mode" == "image" ]] || is_image_deployment; then
+    rollback_image_mode=1
+  fi
+
   if ((ASSUME_YES == 0)); then
-    printf '即将回滚至快照 %s（代码目标：%s），是否继续？[y/N] ' "$archive" "${prev_commit:-保持当前代码}"
+    local target_desc="${prev_commit:-保持当前代码}"
+    if ((rollback_image_mode)) && [[ -n "$prev_pies_version" ]]; then
+      target_desc="PIES_VERSION=${prev_pies_version}"
+    fi
+    printf '即将回滚至快照 %s（目标：%s），是否继续？[y/N] ' "$archive" "$target_desc"
     local ans=""
     read -r ans
     [[ "$ans" == "y" || "$ans" == "Y" || "$ans" == "yes" ]] || fail "用户取消回滚"
   fi
 
-  if [[ -n "$prev_commit" ]] && command -v git >/dev/null 2>&1 && git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if ((rollback_image_mode)); then
+    if [[ -n "$prev_pies_version" ]]; then
+      info "恢复 .env 中 PIES_VERSION=${prev_pies_version}..."
+      upsert_env_var "PIES_VERSION" "$prev_pies_version"
+      export PIES_VERSION="$prev_pies_version"
+    fi
+  elif [[ -n "$prev_commit" ]] && command -v git >/dev/null 2>&1 && git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     info "切回升级前代码版本 (${prev_ref:-detached} @ ${prev_commit:0:8})..."
     local ref_sha=""
     if [[ -n "$prev_ref" && "$prev_ref" != "detached" ]]; then
@@ -895,6 +1060,9 @@ for item in (d.get("rollback_plugin_images") or []):
 
   if ((reused_all)); then
     info "已复用本地保留的升级前应用镜像与 ${restored_plugins} 个插件镜像，跳过重编译"
+  elif ((rollback_image_mode)); then
+    info "本地回滚应用镜像不完整，正在按 PIES_VERSION=${prev_pies_version:-latest} 重新拉取镜像（已还原 ${restored_plugins} 个插件镜像）..."
+    dc pull
   else
     info "本地回滚应用镜像不完整，正在按回退后代码重新构建镜像（已还原 ${restored_plugins} 个插件镜像）..."
     dc build
