@@ -196,8 +196,7 @@ bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
 ```
 
 > [!NOTE]
-> - **版本锁定**：安装或升级拉取 `latest` 镜像后，会自动读取镜像内嵌的发布标签并锁定到 `.env` 中的 `PIES_VERSION`（如 `v2.0.0`），避免后续误触静默跨版。
-> - **自定义端口**：默认使用 `8080` 端口；如需改用其他端口（如 `8081`），Windows 在命令前加上 `$env:PIES_PORT="8081";`，Linux / macOS 在 `bash` 前加上 `PIES_PORT=8081`。
+> 默认使用 `8080` 端口；如需改用其他端口（如 `8081`），Windows 在命令前加上 `$env:PIES_PORT="8081";`，Linux / macOS 在 `bash` 前加上 `PIES_PORT=8081`。
 
 ### 本地源码构建与升级（开发者）
 

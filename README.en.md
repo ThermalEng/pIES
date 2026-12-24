@@ -196,8 +196,7 @@ bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
 ```
 
 > [!NOTE]
-> - **Auto Version Pinning**: After pulling `:latest` during install or upgrade, the script reads the embedded release tag from image metadata and pins `PIES_VERSION` in `.env` (e.g. `v2.0.0`) so accidental pulls won't silently jump releases.
-> - **Custom Port**: Defaults to `8080`; to use another port (e.g. `8081`), prepend `$env:PIES_PORT="8081";` on Windows or pass `PIES_PORT=8081` before `bash` on Linux / macOS.
+> Defaults to port `8080`; to use another port (e.g. `8081`), prepend `$env:PIES_PORT="8081";` on Windows or pass `PIES_PORT=8081` before `bash` on Linux / macOS.
 
 ### Local Source Build &amp; Upgrade (Developers)
 
