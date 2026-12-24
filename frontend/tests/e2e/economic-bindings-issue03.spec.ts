@@ -103,13 +103,23 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await expect(page.locator('#mp-tariff-cat-electricity_import')).toHaveValue('')
   await page.locator('#mp-tariff-cat-electricity_import').selectOption('op_elec')
 
+  const pricingKind = econPanel.getByRole('combobox', { name: '计价方式' })
+  await expect(pricingKind.getByRole('option')).toHaveText([
+    '固定单价', '分时价格序列（单条周期或全期 CSV）',
+    '分月分时典型日（1～12月各配1日曲线）', '月度阶梯计价（按月累计用能分档）',
+  ])
+  await pricingKind.selectOption('monthly_daily')
+  await expect(econPanel.getByText(/每月各绑定 1 条单日分时价格曲线/)).toBeVisible()
+
   // 切换到分时价格序列：仅展示下拉绑定控件（无 64-hex 文本框）
-  await page.locator('#mp-tariff-kind-electricity_import').selectOption('time_series')
+  await pricingKind.selectOption('time_series')
+  await expect(econPanel.getByText(/按周期循环或全运营期展开/)).toBeVisible()
   await expect(page.locator('#mp-tariff-ts-pick-electricity_import')).toBeVisible()
   await expect(page.locator('#mp-tariff-ts-ref-electricity_import')).toHaveCount(0)
 
   // 切换到月度阶梯计价，配置递减购入单价（非凸）并验证阈值/单价单位可编辑 → 弹出非凸 MILP 求解性能警告
-  await page.locator('#mp-tariff-kind-electricity_import').selectOption('monthly_tiered')
+  await pricingKind.selectOption('monthly_tiered')
+  await expect(econPanel.getByText(/按自然月累计.*末档无上限/)).toBeVisible()
   await page.getByLabel('electricity_import tier 1 threshold unit').fill('MWh')
   await page.getByLabel('electricity_import tier 1 unit').fill('CNY/MWh')
   await page.getByLabel('electricity_import tier 2 unit').fill('CNY/MWh')
@@ -118,7 +128,8 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await expect(econPanel).toContainText(/非凸阶梯单价|Non-convex tiered prices/i)
 
   // 切回常量单价 0.7 CNY/kWh 并开启按月最大容量收费 30 CNY/kW
-  await page.locator('#mp-tariff-kind-electricity_import').selectOption('constant')
+  await pricingKind.selectOption('constant')
+  await expect(econPanel.getByText('全运营期采用同一固定单价。')).toBeVisible()
   await page.locator('#mp-tariff-const-val-electricity_import').fill('0.7')
   await page.locator('#mp-tariff-mcc-toggle-electricity_import').check()
   await page.locator('#mp-tariff-mcc-rate-electricity_import').fill('30')
@@ -155,13 +166,17 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.getByTestId('mp-cons-cat-0-change').click()
   await expect(page.locator('#mp-cons-cat-0')).toHaveValue('cap_equip')
   await expect(page.locator('#mp-cons-cat-0 option:checked')).toHaveText('设备购置')
-  await page.getByLabel('construction[0].linear[0].property').selectOption('rated_heat_kw')
+  await expect(econPanel.getByText(/固定造价.*单位 CNY/)).toBeVisible()
+  await expect(econPanel.getByText(/按规模乘算.*单价 × 选定参数值/)).toBeVisible()
+  const ratedHeat = { label: '额定供热功率 (kW)' }
+  await page.getByLabel('construction[0].linear[0].property').selectOption(ratedHeat)
   await page.getByLabel('construction[0].linear[0].value').fill('2800')
   await page.getByLabel('construction[0].linear[0].unit').fill('CNY/kW')
 
   await page.locator('#mp-maint-add-btn').click()
   await page.locator('#mp-maint-cat-0').selectOption('op_maint')
-  await page.getByLabel('maintenance[0].property').selectOption('rated_heat_kw')
+  await expect(econPanel.getByText(/计费基准（固定年费/)).toBeVisible()
+  await page.getByLabel('maintenance[0].property').selectOption(ratedHeat)
   await page.getByLabel('maintenance[0].unit_cost.value').fill('28')
   await page.getByLabel('maintenance[0].unit_cost.unit').fill('CNY/kW/a')
 
@@ -179,6 +194,16 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
     await expect(econPanel.getByText(title)).toBeVisible()
   }
   await page.locator('#mp-maint-cat-2').selectOption('cap_equip')
+  await expect(econPanel.getByText(/计费基准（按年固定金额/)).toBeVisible()
+  const seriesBasis = page.getByLabel('maintenance[2].property')
+  await seriesBasis.selectOption(ratedHeat)
+  await expect(seriesBasis).toHaveValue('rated_heat_kw')
+  const language = page.getByRole('button', { name: /语言|Language/i })
+  await language.click()
+  await expect(seriesBasis.getByRole('option', { name: 'Rated heating power (kW)' })).toHaveAttribute('value', 'rated_heat_kw')
+  await expect(seriesBasis).toHaveValue('rated_heat_kw')
+  await language.click()
+  await seriesBasis.selectOption({ label: '按年固定金额（不乘任何参数）' })
   const y1Input = page.getByLabel('maintenance[2].year[1]', { exact: true })
   await y1Input.fill('2')
   await y1Input.press('Enter')
@@ -239,6 +264,8 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
     },
   ])
   expect(savedHp.economics.maintenance).toHaveLength(3)
+  expect(savedHp.economics.maintenance[0].property).toBe('rated_heat_kw')
+  expect(savedHp.economics.maintenance[2]).not.toHaveProperty('property')
   expect(savedHp.economics.maintenance[2].schedule).toEqual({
     '10': { value: '25000', unit: 'CNY' },
   })
@@ -263,6 +290,14 @@ test('1.8.0 device-bound economics GUI: existing tariffs + non-convex warning + 
   await page.reload()
   await page.getByText('grid1', { exact: true }).first().click()
   await page.locator('#mp-device-sidebar-tab-economics').click()
+  // 无 default_tax_categories 的旧配置下，已配合法财税科目默认折叠为摘要行
+  await expect(page.getByTestId('mp-tariff-cat-electricity_import-summary')).toContainText('电力购售')
+  await expect(page.locator('#mp-tariff-cat-electricity_import')).toHaveCount(0)
+  await econPanel.getByRole('button', { name: '更改', exact: true }).click()
+  await expect(econPanel.getByLabel('electricity_import tax category')).toHaveValue('op_elec')
+  await econPanel.getByRole('button', { name: '收起', exact: true }).click()
+  await expect(page.getByTestId('mp-tariff-cat-electricity_import-summary')).toContainText('电力购售')
+  await expect(page.locator('#mp-tariff-cat-electricity_import')).toHaveCount(0)
   await expect(page.locator('#mp-tariff-const-val-electricity_import')).toHaveValue('0.7')
   await expect(page.locator('#mp-tariff-mcc-rate-electricity_import')).toHaveValue('30')
 
@@ -348,6 +383,17 @@ test('切换预设后按最新适用域确认设备科目，应用映射保留�
   await expect(grid.locator('select')).toHaveValue('new_power')
   await expect(hp.locator('select')).toHaveValue('new_repair')
   expect(await readDevices()).toEqual(initial)
+
+  // 旧科目失效时，侧栏应直接展开并保留原值，等待显式确认。
+  const model = await context.newPage()
+  await model.goto(`/projects/${pid}/model`)
+  await model.getByText('grid1', { exact: true }).first().click()
+  await model.locator('#mp-device-sidebar-tab-economics').click()
+  const panel = model.getByTestId('mp-device-economics')
+  await expect(panel.getByText(/当前科目「op_elec」在当前预设下缺失或不适用/)).toBeVisible()
+  await expect(panel.getByLabel('electricity_import tax category')).toHaveValue('op_elec')
+  await expect(panel.getByRole('button', { name: '收起', exact: true })).toHaveCount(0)
+  await model.close()
 
   await grid.locator('select').selectOption('other')
   const doc = page.locator('#finance-overrides-doc')

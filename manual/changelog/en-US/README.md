@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-24 — Modeling Economics Form UX Polish & Region Flag Scope Tightening
+
+- **When completed**: 2026-12-24, closing out manual engineering UX feedback following the `2.0.0` multi-region quote preset refactor.
+- **What changed**:
+  - **Default collapse for valid assigned tax categories**: `DeviceEconomicsEditor.tsx` now collapses any energy tariff, construction, or maintenance row whose `tax_category` is valid under the active profile (including legacy projects and demo archives without `default_tax_categories`) into a single-line summary with **Change** / **Hide** controls, expanding automatically only when missing or invalid.
+  - **Engineering-friendly pricing and scaling-basis labels**: Replaced raw pricing-kind identifiers with clear engineering labels plus an inline description beneath the selector; passed parameter engineering labels and units (`propertyOptions`) into construction (`fixed` / `linear[]`) and maintenance (`annual_constant` / `annual_series`) forms with explicit billing-basis guidance.
+  - **Region flag badge scope tightened**: Kept region flag emoji badges on Market selection cards under **Models & Algorithms** and the collapsible read-only sidebar reference card while removing them from the System Modeling candidate Palette and Library Drawer; synced bilingual developer and user guides.
+- **What problem it solved**: Prevents legacy grid ports from displaying confusing unrelated tax dropdown options by default, clarifies monthly typical-day pricing and PV parameter-scaled CAPEX/O&M billing, and keeps the modeling palette compact.
+- **Release status**: Repository version is `2.0.0`; verified via Docker frontend build, logic unit tests, and targeted Chromium Playwright regression.
+
 ### 2026-12-19 — `2.0.0` Release Prep Closeout: Ecosystem Cutover, Starter Packages & CN Mirror Build Fix
 
 - **When completed**: 2026-12-19, completing Stage 3 multi-repo ecosystem alignment and pre-tag starter-package/installer hardening for `v2.0.0`.

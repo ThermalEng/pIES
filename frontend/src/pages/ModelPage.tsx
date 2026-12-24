@@ -50,7 +50,7 @@ import {
   DeviceEconomicsEditor,
 } from '../features/modeling/components/DeviceEconomicsEditor'
 import type { PriceSeriesOption } from '../features/modeling/components/DeviceEconomicsEditor'
-import { buildReferenceQuotes, formatRegionBadge } from '../features/modeling/quoteLocalization'
+import { buildReferenceQuotes } from '../features/modeling/quoteLocalization'
 import { listEcosystemArtifacts, setArtifactPreferences } from '../features/customization'
 import type { LocalArtifactDto } from '../features/customization'
 import {
@@ -72,7 +72,7 @@ import type {
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../shared/yamlDoc'
-import { computeProjectHorizonSteps, regionCodeToFlagEmoji, stepsPerDayForResolution } from '../shared/units'
+import { computeProjectHorizonSteps, stepsPerDayForResolution } from '../shared/units'
 import {
   Alert,
   Badge,
@@ -1428,19 +1428,7 @@ function Palette({
         </div>
         <div className="mp-palette-item__sub">
           <span className="mp-palette-item__meta">{carrierText || '—'}</span>
-          <span className="ies-flex" style={{ gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {(item.metadata?.device_summary?.supported_regions ?? []).map((rCode) => (
-              <span
-                key={rCode}
-                title={formatRegionBadge(rCode)}
-                data-testid={`mp-palette-region-${rCode}`}
-                style={{ fontSize: '12px', lineHeight: 1 }}
-              >
-                {regionCodeToFlagEmoji(rCode) ?? rCode}
-              </span>
-            ))}
-            <code className="mp-palette-item__id">{item.stable_id.replace(/^ies\.device\./, '')}</code>
-          </span>
+          <code className="mp-palette-item__id">{item.stable_id.replace(/^ies\.device\./, '')}</code>
         </div>
       </div>
     )
@@ -1600,14 +1588,6 @@ function PrototypeLibraryDrawer({
                   <Badge label={`r${item.version}`} variant="neutral" size="sm" />
                   <Badge label={lt(`panel.cat.${cat}`)} variant="neutral" size="sm" />
                   <Badge label={tier} variant={tier === 'generic' ? 'primary' : 'neutral'} size="sm" />
-                  {(item.metadata?.device_summary?.supported_regions ?? []).map((rCode) => (
-                    <Badge
-                      key={rCode}
-                      label={formatRegionBadge(rCode)}
-                      variant="neutral"
-                      size="sm"
-                    />
-                  ))}
                 </div>
                 {tags.length > 0 ? (
                   <div className="ies-text-note" style={{ fontSize: 'var(--ies-fs-xs)', marginTop: '2px' }}>
@@ -2842,6 +2822,11 @@ function DeviceSidebar({
               connected: connectedPorts.has(name),
             }))}
             propertyNames={propertyNames}
+            propertyOptions={propEntries.map(([name, spec]) => ({
+              name,
+              label: engineeringText(spec.engineering_semantics?.label, locale) ?? name,
+              unit: spec.unit ?? '',
+            }))}
             economics={device.economics}
             taxCategories={taxCategories}
             defaultTaxCategories={defaultTaxCategories}
