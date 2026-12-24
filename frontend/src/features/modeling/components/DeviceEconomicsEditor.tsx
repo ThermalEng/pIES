@@ -57,12 +57,19 @@ export interface DeviceEconomicsPortInfo {
   connected?: boolean
 }
 
+export interface DeviceEconomicsPropertyOption {
+  name: string
+  label?: string
+  unit?: string
+}
+
 export interface DeviceEconomicsEditorProps {
   deviceId: string
   deviceKind: DeviceKind
   currency: string
   ports: DeviceEconomicsPortInfo[]
   propertyNames: string[]
+  propertyOptions?: DeviceEconomicsPropertyOption[]
   economics: DeviceEconomics | null | undefined
   taxCategories: TaxCategoryOption[]
   defaultTaxCategories?: DefaultTaxCategories
@@ -564,6 +571,7 @@ export function DeviceEconomicsEditor({
   currency,
   ports,
   propertyNames,
+  propertyOptions,
   economics,
   taxCategories,
   defaultTaxCategories,
@@ -583,6 +591,16 @@ export function DeviceEconomicsEditor({
   const { locale } = useI18n()
   const zh = locale === 'zh'
   const autoCreatedMaintIdsRef = useRef<Set<string>>(new Set())
+
+  const propLabelMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const opt of propertyOptions ?? []) {
+      const base = opt.label && opt.label.trim() ? opt.label.trim() : opt.name
+      map.set(opt.name, opt.unit ? `${base} (${opt.unit})` : base)
+    }
+    return map
+  }, [propertyOptions])
+  const formatPropOption = (name: string): string => propLabelMap.get(name) ?? name
 
   const initialIncomplete = useMemo(
     () => (economics && !isEmptyEconomics(economics) ? checkFormRepresentableEconomics(deviceKind, economics) : null),
@@ -769,11 +787,9 @@ export function DeviceEconomicsEditor({
     const currentCat = value ? pool.find((c) => c.id === value) : undefined
     const rawCat = value ? taxCategories.find((c) => c.id === value) : undefined
     const isInvalid = Boolean(categoriesLoaded && value && !currentCat)
-    const isAutoMatched = Boolean(
-      value && currentCat && resolved.source !== 'manual' && value === resolved.categoryId,
-    )
+    const hasValidCategory = Boolean(value && currentCat)
     const isExpanded =
-      expandedCatRows.has(rowKey) || !isAutoMatched || isInvalid || (categoriesLoaded && pool.length === 0)
+      expandedCatRows.has(rowKey) || !hasValidCategory || isInvalid || (categoriesLoaded && pool.length === 0)
     const recommendedCat = resolved.categoryId
       ? pool.find((c) => c.id === resolved.categoryId)
       : undefined
@@ -831,7 +847,7 @@ export function DeviceEconomicsEditor({
               </option>
             ))}
           </Select>
-          {isAutoMatched ? (
+          {hasValidCategory ? (
             <Button
               size="sm"
               variant="ghost"
@@ -1207,11 +1223,28 @@ export function DeviceEconomicsEditor({
                       changePricingKind(portName, tariff, e.target.value as EnergyTariffPricing['kind'])
                     }
                   >
-                    <option value="constant">{zh ? '常量单价 (constant)' : 'Constant (constant)'}</option>
-                    <option value="time_series">{zh ? '分时价格序列 (time_series)' : 'Time series (time_series)'}</option>
-                    <option value="monthly_daily">{zh ? '分月典型日 (monthly_daily)' : 'Monthly daily (monthly_daily)'}</option>
-                    <option value="monthly_tiered">{zh ? '月度阶梯计价 (monthly_tiered)' : 'Monthly tiered (monthly_tiered)'}</option>
+                    <option value="constant">{zh ? '固定单价' : 'Constant unit price'}</option>
+                    <option value="time_series">{zh ? '分时价格序列（单条周期或全期 CSV）' : 'Time-series CSV (repeat or full)'}</option>
+                    <option value="monthly_daily">{zh ? '分月分时典型日（1～12月各配1日曲线）' : 'Monthly typical-day TOU (12 monthly curves)'}</option>
+                    <option value="monthly_tiered">{zh ? '月度阶梯计价（按月累计用能分档）' : 'Monthly tiered (by monthly volume)'}</option>
                   </Select>
+                  <p className="mp-sidebar__hint" style={{ margin: 0 }}>
+                    {pricing.kind === 'monthly_daily'
+                      ? (zh
+                          ? '1～12 月每月各绑定 1 条单日分时价格曲线，求解时按公历每月天数自动循环展开（适用于逐月调整的代理购电分时电价）。'
+                          : 'Bind one daily TOU curve per month (1–12); expanded across each calendar month during solving.')
+                      : pricing.kind === 'time_series'
+                        ? (zh
+                            ? '绑定一条价格 CSV 序列，按周期循环或全运营期展开。'
+                            : 'Bind a single price CSV series (repeating cycle or full horizon).')
+                        : pricing.kind === 'monthly_tiered'
+                          ? (zh
+                              ? '按自然月累计购/售用能量分段计价，末档无上限。'
+                              : 'Tiered pricing by monthly cumulative volume; last tier is open-ended.')
+                          : (zh
+                              ? '全运营期采用同一固定单价。'
+                              : 'Single constant unit price for the full horizon.')}
+                  </p>
 
                   {pricing.kind === 'constant' ? (
                     <div className="ies-flex" style={{ gap: '6px' }}>
@@ -1822,14 +1855,18 @@ export function DeviceEconomicsEditor({
                       ),
                     `construction[${idx}].tax_category`,
                   )}
-                  <div className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
-                    <span className="mp-sidebar__hint" style={{ minWidth: '42px' }}>{zh ? '固定' : 'Fixed'}</span>
+                  <div className="ies-stack" style={{ gap: '2px' }}>
+                    <span className="mp-sidebar__hint" style={{ margin: 0 }}>
+                      {zh
+                        ? `固定造价（可选，与设备规模无关，单位 ${item.fixed?.unit ?? currency}）`
+                        : `Fixed cost (optional, size-independent, ${item.fixed?.unit ?? currency})`}
+                    </span>
                     <Input
                       id={`mp-cons-fixed-${idx}`}
                       aria-label={`construction[${idx}].fixed`}
                       value={item.fixed?.value ?? ''}
                       disabled={disabled || saving}
-                      placeholder={zh ? '可选固定造价' : 'Optional fixed'}
+                      placeholder={zh ? '留空表示无固定造价' : 'Optional fixed cost'}
                       onChange={(e) => {
                         const raw = e.target.value
                         setConstructionItems(
@@ -1848,6 +1885,11 @@ export function DeviceEconomicsEditor({
                   </div>
                   {(item.linear ?? []).map((term, tIdx) => (
                     <div key={tIdx} className="ies-stack" style={{ gap: '4px', paddingLeft: '6px', borderLeft: '2px solid var(--ies-border)' }}>
+                      <span className="mp-sidebar__hint" style={{ margin: 0 }}>
+                        {zh
+                          ? '按规模乘算（该项造价 = 单价 × 选定参数值）'
+                          : 'Linear scaling (cost = unit price × selected parameter)'}
+                      </span>
                       <div className="ies-flex" style={{ gap: '4px' }}>
                         <Select
                           aria-label={`construction[${idx}].linear[${tIdx}].property`}
@@ -1869,10 +1911,10 @@ export function DeviceEconomicsEditor({
                           }
                         >
                           {term.property && !propertyNames.includes(term.property) ? (
-                            <option value={term.property}>{term.property}</option>
+                            <option value={term.property}>{formatPropOption(term.property)}</option>
                           ) : null}
                           {propertyNames.map((p) => (
-                            <option key={p} value={p}>{p}</option>
+                            <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
                         <Button
@@ -2113,6 +2155,11 @@ export function DeviceEconomicsEditor({
 
                     {item.kind === 'annual_constant' ? (
                       <>
+                        <span className="mp-sidebar__hint" style={{ margin: 0 }}>
+                          {zh
+                            ? '计费基准（固定年费，或按选定规模参数乘算年费）'
+                            : 'Billing basis (fixed per year, or scaled by a parameter)'}
+                        </span>
                         <Select
                           aria-label={`maintenance[${idx}].property`}
                           value={item.property ?? ''}
@@ -2132,9 +2179,9 @@ export function DeviceEconomicsEditor({
                             )
                           }}
                         >
-                          <option value="">{zh ? '无规模因子（固定年费）' : 'No property (fixed/year)'}</option>
+                          <option value="">{zh ? '固定年费（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
                           {propertyNames.map((p) => (
-                            <option key={p} value={p}>{p}</option>
+                            <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
                         <div className="ies-flex" style={{ gap: '4px' }}>
@@ -2172,6 +2219,11 @@ export function DeviceEconomicsEditor({
 
                     {item.kind === 'annual_series' ? (
                       <div className="ies-stack" style={{ gap: '4px' }}>
+                        <span className="mp-sidebar__hint" style={{ margin: 0 }}>
+                          {zh
+                            ? '计费基准（按年固定金额，或按选定规模参数乘算）'
+                            : 'Billing basis (fixed per year, or scaled by a parameter)'}
+                        </span>
                         <Select
                           aria-label={`maintenance[${idx}].property`}
                           value={item.property ?? ''}
@@ -2191,9 +2243,9 @@ export function DeviceEconomicsEditor({
                             )
                           }}
                         >
-                          <option value="">{zh ? '无规模因子（按年固定金额）' : 'No property (fixed per year)'}</option>
+                          <option value="">{zh ? '按年固定金额（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
                           {propertyNames.map((p) => (
-                            <option key={p} value={p}>{p}</option>
+                            <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
                         <AnnualSeriesScheduleEditor
