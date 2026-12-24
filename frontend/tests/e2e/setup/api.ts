@@ -139,18 +139,28 @@ export async function probeSession(ctx: APIRequestContext): Promise<void> {
   }
 }
 
+function horizonHours(startYear: number, operationYears: number): number {
+  let days = 0
+  for (let year = startYear; year < startYear + operationYears; year += 1) {
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+    days += isLeap ? 366 : 365
+  }
+  return days * 24
+}
+
 /** Create an immutable full-horizon load version using the public CSV upload endpoint. */
 export async function uploadLoad(
   ctx: APIRequestContext,
   path: string,
   token: string,
   operationYears = 1,
+  startYear = 2025,
 ) {
+  const steps = horizonHours(startYear, operationYears)
   let buffer: Buffer
-  if (operationYears === 1) {
+  if (steps === 8760) {
     buffer = readFileSync(resolve('device-data-external/electric_load_repeat_24h.csv'))
   } else {
-    const steps = 8760 * operationYears
     const lines = [
       '# schema: ies.device-data',
       '# schema_version: 1.0.0',
