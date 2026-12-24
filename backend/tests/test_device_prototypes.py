@@ -499,17 +499,6 @@ def test_selected_device_data_column_reaches_stage_in_port_units(client: TestCli
                             "to_port": "electricity_in",
                         },
                     },
-                    {
-                        "id": f"cfg-{col_name}",
-                        "unit": "config",
-                        "type": "config.patch",
-                        "payload": {
-                            "mode": "planning",
-                            "generator": OFFICIAL_GENERATOR_REF,
-                            "solver": OFFICIAL_SOLVER_REF,
-                            "time_axis": {"resolution": "1h", "start": "2026-01-01T00:00:00Z"},
-                        },
-                    },
                 ],
             },
             headers=hdrs,
@@ -1056,7 +1045,7 @@ def test_inline_node_editing_duplicate_and_save_to_library_roundtrip(
                     "id": "c-saved",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": art["id"], "name": "reused_load"},
+                    "payload": {"prototype_id": art["stable_id"], "name": "reused_load"},
                 }
             ],
         },
@@ -1772,7 +1761,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": r3_art["id"], "name": "grid_r3",
+                        "prototype_id": r3_art["stable_id"], "name": "grid_r3",
                     },
                 }
             ],
@@ -1812,7 +1801,7 @@ def test_prototype_zip_revision_and_price_source_contracts(
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
-                        "artifact_id": saved_ts["id"], "name": "grid_ts_reused",
+                        "prototype_id": saved_ts["stable_id"], "name": "grid_ts_reused",
                     },
                 }
             ],
@@ -1988,8 +1977,10 @@ def test_http_validate_device_model_and_package_endpoints(
         "id: ies.device.heat_pump", "id: acme.device.custom_hp"
     )
     ok_resp = client.post(
-        "/api/ecosystem/device-models/validate",
-        json={"yaml_text": valid_yaml},
+        "/api/ecosystem/device-models/validate-package",
+        files={
+            "file": ("acme.device.custom_hp.device.yaml", valid_yaml.encode("utf-8"), "application/x-yaml"),
+        },
         headers=hdrs,
     )
     assert ok_resp.status_code == 200, ok_resp.text
@@ -1999,8 +1990,8 @@ def test_http_validate_device_model_and_package_endpoints(
     assert ok_body["diagnostics"] == []
 
     bad_resp = client.post(
-        "/api/ecosystem/device-models/validate",
-        json={"yaml_text": "schema: wrong\n"},
+        "/api/ecosystem/device-models/validate-package",
+        files={"file": ("bad.device.yaml", b"schema: wrong\n", "application/x-yaml")},
         headers=hdrs,
     )
     assert bad_resp.status_code == 200, bad_resp.text

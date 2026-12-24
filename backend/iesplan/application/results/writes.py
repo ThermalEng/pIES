@@ -229,17 +229,8 @@ def build_diff_patch(content: dict[str, Any], solution_id: int) -> dict[str, Any
     variables = solution.get("variables") if isinstance(solution, dict) else None
     fin_eval = content.get("financial_evaluation")
     eval_block = fin_eval.get("evaluation") if isinstance(fin_eval, dict) else None
-    legacy_fin = content.get("financial") if isinstance(content.get("financial"), dict) else None
-    irr = (
-        eval_block.get("irr")
-        if isinstance(eval_block, dict)
-        else (legacy_fin.get("irr") if legacy_fin else None)
-    )
-    npv = (
-        eval_block.get("npv")
-        if isinstance(eval_block, dict)
-        else (legacy_fin.get("npv") if legacy_fin else None)
-    )
+    irr = eval_block.get("irr") if isinstance(eval_block, dict) else None
+    npv = eval_block.get("npv") if isinstance(eval_block, dict) else None
     return {
         "params": {
             "result_adoption": {

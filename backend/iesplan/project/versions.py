@@ -94,7 +94,6 @@ def draft_to_dict(draft: DraftRecord) -> dict:
         "parent_draft_id": draft.parent_draft_id,
         "updated_by": draft.updated_by,
         "updated_at": draft.updated_at,
-        "created_at": draft.created_at,
     }
 
 
@@ -147,7 +146,6 @@ def build_version_content(
     """
     # 组装前明确移除输入中的旧引用与已删除的草稿副本，再写入本次选定
     # 引用；缺席就真正缺席，不继承、不合并：
-    # - applied_commands: 命令簿记；
     # - planning: 已删除的 assembly.set_planning 草稿副本；
     # - effective_finance/planning_config: 上次冻结的引用(本次重写)；
     # - task_working_inputs: 任务对话框可编辑态的草稿侧副本(工作区暂存，

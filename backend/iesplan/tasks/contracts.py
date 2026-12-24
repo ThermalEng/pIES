@@ -198,15 +198,20 @@ def _as_fixed_str(d: Decimal) -> str:
     return text
 
 
-def parse_evaluation_input(raw: Mapping[str, Any] | None) -> EvaluationInput:
+def parse_evaluation_input(
+    raw: Mapping[str, Any] | None,
+    *,
+    baseline_operation_years: int | None = None,
+) -> EvaluationInput:
     """计算类任务评价确认输入类型化解析(任务提交边界唯一校验)。
 
-    顶层任务输入 ``evaluation`` 块必填字典, 须恰含 ``evaluation_years``
+    顶层任务输入 ``evaluation`` 块必填字典, 须含 ``evaluation_years``
     (正整数, 含建设期的财务评价总年限)、``construction_period``(非负整数
-    建设期年数, 显式 0 合法, 不缺省为零)、``operation_years``(正整数投产后
-    运营年限)、``discount_rate``(``0..1`` 区间内有限数, 宪法 §7.3 比例口径)、
-    ``construction_payments``(付款比例清单)以及可选 ``comparison``; 缺失或形态
-    非法 → 400 TASK-REQ-015(无默认值, 不回退)。
+    建设期年数, 显式 0 合法, 不缺省为零)、``discount_rate``(``0..1`` 区间内
+    有限数, 宪法 §7.3 比例口径)、``construction_payments``(付款比例清单)
+    以及可选 ``operation_years``(缺省时若传入 ``baseline_operation_years``
+    则由项目基线推导) 与可选 ``comparison``; 缺失或形态非法 → 400
+    TASK-REQ-015(无默认值, 不回退)。
     必须满足 ``evaluation_years == construction_period + operation_years``;
     付款比例按十进制语义求和须精确等于 1(时点为开工起整数年
     ``0..construction_period``)。布尔值一律不接受为数值。
@@ -225,28 +230,31 @@ def parse_evaluation_input(raw: Mapping[str, Any] | None) -> EvaluationInput:
             {"unknown": sorted(unknown)},
             "evaluation",
         )
-    missing = EVALUATION_INPUT_KEYS - set(raw)
+    effective_raw: dict[str, Any] = dict(raw)
+    if "operation_years" not in effective_raw and baseline_operation_years is not None:
+        effective_raw["operation_years"] = baseline_operation_years
+    missing = EVALUATION_INPUT_KEYS - set(effective_raw)
     if missing:
         raise _evaluation_fail(
             f"evaluation 缺少必填字段: {sorted(missing)}",
             {"missing": sorted(missing)},
             "evaluation",
         )
-    years = raw.get("evaluation_years")
+    years = effective_raw.get("evaluation_years")
     if not isinstance(years, int) or isinstance(years, bool) or years < 1:
         raise _evaluation_fail(
             "evaluation.evaluation_years 须为正整数(无默认值)",
             {"evaluation_years": years},
             "evaluation.evaluation_years",
         )
-    period = raw.get("construction_period")
+    period = effective_raw.get("construction_period")
     if not isinstance(period, int) or isinstance(period, bool) or period < 0:
         raise _evaluation_fail(
             "evaluation.construction_period 须为非负整数年(显式 0 合法, 不缺省)",
             {"construction_period": period},
             "evaluation.construction_period",
         )
-    operation = raw.get("operation_years")
+    operation = effective_raw.get("operation_years")
     if not isinstance(operation, int) or isinstance(operation, bool) or operation < 1:
         raise _evaluation_fail(
             "evaluation.operation_years 须为正整数运营年限(无默认值)",

@@ -689,11 +689,14 @@ def test_online_market_index_states_sha256_check_and_trusted_install_bypass(
 
         # 5. Orthogonality check: non-admin local upload still enters pending approval
         local_dev_resp = client.post(
-            "/api/ecosystem/device-models/import",
-            json={
-                "yaml_text": _sample_device_yaml("acme.device.local_only"),
-                "revision": 1,
-                "source_origin": "local_upload",
+            "/api/ecosystem/device-models/import-package",
+            data={"revision": "1", "source_origin": "local_upload"},
+            files={
+                "file": (
+                    "acme.device.local_only.device.yaml",
+                    _sample_device_yaml("acme.device.local_only").encode("utf-8"),
+                    "application/x-yaml",
+                )
             },
             headers=login_headers(client, other_member),
         )

@@ -45,8 +45,7 @@ export async function sendCommands(
 export async function clonePrototype(
   projectId: number,
   input: {
-    artifactId?: number
-    prototypeId?: string
+    prototypeId: string
     name: string
     assetOrigin?: DeviceKind
     position?: { x: number; y: number }
@@ -62,8 +61,7 @@ export async function clonePrototype(
 }> {
   const payload: ClonePrototypePayloadDto = {
     name: input.name,
-    ...(input.artifactId !== undefined ? { artifact_id: input.artifactId } : {}),
-    ...(input.prototypeId !== undefined ? { prototype_id: input.prototypeId } : {}),
+    prototype_id: input.prototypeId,
     ...(input.assetOrigin !== undefined ? { asset_origin: input.assetOrigin } : {}),
     ...(input.position !== undefined ? { position: input.position } : {}),
     ...(input.economics !== undefined ? { economics: input.economics } : {}),

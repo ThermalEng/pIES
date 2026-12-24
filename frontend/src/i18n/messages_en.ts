@@ -350,13 +350,6 @@ export const messagesEn: Record<string, string> = {
   'ies.data.template_csv': 'CSV template',
   'ies.data.version': 'Version',
   'ies.data.versions': 'Versions',
-  'ies.data.timeline': 'Timeline',
-  'ies.data.timeline_hourly': 'Hourly',
-  'ies.data.timeline_quarter_hourly': '15 min',
-  'ies.data.timeline_daily': 'Daily',
-  'ies.data.timeline_monthly': 'Monthly',
-  'ies.data.timeline_yearly': 'Yearly',
-  'ies.data.timeline_custom': 'Custom',
   'ies.data.fields': 'Field definitions',
   'ies.data.field_unit': 'Unit',
   'ies.data.quality': 'Quality report',
@@ -368,7 +361,6 @@ export const messagesEn: Record<string, string> = {
   'ies.data.outlier_rate': 'Outlier rate',
   'ies.data.license': 'License',
   'ies.data.status_draft': 'Draft',
-  'ies.data.status_published': 'Published',
   'ies.data.status_deprecated': 'Deprecated',
 
   // -------------------------------------------------------------------------

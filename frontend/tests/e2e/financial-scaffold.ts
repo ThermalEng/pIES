@@ -151,15 +151,6 @@ function heatPumpExtraCommands(includeElectricLoad: boolean): Array<Record<strin
         to_device: 'heatload', to_port: 'heat_in',
       },
     },
-    {
-      id: 'e2e-calc', unit: 'config', type: 'config.patch',
-      payload: {
-        mode: 'fixed_operation',
-        generator: OFFICIAL_GENERATOR,
-        solver: 'ies.solver.highs@1.16.1',
-        time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
-      },
-    },
   ]
 }
 
@@ -291,15 +282,6 @@ function pvExportExtraCommands(opts: ScaffoldOptions): Array<Record<string, any>
         to_device: 'heatload', to_port: 'heat_in',
       },
     },
-    {
-      id: 'e2e-calc', unit: 'config', type: 'config.patch',
-      payload: {
-        mode: 'fixed_operation',
-        generator: OFFICIAL_GENERATOR,
-        solver: 'ies.solver.highs@1.16.1',
-        time_axis: { resolution: '1h', start: '2025-01-01T00:00:00Z' },
-      },
-    },
   ]
 }
 
@@ -379,9 +361,6 @@ export async function scaffoldProject(
   }, token)
   const dsid: number = ds.dataset?.id ?? ds.id
   await uploadLoad(api, `/api/projects/${pid}/datasets/${dsid}`, token)
-  await requestJson(api, 'POST', `/api/projects/${pid}/validation/baseline-confirm`, {
-    assumptions: {},
-  }, token)
   const outputs = opts.outputs ?? ['solution']
   await requestJson(api, 'PUT', `/api/projects/${pid}/config`, {
     calculation_config: {

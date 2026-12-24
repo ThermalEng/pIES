@@ -360,13 +360,6 @@ export const messagesZh: Record<string, string> = {
   'ies.data.template_csv': 'CSV 模板',
   'ies.data.version': '版本',
   'ies.data.versions': '版本列表',
-  'ies.data.timeline': '时间粒度',
-  'ies.data.timeline_hourly': '逐时',
-  'ies.data.timeline_quarter_hourly': '15 分钟',
-  'ies.data.timeline_daily': '逐日',
-  'ies.data.timeline_monthly': '逐月',
-  'ies.data.timeline_yearly': '逐年',
-  'ies.data.timeline_custom': '自定义',
   'ies.data.fields': '字段定义',
   'ies.data.field_unit': '单位',
   'ies.data.quality': '质量报告',
@@ -378,7 +371,6 @@ export const messagesZh: Record<string, string> = {
   'ies.data.outlier_rate': '异常率',
   'ies.data.license': '许可证',
   'ies.data.status_draft': '草稿',
-  'ies.data.status_published': '已发布',
   'ies.data.status_deprecated': '已弃用',
 
   // -------------------------------------------------------------------------

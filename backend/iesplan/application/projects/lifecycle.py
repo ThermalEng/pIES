@@ -693,31 +693,26 @@ def _apply_clone_prototype_command(
             location={"field": "payload.name"},
         )
 
-    resolved_artifact_id: int | None = None
-    resolved_prototype_id: str | None = None
-    if "artifact_id" in payload:
-        resolved_artifact_id = payload["artifact_id"]
-    else:
-        prototype_id = payload.get("prototype_id")
-        if not isinstance(prototype_id, str) or not prototype_id.strip():
-            raise InvalidRequestError(
-                "model.clone_prototype 的 prototype_id 必须为非空字符串",
-                code="PROJ-CMD-005",
-                message_key="ies.diag.proj.cmd_payload",
-                fix_hint_key="ies.fix.proj.cmd_payload",
-                params={
-                    "detail": "prototype_id must be a non-empty string",
-                    "prototype_id": prototype_id,
-                },
-                location={"field": "payload.prototype_id"},
-            )
-        resolved_prototype_id = prototype_id.strip()
+    prototype_id = payload.get("prototype_id")
+    if not isinstance(prototype_id, str) or not prototype_id.strip():
+        raise InvalidRequestError(
+            "model.clone_prototype 的 prototype_id 必须为非空字符串",
+            code="PROJ-CMD-005",
+            message_key="ies.diag.proj.cmd_payload",
+            fix_hint_key="ies.fix.proj.cmd_payload",
+            params={
+                "detail": "prototype_id must be a non-empty string",
+                "prototype_id": prototype_id,
+            },
+            location={"field": "payload.prototype_id"},
+        )
+    resolved_prototype_id = prototype_id.strip()
     asset_origin = payload.get("asset_origin")
 
     record, doc = ecosystem_app.get_enabled_device_prototype(
         db,
         user.id,
-        artifact_id=resolved_artifact_id,
+        artifact_id=None,
         prototype_id=resolved_prototype_id,
     )
     rev_int = int(record.version) if record.version.isdigit() else 1
@@ -1492,47 +1487,6 @@ def _validate_device_dataset_refs(db: Session, project_id: int, payload: dict) -
             )
 
 
-def _cmd_config_patch(content: dict, payload: dict) -> dict:
-    """计算配置补丁(参数/目标/约束/容差等，domain-model §规划、财务与计算配置)。"""
-    merge_patch(content["calc_config"], payload)
-    return {"stored": True}
-
-
-def _cmd_config_set_variable(content: dict, payload: dict) -> dict:
-    """upsert 规划变量。"""
-    name = payload.get("name")
-    if not isinstance(name, str) or not name:
-        raise InvalidRequestError(
-            "config.set_variable 缺少变量名",
-            code="PROJ-CMD-005",
-            message_key="ies.diag.proj.cmd_payload",
-            fix_hint_key="ies.fix.proj.cmd_payload",
-            params={"detail": "config.set_variable requires a non-empty variable name"},
-            location={"field": "payload.name"},
-        )
-    variables = content["calc_config"].setdefault("variables", [])
-    if not isinstance(variables, list):
-        raise InvalidRequestError(
-            "calc_config.variables 必须为数组",
-            code="PROJ-CMD-005",
-            message_key="ies.diag.proj.cmd_payload",
-            fix_hint_key="ies.fix.proj.cmd_payload",
-            params={
-                "detail": (
-                    "Draft calc_config.variables must be a list before calling "
-                    "config.set_variable"
-                )
-            },
-            location={"field": "payload"},
-        )
-    variable = next((v for v in variables if v.get("name") == name), None)
-    if variable is None:
-        variable = {"name": name}
-        variables.append(variable)
-    variable.update({k: v for k, v in payload.items() if k != "name"})
-    return {"variable": name, "stored": True}
-
-
 def _cmd_project_set_language(content: dict, payload: dict) -> dict:
     """设置项目语言(版本固化语言，domain-model §项目聚合)。"""
     lang = payload["language"]
@@ -1578,8 +1532,6 @@ _COMMAND_HANDLERS.update(
         "model.upsert_connection": _cmd_model_upsert_connection,
         "model.remove_connection": _cmd_model_remove_connection,
         "layout.patch": _cmd_layout_patch,
-        "config.patch": _cmd_config_patch,
-        "config.set_variable": _cmd_config_set_variable,
         "project.set_language": _cmd_project_set_language,
         "project.set_extensions": _cmd_project_set_extensions,
         "assembly.set_system_equations": _cmd_assembly_set_system_equations,

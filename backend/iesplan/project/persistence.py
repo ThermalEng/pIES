@@ -33,13 +33,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from iesplan.db import (
-    JSONB,
     Base,
     bigint_pk,
 )
 from iesplan.project.contracts import (
     DraftRecord,
-    MaintenanceActionRecord,
     ProjectConflictError,
     ProjectPage,
     ProjectRecord,
@@ -478,54 +476,6 @@ def get_project_version_content_id(db: Session, version_id: int) -> int | None:
     return int(row.content_object_id) if row is not None else None
 
 
-def _row_to_maintenance_action(row: AdminMaintenanceAction) -> MaintenanceActionRecord:
-    return MaintenanceActionRecord(
-        id=row.id,
-        action_type=row.action_type,
-        performed_by=row.performed_by,
-        status=row.status,
-        started_at=_iso(row.started_at),
-        finished_at=_iso(row.finished_at),
-        params=row.params,
-        result=row.result,
-    )
-
-
-def list_maintenance_actions(db: Session, limit: int = 10) -> list[MaintenanceActionRecord]:
-    """维护记录（id 倒序；运维诊断消费，只读）。"""
-    rows = (
-        db.execute(select(AdminMaintenanceAction).order_by(AdminMaintenanceAction.id.desc()).limit(limit))
-        .scalars()
-        .all()
-    )
-    return [_row_to_maintenance_action(row) for row in rows]
-
-
-def record_maintenance_action(
-    db: Session,
-    *,
-    action_type: str,
-    performed_by: int,
-    status: str,
-    params: dict[str, Any] | None = None,
-    result: dict[str, Any] | None = None,
-) -> MaintenanceActionRecord:
-    """记录管理员维护操作（不可变，只 INSERT）。"""
-    now = _now()
-    row = AdminMaintenanceAction(
-        action_type=action_type,
-        performed_by=performed_by,
-        status=status,
-        started_at=now,
-        finished_at=now,
-        params=params,
-        result=result,
-    )
-    db.add(row)
-    db.flush()
-    return _row_to_maintenance_action(row)
-
-
 # ---------------------------------------------------------------------------
 # ORM 表定义: Wave2A 由 iesplan.models.project 迁入, 表真相归本域所有。
 # ---------------------------------------------------------------------------
@@ -605,9 +555,6 @@ class Draft(Base):
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa.text("false"))
     updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     )
 
@@ -700,39 +647,8 @@ class VersionRef(Base):
     )
 
 
-class AdminMaintenanceAction(Base):
-    """管理员维护操作审计(不可变, 01 §2.3)。"""
-
-    __tablename__ = "admin_maintenance_actions"
-
-    id: Mapped[int] = bigint_pk()
-    action_type: Mapped[str] = mapped_column(Text, nullable=False)
-    performed_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
-    status: Mapped[str] = mapped_column(Text, nullable=False)
-    started_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-    )
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    params: Mapped[dict | None] = mapped_column(JSONB)
-    result: Mapped[dict | None] = mapped_column(JSONB)
-
-    __table_args__ = (
-        CheckConstraint(
-            "action_type IN ('backup','restore','purge','reindex','config_change',"
-            "'object_quota_change','retention_change','user_override')",
-            name="ck_admin_actions_type",
-        ),
-        CheckConstraint(
-            "status IN ('pending','running','succeeded','failed')", name="ck_admin_actions_status"
-        ),
-        Index("idx_admin_actions_time", sa.text("started_at DESC")),
-        Index("idx_admin_actions_by", "performed_by"),
-    )
-
-
 #: 本域拥有的不可变表(仅 INSERT, 禁止 UPDATE/DELETE)
 IMMUTABLE_TABLES: tuple[str, ...] = (
-    "admin_maintenance_actions",
     "project_versions",
     "version_refs",
 )

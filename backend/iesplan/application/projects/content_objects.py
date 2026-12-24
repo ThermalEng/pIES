@@ -71,7 +71,7 @@ def merge_patch(base: dict, patch: dict) -> None:
     - 补丁值为字典时递归合并（目标键不存在或非字典时先置为空字典，确保嵌套 ``None`` 同样不落盘）；
     - 其余值（含数组与标量）深拷贝覆盖。
 
-    草稿语义命令（layout.patch / config.patch / project.set_extensions）的补丁语义
+    草稿语义命令（layout.patch / project.set_extensions）的补丁语义
     唯一实现；调用方就地修改 ``base``。方案应用不再消费浏览器侧补丁。
     """
     for key, value in patch.items():

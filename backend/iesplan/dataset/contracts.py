@@ -12,7 +12,6 @@ from typing import Any
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 
-TIMELINE_MAP = {"15min": "quarter_hourly", "30min": "custom", "1h": "hourly"}
 SAMPLE_LICENSE = "CC-BY-4.0"
 DEFAULT_SOURCE_CATEGORY = "user_upload"
 DATA_MEDIA_TYPE: str = "text/csv; charset=utf-8"
@@ -80,8 +79,6 @@ class DatasetVersionRecord:
     id: int
     dataset_id: int
     version_no: int
-    timeline: str
-    fixed_utc_offset_minutes: int
     fields: dict[str, Any]
     units: dict[str, Any]
     resolution: str | None = None

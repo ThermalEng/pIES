@@ -951,8 +951,8 @@ def test_net_cashflow_effective_content_and_project_version_freeze(
     assert frozen_effective.net_cashflows["rebate"].direction == "inflow"
 
 
-def test_empty_db_builds_current_receipt_columns() -> None:
-    """空库 create_all 直接建立现行 revision 回执列(0.6.5 条目 1)。"""
+def test_empty_db_omits_retired_receipt_columns() -> None:
+    """空库 create_all 不再包含已移除的 receipt_object_id 列。"""
     tables = (
         "finance_overrides",
         "effective_finance_revisions",
@@ -966,7 +966,7 @@ def test_empty_db_builds_current_receipt_columns() -> None:
                 r[1]
                 for r in conn.execute(text(f"PRAGMA table_info({table})")).all()
             }
-            assert "receipt_object_id" in cols, table
+            assert "receipt_object_id" not in cols, table
 
 
 # ---------------------------------------------------------------------------
@@ -984,7 +984,7 @@ def test_empty_db_builds_effective_content_object_column() -> None:
             for r in conn.execute(text("PRAGMA table_info(effective_finance_revisions)")).all()
         }
         assert info.get("content_object_id") == 1
-        assert "receipt_object_id" in info
+        assert "receipt_object_id" not in info
 
 
 def test_effective_issuance_writes_real_content_object_and_attaches_refs(
@@ -1024,8 +1024,7 @@ def test_effective_issuance_writes_real_content_object_and_attaches_refs(
         == effective_from_yaml(raw.decode("utf-8")).to_dict()
     )
 
-    # 引用 attach: 内容对象有 owner 引用, 不再冗余生成 receipt 对象
-    assert row.receipt_object_id is None
+    # 引用 attach: 内容对象有 owner 引用
     content_purposes = {r.purpose for r in list_refs(db_session, row.content_object_id)}
     assert "effective_finance_content" in content_purposes
 

@@ -71,12 +71,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     // 造数: 显式计算声明 + 储能/负荷设备 + 装配节 + 财务画像引用 + 规划配置
     // (与 config-revision 提交场景同源), 使提交装配闸门有冻结引用可用。
     await seedAssembly(apiCtx.request, projectId, userTok, `cn-e2e-${uniqueName('fin')}`)
-    // 造数: 记录财务基准确认证据(评价年限/折现率关联本次计算), 使提交校验
-    // 门禁通过; 被测动作是评价确认栏的空值门禁, 与该确认入口隔离。
-    // (显式确认 UI 已暂停, 待评价输入切片恢复; 见 ValidationPage 注释)
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${projectId}/validation/baseline-confirm`, {
-      assumptions: { evaluation_years: 1, discount_rate: 0.08 },
-    }, userTok)
     await apiCtx.close()
 
     const context: BrowserContext = await browser.newContext()
@@ -201,7 +195,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     expect(submitBody.evaluation).toEqual({
       evaluation_years: 1,
       construction_period: 0,
-      operation_years: 1,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 1 }],
     })
@@ -230,7 +223,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     expect(submitBody2.evaluation).toEqual({
       evaluation_years: 2,
       construction_period: 1,
-      operation_years: 1,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
     })
@@ -258,7 +250,6 @@ test.describe('空值门禁(非画布 GUI)', () => {
     expect(submitBody3.evaluation).toEqual({
       evaluation_years: 2,
       construction_period: 1,
-      operation_years: 1,
       discount_rate: 0.08,
       construction_payments: [{ t: 0, ratio: 0.6 }, { t: 1, ratio: 0.4 }],
     })

@@ -81,24 +81,12 @@ def mini_content(
     return {
         "schema_version": 1,
         "language": "zh-CN",
-        "unit_system": "si",
         "extensions": {},
         "model": {
             "devices": devices,
             "connections": [],
         },
         "layout": {},
-        "calc_config": {
-            "params": {},
-            "variables": [],
-            "objectives": [],
-            "constraints": [],
-            "algorithm": None,
-            "solver": None,
-            "tolerances": {},
-            "random_seed": None,
-        },
-        "applied_commands": {},
     }
 
 
@@ -249,12 +237,12 @@ def setup_environment(
         csv_bytes = MINI_CSV.encode("utf-8")
         obj = put_object(db, csv_bytes, "text/csv", "dataset_file", purpose="dataset_data",
                                  actor_id=user.id)
-        dset = Dataset(name=f"迷你数据集-{_env_seq}", status="published", created_by=user.id)
+        dset = Dataset(name=f"迷你数据集-{_env_seq}", status="draft", created_by=user.id)
         db.add(dset)
         db.flush()
         dver = DatasetVersion(
-            dataset_id=dset.id, version_no=1, timeline="hourly", resolution="1h",
-            fixed_utc_offset_minutes=480, fields={}, units={},
+            dataset_id=dset.id, version_no=1, resolution="1h",
+            fields={}, units={},
             created_by=user.id,
         )
         db.add(dver)

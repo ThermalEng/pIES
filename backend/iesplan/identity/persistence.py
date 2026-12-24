@@ -70,8 +70,6 @@ def _row_to_user(row: User) -> UserRecord:
         email=row.email,
         status=row.status,
         locale=row.locale,
-        timezone=row.timezone,
-        fixed_utc_offset_minutes=row.fixed_utc_offset_minutes,
         credential_version=row.credential_version,
         is_system=row.is_system,
         public_namespace=row.public_namespace,
@@ -664,10 +662,6 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
     locale: Mapped[str] = mapped_column(Text, nullable=False, server_default="zh-CN")
-    timezone: Mapped[str] = mapped_column(Text, nullable=False, server_default="Asia/Shanghai")
-    fixed_utc_offset_minutes: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=sa.text("480")
-    )
     credential_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("0"))
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa.text("false"))
     #: 公开命名空间（12 位小写 Crockford Base32，全局唯一，首次需要时分配）
@@ -683,7 +677,6 @@ class User(Base):
         regex_check(f"username ~ '{USERNAME_RE}'", name="ck_users_username_format"),
         regex_check(f"email IS NULL OR email ~ '{EMAIL_RE}'", name="ck_users_email_format"),
         CheckConstraint("status IN ('active','disabled')", name="ck_users_status"),
-        CheckConstraint("fixed_utc_offset_minutes BETWEEN -720 AND 840", name="ck_users_utc_offset"),
         regex_check(
             "public_namespace IS NULL OR public_namespace ~ '^[0-9a-hjkmnp-tv-z]{12}$'",
             name="ck_users_public_namespace",

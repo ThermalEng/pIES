@@ -165,13 +165,13 @@ def _seed_dataset_version(db: Session, project_id: int, tag: str = "ds") -> int:
     )
     obj = put_object(db, csv_content, "text/csv; charset=utf-8",
                                      source_category="dataset")
-    dataset = Dataset(project_id=project_id, name=f"{tag}_数据集", status="published",
+    dataset = Dataset(project_id=project_id, name=f"{tag}_数据集", status="draft",
                       created_by=user.id)
     db.add(dataset)
     db.flush()
     version = DatasetVersion(
-        dataset_id=dataset.id, version_no=1, timeline="hourly", resolution="1h",
-        fixed_utc_offset_minutes=480, fields={"e_load": {"unit": "kWh"}},
+        dataset_id=dataset.id, version_no=1, resolution="1h",
+        fields={"e_load": {"unit": "kWh"}},
         units={"e_load": "kWh"},
         quality_report={"checks": {"row_count": {"ok": True}}},
         provenance={"source_category": "test", "tag": tag},
@@ -457,9 +457,10 @@ def test_import_creates_new_identity_owner_and_evidence_source(
     # 原授权关系不迁移: 0.8.0 起无成员表, 导入者即新项目唯一所有者
     # (projects.owner_id == importer.id, 见上); 项目包内不携带账号权限。
 
-    # 草稿内容迁移(模型/配置)且修订从 1 开始
+    # 草稿内容迁移(模型/布局)且修订从 1 开始
     draft_content = projects_lifecycle.get_current_draft_content(db, new_project.id)
-    assert draft_content["calc_config"]["algorithm"] == "milp" or draft_content["model"]["devices"] == []
+    assert "calc_config" not in draft_content
+    assert isinstance(draft_content["model"]["devices"], list)
 
     # 历史结果作为证据来源保留(不伪造本地任务)
     assert len(draft_content.get("imported_evidence", [])) == 1
@@ -851,8 +852,8 @@ def _generated_version(db, ds, upstream=None):
     db.flush()
     versions = db.scalars(select(DatasetVersion).filter_by(dataset_id=ds.id)).all()
     v = DatasetVersion(
-        dataset_id=ds.id, version_no=len(versions) + 1, timeline="hourly", resolution="1h",
-        fixed_utc_offset_minutes=480, fields={"electricity_demand": {"unit": "kW"}},
+        dataset_id=ds.id, version_no=len(versions) + 1, resolution="1h",
+        fields={"electricity_demand": {"unit": "kW"}},
         units={"electricity_demand": "kW"}, provenance={"generator_generation": snapshot},
         license="CC-BY-4.0", created_by=ds.created_by, created_reason="generated",
     )
@@ -868,7 +869,7 @@ def _generated_version(db, ds, upstream=None):
 def generated_project(client, db):
     owner = make_user(db, "dag_source")
     pid = _create_project(client, owner)
-    a, b = [Dataset(project_id=pid, created_by=owner.id, name=n, status="published") for n in ("a", "b")]
+    a, b = [Dataset(project_id=pid, created_by=owner.id, name=n, status="draft") for n in ("a", "b")]
     db.add_all([a, b])
     a1 = _generated_version(db, a)
     b1 = _generated_version(db, b, a1)

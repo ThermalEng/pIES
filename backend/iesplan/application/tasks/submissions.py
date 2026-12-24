@@ -511,7 +511,6 @@ def _assemble_snapshot(
         random_seed = _derive_random_seed(version.id)
     dataset_ids = _referenced_snapshot_dataset_ids(db, project_id, content)
     extensions = dict(content.get("extensions") or {})
-    extensions.pop("local_device_models", None)
 
     verify_submission_ecosystem_artifacts(
         db,
@@ -1797,7 +1796,10 @@ def _submit_task(
         # 1c) 评价确认(提交边界唯一校验: 顶层输入必填, 形态非法 → 400
         # TASK-REQ-015; 评价年限含建设期(E==K+N), 折现率 0..1 比例口径,
         # 付款比例十进制求和精确为 1, 维护清单发生年/金额/币种显式)。
-        parsed_evaluation = _parse_evaluation_input(evaluation)
+        parsed_evaluation = _parse_evaluation_input(
+            evaluation,
+            baseline_operation_years=project.baseline_operation_years,
+        )
         if parsed_evaluation.operation_years != project.baseline_operation_years:
             raise InvalidRequestError(
                 "evaluation.operation_years 必须与项目固定计算基线 project_baseline.operation_years 一致",

@@ -68,11 +68,20 @@ test.describe('外部设备 YAML 制品', () => {
     const token = await loginToken(apiCtx.request, username, password)
     const admin = await adminToken(apiCtx.request)
     const yamlText = fs.readFileSync(path.resolve('device-catalog-external/constant_load.yaml'), 'utf8')
-    const artifact = await requestJson(apiCtx.request, 'POST', '/api/ecosystem/device-models/import', {
-      yaml_text: yamlText,
-      revision: 1,
-      source_origin: 'offline_import',
-    }, admin)
+    const importRes = await apiCtx.request.post(`${APP}/api/ecosystem/device-models/import-package`, {
+      headers: { Authorization: `Bearer ${admin}` },
+      multipart: {
+        file: {
+          name: 'constant_load.device.yaml',
+          mimeType: 'application/x-yaml',
+          buffer: Buffer.from(yamlText, 'utf-8'),
+        },
+        revision: '1',
+        source_origin: 'offline_import',
+      },
+    })
+    expect(importRes.ok()).toBeTruthy()
+    const artifact = await importRes.json()
     expect(artifact.stable_id).toBe(EXT_DEVICE_TYPE)
     await requestJson(apiCtx.request, 'POST', `/api/ecosystem/artifacts/${artifact.id}/install`, undefined, token)
     // 其余配置复用公开 API 脚手架(无内置电负荷, 由外部设备承担该角色)。

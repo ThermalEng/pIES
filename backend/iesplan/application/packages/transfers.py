@@ -506,9 +506,7 @@ def _build_package_zip(
                 },
                 "version": {
                     "version_no": version.version_no,
-                    "timeline": version.timeline,
                     "resolution": version.resolution,
-                    "fixed_utc_offset_minutes": version.fixed_utc_offset_minutes,
                     "fields": version.fields,
                     "units": version.units,
                     "quality_report": version.quality_report,
@@ -1342,7 +1340,7 @@ def _check_version_dependencies(
                 id=ds_id,
                 name=f"pkg_{ds_id}",
                 project_id=0,
-                status="published",
+                status="draft",
                 generator_recipe=recipes_by_ds.get(ds_id),
             )
             for ds_id in carried_vids_by_ds
@@ -1792,7 +1790,8 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                 description=ds_meta.get("description"),
                 default_license=ds_meta.get("default_license"),
             )
-            dataset = dataset_domain.set_dataset_status(db, dataset.id, "published")
+            if ds_meta.get("status") == "deprecated":
+                dataset = dataset_domain.set_dataset_status(db, dataset.id, "deprecated")
             new_dataset_by_source[group_key] = dataset.id
             if isinstance(group_key, int) and not isinstance(group_key, bool):
                 source_int_ds_map[group_key] = dataset.id
@@ -1874,8 +1873,6 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         version = dataset_domain.create_version(
             db,
             dataset_id=dataset_id,
-            timeline=str(ver_meta.get("timeline") or "hourly"),
-            fixed_utc_offset_minutes=int(ver_meta.get("fixed_utc_offset_minutes", 480)),
             fields=ver_meta.get("fields") or {},
             units=ver_meta.get("units") or {},
             created_by=user.id,
@@ -2092,7 +2089,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
 
     # 4) 草稿(revision=1): 领域内容 + 证据来源登记
     draft_doc = json.loads(entries["draft.json"].decode("utf-8"))
-    draft_content = _remap(dict(draft_doc.get("content") or {}))
+    draft_content = _remap(project_domain.strip_legacy_draft_keys(draft_doc.get("content") or {}))
     draft_content["imported_evidence"] = imported_evidence
     _create_draft_row(db, project.id, draft_content, user)
 

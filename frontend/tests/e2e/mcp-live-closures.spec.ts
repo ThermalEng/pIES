@@ -325,7 +325,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(toolNames).not.toContain('update_project_exchange_rates')
       expect(toolNames).toContain('get_draft_command_schema')
       const commands = await mcpCall(request, defaultCred.plaintext, 'get_draft_command_schema')
-      expect(commands.data.total).toBe(14)
+      expect(commands.data.total).toBe(12)
 
       const devicesRes = await mcpCall(request, defaultCred.plaintext, 'list_enabled_devices', {}, 3)
       expect(devicesRes.isError).toBe(false)
@@ -614,20 +614,6 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
           },
         })
       }
-
-      draftCommands.push(
-        {
-          id: 'live-calc-patch',
-          unit: 'config',
-          type: 'config.patch',
-          payload: {
-            mode: 'planning',
-            generator: genRef,
-            solver: solverRef,
-            time_axis: { resolution: '1h', start: '2026-01-01T00:00:00Z' },
-          },
-        },
-      )
 
       const draftRes = await mcpCall(request, defaultCred.plaintext, 'update_project_draft', {
         project_id: projectId,

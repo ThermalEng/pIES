@@ -951,8 +951,15 @@ def test_ecosystem_api_endpoints_smoke(engine: Engine, db_factory: sessionmaker[
 
     ns = generate_namespace()
     r_imp = client.post(
-        "/api/ecosystem/device-models/import",
-        json={"yaml_text": _sample_device_yaml(f"user.{ns}.device.api_hp"), "revision": 1},
+        "/api/ecosystem/device-models/import-package",
+        data={"revision": "1"},
+        files={
+            "file": (
+                f"user.{ns}.device.api_hp.device.yaml",
+                _sample_device_yaml(f"user.{ns}.device.api_hp").encode("utf-8"),
+                "application/x-yaml",
+            )
+        },
         headers=member_hdrs,
     )
     assert r_imp.status_code == 201
@@ -973,11 +980,14 @@ def test_ecosystem_api_endpoints_smoke(engine: Engine, db_factory: sessionmaker[
 
     # API upload/import endpoints reject caller-supplied source_origin="online_market" (422)
     r_forged_dev = client.post(
-        "/api/ecosystem/device-models/import",
-        json={
-            "yaml_text": _sample_device_yaml(f"user.{ns}.device.forged"),
-            "revision": 1,
-            "source_origin": "online_market",
+        "/api/ecosystem/device-models/import-package",
+        data={"revision": "1", "source_origin": "online_market"},
+        files={
+            "file": (
+                f"user.{ns}.device.forged.device.yaml",
+                _sample_device_yaml(f"user.{ns}.device.forged").encode("utf-8"),
+                "application/x-yaml",
+            )
         },
         headers=member_hdrs,
     )
@@ -1396,7 +1406,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
                 "id": "cmd-eco-dev-1",
                 "unit": "model",
                 "type": "model.clone_prototype",
-                "payload": {"artifact_id": imp1["id"], "name": "hp1"},
+                "payload": {"prototype_id": imp1["stable_id"], "name": "hp1"},
             }
         ],
     )
@@ -1646,7 +1656,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
                 "id": "cmd-collab-dev",
                 "unit": "model",
                 "type": "model.clone_prototype",
-                "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab"},
+                "payload": {"prototype_id": imp_dev["stable_id"], "name": "hp_collab"},
             }
         ],
     )
@@ -1663,7 +1673,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
                     "id": "cmd-collab-dev-denied",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab_denied"},
+                    "payload": {"prototype_id": imp_dev["stable_id"], "name": "hp_collab_denied"},
                 }
             ],
         )
@@ -1680,7 +1690,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
                 "id": "cmd-collab-dev-admin",
                 "unit": "model",
                 "type": "model.clone_prototype",
-                "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab_admin"},
+                "payload": {"prototype_id": imp_dev["stable_id"], "name": "hp_collab_admin"},
             }
         ],
     )
@@ -1694,7 +1704,7 @@ def test_codex_r3_queued_build_version_binding_replace_order_and_collaborator_pr
                     "id": "cmd-collab-dev-owner-denied",
                     "unit": "model",
                     "type": "model.clone_prototype",
-                    "payload": {"artifact_id": imp_dev["id"], "name": "hp_collab_owner_denied"},
+                    "payload": {"prototype_id": imp_dev["stable_id"], "name": "hp_collab_owner_denied"},
                 }
             ],
         )

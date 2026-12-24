@@ -123,8 +123,6 @@ def test_dataset_domain_batch_reads(db: Session) -> None:
     v1 = dataset_domain.create_version(
         db,
         dataset_id=ds.id,
-        timeline="hourly",
-        fixed_utc_offset_minutes=0,
         fields={},
         units={},
         created_by=7,
@@ -147,8 +145,6 @@ def test_validation_check_data_through_dataset_domain(db: Session, data_dir: Pat
     v1 = dataset_domain.create_version(
         db,
         dataset_id=ds.id,
-        timeline="hourly",
-        fixed_utc_offset_minutes=0,
         fields={},
         units={},
         created_by=7,
