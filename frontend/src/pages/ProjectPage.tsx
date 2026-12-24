@@ -9,13 +9,19 @@
  * 路由挂载见 WorkbenchPage.tsx(子页面均为其嵌套路由)。
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Button, Icon, Spinner } from '../components/ui'
-import { CloneProjectDialog } from '../features/projects'
+import {
+  CloneProjectDialog,
+  ProjectPluginCompatibilityDialog,
+  consumeImportCompatHandled,
+  getProjectPluginCompatibility,
+} from '../features/projects'
 import { useI18n } from '../i18n'
+import type { ProjectPluginCompatibilityReport } from '../types'
 import { copyLayout } from './model/canvasModel'
 import { useWorkbench } from './workbench'
 import type { AutosaveStatus } from './workbench'
@@ -196,8 +202,33 @@ export default function ProjectPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const isCandidatePage = location.pathname.endsWith('/model/new')
-  const { projectId, project, currentVersion, autosave } = useWorkbench()
+  const { projectId, project, currentVersion, autosave, refresh } = useWorkbench()
   const [cloneOpen, setCloneOpen] = useState(false)
+  const [compatReport, setCompatReport] = useState<ProjectPluginCompatibilityReport | null>(null)
+  const [compatDialogOpen, setCompatDialogOpen] = useState(false)
+
+  useEffect(() => {
+    setCompatDialogOpen(false)
+    setCompatReport(null)
+    if (!project || project.id !== projectId) return
+    if (consumeImportCompatHandled(projectId)) return
+    let active = true
+    void getProjectPluginCompatibility(projectId).then(
+      (report) => {
+        if (!active) return
+        setCompatReport(report)
+        if (!report.compatible) {
+          setCompatDialogOpen(true)
+        }
+      },
+      () => {
+        // 兼容检查接口不可达时不阻断页面进入
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [projectId, project?.id])
 
   const projectName = project?.name ?? t('ies.nav.workbench')
   const currencyLabel = project
@@ -269,6 +300,17 @@ export default function ProjectPage() {
           copyLayout(sourceProjectId, clonedId)
           setCloneOpen(false)
           void navigate(`/projects/${clonedId}`)
+        }}
+      />
+      <ProjectPluginCompatibilityDialog
+        open={compatDialogOpen}
+        projectId={projectId}
+        report={compatReport}
+        canUpgrade={Boolean(project && project.role === 'owner' && project.status === 'active')}
+        onClose={() => setCompatDialogOpen(false)}
+        onUpgraded={(nextReport) => {
+          setCompatReport(nextReport)
+          refresh()
         }}
       />
     </div>

@@ -281,10 +281,77 @@ export interface ImportProposal {
   created_at: ISO8601 | null
 }
 
-/** 确认导入结果(与后端 {project, my_role} 对应)。 */
+export type PluginCompatibilityStatus = 'compatible' | 'upgradeable' | 'incompatible'
+
+export interface PluginInstanceCompatibilityItem {
+  instance_key: string
+  scope: 'calc_config' | 'data_generator'
+  slot: string | null
+  dataset_id: number | null
+  dataset_name: string | null
+  kind: string
+  stable_id: string
+  is_official: boolean
+  instance_version: string
+  installed_version: string | null
+  status: PluginCompatibilityStatus
+  upgrade_mode: 'auto_compatible' | 'plugin_script' | null
+  reason_code: string | null
+  message: string
+  via_deprecated_wrapper?: boolean
+}
+
+export interface ProjectPluginCompatibilityReport {
+  project_id: number
+  compatible: boolean
+  upgradeable_count: number
+  incompatible_count: number
+  items: PluginInstanceCompatibilityItem[]
+}
+
+export interface PluginInstanceUpgradeFailure {
+  instance_key: string
+  stable_id: string
+  from_version: string
+  to_version: string | null
+  reason_code: string | null
+  message: string
+}
+
+export interface PluginInstanceUpgradedItem {
+  instance_key: string
+  scope: 'calc_config' | 'data_generator'
+  slot: string | null
+  dataset_id: number | null
+  dataset_name: string | null
+  kind: string
+  stable_id: string
+  is_official: boolean
+  from_version: string
+  to_version: string
+  upgrade_mode: string | null
+}
+
+export interface ProjectPluginCompatibilityUpgradeResult {
+  project_id: number
+  upgraded: PluginInstanceUpgradedItem[]
+  failed: PluginInstanceUpgradeFailure[]
+  calculation_config_revision: number | null
+  report: ProjectPluginCompatibilityReport
+}
+
+export interface ImportPluginCompatibilitySummary {
+  auto_upgraded: PluginInstanceUpgradedItem[]
+  failed_official: PluginInstanceUpgradeFailure[]
+  pending_items: PluginInstanceCompatibilityItem[]
+  report: ProjectPluginCompatibilityReport
+}
+
+/** 确认导入结果(与后端 {project, my_role, plugin_compatibility?} 对应)。 */
 export interface ImportConfirmResult {
   project: Project
   myRole: string | null
+  pluginCompatibility?: ImportPluginCompatibilitySummary | null
 }
 
 /** 恢复历史版本结果(与后端 restore 响应 {version, draft} 对应)。 */

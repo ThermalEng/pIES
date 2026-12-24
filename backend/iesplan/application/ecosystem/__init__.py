@@ -13,7 +13,11 @@ from iesplan.application.ecosystem.bootstrap_suite import (
     enable_official_suite_for_user,
     official_suite_status,
 )
-from iesplan.application.ecosystem.compat import check_artifact_pies_compatibility
+from iesplan.application.ecosystem.compat import (
+    assess_artifact_platform_compatibility,
+    check_artifact_pies_compatibility,
+    check_plugin_contracts_compatibility,
+)
 from iesplan.application.ecosystem.device_models import (
     MAX_DEVICE_PACKAGE_BYTES,
     MAX_DEVICE_YAML_BYTES,
@@ -22,6 +26,12 @@ from iesplan.application.ecosystem.device_models import (
     get_enabled_device_prototype,
     import_device_model_case,
     validate_device_model_case,
+)
+from iesplan.application.ecosystem.instance_upgrades import (
+    assess_project_plugin_compatibility,
+    is_official_plugin,
+    upgrade_all_projects_for_official_plugins,
+    upgrade_project_plugin_instances,
 )
 from iesplan.application.ecosystem.integration import (
     augment_stage_registries_for_user,
@@ -70,9 +80,12 @@ __all__ = [
     "MAX_PLUGIN_ZIP_BYTES",
     "OFFICIAL_STAGE_PLUGIN_IDS",
     "approve_artifact_case",
+    "assess_artifact_platform_compatibility",
+    "assess_project_plugin_compatibility",
     "augment_stage_registries_for_user",
     "bootstrap_official_suite",
     "check_artifact_pies_compatibility",
+    "check_plugin_contracts_compatibility",
     "configured_plugin_identities",
     "enable_official_suite_for_user",
     "export_device_model_case",
@@ -88,6 +101,7 @@ __all__ = [
     "import_device_model_case",
     "install_artifact_for_user_case",
     "install_from_market_case",
+    "is_official_plugin",
     "list_catalog_artifacts_case",
     "official_suite_status",
     "reject_artifact_case",
@@ -102,6 +116,8 @@ __all__ = [
     "uninstall_artifact_image_case",
     "uninstall_member_artifact_case",
     "update_ecosystem_settings_case",
+    "upgrade_all_projects_for_official_plugins",
+    "upgrade_project_plugin_instances",
     "upload_plugin_zip_case",
     "validate_device_model_case",
     "validate_plugin_package_case",

@@ -15,6 +15,8 @@ import type {
   ProjectCloneInput,
   ProjectCreateInput,
   ProjectListParams,
+  ProjectPluginCompatibilityReport,
+  ProjectPluginCompatibilityUpgradeResult,
 } from '../../types'
 import { request } from '../../shared/http'
 import type {
@@ -80,6 +82,27 @@ export async function unarchiveProject(id: number): Promise<Project> {
 /** 删除项目。 */
 export async function deleteProject(id: number): Promise<void> {
   await request<void>(`/projects/${id}`, { method: 'DELETE' })
+}
+
+/** 检查项目内全部插件实例与本地已安装插件版本的兼容性。 */
+export async function getProjectPluginCompatibility(
+  projectId: number,
+): Promise<ProjectPluginCompatibilityReport> {
+  return request<ProjectPluginCompatibilityReport>(`/projects/${projectId}/plugin-compatibility`)
+}
+
+/** 升级项目内选定（或全部可升级）的插件实例。 */
+export async function upgradeProjectPluginInstances(
+  projectId: number,
+  targetKeys?: string[],
+): Promise<ProjectPluginCompatibilityUpgradeResult> {
+  return request<ProjectPluginCompatibilityUpgradeResult>(
+    `/projects/${projectId}/plugin-compatibility/upgrade`,
+    {
+      method: 'POST',
+      body: targetKeys ? { target_keys: targetKeys } : {},
+    },
+  )
 }
 
 // ---------------------------------------------------------------------------

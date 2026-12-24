@@ -5,10 +5,14 @@
  * 飞行中禁用关闭, 避免关闭后丢失实际确认结果。确认前不展示、不导航新项目。
  */
 
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Alert, Button, Dialog, Spinner } from '../../../components/ui'
 import { useI18n } from '../../../i18n'
+import {
+  SequentialPluginCompatDialog,
+  markImportCompatHandled,
+} from '../../projects'
 import { useImportProposal } from '../hooks/useImportProposal'
 
 export interface ImportProposalDialogProps {
@@ -27,9 +31,28 @@ export function ImportProposalDialog({ open, onClose, onImported, onOpenProject 
   const { t } = useI18n()
   const fileRef = useRef<HTMLInputElement | null>(null)
   const { state, busy, actions } = useImportProposal(onImported)
+  const [compatStepDone, setCompatStepDone] = useState(false)
+
+  const pendingItems =
+    state.status === 'done'
+      ? (state.pluginCompatibility?.pending_items ?? []).filter((item) => !item.is_official)
+      : []
+  const autoUpgraded =
+    state.status === 'done' ? (state.pluginCompatibility?.auto_upgraded ?? []) : []
+  const failedOfficial =
+    state.status === 'done' ? (state.pluginCompatibility?.failed_official ?? []) : []
+  const showSequentialCompat =
+    open && state.status === 'done' && pendingItems.length > 0 && !compatStepDone
+
+  useEffect(() => {
+    if (state.status !== 'done') {
+      setCompatStepDone(false)
+    }
+  }, [state.status])
 
   const handleClose = () => {
     if (busy) return
+    setCompatStepDone(false)
     actions.reset()
     onClose()
   }
@@ -38,6 +61,10 @@ export function ImportProposalDialog({ open, onClose, onImported, onOpenProject 
   const handleOpenProject = () => {
     if (state.status !== 'done' || busy) return
     const projectId = state.project.id
+    if (pendingItems.length > 0 && compatStepDone) {
+      markImportCompatHandled(projectId)
+    }
+    setCompatStepDone(false)
     actions.reset()
     onOpenProject(projectId)
   }
@@ -56,9 +83,10 @@ export function ImportProposalDialog({ open, onClose, onImported, onOpenProject 
   const closeLabel = t('ies.common.close')
 
   return (
-    <Dialog
-      open={open}
-      onClose={handleClose}
+    <>
+      <Dialog
+        open={open && !showSequentialCompat}
+        onClose={handleClose}
       title={t('ies.import.dialog_title')}
       footer={
         <>
@@ -148,6 +176,44 @@ export function ImportProposalDialog({ open, onClose, onImported, onOpenProject 
       {state.status === 'done' ? (
         <div>
           <Alert variant="success" title={t('ies.import.done_title', { name: state.project.name })} />
+          {autoUpgraded.length > 0 ? (
+            <div style={{ marginTop: 'var(--ies-space-2)' }}>
+              <Alert
+                variant="info"
+                title={t('ies.plugin_compat.import_auto_upgraded', { count: autoUpgraded.length })}
+              >
+                <ul>
+                  {autoUpgraded.map((u) => (
+                    <li key={u.instance_key}>
+                      <span className="ies-mono">
+                        {u.stable_id}: {u.from_version} → {u.to_version}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            </div>
+          ) : null}
+          {failedOfficial.length > 0 ? (
+            <div style={{ marginTop: 'var(--ies-space-2)' }}>
+              <Alert
+                variant="error"
+                title={t('ies.plugin_compat.import_official_failed', { count: failedOfficial.length })}
+              >
+                <ul>
+                  {failedOfficial.map((f) => (
+                    <li key={f.instance_key}>
+                      <span className="ies-mono">
+                        {f.stable_id}@{f.from_version}
+                        {f.to_version ? ` → ${f.to_version}` : ''}
+                      </span>
+                      : {f.message}
+                    </li>
+                  ))}
+                </ul>
+              </Alert>
+            </div>
+          ) : null}
           {state.refresh === 'ok' ? <p>{t('ies.import.done_hint')}</p> : null}
           {state.refresh === 'pending' ? (
             <div role="status">
@@ -163,6 +229,17 @@ export function ImportProposalDialog({ open, onClose, onImported, onOpenProject 
           ) : null}
         </div>
       ) : null}
-    </Dialog>
+      </Dialog>
+      {state.status === 'done' ? (
+        <SequentialPluginCompatDialog
+          open={showSequentialCompat}
+          projectId={state.project.id}
+          items={pendingItems}
+          onFinished={() => {
+            setCompatStepDone(true)
+          }}
+        />
+      ) : null}
+    </>
   )
 }

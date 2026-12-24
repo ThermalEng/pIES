@@ -188,6 +188,23 @@ export const messagesZh: Record<string, string> = {
   'ies.import.refresh_failed': '导入成功，但项目列表刷新失败；可单独重试刷新，或直接打开新项目。',
   'ies.import.retry_refresh': '重试刷新列表',
   'ies.import.open_project': '打开新项目',
+  'ies.plugin_compat.title_upgrade_prompt': '插件实例已不兼容，是否升级？',
+  'ies.plugin_compat.title_incompatible': '插件实例不兼容',
+  'ies.plugin_compat.upgradeable_hint': '以下插件实例与本地已安装插件版本不一致，可升级至当前安装版本：',
+  'ies.plugin_compat.incompatible_hint': '以下插件实例不兼容，且无满足条件的升级脚本或本地插件不可用：',
+  'ies.plugin_compat.action_upgrade': '立即升级',
+  'ies.plugin_compat.action_later': '暂不升级',
+  'ies.plugin_compat.action_skip': '跳过',
+  'ies.plugin_compat.action_next': '下一项',
+  'ies.plugin_compat.upgrading': '正在升级插件实例…',
+  'ies.plugin_compat.upgrade_failed': '插件实例升级失败',
+  'ies.plugin_compat.upgrade_partial_failed': '部分插件实例未能完成升级',
+  'ies.plugin_compat.mode_auto': '参数兼容自动升级',
+  'ies.plugin_compat.mode_script': '插件迁移脚本',
+  'ies.plugin_compat.scope_calc_config': '计算配置（{slot}）',
+  'ies.plugin_compat.scope_data_generator': '数据生成器（{name}）',
+  'ies.plugin_compat.import_auto_upgraded': '已自动升级 {count} 个官方插件实例',
+  'ies.plugin_compat.import_official_failed': '{count} 个官方插件实例未能自动升级（不兼容或未就绪）',
 
   // -------------------------------------------------------------------------
   // 登录 / 账号
