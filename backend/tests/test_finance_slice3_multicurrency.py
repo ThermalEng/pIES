@@ -1939,11 +1939,11 @@ def test_cn_template_general_energy_fallback_and_energy_default_forbids_carrier_
         FinanceProfile.from_dict(bad_doc)
 
 
-def test_monthly_daily_empty_months_override_no_currency_mismatch_notice(
+def test_time_series_unbound_override_no_currency_mismatch_notice(
     client: TestClient, db: Session
 ) -> None:
-    admin = make_user(db, "slice3_md_admin", role="admin")
-    user = make_user(db, "slice3_md_user")
+    admin = make_user(db, "slice3_ts_admin", role="admin")
+    user = make_user(db, "slice3_ts_user")
     hdrs = login_headers(client, user)
 
     yaml_text = yaml_dump(
@@ -1951,8 +1951,8 @@ def test_monthly_daily_empty_months_override_no_currency_mismatch_notice(
             "schema": "ies.device-model",
             "schema_version": "1.0.0",
             "device": {
-                "id": "acme.device.md_grid",
-                "names": {"zh-CN": "分月电网", "en-US": "Monthly Daily Grid"},
+                "id": "acme.device.ts_grid",
+                "names": {"zh-CN": "分时电网", "en-US": "Time Series Grid"},
                 "category": "boundary",
                 "tier": "specialized",
                 "tags": ["grid"],
@@ -1979,17 +1979,13 @@ def test_monthly_daily_empty_months_override_no_currency_mismatch_notice(
                         "tax_category": "power_trade",
                         "aggregation": "integrate_positive",
                         "pricing": {
-                            "kind": "monthly_daily",
-                            "months": {
-                                str(m): {
-                                    "path": "data/day.price.csv",
-                                    "series_meta": {
-                                        "resolution": "1h",
-                                        "point_count": 24,
-                                        "unit": "CNY/kWh",
-                                    },
-                                }
-                                for m in range(1, 13)
+                            "kind": "time_series",
+                            "mode": "data_repeat",
+                            "path": "data/day.price.csv",
+                            "series_meta": {
+                                "resolution": "1h",
+                                "point_count": 24,
+                                "unit": "CNY/kWh",
                             },
                         },
                     }
@@ -2016,7 +2012,7 @@ def test_monthly_daily_empty_months_override_no_currency_mismatch_notice(
     us_proj = client.post(
         "/api/projects",
         json={
-            "name": "US Monthly Daily Manual",
+            "name": "US Time Series Manual",
             "currency": "USD",
             "region": "US",
             "finance_template_id": "us-commercial-macrs",
@@ -2035,19 +2031,19 @@ def test_monthly_daily_empty_months_override_no_currency_mismatch_notice(
         json={
             "commands": [
                 {
-                    "id": "md-manual",
+                    "id": "ts-manual",
                     "unit": "model",
                     "type": "model.clone_prototype",
                     "payload": {
                         "artifact_id": imported["id"],
-                        "name": "grid_md",
+                        "name": "grid_ts",
                         "economics": {
                             "energy_tariffs": {
                                 "elec_in": {
                                     "direction": "purchase",
                                     "tax_category": "power_trade",
                                     "aggregation": "integrate_positive",
-                                    "pricing": {"kind": "monthly_daily", "months": {}},
+                                    "pricing": {"kind": "time_series", "mode": "data_repeat"},
                                 }
                             }
                         },

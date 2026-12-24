@@ -508,15 +508,6 @@
         "unit": { "type": "string", "minLength": 1 }
       }
     },
-    "monthlyDaySource": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path"],
-      "properties": {
-        "path": { "$ref": "#/$defs/package_csv_path" },
-        "series_meta": { "$ref": "#/$defs/seriesMeta" }
-      }
-    },
     "energyPricing": {
       "oneOf": [
         {
@@ -537,22 +528,6 @@
             "mode": { "const": "data_repeat" },
             "path": { "$ref": "#/$defs/package_csv_path" },
             "series_meta": { "$ref": "#/$defs/seriesMeta" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "months"],
-          "properties": {
-            "kind": { "const": "monthly_daily" },
-            "months": {
-              "type": "object",
-              "required": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
-              "patternProperties": {
-                "^(?:[1-9]|1[0-2])$": { "$ref": "#/$defs/monthlyDaySource" }
-              },
-              "additionalProperties": false
-            }
           }
         },
         {

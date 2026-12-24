@@ -714,7 +714,7 @@ def test_clone_authorization_and_not_found(client: TestClient, db_session: Sessi
 def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """1.8.0 设备内聚计价(time_series / monthly_daily)引用非最新价格版本时克隆保留并可提交核对。"""
+    """1.8.0 设备内聚计价(time_series data_full / data_repeat)引用非最新价格版本时克隆保留并可提交核对。"""
     from device_testkit import seed_official_devices
 
     from iesplan.application.projects.content_objects import load_content_object
@@ -791,17 +791,13 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                                     "direction": "sale",
                                     "tax_category": "op_elec",
                                     "pricing": {
-                                        "kind": "monthly_daily",
-                                        "months": {
-                                            str(m): {
-                                                "ref": oid_md_v1,
-                                                "series_meta": {
-                                                    "resolution": "1h",
-                                                    "point_count": 24,
-                                                    "unit": "CNY/kWh",
-                                                },
-                                            }
-                                            for m in range(1, 13)
+                                        "kind": "time_series",
+                                        "mode": "data_repeat",
+                                        "ref": oid_md_v1,
+                                        "series_meta": {
+                                            "resolution": "1h",
+                                            "point_count": 24,
+                                            "unit": "CNY/kWh",
                                         },
                                     },
                                 },

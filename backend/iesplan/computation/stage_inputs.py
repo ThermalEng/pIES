@@ -17,8 +17,8 @@ stage containers (``generator``, ``evaluator``, ``algorithm``):
    and pre-resolved tariff/maintenance aggregations so plugins never replicate
    triplet expansion.
 6. Materialized numeric series (``series_manifest`` + flat ``series/*.csv`` files):
-   all fixed CSVs, predicted targets, and ``time_series`` / expanded
-   ``monthly_daily`` price curves emitted as uniform single-column numeric CSVs.
+   all fixed CSVs, predicted targets, and ``time_series`` price curves emitted
+   as uniform single-column numeric CSVs.
 7. Separate ``parameters.json`` written alongside ``request.json``.
 """
 
@@ -74,7 +74,6 @@ from iesplan.finance import (
     EffectiveFinanceConfig,
     EvaluationInput,
     cash_movement_occurrences,
-    expand_monthly_daily_prices,
     read_trusted_price_values,
 )
 from iesplan.modeling import (
@@ -414,51 +413,25 @@ def _resolve_materialized_series(
                 continue
             pricing = entry.get("pricing") or {}
             pkind = pricing.get("kind")
-            if pkind not in ("time_series", "monthly_daily"):
+            if pkind != "time_series":
                 continue
             price_id = f"{inst}__{iface}"
-            if pkind == "time_series":
-                oid = str(pricing["ref"])
-                raw_vals = _read_oid(oid)
-                mode = str(pricing.get("mode") or "data_full")
-                if mode == "data_repeat":
-                    period = len(raw_vals)
-                    values = tuple(raw_vals[i % period] for i in range(expected_points))
-                else:
-                    values = raw_vals
-                meta = pricing["series_meta"]
-                source: dict[str, Any] = {
-                    "kind": "price_series",
-                    "mode": mode,
-                    "object_id": oid,
-                    "instance": inst,
-                    "interface": iface,
-                }
+            oid = str(pricing["ref"])
+            raw_vals = _read_oid(oid)
+            mode = str(pricing.get("mode") or "data_full")
+            if mode == "data_repeat":
+                period = len(raw_vals)
+                values = tuple(raw_vals[i % period] for i in range(expected_points))
             else:
-                month_sources = pricing["months"]
-                curves = {
-                    month: _read_oid(str(month_sources[str(month)]["ref"]))
-                    for month in range(1, 13)
-                }
-                month_units = {
-                    month: str(month_sources[str(month)]["series_meta"]["unit"])
-                    for month in range(1, 13)
-                }
-                meta = month_sources["1"]["series_meta"]
-                values = expand_monthly_daily_prices(
-                    curves,
-                    resolution=resolution,
-                    start_year=start_year,
-                    operation_years=evaluation.operation_years,
-                    units=month_units,
-                    target_unit=str(meta["unit"]),
-                )
-                source = {
-                    "kind": "monthly_daily",
-                    "instance": inst,
-                    "interface": iface,
-                    "months": {str(m): str(month_sources[str(m)]["ref"]) for m in range(1, 13)},
-                }
+                values = raw_vals
+            meta = pricing["series_meta"]
+            source: dict[str, Any] = {
+                "kind": "price_series",
+                "mode": mode,
+                "object_id": oid,
+                "instance": inst,
+                "interface": iface,
+            }
             out_prices.append(
                 MaterializedPriceSeries(
                     price_id=price_id,

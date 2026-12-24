@@ -1,0 +1,383 @@
+schema: ies.algorithm-plugin
+schema_version: '1.0.0'
+plugin_id: ies.data_generator.monthly_tou
+version: 1.0.0
+kind: data_generator
+name:
+  zh_cn: 分月典型日价格序列生成器
+  en_us: Monthly Typical-Day Price Generator
+description: Deterministic calendar-month typical-day price series generator expanding 12 monthly daily ies.price-series curves into a full-horizon ies.price-series CSV.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+consumes:
+- ies.data-generator-input@1.0.0
+produces:
+- ies.price-series@1.0.0
+output_contract:
+  schema: ies.price-series
+  source_mode: data_full
+  unit:
+    from_param: unit
+runtime:
+  entrypoint:
+  - python3
+  - generate.py
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - unit
+  - month_1
+  - month_2
+  - month_3
+  - month_4
+  - month_5
+  - month_6
+  - month_7
+  - month_8
+  - month_9
+  - month_10
+  - month_11
+  - month_12
+  properties:
+    unit:
+      type: string
+      enum:
+      - CNY/kWh
+      - USD/kWh
+      - EUR/kWh
+      - JPY/kWh
+      - GBP/kWh
+      - CNY/MWh
+      - USD/MWh
+      - EUR/MWh
+      - CNY/m³
+      - USD/m³
+      - EUR/m³
+      default: CNY/kWh
+      engineering_semantics:
+        label:
+          zh-CN: 目标价格单位
+          en-US: Target price unit
+        description:
+          zh-CN: 输出全运营期价格序列的货币/能量或体积单位（兼容同币种能量分母自动换算，如 CNY/MWh 转 CNY/kWh）。
+          en-US: Output price unit for the full-horizon ies.price-series CSV (auto-converts compatible energy denominators within the same currency).
+    annual_escalation:
+      type: number
+      minimum: -0.5
+      maximum: 1.0
+      default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 年均价格涨幅
+          en-US: Annual price escalation
+        description:
+          zh-CN: 按运营年逐年复利调整的比例（0 表示各年保持不变）。
+          en-US: Compound annual escalation applied across operating years (0 keeps yearly rates flat).
+    month_1:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 1月典型日价格曲线
+          en-US: Month 1 (January) typical-day curve
+        description:
+          zh-CN: 第 1 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for January (24/48/96 steps; multiple months may reuse the same dataset).
+    month_2:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 2月典型日价格曲线
+          en-US: Month 2 (February) typical-day curve
+        description:
+          zh-CN: 第 2 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for February (24/48/96 steps; multiple months may reuse the same dataset).
+    month_3:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 3月典型日价格曲线
+          en-US: Month 3 (March) typical-day curve
+        description:
+          zh-CN: 第 3 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for March (24/48/96 steps; multiple months may reuse the same dataset).
+    month_4:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 4月典型日价格曲线
+          en-US: Month 4 (April) typical-day curve
+        description:
+          zh-CN: 第 4 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for April (24/48/96 steps; multiple months may reuse the same dataset).
+    month_5:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 5月典型日价格曲线
+          en-US: Month 5 (May) typical-day curve
+        description:
+          zh-CN: 第 5 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for May (24/48/96 steps; multiple months may reuse the same dataset).
+    month_6:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 6月典型日价格曲线
+          en-US: Month 6 (June) typical-day curve
+        description:
+          zh-CN: 第 6 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for June (24/48/96 steps; multiple months may reuse the same dataset).
+    month_7:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 7月典型日价格曲线
+          en-US: Month 7 (July) typical-day curve
+        description:
+          zh-CN: 第 7 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for July (24/48/96 steps; multiple months may reuse the same dataset).
+    month_8:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 8月典型日价格曲线
+          en-US: Month 8 (August) typical-day curve
+        description:
+          zh-CN: 第 8 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for August (24/48/96 steps; multiple months may reuse the same dataset).
+    month_9:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 9月典型日价格曲线
+          en-US: Month 9 (September) typical-day curve
+        description:
+          zh-CN: 第 9 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for September (24/48/96 steps; multiple months may reuse the same dataset).
+    month_10:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 10月典型日价格曲线
+          en-US: Month 10 (October) typical-day curve
+        description:
+          zh-CN: 第 10 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for October (24/48/96 steps; multiple months may reuse the same dataset).
+    month_11:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 11月典型日价格曲线
+          en-US: Month 11 (November) typical-day curve
+        description:
+          zh-CN: 第 11 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for November (24/48/96 steps; multiple months may reuse the same dataset).
+    month_12:
+      type: object
+      additionalProperties: false
+      required:
+      - dataset_id
+      - column
+      data_reference:
+        kind: dataset_column
+        allowed_modes:
+        - price_series
+      properties:
+        dataset_id:
+          type: integer
+          minimum: 1
+        column:
+          type: string
+          minLength: 1
+      engineering_semantics:
+        label:
+          zh-CN: 12月典型日价格曲线
+          en-US: Month 12 (December) typical-day curve
+        description:
+          zh-CN: 第 12 个公历月的单日分时价格曲线（24/48/96 步，多月可复用同一价格序列）。
+          en-US: Single-day TOU price curve for December (24/48/96 steps; multiple months may reuse the same dataset).
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+- id: minimal
+  in: tests/minimal/in
+  expected: tests/minimal/expected
+extensions: {}

@@ -191,7 +191,8 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   ].join('\n'))
   assert.equal(econEditor.checkFormRepresentableEconomics('existing', unboundTimeSeries.value), null)
 
-  const unboundMonthlyDaily = yamlDoc.parseYamlOrJsonObject([
+  // Retired monthly_daily pricing is no longer form-representable
+  const retiredMonthlyDaily = yamlDoc.parseYamlOrJsonObject([
     'energy_tariffs:',
     '  electricity_import:',
     '    direction: purchase',
@@ -200,9 +201,11 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
     '      kind: monthly_daily',
     '      months:',
     '        "1": {}',
-    '        "2": { ref: null }',
   ].join('\n'))
-  assert.equal(econEditor.checkFormRepresentableEconomics('existing', unboundMonthlyDaily.value), null)
+  assert.equal(
+    econEditor.checkFormRepresentableEconomics('existing', retiredMonthlyDaily.value),
+    'energy_tariffs.electricity_import.pricing.kind',
+  )
 
   const invalidNonStringRef = yamlDoc.parseYamlOrJsonObject([
     'energy_tariffs:',

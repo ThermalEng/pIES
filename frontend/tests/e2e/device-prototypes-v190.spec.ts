@@ -480,8 +480,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
       { up_to: { value: '100', unit: 'kWh' }, price: { value: '0.5', unit: 'CNY/kWh' } },
       { up_to: null, price: { value: '0.8', unit: 'CNY/kWh' } },
     ]
-    const months = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, { path: 'data/day.price.csv' }]))
-    for (const pricing of [{ kind: 'monthly_tiered', tiers }, { kind: 'monthly_daily', months }]) {
+    for (const pricing of [{ kind: 'monthly_tiered', tiers }]) {
       await showPricing(pricing)
       await expect(tariff.getByText(pricing.kind)).toBeVisible()
       await expect(tariff.getByText(/高阶计价|advanced pricing/i)).toBeVisible()

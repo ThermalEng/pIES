@@ -517,8 +517,8 @@
           "en-US": "Configures energy pricing on a unidirectional non-negative port of an existing (or virtual boundary) device, settling signed monthly contract amounts along the declared purchase/sale direction into VAT credit pools."
         },
         "impact": {
-          "zh-CN": "固定气价/热价选“常量”；直接绑定逐时或典型周期电价文件选“分时序列”；按 1–12 月区分尖峰平谷日曲线选“分月日曲线”；按公历自然月累计电量分档计价选“按月梯度计价”。注意：递减购入（或递增外售）属于非凸分段计价，会显著减慢通用 MILP 求解速度，需要使用专用求解器。",
-          "en-US": "Use Constant for flat gas/heat prices, Time Series for directly bound hourly/repeating price CSVs, Monthly Daily Curve for 12-month TOU schedules, or Monthly Tiered for calendar-month cumulative brackets. Warning: decreasing purchase (or increasing sale) tiers are non-convex, severely slow down general-purpose MILP solving, and require a specialized solver."
+          "zh-CN": "固定气价/热价选“常量”；直接绑定逐时、周期循环或由数据生成器（如分月典型日生成器）生成的全期电价文件选“分时序列”；按公历自然月累计电量分档计价选“按月梯度计价”。注意：递减购入（或递增外售）属于非凸分段计价，会显著减慢通用 MILP 求解速度，需要使用专用求解器。",
+          "en-US": "Use Constant for flat gas/heat prices, Time Series for directly bound repeating or generator-produced full-horizon price CSVs (such as monthly TOU expansions), or Monthly Tiered for calendar-month cumulative brackets. Warning: decreasing purchase (or increasing sale) tiers are non-convex, severely slow down general-purpose MILP solving, and require a specialized solver."
         },
         "options": {
           "constant": {
@@ -541,17 +541,6 @@
             "impact": {
               "zh-CN": "适用于 8760 小时现货电价、典型周/日分时电价或逐年演进电价预测。",
               "en-US": "Use for 8760-hour spot prices, repeating daily/weekly TOU profiles, or multi-year price forecasts."
-            }
-          },
-          "monthly_daily": {
-            "label": { "zh-CN": "分月日曲线（monthly_daily）", "en-US": "Monthly Daily Curves (monthly_daily)" },
-            "description": {
-              "zh-CN": "为 1–12 月分别绑定一条单日价格曲线，物化时按各运营年公历自然月逐日展开。",
-              "en-US": "Binds one single-day price curve to each calendar month 1–12 and expands it across calendar days of every operating year."
-            },
-            "impact": {
-              "zh-CN": "贴合工商业按月发布的尖峰平谷代理购电分时电价表。",
-              "en-US": "Matches monthly utility time-of-use tariff schedules with seasonal peak/valley bands."
             }
           },
           "monthly_tiered": {

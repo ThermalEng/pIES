@@ -113,10 +113,10 @@ def test_baseline_confirm_flow_and_commit(engine: Engine, db_session: Session) -
         assert latest["status"] == after.status
 
 
-def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
+def test_precheck_recognizes_v180_price_series_tariffs(
     db_session: Session,
 ) -> None:
-    """1.8.0 设备内聚计价(time_series / monthly_daily)缺失价格序列报 VALID-DATA-004，存在时零数据阻断。"""
+    """1.8.0 设备内聚计价(time_series)缺失价格序列报 VALID-DATA-004，存在时零数据阻断。"""
     from device_testkit import seed_official_devices
 
     from iesplan.application import datasets as dataset_uc
@@ -143,8 +143,9 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
                                     "direction": "sale",
                                     "tax_category": "op_elec",
                                     "pricing": {
-                                        "kind": "monthly_daily",
-                                        "months": {"1": {"ref": "b" * 64}},
+                                        "kind": "time_series",
+                                        "mode": "data_full",
+                                        "ref": "b" * 64,
                                     },
                                 },
                             }
@@ -178,17 +179,13 @@ def test_precheck_recognizes_v180_price_series_and_monthly_daily_tariffs(
                                 "direction": "purchase",
                                 "tax_category": "op_elec",
                                 "pricing": {
-                                    "kind": "monthly_daily",
-                                    "months": {
-                                        str(m): {
-                                            "ref": "c" * 64,
-                                            "series_meta": {
-                                                "resolution": "1h",
-                                                "point_count": 24,
-                                                "unit": "CNY/kWh",
-                                            },
-                                        }
-                                        for m in range(1, 13)
+                                    "kind": "time_series",
+                                    "mode": "data_repeat",
+                                    "ref": "c" * 64,
+                                    "series_meta": {
+                                        "resolution": "1h",
+                                        "point_count": 24,
+                                        "unit": "CNY/kWh",
                                     },
                                 },
                             }

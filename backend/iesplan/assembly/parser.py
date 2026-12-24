@@ -90,10 +90,9 @@ _CONNECTION_KEYS: tuple[str, ...] = ("from", "to")
 _OUTPUTS_KEYS: tuple[str, ...] = ("series", "metrics", "system_series")
 _AGGREGATIONS: tuple[str, ...] = ("integrate_positive", "sum_positive")
 _TARIFF_DIRECTIONS: tuple[str, ...] = ("purchase", "sale")
-_PRICING_KINDS: tuple[str, ...] = ("constant", "time_series", "monthly_daily", "monthly_tiered")
+_PRICING_KINDS: tuple[str, ...] = ("constant", "time_series", "monthly_tiered")
 _PRICE_SERIES_MODES: tuple[str, ...] = ("data_repeat", "data_full")
 _MAINTENANCE_KINDS: tuple[str, ...] = ("annual_constant", "annual_series", "interface_flow")
-_MONTH_KEYS: frozenset[str] = frozenset(str(i) for i in range(1, 13))
 #: planning 章节键(objective 必需；variables/constraints 缺席视为空)
 _PLANNING_KEYS: tuple[str, ...] = ("objective", "variables", "constraints", "construction_units")
 
@@ -712,43 +711,6 @@ class _DocBuilder:
             elif pkind == "time_series":
                 self._enum(pricing.get("mode"), _PRICE_SERIES_MODES, f"{field}.pricing.mode")
                 self._check_price_source_shape(pricing, f"{field}.pricing", {"kind", "mode"})
-            elif pkind == "monthly_daily":
-                for key in pricing:
-                    if key not in ("kind", "months"):
-                        self._diag(
-                            ASM_SYN_PARSE,
-                            f"{field}.pricing.{key}",
-                            {"reason": "unknown_key", "key": key},
-                        )
-                raw_months = pricing.get("months")
-                if raw_months is None:
-                    self._diag(
-                        ASM_SYN_FIELD,
-                        f"{field}.pricing.months",
-                        {"reason": "missing_field", "key": "months"},
-                    )
-                    months = None
-                else:
-                    months = self._require_map(raw_months, f"{field}.pricing.months")
-                if months is not None:
-                    missing_m = _MONTH_KEYS - set(months)
-                    extra_m = set(months) - _MONTH_KEYS
-                    if missing_m:
-                        self._diag(
-                            ASM_SYN_FIELD,
-                            f"{field}.pricing.months",
-                            {"reason": "missing_months", "months": sorted(missing_m)},
-                        )
-                    for mk in sorted(extra_m):
-                        self._diag(
-                            ASM_SYN_PARSE,
-                            f"{field}.pricing.months.{mk}",
-                            {"reason": "unknown_key", "key": mk},
-                        )
-                    for mk in sorted(set(months) & _MONTH_KEYS):
-                        msrc = self._require_map(months[mk], f"{field}.pricing.months.{mk}")
-                        if msrc is not None:
-                            self._check_price_source_shape(msrc, f"{field}.pricing.months.{mk}", set())
             elif pkind == "monthly_tiered":
                 for key in pricing:
                     if key not in ("kind", "tiers"):

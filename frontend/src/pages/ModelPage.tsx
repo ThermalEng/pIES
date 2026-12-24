@@ -581,7 +581,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
           (b) => b && typeof b === 'object' && 'dataset_version_id' in b,
         )
         const hasAutoSeedTariff = Object.values((saved.economics as { energy_tariffs?: Record<string, { pricing?: Record<string, unknown> }> } | undefined)?.energy_tariffs ?? {}).some(
-          (tf) => tf?.pricing && ('ref' in tf.pricing || (tf.pricing.months && typeof tf.pricing.months === 'object')),
+          (tf) => tf?.pricing && 'ref' in tf.pricing,
         )
         if (cloneRes.quoteMatch?.action === 'unmatched_empty') {
           showFlash(

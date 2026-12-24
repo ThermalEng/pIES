@@ -225,6 +225,16 @@ def _create_fake_suite_dir(
         ),
         (
             "data_generator",
+            "ies.data_generator.monthly_tou",
+            "1.0.0",
+            ["ies.data-generator-input@1.0.0"],
+            ["ies.price-series@1.0.0"],
+            "output.csv",
+            sample_price_csv,
+            price_series_contract,
+        ),
+        (
+            "data_generator",
             "ies.data_generator.naive",
             "1.0.0",
             ["ies.data-generator-input@1.0.0"],
@@ -551,8 +561,8 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         plugin_source_root=plugin_src_root,
     )
     assert res["status"] == "initialized"
-    assert len(res["installed"]) == len(OFFICIAL_SUITE_IDS) == 19
-    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS) == 8
+    assert len(res["installed"]) == len(OFFICIAL_SUITE_IDS) == 20
+    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS) == 9
 
     with sf() as db:
         assert (

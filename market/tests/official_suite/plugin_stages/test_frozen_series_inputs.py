@@ -32,7 +32,6 @@ from iesplan.finance import (
     PriceSeriesMeta,
     effective_from_yaml,
     emit_price_series_csv,
-    expand_monthly_daily_prices,
     read_trusted_price_values,
 )
 from iesplan.modeling import build_math_contribution
@@ -96,20 +95,11 @@ def _load_campus_inputs(*, assembly_text: str | None = None, samples_dir: Path =
     return artifact, models, resources, finance, evaluation
 
 
-def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) -> None:
-    """`frozen_series_inputs` expands `monthly_daily` prices identically to in-process worker."""
+def test_frozen_series_inputs_time_series_price_equivalence(tmp_path: Path) -> None:
+    """`frozen_series_inputs` hands full-horizon `time_series` prices identically to in-process worker."""
     samples_copy = tmp_path / "samples"
     shutil.copytree(IESPLAN_SAMPLES, samples_copy)
-    month_oids = {str(m): f"sha256:{m:064x}" for m in range(1, 13)}
-    month_lines = "\n".join(
-        f'              "{m}":\n'
-        f"                ref: {oid}\n"
-        "                series_meta:\n"
-        "                  resolution: 1h\n"
-        "                  point_count: 24\n"
-        "                  unit: CNY/kWh"
-        for m, oid in month_oids.items()
-    )
+    price_oid = f"sha256:{1:064x}"
     assembly_text = (samples_copy / "valid" / "campus.assembly.yaml").read_text(encoding="utf-8")
     assembly_text = assembly_text.replace(
         "          pricing:\n"
@@ -118,30 +108,30 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
         '              value: "0.7"\n'
         "              unit: CNY/kWh\n",
         "          pricing:\n"
-        "            kind: monthly_daily\n"
-        "            months:\n"
-        f"{month_lines}\n",
+        "            kind: time_series\n"
+        "            mode: data_full\n"
+        f"            ref: {price_oid}\n"
+        "            series_meta:\n"
+        "              resolution: 1h\n"
+        "              point_count: 8760\n"
+        "              unit: CNY/kWh\n",
         1,
     )
-    assert "kind: monthly_daily" in assembly_text
+    assert "kind: time_series" in assembly_text
     artifact, models, resources, finance, evaluation = _load_campus_inputs(
         assembly_text=assembly_text, samples_dir=samples_copy
     )
-    month_csvs = {
-        oid: emit_price_series_csv(
-            PriceSeriesMeta(resolution="1h", unit="CNY/kWh"),
-            tuple(Decimal(f"0.{50 + int(m):02d}") for _ in range(24)),
-        )
-        for m, oid in month_oids.items()
-    }
-    curves = {int(m): read_trusted_price_values(month_csvs[oid]) for m, oid in month_oids.items()}
-    expanded = expand_monthly_daily_prices(curves, resolution="1h", start_year=2026, operation_years=1)
+    full_csv = emit_price_series_csv(
+        PriceSeriesMeta(resolution="1h", unit="CNY/kWh"),
+        tuple(Decimal(f"0.{50 + (h % 12):02d}") for h in range(8760)),
+    )
+    expanded = read_trusted_price_values(full_csv)
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
         solver=SOLVER_REF,
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.2.0", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.0", "parameters": {}},),
         precision="medium",
         time_limit_seconds=600,
         options={"generator": {}, "solver": {}},
@@ -160,7 +150,13 @@ def test_frozen_series_inputs_monthly_daily_price_equivalence(tmp_path: Path) ->
                 resolution="1h",
                 unit="CNY/kWh",
                 values=expanded,
-                source={"kind": "monthly_daily", "months": month_oids},
+                source={
+                    "kind": "price_series",
+                    "mode": "data_full",
+                    "object_id": price_oid,
+                    "instance": "grid",
+                    "interface": "electricity_import",
+                },
             ),
         ),
     )

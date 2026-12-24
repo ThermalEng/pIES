@@ -15,6 +15,15 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-24 — Retire Device-Side `monthly_daily` Pricing and Add Official `ies.data_generator.monthly_tou@1.0.0`
+
+- **When completed**: 2026-12-24, consolidating full-horizon price series expansion under Data Generators and simplifying device port tariffs.
+- **What changed**:
+  - **Added official data generator `ies.data_generator.monthly_tou@1.0.0`**: Registered in the official suite and Data Management DAG; expands 12 calendar-month single-day `ies.price-series` curves across the project Gregorian horizon (leap-year Feb 29, same-currency compatible energy-denominator conversion, optional annual escalation) into a canonical `data_full` price CSV, keeping `.device.zip` decoupled from data generators while `.pies.zip` preserves both materialized CSVs and recipe lineage.
+  - **Retired `monthly_daily` across active 2.0.0 surfaces**: Removed `monthly_daily` and `finance.monthly_daily_prices` from device/assembly schemas, platform semantics, backend parsers/validators/materialization/cloning/packaging/submission gates, market validator, `ies.generator.highs_milp@1.4.0`, `ies.evaluator.finance@1.3.0`, frontend economics editor, bilingual docs, and MCP skills, leaving `constant` / `time_series` / `monthly_tiered` (archived immutable `1.3.1` / `1.2.0` plugins untouched).
+- **What problem it solved**: Eliminated the redundant 12-month device-sidebar picker and backend implicit expansion, routing all full-horizon exogenous price generation through Data Management DAG generators.
+- **Release status**: Repository version is `2.0.0`; verified across schema/plugin validation, backend/market/frontend suites, and Docker self-checks.
+
 ### 2026-12-24 — Modeling Economics Form UX Polish & Region Flag Scope Tightening
 
 - **When completed**: 2026-12-24, closing out manual engineering UX feedback following the `2.0.0` multi-region quote preset refactor.

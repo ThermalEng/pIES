@@ -193,7 +193,7 @@ equations:
 2. **原型允许的默认序列引用边界**：
    - 禁止在设备原型中写入数据库对象引用 `ref` 或依赖特定项目起止年限的 `data_full` 全运营期序列；
    - **单文件 `<id>.device.yaml`**：无外部文件载体，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（出现 `path` 引用时直接拒绝并提示打包为 `.device.zip`）；
-   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}` 或 `{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}`（已退役 `data_predict`；`path` 须指向包内合法 [设备数据 CSV](device-data-csv.md)，所选数据列与端口 `unit` 量纲兼容且换算后满足端口 `valid_range`；未直接预绑定端口的包内 `data/` 候选序列另可携带 `data_raw` 供导入「数据管理」后作为数据生成器输入）；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_repeat"`，`path: "data/<file>.price.csv"`）与 `monthly_daily`（`"1"`..`"12"` 指向 `"data/<file>.price.csv"` 日内 24/48/96 点曲线），其中价格文件遵循[价格序列 CSV](price-series-csv.md) 契约（允许合法负现货价格，按价格单价量纲与统一币种核对，**不**套用物理功率端口的非负 `valid_range`）。
+   - **原型包 `<id>-r<revision>.device.zip`**：`predefined_interfaces.<iface>` 允许 `{mode: "constant", value}` 或 `{mode: "data_repeat", path: "data/<file>.data.csv", column?: "<col>"}`（已退役 `data_predict`；`path` 须指向包内合法 [设备数据 CSV](device-data-csv.md)，所选数据列与端口 `unit` 量纲兼容且换算后满足端口 `valid_range`；未直接预绑定端口的包内 `data/` 候选序列另可携带 `data_raw` 供导入「数据管理」后作为数据生成器输入）；`energy_tariffs.<iface>.pricing` 额外允许 `time_series`（限 `mode: "data_repeat"`，`path: "data/<file>.price.csv"`），其中价格文件遵循[价格序列 CSV](price-series-csv.md) 契约（允许合法负现货价格，按价格单价量纲与统一币种核对，**不**套用物理功率端口的非负 `valid_range`）。
 
 ## `.device.zip` 设备原型包结构
 

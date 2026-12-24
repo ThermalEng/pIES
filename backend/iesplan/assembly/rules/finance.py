@@ -2,7 +2,7 @@
 
 消费不可变 ``EffectiveFinanceConfig`` 密封对象（含地区通用 ``tax_categories``），
 按实例 ``asset_origin``（``existing`` / ``new``）严格二分校验 ``devices.<id>.economics``：
-- ``existing``：仅允许单向非负端口 ``energy_tariffs``（常量 / 分时序列 / 分月日曲线 /
+- ``existing``：仅允许单向非负端口 ``energy_tariffs``（常量 / 分时序列 /
   按自然月梯度计价）及可选 ``max_capacity_charge``，禁止 ``construction`` / ``maintenance``；
 - ``new``：仅允许有序 ``construction[]`` 多科目列表与混合相加 ``maintenance[]`` 列表，
   禁止 ``energy_tariffs``。
@@ -460,42 +460,6 @@ def _check_existing_economics(
                     meta.unit, spec.unit, agg, snapshot.currency,
                     field=pfield, diags=diags, object_id=dev_id,
                 )
-        elif pkind == "monthly_daily":
-            months = pricing.get("months") or {}
-            for m_str in [str(i) for i in range(1, 13)]:
-                msrc = months.get(m_str)
-                if not isinstance(msrc, Mapping):
-                    continue
-                mfield = f"{pfield}.months.{m_str}"
-                meta = _resolve_price_series_meta(
-                    msrc,
-                    field=mfield,
-                    package_dir=package_dir,
-                    dataset_contents=dataset_contents,
-                    diags=diags,
-                    object_id=dev_id,
-                )
-                if meta is not None:
-                    if baseline_resolution and meta.resolution != baseline_resolution:
-                        _tar_fail(
-                            diags,
-                            mfield,
-                            "price_resolution_mismatch",
-                            {"expected": baseline_resolution, "actual": meta.resolution},
-                            dev_id,
-                        )
-                    if meta.point_count != DAY_POINTS.get(meta.resolution):
-                        _tar_fail(
-                            diags,
-                            mfield,
-                            "monthly_daily_point_count_invalid",
-                            {"expected": DAY_POINTS.get(meta.resolution), "actual": meta.point_count},
-                            dev_id,
-                        )
-                    _check_price_unit_dims(
-                        meta.unit, spec.unit, agg, snapshot.currency,
-                        field=mfield, diags=diags, object_id=dev_id,
-                    )
         elif pkind == "monthly_tiered":
             tiers = pricing.get("tiers") or []
             if len(tiers) < 2:

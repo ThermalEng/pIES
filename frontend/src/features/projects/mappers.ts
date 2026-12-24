@@ -107,10 +107,6 @@ export function collectDraftDatasetUsage(
         const refs: string[] = []
         if (pricing.kind === 'time_series' && typeof pricing.ref === 'string' && pricing.ref) {
           refs.push(pricing.ref)
-        } else if (pricing.kind === 'monthly_daily' && pricing.months && typeof pricing.months === 'object') {
-          for (const entry of Object.values(pricing.months)) {
-            if (entry && typeof entry.ref === 'string' && entry.ref) refs.push(entry.ref)
-          }
         }
         for (const oid of refs) {
           const dedupeKey = `${oid}:${devName}.${port}`

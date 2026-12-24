@@ -27,7 +27,7 @@ assembly / computation / 项目包
 | 无量纲比例原子 | `vat_rate`、`deductible_ratio`、`residual_ratio`、`surtaxes.*.rate`、`income_tax.rate` | `unit` 固定为 `"1"`，满足 `0 <= value <= 1` |
 | 非负金额/单价原子 | `construction[]`（`fixed`、`linear[].unit_cost`）、`maintenance[]`（`unit_cost`、`schedule.*`）、`max_capacity_charge.rate`、`opening_credit`、`refunds[].amount`、`opening_losses[].amount`、`net_cashflows.*.amount.value` | 匹配对应货币或复合业务单位，满足 `value >= 0` |
 | 严格正数阈值原子 | `monthly_tiered.tiers[]` 前序档位 `up_to` | 匹配端口聚合能量单位，满足 `value > 0` 且按档严格递增（末档 `up_to` 为 `null`） |
-| 允许负值的有符号原子 | 端口能源单价（`constant.value`、`time_series`、`monthly_daily`、`monthly_tiered.tiers[].price`）、`amounts`（`constant`、`terms.*.coefficient`） | 匹配对应单价或金额单位，允许正、零、负有限十进制数 |
+| 允许负值的有符号原子 | 端口能源单价（`constant.value`、`time_series`、`monthly_tiered.tiers[].price`）、`amounts`（`constant`、`terms.*.coefficient`） | 匹配对应单价或金额单位，允许正、零、负有限十进制数 |
 
 ## 标准财税与折旧科目字典 `tax_categories`
 
@@ -196,9 +196,9 @@ assets: {}
 | `net_cashflows` | 是 | 项目级额外税后净现金项（无则写 `{}`）：`{at, direction: "inflow"\|"outflow", amount}`，其中 `at` 为 `{kind: "evaluation_end"}` 或 `{kind: "financial_year", year}`，`amount` 为 `{kind: "fixed", value}` 或 `{kind: "amount_ref", id}` |
 | `amounts` / `cash_movements` / `assets` | 否 | 可选全局金额公式、具名收付与自定义组合资产（省略规范化为 `{}`；地区 `FinanceProfile` 内禁止引用项目具体设备实例/系统块/建设单元 ID），字段见[命名金额、支付与资产](finance-relations.md) |
 
-### 月份日价格
+### 端口分时与阶梯价格
 
-分月日内电价曲线（`kind: monthly_daily`）与全期/循环价格序列（`kind: time_series`）、按月梯度计价（`kind: monthly_tiered`）均已在 `1.8.0` 迁入装配设备实例端口 `devices.<id>.economics.energy_tariffs.<port>.pricing`，不再存放在地区财税预设中；完整写法见[四类能源定价方式](assembly-yaml.md#四类能源定价方式-pricing)。
+全期/循环价格序列（`kind: time_series`）与按月梯度计价（`kind: monthly_tiered`）均在装配设备实例端口 `devices.<id>.economics.energy_tariffs.<port>.pricing` 中声明，不再存放在地区财税预设中；若需按 1～12 月分月典型日展开或逐年涨跌，请在「数据管理」通过官方数据生成器 `ies.data_generator.monthly_tou` 产出 `data_full` 价格序列再以 `time_series` 绑定；完整写法见[三类能源定价方式](assembly-yaml.md#三类能源定价方式-pricing)。
 
 ### 时间口径与分量
 

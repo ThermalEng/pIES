@@ -789,24 +789,6 @@ def _advance_draft_bindings(
                                 ):
                                     pricing["mode"] = new_mode
                             changed = True
-                elif pkind == "monthly_daily":
-                    months = pricing.get("months")
-                    if isinstance(months, dict):
-                        for _m, m_entry in months.items():
-                            if not isinstance(m_entry, dict):
-                                continue
-                            ref = m_entry.get("ref")
-                            if isinstance(ref, str) and ref in old_price_oid_to_ds_id:
-                                ds_id = old_price_oid_to_ds_id[ref]
-                                if ds_id in new_price_meta:
-                                    new_oid, pt_count, res, unit = new_price_meta[ds_id]
-                                    m_entry["ref"] = new_oid
-                                    m_entry["series_meta"] = {
-                                        "point_count": pt_count,
-                                        "resolution": res,
-                                        "unit": unit,
-                                    }
-                                    changed = True
     return changed
 
 

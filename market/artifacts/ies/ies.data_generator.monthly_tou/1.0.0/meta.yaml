@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.data_generator.monthly_tou
+kind: data_generator
+version: 1.0.0
+name:
+  zh_cn: 分月典型日价格序列生成器
+  en_us: Monthly Typical-Day Price Generator
+description: Deterministic calendar-month typical-day price series generator expanding 12 monthly daily ies.price-series curves into a full-horizon ies.price-series CSV.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

@@ -725,9 +725,6 @@ def _assemble_snapshot(
     _check_demand_capabilities(
         artifact, selected_ref, generator_capabilities
     )
-    _check_monthly_daily_capabilities(
-        artifact, selected_ref, generator_capabilities
-    )
     _check_monthly_tiered_capabilities(
         artifact, selected_ref, generator_capabilities
     )
@@ -1083,37 +1080,6 @@ def _check_tax_capabilities(
                 )
 
 
-def _check_monthly_daily_capabilities(
-    artifact: Any,
-    generator_ref: object,
-    capabilities: tuple[str, ...],
-) -> None:
-    """Require calendar daily price support only for actually declared monthly_daily tariffs."""
-    if "finance.monthly_daily_prices" in capabilities:
-        return
-    doc = json.loads(artifact.canonical_text)
-    fields: list[str] = []
-    for inst, dev in sorted((doc.get("devices") or {}).items()):
-        if not isinstance(dev, Mapping) or dev.get("asset_origin") != "existing":
-            continue
-        tariffs = (dev.get("economics") or {}).get("energy_tariffs") or {}
-        for iface, entry in sorted(tariffs.items()):
-            pricing = entry.get("pricing") if isinstance(entry, Mapping) else None
-            if isinstance(pricing, Mapping) and pricing.get("kind") == "monthly_daily":
-                fields.append(f"devices.{inst}.economics.energy_tariffs.{iface}.pricing")
-    if fields:
-        raise InvalidRequestError(
-            "所选生成器不支持自然月份日价格，不忽略已声明计价",
-            code="TASK-REQ-007",
-            params={
-                "generator": generator_ref,
-                "missing_capabilities": ["finance.monthly_daily_prices"],
-                "fields": fields,
-            },
-            location={"object_type": "task", "field": fields[0]},
-        )
-
-
 def _check_monthly_tiered_capabilities(
     artifact: Any,
     generator_ref: object,
@@ -1271,18 +1237,11 @@ def _used_price_oids(artifact: Any) -> list[str]:
             if not isinstance(pricing, Mapping):
                 continue
             pkind = pricing.get("kind")
-            if pkind == "time_series":
-                refs = (pricing.get("ref"),)
-            elif pkind == "monthly_daily":
-                months = pricing.get("months") or {}
-                refs = tuple(
-                    (months.get(str(month)) or {}).get("ref") for month in range(1, 13)
-                )
-            else:
+            if pkind != "time_series":
                 continue
-            for ref in refs:
-                if isinstance(ref, str) and ref and ref not in oids:
-                    oids.append(ref)
+            ref = pricing.get("ref")
+            if isinstance(ref, str) and ref and ref not in oids:
+                oids.append(ref)
     return oids
 
 
@@ -1293,7 +1252,7 @@ def _check_submit_coverage(
     evaluation: Mapping[str, Any],
 ) -> None:
     """The unique horizon & source-metadata validation at submit (1.8.0)."""
-    from iesplan.finance import DAY_POINTS, parse_price_series_file, price_repeat_cycle_lengths
+    from iesplan.finance import parse_price_series_file, price_repeat_cycle_lengths
     from iesplan.storage.contracts import ObjectCorruptError
 
     canonical = json.loads(artifact.canonical_text)
@@ -1323,49 +1282,75 @@ def _check_submit_coverage(
             if not isinstance(pricing, Mapping):
                 continue
             pkind = pricing.get("kind")
-            if pkind == "time_series":
-                mode = pricing.get("mode")
-                exp_pts: tuple[int, ...] = (
-                    (expected_horizon,)
-                    if mode == "data_full"
-                    else price_repeat_cycle_lengths(resolution)
-                )
-                refs_meta = (
-                    ("time_series", pricing.get("ref"), pricing.get("series_meta"), exp_pts),
-                )
-            elif pkind == "monthly_daily":
-                months = pricing.get("months") or {}
-                refs_meta = tuple(
-                    (
-                        str(month),
-                        (months.get(str(month)) or {}).get("ref"),
-                        (months.get(str(month)) or {}).get("series_meta"),
-                        (DAY_POINTS[resolution],),
-                    )
-                    for month in range(1, 13)
-                )
-            else:
+            if pkind != "time_series":
                 continue
+            mode = pricing.get("mode")
+            expected_points: tuple[int, ...] = (
+                (expected_horizon,)
+                if mode == "data_full"
+                else price_repeat_cycle_lengths(resolution)
+            )
+            oid = pricing.get("ref")
+            declared = pricing.get("series_meta")
             field = f"devices.{inst}.economics.energy_tariffs.{iface}.pricing"
-            for month, oid, declared, expected_points in refs_meta:
-                if not isinstance(oid, str) or not oid or not isinstance(declared, Mapping):
+            if not isinstance(oid, str) or not oid or not isinstance(declared, Mapping):
+                raise InvalidRequestError(
+                    "价格来源对象引用缺失",
+                    code="TASK-REQ-017",
+                    params={"instance": inst, "interface": iface},
+                    location={"object_type": "device", "object_id": str(inst), "field": field},
+                )
+            if oid not in source_meta_by_oid:
+                try:
+                    obj = object_info(db, oid)
+                except NotFoundError:
                     raise InvalidRequestError(
-                        "价格来源对象引用缺失",
+                        "价格来源对象不存在或不可读取",
                         code="TASK-REQ-017",
-                        params={"instance": inst, "interface": iface, "month": month},
-                        location={"object_type": "device", "object_id": str(inst), "field": field},
+                        params={
+                            "instance": inst,
+                            "interface": iface,
+                            "reason": "object_unavailable",
+                        },
+                        location={
+                            "object_type": "device",
+                            "object_id": str(inst),
+                            "field": field,
+                        },
+                    ) from None
+                ver = dataset_domain.get_version_by_object_id(db, obj["id"])
+                if ver is not None:
+                    qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
+                    if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
+                        raise InvalidRequestError(
+                            "价格来源对象内容不可解析",
+                            code="TASK-REQ-017",
+                            params={
+                                "instance": inst,
+                                "interface": iface,
+                                "reason": "object_unparsable",
+                            },
+                            location={
+                                "object_type": "device",
+                                "object_id": str(inst),
+                                "field": field,
+                            },
+                        )
+                    source_meta_by_oid[oid] = (
+                        int(qr["row_count"]),
+                        str(qr.get("resolution") or ver.resolution or ""),
+                        str(qr.get("unit") or (ver.units or {}).get("price") or ""),
                     )
-                if oid not in source_meta_by_oid:
+                else:
                     try:
-                        obj = object_info(db, oid)
-                    except NotFoundError:
+                        raw = get_object(db, oid)
+                    except (NotFoundError, ObjectCorruptError):
                         raise InvalidRequestError(
                             "价格来源对象不存在或不可读取",
                             code="TASK-REQ-017",
                             params={
                                 "instance": inst,
                                 "interface": iface,
-                                "month": month,
                                 "reason": "object_unavailable",
                             },
                             location={
@@ -1374,104 +1359,59 @@ def _check_submit_coverage(
                                 "field": field,
                             },
                         ) from None
-                    ver = dataset_domain.get_version_by_object_id(db, obj["id"])
-                    if ver is not None:
-                        qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
-                        if qr.get("schema") != "ies.price-series" or qr.get("row_count") is None:
-                            raise InvalidRequestError(
-                                "价格来源对象内容不可解析",
-                                code="TASK-REQ-017",
-                                params={
-                                    "instance": inst,
-                                    "interface": iface,
-                                    "month": month,
-                                    "reason": "object_unparsable",
-                                },
-                                location={
-                                    "object_type": "device",
-                                    "object_id": str(inst),
-                                    "field": field,
-                                },
-                            )
-                        source_meta_by_oid[oid] = (
-                            int(qr["row_count"]),
-                            str(qr.get("resolution") or ver.resolution or ""),
-                            str(qr.get("unit") or (ver.units or {}).get("price") or ""),
+                    parsed, diagnostics = parse_price_series_file(raw)
+                    if parsed is None or any(d.blocking for d in diagnostics):
+                        raise InvalidRequestError(
+                            "价格来源对象内容不可解析",
+                            code="TASK-REQ-017",
+                            params={
+                                "instance": inst,
+                                "interface": iface,
+                                "reason": "object_unparsable",
+                            },
+                            location={
+                                "object_type": "device",
+                                "object_id": str(inst),
+                                "field": field,
+                            },
                         )
-                    else:
-                        try:
-                            raw = get_object(db, oid)
-                        except (NotFoundError, ObjectCorruptError):
-                            raise InvalidRequestError(
-                                "价格来源对象不存在或不可读取",
-                                code="TASK-REQ-017",
-                                params={
-                                    "instance": inst,
-                                    "interface": iface,
-                                    "month": month,
-                                    "reason": "object_unavailable",
-                                },
-                                location={
-                                    "object_type": "device",
-                                    "object_id": str(inst),
-                                    "field": field,
-                                },
-                            ) from None
-                        parsed, diagnostics = parse_price_series_file(raw)
-                        if parsed is None or any(d.blocking for d in diagnostics):
-                            raise InvalidRequestError(
-                                "价格来源对象内容不可解析",
-                                code="TASK-REQ-017",
-                                params={
-                                    "instance": inst,
-                                    "interface": iface,
-                                    "month": month,
-                                    "reason": "object_unparsable",
-                                },
-                                location={
-                                    "object_type": "device",
-                                    "object_id": str(inst),
-                                    "field": field,
-                                },
-                            )
-                        source_meta_by_oid[oid] = (
-                            len(parsed.values),
-                            parsed.meta.resolution,
-                            parsed.meta.unit,
-                        )
-                actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
-                decl_count = declared.get("point_count")
-                decl_res = declared.get("resolution")
-                decl_unit = declared.get("unit")
-                count_bad = (
-                    actual_count not in expected_points or decl_count != actual_count
-                )
-                if (
-                    count_bad
-                    or decl_res != resolution
-                    or actual_resolution != decl_res
-                    or actual_unit != decl_unit
-                ):
-                    raise InvalidRequestError(
-                        "价格来源长度／分辨率／单位与冻结声明或运营时轴不相容",
-                        code="TASK-REQ-017",
-                        params={
-                            "instance": inst,
-                            "interface": iface,
-                            "month": month,
-                            "actual_point_count": actual_count,
-                            "declared_point_count": decl_count,
-                            "expected_point_count": (
-                                expected_points[0] if len(expected_points) == 1 else list(expected_points)
-                            ),
-                            "source_resolution": actual_resolution,
-                            "declared_resolution": decl_res,
-                            "project_resolution": resolution,
-                            "source_unit": actual_unit,
-                            "declared_unit": decl_unit,
-                        },
-                        location={"object_type": "device", "object_id": str(inst), "field": field},
+                    source_meta_by_oid[oid] = (
+                        len(parsed.values),
+                        parsed.meta.resolution,
+                        parsed.meta.unit,
                     )
+            actual_count, actual_resolution, actual_unit = source_meta_by_oid[oid]
+            decl_count = declared.get("point_count")
+            decl_res = declared.get("resolution")
+            decl_unit = declared.get("unit")
+            count_bad = actual_count not in expected_points or decl_count != actual_count
+            if (
+                count_bad
+                or decl_res != resolution
+                or actual_resolution != decl_res
+                or actual_unit != decl_unit
+            ):
+                raise InvalidRequestError(
+                    "价格来源长度／分辨率／单位与冻结声明或运营时轴不相容",
+                    code="TASK-REQ-017",
+                    params={
+                        "instance": inst,
+                        "interface": iface,
+                        "actual_point_count": actual_count,
+                        "declared_point_count": decl_count,
+                        "expected_point_count": (
+                            expected_points[0]
+                            if len(expected_points) == 1
+                            else list(expected_points)
+                        ),
+                        "source_resolution": actual_resolution,
+                        "declared_resolution": decl_res,
+                        "project_resolution": resolution,
+                        "source_unit": actual_unit,
+                        "declared_unit": decl_unit,
+                    },
+                    location={"object_type": "device", "object_id": str(inst), "field": field},
+                )
 
 
 def _export_finance_for(

@@ -2130,11 +2130,11 @@ def test_step_relation_import_proposal_rejects_invalid_historical_dependency(
 def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_coverage(
     client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """1.8.0 设备内聚计价(time_series / monthly_daily)包导出导入全链路：
+    """1.8.0 设备内聚计价(time_series data_full / data_repeat)包导出导入全链路：
 
     - 价格数据集未写入 dataset_bindings 仍随草稿与历史版本引用自动打包；
-    - 导入后新版本 quality_report.price_object_id 与草稿/历史版本 pricing.ref /
-      months[*].ref 全部同步重映射到新暂存对象 oid；
+    - 导入后新版本 quality_report.price_object_id 与草稿/历史版本 pricing.ref
+      全部同步重映射到新暂存对象 oid；
     - 导入后经 _assembly_gate + _check_submit_coverage 无需重读 CSV 字节即可通过；
     - 再次导出导入项目仍自动携带已重映射的价格数据集。
     """
@@ -2159,19 +2159,15 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
             f"{rows}\n"
         ).encode()
 
-    def _monthly_pricing(oid: str) -> dict:
+    def _repeat_pricing(oid: str) -> dict:
         return {
-            "kind": "monthly_daily",
-            "months": {
-                str(m): {
-                    "ref": oid,
-                    "series_meta": {
-                        "resolution": "1h",
-                        "point_count": 24,
-                        "unit": "CNY/kWh",
-                    },
-                }
-                for m in range(1, 13)
+            "kind": "time_series",
+            "mode": "data_repeat",
+            "ref": oid,
+            "series_meta": {
+                "resolution": "1h",
+                "point_count": 24,
+                "unit": "CNY/kWh",
             },
         }
 
@@ -2243,7 +2239,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                 "electricity_export": {
                     "direction": "sale",
                     "tax_category": "op_elec",
-                    "pricing": _monthly_pricing(md_oid),
+                    "pricing": _repeat_pricing(md_oid),
                 },
             }
         }
@@ -2379,7 +2375,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
     new_md_v1_oid = imported_price_oids[("分月典型日电价", 1)]
     new_md_v2_oid = imported_price_oids[("分月典型日电价", 2)]
 
-    # 校验导入草稿与历史版本中的 pricing.ref / months[*].ref 均已精确重映射
+    # 校验导入草稿与历史版本中的 pricing.ref 均已精确重映射
     imported_view = client.get(f"/api/projects/{imported.id}", headers=_h(client, importer)).json()
     imported_grid = next(
         d for d in imported_view["draft"]["content"]["model"]["devices"] if d["name"] == "grid"
@@ -2388,13 +2384,10 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
         imported_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
         == new_ts_oid
     )
-    for m in range(1, 13):
-        assert (
-            imported_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["months"][
-                str(m)
-            ]["ref"]
-            == new_md_v2_oid
-        )
+    assert (
+        imported_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["ref"]
+        == new_md_v2_oid
+    )
 
     hist_versions = project_domain.list_versions(db, imported.id)
     assert len(hist_versions) == 1
@@ -2404,13 +2397,10 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
         hist_grid["economics"]["energy_tariffs"]["electricity_import"]["pricing"]["ref"]
         == new_ts_oid
     )
-    for m in range(1, 13):
-        assert (
-            hist_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["months"][
-                str(m)
-            ]["ref"]
-            == new_md_v1_oid
-        )
+    assert (
+        hist_grid["economics"]["energy_tariffs"]["electricity_export"]["pricing"]["ref"]
+        == new_md_v1_oid
+    )
 
     # 冻结当前导入草稿为版本，并对历史版本与当前版本分别跑 _assembly_gate + _check_submit_coverage
     current_ver = create_version(db, importer, imported.id, "v2-imported-draft", "manual_save")

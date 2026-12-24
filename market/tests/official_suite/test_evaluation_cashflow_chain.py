@@ -852,16 +852,20 @@ class TestT2CashflowChain:
 # ---------------------------------------------------------------------------
 
 
-def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
+def test_monthly_tou_generated_full_horizon_tariff_in_cashflow(
     devices, client, db, engine, plane, tmp_path,
 ) -> None:
-    """Actual solver cashflow independently reconciled to hourly month prices."""
+    """`ies.data_generator.monthly_tou@1.0.0` data_full price series reconciled to solver cashflow."""
+    import json
+    import os
+    import subprocess
+    import sys
     from datetime import datetime, timedelta
 
     from iesplan.storage import list_refs, put_object
 
-    def day_object(prices: list[str]) -> str:
-        raw = (
+    def day_csv(prices: list[str]) -> bytes:
+        return (
             "\n".join([
                 "# schema: ies.price-series",
                 "# schema_version: 1.0.0",
@@ -871,29 +875,89 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
                 *[f"{i},{value}" for i, value in enumerate(prices)],
             ]) + "\n"
         ).encode("utf-8")
-        return put_object(db, raw, "text/csv", "user_upload").oid
 
     jan_values = ["0.25", "0", "-0.05"] + ["0.3"] * 21
-    jan_oid = day_object(jan_values)
-    feb_oid = day_object(["0.8"] * 24)
-    rest_oid = day_object(["0.1"] * 24)
-    refs = {month: jan_oid if month == 1 else feb_oid if month == 2 else rest_oid for month in range(1, 13)}
+    gen_in = tmp_path / "monthly_tou_in"
+    gen_out = tmp_path / "monthly_tou_out"
+    (gen_in / "inputs").mkdir(parents=True)
+    gen_out.mkdir(parents=True)
+    (gen_in / "inputs" / "jan.csv").write_bytes(day_csv(jan_values))
+    (gen_in / "inputs" / "feb.csv").write_bytes(day_csv(["0.8"] * 24))
+    (gen_in / "inputs" / "rest.csv").write_bytes(day_csv(["0.1"] * 24))
+
+    resolved_refs = []
+    params: dict[str, object] = {"unit": "CNY/kWh", "annual_escalation": 0.0}
+    for month in range(1, 13):
+        fname = "jan.csv" if month == 1 else "feb.csv" if month == 2 else "rest.csv"
+        ds_id = 1 if month == 1 else 2 if month == 2 else 3
+        params[f"month_{month}"] = {"dataset_id": ds_id, "column": "price"}
+        resolved_refs.append({
+            "slot": f"ref_{month - 1}",
+            "param_path": f"month_{month}",
+            "dataset_id": ds_id,
+            "column": "price",
+            "schema": "ies.price-series",
+            "resolution": "1h",
+            "source_mode": "price_series",
+            "unit": "CNY/kWh",
+            "row_count": 24,
+            "source_stage": "persisted",
+            "dataset_version_id": ds_id * 10,
+            "input_path": f"/work/in/inputs/{fname}",
+        })
+    (gen_in / "context.json").write_text(
+        json.dumps({
+            "schema": "ies.data-generator-input",
+            "schema_version": "1.0.0",
+            "target_dataset_id": 10,
+            "output_csv_dataset_id": "dataset_10",
+            "seed": None,
+            "project_baseline": {
+                "resolution": "1h",
+                "start_year": 2023,
+                "operation_years": 2,
+                "scenario_mode": "single",
+                "step_duration_hours": 1.0,
+                "horizon_point_count": 17544,
+            },
+            "expected_output": {
+                "schema": "ies.price-series",
+                "resolution": "1h",
+                "source_mode": "data_full",
+                "columns": [{"name": "price", "unit": "CNY/kWh"}],
+            },
+            "resolved_references": resolved_refs,
+        }),
+        encoding="utf-8",
+    )
+    (gen_in / "parameters.json").write_text(json.dumps(params), encoding="utf-8")
+    monthly_tou_script = (
+        Path(__file__).resolve().parents[2]
+        / "artifacts/ies/ies.data_generator.monthly_tou/1.0.0/plugin/generate.py"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(monthly_tou_script)],
+        cwd=str(monthly_tou_script.parent),
+        env={**os.environ, "PIES_WORK_IN": str(gen_in), "PIES_WORK_OUT": str(gen_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    full_oid = put_object(db, (gen_out / "output.csv").read_bytes(), "text/csv", "user_upload").oid
+
     profile = _hp_demo_profile("t2-issue01-monthly")
-    monthly_pricing = {
-        "kind": "monthly_daily",
-        "months": {
-            str(month): {
-                "ref": refs[month],
-                "series_meta": {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"},
-            }
-            for month in range(1, 13)
-        },
+    full_pricing = {
+        "kind": "time_series",
+        "mode": "data_full",
+        "ref": full_oid,
+        "series_meta": {"resolution": "1h", "point_count": 17544, "unit": "CNY/kWh"},
     }
     user = make_user(db, "t2_issue01_monthly_owner")
     raw = _full_csv(8760, 48.0, 8784, 96.0)
     pid = _prepare_t2_project(
         client, db, user, raw, 2023, HP_ECONOMICS, BASE_PLANNING, profile,
-        grid_economics=_grid_economics(pricing=monthly_pricing),
+        grid_economics=_grid_economics(pricing=full_pricing),
     )
     sealed = _solve(
         client, db, engine, plane, pid, user,
@@ -929,10 +993,7 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
         assert float(fin["evaluation"]["rows"][offset + 2]["net"]) == pytest.approx(
             manual_net, rel=1e-5, abs=0.02,
         )
-    # The data source is the original 1-day object; no full-term editable
-    # authority was created, and all 3 distinct bound OIDs are retained.
-    for oid in (jan_oid, feb_oid, rest_oid):
-        assert any(ref.ref_type == "snapshot_ref" for ref in list_refs(db, oid))
+    assert any(ref.ref_type == "snapshot_ref" for ref in list_refs(db, full_oid))
     # Historical task restores its original finance revision/refs even after
     # editing the current project's prices to a different source kind.
     from iesplan.tasks import persistence as tasks_store
@@ -945,7 +1006,7 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
     frozen_old = worker_app.load_compute_inputs(db, pid, snapshot)[2].prices[0]
 
     # Mutating current draft grid pricing to constant 99 CNY/kWh cannot alter
-    # the historical computation's frozen snapshot, monthly map, or retained refs.
+    # the historical computation's frozen snapshot or retained refs.
     headers = login_headers(client, user)
     view_now = client.get(f"/api/projects/{pid}", headers=headers)
     assert view_now.status_code == 200, view_now.text
@@ -971,4 +1032,4 @@ def test_monthly_daily_real_task_uses_calendar_tariff_in_cashflow(
     restored = worker_app.load_compute_inputs(db, pid, snapshot)[2].prices[0]
     assert restored.values == frozen_old.values
     assert restored.source == frozen_old.source
-    assert restored.source["months"]["2"] == feb_oid
+    assert restored.source["object_id"] == full_oid

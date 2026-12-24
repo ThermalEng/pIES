@@ -2,7 +2,7 @@
  * 1.8.0 设备实例内聚经济参数编辑器（表单 ↔ YAML 双视图，原生兼容粘贴 JSON）。
  *
  * - existing（存量设备）：仅配置端口能源计价 energy_tariffs（constant / time_series /
- *   monthly_daily / monthly_tiered）及可选最大容量费 max_capacity_charge。
+ *   monthly_tiered）及可选最大容量费 max_capacity_charge。
  * - new（新建设备）：仅配置多科目建设费 construction[] 与混合维护费 maintenance[]
  *   （annual_constant / annual_series / interface_flow）。
  */
@@ -89,8 +89,6 @@ export interface DeviceEconomicsEditorProps {
   onSave: (next: DeviceEconomics | null) => Promise<void> | void
 }
 
-const MONTHS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] as const
-
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
@@ -125,16 +123,6 @@ export function checkFormRepresentableEconomics(kind: DeviceKind, value: unknown
         if (pricing.mode !== 'data_repeat' && pricing.mode !== 'data_full') return `${pfx}.pricing.mode`
         if (pricing.ref !== undefined && pricing.ref !== null && typeof pricing.ref !== 'string') {
           return `${pfx}.pricing.ref`
-        }
-      } else if (pricing.kind === 'monthly_daily') {
-        if (!isPlainObject(pricing.months)) return `${pfx}.pricing.months`
-        for (const [m, entry] of Object.entries(pricing.months)) {
-          if (
-            !isPlainObject(entry) ||
-            (entry.ref !== undefined && entry.ref !== null && typeof entry.ref !== 'string')
-          ) {
-            return `${pfx}.pricing.months.${m}`
-          }
         }
       } else if (pricing.kind === 'monthly_tiered') {
         if (!Array.isArray(pricing.tiers)) return `${pfx}.pricing.tiers`
@@ -937,12 +925,6 @@ export function DeviceEconomicsEditor({
         ref: firstPrice?.oid ?? '',
         series_meta: defaultMeta,
       }
-    } else if (kind === 'monthly_daily') {
-      const months: Record<string, { ref: string; series_meta: PriceSeriesMeta }> = {}
-      for (const m of MONTHS) {
-        months[m] = { ref: firstPrice?.oid ?? '', series_meta: { ...defaultMeta } }
-      }
-      nextPricing = { kind: 'monthly_daily', months }
     } else {
       const volUnit = defaultEnergyVolumeUnit(portInfo?.unit ?? null)
       nextPricing = {
@@ -1225,25 +1207,20 @@ export function DeviceEconomicsEditor({
                   >
                     <option value="constant">{zh ? '固定单价' : 'Constant unit price'}</option>
                     <option value="time_series">{zh ? '分时价格序列（单条周期或全期 CSV）' : 'Time-series CSV (repeat or full)'}</option>
-                    <option value="monthly_daily">{zh ? '分月分时典型日（1～12月各配1日曲线）' : 'Monthly typical-day TOU (12 monthly curves)'}</option>
                     <option value="monthly_tiered">{zh ? '月度阶梯计价（按月累计用能分档）' : 'Monthly tiered (by monthly volume)'}</option>
                   </Select>
                   <p className="mp-sidebar__hint" style={{ margin: 0 }}>
-                    {pricing.kind === 'monthly_daily'
+                    {pricing.kind === 'time_series'
                       ? (zh
-                          ? '1～12 月每月各绑定 1 条单日分时价格曲线，求解时按公历每月天数自动循环展开（适用于逐月调整的代理购电分时电价）。'
-                          : 'Bind one daily TOU curve per month (1–12); expanded across each calendar month during solving.')
-                      : pricing.kind === 'time_series'
+                          ? '绑定一条价格 CSV 序列（按周期循环或由数据生成器生成的全运营期序列，如分月典型日展开）。'
+                          : 'Bind a single price CSV series (repeating cycle or full-horizon generated series, e.g., monthly TOU expansion).')
+                      : pricing.kind === 'monthly_tiered'
                         ? (zh
-                            ? '绑定一条价格 CSV 序列，按周期循环或全运营期展开。'
-                            : 'Bind a single price CSV series (repeating cycle or full horizon).')
-                        : pricing.kind === 'monthly_tiered'
-                          ? (zh
-                              ? '按自然月累计购/售用能量分段计价，末档无上限。'
-                              : 'Tiered pricing by monthly cumulative volume; last tier is open-ended.')
-                          : (zh
-                              ? '全运营期采用同一固定单价。'
-                              : 'Single constant unit price for the full horizon.')}
+                            ? '按自然月累计购/售用能量分段计价，末档无上限。'
+                            : 'Tiered pricing by monthly cumulative volume; last tier is open-ended.')
+                        : (zh
+                            ? '全运营期采用同一固定单价。'
+                            : 'Single constant unit price for the full horizon.')}
                   </p>
 
                   {pricing.kind === 'constant' ? (
@@ -1378,138 +1355,6 @@ export function DeviceEconomicsEditor({
                             : 'Upload an ies.price-series CSV (or generate a price sample) in Data to pick here; use YAML view for manual refs.'}
                         </p>
                       ) : null}
-                    </div>
-                  ) : null}
-
-                  {pricing.kind === 'monthly_daily' ? (
-                    <div className="ies-stack" style={{ gap: '4px' }}>
-                      {priceSeriesState === 'loading' ? (
-                        <p className="mp-sidebar__hint">
-                          {zh ? '正在加载项目价格序列…' : 'Loading project price series…'}
-                        </p>
-                      ) : null}
-                      {priceSeriesState === 'error' ? (
-                        <div className="mp-sidebar__hint" role="alert">
-                          <span>{zh ? '价格序列列表加载失败。' : 'Failed to load price series.'} </span>
-                          {onRetryPriceSeries ? (
-                            <Button size="sm" variant="ghost" onClick={onRetryPriceSeries}>
-                              {zh ? '重试' : 'Retry'}
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      <Select
-                        id={`mp-tariff-md-all-${portName}`}
-                        aria-label={`${portName} apply all 12 months`}
-                        value=""
-                        disabled={disabled || saving || priceSeriesOptions.length === 0}
-                        onChange={(e) => {
-                          const opt = priceSeriesOptions.find((o) => o.oid === e.target.value)
-                          if (!opt) return
-                          const nextMonths: Record<string, { ref: string; series_meta: PriceSeriesMeta }> = {}
-                          for (const m of MONTHS) {
-                            nextMonths[m] = {
-                              ref: opt.oid,
-                              series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
-                            }
-                          }
-                          setPortTariff(portName, {
-                            ...tariff,
-                            pricing: { kind: 'monthly_daily', months: nextMonths },
-                          })
-                        }}
-                      >
-                        <option value="">
-                          {priceSeriesOptions.length === 0
-                            ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
-                            : (zh ? '一键填充 1–12 月…' : 'Apply to all 12 months…')}
-                        </option>
-                        {priceSeriesOptions.map((o) => (
-                          <option key={o.oid} value={o.oid}>{o.label}</option>
-                        ))}
-                      </Select>
-                      {MONTHS.some((m) => !pricing.months?.[m]?.ref) ? (
-                        <p className="mp-sidebar__hint">
-                          {zh
-                            ? '当前分月价格存在待绑定月份（例如跨分辨率克隆已清空原绑定），请为各月重选匹配的价格序列。'
-                            : 'One or more monthly price entries are unbound (e.g., cleared after cross-resolution clone); select matching series.'}
-                        </p>
-                      ) : null}
-                      {priceSeriesState === 'ready' && priceSeriesOptions.length === 0 ? (
-                        <p className="mp-sidebar__hint">
-                          {zh
-                            ? '请先在「数据管理」上传标准价格 CSV（ies.price-series）或生成价格样例，再在此下拉选择；高级手填 ref 请切换至 YAML 视图。'
-                            : 'Upload an ies.price-series CSV (or generate a price sample) in Data to pick here; use YAML view for manual refs.'}
-                        </p>
-                      ) : null}
-                      <details>
-                        <summary className="mp-sidebar__hint" style={{ cursor: 'pointer' }}>
-                          {zh ? '逐月配置 (1–12 月)' : 'Per-month curves (1–12)'}
-                        </summary>
-                        <div className="ies-stack" style={{ gap: '4px', marginTop: '4px' }}>
-                          {MONTHS.map((m) => {
-                            const entry = pricing.months[m] ?? {
-                              ref: '',
-                              series_meta: { resolution: '1h', point_count: 24, unit: defaultEnergyUnit(currency, portInfo?.unit ?? null) },
-                            }
-                            const mRef = typeof entry.ref === 'string' ? entry.ref : ''
-                            return (
-                              <div key={m} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
-                                <span className="ies-mono" style={{ minWidth: '28px' }}>M{m}</span>
-                                <Select
-                                  id={`mp-tariff-md-m${m}-${portName}`}
-                                  aria-label={`${portName} month ${m}`}
-                                  value={mRef}
-                                  disabled={disabled || saving || (priceSeriesOptions.length === 0 && !mRef)}
-                                  onChange={(e) => {
-                                    const val = e.target.value
-                                    if (!val) {
-                                      setPortTariff(portName, {
-                                        ...tariff,
-                                        pricing: {
-                                          kind: 'monthly_daily',
-                                          months: {
-                                            ...pricing.months,
-                                            [m]: { ...entry, ref: '' },
-                                          },
-                                        },
-                                      })
-                                      return
-                                    }
-                                    const opt = priceSeriesOptions.find((o) => o.oid === val)
-                                    if (!opt) return
-                                    setPortTariff(portName, {
-                                      ...tariff,
-                                      pricing: {
-                                        kind: 'monthly_daily',
-                                        months: {
-                                          ...pricing.months,
-                                          [m]: {
-                                            ref: opt.oid,
-                                            series_meta: { resolution: opt.resolution, point_count: opt.point_count, unit: opt.unit },
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                >
-                                  <option value="">
-                                    {priceSeriesOptions.length === 0 ? (zh ? '暂无价格序列' : 'No price series') : '—'}
-                                  </option>
-                                  {entry.ref && !priceSeriesOptions.some((o) => o.oid === entry.ref) ? (
-                                    <option value={entry.ref}>
-                                      {zh ? `已绑定 (${entry.ref.slice(0, 8)}…)` : `Bound (${entry.ref.slice(0, 8)}…)`}
-                                    </option>
-                                  ) : null}
-                                  {priceSeriesOptions.map((o) => (
-                                    <option key={o.oid} value={o.oid}>{o.label}</option>
-                                  ))}
-                                </Select>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      </details>
                     </div>
                   ) : null}
 

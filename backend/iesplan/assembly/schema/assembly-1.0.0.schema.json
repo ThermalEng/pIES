@@ -95,28 +95,6 @@
       },
       "additionalProperties": false
     },
-    "monthlyDaySource": {
-      "oneOf": [
-        {
-          "type": "object",
-          "required": ["path"],
-          "properties": {
-            "path": {"type": "string", "minLength": 1},
-            "series_meta": {"$ref": "#/$defs/seriesMeta"}
-          },
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "required": ["ref", "series_meta"],
-          "properties": {
-            "ref": {"type": "string", "minLength": 1},
-            "series_meta": {"$ref": "#/$defs/seriesMeta"}
-          },
-          "additionalProperties": false
-        }
-      ]
-    },
     "energyPricing": {
       "oneOf": [
         {
@@ -147,22 +125,6 @@
             "mode": {"type": "string", "enum": ["data_repeat", "data_full"]},
             "ref": {"type": "string", "minLength": 1},
             "series_meta": {"$ref": "#/$defs/seriesMeta"}
-          },
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "required": ["kind", "months"],
-          "properties": {
-            "kind": {"const": "monthly_daily"},
-            "months": {
-              "type": "object",
-              "required": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
-              "patternProperties": {
-                "^(?:[1-9]|1[0-2])$": {"$ref": "#/$defs/monthlyDaySource"}
-              },
-              "additionalProperties": false
-            }
           },
           "additionalProperties": false
         },
