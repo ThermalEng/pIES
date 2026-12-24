@@ -390,12 +390,17 @@ class TestAssemblyUnitHandling:
 
     def test_units_compatible_unexpected_error_propagates(self, monkeypatch):
         import iesplan.core.econ_units as econ_units
+        import iesplan.core.unitparse as unitparse
+        import iesplan.core.units as units
         from iesplan.assembly.context import units_compatible
 
-        def broken_convert(*args, **kwargs):
+        assert units_compatible is units.units_compatible
+        assert econ_units.units_compatible is units.units_compatible
+
+        def broken_decompose(*args, **kwargs):
             raise TypeError("unexpected internal bug")
 
-        monkeypatch.setattr(econ_units, "convert", broken_convert)
+        monkeypatch.setattr(unitparse, "decompose", broken_decompose)
         with pytest.raises(TypeError, match="unexpected internal bug"):
             units_compatible("kW", "MW")
 
