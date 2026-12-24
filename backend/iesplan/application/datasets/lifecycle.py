@@ -130,8 +130,8 @@ def _create_dataset(
 ) -> DatasetRecord:
     """创建数据集元数据(经 dataset 域 repository，只 flush，不提交)。
 
-    注: source_category/provenance 按数据模型归属版本, 此处接受参数
-    仅为接口完整与默认值透传; 实际入库发生在版本上传。
+    注: source_category/provenance 按数据模型归属版本, 此处保留参数
+    仅为兼容调用方签名; 不再透传或从数据集继承, 实际入库发生在版本上传。
     """
     if project_domain.get_project(db, project_id) is None:
         raise NotFoundError(params={"entity_type": "project", "entity_id": project_id})
@@ -145,9 +145,6 @@ def _create_dataset(
             description=description,
             default_license=license,
             generator_recipe=generator_recipe,
-            # 透传默认溯源(版本创建时若未显式给出则继承)
-            source_category=source_category if provenance else None,
-            default_provenance=dict(provenance) if provenance else None,
         )
     except DatasetConflictError as exc:
         raise ConflictError(
@@ -198,11 +195,8 @@ def _field_location(field: str, rows: list[int] | None = None) -> dict:
 
 def _upload_source_category(dataset: DatasetRecord, meta: dict) -> str:
     """上传对象来源类别（版本行 provenance 与对象行同一口径）。"""
-    return (
-        meta.get("source_category")
-        or getattr(dataset, "source_category", None)
-        or DEFAULT_SOURCE_CATEGORY
-    )
+    del dataset
+    return meta.get("source_category") or DEFAULT_SOURCE_CATEGORY
 
 
 def validate_conversion_note(note: object) -> str | None:
@@ -223,7 +217,7 @@ def validate_conversion_note(note: object) -> str | None:
 
 
 def _normalize_upload_provenance(dataset: DatasetRecord, meta: dict) -> tuple[str, dict]:
-    """合并并校验上传版本溯源元数据：显式入参优先，数据集默认溯源仅补齐缺省键。"""
+    """合并并校验上传版本溯源元数据（仅取显式入参，不从数据集继承）。"""
     source_category = _upload_source_category(dataset, meta)
     explicit: dict = {}
     raw_prov = meta.get("provenance")
@@ -235,12 +229,8 @@ def _normalize_upload_provenance(dataset: DatasetRecord, meta: dict) -> tuple[st
         validate_conversion_note(meta["conversion_note"])
         if explicit.get("conversion_note") is None:
             explicit["conversion_note"] = meta["conversion_note"]
-    if "conversion_note" in explicit:
-        validate_conversion_note(explicit["conversion_note"])
 
-    base_prov = getattr(dataset, "default_provenance", None)
-    provenance = dict(base_prov) if isinstance(base_prov, dict) else {}
-    provenance.update(explicit)
+    provenance = dict(explicit)
     if "conversion_note" in provenance:
         validate_conversion_note(provenance["conversion_note"])
     provenance.setdefault("source_category", source_category)

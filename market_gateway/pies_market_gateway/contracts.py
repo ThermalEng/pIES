@@ -446,9 +446,12 @@ def _check_archive_entry_name(rel_posix: str) -> str:
     if _DRIVE_PREFIX_RE.match(rel_posix):
         raise GatewayValidationError(f"Unsafe archive entry path: {rel_posix!r}")
     try:
-        return fmt.check_archive_entry_name(rel_posix)
+        clean_rel = fmt.check_archive_entry_name(rel_posix)
     except fmt.PublicFormatError as exc:
         raise GatewayValidationError(str(exc)) from exc
+    if PurePosixPath(clean_rel).name.lower() in _FORBIDDEN_FILENAMES:
+        raise GatewayValidationError(f"Forbidden file in submission archive: {clean_rel!r}")
+    return clean_rel
 
 
 def validate_plugin_zip_preflight(
