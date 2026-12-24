@@ -22,12 +22,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from iesplan.api.auth import CurrentUser
 from iesplan.api.deps import get_request_db
+from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application import packages as package_ops
 from iesplan.application import projects as project_ops
 from iesplan.core.errors import http_error
@@ -389,14 +390,70 @@ def import_package_endpoint(
     return {"proposal": _proposal_to_dict(proposal)}
 
 
-@router.post("/import/{proposal_id}/confirm", status_code=201, summary="确认导入提案")
-def confirm_import_endpoint(
-    proposal_id: int,
+class PluginCompatibilityUpgradeRequest(BaseModel):
+    """项目插件实例升级请求体（可选按 instance_key 列表逐项升级）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_keys: list[str] | None = Field(default=None)
+
+
+def _job_runner_from_request(request: Request) -> Any | None:
+    bootstrap = getattr(request.app.state, "bootstrap_context", None)
+    return getattr(bootstrap, "job_runner_client", None) if bootstrap is not None else None
+
+
+@router.get("/{project_id}/plugin-compatibility", summary="检查项目插件实例与本地插件的兼容性")
+def get_project_plugin_compatibility_endpoint(
+    project_id: int,
     db: Annotated[Session, Depends(get_request_db)],
     user: CurrentUser,
 ) -> dict:
-    """确认导入: 创建新项目身份(导入者即所有者), 历史结果作为证据来源保留。"""
-    return package_ops.confirm_import_case_result(db, user, proposal_id=proposal_id)
+    """进入项目时比对项目全部可编辑插件实例与本地已安装插件版本。"""
+    project_ops.ensure_access(db, user, project_id, "view")
+    return ecosystem_app.assess_project_plugin_compatibility(
+        db,
+        project_id=project_id,
+        user_id=user.id,
+    )
+
+
+@router.post("/{project_id}/plugin-compatibility/upgrade", summary="升级项目内兼容/带迁移脚本的插件实例")
+def upgrade_project_plugin_compatibility_endpoint(
+    project_id: int,
+    request: Request,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    payload: PluginCompatibilityUpgradeRequest | None = None,
+) -> dict:
+    """对项目内选定（或全部可升级）的插件实例执行版本迁移。"""
+    project_ops.ensure_access(db, user, project_id, "edit")
+    return ecosystem_app.upgrade_project_plugin_instances(
+        db,
+        project_id=project_id,
+        actor_user_id=user.id,
+        user_id_for_enablement=user.id,
+        target_keys=payload.target_keys if payload is not None else None,
+        job_runner_client=_job_runner_from_request(request),
+        require_active_project=True,
+        commit=True,
+    )
+
+
+@router.post("/import/{proposal_id}/confirm", status_code=201, summary="确认导入提案")
+def confirm_import_endpoint(
+    proposal_id: int,
+    request: Request,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict:
+    """确认导入: 创建新项目身份(导入者即所有者), 自动升级官方插件实例并返回非官方兼容检查清单。"""
+    return package_ops.confirm_import_case_result(
+        db,
+        user,
+        proposal_id=proposal_id,
+        job_runner_client=_job_runner_from_request(request),
+    )
 
 
 def _proposal_to_dict(proposal) -> dict:

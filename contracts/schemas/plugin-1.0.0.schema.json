@@ -164,6 +164,22 @@
         "maximum": { "$ref": "#/$defs/resource_spec" }
       }
     },
+    "migration": {
+      "type": "object",
+      "required": ["entrypoint", "from_versions"],
+      "additionalProperties": false,
+      "properties": {
+        "entrypoint": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "from_versions": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "advanced": {
       "type": "object",
       "additionalProperties": false,

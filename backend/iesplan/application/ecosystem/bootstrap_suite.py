@@ -28,15 +28,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from contracts import public_format
 from sqlalchemy.orm import Session
 
+from contracts import public_format
 from iesplan import __version__
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain
 from iesplan.application.ecosystem.common import store_artifact_media_objects
-from iesplan.application.ecosystem.compat import check_artifact_pies_compatibility
+from iesplan.application.ecosystem.compat import (
+    assess_artifact_platform_compatibility,
+)
 from iesplan.application.ecosystem.device_models import import_device_model_case
+from iesplan.application.ecosystem.instance_upgrades import (
+    upgrade_all_projects_for_official_plugins,
+)
 from iesplan.application.ecosystem.plugins import upload_plugin_zip_case
 from iesplan.application.identity import get_app_setting, set_app_setting
 from iesplan.identity.contracts import UserRecord
@@ -154,29 +159,25 @@ def _build_sync_state(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _collect_incompatible_artifacts(db: Session) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
+def _collect_incompatible_artifacts(db: Session) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
     for artifact in ecosystem_domain.list_artifacts(db):
         if artifact.install_status != "ready":
             continue
-        compat = (artifact.metadata_json or {}).get("compatibility")
-        if not isinstance(compat, Mapping):
-            continue
-        req = compat.get("pies")
-        if not isinstance(req, str) or not req.strip():
-            continue
-        try:
-            check_artifact_pies_compatibility(artifact, pies_version=__version__)
-        except ecosystem_domain.EcosystemValidationError:
-            issues.append(
-                {
-                    "id": artifact.stable_id,
-                    "kind": artifact.kind,
-                    "version": artifact.version,
-                    "required_pies": req,
-                    "actual_pies": __version__,
-                }
-            )
+        report = assess_artifact_platform_compatibility(artifact, pies_version=__version__)
+        if not report.compatible:
+            entry: dict[str, Any] = {
+                "id": artifact.stable_id,
+                "kind": artifact.kind,
+                "version": artifact.version,
+                "required_pies": report.required_pies or "",
+                "actual_pies": report.actual_pies,
+            }
+            if report.reason:
+                entry["reason"] = report.reason
+            if report.unsupported_contracts:
+                entry["unsupported_contracts"] = list(report.unsupported_contracts)
+            issues.append(entry)
     return issues
 
 
@@ -484,6 +485,7 @@ def bootstrap_official_suite(
 
         converged: list[str] = []
         newly_installed_ids: set[str] = set()
+        upgraded_plugin_ids: set[str] = set()
         with session_factory() as db:
             admin_user = _resolve_bootstrap_admin(db)
             for item in entries:
@@ -546,6 +548,8 @@ def bootstrap_official_suite(
                 updated_rec = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
                 if updated_rec is not None:
                     _restore_member_enablement(db, updated_rec, member_snapshot)
+                if kind != "device_model":
+                    upgraded_plugin_ids.add(stable_id)
                 converged.append(label)
 
             if newly_installed_ids:
@@ -560,11 +564,24 @@ def bootstrap_official_suite(
                 updated_by=admin_user.id,
             )
             db.commit()
+
+            instance_migration: dict[str, Any] | None = None
+            if upgraded_plugin_ids:
+                instance_migration = upgrade_all_projects_for_official_plugins(
+                    db,
+                    actor_user_id=admin_user.id,
+                    plugin_stable_ids=upgraded_plugin_ids,
+                    job_runner_client=job_runner_client,
+                    stage_root=stage_root,
+                )
             _log_incompatible_artifacts(db)
 
         if converged:
             logger.info("Official suite incremental convergence updated: %s", converged)
-            return {"status": "converged", "installed": converged}
+            result_payload: dict[str, Any] = {"status": "converged", "installed": converged}
+            if instance_migration is not None:
+                result_payload["instance_migration"] = instance_migration
+            return result_payload
         return {"status": "already_initialized", "installed": []}
 
     if job_runner_client is None:

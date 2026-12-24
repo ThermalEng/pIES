@@ -23,7 +23,6 @@ from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import configuration as configuration_domain
 from iesplan import dataset as dataset_domain
-from iesplan import ecosystem as ecosystem_domain
 from iesplan import project as project_domain
 from iesplan import results as results_domain
 from iesplan import tasks as tasks_domain
@@ -42,9 +41,6 @@ from iesplan.application.configuration import (
 from iesplan.application.datasets import (
     MAX_CONVERSION_NOTE_LENGTH,
     validate_conversion_note,
-)
-from iesplan.application.ecosystem import (
-    configured_plugin_identities,
 )
 from iesplan.application.packages.archive import ArchiveBuilder, ArchiveContent
 from iesplan.application.packages.report_series import (
@@ -965,27 +961,6 @@ def _check_content_structures(docs: list[tuple[str, dict]]) -> None:
         raise ImportValidationError(reasons)
 
 
-def _check_ecosystem_dependencies(
-    db: Session,
-    user_id: int,
-    calculation: dict[str, Any] | None,
-) -> None:
-    """项目包仅核对计算配置声明的生态算法插件（1.9.0 自包含节点零全局设备锁）。"""
-    if calculation is None:
-        return
-    required_plugins = set(configured_plugin_identities(calculation))
-    available_plugins = {
-        (record.kind, record.stable_id, record.version)
-        for record in ecosystem_domain.list_enabled_artifacts_for_user(db, user_id)
-    }
-    missing = {
-        f"{stable_id}@{version}"
-        for _, stable_id, version in required_plugins - available_plugins
-    }
-    if missing:
-        raise ImportValidationError(sorted(missing), message_key="ies.import.missing_dependencies")
-
-
 def _check_model_section(content: dict, label: str, reasons: list[str]) -> None:
     """内容 ``model`` 节形状与 1.9.0 自包含设备节点契约校验（上传边界）。"""
     from iesplan.devices import is_valid_id, parse_device_model_v2
@@ -1547,9 +1522,8 @@ def import_proposal(
         )
     calculation = package_configs.get("calculation")
     calc_dict = calculation.to_dict() if calculation is not None else None
-    _check_ecosystem_dependencies(
-        db, user.id, calc_dict,
-    )
+    # 插件版本/存在性由确认导入后的入口 3 统一处理（官方插件自动升级、非官方逐项提示），
+    # 提案阶段不再因插件版本差异阻断导入。
     # 历史规划按对应版本核对端口；当前规划只引用当前草稿；同时核对价格序列与计算配置数据集完整闭环。
     _check_version_dependencies(
         entries,

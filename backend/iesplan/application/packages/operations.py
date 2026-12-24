@@ -13,10 +13,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 from sqlalchemy.orm import Session
 
 from iesplan import package as package_domain
 from iesplan import project as project_domain
+from iesplan.application import ecosystem as ecosystem_app
 from iesplan.application.packages.transfers import (
     confirm_import as _confirm_import,
 )
@@ -101,14 +105,39 @@ def confirm_import_case(db: Session, user: UserRecord, *, proposal_id: int) -> d
     return {"project": project, "role": project_domain.get_role(db, user, project.id)}
 
 
-def confirm_import_case_result(db: Session, user: UserRecord, *, proposal_id: int) -> dict:
-    """确认导入响应就绪用例(路由原顺序: 确认导入 → 序列化; 提交由确认用例拥有)。
-
-    ``confirm_import_case`` 的记录契约保持不变; 本用例在其上追加项目序列化,
-    供确认导入端点一次转交。返回响应就绪字典。
-    """
+def confirm_import_case_result(
+    db: Session,
+    user: UserRecord,
+    *,
+    proposal_id: int,
+    job_runner_client: Any | None = None,
+    stage_root: Path | None = None,
+) -> dict:
+    """确认导入响应就绪用例(确认导入 → 自动升级官方插件实例并返回非官方兼容检查清单 → 序列化)。"""
     result = confirm_import_case(db, user, proposal_id=proposal_id)
+    project = result["project"]
+    upgrade_res = ecosystem_app.upgrade_project_plugin_instances(
+        db,
+        project_id=project.id,
+        actor_user_id=user.id,
+        user_id_for_enablement=user.id,
+        official_only=True,
+        job_runner_client=job_runner_client,
+        stage_root=stage_root,
+        commit=True,
+    )
+    pending_items = [
+        item
+        for item in upgrade_res["report"]["items"]
+        if not item["is_official"] and item["status"] != "compatible"
+    ]
     return {
-        "project": project_domain.project_to_dict(result["project"]),
+        "project": project_domain.project_to_dict(project),
         "my_role": result["role"],
+        "plugin_compatibility": {
+            "auto_upgraded": upgrade_res["upgraded"],
+            "failed_official": upgrade_res["failed"],
+            "pending_items": pending_items,
+            "report": upgrade_res["report"],
+        },
     }
