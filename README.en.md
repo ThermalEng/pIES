@@ -169,50 +169,43 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 
 ## ⚡ One-Command Install (Windows / Linux / macOS)
 
-**Only prerequisite**: **Docker and Docker Compose v2** installed and running locally. By default, pIES pulls **prebuilt multi-arch images** (`linux/amd64` / `linux/arm64`) with zero local compilation—no Git, Python, Node.js, or external solver setup is required on your host machine.
-
-> **Need to install Docker first?** Follow the official installation guide for your OS, start Docker, then run the command below:
-> - **Windows**: [Install Docker Desktop on Windows](https://docs.docker.com/desktop/setup/install/windows-install/)
-> - **macOS**: [Install Docker Desktop on macOS](https://docs.docker.com/desktop/setup/install/mac-install/)
-> - **Linux**: [Install Docker Engine on Linux](https://docs.docker.com/engine/install/)
-> - **All Platforms Overview**: [Get Docker (Official Guide)](https://docs.docker.com/get-started/get-docker/)
+**Only prerequisite**: **Docker and Docker Compose v2** installed and running locally ([Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/)). By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
 
 ### Windows One-Click Install
 
-- **Option A (Recommended, Prebuilt Images, no Git / no build)**: Open **PowerShell**, paste and run for your region:
+Open **PowerShell** (`Win + X`) and run (pulls from GHCR with automatic Docker Hub fallback):
 
-  **International (GHCR official images + Docker Hub fallback)**:
-  ```powershell
-  (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
-  ```
-
-  **China Mainland (Tencent Cloud TCR primary + Alibaba Cloud ACR fallback)**:
-  ```powershell
-  $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
-  ```
-- **Option B (Local Source Build for Contributors)**: Clone or unzip this repository, then double-click `scripts\install.bat` or run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source`.
+```powershell
+(irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+```
 
 ### Linux / macOS One-Click Install
 
-Open a terminal and run (pulls prebuilt images by default; `git` is not required):
-
-**International (GHCR official images + Docker Hub fallback)**:
+Open a terminal and run (pulls from GHCR with automatic Docker Hub fallback):
 
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 ```
 
-**China Mainland (Tencent Cloud TCR primary + Alibaba Cloud ACR fallback)**:
+> [!NOTE]
+> - **Auto Version Pinning**: After pulling `:latest`, the installer reads the embedded release tag from image metadata and pins `PIES_VERSION` in `.env` (e.g. `v2.0.0`) so accidental pulls won't silently jump releases.
+> - **Custom Port**: Defaults to `8080`; to use another port (e.g. `8081`), prepend `$env:PIES_PORT="8081";` on Windows or pass `PIES_PORT=8081` before `bash` on Linux / macOS.
 
-```bash
-curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
-```
+### Local Source Build (Developers)
+
+To build locally from source for development or customization, clone or unzip this repository first:
+
+- **Windows**: Double-click `scripts\install.bat`, or run in PowerShell from the repository root:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source
+  ```
+- **Linux / macOS**: Run from the repository root:
+  ```bash
+  bash scripts/install.sh --source
+  ```
 
 > [!NOTE]
-> - **Prebuilt Images & Auto Version Pinning**: After pulling `:latest`, the installer reads the embedded release tag from image metadata and automatically pins `PIES_VERSION` in `.env` (for example `v2.0.0`), typically completing in **30–60 seconds**.
-> - **Source-Build Mode**: To build locally from source for development, pass `--source` (or `--branch master`), or `-Source` (`-Branch master`) on Windows; running the installer inside an already cloned source repository also selects source mode automatically. **Source-build installations cannot be upgraded inside the app—pull the latest source code and rebuild** (for example `bash scripts/pies-ops.sh upgrade` or `git pull && docker compose up -d --build`; database migrations run automatically on backend startup).
-> - To use another port instead of `8080`, pass `PIES_PORT=8081` (Linux / macOS: `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_PORT=8081 bash`; Windows: `$env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`).
-> - Both installation profiles connect to the same unified public market (`https://market.pies.maopao.fun/`) and submission gateway (`https://api.pies.maopao.fun`).
+> Source-build installations **cannot be upgraded inside the app**—pull the latest code and rebuild (`bash scripts/pies-ops.sh upgrade --branch master --auto-rollback` or `git pull && docker compose up -d --build`; `.\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback` on Windows).
 
 ### Start Calculating Immediately
 
@@ -224,24 +217,20 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
   - [Campus Heat Pump (`campus-heat-pump.zip`)](frontend/public/examples/campus-heat-pump.zip)
 - **Daily Stop / Start & Backup** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for consistent backup, verification, and restore commands, see `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`).
 
-### Version Upgrade & Rollback (Inside the `pIES` Folder)
+### Version Upgrade & Rollback
 
-- **Upgrade to a release tag** (Git-free in image mode: pre-pulls images online, checks `min-upgrade-from` compatibility, pauses writes & backs up, pins `PIES_VERSION`, and verifies `/api/readyz`):
+- **In-app one-click upgrade (recommended, enabled by default in prebuilt image mode)**: Administrators see update notices in the top bar and can upgrade under **Settings → System Version & Updates** (pre-pulls images, runs a pause-write backup, switches containers, and rolls back automatically on failure).
+- **CLI upgrade & rollback (run inside `pIES`; no Git needed in image mode)**:
   - **Linux / macOS**:
     ```bash
-    bash scripts/pies-ops.sh upgrade --tag <new-version-tag> --auto-rollback
-    # Source-build deployments only: upgrade to the latest master branch:
-    bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
+    bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
+    bash scripts/pies-ops.sh rollback   # Manual rollback (add --yes to skip prompt)
     ```
   - **Windows (PowerShell)**:
     ```powershell
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <new-version-tag> -AutoRollback
-    # Source-build deployments only: upgrade to the latest master branch:
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag latest -AutoRollback
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback   # Manual rollback (add -Yes to skip prompt)
     ```
-- **Manual rollback to the pre-upgrade version** (restores `PIES_VERSION`, local `pies-rollback-*` tags, and the pre-upgrade snapshot):
-  - **Linux / macOS**: `bash scripts/pies-ops.sh rollback` (add `--yes` to skip confirmation)
-  - **Windows (PowerShell)**: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback` (add `-Yes` to skip confirmation)
 
 > [!CAUTION]
 > **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md).

@@ -169,50 +169,43 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 
 ## ⚡ 一键安装（Windows / Linux / macOS）
 
-**唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**。默认通过**预构建多架构镜像**（`linux/amd64` / `linux/arm64`）秒级拉取启动，无需安装 Git、Python、Node.js 或任何数学求解器，也无需在本地编译镜像。
-
-> **还没安装 Docker？** 请按你的操作系统参考安装教程（安装完成并启动 Docker 后再执行下方命令）：
-> - **Windows**：[Docker Desktop 官方安装教程](https://docs.docker.com/desktop/setup/install/windows-install/)
-> - **macOS**：[Docker Desktop 官方安装教程](https://docs.docker.com/desktop/setup/install/mac-install/)
-> - **Linux**：[Docker Engine 官方安装教程](https://docs.docker.com/engine/install/)
-> - **中文图文指南**：[《Docker — 从入门到实践》全平台安装教程](https://yeasy.gitbook.io/docker_practice/install)
+**唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**（[Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/) · [中文图文指南](https://yeasy.gitbook.io/docker_practice/install)）。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
 
 ### Windows 一键安装
 
-- **方式 A（推荐，预构建镜像，免装 Git / 免编译）**：按 `Win + X` 打开 **终端 / PowerShell**，按所在网络环境复制运行：
+按 `Win + X` 打开 **终端 / PowerShell** 运行（自动使用腾讯云 TCR 主镜像源与阿里云 ACR 备用源）：
 
-  **中国大陆（推荐，腾讯云 TCR 主镜像源 + 阿里云 ACR 自动回退）**：
-  ```powershell
-  $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
-  ```
-
-  **国际 / GitHub GHCR 官方镜像源（Docker Hub 自动回退）**：
-  ```powershell
-  (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
-  ```
-- **方式 B（本地源码开发构建）**：克隆或下载解压本仓库后，双击 `scripts\install.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source -Mirror cn`。
+```powershell
+$env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+```
 
 ### Linux / macOS 一键安装
 
-打开终端，按所在网络环境复制运行（默认拉取预构建镜像，无需安装 `git`）：
-
-**中国大陆（推荐，腾讯云 TCR 主镜像源 + 阿里云 ACR 自动回退）**：
+打开终端运行（自动使用腾讯云 TCR 主镜像源与阿里云 ACR 备用源）：
 
 ```bash
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
 ```
 
-**国际 / GitHub GHCR 官方镜像源（Docker Hub 自动回退）**：
+> [!NOTE]
+> - **版本锁定**：脚本拉取 `latest` 镜像后，会自动读取镜像内嵌的发布标签并锁定到 `.env` 中的 `PIES_VERSION`（如 `v2.0.0`），避免后续误触静默跨版。
+> - **自定义端口**：默认使用 `8080` 端口；如需改用其他端口（如 `8081`），Windows 在命令前加上 `$env:PIES_PORT="8081";`，Linux / macOS 在 `bash` 前加上 `PIES_PORT=8081`。
 
-```bash
-curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
-```
+### 本地源码构建（开发者）
+
+如需基于源码本地编译修改，请先克隆或解压本仓库后按系统执行：
+
+- **Windows**：直接双击 `scripts\install.bat`，或在仓库根目录 PowerShell 运行：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source -Mirror cn
+  ```
+- **Linux / macOS**：在仓库根目录运行：
+  ```bash
+  bash scripts/install.sh --source --mirror cn
+  ```
 
 > [!NOTE]
-> - **预构建镜像与版本锁定**：默认拉取 `latest` 预构建镜像后，安装脚本会自动读取镜像内嵌的正式发布标签并锁定到 `.env` 中的 `PIES_VERSION`（例如 `v2.0.0`），通常仅需 **30–60 秒** 即可启动就绪。
-> - **源码构建模式**：如需从源码本地编译开发版本，可附加 `--source`（或 `--branch master`），Windows 对应 `-Source`（或 `-Branch master`）；在已克隆的源码仓库内直接运行脚本也会自动启用源码模式。**源码构建安装无法通过程序内一键升级，后续升级需重新拉取代码并重新构建**（如 `bash scripts/pies-ops.sh upgrade` 或 `git pull && docker compose up -d --build`；重启时会自动执行数据库迁移）。
-> - 如本机 `8080` 端口已被占用，可指定其他端口：Linux / macOS 运行 `curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_PORT=8081 bash`；Windows 运行 `$env:PIES_MIRROR="cn"; $env:PIES_PORT="8081"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex`。
-> - 无论选择中国大陆源还是国际源，安装完成后访问的官方社区市场（`https://market.pies.maopao.fun/`）与投稿接口（`https://api.pies.maopao.fun`）完全一致。
+> 源码构建模式**无法在应用内一键升级**，后续更新需拉取代码并重建（`bash scripts/pies-ops.sh upgrade --branch master --auto-rollback` 或 `git pull && docker compose up -d --build`，Windows 对应 `.\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback`）。
 
 ### 安装完成后立刻上手
 
@@ -222,26 +215,22 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 - **1 分钟体验示例项目**：下载离线示范包，在「项目工作台」点击 **「导入项目包」** 即可运行：
   - [园区光伏与燃气供热（`campus-pv-gas.zip`）](frontend/public/examples/campus-pv-gas.zip)
   - [园区热泵供热（`campus-heat-pump.zip`）](frontend/public/examples/campus-heat-pump.zip)
-- **日常启停与备份（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；更多备份、校验与恢复命令请查看 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
+- **日常启停与备份（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；更多备份、校验与恢复命令见 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
 
-### 版本升级与回滚（在 `pIES` 目录执行）
+### 版本升级与回滚
 
-- **升级到指定发布版本**（镜像模式免 Git：先在线预拉取并校验最低前置版本契约，再停写备份、保留旧镜像标签、更新 `PIES_VERSION` 并验证 `/api/readyz`）：
+- **应用内一键升级（推荐，预构建镜像模式默认开启）**：检测到新版本后，管理员在工作台顶部提示或 **「系统设置 → 系统版本与更新」** 即可一键预拉取、停写备份、切换并验收（失败自动回滚）。
+- **命令行升级与回滚（在 `pIES` 目录执行，镜像模式无需 Git）**：
   - **Linux / macOS**：
     ```bash
-    bash scripts/pies-ops.sh upgrade --tag <新版本标签> --auto-rollback
-    # 仅源码部署模式支持升级到 master 分支：
-    bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
+    bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
+    bash scripts/pies-ops.sh rollback   # 手动回滚（跳过确认可加 --yes）
     ```
   - **Windows（PowerShell）**：
     ```powershell
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag <新版本标签> -AutoRollback
-    # 仅源码部署模式支持升级到 master 分支：
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag latest -AutoRollback
+    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback   # 手动回滚（跳过确认可加 -Yes）
     ```
-- **手动回滚到升级前版本**（自动恢复 `PIES_VERSION`、本地 `pies-rollback-*` 镜像标签与升级前数据快照）：
-  - **Linux / macOS**：`bash scripts/pies-ops.sh rollback`（跳过确认可加 `--yes`）
-  - **Windows（PowerShell）**：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback`（跳过确认可加 `-Yes`）
 
 > [!CAUTION]
 > **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
