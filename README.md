@@ -23,7 +23,7 @@
     <a href="https://market.pies.maopao.fun/">社区市场</a> &nbsp;|&nbsp;
     <a href="#-视频演示">视频演示</a> ·
     <a href="#-实景演示10-年期园区项目全流程实算">效果实拍</a> ·
-    <a href="#-一键安装windows--linux--macos">一键安装</a>
+    <a href="#-安装与升级windows--linux--macos">安装与升级</a>
   </p>
 
   <br />
@@ -167,45 +167,70 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 
 ---
 
-## ⚡ 一键安装（Windows / Linux / macOS）
+## ⚡ 安装与升级（Windows / Linux / macOS）
 
 **唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**（[Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/) · [中文图文指南](https://yeasy.gitbook.io/docker_practice/install)）。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
 
-### Windows 一键安装
+### Windows 一键安装与升级
 
 按 `Win + X` 打开 **终端 / PowerShell** 运行（自动使用腾讯云 TCR 主镜像源与阿里云 ACR 备用源）：
 
 ```powershell
+# 一键安装
 $env:PIES_MIRROR="cn"; (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+
+# 升级到最新版（在 pIES 目录执行；也可在网页端「系统设置 → 系统版本与更新」一键升级）
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag latest -AutoRollback
 ```
 
-### Linux / macOS 一键安装
+### Linux / macOS 一键安装与升级
 
 打开终端运行（自动使用腾讯云 TCR 主镜像源与阿里云 ACR 备用源）：
 
 ```bash
+# 一键安装
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
+
+# 升级到最新版（在 pIES 目录执行；也可在网页端「系统设置 → 系统版本与更新」一键升级）
+bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
 ```
 
 > [!NOTE]
-> - **版本锁定**：脚本拉取 `latest` 镜像后，会自动读取镜像内嵌的发布标签并锁定到 `.env` 中的 `PIES_VERSION`（如 `v2.0.0`），避免后续误触静默跨版。
+> - **版本锁定**：安装或升级拉取 `latest` 镜像后，会自动读取镜像内嵌的发布标签并锁定到 `.env` 中的 `PIES_VERSION`（如 `v2.0.0`），避免后续误触静默跨版。
 > - **自定义端口**：默认使用 `8080` 端口；如需改用其他端口（如 `8081`），Windows 在命令前加上 `$env:PIES_PORT="8081";`，Linux / macOS 在 `bash` 前加上 `PIES_PORT=8081`。
 
-### 本地源码构建（开发者）
+### 本地源码构建与升级（开发者）
 
-如需基于源码本地编译修改，请先克隆或解压本仓库后按系统执行：
+如需基于源码本地编译修改，请先克隆或解压本仓库后按系统执行（源码模式不支持应用内一键升级）：
 
-- **Windows**：直接双击 `scripts\install.bat`，或在仓库根目录 PowerShell 运行：
+- **Windows**：
   ```powershell
+  # 安装（或直接双击 scripts\install.bat）
   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source -Mirror cn
+
+  # 升级到 master 最新版（或 git pull && docker compose up -d --build）
+  powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
   ```
-- **Linux / macOS**：在仓库根目录运行：
+- **Linux / macOS**：
   ```bash
+  # 安装
   bash scripts/install.sh --source --mirror cn
+
+  # 升级到 master 最新版（或 git pull && docker compose up -d --build）
+  bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
   ```
 
-> [!NOTE]
-> 源码构建模式**无法在应用内一键升级**，后续更新需拉取代码并重建（`bash scripts/pies-ops.sh upgrade --branch master --auto-rollback` 或 `git pull && docker compose up -d --build`，Windows 对应 `.\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback`）。
+### 版本回滚（在 `pIES` 目录执行）
+
+```bash
+# Linux / macOS（跳过确认可加 --yes）
+bash scripts/pies-ops.sh rollback
+```
+
+```powershell
+# Windows PowerShell（跳过确认可加 -Yes）
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
+```
 
 ### 安装完成后立刻上手
 
@@ -216,21 +241,6 @@ curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn bash
   - [园区光伏与燃气供热（`campus-pv-gas.zip`）](frontend/public/examples/campus-pv-gas.zip)
   - [园区热泵供热（`campus-heat-pump.zip`）](frontend/public/examples/campus-heat-pump.zip)
 - **日常启停与备份（在 `pIES` 目录执行）**：停止 `docker compose down`（项目数据保存在 `data/` 目录不丢失），启动 `docker compose up -d`；更多备份、校验与恢复命令见 `bash scripts/pies-ops.sh --help`（Windows：`powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`）。
-
-### 版本升级与回滚
-
-- **应用内一键升级（推荐，预构建镜像模式默认开启）**：检测到新版本后，管理员在工作台顶部提示或 **「系统设置 → 系统版本与更新」** 即可一键预拉取、停写备份、切换并验收（失败自动回滚）。
-- **命令行升级与回滚（在 `pIES` 目录执行，镜像模式无需 Git）**：
-  - **Linux / macOS**：
-    ```bash
-    bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
-    bash scripts/pies-ops.sh rollback   # 手动回滚（跳过确认可加 --yes）
-    ```
-  - **Windows（PowerShell）**：
-    ```powershell
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag latest -AutoRollback
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback   # 手动回滚（跳过确认可加 -Yes）
-    ```
 
 > [!CAUTION]
 > **团队部署安全提示**：若部署到局域网或服务器供多人使用，上线前请务必修改默认管理员密码，妥善保管 `.env` 密钥，并在反向代理层开启 HTTPS。详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。

@@ -23,7 +23,7 @@
     <a href="https://market.pies.maopao.fun/">Market</a> &nbsp;|&nbsp;
     <a href="#-video-walkthrough">Video Demo</a> ·
     <a href="#-live-case-study-10-year-campus-optimization">Live Case</a> ·
-    <a href="#-one-command-install-windows--linux--macos">Install</a>
+    <a href="#-install-and-upgrade-windows--linux--macos">Install &amp; Upgrade</a>
   </p>
 
   <br />
@@ -167,45 +167,70 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 
 ---
 
-## ⚡ One-Command Install (Windows / Linux / macOS)
+## ⚡ Install and Upgrade (Windows / Linux / macOS)
 
 **Only prerequisite**: **Docker and Docker Compose v2** installed and running locally ([Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/)). By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
 
-### Windows One-Click Install
+### Windows One-Click Install &amp; Upgrade
 
 Open **PowerShell** (`Win + X`) and run (pulls from GHCR with automatic Docker Hub fallback):
 
 ```powershell
+# One-click install
 (irm https://pies.maopao.fun/scripts/install.ps1).TrimStart([char]0xFEFF) | iex
+
+# Upgrade to latest release (run inside pIES folder; or upgrade in-app under Settings -> System Version & Updates)
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag latest -AutoRollback
 ```
 
-### Linux / macOS One-Click Install
+### Linux / macOS One-Click Install &amp; Upgrade
 
 Open a terminal and run (pulls from GHCR with automatic Docker Hub fallback):
 
 ```bash
+# One-click install
 curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
+
+# Upgrade to latest release (run inside pIES folder; or upgrade in-app under Settings -> System Version & Updates)
+bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
 ```
 
 > [!NOTE]
-> - **Auto Version Pinning**: After pulling `:latest`, the installer reads the embedded release tag from image metadata and pins `PIES_VERSION` in `.env` (e.g. `v2.0.0`) so accidental pulls won't silently jump releases.
+> - **Auto Version Pinning**: After pulling `:latest` during install or upgrade, the script reads the embedded release tag from image metadata and pins `PIES_VERSION` in `.env` (e.g. `v2.0.0`) so accidental pulls won't silently jump releases.
 > - **Custom Port**: Defaults to `8080`; to use another port (e.g. `8081`), prepend `$env:PIES_PORT="8081";` on Windows or pass `PIES_PORT=8081` before `bash` on Linux / macOS.
 
-### Local Source Build (Developers)
+### Local Source Build &amp; Upgrade (Developers)
 
-To build locally from source for development or customization, clone or unzip this repository first:
+To build locally from source for development or customization, clone or unzip this repository first (in-app auto-upgrade is disabled in source mode):
 
-- **Windows**: Double-click `scripts\install.bat`, or run in PowerShell from the repository root:
+- **Windows**:
   ```powershell
+  # Install (or double-click scripts\install.bat)
   powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Source
+
+  # Upgrade to latest master (or git pull && docker compose up -d --build)
+  powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback
   ```
-- **Linux / macOS**: Run from the repository root:
+- **Linux / macOS**:
   ```bash
+  # Install
   bash scripts/install.sh --source
+
+  # Upgrade to latest master (or git pull && docker compose up -d --build)
+  bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
   ```
 
-> [!NOTE]
-> Source-build installations **cannot be upgraded inside the app**—pull the latest code and rebuild (`bash scripts/pies-ops.sh upgrade --branch master --auto-rollback` or `git pull && docker compose up -d --build`; `.\scripts\pies-ops.ps1 upgrade -Branch master -AutoRollback` on Windows).
+### Rollback (Inside `pIES` Folder)
+
+```bash
+# Linux / macOS (add --yes to skip confirmation)
+bash scripts/pies-ops.sh rollback
+```
+
+```powershell
+# Windows PowerShell (add -Yes to skip confirmation)
+powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
+```
 
 ### Start Calculating Immediately
 
@@ -216,21 +241,6 @@ To build locally from source for development or customization, clone or unzip th
   - [Campus PV and Gas Heating (`campus-pv-gas.zip`)](frontend/public/examples/campus-pv-gas.zip)
   - [Campus Heat Pump (`campus-heat-pump.zip`)](frontend/public/examples/campus-heat-pump.zip)
 - **Daily Stop / Start & Backup** (inside the `pIES` folder): `docker compose down` (your projects stay safely in `data/`), `docker compose up -d` to resume; for consistent backup, verification, and restore commands, see `bash scripts/pies-ops.sh --help` (Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 help`).
-
-### Version Upgrade & Rollback
-
-- **In-app one-click upgrade (recommended, enabled by default in prebuilt image mode)**: Administrators see update notices in the top bar and can upgrade under **Settings → System Version & Updates** (pre-pulls images, runs a pause-write backup, switches containers, and rolls back automatically on failure).
-- **CLI upgrade & rollback (run inside `pIES`; no Git needed in image mode)**:
-  - **Linux / macOS**:
-    ```bash
-    bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
-    bash scripts/pies-ops.sh rollback   # Manual rollback (add --yes to skip prompt)
-    ```
-  - **Windows (PowerShell)**:
-    ```powershell
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 upgrade -Tag latest -AutoRollback
-    powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback   # Manual rollback (add -Yes to skip prompt)
-    ```
 
 > [!CAUTION]
 > **Team / Server Security Notice**: Before exposing pIES on a shared network, change the default admin password, keep the generated `.env` secrets private, and enable HTTPS behind a reverse proxy. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md).
