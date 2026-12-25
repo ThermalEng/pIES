@@ -98,6 +98,7 @@ export interface DeviceEconomicsEditorProps {
   priceSeriesOptions: PriceSeriesOption[]
   priceSeriesState?: 'loading' | 'ready' | 'error'
   onRetryPriceSeries?: () => void
+  onAddPriceSeries?: () => void
   /** 项目基线全运营期总步数（用于校验全运营期 data_full 价格序列）。 */
   projectHorizonSteps?: number | null
   /** 只读「其他地区参考报价」（来源于本机仍安装的 source_prototype；缺失时静默不展示）。 */
@@ -591,6 +592,7 @@ export function DeviceEconomicsEditor({
   priceSeriesOptions,
   priceSeriesState = 'ready',
   onRetryPriceSeries,
+  onAddPriceSeries,
   projectHorizonSteps = null,
   referenceQuotes = [],
   onDirtyChange,
@@ -1296,65 +1298,91 @@ export function DeviceEconomicsEditor({
                             ) : null}
                           </div>
                         ) : null}
-                        <Select
-                          id={`mp-tariff-ts-pick-${portName}`}
-                          aria-label={`${portName} price dataset`}
-                          value={currentValue}
-                          disabled={disabled || saving || (priceSeriesOptions.length === 0 && boundVid === null)}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            if (!val) {
-                              const nextP: EnergyTariffPricing = {
-                                kind: 'time_series',
-                                mode: 'data_full',
-                                dataset_version_id: null,
-                                ...(pricing.series_meta ? { series_meta: pricing.series_meta } : {}),
-                              }
-                              setPortTariff(portName, { ...tariff, pricing: nextP })
-                              return
-                            }
-                            const opt = priceSeriesOptions.find((o) => priceOptionKey(o) === val)
-                            if (!opt) return
-                            const derivedMode = inferPriceSeriesMode(
-                              opt.source_mode,
-                              opt.point_count,
-                              opt.resolution,
-                              projectHorizonSteps,
-                              boundVid === opt.datasetVersionId ? pricing.mode : null,
-                            )
-                            setPortTariff(portName, {
-                              ...tariff,
-                              pricing: {
-                                kind: 'time_series',
-                                mode: derivedMode,
-                                dataset_version_id: opt.datasetVersionId,
-                                ...(opt.column ? { column: opt.column } : {}),
-                                series_meta: {
-                                  resolution: opt.resolution,
-                                  point_count: opt.point_count,
-                                  unit: opt.unit,
-                                },
-                              },
-                            })
-                          }}
+                        <div
+                          style={
+                            onAddPriceSeries
+                              ? {
+                                  display: 'grid',
+                                  gridTemplateColumns: 'minmax(0, 1fr) auto',
+                                  gap: '6px',
+                                  alignItems: 'center',
+                                }
+                              : undefined
+                          }
                         >
-                          <option value="">
-                            {priceSeriesOptions.length === 0
-                              ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
-                              : (zh ? '请选择已上传价格序列…' : 'Select uploaded price series…')}
-                          </option>
-                          {boundVid !== null && !selectedOpt ? (
-                            <option value={currentValue}>
-                              {zh
-                                ? `已绑定数据集版本 #${boundVid}${pricing.column ? ` (${pricing.column})` : ''}`
-                                : `Bound dataset version #${boundVid}${pricing.column ? ` (${pricing.column})` : ''}`}
+                          <Select
+                            id={`mp-tariff-ts-pick-${portName}`}
+                            aria-label={`${portName} price dataset`}
+                            value={currentValue}
+                            disabled={disabled || saving || (priceSeriesOptions.length === 0 && boundVid === null)}
+                            onChange={(e) => {
+                              const val = e.target.value
+                              if (!val) {
+                                const nextP: EnergyTariffPricing = {
+                                  kind: 'time_series',
+                                  mode: 'data_full',
+                                  dataset_version_id: null,
+                                  ...(pricing.series_meta ? { series_meta: pricing.series_meta } : {}),
+                                }
+                                setPortTariff(portName, { ...tariff, pricing: nextP })
+                                return
+                              }
+                              const opt = priceSeriesOptions.find((o) => priceOptionKey(o) === val)
+                              if (!opt) return
+                              const derivedMode = inferPriceSeriesMode(
+                                opt.source_mode,
+                                opt.point_count,
+                                opt.resolution,
+                                projectHorizonSteps,
+                                boundVid === opt.datasetVersionId ? pricing.mode : null,
+                              )
+                              setPortTariff(portName, {
+                                ...tariff,
+                                pricing: {
+                                  kind: 'time_series',
+                                  mode: derivedMode,
+                                  dataset_version_id: opt.datasetVersionId,
+                                  ...(opt.column ? { column: opt.column } : {}),
+                                  series_meta: {
+                                    resolution: opt.resolution,
+                                    point_count: opt.point_count,
+                                    unit: opt.unit,
+                                  },
+                                },
+                              })
+                            }}
+                          >
+                            <option value="">
+                              {priceSeriesOptions.length === 0
+                                ? (zh ? '暂无价格序列（请先在「数据管理」上传）' : 'No price series yet (upload in Data)')
+                                : (zh ? '请选择已上传价格序列…' : 'Select uploaded price series…')}
                             </option>
+                            {boundVid !== null && !selectedOpt ? (
+                              <option value={currentValue}>
+                                {zh
+                                  ? `已绑定数据集版本 #${boundVid}${pricing.column ? ` (${pricing.column})` : ''}`
+                                  : `Bound dataset version #${boundVid}${pricing.column ? ` (${pricing.column})` : ''}`}
+                              </option>
+                            ) : null}
+                            {priceSeriesOptions.map((o) => {
+                              const k = priceOptionKey(o)
+                              return <option key={k} value={k}>{o.label}</option>
+                            })}
+                          </Select>
+                          {onAddPriceSeries ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              data-testid={`mp-tariff-ts-add-${portName}`}
+                              aria-label={zh ? '添加数据序列' : 'Add data series'}
+                              title={zh ? '添加数据序列' : 'Add data series'}
+                              disabled={disabled || saving}
+                              onClick={onAddPriceSeries}
+                            >
+                              +
+                            </Button>
                           ) : null}
-                          {priceSeriesOptions.map((o) => {
-                            const k = priceOptionKey(o)
-                            return <option key={k} value={k}>{o.label}</option>
-                          })}
-                        </Select>
+                        </div>
                         {boundVid !== null ? (
                           <div className="ies-flex" style={{ gap: '6px', flexWrap: 'wrap' }}>
                             <Badge
