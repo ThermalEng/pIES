@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest  # type: ignore[import-untyped]
 
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 
 # 发布目录（计入 package-data，供外部扩展与契约测试复用）
 FIXTURE_DIR = pathlib.Path(__file__).parent.parent / "iesplan" / "devices" / "samples" / "invalid" / "2.1"
@@ -27,7 +27,7 @@ VALID_SAMPLE = (
 )
 
 # 每个非法样例的稳定诊断期望：code + location.field + params.detail
-# 均依据 parser2 实际 Diagnostic 结构（code=SYS-CFG-001，location.field 精确路径，detail 指向违规字段）。
+# 均依据 parser 实际 Diagnostic 结构（code=SYS-CFG-001，location.field 精确路径，detail 指向违规字段）。
 EXPECTED: dict[str, dict[str, str]] = {
     "forbidden-device-version.yaml": {
         "code": "SYS-CFG-001",

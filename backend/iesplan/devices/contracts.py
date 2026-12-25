@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import Any
 
 from contracts import public_format
+
 from iesplan.core.econ_units import extract_currency
 
 #: 统一文件契约标识与版本

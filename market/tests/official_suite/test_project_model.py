@@ -21,7 +21,7 @@ from iesplan.computation import CalculationConfig, MaterializedSet, materialize_
 from iesplan.core.expression import ExpressionError
 from iesplan.core.units import to_si as _to_internal
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution
 from milp.linear import (

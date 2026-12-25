@@ -2059,7 +2059,7 @@ def test_time_series_unbound_override_no_currency_mismatch_notice(
     assert res["quote_match"]["action"] == "override"
 
 
-def test_contracts2_device_summary_omits_currency_when_undetectable() -> None:
+def test_contracts_device_summary_omits_currency_when_undetectable() -> None:
     from iesplan.devices import from_dict as device_from_dict
 
     doc = device_from_dict(

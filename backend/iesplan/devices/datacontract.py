@@ -26,7 +26,7 @@ from iesplan.core.contracts.baseline import RESOLUTIONS
 from iesplan.core.diagnostics import Diagnostic, make_diag
 from iesplan.core.econ_units import convert_value_to_unit
 from iesplan.core.units import units_compatible
-from iesplan.devices.contracts2 import DeviceModelDocument
+from iesplan.devices.contracts import DeviceModelDocument
 
 SCHEMA_ID = "ies.device-data"
 SCHEMA_VERSION = public_format.BUNDLED_CSV_SCHEMAS[SCHEMA_ID]

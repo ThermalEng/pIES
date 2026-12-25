@@ -211,7 +211,7 @@ def _resolve_price_series_meta(
     object_id: str,
 ) -> SeriesMeta | None:
     """解析价格曲线的 SeriesMeta（统一按 ies.device-data 解析，并回写 content/column/series_meta）。"""
-    from iesplan.devices.datacontract2 import (
+    from iesplan.devices.datacontract import (
         canonicalize_device_data_v2,
         resolve_device_data_column,
     )

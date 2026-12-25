@@ -17,8 +17,8 @@ from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.contracts2 import DeviceModelDocument, thaw_json, to_dict
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.contracts import DeviceModelDocument, thaw_json, to_dict
+from iesplan.devices.parser import parse_device_model_v2
 
 MAX_ZIP_ENTRIES = public_format.MAX_DEVICE_ZIP_ENTRIES
 MAX_ZIP_UNCOMPRESSED_BYTES = public_format.MAX_DEVICE_ZIP_UNCOMPRESSED_BYTES

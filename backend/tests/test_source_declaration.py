@@ -356,7 +356,7 @@ class TestGateAndMaterialize:
     def test_db_meta_converts_column_bounds_across_compatible_units(self, devices) -> None:
         """P2-05: column_bounds 与接口声明单位不一致但量纲相容时，应换算后再校验 valid_range。"""
         from iesplan.assembly.validator import _check_csv_binding
-        from iesplan.devices.contracts2 import InterfaceSpec
+        from iesplan.devices.contracts import InterfaceSpec
 
         iface = InterfaceSpec(
             id="electricity_demand",
@@ -413,7 +413,7 @@ class TestGateAndMaterialize:
         """Closeout P2-02: 直接读取 CSV 路径应先换算单位再校验 valid_range，失败时明确报错。"""
         from iesplan.assembly.validator import _check_csv_binding, _convert_bound_to_iface_unit
         from iesplan.core.units import UnitError
-        from iesplan.devices.contracts2 import InterfaceSpec
+        from iesplan.devices.contracts import InterfaceSpec
 
         iface = InterfaceSpec(
             id="electricity_demand",
