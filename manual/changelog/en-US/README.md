@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-25 — Unify Offline Project Package Imports with Release-Segment Migrations
+
+- **When completed**: 2026-12-25, unifying legacy `.pies.zip` project package imports with the platform's public release-segment forward migration chain without maintaining a second compatibility layer.
+- **What changed**:
+  - **Symmetric version guards & runner (`backend/iesplan/migrations/{guards,runner}.py`)**: Added `PackageMigrationError`, `plan_package_import_migrations`, and `run_package_import_migrations`, rejecting packages with `exporter_version < MIN_UPGRADE_FROM` or `> current_version` at proposal time.
+  - **Transactional restore-then-migrate (`backend/iesplan/application/packages/transfers.py`)**: `import_proposal` preserves full security, structure, and dataset closure checks (including legacy `price_object_id` links) and records pending segments in `review_summary.migration`; `confirm_import` restores package rows into the database (reusing backfill-compatible existing `FinanceProfile` rows), directly invokes the existing release-segment migrations in the same DB transaction, re-syncs effective finance, and runs strict post-migration contract validation (rolling back atomically on failure) before `upgrade_project_plugin_instances`.
+  - **Bilingual policy sync**: Updated Chinese and English `compatibility-and-migration.md` to document the shared migration chain across whole-DB upgrades and offline project packages.
+- **What problem it solved**: Because Copy-on-Drop device nodes live inside project drafts and are outside plugin instance upgrades, routing older `.pies.zip` imports (e.g. `v2.0.0` packages carrying `monthly_daily`, `data_repeat`, `ies.price-series` / `pricing.ref`, legacy planning constraint labels, or un-backfilled finance profiles) through the existing release-segment migration chain enables seamless cross-machine migration with zero duplicate logic.
+- **Release status**: Repository version is `2.0.0`; verified via Docker migration and package-import regression tests.
+
 ### 2026-12-25 — Add Guided One-Click Docker & Compose v2 Setup to Installers
 
 - **When completed**: 2026-12-25, lowering first-time setup friction for non-technical users without adding prompts for users who already have Docker running.
