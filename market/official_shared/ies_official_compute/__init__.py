@@ -1,7 +1,7 @@
 """Single-source pure financial math rules shared by official pIES plugins.
 
-Contains ONLY pure mathematical formulas (tax splitting, VAT period settlement,
-loss carryforward, income tax, straight-line depreciation, NPV/IRR/payback).
+Contains ONLY pure mathematical formulas (VAT period settlement,
+loss carryforward, income tax, straight-line/schedule depreciation, NPV/IRR/payback).
 Zero platform parsers, unit engines, AST compilers, or graph builders.
 """
 
@@ -16,7 +16,6 @@ from .finance_rules import (
     LossUseResult,
     PaybackStatus,
     ProjectEvaluation,
-    TaxSplit,
     VatSettlement,
     category_tax_factors,
     evaluate_payback,
@@ -25,7 +24,6 @@ from .finance_rules import (
     income_tax_payable,
     schedule_period_amount,
     settle_vat_period,
-    split_tax_amount,
     straight_line_period_amount,
     use_losses,
 )
@@ -45,7 +43,6 @@ __all__ = [
     "LossUseResult",
     "PaybackStatus",
     "ProjectEvaluation",
-    "TaxSplit",
     "VatSettlement",
     "cashflow_irr",
     "cashflow_zero_tolerance",
@@ -56,7 +53,6 @@ __all__ = [
     "income_tax_payable",
     "schedule_period_amount",
     "settle_vat_period",
-    "split_tax_amount",
     "straight_line_period_amount",
     "use_losses",
 ]

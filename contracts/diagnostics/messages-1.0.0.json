@@ -298,10 +298,6 @@
       "zh-CN": "数据生成器配方存在自环或循环依赖，请检查上游数据引用。",
       "en-US": "Data generator recipe introduces a self-loop or dependency cycle."
     },
-    "ies.diag.data.dag_cycle_detected": {
-      "zh-CN": "数据集生成器依赖图存在循环依赖",
-      "en-US": "Cycle detected in dataset generator dependency graph"
-    },
     "ies.diag.data.dag_delete_blocked": {
       "zh-CN": "数据集被下游数据生成器引用，无法删除",
       "en-US": "Dataset is referenced by downstream data generators and cannot be deleted"

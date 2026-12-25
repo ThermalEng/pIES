@@ -8,53 +8,14 @@ from decimal import Decimal
 import pytest
 from ies_official_compute import (
     LossBalance,
-    TaxSplit,
     VatSettlement,
     income_tax_payable,
     settle_vat_period,
-    split_tax_amount,
     straight_line_period_amount,
     use_losses,
 )
 
-RATE_13 = Decimal("0.13")
 RATE_25 = Decimal("0.25")
-
-
-# ---------------------------------------------------------------------------
-# 含税/不含税拆分
-# ---------------------------------------------------------------------------
-
-
-def test_split_gross_113_at_13gives_net_100_tax_13():
-    """113.00×0.13/1.13 = 13.00；net = 100.00。"""
-    got = split_tax_amount(Decimal("113.00"), RATE_13, amount_includes_tax=True)
-    assert got == TaxSplit(net=Decimal("100.00"), tax=Decimal("13.00"))
-    assert got.net + got.tax == Decimal("113.00")
-
-
-def test_split_net_100_at_13gives_tax_13():
-    got = split_tax_amount(Decimal("100.00"), RATE_13, amount_includes_tax=False)
-    assert got == TaxSplit(net=Decimal("100.00"), tax=Decimal("13.00"))
-
-
-def test_split_zero_rate_is_identity():
-    got = split_tax_amount(Decimal("100.00"), Decimal("0"), amount_includes_tax=True)
-    assert got == TaxSplit(net=Decimal("100.00"), tax=Decimal("0"))
-
-
-def test_split_keeps_full_precision():
-    """10.00 @0.15：tax = 1.5/1.15 不截断，且 net+tax 精确回到 10.00。"""
-    got = split_tax_amount(Decimal("10.00"), Decimal("0.15"), amount_includes_tax=True)
-    assert got.tax == Decimal("1.5") / Decimal("1.15")
-    assert got.net + got.tax == Decimal("10.00")
-
-
-def test_split_negative_amount_keeps_sign():
-    """−113.00 @13% → net −100.00、tax −13.00，且和恒等。"""
-    got = split_tax_amount(Decimal("-113.00"), RATE_13, amount_includes_tax=True)
-    assert got == TaxSplit(net=Decimal("-100.00"), tax=Decimal("-13.00"))
-    assert got.net + got.tax == Decimal("-113.00")
 
 
 # ---------------------------------------------------------------------------

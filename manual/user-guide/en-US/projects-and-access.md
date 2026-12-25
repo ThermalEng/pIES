@@ -28,7 +28,7 @@ A project package (`.zip`) transfers or shares a complete project (including mod
 2. **Upload Proposal**: On the **Projects** page, the recipient clicks **Import project package** and selects the `.zip` file. The system parses it and displays a proposal preview (original project name, currency, and number of staged objects).
 3. **Confirm import**: Confirming creates a standalone new project owned by the importing user without overwriting the original or any existing project; cancelling aborts the import. If confirmation succeeds on the server while refreshing the project list times out, click the refresh button instead of confirming again.
 
-If upload reports missing device models or calculation plugins, install and enable the listed IDs and versions in the **Customization Center**, then select the same package again. The official offline suite installs on first startup and is enabled by default for new members.
+If upload reports missing device models or calculation plugins, install and enable the listed IDs and versions in **Extensions (Models & Algorithms)**, then select the same package again. The official offline suite installs on first startup and is enabled by default for new members.
 
 ### Offline demo projects
 

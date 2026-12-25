@@ -941,14 +941,11 @@ class _ForwardFinanceEvaluator:
             return sum(vals) * factor
         if kind == "device_cost":
             inst = reference.instance
-            target = getattr(reference, "target", None)
-            if isinstance(target, str) and "." in target:
+            target = str(reference.target)
+            if "." in target:
                 comp, item_id = target.split(".", 1)
-            elif isinstance(target, str) and target:
-                comp, item_id = target, None
             else:
-                comp = getattr(reference, "component", None)
-                item_id = getattr(reference, "item_id", None)
+                comp, item_id = target, None
             basis = reference.basis
             total = 0.0
             if comp == "construction":

@@ -46,10 +46,7 @@ def _extract_runtime_options(work_in: Path) -> tuple[float, int, int | None]:
     if params_path.is_file():
         raw_params = _read_json(params_path)
         if isinstance(raw_params, Mapping):
-            if set(raw_params.keys()) == {"parameters"} and isinstance(raw_params["parameters"], Mapping):
-                params.update(raw_params["parameters"])
-            else:
-                params.update(raw_params)
+            params.update(raw_params)
 
     if not math.isfinite(time_limit) or time_limit <= 0:
         raise ValueError(f"Invalid solver time_limit_seconds: {time_limit!r}")

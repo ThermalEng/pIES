@@ -43,6 +43,9 @@ parameters_schema:
       enum:
       - CNY/kWh
       - USD/kWh
+      - EUR/kWh
+      - JPY/kWh
+      - GBP/kWh
       default: CNY/kWh
       engineering_semantics:
         label:
