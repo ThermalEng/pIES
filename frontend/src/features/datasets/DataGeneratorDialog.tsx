@@ -43,6 +43,8 @@ import {
   deriveStaticOutputPreview,
   findDescendantDatasetIds,
   readDataReferenceConstraint,
+  validateDailySchedulePeriods,
+  validateGeneratorParameterSemantics,
 } from './generatorDag'
 import type { SelectableColumnOption } from './generatorDag'
 
@@ -411,6 +413,18 @@ export function DataGeneratorDialog({
       return
     }
 
+    const semanticError = validateGeneratorParameterSemantics(
+      selectedPlugin?.parameters_schema,
+      built.parameters,
+      allUnfilteredColumns,
+      projectBaseline,
+      locale,
+    )
+    if (semanticError) {
+      setError(semanticError)
+      return
+    }
+
     const recipe: GeneratorRecipe = {
       plugin_ref: pluginRef,
       parameters: built.parameters,
@@ -477,14 +491,26 @@ export function DataGeneratorDialog({
           ? String(prop.default)
           : ''
     if (Array.isArray(prop.enum)) {
+      const semOpts =
+        isPlainObject(prop.engineering_semantics) && isPlainObject(prop.engineering_semantics.options)
+          ? (prop.engineering_semantics.options as Record<string, unknown>)
+          : null
       return (
         <Select id={inputId} value={textVal} onChange={(e) => onChange(e.target.value)}>
           <option value="">—</option>
-          {prop.enum.map((opt) => (
-            <option key={String(opt)} value={String(opt)}>
-              {String(opt)}
-            </option>
-          ))}
+          {prop.enum.map((opt) => {
+            const optKey = String(opt)
+            const rawOptSem = semOpts && isPlainObject(semOpts[optKey]) ? semOpts[optKey] : null
+            const optLabel =
+              rawOptSem && isPlainObject(rawOptSem.label)
+                ? engineeringText(rawOptSem.label as EngineeringSemantics['label'], locale) ?? optKey
+                : optKey
+            return (
+              <option key={optKey} value={optKey}>
+                {optLabel}
+              </option>
+            )
+          })}
         </Select>
       )
     }
@@ -666,13 +692,40 @@ export function DataGeneratorDialog({
                       )
                       const rows = Array.isArray(params[key]) ? (params[key] as Record<string, unknown>[]) : []
                       const minItems = typeof prop.minItems === 'number' ? prop.minItems : 0
+                      const scheduleCheck = isPlainObject(prop.daily_schedule)
+                        ? validateDailySchedulePeriods(rows, projectBaseline?.resolution, locale, {
+                            requireExactCoverage: prop.daily_schedule.require_exact_coverage !== false,
+                            rejectSubResolutionBoundaries:
+                              prop.daily_schedule.reject_sub_resolution_boundaries !== false,
+                          })
+                        : null
 
                       return (
                         <div key={key} className="ies-subblock" style={{ gridColumn: '1 / -1' }}>
                           <div className="ies-flex ies-flex--between" style={{ marginBottom: '8px' }}>
                             <div>
-                              <strong>{label}</strong>
+                              <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', alignItems: 'center' }}>
+                                <strong>{label}</strong>
+                                {scheduleCheck ? (
+                                  <Badge
+                                    size="sm"
+                                    variant={scheduleCheck.ok ? 'success' : 'warning'}
+                                    label={
+                                      scheduleCheck.ok
+                                        ? (zh ? '24h 覆盖完整 (48/48)' : '24h complete (48/48)')
+                                        : (zh
+                                            ? `已覆盖 ${scheduleCheck.coveredSlots}/48`
+                                            : `Covered ${scheduleCheck.coveredSlots}/48`)
+                                    }
+                                  />
+                                ) : null}
+                              </div>
                               {hint ? <div className="ies-text-note">{hint}</div> : null}
+                              {scheduleCheck && !scheduleCheck.ok && scheduleCheck.error ? (
+                                <div style={{ color: 'var(--ies-color-danger, #c62828)', fontSize: '0.82rem', marginTop: '4px' }}>
+                                  {scheduleCheck.error}
+                                </div>
+                              ) : null}
                             </div>
                             <Button
                               size="sm"

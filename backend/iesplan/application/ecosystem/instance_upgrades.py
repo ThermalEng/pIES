@@ -53,6 +53,7 @@ from iesplan.computation.runtime.job_runner_client import (
     StartStageSpec,
 )
 from iesplan.config import settings as app_settings
+from iesplan.core.contracts.baseline import horizon_point_count
 from iesplan.core.errors import ConflictError
 from iesplan.dataset.contracts import DatasetDagCycleError, DatasetRecord, DataValidationError
 from iesplan.dataset.dag import (
@@ -61,6 +62,7 @@ from iesplan.dataset.dag import (
     describe_dataset_columns,
     normalize_and_extract_references,
     topological_sort_generators,
+    validate_generator_parameter_semantics,
     validate_reference_compatibility,
 )
 from iesplan.ecosystem import EcosystemValidationError, LocalArtifactRecord
@@ -307,9 +309,25 @@ def _validate_parameters_for_artifact(
                     )
                 desc = target_descs.get(ref.dataset_id)
                 if desc is None:
-                    desc = describe_dataset_columns(target_ds, latest_map.get(ref.dataset_id))
+                    project_horizon = horizon_point_count(
+                        project.baseline_resolution,
+                        project.baseline_start_year,
+                        project.baseline_operation_years,
+                    )
+                    desc = describe_dataset_columns(
+                        target_ds,
+                        latest_map.get(ref.dataset_id),
+                        horizon_points=project_horizon,
+                    )
                     target_descs[ref.dataset_id] = desc
                 validate_reference_compatibility(ref, desc)
+
+            validate_generator_parameter_semantics(
+                params_schema,
+                normalized_params,
+                baseline_resolution=project.baseline_resolution,
+                target_descs=target_descs,
+            )
 
             declared_output = derive_declared_output(
                 output_contract,

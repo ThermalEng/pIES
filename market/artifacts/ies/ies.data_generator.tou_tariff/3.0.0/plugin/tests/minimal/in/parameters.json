@@ -1,7 +1,12 @@
 {
   "unit": "CNY/kWh",
-  "valley_price": 0.32,
-  "flat_price": 0.68,
-  "peak_price": 1.05,
+  "periods": [
+    {"label": "谷段", "start": "22:00", "end": "07:00", "price": 0.32},
+    {"label": "平段", "start": "07:00", "end": "09:00", "price": 0.68},
+    {"label": "峰段", "start": "09:00", "end": "12:00", "price": 1.05},
+    {"label": "平段", "start": "12:00", "end": "14:00", "price": 0.68},
+    {"label": "峰段", "start": "14:00", "end": "18:00", "price": 1.05},
+    {"label": "平段", "start": "18:00", "end": "22:00", "price": 0.68}
+  ],
   "annual_escalation": 0.0
 }
