@@ -55,7 +55,7 @@ from iesplan.config import settings as app_settings
 from iesplan.core.content import MemoryContent, read_content
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.db import Base
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.identity import UserRecord
 from iesplan.modeling import build_math_contribution

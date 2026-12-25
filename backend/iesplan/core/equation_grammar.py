@@ -24,7 +24,7 @@ _RELATION_SPLIT = re.compile(r"\s*=\s*")
 #: 标识符（允许的引用原子）：小写/大写字母开头，含数字与下划线
 _IDENT_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-#: 数字字面量（整数或小数，与 modeling.contract2._tokenize 保持一致）
+#: 数字字面量（整数或小数，与 modeling.contract._tokenize 保持一致）
 _NUMBER_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
@@ -82,7 +82,8 @@ def reference_atoms(side: str, relation_id: str) -> tuple[tuple[str, ...], tuple
         pos = m.end()
         if pos < len(side) and side[pos] == "(":
             raise EquationSyntaxError(
-                f"relation {relation_id!r} 禁止函数调用 {name}(...)（只允许标识符、数字、运算符与 [t±k] 索引）"
+                f"relation {relation_id!r} 禁止函数调用 {name}(...)"
+                "（只允许标识符、数字、运算符与 [t±k] 索引）"
             )
         if pos < len(side) and side[pos] == "[":
             tm = _TIME_INDEX_PATTERN.match(side, pos)

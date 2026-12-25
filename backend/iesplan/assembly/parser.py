@@ -36,7 +36,7 @@ from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
 from iesplan.core.yamlmini import YamlParseError as _YamlParseError
 from iesplan.core.yamlmini import load as _load_yaml
-from iesplan.devices.contracts2 import DEVICE_CATEGORIES
+from iesplan.devices.contracts import DEVICE_CATEGORIES
 
 #: 顶层章节(各节均必需,无内容写空 {} 或 [];resources 数据集注册表已删除,
 #: 预定义来源直接在设备 predefined_interfaces 中声明路径/值/目标类型)

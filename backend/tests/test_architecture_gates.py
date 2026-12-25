@@ -583,7 +583,7 @@ def test_gate_relative_target_levels():
 # ---------------------------------------------------------------------------
 # 门禁只查依赖事实(AST import), 键为 (模块, 目标域)(同一模块多行合并为一项),
 # 不绑定私有文件名与行号。sqlalchemy Session 类型注解属事务管道, 不在 ORM
-# 门禁之列; 他域 contracts/contracts2 属不可变 contract 复用, 始终允许。
+# 门禁之列; 他域 contracts 属不可变 contract 复用, 始终允许。
 
 #: 门禁 12–16 共用的业务域包集合(均有 __init__ 公开门面; core/config/db/models 不在列)。
 _BUSINESS_DOMAIN_PACKAGES: frozenset[str] = frozenset(
@@ -616,8 +616,8 @@ def _top_pkg_of(target: str) -> str:
 
 
 def _is_contract_target(target: str) -> bool:
-    """不可变 contract 复用判定: 他域 contracts/contracts2 子模块一律允许。"""
-    return ".contracts" in target or "contracts2" in target
+    """不可变 contract 复用判定: 他域 contracts 子模块一律允许。"""
+    return ".contracts" in target
 
 
 def _is_exempt_reuse(mod: str, target: str, exempt: frozenset[tuple[str, str]]) -> bool:

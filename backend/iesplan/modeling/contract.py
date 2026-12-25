@@ -1,7 +1,7 @@
 """`ies.modeling.contribution` 2.1.0 纯协议: 设备 2.0 descriptor → 公共数学贡献。
 
-消费 ``devices.contracts2.DeviceModelDocument``(2.0 设备描述符,已由
-devices.parser2 校验),输出与求解器无关的公共数学贡献 contract: 变量、关系、
+消费 ``devices.contracts.DeviceModelDocument``(2.0 设备描述符,已由
+devices.parser 校验),输出与求解器无关的公共数学贡献 contract: 变量、关系、
 状态迁移、接口流与结果映射元数据(宪法 §4.3 + modules/modeling.md)。方程以
 版本化公共 AST 表达,不 eval、不动态导入、无函数/模块路径。
 
@@ -14,7 +14,7 @@ property 非时变、blind 不可引用、状态初值)与版本化公共 AST �
 设备 ID 分支或私有命令映射,方程语义随设备内容确定。
 
 依赖边界: 只消费 core(diagnostics/units/equation_grammar)与 devices 公开
-descriptor(contracts2 纯类型);不访问数据库、网络、目录路径与旧注册表。
+descriptor(contracts 纯类型);不访问数据库、网络、目录路径与旧注册表。
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from iesplan.core.equation_grammar import (
     split_relation,
 )
 from iesplan.core.units import UnitError, dims_of
-from iesplan.devices.contracts2 import (
+from iesplan.devices.contracts import (
     DeviceModelDocument,
 )
 
@@ -802,7 +802,7 @@ def build_math_contribution(
                     f"relation {rid!r} 引用了 blind 接口 {ref.name!r}(不连接、不接收数据)",
                     relation_id=rid, name=ref.name,
                 ))
-        # 左侧恰好两个变量 = 非输出约束关系(如充放互斥; 与 parser2 的
+        # 左侧恰好两个变量 = 非输出约束关系(如充放互斥; 与 parser 的
         # 1-or-2 规则对齐): 引用卫生检查已在上方完成, 不登记输出
         if len(lhs_refs) == 2:
             relations.append(MathRelation(

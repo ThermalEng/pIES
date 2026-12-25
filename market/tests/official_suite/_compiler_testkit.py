@@ -307,7 +307,7 @@ def evaluate_forward_finance(
 
 
 def _node(node):
-    from iesplan.modeling.contract2 import ast_to_dict
+    from iesplan.modeling.contract import ast_to_dict
 
     if node is None or isinstance(
         node, (normalized_input.NumberNode, normalized_input.RefNode,

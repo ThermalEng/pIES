@@ -179,7 +179,7 @@ def test_zero_max_capacity_charge_requires_no_generator_capability():
 def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept):
     """Real 2.1 device parser + full assembly validation checks effective instance floor."""
     from iesplan.devices import to_assembly_node_dict
-    from iesplan.devices.parser2 import parse_device_model_v2
+    from iesplan.devices.parser import parse_device_model_v2
 
     raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
     raw.pop("regional_economics", None)
@@ -216,7 +216,7 @@ def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept
 
 def test_demand_property_ref_default_is_used_without_override():
     from iesplan.devices import to_assembly_node_dict
-    from iesplan.devices.parser2 import parse_device_model_v2
+    from iesplan.devices.parser import parse_device_model_v2
 
     raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
     raw.pop("regional_economics", None)
@@ -247,7 +247,7 @@ def test_demand_property_ref_default_is_used_without_override():
 @pytest.mark.parametrize("planning_lower", ["0", None])
 def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(planning_lower):
     from iesplan.devices import to_assembly_node_dict
-    from iesplan.devices.parser2 import parse_device_model_v2
+    from iesplan.devices.parser import parse_device_model_v2
 
     raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
     raw.pop("regional_economics", None)

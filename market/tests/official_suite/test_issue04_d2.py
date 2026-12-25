@@ -10,7 +10,7 @@ from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance, inl
 from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.finance import (
     ConstructionPayment,
     EvaluationInput,

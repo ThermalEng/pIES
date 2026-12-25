@@ -12,13 +12,13 @@ import pytest
 
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.contracts2 import (
+from iesplan.devices.contracts import (
     SCHEMA_ID,
     SCHEMA_VERSION,
     canonical_bytes,
     to_dict,
 )
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 
 # ---------------------------------------------------------------------------
 # 合法样例
