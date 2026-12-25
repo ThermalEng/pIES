@@ -650,7 +650,7 @@ def test_recipe_crud(client, recipe_pair):
 
 
 def test_incompatible_generator_blocks_recipe_and_regeneration(client, session, recipe_pair):
-    from iesplan import ecosystem, tasks
+    from iesplan import __version__, ecosystem, tasks
     from iesplan.tasks import queue
 
     base, headers, root, _, pid, _ = recipe_pair
@@ -671,7 +671,7 @@ def test_incompatible_generator_blocks_recipe_and_regeneration(client, session, 
         assert response.status_code == 400, response.text
         error = response.json()["error"]
         assert error["code"] == "ECO-COMPAT-001"
-        assert error["params"]["actual"] == "2.0.0"
+        assert error["params"]["actual"] == __version__
         assert error["params"]["required"] == legacy
     assert not tasks.list_task_ids(session, pid)
     assert queue.queue_status() == before
