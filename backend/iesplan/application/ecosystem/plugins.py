@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import re
 import shutil
 import stat
 import time
@@ -18,10 +17,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
+from contracts import public_format
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
-from contracts import public_format
 from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
@@ -34,6 +33,7 @@ from iesplan.application.ecosystem.common import (
     validate_artifact_stable_id,
 )
 from iesplan.application.ecosystem.compat import (
+    check_pies_compatibility,
     check_plugin_contracts_compatibility,
 )
 from iesplan.computation.contracts.common import check_finite_json, validate_parameters_schema
@@ -75,8 +75,6 @@ _MAX_UNZIPPED_BYTES = public_format.MAX_PLUGIN_ZIP_UNCOMPRESSED_BYTES
 _MAX_ZIP_ENTRIES = public_format.MAX_PLUGIN_ZIP_ENTRIES
 _FIXED_ZIP_DATE_TIME = (2020, 1, 1, 0, 0, 0)
 _FORBIDDEN_FILES = frozenset({"Dockerfile", ".dockerignore"})
-_SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-_CLAUSE_RE = re.compile(r"^(>=|<=|>|<|==|!=)?\s*(\d+\.\d+\.\d+)$")
 _TERMINAL_STAGE_STATUSES = frozenset({"exited", "dead"})
 
 _DEFAULT_SINGLE_OUTPUT_FILES: dict[str, str] = {
@@ -342,44 +340,6 @@ def validate_plugin_package_case(
     }
 
 
-def _parse_semver(version: str) -> tuple[int, int, int]:
-    match = _SEMVER_RE.fullmatch(version.strip()) if isinstance(version, str) else None
-    if not match:
-        raise EcosystemValidationError(f"非法语义化版本: {version!r}")
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
-
-
-def _check_version_constraint(version: str, constraint: str, *, target_name: str) -> None:
-    actual = _parse_semver(version)
-    if not isinstance(constraint, str) or not constraint.strip():
-        raise EcosystemValidationError(f"compatibility.{target_name} 约束不能为空")
-    for clause in (part.strip() for part in constraint.split(",")):
-        if not clause:
-            raise EcosystemValidationError(f"compatibility.{target_name} 存在空子句: {constraint!r}")
-        match = _CLAUSE_RE.fullmatch(clause)
-        if not match:
-            raise EcosystemValidationError(
-                f"compatibility.{target_name} 语法非法: {clause!r}",
-                params={"target": target_name, "clause": clause},
-            )
-        op = match.group(1) or "=="
-        expected = _parse_semver(match.group(2))
-        ok = (
-            (op == "==" and actual == expected)
-            or (op == "!=" and actual != expected)
-            or (op == ">=" and actual >= expected)
-            or (op == "<=" and actual <= expected)
-            or (op == ">" and actual > expected)
-            or (op == "<" and actual < expected)
-        )
-        if not ok:
-            raise EcosystemValidationError(
-                f"插件与当前 {target_name} 版本 {version!r} 不兼容: 要求 {constraint!r}",
-                code="ECO-COMPAT-001",
-                params={"target": target_name, "actual": version, "required": constraint},
-            )
-
-
 def _check_nested_object_schemas(node: Mapping[str, Any], path: str) -> None:
     if node.get("type") == "object" and node.get("additionalProperties") is not False:
         raise EcosystemValidationError(
@@ -443,8 +403,11 @@ def _validate_manifest_dict(
     validate_artifact_stable_id(plugin_id, expected_kind=kind)
 
     compat = manifest["compatibility"]
-    _check_version_constraint(
-        __version__, str(compat["pies"]), target_name="pies"
+    check_pies_compatibility(
+        __version__,
+        str(compat["pies"]),
+        target_name="pies",
+        artifact_label="插件",
     )
     check_plugin_contracts_compatibility(
         consumes=list(manifest.get("consumes") or ()),

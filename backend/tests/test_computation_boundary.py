@@ -2,14 +2,12 @@
 
 只覆盖真实边界:
 
-- Protocol 形状: 三个边界协议为运行时可检查的 Protocol, 且拒绝
-  不完整实现的结构判定; 三协议用各自独立的最小替身验证(不用一个
-  同时实现三协议的假对象证明错误形状);
+- Protocol 形状: 生成器边界协议 ``GeneratorProvider`` 为运行时可检查的
+  Protocol, 且拒绝不完整实现的结构判定;
 - 宪法 §4.5 方法形状: generate 消费装配产物/设备数学贡献/物化序列/
   有效财务快照/公开配置直接输入产出完整 Bundle 聚合(manifest +
-  文件字节); execute 消费结构化命令与运行目录产出最小过程结果;
-  adapt 消费三件套产出统一结果; manifest 载体为
-  ``SolverBundleManifest``; 回执载体为 ``ExecutionReceipt``;
+  文件字节); manifest 载体为 ``SolverBundleManifest``; 回执载体为
+  ``ExecutionReceipt``;
 - unavailable 错误语义: ``ComputationUnavailableError`` 为
   ``RuntimeError``, 默认 reason 为 ``"no-provider"``, 默认消息为
   稳定的“计算能力不可用”;
@@ -43,12 +41,9 @@ from iesplan.computation import (
     ComputationUnavailableError,
     ComputeResult,
     ExecutionReceipt,
-    ExecutorDescriptor,
-    ExecutorProvider,
     GeneratorDescriptor,
     GeneratorProvider,
     MaterializedSet,
-    ProcessOutcome,
     SolverBundle,
     SolverBundleManifest,
 )
@@ -235,55 +230,22 @@ def _receipt(**kwargs) -> ExecutionReceipt:
     return ExecutionReceipt(**kwargs)
 
 
-class _ExecutorOnly:
-    """仅实现 ExecutorProvider 的最小替身(无任何算法逻辑)。"""
-
-    @property
-    def descriptor(self) -> ExecutorDescriptor:
-        return ExecutorDescriptor(
-            executor_id="t.executor",
-            version="1.0.0",
-            executables=("t.exe@1.0.0",),
-        )
-
-    @property
-    def ref(self) -> str:
-        return "t.executor@1.0.0"
-
-    def available(self) -> bool:
-        return False
-
-    def execute(
-        self, command: Mapping[str, object], workdir: str, *, stop=None
-    ) -> ProcessOutcome:
-        raise ComputationUnavailableError(reason="no-executor")
-
-
 def test_protocols_are_runtime_checkable_shapes() -> None:
-    """生成与执行协议为运行时 Protocol; 各自独立替身只通过自身结构判定。"""
+    """生成协议为运行时 Protocol; 最小替身通过结构判定, 不完整对象被拒绝。"""
     gen = _GeneratorOnly()
-    exe = _ExecutorOnly()
     assert isinstance(gen, GeneratorProvider)
-    assert not isinstance(gen, ExecutorProvider)
-    assert isinstance(exe, ExecutorProvider)
-    assert not isinstance(exe, GeneratorProvider)
-    assert exe.descriptor.ref == exe.ref
+    assert gen.descriptor.ref == gen.ref
     assert not isinstance(object(), GeneratorProvider)
-    assert not isinstance(object(), ExecutorProvider)
 
 
 def test_protocol_methods_match_constitution_boundaries() -> None:
-    """宪法 §4.5 方法形状: generate/execute 的参数与产出符合边界。"""
+    """宪法 §4.5 方法形状: generate 的参数与产出符合边界。"""
     import inspect
 
     assert list(inspect.signature(GeneratorProvider.generate).parameters) == [
         "self", "artifact", "models", "materialized", "finance", "config", "evaluation",
     ]
-    assert list(inspect.signature(ExecutorProvider.execute).parameters) == [
-        "self", "command", "workdir", "stop",
-    ]
     assert isinstance(_GeneratorOnly(), GeneratorProvider)
-    assert isinstance(_ExecutorOnly(), ExecutorProvider)
     assert _GeneratorOnly().descriptor.ref == _GeneratorOnly().ref
 
 

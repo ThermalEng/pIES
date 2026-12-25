@@ -662,7 +662,6 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
         )
         assert isinstance(deferred, worker_app.FrozenSeriesInputs)
         assert set(deferred.fixed_resources) == {str(csv_handle.id), str(price_handle.id)}
-        completed = worker_app.complete_materialized(deferred)
 
     seen_specs: list[StageExecutionSpec] = []
 
@@ -707,7 +706,7 @@ def test_load_compute_inputs_deferred_passes_frozen_series_inputs_and_hardlinks(
             snap,
             artifact,
             models,
-            completed,
+            deferred,
             finance,
             config,
             evaluation,

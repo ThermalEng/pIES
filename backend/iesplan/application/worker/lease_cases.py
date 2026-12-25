@@ -250,12 +250,6 @@ def list_running_attempts(db: Session) -> list[TaskAttemptRecord]:
     return tasks_domain.list_running_attempts(db)
 
 
-def get_task_pool(db: Session, task_id: int) -> str:
-    """Resolve the scheduling pool ('compute' or 'io') for an existing task."""
-    task = _get_task(db, task_id)
-    return POOL_BY_TYPE.get(task.type, "compute")
-
-
 def finish_attempt_record(
     db: Session, attempt_id: int, *, status: str, stop_reason: str | None
 ) -> TaskAttemptRecord | None:
