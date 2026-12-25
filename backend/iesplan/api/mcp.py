@@ -2748,7 +2748,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "model.remove_connection; unit='assembly' for assembly.set_system_equations; "
         "unit='layout' for layout.patch). Device nodes are self-contained (`asset_origin`, "
         "`properties`, `interfaces`, `equations`, `predefined_interfaces` supporting "
-        "`{mode: 'constant', value}` / `{mode: 'data_full', dataset_version_id, column?}`, "
+        "`{mode: 'constant', value}` / `{mode: 'monthly', values: [12 numbers]}` / "
+        "`{mode: 'data_full', dataset_version_id, column?}`, "
         "and optional `economics`; pass economics=null to clear).",
         {
             "type": "object",

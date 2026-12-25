@@ -41,6 +41,7 @@ import type {
   ConstructionItemSpec,
   DeviceEconomics,
   DeviceKind,
+  DevicePropertyRole,
   EnergyTariffPricing,
   EnergyTariffSpec,
   MaintenanceItemSpec,
@@ -92,6 +93,37 @@ export interface DeviceEconomicsPropertyOption {
   name: string
   label?: string
   unit?: string
+  role?: DevicePropertyRole
+  /** 是否为数值属性（含 null 未设定的数值规模参数）；非数值（string/boolean）不可作为按规模乘算计费基准。 */
+  isNumeric?: boolean
+}
+
+/**
+ * 过滤可用于经济参数“按规模乘算”计费基准的属性名列表：
+ * - 始终剔除明确标为非数值（`isNumeric === false`，如 string/boolean）的属性；
+ * - 若设备任意属性声明了 `role`（`sizing` / `technical` / `constant`），则仅暴露 `role === 'sizing'` 的数值属性；
+ * - 若设备未标注任何 `role`（兼容既有/第三方设备），回退暴露全部数值属性。
+ */
+export function filterSizingPropertyNames(
+  propertyNames: readonly string[],
+  propertyOptions?: readonly Pick<DeviceEconomicsPropertyOption, 'name' | 'role' | 'isNumeric'>[],
+): string[] {
+  const nonNumericSet = new Set(
+    (propertyOptions ?? []).filter((opt) => opt.isNumeric === false).map((opt) => opt.name),
+  )
+  const numericNames = propertyNames.filter((name) => !nonNumericSet.has(name))
+  const hasAnyRole = Boolean(
+    propertyOptions?.some(
+      (opt) => opt.role === 'sizing' || opt.role === 'technical' || opt.role === 'constant',
+    ),
+  )
+  if (!hasAnyRole) return numericNames
+  const sizingSet = new Set(
+    (propertyOptions ?? [])
+      .filter((opt) => opt.role === 'sizing' && opt.isNumeric !== false)
+      .map((opt) => opt.name),
+  )
+  return numericNames.filter((name) => sizingSet.has(name))
 }
 
 export interface DeviceEconomicsEditorProps {
@@ -635,6 +667,10 @@ export function DeviceEconomicsEditor({
     }
     return map
   }, [propertyOptions])
+  const billingPropertyNames = useMemo(
+    () => filterSizingPropertyNames(propertyNames, propertyOptions),
+    [propertyNames, propertyOptions],
+  )
   const formatPropOption = (name: string): string => propLabelMap.get(name) ?? name
 
   const initialIncomplete = useMemo(
@@ -1716,7 +1752,7 @@ export function DeviceEconomicsEditor({
                       constructionItems.map((it) => it.id),
                       currency,
                       resolved.categoryId,
-                      propertyNames,
+                      billingPropertyNames,
                       propUnitMap,
                     ),
                   ])
@@ -1792,7 +1828,7 @@ export function DeviceEconomicsEditor({
                           }}
                         >
                           <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
-                          {propertyNames.map((p) => (
+                          {billingPropertyNames.map((p) => (
                             <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
@@ -1894,10 +1930,10 @@ export function DeviceEconomicsEditor({
                           {item.fixed == null ? (
                             <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
                           ) : null}
-                          {term.property && !propertyNames.includes(term.property) ? (
+                          {term.property && !billingPropertyNames.includes(term.property) ? (
                             <option value={term.property}>{formatPropOption(term.property)}</option>
                           ) : null}
-                          {propertyNames.map((p) => (
+                          {billingPropertyNames.map((p) => (
                             <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
@@ -1971,7 +2007,7 @@ export function DeviceEconomicsEditor({
                       </div>
                     </div>
                   ))}
-                  {propertyNames.length > 0 || item.fixed == null ? (
+                  {billingPropertyNames.length > 0 || item.fixed == null ? (
                     <Button
                       className="mp-econ-add-term"
                       size="sm"
@@ -1981,11 +2017,11 @@ export function DeviceEconomicsEditor({
                         setConstructionItems(
                           constructionItems.map((it, i) => {
                             if (i !== idx) return it
-                            if (propertyNames.length === 0) {
+                            if (billingPropertyNames.length === 0) {
                               return { ...it, fixed: { value: '0', unit: currency } }
                             }
                             const usedProps = new Set((it.linear ?? []).map((ln) => ln.property))
-                            const nextProp = propertyNames.find((p) => !usedProps.has(p)) ?? propertyNames[0]
+                            const nextProp = billingPropertyNames.find((p) => !usedProps.has(p)) ?? billingPropertyNames[0]
                             return {
                               ...it,
                               linear: [
@@ -2200,10 +2236,10 @@ export function DeviceEconomicsEditor({
                           }}
                         >
                           <option value="">{zh ? '固定年费（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
-                          {item.property && !propertyNames.includes(item.property) ? (
+                          {item.property && !billingPropertyNames.includes(item.property) ? (
                             <option value={item.property}>{formatPropOption(item.property)}</option>
                           ) : null}
-                          {propertyNames.map((p) => (
+                          {billingPropertyNames.map((p) => (
                             <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
@@ -2273,10 +2309,10 @@ export function DeviceEconomicsEditor({
                           }}
                         >
                           <option value="">{zh ? '按年固定金额（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
-                          {item.property && !propertyNames.includes(item.property) ? (
+                          {item.property && !billingPropertyNames.includes(item.property) ? (
                             <option value={item.property}>{formatPropOption(item.property)}</option>
                           ) : null}
-                          {propertyNames.map((p) => (
+                          {billingPropertyNames.map((p) => (
                             <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>

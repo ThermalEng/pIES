@@ -63,6 +63,7 @@ DEVICE_CATEGORIES: tuple[str, ...] = (
     "network",
 )
 DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
+PROPERTY_ROLES: tuple[str, ...] = ("sizing", "technical", "constant")
 MAX_TAGS, MAX_TAG_LEN = device_tag_limits()
 
 MAX_ZIP_ENTRIES = MAX_DEVICE_PACKAGE_ENTRIES
@@ -523,6 +524,11 @@ def _validate_structure_and_equations(doc: Mapping[str, Any]) -> None:
             raise MarketValidationError(f"Invalid property id: {pid!r}")
         if not is_known_unit(str(prop["unit"])):
             raise MarketValidationError(f"properties.{pid}.unit unknown: {prop['unit']!r}")
+        raw_role = prop.get("role")
+        if raw_role is not None and raw_role not in PROPERTY_ROLES:
+            raise MarketValidationError(
+                f"properties.{pid}.role must be one of {PROPERTY_ROLES} (got {raw_role!r})"
+            )
         vr = prop.get("valid_range")
         if isinstance(vr, Mapping):
             lo, hi = vr.get("minimum"), vr.get("maximum")
@@ -639,14 +645,30 @@ def _validate_predefined(doc: Mapping[str, Any]) -> None:
         if spec is None or spec.get("type", "blind") != "predefined":
             raise MarketValidationError(f"{fld}: interface {iid!r} is missing or not type 'predefined'")
         mode = binding.get("mode")
+        lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
         if mode == "constant":
             val = float(binding["value"])
-            lo, hi = _resolve_numeric_range(spec.get("valid_range"), props)
             if (lo is not None and val < lo) or (hi is not None and val > hi):
                 raise MarketValidationError(f"{fld}.value={val} out of valid_range [{lo}, {hi}]")
+        elif mode == "monthly":
+            vals = binding.get("values")
+            if not isinstance(vals, list) or len(vals) != 12:
+                raise MarketValidationError(f"{fld}.values must be a list of exactly 12 finite numbers")
+            for idx, item in enumerate(vals):
+                if (
+                    isinstance(item, bool)
+                    or not isinstance(item, (int, float))
+                    or not math.isfinite(float(item))
+                ):
+                    raise MarketValidationError(f"{fld}.values[{idx}] must be a finite number")
+                fval = float(item)
+                if (lo is not None and fval < lo) or (hi is not None and fval > hi):
+                    raise MarketValidationError(
+                        f"{fld}.values[{idx}]={fval} out of valid_range [{lo}, {hi}]"
+                    )
         else:
             raise MarketValidationError(
-                f"{fld}: device prototypes only allow mode='constant' (got {mode!r})"
+                f"{fld}: device prototypes only allow mode='constant' or 'monthly' (got {mode!r})"
             )
 
 
@@ -1120,6 +1142,8 @@ def build_device_summary(doc: Mapping[str, Any]) -> dict[str, Any]:
             "value": prop["value"],
             "unit": str(prop["unit"]),
         }
+        if prop.get("role") in PROPERTY_ROLES:
+            prop_entry["role"] = str(prop["role"])
         lbl = _summary_label(prop.get("engineering_semantics"))
         if lbl is not None:
             prop_entry["label"] = lbl

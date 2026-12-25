@@ -183,9 +183,11 @@ export function carrierLabelKey(carrier: EnergyCarrier): string | null {
   }
 }
 
-/** 容量展示参数键: 优先 rated_ > installed_ > max_ > peak_ > capacity_ 前缀。 */
+/** 容量展示参数键: 优先第一个 role === 'sizing' 的属性，再回退 rated_ > installed_ > max_ > peak_ > capacity_ 前缀。 */
 export function capacityPropertyKey(properties: Record<string, DevicePropertySpec>): string | null {
   const keys = Object.keys(properties)
+  const sizingKey = keys.find((k) => properties[k]?.role === 'sizing')
+  if (sizingKey) return sizingKey
   const pref = ['rated_', 'installed_', 'max_', 'peak_', 'capacity_']
   for (const p of pref) {
     const hit = keys.find((k) => k.startsWith(p))

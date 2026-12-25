@@ -2,7 +2,7 @@
 
 > Contract ID: `ies.device-model`; Target `schema_version`: `"1.0.0"` (`1.9.0` Effective Target Contract); Recommended Filenames: standalone `<device-id>.device.yaml`, full prototype package `<device-id>-r<revision>.device.zip`
 
-`ies.device-model` defines a reusable **self-contained engineering device prototype** structurally isomorphic to a project assembly device node (`assembly.devices.<instance_id>`): in addition to stable identity and library classification metadata (`device`), time-invariant technical parameters (`properties`), five-kind time-series ports (`interfaces`), and restricted declarative technical equations (`equations`), a prototype MAY optionally carry a default asset origin (`asset_origin`), region-keyed economic presets (`regional_economics`), and constant default predefined-port bindings (`predefined_interfaces`, `constant` only), and MAY be packaged as a `.device.zip` archive bundling bilingual documentation and schematic diagrams (device prototypes are decoupled from project time-series data; bundling `data/*.csv` inside `.device.zip` is prohibited).
+`ies.device-model` defines a reusable **self-contained engineering device prototype** structurally isomorphic to a project assembly device node (`assembly.devices.<instance_id>`): in addition to stable identity and library classification metadata (`device`), time-invariant technical parameters (`properties`), five-kind time-series ports (`interfaces`), and restricted declarative technical equations (`equations`), a prototype MAY optionally carry a default asset origin (`asset_origin`), region-keyed economic presets (`regional_economics`), and resolution-independent default predefined-port bindings (`predefined_interfaces`, supporting `constant` or 12-month calendar `monthly`), and MAY be packaged as a `.device.zip` archive bundling bilingual documentation and schematic diagrams (device prototypes are decoupled from project time-series data; bundling `data/*.csv` inside `.device.zip` is prohibited).
 
 Device prototypes carry no per-device semantic version (identified instead by stable namespaced ID and positive integer release `revision`), retiring uninstantiated template `inputs` and per-project `_N` private model tables. Prototypes **MUST NOT** embed regional VAT rates, depreciation regimes, evaluation horizons/discount-rate assumptions, solver precision, algorithm choices, or any executable code paths.
 
@@ -96,7 +96,7 @@ The top-level schema is closed (rejecting unknown core fields as well as retired
 | `interfaces` | Yes | Step-varying five-kind series port definitions |
 | `equations` | Yes | Restricted declarative relations across `properties`, interfaces, and internal state variables |
 | `asset_origin` | No | Default asset origin: `existing` (existing/virtual boundary) or `new` (new build); defaults to `new` when omitted, and **MUST be explicitly declared whenever `regional_economics` is non-empty** |
-| `predefined_interfaces` | No | Default constant bindings (`{mode: "constant", value}` only) for zero, some, or all `predefined` ports (omitting equals `{}`; unbound slots are bound to project datasets by the user after dropping onto a canvas) |
+| `predefined_interfaces` | No | Default resolution-independent bindings (`{mode: "constant", value}` or `{mode: "monthly", values: [12 finite numbers]}`) for zero, some, or all `predefined` ports (omitting equals `{}`; unbound slots are bound to project datasets by the user after dropping onto a canvas) |
 | `regional_economics` | No | Region-keyed economic presets (`{ <region_code>: { price_basis, construction?, maintenance?, energy_tariffs? } }`), where each preset's fee blocks are isomorphic to [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) (omitting equals `{}`), strictly obeying the `existing` / `new` bipartite partition |
 | `extensions` | No | Namespaced extension map (omitting equals `{}`; MUST NOT alter core computation or security semantics) |
 
@@ -114,13 +114,21 @@ Energy carriers (`carriers`), default asset origin, presence of default economic
 
 ## `properties`
 
-Keys under `properties` are stable property IDs (lowercase identifiers without `__`), each containing `value`, `unit`, and optional `valid_range` and `engineering_semantics`:
+Keys under `properties` are stable property IDs (lowercase identifiers without `__`), each containing `value`, `unit`, and optional `role`, `valid_range`, and `engineering_semantics`:
 
 ```yaml
 properties:
+  rated_heat_kw:
+    value: 1000
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: 10000
   efficiency:
     value: 0.9
     unit: "1"
+    role: technical
     valid_range:
       minimum: 0
       maximum: 1
@@ -130,6 +138,10 @@ properties:
   - Generic prototypes (`tier: generic`) ship only intrinsic/mechanical/efficiency defaults and leave sizing/capacity properties as `value: null` rather than guessing project scale; specialized/vendor prototypes (`tier: specialized`) may still specify concrete rated capacities.
   - When `value` is `null`, prototype ingestion skips numeric value-vs-range checks while retaining `valid_range` as the physical domain, and symbolic references via `valid_range.*.property_ref` and `regional_economics` remain valid; once cloned into a project, any referenced `null` property MUST either be assigned a concrete value or be bound as a `planning.variables` entry before assembly validation passes (see [Assembly YAML](assembly-yaml.md#self-contained-device-nodes-and-predefined-sources)).
 - `unit` MUST be explicitly declared as a **pure unit string** from the public unit vocabulary (1–64 characters after trimming; `"1"` for dimensionless quantities): multiplication separators `·`/`*`, Chinese multiplier prefixes (`百`/`千`/`万`/`亿`), and chained division (`a/b/c` normalized as `a/(b·c)`) are allowed, with public alias precedence preserved (e.g. `度` resolves to `kWh`); parentheses, empty segments, unknown tokens, and leading numeric values (such as `25 °C` or `0.35元/kWh`, which are quantity expressions rather than pure unit fields) are rejected. Affine temperature units with additive offsets (`°C`/`℃`/`C`/`F`) may only appear standalone; compound units involving temperature differences MUST use Kelvin `K` (e.g. `kW/K` is valid, while `kW/°C`, `°C/h`, and `kW/F` are rejected).
+- `role` (optional): property classification enum (`sizing` | `technical` | `constant`) guiding UI controls while remaining 100% backward-compatible when omitted:
+  - `sizing`: capacity/scale parameter (e.g., rated power, installed capacity, storage energy). Whenever any property on a device declares `role`, construction and maintenance "scaled by parameter" billing-basis dropdowns expose only `role: sizing` properties (retaining any already-bound legacy property as a fallback option), and canvas capacity badges prefer the first `sizing` property;
+  - `technical`: tunable engineering performance parameter (e.g., efficiency, COP, ramp rate, initial SOC);
+  - `constant`: physical or reference constant (e.g., `reference_irradiance`, reference temperature, fuel LHV; excluded from economic scaling selectors).
 - `valid_range` defines an optional closed interval `{minimum, maximum}` (omission canonicalizes to `null`; `null` on either side indicates unboundedness).
 - Optimization flags (such as `optimizable`), ad-hoc price tags, and environment variable references inside `properties` are prohibited.
 
@@ -195,7 +207,7 @@ To deliver ready-to-inspect engineering selection cards and drop-in runnable def
      - **Per-preset single currency**: Every monetary, rate, and unit-cost atom **within a single regional preset** MUST share **one consistent currency code** (different regional presets MAY use their respective local currencies, e.g., `CN-Mainland` in `CNY`, `US` in `USD`, `EU` in `EUR`). Each fee entry is checked against its corresponding dimensional formula in [Assembly YAML](assembly-yaml.md#device-node-inline-economic-configuration-economics) (`construction[].fixed` and property-free `annual_series` in `currency`; `construction[].linear[].unit_cost × property` and property-scaled `annual_series` in `currency`; property-free `annual_constant` in `currency/year` and `unit_cost × property` in `currency/year`; `interface_flow` and `energy_tariffs.pricing` multiplied by aggregated port flow/energy in `currency`; `max_capacity_charge.rate × port_power` in `currency`);
    - `tax_category` fields hold `lower_snake_case` tax-category slot IDs (recommended to align with the target region template's slots, e.g., China `equip_capex` / `om_service`, US `macrs_5y` / `om_expense`, Europe `equip_capex` / `om_vat`, while custom project category IDs are also permitted): prototype ingestion validates identifier syntax and structural completeness only (without duplicating a tax-category dictionary inside `devices`); when dropping a matched regional preset, missing or inapplicable categories initialize once from the project's `default_tax_categories`; Assembly Stage 4 checks that each referenced category exists in `EffectiveFinanceConfig` and that its `kind` matches the fee.
 2. **Permitted predefined-port and tariff bindings in prototypes**:
-   - Device prototypes are completely decoupled from project time-series data: whether authored as standalone `<id>.device.yaml` or packaged as `<id>-r<revision>.device.zip`, `predefined_interfaces` permits only `{mode: "constant", value}` and `energy_tariffs.*.pricing` permits only `constant` and `monthly_tiered` (`time_series`, `path`, `ref`, `data_full`, `data_repeat`, and any bundled `data/*.csv` are prohibited);
+   - Device prototypes are completely decoupled from project time-series data: whether authored as standalone `<id>.device.yaml` or packaged as `<id>-r<revision>.device.zip`, `predefined_interfaces` permits `{mode: "constant", value}` and `{mode: "monthly", values: [v1, ..., v12]}` (where `monthly.values` is an array of exactly 12 finite numbers for Gregorian months Jan–Dec in the interface's declared unit, each checked against the interface's `valid_range`, ideal for resolution-independent seasonal schedules or monthly efficiencies) and `energy_tariffs.*.pricing` permits only `constant` and `monthly_tiered` (`time_series`, `path`, `ref`, `data_full`, `data_repeat`, and any bundled `data/*.csv` are prohibited);
    - Time-varying physical profiles and dynamic/TOU electricity or fuel tariffs are authored or generated inside project Data Management (`data_generator` plugins or CSV imports as `ies.device-data@1.0.0`) and bound to project nodes after dropping onto the canvas.
 
 ## `.device.zip` Prototype Package Layout
@@ -227,7 +239,7 @@ Whether originating from the dual-mode editor, a standalone `.device.yaml`, an o
 2. `device` stable ID, localized names, and `category` / `tier` / `tags` enum and length checks;
 3. `properties` scalar/unit/range checks and five-kind `interfaces` carrier/dimension/reference checks;
 4. `equations` variables, symbol references, dimensional reduction, and `[t]`/`[t-1]` first-order time indexing;
-5. Optional `asset_origin`, constant-only `predefined_interfaces`, and `regional_economics` bipartite rules, per-fee dimensional formulas, and per-preset single-currency consistency checks.
+5. Optional `asset_origin`, `constant`/`monthly` `predefined_interfaces`, and `regional_economics` bipartite rules, per-fee dimensional formulas, and per-preset single-currency consistency checks.
 
 ### 2. Copy-on-Drop Prototype Cloning and Zero Project Reference Locks
 

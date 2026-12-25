@@ -668,6 +668,23 @@ def _check_predefined(
             mode = binding.get("mode")
             if mode == "constant":
                 continue
+            if mode == "monthly":
+                minimum, maximum = _resolve_iface_numeric_bounds(iface, descriptor)
+                vals = binding.get("values") or []
+                for idx, item in enumerate(vals):
+                    fval = float(item)
+                    if (minimum is not None and fval < minimum) or (
+                        maximum is not None and fval > maximum
+                    ):
+                        _bind_fail(
+                            diags,
+                            dev_id,
+                            iface_id,
+                            "monthly_out_of_range",
+                            {"month": idx + 1, "value": fval, "min": minimum, "max": maximum},
+                        )
+                        break
+                continue
             path = binding.get("path")
             payload = contents.get(path) if isinstance(path, str) else None
             if payload is None and isinstance(path, str) and package_dir is not None:
