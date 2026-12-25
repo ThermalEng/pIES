@@ -133,7 +133,7 @@ test.describe('价格序列统一上传（ies.device-data）', () => {
 async function generateMonthlyPrice(page: Page): Promise<string> {
   await uploadPriceCsv(page, 'daily-price', 24, 'data_raw')
   await page.getByRole('button', { name: '确定' }).click()
-  await page.getByRole('button', { name: '插入数据生成器' }).click()
+  await page.getByRole('button', { name: '生成数据序列' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('名称').fill('monthly-price')
   await dialog.getByLabel('数据生成器插件').selectOption('ies.data_generator.monthly_tou@2.0.0')
@@ -144,7 +144,7 @@ async function generateMonthlyPrice(page: Page): Promise<string> {
     await curve.selectOption(await daily.getAttribute('value') as string)
   }
   await expect(dialog.getByTestId('dg-output-preview')).toContainText('price (CNY/kWh)')
-  await dialog.getByRole('button', { name: '保存生成器' }).click()
+  await dialog.getByRole('button', { name: /保存生成数据序列/ }).click()
   await expect(dialog).toBeHidden()
   await regenerate(page, 1)
   await page.reload()
