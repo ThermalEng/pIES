@@ -110,7 +110,7 @@ from iesplan.project import (
     referenced_dataset_version_ids as _referenced_dataset_version_ids,
 )
 from iesplan.project.contracts import DraftRecord, ProjectRecord, ProjectVersionRecord
-from iesplan.storage import add_ref, get_object, get_object_content, object_info, put_content, put_object
+from iesplan.storage import attach, get_object, get_object_content, object_info, put_content, put_object
 
 #: 审计动作常量唯一所有者为 ``iesplan.audit`` 域门面(下文经 ``audit_domain``
 #: 引用, 本层不复制)。
@@ -692,7 +692,7 @@ def export_package(db: Session, user: UserRecord, project_id: int) -> PackageExp
         PACKAGE_MEDIA_TYPE,
         source_category="project_package",
     )
-    add_ref(
+    attach(
         db,
         obj.id,
         "export_package",
@@ -1511,7 +1511,7 @@ def import_proposal(
     )
     # 提案持有暂存对象引用: 源包与包内暂存对象在提案存续期间不被当孤儿;
     # 与提案同事务提交/回滚, 不新增校验。
-    add_ref(
+    attach(
         db,
         source_obj.id,
         "import_proposal",
@@ -1520,7 +1520,7 @@ def import_proposal(
         purpose="proposal_source",
     )
     for _path, obj in sorted(staged.items()):
-        add_ref(
+        attach(
             db,
             obj.id,
             "import_proposal",
@@ -1868,7 +1868,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             object_id=obj.id,
             created_by=user.id,
         )
-        add_ref(
+        attach(
             db,
             obj.id,
             "finance_profile",
@@ -1935,7 +1935,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
                     content_object_id=obj.id,
                 )
                 # 历史 Effective 内容对象同样登记引用(与确认同事务回滚)。
-                add_ref(
+                attach(
                     db,
                     obj.id,
                     "effective_finance_revision",
@@ -1977,7 +1977,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         for entry in ref_objects:
             object_id = _staged_object_id(staged_by_path, str(entry.get("path")))
             object_ids.append(object_id)
-            add_ref(
+            attach(
                 db,
                 object_id,
                 "imported_evidence",
@@ -2124,34 +2124,6 @@ def _read_staged_package(file_bytes: bytes) -> tuple[dict, dict[str, bytes]]:
     return manifest, entries
 
 
-def _first_section(content: dict | None, *keys: str) -> Any:
-    """按键名顺序取证据内容中的摘要节(未命中返回 None)。"""
-    if not content:
-        return None
-    for key in keys:
-        if key in content:
-            return content[key]
-    return None
-
-
-def _section_rows(section: Any) -> list[tuple[str, Any]]:
-    """摘要节 → (名称, 值) 行(兼容 dict 与 [{name,value,unit}] 两种形态)。"""
-    rows: list[tuple[str, Any]] = []
-    if isinstance(section, dict):
-        rows = [(str(k), v) for k, v in section.items()]
-    elif isinstance(section, list):
-        for item in section:
-            if not isinstance(item, dict):
-                continue
-            name = item.get("name") or item.get("key") or item.get("label")
-            if name is None:
-                continue
-            value = item.get("value")
-            unit = item.get("unit")
-            rows.append((str(name), f"{value} {unit}" if unit is not None else value))
-    return rows
-
-
 def _set_sheet_title(ws, title_zh: str, title_en: str) -> None:
     """写入双语节标题(加粗)。"""
     cell = _excel_cell(ws, f"{title_zh} / {title_en}")
@@ -2247,8 +2219,7 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     income = tax["income"]
     if income:
         for row in income:
-            label = f" {row['rule']}" if row.get("rule") else ""
-            head = f"所得税{label} y={row['year']} / Income{label} y={row['year']}"
+            head = f"所得税 y={row['year']} / Income y={row['year']}"
             rows.append((f"{head} 税基 / base", f"{row['taxable_base']} {ccy}"))
             rows.append((f"{head} 抵亏 / used", f"{row['loss_used']} {ccy}"))
             rows.append((f"{head} 新生亏损 / generated", f"{row['loss_generated']} {ccy}"))
@@ -2284,10 +2255,9 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     balances = tax["loss_balances"]
     if balances:
         for row in balances:
-            label = f" {row['rule']}" if row.get("rule") else ""
             rows.append(
                 (
-                    f"亏损余额{label} {row['vintage_id']} y={row['year']} "
+                    f"亏损余额 {row['vintage_id']} y={row['year']} "
                     f"(可用至y={row['last_usable_year']}) / Loss balance",
                     f"{row['amount']} {ccy}",
                 )
@@ -2824,7 +2794,7 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
         "支付期间 / Payment period", "支付税额 / Paid", "币种 / Currency",
     ), [
         (
-            row.get("surtax_id") or row.get("rule"),
+            row.get("surtax_id"),
             row["axis"], row["period"], row["assessed"], row["payment_period"], row["paid"], ccy,
         )
         for row in fin["tax_cash"]["derived"]
@@ -2843,8 +2813,7 @@ def export_excel(
 
     - 固定引用给定证据包, 导出时不重新求解(11.2);
     - 标题中英双语(默认简体中文); 内容: 项目版本/计算快照/数据版本/计算配置/
-      算法/结果状态/求解状态/并联评价器结果与自描述评价报告/主要指标表/设备配置/
-      财务摘要/环境摘要/工程摘要/适用范围与限制;
+      算法/结果状态/并联评价器结果与自描述评价报告/设备配置/财务摘要与封存明细;
     - 注明适用单位与数据来源(数据集版本/溯源/许可证)。
     """
     ensure_access(db, user, project_id, "export_excel")
@@ -2952,14 +2921,6 @@ def export_excel(
         )
         overview.append(("评价器执行 / Evaluators", eval_summary or "—"))
     _write_kv(ws, overview, blank_row=False)
-    # 适用范围与限制(固定引用证据包, 不重新求解)
-    applicability = _first_section(evidence_content, "applicability", "scope", "适用")
-    ws.append(())
-    title = WriteOnlyCell(ws, value="适用范围与限制 / Applicability and limitations")
-    title.data_type = "s"
-    title.font = Font(bold=True)
-    ws.append((title,))
-    _write_kv(ws, _section_rows(applicability) or [("适用范围", "—")], blank_row=False)
     ws.append(())
     note = WriteOnlyCell(ws,
         value="本报告固定引用不可变证据包, 导出时不重新求解 / "
@@ -3013,29 +2974,6 @@ def export_excel(
                 ),
             )
 
-    # 主要指标表
-    kpis = _first_section(evidence_content, "kpis", "key_metrics", "metrics")
-    kp_sheet = wb.create_sheet("主要指标")
-    _set_sheet_title(kp_sheet, "主要指标表", "Key Metrics Table")
-    kp_rows = kpis if isinstance(kpis, list) else _section_rows(kpis)
-    if kp_rows:
-        _append_row(kp_sheet, ("指标 / Metric", "值 / Value", "单位 / Unit"))
-        for item in kp_rows:
-            if isinstance(item, dict):
-                _append_row(
-                    kp_sheet,
-                    (
-                        str(item.get("name") or item.get("key") or ""),
-                        item.get("value"),
-                        item.get("unit") or "",
-                    ),
-                )
-            elif isinstance(item, tuple) and len(item) >= 2:
-                _append_row(kp_sheet, (str(item[0]), item[1]))
-    else:
-        kp_sheet.append(())
-        _append_row(kp_sheet, ("无指标数据 / No metric data",))
-
     # 设备配置(来自版本内容模型, 只展示不重算, REQ-RESULT-002)
     dev_sheet = wb.create_sheet("设备配置")
     _set_sheet_title(dev_sheet, "设备配置", "Equipment Configuration")
@@ -3061,51 +2999,28 @@ def export_excel(
         dev_sheet.append(())
         _append_row(dev_sheet, ("无设备配置 / No equipment",))
 
-    # 财务/环境/工程摘要(证据包内容, 固定引用, 不重新求解)
-    for sheet_name, title_zh, title_en, section in (
-        (
-            "财务摘要",
-            "财务摘要",
-            "Financial Summary",
-            _first_section(evidence_content, "financial", "finance", "financial_evaluation"),
-        ),
-        (
-            "环境摘要",
-            "环境摘要",
-            "Environmental Summary",
-            _first_section(evidence_content, "environmental", "environment", "emissions"),
-        ),
-        (
-            "工程摘要",
-            "工程摘要",
-            "Engineering Summary",
-            _first_section(evidence_content, "engineering", "engineering_summary"),
-        ),
-    ):
-        ws_s = wb.create_sheet(sheet_name)
-        _set_sheet_title(ws_s, title_zh, title_en)
-        # 财务摘要表: 封存评价块走专用展平, 其他真实业务摘要(如旧
-        # financial 节)仍走通用节渲染; 非财务表一律通用渲染。
-        if title_zh == "财务摘要" and _is_sealed_evaluation(section):
-            rows = _sealed_evaluation_rows(section)
-        else:
-            rows = _section_rows(section)
+    # 财务摘要(来自封存的 financial_evaluation 证据块, 固定引用, 不重新求解)
+    fin_section = evidence_content.get("financial_evaluation")
+    ws_s = wb.create_sheet("财务摘要")
+    _set_sheet_title(ws_s, "财务摘要", "Financial Summary")
+    if _is_sealed_evaluation(fin_section):
+        rows = _sealed_evaluation_rows(fin_section)
         _write_kv(ws_s, rows if rows else [("无摘要数据 / No summary data", "—")])
-
-        if sheet_name == "财务摘要" and _is_sealed_evaluation(section):
-            construction_sheet = wb.create_sheet("建设决策")
-            _write_sealed_construction_units(construction_sheet, section)
-            demand_sheet = wb.create_sheet("最大容量费账单")
-            _write_sealed_monthly_demand(demand_sheet, section)
-            tiered_sheet = wb.create_sheet("阶梯计价账单")
-            _write_sealed_monthly_tiered_bills(tiered_sheet, section)
-            salvage_sheet = wb.create_sheet("期末残值回收")
-            _write_sealed_salvage_recoveries(salvage_sheet, section)
-            item_sheet = wb.create_sheet("经济明细")
-            _write_sealed_cost_items(item_sheet, section)
-            amount_sheet = wb.create_sheet("命名金额")
-            _write_sealed_amounts(amount_sheet, section)
-            _write_sealed_transactions(wb, section)
+        construction_sheet = wb.create_sheet("建设决策")
+        _write_sealed_construction_units(construction_sheet, fin_section)
+        demand_sheet = wb.create_sheet("最大容量费账单")
+        _write_sealed_monthly_demand(demand_sheet, fin_section)
+        tiered_sheet = wb.create_sheet("阶梯计价账单")
+        _write_sealed_monthly_tiered_bills(tiered_sheet, fin_section)
+        salvage_sheet = wb.create_sheet("期末残值回收")
+        _write_sealed_salvage_recoveries(salvage_sheet, fin_section)
+        item_sheet = wb.create_sheet("经济明细")
+        _write_sealed_cost_items(item_sheet, fin_section)
+        amount_sheet = wb.create_sheet("命名金额")
+        _write_sealed_amounts(amount_sheet, fin_section)
+        _write_sealed_transactions(wb, fin_section)
+    else:
+        _write_kv(ws_s, [("无摘要数据 / No summary data", "—")])
 
     _write_non_financial_evaluator_sheets(wb, evidence_content, lang=lang)
 

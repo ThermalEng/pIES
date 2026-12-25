@@ -345,7 +345,6 @@ class _FakeJobRunnerTransport:
                         "workspace_rel": exec_id,
                         "status": "running",
                         "running": True,
-                        "reused": False,
                         "resources": {},
                         "iterations": {},
                         "output_files": [],
@@ -363,7 +362,6 @@ class _FakeJobRunnerTransport:
                         "container_name": f"pies-stage-{exec_id}",
                         "image": "pies-plugin/test:1.0.0",
                         "workspace_rel": exec_id,
-                        "reused": False,
                         "status": "exited",
                         "running": False,
                         "exit_code": 0,
@@ -1505,7 +1503,7 @@ def test_lifecycle_single_active_overwrite_stale_build_and_retryable_cleanup(
     # 3. Disabling member install blocks cloning the local prototype without affecting global submission
     ecosystem_app.set_member_artifact_enabled_case(db, member, imp2["id"], enabled=False)
     with pytest.raises(ecosystem_domain.EcosystemArtifactNotFoundError):
-        ecosystem_app.get_enabled_device_prototype(db, member.id, artifact_id=imp2["id"])
+        ecosystem_app.get_enabled_device_prototype(db, member.id, prototype_id=imp2["stable_id"])
     assert ecosystem_app.verify_submission_ecosystem_artifacts(
         db,
         user_id=member.id,

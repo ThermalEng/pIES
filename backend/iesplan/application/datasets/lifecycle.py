@@ -9,7 +9,6 @@ import math
 from sqlalchemy.orm import Session
 
 from iesplan import dataset as dataset_domain
-from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.projects import ensure_access
 from iesplan.core.contracts import horizon_point_count
@@ -46,7 +45,7 @@ from iesplan.identity.contracts import UserRecord
 from iesplan.storage import (
     ObjectHandle,
     RefInfo,
-    add_ref,
+    attach,
     get_object,
     object_info,
 )
@@ -88,7 +87,7 @@ def add_object_ref(
 ) -> RefInfo | None:
     """建立对象引用(接受 ObjectHandle 或元数据 dict, 委托门面)。"""
     object_id = obj["id"] if isinstance(obj, dict) else obj.id
-    return add_ref(
+    return attach(
         db, object_id, ref_type, ref_entity_id, ref_entity_type=ref_entity_type, purpose=purpose
     )
 
@@ -96,20 +95,6 @@ def add_object_ref(
 # ---------------------------------------------------------------------------
 # 数据集 / 版本用例
 # ---------------------------------------------------------------------------
-
-
-def default_user(db: Session) -> UserRecord:
-    """返回系统操作者(admin); 不存在则创建(认证接入前的占位实现, 经 identity 域)。"""
-    user = identity_domain.get_user_by_username(db, "admin")
-    if user is None or user.status != "active":
-        user = identity_domain.create_user(
-            db,
-            username="admin",
-            display_name="系统管理员",
-            is_system=True,
-            public_namespace=identity_domain.allocate_public_namespace(db),
-        )
-    return user
 
 
 def _create_dataset(
@@ -131,7 +116,9 @@ def _create_dataset(
     """
     if project_domain.get_project(db, project_id) is None:
         raise NotFoundError(params={"entity_type": "project", "entity_id": project_id})
-    actor_id = user_id if user_id is not None else default_user(db).id
+    if user_id is None:
+        raise ValueError("user_id is required")
+    actor_id = user_id
     try:
         return dataset_domain.create_dataset(
             db,
@@ -259,12 +246,14 @@ def _commit_version(
         obj_data = put_object(db, canonical_csv, DATA_MEDIA_TYPE, source_category=source_category)
     else:
         obj_data = data_object
+    if actor_id is None:
+        raise ValueError("actor_id is required")
     version = dataset_domain.create_version(
         db,
         dataset_id=dataset.id,
         fields=fields,
         units=units,
-        created_by=actor_id if actor_id is not None else default_user(db).id,
+        created_by=actor_id,
         resolution=resolution,
         quality_report=quality_report,
         provenance=provenance,
@@ -684,7 +673,6 @@ __all__ = [
     "add_object_ref",
     "create_dataset",
     "create_dataset_case",
-    "default_user",
     "get_dataset",
     "get_dataset_case",
     "get_dataset_version",

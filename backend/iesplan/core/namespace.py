@@ -27,11 +27,6 @@ _SLUG_PATTERN = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
 SLUG_MAX_LENGTH = 64
 SLUG_MIN_LENGTH = 1
 
-# 完整稳定 ID 模式：user.<namespace>.device.<slug>
-_STABLE_ID_RE = re.compile(
-    rf"^user\.([{_CROCKFORD_ALPHABET}]{{12}})\.device\.([a-z0-9]+([._-][a-z0-9]+)*)$"
-)
-
 
 def is_valid_namespace(value: str) -> bool:
     """是否为合法的 12 位小写 Crockford Base32 命名空间。"""
@@ -55,21 +50,3 @@ def generate_namespace() -> str:
     """使用 CSPRNG 生成 12 位小写 Crockford Base32 标识（60 bit 熵）。"""
     # 每字符 5 bit，12 字符 = 60 bit；用 secrets.choice 保证密码学安全
     return "".join(secrets.choice(_CROCKFORD_ALPHABET) for _ in range(NAMESPACE_LENGTH))
-
-
-def build_stable_id(namespace: str, slug: str) -> str:
-    """组合稳定 ID：user.<namespace>.device.<slug>。"""
-    return f"user.{namespace}.device.{slug}"
-
-
-def parse_stable_id(stable_id: str) -> tuple[str, str] | None:
-    """解析稳定 ID 为 (namespace, slug)，非法返回 None。"""
-    m = _STABLE_ID_RE.fullmatch(stable_id)
-    if not m:
-        return None
-    return m.group(1), m.group(2)
-
-
-def is_valid_stable_id(value: str) -> bool:
-    """是否为合法的 user.<namespace>.device.<slug> 稳定 ID。"""
-    return parse_stable_id(value) is not None

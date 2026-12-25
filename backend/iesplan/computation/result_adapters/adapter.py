@@ -1544,33 +1544,6 @@ def project_engineering_solution(
         raise
 
 
-def restore_from_bundle_dir(
-    bundle_dir: Path,
-    primal_path: Path,
-    receipt: ExecutionReceipt | Mapping[str, Any],
-    *,
-    solution_output_path: Path | None = None,
-    hourly_output_path: Path | None = None,
-    memory_limit_mb: int | None = None,
-    timeout_seconds: float | None = None,
-    stop: StopProbe | None = None,
-) -> RestorationOutcome:
-    """Restore ``ies.engineering-solution@1.0.0`` inside a minimal ``spawn`` child subprocess."""
-    _eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
-    deadline = time.monotonic() + eff_timeout_s
-    return _restore_paths_validated(
-        parameters_path=Path(bundle_dir) / PARAMETERS_PATH,
-        records_path=None,
-        bundle_dir=Path(bundle_dir),
-        primal_path=Path(primal_path),
-        receipt=receipt,
-        solution_output_path=solution_output_path,
-        hourly_output_path=hourly_output_path,
-        deadline=deadline,
-        stop=stop,
-    )
-
-
 class ResultAdapter:
     """Universal 1.2.0 ResultAdapter restoring ``ies.primal-solution@1.0.0`` via spawn subprocess."""
 
@@ -1591,7 +1564,7 @@ class ResultAdapter:
         """Reuse file-backed inputs directly or stream memory inputs, then restore in spawn child."""
         if not isinstance(bundle, SolverBundle):
             raise TypeError(f"bundle 须为 SolverBundle，得到 {type(bundle).__name__}")
-        _eff_mem_mb, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
+        _, eff_timeout_s = _validate_resource_budgets(memory_limit_mb, timeout_seconds)
         deadline = time.monotonic() + eff_timeout_s
         _check_stop_and_deadline(stop, deadline, "启动前")
 
@@ -1668,28 +1641,6 @@ class ResultAdapter:
                 stop=stop,
             )
 
-    def restore(
-        self,
-        bundle: SolverBundle,
-        receipt: ExecutionReceipt | Mapping[str, Any],
-        outputs: Mapping[str, object],
-        *,
-        solution_output_path: Path | None = None,
-        memory_limit_mb: int | None = None,
-        timeout_seconds: float | None = None,
-        stop: StopProbe | None = None,
-    ) -> ComputeResult:
-        """Restore ``ComputeResult`` referencing durable ``ies.engineering-solution@1.0.0``."""
-        return self.restore_with_outcome(
-            bundle,
-            receipt,
-            outputs,
-            solution_output_path=solution_output_path,
-            memory_limit_mb=memory_limit_mb,
-            timeout_seconds=timeout_seconds,
-            stop=stop,
-        ).compute_result
-
 
 __all__ = [
     "DEFAULT_MEMORY_LIMIT_MB",
@@ -1702,5 +1653,4 @@ __all__ = [
     "RestorationOutcome",
     "ResultAdapter",
     "project_engineering_solution",
-    "restore_from_bundle_dir",
 ]

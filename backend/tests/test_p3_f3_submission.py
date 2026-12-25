@@ -96,7 +96,14 @@ def test_submit_freezes_exact_evidence_not_latest_and_load_as_declared(client, d
     pid, tid, user, evidence = _source(client, db)
     source = evidence[0]
     if indexed:
-        result_content.index_evidence_projection(db, source.id)
+        snapshot = (
+            tasks_domain.get_snapshot(db, source.calc_snapshot_id)
+            if source.calc_snapshot_id
+            else None
+        )
+        projected = result_content.read_evidence_projection(db, source)
+        result_content.store_evidence_projection(db, source.id, projected, snapshot)
+        db.commit()
     whole_read = storage_service.read_content
     stream_read = result_content.get_object_content
     fully_read = []

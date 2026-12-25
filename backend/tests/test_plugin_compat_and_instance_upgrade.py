@@ -399,7 +399,6 @@ class _FakeMigrationRunner:
             container_name=f"pies-stage-{exec_id}",
             image="pies-plugin/test:2.0.0",
             workspace_rel=exec_id,
-            reused=False,
             status=status,
             running=running,
             exit_code=exit_code,

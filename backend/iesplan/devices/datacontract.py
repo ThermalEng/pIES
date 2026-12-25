@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -658,37 +657,6 @@ def build_data_quality_report_v2(result: DeviceData2Result) -> dict[str, Any]:
     }
 
 
-def summary_json_v2(result: DeviceData2Result) -> str:
-    return json.dumps(
-        build_data_quality_report_v2(result), ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class PendingDataFile:
-    dataset_id: str
-    source_mode: str
-    resolution: str
-    prepared: bool
-    point_count: int | None
-    row_count: int
-    column_order: tuple[str, ...]
-
-
-def pending_from_result(result: DeviceData2Result) -> PendingDataFile | None:
-    if any(diag.blocking for diag in result.diagnostics):
-        return None
-    return PendingDataFile(
-        dataset_id=result.meta.dataset_id,
-        source_mode=result.meta.source_mode,
-        resolution=result.meta.resolution,
-        prepared=result.meta.prepared,
-        point_count=result.meta.point_count,
-        row_count=len(result.rows),
-        column_order=result.column_order,
-    )
-
-
 __all__ = [
     "SCHEMA_ID",
     "SCHEMA_VERSION",
@@ -696,7 +664,6 @@ __all__ = [
     "DeviceData2Meta",
     "ParsedDataFile2",
     "DeviceData2Result",
-    "PendingDataFile",
     "parse_metadata_v2",
     "serialize_metadata_v2",
     "parse_data_file_v2",
@@ -707,6 +674,4 @@ __all__ = [
     "check_device_data_row_count",
     "canonicalize_device_data_v2",
     "build_data_quality_report_v2",
-    "summary_json_v2",
-    "pending_from_result",
 ]

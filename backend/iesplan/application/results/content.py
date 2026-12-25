@@ -14,10 +14,8 @@ from sqlalchemy.orm import Session
 
 from iesplan import tasks
 from iesplan.core.content import GeneratedContent, json_chunks
-from iesplan.core.errors import NotFoundError
 from iesplan.core.jsonstream import ArrayReader, ObjectFields, project_json, project_value
-from iesplan.results import get_evidence
-from iesplan.storage import add_ref, find_refs_by_owner, get_object, get_object_content, put_content
+from iesplan.storage import attach, find_refs_by_owner, get_object, get_object_content, put_content
 
 
 def evidence_selection(planning_names) -> ObjectFields:
@@ -70,7 +68,7 @@ def store_evidence_projection(db: Session, package_id: int, payload: Mapping, sn
         "application/json",
         source_category="evidence_projection",
     )
-    add_ref(
+    attach(
         db,
         obj.id,
         "evidence_projection",
@@ -79,26 +77,3 @@ def store_evidence_projection(db: Session, package_id: int, payload: Mapping, sn
         purpose="Rebuildable evidence read model",
     )
     return obj.id
-
-
-def index_evidence_projection(db: Session, package_id: int) -> int:
-    """Deployment command for existing evidence; no re-solve or evidence rewrite.
-
-    Repeated invocations reuse the same read index. Only this explicit command
-    commits; normal GET requests remain read-only.
-    """
-    package = get_evidence(db, package_id)
-    if package is None:
-        raise NotFoundError("证据包不存在", params={"evidence_package_id": package_id})
-    refs = find_refs_by_owner(db, "evidence_projection", package.id, "evidence_packages")
-    if refs:
-        return refs[0]["object_id"]
-    try:
-        snapshot = tasks.get_snapshot(db, package.calc_snapshot_id) if package.calc_snapshot_id else None
-        projected = read_evidence_projection(db, package)
-        object_id = store_evidence_projection(db, package.id, projected, snapshot)
-        db.commit()
-        return object_id
-    except Exception:
-        db.rollback()
-        raise

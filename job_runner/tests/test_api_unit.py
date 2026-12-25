@@ -459,7 +459,7 @@ def test_start_stage_requires_limits_enforces_isolation_and_conflict(tmp_path: P
     }
     first = client.post("/v1/stages/start", json=payload)
     assert first.status_code == 200
-    assert first.json()["reused"] is False
+    assert "reused" not in first.json()
 
     assert len(fake_docker.containers.run_calls) == 1
     run_kwargs = fake_docker.containers.run_calls[0]

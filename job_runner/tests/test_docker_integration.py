@@ -267,7 +267,7 @@ def test_real_docker_conflict_stop_and_cleanup(docker_harness) -> None:
     }
     first = client.post("/v1/stages/start", json=start_payload)
     assert first.status_code == 200, first.text
-    assert first.json()["reused"] is False
+    assert "reused" not in first.json()
     cid = first.json()["container_id"]
 
     # Wait briefly until partial.txt is written inside container

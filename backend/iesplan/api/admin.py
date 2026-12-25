@@ -5,19 +5,18 @@
 管理员经维护入口只读诊断与解锁, 不得直接编辑业务(宪法 §16 安全与审计 + domain-model §身份权限审计)。
 
 路由清单:
-- GET  /admin/audit             审计查询(过滤 + 游标分页, domain-model §身份权限审计 + contracts §HTTP语义)
-- GET  /admin/diagnostics       运维诊断视图(任务/队列/存储/保留策略/维护记录)
-- POST /admin/unlock-task       管理员解锁任务(卡死任务回收 → queued)
+- GET  /admin/audit               审计查询(过滤 + 游标分页, domain-model §身份权限审计 + contracts §HTTP语义)
+- GET  /admin/diagnostics         运维诊断视图(任务/队列/存储/保留策略/最近失败任务)
+- GET  /admin/system/update-status 检测预构建镜像最新版本与升级资格
+- POST /admin/system/upgrade      触发应用内一键自动升级
+- GET  /admin/system/upgrade      查询系统自动升级进度与日志
 
-集成说明: /admin/storage 与 /admin/health 由 U11(iesplan.api.objects)统一提供
-(双认证兼容 + 两版视图并集), 本模块不再重复定义, 避免路径遮蔽。
+集成说明: /admin/storage 与 /admin/health 由 U11(iesplan.api.objects)统一提供,
+本模块不再重复定义, 避免路径遮蔽。
 
 全部维护操作写不可变审计(audit_log, actor_type='admin')。
-
-W5-admin 收尾: 本层不再直接导入 ORM 与组织 DB 写, 诊断取数与解锁
-事务(含提交)全部经 application.tasks.maintenance 用例, 审计查询
-经 application.audits 门面。解锁端点一次转交 unlock_task_case 完整
-用例(存在性/状态规则归用例), 本层只留请求 DTO 与错误/响应映射。
+本层只留请求 DTO 与错误/响应映射, 诊断取数经 application.tasks.maintenance,
+审计查询经 application.audits, 升级流程经 application.system。
 """
 
 from __future__ import annotations

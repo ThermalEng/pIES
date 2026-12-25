@@ -15,7 +15,6 @@ from decimal import Decimal, InvalidOperation, localcontext
 from types import MappingProxyType
 from typing import Final
 
-from iesplan.core.diagnostics import Diagnostic, make_diag
 from iesplan.core.econ_units import DAY_POINTS
 from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import normalize_unit
@@ -2252,14 +2251,6 @@ class FinanceProfile:
             default_tax_categories=default_tax_categories,
         )
 
-    @classmethod
-    def validate(cls, mapping: object) -> list[Diagnostic]:
-        try:
-            cls.from_dict(mapping)
-            return []
-        except FinanceTripletError as exc:
-            return [make_diag(FIN_TRIPLET_INVALID, params={"detail": str(exc)})]
-
 
 # ---------------------------------------------------------------------------
 # FinanceOverrides（项目级稀疏覆盖与项目扩展公式）
@@ -2303,7 +2294,6 @@ class FinanceOverrides:
     )
     assets: Mapping[str, Mapping[str, object]] = field(default_factory=lambda: MappingProxyType({}))
     default_tax_categories: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
-    _bound_profile_object: FinanceProfile | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.schema != SCHEMA_OVERRIDES:
@@ -2448,19 +2438,10 @@ class FinanceOverrides:
             cash_movements=sections["cash_movements"],  # type: ignore[arg-type]
             assets=sections["assets"],  # type: ignore[arg-type]
             default_tax_categories=defaults_dict,
-            _bound_profile_object=profile,
         )
         if profile is not None:
             merge_effective(profile, overrides)
         return overrides
-
-    @classmethod
-    def validate(cls, mapping: object, *, profile: FinanceProfile | None = None) -> list[Diagnostic]:
-        try:
-            cls.from_dict(mapping, profile=profile)
-            return []
-        except FinanceTripletError as exc:
-            return [make_diag(FIN_TRIPLET_INVALID, params={"detail": str(exc)})]
 
 
 # ---------------------------------------------------------------------------
@@ -2649,14 +2630,6 @@ class EffectiveFinanceConfig:
             assets=assets,
             default_tax_categories=default_tax_categories,
         )
-
-    @classmethod
-    def validate(cls, mapping: object) -> list[Diagnostic]:
-        try:
-            cls.from_dict(mapping)
-            return []
-        except FinanceTripletError as exc:
-            return [make_diag(FIN_TRIPLET_INVALID, params={"detail": str(exc)})]
 
 
 # ---------------------------------------------------------------------------

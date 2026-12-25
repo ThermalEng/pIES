@@ -69,7 +69,7 @@ from iesplan.devices import (
     check_device_data_row_count,
     parse_data_file_v2,
 )
-from iesplan.storage import add_ref, get_object, put_object
+from iesplan.storage import attach, get_object, put_object
 from iesplan.tasks import TaskStateError
 
 
@@ -809,7 +809,7 @@ def commit_regeneration_batch(
                 row_count=item.row_count,
                 size_bytes=len(item.canonical_csv),
             )
-            add_ref(
+            attach(
                 db,
                 obj.id,
                 "dataset_file",

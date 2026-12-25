@@ -64,11 +64,15 @@ from iesplan.application.projects import (  # noqa: E402
 from iesplan.application.tasks.submissions import _check_tax_capabilities  # noqa: E402
 from iesplan.assembly import validate_project_export  # noqa: E402
 from iesplan.computation import (  # noqa: E402
+    PRIMAL_SOLUTION_OUTPUT_PATH,
+    SOLVER_BUNDLE_MPS_CONTRACT,
     CalculationConfig,
     ExecutionReceipt,
+    SolverBundle,
+    SolverBundleManifest,
     materialize_non_predictive_series,
 )
-from iesplan.computation.result_adapters import restore_from_bundle_dir  # noqa: E402
+from iesplan.computation.result_adapters import ResultAdapter  # noqa: E402
 from iesplan.computation.stage_inputs import build_normalized_stage_input  # noqa: E402
 from iesplan.config import settings  # noqa: E402
 from iesplan.core.contracts import PlanningConfig  # noqa: E402
@@ -2457,10 +2461,39 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
         started_at="2026-01-01T00:00:00Z",
         ended_at="2026-01-01T00:00:01Z",
     )
-    outcome = restore_from_bundle_dir(
-        bundle_dir,
-        solver_out / "primal_solution.json",
+    class _PathContent:
+        def __init__(self, path: Path) -> None:
+            self.path = path
+
+        def iter_chunks(self, chunk_size: int = 1024 * 1024):
+            with self.path.open("rb") as fh:
+                while chunk := fh.read(chunk_size):
+                    yield chunk
+
+    bundle_files = {
+        p.relative_to(bundle_dir).as_posix(): _PathContent(p)
+        for p in sorted(bundle_dir.rglob("*"))
+        if p.is_file() and p.relative_to(bundle_dir).as_posix().startswith("input/")
+    }
+    bundle = SolverBundle(
+        manifest=SolverBundleManifest(
+            bundle={"generator": "ies.generator.highs_milp@1.4.1", "contract": SOLVER_BUNDLE_MPS_CONTRACT},
+            inputs=[{"path": rel, "media_type": "application/octet-stream"} for rel in bundle_files],
+            outputs=[
+                {
+                    "path": PRIMAL_SOLUTION_OUTPUT_PATH,
+                    "media_type": "application/json",
+                    "required": True,
+                }
+            ],
+            extensions={},
+        ),
+        files=bundle_files,
+    )
+    outcome = ResultAdapter().restore_with_outcome(
+        bundle,
         exec_receipt,
+        {PRIMAL_SOLUTION_OUTPUT_PATH: _PathContent(solver_out / "primal_solution.json")},
         solution_output_path=sol_path,
     )
     assert outcome.compute_result.math_status == "solved"

@@ -7,7 +7,7 @@ U07 项目校验流程（旧 ``iesplan.services.validation`` 已删除；计算�
   （校验报告对象存储持久化与读取）。
 
 调用方向：
-- 对象读写经 storage 公开门面（``put_object`` / ``add_ref`` / ``get_object``）；
+- 对象读写经 storage 公开门面（``put_object`` / ``attach`` / ``get_object``）；
 - 项目/草稿读取与内容解析经 project 域公开门面（``require_project`` /
   ``require_current_draft`` / ``parse_content_object``）；
 - 设备契约与拓扑/数值校验经 ``devices`` 公开门面与装配自包含节点对齐。
@@ -65,7 +65,7 @@ from iesplan.devices import (
     document_from_assembly_node,
 )
 from iesplan.project.contracts import ProjectRecord
-from iesplan.storage import add_ref, find_refs_by_owner, get_object, put_object
+from iesplan.storage import attach, find_refs_by_owner, get_object, put_object
 
 # ---------------------------------------------------------------------------
 # 诊断码(本单元新增, 导入时登记; 04 目录未登记, 见 NEW_DIAG_CODES 扩展模式)
@@ -1092,7 +1092,7 @@ def _store_validation_report(db: Session, project_id: int, report: ValidationRep
     obj = put_object(
         db, raw, _REPORT_MEDIA_TYPE, source_category="dataset"
     )
-    add_ref(
+    attach(
         db, obj.id, "report", project_id, ref_entity_type="project", purpose="项目校验报告"
     )
     db.flush()

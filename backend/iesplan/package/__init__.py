@@ -25,7 +25,6 @@ from iesplan.package.transfers import (
     parse_package,
 )
 
-claim_proposal_for_confirm = persistence.claim_proposal_for_confirm
 create_proposal = persistence.create_proposal
 get_proposal = persistence.get_proposal
 list_proposals = persistence.list_proposals
@@ -43,7 +42,6 @@ __all__ = [
     "PackageConflictError",
     "PackageExport",
     "PackageNotFoundError",
-    "claim_proposal_for_confirm",
     "media_file_kind",
     "create_proposal",
     "get_proposal",

@@ -6,7 +6,6 @@
 - to_si / from_si:计算边界唯一换算入口(业务单位 ↔ SI)。
 - normalize_unit / dims_of / unit_meta / assert_same_dims:单位串规范与量纲。
 - parse_quantity(见 core/unitparse.py):非标准单位字符串解析("1000 kW"/"3 元/kWh")。
-- energy_to_joules / power_to_watts / temperature_kelvin:接口→内部基准(薄封装)。
 - format_value:中英展示格式(不用于计算)。
 - 温度:摄氏度是仿射单位(含 273.15 偏置),只允许与温度/温差做加减(04 §8.3 规则 4)。
 - 币种:CNY 为基准,USD 等非固定汇率币种禁止自动折算(01 §9.4,汇率走经济参数)。
@@ -279,21 +278,6 @@ def _lookup(unit: str) -> UnitSpec:
     if uid is None:
         raise UnitError(f"未注册的单位: {unit!r}", params={"unit": unit, "expected": "已注册单位"})
     return UNITS[uid]
-
-
-def energy_to_joules(value: float, unit: str) -> float:
-    """能量换算到内部基准 J(02 §2.2:kWh/MWh/GJ/J)。"""
-    return convert(value, unit, "J")
-
-
-def power_to_watts(value: float, unit: str) -> float:
-    """功率换算到内部基准 W(02 §2.2:kW/MW/W)。"""
-    return convert(value, unit, "W")
-
-
-def temperature_kelvin(value: float, unit: str) -> float:
-    """温度换算到内部基准 K(02 §2.2:°C → K 加 273.15;K 直通)。"""
-    return convert(value, unit, "K")
 
 
 def format_value(value, unit: str, lang: str = "zh") -> str:
