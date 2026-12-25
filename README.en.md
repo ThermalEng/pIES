@@ -177,7 +177,7 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 > [!WARNING]
 > **Under Construction**: The installation method is being switched to **Docker image deployment** with **one-click upgrades** and is currently under construction. The previous installation method is not recommended — please stay tuned.
 
-**Only prerequisite**: **Docker and Docker Compose v2** installed and running locally ([Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/)). By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
+**Ready out of the box**: The one-click installer includes guided **Docker (with Compose v2)** setup—if Docker is not yet installed, confirm the prompt to install it automatically; if it is already running, deployment starts immediately. By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
 
 ### Windows One-Click Install &amp; Upgrade
 
