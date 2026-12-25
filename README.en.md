@@ -21,7 +21,7 @@
     <a href="https://pies.maopao.fun/en/">Website &amp; Docs</a> ·
     <a href="https://demo.pies.maopao.fun/">Live Demo</a> ·
     <a href="https://market.pies.maopao.fun/">Market</a> &nbsp;|&nbsp;
-    <a href="#-video-walkthrough">Video Demo</a> ·
+    <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Video Demo</a> ·
     <a href="#-live-case-study-10-year-campus-optimization">Live Case</a> ·
     <a href="#-install-and-upgrade-windows--linux--macos">Install &amp; Upgrade</a>
   </p>
@@ -35,7 +35,7 @@
 
 ## 💡 Free, Easy to Use, and Flexible
 
-Built for frontline energy, HVAC, electrical, and consulting engineers, pIES brings multi-energy modeling, long-horizon optimization, and lifecycle financial analysis into one browser-based workbench (available for local single-machine use, and recommended as a shared B/S server deployment for teams):
+Built for frontline energy, HVAC, electrical, and consulting engineers, pIES brings multi-energy modeling, long-horizon optimization, and lifecycle financial analysis into one browser-based workbench (supports single-machine local deployment; recommended for team users as a shared B/S server deployment):
 
 - **Free**: Open-source under MPL-2.0 with zero commercial license fees; core models, datasets, and solver runs stay inside your local or self-hosted server containers, with explicit scoped-token boundaries when connecting external AI assistants.
 - **Easy to Use**: Zero-code visual modeling with a built-in industrial solver and full tax-finance engine; connect your AI assistant to clean raw spreadsheets, run multi-scenario studies, and draft reports directly from sealed results.
@@ -67,18 +67,6 @@ Built for frontline energy, HVAC, electrical, and consulting engineers, pIES bri
     </tr>
   </tbody>
 </table>
-
----
-
-## 🎬 Video Walkthrough
-
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc" title="Watch the full pIES video walkthrough on YouTube">
-    <img src="https://img.youtube.com/vi/lQKBL9EkKzc/maxresdefault.jpg" alt="pIES Video Walkthrough (click to watch on YouTube)" width="84%" />
-  </a>
-  <br />
-  <sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">Click to watch the full video walkthrough on YouTube</a></sub>
-</p>
 
 ---
 
@@ -159,7 +147,7 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 - **Customize Every Component**: Without modifying core source code or depending on any private SDK, users can build and share extensions against open file contracts:
   - **Custom Device Models** (`.device.yaml` / `.device.zip`): Define parameters, ports, physical equations, and default CAPEX/O&M;
   - **Custom Regional Finance & Tax Rules** (`FinanceProfile` / `FinanceOverrides`): Adapt VAT, surtaxes, depreciation, and local subsidies for any province or country;
-  - **Custom Data Generators, Evaluators & Solvers** (`.algorithm.zip`): Plug in custom load/weather forecasters, carbon/reliability evaluators, or your preferred optimization solver. In **Calc Config**, engineers can preview declared evaluator indicators before running, apply Copy-on-Pick parameter/factor presets, bind canvas devices/ports and constant or time-series factor columns, and review bilingual evaluation reports in both the UI and Excel exports.
+  - **Custom Data Generators, Evaluators & Solvers** (`.algorithm.zip`): Plug in custom load/weather forecasters, carbon/reliability evaluators, or your preferred optimization solver.
 
 <p align="center">
   <img src="frontend/src/assets/brand/showcase-ecosystem-en.png" alt="Extensions page showing built-in device models and algorithm plugins" width="88%" />
@@ -170,13 +158,6 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 ## ⚡ Install and Upgrade (Windows / Linux / macOS)
 
 **Ready out of the box**: The one-click installer includes guided **Docker (with Compose v2)** setup—if Docker is not yet installed, confirm the prompt to install it automatically; if it is already running, deployment starts immediately. By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
-
-> [!TIP]
-> **Deployment Recommendation: Local Workstation vs. Team Server (Recommended for Teams)**
->
-> pIES runs natively as a **browser-based (B/S) web workbench**:
-> - **Individual Evaluation**: One-command local setup on Windows, macOS, or Linux gets you running in minutes.
-> - **Engineering Teams &amp; Research Groups (Recommended)**: Deploying pIES on a shared Linux server or intranet workstation lets teammates **work directly in their browser with zero local Docker setup**, while dedicated server CPU/RAM keeps long 10–25 year MILP optimization runs stable without laptop sleep or memory interruptions—and simplifies account management, backups, and upgrades. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md) for server production setup.
 
 ### Windows One-Click Install &amp; Upgrade
 

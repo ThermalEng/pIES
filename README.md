@@ -21,7 +21,7 @@
     <a href="https://pies.maopao.fun/zh/">官网与文档</a> ·
     <a href="https://demo.pies.maopao.fun/">在线演示</a> ·
     <a href="https://market.pies.maopao.fun/">社区市场</a> &nbsp;|&nbsp;
-    <a href="#-视频演示">视频演示</a> ·
+    <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">视频演示</a> ·
     <a href="#-实景演示10-年期园区项目全流程实算">效果实拍</a> ·
     <a href="#-安装与升级windows--linux--macos">安装与升级</a>
   </p>
@@ -35,7 +35,7 @@
 
 ## 💡 免费、易用、灵活
 
-pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建模、长周期优化与项目财务测算整合在同一个浏览器工作台中（支持个人单机部署，更推荐团队在自有服务器以 B/S 形式集中部署）：
+pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建模、长周期优化与项目财务测算整合在同一个浏览器工作台中（支持个人单机部署，推荐团队用户在自有服务器以 B/S 形式集中部署）：
 
 - **免费**：基于 MPL-2.0 协议开源免费，无商业授权费用；核心模型、数据与求解留在本地或团队自有服务器容器，接入外部 AI 助理时通过受控权限令牌明确数据边界。
 - **易用**：零代码可视化建模，内置工业级优化求解器与完整财税引擎；直连 AI 助理自动清洗原始数据、跑多方案比选，基于封存结果直出可研与汇报报告。
@@ -67,18 +67,6 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
     </tr>
   </tbody>
 </table>
-
----
-
-## 🎬 视频演示
-
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc" title="点击在 YouTube 观看 pIES 完整视频演示">
-    <img src="https://img.youtube.com/vi/lQKBL9EkKzc/maxresdefault.jpg" alt="pIES 视频演示（点击观看 YouTube 视频）" width="84%" />
-  </a>
-  <br />
-  <sub>▶ <a href="https://www.youtube.com/watch?v=lQKBL9EkKzc">点击封面在 YouTube 观看完整视频演示</a></sub>
-</p>
 
 ---
 
@@ -159,7 +147,7 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 - **全环节自由自定义**：无需改动主程序源码，也不依赖任何私有 SDK，使用者可以按公开契约自由扩展并分享：
   - **自定义设备模型**（`.device.yaml` / `.device.zip`）：声明物理参数、端口、数学方程与默认造价运维；
   - **自定义地区财会与税制数据**（`FinanceProfile` / `FinanceOverrides`）：适配不同省市、园区或海外地区的税率、折旧与补贴规则；
-  - **自定义数据序列生成器、评价器与求解器**（`.algorithm.zip`）：接入自有负荷/气象预测模型、碳排/可靠性评价器，乃至替换为商业或自研优化求解器。在「计算配置」支持选中前预览评价器声明输出指标、一键应用 Copy-on-Pick 参数与参考因子预设、下拉绑定画布设备/端口及常数或动态分时数据集列，并在结果页自动渲染中英文双语评价报告与同源 Excel 工作表。
+  - **自定义数据序列生成器、评价器与求解器**（`.algorithm.zip`）：接入自有负荷/气象预测模型、碳排/可靠性评价器，乃至替换为商业或自研优化求解器。
 
 <p align="center">
   <img src="frontend/src/assets/brand/showcase-ecosystem.png" alt="扩展中心：内置设备模型与算法插件一览" width="88%" />
@@ -170,13 +158,6 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 ## ⚡ 安装与升级（Windows / Linux / macOS）
 
 **开箱即用**：一键安装脚本已内置 **Docker（自带 Compose v2）** 安装引导——若本机尚未安装，运行脚本后按提示确认即可自动安装；已装好环境则直接开始部署。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
-
-> [!TIP]
-> **部署方式建议：个人单机 vs. 团队服务器（B/S 推荐）**
->
-> pIES 原生采用 **B/S（浏览器/服务器）架构**：
-> - **个人体验与单机测算**：可在 Windows / macOS / Linux 个人电脑一键启动，几分钟内快速试用。
-> - **项目团队、设计院与科研课题组（推荐）**：更建议在自有 Linux 服务器或内网工作站上集中部署，成员无需在各自电脑安装 Docker，**打开浏览器即可直接访问**；同时服务器算力更充裕，可避免 10–25 年长周期优化因个人电脑休眠、合盖或内存不足而中断，**计算更稳定、账号与数据备份维护也更省心**。服务器上线配置与安全基线详见[部署与运行指南](manual/developer-guide/zh-CN/deployment.md)。
 
 ### Windows 一键安装与升级
 
