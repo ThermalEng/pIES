@@ -48,7 +48,14 @@ test('planning editor: new revision, readback, last-write-wins', async ({ browse
   await page.locator('input[id^="planning-var-lower-"]').fill('50')
   await page.locator('input[id^="planning-var-upper-"]').fill('1000')
   await expect(page.locator('select[id^="planning-var-param-"] option:checked')).toContainText('kW')
+  await expect(page.getByLabel(/选择高级自定义约束作用域|Advanced constraint scope/)).toHaveCount(0)
   await page.getByRole('button', { name: /添加高级自定义约束|Add Custom Constraint/ }).click()
+  await expect(page.getByLabel(/选择高级自定义约束作用域|Advanced constraint scope/)).toBeVisible()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByLabel(/选择高级自定义约束作用域|Advanced constraint scope/)).toHaveCount(0)
+  await page.getByRole('button', { name: /添加高级自定义约束|Add Custom Constraint/ }).click()
+  await page.getByLabel(/选择高级自定义约束作用域|Advanced constraint scope/).selectOption('custom_scalar')
+  await expect(page.getByLabel(/选择高级自定义约束作用域|Advanced constraint scope/)).toHaveCount(0)
   await page.locator('textarea[id^="planning-con-expression-"]').fill('1 <= 2')
   // Hold the real PUT at the browser transport boundary. No response mocking:
   // edits (including adding/removing rows) must be blocked until it completes.
@@ -182,8 +189,8 @@ test('逐时刻插入器只提供合法作用域，端口别名避开已存在�
   const editor = page.locator('#planning-yaml')
   await editor.fill((await editor.inputValue()).replace('hp_cap:', 'p1:'))
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
-  await page.getByLabel('选择高级自定义约束作用域').selectOption('custom_step')
   await page.getByRole('button', { name: /添加高级自定义约束/ }).click()
+  await page.getByLabel('选择高级自定义约束作用域').selectOption('custom_step')
   const categories = page.getByLabel('变量类别').getByRole('option')
   await expect(categories).toHaveText(['端口实时流量 [t]', '待优化装机规模', '步长时间 (step_duration)'])
   const expr = page.locator('textarea[id^="planning-con-expression-"]')
@@ -227,9 +234,15 @@ test('预设目标与常用约束保存实际设备分量，装机配比补齐�
     if (parameter === 'rated_power_kw') await expect(params.locator('option[value="capacity_kwh"]')).toHaveCount(0)
     await params.selectOption(parameter)
   }
+  await expect(page.getByLabel('选择常用工程约束类型')).toHaveCount(0)
+  await page.getByRole('button', { name: /添加常用工程约束/ }).click()
+  await expect(page.getByLabel('选择常用工程约束类型')).toBeVisible()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByLabel('选择常用工程约束类型')).toHaveCount(0)
   const add = async (kind: string) => {
-    await page.getByLabel('选择常用工程约束类型').selectOption(kind)
     await page.getByRole('button', { name: /添加常用工程约束/ }).click()
+    await page.getByLabel('选择常用工程约束类型').selectOption(kind)
+    await expect(page.getByLabel('选择常用工程约束类型')).toHaveCount(0)
   }
   await add('capex_limit')
   await page.getByLabel('上限金额').fill('1200000')
@@ -327,10 +340,10 @@ for (const scenario of ['改选为不兼容量纲', '系数为零'] as const) {
     await page.getByRole('button', { name: /添加规划变量/ }).click()
     await page.locator('select[id^="planning-var-device-"]').last().selectOption('grid1')
     await page.getByLabel('待优化规模参数').last().selectOption('max_import_power_kw')
+    await page.getByRole('button', { name: /添加常用工程约束/ }).click()
     await page.getByLabel('选择常用工程约束类型').selectOption('scale_ratio')
     const a = page.getByLabel('规模 A')
     const b = page.getByLabel('规模 B')
-    await page.getByRole('button', { name: /添加常用工程约束/ }).click()
     await a.selectOption('hp_cap')
     await b.selectOption('var_1')
     if (scenario === '改选为不兼容量纲') {

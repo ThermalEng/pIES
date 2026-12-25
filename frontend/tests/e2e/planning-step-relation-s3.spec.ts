@@ -145,6 +145,7 @@ constraints:
   await page.locator('#planning-yaml').fill(singleConstraint)
   await page.getByRole('button', { name: /表单编辑|Form editor/ }).click()
   await page.getByRole('button', { name: /添加高级自定义约束|Add Custom Constraint/ }).click()
+  await page.getByLabel(/选择高级自定义约束作用域|Advanced constraint scope/).selectOption('custom_scalar')
   await page.getByRole('button', { name: /完整 YAML 文档|Full YAML document/ }).click()
   const withConstraint = await page.locator('#planning-yaml').inputValue()
   expect(withConstraint).toContain('interface: heat_out')
