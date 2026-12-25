@@ -12,7 +12,9 @@ RUN if [ -n "$NPM_REGISTRY" ]; then \
       if [ -f package-lock.json ]; then \
         sed -i "s|https://registry.npmjs.org|${NPM_REGISTRY_TRIMMED}|g" package-lock.json; \
       fi; \
-    fi && npm install
+    fi \
+    && if [ "$(uname -m)" != "x86_64" ]; then rm -f package-lock.json; fi \
+    && npm install
 COPY frontend/ ./
 # contracts/diagnostics/ 在仓库根(构建上下文), 前端 i18n 与 MCP 共用单源诊断文案目录(1.11.0-S2)
 COPY contracts/diagnostics/ /contracts/diagnostics/
