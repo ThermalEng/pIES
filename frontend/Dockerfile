@@ -33,7 +33,7 @@ COPY LICENSE NOTICE TRADEMARKS.md /usr/share/licenses/pies/
 COPY LICENSE NOTICE TRADEMARKS.md /usr/share/nginx/html/legal/
 COPY --from=build /app/dist /usr/share/nginx/html
 
-ARG PIES_VERSION="2.0.0"
+ARG PIES_VERSION="2.1.0"
 ARG PIES_BUILD_CREATED=""
 
 LABEL org.opencontainers.image.title="pIES Web Frontend" \

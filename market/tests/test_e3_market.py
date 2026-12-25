@@ -506,7 +506,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
     assert len(idx1["artifacts"]) == 30
-    assert CURRENT_PIES_VERSION == "2.0.0"
+    assert CURRENT_PIES_VERSION == "2.1.0"
 
     expected_official_ids = {
         "ies.device.solar_pv_sample",

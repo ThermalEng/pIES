@@ -42,7 +42,7 @@ from iesplan.migrations import (
     run_migrations,
 )
 from iesplan.migrations.__main__ import main as migrations_cli_main
-from iesplan.migrations.releases import next_release
+from iesplan.migrations.releases import next_release, v2_1_0
 from iesplan.project.persistence import Draft, Project, ProjectVersion
 from iesplan.storage import attach, get_object, put_object
 from iesplan.storage import service as storage_service
@@ -363,7 +363,7 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
         pre = precheck_migrations(v200_eng)
         assert pre["ok"] is True
         assert pre["min_upgrade_from"] == MIN_UPGRADE_FROM
-        assert pre["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+        assert pre["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
         assert len(pre["notices"]) == 2
         assert any("port 'import'" in msg and "monthly_daily" in msg for msg in pre["notices"])
         assert any("port 'export'" in msg and "monthly_daily" in msg for msg in pre["notices"])
@@ -413,7 +413,7 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
         # 2. Apply release-segment migrations
         report = run_migrations(v200_eng)
         assert report.fresh_stamped is False
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 5
         assert len(report.notices) == 2
 
@@ -539,9 +539,12 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
         assert second.notices == ()
         assert apply_migrations(v200_eng) == []
 
-        # Replaying the actual rolling steps is also a no-op, including timestamps
-        # and storage references; version skipping alone cannot prove idempotency.
+        # Replaying the frozen v2.1.0 segment directly is also a no-op, including
+        # timestamps and storage references; version skipping alone cannot prove idempotency.
         after_upgrade = _database_rows()
+        with v200_eng.begin() as conn:
+            assert v2_1_0.precheck_v2_1_0(conn) == []
+            assert v2_1_0.upgrade_v2_1_0(conn) == (0, [])
         replay = run_migrations(v200_eng, reapply_next=True)
         assert replay.applied_versions == ()
         assert replay.changed_count == 0
@@ -822,7 +825,7 @@ def test_guards_pre200_future_and_inflight_tasks(pg_engine, status_val: str) -> 
                 text("UPDATE tasks SET status = 'completed', business_outcome = 'normal_completion'")
             )
         assert precheck_migrations(eng)["ok"] is True
-        assert run_migrations(eng).applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert run_migrations(eng).applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
 
 
 def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -830,15 +833,16 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
     assert migrations_cli_main(["--print-min-upgrade-from"]) == 0
     assert capsys.readouterr().out.strip() == MIN_UPGRADE_FROM
 
-    # Non-empty STEPS fails release readiness check
-    assert migrations_cli_main(["--verify-release-ready"]) == 1
-    assert "next_release.py" in capsys.readouterr().err
+    # Empty STEPS (frozen release state) passes release readiness check
+    assert next_release.STEPS == ()
+    assert migrations_cli_main(["--verify-release-ready"]) == 0
+    assert capsys.readouterr().out.strip().startswith("OK:")
 
-    # Empty STEPS passes release readiness check
+    # Non-empty STEPS fails release readiness check
     with monkeypatch.context() as mp:
-        mp.setattr(next_release, "STEPS", ())
-        assert migrations_cli_main(["--verify-release-ready"]) == 0
-        assert capsys.readouterr().out.strip().startswith("OK:")
+        mp.setattr(next_release, "STEPS", (v2_1_0.STEPS[0],))
+        assert migrations_cli_main(["--verify-release-ready"]) == 1
+        assert "next_release.py" in capsys.readouterr().err
 
     pg_url = pg_engine.url.render_as_string(hide_password=False)
     with _isolated_pg_schema(pg_url) as (cli_eng, _schema):
@@ -847,7 +851,7 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
         assert migrations_cli_main(["--status"]) == 0
         status_doc = json.loads(capsys.readouterr().out)
         assert status_doc["applied_count"] == 0
-        assert status_doc["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+        assert status_doc["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
 
         assert migrations_cli_main(["--precheck"]) == 0
         pre_doc = json.loads(capsys.readouterr().out)
@@ -855,11 +859,11 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
 
         assert migrations_cli_main(["--apply"]) == 0
         apply_doc = json.loads(capsys.readouterr().out)
-        assert apply_doc["applied_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+        assert apply_doc["applied_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
 
         assert migrations_cli_main(["--precheck", "--reapply-next"]) == 0
         replay_pre = json.loads(capsys.readouterr().out)
-        assert replay_pre["pending_versions"] == [PENDING_RELEASE_VERSION]
+        assert replay_pre["pending_versions"] == []
         assert migrations_cli_main(["--apply", "--reapply-next"]) == 0
         assert json.loads(capsys.readouterr().out)["changed_count"] == 0
         assert migrations_cli_main([]) == 0
@@ -919,21 +923,21 @@ def test_v200_all_nine_real_schema_migrations_precheck_and_upgrade_pg(
         with v200_eng.connect() as conn:
             status = migration_status(conn)
             assert status["unknown_versions"] == []
-            assert status["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+            assert status["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
 
         pre = precheck_migrations(v200_eng)
         assert pre["ok"] is True
-        assert pre["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+        assert pre["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
 
         monkeypatch.setattr(db_mod, "engine", v200_eng)
         assert migrations_cli_main(["--precheck"]) == 0
         cli_pre = json.loads(capsys.readouterr().out)
         assert cli_pre["ok"] is True
-        assert cli_pre["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+        assert cli_pre["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
 
         report = run_migrations(v200_eng)
         assert report.fresh_stamped is False
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
 
         # Normal re-run and explicit rolling reapply are both clean no-ops.
         second = run_migrations(v200_eng)
@@ -1082,7 +1086,7 @@ def test_drop_legacy_db_columns_and_enum_idempotent_sqlite() -> None:
             text("CREATE TABLE admin_maintenance_actions (id INTEGER PRIMARY KEY, action_type TEXT)")
         )
 
-        changed1, notices1 = next_release._upgrade_drop_legacy_db_columns_and_enum(conn)
+        changed1, notices1 = v2_1_0._upgrade_drop_legacy_db_columns_and_enum(conn)
         assert changed1 > 0
         assert any("status='published'" in n for n in notices1)
 
@@ -1102,7 +1106,7 @@ def test_drop_legacy_db_columns_and_enum_idempotent_sqlite() -> None:
             assert "receipt_object_id" not in {c["name"] for c in insp.get_columns(tbl)}
 
         # Re-running must be a pure no-op (idempotent).
-        changed2, notices2 = next_release._upgrade_drop_legacy_db_columns_and_enum(conn)
+        changed2, notices2 = v2_1_0._upgrade_drop_legacy_db_columns_and_enum(conn)
         assert changed2 == 0
         assert notices2 == []
 
@@ -1496,7 +1500,7 @@ def test_pg_next_release_strip_legacy_draft_keys_and_backfill_finance_profile(
 
         # 2. Apply migrations on real PostgreSQL (exercises CAST(:content AS jsonb))
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 5
 
         with Session(eng) as db:
@@ -1866,7 +1870,7 @@ def test_adr0024_deprecated_metadata_and_constraint_migrations_on_pg(pg_engine) 
 
         # 2. Apply migrations on real PG (JSONB writes + append-only planning_configs insert)
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 3
 
         with Session(eng) as db:
@@ -2226,7 +2230,7 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
         # 2. Apply migration: unify_price_series handles unmatched pricing.ref first, then
         #    retire_data_repeat_drafts upgrades manual data_repeat -> v2 data_raw & unbinds missing pv_1
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 2
         assert any("pv_1" in n and "retired data_repeat unbound" in n for n in report.notices)
         assert any(
@@ -2704,7 +2708,7 @@ def test_unify_price_series_to_device_data_migration_pg16(
 
         # 2. Apply migration
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 5
 
         with Session(eng) as db:
@@ -3117,7 +3121,7 @@ def test_migrate_device_prototypes_b9_pg(
 
         # 2. Run migration
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 1
         assert any("acme.device.legacy_b9_grid" in n for n in report.notices)
 
@@ -3250,7 +3254,7 @@ def test_migrate_device_prototypes_b9_unattributable_economics_pg(
         db.commit()
 
     with pg_engine.begin() as conn:
-        changed, notices = next_release._upgrade_migrate_device_prototypes_b9(conn)
+        changed, notices = v2_1_0._upgrade_migrate_device_prototypes_b9(conn)
     assert changed == 1
     assert any("dropped unattributable legacy economics" in notice for notice in notices)
     assert any("please re-enter regional_economics manually" in notice for notice in notices)
@@ -3274,7 +3278,7 @@ def test_migrate_device_prototypes_b9_unattributable_economics_pg(
         # The prior document remains available for an operator to recover its original data.
         assert json.loads(get_object(db, old_oid)) == legacy_doc
     with pg_engine.begin() as conn:
-        assert next_release._upgrade_migrate_device_prototypes_b9(conn) == (0, [])
+        assert v2_1_0._upgrade_migrate_device_prototypes_b9(conn) == (0, [])
 
 
 @pytest.mark.parametrize("customized_first", [False, True], ids=["builtin-first", "customized-first"])
@@ -3578,7 +3582,7 @@ def test_consolidate_template_finance_profiles_pg(
 
         # 2. Apply migration
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 5
 
         with Session(eng) as db:
@@ -4136,7 +4140,7 @@ def test_retire_data_repeat_auto_naive_generator_dedup_staleness_and_transfer_pg
 
         # 2. Run migrations
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
         assert report.changed_count >= 5
 
         with Session(eng) as db:

@@ -477,7 +477,7 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
 
 def test_release_versions_match_installed_backend() -> None:
     root = _repo_root()
-    assert iesplan.__version__ == version("iesplan") == "2.0.0"
+    assert iesplan.__version__ == version("iesplan") == "2.1.0"
     for package in ("backend", "job_runner", "market_gateway", "market"):
         metadata = tomllib.loads((root / package / "pyproject.toml").read_text(encoding="utf-8"))
         assert metadata["project"]["version"] == iesplan.__version__, package

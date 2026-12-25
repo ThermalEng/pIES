@@ -302,7 +302,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(initResp.status()).toBe(200)
       const initJson = await initResp.json()
       expect(initJson.result.serverInfo.name).toBe('pIES')
-      expect(initJson.result.serverInfo.version).toBe('2.0.0')
+      expect(initJson.result.serverInfo.version).toBe('2.1.0')
 
       const notifResp = await mcpRpc(
         request,
