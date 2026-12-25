@@ -430,8 +430,12 @@
   background: var(--ies-color-text-muted);
 }
 
-.mp-handle:hover {
-  transform: scale(1.35);
+.mp-handle.react-flow__handle-left:hover {
+  transform: translate(-50%, -50%) scale(1.35);
+}
+
+.mp-handle.react-flow__handle-right:hover {
+  transform: translate(50%, -50%) scale(1.35);
 }
 
 /* 连接线交互强调：选中设备卡片或连线时，相连连线加粗 + 载能柔光 + 方向流动脉冲，无关连线柔和淡化 */
