@@ -2089,14 +2089,11 @@ class _ProjectBuilder:
             )
             return dependencies, dependencies
         if kind == "device_cost":
-            target = getattr(reference, "target", None)
-            if isinstance(target, str) and "." in target:
+            target = str(reference.target)
+            if "." in target:
                 comp, item_id = target.split(".", 1)
-            elif isinstance(target, str) and target:
-                comp, item_id = target, None
             else:
-                comp = getattr(reference, "component", None)
-                item_id = getattr(reference, "item_id", None)
+                comp, item_id = target, None
             if comp == "construction":
                 candidates = {
                     op.identity for op in self.inventory.operations
@@ -2285,14 +2282,11 @@ class _ProjectBuilder:
             basis = reference.basis
             if kind == "device_cost":
                 inst = reference.instance
-                target = getattr(reference, "target", None)
-                if isinstance(target, str) and "." in target:
+                target = str(reference.target)
+                if "." in target:
                     comp, item_id = target.split(".", 1)
-                elif isinstance(target, str) and target:
-                    comp, item_id = target, None
                 else:
-                    comp = getattr(reference, "component", None)
-                    item_id = getattr(reference, "item_id", None)
+                    comp, item_id = target, None
                 if comp == "construction":
                     for (c_inst, c_item), vals in self._construction_item_affines.items():
                         if c_inst == inst and (item_id is None or c_item == item_id):

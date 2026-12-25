@@ -388,7 +388,7 @@ def _inputs(
         )
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
+        generator="ies.generator.highs_milp@1.4.1",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -709,7 +709,7 @@ def _island_inputs():
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
+        generator="ies.generator.highs_milp@1.4.1",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -821,7 +821,7 @@ def _gen_inputs():
     result = materialize_non_predictive_series(artifact, {}, operation_years=1)
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
+        generator="ies.generator.highs_milp@1.4.1",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -992,7 +992,7 @@ def test_empty_series_builds_full_two_year_horizon_from_evaluation() -> None:
     assert {s.point_count for s in materialized.series} == {17520}
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
+        generator="ies.generator.highs_milp@1.4.1",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
@@ -1076,7 +1076,7 @@ def _pv_25c_inputs():
     )
     config = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.0",
+        generator="ies.generator.highs_milp@1.4.1",
         solver="ies.solver.highs@1.16.1",
         precision="medium",
         time_limit_seconds=600,
