@@ -54,6 +54,14 @@ class UpgradeDrainError(MigrationGuardError):
         )
 
 
+class PackageMigrationError(MigrationGuardError):
+    """离线项目包导出版本超出当前支持的向前迁移范围（低于基线、高于当前或版本非法）。"""
+
+    def __init__(self, message: str, *, exporter_version: str | None = None) -> None:
+        self.exporter_version = exporter_version
+        super().__init__(message)
+
+
 def list_inflight_tasks(conn: Connection) -> list[dict[str, Any]]:
     """查询全部未终结任务（queued / running / cancelling）。"""
     if not sa_inspect(conn).has_table("tasks"):
@@ -78,6 +86,7 @@ __all__ = [
     "FutureMigrationError",
     "MigrationGuardError",
     "NON_TERMINAL_TASK_STATUSES",
+    "PackageMigrationError",
     "UnsupportedUpgradePathError",
     "UpgradeDrainError",
     "assert_no_inflight_tasks",

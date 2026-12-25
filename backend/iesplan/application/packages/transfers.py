@@ -6,6 +6,7 @@ package 域仅保留包格式解析纯函数、下载授权签名、常量与行
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import re
@@ -91,6 +92,13 @@ from iesplan.finance import (
     merge_effective,
 )
 from iesplan.identity.contracts import UserRecord
+from iesplan.migrations import (
+    PENDING_RELEASE_VERSION,
+    PackageMigrationError,
+    has_unreleased_migrations,
+    plan_package_import_migrations,
+    run_package_import_migrations,
+)
 from iesplan.package import (
     PACKAGE_FORMAT_VERSION,
     PACKAGE_MEDIA_TYPE,
@@ -662,6 +670,11 @@ def _build_package_zip(
             "generated_at": datetime.now(UTC).isoformat(),
             "exporter": "pies",
             "exporter_version": __version__,
+            **(
+                {"exporter_migration_head": PENDING_RELEASE_VERSION}
+                if has_unreleased_migrations()
+                else {}
+            ),
             "project": {k: v for k, v in project_meta.items() if k != "id"},
             "files": files_meta,
             "objects": objects_manifest,
@@ -744,7 +757,12 @@ def _unique_project_name(db: Session, base: str) -> str:
 # 不得下沉 package 域(域源码纯度门禁); 本函数行为与原 package 域实现一致。
 
 
-def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
+def parse_config_files(
+    entries: dict[str, bytes],
+    manifest: dict,
+    *,
+    allow_legacy_migration: bool = False,
+) -> dict:
     """解析包内财务、规划和可选计算配置，严格校验公开契约。
 
     返回 {"profile": FinanceProfile, "overrides": FinanceOverrides,
@@ -791,7 +809,13 @@ def parse_config_files(entries: dict[str, bytes], manifest: dict) -> dict:
         raise ImportValidationError(reasons)
 
     group = _parse_triplet_group(
-        entries, profile_path, overrides_path, effective_path, planning_path, label="包内",
+        entries,
+        profile_path,
+        overrides_path,
+        effective_path,
+        planning_path,
+        label="包内",
+        allow_legacy_migration=allow_legacy_migration,
     )
     if "calculation_config" in configs_meta:
         path = configs_meta["calculation_config"]
@@ -819,6 +843,7 @@ def _parse_triplet_group(
     planning_path: str | None,
     *,
     label: str,
+    allow_legacy_migration: bool = False,
 ) -> dict:
     """解析一组财务三件套/规划配置(同一正式解析器, 当前组与历史组共用)。
 
@@ -860,12 +885,16 @@ def _parse_triplet_group(
             reasons.append(f"{label} EffectiveFinanceConfig 非法: {exc}")
 
     planning: PlanningConfig | None = None
+    planning_deferred = False
     if planning_path is not None:
         planning_doc = _load_yaml("planning_config", planning_path)
         try:
             planning = PlanningConfig.from_dict(planning_doc)
         except PlanningConfigError as exc:
-            reasons.append(f"{label}规划配置非法: {exc}")
+            if not allow_legacy_migration:
+                reasons.append(f"{label}规划配置非法: {exc}")
+            else:
+                planning_deferred = True
         else:
             for d in validate_planning_domain(planning):
                 reasons.append(f"{label}规划配置领域校验失败: {d.params.get('detail') or d.code}")
@@ -889,6 +918,8 @@ def _parse_triplet_group(
         result["effective"] = effective
     if planning is not None:
         result["planning"] = planning
+    if planning_deferred:
+        result["planning_deferred"] = True
     return result
 
 
@@ -1092,6 +1123,51 @@ def _check_package_step_relations(
         ])
 
 
+def _legacy_pricing_refs(content: Mapping[str, Any]) -> list[str]:
+    """提取旧版草稿/版本中 energy_tariffs.*.pricing.ref（供旧包导入提案核对引用闭包）。"""
+    refs: list[str] = []
+    model = content.get("model")
+    if not isinstance(model, Mapping):
+        return refs
+    for dev in model.get("devices") or ():
+        if not isinstance(dev, Mapping):
+            continue
+        econ = dev.get("economics")
+        tariffs = econ.get("energy_tariffs") if isinstance(econ, Mapping) else None
+        if not isinstance(tariffs, Mapping):
+            continue
+        for tariff in tariffs.values():
+            if not isinstance(tariff, Mapping):
+                continue
+            pricing = tariff.get("pricing")
+            if isinstance(pricing, Mapping) and pricing.get("kind") == "time_series":
+                ref_val = pricing.get("ref")
+                if isinstance(ref_val, str) and ref_val:
+                    refs.append(ref_val)
+    return refs
+
+
+def _is_backfill_compatible_profile(old_doc: dict[str, Any], existing_doc: dict[str, Any]) -> bool:
+    """判断既有已迁移 Profile 是否仅在可回填字段（usage / default_tax_categories）上扩展了旧包 Profile。"""
+    normalized = copy.deepcopy(existing_doc)
+    if "default_tax_categories" not in old_doc:
+        normalized.pop("default_tax_categories", None)
+    old_cats = old_doc.get("tax_categories")
+    norm_cats = normalized.get("tax_categories")
+    if isinstance(old_cats, dict) and isinstance(norm_cats, dict):
+        for cid, entry in norm_cats.items():
+            old_entry = old_cats.get(cid)
+            if (
+                isinstance(entry, dict)
+                and isinstance(old_entry, dict)
+                and entry.get("kind") == "operating"
+                and entry.get("usage") == "general"
+                and "usage" not in old_entry
+            ):
+                entry.pop("usage", None)
+    return normalized == old_doc
+
+
 def _check_version_dependencies(
     entries: dict[str, bytes],
     manifest: dict,
@@ -1100,6 +1176,7 @@ def _check_version_dependencies(
     calculation_config: Mapping[str, Any] | None = None,
     *,
     project_currency: str | None = None,
+    allow_legacy_migration: bool = False,
 ) -> None:
     """2.0 历史依赖关系边界校验(上传入口一次校验, 任一失败 → 拒绝整个导入)。
 
@@ -1165,6 +1242,7 @@ def _check_version_dependencies(
             entry.get("effective_finance") if eff else None,
             entry.get("planning_config") if plan else None,
             label=label,
+            allow_legacy_migration=allow_legacy_migration,
         )
         if eff:
             for need in ("profile", "overrides", "effective"):
@@ -1185,15 +1263,17 @@ def _check_version_dependencies(
                         f"与项目结算币种 ({project_currency}) 不一致"
                     ]
                 )
-        if plan and "planning" not in group:
+        if plan and "planning" not in group and not allow_legacy_migration:
             raise ImportValidationError([f"版本 {key} 的规划依赖文件缺失"])
-        _check_package_step_relations(
-            group.get("planning"), content, label=f"版本 {key}",
-        )
+        if group.get("planning") is not None:
+            _check_package_step_relations(
+                group.get("planning"), content, label=f"版本 {key}",
+            )
     carried_dataset_version_ids: set[int] = set()
     carried_metas_by_vid: dict[int, dict[str, Any]] = {}
     carried_vids_by_ds: dict[int, list[tuple[int, int]]] = {}
     recipes_by_ds: dict[int, dict[str, Any]] = {}
+    price_oid_to_vid: dict[str, int] = {}
 
     for meta_path in files_meta.get("datasets") or []:
         if meta_path not in entries:
@@ -1265,6 +1345,11 @@ def _check_version_dependencies(
         if has_data_file:
             carried_dataset_version_ids.add(vid)
             carried_metas_by_vid[vid] = meta
+            if allow_legacy_migration:
+                qr = ver_meta.get("quality_report")
+                price_oid = qr.get("price_object_id") if isinstance(qr, dict) else None
+                if isinstance(price_oid, str) and price_oid:
+                    price_oid_to_vid[price_oid] = vid
             if isinstance(ds_id_raw, int) and not isinstance(ds_id_raw, bool):
                 ver_no = int(ver_meta.get("version_no") or 0)
                 carried_vids_by_ds.setdefault(ds_id_raw, []).append((ver_no, vid))
@@ -1312,6 +1397,18 @@ def _check_version_dependencies(
                 ]
             )
         reachable_vids.update(direct_vids)
+        if allow_legacy_migration:
+            direct_oids = _legacy_pricing_refs(content)
+            missing_oids = [oid for oid in direct_oids if oid not in price_oid_to_vid]
+            if missing_oids:
+                raise ImportValidationError(
+                    [
+                        f"{label}引用的旧版价格序列对象在项目包中缺失对应数据集文件: "
+                        f"{', '.join(missing_oids)}"
+                    ]
+                )
+            for oid in direct_oids:
+                reachable_vids.add(price_oid_to_vid[oid])
 
     for ev_path in files_meta.get("evidence") or []:
         if ev_path not in entries:
@@ -1442,6 +1539,15 @@ def import_proposal(
     - 确认导入见 confirm_import(确认时才创建新项目身份, 导入者成为所有者)。
     """
     manifest, entries = _parse_package(file_bytes)
+    try:
+        pending_migration_segments = plan_package_import_migrations(
+            manifest.get("exporter_version"),
+            current_version=__version__,
+            exporter_migration_head=manifest.get("exporter_migration_head"),
+        )
+    except PackageMigrationError as exc:
+        raise ImportValidationError([str(exc)]) from exc
+    allow_legacy_migration = bool(pending_migration_segments)
     # 拟创建项目快照: 只做命名/币种/基线的输入校验与快照记录, 不创建
     # 普通项目(确认时才创建新项目身份, 导入者成为所有者, 原授权不迁移)。
     project_meta = manifest.get("project") or {}
@@ -1461,7 +1567,9 @@ def import_proposal(
         raise ImportValidationError([f"包内项目计算基线非法: {exc}"]) from exc
     content_docs = _package_content_docs(entries, manifest)
     _check_content_structures(content_docs)
-    package_configs = parse_config_files(entries, manifest)
+    package_configs = parse_config_files(
+        entries, manifest, allow_legacy_migration=allow_legacy_migration
+    )
     if "profile" in package_configs and package_configs["profile"].currency != currency:
         raise ImportValidationError(
             [
@@ -1481,6 +1589,7 @@ def import_proposal(
         content_docs,
         calculation_config=calc_dict,
         project_currency=currency,
+        allow_legacy_migration=allow_legacy_migration,
     )
     if "planning" in package_configs:
         _check_package_step_relations(
@@ -1557,7 +1666,8 @@ def import_proposal(
                 # revision 追加历史属服务端状态、不入包(导出侧同), 提案摘要
                 # 只陈述包内容有无; 导入确认时服务层生成 revision(测试头注)。
                 "planning": {
-                    "present": "planning" in package_configs,
+                    "present": ("planning" in package_configs)
+                    or bool(package_configs.get("planning_deferred")),
                 },
                 "calculation": {
                     "present": calculation is not None,
@@ -1572,6 +1682,22 @@ def import_proposal(
                 "zip_ok": True,
                 "manifest_ok": True,
             },
+            **(
+                {
+                    "migration": {
+                        "from_version": manifest.get("exporter_version"),
+                        "to_version": __version__,
+                        "pending_segments": list(pending_migration_segments),
+                        **(
+                            {"deferred_planning_validation": True}
+                            if package_configs.get("planning_deferred")
+                            else {}
+                        ),
+                    }
+                }
+                if pending_migration_segments
+                else {}
+            ),
         },
         review_errors={},
     )
@@ -1662,6 +1788,10 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
     # 跑上传边界的完整性/语义校验; 结构缺失则 loudly 拒绝)。快照各必备键
     # 由上传边界写入, 此处直接读取, 不做静默默认、不重新 from_dict 校验。
     summary = proposal.review_summary or {}
+    migration_meta = summary.get("migration") or {}
+    pending_migration_segments = tuple(migration_meta.get("pending_segments") or ())
+    deferred_planning_validation = bool(migration_meta.get("deferred_planning_validation"))
+    reused_backfilled_profile = False
     source_object_id = (summary.get("staging") or {}).get("source_object_id")
     file_bytes = get_object(db, int(source_object_id))
     manifest, entries = _read_staged_package(file_bytes)
@@ -1847,12 +1977,18 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         doc = yaml_load(entry_bytes.decode("utf-8"))
         # 已接受内容的解码消费: 字段由上传边界保证, 此处直接取值, 不做形状设防。
         stable_id = doc["profile"]["id"]
+        nonlocal reused_backfilled_profile
         existing = configuration_domain.get_profile(db, stable_id)
         if existing is not None:
             if existing.content != doc:
-                raise ImportValidationError(
-                    [f"{label} 的 Profile 身份冲突: 稳定 id 在目标库已有不同内容, 拒绝导入"]
-                )
+                if not (
+                    pending_migration_segments
+                    and _is_backfill_compatible_profile(doc, existing.content)
+                ):
+                    raise ImportValidationError(
+                        [f"{label} 的 Profile 身份冲突: 稳定 id 在目标库已有不同内容, 拒绝导入"]
+                    )
+                reused_backfilled_profile = True
             return existing
         obj = put_object(
             db,
@@ -1999,7 +2135,12 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
 
     # 4) 草稿(revision=1): 领域内容 + 证据来源登记
     draft_doc = json.loads(entries["draft.json"].decode("utf-8"))
-    draft_content = _remap(project_domain.strip_legacy_draft_keys(draft_doc.get("content") or {}))
+    raw_draft_content = draft_doc.get("content") or {}
+    draft_content = _remap(
+        copy.deepcopy(raw_draft_content)
+        if pending_migration_segments
+        else project_domain.strip_legacy_draft_keys(raw_draft_content)
+    )
     draft_content["imported_evidence"] = imported_evidence
     _create_draft_row(db, project.id, draft_content, user)
 
@@ -2082,6 +2223,21 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             db, project_id=project.id, content=calc_doc, created_by=user.id,
         )
 
+    # 6.5) 旧版本包自动复用平台公开版本段迁移（同一事务内执行，失败整体回滚）
+    migration_applied_versions: list[str] = []
+    migration_notices: list[str] = []
+    if pending_migration_segments:
+        db.flush()
+        mig_report = run_package_import_migrations(
+            db.connection(),
+            segment_versions=pending_migration_segments,
+        )
+        migration_applied_versions = list(mig_report.applied_versions)
+        migration_notices = list(mig_report.notices)
+        if mig_report.changed_count > 0 or reused_backfilled_profile or deferred_planning_validation:
+            db.expire_all()
+            _finalize_migrated_import_project(db, project_id=project.id, user_id=user.id)
+
     # 7) 提案收尾 + 审计(提案状态经 package 域状态机推进, 写入新项目关联)
     _set_proposal_review(
         db,
@@ -2104,10 +2260,119 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
             "evidence_objects": len(imported_evidence),
             "imported_configs": len([v for v in configs_meta.values() if v]),
             "mapped_config_revisions": len(config_rev_map),
+            **(
+                {
+                    "migration_segments": migration_applied_versions,
+                    "migration_notices": migration_notices,
+                }
+                if migration_applied_versions or migration_notices
+                else {}
+            ),
         },
     )
-    # 重读项目行: 版本/草稿创建已移动 current 指针, 入口快照已过期
+    # 重读项目行: 版本/草稿创建及迁移已移动 current 指针, 入口快照已过期
     return project_domain.require_project(db, project.id)
+
+
+def _finalize_migrated_import_project(db: Session, *, project_id: int, user_id: int) -> None:
+    """项目包在确认事务内完成版本段迁移后，同步有效财务快照并按当前契约严格校验。"""
+    project = project_domain.require_project(db, project_id)
+    expected_eff: EffectiveFinanceConfig | None = None
+    if project.finance_profile_id is not None:
+        profile_row = configuration_domain.get_profile_row(db, project.finance_profile_id)
+        if profile_row is None:
+            raise ImportValidationError(
+                [f"迁移后项目引用的 FinanceProfile 缺失: {project.finance_profile_id}"]
+            )
+        try:
+            profile_obj = FinanceProfile.from_dict(profile_row.content)
+        except FinanceTripletError as exc:
+            raise ImportValidationError([f"迁移后 FinanceProfile 非法: {exc}"]) from exc
+        overrides_obj: FinanceOverrides | None = None
+        if project.overrides_revision is not None:
+            ovr_row = configuration_domain.get_overrides_revision(
+                db, project.id, project.overrides_revision
+            )
+            if ovr_row is not None:
+                try:
+                    overrides_obj = FinanceOverrides.from_dict(ovr_row.content, profile=profile_obj)
+                except FinanceTripletError as exc:
+                    raise ImportValidationError([f"迁移后 FinanceOverrides 非法: {exc}"]) from exc
+        try:
+            expected_eff = merge_effective(profile_obj, overrides_obj)
+        except FinanceTripletError as exc:
+            raise ImportValidationError([f"迁移后合并 EffectiveFinanceConfig 失败: {exc}"]) from exc
+        eff_row = (
+            configuration_domain.get_effective_revision(
+                db, project.id, project.effective_finance_revision
+            )
+            if project.effective_finance_revision is not None
+            else None
+        )
+        expected_dict = expected_eff.to_dict()
+        if eff_row is None or eff_row.content != expected_dict:
+            eff_bytes = yaml_dump(expected_dict).encode("utf-8")
+            eff_obj = put_object(
+                db,
+                eff_bytes,
+                "application/yaml",
+                source_category="effective_finance",
+            )
+            next_eff = configuration_domain.next_effective_revision(db, project.id)
+            new_eff_row = configuration_domain.append_effective(
+                db,
+                project_id=project.id,
+                revision=next_eff,
+                content=expected_dict,
+                profile_id=expected_eff.profile_id,
+                created_by=user_id,
+                content_object_id=eff_obj.id,
+            )
+            attach(
+                db,
+                eff_obj.id,
+                "effective_finance_revision",
+                new_eff_row.id,
+                ref_entity_type="effective_finance_revisions",
+                purpose="effective_finance_content",
+            )
+            project = project_domain.update_revision_pointers(
+                db,
+                project.id,
+                finance_profile_id=project.finance_profile_id,
+                overrides_revision=project.overrides_revision,
+                effective_finance_revision=next_eff,
+                planning_revision=project.planning_revision,
+            )
+            db.flush()
+
+    if project.planning_revision is not None:
+        plan_row = configuration_domain.get_planning_revision(
+            db, project.id, project.planning_revision
+        )
+        if plan_row is None:
+            raise ImportValidationError(["迁移后当前规划配置修订缺失"])
+        reasons: list[str] = []
+        try:
+            planning_obj = PlanningConfig.from_dict(plan_row.content)
+        except PlanningConfigError as exc:
+            raise ImportValidationError([f"迁移后规划配置非法: {exc}"]) from exc
+        for diag in validate_planning_domain(planning_obj):
+            reasons.append(f"迁移后规划配置领域校验失败: {diag.params.get('detail') or diag.code}")
+        if expected_eff is not None:
+            from iesplan.assembly import check_amount_relations
+
+            amount_diags: list[Any] = []
+            check_amount_relations(planning_obj.to_dict(), expected_eff, amount_diags)
+            reasons.extend(
+                f"迁移后金额关系 {d.location.get('field')}: {d.params.get('detail')}"
+                for d in amount_diags
+            )
+        if reasons:
+            raise ImportValidationError(reasons)
+        cur_draft = project_domain.require_current_draft(db, project)
+        draft_content = _load_content_object(db, cur_draft.content_object_id)
+        _check_package_step_relations(planning_obj, draft_content, label="迁移后当前规划")
 
 
 def _read_staged_package(file_bytes: bytes) -> tuple[dict, dict[str, bytes]]:
