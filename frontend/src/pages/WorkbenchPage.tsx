@@ -17,9 +17,10 @@
 
 import { lazy } from 'react'
 import type { ComponentType } from 'react'
-import { Navigate, Route, Routes, useParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useOutletContext, useParams } from 'react-router-dom'
 
 import { PageLoadError } from '../components/ui'
+import type { User } from '../types'
 import ProjectPage from './ProjectPage'
 import ResultsPage from './ResultsPage'
 import TasksPage from './TasksPage'
@@ -61,6 +62,8 @@ const ExportPage = lazySubPage('./ExportPage.tsx')
 /** 工作台路由入口:解析 :id 并渲染 Provider + 嵌套路由。 */
 export default function WorkbenchPage() {
   const { id } = useParams()
+  const shellCtx = useOutletContext<{ isAdmin?: boolean | null; currentUser?: User | null } | null>()
+  const currentUser = shellCtx?.currentUser ?? null
   const projectId = Number(id)
 
   if (!Number.isFinite(projectId) || projectId <= 0) {
@@ -70,7 +73,7 @@ export default function WorkbenchPage() {
   // 项目归属即实例归属: :id 切换即全新 Provider(摘要/版本/选择均重读,
   // 旧实例在途读回包无法发布到新项目, 与画布 projectId 键控同一所有权)。
   return (
-    <WorkbenchProvider key={projectId} projectId={projectId}>
+    <WorkbenchProvider key={projectId} projectId={projectId} currentUser={currentUser}>
       <Routes>
         <Route element={<ProjectPage />}>
           <Route index element={<Navigate to="tasks" replace />} />

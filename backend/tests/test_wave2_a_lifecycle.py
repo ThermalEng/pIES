@@ -77,7 +77,7 @@ def _norm_view(view: dict) -> dict:
     draft = {k: v for k, v in view["draft"].items() if k not in ("id", "content_object_id")}
     draft.pop("created_at", None)
     draft.pop("updated_at", None)
-    return {"project": project, "draft": draft, "versions": view["versions"], "my_role": view["my_role"]}
+    return {"project": project, "draft": draft, "versions": view["versions"]}
 
 
 def test_create_commits_and_view(engine: Engine, db_session: Session) -> None:
@@ -94,7 +94,7 @@ def test_create_commits_and_view(engine: Engine, db_session: Session) -> None:
     assert view["draft"]["revision"] == 1
     assert view["draft"]["content"]["language"] == "zh-CN"
     assert view["versions"] == []
-    assert view["my_role"] == "owner"
+    assert "my_role" not in view
 
 
 def test_archive_unarchive_delete_flow(engine: Engine, db_session: Session) -> None:

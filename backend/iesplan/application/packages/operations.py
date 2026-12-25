@@ -100,9 +100,9 @@ def propose_import_case(
 
 
 def confirm_import_case(db: Session, user: UserRecord, *, proposal_id: int) -> dict:
-    """确认导入完整用例: 分区提交 → 返回新项目与导入者角色(与 HTTP 无关, 供 API 组装响应)。"""
+    """确认导入完整用例: 分区提交 → 返回新项目(与 HTTP 无关, 供 API 组装响应)。"""
     project = confirm_import(db, user, proposal_id)
-    return {"project": project, "role": project_domain.get_role(db, user, project.id)}
+    return {"project": project}
 
 
 def confirm_import_case_result(
@@ -133,7 +133,6 @@ def confirm_import_case_result(
     ]
     return {
         "project": project_domain.project_to_dict(project),
-        "my_role": result["role"],
         "plugin_compatibility": {
             "auto_upgraded": upgrade_res["upgraded"],
             "failed_official": upgrade_res["failed"],

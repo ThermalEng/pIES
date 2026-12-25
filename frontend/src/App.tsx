@@ -284,7 +284,7 @@ function AppShell() {
               </Alert>
             </div>
           ) : null}
-          <Outlet context={{ isAdmin }} />
+          <Outlet context={{ isAdmin, currentUser }} />
         </div>
       </main>
     </div>

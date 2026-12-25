@@ -131,8 +131,6 @@ import type { SupportedCurrency } from './shared/units'
 
 export type Currency = SupportedCurrency
 
-export type ProjectRole = 'owner'
-
 export interface Project {
   id: EntityId
   name: string
@@ -150,8 +148,6 @@ export interface Project {
   created_by: EntityId
   /** 草稿摘要(GET /projects/{id} 响应含 draft;缺省缺省时无)。 */
   draft?: ProjectDraft
-  /** 当前登录用户在本项目的角色(列表接口冗余返回)。 */
-  role?: ProjectRole
 }
 
 export type BaselineResolution = '15min' | '30min' | '1h'
@@ -345,10 +341,9 @@ export interface ImportPluginCompatibilitySummary {
   report: ProjectPluginCompatibilityReport
 }
 
-/** 确认导入结果(与后端 {project, my_role, plugin_compatibility?} 对应)。 */
+/** 确认导入结果(与后端 {project, plugin_compatibility?} 对应)。 */
 export interface ImportConfirmResult {
   project: Project
-  myRole: string | null
   pluginCompatibility?: ImportPluginCompatibilitySummary | null
 }
 
