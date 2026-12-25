@@ -443,7 +443,11 @@ def _prepare_load_project(
         {
             "id": "m-grid1", "unit": "model", "type": "model.upsert_device",
             "payload": make_draft_device(
-                "grid1", "ies.device.grid_connection", asset_origin="new", economics={},
+                "grid1",
+                "ies.device.grid_connection",
+                asset_origin="new",
+                params={"max_import_power_kw": 1000.0, "max_export_power_kw": 0.0},
+                economics={},
             ),
         },
         {
@@ -924,7 +928,7 @@ def test_device_catalog_change_does_not_rewrite_history(
 
     administrator = make_user(db, "owner_dev_hist_admin", role="admin")
     original = read_official_device_yaml("ies.device.battery")
-    updated = original.replace("  capacity_kwh:\n    value: 1000", "  capacity_kwh:\n    value: 2000")
+    updated = original.replace("  capacity_kwh:\n    value: null", "  capacity_kwh:\n    value: 2000")
     assert updated != original
     import_device_model_case(db, administrator, yaml_text=updated, revision=2)
     status, body2 = _submit(client, pid, owner, {"config_revision": rev}, key="devhist-2")

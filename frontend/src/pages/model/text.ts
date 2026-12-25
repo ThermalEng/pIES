@@ -97,6 +97,7 @@ const TEXTS: Record<string, Entry> = {
   'node.kind_existing': { zh: '存量', en: 'Existing' },
   'node.kind_new': { zh: '新增', en: 'New' },
   'node.capacity': { zh: '容量', en: 'Capacity' },
+  'node.capacity_unset': { zh: '容量 未设置', en: 'Capacity unset' },
   'node.capacity_none': { zh: '未设数值参数', en: 'No numeric capacity' },
 
   'sidebar.source_proto': { zh: '复制来源原型', en: 'Cloned from prototype' },
@@ -137,6 +138,12 @@ const TEXTS: Record<string, Entry> = {
   'sidebar.adv_equations_label': { zh: '数学方程 (equations YAML / JSON)', en: 'Equations YAML / JSON' },
   'sidebar.params_none': { zh: '该设备未声明属性参数', en: 'This device declares no properties' },
   'sidebar.param_invalid': { zh: '取值应在 [{min}, {max}] 内', en: 'Value must be within [{min}, {max}]' },
+  'sidebar.param_unset_placeholder': { zh: '未设置', en: 'Unset' },
+  'sidebar.param_unset_badge': { zh: '未设置', en: 'Unset' },
+  'sidebar.param_unset_hint': {
+    zh: '留空为未设置；运行前须填写数值，或在规划页设为待优化变量',
+    en: 'Currently unset; enter a value or declare as a sizing variable on the Planning page',
+  },
 
   // 诊断
   'diag.title': { zh: '校验诊断', en: 'Validation diagnostics' },

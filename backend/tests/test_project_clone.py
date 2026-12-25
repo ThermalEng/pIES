@@ -771,6 +771,7 @@ def test_clone_preserves_non_latest_price_series_and_passes_submit_coverage(
                         "grid",
                         "ies.device.grid_connection",
                         asset_origin="existing",
+                        params={"max_import_power_kw": 1000.0, "max_export_power_kw": 500.0},
                         economics={
                             "energy_tariffs": {
                                 "electricity_import": {

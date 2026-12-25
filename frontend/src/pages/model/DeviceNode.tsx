@@ -95,8 +95,10 @@ function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
   const titleLabel = localizedNodeTitle(device, locale)
   const kind = KIND_BADGE[device.kind]
   const capacityKey = useMemo(() => capacityPropertyKey(device.properties), [device.properties])
+  const capacitySpec = capacityKey ? device.properties[capacityKey] : null
   const capacityValue = capacityKey ? propertyNumber(device.properties, capacityKey) : null
-  const capacityUnit = capacityKey ? device.properties[capacityKey]?.unit ?? null : null
+  const capacityUnit = capacitySpec?.unit ?? null
+  const isCapacityUnset = capacitySpec !== null && capacitySpec !== undefined && capacitySpec.value === null
 
   return (
     <div
@@ -127,10 +129,15 @@ function DeviceNodeView({ data }: NodeProps<Node<DeviceNodeData, 'device'>>) {
       </header>
       <div className="mp-node__type ies-mono" title={device.name}>{device.name}</div>
       <div className="mp-node__meta">
-        <span className="mp-node__capacity" title={lt('node.capacity')}>
+        <span
+          className={`mp-node__capacity${isCapacityUnset ? ' mp-node__capacity--unset' : ''}`}
+          title={lt('node.capacity')}
+        >
           {capacityValue !== null
             ? `${t('ies.modeling.capacity')} ${capacityValue}${capacityUnit ? ` ${capacityUnit}` : ''}`
-            : lt('node.capacity_none')}
+            : isCapacityUnset
+              ? lt('node.capacity_unset')
+              : lt('node.capacity_none')}
         </span>
       </div>
       <PortHandles device={device} />

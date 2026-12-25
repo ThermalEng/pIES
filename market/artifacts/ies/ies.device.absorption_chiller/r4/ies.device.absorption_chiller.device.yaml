@@ -15,7 +15,7 @@ device:
 asset_origin: new
 properties:
   rated_cooling_kw:
-    value: 600
+    value: null
     unit: kW
     valid_range:
       minimum: 0

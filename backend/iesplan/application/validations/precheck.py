@@ -220,6 +220,7 @@ def validate_project(
     _check_outputs(content, diags)
     _check_config(db, project, content, diags, user_id=user_id)
     _check_planning(db, project, content, device_documents, diags)
+    _check_unset_properties_precheck(db, project, content, device_documents, diags)
     if include_data:
         _check_data(db, project, diags, content=content, device_documents=device_documents)
     _check_readiness(project, diags)
@@ -391,6 +392,9 @@ def _check_predefined_constant(name: str, value: Any, ispec: Any, loc: dict) -> 
 
 def _check_param_value(name: str, value: Any, pspec: PropertySpec, loc: dict) -> list[Diagnostic]:
     """单参数取值校验(枚举/类型/范围), 返回诊断列表。"""
+    # 未设置(null)由装配/规划联合校验决定是否阻断（被规划变量接管或未引用均合法）
+    if value is None:
+        return []
     # 布尔类参数
     if isinstance(pspec.value, bool):
         if not isinstance(value, bool):
@@ -831,6 +835,65 @@ def _check_planning(
     }
     snapshot = EffectiveFinanceConfig.from_dict(eff_row.content)
     check_planning(doc, snapshot, catalog_by_ref, diags)
+
+
+def _check_unset_properties_precheck(
+    db: Session,
+    project: ProjectRecord,
+    content: dict,
+    device_documents: Mapping[str, DeviceTypeSpec],
+    diags: list[Diagnostic],
+) -> None:
+    """复用装配域 check_unset_properties，阻断未设置且未被规划变量接管的被引用属性。"""
+    from iesplan.assembly import check_unset_properties, device_instance_refs
+    from iesplan.core.contracts import PlanningConfig
+
+    devices_list, _ = _model_section(content)
+    if not devices_list:
+        return
+    refs = device_instance_refs(devices_list)
+    if len(set(refs)) != len(refs):
+        return
+    devices_map: dict[str, dict[str, Any]] = {}
+    catalog_by_ref: dict[str, DeviceTypeSpec] = {}
+    for ref, dev in zip(refs, devices_list, strict=True):
+        entry: dict[str, Any] = {
+            "asset_origin": dev.get("asset_origin"),
+            "properties": dev.get("properties") or {},
+            "interfaces": dev.get("interfaces") or {},
+            "equations": dev.get("equations") or {},
+            "predefined_interfaces": dev.get("predefined_interfaces") or {},
+        }
+        if isinstance(dev.get("economics"), Mapping):
+            entry["economics"] = dict(dev["economics"])
+        devices_map[ref] = entry
+        spec = device_documents.get(str(dev.get("name") or "")) or _device_spec(dev)
+        if spec is not None:
+            catalog_by_ref[ref] = spec
+    planning_dict: dict[str, Any] = {"variables": {}}
+    if project.planning_revision is not None:
+        planning_row = configuration_domain.get_planning_revision(
+            db, project.id, project.planning_revision
+        )
+        if planning_row is not None:
+            planning_dict = PlanningConfig.from_dict(planning_row.content).to_dict()
+    doc: dict[str, Any] = {
+        "devices": devices_map,
+        "planning": planning_dict,
+    }
+    if isinstance(content.get("system_equations"), Mapping):
+        doc["system_equations"] = content["system_equations"]
+    check_unset_properties(doc, catalog_by_ref, diags)
+    if project.effective_finance_revision is not None:
+        eff_row = configuration_domain.get_effective_revision(
+            db, project.id, project.effective_finance_revision
+        )
+        if eff_row is not None:
+            from iesplan.assembly.amounts import check_amount_sources
+            from iesplan.finance import EffectiveFinanceConfig
+
+            snapshot = EffectiveFinanceConfig.from_dict(eff_row.content)
+            check_amount_sources(doc, snapshot, catalog_by_ref, diags)
 
 
 # ---------------------------------------------------------------------------

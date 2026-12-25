@@ -669,7 +669,15 @@ def _validate_economics(
     def _nonneg_port(iid: str, spec: Mapping[str, Any], label: str) -> None:
         if spec.get("type", "blind") not in ("in", "out"):
             raise MarketValidationError(f"{label}: port {iid!r} must be unidirectional in/out")
-        lo, _ = _resolve_numeric_range(spec.get("valid_range"), props)
+        vr = spec.get("valid_range")
+        lo, _ = _resolve_numeric_range(vr, props)
+        if lo is None and isinstance(vr, Mapping) and isinstance(vr.get("minimum"), Mapping):
+            ref = vr["minimum"].get("property_ref")
+            ref_prop = props.get(ref) if isinstance(ref, str) else None
+            if isinstance(ref_prop, Mapping) and ref_prop.get("value") is None:
+                ref_vr = ref_prop.get("valid_range")
+                if isinstance(ref_vr, Mapping) and isinstance(ref_vr.get("minimum"), (int, float)):
+                    lo = float(ref_vr["minimum"])
         if lo is None or lo < 0:
             raise MarketValidationError(f"{label}: port {iid!r} must have non-negative lower bound")
 

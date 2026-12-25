@@ -197,4 +197,30 @@ for (const [path, locale, label] of [
   ['planning.constraints.removed', 'zh', '规划约束 #removed'],
 ]) check(path, formatDiagnosticFieldLabel(path, 'bat', context, locale) === label)
 
+// Nullable sizing properties remain selectable in scalarNumericProperties when they have unit or numeric valid_range
+const nullCapDevice = {
+  ref: 'pv1',
+  name: 'pv1',
+  display_name: 'PV 1',
+  asset_origin: 'new',
+  properties: {
+    rated_capacity_kwp: { value: null, unit: 'kWp', valid_range: { minimum: 0, maximum: null } },
+    null_unit_only: { value: null, unit: 'kW' },
+    null_range_only: { value: null, valid_range: { minimum: 0, maximum: 100 } },
+    null_untyped: { value: null, unit: '' },
+    cop: { value: 3.2, unit: '1' },
+    str_num: { value: '150', unit: 'kW' },
+    flag: { value: true, unit: '1' },
+    label: { value: 'abc', unit: '1' },
+  },
+  interfaces: {},
+  equations: { variables: {}, relations: [] },
+  predefined_interfaces: {},
+}
+const selectableKeys = ux.scalarNumericProperties(nullCapDevice).map(([k]) => k)
+check(
+  'scalarNumericProperties retains null properties with unit or numeric valid_range and excludes untyped null/bool/text',
+  JSON.stringify(selectableKeys) === JSON.stringify(['rated_capacity_kwp', 'null_unit_only', 'null_range_only', 'cop', 'str_num']),
+)
+
 if (failed) process.exitCode = 1

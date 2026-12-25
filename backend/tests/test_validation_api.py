@@ -167,7 +167,12 @@ def _create_project(factory: sessionmaker, name: str = "校验测试项目") -> 
 
 
 def _declare_device(
-    client: TestClient, project_id: int, device_type: str, name: str, cmd_id: str
+    client: TestClient,
+    project_id: int,
+    device_type: str,
+    name: str,
+    cmd_id: str,
+    params: dict | None = None,
 ) -> int:
     """经草稿语义命令声明 2.0 名键设备实例, 返回新修订号。"""
     view = client.get(f"/api/projects/{project_id}", headers=_headers(client)).json()
@@ -180,7 +185,9 @@ def _declare_device(
                     "id": cmd_id,
                     "unit": "model",
                     "type": "model.upsert_device",
-                    "payload": make_draft_device(name, device_type, asset_origin="new", economics={}),
+                    "payload": make_draft_device(
+                        name, device_type, asset_origin="new", params=params, economics={}
+                    ),
                 }
             ],
         },
@@ -271,7 +278,14 @@ def test_complete_project_passes(client: TestClient, factory: sessionmaker) -> N
     """
     pid = _create_project(factory)
     # 1) 设备: 电网 + 负荷(连接不再是完整性条件)
-    _declare_device(client, pid, GRID, "电网连接", "cand-grid-1")
+    _declare_device(
+        client,
+        pid,
+        GRID,
+        "电网连接",
+        "cand-grid-1",
+        params={"max_import_power_kw": 1000.0, "max_export_power_kw": 0.0},
+    )
     revision = _declare_device(client, pid, ELECTRIC_LOAD, "电负荷", "cand-load-1")
     version_id = _create_sample_version(client, pid)
     _bind_load_version(client, pid, version_id, revision)

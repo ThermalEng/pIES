@@ -15,7 +15,7 @@ device:
 asset_origin: new
 properties:
   rated_capacity_kw:
-    value: 1000
+    value: null
     unit: kW
     valid_range:
       minimum: 0

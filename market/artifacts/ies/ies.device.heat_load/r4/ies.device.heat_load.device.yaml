@@ -14,7 +14,7 @@ device:
 asset_origin: existing
 properties:
   peak_heat_kw:
-    value: 0
+    value: null
     unit: kW
     valid_range:
       minimum: 0
@@ -27,8 +27,8 @@ properties:
         zh-CN: 热负荷节点的设计峰值热功率标称常量（单位：kW）；逐时平衡方程固定为 heat_in[t] = heat_demand[t]。
         en-US: Nominal design peak heating load constant (kW); hourly balance follows heat_in[t] = heat_demand[t].
       impact:
-        zh-CN: 仅作设计参考或约束引用，不截断绑定的逐时热负荷序列，可按热负荷峰值填写或保持 0。
-        en-US: Reference property only; does not clip the bound heating demand series.
+        zh-CN: 仅作设计参考或约束引用，不截断绑定的逐时热负荷序列，可按热负荷峰值填写或留空。
+        en-US: Reference property only; does not clip the bound heating demand series. Leave unset or enter peak design heating load.
 interfaces:
   heat_in:
     type: in
