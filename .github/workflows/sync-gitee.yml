@@ -54,9 +54,9 @@ jobs:
         run: |
           git remote remove gitee 2>/dev/null || true
           git remote add gitee git@gitee.com:ThermalEng/pIES.git
-          git fetch origin refs/heads/master:refs/remotes/origin/master --tags
+          git fetch --force origin refs/heads/master:refs/remotes/origin/master --tags
           git push gitee refs/remotes/origin/master:refs/heads/master
-          git push gitee "refs/tags/v*:refs/tags/v*"
+          git push gitee "+refs/tags/v*:refs/tags/v*"
 
       - name: Verify synced commit SHA and tags
         run: |
