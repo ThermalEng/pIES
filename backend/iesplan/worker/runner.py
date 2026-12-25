@@ -196,7 +196,7 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
     )
     source_task_id = int(retry_req["source_task_id"])
     ctx.evidence_target_task_id = source_task_id
-    completed = worker_app.complete_materialized(materialized)
+    completed = materialized
     attempt = worker_app.build_attempt_context(task, ctx.claim, snapshot)
     base_evidence_id = int(retry_req["base_evidence_id"])
     base_payload = worker_app.run_worker_transaction(
@@ -252,7 +252,7 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
     if ev_out.get("report") is not None:
         existing_reports.append(dict(ev_out["report"]))
 
-    for group_key in ("bundle_files", "solution", "engineering_solution", "hourly", "prediction_files"):
+    for group_key in ("bundle_files", "solution", "engineering_solution", "hourly"):
         if isinstance(base_payload.get(group_key), Mapping):
             ctx.sealed_output_files[group_key] = dict(base_payload[group_key])
 
@@ -302,7 +302,7 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
     )
     ctx.checkpoint("materialize")
     ctx.progress(10.0, "materialize", None)
-    completed = worker_app.complete_materialized(materialized)
+    completed = materialized
     attempt = worker_app.build_attempt_context(task, ctx.claim, snapshot)
 
     if config.algorithm is not None:

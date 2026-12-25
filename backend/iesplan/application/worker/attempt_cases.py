@@ -148,20 +148,6 @@ def submit_attempt_result(
                     sealed = seal_output_objects(db, raw, actor_id=who)
                     sealed_groups.setdefault(key, {}).update(sealed)
             payload.update(sealed_groups)
-            prediction_files = sealed_groups.get("prediction_files")
-            if prediction_files is not None:
-                prediction = payload.get("prediction") or {}
-                for entry in prediction.get("receipts") or []:
-                    artifact_path = entry.get("artifact_path")
-                    if artifact_path in prediction_files:
-                        entry["training_artifact"] = dict(prediction_files[artifact_path])
-                    series_path = entry.get("series_path")
-                    if series_path in prediction_files:
-                        series_descriptor = dict(prediction_files[series_path])
-                        entry["output_series"] = {
-                            **(entry.get("output_series") or {}),
-                            "object_id": series_descriptor["object_id"],
-                        }
             if "hourly" in sealed_groups and "hourly_refs" not in payload:
                 hourly_desc = sealed_groups["hourly"][HOURLY_OBJECT_PATH]
                 hourly_series = result_step_series(payload["compute_result"]["outputs"])
@@ -273,13 +259,6 @@ def fail_attempt(
 
 
 def _format_memory_budget(resources: Mapping[str, object]) -> str:
-    limit = resources.get("memory_limit")
-    if isinstance(limit, Mapping):
-        if limit.get("status") == "limited":
-            return f'{limit.get("bytes")} bytes'
-        if limit.get("status") == "unlimited":
-            return "未设置容器硬限额（不代表物理内存无限）"
-        return "未知"
     raw_bytes = resources.get("memory_limit_bytes")
     if isinstance(raw_bytes, (int, float)):
         return f"{int(raw_bytes)} bytes"

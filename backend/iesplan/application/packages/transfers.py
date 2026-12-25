@@ -2264,14 +2264,14 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
                 identity = source
             elif isinstance(source, Mapping):
                 if source.get("kind") == "upfront_capex_net":
-                    identity = f"{source['kind']}:{source['finance_type']}"
+                    identity = f"{source['kind']}:{source.get('tax_category', '')}"
                 elif source.get("kind") == "asset":
                     identity = f"asset:{source['id']}"
                 else:
                     identity = f"{source.get('kind')}:y={source.get('year')},#{source.get('position')}"
             else:
                 identity = str(source)
-            cat_or_rule = row.get("tax_category") or row.get("rule") or ""
+            cat_or_rule = row.get("tax_category") or ""
             rows.append(
                 (
                     f"计税折旧 {cat_or_rule} {identity} y={row['year']} / "
@@ -2431,8 +2431,8 @@ def _write_sealed_monthly_demand(ws, fin: dict[str, Any]) -> None:
         _append_row(ws, ("无最大容量费声明 / No max capacity charges",))
     for item in fin["monthly_demand"]:
         values = (
-            item.get("instance_id") or item.get("billing_id"),
-            item.get("interface_id") or item.get("charge_id"),
+            item.get("instance_id"),
+            item.get("interface_id"),
             item["calendar_year"],
             item["calendar_month"], item["financial_year"], item["peak_power"],
             item["peak_unit"], item["rate"]["value"], item["rate"]["unit"],
@@ -2510,7 +2510,7 @@ def _write_sealed_cost_items(ws, fin: dict[str, Any]) -> None:
                 item["component"],
                 item.get("item_id"),
                 item.get("interface_id"),
-                item.get("tax_category") or item.get("finance_type"),
+                item.get("tax_category"),
                 item["axis"],
                 item["period"],
                 item["raw"],
@@ -2804,9 +2804,7 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
         "资产 / ID", "评价年 / Financial year", "账面值 / Book value", "币种 / Currency",
     ), book_rows)
 
-    vat_cat_rows = fin["tax_cash"].get("vat_categories")
-    if vat_cat_rows is None:
-        vat_cat_rows = fin["tax_cash"].get("vat_rules") or []
+    vat_cat_rows = fin["tax_cash"].get("vat_categories") or []
     ws = wb.create_sheet("科目级增值税")
     _set_sheet_title(ws, "科目级增值税确认（非池实缴）", "Category VAT Recognition, Not Pool Payments")
     _write_frozen_relation_table(ws, (
@@ -2814,7 +2812,7 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
         "可抵进项 / Deductible input", "币种 / Currency",
     ), [
         (
-            row.get("tax_category") or row.get("rule"),
+            row.get("tax_category"),
             row["pool"], row["month"], row["output_tax"], row["deductible_input"], ccy,
         )
         for row in vat_cat_rows

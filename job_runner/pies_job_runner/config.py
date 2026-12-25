@@ -52,7 +52,6 @@ class JobRunnerSettings(BaseSettings):
     plugin_base_image: str = Field(default="pies-plugin-base:latest")
     plugin_image_prefix: str = Field(default="pies-plugin")
     docker_host: str | None = Field(default=None)
-    cgroup_root: Path = Field(default=Path("/sys/fs/cgroup"))
     container_user: str = Field(default="10001:10001")
     container_name_prefix: str = Field(default="")
     required_images: str = Field(default="")

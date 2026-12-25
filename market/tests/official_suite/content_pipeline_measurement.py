@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from _compiler_testkit import HIGHS_MILP_PROVIDER
 from iesplan.application.worker import restore_round, save_bundle_checkpoint
 from iesplan.bootstrap import collect_immutable_tables
-from iesplan.computation import AttemptContext, ExecutorDescriptor, export_bundle_files
+from iesplan.computation import AttemptContext, export_bundle_files
 from iesplan.core.content import read_content
 from iesplan.core.contracts import horizon_point_count
 from iesplan.db import Base
@@ -36,11 +36,7 @@ class Prepared(Exception):
 
 
 class PreparationExecutor:
-    descriptor = ExecutorDescriptor(
-        executor_id="ies.executor.local_process", version="1.0.0",
-        executables=("ies.solver.highs@1.16.2",),
-    )
-    ref = descriptor.ref
+    ref = "ies.executor.local_process@1.0.0"
 
     def __init__(self):
         self.input_bytes = 0

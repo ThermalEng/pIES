@@ -5,7 +5,7 @@ tasks 域队列视图与 ``storage`` 公开门面；队列本身无 DB 事务，
 storage_stats 为只读诊断):
 
 - ``queue_status``：队列后端/降级标记/各池深度(运维诊断与 healthy 判定输入)；
-- ``clear_task_cancel`` / ``enqueue_task``：解锁任务的取消信号清除与重排队；
+- ``enqueue_task``：解锁任务的重排队；
 - ``storage_stats``：对象存储健康与用量(运维诊断 healthy 判定输入；
   submissions 已复用 storage 门面做容量决策，此处仅补健康视图)。
 
@@ -39,11 +39,6 @@ from iesplan.storage import storage_stats as _storage_stats
 def queue_status() -> dict[str, Any]:
     """队列服务状态(后端类型/降级标记/各池深度；无 DB 写)。"""
     return tasks_domain.queue_status()
-
-
-def clear_task_cancel(task_id: int) -> None:
-    """清除任务取消信号(解锁重排队前；无 DB 写)。"""
-    tasks_domain.clear_cancel(task_id)
 
 
 def enqueue_task(
@@ -122,7 +117,6 @@ def get_diagnostics(db: Session) -> dict[str, Any]:
 
 
 __all__ = [
-    "clear_task_cancel",
     "count_inflight_artifact_refs",
     "enqueue_task",
     "get_diagnostics",

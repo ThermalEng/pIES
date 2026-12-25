@@ -3,8 +3,10 @@
 Replaces standalone persistent ``io_worker`` and ``compute_worker`` daemon
 containers (ADR-0016):
 - Isolates HTTP request threads from background scheduling, compute execution,
-  large-file I/O, and plugin image builds via separate bounded executors;
-- Enforces ``compute_slots``, ``io_slots``, and ``build_slots`` from ``pies.toml``;
+  and plugin image builds via separate bounded ``compute`` and ``build``
+  executors;
+- Enforces ``compute_slots`` and ``build_slots`` from ``pies.toml`` (retaining
+  ``io_slots`` on ``__init__`` solely for ``pies.toml`` config compatibility);
 - Sweeps leftover ``job_runner`` containers and marks any interrupted running
   attempts from a previous control-plane process as failed on startup.
 """
@@ -37,7 +39,11 @@ class _ActiveTask:
 
 
 class EmbeddedScheduler:
-    """Lightweight embedded scheduler hosting separate bounded compute, IO, and build pools."""
+    """Lightweight embedded scheduler hosting bounded ``compute`` and ``build`` pools.
+
+    ``io_slots`` is accepted on ``__init__`` solely for ``pies.toml`` config
+    compatibility; no separate IO thread pool is created.
+    """
 
     def __init__(
         self,
@@ -66,10 +72,6 @@ class EmbeddedScheduler:
             max_workers=self.compute_slots,
             thread_name_prefix="pies-compute",
         )
-        self._io_executor = ThreadPoolExecutor(
-            max_workers=self.io_slots,
-            thread_name_prefix="pies-io",
-        )
         self._build_executor = ThreadPoolExecutor(
             max_workers=self.build_slots,
             thread_name_prefix="pies-build",
@@ -91,18 +93,9 @@ class EmbeddedScheduler:
         with self._lock:
             return sum(1 for item in self._active.values() if item.pool == "compute")
 
-    @property
-    def active_io_count(self) -> int:
-        with self._lock:
-            return sum(1 for item in self._active.values() if item.pool == "io")
-
     def submit_plugin_build(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[Any]:
         """Run a plugin image build in the dedicated bounded build executor, off HTTP threads."""
         return self._build_executor.submit(fn, *args, **kwargs)
-
-    def submit_io_job(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[Any]:
-        """Run a background IO operation in the bounded IO executor, off HTTP threads."""
-        return self._io_executor.submit(fn, *args, **kwargs)
 
     def start(self) -> None:
         if self._started:
@@ -144,7 +137,7 @@ class EmbeddedScheduler:
         logger.info("EmbeddedScheduler stopped: id=%s", self.worker_id)
 
     def _shutdown_executors(self) -> None:
-        for executor in (self._compute_executor, self._io_executor, self._build_executor):
+        for executor in (self._compute_executor, self._build_executor):
             executor.shutdown(wait=False, cancel_futures=True)
 
     def reconcile_on_startup(self) -> list[str]:
@@ -225,8 +218,7 @@ class EmbeddedScheduler:
 
     def _fill_pool(self, pool: str, capacity: int) -> None:
         while not self._stop.is_set():
-            current = self.active_compute_count if pool == "compute" else self.active_io_count
-            if current >= capacity:
+            if self.active_compute_count >= capacity:
                 return
             task_id = worker_app.dequeue_task(pool)
             if task_id is None:
@@ -242,15 +234,13 @@ class EmbeddedScheduler:
 
     def _launch_claimed_task(self, claim: worker_app.Claim, *, pool: str) -> None:
         cancel_event = threading.Event()
-        executor = self._compute_executor if pool == "compute" else self._io_executor
-        compute_arg = self.compute if pool == "compute" else None
-        future = executor.submit(
+        future = self._compute_executor.submit(
             runner.run_task,
             self.session_factory,
             claim,
             worker_id=self.worker_id,
             cancel_event=cancel_event,
-            compute=compute_arg,
+            compute=self.compute,
         )
         with self._lock:
             self._active[claim.attempt_id] = _ActiveTask(

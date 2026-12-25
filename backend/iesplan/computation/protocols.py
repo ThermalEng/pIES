@@ -40,7 +40,6 @@ from iesplan.modeling import DeviceMathContribution
 
 if TYPE_CHECKING:
     from iesplan.computation.generators.descriptor import GeneratorDescriptor
-    from iesplan.computation.runtime.descriptor import ExecutorDescriptor
 
 #: 公开计算配置 schema(进入业务事实前须校验字头)。
 CALCULATION_CONFIG_SCHEMA = "ies.calculation-config"
@@ -189,52 +188,6 @@ def read_stop_reason(stop: StopProbe | None) -> str | None:
     if reason is not None and reason not in ("cancelled", "fenced"):
         raise ValueError(f"停止探针返回值非法: {reason!r}")
     return reason
-
-
-@runtime_checkable
-class ExecutorProvider(Protocol):
-    """受控执行能力公开身份与唯一真实调用。
-
-    公开精确引用、能力描述符与可用性，供原子注册表精确选择；唯一调用
-    方法 ``execute`` 把已选择的 executable 映射为受控运行方式并返回
-    最小过程结果。不签发最终执行回执：回执身份归属执行层，由执行层
-    生成。不解释命令业务，不读取装配语义，不启动 shell。
-    """
-
-    @property
-    def descriptor(self) -> ExecutorDescriptor:
-        """公开能力描述符(与 ``ref`` 单一来源；类型仅静态引用，避免循环导入)。"""
-        ...
-
-    @property
-    def ref(self) -> str:
-        """执行器精确引用(``<executor_id>@<version>`` 形态，与描述符单一来源)。"""
-        ...
-
-    def available(self) -> bool:
-        """该 provider 当前是否可用。"""
-        ...
-
-    def execute(
-        self,
-        command: Mapping[str, object],
-        workdir: str,
-        *,
-        stop: StopProbe | None = None,
-    ) -> ProcessOutcome:
-        """在已准备的 Bundle 根目录中执行结构化命令，返回最小过程结果。
-
-        ``command`` 为 manifest 中的结构化命令（调用前已由执行层完成
-        策略检查）；``workdir`` 为执行层建立的本次调用独立 Bundle 根
-        目录，输入已只读写入，输出目录可写；子进程工作目录取
-        ``command["working_directory"]``（缺省为根，执行层已预建）。
-        ``stop`` 为调用方停止探针：启动前已停止即不启动进程，运行中
-        观测到停止即终止完整进程组并如实记录原因。只把已选择的
-        executable 映射为受控运行方式，返回实际执行事实；不签发
-        ``ExecutionReceipt``，不读取装配、配置或任务业务语义。
-        无法建立过程结果的基础设施错误才抛异常。
-        """
-        ...
 
 
 def check_relative_path(path: object, name: str = "path") -> str:
@@ -607,77 +560,6 @@ def _check_timestamp(value: object, name: str) -> datetime:
 
 
 @dataclass(frozen=True, slots=True)
-class ProcessOutcome:
-    """一次受控进程执行的最小实际执行事实（生产者 ExecutorProvider）。
-
-    只含进程真实产生或观测到的事实：退出码与终止信号恰有一个有值、
-    终止原因（封闭集合，与退出事实一致；取消/隔离终止保留实际回收
-    到的退出码或信号，原因仍记停止）、开始/结束时间（带时区的
-    ISO 8601，按 UTC 比较且开始不晚于结束）、stdout/stderr 原始字节
-    及其截断事实，以及资源事实映射（分层：``applied`` 只装部署从
-    cgroup 读到的 memory/cpu/pids 边界，``observed`` 只在有事实时装
-    oom_kill 增量；无事实即空映射，不伪造峰值，不重复 Bundle 已有
-    的需求声明）。不含回执身份、业务状态或输出文件字节；
-    输出边界由执行层核对。
-    """
-
-    exit_code: int | None = None
-    signal_number: int | None = None
-    termination_reason: str = ""
-    started_at: str = ""
-    ended_at: str = ""
-    stdout: bytes = b""
-    stderr: bytes = b""
-    stdout_truncated: bool = False
-    stderr_truncated: bool = False
-    resource_usage: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if self.exit_code is not None and (
-            not isinstance(self.exit_code, int)
-            or isinstance(self.exit_code, bool)
-        ):
-            raise TypeError("exit_code 须为整数或 None（不接受布尔值）")
-        if self.signal_number is not None and (
-            not isinstance(self.signal_number, int)
-            or isinstance(self.signal_number, bool)
-            or self.signal_number < 1
-        ):
-            raise TypeError("signal_number 须为正整数或 None（不接受布尔值）")
-        if self.termination_reason not in TERMINATION_REASONS:
-            raise ValueError(f"终止原因非法: {self.termination_reason!r}")
-        if (self.exit_code is None) == (self.signal_number is None):
-            raise ValueError("exit_code 与 signal_number 须恰有一个有值")
-        if self.termination_reason == "exited" and self.exit_code is None:
-            raise ValueError("exited 须对应 exit_code")
-        if self.termination_reason == "signaled" and self.signal_number is None:
-            raise ValueError("signaled 须对应 signal_number")
-        if self.termination_reason == "oom" and self.signal_number is None:
-            raise ValueError("oom 须对应 signal_number")
-        started = _check_timestamp(self.started_at, "started_at")
-        ended = _check_timestamp(self.ended_at, "ended_at")
-        if started > ended:
-            raise ValueError("started_at 不得晚于 ended_at")
-        if not isinstance(self.stdout, bytes):
-            raise TypeError(
-                f"stdout 须为 bytes，得到 {type(self.stdout).__name__}"
-            )
-        if not isinstance(self.stderr, bytes):
-            raise TypeError(
-                f"stderr 须为 bytes，得到 {type(self.stderr).__name__}"
-            )
-        if not isinstance(self.stdout_truncated, bool):
-            raise TypeError("stdout_truncated 须为布尔值")
-        if not isinstance(self.stderr_truncated, bool):
-            raise TypeError("stderr_truncated 须为布尔值")
-        if not isinstance(self.resource_usage, Mapping):
-            raise TypeError("resource_usage 须为 Mapping")
-        object.__setattr__(
-            self, "resource_usage", freeze_json_value(dict(self.resource_usage))
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class ExecutionReceipt:
     """求解执行回执(证据, 非可变运行日志索引)。
 
@@ -1000,10 +882,8 @@ __all__ = [
     "ComputeResult",
     "EXECUTION_STATUSES",
     "ExecutionReceipt",
-    "ExecutorProvider",
     "GeneratorProvider",
     "MATH_STATUSES",
-    "ProcessOutcome",
     "RECEIPT_STATUSES",
     "StopProbe",
     "TERMINATION_REASONS",

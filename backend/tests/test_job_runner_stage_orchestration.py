@@ -542,13 +542,13 @@ def memory_db() -> Iterator[tuple[Engine, sessionmaker[Session]]]:
         eng.dispose()
 
 
-def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
+def test_embedded_scheduler_enforces_compute_and_build_pool_separation(
     memory_db: tuple[Engine, sessionmaker[Session]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _eng, factory = memory_db
     tasks_domain.force_memory()
 
-    # Seed 3 compute tasks + 2 io tasks directly via tasks_domain
+    # Seed 3 compute tasks directly via tasks_domain
     with factory() as db:
         from auth_helpers import make_user
 
@@ -626,11 +626,7 @@ def test_embedded_scheduler_enforces_compute_and_io_pool_separation(
         assert max_compute <= 2
         assert scheduler.active_compute_count <= 2
 
-        # Dedicated IO and plugin build executors work independently of saturated compute pool.
-        io_thread = scheduler.submit_io_job(
-            lambda: threading.current_thread().name
-        ).result(timeout=2.0)
-        assert io_thread.startswith("pies-io")
+        # Dedicated plugin build executor works independently of saturated compute pool.
         build_thread = scheduler.submit_plugin_build(
             lambda: threading.current_thread().name
         ).result(timeout=2.0)

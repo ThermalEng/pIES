@@ -1691,30 +1691,6 @@ class ResultAdapter:
         ).compute_result
 
 
-def restore_bundle_outputs(
-    bundle: SolverBundle,
-    receipt: ExecutionReceipt | Mapping[str, Any],
-    outputs: Mapping[str, object],
-    *,
-    solution_output_path: Path | None = None,
-    hourly_output_path: Path | None = None,
-    memory_limit_mb: int | None = None,
-    timeout_seconds: float | None = None,
-    stop: StopProbe | None = None,
-) -> RestorationOutcome:
-    """Convenience entry calling ``ResultAdapter().restore_with_outcome``."""
-    return ResultAdapter().restore_with_outcome(
-        bundle,
-        receipt,
-        outputs,
-        solution_output_path=solution_output_path,
-        hourly_output_path=hourly_output_path,
-        memory_limit_mb=memory_limit_mb,
-        timeout_seconds=timeout_seconds,
-        stop=stop,
-    )
-
-
 __all__ = [
     "DEFAULT_MEMORY_LIMIT_MB",
     "DEFAULT_TIMEOUT_SECONDS",
@@ -1726,6 +1702,5 @@ __all__ = [
     "RestorationOutcome",
     "ResultAdapter",
     "project_engineering_solution",
-    "restore_bundle_outputs",
     "restore_from_bundle_dir",
 ]

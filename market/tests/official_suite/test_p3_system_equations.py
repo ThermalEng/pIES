@@ -8,9 +8,8 @@ from _compiler_testkit import HIGHS_MILP_PROVIDER
 from _compiler_testkit import make_project_builder as _new_builder
 from bundle_testkit import content_bytes
 from device_testkit import validate_assembly_doc
-from iesplan.application.worker.compute_cases import build_hourly_files
+from iesplan.application.worker.compute_cases import result_step_series
 from iesplan.computation import materialize_non_predictive_series
-from iesplan.core.content import read_content
 from legacy_solve_testkit import read_bundle_records
 from milp.linear import LoweringUnsupportedError
 from test_p3_network_boundaries import BOUNDARIES, _case, _solve
@@ -61,9 +60,9 @@ def test_delivery_binds_existing_ports_and_restores_independent_system_identity(
     assert system["block"] == "account" and system["variable"] == "dispatch"
     assert system["unit"] == "kW" and list(system["values"]) == [4] * 8760
     assert list(result.outputs["series"]["source.dispatch"]["values"]) == [4] * 8760
-    frozen = json.loads(read_content(build_hourly_files(result.outputs)["hourly/series.json"][0]))
-    assert frozen["meta"]["series"]["source.dispatch"]["kind"] == "device"
-    assert frozen["meta"]["series"]["system:account.dispatch"] == {
+    directory = result_step_series(result.outputs)
+    assert directory["source.dispatch"]["kind"] == "device"
+    assert {k: v for k, v in directory["system:account.dispatch"].items() if k != "values"} == {
         "kind": "system",
         "series_id": "system:account.dispatch",
         "block": "account",
