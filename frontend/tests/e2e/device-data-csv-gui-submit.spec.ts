@@ -99,7 +99,7 @@ test.describe('外部数据 CSV 绑定与提交', () => {
     await page1.getByRole('button', { name: /上传数据|Upload/ }).first().click()
     await page1.locator('#dset-name').fill('e2e-device-data')
     await page1.locator('#dset-file').setInputFiles(CSV_PATH)
-    await expect(page1.getByText(/设备数据 step 文件|Device-data step file/).first()).toBeVisible()
+    await expect(page1.getByText(/标准 step 数据文件（ies\.device-data）|Standard step CSV \(ies\.device-data\)/).first()).toBeVisible()
     await expect(page1.locator('#dset-offset')).toHaveCount(0)
     await page1.getByRole('button', { name: /上传数据|Upload/ }).last().click()
     await expect(page1.getByText(/已通过校验|Validation passed/).first()).toBeVisible({ timeout: 30_000 })

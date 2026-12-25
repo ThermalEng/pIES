@@ -450,8 +450,10 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     }
     await showPricing({ kind: 'constant', value: { value: '0.65', unit: 'CNY/kWh' } })
     await expect(tariff.getByText(/^(购入|purchase)$/)).toBeVisible()
+    await tariff.getByRole('textbox').first().fill('0.72')
     await toggle.click()
     await expect(yaml).toHaveValue(/kind: constant\b/)
+    await expect(yaml).toHaveValue(/value: "0\.72"/)
     await expect(yaml).toHaveValue(/direction: purchase/)
     await expect(yaml).toHaveValue(/tax_category: custom_trade/)
     await expect(yaml).toHaveValue(/aggregation: integrate_positive/)
