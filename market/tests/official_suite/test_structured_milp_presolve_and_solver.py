@@ -309,7 +309,6 @@ def test_presolve_interleaved_series_nonzero_fixed_and_single_counted_objective(
         target_parameter_chunks(
             presolved.model,
             {"s_1": "kW_shifted", "s_3": "kW_shifted"},
-            {},
             series,
             facts,
             sources,
@@ -1567,8 +1566,21 @@ def test_presolve_inexact_singleton_and_ill_conditioned_bigm_preserves_feasibili
 def test_presolve_non_affine_names_preserves_epigraph_resolution() -> None:
     """non_affine_names blocks non-identity substitution (including across identity chains)
     while still allowing identity aliasing and eliminating the partner variable."""
-    from milp.highs_milp import _resolve_unit_alias_pos
     from milp.presolve import presolve_and_freeze
+
+    def _resolve_unit_alias_pos(model, name, fixed, affine_subs) -> int | None:
+        if name in fixed:
+            return None
+        if affine_subs is not None:
+            entry = affine_subs.get_entry(name)
+            if entry is not None:
+                if affine_subs.constant_at(entry) == 0.0:
+                    start = affine_subs.offsets[entry]
+                    end = affine_subs.offsets[entry + 1]
+                    if end - start == 1 and float(affine_subs.coefficients[start]) == 1.0:
+                        return int(affine_subs.columns[start])
+                return None
+        return int(model.column_position(name))
 
     bounds = BoundTable()
     cols = MatrixColumns(bounds)

@@ -77,7 +77,7 @@ def _resolve_stage_threads(explicit_threads: int | None) -> int | None:
 
 
 def _extract_runtime_options(work_in: Path) -> tuple[float, int, int | None]:
-    """Read time_limit_seconds, seed, and threads from /work/in request/parameters/config."""
+    """Read time_limit_seconds, seed, and threads from /work/in request/parameters."""
     time_limit: float = float(_DEFAULT_TIME_LIMIT)
     seed: int = _DEFAULT_SEED
     params: dict[str, Any] = {}
@@ -92,15 +92,6 @@ def _extract_runtime_options(work_in: Path) -> tuple[float, int, int | None]:
                 seed = int(req["seed"])
             if isinstance(req.get("parameters"), Mapping):
                 params.update(req["parameters"])
-
-    cfg_path = work_in / "calculation_config.json"
-    if cfg_path.is_file():
-        cfg = _read_json(cfg_path)
-        if isinstance(cfg, Mapping):
-            if cfg.get("time_limit_seconds") is not None:
-                time_limit = float(cfg["time_limit_seconds"])
-            if cfg.get("seed") is not None:
-                seed = int(cfg["seed"])
 
     params_path = work_in / "parameters.json"
     if params_path.is_file():

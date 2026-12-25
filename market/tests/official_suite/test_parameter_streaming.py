@@ -6,10 +6,15 @@ import gc
 import weakref
 
 import pytest
+from iesplan.computation.stage_inputs import resolve_unit_spec
+from milp.highs_milp import target_parameter_chunks, target_parameter_records
 from milp.matrix import SparseModel
-from milp.normalized_input import ComputationUnavailableError
-from milp.parameters import parameter_chunks, parameter_records
+from milp.normalized_input import ComputationUnavailableError, UnitTable
 from test_compact_final_matrix import _public_model
+
+
+def _unit_table() -> UnitTable:
+    return UnitTable({"1": resolve_unit_spec("1")})
 
 
 def test_parameter_records_keep_solver_positions_identity_and_sum_order():
@@ -17,11 +22,6 @@ def test_parameter_records_keep_solver_positions_identity_and_sum_order():
     terms = {"fixed": 1e16, "x": -1e16, "z": 1.0}
     node = {"constant": 0.0, "terms": terms}
     other = {"constant": 0.0, "terms": dict(terms)}
-    components = {
-        "a": dict(node, unit="CNY", caliber="cash"),
-        "b": dict(node, unit="CNY", caliber="cash"),
-        "c": dict(other, unit="CNY", caliber="cash"),
-    }
     series = (
         {
             "series_id": "state",
@@ -31,14 +31,19 @@ def test_parameter_records_keep_solver_positions_identity_and_sum_order():
             "columns": ("z", "x", "fixed"),
         },
     )
-    facts = {"amount": node, "same": node}
+    facts = {"construction_units": [], "amount": node, "same": node, "distinct": other}
     sources = {"groups": [], "sources": {}, "outputs": []}
     units = {"fixed": "1", "x": "1", "z": "1"}
-    records = list(parameter_records(model, units, components, series, facts, sources))
-    assert not any(row[0] in ("epigraph", "epigraph_flows", "epigraph_end") for row in records)
+    records = list(target_parameter_records(model, units, series, facts, sources, _unit_table()))
+    assert not any(
+        row[0] in ("epigraph", "epigraph_flows", "epigraph_end", "component")
+        for row in records
+    )
     assert len([row for row in records if row[0] == "expression"]) == 2
-    references = [row[-1] for row in records if row[0] == "component"]
-    assert references == [0, 0, 1]
+    emitted_facts = next(row[1] for row in records if row[0] == "facts")
+    assert emitted_facts["amount"] == {"expression": 0}
+    assert emitted_facts["same"] == {"expression": 0}
+    assert emitted_facts["distinct"] == {"expression": 1}
     positions = next(row[1] for row in records if row[0] == "positions")
     assert positions == [5, 4, 0]
 
@@ -50,9 +55,14 @@ def test_parameter_stream_releases_facts_without_cyclic_gc(close_early):
 
     def stream():
         terms = Terms(fixed=1.0)
-        facts = {"amount": {"constant": 0.0, "terms": terms}}
-        records = parameter_records(
-            SparseModel.from_public(_public_model()), {}, {}, (), facts, {"groups": []}
+        facts = {"construction_units": [], "amount": {"constant": 0.0, "terms": terms}}
+        records = target_parameter_records(
+            SparseModel.from_public(_public_model()),
+            {},
+            (),
+            facts,
+            {"groups": []},
+            _unit_table(),
         )
         return records, weakref.ref(terms)
 
@@ -70,28 +80,18 @@ def test_parameter_stream_releases_facts_without_cyclic_gc(close_early):
             gc.enable()
 
 
-def test_parameter_records_epigraph_tightness_check():
-    model = SparseModel.from_public(_public_model())
-    epigraphs = (("fixed", ("z", "x")),)
-    records = list(
-        parameter_records(
-            model, {"fixed": "1"}, {}, (), {}, {"groups": []}, epigraphs=epigraphs
-        )
-    )
-    tags = [row[0] for row in records]
-    assert ["epigraph", "epigraph_flows", "epigraph_end"] == [
-        tag for tag in tags if tag.startswith("epigraph")
-    ]
-    pos = {name: model.column_position(name) for name in ("fixed", "z", "x")}
-    assert next(row for row in records if row[0] == "epigraph") == ["epigraph", pos["fixed"]]
-    assert next(row for row in records if row[0] == "epigraph_flows") == [
-        "epigraph_flows",
-        [pos["z"], pos["x"]],
-    ]
-
-
 def test_parameter_record_emission_cooperates_with_existing_stop_probe():
     model = SparseModel.from_public(_public_model())
     with pytest.raises(ComputationUnavailableError) as error:
-        list(parameter_chunks(model, {}, {}, (), {}, {"groups": []}, stop=lambda: "cancelled"))
+        list(
+            target_parameter_chunks(
+                model,
+                {},
+                (),
+                {"construction_units": []},
+                {"groups": []},
+                _unit_table(),
+                stop=lambda: "cancelled",
+            )
+        )
     assert error.value.reason == "cancelled"

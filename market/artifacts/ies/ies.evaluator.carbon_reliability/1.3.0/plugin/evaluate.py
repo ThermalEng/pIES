@@ -127,7 +127,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     demand_instances = _device_ref_set(parameters.get("demand_devices"))
     grid_var_ids = _str_set(
         parameters.get("grid_import_variable_ids"),
-        ("electricity_import", "grid_import_kw"),
+        ("electricity_import",),
     )
     gen_var_ids = _str_set(
         parameters.get("generation_variable_ids"),
@@ -135,7 +135,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     )
     demand_var_ids = _str_set(
         parameters.get("demand_variable_ids"),
-        ("electricity_in", "load_kw"),
+        ("electricity_in",),
     )
 
     renewable_kw_by_step: list[float] = []
@@ -184,10 +184,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 if inst in renewable_instances:
                     _accumulate_kw(renewable_kw_by_step, vals, unit)
 
-            if is_power and (
-                (demand_instances and inst in demand_instances and var in demand_var_ids)
-                or (not demand_instances and var == "load_kw" and var in demand_var_ids)
-            ):
+            if is_power and demand_instances and inst in demand_instances and var in demand_var_ids:
                 _accumulate_kw(demand_kw_by_step, vals, unit)
                 demand_series_matched = True
 

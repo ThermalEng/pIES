@@ -5,8 +5,9 @@ import json
 from collections.abc import Mapping
 from types import SimpleNamespace
 
+from iesplan.computation.stage_inputs import resolve_unit_spec
 from iesplan.core.content import MemoryContent, read_content, text_lines
-from milp.parameters import RECORDS_PATH, parameter_chunks
+from milp.highs_milp import RECORDS_PATH
 
 
 def content_bytes(files):
@@ -77,30 +78,90 @@ def fixture_files(files):
     column_positions = {name: index for index, name in enumerate(names)}
     row_positions = {name: index for index, name in enumerate(rows)}
 
-    class Positions:
-        def column_position(self, name):
-            return column_positions[name]
+    unit_map = head.pop("unit_map")
+    head.pop("components", None)
+    head.pop("epigraphs", None)
+    series = head.pop("step_series") + head.pop("system_series")
+    facts = head.pop("financial_facts")
+    sources = head.pop("model_sources")
 
-        def column_names(self):
-            return iter(names)
+    def _unit_conv(unit_name: str) -> tuple[float, float]:
+        try:
+            spec = resolve_unit_spec(unit_name)
+            return float(spec["from_si_scale"]), float(spec["from_si_offset"])
+        except Exception:
+            return 1.0, 0.0
 
-        def row_names(self):
-            return iter(rows)
+    expressions: list[dict] = []
+    identities: dict[tuple[int, str], int] = {}
 
-    class Targets(list):
-        def solver_positions(self, model, kind):
-            positions = column_positions if kind == "column" else row_positions
-            return (positions[name] for name in self)
+    def _expr_refs(node):
+        if isinstance(node, Mapping):
+            if "constant" in node and "terms" in node:
+                key = (id(node["terms"]), float(node["constant"]).hex())
+                if key not in identities:
+                    identities[key] = len(expressions)
+                    expressions.append(dict(node))
+                return {"expression": identities[key]}
+            return {k: _expr_refs(v) for k, v in node.items()}
+        if isinstance(node, (tuple, list)):
+            return [_expr_refs(v) for v in node]
+        return node
 
-    for group in head["model_sources"]["groups"]:
-        group["targets"] = Targets(group["targets"])
+    fact_refs = _expr_refs(facts)
+    records: list[list] = []
+    if names:
+        records.append(["column_names", names])
+    if rows:
+        records.append(["row_names", rows])
+    for eid, expr in enumerate(expressions):
+        records.append(["expression", eid, float(expr["constant"])])
+        if expr["terms"]:
+            records.append([
+                "terms",
+                [[column_positions[n], float(c)] for n, c in expr["terms"].items()],
+            ])
+        records.append(["expression_end"])
+    if unit_map:
+        records.append([
+            "units",
+            [
+                [column_positions[n], u, *_unit_conv(u)]
+                for n, u in sorted(unit_map.items())
+                if n in column_positions
+            ],
+        ])
+    records.append(["facts", fact_refs])
+    for entry in series:
+        meta = {k: v for k, v in entry.items() if k != "columns"}
+        if "scale" not in meta or "offset" not in meta:
+            sc, off = _unit_conv(str(meta.get("unit", "1")))
+            meta.setdefault("scale", sc)
+            meta.setdefault("offset", off)
+        records.append(["series", meta])
+        if entry.get("columns"):
+            records.append(["positions", [column_positions[n] for n in entry["columns"]]])
+        records.append(["series_end"])
+    records.append(["sources", {k: v for k, v in sources.items() if k != "groups"}])
+    for group in sources.get("groups", ()):
+        indices = group["indices"]
+        records.append([
+            "source_group",
+            {k: v for k, v in group.items() if k not in ("targets", "indices")},
+            indices if isinstance(indices, Mapping) else None,
+        ])
+        pos_map = column_positions if str(group["role"]).startswith("column:") else row_positions
+        if group["targets"]:
+            records.append(["targets", [pos_map[t] for t in group["targets"]]])
+        if not isinstance(indices, Mapping) and indices:
+            records.append(["indices", list(indices)])
+        records.append(["source_group_end"])
 
-    files[RECORDS_PATH] = MemoryContent(b"".join(parameter_chunks(
-        Positions(), head.pop("unit_map"), head.pop("components"),
-        head.pop("step_series") + head.pop("system_series"),
-        head.pop("financial_facts"), head.pop("model_sources"),
-        head.pop("epigraphs", ()),
-    )))
+    jsonl = "".join(
+        json.dumps(r, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n"
+        for r in records
+    ).encode("utf-8")
+    files[RECORDS_PATH] = MemoryContent(jsonl)
     head["records"] = RECORDS_PATH
     head["column_count"] = len(names)
     files["input/parameters.json"] = MemoryContent(json.dumps(head).encode())

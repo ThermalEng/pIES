@@ -1869,15 +1869,16 @@ def _load_structured_acceleration(
             f"acceleration num_rows={num_rows!r} 与模型行数 {expected_num_row} 不一致"
         )
 
-    # Always validate technical_mutex_pairs for schema integrity.
-    tech_seen: set[int] = set()
-    tech_pairs = _validate_pair_list(
-        doc.get("technical_mutex_pairs"),
-        label="technical_mutex_pairs",
-        expected_num_col=expected_num_col,
-        expected_num_row=expected_num_row,
-        seen_bins=tech_seen,
-    )
+    tech_pairs: list[tuple[int, int, int, int, int]] = []
+    if "technical_mutex_pairs" in doc:
+        tech_seen: set[int] = set()
+        tech_pairs = _validate_pair_list(
+            doc.get("technical_mutex_pairs"),
+            label="technical_mutex_pairs",
+            expected_num_col=expected_num_col,
+            expected_num_row=expected_num_row,
+            seen_bins=tech_seen,
+        )
 
     pairs: list[tuple[int, int, int, int, int]] = []
     pair_families: list[int] = []

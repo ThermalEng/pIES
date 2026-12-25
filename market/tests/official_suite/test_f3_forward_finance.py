@@ -180,58 +180,23 @@ def _assert_generator_evaluator_parity(
     *,
     objective_value: float | None = None,
 ) -> None:
-    """Assert 1.8.0 forward evaluator matches generator financial_facts on all shared accounts."""
-    assert float(actual["construction_total"]) == pytest.approx(
-        float(gen_facts["construction_total"]), rel=1e-6, abs=1e-5
-    )
-    assert float(actual["annual_fixed_om"]) == pytest.approx(
-        float(gen_facts["annual_fixed_om"]), rel=1e-6, abs=1e-5
-    )
-    assert len(actual["annual_net_flows"]) == len(gen_facts["annual_net_flows"])
-    for idx, (a_cf, g_cf) in enumerate(
-        zip(actual["annual_net_flows"], gen_facts["annual_net_flows"], strict=True)
-    ):
-        assert float(a_cf) == pytest.approx(float(g_cf), rel=1e-6, abs=1e-4), (
-            f"annual_net_flows[{idx}]: {a_cf} != {g_cf}"
-        )
-    assert len(actual["annual_operation"]) == len(gen_facts["annual_operation"])
-    for idx, (a_op, g_op) in enumerate(
-        zip(actual["annual_operation"], gen_facts["annual_operation"], strict=True)
-    ):
-        assert a_op["financial_year"] == g_op["financial_year"]
-        for key in ("energy_net", "variable_om", "fixed_om", "maintenance", "demand_charge", "net"):
-            assert float(a_op[key]) == pytest.approx(float(g_op[key]), rel=1e-6, abs=1e-4), (
-                f"annual_operation[{idx}].{key}: {a_op[key]} != {g_op[key]}"
+    """Assert forward evaluator matches generator structural facts and MILP NPV objective."""
+    gen_units = gen_facts.get("construction_units") or []
+    act_units = actual.get("construction_units") or []
+    assert len(act_units) == len(gen_units)
+    for a_u, g_u in zip(act_units, gen_units, strict=True):
+        assert a_u["unit_id"] == g_u["unit_id"]
+        assert a_u["instance_id"] == g_u["instance_id"]
+        assert a_u["mode"] == g_u["mode"]
+        assert bool(a_u["built"]) is bool(round(float(g_u["built"])))
+        assert len(a_u["scales"]) == len(g_u["scales"])
+        for a_sc, g_sc in zip(a_u["scales"], g_u["scales"], strict=True):
+            assert a_sc["planning_variable_id"] == g_sc["planning_variable_id"]
+            assert a_sc["unit"] == g_sc["unit"]
+            expected_val = float(g_sc["value"]) * float(g_sc.get("scale", 1.0)) + float(
+                g_sc.get("offset", 0.0)
             )
-    assert len(actual["salvage_recoveries"]) == len(gen_facts["salvage_recoveries"])
-    for a_s, g_s in zip(actual["salvage_recoveries"], gen_facts["salvage_recoveries"], strict=True):
-        assert (a_s["asset_id"], a_s["t"]) == (g_s["asset_id"], g_s["t"])
-        assert float(a_s["amount"]) == pytest.approx(float(g_s["amount"]), rel=1e-6, abs=1e-4)
-    assert len(actual["monthly_demand"]) == len(gen_facts["monthly_demand"])
-    for a_d, g_d in zip(actual["monthly_demand"], gen_facts["monthly_demand"], strict=True):
-        assert (a_d["instance_id"], a_d["interface_id"], a_d["calendar_year"], a_d["calendar_month"]) == (
-            g_d["instance_id"],
-            g_d["interface_id"],
-            g_d["calendar_year"],
-            g_d["calendar_month"],
-        )
-        assert float(a_d["peak_power"]) == pytest.approx(float(g_d["peak_power"]), rel=1e-6, abs=1e-4)
-        assert float(a_d["charge"]) == pytest.approx(float(g_d["charge"]), rel=1e-6, abs=1e-4)
-    for tax_key, num_keys in (
-        ("vat", ("output_tax", "deductible_input", "paid", "carry", "receivable")),
-        ("vat_categories", ("output_tax", "deductible_input")),
-        ("income", ("taxable_base", "loss_used", "loss_generated", "loss_expired", "assessed")),
-        ("depreciation", ("amount",)),
-        ("derived", ("assessed", "paid")),
-    ):
-        a_rows = actual["tax_cash"][tax_key]
-        g_rows = gen_facts["tax_cash"][tax_key]
-        assert len(a_rows) == len(g_rows), f"tax_cash.{tax_key}: {len(a_rows)} != {len(g_rows)}"
-        for idx, (a_r, g_r) in enumerate(zip(a_rows, g_rows, strict=True)):
-            for nk in num_keys:
-                assert float(a_r[nk]) == pytest.approx(float(g_r[nk]), rel=1e-6, abs=1e-4), (
-                    f"tax_cash.{tax_key}[{idx}].{nk}: {a_r[nk]} != {g_r[nk]}"
-                )
+            assert float(a_sc["value"]) == pytest.approx(expected_val, rel=1e-6, abs=1e-5)
     if objective_value is not None:
         assert float(actual["evaluation"]["npv"]) == pytest.approx(objective_value, rel=1e-6, abs=1e-4)
 

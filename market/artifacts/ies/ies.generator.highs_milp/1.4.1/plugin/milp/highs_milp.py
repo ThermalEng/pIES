@@ -3,7 +3,7 @@
 Consumes normalized flat `/work/in/request.json` + flat numeric `series/*.csv`
 prepared by `backend/iesplan/computation/stage_inputs.py` and emits a complete
 `ies.solver-bundle@1.0.0` (`bundle.yaml`, `problem.mps`, `parameters.json`,
-`parameters.jsonl`, optional `epigraphs.json` & `acceleration.json`).
+`parameters.jsonl`, optional `acceleration.json`).
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ from .normalized_input import (
     load_artifact_doc_and_receipt,
     read_stop_reason,
 )
-from .parameters import RECORD_ITEMS, RECORDS_PATH
 from .presolve import AffineSubstitutions
 from .project import build_project_model_package_from_normalized
 
@@ -41,22 +40,18 @@ GENERATOR_VERSION = "1.4.1"
 GENERATOR_REF = f"{GENERATOR_ID}@{GENERATOR_VERSION}"
 SOLVER_REF = "ies.solver.highs@1.16.2"
 EXECUTOR_REF = "ies.executor.container@1.0.0"
-EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.3.1"
-ASSEMBLY_SCHEMA_VERSION = "1.0.0"
 
 FIXED_SEED = 0
 SUPPORTED_OUTPUTS = ("solution", "metrics")
 
 PROBLEM_PATH = "input/problem.mps"
 PARAMETERS_PATH = "input/parameters.json"
-EPIGRAPHS_PATH = "input/epigraphs.json"
+RECORDS_PATH = "input/parameters.jsonl"
+RECORD_ITEMS = 512
 DEFAULT_ACCELERATION_MODE = "on_demand_mutex"
 
 VARIABLE_MAP_SCHEMA = "ies.variable-map"
 VARIABLE_MAP_VERSION = "1.0.0"
-
-SOLVER_EPIGRAPH_SCHEMA = "ies.solver-epigraph"
-SOLVER_EPIGRAPH_VERSION = "1.0.0"
 
 
 def _batches(values: Any) -> Iterator[list[Any]]:
@@ -87,26 +82,6 @@ def _attach_scale_conversions(fact_refs: dict[str, Any], units: UnitTable) -> di
         _attach_scale_entry_conversions(unit_entry["scales"], units)
     _attach_scale_entry_conversions(fact_refs.get("planning_variables", ()), units)
     return fact_refs
-
-
-def _resolve_unit_alias_pos(
-    model: SparseModel,
-    name: str,
-    fixed: Mapping[str, float],
-    affine_subs: AffineSubstitutions | None,
-) -> int | None:
-    if name in fixed:
-        return None
-    if affine_subs is not None:
-        entry = affine_subs.get_entry(name)
-        if entry is not None:
-            if affine_subs.constant_at(entry) == 0.0:
-                start = affine_subs.offsets[entry]
-                end = affine_subs.offsets[entry + 1]
-                if end - start == 1 and float(affine_subs.coefficients[start]) == 1.0:
-                    return int(affine_subs.columns[start])
-            return None
-    return int(model.column_position(name))
 
 
 def _iter_series_records(
@@ -226,12 +201,10 @@ def _iter_series_records(
 def target_parameter_records(
     model: SparseModel,
     unit_map: Mapping[str, str],
-    components: Mapping[str, Mapping[str, Any]],
     series: Sequence[Mapping[str, Any]],
     facts: Mapping[str, Any],
     sources: Mapping[str, Any],
     units: UnitTable,
-    epigraphs: Sequence[tuple[str, tuple[str, ...]]] = (),
     *,
     fixed_values: Mapping[str, float] | None = None,
     affine_substitutions: AffineSubstitutions | None = None,
@@ -246,21 +219,6 @@ def target_parameter_records(
         yield ["column_names", batch]
     for batch in _batches(model.row_names()):
         yield ["row_names", batch]
-    for peak_name, flow_names in epigraphs:
-        peak_pos = _resolve_unit_alias_pos(model, peak_name, fixed, subs)
-        if peak_pos is None:
-            continue
-        active_flows = [
-            pos
-            for name in flow_names
-            if (pos := _resolve_unit_alias_pos(model, name, fixed, subs)) is not None
-        ]
-        if not active_flows:
-            continue
-        yield ["epigraph", peak_pos]
-        for batch in _batches(active_flows):
-            yield ["epigraph_flows", batch]
-        yield ["epigraph_end"]
 
     def register_expr(node: Mapping[str, Any]) -> int:
         identity = (id(node["terms"]), float(node["constant"]).hex())
@@ -269,10 +227,6 @@ def target_parameter_records(
             expressions.append(node)
         return identities[identity]
 
-    component_refs = [
-        (name, decl["unit"], decl["caliber"], register_expr(decl))
-        for name, decl in sorted(components.items())
-    ]
     fact_refs = _attach_scale_conversions(_expression_refs(facts, register_expr), units)  # type: ignore[arg-type]
     has_compact_fixed_t = hasattr(fixed, "_col_state")
     if has_compact_fixed_t:
@@ -367,8 +321,6 @@ def target_parameter_records(
     for batch in _batches(_surviving_unit_entries()):
         yield ["units", batch]
 
-    for entry in component_refs:
-        yield ["component", *entry]
     yield ["facts", fact_refs]
 
     for entry in series:
@@ -399,12 +351,10 @@ def target_parameter_records(
 def target_parameter_chunks(
     model: SparseModel,
     unit_map: Mapping[str, str],
-    components: Mapping[str, Mapping[str, Any]],
     series: Sequence[Mapping[str, Any]],
     facts: Mapping[str, Any],
     sources: Mapping[str, Any],
     units: UnitTable,
-    epigraphs: Sequence[tuple[str, tuple[str, ...]]] = (),
     *,
     fixed_values: Mapping[str, float] | None = None,
     affine_substitutions: AffineSubstitutions | None = None,
@@ -415,12 +365,10 @@ def target_parameter_chunks(
     for record in target_parameter_records(
         model,
         unit_map,
-        components,
         series,
         facts,
         sources,
         units,
-        epigraphs=epigraphs,
         fixed_values=fixed_values,
         affine_substitutions=affine_substitutions,
     ):
@@ -430,7 +378,7 @@ def target_parameter_chunks(
                 raise ComputationUnavailableError("生成阶段已停止", reason=reason)
         rec_i += 1
         tag = record[0]
-        if tag in ("positions", "targets", "indices", "epigraph_flows"):
+        if tag in ("positions", "targets", "indices"):
             yield (f'["{tag}",[{",".join(map(str, record[1]))}]]\n').encode("ascii")
         else:
             yield (
@@ -438,41 +386,6 @@ def target_parameter_chunks(
                 .encode("utf-8")
                 + b"\n"
             )
-
-
-def epigraphs_bytes(
-    model: SparseModel,
-    epigraphs: Sequence[tuple[str, tuple[str, ...]]],
-    *,
-    fixed_values: Mapping[str, float] | None = None,
-    affine_substitutions: AffineSubstitutions | None = None,
-) -> bytes:
-    """Serialize 0-based demand epigraph groups for solver-internal tightness checking."""
-    fixed = fixed_values or {}
-    subs = affine_substitutions if affine_substitutions else None
-    groups = []
-    for peak_name, flow_names in epigraphs:
-        peak_pos = _resolve_unit_alias_pos(model, peak_name, fixed, subs)
-        if peak_pos is None:
-            continue
-        flow_cols = [
-            pos
-            for name in flow_names
-            if (pos := _resolve_unit_alias_pos(model, name, fixed, subs)) is not None
-        ]
-        if not flow_cols:
-            continue
-        groups.append({"peak_col": peak_pos, "flow_cols": flow_cols})
-    payload = {
-        "schema": SOLVER_EPIGRAPH_SCHEMA,
-        "schema_version": SOLVER_EPIGRAPH_VERSION,
-        "num_columns": len(model.columns),
-        "epigraphs": groups,
-    }
-    return (
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2).encode("utf-8")
-        + b"\n"
-    )
 
 
 def _check_tariffs(doc: Mapping[str, Any]) -> None:
@@ -556,15 +469,13 @@ def generate_highs_bundle_from_normalized(
     seed = int(raw_seed) if raw_seed is not None else FIXED_SEED
 
     units = UnitTable(stage_input["unit_conversions"])
-    epigraphs: list[tuple[str, tuple[str, ...]]] = []
     fixed_values_holder: list[Mapping[str, float]] = []
     affine_subs_holder: list[AffineSubstitutions] = []
-    model, unit_map, objective_unit, facts, components, series, sources = (
+    model, unit_map, objective_unit, facts, series, sources = (
         build_project_model_package_from_normalized(
             stage_input,
             work_in=work_in,
             stop=stop,
-            epigraphs=epigraphs,
             presolve_fixed=True,
             fixed_values_holder=fixed_values_holder,
             affine_substitutions_out=affine_subs_holder,
@@ -601,29 +512,16 @@ def generate_highs_bundle_from_normalized(
                 target_parameter_chunks,
                 model,
                 unit_map,
-                components,
                 series,
                 facts,
                 sources,
                 units,
-                epigraphs=tuple(epigraphs),
                 fixed_values=fixed_values,
                 affine_substitutions=affine_subs,
                 stop=stop,
             )
         ),
     }
-    if epigraphs:
-        _check_stop(stop)
-        inputs.append({"path": EPIGRAPHS_PATH, "media_type": "application/json"})
-        files[EPIGRAPHS_PATH] = MemoryContent(
-            epigraphs_bytes(
-                model,
-                epigraphs,
-                fixed_values=fixed_values,
-                affine_substitutions=affine_subs,
-            )
-        )
 
     gen_opts: Mapping[str, Any] = (
         parameters
@@ -659,10 +557,7 @@ def generate_highs_bundle_from_normalized(
 
 
 __all__ = [
-    "ASSEMBLY_SCHEMA_VERSION",
     "DEFAULT_ACCELERATION_MODE",
-    "EPIGRAPHS_PATH",
-    "EVALUATOR_FINANCE_REF",
     "EXECUTOR_REF",
     "FIXED_SEED",
     "GENERATOR_ID",
@@ -670,14 +565,12 @@ __all__ = [
     "GENERATOR_VERSION",
     "PARAMETERS_PATH",
     "PROBLEM_PATH",
+    "RECORD_ITEMS",
     "RECORDS_PATH",
-    "SOLVER_EPIGRAPH_SCHEMA",
-    "SOLVER_EPIGRAPH_VERSION",
     "SOLVER_REF",
     "SUPPORTED_OUTPUTS",
     "VARIABLE_MAP_SCHEMA",
     "VARIABLE_MAP_VERSION",
-    "epigraphs_bytes",
     "generate_highs_bundle_from_normalized",
     "target_parameter_chunks",
     "target_parameter_records",

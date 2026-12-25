@@ -19,10 +19,9 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
+from jsonschema import Draft202012Validator
 
 CURRENT_PIES_VERSION = "2.0.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
@@ -1256,74 +1255,23 @@ def package_market_artifact(
 def _validate_data_generator_csv(
     csv_path: Path, *, produces: list[str] | tuple[str, ...]
 ) -> None:
-    import csv
-    import math
+    _ = produces
+    from .device_validate import MarketValidationError, _parse_device_data_csv
 
     if not csv_path.is_file():
         raise MarketError("data_generator output missing output.csv")
     try:
-        text = csv_path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise MarketError(f"data_generator output.csv is not valid UTF-8: {exc}") from exc
-
-    lines = [ln for ln in text.splitlines() if ln.strip()]
-    meta: dict[str, str] = {}
-    units: dict[str, str] = {}
-    header_idx: int | None = None
-    for idx, line in enumerate(lines):
-        if line.startswith("#"):
-            body = line[1:].strip()
-            if ":" not in body:
-                continue
-            key, val = body.split(":", 1)
-            key = key.strip()
-            val = val.strip()
-            if key.startswith("unit."):
-                units[key.removeprefix("unit.")] = val
-            else:
-                meta[key] = val
-            continue
-        header_idx = idx
-        break
-
-    if header_idx is None:
-        raise MarketError("data_generator output.csv missing CSV header")
-    header = [c.strip() for c in next(csv.reader([lines[header_idx]]))]
-    data_lines = lines[header_idx + 1 :]
-    if not data_lines:
-        raise MarketError("data_generator output.csv must contain at least 1 data row")
-
-    if meta.get("schema") != "ies.device-data" or meta.get("schema_version") != "1.0.0":
-        raise MarketError("data_generator output.csv expected ies.device-data@1.0.0")
-    if not meta.get("dataset_id"):
-        raise MarketError("data_generator output.csv missing '# dataset_id:' metadata")
-    if meta.get("source_mode") not in ("data_full", "data_raw"):
-        raise MarketError(f"data_generator output.csv invalid source_mode: {meta.get('source_mode')!r}")
-    if meta.get("resolution") not in ("15min", "30min", "1h"):
-        raise MarketError(f"data_generator output.csv invalid resolution: {meta.get('resolution')!r}")
-    if len(header) < 2 or header[0] != "step":
-        raise MarketError(f"ies.device-data output.csv invalid header: {header!r}")
-    for col in header[1:]:
-        if not units.get(col):
-            raise MarketError(f"ies.device-data output.csv missing '# unit.{col}:' metadata")
-
-    reader = csv.reader(data_lines)
-    for expected_step, row in enumerate(reader):
-        if len(row) != len(header):
-            raise MarketError(f"data_generator output.csv row {expected_step} column count mismatch")
-        try:
-            step = int(row[0].strip())
-        except ValueError as exc:
-            raise MarketError(f"data_generator output.csv invalid step {row[0]!r}") from exc
-        if step != expected_step:
-            raise MarketError(f"data_generator output.csv non-contiguous step {step} != {expected_step}")
-        for cell in row[1:]:
-            try:
-                val = float(cell.strip())
-            except ValueError as exc:
-                raise MarketError(f"data_generator output.csv non-numeric value {cell!r}") from exc
-            if not math.isfinite(val):
-                raise MarketError(f"data_generator output.csv non-finite value {cell!r}")
+        _parse_device_data_csv(
+            csv_path.read_bytes(),
+            label="data_generator output.csv",
+        )
+    except MarketValidationError as exc:
+        msg = str(exc)
+        if "non-sequential step" in msg:
+            msg = msg.replace("non-sequential step", "non-contiguous step")
+        elif "row width mismatch" in msg:
+            msg = msg.replace("row width mismatch", "column count mismatch")
+        raise MarketError(msg) from exc
 
 
 def validate_stage_outputs(

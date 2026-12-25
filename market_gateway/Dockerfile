@@ -1,4 +1,6 @@
-FROM python:3.12-slim
+ARG DOCKER_REGISTRY=""
+
+FROM ${DOCKER_REGISTRY}python:3.12-slim
 
 LABEL org.opencontainers.image.title="pIES Market Submission Gateway" \
       org.opencontainers.image.description="Stateless OTP and GitHub PR Submission Gateway for pIES Market" \

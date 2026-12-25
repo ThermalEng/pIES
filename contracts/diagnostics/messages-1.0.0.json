@@ -1380,9 +1380,9 @@
       "agent": "Match command unit exactly to type.split('.')[0] (one of model, assembly, layout, config, project, task)."
     },
     "ies.fix.proj.create_params": {
-      "zh-CN": "请提供非空项目名称及受支持的币种（CNY 或 USD）。",
-      "en-US": "Provide a non-empty project name and a supported currency (CNY or USD).",
-      "agent": "Pass a non-empty string for name and set currency to \"CNY\" or \"USD\" before retrying create_project."
+      "zh-CN": "请提供非空项目名称及受支持的币种（CNY、USD、EUR、JPY 或 GBP）。",
+      "en-US": "Provide a non-empty project name and a supported currency (CNY, USD, EUR, JPY, or GBP).",
+      "agent": "Pass a non-empty string for name and set currency to one of \"CNY\", \"USD\", \"EUR\", \"JPY\", or \"GBP\" before retrying create_project."
     },
     "ies.fix.proj.device_library_meta": {
       "zh-CN": "请选择契约允许的设备分类（category）与分层（tier）值后重试。",

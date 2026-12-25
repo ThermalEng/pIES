@@ -21,6 +21,6 @@
 | `emission_bindings` | `array` | 端口与排放因子绑定列表 `{label?, port: project_reference(device_interface), factor: factor_reference}` |
 | `renewable_devices` | `array` | 可再生能源发电设备实例列表（`project_reference(device)`，`generation` 分类） |
 | `demand_devices` | `array` | 末端电负荷设备实例列表（`project_reference(device)`，`load` 分类） |
-| `grid_import_variable_ids` | `array` | `['electricity_import', 'grid_import_kw']` |
+| `grid_import_variable_ids` | `array` | `['electricity_import']` |
 | `generation_variable_ids` | `array` | `['electric_out']` |
-| `demand_variable_ids` | `array` | `['electricity_in', 'load_kw']` |
+| `demand_variable_ids` | `array` | `['electricity_in']` |
