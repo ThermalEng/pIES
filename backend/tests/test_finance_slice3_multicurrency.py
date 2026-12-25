@@ -2,8 +2,8 @@
 
 覆盖契约：
 1. 发布段迁移见 ``test_release_migrations_pg.py``；
-2. 3+1 个内置币种无关地区财税模板（5 币种、独立唯一 profile.id、US MACRS 5/7y + 无池销售税，
-   移除旧 3 国模板）；
+2. 3+1 个内置币种无关地区财税模板（5 币种、确定性稳定 profile.id ``tpl.<slug>.<currency>``
+   幂等复用、US MACRS 5/7y + 无池销售税，移除旧 3 国模板）；
 3. 自定义 FinanceProfile 绑定币种门禁（跨地区允许、跨币种拒绝）与模板绑定 API；
 4. 无池不可抵扣销售税端到端（FinanceProfile -> merge_effective -> assembly 采购/建设放行、
    外售/inflow 拒绝）；
@@ -98,6 +98,7 @@ from iesplan.finance import (  # noqa: E402
     route_missing_tax_categories,
     strip_quote_metadata,
 )
+from iesplan.finance.region_templates import deterministic_template_profile_id  # noqa: E402
 from iesplan.identity.persistence import User as _UserForDDL  # noqa: E402,F401
 from iesplan.main import create_app  # noqa: E402
 from iesplan.modeling import build_math_contribution  # noqa: E402
@@ -184,13 +185,20 @@ def _price_csv(
 @pytest.mark.parametrize("tpl", BUILTIN_REGION_TEMPLATES, ids=lambda t: t.template_id)
 @pytest.mark.parametrize("currency", CURRENCIES)
 def test_all_builtin_region_templates_instantiate_for_all_currencies(tpl, currency: str) -> None:
+    expected_id = deterministic_template_profile_id(tpl.template_id, currency)
+    assert expected_id == f"tpl.{tpl.template_id.replace('-', '_')}.{currency.lower()}"
     p1 = instantiate_region_template(tpl.template_id, currency=currency, base_year=2026)
     p2 = instantiate_region_template(tpl.template_id, currency=currency, base_year=2026)
     assert isinstance(p1, FinanceProfile)
     assert p1.currency == currency
     assert p1.region == tpl.region
-    assert p1.profile_id != p2.profile_id
+    assert p1.profile_id == expected_id
+    assert p1.profile_id == p2.profile_id
     assert p1.profile_id != tpl.template_id
+    # Cross-currency isolation: same template under another currency gets a distinct deterministic ID
+    other_currency = "USD" if currency != "USD" else "CNY"
+    p_other = instantiate_region_template(tpl.template_id, currency=other_currency, base_year=2026)
+    assert p_other.profile_id != p1.profile_id
     # Must round-trip through merge_effective
     eff = merge_effective(p1, None)
     assert eff.currency == currency
@@ -292,7 +300,7 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     proj_after = client.get(f"/api/projects/{pid}", headers=hdrs).json()["project"]
     assert proj_after["region"] == "EU"
 
-    # Applying built-in template via endpoint creates unique EUR profile
+    # Applying built-in template via endpoint creates deterministic EUR profile and reuses one row
     tpl_resp = client.post(
         f"/api/projects/{pid}/finance-profile/from-template",
         json={"template_id": "cn-general-industrial"},
@@ -300,9 +308,47 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     )
     assert tpl_resp.status_code == 200, tpl_resp.text
     bound = tpl_resp.json()["finance_profile"]
+    first_row_id = tpl_resp.json()["row"]["id"]
     assert bound["profile"]["currency"] == "EUR"
     assert bound["profile"]["region"] == "CN-Mainland"
-    assert bound["profile"]["id"] != "cn-general-industrial"
+    assert bound["profile"]["id"] == "tpl.cn_general_industrial.eur"
+
+    # Repeated from-template on same project and on a second EUR project must reuse the exact same row
+    tpl_resp_2 = client.post(
+        f"/api/projects/{pid}/finance-profile/from-template",
+        json={"template_id": "cn-general-industrial"},
+        headers=hdrs,
+    )
+    assert tpl_resp_2.status_code == 200, tpl_resp_2.text
+    assert tpl_resp_2.json()["row"]["id"] == first_row_id
+    assert tpl_resp_2.json()["finance_profile"]["profile"]["id"] == "tpl.cn_general_industrial.eur"
+
+    resp_p2 = client.post(
+        "/api/projects",
+        json={
+            "name": "EU EUR Plant 2",
+            "currency": "EUR",
+            "region": "EU",
+            "baseline_resolution": "1h",
+            "baseline_start_year": 2026,
+            "baseline_operation_years": 2,
+            "baseline_scenario_mode": "single",
+        },
+        headers=hdrs,
+    )
+    assert resp_p2.status_code == 201, resp_p2.text
+    pid2 = resp_p2.json()["project"]["id"]
+    tpl_resp_3 = client.post(
+        f"/api/projects/{pid2}/finance-profile/from-template",
+        json={"template_id": "cn-general-industrial"},
+        headers=hdrs,
+    )
+    assert tpl_resp_3.status_code == 200, tpl_resp_3.text
+    assert tpl_resp_3.json()["row"]["id"] == first_row_id
+    listed = client.get("/api/finance-profiles", headers=hdrs).json()["items"]
+    cn_eur_rows = [it for it in listed if it["profile_id"] == "tpl.cn_general_industrial.eur"]
+    assert len(cn_eur_rows) == 1
+    assert cn_eur_rows[0]["id"] == first_row_id
 
     # The package boundary must enforce the same settlement currency as direct binding.
     exported = package_ops.export_package(db, user, pid)
@@ -320,6 +366,79 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
             target.writestr(entry, data)
     with pytest.raises(ImportValidationError):
         package_ops.propose_import(db, user, foreign.getvalue())
+
+
+def test_builtin_template_package_portability_across_different_start_years(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deterministic tpl.<slug>.<currency> must have identical canonical content across
+    instances regardless of each project's baseline_start_year so .pies.zip import succeeds."""
+    from iesplan.application.projects import lifecycle as proj_lifecycle
+    from iesplan.identity.contracts import UserRecord
+    from iesplan.storage import service as storage_service
+    from iesplan.storage.adapters.filesystem import FileSystemBlobStore
+
+    eng_a = create_engine("sqlite+pysqlite://")
+    eng_b = create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(eng_a)
+        Base.metadata.create_all(eng_b)
+
+        # Instance A: first project starts in 2025 -> exports package
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "inst_a")
+        monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+        with Session(eng_a) as db_a:
+            u_a = make_user(db_a, "pkg_inst_a")
+            rec_a = UserRecord(
+                id=u_a.id,
+                username=u_a.username,
+                display_name=u_a.display_name,
+                status="active",
+                is_system=False,
+            )
+            proj_a = proj_lifecycle.create_project(
+                db_a,
+                rec_a,
+                "Plant 2025",
+                "CNY",
+                region="CN-Mainland",
+                baseline_resolution="1h",
+                baseline_start_year=2025,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+            )
+            exported = package_ops.export_package(db_a, rec_a, proj_a.id)
+            pkg_bytes = get_object(db_a, exported.object_id)
+
+        # Instance B: already created a project starting in 2026 -> imports Instance A's package
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "inst_b")
+        monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+        with Session(eng_b) as db_b:
+            u_b = make_user(db_b, "pkg_inst_b")
+            rec_b = UserRecord(
+                id=u_b.id,
+                username=u_b.username,
+                display_name=u_b.display_name,
+                status="active",
+                is_system=False,
+            )
+            proj_lifecycle.create_project(
+                db_b,
+                rec_b,
+                "Plant 2026",
+                "CNY",
+                region="CN-Mainland",
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+            )
+            proposal = package_ops.propose_import(db_b, rec_b, pkg_bytes)
+            imported = package_ops.confirm_import(db_b, rec_b, proposal.id)
+            assert imported.id > 0
+    finally:
+        eng_a.dispose()
+        eng_b.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -2072,16 +2191,29 @@ def test_mcp_finance_templates_closure_and_fx_removed(
     )
     assert r_retired["isError"] is True
 
-    # 4) apply_finance_template: bind US MACRS & EU VAT templates & reject unknown/retired templates
+    # 4) apply_finance_template: bind US MACRS & EU VAT, idempotent reuse & reject retired templates
     r_tpl, d_tpl = _call(
         "apply_finance_template",
         {"project_id": pid, "template_id": "us-commercial-macrs"},
     )
     assert r_tpl["isError"] is False, d_tpl
+    assert d_tpl["finance_profile"]["profile"]["id"] == "tpl.us_commercial_macrs.usd"
     assert d_tpl["finance_profile"]["profile"]["currency"] == "USD"
     assert d_tpl["finance_profile"]["profile"]["region"] == "US"
     assert d_tpl["effective_finance_config"]["price_basis"] == "tax_exclusive"
     assert "macrs_5y" in d_tpl["effective_finance_config"]["tax_categories"]
+
+    r_tpl2, d_tpl2 = _call(
+        "apply_finance_template",
+        {"project_id": pid, "template_id": "us-commercial-macrs"},
+    )
+    assert r_tpl2["isError"] is False, d_tpl2
+    assert d_tpl2["row"]["id"] == d_tpl["row"]["id"]
+    assert d_tpl2["finance_profile"]["profile"]["id"] == "tpl.us_commercial_macrs.usd"
+    r_list, d_list = _call("list_finance_profiles", {})
+    assert r_list["isError"] is False, d_list
+    us_rows = [it for it in d_list["items"] if it["profile_id"] == "tpl.us_commercial_macrs.usd"]
+    assert len(us_rows) == 1
 
     for bad_tpl in ("nonexistent-tpl", "jp-general-industrial", "de-commercial", "gb-commercial"):
         r_bad_tpl, _ = _call(

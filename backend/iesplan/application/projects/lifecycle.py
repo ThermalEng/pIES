@@ -205,7 +205,6 @@ def _create_project(
             project.id,
             resolved_template_id,
             user.id,
-            base_year=baseline.start_year,
         )
         project = require_project(db, project.id)
     _audit(

@@ -204,7 +204,7 @@ def apply_finance_template_endpoint(
     db: DbSession,
     user: CurrentUser,
 ) -> dict:
-    """将内置币种无关地区模板按项目结算币种实例化为独立 FinanceProfile 并绑定。"""
+    """将内置币种无关地区模板按项目结算币种幂等实例化（tpl.<slug>.<currency>）并绑定。"""
     return revision_cases.apply_finance_template_case(
         db, user, project_id, payload.template_id
     )

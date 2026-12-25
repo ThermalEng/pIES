@@ -3111,3 +3111,476 @@ def test_migrate_device_prototypes_b9_unattributable_economics_pg(
         assert json.loads(get_object(db, old_oid)) == legacy_doc
     with pg_engine.begin() as conn:
         assert next_release._upgrade_migrate_device_prototypes_b9(conn) == (0, [])
+
+
+@pytest.mark.parametrize("customized_first", [False, True], ids=["builtin-first", "customized-first"])
+def test_consolidate_template_finance_profiles_pg(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, customized_first: bool
+) -> None:
+    """PG16 end-to-end test for B7 consolidate_template_finance_profiles migration."""
+    from iesplan.application.packages import operations as package_ops
+    from iesplan.configuration.persistence import (
+        EffectiveFinanceRevision,
+        FinanceOverridesRevision,
+    )
+    from iesplan.configuration.persistence import FinanceProfile as FinanceProfileORM
+    from iesplan.finance import (
+        EffectiveFinanceConfig,
+        FinanceOverrides,
+        FinanceProfile,
+        effective_from_yaml,
+        effective_to_yaml,
+        instantiate_region_template,
+        merge_effective,
+    )
+    from iesplan.identity.contracts import UserRecord
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations "
+                    "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text("INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        rand_cn_1 = "tpl.cn_general_industrial.cny.aaaa11111111"
+        rand_cn_2 = "tpl.cn_general_industrial.cny.bbbb22222222"
+        rand_cn_orphan = "tpl.cn_general_industrial.cny.cccc33333333"
+        rand_us_snap_only = "tpl.us_commercial_macrs.usd.dddd44444444"
+        canonical_cn = "tpl.cn_general_industrial.cny"
+        canonical_us = "tpl.us_commercial_macrs.usd"
+
+        prof_cn_1 = instantiate_region_template(
+            "cn-general-industrial", currency="CNY", base_year=2025, profile_id=rand_cn_1
+        )
+        prof_cn_2 = instantiate_region_template(
+            "cn-general-industrial", currency="CNY", base_year=2026, profile_id=rand_cn_2
+        )
+        prof_cn_orphan = instantiate_region_template(
+            "cn-general-industrial", currency="CNY", base_year=2026, profile_id=rand_cn_orphan
+        )
+        prof_us_snap = instantiate_region_template(
+            "us-commercial-macrs", currency="USD", base_year=2026, profile_id=rand_us_snap_only
+        )
+        customized_pid = "tpl.cn_general_industrial.cny.eeee55555555"
+        custom_pid = "tpl.company_policy.cny.ffff66666666"
+        customized_doc = instantiate_region_template(
+            "cn-general-industrial", currency="CNY", base_year=2025, profile_id=customized_pid
+        ).to_dict()
+        customized_doc["income_tax"]["rate"]["value"] = "0.17"
+        customized_profile = FinanceProfile.from_dict(customized_doc)
+        custom_doc = instantiate_region_template(
+            "cn-general-industrial", currency="CNY", base_year=2025, profile_id=custom_pid
+        ).to_dict()
+        custom_doc["income_tax"]["rate"]["value"] = "0.18"
+        custom_profile = FinanceProfile.from_dict(custom_doc)
+        customized_orphan_doc = json.loads(json.dumps(customized_doc))
+        customized_orphan_doc["profile"]["id"] = "tpl.cn_general_industrial.cny.777777777777"
+        customized_orphan = FinanceProfile.from_dict(customized_orphan_doc)
+
+        ovr_1 = FinanceOverrides.from_dict(
+            {
+                "schema": "ies.finance-overrides",
+                "schema_version": "1.0.0",
+                "profile_ref": {"id": rand_cn_1},
+                "income_tax": {"rate": {"value": "0.15", "unit": "1"}},
+            },
+            profile=prof_cn_1,
+        )
+        eff_1 = merge_effective(prof_cn_1, ovr_1)
+        ovr_2 = FinanceOverrides.empty_for_profile(prof_cn_2)
+        eff_2 = merge_effective(prof_cn_2, ovr_2)
+
+        with Session(eng) as db:
+            user = User(username="b7_pg_user", display_name="B7 PG", status="active")
+            db.add(user)
+            db.flush()
+            uid = user.id
+
+            def _seed_profile(prof: FinanceProfile) -> tuple[int, int]:
+                raw = json.dumps(prof.to_dict(), ensure_ascii=False, sort_keys=True).encode("utf-8")
+                handle = put_object(db, raw, "application/yaml", "finance_profile")
+                row = FinanceProfileORM(
+                    profile_id=prof.profile_id,
+                    region=str(prof.region),
+                    content=prof.to_dict(),
+                    object_id=handle.id,
+                    created_by=uid,
+                )
+                db.add(row)
+                db.flush()
+                attach(
+                    db,
+                    handle.id,
+                    "finance_profile",
+                    row.id,
+                    ref_entity_type="finance_profiles",
+                    purpose="finance_profile_yaml",
+                )
+                return row.id, handle.id
+
+            if customized_first:
+                customized_row_id, customized_oid = _seed_profile(customized_profile)
+            fp_cn1_id, _ = _seed_profile(prof_cn_1)
+            fp_cn2_id, _ = _seed_profile(prof_cn_2)
+            fp_orphan_id, fp_orphan_oid = _seed_profile(prof_cn_orphan)
+            fp_us_snap_id, _ = _seed_profile(prof_us_snap)
+            if not customized_first:
+                customized_row_id, customized_oid = _seed_profile(customized_profile)
+            custom_row_id, custom_oid = _seed_profile(custom_profile)
+            customized_orphan_id, customized_orphan_oid = _seed_profile(customized_orphan)
+
+            def _seed_project(
+                name: str,
+                start_year: int,
+                fp_row_id: int,
+                ovr: FinanceOverrides,
+                eff: EffectiveFinanceConfig,
+            ) -> tuple[int, int, int]:
+                proj = Project(
+                    name=name,
+                    owner_id=uid,
+                    created_by=uid,
+                    baseline_resolution="1h",
+                    baseline_start_year=start_year,
+                    baseline_operation_years=1,
+                    baseline_scenario_mode="single",
+                    currency="CNY",
+                    region="CN-Mainland",
+                )
+                db.add(proj)
+                db.flush()
+                draft_doc = {"model": {"devices": [], "connections": []}}
+                draft_obj = put_object(
+                    db,
+                    json.dumps(draft_doc).encode("utf-8"),
+                    "application/json",
+                    "project_content",
+                )
+                draft = Draft(
+                    project_id=proj.id,
+                    revision=1,
+                    content_object_id=draft_obj.id,
+                    is_current=True,
+                    updated_by=uid,
+                )
+                db.add(draft)
+                db.flush()
+                ovr_row = FinanceOverridesRevision(
+                    project_id=proj.id,
+                    revision=1,
+                    content=ovr.to_dict(),
+                    profile_id=ovr.profile_id,
+                    created_by=uid,
+                )
+                eff_obj = put_object(
+                    db,
+                    effective_to_yaml(eff).encode("utf-8"),
+                    "application/yaml",
+                    "effective_finance",
+                )
+                eff_row = EffectiveFinanceRevision(
+                    project_id=proj.id,
+                    revision=1,
+                    content=eff.to_dict(),
+                    profile_id=eff.profile_id,
+                    content_object_id=eff_obj.id,
+                    created_by=uid,
+                )
+                db.add_all([ovr_row, eff_row])
+                db.flush()
+                attach(
+                    db,
+                    eff_obj.id,
+                    "effective_finance_revision",
+                    eff_row.id,
+                    ref_entity_type="effective_finance_revisions",
+                    purpose="effective_finance_content",
+                )
+                proj.current_draft_id = draft.id
+                proj.finance_profile_id = fp_row_id
+                proj.overrides_revision = 1
+                proj.effective_finance_revision = 1
+                db.flush()
+                return proj.id, ovr_row.id, eff_row.id
+
+            p1_id, p1_ovr1_id, p1_eff1_id = _seed_project("b7_proj_2025", 2025, fp_cn1_id, ovr_1, eff_1)
+            p2_id, p2_ovr1_id, p2_eff1_id = _seed_project("b7_proj_2026", 2026, fp_cn2_id, ovr_2, eff_2)
+            preserved = []
+            for name, profile, row_id, object_id in (
+                ("customized_builtin", customized_profile, customized_row_id, customized_oid),
+                ("custom_namespace", custom_profile, custom_row_id, custom_oid),
+            ):
+                overrides = FinanceOverrides.empty_for_profile(profile)
+                effective = merge_effective(profile, overrides)
+                project_id, overrides_id, effective_id = _seed_project(
+                    name, 2025, row_id, overrides, effective
+                )
+                preserved.append((project_id, row_id, object_id, profile, overrides_id, effective_id))
+
+            # Frozen ProjectVersion + CalcSnapshots referencing rand_cn_1 and rand_us_snap_only
+            ver_doc = {
+                "model": {"devices": [], "connections": []},
+                "effective_finance": {
+                    "profile_id": rand_cn_1,
+                    "overrides_revision": 1,
+                    "revision": 1,
+                },
+            }
+            ver_obj = put_object(
+                db,
+                json.dumps(ver_doc, sort_keys=True).encode("utf-8"),
+                "application/json",
+                "project_content",
+            )
+            ver = ProjectVersion(
+                project_id=p1_id,
+                version_no=1,
+                name="frozen-v1",
+                created_by=uid,
+                reason="freeze",
+                baseline_resolution="1h",
+                baseline_start_year=2025,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+                region="CN-Mainland",
+                schema_version=1,
+                content_object_id=ver_obj.id,
+            )
+            db.add(ver)
+            db.flush()
+            snap_cn = CalcSnapshot(
+                project_version_id=ver.id,
+                dataset_version_ids=[],
+                calc_config_snapshot={"finance_profile_id": rand_cn_1},
+                schema_version="1.0.0",
+                result_adapter="ies.result-adapter.highs@1.0.0",
+                executor="ies.executor.local_process@1.0.0",
+                extension_versions={},
+                random_seed=1,
+                device_models={},
+                evaluation={"operation_years": 1},
+                created_by=uid,
+            )
+            snap_us = CalcSnapshot(
+                project_version_id=ver.id,
+                dataset_version_ids=[],
+                calc_config_snapshot={"finance_profile_id": rand_us_snap_only},
+                schema_version="1.0.0",
+                result_adapter="ies.result-adapter.highs@1.0.0",
+                executor="ies.executor.local_process@1.0.0",
+                extension_versions={},
+                random_seed=2,
+                device_models={},
+                evaluation={"operation_years": 1},
+                created_by=uid,
+            )
+            db.add_all([snap_cn, snap_us])
+            db.commit()
+            ver_id, ver_oid, snap_cn_id, snap_us_id = ver.id, ver_obj.id, snap_cn.id, snap_us.id
+
+        # 1. Read-only precheck reports canonical creation, project rebinding, and orphan deletion only
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any(canonical_cn in n and "will create canonical" in n for n in pre["notices"])
+        assert any(f"project #{p1_id}" in n and canonical_cn in n for n in pre["notices"])
+        assert any(f"project #{p2_id}" in n and canonical_cn in n for n in pre["notices"])
+        assert any(rand_cn_orphan in n and "will delete orphaned" in n for n in pre["notices"])
+        assert not any(rand_cn_1 in n and "will delete" in n for n in pre["notices"])
+        assert not any(rand_cn_2 in n and "will delete" in n for n in pre["notices"])
+        assert not any(rand_us_snap_only in n and "will delete" in n for n in pre["notices"])
+        for pid in (customized_pid, custom_pid, customized_orphan.profile_id):
+            assert not any(pid in notice for notice in pre["notices"]), (
+                f"Custom profile {pid} must not be selected by migration precheck"
+            )
+
+        # Precheck must not mutate DB
+        with eng.connect() as conn:
+            assert conn.execute(
+                text("SELECT COUNT(*) FROM finance_profiles WHERE profile_id = :pid"),
+                {"pid": canonical_cn},
+            ).scalar_one() == 0
+
+        # 2. Apply migration
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 5
+
+        with Session(eng) as db:
+            # Canonical CN profile created with valid object_refs
+            canon_cn_row = db.execute(
+                sa.select(FinanceProfileORM).where(FinanceProfileORM.profile_id == canonical_cn)
+            ).scalar_one()
+            assert canon_cn_row.content == instantiate_region_template(
+                "cn-general-industrial", currency="CNY"
+            ).to_dict()
+            canon_refs = db.execute(
+                text(
+                    "SELECT ref_type, ref_entity_type, ref_entity_id, purpose "
+                    "FROM object_refs WHERE object_id = :oid"
+                ),
+                {"oid": canon_cn_row.object_id},
+            ).mappings().all()
+            assert canon_refs == [
+                {
+                    "ref_type": "finance_profile",
+                    "ref_entity_type": "finance_profiles",
+                    "ref_entity_id": str(canon_cn_row.id),
+                    "purpose": "finance_profile_yaml",
+                }
+            ]
+
+            # Both active projects rebound to canonical row & appended new overrides/effective revisions
+            for pid, expected_cit in ((p1_id, "0.15"), (p2_id, None)):
+                proj = db.get(Project, pid)
+                assert proj is not None
+                assert proj.finance_profile_id == canon_cn_row.id
+                assert proj.overrides_revision == 2
+                assert proj.effective_finance_revision == 2
+
+                ovr2 = db.execute(
+                    sa.select(FinanceOverridesRevision).where(
+                        FinanceOverridesRevision.project_id == pid,
+                        FinanceOverridesRevision.revision == 2,
+                    )
+                ).scalar_one()
+                assert ovr2.profile_id == canonical_cn
+                assert ovr2.content["profile_ref"]["id"] == canonical_cn
+                if expected_cit is not None:
+                    assert ovr2.content["income_tax"]["rate"]["value"] == expected_cit
+
+                eff2 = db.execute(
+                    sa.select(EffectiveFinanceRevision).where(
+                        EffectiveFinanceRevision.project_id == pid,
+                        EffectiveFinanceRevision.revision == 2,
+                    )
+                ).scalar_one()
+                assert eff2.profile_id == canonical_cn
+                assert eff2.content["profile_id"] == canonical_cn
+                eff2_refs = db.execute(
+                    text(
+                        "SELECT ref_type, ref_entity_type, ref_entity_id, purpose "
+                        "FROM object_refs WHERE object_id = :oid"
+                    ),
+                    {"oid": eff2.content_object_id},
+                ).mappings().all()
+                assert eff2_refs == [
+                    {
+                        "ref_type": "effective_finance_revision",
+                        "ref_entity_type": "effective_finance_revisions",
+                        "ref_entity_id": str(eff2.id),
+                        "purpose": "effective_finance_content",
+                    }
+                ]
+                # Effective content object must parse via public YAML loader & match row content
+                parsed_eff2 = effective_from_yaml(
+                    get_object(db, eff2.content_object_id).decode("utf-8")
+                )
+                assert parsed_eff2.to_dict() == EffectiveFinanceConfig.from_dict(eff2.content).to_dict()
+
+            # Historical revisions, ProjectVersion, and CalcSnapshots are strictly untouched
+            ovr1_row = db.get(FinanceOverridesRevision, p1_ovr1_id)
+            eff1_row = db.get(EffectiveFinanceRevision, p1_eff1_id)
+            ovr2_hist = db.get(FinanceOverridesRevision, p2_ovr1_id)
+            eff2_hist = db.get(EffectiveFinanceRevision, p2_eff1_id)
+            assert ovr1_row is not None and ovr1_row.profile_id == rand_cn_1
+            assert eff1_row is not None and eff1_row.profile_id == rand_cn_1
+            assert ovr2_hist is not None and ovr2_hist.profile_id == rand_cn_2
+            assert eff2_hist is not None and eff2_hist.profile_id == rand_cn_2
+            ver_after = db.get(ProjectVersion, ver_id)
+            assert ver_after is not None and ver_after.content_object_id == ver_oid
+            assert json.loads(get_object(db, ver_after.content_object_id).decode("utf-8")) == ver_doc
+            assert db.get(CalcSnapshot, snap_cn_id).calc_config_snapshot == {
+                "finance_profile_id": rand_cn_1
+            }
+            assert db.get(CalcSnapshot, snap_us_id).calc_config_snapshot == {
+                "finance_profile_id": rand_us_snap_only
+            }
+
+            # Historically referenced random-suffix rows preserved; truly orphaned row deleted & detached
+            assert db.get(FinanceProfileORM, fp_cn1_id) is not None
+            assert db.get(FinanceProfileORM, fp_cn2_id) is not None
+            assert db.get(FinanceProfileORM, fp_us_snap_id) is not None
+            assert db.get(FinanceProfileORM, fp_orphan_id) is None
+            assert (
+                db.execute(
+                    text("SELECT COUNT(*) FROM object_refs WHERE object_id = :oid"),
+                    {"oid": fp_orphan_oid},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                db.execute(
+                    text("SELECT status FROM objects WHERE id = :oid"),
+                    {"oid": fp_orphan_oid},
+                ).scalar_one()
+                == "orphaned"
+            )
+
+            # Canonical US profile was created for the snap-only US group
+            assert (
+                db.execute(
+                    sa.select(FinanceProfileORM).where(FinanceProfileORM.profile_id == canonical_us)
+                ).scalar_one_or_none()
+                is not None
+            )
+            for project_id, row_id, object_id, profile, overrides_id, effective_id in preserved:
+                project = db.get(Project, project_id)
+                assert project.finance_profile_id == row_id
+                assert project.overrides_revision == 1
+                assert project.effective_finance_revision == 1
+                row = db.get(FinanceProfileORM, row_id)
+                assert row.content == profile.to_dict()
+                assert row.object_id == object_id
+                assert json.loads(get_object(db, object_id)) == profile.to_dict()
+                assert db.get(FinanceOverridesRevision, overrides_id).profile_id == profile.profile_id
+                assert db.get(EffectiveFinanceRevision, effective_id).content == merge_effective(
+                    profile, FinanceOverrides.empty_for_profile(profile)
+                ).to_dict()
+                assert db.execute(
+                    text("SELECT COUNT(*) FROM object_refs WHERE object_id = :oid"),
+                    {"oid": object_id},
+                ).scalar_one() == 1
+            orphan_after = db.get(FinanceProfileORM, customized_orphan_id)
+            assert orphan_after is not None
+            assert orphan_after.content == customized_orphan.to_dict()
+            assert db.execute(
+                text("SELECT COUNT(*) FROM object_refs WHERE object_id = :oid"),
+                {"oid": customized_orphan_oid},
+            ).scalar_one() == 1
+            assert db.execute(sa.select(FinanceProfileORM).where(
+                FinanceProfileORM.profile_id == "tpl.company_policy.cny"
+            )).scalar_one_or_none() is None
+
+            # Both migrated projects (originally base_year=2025 & base_year=2026) must export and
+            # pass propose_import (verifying merge_effective(profile, overrides) == effective)
+            actor = UserRecord(
+                id=uid,
+                username="b7_pg_user",
+                display_name="B7 PG",
+                status="active",
+                is_system=False,
+            )
+            for pid in (p1_id, p2_id, *(entry[0] for entry in preserved)):
+                exp = package_ops.export_package(db, actor, pid)
+                prop = package_ops.propose_import(db, actor, get_object(db, exp.object_id))
+                assert prop.id > 0
+
+        # 3. Strict idempotency on re-run and reapply_next
+        assert run_migrations(eng).changed_count == 0
+        pre_after = precheck_migrations(eng, reapply_next=True)
+        assert pre_after["notices"] == []
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()

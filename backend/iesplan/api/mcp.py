@@ -20,13 +20,13 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Annotated, Any
 
+from contracts.public_format import PUBLIC_CURRENCIES
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from contracts.public_format import PUBLIC_CURRENCIES
 from iesplan import __version__
 from iesplan.api.datasets import MAX_UPLOAD_BYTES
 from iesplan.api.deps import get_request_db
@@ -2860,7 +2860,8 @@ _TOOLS: tuple[_ToolSpec, ...] = (
     _ToolSpec(
         "apply_finance_template",
         "Instantiate a built-in currency-agnostic regional finance template for the project's "
-        "settlement currency and bind it to the project (creates a unique FinanceProfile ID).",
+        "settlement currency and bind it to the project (deterministically reuses or creates "
+        "tpl.<slug>.<currency> in the FinanceProfile registry).",
         {
             "type": "object",
             "required": ["project_id", "template_id"],
