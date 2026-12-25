@@ -6,6 +6,7 @@ from iesplan.migrations.guards import (
     NON_TERMINAL_TASK_STATUSES,
     FutureMigrationError,
     MigrationGuardError,
+    PackageMigrationError,
     UnsupportedUpgradePathError,
     UpgradeDrainError,
     assert_no_inflight_tasks,
@@ -31,8 +32,10 @@ from iesplan.migrations.runner import (
     apply_migrations,
     is_fresh_database,
     migration_status,
+    plan_package_import_migrations,
     precheck_migrations,
     run_migrations,
+    run_package_import_migrations,
     stamp_current_migrations,
 )
 
@@ -47,6 +50,7 @@ __all__ = [
     "NON_TERMINAL_TASK_STATUSES",
     "PENDING_RELEASE_VERSION",
     "PREREQUISITE_EQUIVALENTS",
+    "PackageMigrationError",
     "REQUIRED_PREREQUISITE_VERSIONS",
     "RETIRED_MIGRATION_VERSIONS",
     "ReleaseMigration",
@@ -61,7 +65,9 @@ __all__ = [
     "is_fresh_database",
     "list_inflight_tasks",
     "migration_status",
+    "plan_package_import_migrations",
     "precheck_migrations",
     "run_migrations",
+    "run_package_import_migrations",
     "stamp_current_migrations",
 ]

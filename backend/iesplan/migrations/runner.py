@@ -14,6 +14,7 @@ from sqlalchemy.engine import Connection, Engine
 from iesplan.migrations.guards import (
     FutureMigrationError,
     MigrationGuardError,
+    PackageMigrationError,
     UnsupportedUpgradePathError,
     UpgradeDrainError,
     assert_no_inflight_tasks,
@@ -393,11 +394,118 @@ def migration_status(
     }
 
 
+def _parse_semver_core(raw: str) -> tuple[int, int, int] | None:
+    text_val = raw.strip()
+    if text_val.startswith("v"):
+        text_val = text_val[1:]
+    core = text_val.split("+", 1)[0].split("-", 1)[0]
+    parts = core.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def plan_package_import_migrations(
+    exporter_version: str | None,
+    *,
+    current_version: str,
+    exporter_migration_head: str | None = None,
+    migrations: Sequence[MigrationEntry] | None = None,
+    min_upgrade_from: str = MIN_UPGRADE_FROM,
+) -> tuple[str, ...]:
+    """根据项目包 ``exporter_version`` 校验版本护栏并计算确认导入后需执行的公开版本段清单。
+
+    - ``exporter_version`` 缺席（如最小合成包）时按当前版本处理，返回空元组；
+    - 低于 ``min_upgrade_from`` 或高于 ``current_version`` 或格式非法时抛 ``PackageMigrationError``；
+    - 返回高于 ``exporter_version`` 的已冻结版本段以及（如非空且导出方尚未处于当前开发滚动段水位）
+      幂等开发滚动段 ``next``。
+    """
+    if exporter_version is None or (
+        isinstance(exporter_version, str) and not exporter_version.strip()
+    ):
+        return ()
+    if not isinstance(exporter_version, str):
+        raise PackageMigrationError(
+            f"项目包 exporter_version 字段非法: {exporter_version!r}",
+            exporter_version=str(exporter_version),
+        )
+    exporter_ver = exporter_version.strip()
+    exporter_tuple = _parse_semver_core(exporter_ver)
+    min_tuple = _parse_semver_core(min_upgrade_from)
+    current_tuple = _parse_semver_core(current_version)
+    if exporter_tuple is None:
+        raise PackageMigrationError(
+            f"项目包 exporter_version 版本格式非法: {exporter_ver!r}",
+            exporter_version=exporter_ver,
+        )
+    if min_tuple is not None and exporter_tuple < min_tuple:
+        raise PackageMigrationError(
+            f"项目包导出版本 ({exporter_ver}) 低于当前最低支持升级基线 ({min_upgrade_from})，拒绝导入",
+            exporter_version=exporter_ver,
+        )
+    if current_tuple is not None and exporter_tuple > current_tuple:
+        raise PackageMigrationError(
+            f"项目包由更高版本 ({exporter_ver}) 导出，"
+            f"当前版本 ({current_version}) 不支持降级导入，请先升级 pIES",
+            exporter_version=exporter_ver,
+        )
+
+    entries = _normalize_entries(migrations)
+    at_current_pending = (
+        current_tuple is not None
+        and exporter_tuple == current_tuple
+        and exporter_migration_head == PENDING_RELEASE_VERSION
+    )
+    planned: list[str] = []
+    for seg in entries:
+        if seg.version == PENDING_RELEASE_VERSION:
+            if not at_current_pending:
+                planned.append(seg.version)
+            continue
+        seg_tuple = _parse_semver_core(seg.version)
+        if seg_tuple is not None and exporter_tuple < seg_tuple:
+            planned.append(seg.version)
+    return tuple(planned)
+
+
+def run_package_import_migrations(
+    conn: Connection,
+    *,
+    segment_versions: Sequence[str],
+    migrations: Sequence[MigrationEntry] | None = None,
+) -> MigrationReport:
+    """在项目包确认导入同一数据库事务内直接复用既有公开版本段迁移函数。
+
+    不读写 ``schema_migrations`` 水位表，也不检查全站无关在途任务；所有变更随调用方事务原子提交或回滚。
+    """
+    wanted = set(segment_versions)
+    if not wanted:
+        return MigrationReport()
+    entries = _normalize_entries(migrations)
+    applied: list[str] = []
+    all_notices: list[str] = []
+    total_changed = 0
+    for seg in entries:
+        if seg.version not in wanted:
+            continue
+        changed, notices = _invoke_upgrade(seg, conn)
+        total_changed += changed
+        all_notices.extend(notices)
+        applied.append(seg.version)
+    return MigrationReport(
+        applied_versions=tuple(applied),
+        notices=tuple(all_notices),
+        changed_count=total_changed,
+        fresh_stamped=False,
+    )
+
+
 __all__ = [
     "FutureMigrationError",
     "MIGRATIONS",
     "MigrationGuardError",
     "MigrationReport",
+    "PackageMigrationError",
     "REQUIRED_PREREQUISITE_VERSIONS",
     "RETIRED_MIGRATION_VERSIONS",
     "UnsupportedUpgradePathError",
@@ -408,7 +516,9 @@ __all__ = [
     "is_fresh_database",
     "list_inflight_tasks",
     "migration_status",
+    "plan_package_import_migrations",
     "precheck_migrations",
     "run_migrations",
+    "run_package_import_migrations",
     "stamp_current_migrations",
 ]
