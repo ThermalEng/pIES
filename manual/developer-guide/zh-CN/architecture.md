@@ -73,7 +73,7 @@ pIES 将设备技术模型、拓扑连接、时序数据、财务规则与规划
 | 设备原型库 | `.device.yaml` / `.device.zip` | `DeviceDescriptor` | 分类元数据、`properties/interfaces/equations`、常值默认与 `regional_economics` 合法，供画布 Copy-on-Drop 克隆 |
 | 方程解析 | 自包含设备节点或系统受限方程 | 公共 AST 与数学贡献 | 变量、关系、单位和接口引用明确 |
 | 装配与检查 | 自包含装配 YAML/项目图、基线、数据绑定、规划配置、`EffectiveFinanceConfig` | 诊断或 `ValidatedAssemblyArtifact` | 内联节点、连接拓扑、数据列量纲、财务绑定和规划输入完整合法 |
-| 序列物化 | 规范装配与项目四字段计算基线 | 全周期连续 `MaterializedSet` | `constant`/`data_repeat`/`data_full`（含已由数据生成器落盘的标准序列）对齐到同一全周期 `step` |
+| 序列物化 | 规范装配与项目四字段计算基线 | 全周期连续 `MaterializedSet` | `constant`/`data_full`（含已由数据生成器落盘的标准序列）对齐到同一全周期 `step` |
 | 计算生成 | 装配产物、设备贡献、物化序列、有效财务快照、`CalculationConfig`、评价确认 | Solver Bundle | 能力匹配，求解包生成器产出的输入文件、结构化命令、输出与适配器声明完整 |
 | 受控求解 | Solver Bundle、资源与取消上下文 | `ExecutionReceipt` 与原始输出 | 命令在隔离环境执行，退出状态、资源统计和输出完整 |
 | 结果适配 | Bundle、执行回执、原始输出 | `ComputeResult` | 数学状态、业务单位、设备与系统序列、财务事实及版本锁完整 |

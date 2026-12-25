@@ -162,7 +162,7 @@ devices:
           expression: "electricity_in[t] = electricity_demand[t]"
     predefined_interfaces:
       electricity_demand:
-        mode: data_repeat
+        mode: data_full
         path: data/campus_load.data.csv
 
 connections:
@@ -246,9 +246,8 @@ Every `devices.<instance_id>` (`instance_id` is a stable `lower_snake_case` loca
 | `economics` | No | Inline economic configuration on this node (omitted or `{}` when cost-free), partitioned strictly by `asset_origin` |
 | `extensions` | No | Node-level namespaced extension map (omitting equals `{}`) |
 
-- **Predefined interface bindings and column selection**: **Every** `predefined` port declared on a node MUST declare exactly one of the following discriminated-union sources under `predefined_interfaces` (hand-authored/packaged files use project-relative CSV `path`, whereas persisted workspaces/snapshots use dataset-version object references; legacy `data_predict` and `target_type` are retired, and `data_raw` series reserved for data-generator inputs are rejected on device ports):
+- **Predefined interface bindings and column selection**: **Every** `predefined` port declared on a node MUST declare exactly one of the following discriminated-union sources under `predefined_interfaces` (hand-authored/packaged files use project-relative CSV `path`, whereas persisted workspaces/snapshots use dataset-version object references; legacy `data_repeat`, `data_predict`, and `target_type` are retired, and `data_raw` series reserved for data-generator inputs are rejected on device ports):
   - `{mode: constant, value}`
-  - `{mode: data_repeat, path, column?}`
   - `{mode: data_full, path, column?}`
   Here optional `column` selects the target data column inside a [Device Data CSV](device-data-csv.md): when `column` is omitted, a 1-data-column CSV binds its sole data column automatically (column name need not match `<iface>`), while a multi-column CSV defaults to the column named `<iface>`; assembly and materialization verify `resolution`, `source_mode` (`data_full` row count is checked directly at assembly validation against the full horizon step count of `project_baseline`), and physical dimensional compatibility between `unit.<column>` and the port's `unit`, converting units automatically.
 

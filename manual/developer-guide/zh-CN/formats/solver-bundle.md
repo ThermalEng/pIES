@@ -23,7 +23,7 @@ schema: ies.solver-bundle
 schema_version: "1.0.0"
 
 bundle:
-  generator: ies.generator.highs_milp@1.4.0
+  generator: ies.generator.highs_milp@1.4.1
   contract: ies.solver-bundle.mps@1.0.0
 
 inputs:
@@ -62,7 +62,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 - **断网容器与无 Shell 约束**：`solver` 容器经 `job_runner` 以 `--network=none`、只读挂载 `/work/in` 与独立 CPU/内存限额拉起，禁止 Shell 字符串拼接、`..` 路径逃逸与任意命令注入。
 - **执行回执（`ExecutionReceipt`）与 0-based 列序契约**：无论成功或失败均记录尝试、求解插件版本、起止时间、退出码或信号及容器限额/OOM 状态；进程退出码为 `0` 仅代表容器正常退出，求解器输出的 `primal_solution.json` 列值数组必须严格按 `input/problem.mps` 的 **0-based 原始列顺序**排列。
-- **内置 HiGHS 结构加速与通用还原边界区分**：官方 `ies.generator.highs_milp@1.4.0` 默认开启 `on_demand_mutex` 结构加速（可通过 [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"` 显式关闭）；**松弛互斥后的原模型约束容差核查仅属于官方内置 `ies.solver.highs`（`ies-highs-solver`）`on_demand_mutex` 内部质量控制**（不对未改写原模型或第三方求解器重验算，详见[计算生成与求解](../modules/engines.md#求解器内建结构加速官方内置-highs-质量控制)）。`backend` 极简子进程中的通用 `ResultAdapter` 只负责按 `variable_map`（`input/parameters.json` + `input/parameters.jsonl`）忠实还原业务单位标准工程解，**不对第三方 `solver` 执行重新验算**。
+- **内置 HiGHS 结构加速与通用还原边界区分**：官方 `ies.generator.highs_milp@1.4.1` 默认开启 `on_demand_mutex` 结构加速（可通过 [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"` 显式关闭）；**松弛互斥后的原模型约束容差核查仅属于官方内置 `ies.solver.highs`（`ies-highs-solver`）`on_demand_mutex` 内部质量控制**（不对未改写原模型或第三方求解器重验算，详见[计算生成与求解](../modules/engines.md#求解器内建结构加速官方内置-highs-质量控制)）。`backend` 极简子进程中的通用 `ResultAdapter` 只负责按 `variable_map`（`input/parameters.json` + `input/parameters.jsonl`）忠实还原业务单位标准工程解，**不对第三方 `solver` 执行重新验算**。
 
 ## 通用变量映射与参数记录
 
@@ -90,7 +90,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 ## 同次解财务事实映射
 
-在启用 `solution` 输出且取得可用主解时，适配器结合冻结财务表达式恢复 `ComputeResult.outputs.financial_facts`（配套当前契约版本规则见[冻结契约基线与项目包依赖](../file-formats.md#冻结契约基线与项目包依赖)）：
+在启用 `solution` 输出、取得可用主解且 `evaluators[]` 配置了主财务评价器（如官方 `ies.evaluator.finance@1.3.1`；`evaluators: []` 时跳过评价）时，由该评价器结合冻结财务表达式产出并封存 `financial_facts`（而非由 `backend` 通用 `ResultAdapter` 生成；配套当前契约版本规则见[冻结契约基线与项目包依赖](../file-formats.md#冻结契约基线与项目包依赖)）：
 
 | 字段 | 完整结构与业务语义 |
 |---|---|
@@ -135,7 +135,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 | `source` 类别 | `measure` | 封存路径与字段 | 轴与取值期间 |
 |---|---|---|---|
 | 增值税抵扣池 | `output_tax` / `deductible_input` / `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].output_tax` / `.deductible_input` / `.paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month`（月 `p`） |
-| 企业所得税 | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year`（评价年 `y`） |
+| 企业所得税 | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed`（`paid` 同映射至 `.assessed`） | `financial_year`（评价年 `y`） |
 | 附加税/派生税 | `assessed` | `tax_cash.derived[surtax_id=id, period=p].assessed` | 本规则轴（应计期 `p`） |
 | 附加税/派生税 | `paid` | `tax_cash.derived[surtax_id=id, payment_period=p].paid` | 本规则轴（支付期 `p`） |
 

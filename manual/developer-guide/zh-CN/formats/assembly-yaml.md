@@ -162,7 +162,7 @@ devices:
           expression: "electricity_in[t] = electricity_demand[t]"
     predefined_interfaces:
       electricity_demand:
-        mode: data_repeat
+        mode: data_full
         path: data/campus_load.data.csv
 
 connections:
@@ -246,9 +246,8 @@ extensions: {}
 | `economics` | 否 | 本节点内聚经济配置（无费用时可省略或写 `{}`），严格按 `asset_origin` 二分 |
 | `extensions` | 否 | 节点级命名空间化扩展区（省略等价于 `{}`） |
 
-- **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；已退役 `data_predict` 与 `target_type`，且拒绝将仅作数据生成器输入的 `data_raw` 绑定至设备端口）：
+- **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；已退役 `data_repeat`、`data_predict` 与 `target_type`，且拒绝将仅作数据生成器输入的 `data_raw` 绑定至设备端口）：
   - `{mode: constant, value}`
-  - `{mode: data_repeat, path, column?}`
   - `{mode: data_full, path, column?}`
   其中可选 `column` 指定目标 [设备数据 CSV](device-data-csv.md) 中的数据列名：省略 `column` 时，单数据列 CSV 自动绑定唯一数据列（无需列名与端口同名），多数据列 CSV 默认按与端口同名的列 `<iface>` 匹配；装配与物化阶段统一校验 `resolution`、`source_mode`（`data_full` 行数在装配阶段直接对照 `project_baseline` 全运营期总步数核对）及 `unit.<column>` 与端口 `unit` 的物理量纲兼容性并自动完成单位换算。
 

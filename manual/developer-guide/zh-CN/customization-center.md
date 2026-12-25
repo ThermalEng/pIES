@@ -128,7 +128,7 @@
   - `key_properties` 按 `.device.yaml` `properties` 声明顺序取前 6 项；
   - `ports[]` 与 `key_properties[]` 自动带出可选 `label`（映射自各自 `engineering_semantics.label`，省略时界面回退显示字段 ID）；
   - `supported_regions` 与 `regional_economics_summary`（无经济预设时为 `null`）按地区投影选型成本概览：统一币种 `currency`、`price_basis`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`；其中 `kind: evaluator` 且在 `plugin.yaml` 声明了静态 `indicators` 时，`build_index` 自动投影可选 `indicators[]`（`{id, label: {zh_cn?, en_us?}, unit}`）到 `index.json` 供未安装条目展示输出指标概览（其他插件 `kind` 禁止携带该键）。
-- **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 定制中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
+- **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 扩展中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
 - **下架隔离**：公共市场下架仅将对应条目从远端可分发索引移除（或标记停止分发），**绝不远程自动撤销或破坏各 pIES 实例本地已安装的制品**。
 
 ### 极薄无状态投稿与通知网关协议
@@ -176,7 +176,7 @@
 - **官方离线套件**包含官方基础设备原型包（`.device.zip`）和核心计算插件，统一维护于 `market/artifacts/ies/`。Docker 构建将制品打包到 `backend` 的 `/app/official-suite/`。首次初始化走标准设备原型导入及插件构建和断网自检流程。新成员默认启用当前已审批且就绪的套件制品（其中 `generic` 原型默认常驻建模画布选框），管理员停用的制品在重启后仍保持停用。
 - **已有实例升级制品**可在市场选择新修订或版本，也可在本地模式导入随程序附带的离线套件。先升级 pIES 程序，再导入新设备修订与插件版本。计算配置引用精确插件版本，覆盖升级后应重新选择新版并保存配置。
 - 生成器和财务评价器共用的纯数学规则位于 `market/official_shared/`。打包器按 `official_inject.yaml` 注入共享模块，`pies_market.export_official` 将自包含制品导出到独立市场仓库。
-- **对象引用保护**：仍被历史项目版本、任务快照或证据引用的对象存储包受 `ObjectOwner` 保护不得物理删除。
+- **对象引用保护**：仍被历史项目版本、任务快照或证据引用的对象存储包受引用清单（`object_refs`）保护不得物理删除。
 
 ## 外部交付自检清单
 

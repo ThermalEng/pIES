@@ -23,7 +23,7 @@ schema: ies.solver-bundle
 schema_version: "1.0.0"
 
 bundle:
-  generator: ies.generator.highs_milp@1.4.0
+  generator: ies.generator.highs_milp@1.4.1
   contract: ies.solver-bundle.mps@1.0.0
 
 inputs:
@@ -62,7 +62,7 @@ All input and output files inside a Bundle adhere to a repeatable, read-only chu
 
 - **Network-disabled containers & shell-free execution**: `solver` containers launch via `job_runner` with `--network=none`, read-only `/work/in`, and explicit CPU/memory caps, prohibiting shell string composition, `..` traversal, and arbitrary command injection.
 - **Execution receipt (`ExecutionReceipt`) & 0-based column order**: Regardless of success or failure, the runtime records attempt/solver plugin versions, start/end timestamps, exit code or signal, and container limit/OOM status; exit code `0` indicates clean container exit only, and `primal_solution.json` column values MUST strictly follow the **0-based original column order** of `input/problem.mps`.
-- **Distinguishing built-in HiGHS acceleration checks from universal restoration**: Official `ies.generator.highs_milp@1.4.0` enables `on_demand_mutex` structural acceleration by default (disable via [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"`); **original-model constraint tolerance verification under relaxed mutexes belongs strictly to official built-in `ies.solver.highs` (`ies-highs-solver`)'s `on_demand_mutex` internal quality control** (never re-verifying unmodified models or third-party solvers; see [Computation Generation and Solving](../modules/engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)). The universal `ResultAdapter` inside `backend`'s minimal subprocess solely restores the canonical business-unit engineering solution from `variable_map` (`input/parameters.json` + `input/parameters.jsonl`) faithfully and **never re-solves or certifies third-party `solver` plugins**.
+- **Distinguishing built-in HiGHS acceleration checks from universal restoration**: Official `ies.generator.highs_milp@1.4.1` enables `on_demand_mutex` structural acceleration by default (disable via [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"`); **original-model constraint tolerance verification under relaxed mutexes belongs strictly to official built-in `ies.solver.highs` (`ies-highs-solver`)'s `on_demand_mutex` internal quality control** (never re-verifying unmodified models or third-party solvers; see [Computation Generation and Solving](../modules/engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)). The universal `ResultAdapter` inside `backend`'s minimal subprocess solely restores the canonical business-unit engineering solution from `variable_map` (`input/parameters.json` + `input/parameters.jsonl`) faithfully and **never re-solves or certifies third-party `solver` plugins**.
 
 ## Universal Variable Mapping and Parameter Records
 
@@ -90,7 +90,7 @@ When assembly declares `outputs.system_series`, the generator registers `{series
 
 ## Same-Solve Financial Fact Mapping
 
-When `solution` output is enabled and a usable primal solution exists, the adapter evaluates frozen financial expressions to publish `ComputeResult.outputs.financial_facts` (current contract versioning rules appear in [Frozen Contract Baseline and Project Package Dependencies](../file-formats.md#frozen-contract-baseline-and-project-package-dependencies)):
+When `solution` output is enabled, a usable primal solution exists, and `evaluators[]` includes a primary financial evaluator (e.g., official `ies.evaluator.finance@1.3.1`; skipped when `evaluators: []`), that evaluator evaluates frozen financial expressions to publish and seal `financial_facts` (rather than `backend`'s universal `ResultAdapter`; current contract versioning rules appear in [Frozen Contract Baseline and Project Package Dependencies](../file-formats.md#frozen-contract-baseline-and-project-package-dependencies)):
 
 | Field | Complete Structure and Business Semantics |
 |---|---|
@@ -135,7 +135,7 @@ Financial `kind: tax` references and baseline `kind: tax` selectors read sealed 
 | `source` Kind | `measure` | Sealed Path and Field | Axis & Period |
 |---|---|---|---|
 | VAT Credit Pool | `output_tax` / `deductible_input` / `paid` / `refund_confirmed` / `refund_received` / `credit_balance` / `receivable` | `tax_cash.vat[pool=id, month=p].output_tax` / `.deductible_input` / `.paid` / `.refund_claimed` / `.refund_arrived` / `.carry` / `.receivable` | `tax_month` (month `p`) |
-| Corporate Income Tax | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed` / `.tax` | `financial_year` (eval year `y`) |
+| Corporate Income Tax | `taxable_base` / `loss_used` / `assessed` / `paid` | `tax_cash.income[year=y].taxable_base` / `.loss_used` / `.assessed` (`paid` also maps to `.assessed`) | `financial_year` (eval year `y`) |
 | Surtax / Derived Tax | `assessed` | `tax_cash.derived[surtax_id=id, period=p].assessed` | Rule's own axis (accrual `p`) |
 | Surtax / Derived Tax | `paid` | `tax_cash.derived[surtax_id=id, payment_period=p].paid` | Rule's own axis (payment `p`) |
 
