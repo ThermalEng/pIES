@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { uploadLoad } from './setup/api'
 // D2 数据集版本历史失败不能当无版本。
 //
-// 成功路径真实不 mock: 数据集与版本经公开 API 创建/采样,
-// 版本弹框内容与同一版本 GET 响应对照。failure 仅用定向 HTTP 500
+// 成功路径真实不 mock: 数据集与版本经公开 API 创建/上传,
+// 主表版本/分辨率展示与 CSV 下载正文均与后端真实响应对照。failure 仅用定向 HTTP 500
 // 拦截版本详情; 不注库、不注入页面状态、不 mock 成功正文。
 // 无需求解与财务。经项目列表切项目会卸载 DataPage 再挂载, 不声称 state 沿用;
 // 开读清旧 state 见源码, 浏览器只覆盖失败/恢复行为, 不夸大。
@@ -39,10 +40,11 @@ test.describe('D2: 版本加载失败可见', () => {
     const dsA1Id: number = dsA1.dataset?.id ?? dsA1.id
     await uploadLoad(apiCtx.request, `/api/projects/${pidA}/datasets/${dsA1Id}`, userToken)
     const dsA2Name = uniqueName('D2-A2空')
-    await requestJson(apiCtx.request, 'POST', `/api/projects/${pidA}/datasets`, {
+    const dsA2 = await requestJson(apiCtx.request, 'POST', `/api/projects/${pidA}/datasets`, {
       name: dsA2Name,
     }, userToken)
-    // 同一真实版本的身份与关键元数据(弹框对照用, 不替代被测读取)。
+    const dsA2Id: number = dsA2.dataset?.id ?? dsA2.id
+    // 同一真实版本的身份与关键元数据(主表对照用, 不替代被测读取)。
     const detailA1 = await requestJson(apiCtx.request, 'GET', `/api/projects/${pidA}/datasets/${dsA1Id}`, undefined, userToken)
     const verA1 = (detailA1.versions ?? [])[0]
     expect(verA1?.id).toBeTruthy()
@@ -105,14 +107,26 @@ test.describe('D2: 版本加载失败可见', () => {
     await expect(page.getByText(dsA2Name)).toBeVisible({ timeout: 60_000 })
     await expect(page.getByText(verBadge).first()).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText('该数据集暂无版本').first()).toBeVisible({ timeout: 30_000 })
-    // A1 版本弹框内容与同一版本 GET 响应同源(编号/分辨率)。
-    await page.locator('tr', { hasText: dsA1Name }).getByRole('button', { name: '版本列表' }).click({ timeout: 30_000 })
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByText(verBadge)).toBeVisible({ timeout: 30_000 })
-    await expect(dialog.getByText(verResolution, { exact: true })).toBeVisible({ timeout: 30_000 })
-    // 页眉图标关闭与页脚文字关闭同名, 取页脚确认按钮。
-    await dialog.getByRole('button', { name: '关闭' }).last().click({ timeout: 30_000 })
-    await expect(dialog).toBeHidden({ timeout: 30_000 })
+    // A1 主表行直接展示同一版本 GET 响应的编号/分辨率，且支持下载原始 CSV；无版本行 A2 下载按钮禁用。
+    const rowA1 = page.locator('tr', { hasText: dsA1Name })
+    await expect(rowA1.getByText(verBadge)).toBeVisible({ timeout: 30_000 })
+    await expect(rowA1.getByText(verResolution, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId(`data-download-${dsA2Id}`)).toBeDisabled()
+    const downloadBtnA1 = page.getByTestId(`data-download-${dsA1Id}`)
+    await expect(downloadBtnA1).toBeEnabled()
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 60_000 }),
+      downloadBtnA1.click({ timeout: 30_000 }),
+    ])
+    expect(download.suggestedFilename()).toBe(`${dsA1Name}_v${verA1.version_no}.csv`)
+    const downloadPath = await download.path()
+    expect(downloadPath).toBeTruthy()
+    const expectedCsvResp = await apiCtx.request.get(
+      `${APP}/api/projects/${pidA}/datasets/${dsA1Id}/versions/${verA1.version_no}/download`,
+      { headers: { Authorization: `Bearer ${userToken}` } },
+    )
+    expect(expectedCsvResp.ok()).toBe(true)
+    expect(readFileSync(downloadPath as string, 'utf-8')).toBe(await expectedCsvResp.text())
 
     // 同项目 A1 版本失败(reload 重进, 不声称 state 沿用):
     // 整组错误, A1/A2 行均不发布(A2 成功也不缩水), 无伪无版本。
@@ -123,7 +137,7 @@ test.describe('D2: 版本加载失败可见', () => {
     expect(await page.getByText(dsA1Name).count()).toBe(0)
     expect(await page.getByText(dsA2Name).count()).toBe(0)
     expect(await page.getByText('该数据集暂无版本').count()).toBe(0)
-    expect(await page.getByRole('button', { name: '版本列表' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '下载 CSV' }).count()).toBe(0)
     expect(writePosts).toEqual([])
     // 解除后重试: A1/A2 真实行恢复, 版本号/分辨率与已有 API 同源, A2 仍合法空。
     failA1Version = false
@@ -152,7 +166,7 @@ test.describe('D2: 版本加载失败可见', () => {
     expect(await page.getByText(dsA1Name).count()).toBe(0)
     expect(await page.getByText(dsA2Name).count()).toBe(0)
     expect(await page.getByText('该数据集暂无版本').count()).toBe(0)
-    expect(await page.getByRole('button', { name: '版本列表' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: '下载 CSV' }).count()).toBe(0)
     expect(await page.getByText(dsBName).count()).toBe(0)
     expect(writePosts).toEqual([])
 
