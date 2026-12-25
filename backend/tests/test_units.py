@@ -2,11 +2,68 @@
 
 import pytest
 
+from iesplan.core.econ_units import (
+    check_unit_currency_and_dims,
+    extract_currency,
+    parse_money_atom,
+)
 from iesplan.core.units import (
     UnitError,
     convert,
+    dims_of,
     format_value,
 )
+
+
+class TestEconomicsCompositeUnits:
+    @pytest.mark.parametrize(
+        "unit, property_unit, currency, expected_dims, require_slash",
+        [
+            ("CNY·m2/W", "W/m2", "CNY", {"currency": 1}, False),
+            ("USD*m2/W", "W/m2", "USD", {"currency": 1}, False),
+            ("EUR·m3/kWh", "kWh/m3", "EUR", {"currency": 1}, False),
+            ("JPY·h/m3", "m3/h", "JPY", {"currency": 1}, False),
+            ("GBP·K", "1/K", "GBP", {"currency": 1}, False),
+            ("CNY·m2/W/a", "W/m2", "CNY", {"currency": 1, "time": -1}, True),
+        ],
+    )
+    def test_property_reciprocal_cost_crosses_money_boundary(
+        self, unit, property_unit, currency, expected_dims, require_slash
+    ):
+        atom = parse_money_atom({"value": "10", "unit": unit})
+        assert not isinstance(atom, str), atom
+        assert extract_currency(atom[1]) == currency
+        assert check_unit_currency_and_dims(
+            atom[1],
+            currency=currency,
+            extra_dims=dict(dims_of(property_unit)),
+            expected_dims=expected_dims,
+            require_slash=require_slash,
+        ) == (currency, None)
+
+    @pytest.mark.parametrize("unit", ["kW/CNY", "m2·CNY/W"])
+    def test_currency_must_be_first_factor(self, unit):
+        assert extract_currency(unit) is None
+        assert check_unit_currency_and_dims(unit, currency="CNY") == (None, "missing_currency")
+
+    @pytest.mark.parametrize("unit", ["CNY", "CNY·K"])
+    def test_rate_still_requires_explicit_denominator(self, unit):
+        assert check_unit_currency_and_dims(unit, currency="CNY", require_slash=True) == (
+            "CNY",
+            "missing_denominator",
+        )
+
+    def test_composite_cost_still_requires_matching_currency(self):
+        assert check_unit_currency_and_dims(
+            "USD·m2/W", currency="CNY", extra_dims=dict(dims_of("W/m2"))
+        ) == ("USD", "currency_mismatch:CNY!=USD")
+
+    def test_composite_cost_still_requires_matching_dimensions(self):
+        currency, error = check_unit_currency_and_dims(
+            "CNY·m2/W", currency="CNY", extra_dims=dict(dims_of("kW"))
+        )
+        assert currency == "CNY"
+        assert error is not None and error.startswith("dimension_mismatch:")
 
 
 class TestConvertEnergy:

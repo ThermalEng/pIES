@@ -20,10 +20,22 @@ import type {
   ResolvedTaxCategory,
   TaxCategoryOption,
 } from '../../finance/taxRouting'
+import {
+  defaultEnergyVolumeUnit,
+  deriveAnnualConstantUnitCostUnit,
+  deriveInterfaceFlowUnitCostUnit,
+  deriveLinearUnitCostUnit,
+} from '../../../shared/units'
 import { parseYamlOrJsonObject, serializeYamlDoc } from '../../../shared/yamlDoc'
 import { formatRegionBadge } from '../quoteLocalization'
 import type { RegionalReferenceQuote } from '../quoteLocalization'
 
+export {
+  defaultEnergyVolumeUnit,
+  deriveAnnualConstantUnitCostUnit,
+  deriveInterfaceFlowUnitCostUnit,
+  deriveLinearUnitCostUnit,
+}
 export type { TaxCategoryOption }
 import type {
   ConstructionItemSpec,
@@ -275,23 +287,12 @@ export function isTariffEligiblePort(port: Pick<DeviceEconomicsPortInfo, 'direct
   return port.direction === 'in' || port.direction === 'out'
 }
 
-/** 由端口流量单位推导月累计量默认单位（功率默认 kWh；体积/质量流量去 /h 后缀）。 */
-export function defaultEnergyVolumeUnit(portUnit: string | null): string {
-  if (!portUnit || portUnit === 'kW' || portUnit === 'MW' || portUnit === 'W') {
-    return 'kWh'
-  }
-  if (portUnit.endsWith('/h') && portUnit.length > 2) {
-    return portUnit.slice(0, -2)
-  }
-  return portUnit
-}
-
 function defaultEnergyUnit(currency: string, portUnit: string | null): string {
-  return `${currency}/${defaultEnergyVolumeUnit(portUnit)}`
+  return deriveInterfaceFlowUnitCostUnit(currency, portUnit, 'integrate_positive')
 }
 
 function defaultPowerRateUnit(currency: string, portUnit: string | null): string {
-  return `${currency}/${portUnit || 'kW'}`
+  return deriveLinearUnitCostUnit(currency, portUnit || 'kW')
 }
 
 function cloneEconomics(econ: DeviceEconomics | null | undefined): DeviceEconomics {
@@ -408,7 +409,7 @@ function AnnualSeriesScheduleEditor({
   }
 
   return (
-    <div className="ies-stack" style={{ gap: '4px' }}>
+    <div className="ies-stack" style={{ gap: '6px' }}>
       {conflictYear ? (
         <Alert variant="error" closable onClose={() => setConflictYear(null)}>
           {zh
@@ -416,13 +417,20 @@ function AnnualSeriesScheduleEditor({
             : `Operating year ${conflictYear} already exists; existing entry preserved. Use another year or remove the conflicting entry first.`}
         </Alert>
       ) : null}
+      {Object.keys(schedule).length > 0 ? (
+        <div className="mp-econ-schedule-head" aria-hidden="true">
+          <span>{zh ? '年份' : 'Year'}</span>
+          <span>{zh ? '金额' : 'Amount'}</span>
+          <span>{zh ? '单位' : 'Unit'}</span>
+          <span />
+        </div>
+      ) : null}
       {Object.entries(schedule).map(([yr, atom]) => (
-        <div key={yr} className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+        <div key={yr} className="mp-econ-schedule-row">
           <Input
             aria-label={`maintenance[${itemIdx}].year[${yr}]`}
             value={yearDrafts[yr] ?? yr}
             disabled={disabled}
-            style={{ maxWidth: '58px' }}
             onChange={(e) => {
               setConflictYear(null)
               setYearDrafts((prev) => ({ ...prev, [yr]: e.target.value }))
@@ -447,6 +455,7 @@ function AnnualSeriesScheduleEditor({
             }
           />
           <Input
+            className="mp-econ-unit-input"
             aria-label={`maintenance[${itemIdx}].schedule[${yr}].unit`}
             value={atom.unit}
             disabled={disabled}
@@ -472,6 +481,7 @@ function AnnualSeriesScheduleEditor({
         </div>
       ))}
       <Button
+        className="mp-econ-add-term"
         size="sm"
         variant="ghost"
         disabled={disabled}
@@ -522,16 +532,21 @@ function makeDefaultConstruction(
   currency: string,
   defaultCategoryId: string,
   propertyNames: string[],
+  propUnitMap?: ReadonlyMap<string, string>,
 ): ConstructionItemSpec {
   const base: ConstructionItemSpec = {
     id: allocateUniqueEconId('capex_', existingIds),
     tax_category: defaultCategoryId,
   }
   if (propertyNames.length > 0) {
+    const firstProp = propertyNames[0]
     base.linear = [
       {
-        property: propertyNames[0],
-        unit_cost: { value: '0', unit: `${currency}/kW` },
+        property: firstProp,
+        unit_cost: {
+          value: '0',
+          unit: deriveLinearUnitCostUnit(currency, propUnitMap?.get(firstProp)),
+        },
       },
     ]
   } else {
@@ -565,7 +580,7 @@ function makeDefaultMaintenance(
     id: allocateUniqueEconId(maintenanceIdPrefix('annual_constant'), existingIds),
     kind: 'annual_constant',
     tax_category: defaultCategoryId,
-    unit_cost: { value: '0', unit: `${currency}/a` },
+    unit_cost: { value: '0', unit: deriveAnnualConstantUnitCostUnit(currency) },
   }
 }
 
@@ -606,6 +621,15 @@ export function DeviceEconomicsEditor({
     for (const opt of propertyOptions ?? []) {
       const base = opt.label && opt.label.trim() ? opt.label.trim() : opt.name
       map.set(opt.name, opt.unit ? `${base} (${opt.unit})` : base)
+    }
+    return map
+  }, [propertyOptions])
+  const propUnitMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const opt of propertyOptions ?? []) {
+      if (typeof opt.unit === 'string') {
+        map.set(opt.name, opt.unit)
+      }
     }
     return map
   }, [propertyOptions])
@@ -807,11 +831,10 @@ export function DeviceEconomicsEditor({
       const summary = formatTaxCategorySummary(currentCat, zh)
       return (
         <div
-          className="ies-flex"
-          style={{ gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}
+          className="mp-econ-tax"
           data-testid={`${id}-summary`}
         >
-          <span className="mp-sidebar__hint" style={{ margin: 0 }}>
+          <span className="mp-econ-tax__text">
             {zh ? `税制：${currentCat.displayName}` : `Tax: ${currentCat.displayName}`}
             {summary ? `（${summary}）` : ''}
           </span>
@@ -830,7 +853,7 @@ export function DeviceEconomicsEditor({
 
     return (
       <div className="ies-stack" style={{ gap: '4px' }}>
-        <div className="ies-flex" style={{ gap: '4px', alignItems: 'center' }}>
+        <div className={hasValidCategory ? 'mp-econ-select-row' : undefined}>
           <Select
             id={id}
             aria-label={ariaLabel}
@@ -989,15 +1012,8 @@ export function DeviceEconomicsEditor({
     >
       {referenceQuotes.length > 0 ? (
         <details
+          className="mp-econ-ref-quotes"
           data-testid="mp-reference-quotes-card"
-          style={{
-            marginBottom: 'var(--ies-space-2)',
-            padding: 'var(--ies-space-2)',
-            borderRadius: 'var(--ies-radius-sm)',
-            border: '1px solid var(--ies-border)',
-            background: 'var(--ies-surface-2, transparent)',
-            fontSize: 'var(--ies-fs-xs)',
-          }}
         >
           <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
             {zh ? '其他地区参考报价（只读）' : 'Other-region reference quotes (read-only)'}
@@ -1036,13 +1052,13 @@ export function DeviceEconomicsEditor({
           </div>
         </details>
       ) : null}
-      <div className="mp-param__head" style={{ marginBottom: 'var(--ies-space-2)', alignItems: 'center' }}>
+      <div className="mp-econ-toolbar">
         <span className="mp-sidebar__section" style={{ margin: 0 }}>
           {deviceKind === 'existing'
             ? (zh ? '端口能源计价' : 'Port energy tariffs')
             : (zh ? '建设费与维护费' : 'Construction & maintenance')}
         </span>
-        <div className="ies-flex" style={{ gap: '4px', marginLeft: 'auto' }}>
+        <div className="ies-flex" style={{ gap: '4px' }}>
           <Button
             size="sm"
             variant={mode === 'form' ? 'primary' : 'secondary'}
@@ -1061,16 +1077,6 @@ export function DeviceEconomicsEditor({
           </Button>
         </div>
       </div>
-
-      <p className="mp-sidebar__hint" style={{ marginBottom: 'var(--ies-space-2)' }}>
-        {deviceKind === 'existing'
-          ? (zh
-              ? '存量设备仅配置端口能源计价与可选最大容量费，无建设/维护费。'
-              : 'Existing devices configure port energy tariffs and optional max-capacity charges only.')
-          : (zh
-              ? '新建设备配置多科目建设费与混合维护费，无端口能源计价。'
-              : 'New devices configure multi-category construction and hybrid maintenance costs only.')}
-      </p>
 
       {taxCategoriesState === 'error' ? (
         <Alert variant="error">
@@ -1155,15 +1161,11 @@ export function DeviceEconomicsEditor({
             return (
               <div
                 key={portName}
+                className="mp-econ-card"
                 data-testid={`mp-tariff-${portName}`}
-                style={{
-                  border: '1px solid var(--ies-border)',
-                  borderRadius: 'var(--ies-radius-sm)',
-                  padding: 'var(--ies-space-2)',
-                }}
               >
-                <div className="mp-param__head" style={{ marginBottom: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <strong className="ies-mono">{portName}</strong>
+                <div className="mp-econ-card__head">
+                  <strong className="mp-econ-card__title ies-mono">{portName}</strong>
                   <span
                     data-testid={`mp-tariff-dir-${portName}`}
                     className={`mp-tariff-badge mp-tariff-badge--${tariff.direction}`}
@@ -1174,9 +1176,9 @@ export function DeviceEconomicsEditor({
                     {isCustomDir ? (zh ? ' · YAML 自定义' : ' · YAML custom') : ''}
                   </span>
                   <Button
+                    className="mp-econ-card__remove"
                     size="sm"
                     variant="ghost"
-                    style={{ marginLeft: 'auto' }}
                     disabled={disabled || saving}
                     onClick={() => setPortTariff(portName, null)}
                   >
@@ -1239,7 +1241,7 @@ export function DeviceEconomicsEditor({
                   </p>
 
                   {pricing.kind === 'constant' ? (
-                    <div className="ies-flex" style={{ gap: '6px' }}>
+                    <div className="mp-econ-amount-row">
                       <Input
                         id={`mp-tariff-const-val-${portName}`}
                         aria-label={`${portName} constant price`}
@@ -1255,6 +1257,7 @@ export function DeviceEconomicsEditor({
                       />
                       <Input
                         id={`mp-tariff-const-unit-${portName}`}
+                        className="mp-econ-unit-input"
                         aria-label={`${portName} constant unit`}
                         value={pricing.value.unit}
                         disabled={disabled || saving}
@@ -1567,8 +1570,8 @@ export function DeviceEconomicsEditor({
                       <span>{zh ? '按月最大容量收费 (max_capacity_charge)' : 'Monthly max capacity charge'}</span>
                     </label>
                     {tariff.max_capacity_charge ? (
-                      <div className="ies-stack" style={{ gap: '4px', marginTop: '6px' }}>
-                        <div className="ies-flex" style={{ gap: '4px' }}>
+                      <div className="ies-stack" style={{ gap: '6px', marginTop: '6px' }}>
+                        <div className="mp-econ-amount-row">
                           <Input
                             id={`mp-tariff-mcc-rate-${portName}`}
                             aria-label={`${portName} max capacity rate`}
@@ -1586,6 +1589,7 @@ export function DeviceEconomicsEditor({
                           />
                           <Input
                             id={`mp-tariff-mcc-unit-${portName}`}
+                            className="mp-econ-unit-input"
                             aria-label={`${portName} max capacity unit`}
                             value={tariff.max_capacity_charge.rate.unit}
                             disabled={disabled || saving}
@@ -1664,11 +1668,11 @@ export function DeviceEconomicsEditor({
         </div>
       ) : (
         /* ==================== NEW: construction[] + maintenance[] ==================== */
-        <div className="ies-stack" style={{ gap: 'var(--ies-space-3)' }}>
+        <div className="mp-econ-sections">
           {/* Construction[] */}
-          <div className="ies-stack" style={{ gap: '6px' }}>
-            <div className="mp-param__head">
-              <strong>{zh ? '建设费 (construction[])' : 'Construction (construction[])'}</strong>
+          <div className="mp-econ-section">
+            <div className="mp-econ-section__head">
+              <strong className="mp-econ-section__title">{zh ? '建设费' : 'Construction'}</strong>
               <Button
                 id="mp-cons-add-btn"
                 size="sm"
@@ -1685,6 +1689,7 @@ export function DeviceEconomicsEditor({
                       currency,
                       resolved.categoryId,
                       propertyNames,
+                      propUnitMap,
                     ),
                   ])
                 }}
@@ -1692,19 +1697,21 @@ export function DeviceEconomicsEditor({
                 + {zh ? '新增科目' : 'Add item'}
               </Button>
             </div>
+            {constructionItems.length === 0 ? (
+              <div className="mp-econ-empty">
+                {zh ? '暂未配置建设费' : 'No construction items configured'}
+              </div>
+            ) : null}
             {constructionItems.map((item, idx) => (
               <div
                 key={item.id || idx}
+                className="mp-econ-card"
                 data-testid={`mp-cons-item-${idx}`}
-                style={{
-                  border: '1px solid var(--ies-border)',
-                  borderRadius: 'var(--ies-radius-sm)',
-                  padding: 'var(--ies-space-2)',
-                }}
               >
-                <div className="mp-param__head" style={{ marginBottom: '4px', alignItems: 'center' }}>
-                  <strong>{zh ? `建设费 #${idx + 1}` : `Construction #${idx + 1}`}</strong>
+                <div className="mp-econ-card__head">
+                  <strong className="mp-econ-card__title">{zh ? `建设费 #${idx + 1}` : `Construction #${idx + 1}`}</strong>
                   <Button
+                    className="mp-econ-card__remove"
                     size="sm"
                     variant="ghost"
                     disabled={disabled || saving}
@@ -1713,75 +1720,152 @@ export function DeviceEconomicsEditor({
                     {zh ? '删除' : 'Remove'}
                   </Button>
                 </div>
-                <div className="ies-stack" style={{ gap: '4px' }}>
-                  {renderCategoryField(
-                    `cons:${item.id || idx}`,
-                    `mp-cons-cat-${idx}`,
-                    item.tax_category,
-                    resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
-                      role: 'construction',
-                    }),
-                    (cat) =>
-                      setConstructionItems(
-                        constructionItems.map((it, i) => (i === idx ? { ...it, tax_category: cat } : it)),
-                      ),
-                    `construction[${idx}].tax_category`,
-                  )}
-                  <div className="ies-stack" style={{ gap: '2px' }}>
-                    <span className="mp-sidebar__hint" style={{ margin: 0 }}>
-                      {zh
-                        ? `固定造价（可选，与设备规模无关，单位 ${item.fixed?.unit ?? currency}）`
-                        : `Fixed cost (optional, size-independent, ${item.fixed?.unit ?? currency})`}
-                    </span>
-                    <Input
-                      id={`mp-cons-fixed-${idx}`}
-                      aria-label={`construction[${idx}].fixed`}
-                      value={item.fixed?.value ?? ''}
-                      disabled={disabled || saving}
-                      placeholder={zh ? '留空表示无固定造价' : 'Optional fixed cost'}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setConstructionItems(
-                          constructionItems.map((it, i) => {
-                            if (i !== idx) return it
-                            if (!raw.trim()) {
-                              const copy = { ...it }
-                              delete copy.fixed
-                              return copy
-                            }
-                            return { ...it, fixed: { value: raw, unit: it.fixed?.unit ?? currency } }
-                          }),
-                        )
-                      }}
-                    />
-                  </div>
-                  {(item.linear ?? []).map((term, tIdx) => (
-                    <div key={tIdx} className="ies-stack" style={{ gap: '4px', paddingLeft: '6px', borderLeft: '2px solid var(--ies-border)' }}>
-                      <span className="mp-sidebar__hint" style={{ margin: 0 }}>
-                        {zh
-                          ? '按规模乘算（该项造价 = 单价 × 选定参数值）'
-                          : 'Linear scaling (cost = unit price × selected parameter)'}
-                      </span>
-                      <div className="ies-flex" style={{ gap: '4px' }}>
+                {renderCategoryField(
+                  `cons:${item.id || idx}`,
+                  `mp-cons-cat-${idx}`,
+                  item.tax_category,
+                  resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                    role: 'construction',
+                  }),
+                  (cat) =>
+                    setConstructionItems(
+                      constructionItems.map((it, i) => (i === idx ? { ...it, tax_category: cat } : it)),
+                    ),
+                  `construction[${idx}].tax_category`,
+                )}
+                <div className="mp-econ-field">
+                  <span className="mp-econ-label">
+                    {zh ? '计费基准（固定造价 / 按规模乘算）' : 'Billing basis (fixed / scaled)'}
+                  </span>
+                  {item.fixed != null ? (
+                    <div className="mp-econ-term">
+                      <div className="mp-econ-select-row">
                         <Select
-                          aria-label={`construction[${idx}].linear[${tIdx}].property`}
-                          value={term.property}
+                          aria-label={`construction[${idx}].fixed.property`}
+                          value=""
                           disabled={disabled || saving}
+                          onChange={(e) => {
+                            const nextProp = e.target.value
+                            if (!nextProp) return
+                            const nextUnit = deriveLinearUnitCostUnit(currency, propUnitMap.get(nextProp))
+                            setConstructionItems(
+                              constructionItems.map((it, i) => {
+                                if (i !== idx || it.fixed == null) return it
+                                const copy = { ...it }
+                                const movedVal = it.fixed.value
+                                delete copy.fixed
+                                copy.linear = [
+                                  { property: nextProp, unit_cost: { value: movedVal, unit: nextUnit } },
+                                  ...(it.linear ?? []),
+                                ]
+                                return copy
+                              }),
+                            )
+                          }}
+                        >
+                          <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
+                          {propertyNames.map((p) => (
+                            <option key={p} value={p}>{formatPropOption(p)}</option>
+                          ))}
+                        </Select>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`remove construction[${idx}].fixed`}
+                          disabled={disabled || saving}
+                          onClick={() =>
+                            setConstructionItems(
+                              constructionItems.map((it, i) => {
+                                if (i !== idx) return it
+                                const copy = { ...it }
+                                delete copy.fixed
+                                return copy
+                              }),
+                            )
+                          }
+                        >
+                          ×
+                        </Button>
+                      </div>
+                      <div className="mp-econ-amount-row">
+                        <Input
+                          id={`mp-cons-fixed-${idx}`}
+                          aria-label={`construction[${idx}].fixed.value`}
+                          value={item.fixed.value}
+                          disabled={disabled || saving}
+                          placeholder="10000"
                           onChange={(e) =>
                             setConstructionItems(
                               constructionItems.map((it, i) =>
-                                i === idx
-                                  ? {
-                                      ...it,
-                                      linear: (it.linear ?? []).map((ln, li) =>
-                                        li === tIdx ? { ...ln, property: e.target.value } : ln,
-                                      ),
-                                    }
+                                i === idx && it.fixed != null
+                                  ? { ...it, fixed: { ...it.fixed, value: e.target.value } }
                                   : it,
                               ),
                             )
                           }
+                        />
+                        <Input
+                          className="mp-econ-unit-input"
+                          aria-label={`construction[${idx}].fixed.unit`}
+                          value={item.fixed.unit}
+                          disabled={disabled || saving}
+                          placeholder={currency}
+                          onChange={(e) =>
+                            setConstructionItems(
+                              constructionItems.map((it, i) =>
+                                i === idx && it.fixed != null
+                                  ? { ...it, fixed: { ...it.fixed, unit: e.target.value } }
+                                  : it,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                  {(item.linear ?? []).map((term, tIdx) => (
+                    <div key={tIdx} className="mp-econ-term">
+                      <div className="mp-econ-select-row">
+                        <Select
+                          aria-label={`construction[${idx}].linear[${tIdx}].property`}
+                          value={term.property}
+                          disabled={disabled || saving}
+                          onChange={(e) => {
+                            const nextProp = e.target.value
+                            setConstructionItems(
+                              constructionItems.map((it, i) => {
+                                if (i !== idx) return it
+                                if (!nextProp) {
+                                  if (it.fixed != null) return it
+                                  const nextLinear = (it.linear ?? []).filter((_, li) => li !== tIdx)
+                                  const copy: ConstructionItemSpec = {
+                                    ...it,
+                                    fixed: { value: term.unit_cost.value, unit: currency },
+                                  }
+                                  if (nextLinear.length === 0) delete copy.linear
+                                  else copy.linear = nextLinear
+                                  return copy
+                                }
+                                const nextUnit = deriveLinearUnitCostUnit(currency, propUnitMap.get(nextProp))
+                                return {
+                                  ...it,
+                                  linear: (it.linear ?? []).map((ln, li) =>
+                                    li === tIdx
+                                      ? {
+                                          ...ln,
+                                          property: nextProp,
+                                          unit_cost: { ...ln.unit_cost, unit: nextUnit },
+                                        }
+                                      : ln,
+                                  ),
+                                }
+                              }),
+                            )
+                          }}
                         >
+                          {item.fixed == null ? (
+                            <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
+                          ) : null}
                           {term.property && !propertyNames.includes(term.property) ? (
                             <option value={term.property}>{formatPropOption(term.property)}</option>
                           ) : null}
@@ -1792,6 +1876,7 @@ export function DeviceEconomicsEditor({
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label={`remove construction[${idx}].linear[${tIdx}]`}
                           disabled={disabled || saving}
                           onClick={() =>
                             setConstructionItems(
@@ -1809,7 +1894,7 @@ export function DeviceEconomicsEditor({
                           ×
                         </Button>
                       </div>
-                      <div className="ies-flex" style={{ gap: '4px' }}>
+                      <div className="mp-econ-amount-row">
                         <Input
                           aria-label={`construction[${idx}].linear[${tIdx}].value`}
                           value={term.unit_cost.value}
@@ -1833,10 +1918,11 @@ export function DeviceEconomicsEditor({
                           }
                         />
                         <Input
+                          className="mp-econ-unit-input"
                           aria-label={`construction[${idx}].linear[${tIdx}].unit`}
                           value={term.unit_cost.unit}
                           disabled={disabled || saving}
-                          placeholder={`${currency}/kW`}
+                          placeholder={deriveLinearUnitCostUnit(currency, propUnitMap.get(term.property))}
                           onChange={(e) =>
                             setConstructionItems(
                               constructionItems.map((it, i) =>
@@ -1857,28 +1943,39 @@ export function DeviceEconomicsEditor({
                       </div>
                     </div>
                   ))}
-                  {propertyNames.length > 0 ? (
+                  {propertyNames.length > 0 || item.fixed == null ? (
                     <Button
+                      className="mp-econ-add-term"
                       size="sm"
                       variant="ghost"
                       disabled={disabled || saving}
                       onClick={() =>
                         setConstructionItems(
-                          constructionItems.map((it, i) =>
-                            i === idx
-                              ? {
-                                  ...it,
-                                  linear: [
-                                    ...(it.linear ?? []),
-                                    { property: propertyNames[0], unit_cost: { value: '0', unit: `${currency}/kW` } },
-                                  ],
-                                }
-                              : it,
-                          ),
+                          constructionItems.map((it, i) => {
+                            if (i !== idx) return it
+                            if (propertyNames.length === 0) {
+                              return { ...it, fixed: { value: '0', unit: currency } }
+                            }
+                            const usedProps = new Set((it.linear ?? []).map((ln) => ln.property))
+                            const nextProp = propertyNames.find((p) => !usedProps.has(p)) ?? propertyNames[0]
+                            return {
+                              ...it,
+                              linear: [
+                                ...(it.linear ?? []),
+                                {
+                                  property: nextProp,
+                                  unit_cost: {
+                                    value: '0',
+                                    unit: deriveLinearUnitCostUnit(currency, propUnitMap.get(nextProp)),
+                                  },
+                                },
+                              ],
+                            }
+                          }),
                         )
                       }
                     >
-                      + {zh ? '线性因子' : 'Linear term'}
+                      + {zh ? '添加计费项' : 'Add term'}
                     </Button>
                   ) : null}
                 </div>
@@ -1887,9 +1984,9 @@ export function DeviceEconomicsEditor({
           </div>
 
           {/* Maintenance[] */}
-          <div className="ies-stack" style={{ gap: '6px' }}>
-            <div className="mp-param__head">
-              <strong>{zh ? '维护费 (maintenance[])' : 'Maintenance (maintenance[])'}</strong>
+          <div className="mp-econ-section">
+            <div className="mp-econ-section__head">
+              <strong className="mp-econ-section__title">{zh ? '维护费' : 'Maintenance'}</strong>
               <Button
                 id="mp-maint-add-btn"
                 size="sm"
@@ -1911,6 +2008,11 @@ export function DeviceEconomicsEditor({
                 + {zh ? '新增维护' : 'Add item'}
               </Button>
             </div>
+            {maintenanceItems.length === 0 ? (
+              <div className="mp-econ-empty">
+                {zh ? '暂未配置维护费' : 'No maintenance items configured'}
+              </div>
+            ) : null}
             {(() => {
               const kindCounters: Record<MaintenanceItemSpec['kind'], number> = {
                 annual_constant: 0,
@@ -1926,16 +2028,13 @@ export function DeviceEconomicsEditor({
                 return (
                   <div
                     key={item.id || idx}
+                    className="mp-econ-card"
                     data-testid={`mp-maint-item-${idx}`}
-                    style={{
-                      border: '1px solid var(--ies-border)',
-                      borderRadius: 'var(--ies-radius-sm)',
-                      padding: 'var(--ies-space-2)',
-                    }}
                   >
-                    <div className="mp-param__head" style={{ marginBottom: '4px', alignItems: 'center' }}>
-                      <strong>{`${maintenanceKindDisplayLabel(item.kind, zh)} #${kindOrdinal}`}</strong>
+                    <div className="mp-econ-card__head">
+                      <strong className="mp-econ-card__title">{`${maintenanceKindDisplayLabel(item.kind, zh)} #${kindOrdinal}`}</strong>
                       <Button
+                        className="mp-econ-card__remove"
                         size="sm"
                         variant="ghost"
                         disabled={disabled || saving}
@@ -1944,74 +2043,83 @@ export function DeviceEconomicsEditor({
                         {zh ? '删除' : 'Remove'}
                       </Button>
                     </div>
-                  <div className="ies-stack" style={{ gap: '4px' }}>
-                    <Select
-                      id={`mp-maint-kind-${idx}`}
-                      aria-label={`maintenance[${idx}].kind`}
-                      value={item.kind}
-                      disabled={disabled || saving}
-                      onChange={(e) => {
-                        const kind = e.target.value as MaintenanceItemSpec['kind']
-                        let nextId = item.id
-                        if (autoCreatedMaintIdsRef.current.has(item.id) && kind !== item.kind) {
-                          autoCreatedMaintIdsRef.current.delete(item.id)
-                          nextId = allocateUniqueEconId(
-                            maintenanceIdPrefix(kind),
-                            maintenanceItems.filter((_, i) => i !== idx).map((it) => it.id),
-                          )
-                          autoCreatedMaintIdsRef.current.add(nextId)
-                        }
-                        const prevRole = item.kind === 'annual_series' ? 'overhaul' : 'maintenance'
-                        const nextRole = kind === 'annual_series' ? 'overhaul' : 'maintenance'
-                        const nextResolved = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
-                          role: nextRole,
-                        })
-                        const prevResolved =
-                          prevRole !== nextRole
-                            ? resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
-                                role: prevRole,
-                              })
-                            : null
-                        const isPrevDefault =
-                          prevResolved !== null
-                          && prevResolved.source !== 'manual'
-                          && item.tax_category === prevResolved.categoryId
-                        const keepExisting =
-                          !isPrevDefault && nextResolved.candidates.some((c) => c.id === item.tax_category)
-                        const nextTaxCategory = keepExisting ? item.tax_category : nextResolved.categoryId
-                        let nextItem: MaintenanceItemSpec
-                        if (kind === 'annual_constant') {
-                          nextItem = {
-                            id: nextId,
-                            kind: 'annual_constant',
-                            tax_category: nextTaxCategory,
-                            unit_cost: { value: '0', unit: `${currency}/a` },
+                    <div className="mp-econ-field">
+                      <span className="mp-econ-label">{zh ? '维护类型' : 'Maintenance type'}</span>
+                      <Select
+                        id={`mp-maint-kind-${idx}`}
+                        aria-label={`maintenance[${idx}].kind`}
+                        value={item.kind}
+                        disabled={disabled || saving}
+                        onChange={(e) => {
+                          const kind = e.target.value as MaintenanceItemSpec['kind']
+                          let nextId = item.id
+                          if (autoCreatedMaintIdsRef.current.has(item.id) && kind !== item.kind) {
+                            autoCreatedMaintIdsRef.current.delete(item.id)
+                            nextId = allocateUniqueEconId(
+                              maintenanceIdPrefix(kind),
+                              maintenanceItems.filter((_, i) => i !== idx).map((it) => it.id),
+                            )
+                            autoCreatedMaintIdsRef.current.add(nextId)
                           }
-                        } else if (kind === 'annual_series') {
-                          nextItem = {
-                            id: nextId,
-                            kind: 'annual_series',
-                            tax_category: nextTaxCategory,
-                            schedule: { '1': { value: '0', unit: currency } },
+                          const prevRole = item.kind === 'annual_series' ? 'overhaul' : 'maintenance'
+                          const nextRole = kind === 'annual_series' ? 'overhaul' : 'maintenance'
+                          const nextResolved = resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                            role: nextRole,
+                          })
+                          const prevResolved =
+                            prevRole !== nextRole
+                              ? resolveDefaultTaxCategory(taxCategories, defaultTaxCategories, {
+                                  role: prevRole,
+                                })
+                              : null
+                          const isPrevDefault =
+                            prevResolved !== null
+                            && prevResolved.source !== 'manual'
+                            && item.tax_category === prevResolved.categoryId
+                          const keepExisting =
+                            !isPrevDefault && nextResolved.candidates.some((c) => c.id === item.tax_category)
+                          const nextTaxCategory = keepExisting ? item.tax_category : nextResolved.categoryId
+                          let nextItem: MaintenanceItemSpec
+                          if (kind === 'annual_constant') {
+                            nextItem = {
+                              id: nextId,
+                              kind: 'annual_constant',
+                              tax_category: nextTaxCategory,
+                              unit_cost: { value: '0', unit: deriveAnnualConstantUnitCostUnit(currency) },
+                            }
+                          } else if (kind === 'annual_series') {
+                            nextItem = {
+                              id: nextId,
+                              kind: 'annual_series',
+                              tax_category: nextTaxCategory,
+                              schedule: { '1': { value: '0', unit: currency } },
+                            }
+                          } else {
+                            const firstPort = connectablePorts[0]
+                            nextItem = {
+                              id: nextId,
+                              kind: 'interface_flow',
+                              tax_category: nextTaxCategory,
+                              interface: firstPort?.name ?? '',
+                              aggregation: 'integrate_positive',
+                              unit_cost: {
+                                value: '0',
+                                unit: deriveInterfaceFlowUnitCostUnit(
+                                  currency,
+                                  firstPort?.unit ?? null,
+                                  'integrate_positive',
+                                ),
+                              },
+                            }
                           }
-                        } else {
-                          const firstPort = connectablePorts[0]
-                          nextItem = {
-                            id: nextId,
-                            kind: 'interface_flow',
-                            tax_category: nextTaxCategory,
-                            interface: firstPort?.name ?? '',
-                            aggregation: 'integrate_positive',
-                            unit_cost: { value: '0', unit: defaultEnergyUnit(currency, firstPort?.unit ?? null) },
-                          }
-                        }
-                        setMaintenanceItems(maintenanceItems.map((it, i) => (i === idx ? nextItem : it)))
-                      }}
-                    >
-                      <option value="annual_constant">{zh ? '年度固定/按规模 (annual_constant)' : 'Annual constant'}</option>
-                      <option value="annual_series">{zh ? '指定运营年/大修 (annual_series)' : 'Annual series / overhaul'}</option>
-                      <option value="interface_flow">{zh ? '按端口运行量 (interface_flow)' : 'Interface flow'}</option>
-                    </Select>
+                          setMaintenanceItems(maintenanceItems.map((it, i) => (i === idx ? nextItem : it)))
+                        }}
+                      >
+                        <option value="annual_constant">{zh ? '年度固定维护' : 'Annual fixed O&M'}</option>
+                        <option value="annual_series">{zh ? '指定运营年大修' : 'Scheduled overhaul'}</option>
+                        <option value="interface_flow">{zh ? '按端口流量变动' : 'Flow-based O&M'}</option>
+                      </Select>
+                    </div>
 
                     {renderCategoryField(
                       `maint:${item.id || idx}`,
@@ -2026,11 +2134,9 @@ export function DeviceEconomicsEditor({
                     )}
 
                     {item.kind === 'annual_constant' ? (
-                      <>
-                        <span className="mp-sidebar__hint" style={{ margin: 0 }}>
-                          {zh
-                            ? '计费基准（固定年费，或按选定规模参数乘算年费）'
-                            : 'Billing basis (fixed per year, or scaled by a parameter)'}
+                      <div className="mp-econ-field">
+                        <span className="mp-econ-label">
+                          {zh ? '计费基准（固定年费 / 按规模乘算）' : 'Billing basis (fixed / scaled)'}
                         </span>
                         <Select
                           aria-label={`maintenance[${idx}].property`}
@@ -2042,21 +2148,38 @@ export function DeviceEconomicsEditor({
                               maintenanceItems.map((it, i) => {
                                 if (i !== idx || it.kind !== 'annual_constant') return it
                                 if (!prop) {
-                                  const copy = { ...it }
+                                  const copy = {
+                                    ...it,
+                                    unit_cost: {
+                                      ...it.unit_cost,
+                                      unit: deriveAnnualConstantUnitCostUnit(currency),
+                                    },
+                                  }
                                   delete copy.property
                                   return copy
                                 }
-                                return { ...it, property: prop }
+                                const nextUnit = deriveAnnualConstantUnitCostUnit(
+                                  currency,
+                                  propUnitMap.get(prop),
+                                )
+                                return {
+                                  ...it,
+                                  property: prop,
+                                  unit_cost: { ...it.unit_cost, unit: nextUnit },
+                                }
                               }),
                             )
                           }}
                         >
                           <option value="">{zh ? '固定年费（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
+                          {item.property && !propertyNames.includes(item.property) ? (
+                            <option value={item.property}>{formatPropOption(item.property)}</option>
+                          ) : null}
                           {propertyNames.map((p) => (
                             <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
                         </Select>
-                        <div className="ies-flex" style={{ gap: '4px' }}>
+                        <div className="mp-econ-amount-row">
                           <Input
                             aria-label={`maintenance[${idx}].unit_cost.value`}
                             value={item.unit_cost.value}
@@ -2072,6 +2195,7 @@ export function DeviceEconomicsEditor({
                             }
                           />
                           <Input
+                            className="mp-econ-unit-input"
                             aria-label={`maintenance[${idx}].unit_cost.unit`}
                             value={item.unit_cost.unit}
                             disabled={disabled || saving}
@@ -2086,15 +2210,13 @@ export function DeviceEconomicsEditor({
                             }
                           />
                         </div>
-                      </>
+                      </div>
                     ) : null}
 
                     {item.kind === 'annual_series' ? (
-                      <div className="ies-stack" style={{ gap: '4px' }}>
-                        <span className="mp-sidebar__hint" style={{ margin: 0 }}>
-                          {zh
-                            ? '计费基准（按年固定金额，或按选定规模参数乘算）'
-                            : 'Billing basis (fixed per year, or scaled by a parameter)'}
+                      <div className="mp-econ-field">
+                        <span className="mp-econ-label">
+                          {zh ? '计费基准（按年固定金额 / 按规模乘算）' : 'Billing basis (fixed / scaled)'}
                         </span>
                         <Select
                           aria-label={`maintenance[${idx}].property`}
@@ -2102,20 +2224,30 @@ export function DeviceEconomicsEditor({
                           disabled={disabled || saving}
                           onChange={(e) => {
                             const prop = e.target.value
+                            const nextUnit = prop
+                              ? deriveLinearUnitCostUnit(currency, propUnitMap.get(prop))
+                              : currency
                             setMaintenanceItems(
                               maintenanceItems.map((it, i) => {
                                 if (i !== idx || it.kind !== 'annual_series') return it
+                                const nextSchedule: Record<string, MonetaryAmountAtom> = {}
+                                for (const [yr, atom] of Object.entries(it.schedule)) {
+                                  nextSchedule[yr] = { ...atom, unit: nextUnit }
+                                }
                                 if (!prop) {
-                                  const copy = { ...it }
+                                  const copy = { ...it, schedule: nextSchedule }
                                   delete copy.property
                                   return copy
                                 }
-                                return { ...it, property: prop }
+                                return { ...it, property: prop, schedule: nextSchedule }
                               }),
                             )
                           }}
                         >
                           <option value="">{zh ? '按年固定金额（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
+                          {item.property && !propertyNames.includes(item.property) ? (
+                            <option value={item.property}>{formatPropOption(item.property)}</option>
+                          ) : null}
                           {propertyNames.map((p) => (
                             <option key={p} value={p}>{formatPropOption(p)}</option>
                           ))}
@@ -2123,7 +2255,11 @@ export function DeviceEconomicsEditor({
                         <AnnualSeriesScheduleEditor
                           itemIdx={idx}
                           schedule={item.schedule}
-                          defaultUnit={item.property ? `${currency}/kW` : currency}
+                          defaultUnit={
+                            item.property
+                              ? deriveLinearUnitCostUnit(currency, propUnitMap.get(item.property))
+                              : currency
+                          }
                           disabled={disabled || saving}
                           zh={zh}
                           onChange={(nextSched) =>
@@ -2138,18 +2274,34 @@ export function DeviceEconomicsEditor({
                     ) : null}
 
                     {item.kind === 'interface_flow' ? (
-                      <div className="ies-stack" style={{ gap: '4px' }}>
+                      <div className="mp-econ-field">
+                        <span className="mp-econ-label">{zh ? '端口与计费方式' : 'Port & aggregation'}</span>
                         <Select
                           aria-label={`maintenance[${idx}].interface`}
                           value={item.interface}
                           disabled={disabled || saving}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextIface = e.target.value
+                            const nextPort = connectablePorts.find((p) => p.name === nextIface)
                             setMaintenanceItems(
                               maintenanceItems.map((it, i) =>
-                                i === idx && it.kind === 'interface_flow' ? { ...it, interface: e.target.value } : it,
+                                i === idx && it.kind === 'interface_flow'
+                                  ? {
+                                      ...it,
+                                      interface: nextIface,
+                                      unit_cost: {
+                                        ...it.unit_cost,
+                                        unit: deriveInterfaceFlowUnitCostUnit(
+                                          currency,
+                                          nextPort?.unit ?? null,
+                                          it.aggregation,
+                                        ),
+                                      },
+                                    }
+                                  : it,
                               ),
                             )
-                          }
+                          }}
                         >
                           {item.interface && !connectablePorts.some((p) => p.name === item.interface) ? (
                             <option value={item.interface}>{item.interface}</option>
@@ -2162,20 +2314,33 @@ export function DeviceEconomicsEditor({
                           aria-label={`maintenance[${idx}].aggregation`}
                           value={item.aggregation}
                           disabled={disabled || saving}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextAgg = e.target.value as 'integrate_positive' | 'sum_positive'
+                            const curPort = connectablePorts.find((p) => p.name === item.interface)
                             setMaintenanceItems(
                               maintenanceItems.map((it, i) =>
                                 i === idx && it.kind === 'interface_flow'
-                                  ? { ...it, aggregation: e.target.value as 'integrate_positive' | 'sum_positive' }
+                                  ? {
+                                      ...it,
+                                      aggregation: nextAgg,
+                                      unit_cost: {
+                                        ...it.unit_cost,
+                                        unit: deriveInterfaceFlowUnitCostUnit(
+                                          currency,
+                                          curPort?.unit ?? null,
+                                          nextAgg,
+                                        ),
+                                      },
+                                    }
                                   : it,
                               ),
                             )
-                          }
+                          }}
                         >
-                          <option value="integrate_positive">integrate_positive</option>
-                          <option value="sum_positive">sum_positive</option>
+                          <option value="integrate_positive">{zh ? '按时间积分（如 kW → kWh）' : 'Integrate over time (e.g. kW → kWh)'}</option>
+                          <option value="sum_positive">{zh ? '按步长求和' : 'Sum over steps'}</option>
                         </Select>
-                        <div className="ies-flex" style={{ gap: '4px' }}>
+                        <div className="mp-econ-amount-row">
                           <Input
                             aria-label={`maintenance[${idx}].unit_cost.value`}
                             value={item.unit_cost.value}
@@ -2191,6 +2356,7 @@ export function DeviceEconomicsEditor({
                             }
                           />
                           <Input
+                            className="mp-econ-unit-input"
                             aria-label={`maintenance[${idx}].unit_cost.unit`}
                             value={item.unit_cost.unit}
                             disabled={disabled || saving}
@@ -2208,15 +2374,14 @@ export function DeviceEconomicsEditor({
                       </div>
                     ) : null}
                   </div>
-                </div>
-              )
-            })
+                )
+              })
             })()}
           </div>
         </div>
       )}
 
-      <div className="ies-flex" style={{ gap: '6px', marginTop: 'var(--ies-space-3)' }}>
+      <div className="mp-econ-footer">
         <Button
           id="mp-econ-save"
           size="sm"

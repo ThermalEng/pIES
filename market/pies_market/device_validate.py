@@ -121,7 +121,7 @@ def extract_currency(unit: str) -> str | None:
     stripped = (unit or "").strip()
     if not stripped:
         return None
-    head = stripped.split("/", 1)[0].strip().lower()
+    head = re.split(r"[/·*]", stripped, maxsplit=1)[0].strip().lower()
     return _CURRENCY_ALIASES.get(head)
 
 

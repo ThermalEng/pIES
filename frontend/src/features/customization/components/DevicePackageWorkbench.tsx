@@ -23,7 +23,13 @@ import {
 import { errorMessage, useI18n } from '../../../i18n'
 import { pt } from '../../../i18n/pageMessages'
 import { buildYamlSkeleton, isValidDeviceId } from '../../modeling'
+import { renameAnnualSeriesYear } from '../../modeling/components/DeviceEconomicsEditor'
 import { downloadBlob } from '../../../shared/download'
+import {
+  deriveAnnualConstantUnitCostUnit,
+  deriveInterfaceFlowUnitCostUnit,
+  deriveLinearUnitCostUnit,
+} from '../../../shared/units'
 import type { DeviceCategory, DeviceKind, DeviceTier } from '../../../types'
 import {
   diagnosticsFromApiError,
@@ -113,9 +119,18 @@ function inferCurrencyFromEconomics(econ: Record<string, unknown>): string | nul
   const maintenance = Array.isArray(econ.maintenance) ? econ.maintenance : []
   for (const m of maintenance) {
     if (!m || typeof m !== 'object') continue
-    const uc = (m as Record<string, unknown>).unit_cost
+    const rec = m as Record<string, unknown>
+    const uc = rec.unit_cost
     const ucCur = uc && typeof uc === 'object' ? extractCurrencyFromUnit((uc as Record<string, unknown>).unit) : null
     if (ucCur) return ucCur
+    const sched = rec.schedule
+    if (sched && typeof sched === 'object' && !Array.isArray(sched)) {
+      for (const atom of Object.values(sched as Record<string, unknown>)) {
+        if (!atom || typeof atom !== 'object') continue
+        const sCur = extractCurrencyFromUnit((atom as Record<string, unknown>).unit)
+        if (sCur) return sCur
+      }
+    }
   }
   if (econ.energy_tariffs && typeof econ.energy_tariffs === 'object' && !Array.isArray(econ.energy_tariffs)) {
     for (const tf of Object.values(econ.energy_tariffs as Record<string, unknown>)) {
@@ -152,10 +167,155 @@ function parseDocRecord(yamlText: string): Record<string, unknown> | null {
   }
 }
 
-function defaultVolumeUnit(portUnit: string): string {
-  if (!portUnit || portUnit === 'kW' || portUnit === 'MW' || portUnit === 'W') return 'kWh'
-  if (portUnit.endsWith('/h') && portUnit.length > 2) return portUnit.slice(0, -2)
-  return portUnit
+function WorkbenchAnnualSeriesSchedule({
+  itemIdx,
+  schedule,
+  defaultUnit,
+  zh,
+  onChange,
+}: {
+  itemIdx: number
+  schedule: Record<string, unknown>
+  defaultUnit: string
+  zh: boolean
+  onChange: (nextSchedule: Record<string, { value: string; unit: string }>) => void
+}) {
+  const [yearDrafts, setYearDrafts] = useState<Record<string, string>>({})
+  const [conflictYear, setConflictYear] = useState<string | null>(null)
+
+  const normalizedSchedule = useMemo(() => {
+    const out: Record<string, { value: string; unit: string }> = {}
+    for (const [yr, rawAtom] of Object.entries(schedule)) {
+      const atom =
+        rawAtom && typeof rawAtom === 'object' && !Array.isArray(rawAtom)
+          ? (rawAtom as Record<string, unknown>)
+          : {}
+      out[yr] = {
+        value: String(atom.value ?? ''),
+        unit: String(atom.unit ?? defaultUnit),
+      }
+    }
+    return out
+  }, [schedule, defaultUnit])
+
+  useEffect(() => {
+    setYearDrafts((prev) => {
+      const next: Record<string, string> = {}
+      for (const k of Object.keys(prev)) {
+        if (Object.prototype.hasOwnProperty.call(normalizedSchedule, k)) next[k] = prev[k]
+      }
+      return next
+    })
+  }, [normalizedSchedule])
+
+  const commitYearRename = (yr: string) => {
+    const raw = yearDrafts[yr]
+    if (raw === undefined) return
+    const result = renameAnnualSeriesYear(normalizedSchedule, yr, raw)
+    if (!result.ok) {
+      if (result.reason === 'duplicate') {
+        setConflictYear(result.conflictYear ?? raw.trim())
+      }
+      setYearDrafts((prev) => {
+        const copy = { ...prev }
+        delete copy[yr]
+        return copy
+      })
+      return
+    }
+    setConflictYear(null)
+    setYearDrafts((prev) => {
+      const copy = { ...prev }
+      delete copy[yr]
+      return copy
+    })
+    if (result.schedule !== normalizedSchedule) onChange(result.schedule)
+  }
+
+  return (
+    <div className="ies-stack" style={{ gap: '6px' }}>
+      {conflictYear ? (
+        <Alert variant="error" closable onClose={() => setConflictYear(null)}>
+          {zh
+            ? `运营年 ${conflictYear} 已存在，已保留原记录，请修改为其他年份或先删除冲突年份。`
+            : `Operating year ${conflictYear} already exists; existing entry preserved. Use another year or remove the conflicting entry first.`}
+        </Alert>
+      ) : null}
+      {Object.entries(normalizedSchedule).map(([yr, atom]) => (
+        <div key={yr} className="ies-form-row" style={{ gap: '8px', alignItems: 'center' }}>
+          <Input
+            aria-label={`maintenance[${itemIdx}].year[${yr}]`}
+            value={yearDrafts[yr] ?? yr}
+            style={{ width: '64px' }}
+            onChange={(e) => {
+              setConflictYear(null)
+              setYearDrafts((prev) => ({ ...prev, [yr]: e.target.value }))
+            }}
+            onBlur={() => commitYearRename(yr)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                commitYearRename(yr)
+              }
+            }}
+          />
+          <Input
+            aria-label={`maintenance[${itemIdx}].schedule[${yr}].value`}
+            value={atom.value}
+            style={{ width: '100px' }}
+            onChange={(e) =>
+              onChange({
+                ...normalizedSchedule,
+                [yr]: { ...atom, value: e.target.value },
+              })
+            }
+          />
+          <Input
+            aria-label={`maintenance[${itemIdx}].schedule[${yr}].unit`}
+            value={atom.unit}
+            placeholder={defaultUnit}
+            style={{ width: '120px' }}
+            onChange={(e) =>
+              onChange({
+                ...normalizedSchedule,
+                [yr]: { ...atom, unit: e.target.value },
+              })
+            }
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`remove maintenance[${itemIdx}].year[${yr}]`}
+            onClick={() => {
+              setConflictYear(null)
+              const next = { ...normalizedSchedule }
+              delete next[yr]
+              onChange(next)
+            }}
+          >
+            ×
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setConflictYear(null)
+            const yrs = Object.keys(normalizedSchedule).map(Number).filter(Number.isFinite)
+            const nextYr = String(yrs.length > 0 ? Math.max(...yrs) + 1 : 1)
+            onChange({
+              ...normalizedSchedule,
+              [nextYr]: { value: '0', unit: defaultUnit },
+            })
+          }}
+        >
+          + {zh ? '添加运营年' : 'Add year'}
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 export function DevicePackageWorkbench({
@@ -194,8 +354,6 @@ export function DevicePackageWorkbench({
   const importInputRef = useRef<HTMLInputElement | null>(null)
   const mediaInputRef = useRef<HTMLInputElement | null>(null)
   const draftRef = useRef(draft)
-  // 清空固定费后重新输入时沿用原币种（不写入 YAML）
-  const fixedUnitCacheRef = useRef<Record<string, string>>({})
   draftRef.current = draft
 
   const clearValidationState = useCallback(() => {
@@ -375,7 +533,6 @@ export function DevicePackageWorkbench({
 
   // Source handlers
   const handleNewPrototype = () => {
-    fixedUnitCacheRef.current = {}
     onChangeDraft(() => createEmptyDevicePackageDraft(buildYamlSkeleton()))
     clearValidationState()
     setSection('device')
@@ -383,7 +540,6 @@ export function DevicePackageWorkbench({
 
   const handleImportFileChange = async (file: File | null) => {
     if (!file) return
-    fixedUnitCacheRef.current = {}
     clearValidationState()
     if (file.name.toLowerCase().endsWith('.zip')) {
       setBusy(true)
@@ -422,7 +578,6 @@ export function DevicePackageWorkbench({
 
   const handlePickFromLibrary = async (art: LocalArtifactDto) => {
     setLibraryLoadingId(art.id)
-    fixedUnitCacheRef.current = {}
     clearValidationState()
     try {
       const blob = await exportDeviceModelZip(art.id)
@@ -1478,7 +1633,10 @@ export function DevicePackageWorkbench({
                                           linear: [
                                             {
                                               property: firstProp.name,
-                                              unit_cost: { value: '1000', unit: `${activeCurrency}/${firstProp.unit || 'kW'}` },
+                                              unit_cost: {
+                                                value: '1000',
+                                                unit: deriveLinearUnitCostUnit(activeCurrency, firstProp.unit),
+                                              },
                                             },
                                           ],
                                         }
@@ -1492,12 +1650,9 @@ export function DevicePackageWorkbench({
                             </Button>
                           </div>
                           {constructionItems.map((item, idx) => {
-                            const fixed = item.fixed && typeof item.fixed === 'object' ? (item.fixed as Record<string, unknown>) : null
-                            const fixedCacheKey = `${effectiveEconRegion || '_'}:${typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `#${idx}`}`
-                            const fixedHintUnit =
-                              (fixed && typeof fixed.unit === 'string' && fixed.unit.trim() ? fixed.unit : '')
-                              || fixedUnitCacheRef.current[fixedCacheKey]
-                              || activeCurrency
+                            const fixed = item.fixed && typeof item.fixed === 'object' && !Array.isArray(item.fixed)
+                              ? (item.fixed as Record<string, unknown>)
+                              : null
                             const linear = Array.isArray(item.linear) ? (item.linear as Array<Record<string, unknown>>) : []
                             return (
                               <div key={typeof item.id === 'string' && item.id ? item.id : idx} className="ies-subblock">
@@ -1517,38 +1672,12 @@ export function DevicePackageWorkbench({
                                       })
                                     }
                                   />
-                                  <Input
-                                    value={fixed ? String(fixed.value ?? '') : ''}
-                                    placeholder={
-                                      zh
-                                        ? `固定费 (${fixedHintUnit})`
-                                        : `fixed (${fixedHintUnit})`
-                                    }
-                                    style={{ width: '110px' }}
-                                    onChange={(e) => {
-                                      const v = e.target.value.trim()
-                                      mutateActiveEcon((econ) => {
-                                        const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
-                                        const next = { ...list[idx] }
-                                        const curFixed = next.fixed && typeof next.fixed === 'object' ? (next.fixed as Record<string, unknown>) : null
-                                        const cacheKey = `${effectiveEconRegion || '_'}:${typeof next.id === 'string' && next.id.trim() ? next.id.trim() : `#${idx}`}`
-                                        const liveUnit = typeof curFixed?.unit === 'string' && curFixed.unit.trim() ? curFixed.unit : ''
-                                        if (liveUnit) fixedUnitCacheRef.current[cacheKey] = liveUnit
-                                        const curUnit = liveUnit || fixedUnitCacheRef.current[cacheKey] || activeCurrency
-                                        if (v) next.fixed = { value: v, unit: curUnit }
-                                        else delete next.fixed
-                                        list[idx] = next
-                                        econ.construction = list
-                                      })
-                                    }}
-                                  />
                                   <Button
                                     size="sm"
                                     variant="danger-outline"
                                     onClick={() =>
                                       mutateActiveEcon((econ) => {
                                         const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
-                                        delete fixedUnitCacheRef.current[`${effectiveEconRegion || '_'}:${typeof list[idx]?.id === 'string' && (list[idx].id as string).trim() ? (list[idx].id as string).trim() : `#${idx}`}`]
                                         list.splice(idx, 1)
                                         if (list.length === 0) delete econ.construction
                                         else econ.construction = list
@@ -1558,27 +1687,162 @@ export function DevicePackageWorkbench({
                                     {zh ? '删除' : 'Remove'}
                                   </Button>
                                 </div>
+                                <span className="ies-text-note" style={{ display: 'block', marginTop: '6px' }}>
+                                  {zh
+                                    ? '计费基准（固定造价，或按选定规模参数乘算）'
+                                    : 'Billing basis (fixed cost, or scaled by a parameter)'}
+                                </span>
+                                {fixed ? (
+                                  <div className="ies-form-row" style={{ gap: '8px', marginTop: '6px' }}>
+                                    <Select
+                                      aria-label={`construction[${idx}].fixed.property`}
+                                      value=""
+                                      onChange={(e) => {
+                                        const nextProp = e.target.value
+                                        if (!nextProp) return
+                                        const nextPropSpec = deviceForm.properties.find((p) => p.name === nextProp)
+                                        const nextUnit = deriveLinearUnitCostUnit(activeCurrency, nextPropSpec?.unit)
+                                        mutateActiveEcon((econ) => {
+                                          const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                          const cur = { ...(list[idx] ?? {}) }
+                                          const curFixed = cur.fixed && typeof cur.fixed === 'object' ? (cur.fixed as Record<string, unknown>) : {}
+                                          const prevLins = Array.isArray(cur.linear) ? [...(cur.linear as Array<Record<string, unknown>>)] : []
+                                          delete cur.fixed
+                                          cur.linear = [
+                                            {
+                                              property: nextProp,
+                                              unit_cost: { value: String(curFixed.value ?? '0'), unit: nextUnit },
+                                            },
+                                            ...prevLins,
+                                          ]
+                                          list[idx] = cur
+                                          econ.construction = list
+                                        })
+                                      }}
+                                    >
+                                      <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
+                                      {deviceForm.properties.map((p) => (
+                                        <option key={p.name} value={p.name}>
+                                          {p.unit ? `${p.name} (${p.unit})` : p.name}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                    <Input
+                                      aria-label={`construction[${idx}].fixed.value`}
+                                      value={String(fixed.value ?? '')}
+                                      placeholder="10000"
+                                      style={{ width: '100px' }}
+                                      onChange={(e) =>
+                                        mutateActiveEcon((econ) => {
+                                          const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                          const curFixed = list[idx]?.fixed && typeof list[idx]?.fixed === 'object'
+                                            ? (list[idx].fixed as Record<string, unknown>)
+                                            : { unit: activeCurrency }
+                                          list[idx] = {
+                                            ...list[idx],
+                                            fixed: { ...curFixed, value: e.target.value },
+                                          }
+                                          econ.construction = list
+                                        })
+                                      }
+                                    />
+                                    <Input
+                                      aria-label={`construction[${idx}].fixed.unit`}
+                                      value={String(fixed.unit ?? activeCurrency)}
+                                      placeholder={activeCurrency}
+                                      style={{ width: '110px' }}
+                                      onChange={(e) =>
+                                        mutateActiveEcon((econ) => {
+                                          const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                          const curFixed = list[idx]?.fixed && typeof list[idx]?.fixed === 'object'
+                                            ? (list[idx].fixed as Record<string, unknown>)
+                                            : { value: '0' }
+                                          list[idx] = {
+                                            ...list[idx],
+                                            fixed: { ...curFixed, unit: e.target.value },
+                                          }
+                                          econ.construction = list
+                                        })
+                                      }
+                                    />
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      aria-label={`remove construction[${idx}].fixed`}
+                                      onClick={() =>
+                                        mutateActiveEcon((econ) => {
+                                          const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                          const next = { ...list[idx] }
+                                          delete next.fixed
+                                          list[idx] = next
+                                          econ.construction = list
+                                        })
+                                      }
+                                    >
+                                      ×
+                                    </Button>
+                                  </div>
+                                ) : null}
                                 {linear.map((fac, lidx) => {
                                   const uc = fac.unit_cost && typeof fac.unit_cost === 'object' ? (fac.unit_cost as Record<string, unknown>) : {}
+                                  const propName = typeof fac.property === 'string' ? fac.property : ''
+                                  const propSpec = deviceForm.properties.find((p) => p.name === propName)
+                                  const derivedUnit = deriveLinearUnitCostUnit(activeCurrency, propSpec?.unit)
                                   return (
                                     <div key={lidx} className="ies-form-row" style={{ gap: '8px', marginTop: '6px' }}>
                                       <Select
-                                        value={typeof fac.property === 'string' ? fac.property : ''}
-                                        onChange={(e) =>
+                                        aria-label={`construction[${idx}].linear[${lidx}].property`}
+                                        value={propName}
+                                        onChange={(e) => {
+                                          const nextProp = e.target.value
                                           mutateActiveEcon((econ) => {
                                             const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
-                                            const lins = [...((list[idx]?.linear as Array<Record<string, unknown>>) ?? [])]
-                                            lins[lidx] = { ...lins[lidx], property: e.target.value }
-                                            list[idx] = { ...list[idx], linear: lins }
+                                            const cur = { ...(list[idx] ?? {}) }
+                                            const lins = [...((cur.linear as Array<Record<string, unknown>>) ?? [])]
+                                            if (!nextProp) {
+                                              if (cur.fixed != null) return
+                                              const moving = lins[lidx]
+                                              const movingUc = moving?.unit_cost && typeof moving.unit_cost === 'object'
+                                                ? (moving.unit_cost as Record<string, unknown>)
+                                                : {}
+                                              lins.splice(lidx, 1)
+                                              cur.fixed = { value: String(movingUc.value ?? '0'), unit: activeCurrency }
+                                              if (lins.length === 0) delete cur.linear
+                                              else cur.linear = lins
+                                              list[idx] = cur
+                                              econ.construction = list
+                                              return
+                                            }
+                                            const nextPropSpec = deviceForm.properties.find((p) => p.name === nextProp)
+                                            const nextUnit = deriveLinearUnitCostUnit(activeCurrency, nextPropSpec?.unit)
+                                            lins[lidx] = {
+                                              ...lins[lidx],
+                                              property: nextProp,
+                                              unit_cost: {
+                                                ...(lins[lidx]?.unit_cost as Record<string, unknown>),
+                                                unit: nextUnit,
+                                              },
+                                            }
+                                            cur.linear = lins
+                                            list[idx] = cur
                                             econ.construction = list
                                           })
-                                        }
+                                        }}
                                       >
+                                        {!fixed ? (
+                                          <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
+                                        ) : null}
+                                        {propName && !deviceForm.properties.some((p) => p.name === propName) ? (
+                                          <option value={propName}>{propName}</option>
+                                        ) : null}
                                         {deviceForm.properties.map((p) => (
-                                          <option key={p.name} value={p.name}>{p.name}</option>
+                                          <option key={p.name} value={p.name}>
+                                            {p.unit ? `${p.name} (${p.unit})` : p.name}
+                                          </option>
                                         ))}
                                       </Select>
                                       <Input
+                                        aria-label={`construction[${idx}].linear[${lidx}].value`}
                                         value={String(uc.value ?? '')}
                                         placeholder="unit_cost value"
                                         style={{ width: '100px' }}
@@ -1596,8 +1860,9 @@ export function DevicePackageWorkbench({
                                         }
                                       />
                                       <Input
-                                        value={String(uc.unit ?? `${activeCurrency}/kW`)}
-                                        placeholder={`${activeCurrency}/kW`}
+                                        aria-label={`construction[${idx}].linear[${lidx}].unit`}
+                                        value={String(uc.unit ?? derivedUnit)}
+                                        placeholder={derivedUnit}
                                         style={{ width: '110px' }}
                                         onChange={(e) =>
                                           mutateActiveEcon((econ) => {
@@ -1612,9 +1877,61 @@ export function DevicePackageWorkbench({
                                           })
                                         }
                                       />
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        aria-label={`remove construction[${idx}].linear[${lidx}]`}
+                                        onClick={() =>
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                            const cur = { ...(list[idx] ?? {}) }
+                                            const lins = [...((cur.linear as Array<Record<string, unknown>>) ?? [])]
+                                            lins.splice(lidx, 1)
+                                            if (lins.length === 0) delete cur.linear
+                                            else cur.linear = lins
+                                            list[idx] = cur
+                                            econ.construction = list
+                                          })
+                                        }
+                                      >
+                                        ×
+                                      </Button>
                                     </div>
                                   )
                                 })}
+                                {deviceForm.properties.length > 0 || !fixed ? (
+                                  <div style={{ marginTop: '6px' }}>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() =>
+                                        mutateActiveEcon((econ) => {
+                                          const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
+                                          const cur = { ...(list[idx] ?? {}) }
+                                          if (deviceForm.properties.length === 0) {
+                                            cur.fixed = { value: '0', unit: activeCurrency }
+                                          } else {
+                                            const prevLins = Array.isArray(cur.linear) ? [...(cur.linear as Array<Record<string, unknown>>)] : []
+                                            const used = new Set(prevLins.map((ln) => String(ln.property ?? '')))
+                                            const nextProp = deviceForm.properties.find((p) => !used.has(p.name)) ?? deviceForm.properties[0]
+                                            prevLins.push({
+                                              property: nextProp.name,
+                                              unit_cost: {
+                                                value: '0',
+                                                unit: deriveLinearUnitCostUnit(activeCurrency, nextProp.unit),
+                                              },
+                                            })
+                                            cur.linear = prevLins
+                                          }
+                                          list[idx] = cur
+                                          econ.construction = list
+                                        })
+                                      }
+                                    >
+                                      + {zh ? '添加计费项' : 'Add term'}
+                                    </Button>
+                                  </div>
+                                ) : null}
                               </div>
                             )
                           })}
@@ -1639,7 +1956,9 @@ export function DevicePackageWorkbench({
                                     ...(firstProp ? { property: firstProp.name } : {}),
                                     unit_cost: {
                                       value: '25',
-                                      unit: firstProp ? `${activeCurrency}/${firstProp.unit || 'kW'}/a` : `${activeCurrency}/a`,
+                                      unit: firstProp
+                                        ? deriveAnnualConstantUnitCostUnit(activeCurrency, firstProp.unit)
+                                        : deriveAnnualConstantUnitCostUnit(activeCurrency),
                                     },
                                   })
                                   econ.maintenance = list
@@ -1656,75 +1975,365 @@ export function DevicePackageWorkbench({
                               kindCounts[k] = (kindCounts[k] ?? 0) + 1
                               const ordinal = kindCounts[k]
                               const uc = m.unit_cost && typeof m.unit_cost === 'object' ? (m.unit_cost as Record<string, unknown>) : {}
+                              const mPropName = typeof m.property === 'string' ? m.property : ''
+                              const mPropSpec = deviceForm.properties.find((p) => p.name === mPropName)
+                              const derivedMaintUnit = mPropName
+                                ? deriveAnnualConstantUnitCostUnit(activeCurrency, mPropSpec?.unit)
+                                : deriveAnnualConstantUnitCostUnit(activeCurrency)
+                              const derivedSeriesUnit = mPropName
+                                ? deriveLinearUnitCostUnit(activeCurrency, mPropSpec?.unit)
+                                : activeCurrency
+                              const rawSchedule =
+                                m.schedule && typeof m.schedule === 'object' && !Array.isArray(m.schedule)
+                                  ? (m.schedule as Record<string, unknown>)
+                                  : {}
+                              const mIfaceName = typeof m.interface === 'string' ? m.interface : ''
+                              const mIfacePort = tariffPorts.find((p) => p.name === mIfaceName)
+                              const mAgg: 'integrate_positive' | 'sum_positive' =
+                                m.aggregation === 'sum_positive' ? 'sum_positive' : 'integrate_positive'
+                              const derivedFlowUnit = deriveInterfaceFlowUnitCostUnit(
+                                activeCurrency,
+                                mIfacePort?.unit ?? null,
+                                mAgg,
+                              )
                               return (
-                                <div key={typeof m.id === 'string' && m.id ? m.id : idx} className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center', padding: '8px', border: '1px solid var(--ies-color-border)', borderRadius: '6px' }}>
-                                  <strong style={{ minWidth: '112px' }}>
-                                    {`${maintenanceKindLabel(m.kind)} #${ordinal}`}
-                                  </strong>
-                                <Input
-                                  value={typeof m.tax_category === 'string' ? m.tax_category : ''}
-                                  placeholder="om_service"
-                                  style={{ width: '120px' }}
-                                  onChange={(e) =>
-                                    mutateActiveEcon((econ) => {
-                                      const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
-                                      list[idx] = { ...list[idx], tax_category: e.target.value }
-                                      econ.maintenance = list
-                                    })
-                                  }
-                                />
-                                {m.kind === 'annual_constant' ? (
-                                  <>
-                                    <Input
-                                      value={String(uc.value ?? '')}
-                                      placeholder="25"
-                                      style={{ width: '90px' }}
-                                      onChange={(e) =>
+                                <div key={typeof m.id === 'string' && m.id ? m.id : idx} className="ies-subblock">
+                                  <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <strong style={{ minWidth: '112px' }}>
+                                      {`${maintenanceKindLabel(m.kind)} #${ordinal}`}
+                                    </strong>
+                                    <Select
+                                      aria-label={`maintenance[${idx}].kind`}
+                                      value={typeof m.kind === 'string' ? m.kind : 'annual_constant'}
+                                      onChange={(e) => {
+                                        const nextKind = e.target.value
                                         mutateActiveEcon((econ) => {
                                           const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
-                                          list[idx] = {
-                                            ...list[idx],
-                                            unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), value: e.target.value },
+                                          const cur = list[idx] ?? {}
+                                          const curId = typeof cur.id === 'string' && cur.id
+                                            ? cur.id
+                                            : allocateUniquePkgId('maint_', list.map((it) => it.id))
+                                          const curCat = typeof cur.tax_category === 'string' && cur.tax_category.trim()
+                                            ? cur.tax_category
+                                            : (nextKind === 'annual_series' ? 'overhaul_10y' : 'om_service')
+                                          if (nextKind === 'annual_constant') {
+                                            const firstProp = deviceForm.properties[0]
+                                            list[idx] = {
+                                              id: curId,
+                                              kind: 'annual_constant',
+                                              tax_category: curCat,
+                                              ...(firstProp ? { property: firstProp.name } : {}),
+                                              unit_cost: {
+                                                value: '25',
+                                                unit: firstProp
+                                                  ? deriveAnnualConstantUnitCostUnit(activeCurrency, firstProp.unit)
+                                                  : deriveAnnualConstantUnitCostUnit(activeCurrency),
+                                              },
+                                            }
+                                          } else if (nextKind === 'annual_series') {
+                                            const firstProp = deviceForm.properties[0]
+                                            list[idx] = {
+                                              id: curId,
+                                              kind: 'annual_series',
+                                              tax_category: curCat,
+                                              ...(firstProp ? { property: firstProp.name } : {}),
+                                              schedule: {
+                                                '1': {
+                                                  value: '0',
+                                                  unit: firstProp
+                                                    ? deriveLinearUnitCostUnit(activeCurrency, firstProp.unit)
+                                                    : activeCurrency,
+                                                },
+                                              },
+                                            }
+                                          } else if (nextKind === 'interface_flow') {
+                                            const firstPort = tariffPorts[0]
+                                            list[idx] = {
+                                              id: curId,
+                                              kind: 'interface_flow',
+                                              tax_category: curCat,
+                                              interface: firstPort?.name ?? '',
+                                              aggregation: 'integrate_positive',
+                                              unit_cost: {
+                                                value: '0',
+                                                unit: deriveInterfaceFlowUnitCostUnit(
+                                                  activeCurrency,
+                                                  firstPort?.unit ?? null,
+                                                  'integrate_positive',
+                                                ),
+                                              },
+                                            }
                                           }
                                           econ.maintenance = list
                                         })
-                                      }
-                                    />
+                                      }}
+                                    >
+                                      <option value="annual_constant">{zh ? '年度固定维护' : 'Annual fixed O&M'}</option>
+                                      <option value="annual_series">{zh ? '指定运营年大修' : 'Scheduled overhaul'}</option>
+                                      <option value="interface_flow">{zh ? '按端口流量变动' : 'Flow-based O&M'}</option>
+                                    </Select>
                                     <Input
-                                      value={String(uc.unit ?? `${activeCurrency}/kW/a`)}
-                                      placeholder={`${activeCurrency}/kW/a`}
+                                      aria-label={`maintenance[${idx}].tax_category`}
+                                      value={typeof m.tax_category === 'string' ? m.tax_category : ''}
+                                      placeholder="om_service"
                                       style={{ width: '120px' }}
                                       onChange={(e) =>
                                         mutateActiveEcon((econ) => {
                                           const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
-                                          list[idx] = {
-                                            ...list[idx],
-                                            unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), unit: e.target.value },
-                                          }
+                                          list[idx] = { ...list[idx], tax_category: e.target.value }
                                           econ.maintenance = list
                                         })
                                       }
                                     />
-                                  </>
-                                ) : (
-                                  <span className="ies-text-note">{String(m.kind)}</span>
-                                )}
-                                <Button
-                                  size="sm"
-                                  variant="danger-outline"
-                                  onClick={() =>
-                                    mutateActiveEcon((econ) => {
-                                      const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
-                                      list.splice(idx, 1)
-                                      if (list.length === 0) delete econ.maintenance
-                                      else econ.maintenance = list
-                                    })
-                                  }
-                                >
-                                  {zh ? '删除' : 'Remove'}
-                                </Button>
-                              </div>
-                            )
+                                    <Button
+                                      size="sm"
+                                      variant="danger-outline"
+                                      onClick={() =>
+                                        mutateActiveEcon((econ) => {
+                                          const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                          list.splice(idx, 1)
+                                          if (list.length === 0) delete econ.maintenance
+                                          else econ.maintenance = list
+                                        })
+                                      }
+                                    >
+                                      {zh ? '删除' : 'Remove'}
+                                    </Button>
+                                  </div>
+
+                                  {m.kind === 'annual_constant' ? (
+                                    <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '6px' }}>
+                                      <Select
+                                        aria-label={`maintenance[${idx}].property`}
+                                        value={mPropName}
+                                        onChange={(e) => {
+                                          const nextProp = e.target.value
+                                          const nextPropSpec = deviceForm.properties.find((p) => p.name === nextProp)
+                                          const nextUnit = nextProp
+                                            ? deriveAnnualConstantUnitCostUnit(activeCurrency, nextPropSpec?.unit)
+                                            : deriveAnnualConstantUnitCostUnit(activeCurrency)
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            const cur = { ...(list[idx] ?? {}) }
+                                            if (!nextProp) {
+                                              delete cur.property
+                                            } else {
+                                              cur.property = nextProp
+                                            }
+                                            cur.unit_cost = {
+                                              ...(cur.unit_cost as Record<string, unknown>),
+                                              unit: nextUnit,
+                                            }
+                                            list[idx] = cur
+                                            econ.maintenance = list
+                                          })
+                                        }}
+                                      >
+                                        <option value="">{zh ? '固定年费（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
+                                        {mPropName && !deviceForm.properties.some((p) => p.name === mPropName) ? (
+                                          <option value={mPropName}>{mPropName}</option>
+                                        ) : null}
+                                        {deviceForm.properties.map((p) => (
+                                          <option key={p.name} value={p.name}>
+                                            {p.unit ? `${p.name} (${p.unit})` : p.name}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                      <Input
+                                        aria-label={`maintenance[${idx}].unit_cost.value`}
+                                        value={String(uc.value ?? '')}
+                                        placeholder="25"
+                                        style={{ width: '90px' }}
+                                        onChange={(e) =>
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = {
+                                              ...list[idx],
+                                              unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), value: e.target.value },
+                                            }
+                                            econ.maintenance = list
+                                          })
+                                        }
+                                      />
+                                      <Input
+                                        aria-label={`maintenance[${idx}].unit_cost.unit`}
+                                        value={String(uc.unit ?? derivedMaintUnit)}
+                                        placeholder={derivedMaintUnit}
+                                        style={{ width: '120px' }}
+                                        onChange={(e) =>
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = {
+                                              ...list[idx],
+                                              unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), unit: e.target.value },
+                                            }
+                                            econ.maintenance = list
+                                          })
+                                        }
+                                      />
+                                    </div>
+                                  ) : m.kind === 'annual_series' ? (
+                                    <div className="ies-stack" style={{ gap: '6px', marginTop: '6px' }}>
+                                      <Select
+                                        aria-label={`maintenance[${idx}].property`}
+                                        value={mPropName}
+                                        onChange={(e) => {
+                                          const nextProp = e.target.value
+                                          const nextPropSpec = deviceForm.properties.find((p) => p.name === nextProp)
+                                          const nextUnit = nextProp
+                                            ? deriveLinearUnitCostUnit(activeCurrency, nextPropSpec?.unit)
+                                            : activeCurrency
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            const cur = { ...(list[idx] ?? {}) }
+                                            const prevSched =
+                                              cur.schedule && typeof cur.schedule === 'object' && !Array.isArray(cur.schedule)
+                                                ? (cur.schedule as Record<string, unknown>)
+                                                : {}
+                                            const nextSched: Record<string, unknown> = {}
+                                            for (const [yr, rawAtom] of Object.entries(prevSched)) {
+                                              const atomObj =
+                                                rawAtom && typeof rawAtom === 'object' && !Array.isArray(rawAtom)
+                                                  ? (rawAtom as Record<string, unknown>)
+                                                  : { value: '0' }
+                                              nextSched[yr] = { ...atomObj, unit: nextUnit }
+                                            }
+                                            if (!nextProp) delete cur.property
+                                            else cur.property = nextProp
+                                            cur.schedule = nextSched
+                                            list[idx] = cur
+                                            econ.maintenance = list
+                                          })
+                                        }}
+                                      >
+                                        <option value="">{zh ? '按年固定金额（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
+                                        {mPropName && !deviceForm.properties.some((p) => p.name === mPropName) ? (
+                                          <option value={mPropName}>{mPropName}</option>
+                                        ) : null}
+                                        {deviceForm.properties.map((p) => (
+                                          <option key={p.name} value={p.name}>
+                                            {p.unit ? `${p.name} (${p.unit})` : p.name}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                      <WorkbenchAnnualSeriesSchedule
+                                        itemIdx={idx}
+                                        schedule={rawSchedule}
+                                        defaultUnit={derivedSeriesUnit}
+                                        zh={zh}
+                                        onChange={(nextSched) =>
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = { ...list[idx], schedule: nextSched }
+                                            econ.maintenance = list
+                                          })
+                                        }
+                                      />
+                                    </div>
+                                  ) : m.kind === 'interface_flow' ? (
+                                    <div className="ies-form-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '6px' }}>
+                                      <Select
+                                        aria-label={`maintenance[${idx}].interface`}
+                                        value={mIfaceName}
+                                        onChange={(e) => {
+                                          const nextIface = e.target.value
+                                          const nextPort = tariffPorts.find((p) => p.name === nextIface)
+                                          const nextUnit = deriveInterfaceFlowUnitCostUnit(
+                                            activeCurrency,
+                                            nextPort?.unit ?? null,
+                                            mAgg,
+                                          )
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = {
+                                              ...list[idx],
+                                              interface: nextIface,
+                                              unit_cost: {
+                                                ...(list[idx]?.unit_cost as Record<string, unknown>),
+                                                unit: nextUnit,
+                                              },
+                                            }
+                                            econ.maintenance = list
+                                          })
+                                        }}
+                                      >
+                                        {mIfaceName && !tariffPorts.some((p) => p.name === mIfaceName) ? (
+                                          <option value={mIfaceName}>{mIfaceName}</option>
+                                        ) : null}
+                                        {tariffPorts.length === 0 && !mIfaceName ? (
+                                          <option value="">{zh ? '无可用单向端口' : 'No unidirectional ports'}</option>
+                                        ) : null}
+                                        {tariffPorts.map((p) => (
+                                          <option key={p.name} value={p.name}>
+                                            {p.unit ? `${p.name} (${p.unit})` : p.name}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                      <Select
+                                        aria-label={`maintenance[${idx}].aggregation`}
+                                        value={mAgg}
+                                        onChange={(e) => {
+                                          const nextAgg = e.target.value as 'integrate_positive' | 'sum_positive'
+                                          const nextUnit = deriveInterfaceFlowUnitCostUnit(
+                                            activeCurrency,
+                                            mIfacePort?.unit ?? null,
+                                            nextAgg,
+                                          )
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = {
+                                              ...list[idx],
+                                              aggregation: nextAgg,
+                                              unit_cost: {
+                                                ...(list[idx]?.unit_cost as Record<string, unknown>),
+                                                unit: nextUnit,
+                                              },
+                                            }
+                                            econ.maintenance = list
+                                          })
+                                        }}
+                                      >
+                                        <option value="integrate_positive">{zh ? '按时间积分（如 kW → kWh）' : 'Integrate over time (e.g. kW → kWh)'}</option>
+                                        <option value="sum_positive">{zh ? '按步长求和' : 'Sum over steps'}</option>
+                                      </Select>
+                                      <Input
+                                        aria-label={`maintenance[${idx}].unit_cost.value`}
+                                        value={String(uc.value ?? '')}
+                                        placeholder="0.01"
+                                        style={{ width: '90px' }}
+                                        onChange={(e) =>
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = {
+                                              ...list[idx],
+                                              unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), value: e.target.value },
+                                            }
+                                            econ.maintenance = list
+                                          })
+                                        }
+                                      />
+                                      <Input
+                                        aria-label={`maintenance[${idx}].unit_cost.unit`}
+                                        value={String(uc.unit ?? derivedFlowUnit)}
+                                        placeholder={derivedFlowUnit}
+                                        style={{ width: '120px' }}
+                                        onChange={(e) =>
+                                          mutateActiveEcon((econ) => {
+                                            const list = [...((econ.maintenance as Array<Record<string, unknown>>) ?? [])]
+                                            list[idx] = {
+                                              ...list[idx],
+                                              unit_cost: { ...(list[idx]?.unit_cost as Record<string, unknown>), unit: e.target.value },
+                                            }
+                                            econ.maintenance = list
+                                          })
+                                        }
+                                      />
+                                    </div>
+                                  ) : (
+                                    <span className="ies-text-note">{String(m.kind)}</span>
+                                  )}
+                                </div>
+                              )
                           })
                           })()}
                         </div>
@@ -1780,7 +2389,14 @@ export function DevicePackageWorkbench({
                                                 tax_category: activeTaxCat,
                                                 pricing: {
                                                   kind: 'constant',
-                                                  value: { value: '0.65', unit: `${activeCurrency}/${defaultVolumeUnit(port.unit)}` },
+                                                  value: {
+                                                    value: '0.65',
+                                                    unit: deriveInterfaceFlowUnitCostUnit(
+                                                      activeCurrency,
+                                                      port.unit,
+                                                      'integrate_positive',
+                                                    ),
+                                                  },
                                                 },
                                               }
                                             }
