@@ -35,6 +35,7 @@ import type {
 } from '../../types'
 import type { StageCatalogEntryDto } from '../config'
 import { createGeneratorDataset, updateGeneratorRecipe } from './api'
+import { formatSeriesDuration } from './mappers'
 import {
   buildDefaultArrayItem,
   buildDefaultGeneratorParameters,
@@ -52,6 +53,11 @@ export interface DataGeneratorDialogProps {
   datasets: Dataset[]
   latestVersionByDs: Record<number, DatasetVersion | undefined>
   editingDataset: Dataset | null
+  projectBaseline?: {
+    resolution?: string | null
+    start_year?: number | null
+    operation_years?: number | null
+  } | null
   onClose: () => void
   onSaved: (dataset: Dataset, isEdit: boolean) => void
 }
@@ -105,12 +111,23 @@ function decodeRefValue(encoded: string): { dataset_id: number | ''; column: str
   return { dataset_id: Number.isInteger(idNum) && idNum >= 1 ? idNum : '', column: col }
 }
 
-function formatRefOptionLabel(opt: SelectableColumnOption, zh: boolean): string {
+function formatRefOptionLabel(
+  opt: SelectableColumnOption,
+  zh: boolean,
+  projectBaseline?: DataGeneratorDialogProps['projectBaseline'],
+): string {
   const unitPart = opt.unit ? ` [${opt.unit}]` : ''
   const resPart = opt.resolution ? ` · ${opt.resolution}` : ''
+  const duration = formatSeriesDuration({
+    rowCount: opt.rowCount,
+    resolution: opt.resolution,
+    locale: zh ? 'zh' : 'en',
+    projectBaseline,
+  })
+  const durPart = duration ? ` · ${duration}` : ''
   const modePart = opt.sourceMode ? ` · ${opt.sourceMode}` : ''
   const pendingPart = !opt.hasVersions ? (zh ? ' (待生成)' : ' (pending)') : ''
-  return `${opt.datasetName} (#${opt.datasetId}) · ${opt.column}${unitPart}${resPart}${modePart}${pendingPart}`
+  return `${opt.datasetName} (#${opt.datasetId}) · ${opt.column}${unitPart}${resPart}${durPart}${modePart}${pendingPart}`
 }
 
 function parseDatasetColumnRef(
@@ -295,6 +312,7 @@ export function DataGeneratorDialog({
   datasets,
   latestVersionByDs,
   editingDataset,
+  projectBaseline,
   onClose,
   onSaved,
 }: DataGeneratorDialogProps) {
@@ -507,7 +525,7 @@ export function DataGeneratorDialog({
           ) : null}
           {options.map((opt) => (
             <option key={refOptionKey(opt)} value={refOptionKey(opt)}>
-              {formatRefOptionLabel(opt, zh)}
+              {formatRefOptionLabel(opt, zh, projectBaseline)}
             </option>
           ))}
         </Select>

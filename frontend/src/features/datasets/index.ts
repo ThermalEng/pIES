@@ -22,7 +22,8 @@ export type {
   DatasetProfileResponse,
   DatasetUploadDetailedInput,
 } from './api'
-export { datasetVersionFromServer, qualityFromServer } from './mappers'
+export { datasetVersionFromServer, formatSeriesDuration, qualityFromServer } from './mappers'
+export type { SeriesDurationFormatOptions } from './mappers'
 export {
   buildDefaultArrayItem,
   buildDefaultGeneratorParameters,

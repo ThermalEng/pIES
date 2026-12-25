@@ -42,16 +42,17 @@ assert.deepEqual(findDescendantDatasetIds(datasets, null), new Set())
 const options = collectSelectableColumns(datasets, {}, new Set())
 assert.equal(options.length, 1)
 assert.equal(options[0].resolution, '15min')
-const latest = { resolution: '1h', units: { load: 'kW' } }
+const latest = { resolution: '1h', units: { load: 'kW' }, quality_report: { row_count: 8760 } }
 const legacy = { id: 8, generator_recipe: { declared_output: { ...declared_output, resolution: null } } }
 const selectable = collectSelectableColumns(
   [datasets[0], legacy, { id: 9 }, { id: 10 }],
-  { 1: latest, 8: latest, 9: { ...latest, resolution: '30min' }, 10: { units: latest.units } },
+  { 1: latest, 8: latest, 9: { ...latest, resolution: '30min', quality_report: { row_count: 17520 } }, 10: { units: latest.units } },
   new Set(),
 )
-assert.deepEqual(selectable.map(o => [o.datasetId, o.resolution]),
-  [[1, '15min'], [8, '1h'], [9, '30min'], [10, null]])
+assert.deepEqual(selectable.map(o => [o.datasetId, o.resolution, o.rowCount]),
+  [[1, '15min', 8760], [8, '1h', 8760], [9, '30min', 17520], [10, null, null]])
 assert.equal(options[0].hasVersions, false)
+assert.equal(options[0].rowCount, null)
 assert.equal(options[0].column, 'load')
 assert.deepEqual(collectSelectableColumns(datasets, {}, new Set([1])), [])
 const plugin = { output_contract: { kind: 'from_references', source_param: 'source', source_mode: { from_param: 'mode' } } }
