@@ -40,6 +40,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.data.file_head_unreadable': '文件头读取失败，请重新选择文件后再上传',
   'ies.data.file_resolution': '文件分辨率',
   'ies.data.step_file_mode': '标准 step 数据文件（ies.device-data）',
+  'ies.data.price_file_mode': '能源价格 CSV（ies.device-data）',
   'ies.data.step_file_note': '分辨率、单位与来源模式由文件声明（同时适用于设备运行数据与价格序列）。',
   'ies.data.version_detail': '版本详情',
   'ies.data.provenance_detail': '溯源详情',
@@ -431,6 +432,7 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.data.file_head_unreadable': 'Could not read the file head; please choose the file again before uploading',
   'ies.data.file_resolution': 'File resolution',
   'ies.data.step_file_mode': 'Standard step CSV (ies.device-data)',
+  'ies.data.price_file_mode': 'Energy price CSV (ies.device-data)',
   'ies.data.step_file_note':
     'The file declares resolution, units and source mode (for both device series and energy price columns).',
   'ies.data.version_detail': 'Version details',

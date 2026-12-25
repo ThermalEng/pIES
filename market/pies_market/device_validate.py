@@ -24,13 +24,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from contracts.public_format import (
     PUBLIC_UNIT_DIMS,
     PublicFormatError,
     parse_public_unit_tokens,
 )
+from jsonschema import Draft202012Validator
+
 from pies_market._common import MarketValidationError
 from pies_market._contracts import (
     BUNDLED_CSV_SCHEMAS,

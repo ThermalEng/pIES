@@ -71,7 +71,7 @@ test.describe('标准 step 数据', () => {
       mimeType: 'text/csv',
       buffer: Buffer.from(STEP_CSV),
     })
-    await expect(page.getByText(/设备数据 step 文件|Device-data step file/).first()).toBeVisible()
+    await expect(page.getByText(/标准 step 数据文件（ies\.device-data）|Standard step CSV \(ies\.device-data\)/).first()).toBeVisible()
     await expect(page.locator('#dset-offset')).toHaveCount(0)
     await page.getByRole('textbox', { name: /来源与转换说明|Source and conversion notes/i }).fill('Meter readings converted to kW')
     await page.getByRole('button', { name: /上传数据|Upload/ }).last().click()
