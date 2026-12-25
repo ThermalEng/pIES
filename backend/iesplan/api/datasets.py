@@ -36,8 +36,8 @@ from iesplan.api.auth import CurrentUser
 from iesplan.api.deps import get_request_db
 from iesplan.application import datasets as dataset_ops
 from iesplan.application.datasets import DataValidationError
+from iesplan.core.contracts.baseline import RESOLUTIONS
 from iesplan.core.errors import error_envelope, http_error
-from iesplan.core.timeaxis import RESOLUTIONS
 
 #: 路由: 统一前缀 /api, 各端点自带路径
 router = APIRouter(prefix="/api", tags=["datasets"])

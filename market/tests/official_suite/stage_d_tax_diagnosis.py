@@ -42,8 +42,7 @@ def tax_inputs(case: str):
     # Public fixture contributions are already immutable, so revalidate the
     # financial binding against the changed public snapshot, not an old receipt.
     _, documents = _inputs()
-    checked = validate_assembly_doc(doc, device_documents=documents,
-                                    finance_snapshots={"obj-finance": finance})
+    checked = validate_assembly_doc(doc, finance_snapshots={"obj-finance": finance})
     assert checked.ok, checked.diagnostics
     inputs[0], inputs[3] = checked.artifact, finance
     inputs[4] = replace(inputs[4], time_limit_seconds=30, seed=0)

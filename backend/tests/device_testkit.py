@@ -123,24 +123,20 @@ def seed_official_devices(db, user_id: int) -> None:
         ecosystem.upsert_member_install(db, user_id=user_id, artifact=record, enabled=True)
 
 
-def _with_devices(function, value, documents, kwargs: dict[str, Any]):
-    return function(value, device_documents={**device_documents(), **(documents or {})}, **kwargs)
+def validate_assembly_text(text, **kwargs):
+    return assembly_domain.validate_assembly_text(text, **kwargs)
 
 
-def validate_assembly_text(text, *, device_documents=None, **kwargs):
-    return _with_devices(assembly_domain.validate_assembly_text, text, device_documents, kwargs)
+def validate_assembly_doc(doc, **kwargs):
+    return assembly_domain.validate_assembly_doc(doc, **kwargs)
 
 
-def validate_assembly_doc(doc, *, device_documents=None, **kwargs):
-    return _with_devices(assembly_domain.validate_assembly_doc, doc, device_documents, kwargs)
+def validate_project_export(content, **kwargs):
+    return assembly_domain.validate_project_export(content, **kwargs)
 
 
-def validate_project_export(content, *, device_documents=None, **kwargs):
-    return _with_devices(assembly_domain.validate_project_export, content, device_documents, kwargs)
-
-
-def build_assembly_doc_from_content(content, *, device_documents=None, **kwargs):
-    return _with_devices(assembly_domain.build_assembly_doc_from_content, content, device_documents, kwargs)
+def build_assembly_doc_from_content(content, **kwargs):
+    return assembly_domain.build_assembly_doc_from_content(content, **kwargs)
 
 
 def make_inline_device(

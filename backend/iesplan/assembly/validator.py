@@ -96,7 +96,6 @@ def validate_assembly_text(
     package_dir: str | Path | None = None,
     dataset_contents: Mapping[str, Mapping[str, Any]] | None = None,
     finance_snapshots: Mapping[str, EffectiveFinanceConfig] | None = None,
-    device_documents: Mapping[str, Any] | None = None,
 ) -> AssemblyValidationResult:
     """手写装配 YAML 文本 → 单管线校验(安全解析一次 + 结构/领域校验一次)。
 
@@ -113,7 +112,6 @@ def validate_assembly_text(
         package_dir=package_dir,
         dataset_contents=dataset_contents,
         finance_snapshots=finance_snapshots,
-        device_documents=device_documents,
     )
 
 
@@ -124,8 +122,6 @@ def validate_assembly_doc(
     dataset_contents: Mapping[str, Mapping[str, Any]] | None = None,
     finance_snapshots: Mapping[str, EffectiveFinanceConfig] | None = None,
     operation_years: int | None = None,
-    device_documents: Mapping[str, Any] | None = None,
-    device_base_ids: Mapping[str, str] | None = None,
 ) -> AssemblyValidationResult:
     """ies.assembly 3.0.0 文档 → 单管线校验(结构一次 + 领域阶段)。
 
@@ -145,8 +141,6 @@ def validate_assembly_doc(
         dataset_contents=dataset_contents,
         finance_snapshots=finance_snapshots,
         operation_years=operation_years,
-        device_documents=device_documents,
-        device_base_ids=device_base_ids,
     )
 
 
@@ -158,15 +152,12 @@ def validate_project_export(
     planning: Mapping[str, Any] | None = None,
     finance_snapshots: Mapping[str, EffectiveFinanceConfig] | None = None,
     operation_years: int | None = None,
-    device_documents: Mapping[str, Any] | None = None,
-    device_base_ids: Mapping[str, str] | None = None,
 ) -> AssemblyValidationResult:
     """GUI 项目导出入口（1.8.0: 设备经济参数内聚于设备实例，不再传递外部绑定表）。"""
     built = build_assembly_doc_from_content(
         content,
         finance=finance,
         planning=planning,
-        device_documents=device_documents,
     )
     if built.doc is None:
         return AssemblyValidationResult(diagnostics=list(built.diagnostics), artifact=None)
@@ -175,8 +166,6 @@ def validate_project_export(
         dataset_contents=dataset_contents,
         finance_snapshots=finance_snapshots,
         operation_years=operation_years,
-        device_documents=device_documents,
-        device_base_ids=device_base_ids,
     )
 
 
@@ -192,8 +181,6 @@ def _run_validation(
     dataset_contents: Mapping[str, Mapping[str, Any]] | None,
     finance_snapshots: Mapping[str, EffectiveFinanceConfig] | None,
     operation_years: int | None = None,
-    device_documents: Mapping[str, Any] | None = None,
-    device_base_ids: Mapping[str, str] | None = None,
 ) -> AssemblyValidationResult:
     from iesplan.assembly.rules.finance import (
         check_device_economics,

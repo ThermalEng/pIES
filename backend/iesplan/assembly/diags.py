@@ -29,7 +29,6 @@ ASM_SYN_TYPE = "ASM-SYN-005"  # 键类型错误(如 params 非 map、枚举值�
 # ---------------------------------------------------------------------------
 ASM_SYN_SCHEMA = "ASM-SYN-006"  # schema 标识无法识别(≠ ies.assembly)
 ASM_SYN_VERSION_PIN = "ASM-SYN-007"  # 引用必须固定精确版本(拒绝 latest/范围版本/未版本化别名)
-ASM_SYN_FORBIDDEN = "ASM-SYN-008"  # 禁止字段(shell/command/executable/函数模块路径/环境变量/凭证)
 ASM_SYN_PATH = "ASM-SYN-009"  # 资源路径非法(绝对路径/.. 逃逸/宿主机路径)
 ASM_RES_INVALID = "ASM-RES-001"  # 资源文件不可读(不产生可执行产物)
 ASM_OUTPUT_REF = "ASM-OUT-001"  # outputs 引用未定义设备/端口
@@ -50,15 +49,13 @@ ASM_EDGE_DUPLICATE = "ASM-EDGE-007"  # 同两端同载体重复边(多边并行)
 ASM_EDGE_LOOSE_BIDI = "ASM-EDGE-008"  # 双向-双向直连且母线无其他确定方向端口(警告)
 
 # ---------------------------------------------------------------------------
-# 装配 2.0.0 接口网络纯协议校验(0.8.0 切片): 连接/绑定/内容锁
+# 装配 2.0.0 接口网络纯协议校验(0.8.0 切片): 连接/绑定
 # ---------------------------------------------------------------------------
-ASM_EDGE_RANGE_CONFLICT = "ASM-EDGE-010"  # 连接两端有效区间无交集(值域冲突)
 ASM_EDGE_BAD_ENDPOINT = "ASM-EDGE-011"  # 连接端点不可连接(predefined/blind 永不进入 connections)
 ASM_BIND_INVALID = "ASM-BIND-001"  # 预定义绑定非法(接口类型/来源模式/数据引用不匹配)
 ASM_FIN_INVALID = "ASM-FIN-001"  # finance 精确引用/有效快照非法(引用形状/快照身份/解析)
 ASM_COST_BIND_INVALID = "ASM-BIND-002"  # 设备成本绑定非法(实例缺席/类别/driver/量纲)
 ASM_TAR_INVALID = "ASM-TAR-001"  # 能源计费绑定非法(price/实例/接口/载体/方向/序列元数据)
-ASM_LOCK_MISMATCH = "ASM-LOCK-001"  # 设备实例 definition 与 descriptor 内容锁不一致
 
 # ---------------------------------------------------------------------------
 # 模型引用与输入完备(引用/输入判定由校验器直接执行)
@@ -66,16 +63,11 @@ ASM_LOCK_MISMATCH = "ASM-LOCK-001"  # 设备实例 definition 与 descriptor 内
 ASM_REF_MODEL_UNREG = "ASM-REF-002"  # 模型命令未注册(注册表快照无 ies.device.*@version)
 ASM_REF_PORT_UNDEF = "ASM-REF-003"  # 端口引用 <dev>.<port> 不存在
 
-ASM_INPUT_UNFED = "ASM-INPUT-001"  # 设备输入端口无来边(输入不完备)
 ASM_INPUT_RANGE = "ASM-INPUT-003"  # 参数值越界/枚举不符(error 级,非阻断)
 
 # ---------------------------------------------------------------------------
-# 阶段 D:整体可解性(母线级约束不足/过度)
+# 阶段 D:非阻断结构提示
 # ---------------------------------------------------------------------------
-ASM_SOLV_NO_SOURCE = "ASM-SOLV-001"  # 约束不足:母线无源(只有汇)
-ASM_SOLV_NO_SINK = "ASM-SOLV-002"  # 约束不足/能量无归处:母线无汇(只有源,无储能/export)
-ASM_SOLV_INFEASIBLE = "ASM-SOLV-003"  # 必然不可行:无任何可调手段且 Σ固定供给 < Σ需求
-ASM_SOLV_OVER_CONSTRAINED = "ASM-SOLV-004"  # 约束过度:互斥固定约束(供给>需求无调节、禁反送与过剩并存)
 ASM_SOLV_ORPHAN = "ASM-SOLV-006"  # 孤立设备/孤立母线(警告)
 ASM_SOLV_DOF = "ASM-SOLV-007"  # 自由度提示(info)
 
@@ -98,7 +90,6 @@ ASM_MESSAGE_KEYS: dict[str, str] = {
     ASM_SYN_TYPE: "ies.diag.asm.syntax.bad_type",
     ASM_SYN_SCHEMA: "ies.diag.asm.syntax.schema_unknown",
     ASM_SYN_VERSION_PIN: "ies.diag.asm.syntax.version_not_pinned",
-    ASM_SYN_FORBIDDEN: "ies.diag.asm.syntax.forbidden_field",
     ASM_SYN_PATH: "ies.diag.asm.syntax.path_invalid",
     # edge.*
     ASM_EDGE_BAD_SOURCE: "ies.diag.asm.edge.bad_source",
@@ -109,17 +100,14 @@ ASM_MESSAGE_KEYS: dict[str, str] = {
     ASM_EDGE_SELF_LOOP: "ies.diag.asm.edge.self_loop",
     ASM_EDGE_DUPLICATE: "ies.diag.asm.edge.duplicate",
     ASM_EDGE_LOOSE_BIDI: "ies.diag.asm.edge.loose_bidi",
-    ASM_EDGE_RANGE_CONFLICT: "ies.diag.asm.edge.range_conflict",
     ASM_EDGE_BAD_ENDPOINT: "ies.diag.asm.edge.bad_endpoint",
     ASM_BIND_INVALID: "ies.diag.asm.bind.invalid",
     ASM_FIN_INVALID: "ies.diag.asm.finance.invalid",
     ASM_COST_BIND_INVALID: "ies.diag.asm.cost_bind.invalid",
-    ASM_LOCK_MISMATCH: "ies.diag.asm.lock.mismatch",
     # ref.*
     ASM_REF_MODEL_UNREG: "ies.diag.asm.ref.model_unregistered",
     ASM_REF_PORT_UNDEF: "ies.diag.asm.ref.port_undefined",
     # input.*
-    ASM_INPUT_UNFED: "ies.diag.asm.input.port_unfed",
     ASM_INPUT_RANGE: "ies.diag.asm.input.param_range",
     ASM_INPUT_UNDECLARED: "ies.diag.asm.input.param_undeclared",
     ASM_INPUT_PROP_UNIT: "ies.diag.asm.input.prop_unit_dim",
@@ -132,10 +120,6 @@ ASM_MESSAGE_KEYS: dict[str, str] = {
     # conv.*
     ASM_CONV_UNMAPPABLE: "ies.diag.asm.conv.unmappable",
     # solv.*
-    ASM_SOLV_NO_SOURCE: "ies.diag.asm.solv.no_source",
-    ASM_SOLV_NO_SINK: "ies.diag.asm.solv.no_sink",
-    ASM_SOLV_INFEASIBLE: "ies.diag.asm.solv.infeasible",
-    ASM_SOLV_OVER_CONSTRAINED: "ies.diag.asm.solv.over_constrained",
     ASM_SOLV_ORPHAN: "ies.diag.asm.solv.orphan",
     ASM_SOLV_DOF: "ies.diag.asm.solv.dof_info",
     # plan.*
@@ -160,7 +144,6 @@ ASM_KEY_CATEGORIES: tuple[str, ...] = (
     "finance",
     "cost_bind",
     "tariff",
-    "lock",
     "ref",
     "input",
     "solv",
@@ -215,7 +198,6 @@ __all__ = [
     "ASM_SYN_TYPE",
     "ASM_SYN_SCHEMA",
     "ASM_SYN_VERSION_PIN",
-    "ASM_SYN_FORBIDDEN",
     "ASM_SYN_PATH",
     "ASM_RES_INVALID",
     "ASM_TAR_INVALID",
@@ -231,20 +213,13 @@ __all__ = [
     "ASM_EDGE_SELF_LOOP",
     "ASM_EDGE_DUPLICATE",
     "ASM_EDGE_LOOSE_BIDI",
-    "ASM_EDGE_RANGE_CONFLICT",
     "ASM_EDGE_BAD_ENDPOINT",
     "ASM_BIND_INVALID",
     "ASM_FIN_INVALID",
     "ASM_COST_BIND_INVALID",
-    "ASM_LOCK_MISMATCH",
     "ASM_REF_MODEL_UNREG",
     "ASM_REF_PORT_UNDEF",
-    "ASM_INPUT_UNFED",
     "ASM_INPUT_RANGE",
-    "ASM_SOLV_NO_SOURCE",
-    "ASM_SOLV_NO_SINK",
-    "ASM_SOLV_INFEASIBLE",
-    "ASM_SOLV_OVER_CONSTRAINED",
     "ASM_SOLV_ORPHAN",
     "ASM_SOLV_DOF",
     "ASM_PLAN_SYNTAX",

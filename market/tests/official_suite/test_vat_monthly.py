@@ -516,7 +516,6 @@ def _inputs(
     result = validate_assembly_doc(
         inline_assembly_doc(doc, docs),
         finance_snapshots={"obj-finance": finance},
-        device_documents=docs,
         operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]

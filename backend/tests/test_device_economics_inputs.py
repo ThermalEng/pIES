@@ -470,7 +470,6 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         base_doc,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert res_ok.ok, res_ok.diagnostics
     assert res_ok.artifact is not None
@@ -490,7 +489,6 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         doc_explicit,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert res_exp.ok and res_exp.artifact is not None
     assert json.loads(res_ok.artifact.canonical_text) == json.loads(res_exp.artifact.canonical_text)
@@ -505,7 +503,6 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         doc_bad_csv,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not res_bad_csv.ok
     assert any(d.code.startswith("DATA-") for d in res_bad_csv.diagnostics)
@@ -517,7 +514,6 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         doc_no_pricing,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not res_no_pricing.ok and res_no_pricing.artifact is None
     assert any(
@@ -540,7 +536,6 @@ def test_price_csv_and_capacity_charge_tax_category(tmp_path: Path) -> None:
         doc_bad_csv,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not bad_repeat.ok and bad_repeat.artifact is None
     assert any(

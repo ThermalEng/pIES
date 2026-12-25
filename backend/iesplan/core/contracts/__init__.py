@@ -11,6 +11,7 @@
 from iesplan.core.contracts.baseline import (
     DEFAULT_SCENARIO_MODE,
     RESOLUTION_VALUES,
+    RESOLUTIONS,
     SCENARIO_MODES,
     TIMELINE_STEP_DURATION_VAR,
     ProjectBaseline,
@@ -46,6 +47,7 @@ __all__ = [
     "DEFAULT_SCENARIO_MODE",
     "OBJECTIVE_SENSES",
     "RESOLUTION_VALUES",
+    "RESOLUTIONS",
     "SCENARIO_MODES",
     "Constraint",
     "ConstructionScale",

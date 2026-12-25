@@ -22,7 +22,7 @@ dependencies = [
     "openpyxl>=3.1",
     "ijson>=3.3,<4",
     "python-multipart>=0.0.9",
-    "passlib[bcrypt]>=1.7.4",
+    "bcrypt>=4.0",
     "itsdangerous>=2.2",
     "email-validator>=2.2",
     "httpx>=0.27",
@@ -49,9 +49,8 @@ dev = [
 include = ["iesplan*"]
 
 [tool.setuptools.package-data]
-# 0.5.0: device-model JSON Schema 与合法/非法样例同为包内资源
+# 0.5.0: device-model 合法/非法样例同为包内资源
 "iesplan.devices" = [
-    "schema/*.json",
     "samples/**/*.yaml",
     "samples/**/*.csv",
 ]
@@ -62,9 +61,8 @@ include = ["iesplan*"]
     "samples/invalid/*.yaml",
     "samples/data/*.csv",
 ]
-# 0.8.0: ies.solver-bundle / ies.calculation-config JSON Schema 与合法/非法样例同为包内资源
+# 0.8.0: ies.solver-bundle / ies.calculation-config 合法/非法样例同为包内资源
 "iesplan.computation" = [
-    "schema/*.json",
     "samples/*/*/*/*.json",
 ]
 
