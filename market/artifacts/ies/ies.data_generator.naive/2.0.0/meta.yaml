@@ -4,9 +4,9 @@ id: ies.data_generator.naive
 kind: data_generator
 version: 2.0.0
 name:
-  zh_cn: 末值携载与趋势展开生成器
-  en_us: Naive Carry-Forward & Trend Extrapolator
-description: Deterministic single-column data generator expanding an upstream data_raw/data_full column via cycle repeat or last-value carry-forward with scaling and annual growth.
+  zh_cn: 周期循环展开生成器
+  en_us: Cycle Repeat Generator
+description: Deterministic single-column data generator expanding an upstream data_raw/data_full column across the full operating horizon by cycle repeat, with global scaling and optional periodic growth (day/week/year multiplier).
 publisher: ies
 license: MPL-2.0
 compatibility:

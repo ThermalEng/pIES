@@ -55,6 +55,7 @@ class DatasetColumnDescriptor:
     source_mode: str | None
     resolution: str | None
     columns: dict[str, str]
+    row_count: int | None = None
 
 
 def _data_ref_error(field: str, detail: str, **extra: Any) -> DataValidationError:
@@ -267,11 +268,31 @@ def normalize_and_extract_references(
     return normalized, refs
 
 
+def _extract_version_row_count(latest_version: DatasetVersionRecord | None) -> int | None:
+    if latest_version is None or not isinstance(latest_version.quality_report, Mapping):
+        return None
+    qr = latest_version.quality_report
+    raw = qr.get("row_count")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+        return raw
+    checks = qr.get("checks")
+    if isinstance(checks, Mapping):
+        rc = checks.get("row_count")
+        if isinstance(rc, Mapping):
+            exp = rc.get("expected")
+            if isinstance(exp, int) and not isinstance(exp, bool) and exp > 0:
+                return exp
+    return None
+
+
 def describe_dataset_columns(
     dataset: DatasetRecord,
     latest_version: DatasetVersionRecord | None,
+    *,
+    horizon_points: int | None = None,
 ) -> DatasetColumnDescriptor:
     """解析数据集的静态列与量纲描述符（生成器数据集优先读配方 ``declared_output``）。"""
+    version_rows = _extract_version_row_count(latest_version)
     recipe = dataset.generator_recipe
     if isinstance(recipe, Mapping):
         declared = recipe.get("declared_output")
@@ -286,12 +307,21 @@ def describe_dataset_columns(
             schema = declared.get("schema")
             source_mode = declared.get("source_mode")
             resolution = declared.get("resolution")
+            eff_rows = version_rows
+            if (
+                eff_rows is None
+                and source_mode == "data_full"
+                and horizon_points is not None
+                and horizon_points > 0
+            ):
+                eff_rows = horizon_points
             return DatasetColumnDescriptor(
                 dataset_id=dataset.id,
                 schema=str(schema) if isinstance(schema, str) else None,
                 source_mode=str(source_mode) if isinstance(source_mode, str) else None,
                 resolution=str(resolution) if isinstance(resolution, str) else None,
                 columns=cols,
+                row_count=eff_rows,
             )
 
     if latest_version is None:
@@ -301,6 +331,7 @@ def describe_dataset_columns(
             source_mode=None,
             resolution=None,
             columns={},
+            row_count=None,
         )
 
     qr = latest_version.quality_report if isinstance(latest_version.quality_report, Mapping) else {}
@@ -318,6 +349,7 @@ def describe_dataset_columns(
         source_mode=str(source_mode) if isinstance(source_mode, str) else None,
         resolution=str(resolution) if isinstance(resolution, str) else None,
         columns=cols,
+        row_count=version_rows,
     )
 
 
@@ -825,6 +857,220 @@ def topological_sort_versions(
     return ordered
 
 
+_DAILY_SLOTS = 48
+_STEPS_PER_DAY_BY_RESOLUTION: dict[str, int] = {"15min": 96, "30min": 48, "1h": 24}
+_GROWTH_PERIOD_DAYS: dict[str, int] = {"day": 1, "week": 7, "year": 365}
+
+
+def _slot_to_hhmm(slot: int) -> str:
+    return f"{slot // 2:02d}:{(slot % 2) * 30:02d}"
+
+
+def _parse_half_hour_slot(raw: object, *, allow_24: bool) -> int | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if len(text) != 5 or text[2] != ":":
+        return None
+    hh_s, mm_s = text[:2], text[3:]
+    if not (hh_s.isdigit() and mm_s.isdigit()):
+        return None
+    hh, mm = int(hh_s), int(mm_s)
+    if mm not in (0, 30):
+        return None
+    if hh == 24 and mm == 0 and allow_24:
+        return _DAILY_SLOTS
+    if 0 <= hh <= 23:
+        return hh * 2 + (1 if mm == 30 else 0)
+    return None
+
+
+def _compress_slot_ranges(slots: list[int]) -> list[str]:
+    if not slots:
+        return []
+    ordered = sorted(set(slots))
+    ranges: list[str] = []
+    start = ordered[0]
+    prev = ordered[0]
+    for s in ordered[1:]:
+        if s == prev + 1:
+            prev = s
+        else:
+            ranges.append(f"{_slot_to_hhmm(start)}-{_slot_to_hhmm(prev + 1)}")
+            start = prev = s
+    ranges.append(f"{_slot_to_hhmm(start)}-{_slot_to_hhmm(prev + 1)}")
+    return ranges
+
+
+def validate_daily_schedule_periods(
+    periods: object,
+    *,
+    field: str,
+    baseline_resolution: str,
+    require_exact_coverage: bool = True,
+    reject_sub_resolution_boundaries: bool = True,
+) -> None:
+    """校验带 ``daily_schedule`` 标注的全天 24 小时时段数组（最小 30 分钟粒度）。"""
+    if not isinstance(periods, list) or not periods:
+        raise _data_ref_error(field, f"{field} 至少需要声明 1 个时段")
+
+    counts = [0] * _DAILY_SLOTS
+    for idx, item in enumerate(periods):
+        if not isinstance(item, Mapping):
+            raise _data_ref_error(f"{field}.{idx}", f"{field}[{idx}] 须为对象")
+        start_raw = item.get("start")
+        end_raw = item.get("end")
+        start_slot = _parse_half_hour_slot(start_raw, allow_24=False)
+        end_slot = _parse_half_hour_slot(end_raw, allow_24=True)
+        if start_slot is None:
+            raise _data_ref_error(
+                f"{field}.{idx}.start",
+                f"时段 #{idx + 1} 起始时间 {start_raw!r} 无效（须为 00:00–23:30 的半小时整点）",
+            )
+        if end_slot is None or end_slot == 0:
+            raise _data_ref_error(
+                f"{field}.{idx}.end",
+                f"时段 #{idx + 1} 结束时间 {end_raw!r} 无效（须为 00:30–24:00 的半小时整点）",
+            )
+        if start_slot == end_slot:
+            raise _data_ref_error(
+                f"{field}.{idx}",
+                f"时段 #{idx + 1} 起始与结束时间不能相同（{start_raw}）",
+            )
+        if reject_sub_resolution_boundaries and baseline_resolution == "1h":
+            if (start_slot % 2 != 0) or (end_slot % 2 != 0):
+                raise _data_ref_error(
+                    f"{field}.{idx}",
+                    (
+                        f"当前项目时间分辨率为 1h，时段 #{idx + 1}（{start_raw}-{end_raw}）"
+                        "不允许包含半小时（:30）边界"
+                    ),
+                )
+        if start_slot < end_slot:
+            covered = range(start_slot, end_slot)
+        else:
+            covered = (*range(start_slot, _DAILY_SLOTS), *range(0, end_slot))
+        for s in covered:
+            counts[s] += 1
+
+    if require_exact_coverage:
+        overlaps = [s for s, c in enumerate(counts) if c > 1]
+        if overlaps:
+            raise _data_ref_error(
+                field,
+                f"时段配置存在重叠：{', '.join(_compress_slot_ranges(overlaps))}",
+                overlapping_ranges=_compress_slot_ranges(overlaps),
+            )
+        missing = [s for s, c in enumerate(counts) if c == 0]
+        if missing:
+            raise _data_ref_error(
+                field,
+                f"时段配置未完整覆盖全天 24 小时，缺失时段：{', '.join(_compress_slot_ranges(missing))}",
+                missing_ranges=_compress_slot_ranges(missing),
+            )
+
+
+def validate_period_multiple_of_source(
+    params: Mapping[str, Any],
+    *,
+    rule: Mapping[str, Any],
+    baseline_resolution: str,
+    target_descs: Mapping[int, DatasetColumnDescriptor],
+    properties_schema: Mapping[str, Any] | None = None,
+) -> None:
+    """校验带 ``period_multiple_of_source`` 标注的增长周期是否为上游数据长度的整数倍。"""
+    enabled_field = str(rule.get("enabled_field") or "")
+    period_field = str(rule.get("period_field") or "")
+    source_field = str(rule.get("source_field") or "")
+    if not enabled_field or not period_field or not source_field:
+        return
+    if not bool(params.get(enabled_field, False)):
+        return
+
+    raw_period = params.get(period_field)
+    if (raw_period is None or raw_period == "") and isinstance(properties_schema, Mapping):
+        p_schema = properties_schema.get(period_field)
+        if isinstance(p_schema, Mapping):
+            raw_period = p_schema.get("default")
+    period = str(raw_period or "")
+    days = _GROWTH_PERIOD_DAYS.get(period)
+    if days is None:
+        return
+    steps_per_day = _STEPS_PER_DAY_BY_RESOLUTION.get(baseline_resolution)
+    if steps_per_day is None:
+        return
+
+    src_val = params.get(source_field)
+    if not isinstance(src_val, Mapping):
+        return
+    raw_ds_id = src_val.get("dataset_id")
+    if not isinstance(raw_ds_id, int) or isinstance(raw_ds_id, bool):
+        return
+    desc = target_descs.get(raw_ds_id)
+    if desc is None or desc.row_count is None or desc.row_count <= 0:
+        return
+
+    period_steps = days * steps_per_day
+    if period_steps % desc.row_count != 0:
+        raise _data_ref_error(
+            period_field,
+            (
+                f"增长周期（{period} = {period_steps} 步）不是原始输入数据长度"
+                f"（{desc.row_count} 步）的整数倍"
+            ),
+            period=period,
+            period_steps=period_steps,
+            source_row_count=desc.row_count,
+        )
+
+
+def validate_generator_parameter_semantics(
+    parameters_schema: Mapping[str, Any],
+    params: Mapping[str, Any],
+    *,
+    baseline_resolution: str,
+    target_descs: Mapping[int, DatasetColumnDescriptor],
+) -> None:
+    """按 ``parameters_schema`` 通用标注（``daily_schedule``、``period_multiple_of_source``）做保存期校验。"""
+    props = parameters_schema.get("properties")
+    props_map = props if isinstance(props, Mapping) else None
+    top_period_rule = parameters_schema.get("period_multiple_of_source")
+    if isinstance(top_period_rule, Mapping):
+        validate_period_multiple_of_source(
+            params,
+            rule=top_period_rule,
+            baseline_resolution=baseline_resolution,
+            target_descs=target_descs,
+            properties_schema=props_map,
+        )
+
+    if props_map is None:
+        return
+    for key, prop_schema in props_map.items():
+        if not isinstance(prop_schema, Mapping):
+            continue
+        ds_rule = prop_schema.get("daily_schedule")
+        if isinstance(ds_rule, Mapping) and key in params:
+            validate_daily_schedule_periods(
+                params[key],
+                field=str(key),
+                baseline_resolution=baseline_resolution,
+                require_exact_coverage=bool(ds_rule.get("require_exact_coverage", True)),
+                reject_sub_resolution_boundaries=bool(
+                    ds_rule.get("reject_sub_resolution_boundaries", True)
+                ),
+            )
+        prop_period_rule = prop_schema.get("period_multiple_of_source")
+        if isinstance(prop_period_rule, Mapping):
+            validate_period_multiple_of_source(
+                params,
+                rule=prop_period_rule,
+                baseline_resolution=baseline_resolution,
+                target_descs=target_descs,
+                properties_schema=props_map,
+            )
+
+
 __all__ = [
     "DataReferenceSpec",
     "DatasetColumnDescriptor",
@@ -841,5 +1087,8 @@ __all__ = [
     "remap_parameters_by_reference_paths",
     "topological_sort_generators",
     "topological_sort_versions",
+    "validate_daily_schedule_periods",
+    "validate_generator_parameter_semantics",
+    "validate_period_multiple_of_source",
     "validate_reference_compatibility",
 ]

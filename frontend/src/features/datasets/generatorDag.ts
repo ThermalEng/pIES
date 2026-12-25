@@ -15,7 +15,7 @@ import type {
   GeneratorRecipe,
 } from '../../types'
 import type { StageCatalogEntryDto } from '../config'
-import { CURRENCY_ALIAS_MAP, SUPPORTED_CURRENCIES } from '../../shared/units'
+import { CURRENCY_ALIAS_MAP, SUPPORTED_CURRENCIES, computeProjectHorizonSteps, stepsPerDayForResolution } from '../../shared/units'
 
 export interface DataReferenceSchemaConstraint {
   allowedModes: string[]
@@ -421,7 +421,11 @@ export function buildDefaultGeneratorParameters(
   for (const [key, rawProp] of Object.entries(schema.properties)) {
     if (!isPlainObject(rawProp)) continue
     if (rawProp.default !== undefined) {
-      out[key] = rawProp.default
+      out[key] = Array.isArray(rawProp.default)
+        ? rawProp.default.map((item) => (isPlainObject(item) ? { ...item } : item))
+        : isPlainObject(rawProp.default)
+          ? { ...rawProp.default }
+          : rawProp.default
     } else if (isPlainObject(rawProp.data_reference)) {
       out[key] = { dataset_id: '', column: '' }
     } else if (rawProp.type === 'array' && isPlainObject(rawProp.items)) {
@@ -543,4 +547,251 @@ export function deriveStaticOutputPreview(
   }
 
   return { schema, sourceMode, columns: [] }
+}
+
+const DAILY_SLOTS = 48
+const GROWTH_PERIOD_DAYS: Readonly<Record<string, number>> = {
+  day: 1,
+  week: 7,
+  year: 365,
+}
+
+function slotToHhmm(slot: number): string {
+  const hh = String(Math.floor(slot / 2)).padStart(2, '0')
+  const mm = slot % 2 === 1 ? '30' : '00'
+  return `${hh}:${mm}`
+}
+
+function parseHalfHourSlot(raw: unknown, allow24: boolean): number | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!/^\d{2}:\d{2}$/.test(text)) return null
+  const hh = Number(text.slice(0, 2))
+  const mm = Number(text.slice(3, 5))
+  if (mm !== 0 && mm !== 30) return null
+  if (hh === 24 && mm === 0 && allow24) return DAILY_SLOTS
+  if (hh >= 0 && hh <= 23) return hh * 2 + (mm === 30 ? 1 : 0)
+  return null
+}
+
+function compressSlotRanges(slots: number[]): string[] {
+  if (slots.length === 0) return []
+  const ordered = [...new Set(slots)].sort((a, b) => a - b)
+  const out: string[] = []
+  let start = ordered[0]
+  let prev = ordered[0]
+  for (let i = 1; i < ordered.length; i++) {
+    const s = ordered[i]
+    if (s === prev + 1) {
+      prev = s
+    } else {
+      out.push(`${slotToHhmm(start)}-${slotToHhmm(prev + 1)}`)
+      start = prev = s
+    }
+  }
+  out.push(`${slotToHhmm(start)}-${slotToHhmm(prev + 1)}`)
+  return out
+}
+
+export interface DailyScheduleCheckResult {
+  ok: boolean
+  coveredSlots: number
+  error: string | null
+}
+
+/** 校验带 daily_schedule 标注的 24 小时半小时粒度时段表（前端保存前预检，与后端 dag.py 保持一致）。 */
+export function validateDailySchedulePeriods(
+  periods: unknown,
+  resolution: string | null | undefined,
+  locale: 'zh' | 'en',
+  options?: { requireExactCoverage?: boolean; rejectSubResolutionBoundaries?: boolean },
+): DailyScheduleCheckResult {
+  const zh = locale === 'zh'
+  const requireExact = options?.requireExactCoverage ?? true
+  const rejectSubRes = options?.rejectSubResolutionBoundaries ?? true
+  if (!Array.isArray(periods) || periods.length === 0) {
+    return {
+      ok: false,
+      coveredSlots: 0,
+      error: zh ? '至少需要配置 1 个时段' : 'At least 1 period is required',
+    }
+  }
+
+  const counts = new Array<number>(DAILY_SLOTS).fill(0)
+  for (let i = 0; i < periods.length; i++) {
+    const row = periods[i]
+    if (!isPlainObject(row)) {
+      return {
+        ok: false,
+        coveredSlots: 0,
+        error: zh ? `时段 #${i + 1} 格式无效` : `Period #${i + 1} is invalid`,
+      }
+    }
+    const startSlot = parseHalfHourSlot(row.start, false)
+    const endSlot = parseHalfHourSlot(row.end, true)
+    if (startSlot === null) {
+      return {
+        ok: false,
+        coveredSlots: 0,
+        error: zh
+          ? `时段 #${i + 1} 起始时间无效（须为 00:00–23:30 的半小时整点）`
+          : `Period #${i + 1} start time must be 00:00–23:30 at 30-min granularity`,
+      }
+    }
+    if (endSlot === null || endSlot === 0) {
+      return {
+        ok: false,
+        coveredSlots: 0,
+        error: zh
+          ? `时段 #${i + 1} 结束时间无效（须为 00:30–24:00 的半小时整点）`
+          : `Period #${i + 1} end time must be 00:30–24:00 at 30-min granularity`,
+      }
+    }
+    if (startSlot === endSlot) {
+      return {
+        ok: false,
+        coveredSlots: 0,
+        error: zh
+          ? `时段 #${i + 1} 起始与结束时间不能相同（${String(row.start)}）`
+          : `Period #${i + 1} start and end cannot be identical (${String(row.start)})`,
+      }
+    }
+    if (rejectSubRes && resolution === '1h' && (startSlot % 2 !== 0 || endSlot % 2 !== 0)) {
+      return {
+        ok: false,
+        coveredSlots: 0,
+        error: zh
+          ? `当前项目分辨率为 1h，时段 #${i + 1}（${String(row.start)}-${String(row.end)}）不允许半小时（:30）边界`
+          : `1h project resolution does not allow :30 boundaries in period #${i + 1} (${String(row.start)}-${String(row.end)})`,
+      }
+    }
+    if (startSlot < endSlot) {
+      for (let s = startSlot; s < endSlot; s++) counts[s] += 1
+    } else {
+      for (let s = startSlot; s < DAILY_SLOTS; s++) counts[s] += 1
+      for (let s = 0; s < endSlot; s++) counts[s] += 1
+    }
+  }
+
+  const coveredSlots = counts.filter((c) => c > 0).length
+  if (requireExact) {
+    const overlaps: number[] = []
+    const missing: number[] = []
+    for (let s = 0; s < DAILY_SLOTS; s++) {
+      if (counts[s] > 1) overlaps.push(s)
+      else if (counts[s] === 0) missing.push(s)
+    }
+    if (overlaps.length > 0) {
+      const text = compressSlotRanges(overlaps).join(', ')
+      return {
+        ok: false,
+        coveredSlots,
+        error: zh ? `时段存在重叠：${text}` : `Overlapping periods: ${text}`,
+      }
+    }
+    if (missing.length > 0) {
+      const text = compressSlotRanges(missing).join(', ')
+      return {
+        ok: false,
+        coveredSlots,
+        error: zh ? `未覆盖全天 24 小时，缺失时段：${text}` : `Incomplete 24h coverage; missing: ${text}`,
+      }
+    }
+  }
+  return { ok: true, coveredSlots, error: null }
+}
+
+/** 校验带 period_multiple_of_source 标注的增长周期是否为原始输入数据长度的整数倍。 */
+export function validatePeriodMultipleOfSource(
+  params: Record<string, unknown>,
+  rule: Record<string, unknown>,
+  propertiesSchema: Record<string, unknown> | null | undefined,
+  columns: readonly SelectableColumnOption[],
+  projectBaseline: { resolution?: string | null; start_year?: number | null; operation_years?: number | null } | null | undefined,
+  locale: 'zh' | 'en',
+): string | null {
+  const zh = locale === 'zh'
+  const enabledField = typeof rule.enabled_field === 'string' ? rule.enabled_field : ''
+  const periodField = typeof rule.period_field === 'string' ? rule.period_field : ''
+  const sourceField = typeof rule.source_field === 'string' ? rule.source_field : ''
+  if (!enabledField || !periodField || !sourceField) return null
+  if (!params[enabledField]) return null
+
+  let period = typeof params[periodField] === 'string' ? params[periodField] : ''
+  if (!period && propertiesSchema && isPlainObject(propertiesSchema[periodField])) {
+    const def = (propertiesSchema[periodField] as Record<string, unknown>).default
+    if (typeof def === 'string') period = def
+  }
+  const days = GROWTH_PERIOD_DAYS[period]
+  if (!days || !projectBaseline?.resolution) return null
+  if (!['15min', '30min', '1h'].includes(projectBaseline.resolution)) return null
+  const stepsPerDay = stepsPerDayForResolution(projectBaseline.resolution)
+  const periodSteps = days * stepsPerDay
+
+  const srcVal = params[sourceField]
+  if (!isPlainObject(srcVal)) return null
+  const dsId = parsePositiveInt(srcVal.dataset_id)
+  if (dsId === null) return null
+  const colOpt = columns.find((c) => c.datasetId === dsId)
+  if (!colOpt) return null
+
+  let sourceRows = colOpt.rowCount ?? null
+  if (sourceRows === null && colOpt.sourceMode === 'data_full') {
+    sourceRows = computeProjectHorizonSteps(projectBaseline)
+  }
+  if (!sourceRows || sourceRows <= 0) return null
+
+  if (periodSteps % sourceRows !== 0) {
+    return zh
+      ? `增长周期（${period} = ${periodSteps} 步）不是原始输入数据长度（${sourceRows} 步）的整数倍`
+      : `Growth period (${period} = ${periodSteps} steps) must be an integer multiple of source length (${sourceRows} steps)`
+  }
+  return null
+}
+
+/** 统一运行 parameters_schema 上的通用业务标注预检（daily_schedule、period_multiple_of_source）。 */
+export function validateGeneratorParameterSemantics(
+  schema: Record<string, unknown> | null | undefined,
+  params: Record<string, unknown>,
+  columns: readonly SelectableColumnOption[],
+  projectBaseline: { resolution?: string | null; start_year?: number | null; operation_years?: number | null } | null | undefined,
+  locale: 'zh' | 'en',
+): string | null {
+  if (!schema) return null
+  const props = isPlainObject(schema.properties) ? schema.properties : null
+
+  if (isPlainObject(schema.period_multiple_of_source)) {
+    const err = validatePeriodMultipleOfSource(
+      params,
+      schema.period_multiple_of_source,
+      props,
+      columns,
+      projectBaseline,
+      locale,
+    )
+    if (err) return err
+  }
+  if (!props) return null
+  for (const [key, rawProp] of Object.entries(props)) {
+    if (!isPlainObject(rawProp)) continue
+    if (isPlainObject(rawProp.daily_schedule) && key in params) {
+      const check = validateDailySchedulePeriods(params[key], projectBaseline?.resolution, locale, {
+        requireExactCoverage: rawProp.daily_schedule.require_exact_coverage !== false,
+        rejectSubResolutionBoundaries: rawProp.daily_schedule.reject_sub_resolution_boundaries !== false,
+      })
+      if (!check.ok && check.error) return check.error
+    }
+    if (isPlainObject(rawProp.period_multiple_of_source)) {
+      const err = validatePeriodMultipleOfSource(
+        params,
+        rawProp.period_multiple_of_source,
+        props,
+        columns,
+        projectBaseline,
+        locale,
+      )
+      if (err) return err
+    }
+  }
+  return null
 }
