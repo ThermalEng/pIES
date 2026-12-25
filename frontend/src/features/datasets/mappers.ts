@@ -75,6 +75,34 @@ export function formatSeriesDuration({
   return zh ? `${days} 天` : `${days}d`
 }
 
+/**
+ * 按数据集名称与版本号生成安全 CSV 文件名，与后端 lifecycle._safe_csv_filename 保持一致：
+ * 仅将连续非法路径/控制字符折叠为单个 `_`，不改动名称中原有的合法下划线。
+ */
+export function buildDatasetCsvFilename(
+  datasetName: string,
+  datasetId: number,
+  versionNo: number,
+): string {
+  let replaced = ''
+  let prevUnsafe = false
+  for (const ch of datasetName) {
+    const code = ch.codePointAt(0) ?? 0
+    const unsafe = code < 32 || code === 127 || '<>:"/\\|?*;'.includes(ch)
+    if (unsafe) {
+      if (!prevUnsafe) replaced += '_'
+      prevUnsafe = true
+    } else {
+      replaced += ch
+      prevUnsafe = false
+    }
+  }
+  const trimmed = replaced.replace(/^[ ._]+|[ ._]+$/g, '')
+  const cleaned = [...trimmed].slice(0, 80).join('').replace(/[ ._]+$/g, '')
+  const stem = cleaned || `dataset_${datasetId}`
+  return `${stem}_v${versionNo}.csv`
+}
+
 /** 后端质量报告 dict(checks 聚合形态) → 前端 QualityReport。 */
 export function qualityFromServer(q: QualityReportDto): QualityReport {
   const checks = q.checks ?? {}
