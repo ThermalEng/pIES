@@ -20,7 +20,7 @@ properties:
     role: sizing
     valid_range:
       minimum: 0
-      maximum: 10000000
+      maximum: null
     engineering_semantics:
       label:
         zh-CN: 储能容量
@@ -37,7 +37,7 @@ properties:
     role: sizing
     valid_range:
       minimum: 0
-      maximum: 1000000
+      maximum: null
     engineering_semantics:
       label:
         zh-CN: 额定充放功率

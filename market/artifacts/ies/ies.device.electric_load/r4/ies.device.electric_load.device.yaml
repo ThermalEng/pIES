@@ -19,7 +19,7 @@ properties:
     role: sizing
     valid_range:
       minimum: 0
-      maximum: 10000000
+      maximum: null
     engineering_semantics:
       label:
         zh-CN: 设计峰值电负荷
