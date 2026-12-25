@@ -1,0 +1,11 @@
+# schema: ies.device-data
+# schema_version: 1.0.0
+# dataset_id: raw_pv
+# source_mode: data_raw
+# resolution: 1h
+# unit.pv_output: kW
+step,pv_output
+0,2.0
+1,10.0
+2,4.0
+3,6.0

@@ -28,9 +28,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from contracts import public_format
 from sqlalchemy.orm import Session
 
-from contracts import public_format
 from iesplan import __version__
 from iesplan import ecosystem as ecosystem_domain
 from iesplan import identity as identity_domain
@@ -67,6 +67,7 @@ OFFICIAL_STAGE_PLUGIN_IDS: tuple[str, ...] = (
     "ies.data_generator.naive",
     "ies.data_generator.seasonal_joint",
     "ies.data_generator.resample",
+    "ies.data_generator.formula",
     "ies.generator.highs_milp",
     "ies.solver.highs",
     "ies.evaluator.finance",
