@@ -592,6 +592,7 @@ class TestProjectExport:
         }
         cases = [
             ({"connections": [{**good, "name": ""}]}, "connection_id_missing"),
+            ({"connections": [{**good, "name": "   "}]}, "connection_id_missing"),
             ({"connections": [{**good, "from_port": ""}]}, "connection_endpoint_missing"),
             ({"connections": [{**good, "to_device": "ghost"}]}, "connection_device_unresolved"),
             ({"connections": [{**good, "from_port": "nope"}]}, "connection_port_unresolved"),
@@ -609,6 +610,132 @@ class TestProjectExport:
                 d.code == "ASM-CONV-001" and d.params.get("reason") == reason and d.blocking
                 for d in result.diagnostics
             ), (conn, reason)
+
+    def test_project_export_chinese_project_and_connections_assemble(self):
+        from iesplan.assembly.builder import build_assembly_doc_from_content
+
+        content = {
+            "name": "德阳绿色园区",
+            "model": {
+                "devices": [
+                    make_draft_device(
+                        "燃气锅炉",
+                        "ies.device.gas_boiler",
+                        asset_origin="existing",
+                        params={"rated_heat_kw": 400},
+                        economics={},
+                    ),
+                    make_draft_device(
+                        "热泵",
+                        "ies.device.heat_pump",
+                        asset_origin="new",
+                        params={"rated_heat_kw": 600, "cop": 3.5},
+                        economics=_HP_ECONOMICS,
+                    ),
+                    make_draft_device(
+                        "热负荷",
+                        "ies.device.heat_load",
+                        asset_origin="existing",
+                        params={"heat_demand": 200.0},
+                        economics={},
+                    ),
+                ],
+                "connections": [
+                    {
+                        "name": "燃气锅炉.heat_out->热负荷.heat_in",
+                        "from_device": "燃气锅炉",
+                        "from_port": "heat_out",
+                        "to_device": "热负荷",
+                        "to_port": "heat_in",
+                    },
+                    {
+                        "name": "热泵.heat_out->热负荷.heat_in",
+                        "from_device": "热泵",
+                        "from_port": "heat_out",
+                        "to_device": "热负荷",
+                        "to_port": "heat_in",
+                    },
+                ],
+            },
+            "project_baseline": _export_baseline(),
+        }
+        planning = {
+            "objective": {
+                "sense": "minimize",
+                "expression": "dx1__construction + dx1__maintenance",
+            },
+            "variables": {
+                "hp_cap": {
+                    "device_ref": "dx1",
+                    "parameter": "rated_heat_kw",
+                    "lower_bound": "0",
+                    "upper_bound": "1000",
+                    "unit": "kW",
+                },
+            },
+            "constraints": {},
+        }
+        built = build_assembly_doc_from_content(
+            content,
+            finance=_EXPORT_FINANCE,
+            planning=planning,
+        )
+        assert built.ok and built.doc is not None, [
+            (d.code, d.params) for d in built.diagnostics if d.blocking
+        ]
+        assert built.doc["assembly"] == {"id": "assembly", "name": "德阳绿色园区"}
+        assert set(built.doc["connections"]) == {
+            "dx0_heat_out_to_dx2_heat_in",
+            "dx1_heat_out_to_dx2_heat_in",
+        }
+        result = validate_project_export(
+            content,
+            finance=_EXPORT_FINANCE,
+            planning=planning,
+            finance_snapshots=_finance_snapshots(),
+        )
+        assert result.ok, [(d.code, d.params) for d in result.diagnostics if d.blocking]
+        assert result.artifact is not None
+
+    def test_project_export_rejects_duplicate_chinese_connection(self):
+        dup_conn = {
+            "name": "燃气锅炉.heat_out->热负荷.heat_in",
+            "from_device": "燃气锅炉",
+            "from_port": "heat_out",
+            "to_device": "热负荷",
+            "to_port": "heat_in",
+        }
+        content = {
+            "name": "德阳绿色园区",
+            "model": {
+                "devices": [
+                    make_draft_device(
+                        "燃气锅炉",
+                        "ies.device.gas_boiler",
+                        asset_origin="existing",
+                        params={"rated_heat_kw": 400},
+                        economics={},
+                    ),
+                    make_draft_device(
+                        "热负荷",
+                        "ies.device.heat_load",
+                        asset_origin="existing",
+                        params={"heat_demand": 200.0},
+                        economics={},
+                    ),
+                ],
+                "connections": [dup_conn, dict(dup_conn)],
+            },
+            "project_baseline": _export_baseline(),
+        }
+        result = validate_project_export(content)
+        assert result.artifact is None
+        assert any(
+            d.code == "ASM-CONV-001"
+            and d.params.get("reason") == "duplicate_connection"
+            and d.blocking
+            for d in result.diagnostics
+        )
 
 
 class TestArtifactTriple:
