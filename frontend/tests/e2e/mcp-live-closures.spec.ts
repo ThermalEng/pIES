@@ -336,7 +336,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       expect(semantics.data.detail).toBe('summary')
       expect(devicesRes.data.count).toBe(11)
       const buckets = ['generators', 'solvers', 'algorithms', 'evaluators', 'data_generators']
-      expect(buckets.flatMap(key => pluginsRes.data[key])).toHaveLength(9)
+      expect(buckets.flatMap(key => pluginsRes.data[key])).toHaveLength(10)
       expect(pluginsRes.data.data_generators).toContainEqual(
         expect.objectContaining({ ref: 'ies.data_generator.monthly_tou@2.0.0' }),
       )
@@ -492,7 +492,7 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
           type: 'model.upsert_device',
           payload: {
             name: devName('grid_connection'),
-            properties: patchProps(devName('grid_connection'), { max_import_power_kw: 5000 }),
+            properties: patchProps(devName('grid_connection'), { max_import_power_kw: 5000, max_export_power_kw: 0 }),
             economics: {
               energy_tariffs: {
                 electricity_import: {
@@ -526,13 +526,21 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
           id: 'live-dev-heat_pump',
           unit: 'model',
           type: 'model.upsert_device',
-          payload: { name: devName('heat_pump'), economics: null },
+          payload: {
+            name: devName('heat_pump'),
+            properties: patchProps(devName('heat_pump'), { rated_heat_kw: 100 }),
+            economics: null,
+          },
         },
         {
           id: 'live-dev-electric_chiller',
           unit: 'model',
           type: 'model.upsert_device',
-          payload: { name: devName('electric_chiller'), economics: null },
+          payload: {
+            name: devName('electric_chiller'),
+            properties: patchProps(devName('electric_chiller'), { rated_cooling_kw: 100 }),
+            economics: null,
+          },
         },
         {
           id: 'live-dev-heat_load',

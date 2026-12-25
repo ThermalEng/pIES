@@ -321,7 +321,15 @@ test('校验页按当前草稿顺序定位旧变量，模型缺失时保留原�
 
 for (const scenario of ['改选为不兼容量纲', '系数为零'] as const) {
   test(`常用配比在${scenario}时阻止保存`, async ({ page, request }) => {
-    const { user, password, pid } = await planningFixture(request)
+    const { user, password, token, pid } = await planningFixture(request)
+    if (scenario === '改选为不兼容量纲') {
+      await cloneAndConfigureDevices(request, pid, token, [{
+        prototypeId: 'ies.device.battery',
+        name: 'bat1',
+        assetOrigin: 'new',
+        propertyValues: { capacity_kwh: 200, rated_power_kw: 100 },
+      }])
+    }
     const session = await createSession(page, user, password)
     await page.goto(`/projects/${pid}/planning`)
     await page.getByRole('button', { name: /添加规划变量/ }).click()
@@ -334,7 +342,8 @@ for (const scenario of ['改选为不兼容量纲', '系数为零'] as const) {
     await a.selectOption('hp_cap')
     await b.selectOption('var_1')
     if (scenario === '改选为不兼容量纲') {
-      await page.getByLabel('待优化规模参数').first().selectOption('cop')
+      await page.locator('select[id^="planning-var-device-"]').last().selectOption('bat1')
+      await page.getByLabel('待优化规模参数').last().selectOption('capacity_kwh')
       await expect(b.locator('option[value="var_1"]')).toBeDisabled()
     } else {
       await page.getByLabel('配比系数').fill('0')
