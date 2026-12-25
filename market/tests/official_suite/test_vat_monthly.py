@@ -703,7 +703,7 @@ def _hand_npv_with_vat(
 # ---------------------------------------------------------------------------
 
 
-def _solve_internal(bundle, tmp_path, *, check_soc_pin=True):
+def _solve_internal(bundle, tmp_path, *, check_soc_pin=True, inputs=None):
     """真实求解：返回（目标值 + 偏移，列名 → 取值，解字节）。
 
     列顺序由测试夹具读取 MPS，解值走生产读取（``_parse_solution``）；
@@ -769,35 +769,26 @@ def _solve_internal(bundle, tmp_path, *, check_soc_pin=True):
                 val = _eval_node(pv.get("value"))
                 if val is not None:
                     values[pname] = val
-    tax_cash = facts.get("tax_cash") or {}
-    for row in tax_cash.get("vat") or ():
-        pool = row.get("pool")
-        month = row.get("month")
-        if pool is None or month is None:
-            continue
-        paid_key = f"vat__{pool}__paid__m{month}"
-        if paid_key not in values:
-            val = _eval_node(row.get("paid"))
-            if val is not None:
-                values[paid_key] = val
-        carry_key = f"vat__{pool}__carry__m{month}"
-        if carry_key not in values:
-            carry_val = _eval_node(row.get("carry"))
-            claim_val = _eval_node(row.get("refund_claimed")) or 0.0
-            if carry_val is not None:
-                values[carry_key] = carry_val + claim_val
-    for row in tax_cash.get("income") or ():
-        year = row.get("year")
-        if year is None:
-            continue
-        gen_val = _eval_node(row.get("loss_generated"))
-        base_val = _eval_node(row.get("taxable_base"))
-        gen_key = f"inc__gen__y{year}"
-        if gen_key not in values and gen_val is not None:
-            values[gen_key] = gen_val
-        profit_key = f"inc__profit__y{year}"
-        if profit_key not in values and base_val is not None and gen_val is not None:
-            values[profit_key] = base_val + gen_val
+    if inputs is not None:
+        from _compiler_testkit import build_project_model_package
+
+        fixed_vals: dict[str, float] = {}
+        affine_subs_out: list[object] = []
+        build_project_model_package(
+            *inputs,
+            presolve_fixed=True,
+            fixed_values_out=fixed_vals,
+            affine_substitutions_out=affine_subs_out,
+        )
+        for col_name, fval in fixed_vals.items():
+            values.setdefault(col_name, float(fval))
+        if affine_subs_out:
+            subs = affine_subs_out[0]
+            for col_name, entry in subs.index.items():
+                if col_name not in values:
+                    values[col_name] = subs.constant_at(entry) + sum(
+                        coeff * float(primals[pos]) for pos, coeff in subs.iter_terms(entry)
+                    )
 
     metadata = json.loads(materialized_file(bundle, "input/parameters.json").decode("utf-8"))
     return float(solution["objective"]) + metadata["objective_offset"], values, solution_raw
@@ -813,7 +804,9 @@ def test_vat_chain_matches_hand_and_npv(tmp_path) -> None:
     # 建设期留抵跨到首运营月逐月消耗：m1 留抵 > 0，m13 仍有留抵无实缴。
     assert paids[0] == Decimal("0") and carries[0] > Decimal("0")
     assert paids[12] == Decimal("0") and carries[12] > carries[0]
-    value, solved, solution_raw = _solve_internal(bundle, tmp_path)
+    value, solved, solution_raw = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         paid = solved[f"vat__main_pool__paid__m{month}"]
         carry = solved[f"vat__main_pool__carry__m{month}"]
@@ -853,7 +846,9 @@ def test_vat_non_npv_objective_keeps_exact_balances(tmp_path) -> None:
     }
     artifact, models, materialized, finance, config, evaluation = _inputs(objective=ordinary)
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
-    _, solved, _ = _solve_internal(bundle, tmp_path)
+    _, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     out, inp = _hand_monthly()
     paids, carries = _hand_chain(out, inp)
     for month in range(1, 37):
@@ -890,7 +885,9 @@ def test_vat_refund_arrival_separate_from_confirmation(tmp_path) -> None:
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     claims = {claim_month: claim_amount, late_month: late_amount}
     paids, carries = _hand_chain(out, inp, claims=claims)
-    value, solved, _ = _solve_internal(bundle, tmp_path)
+    value, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(float(paids[month - 1]), rel=1e-6)
         assert solved[f"vat__main_pool__carry__m{month}"] == pytest.approx(
@@ -954,7 +951,9 @@ def test_vat_exclusive_basis_gross_cash_matches_hand(tmp_path) -> None:
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     out, inp = _hand_monthly(tax_factor=Decimal("0.13"))
     paids, carries = _hand_chain(out, inp)
-    value, solved, _ = _solve_internal(bundle, tmp_path)
+    value, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(float(paids[month - 1]), rel=1e-6)
         assert solved[f"vat__main_pool__carry__m{month}"] == pytest.approx(
@@ -987,7 +986,9 @@ def test_vat_construction_only_exclusive_pays_declared_tax(tmp_path) -> None:
         float(Decimal(str(inclusive_const)) + delta_const),
         abs=1e-6,
     )
-    value, solved, _ = _solve_internal(bundle, tmp_path)
+    value, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(0.0, abs=1e-6)
     base = _hand_npv_with_vat([Decimal("0")] * 36)
@@ -1009,7 +1010,9 @@ def test_vat_existing_fixed_om_not_credited(tmp_path) -> None:
     out, inp = _hand_monthly(upfront=Decimal("0"), fixed_om=Decimal("0"))
     paids, carries = _hand_chain(out, inp)
     assert carries[0] == Decimal("0")
-    value, solved, _ = _solve_internal(bundle, tmp_path)
+    value, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(float(paids[month - 1]), rel=1e-6)
         assert solved[f"vat__main_pool__carry__m{month}"] == pytest.approx(
@@ -1034,7 +1037,9 @@ def test_vat_maintenance_credit_basis_independent(tmp_path) -> None:
             bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
             out, inp = _hand_monthly(tax_factor=tax_factor, maintenance_tax=maintenance_tax)
             paids, carries = _hand_chain(out, inp)
-            value, solved, _ = _solve_internal(bundle, tmp_path)
+            value, solved, _ = _solve_internal(
+                bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+            )
             for month in range(1, 37):
                 assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(
                     float(paids[month - 1]), rel=1e-6

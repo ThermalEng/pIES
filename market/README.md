@@ -17,20 +17,20 @@ are maintained in the standalone repository.
 
 ## Official Reference Catalog (`artifacts/ies/`)
 
-### Device Models (`ies.device-model@1.0.0`, `revision: 3` / `4`)
+### Device Models (`ies.device-model@1.0.0`, `revision: 4`)
 - `ies.device.pv` (`r4`): Photovoltaic array (`solar_irradiance`, `ambient_temperature` -> `electric_out`, default capex/O&M).
-- `ies.device.wind_turbine` (`r3`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`, default capex/O&M).
+- `ies.device.wind_turbine` (`r4`): Wind turbine generator (`wind_capacity_factor` -> `electric_out`, default capex/O&M).
 - `ies.device.solar_pv_sample` (`r4`): Minimal sample PV component (`solar_irradiance` -> `electric_out`).
-- `ies.device.battery` (`r3`): Bidirectional battery energy storage (`electricity`, `soc` with charge/discharge efficiencies & capex/O&M).
-- `ies.device.thermal_storage` (`r3`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
-- `ies.device.chp` (`r3`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
-- `ies.device.gas_boiler` (`r3`): Gas-fired boiler (`gas_in` -> `heat_out`).
-- `ies.device.heat_pump` (`r3`): Water/air-source heat pump (`electricity_in` + `heat_source_in` -> `heat_out`).
-- `ies.device.electric_chiller` (`r3`): Electric vapor-compression chiller (`electricity_in` -> `cool_out`).
-- `ies.device.absorption_chiller` (`r3`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
+- `ies.device.battery` (`r4`): Bidirectional battery energy storage (`electricity`, `soc` with charge/discharge efficiencies & capex/O&M).
+- `ies.device.thermal_storage` (`r4`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
+- `ies.device.chp` (`r4`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
+- `ies.device.gas_boiler` (`r4`): Gas-fired boiler (`gas_in` -> `heat_out`).
+- `ies.device.heat_pump` (`r4`): Water/air-source heat pump (`electricity_in` + `heat_source_in` -> `heat_out`).
+- `ies.device.electric_chiller` (`r4`): Electric vapor-compression chiller (`electricity_in` -> `cool_out`).
+- `ies.device.absorption_chiller` (`r4`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
 - `ies.device.grid_connection` (`r4`): Campus utility grid import/export boundary (`electricity_import` / `electricity_export` with default constant tariff & capacity charge).
-- `ies.device.electric_load` / `heat_load` / `cooling_load` (`r3`): Predefined multi-carrier demand sinks with bundled sample demand curves.
-- `ies.device.power_curve` / `transport_pipe` (`r3`): Specialized power-curve source and thermal transport pipeline.
+- `ies.device.electric_load` / `heat_load` / `cooling_load` (`r4`): Predefined multi-carrier demand sinks (decoupled from CSV seed data).
+- `ies.device.power_curve` / `transport_pipe` (`r4`): Specialized power-curve source and thermal transport pipeline.
 
 ### Computation Plugins (`ies.algorithm-plugin@1.0.0`)
 - `ies.data_generator.sample_load@2.0.0` (`data_generator`): Parametric synthetic load curve generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).

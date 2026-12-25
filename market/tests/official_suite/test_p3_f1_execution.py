@@ -516,7 +516,6 @@ def test_monthly_system_tariff_demand_and_conditional_cost_share_the_main_soluti
     model, _, _ = builder.build()
     before = (len(builder.variables), len(builder.rows))
     builder.financial_facts()
-    builder.finance_components()
     builder.model_sources()
     assert (len(builder.variables), len(builder.rows)) == before
     assert len(model.variables) == before[0] and len(model.constraints) == before[1]

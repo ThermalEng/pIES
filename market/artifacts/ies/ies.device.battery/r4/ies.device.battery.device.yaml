@@ -143,8 +143,8 @@ properties:
         zh-CN: 电池系统额定等效全充全放循环次数参考值（无量纲标称技术常量）。
         en-US: Nominal rated equivalent full charge-discharge cycle life of the battery system (dimensionless technical constant).
       impact:
-        zh-CN: 供规划约束或全周期大修换新计划参考；磷酸铁锂储能电芯常规在 6000～10000 次，若需在运行第 10～12 年换电芯可在任务评价维护支出中配置。
-        en-US: Reference specification for planning or replacement scheduling (typically 6000–10000 cycles for LFP); model cell replacement costs in task maintenance expenses.
+        zh-CN: 供规划约束或全周期大修换新计划参考；磷酸铁锂储能电芯常规在 6000～10000 次，若需在运行第 10～12 年换电芯可在设备实例经济配置的年度维护费（annual_series）中配置。
+        en-US: Reference specification for planning or replacement scheduling (typically 6000–10000 cycles for LFP); model cell replacement costs in device-bound annual maintenance expenses (annual_series).
 interfaces:
   electricity:
     type: bidirectional

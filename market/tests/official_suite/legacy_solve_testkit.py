@@ -28,11 +28,11 @@ from milp.highs_milp import (
     EXECUTOR_REF,
     GENERATOR_REF,
     PARAMETERS_PATH,
+    RECORDS_PATH,
     SOLVER_REF,
     VARIABLE_MAP_SCHEMA,
     VARIABLE_MAP_VERSION,
 )
-from milp.parameters import RECORDS_PATH
 
 PROBLEM_PATH = "input/problem.mps"
 SOLUTION_PATH = "output/solution.sol"
@@ -423,31 +423,7 @@ def make_minimal_highs_bundle(
     records.append([
         "facts",
         {
-            "currency": "CNY",
-            "construction_total": {"constant": 0.0, "terms": {}},
-            "annual_fixed_om": {"constant": 0.0, "terms": {}},
-            "payments_applied": [],
-            "net_cashflows": [],
             "construction_units": [],
-            "cost_items": [],
-            "amounts": [],
-            "cash_movements": [],
-            "assets": [],
-            "annual_operation": [],
-            "monthly_demand": [],
-            "monthly_tiered_bills": [],
-            "salvage_recoveries": [],
-            "tax_cash": {
-                "vat": [],
-                "vat_categories": [],
-                "refunds": [],
-                "income": [],
-                "depreciation": [],
-                "loss_balances": [],
-                "derived": [],
-            },
-            "annual_net_flows": [{"constant": 0.0, "terms": {}}],
-            "comparison": {"mode": "absolute"},
         },
     ])
     records.append([
