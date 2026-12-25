@@ -637,11 +637,10 @@ class FinanceView:
 
 
 def build_finance_view(raw: Mapping[str, Any]) -> FinanceView:
-    profile = raw.get("profile") or {}
-    currency = str(raw.get("currency") or profile.get("currency") or "")
-    price_basis = str(raw.get("price_basis") or profile.get("price_basis") or "")
-    base_year = int(raw.get("base_year") if raw.get("base_year") is not None else profile["base_year"])
-    profile_id = str(raw.get("profile_id") or profile.get("id") or "")
+    currency = str(raw.get("currency") or "")
+    price_basis = str(raw.get("price_basis") or "")
+    base_year = int(raw["base_year"])
+    profile_id = str(raw.get("profile_id") or "")
     cit_raw = raw.get("income_tax") or {
         "enabled": False,
         "rate": {"value": "0", "unit": "1"},

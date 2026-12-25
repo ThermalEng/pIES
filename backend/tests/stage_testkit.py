@@ -54,7 +54,6 @@ from iesplan.core.content import Content
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.storage import put_object
 
-OFFICIAL_NAIVE_PREDICTOR_REF = "ies.predictor.naive@1.0.0"
 OFFICIAL_GENERATOR_REF = "ies.generator.highs_milp@1.4.1"
 OFFICIAL_SOLVER_REF = "ies.solver.highs@1.16.2"
 OFFICIAL_EVALUATOR_FINANCE_REF = "ies.evaluator.finance@1.3.1"

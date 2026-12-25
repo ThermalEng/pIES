@@ -6,7 +6,7 @@ Confirm the following details with your system administrator before signing in:
 
 - The pIES access URL;
 - Your username and initial password;
-- The settlement currency for new projects (projects do not store a time zone; standard device-data and price-series files use contiguous step sequences starting at `step=0`).
+- The **region** (`region`) and **settlement currency** for new projects (2.0 publicly supports five currencies: `CNY`, `USD`, `EUR`, `JPY`, and `GBP`; projects do not store a time zone; standard device-data and price-series files use contiguous step sequences starting at `step=0`).
 
 If you need to deploy or upgrade pIES yourself, see [Deployment and Operations](../../developer-guide/en-US/deployment.md).
 
@@ -25,7 +25,7 @@ If you need to deploy or upgrade pIES yourself, see [Deployment and Operations](
 ## Create Your First Project
 
 1. On the **Projects** page, click **New project**.
-2. Enter the project name and select the settlement currency (all monetary amounts within a project use this currency; automatic currency conversion is not supported).
+2. Enter the project name, select the project **Region** (`region`, which pre-matches 2.0 built-in regional finance templates and default currency), and select the **Settlement currency** (`CNY`, `USD`, `EUR`, `JPY`, or `GBP`; all monetary amounts within a project use this currency; automatic currency conversion is not supported).
 3. Enter the **Start year (immutable after creation)** (a Gregorian integer year, e.g., `2026`; the system automatically derives leap years from the Gregorian calendar), **Operating years (immutable after creation)** (a positive integer, e.g., `20`), and select the **Resolution (immutable after creation)** (e.g., `1h`). **Start year, operating years, and resolution cannot be changed after creation.**
 4. Click **Confirm**, then open the project from the list to enter the **Workbench**.
 

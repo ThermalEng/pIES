@@ -3,8 +3,8 @@
 Pure mathematical functions ONLY (no platform parsers, unit converters, ASTs,
 calendar helpers, or dependency-graph builders):
 - VAT gross/split factors and canonical monetary basis selection;
-- Tax splitting, VAT period settlement, loss carryforward, income tax,
-  and straight-line depreciation;
+- VAT period settlement, loss carryforward, income tax,
+  and straight-line / schedule depreciation;
 - Project investment evaluation (NPV, IRR, static/dynamic payback).
 """
 
@@ -69,22 +69,6 @@ def evaluate_tiered_bill(
         rows.append((idx, take, p_val, charge))
         total += charge
     return rows, total
-
-
-@dataclass(frozen=True, slots=True)
-class TaxSplit:
-    """金额拆分结果：net 不含税，tax 税额（保留输入符号）。"""
-
-    net: Decimal
-    tax: Decimal
-
-
-def split_tax_amount(amount: Decimal, rate: Decimal, *, amount_includes_tax: bool) -> TaxSplit:
-    """按显式口径拆分：含税 ``tax = amount*rate/(1+rate)``，否则 ``tax = amount*rate``。"""
-    if amount_includes_tax:
-        tax = amount * rate / (Decimal("1") + rate)
-        return TaxSplit(net=amount - tax, tax=tax)
-    return TaxSplit(net=amount, tax=amount * rate)
 
 
 @dataclass(frozen=True, slots=True)

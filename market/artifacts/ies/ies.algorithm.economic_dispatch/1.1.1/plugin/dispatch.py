@@ -44,10 +44,7 @@ def _load_stage_parameters(work_in: Path, request: Mapping[str, Any]) -> dict[st
     if params_path.is_file():
         raw_params = _read_json(params_path)
         if isinstance(raw_params, Mapping):
-            if set(raw_params.keys()) == {"parameters"} and isinstance(raw_params["parameters"], Mapping):
-                params.update(raw_params["parameters"])
-            else:
-                params.update(raw_params)
+            params.update(raw_params)
     return params
 
 
