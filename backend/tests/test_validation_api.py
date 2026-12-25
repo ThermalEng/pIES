@@ -159,8 +159,13 @@ def _create_project(factory: sessionmaker, name: str = "校验测试项目") -> 
     with factory() as session:
         engineer = session.get(User, 2)
         project = project_ops.create_project(
-            session, engineer, name,
-            baseline_resolution="1h", baseline_start_year=2026, baseline_operation_years=1, baseline_scenario_mode="single",
+            session,
+            engineer,
+            name,
+            baseline_resolution="1h",
+            baseline_start_year=2026,
+            baseline_operation_years=1,
+            baseline_scenario_mode="single",
         )
         session.commit()
         return project.id
@@ -505,7 +510,14 @@ def test_monthly_predefined_passes_precheck_and_rejects_out_of_range(
 ) -> None:
     """mode='monthly' 预检通过且不误报 VALID-DATA-001/数据集错误；越界月值报 PARAM-RNG-003。"""
     pid = _create_project(factory)
-    _declare_device(client, pid, GRID, "电网连接", "cand-grid-m")
+    _declare_device(
+        client,
+        pid,
+        GRID,
+        "电网连接",
+        "cand-grid-m",
+        params={"max_import_power_kw": 1000.0, "max_export_power_kw": 0.0},
+    )
     resp = client.put(
         f"/api/projects/{pid}/draft",
         json={
