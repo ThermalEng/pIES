@@ -20,6 +20,7 @@
  */
 
 import {
+  buildDatasetCsvFilename,
   downloadDatasetVersionCsv,
   formatSeriesDuration,
   listDatasets,
@@ -302,6 +303,30 @@ async function expectApiError(promise) {
   check('CSV 下载正文一致', (await blob.text()) === 'step,e_load\n0,100\n')
   const err = await expectApiError(downloadDatasetVersionCsv(7, 3, 99))
   check('CSV 下载 404 抛错', err !== null && err.status === 404, `status=${err?.status}`)
+}
+
+// 10. buildDatasetCsvFilename：与后端 lifecycle._safe_csv_filename 行为完全一致。
+{
+  const filenameCases = [
+    ['常规 ASCII 名称', ['electric_load', 12, 1], 'electric_load_v1.csv'],
+    ['保留合法连续下划线（D2 回归）', ['d2_a1____gonmz8', 12, 1], 'd2_a1____gonmz8_v1.csv'],
+    ['保留 UTF-8 中文名称', ['园区电负荷-2026', 12, 3], '园区电负荷-2026_v3.csv'],
+    ['连续非法路径字符折叠为单个下划线', ['a<>:"/\\|?*;b', 12, 2], 'a_b_v2.csv'],
+    ['已有下划线紧邻非法字符各自保留', ['a_?b', 12, 1], 'a__b_v1.csv'],
+    ['控制字符（0x00-0x1f 与 0x7f）折叠为单个下划线', ['load\x00\t\r\n\x1f\x7fdata', 12, 1], 'load_data_v1.csv'],
+    ['首尾清理空格点与下划线且不清理全角空格', [' ..__name..__ ', 12, 4], 'name_v4.csv'],
+    ['首尾全角空格按 Python strip(" ._") 保留', ['\u3000电负荷\u3000', 12, 1], '\u3000电负荷\u3000_v1.csv'],
+    ['首尾非法字符转下划线后被 strip', ['///load***', 12, 1], 'load_v1.csv'],
+    ['超 80 字符截断并清理截断后尾部点与空格下划线', [`${'a'.repeat(77)}. _extra`, 12, 5], `${'a'.repeat(77)}_v5.csv`],
+    ['按 Unicode code point（含代理对 emoji）截断至 80', [`${'⚡'.repeat(40)}${'🔥'.repeat(45)}`, 12, 1], `${'⚡'.repeat(40)}${'🔥'.repeat(40)}_v1.csv`],
+    ['空字符串回退 dataset_<id>', ['', 42, 1], 'dataset_42_v1.csv'],
+    ['全非法/点空格下划线回退 dataset_<id>', [' ._/\\:*?"<>|;\x00\x7f ', 99, 7], 'dataset_99_v7.csv'],
+  ]
+
+  for (const [label, [name, id, ver], expected] of filenameCases) {
+    const actual = buildDatasetCsvFilename(name, id, ver)
+    check(`buildDatasetCsvFilename: ${label}`, actual === expected, `got=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`)
+  }
 }
 
 if (failures > 0) {
