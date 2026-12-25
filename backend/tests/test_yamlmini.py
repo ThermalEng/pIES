@@ -140,7 +140,28 @@ class TestDump:
         a = dump({"b": 1, "a": 2, "c": {"y": 1, "x": 2}})
         b = dump({"c": {"x": 2, "y": 1}, "a": 2, "b": 1})
         assert a == b
-        assert a.index('"a"') < a.index('"b"') < a.index('"c"')
+        assert a.index("a:") < a.index("b:") < a.index("c:")
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "0o10",
+            "0o0",
+            "1e5",
+            "1e6",
+            "1E-7",
+            "1e+5",
+            "1.0e5",
+            "1.e5",
+            ".5e2",
+        ],
+    )
+    def test_dump_yaml12_string_scalars_roundtrip(self, raw: str) -> None:
+        """YAML 1.2 科学计数法/0o 八进制字面量形态的字符串经 dump→load 必须保持 str 类型。"""
+        payload = {"value": raw}
+        loaded = load(dump(payload))
+        assert loaded == payload
+        assert type(loaded["value"]) is str
 
     def test_dump_non_ascii_preserved(self) -> None:
         payload = {"name": "购电增值税", "rate": {"value": "0.13", "unit": "1"}}

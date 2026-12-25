@@ -25,6 +25,13 @@ from iesplan.core.diagnostics import Diagnostic, make_diag
 #: 全项目统一计算分辨率: 每个 step 的采样间隔(必须能确定性切分一天)。
 RESOLUTION_VALUES: Final[tuple[str, ...]] = ("15min", "30min", "1h")
 
+#: 步长配置: 分辨率 → (非闰年步数 n, 步长分钟, 步长秒)
+RESOLUTIONS: Final[dict[str, tuple[int, int, int]]] = {
+    "15min": (35040, 15, 900),
+    "30min": (17520, 30, 1800),
+    "1h": (8760, 60, 3600),
+}
+
 #: 场景模式: 当前只支持 single(单场景)。
 SCENARIO_MODES: Final[tuple[str, ...]] = ("single",)
 

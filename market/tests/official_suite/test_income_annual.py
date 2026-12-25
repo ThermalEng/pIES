@@ -227,7 +227,6 @@ def _gen_inputs(
     result = validate_assembly_doc(
         inline_assembly_doc(doc, {"acme.device.gen": parsed.document}),
         finance_snapshots={"obj-finance": finance},
-        device_documents={"acme.device.gen": parsed.document},
         operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]

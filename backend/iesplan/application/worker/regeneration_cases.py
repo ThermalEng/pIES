@@ -42,6 +42,7 @@ from iesplan.computation.protocols import StopProbe
 from iesplan.computation.runtime.stage_runner import StageExecutionSpec
 from iesplan.core.content import Content, MemoryContent, read_content
 from iesplan.core.contracts import horizon_point_count
+from iesplan.core.contracts.baseline import RESOLUTIONS
 from iesplan.core.diagnostics import (
     RES_NUM_INVALID,
     SEVERITY_ERROR,
@@ -49,7 +50,6 @@ from iesplan.core.diagnostics import (
     TASK_QUEUED,
     make_diag,
 )
-from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.dataset import DATA_MEDIA_TYPE
 from iesplan.dataset.contracts import DataValidationError
 from iesplan.dataset.dag import (

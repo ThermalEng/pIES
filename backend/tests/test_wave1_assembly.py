@@ -41,7 +41,7 @@ from iesplan.assembly.diags import (
     ASM_ALL_CODES,
     ASM_FIX_HINT_KEYS,
     ASM_MESSAGE_KEYS,
-    ASM_SOLV_NO_SOURCE,
+    ASM_SOLV_ORPHAN,
     make_asm_diag,
 )
 from iesplan.core.diagnostics import DIAG_FIX_HINT_KEYS, DIAG_MESSAGE_KEYS, NEW_DIAG_CODES
@@ -222,9 +222,9 @@ class TestDiagCodes:
             assert ASM_FIX_HINT_KEYS[code].startswith("ies.fix.asm."), code
 
     def test_make_diag_accepts_asm_codes(self):
-        d = make_asm_diag(ASM_SOLV_NO_SOURCE, params={"carrier": "heat"})
-        assert d.message_key == "ies.diag.asm.solv.no_source"
-        assert d.fix_hint_key == "ies.fix.asm.solv.no_source"
+        d = make_asm_diag(ASM_SOLV_ORPHAN, params={"device": "hp1"})
+        assert d.message_key == "ies.diag.asm.solv.orphan"
+        assert d.fix_hint_key == "ies.fix.asm.solv.orphan"
         assert d.severity == "error"
 
     def test_codes_unique(self):

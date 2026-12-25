@@ -1,7 +1,7 @@
 """对象存储公开契约(STO-01/05: 类型与协议, 业务模块唯一依赖)。
 
-- 业务模块只消费不可变值对象 ``ObjectHandle`` / ``ObjectOwner`` 与协议
-  ``ObjectStore``, 不导入 ORM、不拼接路径;
+- 业务模块只消费不可变值对象 ``ObjectHandle`` / ``RefInfo`` / ``RetentionPolicy``
+  与底层字节存储协议 ``BlobStore``, 不导入 ORM、不拼接路径;
 - 对象 ID 可以是数据库主键(int)或不透明 oid(str), 由实现统一解析;
 - owner namespace 是调用方声明的稳定标识, 存储只判断"是否有引用",
   不导入任何业务模型(STO-05)。
@@ -10,12 +10,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, TypeAlias
+from typing import Protocol
 
-from iesplan.core.content import Content, SizedContent
+from iesplan.core.content import Content
 from iesplan.core.errors import AppError
 
-ObjectId: TypeAlias = int | str
+type ObjectId = int | str
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,19 +35,6 @@ class ObjectHandle:
     media_type: str | None
     status: str
     created_at: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ObjectOwner:
-    """对象引用方标识(公开协议; namespace 由调用方声明, 存储不解析语义)。
-
-    例如 ObjectOwner(namespace="project", id=42, purpose="draft_content")。
-    存储只以 (namespace, id) 唯一判断引用是否存在, 不检查业务表。
-    """
-
-    namespace: str
-    id: int
-    purpose: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,29 +65,6 @@ class RefInfo:
     ref_entity_id: str
     purpose: str | None = None
     created_at: str | None = None
-
-
-class ObjectStore(Protocol):
-    """对象存储公开门面(最小公开协议, 10.3)。
-
-    - put: 消费只读分块内容 → 新对象句柄(每次新建对象, 按 id 寻址, 无内容去重);
-    - get: 按 ID 返回会话独立内容引用(实际读取失败抛 ObjectCorruptError; 不做内容复核);
-    - stat: 元数据视图(不含内容);
-    - attach/detach: 建立/解除 owner 引用(引用清单为唯一权威, STO-02);
-    - list_owners: 列出对象全部引用(调试/审计)。
-    """
-
-    def put(self, content: Content, media_type: str) -> ObjectHandle: ...
-
-    def get(self, object_id: ObjectId) -> SizedContent: ...
-
-    def stat(self, object_id: ObjectId) -> ObjectHandle: ...
-
-    def attach(self, object_id: ObjectId, owner: ObjectOwner) -> None: ...
-
-    def detach(self, object_id: ObjectId, owner: ObjectOwner) -> None: ...
-
-    def list_owners(self, object_id: ObjectId) -> list[ObjectOwner]: ...
 
 
 class BlobStore(Protocol):

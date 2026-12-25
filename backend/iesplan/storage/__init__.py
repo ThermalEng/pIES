@@ -2,7 +2,7 @@
 
 业务模块(project/dataset/results/package/worker)只经本包公开门面访问对象存储:
 - 不导入 ``StoredObject/ObjectRef`` ORM, 不拼接对象路径;
-- 只消费 ``ObjectHandle`` / ``ObjectOwner`` 等不可变值对象;
+- 只消费 ``ObjectHandle`` / ``RefInfo`` 等不可变值对象;
 - ``storage_path`` 的解释、分桶与临时文件全部是本模块内部实现
   (寻址键为对象 id, 不做内容摘要与复核)。
 
@@ -20,8 +20,6 @@ from iesplan.storage.contracts import (
     ObjectCorruptError,
     ObjectHandle,
     ObjectId,
-    ObjectOwner,
-    ObjectStore,
     ReferenceNotFoundError,
     RefInfo,
     RetentionPolicy,
@@ -48,8 +46,6 @@ __all__ = [
     "ObjectCorruptError",
     "ObjectHandle",
     "ObjectId",
-    "ObjectOwner",
-    "ObjectStore",
     "RefInfo",
     "ReferenceNotFoundError",
     "RetentionPolicy",
