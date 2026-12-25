@@ -962,7 +962,7 @@ export function DataPage() {
   }
   const allDatasets = datasets ?? []
   const datasetNameById = new Map(allDatasets.map((ds) => [ds.id, ds.name]))
-  const generatorCount = allDatasets.filter((ds) => ds.status !== 'deprecated' && Boolean(ds.generator_recipe)).length
+  const generatorCount = allDatasets.filter((ds) => Boolean(ds.generator_recipe)).length
   const hasStaleGenerators =
     regenStatus?.has_stale_generators ??
     allDatasets.some((ds) => ds.generation_status === 'not_generated' || ds.generation_status === 'stale')

@@ -51,7 +51,7 @@ function installStub({ excelStatus = 200 } = {}) {
 }
 
 function excelInput(taskId, packageId, lang = 'zh') {
-  return { project_id: 5, task_id: taskId, evidence_package_id: packageId, include_hourly: true, lang }
+  return { project_id: 5, task_id: taskId, evidence_package_id: packageId, lang }
 }
 
 // 1. 直接引用证据包导出 Excel，无任何评估请求
@@ -89,7 +89,7 @@ for (const [taskId, pkgId, lang] of [[7, 26, 'zh'], [8, 27, 'en']]) {
 // 3. 项目包按对象 ID 下载
 {
   const { calls } = installStub()
-  const got = await exportPackage({ project_id: 5, include_versions: true })
+  const got = await exportPackage({ project_id: 5 })
   const bytes = new Uint8Array(await got.blob.arrayBuffer())
   check(
     '按对象 ID 下载包文件',

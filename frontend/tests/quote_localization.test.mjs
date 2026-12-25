@@ -14,7 +14,6 @@ import { formatMoney } from '../src/lib/format.ts'
 import {
   SUPPORTED_CURRENCIES,
   computeProjectHorizonSteps,
-  normalizeCurrencyUnitHead,
   regionCodeToFlagEmoji,
   stepsPerDayForResolution,
 } from '../src/shared/units.ts'
@@ -165,18 +164,8 @@ for (const code of ['CNY', 'USD', 'EUR', 'JPY', 'GBP']) {
 }
 assert.notEqual(formatMoney(1000, 'CNY'), formatMoney(1000, 'JPY'))
 
-// 8. Unit currency prefix normalization (single-source shared/units.ts)
+// 8. Supported currencies constant (single-source shared/units.ts)
 assert.deepEqual([...SUPPORTED_CURRENCIES], ['CNY', 'USD', 'EUR', 'JPY', 'GBP'])
-assert.equal(normalizeCurrencyUnitHead('元/kWh'), 'CNY')
-assert.equal(normalizeCurrencyUnitHead('人民币/MJ'), 'CNY')
-assert.equal(normalizeCurrencyUnitHead('美元/kW'), 'USD')
-assert.equal(normalizeCurrencyUnitHead('欧元/MWh'), 'EUR')
-assert.equal(normalizeCurrencyUnitHead('日元/kWh'), 'JPY')
-assert.equal(normalizeCurrencyUnitHead('英镑/kW/a'), 'GBP')
-assert.equal(normalizeCurrencyUnitHead('usd/kWh'), 'USD')
-assert.equal(normalizeCurrencyUnitHead('CNY'), 'CNY')
-assert.equal(normalizeCurrencyUnitHead(''), null)
-assert.equal(normalizeCurrencyUnitHead(null), null)
 
 // 9. Single-source resolution steps per day & horizon step computation (with leap years)
 assert.equal(stepsPerDayForResolution('15min'), 96)

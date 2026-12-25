@@ -38,9 +38,6 @@ export interface DatasetUploadDetailedInput extends DatasetUploadInput {
 /** 数据集列表(项目 ID 必填; 精确 {datasets: [{dataset, latest_version, generation_status}]} 信封)。 */
 export async function listDatasets(params: {
   project_id: number
-  status?: string
-  cursor?: string
-  limit?: number
 }): Promise<PageResult<Dataset>> {
   const projectId = params.project_id
   const body = await request<DatasetsListResponseDto>(`/projects/${projectId}/datasets`)
