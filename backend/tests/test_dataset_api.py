@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 import sqlalchemy as sa
@@ -21,6 +22,7 @@ from iesplan.api.datasets import _dataset_dict, _version_dict
 from iesplan.api.deps import get_request_db
 from iesplan.application.datasets import (
     add_object_ref,
+    get_object_bytes,
     put_object,
 )
 from iesplan.config import settings
@@ -341,6 +343,156 @@ def test_api_version_metadata_no_data_content(client: TestClient, session: Sessi
         f"/api/projects/{proj.id}/datasets/{ds_id}/versions/99", headers=login_headers(client, user)
     )
     assert resp.status_code == 404
+
+
+def test_api_download_dataset_version_csv(client: TestClient, session: Session) -> None:
+    """下载版本 CSV: 返回原始字节、text/csv、ASCII/UTF-8 Content-Disposition，并校验鉴权。"""
+    alice = make_user(session, "alice")
+    bob = make_user(session, "bob")
+    proj = _make_project(session, alice)
+    session.commit()
+    alice_headers = login_headers(client, alice)
+    bob_headers = login_headers(client, bob)
+
+    # 1. ASCII 数据集名
+    ascii_ds_id = _create_dataset_via_api(client, session, proj.id, alice, name="electric_load")
+    upload_resp = client.post(
+        f"/api/projects/{proj.id}/datasets/{ascii_ds_id}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("data.csv", make_csv(n=24), "text/csv")},
+        headers=alice_headers,
+    )
+    assert upload_resp.status_code == 201, upload_resp.text
+    detail = client.get(
+        f"/api/projects/{proj.id}/datasets/{ascii_ds_id}/versions/1",
+        headers=alice_headers,
+    )
+    data_obj_id = next(f["object_id"] for f in detail.json()["files"] if f["file_kind"] == "data")
+    stored_bytes = get_object_bytes(session, data_obj_id)
+
+    dl_ascii = client.get(
+        f"/api/projects/{proj.id}/datasets/{ascii_ds_id}/versions/1/download",
+        headers=alice_headers,
+    )
+    assert dl_ascii.status_code == 200, dl_ascii.text
+    assert dl_ascii.headers["content-type"] == "text/csv; charset=utf-8"
+    assert (
+        dl_ascii.headers["content-disposition"]
+        == 'attachment; filename="electric_load_v1.csv"; filename*=UTF-8\'\'electric_load_v1.csv'
+    )
+    assert dl_ascii.content == stored_bytes
+    assert "# schema: ies.device-data" in dl_ascii.text
+    assert "step,electricity_demand" in dl_ascii.text
+
+    # 2. 中文 UTF-8 数据集名: ASCII 回退 + RFC 5987 UTF-8 filename*
+    cn_ds_id = _create_dataset_via_api(client, session, proj.id, alice, name="配电负荷")
+    upload_cn = client.post(
+        f"/api/projects/{proj.id}/datasets/{cn_ds_id}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("cn.csv", make_csv(n=24), "text/csv")},
+        headers=alice_headers,
+    )
+    assert upload_cn.status_code == 201, upload_cn.text
+    dl_cn = client.get(
+        f"/api/projects/{proj.id}/datasets/{cn_ds_id}/versions/1/download",
+        headers=alice_headers,
+    )
+    assert dl_cn.status_code == 200, dl_cn.text
+    assert dl_cn.headers["content-type"] == "text/csv; charset=utf-8"
+    expected_cn_encoded = quote("配电负荷_v1.csv", safe="")
+    assert (
+        dl_cn.headers["content-disposition"]
+        == f'attachment; filename="dataset_{cn_ds_id}_v1.csv"; filename*=UTF-8\'\'{expected_cn_encoded}'
+    )
+    assert dl_cn.content == stored_bytes
+
+    # 3. 含特殊/控制字符的数据集名: 响应头不得发生注入或引号逃逸
+    weird_name = 'bad"name/a\\b\r\n;c'
+    weird_ds_id = _create_dataset_via_api(client, session, proj.id, alice, name=weird_name)
+    upload_weird = client.post(
+        f"/api/projects/{proj.id}/datasets/{weird_ds_id}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("weird.csv", make_csv(n=24), "text/csv")},
+        headers=alice_headers,
+    )
+    assert upload_weird.status_code == 201, upload_weird.text
+    dl_weird = client.get(
+        f"/api/projects/{proj.id}/datasets/{weird_ds_id}/versions/1/download",
+        headers=alice_headers,
+    )
+    assert dl_weird.status_code == 200, dl_weird.text
+    cd = dl_weird.headers["content-disposition"]
+    assert "\r" not in cd and "\n" not in cd
+    assert cd == (
+        'attachment; filename="bad_name_a_b_c_v1.csv"; '
+        f"filename*=UTF-8''{quote('bad_name_a_b_c_v1.csv', safe='')}"
+    )
+
+    # 4. 未认证 → 401; 无项目权限用户 → 403
+    forbidden = client.get(
+        f"/api/projects/{proj.id}/datasets/{ascii_ds_id}/versions/1/download",
+        headers=bob_headers,
+    )
+    assert forbidden.status_code == 403
+    client.cookies.clear()
+    unauth = client.get(f"/api/projects/{proj.id}/datasets/{ascii_ds_id}/versions/1/download")
+    assert unauth.status_code == 401
+
+
+def test_api_download_dataset_version_csv_404_and_cross_project(
+    client: TestClient, session: Session
+) -> None:
+    """不存在的版本/数据集、跨项目数据集、缺少 data 文件均返回 404。"""
+    alice = make_user(session, "alice")
+    proj1 = _make_project(session, alice, name="项目一")
+    proj2 = _make_project(session, alice, name="项目二")
+    session.commit()
+    headers = login_headers(client, alice)
+
+    ds_id = _create_dataset_via_api(client, session, proj1.id, alice, name="项目一负荷")
+    upload_resp = client.post(
+        f"/api/projects/{proj1.id}/datasets/{ds_id}/versions",
+        data={"resolution": "1h"},
+        files={"file": ("data.csv", make_csv(n=24), "text/csv")},
+        headers=headers,
+    )
+    assert upload_resp.status_code == 201, upload_resp.text
+    version_id = upload_resp.json()["dataset_version"]["id"]
+
+    # 不存在的版本 → 404
+    assert (
+        client.get(
+            f"/api/projects/{proj1.id}/datasets/{ds_id}/versions/99/download",
+            headers=headers,
+        ).status_code
+        == 404
+    )
+    # 不存在的数据集 → 404
+    assert (
+        client.get(
+            f"/api/projects/{proj1.id}/datasets/999999/versions/1/download",
+            headers=headers,
+        ).status_code
+        == 404
+    )
+    # 跨项目访问（proj2 请求 proj1 的数据集）→ 404
+    assert (
+        client.get(
+            f"/api/projects/{proj2.id}/datasets/{ds_id}/versions/1/download",
+            headers=headers,
+        ).status_code
+        == 404
+    )
+    # 缺少 file_kind == "data" 记录 → 404
+    session.query(DatasetFile).filter_by(dataset_version_id=version_id, file_kind="data").delete()
+    session.commit()
+    assert (
+        client.get(
+            f"/api/projects/{proj1.id}/datasets/{ds_id}/versions/1/download",
+            headers=headers,
+        ).status_code
+        == 404
+    )
 
 
 def test_api_unknown_dataset_404(client: TestClient, session: Session) -> None:

@@ -77,6 +77,15 @@ export async function downloadTemplate(resolution: string, kind: 'device' | 'pri
   return requestBlob(`/datasets/template?${new URLSearchParams({ resolution, kind })}`)
 }
 
+/** 下载指定数据集版本的原始 CSV 文件(后端失败由调用方显错，不静默吞错)。 */
+export async function downloadDatasetVersionCsv(
+  projectId: number,
+  datasetId: number,
+  versionNo: number,
+): Promise<Blob> {
+  return requestBlob(`/projects/${projectId}/datasets/${datasetId}/versions/${versionNo}/download`)
+}
+
 /**
  * 数据集上传(两步: 创建元数据 → 上传版本)。
  * 后端拆分为「创建数据集元数据」+「上传版本(multipart)」; project_id 缺席即 400。
