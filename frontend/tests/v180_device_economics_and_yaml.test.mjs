@@ -224,4 +224,81 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   )
 }
 
-console.log('1.8.0 YAML decimal preservation, tiered convexity, and form representability checks passed')
+// 6. Economics property/port unit auto-sync helpers (shared/units.ts re-exported by DeviceEconomicsEditor)
+{
+  const {
+    defaultEnergyVolumeUnit,
+    deriveAnnualConstantUnitCostUnit,
+    deriveInterfaceFlowUnitCostUnit,
+    deriveLinearUnitCostUnit,
+  } = econEditor
+
+  // Unity / empty / dimensionless property units -> currency only
+  for (const dimless of [undefined, null, '', '   ', '1', '-', '无量纲', 'dimensionless', 'DIMENSIONLESS']) {
+    assert.equal(deriveLinearUnitCostUnit('CNY', dimless), 'CNY')
+    assert.equal(deriveAnnualConstantUnitCostUnit('CNY', dimless), 'CNY/a')
+  }
+
+  // Currency trimming and fallback
+  assert.equal(deriveLinearUnitCostUnit('', 'kW'), 'CNY/kW')
+  assert.equal(deriveLinearUnitCostUnit('  USD  ', 'kWp'), 'USD/kWp')
+  assert.equal(deriveAnnualConstantUnitCostUnit('EUR', 'kWh'), 'EUR/kWh/a')
+
+  // Simple units (including % which has 0.01 scale factor and must stay in denominator)
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kWp'), 'CNY/kWp')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kW'), 'CNY/kW')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kWh'), 'CNY/kWh')
+  assert.equal(deriveLinearUnitCostUnit('CNY', '%'), 'CNY/%')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'K'), 'CNY/K')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'm²'), 'CNY/m²')
+  assert.equal(deriveAnnualConstantUnitCostUnit('CNY', 'kWp'), 'CNY/kWp/a')
+  assert.equal(deriveAnnualConstantUnitCostUnit('CNY', '%'), 'CNY/%/a')
+
+  // Compound units with '/' and '·'/'*' (pIES no-parentheses grammar: a/b/c == a/(b·c))
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'W/m2'), 'CNY·m2/W')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kWh/m3'), 'CNY·m3/kWh')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kg/m2/h'), 'CNY·m2·h/kg')
+  assert.equal(deriveLinearUnitCostUnit('CNY', '1/K'), 'CNY·K')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kW·h'), 'CNY/kW·h')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'W/m2*K'), 'CNY·m2·K/W')
+  assert.equal(deriveLinearUnitCostUnit('CNY', '1/1'), 'CNY')
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'W/1'), 'CNY/W')
+  assert.equal(deriveAnnualConstantUnitCostUnit('CNY', 'W/m2'), 'CNY·m2/W/a')
+  assert.equal(deriveAnnualConstantUnitCostUnit('CNY', '1/K'), 'CNY·K/a')
+
+  // Affine temperature units must map to linear Kelvin scale K
+  for (const affine of ['C', 'c', '°C', '°c', '℃', '摄氏度', 'F', 'f', '华氏度']) {
+    assert.equal(deriveLinearUnitCostUnit('CNY', affine), 'CNY/K')
+    assert.equal(deriveAnnualConstantUnitCostUnit('CNY', affine), 'CNY/K/a')
+  }
+  assert.equal(deriveLinearUnitCostUnit('CNY', 'kW/°C'), 'CNY·K/kW')
+
+  // Malformed / parenthesized unit strings degrade safely to bare currency
+  for (const malformed of ['W/(m2·K)', '/kW', 'kW/', 'kW//h', 'kW··h', '*kW']) {
+    assert.equal(deriveLinearUnitCostUnit('CNY', malformed), 'CNY')
+    assert.equal(deriveAnnualConstantUnitCostUnit('CNY', malformed), 'CNY/a')
+  }
+
+  // defaultEnergyVolumeUnit & deriveInterfaceFlowUnitCostUnit
+  for (const pwr of [undefined, null, '', 'kW', 'MW', 'W', 'GW', 'kWp', 'MWp']) {
+    assert.equal(defaultEnergyVolumeUnit(pwr), 'kWh')
+    assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', pwr, 'integrate_positive'), 'CNY/kWh')
+  }
+  assert.equal(defaultEnergyVolumeUnit('m3/h'), 'm3')
+  assert.equal(defaultEnergyVolumeUnit('kg/h'), 'kg')
+  assert.equal(defaultEnergyVolumeUnit('t/h'), 't')
+  assert.equal(defaultEnergyVolumeUnit('/h'), '/h')
+  assert.equal(defaultEnergyVolumeUnit('kWh'), 'kWh')
+
+  assert.equal(deriveInterfaceFlowUnitCostUnit('USD', 'm3/h', 'integrate_positive'), 'USD/m3')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('USD', 'kg/h', 'integrate_positive'), 'USD/kg')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', 'kW', 'sum_positive'), 'CNY/kW')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', 'MW', 'sum_positive'), 'CNY/MW')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', null, 'sum_positive'), 'CNY/kW')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', '', 'sum_positive'), 'CNY/kW')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', 'm3/h', 'sum_positive'), 'CNY·h/m3')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', '1', 'sum_positive'), 'CNY')
+  assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', 'kW'), 'CNY/kWh')
+}
+
+console.log('1.8.0 YAML decimal preservation, tiered convexity, form representability, and unit sync checks passed')

@@ -93,7 +93,7 @@ def extract_currency(unit: str) -> str | None:
     stripped = (unit or "").strip()
     if not stripped:
         return None
-    head = stripped.split("/", 1)[0].strip()
+    head = re.split(r"[/·*]", stripped, maxsplit=1)[0].strip()
     try:
         norm = normalize_unit(head)
     except UnitError:
@@ -155,10 +155,13 @@ def check_unit_currency_and_dims(
         return None, "missing_currency"
     if currency is not None and unit_currency != currency:
         return unit_currency, f"currency_mismatch:{currency}!={unit_currency}"
-    if require_slash and not unit.startswith(f"{unit_currency}/"):
-        return unit_currency, "missing_denominator"
-    if not require_slash and not (unit == unit_currency or unit.startswith(f"{unit_currency}/")):
+    has_valid_prefix = unit == unit_currency or unit.startswith(
+        (f"{unit_currency}/", f"{unit_currency}·", f"{unit_currency}*")
+    )
+    if not has_valid_prefix:
         return unit_currency, "invalid_currency_position"
+    if require_slash and "/" not in unit:
+        return unit_currency, "missing_denominator"
     try:
         product = dict(dims_of(unit))
         if extra_dims:
