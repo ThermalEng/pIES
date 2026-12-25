@@ -1074,7 +1074,7 @@ def test_invalid_overrides_input_rejected_before_write(
 def test_restoring_pre_upgrade_version_keeps_planning_editable(client, db_session, engine):
     import json
 
-    from iesplan.migrations.releases.next_release import (
+    from iesplan.migrations.releases.v2_1_0 import (
         _upgrade_migrate_legacy_planning_constraint_types,
     )
 

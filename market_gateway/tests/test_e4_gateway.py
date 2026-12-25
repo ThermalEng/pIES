@@ -935,7 +935,7 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         client = TestClient(app)
 
         assert client.get("/healthz").json() == {"status": "ok"}
-        assert app.version == __version__ == version("pies-market-gateway") == "2.0.0"
+        assert app.version == __version__ == version("pies-market-gateway") == "2.1.0"
         token = _authenticate_email(client, smtp, author_email)
         other_token = issue_submission_token(email="other@rival.example", hmac_secret=SECRET)
 
@@ -959,7 +959,7 @@ def test_e2e_submission_update_stale_cleanup_first_pr_guard_immutability_and_res
         pr1_first_head = gh.branch_heads[dev_body["branch"]]
         meta_path = "artifacts/acme/acme.device.chp_unit/r1/meta.yaml"
         meta = load_safe_yaml(gh.branches[dev_body["branch"]][meta_path].decode())
-        assert meta["compatibility"] == {"pies": ">=2.0.0,<3.0.0"}
+        assert meta["compatibility"] == {"pies": ">=2.1.0,<3.0.0"}
 
         # Verify PR #1 metadata includes normalized public maintainer_email
         pr1_meta = extract_submission_metadata_from_pr_body(gh.pulls[0]["body"])

@@ -2,8 +2,8 @@ cff-version: 1.2.0
 title: "pIES: Integrated Energy System Planning & Financial Workbench"
 message: "If you use pIES in your research, engineering study, or publication, please cite it using the metadata from this file."
 type: software
-version: "2.0.0"
-date-released: "2026-12-19"
+version: "2.1.0"
+date-released: "2026-12-26"
 license: MPL-2.0
 repository-code: "https://github.com/ThermalEng/pIES"
 url: "https://pies.maopao.fun/"

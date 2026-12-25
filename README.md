@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20一键安装-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
     <img src="https://img.shields.io/badge/AI%20助理-报告直出-165dcc?style=flat-square" alt="AI Assistant Direct Reporting" />
     <a href="#-社区生态"><img src="https://img.shields.io/badge/社区-最新的设备和计算模型-1b7a34?style=flat-square" alt="社区：最新的设备和计算模型" /></a>
-    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Version v2.0.0" /></a>
+    <a href="manual/changelog/README.md#当前版本状态"><img src="https://img.shields.io/badge/Version-v2.1.0-0891b2?style=flat-square" alt="Version v2.1.0" /></a>
   </p>
 
   <p>
@@ -26,11 +26,6 @@
     <a href="#-安装与升级windows--linux--macos">安装与升级</a>
   </p>
 </div>
-
-> [!WARNING]
-> ## 🚧 安装方式升级施工中 · 敬请等待
->
-> **当前安装方式改为 Docker 镜像部署，实现一键升级，正在施工中。原安装方式不推荐，敬请等待。**
 
 <p align="center">
   <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
@@ -173,9 +168,6 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 ---
 
 ## ⚡ 安装与升级（Windows / Linux / macOS）
-
-> [!WARNING]
-> **施工中提示**：当前安装方式改为 **Docker 镜像部署**，实现 **一键升级**，正在施工中。原安装方式不推荐，敬请等待。
 
 **开箱即用**：一键安装脚本已内置 **Docker（自带 Compose v2）** 安装引导——若本机尚未安装，运行脚本后按提示确认即可自动安装；已装好环境则直接开始部署。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
 

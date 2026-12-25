@@ -303,7 +303,7 @@ def _make_client(
 
 def test_only_fixed_endpoints_are_exposed(tmp_path: Path) -> None:
     client, _, _ = _make_client(tmp_path)
-    assert client.app.version == __version__ == version("pies-job-runner") == "2.0.0"
+    assert client.app.version == __version__ == version("pies-job-runner") == "2.1.0"
     routes = {
         (route.path, tuple(sorted(route.methods or [])))
         for route in client.app.routes  # type: ignore[union-attr]

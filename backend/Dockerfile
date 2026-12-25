@@ -91,7 +91,7 @@ EXPOSE 8000
 CMD ["uvicorn", "iesplan.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 # 版本与构建元数据置底，确保不污染任何 RUN/COPY 层的 BuildKit 缓存键
-ARG PIES_VERSION="2.0.0"
+ARG PIES_VERSION="2.1.0"
 ARG PIES_RELEASE_TAG=""
 ARG PIES_BUILD_CREATED=""
 ARG PIES_COMPOSE_SCHEMA="1"

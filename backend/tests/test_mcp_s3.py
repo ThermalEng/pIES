@@ -412,7 +412,7 @@ def test_s3_product_version_and_tool_surface(
     db: Session,
 ) -> None:
     client, _ = env_setup
-    assert iesplan.__version__ == "2.0.0"
+    assert iesplan.__version__ == "2.1.0"
 
     user = make_user(db, "s3_surface", role="engineer", password="Pass1234!")
     token = _issue_mcp_token(client, login_headers(client, user), name="s3")

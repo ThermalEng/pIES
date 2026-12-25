@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir --retries 10 --timeout 120 ${PIP_INDEX_URL:+--ind
 WORKDIR /plugin
 USER pies
 
-ARG PIES_VERSION="2.0.0"
+ARG PIES_VERSION="2.1.0"
 ARG PIES_BUILD_CREATED=""
 
 LABEL org.opencontainers.image.title="pIES Plugin Base" \
