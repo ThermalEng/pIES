@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-25 — Add Guided One-Click Docker & Compose v2 Setup to Installers
+
+- **When completed**: 2026-12-25, lowering first-time setup friction for non-technical users without adding prompts for users who already have Docker running.
+- **What changed**:
+  - `scripts/install.sh` (Linux / macOS): When `docker` is missing, prints ready-made one-click commands (Linux: `linuxmirrors.cn/docker.sh` for mainland China, official `get.docker.com` with Aliyun/global options; macOS: `brew install --cask docker` or official `.dmg`), offers interactive installation, and provides OS-specific guidance for `docker info` and `docker compose version` failures.
+  - `scripts/install.ps1` (Windows): When `docker` is missing, prints `winget install -e --id Docker.DockerDesktop` and official download guidance (noting WSL 2 / virtualization and possible reboot) with an interactive `winget` prompt; when installed but stopped, offers to launch Docker Desktop interactively.
+  - Users with Docker and Compose v2 already running proceed straight into pIES installation with zero extra prompts.
+- **What problem it solved**: Prevents non-technical users from hitting abrupt errors when Docker or Compose v2 is missing or not yet started.
+- **Release status**: Repository version is `2.0.0`; verified via `test_installers.py` plus script syntax and BOM/CRLF encoding checks.
+
 ### 2026-12-25 — Fix Chinese Project/Connection Name ID Collisions and `assembly.name` Shadowing
 
 - **When completed**: 2026-12-25, fixing assembly export handling of pure Chinese / non-ASCII names (no database migration required).

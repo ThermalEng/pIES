@@ -649,19 +649,98 @@ echo "  pIES 综合能源系统规划平台 · 一键安装"
 echo "=========================================="
 echo ""
 
-# 1. 检查 Docker 与 Docker Compose v2
+# 1. 检查 Docker 与 Docker Compose v2（已装好环境的老用户直接跳过引导）
 info "1/5 检查 Docker 环境..."
 if ! command -v docker >/dev/null 2>&1; then
-  fail "未检测到 docker 命令。请先安装 Docker（https://docs.docker.com/engine/install/）后重试。"
+  OS_NAME="$(uname -s 2>/dev/null || echo unknown)"
+  warn "未检测到 Docker 环境，pIES 需要先安装 Docker 与 Docker Compose v2。"
+  echo ""
+  if [[ "$OS_NAME" == "Darwin" ]]; then
+    echo "  推荐安装方式（macOS）："
+    if command -v brew >/dev/null 2>&1; then
+      echo "    方式 1（一键命令行）：brew install --cask docker"
+      echo "    方式 2（图形安装包）：https://www.docker.com/products/docker-desktop/"
+      if is_interactive_tty; then
+        echo ""
+        if [[ -t 0 ]]; then
+          read -r -p "是否现在使用 Homebrew 自动安装 Docker Desktop？[y/N] " _ans || _ans=""
+        else
+          read -r -p "是否现在使用 Homebrew 自动安装 Docker Desktop？[y/N] " _ans </dev/tty || _ans=""
+        fi
+        case "$_ans" in
+          y|Y|yes|YES)
+            info "正在执行：brew install --cask docker"
+            brew install --cask docker || fail "Docker Desktop 自动安装失败，请打开 https://www.docker.com/products/docker-desktop/ 手动下载安装。"
+            ok "Docker Desktop 安装完成！请打开 Applications 中的 Docker，等待图标显示 Engine running 后重新运行本安装脚本。"
+            exit 0
+            ;;
+        esac
+      fi
+    else
+      echo "    请前往官网下载 Docker Desktop 安装包（.dmg）：https://www.docker.com/products/docker-desktop/"
+    fi
+    fail "请先安装并启动 Docker Desktop，等待显示 Engine running 后重新运行本脚本。"
+  else
+    echo "  推荐的一键安装脚本（自动安装 Docker Engine + Compose v2）："
+    echo "    中国大陆（推荐，自动选国内源）：bash <(curl -fsSL https://linuxmirrors.cn/docker.sh)"
+    echo "    官方脚本（阿里云镜像）：        curl -fsSL https://get.docker.com | sh -s -- --mirror Aliyun"
+    echo "    官方脚本（国际源）：            curl -fsSL https://get.docker.com | sh"
+    echo "    官方文档：                      https://docs.docker.com/engine/install/"
+    if is_interactive_tty && command -v curl >/dev/null 2>&1; then
+      echo ""
+      if [[ "$MIRROR" == "cn" ]]; then
+        _docker_url="https://linuxmirrors.cn/docker.sh"
+        _docker_label="LinuxMirrors 国内一键脚本"
+      else
+        _docker_url="https://get.docker.com"
+        _docker_label="Docker 官方一键脚本"
+      fi
+      if [[ -t 0 ]]; then
+        read -r -p "是否现在运行 ${_docker_label} 安装 Docker？[y/N] " _ans || _ans=""
+      else
+        read -r -p "是否现在运行 ${_docker_label} 安装 Docker？[y/N] " _ans </dev/tty || _ans=""
+      fi
+      case "$_ans" in
+        y|Y|yes|YES)
+          _tmp_docker_script="$(mktemp)"
+          info "正在下载并执行：${_docker_url}"
+          if ! curl -fsSL "$_docker_url" -o "$_tmp_docker_script"; then
+            rm -f "$_tmp_docker_script"
+            fail "下载 Docker 安装脚本失败（${_docker_url}），请检查网络或按上方命令手动安装后重试。"
+          fi
+          if ! bash "$_tmp_docker_script"; then
+            rm -f "$_tmp_docker_script"
+            fail "Docker 自动安装失败，请按上方命令手动安装后重试。"
+          fi
+          rm -f "$_tmp_docker_script"
+          ok "Docker 安装完成！请确保服务已启动（sudo systemctl start docker），并将当前用户加入 docker 组（sudo usermod -aG docker \$USER 后重新登录），然后重新运行本脚本。"
+          exit 0
+          ;;
+      esac
+    fi
+    fail "请先安装 Docker 与 Docker Compose v2 后重新运行本脚本。"
+  fi
 fi
 if ! docker info >/dev/null 2>&1; then
+  OS_NAME="$(uname -s 2>/dev/null || echo unknown)"
+  if [[ "$OS_NAME" == "Darwin" ]]; then
+    fail "Docker Desktop 尚未启动或引擎未就绪。
+  请打开 Docker Desktop（或运行：open -a Docker），等待状态变为 Engine running 后重新运行本脚本。"
+  fi
   fail "Docker 服务未运行，或当前用户无权访问 Docker。
   请尝试：
     1) 启动服务：sudo systemctl start docker
     2) 若提示权限不足：将当前用户加入 docker 组（sudo usermod -aG docker \$USER 后重新登录），或使用 sudo 运行本脚本。"
 fi
 if ! docker compose version >/dev/null 2>&1; then
-  fail "未检测到 Docker Compose v2 插件（docker compose）。请升级 Docker 或安装 docker-compose-plugin 后重试。"
+  OS_NAME="$(uname -s 2>/dev/null || echo unknown)"
+  if [[ "$OS_NAME" == "Darwin" ]]; then
+    fail "未检测到 Docker Compose v2 插件（docker compose）。请更新至最新版 Docker Desktop 后重试。"
+  fi
+  fail "未检测到 Docker Compose v2 插件（docker compose）。
+  可重新运行一键脚本补齐：
+    中国大陆：bash <(curl -sSL https://linuxmirrors.cn/docker.sh)
+    国际源：  curl -fsSL https://get.docker.com | sh"
 fi
 ok "Docker 与 Docker Compose 环境正常。"
 
