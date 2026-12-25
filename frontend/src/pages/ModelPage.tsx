@@ -58,15 +58,30 @@ import {
   parseTaxCategoryOptions,
 } from '../features/finance'
 import type { DefaultTaxCategories, TaxCategoryOption } from '../features/finance'
-import { listDatasets, listVersions } from '../features/datasets'
+import {
+  DataGeneratorDialog,
+  DatasetUploadDialog,
+  QuickDataSeriesDialog,
+  resolveQuickRegenPollAction,
+  getDatasetRegenerationStatus,
+  listDatasets,
+  listDatasetsWithMeta,
+  listVersions,
+  regenerateDatasets,
+} from '../features/datasets'
+import { getStageCatalog } from '../features/config'
+import type { StageCatalogEntryDto } from '../features/config'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import type {
+  Dataset,
+  DatasetVersion,
   DeviceCategory,
   DeviceEquationsSpec,
   DeviceInterfaceSpec,
   DevicePropertySpec,
   DeviceTier,
   Diagnostic,
+  Project,
 } from '../types'
 import { useI18n, translateDiagnostic, errorMessage } from '../i18n'
 import { EngineeringHelp, engineeringText } from '../components/EngineeringHelp'
@@ -1182,6 +1197,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
                 projectRegion={project?.region ?? null}
                 projectResolution={project?.project_baseline?.resolution ?? null}
                 projectHorizonSteps={computeProjectHorizonSteps(project?.project_baseline)}
+                projectBaseline={project?.project_baseline ?? null}
                 currency={project?.currency ?? 'CNY'}
                 device={selectedDevice}
                 prototypes={prototypes}
@@ -1831,6 +1847,7 @@ function DeviceSidebar({
   projectRegion,
   projectResolution,
   projectHorizonSteps,
+  projectBaseline,
   currency,
   device,
   prototypes,
@@ -1853,6 +1870,7 @@ function DeviceSidebar({
   projectRegion: string | null
   projectResolution: string | null
   projectHorizonSteps: number | null
+  projectBaseline: Project['project_baseline'] | null
   currency: string
   device: LocalDevice
   prototypes: LocalArtifactDto[]
@@ -1902,6 +1920,204 @@ function DeviceSidebar({
   const [priceSeriesOptions, setPriceSeriesOptions] = useState<PriceSeriesOption[]>([])
   const [datasetVersionsState, setDatasetVersionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [datasetVersionsReload, setDatasetVersionsReload] = useState(0)
+
+  // -- 快速添加数据序列（+ 按钮：上传完整周期数据 / 生成数据序列） --
+  const [quickDataOpen, setQuickDataOpen] = useState(false)
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false)
+  const [generatorDialogOpen, setGeneratorDialogOpen] = useState(false)
+  const [generatorPlugins, setGeneratorPlugins] = useState<StageCatalogEntryDto[]>([])
+  const [generatorDatasets, setGeneratorDatasets] = useState<Dataset[]>([])
+  const [generatorLatestVersions, setGeneratorLatestVersions] = useState<Record<number, DatasetVersion | undefined>>({})
+  const [quickRegenTaskId, setQuickRegenTaskId] = useState<number | null>(null)
+  const [quickRegenName, setQuickRegenName] = useState('')
+  const [quickDataBanner, setQuickDataBanner] = useState<{
+    kind: 'info' | 'success' | 'error'
+    text: string
+    showDataLink?: boolean
+    retryGenerate?: boolean
+    retryPollTaskId?: number
+  } | null>(null)
+  const quickGenReqSeq = useRef(0)
+
+  const openQuickDataModal = useCallback(() => {
+    quickGenReqSeq.current += 1
+    if (quickRegenTaskId === null) {
+      setQuickDataBanner(null)
+    }
+    setQuickDataOpen(true)
+  }, [quickRegenTaskId])
+
+  const handleChooseQuickUpload = useCallback(() => {
+    quickGenReqSeq.current += 1
+    if (quickRegenTaskId === null) {
+      setQuickDataBanner(null)
+    }
+    setQuickDataOpen(false)
+    setUploadDialogOpen(true)
+  }, [quickRegenTaskId])
+
+  const handleChooseQuickGenerate = useCallback(() => {
+    setQuickDataOpen(false)
+    const seq = ++quickGenReqSeq.current
+    setQuickDataBanner({
+      kind: 'info',
+      text: locale === 'zh' ? '正在加载数据生成器目录与数据集列表…' : 'Loading data generators and datasets…',
+    })
+    void Promise.all([
+      getStageCatalog().then((cat) => cat.data_generators ?? []),
+      listDatasetsWithMeta(projectId),
+    ]).then(
+      ([plugins, metaItems]) => {
+        if (quickGenReqSeq.current !== seq) return
+        const latestMap: Record<number, DatasetVersion | undefined> = {}
+        for (const item of metaItems) {
+          if (item.latest_version) {
+            latestMap[item.dataset.id] = item.latest_version
+          }
+        }
+        setGeneratorPlugins(plugins)
+        setGeneratorDatasets(metaItems.map((item) => item.dataset))
+        setGeneratorLatestVersions(latestMap)
+        setQuickDataBanner(null)
+        setGeneratorDialogOpen(true)
+      },
+      (err) => {
+        if (quickGenReqSeq.current !== seq) return
+        setQuickDataBanner({
+          kind: 'error',
+          text:
+            locale === 'zh'
+              ? `加载数据生成器目录或数据集失败：${errorMessage(err)}`
+              : `Failed to load data generators or datasets: ${errorMessage(err)}`,
+          showDataLink: true,
+          retryGenerate: true,
+        })
+      },
+    )
+  }, [projectId, locale])
+
+  const handleGeneratorSaved = useCallback(
+    async (saved: Dataset) => {
+      setGeneratorDialogOpen(false)
+      setQuickRegenName(saved.name)
+      setQuickDataBanner({
+        kind: 'info',
+        text:
+          locale === 'zh'
+            ? `已创建「${saved.name}」，正在生成数据序列…`
+            : `Created "${saved.name}", generating data series…`,
+      })
+      try {
+        const res = await regenerateDatasets(projectId)
+        const st = res.task.status
+        if (st === 'completed') {
+          setQuickRegenTaskId(null)
+          setDatasetVersionsReload((n) => n + 1)
+          setQuickDataBanner({
+            kind: 'success',
+            text:
+              locale === 'zh'
+                ? `数据序列「${saved.name}」已生成，可在下拉列表中选用。`
+                : `Data series "${saved.name}" is ready in the dropdown.`,
+          })
+        } else if (st === 'queued' || st === 'running' || st === 'cancelling') {
+          setQuickRegenTaskId(res.task.id)
+        } else {
+          setQuickRegenTaskId(null)
+          setQuickDataBanner({
+            kind: 'error',
+            text:
+              locale === 'zh'
+                ? `数据序列生成未完成（状态：${st}），请前往数据管理页查看详情。`
+                : `Series generation did not complete (status: ${st}); check Data page.`,
+            showDataLink: true,
+          })
+        }
+      } catch (err) {
+        setQuickRegenTaskId(null)
+        setQuickDataBanner({
+          kind: 'error',
+          text: errorMessage(err),
+          showDataLink: true,
+        })
+      }
+    },
+    [projectId, locale],
+  )
+
+  useEffect(() => {
+    if (quickRegenTaskId === null) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      void getDatasetRegenerationStatus(projectId)
+        .then((next) => {
+          if (cancelled) return
+          const action = resolveQuickRegenPollAction(quickRegenTaskId, next.latest_task)
+          if (action.kind === 'keep_polling') return
+          setQuickRegenTaskId(null)
+          if (action.kind === 'missing') {
+            setQuickDataBanner({
+              kind: 'error',
+              text:
+                locale === 'zh'
+                  ? `未能获取「${quickRegenName}」的生成任务状态（#${quickRegenTaskId}），请前往数据管理页确认。`
+                  : `Could not read status for generation task #${quickRegenTaskId} ("${quickRegenName}"); check Data page.`,
+              showDataLink: true,
+            })
+            return
+          }
+          if (action.kind === 'superseded') {
+            setDatasetVersionsReload((n) => n + 1)
+            setQuickDataBanner({
+              kind: 'info',
+              text:
+                locale === 'zh'
+                  ? `检测到更新的批量生成任务（#${action.newerTaskId}），已刷新数据序列列表，请前往数据管理页核对「${quickRegenName}」状态。`
+                  : `A newer regeneration task (#${action.newerTaskId}) superseded #${quickRegenTaskId}; series list refreshed — verify "${quickRegenName}" on Data page.`,
+              showDataLink: true,
+            })
+            return
+          }
+          if (action.kind === 'completed') {
+            setDatasetVersionsReload((n) => n + 1)
+            setQuickDataBanner({
+              kind: 'success',
+              text:
+                locale === 'zh'
+                  ? `数据序列「${quickRegenName}」已生成，可在下拉列表中选用。`
+                  : `Data series "${quickRegenName}" is ready in the dropdown.`,
+            })
+          } else {
+            setQuickDataBanner({
+              kind: 'error',
+              text:
+                locale === 'zh'
+                  ? `数据序列生成未完成（状态：${action.status}），请前往数据管理页查看详情。`
+                  : `Series generation did not complete (status: ${action.status}); check Data page.`,
+              showDataLink: true,
+            })
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return
+          const failedTaskId = quickRegenTaskId
+          setQuickRegenTaskId(null)
+          setQuickDataBanner({
+            kind: 'error',
+            text:
+              locale === 'zh'
+                ? `查询「${quickRegenName}」生成状态失败：${errorMessage(err)}`
+                : `Failed to check generation status for "${quickRegenName}": ${errorMessage(err)}`,
+            showDataLink: true,
+            retryPollTaskId: failedTaskId,
+          })
+        })
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [quickRegenTaskId, quickRegenName, projectId, locale])
 
   useEffect(() => {
     let cancelled = false
@@ -2343,6 +2559,51 @@ function DeviceSidebar({
       </div>
 
       <div className="mp-sidebar__body">
+        {quickDataBanner ? (
+          <div style={{ marginBottom: '10px' }} data-testid="mp-quick-data-banner">
+            <Alert variant={quickDataBanner.kind}>
+              <div className="ies-flex" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span>{quickDataBanner.text}</span>
+                {quickDataBanner.retryGenerate ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid="mp-quick-data-retry-generate"
+                    onClick={handleChooseQuickGenerate}
+                  >
+                    {locale === 'zh' ? '重试' : 'Retry'}
+                  </Button>
+                ) : null}
+                {quickDataBanner.retryPollTaskId != null ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid="mp-quick-data-retry-poll"
+                    onClick={() => {
+                      const taskId = quickDataBanner.retryPollTaskId
+                      if (taskId == null) return
+                      setQuickDataBanner({
+                        kind: 'info',
+                        text:
+                          locale === 'zh'
+                            ? `正在重新查询「${quickRegenName}」的生成状态…`
+                            : `Retrying status check for "${quickRegenName}"…`,
+                      })
+                      setQuickRegenTaskId(taskId)
+                    }}
+                  >
+                    {locale === 'zh' ? '重试查询' : 'Retry status'}
+                  </Button>
+                ) : null}
+                {quickDataBanner.showDataLink ? (
+                  <Link className="ies-link" to={`/projects/${projectId}/data`}>
+                    {locale === 'zh' ? '前往数据管理 →' : 'Open Data page →'}
+                  </Link>
+                ) : null}
+              </div>
+            </Alert>
+          </div>
+        ) : null}
         {/* 选项卡 1: 物理参数与端口数据 */}
         <div
           id="mp-device-sidebar-panel-physical"
@@ -2529,39 +2790,58 @@ function DeviceSidebar({
                             </Button>
                           </div>
                         ) : null}
-                        <Select
-                          id={`mp-source-version-${portName}`}
-                          value={draft.datasetVersionId}
-                          onChange={(event) => {
-                            const vidStr = event.target.value
-                            const ver = datasetVersions.find((v) => String(v.id) === vidStr)
-                            const cols = ver?.columns ?? []
-                            const nextCol = cols.includes(portName)
-                              ? portName
-                              : cols.length === 1
-                                ? cols[0]
-                                : ''
-                            const nextMode = 'data_full'
-                            const next = { ...draft, mode: nextMode, datasetVersionId: vidStr, column: nextCol }
-                            patchSource(portName, { mode: nextMode, datasetVersionId: vidStr, column: nextCol })
-                            persistSource(portName, next)
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'minmax(0, 1fr) auto',
+                            gap: '6px',
+                            alignItems: 'center',
                           }}
                         >
-                          <option value="">
-                            {datasetVersionsState === 'ready' && datasetVersions.length === 0
-                              ? lt('source.version_empty')
-                              : lt('source.version_choose')}
-                          </option>
-                          {draft.datasetVersionId
-                            && !datasetVersions.some((version) => String(version.id) === draft.datasetVersionId) ? (
-                              <option value={draft.datasetVersionId}>
-                                {lt('source.version_saved', { id: draft.datasetVersionId })}
-                              </option>
-                            ) : null}
-                          {datasetVersions.map((version) => (
-                            <option key={version.id} value={String(version.id)}>{version.label}</option>
-                          ))}
-                        </Select>
+                          <Select
+                            id={`mp-source-version-${portName}`}
+                            value={draft.datasetVersionId}
+                            onChange={(event) => {
+                              const vidStr = event.target.value
+                              const ver = datasetVersions.find((v) => String(v.id) === vidStr)
+                              const cols = ver?.columns ?? []
+                              const nextCol = cols.includes(portName)
+                                ? portName
+                                : cols.length === 1
+                                  ? cols[0]
+                                  : ''
+                              const nextMode = 'data_full'
+                              const next = { ...draft, mode: nextMode, datasetVersionId: vidStr, column: nextCol }
+                              patchSource(portName, { mode: nextMode, datasetVersionId: vidStr, column: nextCol })
+                              persistSource(portName, next)
+                            }}
+                          >
+                            <option value="">
+                              {datasetVersionsState === 'ready' && datasetVersions.length === 0
+                                ? lt('source.version_empty')
+                                : lt('source.version_choose')}
+                            </option>
+                            {draft.datasetVersionId
+                              && !datasetVersions.some((version) => String(version.id) === draft.datasetVersionId) ? (
+                                <option value={draft.datasetVersionId}>
+                                  {lt('source.version_saved', { id: draft.datasetVersionId })}
+                                </option>
+                              ) : null}
+                            {datasetVersions.map((version) => (
+                              <option key={version.id} value={String(version.id)}>{version.label}</option>
+                            ))}
+                          </Select>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-testid={`mp-source-add-series-${portName}`}
+                            aria-label={locale === 'zh' ? '添加数据序列' : 'Add data series'}
+                            title={locale === 'zh' ? '添加数据序列' : 'Add data series'}
+                            onClick={openQuickDataModal}
+                          >
+                            +
+                          </Button>
+                        </div>
                         {showColumnSelect ? (
                           <Select
                             id={`mp-source-column-${portName}`}
@@ -2671,6 +2951,7 @@ function DeviceSidebar({
             priceSeriesOptions={priceSeriesOptions}
             priceSeriesState={datasetVersionsState}
             onRetryPriceSeries={() => setDatasetVersionsReload((n) => n + 1)}
+            onAddPriceSeries={openQuickDataModal}
             onDirtyChange={setEconDirty}
             onSave={onSaveEconomics}
           />
@@ -2763,6 +3044,32 @@ function DeviceSidebar({
           {armed ? `${t('ies.common.confirm')}?` : t('ies.modeling.delete_device')}
         </Button>
       </footer>
+
+      <QuickDataSeriesDialog
+        open={quickDataOpen}
+        onClose={() => setQuickDataOpen(false)}
+        onChooseUpload={handleChooseQuickUpload}
+        onChooseGenerate={handleChooseQuickGenerate}
+      />
+      <DatasetUploadDialog
+        projectId={projectId}
+        open={uploadDialogOpen}
+        title={locale === 'zh' ? '上传完整周期数据' : 'Upload full-horizon data'}
+        onClose={() => setUploadDialogOpen(false)}
+        onUploaded={() => setDatasetVersionsReload((n) => n + 1)}
+      />
+      <DataGeneratorDialog
+        projectId={projectId}
+        open={generatorDialogOpen}
+        plugins={generatorPlugins}
+        datasets={generatorDatasets}
+        latestVersionByDs={generatorLatestVersions}
+        editingDataset={null}
+        autoRegenerate
+        projectBaseline={projectBaseline}
+        onClose={() => setGeneratorDialogOpen(false)}
+        onSaved={(saved) => void handleGeneratorSaved(saved)}
+      />
     </section>
   )
 }
