@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 
-from iesplan.devices.contracts2 import (
+from iesplan.devices.contracts import (
     DeviceInfo,
     DeviceModelDocument,
     InterfaceSpec,
 )
-from iesplan.devices.datacontract2 import (
+from iesplan.devices.datacontract import (
     SCHEMA_ID,
     SCHEMA_VERSION,
     STEP_COL,

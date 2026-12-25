@@ -17,9 +17,9 @@ from device_testkit import (
 )
 
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.contracts2 import DEVICE_CATEGORIES, SCHEMA_VERSION
+from iesplan.devices.contracts import DEVICE_CATEGORIES, SCHEMA_VERSION
 from iesplan.devices.loader import validate_device_file
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 
 CATALOG_FILES = tuple(map(official_device_path, OFFICIAL_DEVICE_IDS))
 

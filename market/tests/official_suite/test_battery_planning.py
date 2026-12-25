@@ -11,10 +11,10 @@ import subprocess
 import pytest
 from _compiler_testkit import builder_finance_components, make_synthetic_builder
 from device_testkit import list_devices
-from iesplan.devices.contracts2 import canonical_bytes, from_dict, to_dict
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.contracts import canonical_bytes, from_dict, to_dict
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.modeling import build_math_contribution
-from iesplan.modeling.contract2 import contribution_from_dict, contribution_to_dict
+from iesplan.modeling.contract import contribution_from_dict, contribution_to_dict
 from legacy_solve_testkit import HIGHS_ADAPTER_PATH
 from milp.compiler_ir import CompilerAnalysis
 from milp.linear import LinearConstraint, LinearExpression, LinearModel

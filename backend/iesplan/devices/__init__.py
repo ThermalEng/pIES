@@ -2,9 +2,9 @@
 
 公开边界：
 - 1.9.0 自包含原型值对象与规范化：``SCHEMA_ID`` / ``SCHEMA_VERSION`` / ``DeviceModelDocument``
-  / ``build_device_summary`` / ``to_assembly_node_dict`` / ``canonical_bytes`` 来自 ``contracts2``；
-- 五阶段原型校验与 `.device.zip` 归档门禁来自 ``parser2`` 与 ``package``；
-- 设备数据 CSV 解析（无 ``device_id``、支持多列 ``column`` 绑定与量纲换算）来自 ``datacontract2``；
+  / ``build_device_summary`` / ``to_assembly_node_dict`` / ``canonical_bytes`` 来自 ``contracts``；
+- 五阶段原型校验与 `.device.zip` 归档门禁来自 ``parser`` 与 ``package``；
+- 设备数据 CSV 解析（无 ``device_id``、支持多列 ``column`` 绑定与量纲换算）来自 ``datacontract``；
 - 候选 YAML 文本入口门禁来自 ``candidate``。
 """
 
@@ -13,7 +13,7 @@ from iesplan.devices.candidate import (
     CandidateTextFailure,
     parse_candidate_text,
 )
-from iesplan.devices.contracts2 import (
+from iesplan.devices.contracts import (
     CONNECTABLE_TYPES,
     DEVICE_CATEGORIES,
     DEVICE_TIERS,
@@ -36,7 +36,7 @@ from iesplan.devices.contracts2 import (
     to_assembly_node_dict,
     to_dict,
 )
-from iesplan.devices.datacontract2 import (
+from iesplan.devices.datacontract import (
     DeviceData2Meta,
     DeviceData2Result,
     ParsedDataFile2,
@@ -61,7 +61,7 @@ from iesplan.devices.package import (
     pack_device_zip,
     parse_device_zip,
 )
-from iesplan.devices.parser2 import (
+from iesplan.devices.parser import (
     DeviceModelParseResult,
     ParseError,
     parse_device_model_v2,

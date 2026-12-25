@@ -2007,7 +2007,7 @@ def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adap
         materialize_non_predictive_series,
     )
     from iesplan.core.yamlmini import load as yaml_load
-    from iesplan.devices.parser2 import parse_device_model_v2
+    from iesplan.devices.parser import parse_device_model_v2
     from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
     from iesplan.modeling import build_math_contribution
     from legacy_solve_testkit import (
