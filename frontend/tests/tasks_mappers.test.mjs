@@ -120,7 +120,7 @@ function summary(over = {}) {
   check('详情进度合成 task/status', d.progress.task_id === 7 && d.progress.status === 'completed' && d.progress.source === 'pg')
   check('详情诊断映射', d.diagnostics.length === 1 && d.diagnostics[0].code === 'TASK-DATA-001' && d.diagnostics[0].source === 'task')
   check('详情 evidence 缺席为空数组', Array.isArray(d.evidence) && d.evidence.length === 0)
-  check('详情 outcome_note 无键 null', d.outcome_note === null)
+  check('详情不含已移除 outcome_note 键', !('outcome_note' in d))
   check('详情快照透传', d.calc_snapshot !== null && d.calc_snapshot.config_revision === 2)
 }
 // 4b. 进度可空事实透传

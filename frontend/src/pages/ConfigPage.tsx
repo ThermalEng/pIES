@@ -697,9 +697,7 @@ function StageCatalogPanel(props: {
 }) {
   const { locale } = useI18n()
   const sourceLabel = (src: string) => {
-    if (src === 'builtin') return locale === 'zh' ? '内置' : 'Built-in'
     if (src === 'ecosystem') return locale === 'zh' ? '生态插件' : 'Ecosystem'
-    if (src === 'local') return locale === 'zh' ? '本地插件' : 'Local'
     return src
   }
   const {

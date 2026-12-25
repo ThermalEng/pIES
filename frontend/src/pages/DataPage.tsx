@@ -178,19 +178,9 @@ function QualityBadge({ version }: { version: DatasetVersion | undefined }) {
   if (!q) return <Badge label="—" variant="neutral" />
   const missing = q.missing_rate ?? 0
   const outlier = q.outlier_rate ?? 0
-  const notes = q.interpolation_notes?.length ?? 0
   const stats = `${pt('ies.data.missing_rate')} ${formatPercent(missing)} · ${pt('ies.data.outlier_rate')} ${formatPercent(outlier)}`
   if (missing > 0.01 || outlier > 0.01) {
     return <Badge label={stats} variant="warning" icon="warning" />
-  }
-  if (notes > 0) {
-    return (
-      <Badge
-        label={`${stats} · ${pt('ies.data.interpolation_notes')} ${notes}`}
-        variant="info"
-        icon="info"
-      />
-    )
   }
   return <Badge label={pt('ies.data.quality_good')} variant="success" icon="check" />
 }
@@ -244,13 +234,6 @@ function UploadResultPanel({ result }: { result: UploadOutcome }) {
         <span className="ies-form-message">
           {pt('ies.data.outlier_rate')}: {q ? formatPercent(q.outlier_rate) : '—'}
         </span>
-        {q?.interpolation_notes
-          ? q.interpolation_notes.map((note) => (
-              <span key={note} className="ies-mono">
-                {note}
-              </span>
-            ))
-          : null}
       </div>
       {blocking > 0 ? (
         <Alert variant="error" title={pt('ies.data.blocking_unresolved')}>
@@ -487,15 +470,6 @@ function VersionDetail({ version }: { version: DatasetVersion }) {
               {pt('ies.data.outlier_rate')}: {q ? formatPercent(q.outlier_rate) : '—'}
             </span>
           </div>
-          {q?.interpolation_notes?.length ? (
-            <ul style={{ margin: 'var(--ies-space-2) 0 0', paddingLeft: 'var(--ies-space-4)' }}>
-              {q.interpolation_notes.map((note) => (
-                <li key={note} className="ies-mono">
-                  {note}
-                </li>
-              ))}
-            </ul>
-          ) : null}
         </div>
         <div>
           <h4 className="ies-config-section-title" style={{ marginTop: 0 }}>

@@ -2674,7 +2674,6 @@ function DeviceSidebar({
             priceSeriesOptions={priceSeriesOptions}
             priceSeriesState={datasetVersionsState}
             onRetryPriceSeries={() => setDatasetVersionsReload((n) => n + 1)}
-            embeddedInTab
             onDirtyChange={setEconDirty}
             onSave={onSaveEconomics}
           />
