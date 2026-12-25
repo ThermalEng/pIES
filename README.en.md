@@ -25,11 +25,16 @@
     <a href="#-live-case-study-10-year-campus-optimization">Live Case</a> ·
     <a href="#-install-and-upgrade-windows--linux--macos">Install &amp; Upgrade</a>
   </p>
-
-  <br />
-
-  <img src="frontend/src/assets/brand/pies-workbench-tour-en.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
 </div>
+
+> [!WARNING]
+> ## 🚧 Installation Upgrade Under Construction · Stay Tuned
+>
+> **The installation method is being switched to Docker image deployment with one-click upgrades and is currently under construction. The previous installation method is not recommended — please stay tuned.**
+
+<p align="center">
+  <img src="frontend/src/assets/brand/pies-workbench-tour-en.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
+</p>
 
 ---
 
@@ -168,6 +173,9 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 ---
 
 ## ⚡ Install and Upgrade (Windows / Linux / macOS)
+
+> [!WARNING]
+> **Under Construction**: The installation method is being switched to **Docker image deployment** with **one-click upgrades** and is currently under construction. The previous installation method is not recommended — please stay tuned.
 
 **Only prerequisite**: **Docker and Docker Compose v2** installed and running locally ([Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/)). By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
 

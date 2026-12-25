@@ -25,11 +25,16 @@
     <a href="#-实景演示10-年期园区项目全流程实算">效果实拍</a> ·
     <a href="#-安装与升级windows--linux--macos">安装与升级</a>
   </p>
-
-  <br />
-
-  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
 </div>
+
+> [!WARNING]
+> ## 🚧 安装方式升级施工中 · 敬请等待
+>
+> **当前安装方式改为 Docker 镜像部署，实现一键升级，正在施工中。原安装方式不推荐，敬请等待。**
+
+<p align="center">
+  <img src="frontend/src/assets/brand/pies-workbench-tour.gif" alt="pIES 实景工作流演示：多能拓扑画布 → 8,760 小时数据体检 → 11 年现金流与财务指标 → 全局最优装机方案 → 深色工程调度曲线 → AI 协同接入" width="94%" />
+</p>
 
 ---
 
@@ -168,6 +173,9 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 ---
 
 ## ⚡ 安装与升级（Windows / Linux / macOS）
+
+> [!WARNING]
+> **施工中提示**：当前安装方式改为 **Docker 镜像部署**，实现 **一键升级**，正在施工中。原安装方式不推荐，敬请等待。
 
 **唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**（[Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/) · [中文图文指南](https://yeasy.gitbook.io/docker_practice/install)）。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
 
