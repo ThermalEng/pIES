@@ -13,5 +13,4 @@ export type {
   ImportProposalDto,
   ImportProposalResponseDto,
 } from './contracts'
-export { confirmedRole } from './contracts'
 export type { ProposalView } from './model'

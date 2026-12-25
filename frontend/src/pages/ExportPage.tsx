@@ -29,7 +29,7 @@ type ExportLang = 'zh' | 'en'
 
 export default function ExportPage() {
   const { t } = useI18n() // 订阅语言切换,pt() 随全局表联动
-  const { projectId, project, selectTaskWithDraft, draftLoadingTaskId } = useWorkbench()
+  const { projectId, isOwner, selectTaskWithDraft, draftLoadingTaskId } = useWorkbench()
   // 有效任务上下文(与结果页同一规则、同一来源)。Excel 固定引用所选任务的证据包;
   // 项目包导出与任务选择无关。
   const taskCtx = useEffectiveTaskContext()
@@ -80,9 +80,9 @@ export default function ExportPage() {
     }
   }, [projectId, evidence, pickedTaskId, lang])
 
-  /** 完整项目包导出(仅所有者;后端对查看者返回 403)。 */
+  /** 完整项目包导出(仅所有者;后端对非所有者返回 403)。 */
   const exportPackage = useCallback(async () => {
-    if (project?.role !== 'owner') return
+    if (!isOwner) return
     setExportError(null)
     setOkMsg(null)
     setExportBusy('package')
@@ -95,9 +95,8 @@ export default function ExportPage() {
     } finally {
       setExportBusy(null)
     }
-  }, [projectId, project?.role])
+  }, [projectId, isOwner])
 
-  const isOwner = project?.role === 'owner'
   const excelReady = evidence !== undefined && evidence !== null
   const excelDisabled = resolving || !excelReady || exportBusy !== null
 

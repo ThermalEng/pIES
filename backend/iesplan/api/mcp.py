@@ -886,13 +886,11 @@ def _tool_get_project(
             "draft": view["draft_full"],
             "versions": view["versions"],
             "configs_status": view["configs_status"],
-            "my_role": view["my_role"],
         }
     view = projects_app.get_project_summary_view(db, user, project_id)
     return {
         "detail": "summary",
         "project": view["project"],
-        "my_role": view["my_role"],
         "draft": view["draft_summary"],
         "configs_status": view["configs_status"],
         "versions_summary": view["versions_summary"],
@@ -1133,7 +1131,7 @@ def _tool_create_project(
         baseline_scenario_mode=args.get("baseline_scenario_mode", "single"),
         description=args.get("description"),
     )
-    return {"project": projects_app.project_to_dict(project), "my_role": "owner"}
+    return {"project": projects_app.project_to_dict(project)}
 
 
 def _tool_clone_project(
@@ -3692,12 +3690,18 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "(default summaries first; expand only targeted items).\n"
                             "3. Before calling `update_project_draft`, call "
                             "`get_draft_command_schema(command_type=...)` to verify exact payload "
-                            "fields. Clone prototypes (`model.clone_prototype`), upload/bind "
-                            "datasets (`create_dataset` -> `upload_dataset_version` -> "
-                            "`model.upsert_device` `predefined_interfaces`), wire connections "
-                            "(`model.upsert_connection`), and author device-bound `economics` "
-                            "(`existing` devices set `energy_tariffs`; `new` devices set "
-                            "`economics.construction[]` and `economics.maintenance[]` — never "
+                            "fields. Clone prototypes (`model.clone_prototype`), set concrete "
+                            "values for generic `r4` sizing properties (which default to "
+                            "`value: null` with unbounded `valid_range.maximum: null`) or bind "
+                            "them to `planning.variables` to avoid `ASM-INPUT-008`, upload/bind "
+                            "datasets (`create_dataset` -> `upload_dataset_version`, or "
+                            "configure `data_generator` recipes such as `ies.data_generator.naive` "
+                            "/ `ies.data_generator.formula` -> `regenerate_project_datasets`), "
+                            "configure `predefined_interfaces` (`constant`, `monthly` 12-month "
+                            "values e.g. COP/CHP monthly efficiencies, or `dataset_version_id`), "
+                            "wire connections (`model.upsert_connection`), and author device-bound "
+                            "`economics` (`existing` devices set `energy_tariffs`; `new` devices "
+                            "set `economics.construction[]` and `economics.maintenance[]` — never "
                             "`evaluation.maintenance_expenses`).\n"
                             "4. Bind a regional FinanceProfile (`set_project_finance_profile`), "
                             "apply overrides if needed, and configure calculation (inspect "
@@ -3951,8 +3955,11 @@ def _render_prompt(name: str, args: dict[str, Any]) -> dict[str, Any]:
                             "1. Call `get_public_contract(filename='device-model-1.0.0.schema.json')` "
                             "and `get_help_doc(doc_id='device-model-yaml')`.\n"
                             f"2. {fmt_note} Declare `category`, `tier`, `tags`, `interfaces`, "
-                            "`properties`, `equations`, and optional `asset_origin` / "
-                            "`regional_economics` / `predefined_interfaces`.\n"
+                            "`properties` (optionally annotated with `role`: `sizing` | `technical` | "
+                            "`constant`; generic `tier: generic` sizing props should leave "
+                            "`value: null` and `valid_range.maximum: null`), `equations`, and "
+                            "optional `asset_origin` / `regional_economics` / `predefined_interfaces` "
+                            "(`constant` or `monthly` 12-month default modes).\n"
                             "3. Run side-effect-free `validate_device_model` until `valid=true`.\n"
                             "4. Import via `import_device_model`, inspect status/diagnostics via "
                             "`get_local_artifact`, and install/enable when `ready` via "
@@ -4046,7 +4053,6 @@ _TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "detail": {"type": "string", "enum": ["summary", "full"]},
             "project_id": {"type": "integer", "minimum": 1},
             "project": {"type": "object"},
-            "my_role": {"type": "string"},
             "draft": {"type": "object"},
             "draft_summary": {"type": "object"},
             "draft_full": {"type": "object"},
@@ -4298,13 +4304,19 @@ _GUIDE_RESOURCES: dict[str, dict[str, str]] = {
             "   - Upload canonical 0-based `step` CSV via `create_dataset` + `upload_dataset_version` "
             "(inline `csv_text`/`csv_base64` only; never pass host paths).\n"
             "   - Or configure `data_generator` recipes (`create_dataset` / "
-            "`update_dataset_generator_recipe`), then call `regenerate_project_datasets` and poll "
+            "`update_dataset_generator_recipe`, including `ies.data_generator.naive`, "
+            "`ies.data_generator.tou_tariff`, and multi-column `ies.data_generator.formula`), "
+            "then call `regenerate_project_datasets` and poll "
             "`get_dataset_regeneration_status`.\n"
             "   - Verify profiles and representative windows via `get_dataset_profile`.\n"
             "4. **Topology & Economics Draft**:\n"
             "   - Inspect command contract first via `get_draft_command_schema(command_type=...)`.\n"
             "   - Apply ordered commands via `update_project_draft` (`model.clone_prototype` requires "
-            "`prototype_id`; `model.upsert_device` uses `asset_origin`).\n"
+            "`prototype_id`; `model.upsert_device` uses `asset_origin`). Generic `r4` sizing "
+            "properties (`role: sizing`) default to `value: null` (with `valid_range.maximum: null`): "
+            "either assign a concrete value or bind the property in `planning.variables` to avoid "
+            "`ASM-INPUT-008`. `predefined_interfaces` support `constant`, `monthly` (12 calendar "
+            "months, e.g. seasonal COP / CHP thermal efficiency), and bound `dataset_version_id`.\n"
             "5. **Finance, Planning & Calculation Configs**:\n"
             "   - Bind regional profile (`set_project_finance_profile`), optional overrides "
             "(`save_project_finance_overrides`), inspect merged `get_project_effective_finance`.\n"

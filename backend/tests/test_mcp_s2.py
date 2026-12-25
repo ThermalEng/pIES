@@ -1758,7 +1758,7 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
     assert res_cp["isError"] is False, cp_body
     admin_pid = cp_body["project"]["id"]
     assert cp_body["project"]["owner_id"] == admin.id
-    assert cp_body["my_role"] == "owner"
+    assert "my_role" not in cp_body
 
     # 同一个管理员通过 REST 可审计，MCP 只读公开字段并保留日志正文。
     task = seed_queued_task(db, admin_pid, admin.id, "admin-failed")

@@ -404,7 +404,7 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
         "scenario_mode": "single", "operation_years": 1,
     }
     assert body["project"]["current_version_id"] is None
-    assert body["my_role"] == "owner"
+    assert "my_role" not in body
 
     # 1. 历史任务、历史版本、历史结果、imported_evidence 均不复制
     assert project_domain.list_versions(db_session, cloned_id) == []
@@ -691,7 +691,7 @@ def test_clone_authorization_and_not_found(client: TestClient, db_session: Sessi
     )
     assert r_admin_own.status_code == 201, r_admin_own.text
     assert r_admin_own.json()["project"]["owner_id"] == admin.id
-    assert r_admin_own.json()["my_role"] == "owner"
+    assert "my_role" not in r_admin_own.json()
 
     # 不存在 → 404
     r_missing = client.post(

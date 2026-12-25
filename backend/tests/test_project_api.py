@@ -169,7 +169,7 @@ def test_project_lifecycle_flow(client: TestClient, db_session: Session) -> None
         "scenario_mode": "single", "operation_years": 1,
     }
     assert "fixed_utc_offset_minutes" not in body["project"]
-    assert body["my_role"] == "owner"
+    assert "my_role" not in body
     view = client.get(f"/api/projects/{pid}", headers=owner_h).json()
     assert view["draft"]["revision"] == 1
     assert "calc_config" not in view["draft"]["content"]
@@ -470,7 +470,7 @@ def test_visible_listing(client: TestClient, db_session: Session) -> None:
     assert [p["id"] for p in owner_list] == [pid]
     assert other_list == []
     assert stranger_list == []
-    assert owner_list[0]["my_role"] == "owner"
+    assert "my_role" not in owner_list[0]
 
 
 def test_invalid_commands(client: TestClient, db_session: Session) -> None:
@@ -773,13 +773,13 @@ def test_admin_can_create_and_list_own_projects_via_api(
     body = resp.json()
     admin_pid = body["project"]["id"]
     assert body["project"]["owner_id"] == admin.id
-    assert body["my_role"] == "owner"
+    assert "my_role" not in body
 
     # 我的项目列表仅返回管理员本人拥有的项目（不含他人项目）
     own_list = client.get("/api/projects", headers=admin_h)
     assert own_list.status_code == 200
     assert [p["id"] for p in own_list.json()["projects"]] == [admin_pid]
-    assert own_list.json()["projects"][0]["my_role"] == "owner"
+    assert "my_role" not in own_list.json()["projects"][0]
 
     # 管理员全站视图仍可见本人与他人全部项目
     all_list = client.get("/api/projects/admin-visible", headers=admin_h)
@@ -789,7 +789,7 @@ def test_admin_can_create_and_list_own_projects_via_api(
     # 管理员可编辑自己项目的草稿，但不可编辑他人项目草稿（403）
     own_view = client.get(f"/api/projects/{admin_pid}", headers=admin_h)
     assert own_view.status_code == 200
-    assert own_view.json()["my_role"] == "owner"
+    assert "my_role" not in own_view.json()
 
     r_edit_other = client.put(
         f"/api/projects/{other_pid}/draft",
@@ -864,7 +864,7 @@ def test_project_list_status_filter(client: TestClient, db_session: Session) -> 
     # 不传 status: 全部未删除
     body = client.get("/api/projects", headers=owner_h).json()
     assert {p["id"] for p in body["projects"]} == {pid_archived, pid_active}
-    assert all(p["my_role"] == "owner" for p in body["projects"])
+    assert all("my_role" not in p for p in body["projects"])
 
     # status=active: 仅进行中
     body = client.get("/api/projects", headers=owner_h, params={"status": "active"}).json()

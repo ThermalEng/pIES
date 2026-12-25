@@ -89,7 +89,6 @@ globalThis.fetch = async (url, init = {}) => {
           updated_at: '2026-11-30T00:00:00Z',
           created_by: 7,
         },
-        my_role: 'owner',
       }),
       { status: 201, headers: { 'Content-Type': 'application/json' } },
     )
@@ -107,12 +106,13 @@ globalThis.fetch = async (url, init = {}) => {
       && lastRequest.body?.name === '园区光储-副本',
   )
   check(
-    'cloneProject: 响应映射为独立 Project(owner, active, 无历史版本)',
+    'cloneProject: 响应映射为独立 Project(active, 无历史版本, 无冗余 role)',
     cloned.id === 99
       && cloned.name === '园区光储-副本'
       && cloned.status === 'active'
       && cloned.project_baseline.operation_years === 3
-      && cloned.role === 'owner'
+      && cloned.owner_id === 7
+      && !('role' in cloned)
       && cloned.current_version_id === null,
   )
 }
