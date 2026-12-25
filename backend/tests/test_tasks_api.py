@@ -1125,7 +1125,7 @@ def test_retired_and_internal_task_types_rejected_at_http(
 
 
 def test_submit_checks_only_selected_plugins_after_upgrade(client, db):
-    from iesplan import ecosystem
+    from iesplan import __version__, ecosystem
     from iesplan.application.ecosystem import official_suite_status
 
     owner = make_user(db, "owner_compat")
@@ -1147,7 +1147,7 @@ def test_submit_checks_only_selected_plugins_after_upgrade(client, db):
     status, body = submit_task(client, pid, owner, config=config)
     assert status == 400 and body["error"]["code"] == "ECO-COMPAT-001", body
     assert body["error"]["params"]["required"] == legacy
-    assert body["error"]["params"]["actual"] == "2.0.0"
+    assert body["error"]["params"]["actual"] == __version__
     assert not tasks_domain.list_task_ids(db, pid)
     assert not any(queue.queue_status()["queues"].values())
 
