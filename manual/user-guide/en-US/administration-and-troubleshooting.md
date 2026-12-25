@@ -18,31 +18,31 @@ Administrator accounts also include full engineer project-ownership capabilities
 
 - **Accounts** (**Accounts** in top navigation): View all accounts and deactivate, reactivate, reset passwords for, or delete non-built-in accounts. Resetting a password generates a one-time temporary password and revokes all active sessions for that user. Deleting an account permanently deletes all projects it owns (the confirmation dialog previews the affected project list; export backups beforehand).
 - **Settings** (**Settings** in top navigation): Toggle self-registration on the sign-in page, inspect object storage used space and object count, and inspect component health and current product version.
-- **Sources & Approval** (**Extensions** → **Sources & Approval** tab, `/custom?tab=admin`; legacy `/admin/ecosystem` redirects here, admin-only):
+- **Sources & Approval** (**Extensions** → **Sources & Approval** tab, `/custom?tab=admin`, admin-only):
   - Manage the **two orthogonal switches**: `market_mode` (`local` offline mode vs `online` public market mode) and `local_upload_requires_approval` (uniformly governing non-admin local `.device.yaml` / `.device.zip` / `.algorithm.zip` imports across both modes to prevent policy bypasses);
   - Configure single-source external URLs: `pip_index_url` (passed solely via `--index-url` during plugin builds when non-empty), `market_index_url` (pre-configured with the official market `https://market.pies.maopao.fun/index.json`), and optional `submission_gateway_url` (pre-configured with the official gateway `https://api.pies.maopao.fun`; never contacted in `local` mode);
   - Review the pending approval queue (approve to trigger build/self-test, or reject with reason) and inspect, disable, or uninstall local catalog entries with best-effort plugin image cleanup (historical frozen snapshots and sealed evidence remain unaffected).
-- **Audit log** (**Settings** → **Audit Log** tab, `/settings?tab=audit`; legacy `/admin/audit` redirects here, admin-only): Read-only cursor-paginated inspection of key system change audit events filtered by action or entity type/ID (inaccessible to standard engineers). *(Online backup/restore and storage reconciliation buttons are not exposed in the GUI; operators perform those procedures on the server side.)*
+- **Audit log** (**Settings** → **Audit Log** tab, `/settings?tab=audit`, admin-only): Read-only cursor-paginated inspection of key system change audit events filtered by action or entity type/ID (inaccessible to standard engineers). *(Online backup/restore and storage reconciliation buttons are not exposed in the GUI; operators perform those procedures on the server side.)*
 
 ### Version Upgrades and Ecosystem Troubleshooting
 
 - **Upgrade playbook**: Before upgrading to `1.9.0`, drain all `queued`/`running`/`cancelling` tasks, run database migrations (including `v1_9_0_self_contained_prototypes`, which follows the pre-`2.0` single-current-contract policy by cleaning up legacy unmigrated drafts and retired model-template/project-model tables), and rebuild via `docker compose up -d --build`. Historical sealed result evidence (`Evidence`) remains strictly read-only and is never rewritten.
-- **Upgrading official plugins on existing instances (e.g., `ies.generator.highs_milp@1.4.0`)**: Starting in `2.0.0`, restarting after an image upgrade runs incremental official-suite convergence automatically—upgrading active `offline_import` official artifacts and refreshing compatibility metadata while strictly respecting admin-disabled/uninstalled artifacts (never resurrecting them) and preserving per-member enablement preferences. Upgrade paths by environment:
+- **Upgrading official plugins on existing instances (e.g., `ies.generator.highs_milp@1.4.1`)**: Starting in `2.0.0`, restarting after an image upgrade runs incremental official-suite convergence automatically—upgrading active `offline_import` official artifacts and refreshing compatibility metadata while strictly respecting admin-disabled/uninstalled artifacts (never resurrecting them) and preserving per-member enablement preferences. Upgrade paths by environment:
 
   | Environment | Upgrade Method |
   | --- | --- |
-  | Fresh deployment / image upgrade restart | Automatically installs or incrementally upgrades bundled `1.4.0` on startup (preserving admin disable records and member preferences) |
-  | Online existing instance | Upgrade via `pies-ops upgrade` or directly to `1.4.0` from the Market |
+  | Fresh deployment / image upgrade restart | Automatically installs or incrementally upgrades bundled `1.4.1` on startup (preserving admin disable records and member preferences) |
+  | Online existing instance | Upgrade via `pies-ops upgrade` or directly to `1.4.1` from the Market |
   | Offline or manual single-plugin import | Extract the official plugin ZIP from the updated image and upload via the existing local upload entry |
 
   - **Manual single-plugin offline import steps** (when upgrading one plugin selectively or in air-gapped environments):
     1. Drain all `queued`/`running`/`cancelling` in-flight tasks before upgrading so old plugin image cleanup cannot disrupt running jobs (historical sealed evidence is never rewritten).
     2. Rebuild and start the updated containers (`docker compose up -d --build`), then extract the bundled official plugin archive from the backend container:
        ```bash
-       docker compose cp backend:/app/official-suite/ies.generator.highs_milp-1.4.0.algorithm.zip ./
+       docker compose cp backend:/app/official-suite/ies.generator.highs_milp-1.4.1.algorithm.zip ./
        ```
     3. Import the ZIP through the existing algorithm plugin local upload entry under **Extensions → My Creations / Drafts** (approving in **Extensions → Sources & Approval** if `local_upload_requires_approval` is enabled), and wait for the build and offline self-test to pass.
-    4. Confirm member installation and enabled status, then re-select `ies.generator.highs_milp@1.4.0` in each project's **Calc Config**, save, and re-run computation.
+    4. Confirm member installation and enabled status, then re-select `ies.generator.highs_milp@1.4.1` in each project's **Calc Config**, save, and re-run computation.
 - **Plugin build or self-test failure (`build_failed`)**: Check diagnostics in the `/custom` local submissions table; contact your administrator to inspect `pip_index_url` or build container logs under **Extensions → Sources & Approval**.
 - **Remote market load error**: Under `online` mode, unreachable `market_index_url` endpoints surface explicit errors with a retry button rather than masking failures as empty catalogs; already-installed local artifacts remain usable.
 

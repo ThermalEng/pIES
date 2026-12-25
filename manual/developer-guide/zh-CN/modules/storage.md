@@ -6,7 +6,7 @@
 
 ## 职责与边界
 
-- **拥有**：不透明 `ObjectId`、`ObjectHandle`、`ObjectOwner` 与公开 `ObjectStore` 协议；Owner 引用清单（`object_refs`）的附加、解除与清理拦截；孤儿对象预览/直接清理；标准本地文件系统 `BlobStore` 适配（支持 `os.link` 零拷贝及跨盘 `EXDEV` 复制兜底）与本模块健康状态。
+- **拥有**：不透明 `ObjectId`、`ObjectHandle`、`RefInfo` 与公开门面函数（`put_object`/`get_object`/`put_content`/`get_object_content`/`attach`/`detach` 等）；引用清单（`object_refs`）的附加、解除与清理拦截；孤儿对象预览/直接清理；标准本地文件系统 `BlobStore` 适配（支持 `os.link` 零拷贝及跨盘 `EXDEV` 复制兜底）与本模块健康状态。
 - **不拥有**：项目版本、数据集字段或用户下载权限语义；存储路径与磁盘布局严格封装在适配器内部，不对外暴露。
 
 ## 写入、分块读写与引用流程
@@ -15,11 +15,11 @@
 接收通过入口限制的内容流
   ↓ 按块写入对象路径并统计实际写入字节数（失败清理未完成文件）
   ↓ 分配不透明 ObjectId 并写入元数据记录
-application 在业务事务内建立 ObjectOwner 引用
+application 在业务事务内通过 attach 建立引用（object_refs）
 ```
 
 - **分块内容协议**：面向计算包与大文件的 `put_content` / `get_object_content` 遵循[Bundle 分块内容协议](../formats/solver-bundle.md#分块内容与生命周期)，按有界字节块流式存取，返回独立于数据库会话的内容引用及已记录的 `size_bytes`；小型文档便利方法复用同一底层路径。
-- **引用清单为唯一事实源**：数据库事务与文件写入分别保证基础一致性，写入失败直接报错；任一有效 `ObjectOwner` 引用均阻止清理，引用清单（`object_refs`）是对象是否可删除的唯一权威事实，不维护多余的 `ref_count` 缓存修复状态机。
+- **引用清单为唯一事实源**：数据库事务与文件写入分别保证基础一致性，写入失败直接报错；任一有效 `object_refs` 引用均阻止清理，引用清单（`object_refs`）是对象是否可删除的唯一权威事实，不维护多余的 `ref_count` 缓存修复状态机。
 - **Worker 阶段资产复用**：生成包与执行输出先以尝试级 Owner 写入；最终证据发布时为同一对象追加证据 Owner 引用，避免大文件重复复制。
 
 ## 孤儿对象清理
@@ -32,4 +32,4 @@ application 在业务事务内建立 ObjectOwner 引用
 
 ## 存储适配器扩展与测试
 
-新增存储适配器仅需实现字节级读写、删除、文件存在性/大小查询及健康检查接口，不在适配器内实现权限或保留策略，通过 `ObjectStore` 统一契约测试后由 `bootstrap` 注入使用。
+新增存储适配器仅需实现字节级读写、删除、文件存在性/大小查询及健康检查接口，不在适配器内实现权限或保留策略，通过 `BlobStore` 统一契约测试后由 `bootstrap` 注入使用。

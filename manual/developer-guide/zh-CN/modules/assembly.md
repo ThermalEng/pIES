@@ -14,7 +14,7 @@
 ## 四阶段校验与规范化
 
 1. **结构校验**：YAML 1.2 安全子集解析、`schema` 字头、ID 命名空间与必填字段检查。
-2. **模型与数据校验**：核对每个自包含设备节点内联的 `properties`、`interfaces`、`equations`、`predefined` 接口唯一来源绑定（仅限 `constant` / `data_repeat` / `data_full` 及可选 `column` 数据列选择与量纲兼容；已退役 `data_predict`，并拒绝仅限数据生成器输入的 `data_raw`）、采样分辨率一致性、连续 `step` 以及 `data_full` / 全期价格序列与四字段 `project_baseline`（含 `operation_years`）全运营期总步数的一致性（只读 `source_prototype` 溯源标记不参与校验或目录回查）。
+2. **模型与数据校验**：核对每个自包含设备节点内联的 `properties`、`interfaces`、`equations`、`predefined` 接口唯一来源绑定（仅限 `constant` / `data_full` 及可选 `column` 数据列选择与量纲兼容；已退役 `data_repeat` 与 `data_predict`，并拒绝仅限数据生成器输入的 `data_raw`）、采样分辨率一致性、连续 `step` 以及 `data_full` / 全期价格序列与四字段 `project_baseline`（含 `operation_years`）全运营期总步数的一致性（只读 `source_prototype` 溯源标记不参与校验或目录回查）。
 3. **图与系统校验**：检查端口连接方向、载体与量纲兼容性，禁止自环、重复边及 `blind`/`predefined` 端口连线；验证 `system_equations` 与 `planning.constraints`（含 `step_relation` 与 `amount_relation`）引用合法性。
 4. **实例经济二分、财税科目与规划完整性校验**：确认实例 `asset_origin`（`existing` / `new`）与 `economics` 严格二分边界（`existing` 仅允许单向非负端口 `energy_tariffs` 与可选 `max_capacity_charge`，`new` 仅允许 `construction[]` 多科目建设费列表与混合相加的 `maintenance[]` 列表，其中 `annual_series` 的年份键不得超出 `project_baseline.operation_years`）、各费用项引用的 `EffectiveFinanceConfig.tax_categories` 科目存在且 `operating`/`capital` 类别匹配、按月梯度计价档位严格递增且末档为 `null`，以及规划目标逐项财务标识符（含 `<instance_id>__construction__<item_id>`）与量纲兼容性。
 

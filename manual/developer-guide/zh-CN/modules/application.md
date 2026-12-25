@@ -17,7 +17,7 @@
   ↓ 加载目标资源并执行后端授权校验
   ↓ 核对生命周期状态与可选幂等键（显式提供时）
   ↓ 调用相关领域模块公开门面（devices / modeling / assembly / finance / storage）
-  ↓ 协调持久化、ObjectOwner 引用与脱敏审计
+  ↓ 协调持久化、对象引用（`object_refs`）与脱敏审计
 提交数据库事务并返回 ApplicationResult
 ```
 

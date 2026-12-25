@@ -71,7 +71,7 @@ Project Version + Materialized Dataset Versions + Planning / Finance / Calc Conf
 
 ## Object Lifecycle
 
-- All large files write as immutable objects through `storage`; business modules hold only `ObjectId` values and explicit `ObjectOwner` references.
+- All large files write as immutable objects through `storage`; business modules hold only `ObjectId`/`ObjectHandle`, while the application layer maintains reference records in `object_refs` via `storage` `attach`/`detach`.
 - Creating, replacing, or publishing assets attaches/detaches references atomically; objects with active references MUST NOT be deleted.
 - Administrators MAY preview unreferenced objects for cleanup; executing cleanup deletes objects that remain unreferenced and satisfy retention rules.
 

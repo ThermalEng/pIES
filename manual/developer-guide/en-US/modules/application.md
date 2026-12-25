@@ -17,7 +17,7 @@ Receive ActorContext + Command
   ↓ Load target resources & enforce backend authorization
   ↓ Verify lifecycle state & optional idempotency key (when supplied)
   ↓ Invoke public domain module facades (devices / modeling / assembly / finance / storage)
-  ↓ Coordinate persistence, ObjectOwner references & redacted audit events
+  ↓ Coordinate persistence, object references (`object_refs`) & redacted audit events
 Commit DB transaction & return ApplicationResult
 ```
 
