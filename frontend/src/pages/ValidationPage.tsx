@@ -145,7 +145,7 @@ export default function ValidationPage() {
     (diag: Diagnostic): string | null => {
       const objType = diag.location?.object_type
       if (!objType) return null
-      if (objType === 'device' || objType === 'connection' || objType === 'model' || objType === 'tariff' || objType === 'binding' || objType === 'economic_binding' || objType === 'economics') {
+      if (objType === 'device' || objType === 'connection' || objType === 'model') {
         return `/projects/${projectId}/model`
       }
       if (objType === 'dataset' || objType === 'timeseries' || objType === 'data') {

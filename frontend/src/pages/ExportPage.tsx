@@ -68,8 +68,6 @@ export default function ExportPage() {
         project_id: projectId,
         task_id: pickedTaskId,
         evidence_package_id: evidence,
-        include_hourly: true,
-        include_diagnostics: true,
         lang,
       }
       const { blob, filename } = await exportTaskReport(input)
@@ -89,7 +87,7 @@ export default function ExportPage() {
     setOkMsg(null)
     setExportBusy('package')
     try {
-      const { blob, filename } = await createPackageExport({ project_id: projectId, include_versions: true })
+      const { blob, filename } = await createPackageExport({ project_id: projectId })
       downloadBlob(blob, filename)
       setOkMsg(pt('ies.export.package_ok', { filename }))
     } catch (err) {

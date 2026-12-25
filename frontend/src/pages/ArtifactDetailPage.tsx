@@ -60,7 +60,7 @@ import type {
   PluginIndicatorDto,
   PluginParameterPresetDto,
 } from '../features/config'
-import { downloadBlob } from '../shared/download'
+import { downloadBlob, downloadTextFile } from '../shared/download'
 import { resolveLocalizedText } from '../shared/localizedText'
 import { regionCodeToFlagEmoji } from '../shared/units'
 import { errorMessage, useI18n } from '../i18n'
@@ -76,18 +76,6 @@ const VALID_KINDS = new Set<ArtifactKindDto>([
 ])
 
 type DetailTab = 'overview' | 'changelog' | 'specs'
-
-function downloadTextFile(filename: string, text: string) {
-  const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
-}
 
 function localizedSemanticsText(obj: unknown, locale: 'zh' | 'en', field: 'label' | 'description' | 'impact'): string {
   if (!obj || typeof obj !== 'object') return ''

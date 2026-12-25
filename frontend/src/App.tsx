@@ -6,7 +6,6 @@
  *   /               项目列表
  *   /projects/:id   项目工作台
  *   /admin/users    账号管理(管理员)
- *   /admin/audit    审计日志(管理员,只读)
  *   /settings       系统设置(管理员)
  *   /help/*         帮助中心(一級菜单最后一项, 在应用外壳内)
  *   *               404
@@ -330,37 +329,12 @@ export default function App() {
           {/* 自定义: 用户模型模板管理(一级菜单) */}
           <Route path="/custom" element={<CustomizationPage />} />
           <Route path="/custom/artifacts/:kind/:artifactId" element={<ArtifactDetailPage />} />
-          <Route path="/customization" element={<Navigate to="/custom" replace />} />
           <Route path="/projects/:id/*" element={<WorkbenchPage />} />
           <Route
             path="/admin/users"
             element={
               <RequireAdmin>
                 <AdminUsersPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin"
-            element={
-              <RequireAdmin>
-                <Navigate to="/custom?tab=admin" replace />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/ecosystem"
-            element={
-              <RequireAdmin>
-                <Navigate to="/custom?tab=admin" replace />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/audit"
-            element={
-              <RequireAdmin>
-                <Navigate to="/settings?tab=audit" replace />
               </RequireAdmin>
             }
           />

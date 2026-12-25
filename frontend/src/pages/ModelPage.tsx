@@ -148,7 +148,7 @@ function protoName(item: LocalArtifactDto, locale: 'zh' | 'en'): string {
 }
 
 function protoCategory(item: LocalArtifactDto): DeviceCategory {
-  const raw = item.metadata?.device_summary?.category ?? item.metadata?.category
+  const raw = item.metadata?.device_summary?.category
   if (typeof raw === 'string' && (DEVICE_CATEGORIES as readonly string[]).includes(raw)) {
     return raw as DeviceCategory
   }
@@ -156,7 +156,7 @@ function protoCategory(item: LocalArtifactDto): DeviceCategory {
 }
 
 function protoTier(item: LocalArtifactDto): DeviceTier {
-  const raw = item.metadata?.device_summary?.tier ?? item.metadata?.tier
+  const raw = item.metadata?.device_summary?.tier
   return raw === 'generic' ? 'generic' : 'specialized'
 }
 
@@ -169,8 +169,6 @@ function protoCarriers(item: LocalArtifactDto): string[] {
 function protoTags(item: LocalArtifactDto): string[] {
   const fromSummary = item.metadata?.device_summary?.tags
   if (Array.isArray(fromSummary)) return fromSummary.filter((t): t is string => typeof t === 'string')
-  const fromMeta = item.metadata?.tags
-  if (Array.isArray(fromMeta)) return fromMeta.filter((t): t is string => typeof t === 'string')
   return []
 }
 
@@ -1684,7 +1682,7 @@ function SaveToLibraryDialog({
     const srcProto = device.sourcePrototype?.id
       ? prototypes.find((p) => p.stable_id === device.sourcePrototype!.id)
       : undefined
-    const rawCat = srcProto?.metadata?.device_summary?.category ?? srcProto?.metadata?.category
+    const rawCat = srcProto?.metadata?.device_summary?.category
     const inheritedCat: DeviceCategory =
       typeof rawCat === 'string' && DEVICE_CATEGORIES.includes(rawCat as DeviceCategory)
         ? (rawCat as DeviceCategory)

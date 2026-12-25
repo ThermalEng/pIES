@@ -113,7 +113,10 @@ assert.equal(resolveArtifactLifecycleStatus({ approval_status: 'approved', insta
       enabled: false,
       installed: false,
       sha256: 'b'.repeat(64),
-      metadata: { names: { 'zh-CN': '冷水机', 'en-US': 'Chiller' }, tags: ['hvac', 'cooling'] },
+      metadata: {
+        names: { 'zh-CN': '冷水机', 'en-US': 'Chiller' },
+        device_summary: { tags: ['hvac', 'cooling'] },
+      },
       diagnostics: null,
       created_at: '2026-11-28T00:00:00Z',
     },

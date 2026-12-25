@@ -319,10 +319,9 @@ export default function TasksPage() {
   }, [projectId])
 
   useEffect(() => {
-    listDatasets({ project_id: projectId, limit: 100 })
-      // 后端数据集创建即 draft 状态(无发布流程); 只要未废弃即列入名称解析
+    listDatasets({ project_id: projectId })
       .then((page) => {
-        setDatasets(page.items.filter((d) => d.status !== 'deprecated'))
+        setDatasets(page.items)
       })
       .catch(() => {
         setDatasets([])

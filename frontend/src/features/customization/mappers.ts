@@ -236,7 +236,7 @@ export function mergeCatalogEntries(params: {
         : m.indicators
       const indicators = Array.isArray(rawIndicators) ? (rawIndicators as PluginIndicatorDto[]) : []
       const rawTags = localReady
-        ? (Array.isArray(meta.device_summary?.tags) ? meta.device_summary?.tags : Array.isArray(meta.tags) ? meta.tags : activeRemote?.device_summary?.tags ?? m.device_summary?.tags)
+        ? (Array.isArray(meta.device_summary?.tags) ? meta.device_summary?.tags : activeRemote?.device_summary?.tags ?? m.device_summary?.tags)
         : m.device_summary?.tags
       const tags = Array.isArray(rawTags) ? rawTags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0) : []
       out.push({
@@ -327,9 +327,7 @@ export function mergeCatalogEntries(params: {
       indicators: Array.isArray(meta.indicators) ? (meta.indicators as PluginIndicatorDto[]) : [],
       tags: Array.isArray(meta.device_summary?.tags)
         ? meta.device_summary!.tags!.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-        : Array.isArray(meta.tags)
-          ? (meta.tags as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-          : [],
+        : [],
       inPalette: Boolean(art.in_palette),
       pinned: Boolean(art.pinned),
     })
