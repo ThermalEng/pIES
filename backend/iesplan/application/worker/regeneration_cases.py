@@ -60,6 +60,7 @@ from iesplan.dataset.dag import (
     normalize_and_extract_references,
     referenced_dataset_ids_from_recipe,
     topological_sort_generators,
+    validate_generator_parameter_semantics,
     validate_reference_compatibility,
 )
 from iesplan.devices import (
@@ -176,6 +177,12 @@ def load_regeneration_plan(
 
     topo_set = set(topo_ids)
     latest_map = {ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in active}
+    step_minutes = RESOLUTIONS[project.baseline_resolution][1]
+    horizon = horizon_point_count(
+        project.baseline_resolution,
+        project.baseline_start_year,
+        project.baseline_operation_years,
+    )
     effective_by_id = dict(by_id)
     nodes: dict[int, RegenerationNodeSpec] = {}
     persisted_sources: dict[int, PersistedSourceSpec] = {}
@@ -257,16 +264,25 @@ def load_regeneration_plan(
                     target_desc = target_descs.get(ext_ref.dataset_id)
                     if target_desc is None:
                         target_desc = describe_dataset_columns(
-                            target_ds, latest_map.get(ext_ref.dataset_id)
+                            target_ds,
+                            latest_map.get(ext_ref.dataset_id),
+                            horizon_points=horizon,
                         )
                         target_descs[ext_ref.dataset_id] = target_desc
                     validate_reference_compatibility(ext_ref, target_desc)
+                validate_generator_parameter_semantics(
+                    parameters_schema,
+                    params_copy,
+                    baseline_resolution=project.baseline_resolution,
+                    target_descs=target_descs,
+                )
                 expected_output = derive_declared_output(
                     output_contract,
                     params_copy,
                     extracted_refs,
                     target_descs,
                     baseline_resolution=project.baseline_resolution,
+                    horizon_points=horizon,
                 )
                 ref_paths = tuple(r.param_path for r in extracted_refs)
                 refs_list = [
@@ -300,12 +316,6 @@ def load_regeneration_plan(
             command=tuple(desc.command),
         )
 
-    step_minutes = RESOLUTIONS[project.baseline_resolution][1]
-    horizon = horizon_point_count(
-        project.baseline_resolution,
-        project.baseline_start_year,
-        project.baseline_operation_years,
-    )
     return RegenerationPlan(
         project_id=project_id,
         baseline_resolution=project.baseline_resolution,

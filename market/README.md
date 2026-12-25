@@ -39,6 +39,7 @@ are maintained in the standalone repository.
 - `ies.data_generator.naive@2.0.0` (`data_generator`): Single-column repeat/carry-forward & growth extrapolator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.data_generator.seasonal_joint@2.0.0` (`data_generator`): Seasonal multi-column joint data generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.data_generator.resample@2.0.0` (`data_generator`): Cross-resolution time-series resampling generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
+- `ies.data_generator.formula@1.0.0` (`data_generator`): Element-wise multi-column formula synthesizer for equal-length `data_raw`/`data_full` series (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.generator.highs_milp@1.4.1` (`generator`): Official HiGHS MILP solver-bundle generator (`ies.generator-input@1.0.0` -> `ies.solver-bundle.mps@1.0.0`), supporting device-bound economics, scheduled/MACRS depreciation (`finance.schedule_depreciation`), and pool-less sales tax.
 - `ies.solver.highs@1.16.2` (`solver`): Official HiGHS MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
 - `ies.solver.highspy_ref@1.1.0` (`solver`): Reference `highspy==1.16.1` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).

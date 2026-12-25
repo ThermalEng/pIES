@@ -1088,7 +1088,7 @@ def test_layer2_data_generator_upgrade_recomputes_declared_output_and_reference_
             "kind": "fixed_columns",
             "columns": [
                 {"name": "p_load", "unit": "kW"},
-                {"name": "q_load", "unit": "kvar"},
+                {"name": "q_load", "unit": "MW"},
             ],
         },
         parameters_schema={
@@ -1130,7 +1130,7 @@ def test_layer2_data_generator_upgrade_recomputes_declared_output_and_reference_
     assert updated_ds.generator_recipe["plugin_ref"] == "ies.data_generator.sample_load@2.0.0"
     assert updated_ds.generator_recipe["declared_output"]["columns"] == [
         {"name": "p_load", "unit": "kW"},
-        {"name": "q_load", "unit": "kvar"},
+        {"name": "q_load", "unit": "MW"},
     ]
 
 

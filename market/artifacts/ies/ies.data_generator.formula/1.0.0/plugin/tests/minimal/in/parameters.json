@@ -1,0 +1,21 @@
+{
+  "inputs": [
+    {
+      "alias": "load",
+      "source": {
+        "dataset_id": 10,
+        "column": "electricity_demand"
+      }
+    },
+    {
+      "alias": "pv",
+      "source": {
+        "dataset_id": 11,
+        "column": "pv_output"
+      }
+    }
+  ],
+  "expression": "max(load - pv, 0) + if_else(hour_of_day >= 2, 1.0, 0.0)",
+  "output_column": "net_load",
+  "output_unit": "kW"
+}

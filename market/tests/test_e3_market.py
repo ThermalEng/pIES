@@ -134,8 +134,8 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 62
-    assert res["active_artifacts"] == 29
+    assert res["artifacts_checked"] == 63
+    assert res["active_artifacts"] == 30
     assert res["delisted_artifacts"] == 33
     assert res["docker_tests_run"] == 0
 
@@ -167,7 +167,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 63
+    assert check_market_pr(active_market)["artifacts_checked"] == 64
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -193,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 63
+    assert check_market_pr(active_market)["artifacts_checked"] == 64
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -489,7 +489,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 29
+    assert len(idx1["artifacts"]) == 30
     assert CURRENT_PIES_VERSION == "2.0.0"
 
     expected_official_ids = {
@@ -504,6 +504,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.data_generator.naive",
         "ies.data_generator.seasonal_joint",
         "ies.data_generator.resample",
+        "ies.data_generator.formula",
         "ies.generator.highs_milp",
         "ies.solver.highs",
         "ies.solver.highspy_ref",
@@ -592,7 +593,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 62
+    assert json.loads(chk.stdout)["artifacts_checked"] == 63
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -613,7 +614,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 29
+    assert json.loads(bld.stdout)["artifact_count"] == 30
     assert (out_dir / "index.json").is_file()
 
 
@@ -624,7 +625,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
 def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
     summary = check_market_pr(MARKET_ROOT, docker_selftest=True)
     assert summary["ok"] is True
-    assert summary["docker_tests_run"] == 14
+    assert summary["docker_tests_run"] == 15
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
@@ -1004,7 +1005,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 62
+    assert summary["exported_count"] == 63
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.highs_milp/1.3.1/plugin/_ies_shared/finance_rules.py"
@@ -1473,7 +1474,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     dist = tmp_path / "dist_media"
     idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
     validate_market_index(idx)
-    assert len(idx["artifacts"]) == 29
+    assert len(idx["artifacts"]) == 30
     for entry in idx["artifacts"]:
         assert (dist / entry["readme_url"]).is_file()
         assert (dist / entry["readme_zh_url"]).is_file()
@@ -1486,7 +1487,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
 
     suite_dir = tmp_path / "suite_docs"
     manifest = build_official_suite_bundle(MARKET_ROOT, suite_dir)
-    assert len(manifest["artifacts"]) == 20
+    assert len(manifest["artifacts"]) == 21
     for item in manifest["artifacts"]:
         docs = item["docs"]
         for key in ("readme_en", "readme_zh", "changelog_en", "changelog_zh"):
@@ -2086,3 +2087,215 @@ def test_tou_tariff_v3_custom_30min_negative_price_and_migration(tmp_path: Path)
     proc_mig, out_mig = _run_tou("migrated", resolution="1h", step_hours=1.0, horizon=24, params=migrated)
     assert proc_mig.returncode == 0, proc_mig.stderr
     validate_stage_outputs("data_generator", out_mig, produces=["ies.device-data@1.0.0"])
+
+
+def test_formula_data_generator_runtime_and_guards(tmp_path: Path) -> None:
+    """`ies.data_generator.formula@1.0.0` evaluates equal-length formulas safely and rejects hazards."""
+    from pies_market._contracts import validate_stage_outputs
+
+    plugin_dir = MARKET_ROOT / "artifacts/ies/ies.data_generator.formula/1.0.0/plugin"
+    gen_script = plugin_dir / "generate.py"
+
+    # 1. Minimal test fixture matches expected/output.csv byte-for-byte
+    min_out = tmp_path / "min_out"
+    min_proc = _run_plugin_script(gen_script, plugin_dir / "tests/minimal/in", min_out)
+    assert min_proc.returncode == 0, min_proc.stderr
+    validate_stage_outputs("data_generator", min_out, produces=["ies.device-data@1.0.0"])
+    assert (min_out / "output.csv").read_bytes() == (
+        plugin_dir / "tests/minimal/expected/output.csv"
+    ).read_bytes()
+
+    def _run_formula(
+        case: str,
+        *,
+        series: list[tuple[str, str, list[float], str, str]],
+        expression: str,
+        source_mode: str = "data_raw",
+        resolution: str = "1h",
+        step_hours: float = 1.0,
+        start_year: int = 2025,
+        horizon: int = 24,
+        output_column: str = "result",
+        output_unit: str = "kW",
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
+        w_in = tmp_path / f"formula_{case}_in"
+        w_out = tmp_path / f"formula_{case}_out"
+        (w_in / "inputs").mkdir(parents=True)
+        resolved_refs: list[dict[str, object]] = []
+        inputs_param: list[dict[str, object]] = []
+        for idx, (alias, col, vals, ref_res, ref_mode) in enumerate(series):
+            ds_id = 10 + idx
+            csv_lines = [
+                "# schema: ies.device-data",
+                "# schema_version: 1.0.0",
+                f"# dataset_id: ds_{ds_id}",
+                f"# source_mode: {ref_mode}",
+                f"# resolution: {ref_res}",
+                f"# unit.{col}: kW",
+                f"step,{col}",
+                *[f"{i},{v}" for i, v in enumerate(vals)],
+            ]
+            (w_in / f"inputs/ref_{idx}.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8")
+            resolved_refs.append(
+                {
+                    "slot": f"ref_{idx}",
+                    "param_path": f"inputs.{idx}.source",
+                    "dataset_id": ds_id,
+                    "column": col,
+                    "schema": "ies.device-data",
+                    "resolution": ref_res,
+                    "source_mode": ref_mode,
+                    "unit": "kW",
+                    "row_count": len(vals),
+                    "source_stage": "persisted",
+                    "dataset_version_id": 100 + idx,
+                    "input_path": f"/work/in/inputs/ref_{idx}.csv",
+                }
+            )
+            inputs_param.append({"alias": alias, "source": {"dataset_id": ds_id, "column": col}})
+        (w_in / "context.json").write_text(
+            json.dumps(
+                {
+                    "schema": "ies.data-generator-input",
+                    "schema_version": "1.0.0",
+                    "target_dataset_id": 50,
+                    "output_csv_dataset_id": "dataset_50",
+                    "seed": None,
+                    "project_baseline": {
+                        "resolution": resolution,
+                        "start_year": start_year,
+                        "operation_years": 1,
+                        "scenario_mode": "single",
+                        "step_duration_hours": step_hours,
+                        "horizon_point_count": horizon,
+                    },
+                    "expected_output": {
+                        "schema": "ies.device-data",
+                        "resolution": resolution,
+                        "source_mode": source_mode,
+                        "columns": [{"name": output_column, "unit": output_unit}],
+                    },
+                    "resolved_references": resolved_refs,
+                }
+            ),
+            encoding="utf-8",
+        )
+        (w_in / "parameters.json").write_text(
+            json.dumps(
+                {
+                    "inputs": inputs_param,
+                    "expression": expression,
+                    "output_column": output_column,
+                    "output_unit": output_unit,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return _run_plugin_script(gen_script, w_in, w_out), w_out
+
+    def _read_vals(out_dir: Path) -> list[float]:
+        return [
+            float(ln.split(",")[1])
+            for ln in (out_dir / "output.csv").read_text(encoding="utf-8").splitlines()
+            if ln and not ln.startswith("#") and not ln.startswith("step,")
+        ]
+
+    # 2. data_full synthesis with calendar variables (year, month, day_of_year, hour_of_day, step)
+    proc_full, out_full = _run_formula(
+        "full_calendar",
+        series=[("a", "elec", [1.0] * 48, "1h", "data_full")],
+        expression="year + month * 0.01 + day_of_year * 0.0001 + hour_of_day * 0.000001 + step * 0",
+        source_mode="data_full",
+        horizon=48,
+        start_year=2024,
+        output_column="cal_code",
+        output_unit="1",
+    )
+    assert proc_full.returncode == 0, proc_full.stderr
+    validate_stage_outputs("data_generator", out_full, produces=["ies.device-data@1.0.0"])
+    vals_full = _read_vals(out_full)
+    assert len(vals_full) == 48
+    assert vals_full[0] == pytest.approx(2024.010100, abs=1e-6)
+    assert vals_full[25] == pytest.approx(2024.010201, abs=1e-6)
+
+    # 3. data_raw synthesis with clip, numeric/boolean if_else, and guarded div-by-zero / sqrt
+    proc_raw, out_raw = _run_formula(
+        "raw_clip_ifelse",
+        series=[
+            ("load", "elec", [10.0, 8.0, 12.0, 5.0], "1h", "data_raw"),
+            ("pv", "solar", [0.0, 10.0, 0.0, 5.0], "1h", "data_raw"),
+        ],
+        expression="clip(if_else(pv > 0, load / pv, 0), 0, 1.5) + if_else(pv, 10, 0)",
+        source_mode="data_raw",
+        horizon=24,
+    )
+    assert proc_raw.returncode == 0, proc_raw.stderr
+    validate_stage_outputs("data_generator", out_raw, produces=["ies.device-data@1.0.0"])
+    assert _read_vals(out_raw) == pytest.approx([0.0, 10.8, 0.0, 11.0])
+
+    # Guarded ternary IfExp + domain guard for sqrt / log / short-circuit and / or
+    proc_guard, out_guard = _run_formula(
+        "raw_ternary_guard",
+        series=[("x", "val", [-4.0, 0.0, 4.0, 9.0], "1h", "data_raw")],
+        expression=(
+            "(sqrt(x) if x >= 0 else 0) "
+            "+ if_else(x > 0 and 12 / x > 2, 100, 0) "
+            "+ if_else(x <= 0 or 12 / x < 2, 0, 10) "
+            "+ if_else(x > 0, log(x) - log(x), 0)"
+        ),
+        source_mode="data_raw",
+        horizon=24,
+    )
+    assert proc_guard.returncode == 0, proc_guard.stderr
+    assert _read_vals(out_guard) == pytest.approx([0.0, 0.0, 112.0, 3.0])
+
+    # 4. Mixed-length rejection
+    proc_len, _ = _run_formula(
+        "mixed_len",
+        series=[
+            ("a", "elec", [1.0, 2.0, 3.0], "1h", "data_raw"),
+            ("b", "solar", [1.0, 2.0], "1h", "data_raw"),
+        ],
+        expression="a + b",
+    )
+    assert proc_len.returncode != 0
+    assert "length mismatch" in proc_len.stderr
+
+    # 5. Resolution mismatch rejection
+    proc_res, _ = _run_formula(
+        "res_mismatch",
+        series=[("a", "elec", [1.0, 2.0], "30min", "data_raw")],
+        expression="a * 2",
+        resolution="1h",
+    )
+    assert proc_res.returncode != 0
+    assert "Resolution mismatch" in proc_res.stderr
+
+    # 6. Numeric hazard rejections: div-by-zero, sqrt(-1), log(0), NaN/Inf
+    for tag, expr in (
+        ("div0", "a / 0"),
+        ("sqrt_neg", "sqrt(a - 10)"),
+        ("log_zero", "log(a - 1)"),
+        ("pow_nan", "pow(-2, 0.5)"),
+        ("exp_inf", "exp(1000)"),
+    ):
+        proc_haz, _ = _run_formula(
+            f"haz_{tag}",
+            series=[("a", "elec", [1.0, 2.0], "1h", "data_raw")],
+            expression=expr,
+        )
+        assert proc_haz.returncode != 0, f"{tag} should fail"
+
+    # 7. Disallowed AST rejections
+    for tag, expr in (
+        ("import", "__import__('os')"),
+        ("attr", "a.__class__"),
+        ("subscript", "a[0]"),
+        ("comp", "[x for x in a]"),
+    ):
+        proc_ast, _ = _run_formula(
+            f"ast_{tag}",
+            series=[("a", "elec", [1.0, 2.0], "1h", "data_raw")],
+            expression=expr,
+        )
+        assert proc_ast.returncode != 0, f"{tag} should fail"

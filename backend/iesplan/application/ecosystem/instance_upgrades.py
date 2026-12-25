@@ -298,6 +298,11 @@ def _validate_parameters_for_artifact(
         latest_map = {ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in active_list}
         target_descs: dict[int, DatasetColumnDescriptor] = {}
         try:
+            project_horizon = horizon_point_count(
+                project.baseline_resolution,
+                project.baseline_start_year,
+                project.baseline_operation_years,
+            )
             for ref in extracted_refs:
                 target_ds = active_by_id.get(ref.dataset_id)
                 if target_ds is None:
@@ -309,11 +314,6 @@ def _validate_parameters_for_artifact(
                     )
                 desc = target_descs.get(ref.dataset_id)
                 if desc is None:
-                    project_horizon = horizon_point_count(
-                        project.baseline_resolution,
-                        project.baseline_start_year,
-                        project.baseline_operation_years,
-                    )
                     desc = describe_dataset_columns(
                         target_ds,
                         latest_map.get(ref.dataset_id),
@@ -335,6 +335,7 @@ def _validate_parameters_for_artifact(
                 extracted_refs,
                 target_descs,
                 baseline_resolution=project.baseline_resolution,
+                horizon_points=project_horizon,
             )
             reference_paths = [ref.param_path for ref in extracted_refs]
             if inst.dataset_id is not None and inst.dataset_id in active_by_id:
