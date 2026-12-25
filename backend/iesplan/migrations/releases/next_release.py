@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1821,6 +1822,845 @@ def _upgrade_migrate_device_prototypes_b9(conn: Connection) -> tuple[int, list[s
     return changed, notices
 
 
+def _tpl_m(value: str, unit: str = "1") -> dict[str, str]:
+    return {"value": value, "unit": unit}
+
+
+def _tpl_op(
+    display_name: str,
+    vat_rate: str,
+    deductible_ratio: str,
+    credit_pool: str | None,
+    *,
+    cit_included: bool = True,
+    usage: str | None = None,
+    carriers: list[str] | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "kind": "operating",
+        "display_name": display_name,
+        "vat_rate": _tpl_m(vat_rate),
+        "deductible_ratio": _tpl_m(deductible_ratio),
+        "credit_pool": credit_pool,
+        "cit_included": cit_included,
+    }
+    if usage is not None:
+        out["usage"] = usage
+    if carriers is not None:
+        out["carriers"] = list(carriers)
+    return out
+
+
+def _tpl_cap_sl(
+    display_name: str,
+    vat_rate: str,
+    deductible_ratio: str,
+    credit_pool: str | None,
+    life_years: int,
+    residual_ratio: str = "0.05",
+    salvage_recovery: bool = True,
+) -> dict[str, Any]:
+    return {
+        "kind": "capital",
+        "display_name": display_name,
+        "vat_rate": _tpl_m(vat_rate),
+        "deductible_ratio": _tpl_m(deductible_ratio),
+        "credit_pool": credit_pool,
+        "depreciation": {
+            "method": "straight_line",
+            "life_years": life_years,
+            "residual_ratio": _tpl_m(residual_ratio),
+            "salvage_recovery": salvage_recovery,
+        },
+    }
+
+
+def _tpl_cap_sched(
+    display_name: str,
+    vat_rate: str,
+    deductible_ratio: str,
+    credit_pool: str | None,
+    rates: list[str],
+    residual_ratio: str = "0",
+    salvage_recovery: bool = True,
+) -> dict[str, Any]:
+    return {
+        "kind": "capital",
+        "display_name": display_name,
+        "vat_rate": _tpl_m(vat_rate),
+        "deductible_ratio": _tpl_m(deductible_ratio),
+        "credit_pool": credit_pool,
+        "depreciation": {
+            "method": "schedule",
+            "rates": [_tpl_m(r) for r in rates],
+            "residual_ratio": _tpl_m(residual_ratio),
+            "salvage_recovery": salvage_recovery,
+        },
+    }
+
+
+def _tpl_zero_pool() -> dict[str, Any]:
+    return {
+        "main_pool": {
+            "opening_credit": _tpl_m("0", "<CURRENCY>"),
+            "receivable_policy": "end_receivable",
+            "refunds": [],
+        }
+    }
+
+
+_FROZEN_BUILTIN_TEMPLATE_DOCS: dict[str, dict[str, Any]] = {
+    "cn_general_industrial": {
+        "schema": "ies.finance-profile",
+        "schema_version": "1.0.0",
+        "profile": {
+            "region": "CN-Mainland",
+            "currency": "<CURRENCY>",
+            "price_basis": "tax_inclusive",
+        },
+        "credit_pools": _tpl_zero_pool(),
+        "tax_categories": {
+            "general_energy_trade": _tpl_op(
+                "通用能源与货物交易 (13%)", "0.13", "1", "main_pool", usage="energy"
+            ),
+            "power_trade": _tpl_op(
+                "电力购售交易 (13%)",
+                "0.13",
+                "1",
+                "main_pool",
+                usage="energy",
+                carriers=["electricity"],
+            ),
+            "gas_heat_trade": _tpl_op(
+                "燃气与热力购售 (9%)",
+                "0.09",
+                "1",
+                "main_pool",
+                usage="energy",
+                carriers=["gas", "heat", "cooling", "steam"],
+            ),
+            "om_service": _tpl_op(
+                "日常运维服务 (6%)", "0.06", "1", "main_pool", usage="maintenance"
+            ),
+            "equip_capex": _tpl_cap_sl(
+                "设备投资折旧 (13%, 20年)", "0.13", "1", "main_pool", 20, "0.05"
+            ),
+            "overhaul_10y": _tpl_cap_sl(
+                "设备大修更换 (13%, 10年)", "0.13", "1", "main_pool", 10, "0", False
+            ),
+        },
+        "default_tax_categories": {
+            "energy_default": "general_energy_trade",
+            "energy_by_carrier": {
+                "electricity": "power_trade",
+                "gas": "gas_heat_trade",
+                "heat": "gas_heat_trade",
+                "cooling": "gas_heat_trade",
+                "steam": "gas_heat_trade",
+            },
+            "maintenance": "om_service",
+            "overhaul": "overhaul_10y",
+            "construction": "equip_capex",
+        },
+        "surtaxes": {
+            "urban_maintenance": {
+                "display_name": "城市维护建设税 (7%)",
+                "axis": "tax_month",
+                "base_pool": "main_pool",
+                "rate": _tpl_m("0.07"),
+                "payment_lag": 0,
+                "cit_deductible": True,
+            },
+            "education_surcharge": {
+                "display_name": "教育费附加 (3%)",
+                "axis": "tax_month",
+                "base_pool": "main_pool",
+                "rate": _tpl_m("0.03"),
+                "payment_lag": 0,
+                "cit_deductible": True,
+            },
+            "local_education": {
+                "display_name": "地方教育附加 (2%)",
+                "axis": "tax_month",
+                "base_pool": "main_pool",
+                "rate": _tpl_m("0.02"),
+                "payment_lag": 0,
+                "cit_deductible": True,
+            },
+        },
+        "income_tax": {
+            "enabled": True,
+            "rate": _tpl_m("0.25"),
+            "loss_carryforward_years": 5,
+            "opening_losses": [],
+        },
+        "net_cashflows": {},
+    },
+    "us_commercial_macrs": {
+        "schema": "ies.finance-profile",
+        "schema_version": "1.0.0",
+        "profile": {
+            "region": "US",
+            "currency": "<CURRENCY>",
+            "price_basis": "tax_exclusive",
+        },
+        "credit_pools": {},
+        "tax_categories": {
+            "energy_purchase_tax": _tpl_op(
+                "能源采购销售税 (7%)", "0.07", "0", None, usage="energy"
+            ),
+            "energy_sale_exempt": _tpl_op(
+                "能源外售免税 (0%)", "0", "0", None, usage="energy"
+            ),
+            "om_expense": _tpl_op(
+                "日常运维费用 (0%)", "0", "0", None, usage="maintenance"
+            ),
+            "macrs_5y": _tpl_cap_sched(
+                "设备投资 MACRS 5年 (7%销售税)",
+                "0.07",
+                "0",
+                None,
+                ["0.20", "0.32", "0.192", "0.1152", "0.1152", "0.0576"],
+                "0",
+                True,
+            ),
+            "macrs_7y": _tpl_cap_sched(
+                "设备投资 MACRS 7年 (7%销售税)",
+                "0.07",
+                "0",
+                None,
+                ["0.1429", "0.2449", "0.1749", "0.1249", "0.0893", "0.0892", "0.0893", "0.0446"],
+                "0",
+                True,
+            ),
+        },
+        "default_tax_categories": {
+            "energy_default": "energy_purchase_tax",
+            "energy_sale_by_carrier": {
+                "electricity": "energy_sale_exempt",
+                "gas": "energy_sale_exempt",
+                "heat": "energy_sale_exempt",
+            },
+            "maintenance": "om_expense",
+            "construction": "macrs_5y",
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": True,
+            "rate": _tpl_m("0.21"),
+            "loss_carryforward_years": 20,
+            "opening_losses": [],
+        },
+        "net_cashflows": {},
+    },
+    "eu_commercial_vat": {
+        "schema": "ies.finance-profile",
+        "schema_version": "1.0.0",
+        "profile": {
+            "region": "EU",
+            "currency": "<CURRENCY>",
+            "price_basis": "tax_exclusive",
+        },
+        "credit_pools": _tpl_zero_pool(),
+        "tax_categories": {
+            "energy_vat": _tpl_op(
+                "能源购售增值税 (19%)", "0.19", "1", "main_pool", usage="energy"
+            ),
+            "om_vat": _tpl_op(
+                "日常运维增值税 (19%)", "0.19", "1", "main_pool", usage="maintenance"
+            ),
+            "equip_capex": _tpl_cap_sl(
+                "设备投资折旧 (19%, 20年)", "0.19", "1", "main_pool", 20, "0"
+            ),
+            "overhaul_capex": _tpl_cap_sl(
+                "设备大修折旧 (19%, 10年)", "0.19", "1", "main_pool", 10, "0", False
+            ),
+        },
+        "default_tax_categories": {
+            "energy_default": "energy_vat",
+            "maintenance": "om_vat",
+            "overhaul": "overhaul_capex",
+            "construction": "equip_capex",
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": True,
+            "rate": _tpl_m("0.25"),
+            "loss_carryforward_years": 20,
+            "opening_losses": [],
+        },
+        "net_cashflows": {},
+    },
+    "intl_pre_tax_benchmark": {
+        "schema": "ies.finance-profile",
+        "schema_version": "1.0.0",
+        "profile": {
+            "region": "CUSTOM",
+            "currency": "<CURRENCY>",
+            "price_basis": "tax_exclusive",
+        },
+        "credit_pools": {},
+        "tax_categories": {
+            "energy_pretax": _tpl_op(
+                "能源购售（税前）", "0", "0", None, cit_included=False, usage="energy"
+            ),
+            "om_pretax": _tpl_op(
+                "运维费用（税前）", "0", "0", None, cit_included=False, usage="maintenance"
+            ),
+            "capex_pretax": _tpl_cap_sl(
+                "建设投资（税前, 20年）", "0", "0", None, 20, "0"
+            ),
+        },
+        "default_tax_categories": {
+            "energy_default": "energy_pretax",
+            "maintenance": "om_pretax",
+            "construction": "capex_pretax",
+        },
+        "surtaxes": {},
+        "income_tax": {
+            "enabled": False,
+            "rate": _tpl_m("0"),
+            "loss_carryforward_years": 0,
+            "opening_losses": [],
+        },
+        "net_cashflows": {},
+    },
+}
+_BUILTIN_TEMPLATE_SLUGS: frozenset[str] = frozenset(
+    {
+        *_FROZEN_BUILTIN_TEMPLATE_DOCS.keys(),
+        # 2.0 早期开发快照中曾存在的内置模板 slug（仅当规范行已存在时可按内容等价归并）
+        "jp_general_industrial",
+        "de_commercial",
+        "gb_commercial",
+    }
+)
+_RANDOM_TEMPLATE_PROFILE_ID_RE = re.compile(
+    r"^(tpl\.([a-z0-9_]+)\.(cny|usd|eur|jpy|gbp))\.[0-9a-f]{6,32}$"
+)
+_BUILTIN_TEMPLATE_BASE_YEAR = 2026
+
+
+def _parse_builtin_random_template_profile_id(
+    profile_id: str,
+) -> tuple[str, str, str] | None:
+    """仅匹配真实内置模板的随机后缀 profile_id，返回 (canonical_pid, slug, currency_upper)。"""
+    m = _RANDOM_TEMPLATE_PROFILE_ID_RE.fullmatch(profile_id)
+    if m is None or m.group(2) not in _BUILTIN_TEMPLATE_SLUGS:
+        return None
+    return m.group(1), m.group(2), m.group(3).upper()
+
+
+def _normalized_template_profile_doc(content: dict[str, Any] | None) -> dict[str, Any] | None:
+    """剥离 profile.id 与 profile.base_year 后的规范字典，用于直接结构等价比对。"""
+    if not isinstance(content, dict):
+        return None
+    normalized = json.loads(json.dumps(content))
+    profile_meta = normalized.get("profile")
+    if isinstance(profile_meta, dict):
+        profile_meta.pop("id", None)
+        profile_meta.pop("base_year", None)
+    return normalized
+
+
+def _normalized_builtin_template_doc(
+    content: dict[str, Any] | None, currency_upper: str
+) -> dict[str, Any] | None:
+    """剥离 id/base_year/币种占位符及空可选节后的内置模板字典，与行顺序无关。"""
+    if not isinstance(content, dict):
+        return None
+    normalized = json.loads(json.dumps(content))
+    profile_meta = normalized.get("profile")
+    if not isinstance(profile_meta, dict) or profile_meta.get("currency") != currency_upper:
+        return None
+    profile_meta.pop("id", None)
+    profile_meta.pop("base_year", None)
+    profile_meta["currency"] = "<CURRENCY>"
+    pools = normalized.get("credit_pools")
+    if isinstance(pools, dict):
+        for pool in pools.values():
+            if isinstance(pool, dict):
+                oc = pool.get("opening_credit")
+                if isinstance(oc, dict) and oc.get("unit") == currency_upper:
+                    oc["unit"] = "<CURRENCY>"
+    for opt_empty in ("amounts", "cash_movements", "assets"):
+        if normalized.get(opt_empty) == {}:
+            normalized.pop(opt_empty, None)
+    return normalized
+
+
+def _collect_eligible_template_profile_groups(
+    all_rows: list[dict[str, Any]],
+) -> tuple[dict[str, int], dict[str, int], dict[str, list[dict[str, Any]]]]:
+    """按内置模板白名单与直接字典结构等价性筛选可安全归并的随机后缀分组（与行顺序无关）。"""
+    existing_by_pid: dict[str, int] = {}
+    existing_content_by_pid: dict[str, dict[str, Any]] = {}
+    existing_base_year_by_pid: dict[str, int] = {}
+    raw_groups: dict[str, tuple[str, str, list[dict[str, Any]]]] = {}
+
+    for r in all_rows:
+        pid_str = str(r["profile_id"])
+        existing_by_pid[pid_str] = int(r["id"])
+        decoded = _decode_json_dict(r.get("content"))
+        if decoded is not None:
+            existing_content_by_pid[pid_str] = decoded
+            pmeta = decoded.get("profile")
+            raw_by = pmeta.get("base_year") if isinstance(pmeta, dict) else None
+            if isinstance(raw_by, int) and not isinstance(raw_by, bool):
+                existing_base_year_by_pid[pid_str] = raw_by
+        parsed_tpl = _parse_builtin_random_template_profile_id(pid_str)
+        if parsed_tpl is not None:
+            canonical, slug, currency_upper = parsed_tpl
+            entry = raw_groups.get(canonical)
+            if entry is None:
+                raw_groups[canonical] = (slug, currency_upper, [r])
+            else:
+                entry[2].append(r)
+
+    eligible_groups: dict[str, list[dict[str, Any]]] = {}
+    for canonical, (slug, currency_upper, grp) in sorted(raw_groups.items()):
+        if canonical in existing_by_pid:
+            ref_doc = _normalized_template_profile_doc(existing_content_by_pid.get(canonical))
+            if ref_doc is None:
+                continue
+            matching = [
+                r
+                for r in grp
+                if _normalized_template_profile_doc(_decode_json_dict(r.get("content")))
+                == ref_doc
+            ]
+        else:
+            expected_doc = _FROZEN_BUILTIN_TEMPLATE_DOCS.get(slug)
+            if expected_doc is None:
+                continue
+            matching = [
+                r
+                for r in grp
+                if _normalized_builtin_template_doc(
+                    _decode_json_dict(r.get("content")), currency_upper
+                )
+                == expected_doc
+            ]
+        if matching:
+            eligible_groups[canonical] = matching
+
+    return existing_by_pid, existing_base_year_by_pid, eligible_groups
+
+
+def _is_random_template_profile_referenced(
+    conn: Connection,
+    tables: set[str],
+    row_id: int,
+    profile_id: str,
+) -> bool:
+    """检查随机后缀模板行是否仍被项目或不可变历史表引用。"""
+    if "projects" in tables:
+        hit = conn.execute(
+            text("SELECT 1 FROM projects WHERE finance_profile_id = :rid LIMIT 1"),
+            {"rid": row_id},
+        ).scalar()
+        if hit is not None:
+            return True
+    if "finance_overrides" in tables:
+        hit = conn.execute(
+            text("SELECT 1 FROM finance_overrides WHERE profile_id = :pid LIMIT 1"),
+            {"pid": profile_id},
+        ).scalar()
+        if hit is not None:
+            return True
+    if "effective_finance_revisions" in tables:
+        hit = conn.execute(
+            text("SELECT 1 FROM effective_finance_revisions WHERE profile_id = :pid LIMIT 1"),
+            {"pid": profile_id},
+        ).scalar()
+        if hit is not None:
+            return True
+    if "calc_snapshots" in tables:
+        hit = conn.execute(
+            text(
+                "SELECT 1 FROM calc_snapshots "
+                "WHERE CAST(calc_config_snapshot AS TEXT) LIKE :pat LIMIT 1"
+            ),
+            {"pat": f'%"{profile_id}"%'},
+        ).scalar()
+        if hit is not None:
+            return True
+    return False
+
+
+def _precheck_consolidate_template_finance_profiles(conn: Connection) -> list[str]:
+    """只读预检：列出待归并的随机后缀内置模板 FinanceProfile 及项目绑定。"""
+    tables = set(sa_inspect(conn).get_table_names())
+    if "finance_profiles" not in tables:
+        return []
+    all_rows = [
+        dict(r)
+        for r in conn.execute(
+            text("SELECT id, profile_id, content FROM finance_profiles ORDER BY id")
+        ).mappings().all()
+    ]
+    existing_by_pid, _, eligible_groups = _collect_eligible_template_profile_groups(all_rows)
+    if not eligible_groups:
+        return []
+
+    old_row_to_canonical: dict[int, tuple[str, str]] = {}
+    notices: list[str] = []
+    for canonical, grp in sorted(eligible_groups.items()):
+        if canonical not in existing_by_pid:
+            notices.append(
+                f"finance_profiles: will create canonical template profile {canonical!r} "
+                f"from {len(grp)} random-suffix row(s)"
+            )
+        for r in grp:
+            old_row_to_canonical[int(r["id"])] = (str(r["profile_id"]), canonical)
+    if "projects" in tables and old_row_to_canonical:
+        proj_rows = conn.execute(
+            text(
+                "SELECT id, finance_profile_id FROM projects "
+                "WHERE finance_profile_id IS NOT NULL ORDER BY id"
+            )
+        ).mappings().all()
+        for proj in proj_rows:
+            fpid = int(proj["finance_profile_id"])
+            if fpid in old_row_to_canonical:
+                old_pid, canonical = old_row_to_canonical[fpid]
+                notices.append(
+                    f"project #{proj['id']}: will rebind finance_profile from "
+                    f"{old_pid!r} to {canonical!r}"
+                )
+    for canonical, grp in sorted(eligible_groups.items()):
+        for r in grp:
+            rid = int(r["id"])
+            pid = str(r["profile_id"])
+            if not _is_random_template_profile_referenced(conn, tables, rid, pid):
+                notices.append(
+                    f"finance_profiles: will delete orphaned random-suffix profile {pid!r} "
+                    f"(superseded by {canonical!r})"
+                )
+    return notices
+
+
+def _upgrade_consolidate_template_finance_profiles(
+    conn: Connection,
+) -> tuple[int, list[str]]:
+    """将随机后缀内置模板 FinanceProfile（tpl.<slug>.<currency>.<hex>）归并至确定性 ID。
+
+    约束：
+    - 仅使用原生 SQL、标准库 JSON 与 storage 公开原语，不导入业务 ORM；
+    - 仅重绑可变项目指针（projects.finance_profile_id）并在活动修订仍指向旧 ID 时
+      向 finance_overrides / effective_finance_revisions 追加新不可变修订；
+    - 绝不改写任何历史修订、project_versions、calc_snapshots 或 evidence；
+    - 仅删除无任何表（含不可变历史表）引用的孤立随机后缀行，完整保留外键与审计溯源。
+    """
+    tables = set(sa_inspect(conn).get_table_names())
+    if "finance_profiles" not in tables:
+        return 0, []
+    is_pg = conn.dialect.name == "postgresql"
+    json_cast = "CAST(:content AS jsonb)" if is_pg else ":content"
+    now = datetime.now(UTC)
+
+    all_rows = [
+        dict(r)
+        for r in conn.execute(
+            text(
+                "SELECT id, profile_id, region, content, object_id, created_by "
+                "FROM finance_profiles ORDER BY id"
+            )
+        ).mappings().all()
+    ]
+    existing_by_pid, existing_base_year_by_pid, eligible_groups = (
+        _collect_eligible_template_profile_groups(all_rows)
+    )
+    if not eligible_groups:
+        return 0, []
+
+    changed = 0
+    notices: list[str] = []
+    old_row_map: dict[int, tuple[str, int, str, int]] = {}
+
+    with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
+        # 1. 确保每个确定性 tpl.<slug>.<currency> 行存在于 finance_profiles
+        for canonical_pid, grp in sorted(eligible_groups.items()):
+            canonical_row_id = existing_by_pid.get(canonical_pid)
+            canonical_base_year = existing_base_year_by_pid.get(
+                canonical_pid, _BUILTIN_TEMPLATE_BASE_YEAR
+            )
+            if canonical_row_id is None:
+                source = grp[0]
+                parsed = _decode_json_dict(source.get("content"))
+                if parsed is None:
+                    continue
+                profile_meta = parsed.get("profile")
+                if isinstance(profile_meta, dict):
+                    profile_meta["id"] = canonical_pid
+                    profile_meta["base_year"] = _BUILTIN_TEMPLATE_BASE_YEAR
+                canonical_base_year = _BUILTIN_TEMPLATE_BASE_YEAR
+                serialized = json.dumps(
+                    parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                )
+                handle = put_object(
+                    db,
+                    serialized.encode("utf-8"),
+                    "application/yaml",
+                    source_category="finance_profile",
+                )
+                new_id = int(
+                    conn.execute(
+                        text(
+                            "INSERT INTO finance_profiles "
+                            "(profile_id, region, content, object_id, created_by, created_at) "
+                            f"VALUES (:pid, :region, {json_cast}, :oid, :uid, :now) "
+                            "RETURNING id"
+                        ),
+                        {
+                            "pid": canonical_pid,
+                            "region": str(source["region"]),
+                            "content": serialized,
+                            "oid": int(handle.id),
+                            "uid": int(source["created_by"]),
+                            "now": now,
+                        },
+                    ).scalar_one()
+                )
+                attach(
+                    db,
+                    handle.id,
+                    "finance_profile",
+                    new_id,
+                    ref_entity_type="finance_profiles",
+                    purpose="finance_profile_yaml",
+                )
+                db.flush()
+                canonical_row_id = new_id
+                existing_by_pid[canonical_pid] = new_id
+                existing_base_year_by_pid[canonical_pid] = canonical_base_year
+                changed += 1
+                notices.append(
+                    f"finance_profiles: created canonical template profile {canonical_pid!r} "
+                    f"(#{new_id})"
+                )
+
+            for r in grp:
+                old_row_map[int(r["id"])] = (
+                    str(r["profile_id"]),
+                    canonical_row_id,
+                    canonical_pid,
+                    canonical_base_year,
+                )
+
+        # 2. 重绑可变项目指针，并为活动 overrides / effective 追加指向确定性 ID 的新不可变修订
+        if "projects" in tables and old_row_map:
+            proj_rows = conn.execute(
+                text(
+                    "SELECT id, finance_profile_id, overrides_revision, "
+                    "effective_finance_revision "
+                    "FROM projects WHERE finance_profile_id IS NOT NULL ORDER BY id"
+                )
+            ).mappings().all()
+            for proj in proj_rows:
+                fpid = int(proj["finance_profile_id"])
+                if fpid not in old_row_map:
+                    continue
+                project_id = int(proj["id"])
+                old_pid, canonical_row_id, canonical_pid, canonical_base_year = old_row_map[fpid]
+                new_ovr_rev = (
+                    int(proj["overrides_revision"])
+                    if proj["overrides_revision"] is not None
+                    else None
+                )
+                new_eff_rev = (
+                    int(proj["effective_finance_revision"])
+                    if proj["effective_finance_revision"] is not None
+                    else None
+                )
+
+                if "finance_overrides" in tables and new_ovr_rev is not None:
+                    ovr_row = conn.execute(
+                        text(
+                            "SELECT content, profile_id, created_by "
+                            "FROM finance_overrides "
+                            "WHERE project_id = :pid AND revision = :rev"
+                        ),
+                        {"pid": project_id, "rev": new_ovr_rev},
+                    ).mappings().first()
+                    if ovr_row is not None:
+                        ovr_content = _decode_json_dict(ovr_row["content"])
+                        prof_ref = (
+                            ovr_content.get("profile_ref")
+                            if isinstance(ovr_content, dict)
+                            else None
+                        )
+                        ref_id = prof_ref.get("id") if isinstance(prof_ref, dict) else None
+                        if ovr_content is not None and (
+                            str(ovr_row["profile_id"]) == old_pid or ref_id == old_pid
+                        ):
+                            if isinstance(prof_ref, dict):
+                                prof_ref["id"] = canonical_pid
+                            else:
+                                ovr_content["profile_ref"] = {"id": canonical_pid}
+                            max_ovr = conn.execute(
+                                text(
+                                    "SELECT COALESCE(MAX(revision), 0) "
+                                    "FROM finance_overrides WHERE project_id = :pid"
+                                ),
+                                {"pid": project_id},
+                            ).scalar()
+                            next_ovr = int(max_ovr or 0) + 1
+                            ovr_json = json.dumps(
+                                ovr_content,
+                                ensure_ascii=False,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            )
+                            conn.execute(
+                                text(
+                                    "INSERT INTO finance_overrides "
+                                    "(project_id, revision, content, profile_id, "
+                                    "created_by, created_at) "
+                                    f"VALUES (:pid, :rev, {json_cast}, :prof_id, :uid, :now)"
+                                ),
+                                {
+                                    "pid": project_id,
+                                    "rev": next_ovr,
+                                    "content": ovr_json,
+                                    "prof_id": canonical_pid,
+                                    "uid": int(ovr_row["created_by"]),
+                                    "now": now,
+                                },
+                            )
+                            new_ovr_rev = next_ovr
+
+                if "effective_finance_revisions" in tables and new_eff_rev is not None:
+                    eff_row = conn.execute(
+                        text(
+                            "SELECT content, profile_id, created_by "
+                            "FROM effective_finance_revisions "
+                            "WHERE project_id = :pid AND revision = :rev"
+                        ),
+                        {"pid": project_id, "rev": new_eff_rev},
+                    ).mappings().first()
+                    if eff_row is not None:
+                        eff_content = _decode_json_dict(eff_row["content"])
+                        if eff_content is not None and (
+                            str(eff_row["profile_id"]) == old_pid
+                            or eff_content.get("profile_id") == old_pid
+                            or eff_content.get("base_year") != canonical_base_year
+                        ):
+                            eff_content["profile_id"] = canonical_pid
+                            eff_content["base_year"] = canonical_base_year
+                            eff_profile = eff_content.get("profile")
+                            if isinstance(eff_profile, dict):
+                                if "id" in eff_profile:
+                                    eff_profile["id"] = canonical_pid
+                                if "base_year" in eff_profile:
+                                    eff_profile["base_year"] = canonical_base_year
+                            eff_json = json.dumps(
+                                eff_content,
+                                ensure_ascii=False,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            )
+                            eff_handle = put_object(
+                                db,
+                                eff_json.encode("utf-8"),
+                                "application/yaml",
+                                source_category="effective_finance",
+                            )
+                            max_eff = conn.execute(
+                                text(
+                                    "SELECT COALESCE(MAX(revision), 0) "
+                                    "FROM effective_finance_revisions "
+                                    "WHERE project_id = :pid"
+                                ),
+                                {"pid": project_id},
+                            ).scalar()
+                            next_eff = int(max_eff or 0) + 1
+                            new_eff_row_id = int(
+                                conn.execute(
+                                    text(
+                                        "INSERT INTO effective_finance_revisions "
+                                        "(project_id, revision, content, profile_id, "
+                                        "content_object_id, created_by, created_at) "
+                                        f"VALUES (:pid, :rev, {json_cast}, :prof_id, "
+                                        ":oid, :uid, :now) RETURNING id"
+                                    ),
+                                    {
+                                        "pid": project_id,
+                                        "rev": next_eff,
+                                        "content": eff_json,
+                                        "prof_id": canonical_pid,
+                                        "oid": int(eff_handle.id),
+                                        "uid": int(eff_row["created_by"]),
+                                        "now": now,
+                                    },
+                                ).scalar_one()
+                            )
+                            attach(
+                                db,
+                                eff_handle.id,
+                                "effective_finance_revision",
+                                new_eff_row_id,
+                                ref_entity_type="effective_finance_revisions",
+                                purpose="effective_finance_content",
+                            )
+                            db.flush()
+                            new_eff_rev = next_eff
+
+                conn.execute(
+                    text(
+                        "UPDATE projects "
+                        "SET finance_profile_id = :fpid, "
+                        "overrides_revision = :ovr, "
+                        "effective_finance_revision = :eff, "
+                        "updated_at = :now "
+                        "WHERE id = :pid"
+                    ),
+                    {
+                        "fpid": canonical_row_id,
+                        "ovr": new_ovr_rev,
+                        "eff": new_eff_rev,
+                        "now": now,
+                        "pid": project_id,
+                    },
+                )
+                changed += 1
+                notices.append(
+                    f"project #{project_id}: rebound finance_profile from "
+                    f"{old_pid!r} to {canonical_pid!r}"
+                )
+
+        # 3. 仅清理完全无引用（含历史表）的孤立随机后缀模板行
+        for canonical_pid, grp in sorted(eligible_groups.items()):
+            for r in grp:
+                old_row_id = int(r["id"])
+                old_pid = str(r["profile_id"])
+                old_oid = int(r["object_id"])
+                if _is_random_template_profile_referenced(conn, tables, old_row_id, old_pid):
+                    continue
+                try:
+                    detach(
+                        db,
+                        old_oid,
+                        "finance_profile",
+                        old_row_id,
+                        ref_entity_type="finance_profiles",
+                    )
+                except ReferenceNotFoundError:
+                    pass
+                db.flush()
+                conn.execute(
+                    text("DELETE FROM finance_profiles WHERE id = :rid"),
+                    {"rid": old_row_id},
+                )
+                changed += 1
+                notices.append(
+                    f"finance_profiles: deleted orphaned random-suffix profile {old_pid!r} "
+                    f"(superseded by {canonical_pid!r})"
+                )
+
+    return changed, notices
+
+
 #: 当前待发布版本段的有序幂等步骤清单（每次发版冻结后重置为空元组 ()）。
 STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
@@ -1889,6 +2729,15 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         ),
         upgrade=_upgrade_migrate_device_prototypes_b9,
         precheck=_precheck_migrate_device_prototypes_b9,
+    ),
+    PendingMigrationStep(
+        name="consolidate_template_finance_profiles",
+        summary=(
+            "将随机后缀内置模板 FinanceProfile（tpl.<slug>.<currency>.<hex>）归并至"
+            "确定性 ID（tpl.<slug>.<currency>），重绑活动项目并安全清理孤立旧行（B7）"
+        ),
+        upgrade=_upgrade_consolidate_template_finance_profiles,
+        precheck=_precheck_consolidate_template_finance_profiles,
     ),
 )
 

@@ -342,7 +342,7 @@ export default function FinancePage(props: FinancePageProps) {
 
   /** 引用/切换财税预设: 成功提示规划失效(不重建), 失败保留选择。 */
   async function bindSelected(): Promise<void> {
-    if (savingOverrides || binding || loading) return
+    if (overridesLocked) return
     if (!selectedId) {
       setFieldError(pt('ies.finance.profile_required'))
       setFieldDetail(null)
@@ -362,6 +362,7 @@ export default function FinancePage(props: FinancePageProps) {
       const profile = doc.profile as Record<string, unknown> | undefined
       const nextBasis = typeof profile?.price_basis === 'string' ? String(profile.price_basis) : null
       setBoundId(typeof profile?.id === 'string' ? (profile.id as string) : selectedId)
+      setBoundRegion(typeof profile?.region === 'string' ? String(profile.region) : '')
       setBoundProfile(doc)
       await refreshOverlays(projectIdNum)
       const hasDeviceEconomics = projectDevices.some((d) => Boolean(d.economics && Object.keys(d.economics).length > 0))
@@ -413,7 +414,7 @@ export default function FinancePage(props: FinancePageProps) {
 
   /** 保存覆盖: 全文 YAML(兼容 JSON), 失败保留输入。 */
   async function saveOverridesDoc(): Promise<void> {
-    if (savingOverrides || binding || loading) return
+    if (overridesLocked) return
     const parsed = parseFinanceDoc(overridesText)
     if (parsed.error || parsed.value === null) {
       setFieldError(parsed.error ?? pt('ies.finance.invalid_json'))

@@ -38,9 +38,11 @@ from iesplan.finance.quote_localization import (
 )
 from iesplan.finance.region_templates import (
     BUILTIN_REGION_TEMPLATES,
+    BUILTIN_TEMPLATE_BASE_YEAR,
     REGIONS,
     RegionFinanceTemplate,
     RegionInfo,
+    deterministic_template_profile_id,
     get_region_info,
     get_region_template,
     instantiate_region_template,
@@ -188,9 +190,11 @@ __all__ = [
     "expand_amount_period",
     "merge_effective",
     "BUILTIN_REGION_TEMPLATES",
+    "BUILTIN_TEMPLATE_BASE_YEAR",
     "REGIONS",
     "RegionFinanceTemplate",
     "RegionInfo",
+    "deterministic_template_profile_id",
     "get_region_info",
     "get_region_template",
     "instantiate_region_template",
