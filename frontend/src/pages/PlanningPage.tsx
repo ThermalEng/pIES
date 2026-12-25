@@ -130,8 +130,7 @@ export default function PlanningPage() {
 
   const [devices, setDevices] = useState<Device[]>([])
   const [devicesError, setDevicesError] = useState<string | null>(null)
-  const [addCommonKind, setAddCommonKind] = useState<ConstraintUiKind>('capex_limit')
-  const [addCustomKind, setAddCustomKind] = useState<ConstraintUiKind>('custom_scalar')
+  const [pickerMode, setPickerMode] = useState<'common' | 'custom' | null>(null)
 
   // 光标选区记忆（objective + 每个自定义约束输入框）
   const objRangeRef = useRef<[number, number] | null>(null)
@@ -1276,35 +1275,74 @@ export default function PlanningPage() {
                 )
               })}
 
-              <div className="ies-flex ies-flex--wrap ies-mt-3" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
-                <Select
-                  aria-label={zh ? '选择常用工程约束类型' : 'Common constraint type'}
-                  value={addCommonKind}
-                  onChange={(e) => setAddCommonKind(e.target.value as ConstraintUiKind)}
-                >
-                  <option value="capex_limit">{constraintUiLabel('capex_limit', zh)}</option>
-                  <option value="purchase_limit">{constraintUiLabel('purchase_limit', zh)}</option>
-                  <option value="scale_sum">{constraintUiLabel('scale_sum', zh)}</option>
-                  <option value="scale_ratio">{constraintUiLabel('scale_ratio', zh)}</option>
-                  <option value="port_limit">{constraintUiLabel('port_limit', zh)}</option>
-                </Select>
-                <Button variant="secondary" onClick={() => addConstraintRow(addCommonKind)}>
-                  {zh ? '+ 添加常用工程约束' : '+ Add Engineering Constraint'}
-                </Button>
+              <div
+                style={{
+                  marginTop: 'var(--ies-space-4)',
+                  paddingTop: 'var(--ies-space-3)',
+                  borderTop: '1px solid var(--ies-color-border)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 'var(--ies-space-2)',
+                  alignItems: 'center',
+                }}
+              >
+                {pickerMode === 'common' ? (
+                  <>
+                    <Select
+                      aria-label={zh ? '选择常用工程约束类型' : 'Common constraint type'}
+                      style={{ width: 'auto', minWidth: '210px' }}
+                      value=""
+                      onChange={(e) => {
+                        const kind = e.target.value as ConstraintUiKind | ''
+                        if (!kind) return
+                        addConstraintRow(kind)
+                        setPickerMode(null)
+                      }}
+                    >
+                      <option value="">{zh ? '请选择常用工程约束类型…' : 'Select engineering constraint type…'}</option>
+                      <option value="capex_limit">{constraintUiLabel('capex_limit', zh)}</option>
+                      <option value="purchase_limit">{constraintUiLabel('purchase_limit', zh)}</option>
+                      <option value="scale_sum">{constraintUiLabel('scale_sum', zh)}</option>
+                      <option value="scale_ratio">{constraintUiLabel('scale_ratio', zh)}</option>
+                      <option value="port_limit">{constraintUiLabel('port_limit', zh)}</option>
+                    </Select>
+                    <Button size="sm" variant="ghost" onClick={() => setPickerMode(null)}>
+                      {zh ? '取消' : 'Cancel'}
+                    </Button>
+                  </>
+                ) : (
+                  <Button variant="secondary" onClick={() => setPickerMode('common')}>
+                    {zh ? '+ 添加常用工程约束' : '+ Add Engineering Constraint'}
+                  </Button>
+                )}
 
-                <Select
-                  aria-label={zh ? '选择高级自定义约束作用域' : 'Advanced constraint scope'}
-                  value={addCustomKind}
-                  onChange={(e) => setAddCustomKind(e.target.value as ConstraintUiKind)}
-                  style={{ marginLeft: 'var(--ies-space-2)' }}
-                >
-                  <option value="custom_scalar">{constraintUiLabel('custom_scalar', zh)}</option>
-                  <option value="custom_step">{constraintUiLabel('custom_step', zh)}</option>
-                  <option value="custom_amount">{constraintUiLabel('custom_amount', zh)}</option>
-                </Select>
-                <Button variant="secondary" onClick={() => addConstraintRow(addCustomKind)}>
-                  {zh ? '+ 添加高级自定义约束' : '+ Add Custom Constraint'}
-                </Button>
+                {pickerMode === 'custom' ? (
+                  <>
+                    <Select
+                      aria-label={zh ? '选择高级自定义约束作用域' : 'Advanced constraint scope'}
+                      style={{ width: 'auto', minWidth: '210px' }}
+                      value=""
+                      onChange={(e) => {
+                        const kind = e.target.value as ConstraintUiKind | ''
+                        if (!kind) return
+                        addConstraintRow(kind)
+                        setPickerMode(null)
+                      }}
+                    >
+                      <option value="">{zh ? '请选择高级自定义约束作用域…' : 'Select custom constraint scope…'}</option>
+                      <option value="custom_scalar">{constraintUiLabel('custom_scalar', zh)}</option>
+                      <option value="custom_step">{constraintUiLabel('custom_step', zh)}</option>
+                      <option value="custom_amount">{constraintUiLabel('custom_amount', zh)}</option>
+                    </Select>
+                    <Button size="sm" variant="ghost" onClick={() => setPickerMode(null)}>
+                      {zh ? '取消' : 'Cancel'}
+                    </Button>
+                  </>
+                ) : (
+                  <Button variant="secondary" onClick={() => setPickerMode('custom')}>
+                    {zh ? '+ 添加高级自定义约束' : '+ Add Custom Constraint'}
+                  </Button>
+                )}
               </div>
             </Card>
           </>
