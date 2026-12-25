@@ -13,10 +13,9 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
+from jsonschema import Draft202012Validator
 
 PUBLISHERS_SCHEMA = "ies.publishers"
 PUBLISHERS_VERSION = "1.0.0"

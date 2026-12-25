@@ -182,7 +182,7 @@ def test_demand_property_ref_uses_instance_minimum(instance_floor, should_accept
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
-    raw.pop("economics", None)
+    raw.pop("regional_economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": 12,
         "unit": "kW",
@@ -219,7 +219,7 @@ def test_demand_property_ref_default_is_used_without_override():
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
-    raw.pop("economics", None)
+    raw.pop("regional_economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": -1,
         "unit": "kW",
@@ -250,7 +250,7 @@ def test_demand_property_ref_accepts_planning_takeover_of_negative_old_value(pla
     from iesplan.devices.parser2 import parse_device_model_v2
 
     raw = yaml_load(read_official_device_yaml("ies.device.grid_connection"))
-    raw.pop("economics", None)
+    raw.pop("regional_economics", None)
     raw["properties"]["import_floor_kw"] = {
         "value": 1,
         "unit": "kW",

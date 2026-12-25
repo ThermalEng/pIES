@@ -19,10 +19,9 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
 from contracts import SCHEMAS_DIR
 from contracts import public_format as fmt
+from jsonschema import Draft202012Validator
 
 CURRENT_PIES_VERSION = "2.0.0"
 MARKET_INDEX_SCHEMA = "ies.market-index"
