@@ -168,10 +168,16 @@ export async function buildMinimalModel(
     'electric_chiller',
     'cooling_load',
   ]
+  const defaultSizingByKeyword: Record<string, Record<string, number>> = {
+    grid_connection: { max_import_power_kw: 5000, max_export_power_kw: 5000 },
+    heat_pump: { rated_heat_kw: 1000 },
+    electric_chiller: { rated_cooling_kw: 1000 },
+  }
   const specs: ClonedDeviceSpec[] = keywords.map((kw) => ({
     id: `e2e-dev-${kw}`,
     prototypeId: `ies.device.${kw}`,
     name: nameOf(kw),
+    ...(defaultSizingByKeyword[kw] ? { propertyValues: defaultSizingByKeyword[kw] } : {}),
     economics: null,
   }))
 
