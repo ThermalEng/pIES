@@ -241,6 +241,15 @@ for (const newerInput of ['none', 'same-field', 'other-field'] as const) {
     const { page, pid, session, context } = await openSidebarProject(browser, '电池储能')
     const capacity = page.getByRole('spinbutton', { name: 'capacity_kwh (kWh)', exact: true })
     const power = page.getByRole('spinbutton', { name: 'rated_power_kw (kW)', exact: true })
+    // Generic battery sizing properties default to null; initialize baseline numeric values via UI first.
+    let initSaved = waitForDraftSave(page, pid)
+    await capacity.fill('1000')
+    await power.fill('500')
+    expect((await initSaved).ok()).toBe(true)
+    initSaved = waitForDraftSave(page, pid)
+    await page.getByLabel('设备名称', { exact: true }).click()
+    expect((await initSaved).ok()).toBe(true)
+    await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const gate = await holdSave(page, `/api/projects/${pid}/draft`)
     try {
       await capacity.fill('1800')

@@ -237,7 +237,7 @@ test.describe('pIES-Market static site', () => {
     await expect(page.locator('.market-card[data-artifact-id="ies.device.battery"]')).toBeVisible()
     await expect(card).toBeHidden()
     await page.locator('[data-category="generation"]').click()
-    await expect(card.getByTestId('card-device-summary')).toContainText('rated_capacity_kwp=100kWp')
+    await expect(card.getByTestId('card-device-summary')).toContainText('rated_capacity_kwp(kWp)')
     await expect(card.locator('img')).toHaveAttribute('src', pv.media[0].url)
 
     for (const lang of ['zh', 'en']) {
