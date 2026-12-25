@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { detectBrowserLocale, resolveLocale } from '../src/i18n/index.ts'
+import { PAGE_MESSAGES_EN, PAGE_MESSAGES_ZH } from '../src/i18n/pageMessages.ts'
 
 // Browser language detection (first visit, no stored preference)
 assert.equal(detectBrowserLocale(['zh-CN', 'en-US']), 'zh')
@@ -26,5 +27,9 @@ assert.equal(resolveLocale(null, ['zh-CN'], 'zh-CN'), 'zh')
 assert.equal(resolveLocale('fr', ['en-GB'], 'en-GB'), 'en')
 assert.equal(resolveLocale(null, ['ja-JP'], 'ja-JP'), 'en')
 assert.equal(resolveLocale(null, [], ''), 'zh')
+
+// Data generator button wording contract
+assert.equal(PAGE_MESSAGES_ZH['ies.data.insert_generator'], '生成数据序列')
+assert.equal(PAGE_MESSAGES_EN['ies.data.insert_generator'], 'Generate data series')
 
 console.log('[PASS] i18n browser-language default & stored-preference override')

@@ -55,6 +55,8 @@ export interface DataGeneratorDialogProps {
   datasets: Dataset[]
   latestVersionByDs: Record<number, DatasetVersion | undefined>
   editingDataset: Dataset | null
+  /** 若为 true，提示保存后将自动触发数据序列生成（用于建模页快速入口）。 */
+  autoRegenerate?: boolean
   projectBaseline?: {
     resolution?: string | null
     start_year?: number | null
@@ -314,6 +316,7 @@ export function DataGeneratorDialog({
   datasets,
   latestVersionByDs,
   editingDataset,
+  autoRegenerate = false,
   projectBaseline,
   onClose,
   onSaved,
@@ -543,7 +546,7 @@ export function DataGeneratorDialog({
         >
           <option value="">
             {options.length === 0
-              ? (zh ? '暂无满足条件的上游数据列（请先上传数据或插入上游生成器）' : 'No eligible upstream columns available')
+              ? (zh ? '暂无满足条件的上游数据列（请先上传数据或生成上游数据序列）' : 'No eligible upstream columns available')
               : (zh ? '请选择上游数据集与列…' : 'Select upstream dataset & column…')}
           </option>
           {currentKey && !hasCurrentInOptions ? (
@@ -566,7 +569,7 @@ export function DataGeneratorDialog({
       title={
         isEdit
           ? (zh ? `编辑数据生成器配方 · ${editingDataset?.name ?? ''}` : `Edit Data Generator Recipe · ${editingDataset?.name ?? ''}`)
-          : (zh ? '插入数据生成器' : 'Insert Data Generator')
+          : (zh ? '生成数据序列' : 'Generate data series')
       }
       size="lg"
       footer={
@@ -583,16 +586,22 @@ export function DataGeneratorDialog({
           >
             {isEdit
               ? (zh ? '保存配方' : 'Save recipe')
-              : (zh ? '保存生成器（不立即执行）' : 'Save generator (recipe only)')}
+              : autoRegenerate
+                ? (zh ? '生成数据序列' : 'Generate data series')
+                : (zh ? '保存生成数据序列（不立即执行）' : 'Save data series (recipe only)')}
           </Button>
         </>
       }
     >
       <div className="ies-stack">
         <Alert variant="info">
-          {zh
-            ? '保存配方仅登记数据生成器与上游依赖关系，不立即启动容器生成。完成配置后请点击顶部「重新生成全部」按依赖拓扑序统一生成不可变版本。'
-            : 'Saving registers the generator recipe and DAG dependencies without running containers immediately. Click "Regenerate All" to execute all generators in topological order.'}
+          {autoRegenerate
+            ? (zh
+                ? '保存生成数据序列配方后将自动触发生成，完成后新序列会直接出现在下拉选项中。'
+                : 'Saving this data series recipe automatically triggers generation; once complete, the new series appears in the dropdown.')
+            : (zh
+                ? '保存配方仅登记生成数据序列及其上游依赖关系，不立即启动容器生成。完成配置后请点击顶部「重新生成全部」按依赖拓扑序统一生成不可变版本。'
+                : 'Saving registers the data series recipe and DAG dependencies without running containers immediately. Click "Regenerate All" to execute all generators in topological order.')}
         </Alert>
 
         {plugins.length === 0 ? (

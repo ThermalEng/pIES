@@ -15,6 +15,15 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-25 — Rename to "Generate Data Series" and Add Quick `+` Series Entry in System Modeling
+
+- **When completed**: 2026-12-25, streamlining data preparation and System Modeling series binding.
+- **What changed**:
+  - **Unified wording**: Renamed **Insert Data Generator** / 「插入数据生成器」 across Data Management, dialogs, and bilingual user guides to **Generate data series** / 「生成数据序列」.
+  - **System Modeling `+` quick entry**: Extracted the shared `DatasetUploadDialog` component and added a `+` button next to predefined-interface and energy-tariff time-series dropdowns in the System Modeling device inspector. Clicking `+` opens a two-option modal (**Upload full-horizon data** / **Generate data series**), automatically triggering regeneration on generator save and refreshing dropdown options upon completion, with explicit error, retry, and Data Management navigation controls when loading or status polling fails.
+- **What problem it solved**: Removes page-switching friction when binding missing series during modeling and clarifies the data-generation action label.
+- **Release status**: Repository version is `2.0.0`; verified via Docker frontend build, logic tests, and isolated Chromium Playwright E2E regression.
+
 ### 2026-12-24 — Refactor Migrations to Public Release Segments Anchored at `v2.0.0`
 
 - **When completed**: 2026-12-24, establishing the post-`2.0.0` release-segment forward migration framework.
