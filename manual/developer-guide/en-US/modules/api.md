@@ -40,3 +40,9 @@ Used for pre-entry project checks and explicit plugin-instance upgrades (policy 
     - `upgraded[]`: `instance_key`, `scope`, `slot`, `dataset_id`, `dataset_name`, `kind`, `stable_id`, `is_official`, `from_version`, `to_version`, `upgrade_mode`;
     - `failed[]`: `instance_key`, `stable_id`, `from_version`, `to_version`, `reason_code`, `message`;
     - `calculation_config_revision`: newly created calculation config revision number (`null` if unchanged); `report` is the refreshed `plugin-compatibility` payload.
+
+## Dataset Endpoints
+
+- **`GET /api/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}/download`** (requires project `view` permission)
+  - Verifies project read access, dataset ownership within `project_id`, and version existence, then returns the raw CSV bytes of the version's `file_kind="data"` file (`Content-Type: text/csv; charset=utf-8`).
+  - Sets `Content-Disposition: attachment` with a safe ASCII `filename` fallback plus RFC 5987 UTF-8 `filename*` derived from the dataset name and `_v{version_no}.csv`; returns `404` when the dataset belongs to another project or the dataset/version/data file does not exist.

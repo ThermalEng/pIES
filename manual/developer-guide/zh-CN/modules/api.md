@@ -40,3 +40,9 @@ HTTP 响应（200 / 201 / 202 / 204 / 4xx / 500）
     - `upgraded[]`：`instance_key`、`scope`、`slot`、`dataset_id`、`dataset_name`、`kind`、`stable_id`、`is_official`、`from_version`、`to_version`、`upgrade_mode`；
     - `failed[]`：`instance_key`、`stable_id`、`from_version`、`to_version`、`reason_code`、`message`；
     - `calculation_config_revision`：生成的新计算配置修订号（未改动时为 `null`）；`report` 为升级后重新计算的 `plugin-compatibility` 报告。
+
+## 数据集接口
+
+- **`GET /api/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}/download`**（需项目 `view` 权限）
+  - 校验项目访问权限、数据集项目归属及指定版本号存在后，返回该版本 `file_kind="data"` 的原始 CSV 字节流（`Content-Type: text/csv; charset=utf-8`）。
+  - 响应头 `Content-Disposition` 按 `attachment` 格式提供安全 ASCII `filename` 回退与 RFC 5987 UTF-8 `filename*`（由数据集名称与 `_v{version_no}.csv` 派生）；跨项目访问或数据集/版本/数据文件不存在返回 `404`。

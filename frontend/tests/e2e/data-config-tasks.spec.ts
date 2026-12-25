@@ -69,7 +69,7 @@ test.describe('场景 4: 数据上传 / 质量报告 / 设备引用', () => {
 })
 
 test.describe('设备数据与价格序列一对多引用同步', () => {
-  test('多设备复用同一负荷与电价序列后，数据管理页与版本弹窗实时展示引用明细', async ({ browser }) => {
+  test('多设备复用同一负荷与电价序列后，数据管理页实时展示引用明细并支持下载 CSV', async ({ browser }) => {
     test.setTimeout(180_000)
     const username = uniqueName('es-usage-sync')
     const password = strongPassword('Init')
@@ -241,19 +241,16 @@ test.describe('设备数据与价格序列一对多引用同步', () => {
     await expect(row(priceSampleName)).toContainText('grid1.electricity_import')
     await expect(row(priceSampleName)).toContainText('grid2.electricity_import')
 
-    // 4. 版本弹窗与主表同源显示设备引用明细，无旧“绑定/解除绑定”操作
-    for (const [name, expectedTargets] of [
-      [loadSampleName, ['load1.electricity_demand', 'load2.electricity_demand']],
-      [priceSampleName, ['grid1.electricity_import', 'grid2.electricity_import']],
-    ] as const) {
-      await row(name).getByRole('button', { name: /版本|Versions/i }).click()
-      const dialog = page.getByRole('dialog')
-      await expect(dialog.getByText(inUseTwo)).toBeVisible()
-      for (const target of expectedTargets) {
-        await expect(dialog).toContainText(target)
-      }
-      await expect(dialog.getByRole('button', { name: /绑定到项目|解除绑定|Bind to project|Unbind/i })).toHaveCount(0)
-      await dialog.getByRole('button', { name: /^关闭$|^Close$/i }).last().click()
+    // 4. 主表无旧“绑定/解除绑定”操作，且可直接下载已发布版本的原始 CSV
+    await expect(page.getByRole('button', { name: /绑定到项目|解除绑定|Bind to project|Unbind/i })).toHaveCount(0)
+    for (const name of [loadSampleName, priceSampleName]) {
+      const dlBtn = row(name).getByRole('button', { name: /下载 CSV|Download CSV/i })
+      await expect(dlBtn).toBeEnabled()
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 60_000 }),
+        dlBtn.click(),
+      ])
+      expect(download.suggestedFilename()).toBe(`${name}_v1.csv`)
     }
 
     // 5. 整页刷新后引用明细仍完整保持

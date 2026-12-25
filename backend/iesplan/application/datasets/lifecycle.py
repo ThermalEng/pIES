@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 
 from sqlalchemy.orm import Session
 
@@ -673,6 +674,7 @@ __all__ = [
     "add_object_ref",
     "create_dataset",
     "create_dataset_case",
+    "download_dataset_version_csv_case",
     "get_dataset",
     "get_dataset_case",
     "get_dataset_version",
@@ -806,6 +808,16 @@ def upload_dataset_version_case(
     )
 
 
+_UNSAFE_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f;]+')
+
+
+def _safe_csv_filename(dataset_name: str, dataset_id: int, version_no: int) -> str:
+    """按数据集名称与版本号生成安全 CSV 文件名（保留可读 UTF-8，清理路径与控制字符）。"""
+    cleaned = _UNSAFE_FILENAME_RE.sub("_", dataset_name).strip(" ._")[:80].rstrip(" ._")
+    stem = cleaned or f"dataset_{dataset_id}"
+    return f"{stem}_v{version_no}.csv"
+
+
 def get_dataset_version_case(
     db: Session,
     user: UserRecord,
@@ -818,6 +830,43 @@ def get_dataset_version_case(
     ensure_access(db, user, project_id, "view")
     _require_project_dataset(db, project_id, dataset_id)
     return get_dataset_version(db, dataset_id, version_no)
+
+
+def download_dataset_version_csv_case(
+    db: Session,
+    user: UserRecord,
+    *,
+    project_id: int,
+    dataset_id: int,
+    version_no: int,
+) -> tuple[bytes, str]:
+    """数据集版本 CSV 下载完整用例: view 授权 → 归属 → 定位 data 文件 → 读取原始字节。"""
+    ensure_access(db, user, project_id, "view")
+    dataset = _require_project_dataset(db, project_id, dataset_id)
+    version = dataset_domain.get_version_by_no(db, dataset_id, version_no)
+    if version is None:
+        raise NotFoundError(
+            params={
+                "entity_type": "dataset_version",
+                "dataset_id": dataset_id,
+                "version_no": version_no,
+            }
+        )
+    data_file = next(
+        (f for f in dataset_domain.list_files(db, version.id) if f.file_kind == "data"),
+        None,
+    )
+    if data_file is None:
+        raise NotFoundError(
+            params={
+                "entity_type": "dataset_file",
+                "dataset_id": dataset_id,
+                "version_no": version_no,
+            }
+        )
+    csv_bytes = get_object(db, data_file.object_id)
+    filename = _safe_csv_filename(dataset.name, dataset.id, version.version_no)
+    return csv_bytes, filename
 
 
 def get_dataset_profile_case(

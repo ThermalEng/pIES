@@ -19,7 +19,14 @@
  *     node /tmp/dataset-version-mapping.mjs'
  */
 
-import { formatSeriesDuration, listDatasets, listVersions } from '../src/features/datasets/index.ts'
+import {
+  downloadDatasetVersionCsv,
+  formatSeriesDuration,
+  listDatasets,
+  listVersions,
+} from '../src/features/datasets/index.ts'
+import { messagesEn } from '../src/i18n/messages_en.ts'
+import { messagesZh } from '../src/i18n/messages_zh.ts'
 import { PAGE_MESSAGES_EN, PAGE_MESSAGES_ZH } from '../src/i18n/pageMessages.ts'
 
 let failures = 0
@@ -88,6 +95,15 @@ function datasetRow(id, latestVersion) {
 globalThis.fetch = async (url, init = {}) => {
   const text = String(url)
   const method = String(init.method ?? 'GET').toUpperCase()
+  if (method === 'GET' && text.endsWith('/projects/7/datasets/3/versions/2/download')) {
+    return new Response('step,e_load\n0,100\n', {
+      status: 200,
+      headers: { 'content-type': 'text/csv; charset=utf-8' },
+    })
+  }
+  if (method === 'GET' && text.endsWith('/projects/7/datasets/3/versions/99/download')) {
+    return new Response(JSON.stringify({ error: { code: 'RES-404-001' } }), { status: 404 })
+  }
   if (method === 'GET' && text.endsWith('/projects/7/datasets')) {
     return new Response(
       JSON.stringify({ datasets: [datasetRow(3, null), datasetRow(4, fullVersion())] }),
@@ -249,12 +265,13 @@ async function expectApiError(promise) {
   }
 }
 
-// 8. 新增数据时间长度 i18n 键中英文对称与占位符一致。
+// 8. 新增数据时间长度与 CSV 下载 i18n 键中英文对称，且已清理死键不残留。
 {
   const newKeys = [
     ['ies.data.duration', []],
     ['ies.data.steps_count', ['{count}']],
     ['ies.data.full_horizon_pending', ['{years}']],
+    ['ies.data.download_csv', []],
   ]
   for (const [key, placeholders] of newKeys) {
     const zhVal = PAGE_MESSAGES_ZH[key]
@@ -264,6 +281,27 @@ async function expectApiError(promise) {
       check(`i18n 占位符对称: ${key} ${ph}`, zhVal?.includes(ph) && enVal?.includes(ph))
     }
   }
+  for (const removedPageKey of ['ies.data.version_detail', 'ies.data.provenance_detail', 'ies.data.latest']) {
+    check(
+      `已删 pageMessages 键不残留: ${removedPageKey}`,
+      !(removedPageKey in PAGE_MESSAGES_ZH) && !(removedPageKey in PAGE_MESSAGES_EN),
+    )
+  }
+  for (const removedMsgKey of ['ies.data.versions', 'ies.data.fields', 'ies.data.field_unit']) {
+    check(
+      `已删 messages 键不残留: ${removedMsgKey}`,
+      !(removedMsgKey in messagesZh) && !(removedMsgKey in messagesEn),
+    )
+  }
+}
+
+// 9. downloadDatasetVersionCsv：成功返回原始 CSV Blob，失败显式抛 ApiError。
+{
+  const blob = await downloadDatasetVersionCsv(7, 3, 2)
+  check('CSV 下载返回 Blob', blob instanceof Blob)
+  check('CSV 下载正文一致', (await blob.text()) === 'step,e_load\n0,100\n')
+  const err = await expectApiError(downloadDatasetVersionCsv(7, 3, 99))
+  check('CSV 下载 404 抛错', err !== null && err.status === 404, `status=${err?.status}`)
 }
 
 if (failures > 0) {

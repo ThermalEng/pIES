@@ -38,6 +38,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.data.gen_status.stale': '待重新生成',
   'ies.data.gen_status.up_to_date': '已同步',
   'ies.data.template_downloaded': '模板已下载',
+  'ies.data.download_csv': '下载 CSV',
   'ies.data.file': '数据文件（CSV）',
   'ies.data.file_required': '请选择要上传的 CSV 文件',
   'ies.data.file_head_unreadable': '文件头读取失败，请重新选择文件后再上传',
@@ -45,10 +46,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.data.step_file_mode': '标准 step 数据文件（ies.device-data）',
   'ies.data.price_file_mode': '能源价格 CSV（ies.device-data）',
   'ies.data.step_file_note': '分辨率、单位与来源模式由文件声明（同时适用于设备运行数据与价格序列）。',
-  'ies.data.version_detail': '版本详情',
-  'ies.data.provenance_detail': '溯源详情',
   'ies.data.no_versions': '该数据集暂无版本',
-  'ies.data.latest': '最新',
   'ies.data.provenance_source': '来源',
 
   // -------------------------------------------------------------------------
@@ -433,6 +431,7 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.data.gen_status.stale': 'Stale',
   'ies.data.gen_status.up_to_date': 'Up to date',
   'ies.data.template_downloaded': 'Template downloaded',
+  'ies.data.download_csv': 'Download CSV',
   'ies.data.file': 'Data file (CSV)',
   'ies.data.file_required': 'Please choose a CSV file to upload',
   'ies.data.file_head_unreadable': 'Could not read the file head; please choose the file again before uploading',
@@ -441,10 +440,7 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.data.price_file_mode': 'Energy price CSV (ies.device-data)',
   'ies.data.step_file_note':
     'The file declares resolution, units and source mode (for both device series and energy price columns).',
-  'ies.data.version_detail': 'Version details',
-  'ies.data.provenance_detail': 'Provenance details',
   'ies.data.no_versions': 'No versions for this dataset',
-  'ies.data.latest': 'Latest',
   'ies.data.provenance_source': 'Source',
 
   // Calc config (CalculationConfig revision since 0.12-A1; legacy params keys removed)

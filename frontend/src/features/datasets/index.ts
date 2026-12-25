@@ -5,6 +5,7 @@
 export { DataGeneratorDialog } from './DataGeneratorDialog'
 export type { DataGeneratorDialogProps } from './DataGeneratorDialog'
 export {
+  downloadDatasetVersionCsv,
   downloadTemplate,
   listDatasets,
   listDatasetsWithMeta,
