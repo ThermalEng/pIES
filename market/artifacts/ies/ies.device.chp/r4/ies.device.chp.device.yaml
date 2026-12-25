@@ -20,7 +20,7 @@ properties:
     role: sizing
     valid_range:
       minimum: 0
-      maximum: 1000000
+      maximum: null
     engineering_semantics:
       label:
         zh-CN: 额定发电功率
