@@ -399,7 +399,6 @@ def _issued_artifact(doc: dict, finance, device_ids: tuple[str, ...]):
     result = validate_assembly_doc(
         inline_assembly_doc(doc, docs_subset),
         finance_snapshots={"obj-finance": finance},
-        device_documents=docs_subset,
         operation_years=2,
     )
     assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]

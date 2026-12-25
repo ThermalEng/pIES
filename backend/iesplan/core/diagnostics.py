@@ -31,15 +31,7 @@ SEVERITIES: tuple[str, ...] = (SEVERITY_BLOCKING, SEVERITY_ERROR, SEVERITY_WARNI
 # 诊断码目录(04 文档已登记码,按域-类别-编号排列)
 # ---------------------------------------------------------------------------
 
-# DATA 域:时序列/列/值
-DATA_TS_DUP = "DATA-TS-001"  # 时序列重复时间戳
-DATA_TS_GAP = "DATA-TS-002"  # 时序列缺口(已插值补齐)
-DATA_TS_LEAP = "DATA-TS-003"  # 含闰日(2 月 29 日),标准日历不接受 366 天
-DATA_COL_MISSING = "DATA-COL-001"  # 缺少必需列
-DATA_COL_UNIT_UNKNOWN = "DATA-COL-002"  # 无法识别列的单位
-
 # CONN 域:连接/拓扑
-CONN_TYPE_UNREGISTERED = "CONN-TYPE-002"  # 设备类型未注册
 CONN_NODE_ORPHAN = "CONN-NODE-001"  # 设备未连接到任何节点
 
 # PARAM 域:参数校验
@@ -53,32 +45,17 @@ TASK_QUEUED = "TASK-QUEUE-001"  # 已加入队列
 TASK_EXEC_UNAVAILABLE = "TASK-EXEC-001"  # 任务执行入口未实现/不可用(非求解失败)
 TASK_SOLVE_FAILED = "TASK-SOLVE-001"  # 求解失败
 TASK_RESOURCE_EXHAUSTED = "TASK-RESOURCE-001"  # 有直接证据的资源耗尽
-TASK_PROCESS_EXITED = "TASK-EXEC-002"  # 任务进程异常退出，具体原因未确认
-TASK_INFEASIBLE = "TASK-SOLVE-002"  # 无可行解
 TASK_TIMEOUT = "TASK-TIMEOUT-001"  # 超时
 TASK_DATA_SNAPSHOT_MISSING = "TASK-DATA-001"  # 计算快照缺失
 
 # RES 域:结果
-RES_MISSING = "RES-MISS-002"  # 结果缺失
 RES_NUM_INVALID = "RES-NUM-001"  # 非数值结果
-RES_RANGE_OUT = "RES-RANGE-001"  # 越出物理合理区间
-RES_PRECISION_MISMATCH = "RES-RANGE-004"  # 跨精度比较
-
-# SEC 域:安全/注册
-SEC_REG_SESSION = "SEC-REG-002"  # 扩展访问会话
-SEC_REG_DB = "SEC-REG-003"  # 扩展访问 DB
-SEC_REG_PATH = "SEC-REG-004"  # 扩展访问任意路径
-SEC_REG_SANDBOX = "SEC-REG-005"  # 扩展越界声明/任意代码执行
-SEC_REG_NETWORK = "SEC-REG-006"  # 扩展出网
-SEC_REG_REFLECTION = "SEC-REG-007"  # 反射/动态加载
 
 # EXPR 域:表达式引擎
 EXPR_SYNTAX = "EXPR-SYN-001"  # 语法错误
 EXPR_TYPE = "EXPR-TYP-001"  # 类型错误
 EXPR_DIM = "EXPR-DIM-001"  # 量纲不一致
-EXPR_RANGE = "EXPR-RNG-001"  # 范围检查失败
 EXPR_SECURITY = "EXPR-SEC-001"  # 含禁止函数/白名单外标识符
-EXPR_RUN = "EXPR-RUN-001"  # 运行期错误(超时/溢出/除零)
 EXPR_CODE = "EXPR-CODE-001"  # 变量未在 expr_context 中登记
 
 # PERM 域:权限
@@ -86,18 +63,12 @@ PERM_DENIED = "PERM-DENIED-001"  # 无权限执行操作
 
 # SYS 域:系统
 SYS_STORE_CORRUPT = "SYS-STORE-001"  # 项目文件损坏
-SYS_STORE_MIGRATION_FAILED = "SYS-STORE-002"  # 项目迁移失败
 SYS_CFG_INVALID = "SYS-CFG-001"  # 配置无效(新码,见 NEW_DIAG_CODES)
 
 # ---------------------------------------------------------------------------
 # 新码集中声明(04 文档未登记、本实现新引入的码)
-# 说明:02 §1.1 要求时间轴行数不符等场景给出诊断,04 未登记对应码,在此集中声明。
 # ---------------------------------------------------------------------------
 NEW_DIAG_CODES: dict[str, str] = {
-    "DATA-TS-004": "时间轴行数与期望值不匹配(期望 {expected} 行,实际 {actual} 行)",
-    "DATA-TS-005": "时序列时间戳乱序(未严格递增)",
-    "DATA-TS-006": "时序列时间戳超出标准非闰年日历范围",
-    "DATA-TS-007": "时序列时间戳与时间轴步长不对齐(存在非整倍于步长的偏差)",
     "RES-MISS-003": "请求的资源不存在",
     "SYS-STORE-004": "保存冲突:项目已在其他会话中修改(04 §9.2 表 E save_conflict 无码,在此登记)",
     # 项目计算基线(0.6.5 前置阶段事项 1): 创建时一次性固定的不可变口径
@@ -115,17 +86,11 @@ NEW_DIAG_CODES: dict[str, str] = {
     "DATA-META-002": "必需的 ies.device-data 元数据缺失: {key}",
     "DATA-META-003": "ies.device-data schema 标识或版本无法识别: {schema} {schema_version}",
     "DATA-META-004": "元数据枚举值非法: {field}={value}(允许 {allowed})",
-    "DATA-META-005": "timestamp_mode=fixed_offset 必须提供固定 UTC 偏移且范围在 -840..840",
-    "DATA-META-006": "series_mode=periodic 必须提供 period(day|week|year)",
-    "DATA-META-007": "固定 UTC 偏移越界(-840..840): {value}",
-    "DATA-META-008": "device_model/device_id 与被校验的设备描述符不匹配: 声明 {declared}, 期望 {expected}",
-    "DATA-META-009": "文件声明的 device_model 未注册: {device_model}",
     "DATA-META-011": (
         "ies.device-data 2.1.0 文件 source_mode 与设备接口声明的预定义来源模式"
         "不匹配: {column} 声明 {mode}, 文件 {source_mode}"
     ),
     "DATA-DIAL-001": "CSV 方言不符合 ies.device-data 契约: {detail}",
-    "DATA-COL-003": "CSV 列未在设备模型 predefined interfaces 中声明: {column}",
     "DATA-COL-004": "CSV 列重复: {column}",
     "DATA-COL-005": "CSV 缺少设备模型必需的 predefined interface 列: {column}",
     "DATA-COL-006": "列单位与设备模型声明不一致: {column} {actual} != {expected}",
@@ -143,27 +108,8 @@ NEW_DIAG_CODES: dict[str, str] = {
         "装配前原始输入 step 必须从 0 开始连续递增到 N-1, 不允许稀疏/缺口: "
         "实际起始 {actual_start}, 实际截止 {actual_end}"
     ),
-    "DATA-TIME-001": "timeline 时间戳未严格递增或重复",
-    "DATA-TIME-002": "timeline 时间戳与声明分辨率不对齐",
-    "DATA-TIME-003": "同文件混用带 Z/带偏移/无偏移时间戳",
-    "DATA-TIME-004": "periodic 行数与周期/分辨率不匹配",
-    "DATA-TIME-005": "时间戳无法唯一换算到 UTC(非法格式或缺少偏移声明)",
-    "DATA-TIME-006": "时间戳形态与声明 timestamp_mode 不匹配: {value}"
-    "(期望模式 {timestamp_mode}, 实际形态 {form})",
-    "DATA-ARR-001": "数组长度与时间轴长度不一致",
     "DATA-DAG-001": "数据集生成器配方依赖图中存在自环或循环依赖: {cycle}",
     "DATA-DAG-002": "数据集被下游数据生成器配方引用，禁止删除: {dependents}",
-    # ies.price-series 1.0.0 价格文件契约: 头/元数据/列/step/数值诊断
-    "PRICE-CSV-001": "价格文件无法按 UTF-8 解码: {detail}",
-    "PRICE-CSV-002": "ies.price-series schema 标识或版本无法识别: {schema} {schema_version}",
-    "PRICE-CSV-003": "价格文件元数据非法: {detail}",
-    "PRICE-CSV-004": "价格文件分辨率非法: {value}(允许 {allowed})",
-    "PRICE-CSV-005": "价格文件单位缺失或无法解析: {value}",
-    "PRICE-CSV-006": "价格文件表头必须为 step,price: {actual}",
-    "PRICE-CSV-007": "价格文件 step 必须从 0 开始连续递增: {step}(期望 {expected})",
-    "PRICE-CSV-008": "价格文件价格必须为有限 Decimal: step {step} 值 {value}",
-    "PRICE-CSV-009": "价格文件无数据行: {detail}",
-    "PRICE-CSV-010": "价格文件数据区不允许注释/元数据行: {detail}",
     "CONFIG-VAL-001": "计算配置校验失败(阻断性诊断,HTTP 422;包络码,见 api/config.py)",
     "API-REQ-001": (
         "请求体校验失败(422;FastAPI/Pydantic RequestValidationError 包络,"
@@ -179,7 +125,6 @@ NEW_DIAG_CODES: dict[str, str] = {
     "ASM-SYN-005": "装配字段类型或枚举值非法",
     "ASM-SYN-006": "ies.assembly schema 标识无法识别",
     "ASM-SYN-007": "装配引用未固定精确版本",
-    "ASM-SYN-008": "装配包含禁止字段或执行信息",
     "ASM-SYN-009": "装配资源路径非法",
     "ASM-EDGE-001": "连接起点不是输出端口",
     "ASM-EDGE-002": "连接终点不是输入端口",
@@ -191,13 +136,8 @@ NEW_DIAG_CODES: dict[str, str] = {
     "ASM-EDGE-008": "双向端口连接缺少确定方向",
     "ASM-REF-002": "设备模型未注册",
     "ASM-REF-003": "端口引用不存在",
-    "ASM-INPUT-001": "设备输入端口没有输入连接",
     "ASM-INPUT-003": "设备参数值越界或不符合枚举",
     "ASM-INPUT-006": "参数未在设备模型中声明",
-    "ASM-SOLV-001": "系统母线缺少能源来源",
-    "ASM-SOLV-002": "系统母线缺少能源去向",
-    "ASM-SOLV-003": "固定供需导致系统必然不可行",
-    "ASM-SOLV-004": "系统存在互斥或过度约束",
     "ASM-SOLV-006": "装配包含孤立设备或母线",
     "ASM-SOLV-007": "系统自由度提示",
     "ASM-PLAN-001": "规划表达式语法错误",
@@ -207,12 +147,10 @@ NEW_DIAG_CODES: dict[str, str] = {
     "ASM-TAR-001": "能源计费绑定非法",
     "ASM-OUT-001": "输出引用未定义设备或端口",
     "ASM-CONV-001": "旧项目形态无法映射到 ies.assembly 2.0.0",
-    # 装配 2.0.0 接口网络纯协议校验(0.8.0 切片): 值域冲突/预定义绑定/内容锁
-    "ASM-EDGE-010": "连接两端有效区间无交集(值域冲突)",
+    # 装配 2.0.0 接口网络纯协议校验(0.8.0 切片): 预定义绑定/财务/属性单位/不可连接端点
     "ASM-BIND-001": "预定义接口绑定非法(来源模式/数据引用/接口类型不匹配)",
     "ASM-FIN-001": "finance 精确引用/有效快照非法(引用形状/快照身份/解析)",
     "ASM-BIND-002": "设备成本绑定非法(实例缺席/类别/driver/量纲)",
-    "ASM-LOCK-001": "设备实例 definition 与提供的 descriptor 内容锁不一致",
     "ASM-INPUT-007": "设备属性单位与模型量纲不可换算",
     "ASM-EDGE-011": "连接端点不可连接(predefined/blind 永不进入 connections)",
     # 技术方程建模 2.0.0 contract(0.8.0 切片): 公共 AST 与数学贡献诊断
@@ -224,30 +162,6 @@ NEW_DIAG_CODES: dict[str, str] = {
     "MOD-EQ-006": "状态变量缺少 initial 初值: {name}",
     "MOD-EQ-007": "非时变 property 被时间索引引用: {name}",
     "MOD-EQ-008": "方程引用了 blind 接口(不连接、不接收数据): {name}",
-    # PROJ 域: 项目模型候选门禁与保存(application/projects 用例, 切片 dm2-A)。
-    "PROJ-MDL-004": "最终设备 ID 无法通过身份校验: {final_id}(由基础 ID {base_device_id} 追加 _N 后缀后非法)",
-    "PROJ-MDL-005": "候选模型校验失败, 保存被拒绝(不写项目模型目录、不登记清单、不分配编号)",
-    "PROJ-MDL-006": "候选模型 YAML 解析失败: {detail}",
-    # 0.6.5 装配前口径: 项目绑定输入序列必须彼此同分辨率、同点数且 step 一一对应
-    "PROJ-MDL-007": (
-        "装配前跨序列一致性校验失败: 输入序列 {data_ref}({device_id}) 与项目既有"
-        "装配输入不同分辨率、不同点数或 step 不对应(装配输入必须同分辨率、同点数、"
-        "step 一一对应)"
-    ),
-    # 用户自定义模型模板域(application/model_templates 用例, 切片 dm2)。
-    # 草稿保存/发布共用同一校验门禁; 生命周期操作以标准错误信封返回。
-    "TPL-MDL-001": "模板 YAML 解析失败: {detail}",
-    "TPL-MDL-002": "模板校验失败, 保存/发布被拒绝(不落盘、不产生 revision)",
-    "TPL-MDL-004": "模板或模板 revision 不存在",
-    "TPL-MDL-005": "模板当前状态不允许该生命周期操作: {status}",
-    "TPL-MDL-006": "模板没有可发布的草稿内容(需先保存草稿)",
-    "TPL-MDL-007": "已发布模板禁止删除(发布 revision 与内容证据必须保留)",
-    # 公开命名空间与稳定 ID（任务书 §一～§二）
-    "API-VAL-002": "slug 格式非法: {slug}(期望 {expected})",
-    "API-VAL-003": "device.id 与后端计算结果不一致: 期望 {expected}, 实际 {actual}",
-    "API-REQ-002": "public_namespace 非法或缺失(客户端不得提交或覆盖命名空间)",
-    "API-VAL-004": "模板稳定 ID 格式非法: {template_id}",
-    "API-CONFLICT-001": "模板 slug 已存在(同一用户 slug 唯一)",
 }
 
 # ---------------------------------------------------------------------------
@@ -255,12 +169,6 @@ NEW_DIAG_CODES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 DIAG_MESSAGE_KEYS: dict[str, str] = {
     "API-REQ-003": "ies.error.http_exception",
-    DATA_TS_DUP: "ies.diag.data.ts_dup",
-    DATA_TS_GAP: "ies.diag.data.ts_gap",
-    DATA_TS_LEAP: "ies.diag.data.ts_leap",
-    DATA_COL_MISSING: "ies.diag.data.col_missing",
-    DATA_COL_UNIT_UNKNOWN: "ies.diag.data.col_unit_unknown",
-    CONN_TYPE_UNREGISTERED: "ies.diag.conn.type_unregistered",
     CONN_NODE_ORPHAN: "ies.diag.conn.node_orphan",
     PARAM_RNG_OUT: "ies.diag.param.rng_out",
     PARAM_UNIT_MISMATCH: "ies.diag.param.unit_mismatch",
@@ -270,35 +178,17 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
     TASK_EXEC_UNAVAILABLE: "ies.diag.task.exec_unavailable",
     TASK_SOLVE_FAILED: "ies.diag.task.solve_failed",
     TASK_RESOURCE_EXHAUSTED: "ies.diag.task.resource_exhausted",
-    TASK_PROCESS_EXITED: "ies.diag.task.process_exited",
-    TASK_INFEASIBLE: "ies.diag.task.infeasible",
     TASK_TIMEOUT: "ies.diag.task.timeout",
     TASK_DATA_SNAPSHOT_MISSING: "ies.diag.task.snapshot_missing",
-    RES_MISSING: "ies.diag.res.metric_missing",
     RES_NUM_INVALID: "ies.diag.res.invalid_nan",
-    RES_RANGE_OUT: "ies.diag.res.out_of_range",
-    RES_PRECISION_MISMATCH: "ies.diag.res.precision_mismatch",
-    SEC_REG_SANDBOX: "ies.diag.sec.sandbox_violation",
     EXPR_SYNTAX: "ies.expr.syntax_error",
     EXPR_TYPE: "ies.expr.type_error",
     EXPR_DIM: "ies.expr.dim_mismatch",
-    EXPR_RANGE: "ies.expr.range_error",
     EXPR_SECURITY: "ies.expr.forbidden_fn",
-    EXPR_RUN: "ies.expr.run_error",
     EXPR_CODE: "ies.expr.code_error",
     PERM_DENIED: "ies.diag.perm.denied",
     SYS_STORE_CORRUPT: "ies.diag.store.corrupt",
-    SYS_STORE_MIGRATION_FAILED: "ies.diag.store.migration_failed",
     SYS_CFG_INVALID: "ies.diag.store.config_invalid",
-    **{
-        code: "ies.diag.data.ts_" + suffix
-        for code, suffix in {
-            "DATA-TS-004": "row_count",
-            "DATA-TS-005": "out_of_order",
-            "DATA-TS-006": "out_of_calendar",
-            "DATA-TS-007": "step_misaligned",
-        }.items()
-    },
     "RES-MISS-003": "ies.diag.res.not_found",
     "SYS-STORE-004": "ies.diag.store.save_conflict",
     **{
@@ -308,14 +198,8 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
             "DATA-META-002": "meta_missing_required",
             "DATA-META-003": "meta_schema_unknown",
             "DATA-META-004": "meta_enum_invalid",
-            "DATA-META-005": "meta_offset_required",
-            "DATA-META-006": "meta_period_required",
-            "DATA-META-007": "meta_offset_out_of_range",
-            "DATA-META-008": "meta_model_mismatch",
-            "DATA-META-009": "meta_model_unregistered",
             "DATA-META-011": "meta_source_mode_mismatch",
             "DATA-DIAL-001": "dialect_invalid",
-            "DATA-COL-003": "col_undeclared",
             "DATA-COL-004": "col_duplicate",
             "DATA-COL-005": "col_required_missing",
             "DATA-COL-006": "col_unit_mismatch",
@@ -327,62 +211,14 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
             "DATA-STEP-003": "step_not_contiguous",
             "DATA-STEP-004": "step_count_mismatch",
             "DATA-STEP-005": "step_not_contiguous_raw",
-            "DATA-TIME-001": "time_not_monotonic",
-            "DATA-TIME-002": "time_not_aligned",
-            "DATA-TIME-003": "time_mixed_zone",
-            "DATA-TIME-004": "time_period_row_count",
-            "DATA-TIME-005": "time_convert_failed",
-            "DATA-TIME-006": "time_form_mode_mismatch",
-            "DATA-ARR-001": "array_length_mismatch",
             "DATA-DAG-001": "dag_cycle_detected",
             "DATA-DAG-002": "dag_delete_blocked",
-            "PRICE-CSV-001": "price_csv_undecodable",
-            "PRICE-CSV-002": "price_csv_schema_unknown",
-            "PRICE-CSV-003": "price_csv_meta_invalid",
-            "PRICE-CSV-004": "price_csv_resolution_invalid",
-            "PRICE-CSV-005": "price_csv_unit_invalid",
-            "PRICE-CSV-006": "price_csv_header_invalid",
-            "PRICE-CSV-007": "price_csv_step_invalid",
-            "PRICE-CSV-008": "price_csv_value_invalid",
-            "PRICE-CSV-009": "price_csv_empty",
-            "PRICE-CSV-010": "price_csv_data_comment",
-        }.items()
-    },
-    **{
-        code: "ies.diag.proj." + suffix
-        for code, suffix in {
-            "PROJ-MDL-004": "model_identity_failed",
-            "PROJ-MDL-005": "model_validation_failed",
-            "PROJ-MDL-006": "model_yaml_parse",
-            "PROJ-MDL-007": "input_alignment_failed",
-        }.items()
-    },
-    **{
-        code: "ies.diag.tpl." + suffix
-        for code, suffix in {
-            "TPL-MDL-001": "template_yaml_parse",
-            "TPL-MDL-002": "template_validation_failed",
-            "TPL-MDL-004": "template_not_found",
-            "TPL-MDL-005": "template_status_invalid",
-            "TPL-MDL-006": "template_revision_required",
-            "TPL-MDL-007": "template_already_published",
-            "API-VAL-002": "api.slug_invalid",
-            "API-VAL-003": "api.device_id_mismatch",
-            "API-REQ-002": "api.namespace_forbidden",
-            "API-VAL-004": "api.stable_id_invalid",
-            "API-CONFLICT-001": "api.slug_conflict",
         }.items()
     },
 }
 
 # 每个码对应的修复建议键(独立于消息键维护)
 DIAG_FIX_HINT_KEYS: dict[str, str] = {
-    DATA_TS_DUP: "ies.fix.data.ts_dup",
-    DATA_TS_GAP: "ies.fix.data.ts_gap",
-    DATA_TS_LEAP: "ies.fix.data.ts_leap",
-    DATA_COL_MISSING: "ies.fix.data.col_missing",
-    DATA_COL_UNIT_UNKNOWN: "ies.fix.data.col_unit_unknown",
-    CONN_TYPE_UNREGISTERED: "ies.fix.conn.type_unregistered",
     CONN_NODE_ORPHAN: "ies.fix.conn.node_orphan",
     PARAM_RNG_OUT: "ies.fix.param.rng_out",
     PARAM_UNIT_MISMATCH: "ies.fix.param.unit_mismatch",
@@ -391,30 +227,17 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
     TASK_EXEC_UNAVAILABLE: "ies.fix.task.exec_unavailable",
     TASK_SOLVE_FAILED: "ies.fix.task.solve_failed",
     TASK_RESOURCE_EXHAUSTED: "ies.fix.task.resource_exhausted",
-    TASK_PROCESS_EXITED: "ies.fix.task.process_exited",
-    TASK_INFEASIBLE: "ies.fix.task.infeasible",
     TASK_TIMEOUT: "ies.fix.task.timeout",
     TASK_DATA_SNAPSHOT_MISSING: "ies.fix.task.snapshot_missing",
-    RES_MISSING: "ies.fix.res.metric_missing",
     RES_NUM_INVALID: "ies.fix.res.invalid_nan",
-    RES_RANGE_OUT: "ies.fix.res.out_of_range",
-    RES_PRECISION_MISMATCH: "ies.fix.res.precision_mismatch",
-    SEC_REG_SANDBOX: "ies.fix.sec.sandbox_violation",
     EXPR_SYNTAX: "ies.fix.expr.syntax_error",
     EXPR_TYPE: "ies.fix.expr.type_error",
     EXPR_DIM: "ies.fix.expr.dim_mismatch",
-    EXPR_RANGE: "ies.fix.expr.range_error",
     EXPR_SECURITY: "ies.fix.expr.forbidden_fn",
-    EXPR_RUN: "ies.fix.expr.run_error",
     EXPR_CODE: "ies.fix.expr.code_error",
     PERM_DENIED: "ies.fix.perm.denied",
     SYS_STORE_CORRUPT: "ies.fix.store.corrupt",
-    SYS_STORE_MIGRATION_FAILED: "ies.fix.store.migration_failed",
     SYS_CFG_INVALID: "ies.fix.store.config_invalid",
-    **{
-        code: "ies.fix.data.ts_row_count"
-        for code in ("DATA-TS-004", "DATA-TS-005", "DATA-TS-006", "DATA-TS-007")
-    },
     **{
         code: "ies.fix.data.device_data_contract"
         for code in (
@@ -422,14 +245,8 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
             "DATA-META-002",
             "DATA-META-003",
             "DATA-META-004",
-            "DATA-META-005",
-            "DATA-META-006",
-            "DATA-META-007",
-            "DATA-META-008",
-            "DATA-META-009",
             "DATA-META-011",
             "DATA-DIAL-001",
-            "DATA-COL-003",
             "DATA-COL-004",
             "DATA-COL-005",
             "DATA-COL-006",
@@ -441,34 +258,10 @@ DIAG_FIX_HINT_KEYS: dict[str, str] = {
             "DATA-STEP-003",
             "DATA-STEP-004",
             "DATA-STEP-005",
-            "DATA-TIME-001",
-            "DATA-TIME-002",
-            "DATA-TIME-003",
-            "DATA-TIME-004",
-            "DATA-TIME-005",
-            "DATA-TIME-006",
-            "DATA-ARR-001",
             "DATA-DAG-001",
             "DATA-DAG-002",
         )
     },
-    "PROJ-MDL-004": "ies.fix.proj.model_identity",
-    "PROJ-MDL-005": "ies.fix.proj.model_validation",
-    "PROJ-MDL-006": "ies.fix.proj.model_yaml",
-    "PROJ-MDL-007": "ies.fix.proj.input_alignment",
-    **{
-        code: "ies.fix.tpl.template"
-        for code in ("TPL-MDL-001", "TPL-MDL-002")
-    },
-    "TPL-MDL-004": "ies.fix.tpl.not_found",
-    "TPL-MDL-005": "ies.fix.tpl.status_invalid",
-    "TPL-MDL-006": "ies.fix.tpl.revision_required",
-    "TPL-MDL-007": "ies.fix.tpl.already_published",
-    **{code: "ies.fix.api.slug_invalid" for code in ("API-VAL-002",)},
-    "API-VAL-003": "ies.fix.api.device_id_mismatch",
-    "API-REQ-002": "ies.fix.api.namespace_forbidden",
-    "API-VAL-004": "ies.fix.api.stable_id_invalid",
-    "API-CONFLICT-001": "ies.fix.api.slug_conflict",
 }
 
 

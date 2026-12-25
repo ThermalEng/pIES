@@ -19,11 +19,10 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from iesplan.core import units as base_units
-from iesplan.core.unitparse import parse_number, parse_quantity, parse_unit_string
+from iesplan.core.unitparse import parse_number, parse_unit_string
 from iesplan.core.units import (
     AFFINE_UNITS,
     ALIAS_MAP,
-    DATA_FIELD_UNITS,
     MULTIPLIERS,
     UNITS,
     Quantity,
@@ -45,137 +44,22 @@ approx = pytest.approx
 
 
 # ---------------------------------------------------------------------------
-# §3.3 解析示例表(parse_quantity 全量)
-# ---------------------------------------------------------------------------
-class TestParseQuantityExamples:
-    """方案 01 §3.3 示例表逐行验证(字段:输入/context/期望 Quantity)。"""
-
-    @pytest.mark.parametrize(
-        ("text", "context", "value", "unit", "si_value", "si_unit"),
-        [
-            ("1000 kW", None, 1000, "kW", 1e6, "W"),
-            ("1000kW", None, 1000, "kW", 1e6, "W"),
-            ("1.5MWh", None, 1.5, "MWh", 5.4e9, "J"),
-            ("3 元/kWh", None, 3, "CNY/kWh", 3 / 3.6e6, "CNY/J"),
-            ("40 元/kW·月", None, 40, "CNY/kW·月", 40 / (1e3 * 2.592e6), "CNY/(W·s)"),
-            ("2 tCO2/万m³", None, 2, "tCO2/万m³", 0.2, "kg/m³"),
-            ("0.581 tCO2/MWh", None, 0.581, "tCO2/MWh", 0.581 * 1e3 / 3.6e9, "kg/J"),
-            ("25℃", None, 25, "C", 298.15, "K"),
-            ("25 °C", None, 25, "C", 298.15, "K"),
-            ("10%", None, 10, "%", 0.1, "1"),
-            ("1.5万", "kW", 15000, "kW", 1.5e7, "W"),
-            ("1000", "kW", 1000, "kW", 1e6, "W"),
-            ("0.35 元/kWh", None, 0.35, "CNY/kWh", 0.35 / 3.6e6, "CNY/J"),
-            ("500 kWp", None, 500, "kW", 5e5, "W"),
-            ("30 C", None, 30, "C", 303.15, "K"),  # 宽松化:独立 C 允许(见模块 docstring)
-            ("30", "C", 30, "C", 303.15, "K"),
-            ("3", "CNY/kWh", 3, "CNY/kWh", 3 / 3.6e6, "CNY/J"),
-        ],
-    )
-    def test_example_table(self, text, context, value, unit, si_value, si_unit):
-        q = parse_quantity(text, context=context)
-        assert q.value == approx(value)
-        assert q.unit == unit
-        assert q.si_value == approx(si_value)
-        assert q.si_unit == si_unit
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "abc kW",  # 数字缺失
-            "3 元/(kWh·h)",  # 括号拒绝
-            "30 C/kW",  # 仿射单位进入分母拒绝
-            "kW·C",  # 仿射单位进入复合拒绝
-            "30 C/kW",  # 同上(分母)
-            "0.5 万",  # 纯乘数无符号且无 context
-            "",
-            "   ",
-            "kW",  # 无数字
-            "2//m³",  # 空分子
-        ],
-    )
-    def test_example_table_errors(self, text):
-        with pytest.raises(UnitParseError):
-            parse_quantity(text)
-
-    @pytest.mark.parametrize(
-        ("text", "canonical"),
-        [
-            # 连续除法按 A/(B·C) 语义归一(括号仍拒绝;见 parse_unit_string 合法清单)
-            ("3 元/kWh/h", "CNY/kWh·h"),
-            ("100 CNY/kW/a", "CNY/kW·a"),  # finance-yaml 权威拼写(CNY/kW/a)
-        ],
-    )
-    def test_consecutive_division_quantity_ok(self, text, canonical):
-        q = parse_quantity(text)
-        assert q.unit == canonical
-
-    def test_missing_unit_without_context_raises(self):
-        with pytest.raises(UnitParseError) as ei:
-            parse_quantity("1.5万")
-        err = ei.value
-        assert err.code == "PARAM-UNIT-001"
-        assert err.message_key == "ies.diag.param.unit_parse"
-        assert err.params["text"] == "1.5万"
-        assert "position" in err.params
-        assert "expected" in err.params
-        assert "suggestions" in err.params
-
-    def test_context_ignored_when_unit_present(self):
-        assert parse_quantity("1000 kW", context="MW").si_value == approx(1e6)
-
-    def test_error_position_absolute(self):
-        with pytest.raises(UnitParseError) as ei:
-            parse_quantity("1000 bogus")
-        assert ei.value.params["position"] == 4
-
-
-# ---------------------------------------------------------------------------
 # 数值词法边界(千分位/科学计数/中文乘数/符号)
 # ---------------------------------------------------------------------------
 class TestNumberLexing:
-    def test_thousands_separator(self):
-        assert parse_quantity("1,000 kW").value == 1000
-        assert parse_quantity("1,000,000 kWh").value == 1_000_000
-
-    def test_decimal_with_separator(self):
-        assert parse_quantity("1,000.5 kWh").value == approx(1000.5)
-
-    def test_scientific(self):
-        assert parse_quantity("2e3 kWh").value == 2000
-        assert parse_quantity("1.5E-2 kW").si_value == approx(15.0)
-
-    def test_sign(self):
-        assert parse_quantity("-5 kW").si_value == approx(-5e3)
-        assert parse_quantity("+5 kW").value == 5
-
-    def test_chinese_multiplier_suffix_with_symbol(self):
-        # "2万m³" 贪婪:数值 "2万"=20000 + 单位 m³
-        q = parse_quantity("2万m³")
-        assert q.value == 20000
-        assert q.unit == "m³"
-        assert q.si_value == approx(20000)
-
-    def test_chinese_multiplier_as_token(self):
-        q = parse_quantity("3 万元")
-        assert q.value == 3
-        assert q.unit == "万CNY"
-        assert q.si_value == approx(30000)
-
-    def test_10k_in_context(self):
-        assert parse_quantity("0.5 万", context="kW").value == 5000
-
-    def test_number_only_without_mult(self):
-        assert parse_quantity("1000", context="kWh").si_value == approx(3.6e9)
-
     def test_multipliers_table(self):
         assert MULTIPLIERS == {"百": 1e2, "千": 1e3, "万": 1e4, "亿": 1e8}
 
     def test_parse_number(self):
         assert parse_number("1,000") == 1000
+        assert parse_number("1,000,000") == 1_000_000
+        assert parse_number("1,000.5") == approx(1000.5)
         assert parse_number("1.5万") == 15000
+        assert parse_number("2万") == 20000
         assert parse_number("2e3") == 2000
+        assert parse_number("1.5E-2") == approx(0.015)
         assert parse_number("-0.5") == -0.5
+        assert parse_number("+5") == 5
 
 
 # ---------------------------------------------------------------------------
@@ -500,29 +384,29 @@ class TestConvert:
 # ---------------------------------------------------------------------------
 class TestQuantity:
     def test_fields(self):
-        q = parse_quantity("1000 kW")
+        q = Quantity(value=1000, unit="kW", si_value=to_si(1000, "kW"), si_unit=si_unit_of("kW"))
         assert q == Quantity(value=1000, unit="kW", si_value=1e6, si_unit="W")
 
     def test_float_returns_si(self):
-        assert float(parse_quantity("1000 kW")) == approx(1e6)
-        assert float(parse_quantity("25℃")) == approx(298.15)
+        assert float(Quantity(1000, "kW", to_si(1000, "kW"), "W")) == approx(1e6)
+        assert float(Quantity(25, "C", to_si(25, "C"), "K")) == approx(298.15)
 
     def test_to(self):
-        q = parse_quantity("1000 kW")
+        q = Quantity(1000, "kW", to_si(1000, "kW"), "W")
         assert q.to("MW") == approx(1.0)
         assert q.to("kW") == approx(1000.0)
-        assert parse_quantity("25℃").to("K") == approx(298.15)
-        assert parse_quantity("3 元/kWh").to("CNY/MWh") == approx(3000.0)
+        assert Quantity(25, "C", to_si(25, "C"), "K").to("K") == approx(298.15)
+        assert Quantity(3, "CNY/kWh", to_si(3, "CNY/kWh"), "CNY/J").to("CNY/MWh") == approx(3000.0)
 
     def test_to_cross_dims_rejected(self):
-        q = parse_quantity("1000 kW")
+        q = Quantity(1000, "kW", to_si(1000, "kW"), "W")
         with pytest.raises(UnitError):
             q.to("kWh")
         with pytest.raises(UnitError):
             q.to("J")
 
     def test_frozen(self):
-        q = parse_quantity("1000 kW")
+        q = Quantity(1000, "kW", 1e6, "W")
         with pytest.raises(FrozenInstanceError):
             q.value = 1  # frozen dataclass 拒绝赋值
 
@@ -607,22 +491,3 @@ class TestRegistryCompat:
     def test_convert_via_base_alias(self):
         # 既有别名(度)在本扩展 convert 中同样生效
         assert convert(1, "度", "kWh") == approx(1.0)
-
-
-# ---------------------------------------------------------------------------
-# 数据字段单位契约(fields.py,裁决 7.5 归 0 层)
-# ---------------------------------------------------------------------------
-class TestFieldContract:
-    def test_data_field_units(self):
-        assert DATA_FIELD_UNITS["e_load"] == "kWh"
-        assert DATA_FIELD_UNITS["h_load"] == "kWh"
-        assert DATA_FIELD_UNITS["c_load"] == "kWh"
-        assert DATA_FIELD_UNITS["t_ambient"] == "C"
-        assert DATA_FIELD_UNITS["ghi"] == "W/m²"
-        assert DATA_FIELD_UNITS["electricity_price"] == "CNY/kWh"
-        assert DATA_FIELD_UNITS["grid_emission_factor"] == "kg/kWh"
-        assert DATA_FIELD_UNITS["gas_price"] == "CNY/m³"
-
-    def test_all_declared_units_are_normalizable(self):
-        for field, unit in DATA_FIELD_UNITS.items():
-            assert normalize_unit(unit) == unit, f"{field}: {unit}"

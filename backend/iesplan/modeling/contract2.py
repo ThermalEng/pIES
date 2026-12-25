@@ -25,12 +25,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from iesplan.core.contracts.baseline import TIMELINE_STEP_DURATION_VAR
 from iesplan.core.diagnostics import (
     SEVERITY_ERROR,
     Diagnostic,
     make_diag,
 )
-from iesplan.core.contracts.baseline import TIMELINE_STEP_DURATION_VAR
 from iesplan.core.equation_grammar import (
     EquationSyntaxError,
     check_cycles,
@@ -503,10 +503,26 @@ def contribution_to_dict(contribution: DeviceMathContribution) -> dict[str, Any]
                 ),
                 **({"value": v.value} if v.kind == "property" and v.value is not None else {}),
                 "is_state": v.is_state,
-                **({"initial_property_ref": v.initial_property_ref} if v.is_state and v.initial_property_ref is not None else {}),
-                **({"initial_ast": ast_to_dict(v.initial_ast)} if v.is_state and v.initial_ast is not None else {}),
-                **({"minimum_property_ref": v.minimum_property_ref} if v.minimum_property_ref is not None else {}),
-                **({"maximum_property_ref": v.maximum_property_ref} if v.maximum_property_ref is not None else {}),
+                **(
+                    {"initial_property_ref": v.initial_property_ref}
+                    if v.is_state and v.initial_property_ref is not None
+                    else {}
+                ),
+                **(
+                    {"initial_ast": ast_to_dict(v.initial_ast)}
+                    if v.is_state and v.initial_ast is not None
+                    else {}
+                ),
+                **(
+                    {"minimum_property_ref": v.minimum_property_ref}
+                    if v.minimum_property_ref is not None
+                    else {}
+                ),
+                **(
+                    {"maximum_property_ref": v.maximum_property_ref}
+                    if v.maximum_property_ref is not None
+                    else {}
+                ),
             }
             for name, v in sorted(contribution.variables.items())
         },
@@ -516,8 +532,16 @@ def contribution_to_dict(contribution: DeviceMathContribution) -> dict[str, Any]
                 "carrier": flow.carrier,
                 "unit": flow.unit,
                 "valid_range": {"minimum": flow.valid_range[0], "maximum": flow.valid_range[1]},
-                **({"minimum_property_ref": flow.minimum_property_ref} if flow.minimum_property_ref is not None else {}),
-                **({"maximum_property_ref": flow.maximum_property_ref} if flow.maximum_property_ref is not None else {}),
+                **(
+                    {"minimum_property_ref": flow.minimum_property_ref}
+                    if flow.minimum_property_ref is not None
+                    else {}
+                ),
+                **(
+                    {"maximum_property_ref": flow.maximum_property_ref}
+                    if flow.maximum_property_ref is not None
+                    else {}
+                ),
             }
             for iid, flow in sorted(contribution.interfaces.items())
         },
@@ -682,35 +706,21 @@ def contribution_from_dict(data: Mapping[str, Any]) -> DeviceMathContribution:
 
 
 
-def _initial_dimensions(node: object, properties: Mapping[str, Any]):
-    """首步表达式的物理量纲；只用公开属性，无求解器依赖。"""
-    from collections import Counter
-
+def _check_initial_refs(node: object, properties: Mapping[str, Any]) -> None:
+    """校验首步初始表达式仅引用未索引的已声明 property。"""
     if isinstance(node, NumberNode):
-        return Counter()
+        return
     if isinstance(node, RefNode):
         if node.offset != 0 or node.name not in properties:
             raise ValueError(f"初始表达式只能引用未索引的 property: {node.name!r}")
-        return Counter(dims_of(properties[node.name].unit))
+        return
     if isinstance(node, UnaryNode):
-        return _initial_dimensions(node.operand, properties)
+        _check_initial_refs(node.operand, properties)
+        return
     if isinstance(node, BinaryNode):
-        left = _initial_dimensions(node.left, properties)
-        right = _initial_dimensions(node.right, properties)
-        if node.op in ("+", "-"):
-            if left != right:
-                raise ValueError("初始表达式加减两侧量纲不一致")
-            return left
-        if node.op in ("*", "/"):
-            factor = 1 if node.op == "*" else -1
-            result = Counter(dict(left))  # preserve negative dimension powers
-            for key, power in right.items():
-                result[key] += factor * power
-                if result[key] == 0:
-                    del result[key]
-            return result
-        if node.op == "^" and isinstance(node.right, NumberNode):
-            return Counter({key: power * node.right.value for key, power in left.items()})
+        _check_initial_refs(node.left, properties)
+        _check_initial_refs(node.right, properties)
+        return
     raise ValueError("初始表达式含不支持的数学形式")
 
 def build_math_contribution(
@@ -911,10 +921,15 @@ def build_math_contribution(
                 except UnitError as exc:
                     diags.append(_diag(MOD_EQ_UNIT_CONFLICT, str(exc), name=vid))
         if initial_expr is not None:
+            from iesplan.modeling.dimensions import equation_dimensions, equation_unit_dimensions
+
             try:
                 parsed = _parse_side(_tokenize(initial_expr, f"{vid}.initial"), f"{vid}.initial")
                 initial_asts[vid] = parsed
-                if _initial_dimensions(parsed, properties) != dims_of(vspec.unit):
+                _check_initial_refs(parsed, properties)
+                prop_units = {pid: prop.unit for pid, prop in properties.items()}
+                init_dims = equation_dimensions(parsed, prop_units)
+                if (init_dims or {}) != equation_unit_dimensions(vspec.unit):
                     diags.append(_diag(
                         MOD_EQ_UNIT_CONFLICT,
                         f"状态 {vid!r} 初值表达式量纲与 {vspec.unit!r} 不兼容",
@@ -933,8 +948,14 @@ def build_math_contribution(
             name=pid, kind="property", unit=p.unit, valid_range=p.valid_range, value=p.value
         )
     for vid, v in sorted(eq_vars.items()):
-        is_state = v.initial_property_ref is not None or v.initial_expression is not None or state_refs.get(vid, False)
-        _check_bound_refs(vid, v.unit, v.minimum_property_ref, v.maximum_property_ref, properties, diags)
+        is_state = (
+            v.initial_property_ref is not None
+            or v.initial_expression is not None
+            or state_refs.get(vid, False)
+        )
+        _check_bound_refs(
+            vid, v.unit, v.minimum_property_ref, v.maximum_property_ref, properties, diags
+        )
         variables[vid] = MathVariable(
             name=vid,
             kind="variable",
@@ -948,7 +969,9 @@ def build_math_contribution(
         )
     interfaces_out: dict[str, InterfaceFlow] = {}
     for iid, iface in sorted(interfaces.items()):
-        _check_bound_refs(iid, iface.unit, iface.minimum_property_ref, iface.maximum_property_ref, properties, diags)
+        _check_bound_refs(
+            iid, iface.unit, iface.minimum_property_ref, iface.maximum_property_ref, properties, diags
+        )
         interfaces_out[iid] = InterfaceFlow(
             id=iid,
             type=iface.type,

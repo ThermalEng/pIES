@@ -353,7 +353,6 @@ def test_assembly_price_yuan_alias_and_raw_bytes_data_raw_rejection(tmp_path: Pa
         doc,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert res_ok.ok and res_ok.artifact is not None, res_ok.diagnostics
     canon = json.loads(res_ok.artifact.canonical_text)
@@ -377,7 +376,6 @@ def test_assembly_price_yuan_alias_and_raw_bytes_data_raw_rejection(tmp_path: Pa
             "datasets/v99.csv": {"object_id": "99", "media_type": "text/csv", "data": raw_mode_csv}
         },
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not res_raw_bytes.ok and res_raw_bytes.artifact is None
     assert any(
@@ -393,7 +391,6 @@ def test_assembly_price_yuan_alias_and_raw_bytes_data_raw_rejection(tmp_path: Pa
         doc_pkg_raw,
         package_dir=tmp_path,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not res_pkg_raw.ok and res_pkg_raw.artifact is None
     assert any(
@@ -420,7 +417,6 @@ def test_assembly_price_yuan_alias_and_raw_bytes_data_raw_rejection(tmp_path: Pa
             }
         },
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not res_meta_raw.ok and res_meta_raw.artifact is None
     assert any(
@@ -439,7 +435,6 @@ def test_assembly_price_yuan_alias_and_raw_bytes_data_raw_rejection(tmp_path: Pa
     res_legacy_ref = validate_assembly_doc(
         doc_legacy_ref,
         finance_snapshots={"fin-1": finance},
-        device_documents=descriptors,
     )
     assert not res_legacy_ref.ok and res_legacy_ref.artifact is None
     assert any(d.code == "ASM-SYN-004" for d in res_legacy_ref.diagnostics)
@@ -738,7 +733,6 @@ def test_load_compute_inputs_materialize_series_true_populates_prices(db, tmp_pa
             }
         },
         finance_snapshots={"fin-mat": eff},
-        device_documents=descriptors,
     )
     assert validated.ok and validated.artifact is not None, validated.diagnostics
 

@@ -6,7 +6,7 @@ from calendar import monthrange
 
 import numpy as np
 
-from iesplan.core.timeaxis import RESOLUTIONS
+from iesplan.core.contracts.baseline import RESOLUTIONS
 from iesplan.core.units import UnitError, dims_of, to_si
 
 

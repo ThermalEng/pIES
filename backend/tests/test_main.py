@@ -272,9 +272,9 @@ def test_app_error_to_dict_envelope_isomorphic() -> None:
     assert err["fix_hint_key"] == "ies.fix.data.ts_dup"
     assert err["ref_ids"] == ["r1"]
     # 与 Diagnostic.to_dict 字段同构(信封 8 字段 ⊆ 诊断 14 字段)
-    from iesplan.core.diagnostics import DATA_TS_DUP, make_diag
+    from iesplan.core.diagnostics import PARAM_RNG_OUT, make_diag
 
-    diag_fields = set(make_diag(DATA_TS_DUP).to_dict())
+    diag_fields = set(make_diag(PARAM_RNG_OUT).to_dict())
     assert set(err) <= diag_fields
     json.dumps(exc.to_dict(), ensure_ascii=False)
 

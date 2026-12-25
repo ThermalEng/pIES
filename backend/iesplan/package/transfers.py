@@ -31,6 +31,8 @@ import json
 import zipfile
 from typing import Any
 
+from contracts import public_format
+
 from iesplan.core.diagnostics import SEVERITY_ERROR
 from iesplan.core.errors import AppError
 
@@ -163,9 +165,10 @@ def parse_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
         for info in zf.infolist():
             if info.is_dir():
                 continue
-            name = info.filename
-            if name.startswith("/") or ".." in name.split("/"):
-                reasons.append(f"条目路径非法(路径穿越): {name}")
+            try:
+                name = public_format.check_archive_entry_name(info.filename)
+            except public_format.PublicFormatError:
+                reasons.append(f"条目路径非法(路径穿越): {info.filename}")
                 continue
             entries[name] = zf.read(info)
     if reasons:

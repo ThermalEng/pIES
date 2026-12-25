@@ -84,7 +84,7 @@ def _case(texts, connections, predefined=None):
     doc["extensions"] = {}
     finance = merge_effective(FinanceProfile.from_dict(_finance_payload()), None)
     validated = validate_assembly_doc(
-        doc, device_documents=documents, finance_snapshots={"obj-finance": finance},
+        doc, finance_snapshots={"obj-finance": finance},
     )
     assert validated.ok, [(d.code, dict(d.params)) for d in validated.diagnostics]
     materialized = materialize_non_predictive_series(validated.artifact, {}, operation_years=1)
@@ -218,8 +218,7 @@ def test_different_port_domains_balance_totals_not_pairwise_values(tmp_path):
     reversed_doc = deepcopy(doc)
     for key in ("devices", "connections"):
         reversed_doc[key] = dict(reversed(list(doc[key].items())))
-    checked = validate_assembly_doc(reversed_doc, device_documents=documents,
-                                    finance_snapshots={"obj-finance": inputs[3]})
+    checked = validate_assembly_doc(reversed_doc, finance_snapshots={"obj-finance": inputs[3]})
     assert checked.ok, checked.diagnostics
     again = HIGHS_MILP_PROVIDER.generate(checked.artifact, *inputs[1:])
     assert content_bytes(again.files) == content_bytes(bundle.files)

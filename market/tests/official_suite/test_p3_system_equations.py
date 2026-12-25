@@ -25,7 +25,7 @@ def _attach(inputs, doc, documents, block, outputs=None, **validation):
         else [{"block": "account", "variable": name} for name in block["variables"]]
     )
     checked = validate_assembly_doc(
-        doc, device_documents=documents, finance_snapshots={"obj-finance": inputs[3]}, **validation
+        doc, finance_snapshots={"obj-finance": inputs[3]}, **validation
     )
     return checked, (checked.artifact, *inputs[1:])
 
@@ -148,7 +148,7 @@ def test_system_state_uses_shared_initial_and_real_steps(tmp_path):
         reversed(list(block["references"].items()))
     )
     again = validate_assembly_doc(
-        reversed_doc, device_documents=documents, finance_snapshots={"obj-finance": inputs[3]}
+        reversed_doc, finance_snapshots={"obj-finance": inputs[3]}
     )
     assert again.ok
     assert (
@@ -250,7 +250,7 @@ def test_property_alias_bound_and_initial_share_planned_scale_and_blocks_are_ind
     doc["system_equations"] = {"account": block, "other": other}
     doc["outputs"]["system_series"] = [{"block": b, "variable": "memory"} for b in doc["system_equations"]]
     checked = validate_assembly_doc(
-        doc, device_documents=documents, finance_snapshots={"obj-finance": inputs[3]}
+        doc, finance_snapshots={"obj-finance": inputs[3]}
     )
     assert checked.ok, checked.diagnostics
     new_inputs = (checked.artifact, *inputs[1:])

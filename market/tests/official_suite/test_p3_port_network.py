@@ -125,7 +125,7 @@ def _inputs(demand: float = 4.0, parallel_demand: float | None = None):
     doc["extensions"] = {}
     finance = merge_effective(FinanceProfile.from_dict(_finance_payload()), None)
     result = validate_assembly_doc(
-        doc, device_documents=documents, finance_snapshots={"obj-finance": finance},
+        doc, finance_snapshots={"obj-finance": finance},
     )
     assert result.ok, [(d.code, dict(d.params)) for d in result.diagnostics]
     materialized = materialize_non_predictive_series(result.artifact, {}, operation_years=1)
