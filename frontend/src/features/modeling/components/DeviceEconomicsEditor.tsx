@@ -102,7 +102,6 @@ export interface DeviceEconomicsEditorProps {
   projectHorizonSteps?: number | null
   /** 只读「其他地区参考报价」（来源于本机仍安装的 source_prototype；缺失时静默不展示）。 */
   referenceQuotes?: RegionalReferenceQuote[]
-  embeddedInTab?: boolean
   onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
   onSave: (next: DeviceEconomics | null) => Promise<void> | void
@@ -594,7 +593,6 @@ export function DeviceEconomicsEditor({
   onRetryPriceSeries,
   projectHorizonSteps = null,
   referenceQuotes = [],
-  embeddedInTab = false,
   onDirtyChange,
   disabled = false,
   onSave,
@@ -988,11 +986,6 @@ export function DeviceEconomicsEditor({
     <div
       className="mp-economics"
       data-testid="mp-device-economics"
-      style={
-        embeddedInTab
-          ? undefined
-          : { marginTop: 'var(--ies-space-4)', borderTop: '1px solid var(--ies-border)', paddingTop: 'var(--ies-space-3)' }
-      }
     >
       {referenceQuotes.length > 0 ? (
         <details
@@ -1045,11 +1038,9 @@ export function DeviceEconomicsEditor({
       ) : null}
       <div className="mp-param__head" style={{ marginBottom: 'var(--ies-space-2)', alignItems: 'center' }}>
         <span className="mp-sidebar__section" style={{ margin: 0 }}>
-          {embeddedInTab
-            ? (deviceKind === 'existing'
-                ? (zh ? '端口能源计价' : 'Port energy tariffs')
-                : (zh ? '建设费与维护费' : 'Construction & maintenance'))
-            : (zh ? '经济参数 (1.8)' : 'Economics (1.8)')}
+          {deviceKind === 'existing'
+            ? (zh ? '端口能源计价' : 'Port energy tariffs')
+            : (zh ? '建设费与维护费' : 'Construction & maintenance')}
         </span>
         <div className="ies-flex" style={{ gap: '4px', marginLeft: 'auto' }}>
           <Button

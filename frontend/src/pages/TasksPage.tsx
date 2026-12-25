@@ -989,14 +989,6 @@ export default function TasksPage() {
                   ) : null}
                 </dl>
 
-                {detail.outcome_note ? (
-                  <div style={{ marginTop: 'var(--ies-space-3)' }}>
-                    <Alert variant="info" title={t('ies.task.outcome_note')}>
-                      {detail.outcome_note}
-                    </Alert>
-                  </div>
-                ) : null}
-
                 <div className="ies-subblock">
                   <h3>{t('ies.task.diagnostics')}</h3>
                   {detail.diagnostics.length > 0 ? (
