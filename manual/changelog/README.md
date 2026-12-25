@@ -15,6 +15,16 @@
 
 ## `2.0.0` — 公开契约冻结、正式兼容迁移政策、单机一致性运维与全仓版本对齐（`ADR-0023`）
 
+### 2026-12-25 — 修复纯中文项目名与连线名在装配导出时的 ID 冲突与名称覆盖
+
+- **什么时候完成**：2026-12-25，修复装配导出器对纯中文/非 ASCII 名称的处理缺陷（无需数据库迁移）。
+- **更新了什么**：
+  - **纯中文连线 ID 按唯一化端点派生**：[builder.py](../../backend/iesplan/assembly/builder.py) 保留连接名非空/非空白校验（仍报 `ASM-CONV-001: connection_id_missing`）；当连接名含非 ASCII 字符或 slug 为空时，改用已唯一化的端点（`{from_ref_base}_{from_port}_to_{to_ref_base}_{to_port}`）生成确定性合法 `edge_id`；纯 ASCII 连接名保持原行为；同端点重复连线仍报 `ASM-CONV-001: duplicate_connection`。
+  - **纯中文项目名回退与保留 `assembly.name`**：当项目名无法 slug 化时回退为 `assembly.id = "assembly"`，不再报 `assembly_id_empty` 阻断；同时修复设备遍历循环局部变量 `name` 覆盖外层项目名的缺陷（改名为 `dev_name`），确保导出的 `assembly.name` 完整保留原项目名。
+  - **同步双语使用者指南与回归测试**：更新 [system-modeling.md](../user-guide/zh-CN/system-modeling.md) 与英文版说明，并在 `test_assembly_artifact.py` 补齐纯中文项目名、同端口多条纯中文连线、重复纯中文连线与空白连线名回归用例。
+- **解决了什么问题**：避免多台纯中文命名设备连向相同端口（如 `燃气锅炉.heat_out->热负荷.heat_in` 与 `热泵.heat_out->热负荷.heat_in`）时因剥离中文字符冲突误报 `ASM-CONV-001: duplicate_connection`，以及纯中文项目名导出阻断或 `assembly.name` 被最后一个设备名覆盖的问题。
+- **版本进展到哪里**：仓库产品版本为 `2.0.0`，已完成 Docker 后端受影响测试（84 passed）与 Ruff 检查。
+
 ### 2026-12-25 — 新增预定义接口按月声明模式（`monthly`）与设备参数可选角色（`role`）
 
 - **什么时候完成**：2026-12-25，完成通用声明式建模与经济参数筛选增强（完全向前兼容，无需数据库迁移）。

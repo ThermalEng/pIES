@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-25 — Fix Chinese Project/Connection Name ID Collisions and `assembly.name` Shadowing
+
+- **When completed**: 2026-12-25, fixing assembly export handling of pure Chinese / non-ASCII names (no database migration required).
+- **What changed**:
+  - **Endpoint-based IDs for non-ASCII connections**: `backend/iesplan/assembly/builder.py` keeps non-empty/non-whitespace validation (`ASM-CONV-001: connection_id_missing`) and derives deterministic valid `edge_id`s from unique resolved endpoints (`{from_ref_base}_{from_port}_to_{to_ref_base}_{to_port}`) whenever a connection name contains non-ASCII characters or has an empty slug, keeping pure ASCII names unchanged and continuing to reject true duplicate edges (`ASM-CONV-001: duplicate_connection`).
+  - **Project ID fallback & `assembly.name` preservation**: Pure Chinese project names fall back deterministically to `assembly.id = "assembly"` instead of failing with `assembly_id_empty`, and the device-loop variable was renamed from `name` to `dev_name` so `assembly.name` preserves the project name instead of being overwritten by the last device name.
+  - **Bilingual user guide & regression tests**: Updated both `system-modeling.md` guides and added regression coverage in `test_assembly_artifact.py` for pure Chinese project names, multiple Chinese-named devices sharing the same ports, duplicate Chinese connections, and whitespace-only connection names.
+- **What problem it solved**: Prevents spurious `ASM-CONV-001: duplicate_connection` collisions when Chinese-named devices connect via identical port names (e.g., `燃气锅炉.heat_out->热负荷.heat_in` and `热泵.heat_out->热负荷.heat_in`), unblocks pure Chinese project exports, and prevents `assembly.name` corruption.
+- **Release status**: Repository version is `2.0.0`; verified via Docker backend pytest (84 passed) and Ruff.
+
 ### 2026-12-25 — Add Predefined Interface `monthly` Mode and Optional Property `role`
 
 - **When completed**: 2026-12-25, extending declarative device modeling and economics property filtering (fully backward-compatible; no database migration required).
