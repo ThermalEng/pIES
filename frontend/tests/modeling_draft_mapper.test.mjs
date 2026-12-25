@@ -92,5 +92,56 @@ check(
   ) === null,
 )
 
+// capacityPropertyKey prefers role === 'sizing' over heuristic prefix matching
+check(
+  'capacityPropertyKey: 优先首个 role=sizing 属性而非靠前的 rated_ 前缀技术参数',
+  cm.capacityPropertyKey({
+    rated_voltage: { value: 380, unit: 'V', role: 'technical' },
+    nominal_area: { value: 120, unit: 'm2', role: 'sizing' },
+    installed_kw: { value: 50, unit: 'kW', role: 'sizing' },
+  }) === 'nominal_area',
+)
+check(
+  'capacityPropertyKey: 无 role=sizing 时回退前缀启发式 (rated_ > installed_ > max_ > peak_ > capacity_)',
+  cm.capacityPropertyKey({
+    cop: { value: 3.5, unit: '1', role: 'technical' },
+    installed_kw: { value: 50, unit: 'kW' },
+    rated_heat_kw: { value: 100, unit: 'kW' },
+  }) === 'rated_heat_kw',
+)
+check(
+  'capacityPropertyKey: 全无匹配时回退首个属性',
+  cm.capacityPropertyKey({
+    alpha: { value: 1, unit: '1' },
+    beta: { value: 2, unit: '1' },
+  }) === 'alpha',
+)
+
+const monthlyDev = cm.deviceFromDraft(
+  {
+    name: 'hp_m',
+    asset_origin: 'new',
+    properties: {
+      rated_heat_kw: { value: 200, unit: 'kW', role: 'sizing' },
+      cop: { value: 3.5, unit: '1', role: 'technical' },
+    },
+    interfaces: {
+      t_amb: { type: 'predefined', carrier: 'heat', unit: '°C' },
+    },
+    equations: { variables: {}, relations: [] },
+    predefined_interfaces: {
+      t_amb: { mode: 'monthly', values: [-5, -2, 4, 12, 18, 24, 28, 27, 21, 14, 6, -1] },
+    },
+  },
+  { x: 0, y: 0 },
+)
+check(
+  'deviceFromDraft: 透传 properties.role 与 monthly 预定义绑定',
+  monthlyDev.properties.rated_heat_kw.role === 'sizing'
+    && monthlyDev.properties.cop.role === 'technical'
+    && monthlyDev.predefinedInterfaces.t_amb?.mode === 'monthly'
+    && monthlyDev.predefinedInterfaces.t_amb?.values?.length === 12,
+)
+
 console.log(failures === 0 ? '\n草稿映射测试: 全部通过' : `\n共 ${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

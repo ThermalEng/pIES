@@ -745,4 +745,78 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   assert.equal(futureOnly.updateAvailable, false)
 }
 
+// 9. parseDeviceFormFromText / patchDeviceFormInText preserve, update, and clear property role + monthly predefined
+{
+  const roleYaml = `schema: ies.device-model
+schema_version: "1.0.0"
+device:
+  id: acme.device.seasonal_hp
+  names:
+    zh-CN: 季节热泵
+    en-US: Seasonal HP
+  category: conversion
+  tier: specialized
+asset_origin: new
+properties:
+  rated_heat_kw:
+    value: 500
+    unit: kW
+    role: sizing
+  cop:
+    value: 3.5
+    unit: "1"
+    role: technical
+  t_ref:
+    value: 20
+    unit: "°C"
+    role: constant
+  legacy_param:
+    value: 1
+    unit: "1"
+interfaces:
+  t_amb:
+    type: predefined
+    carrier: heat
+    unit: "°C"
+equations:
+  variables: {}
+  relations: []
+predefined_interfaces:
+  t_amb:
+    mode: monthly
+    values: [-5, -2, 4, 12, 18, 24, 28, 27, 21, 14, 6, -1]
+`
+  const parsed = parseDeviceFormFromText(roleYaml)
+  assert.equal(parsed.valid, true)
+  const byName = Object.fromEntries(parsed.properties.map((p) => [p.name, p]))
+  assert.equal(byName.rated_heat_kw.role, 'sizing')
+  assert.equal(byName.cop.role, 'technical')
+  assert.equal(byName.t_ref.role, 'constant')
+  assert.equal('role' in byName.legacy_param, false)
+
+  // Partial edit preserves roles and monthly predefined_interfaces
+  const patchedName = patchDeviceFormInText(roleYaml, { nameEn: 'Seasonal Heat Pump' })
+  const reparsedDoc = parseYaml(patchedName)
+  assert.equal(reparsedDoc.properties.rated_heat_kw.role, 'sizing')
+  assert.equal(reparsedDoc.properties.cop.role, 'technical')
+  assert.equal(reparsedDoc.properties.t_ref.role, 'constant')
+  assert.equal('role' in reparsedDoc.properties.legacy_param, false)
+  assert.deepEqual(reparsedDoc.predefined_interfaces.t_amb, {
+    mode: 'monthly',
+    values: [-5, -2, 4, 12, 18, 24, 28, 27, 21, 14, 6, -1],
+  })
+
+  // Explicit role update and clear (role: undefined) updates and removes role from YAML
+  const nextProps = parsed.properties.map((p) => {
+    if (p.name === 'legacy_param') return { ...p, role: 'sizing' }
+    if (p.name === 't_ref') return { ...p, role: undefined }
+    return p
+  })
+  const patchedRoles = patchDeviceFormInText(roleYaml, { properties: nextProps })
+  const roleDoc = parseYaml(patchedRoles)
+  assert.equal(roleDoc.properties.legacy_param.role, 'sizing')
+  assert.equal('role' in roleDoc.properties.t_ref, false)
+  assert.equal(roleDoc.properties.rated_heat_kw.role, 'sizing')
+}
+
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

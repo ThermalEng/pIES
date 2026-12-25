@@ -1,7 +1,7 @@
 """全周期已物化序列公共契约。
 
 最小确定性物化逻辑：``materialize_non_predictive_series`` 处理
-``constant`` / ``data_full`` 两种确定性设备数据来源，
+``constant`` / ``monthly`` / ``data_full`` 三种确定性设备数据来源，
 统一输出 ``MaterializedSeries``（1.10.0 运行期已彻底退役预测阶段）。
 
 输入只消费 ``ValidatedAssemblyArtifact``（已签发事实）、调用方按
@@ -20,9 +20,10 @@ CSV 读取只做取数必需的确定性解码与列投影（标准库 csv 读�
 
 from __future__ import annotations
 
+import calendar
 import csv
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -32,14 +33,40 @@ from iesplan.core.contracts import horizon_point_count
 from iesplan.core.econ_units import convert_value_to_unit
 from iesplan.devices import resolve_device_data_column
 
+_STEPS_PER_DAY: dict[str, int] = {
+    "15min": 96,
+    "30min": 48,
+    "1h": 24,
+}
+
+
+def _expand_monthly_series(
+    monthly_values: Sequence[float],
+    *,
+    start_year: int,
+    operation_years: int,
+    resolution: str,
+) -> tuple[float, ...]:
+    """按公历月将 12 月定值数组确定性展开为全运营期步长序列（与 vat_month_spans 历法一致）。"""
+    if len(monthly_values) != 12:
+        raise ValueError(f"monthly 来源须提供 12 个月数值，收到 {len(monthly_values)} 个")
+    steps_per_day = _STEPS_PER_DAY[resolution]
+    expanded: list[float] = []
+    for year_offset in range(operation_years):
+        year = start_year + year_offset
+        for month in range(1, 13):
+            days = calendar.monthrange(year, month)[1]
+            expanded.extend([float(monthly_values[month - 1])] * (days * steps_per_day))
+    return tuple(expanded)
+
 
 @dataclass(frozen=True, slots=True)
 class MaterializedSeries:
     """单个预定义接口的全周期计算序列（不可变值对象）。
 
     ``values`` 按 step 0 起连续排列，长度恒等于 ``point_count``；
-    ``source`` 固定追溯（constant 无外部引用，data_full 记 object_id）。
-    ``mode`` 为 ``constant`` 或 ``data_full``。
+    ``source`` 固定追溯（constant/monthly 无外部引用，data_full 记 object_id）。
+    ``mode`` 为 ``constant``、``monthly`` 或 ``data_full``。
     """
 
     device: str
@@ -55,7 +82,7 @@ class MaterializedSeries:
             raise ValueError(f"device 须为非空字符串: {self.device!r}")
         if not self.interface or not isinstance(self.interface, str):
             raise ValueError(f"interface 须为非空字符串: {self.interface!r}")
-        if self.mode not in ("constant", "data_full"):
+        if self.mode not in ("constant", "monthly", "data_full"):
             raise ValueError(f"未知来源模式: {self.mode!r}")
         if len(self.values) != self.point_count:
             raise ValueError(
@@ -220,6 +247,24 @@ def materialize_non_predictive_series(
                         point_count=point_count,
                         values=[binding["value"]] * point_count,
                         source={"kind": "constant"},
+                    )
+                )
+            elif mode == "monthly":
+                expanded = _expand_monthly_series(
+                    binding["values"],
+                    start_year=int(baseline_data["start_year"]),
+                    operation_years=operation_years,
+                    resolution=resolution,
+                )
+                series.append(
+                    MaterializedSeries(
+                        device=device_id,
+                        interface=interface_id,
+                        mode=mode,
+                        resolution=resolution,
+                        point_count=point_count,
+                        values=expanded,
+                        source={"kind": "monthly"},
                     )
                 )
             elif mode == "data_full":

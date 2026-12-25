@@ -4,7 +4,14 @@
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { PluginIndicatorDto } from '../config/contracts'
-import type { DeviceCategory, DeviceKind, DeviceTier, EngineeringLocale, EngineeringSemantics } from '../../types'
+import type {
+  DeviceCategory,
+  DeviceKind,
+  DevicePropertyRole,
+  DeviceTier,
+  EngineeringLocale,
+  EngineeringSemantics,
+} from '../../types'
 import type {
   ArtifactDocsDto,
   ArtifactKindDto,
@@ -63,6 +70,7 @@ export interface DeviceFormPropertyRow {
   unit: string
   min: string
   max: string
+  role?: DevicePropertyRole
   engineeringSemantics?: EngineeringSemantics
   /** 表单内重命名属性 ID 时的原 ID，用于沿用原 YAML 标量类型与附加字段 */
   previousName?: string
@@ -362,12 +370,17 @@ export function parseDeviceFormFromText(rawText: string): DeviceBasicFormState {
       const vr = obj.valid_range && typeof obj.valid_range === 'object' && !Array.isArray(obj.valid_range)
         ? (obj.valid_range as Record<string, unknown>)
         : {}
+      const role =
+        obj.role === 'sizing' || obj.role === 'technical' || obj.role === 'constant'
+          ? (obj.role as DevicePropertyRole)
+          : undefined
       return {
         name,
         value: obj.value === null || obj.value === undefined ? '' : String(obj.value),
         unit: typeof obj.unit === 'string' ? obj.unit : '',
         min: vr.minimum === null || vr.minimum === undefined ? '' : String(vr.minimum),
         max: vr.maximum === null || vr.maximum === undefined ? '' : String(vr.maximum),
+        ...(role ? { role } : {}),
         ...(obj.engineering_semantics ? { engineeringSemantics: obj.engineering_semantics as EngineeringSemantics } : {}),
       }
     })
@@ -464,6 +477,8 @@ function mergePropertiesToYaml(
     if (row.unit !== existingUnit || !('unit' in existing)) {
       existing.unit = row.unit.trim() || '1'
     }
+    if (row.role) existing.role = row.role
+    else if ('role' in row) delete existing.role
     if (row.engineeringSemantics) existing.engineering_semantics = row.engineeringSemantics
     else if ('engineeringSemantics' in row) delete existing.engineering_semantics
 

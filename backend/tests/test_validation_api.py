@@ -484,3 +484,89 @@ def test_unbuilt_generator_blocks_precheck(client, factory):
     assert report["blocks_submit"]
     assert any(d["blocking"] and d["params"].get("generation_status") == "not_generated"
                for d in report["diagnostics"])
+
+
+def test_monthly_predefined_passes_precheck_and_rejects_out_of_range(
+    client: TestClient, factory: sessionmaker
+) -> None:
+    """mode='monthly' 预检通过且不误报 VALID-DATA-001/数据集错误；越界月值报 PARAM-RNG-003。"""
+    pid = _create_project(factory)
+    _declare_device(client, pid, GRID, "电网连接", "cand-grid-m")
+    resp = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": 2,
+            "commands": [
+                {
+                    "id": "add-monthly-load",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": make_draft_device(
+                        "电负荷",
+                        ELECTRIC_LOAD,
+                        asset_origin="existing",
+                        params={
+                            "peak_power_kw": 100.0,
+                            "electricity_demand": {
+                                "mode": "monthly",
+                                "values": [20.0 + i * 5.0 for i in range(12)],
+                            },
+                        },
+                        economics={},
+                    ),
+                }
+            ],
+        },
+        headers=_headers(client),
+    )
+    assert resp.status_code == 200, resp.text
+    rev = resp.json()["revision"]
+
+    cfg_resp = client.put(
+        f"/api/projects/{pid}/config",
+        json={"calculation_config": CALC_PAYLOAD, "expected_revision": None},
+        headers=_headers(client),
+    )
+    assert cfg_resp.status_code == 200, cfg_resp.text
+
+    report = _run_report(client, pid)
+    codes = _diag_codes(report["diagnostics"])
+    assert "VALID-DATA-001" not in codes
+    assert "VALID-DATA-004" not in codes
+    assert report["blocks_submit"] is False, report["diagnostics"]
+
+    # Out-of-range monthly value blocks with PARAM-RNG-003
+    bad_resp = client.put(
+        f"/api/projects/{pid}/draft",
+        json={
+            "expected_revision": rev,
+            "commands": [
+                {
+                    "id": "bad-monthly-load",
+                    "unit": "model",
+                    "type": "model.upsert_device",
+                    "payload": make_draft_device(
+                        "电负荷",
+                        ELECTRIC_LOAD,
+                        asset_origin="existing",
+                        params={
+                            "peak_power_kw": 100.0,
+                            "electricity_demand": {
+                                "mode": "monthly",
+                                "values": [20.0, -3.0] + [20.0] * 10,
+                            },
+                        },
+                        economics={},
+                    ),
+                }
+            ],
+        },
+        headers=_headers(client),
+    )
+    assert bad_resp.status_code == 200, bad_resp.text
+    bad_report = _run_report(client, pid)
+    assert bad_report["blocks_submit"] is True
+    assert any(
+        d["code"] == "PARAM-RNG-003" and d["params"].get("month") == 2
+        for d in bad_report["diagnostics"]
+    ), bad_report["diagnostics"]

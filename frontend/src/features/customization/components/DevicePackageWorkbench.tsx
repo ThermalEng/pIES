@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 import { SafeMarkdown } from '../../../components/SafeMarkdown'
@@ -23,14 +23,17 @@ import {
 import { errorMessage, useI18n } from '../../../i18n'
 import { pt } from '../../../i18n/pageMessages'
 import { buildYamlSkeleton, isValidDeviceId } from '../../modeling'
-import { renameAnnualSeriesYear } from '../../modeling/components/DeviceEconomicsEditor'
+import {
+  filterSizingPropertyNames,
+  renameAnnualSeriesYear,
+} from '../../modeling/components/DeviceEconomicsEditor'
 import { downloadBlob } from '../../../shared/download'
 import {
   deriveAnnualConstantUnitCostUnit,
   deriveInterfaceFlowUnitCostUnit,
   deriveLinearUnitCostUnit,
 } from '../../../shared/units'
-import type { DeviceCategory, DeviceKind, DeviceTier } from '../../../types'
+import type { DeviceCategory, DeviceKind, DevicePropertyRole, DeviceTier } from '../../../types'
 import {
   diagnosticsFromApiError,
   exportDeviceModelZip,
@@ -519,6 +522,27 @@ export function DevicePackageWorkbench({
     () => deviceForm.interfaces.filter((row) => row.type === 'in' || row.type === 'out'),
     [deviceForm.interfaces],
   )
+  const billingProperties = useMemo(() => {
+    const rawProps =
+      docRecord?.properties && typeof docRecord.properties === 'object' && !Array.isArray(docRecord.properties)
+        ? (docRecord.properties as Record<string, Record<string, unknown>>)
+        : null
+    const options = deviceForm.properties.map((p) => {
+      const hasRaw = rawProps !== null && Object.prototype.hasOwnProperty.call(rawProps, p.name)
+      const rawVal = hasRaw ? rawProps[p.name]?.value : undefined
+      const isNumeric = hasRaw
+        ? rawVal === null || rawVal === undefined || typeof rawVal === 'number'
+        : p.value.trim() === '' || Number.isFinite(Number(p.value.trim()))
+      return { name: p.name, role: p.role, isNumeric }
+    })
+    const allowed = new Set(
+      filterSizingPropertyNames(
+        deviceForm.properties.map((p) => p.name),
+        options,
+      ),
+    )
+    return deviceForm.properties.filter((p) => allowed.has(p.name))
+  }, [deviceForm.properties, docRecord])
 
   useEffect(() => {
     if (econRawOpen) {
@@ -1065,6 +1089,22 @@ export function DevicePackageWorkbench({
                               updateDeviceForm({ properties: next })
                             }}
                           />
+                          <Select
+                            value={row.role ?? ''}
+                            aria-label={`prop-role-${idx}`}
+                            style={{ width: '110px' }}
+                            onChange={(e) => {
+                              const next = [...deviceForm.properties]
+                              const nextRole = e.target.value as DevicePropertyRole | ''
+                              next[idx] = { ...row, role: nextRole || undefined }
+                              updateDeviceForm({ properties: next })
+                            }}
+                          >
+                            <option value="">{zh ? '角色: 未设' : 'Role: auto'}</option>
+                            <option value="sizing">{zh ? 'sizing (规模)' : 'sizing'}</option>
+                            <option value="technical">{zh ? 'technical (技术)' : 'technical'}</option>
+                            <option value="constant">{zh ? 'constant (常数)' : 'constant'}</option>
+                          </Select>
                           {(['label', 'description'] as const).map((field) => {
                             const language = zh ? 'zh-CN' : 'en-US'
                             const label = field === 'label'
@@ -1208,44 +1248,89 @@ export function DevicePackageWorkbench({
                             const cur = predefinedObj[port.name] ?? {}
                             const mode = typeof cur.mode === 'string' ? cur.mode : ''
                             const val = cur.value != null ? String(cur.value) : ''
+                            const monthlyArr = Array.isArray(cur.values)
+                              ? Array.from({ length: 12 }, (_, mIdx) =>
+                                  cur.values && (cur.values as unknown[])[mIdx] != null
+                                    ? String((cur.values as unknown[])[mIdx])
+                                    : '0',
+                                )
+                              : Array.from({ length: 12 }, () => '0')
                             return (
-                              <div key={port.name} className="ies-form-row" style={{ marginTop: '6px', flexWrap: 'wrap', gap: '8px' }}>
-                                <strong className="ies-mono" style={{ minWidth: '140px' }}>{port.name}</strong>
-                                <Select
-                                  value={mode}
-                                  onChange={(e) => {
-                                    const nextMode = e.target.value
-                                    mutateYamlDoc((doc) => {
-                                      const map = (doc.predefined_interfaces && typeof doc.predefined_interfaces === 'object')
-                                        ? ({ ...(doc.predefined_interfaces as Record<string, unknown>) })
-                                        : {}
-                                      if (!nextMode) {
-                                        delete map[port.name]
-                                      } else if (nextMode === 'constant') {
-                                        map[port.name] = { mode: 'constant', value: 0 }
-                                      }
-                                      if (Object.keys(map).length === 0) delete doc.predefined_interfaces
-                                      else doc.predefined_interfaces = map
-                                    })
-                                  }}
-                                >
-                                  <option value="">{zh ? '不预设来源' : 'Unbound'}</option>
-                                  <option value="constant">constant</option>
-                                </Select>
-                                {mode === 'constant' ? (
-                                  <Input
-                                    value={val}
-                                    placeholder="0"
-                                    style={{ width: '110px' }}
+                              <div key={port.name} className="ies-stack--sm" style={{ marginTop: '6px' }}>
+                                <div className="ies-form-row" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                                  <strong className="ies-mono" style={{ minWidth: '140px' }}>{port.name}</strong>
+                                  <Select
+                                    value={mode}
                                     onChange={(e) => {
-                                      const num = Number(e.target.value)
+                                      const nextMode = e.target.value
                                       mutateYamlDoc((doc) => {
-                                        const map = { ...((doc.predefined_interfaces as Record<string, unknown>) ?? {}) }
-                                        map[port.name] = { mode: 'constant', value: Number.isFinite(num) ? num : 0 }
-                                        doc.predefined_interfaces = map
+                                        const map = (doc.predefined_interfaces && typeof doc.predefined_interfaces === 'object')
+                                          ? ({ ...(doc.predefined_interfaces as Record<string, unknown>) })
+                                          : {}
+                                        if (!nextMode) {
+                                          delete map[port.name]
+                                        } else if (nextMode === 'constant') {
+                                          const firstVal = mode === 'monthly' ? Number(monthlyArr[0]) : 0
+                                          map[port.name] = { mode: 'constant', value: Number.isFinite(firstVal) ? firstVal : 0 }
+                                        } else if (nextMode === 'monthly') {
+                                          const seed = mode === 'constant' ? Number(val) : 0
+                                          const fill = Number.isFinite(seed) ? seed : 0
+                                          map[port.name] = { mode: 'monthly', values: Array.from({ length: 12 }, () => fill) }
+                                        }
+                                        if (Object.keys(map).length === 0) delete doc.predefined_interfaces
+                                        else doc.predefined_interfaces = map
                                       })
                                     }}
-                                  />
+                                  >
+                                    <option value="">{zh ? '不预设来源' : 'Unbound'}</option>
+                                    <option value="constant">constant</option>
+                                    <option value="monthly">{zh ? 'monthly (1–12月)' : 'monthly (1–12)'}</option>
+                                  </Select>
+                                  {mode === 'constant' ? (
+                                    <WorkbenchNumericInput
+                                      value={val}
+                                      placeholder="0"
+                                      style={{ width: '110px' }}
+                                      onCommit={(num) => {
+                                        mutateYamlDoc((doc) => {
+                                          const map = { ...((doc.predefined_interfaces as Record<string, unknown>) ?? {}) }
+                                          map[port.name] = { mode: 'constant', value: num }
+                                          doc.predefined_interfaces = map
+                                        })
+                                      }}
+                                    />
+                                  ) : null}
+                                </div>
+                                {mode === 'monthly' ? (
+                                  <div
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+                                      gap: '6px',
+                                      marginTop: '4px',
+                                    }}
+                                  >
+                                    {monthlyArr.map((mVal, mIdx) => (
+                                      <WorkbenchNumericInput
+                                        key={mIdx}
+                                        ariaLabel={`${port.name} month ${mIdx + 1}`}
+                                        value={mVal}
+                                        placeholder={`${mIdx + 1}`}
+                                        onCommit={(num) => {
+                                          mutateYamlDoc((doc) => {
+                                            const map = { ...((doc.predefined_interfaces as Record<string, unknown>) ?? {}) }
+                                            const prevVals = Array.isArray((map[port.name] as Record<string, unknown> | undefined)?.values)
+                                              ? [...((map[port.name] as Record<string, unknown>).values as number[])]
+                                              : Array.from({ length: 12 }, () => 0)
+                                            while (prevVals.length < 12) prevVals.push(0)
+                                            prevVals[mIdx] = num
+                                            map[port.name] = { mode: 'monthly', values: prevVals.slice(0, 12) }
+                                            doc.predefined_interfaces = map
+                                          })
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
                                 ) : null}
                               </div>
                             )
@@ -1623,7 +1708,7 @@ export function DevicePackageWorkbench({
                                   const list: Array<Record<string, unknown>> = Array.isArray(econ.construction)
                                     ? [...(econ.construction as Array<Record<string, unknown>>)]
                                     : []
-                                  const firstProp = deviceForm.properties[0]
+                                  const firstProp = billingProperties[0]
                                   const nextId = allocateUniquePkgId('capex_', list.map((it) => it.id))
                                   list.push({
                                     id: nextId,
@@ -1721,7 +1806,7 @@ export function DevicePackageWorkbench({
                                       }}
                                     >
                                       <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
-                                      {deviceForm.properties.map((p) => (
+                                      {billingProperties.map((p) => (
                                         <option key={p.name} value={p.name}>
                                           {p.unit ? `${p.name} (${p.unit})` : p.name}
                                         </option>
@@ -1832,10 +1917,10 @@ export function DevicePackageWorkbench({
                                         {!fixed ? (
                                           <option value="">{zh ? '固定造价（不乘任何参数）' : 'Fixed cost (no scaling)'}</option>
                                         ) : null}
-                                        {propName && !deviceForm.properties.some((p) => p.name === propName) ? (
-                                          <option value={propName}>{propName}</option>
+                                        {propName && !billingProperties.some((p) => p.name === propName) ? (
+                                          <option value={propName}>{propSpec?.unit ? `${propName} (${propSpec.unit})` : propName}</option>
                                         ) : null}
-                                        {deviceForm.properties.map((p) => (
+                                        {billingProperties.map((p) => (
                                           <option key={p.name} value={p.name}>
                                             {p.unit ? `${p.name} (${p.unit})` : p.name}
                                           </option>
@@ -1899,7 +1984,7 @@ export function DevicePackageWorkbench({
                                     </div>
                                   )
                                 })}
-                                {deviceForm.properties.length > 0 || !fixed ? (
+                                {billingProperties.length > 0 || !fixed ? (
                                   <div style={{ marginTop: '6px' }}>
                                     <Button
                                       size="sm"
@@ -1908,12 +1993,12 @@ export function DevicePackageWorkbench({
                                         mutateActiveEcon((econ) => {
                                           const list = [...((econ.construction as Array<Record<string, unknown>>) ?? [])]
                                           const cur = { ...(list[idx] ?? {}) }
-                                          if (deviceForm.properties.length === 0) {
+                                          if (billingProperties.length === 0) {
                                             cur.fixed = { value: '0', unit: activeCurrency }
                                           } else {
                                             const prevLins = Array.isArray(cur.linear) ? [...(cur.linear as Array<Record<string, unknown>>)] : []
                                             const used = new Set(prevLins.map((ln) => String(ln.property ?? '')))
-                                            const nextProp = deviceForm.properties.find((p) => !used.has(p.name)) ?? deviceForm.properties[0]
+                                            const nextProp = billingProperties.find((p) => !used.has(p.name)) ?? billingProperties[0]
                                             prevLins.push({
                                               property: nextProp.name,
                                               unit_cost: {
@@ -1947,7 +2032,7 @@ export function DevicePackageWorkbench({
                                   const list: Array<Record<string, unknown>> = Array.isArray(econ.maintenance)
                                     ? [...(econ.maintenance as Array<Record<string, unknown>>)]
                                     : []
-                                  const firstProp = deviceForm.properties[0]
+                                  const firstProp = billingProperties[0]
                                   const nextId = allocateUniquePkgId('maint_const_', list.map((it) => it.id))
                                   list.push({
                                     id: nextId,
@@ -2017,7 +2102,7 @@ export function DevicePackageWorkbench({
                                             ? cur.tax_category
                                             : (nextKind === 'annual_series' ? 'overhaul_10y' : 'om_service')
                                           if (nextKind === 'annual_constant') {
-                                            const firstProp = deviceForm.properties[0]
+                                            const firstProp = billingProperties[0]
                                             list[idx] = {
                                               id: curId,
                                               kind: 'annual_constant',
@@ -2031,7 +2116,7 @@ export function DevicePackageWorkbench({
                                               },
                                             }
                                           } else if (nextKind === 'annual_series') {
-                                            const firstProp = deviceForm.properties[0]
+                                            const firstProp = billingProperties[0]
                                             list[idx] = {
                                               id: curId,
                                               kind: 'annual_series',
@@ -2130,10 +2215,10 @@ export function DevicePackageWorkbench({
                                         }}
                                       >
                                         <option value="">{zh ? '固定年费（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
-                                        {mPropName && !deviceForm.properties.some((p) => p.name === mPropName) ? (
-                                          <option value={mPropName}>{mPropName}</option>
+                                        {mPropName && !billingProperties.some((p) => p.name === mPropName) ? (
+                                          <option value={mPropName}>{mPropSpec?.unit ? `${mPropName} (${mPropSpec.unit})` : mPropName}</option>
                                         ) : null}
-                                        {deviceForm.properties.map((p) => (
+                                        {billingProperties.map((p) => (
                                           <option key={p.name} value={p.name}>
                                             {p.unit ? `${p.name} (${p.unit})` : p.name}
                                           </option>
@@ -2207,10 +2292,10 @@ export function DevicePackageWorkbench({
                                         }}
                                       >
                                         <option value="">{zh ? '按年固定金额（不乘任何参数）' : 'Fixed per year (no scaling)'}</option>
-                                        {mPropName && !deviceForm.properties.some((p) => p.name === mPropName) ? (
-                                          <option value={mPropName}>{mPropName}</option>
+                                        {mPropName && !billingProperties.some((p) => p.name === mPropName) ? (
+                                          <option value={mPropName}>{mPropSpec?.unit ? `${mPropName} (${mPropSpec.unit})` : mPropName}</option>
                                         ) : null}
-                                        {deviceForm.properties.map((p) => (
+                                        {billingProperties.map((p) => (
                                           <option key={p.name} value={p.name}>
                                             {p.unit ? `${p.name} (${p.unit})` : p.name}
                                           </option>
@@ -2826,5 +2911,79 @@ export function DevicePackageWorkbench({
         </div>
       </Dialog>
     </Card>
+  )
+}
+
+/**
+ * 本地文本草稿数值输入：允许在聚焦期间自由输入负号、小数点或科学计数法中间态，
+ * 失焦或进入合法完整数值时提交，避免同步 Number() 覆盖导致无法键入 `-5` 或 `0.85`。
+ */
+function WorkbenchNumericInput({
+  value,
+  onCommit,
+  placeholder,
+  ariaLabel,
+  style,
+}: {
+  value: string
+  onCommit: (num: number) => void
+  placeholder?: string
+  ariaLabel?: string
+  style?: CSSProperties
+}) {
+  const [draft, setDraft] = useState(value)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(value)
+  }, [value, focused])
+
+  const commitText = (raw: string) => {
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+      setDraft(value)
+      return
+    }
+    const parsed = Number(trimmed)
+    if (Number.isFinite(parsed)) {
+      onCommit(parsed)
+      setDraft(String(parsed))
+    } else {
+      setDraft(value)
+    }
+  }
+
+  return (
+    <Input
+      aria-label={ariaLabel}
+      placeholder={placeholder}
+      style={style}
+      value={focused ? draft : value}
+      onFocus={() => {
+        setDraft(value)
+        setFocused(true)
+      }}
+      onChange={(e) => {
+        const next = e.target.value
+        setDraft(next)
+        const trimmed = next.trim()
+        if (
+          trimmed !== '' &&
+          !trimmed.endsWith('.') &&
+          !/^-?\d*\.\d*0$/.test(trimmed) &&
+          !/[eE][+-]?$/.test(trimmed) &&
+          trimmed !== '-0'
+        ) {
+          const parsed = Number(trimmed)
+          if (Number.isFinite(parsed)) {
+            onCommit(parsed)
+          }
+        }
+      }}
+      onBlur={() => {
+        setFocused(false)
+        commitText(draft)
+      }}
+    />
   )
 }

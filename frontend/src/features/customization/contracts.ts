@@ -78,6 +78,7 @@ export interface DeviceSummaryPropertyDto {
   id: string
   value: unknown
   unit?: string | null
+  role?: 'sizing' | 'technical' | 'constant'
   label?: string | Record<string, string> | null
 }
 

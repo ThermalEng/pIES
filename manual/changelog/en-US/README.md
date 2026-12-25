@@ -15,6 +15,16 @@ This page records only implemented and accepted changes in reverse chronological
 
 ## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
+### 2026-12-25 — Add Predefined Interface `monthly` Mode and Optional Property `role`
+
+- **When completed**: 2026-12-25, extending declarative device modeling and economics property filtering (fully backward-compatible; no database migration required).
+- **What changed**:
+  - **Predefined interface `monthly` mode (`mode: "monthly"`)**: Device/assembly schemas, backend parsing and precheck (including `property_ref` bounds resolution with safe `null` skipping), market validation, and `sequences.py` Gregorian expansion (aligned with `compute_vat_month_spans`, covering leap-year Feb 29 and `15min`/`30min`/`1h`) now support `{mode: "monthly", values: [12 finite numbers]}` interpreted in the interface's declared unit, with zero solver changes.
+  - **Optional property role (`properties.<pid>.role`)**: Added `"sizing" | "technical" | "constant"` (omitted when unset). `DeviceEconomicsEditor` and `DevicePackageWorkbench` filter "scaled by property" candidates to numeric `role: sizing` properties whenever any property declares a `role`, falling back to all numeric properties otherwise (always excluding string/boolean properties and preserving existing bound options).
+  - **Editor UX & bilingual docs**: Added `constant`/`monthly` switching and 12-month negative/decimal draft inputs (commit on blur) in both `ModelPage` and `DevicePackageWorkbench`, and synced bilingual developer and user guides.
+- **What problem it solved**: Eliminates manual CSV/generator setup for month-varying parameters (e.g., COP, efficiencies, ambient temperature) and keeps non-sizing/non-numeric properties out of cost scaling selectors.
+- **Release status**: Repository version is `2.0.0`; verified via backend, market, and frontend logic suites plus isolated Docker Chromium Playwright E2E regression (mode switching, negative/decimal entry, save/reload, role filtering, and legacy binding preservation).
+
 ### 2026-12-24 — Refactor Migrations to Public Release Segments Anchored at `v2.0.0`
 
 - **When completed**: 2026-12-24, establishing the post-`2.0.0` release-segment forward migration framework.

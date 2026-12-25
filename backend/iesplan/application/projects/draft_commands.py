@@ -75,7 +75,7 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
         },
         "update_semantics": (
             "Appends a new self-contained device node named `name` (fails if `name` already "
-            "exists). Copies constant predefined defaults and matches regional_economics against "
+            "exists). Copies constant/monthly predefined defaults and matches regional_economics against "
             "the project region, currency, and price basis."
         ),
         "minimal_example": {
@@ -135,7 +135,8 @@ _DRAFT_COMMAND_SPECS_RAW: tuple[dict[str, Any], ...] = (
                 "predefined_interfaces": {
                     "type": "object",
                     "description": (
-                        "Map of predefined interface id to {mode: 'constant', value} or "
+                        "Map of predefined interface id to {mode: 'constant', value}, "
+                        "{mode: 'monthly', values: [12 finite numbers]}, or "
                         "{mode: 'data_full', dataset_version_id, column?}."
                     ),
                 },
