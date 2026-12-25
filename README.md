@@ -177,7 +177,7 @@ pIES 采用彻底模块化的开放扩展架构，**既开箱即用，又支持�
 > [!WARNING]
 > **施工中提示**：当前安装方式改为 **Docker 镜像部署**，实现 **一键升级**，正在施工中。原安装方式不推荐，敬请等待。
 
-**唯一前提**：本机已安装并启动 **Docker 与 Docker Compose v2**（[Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) · [Linux](https://docs.docker.com/engine/install/) · [中文图文指南](https://yeasy.gitbook.io/docker_practice/install)）。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
+**开箱即用**：一键安装脚本已内置 **Docker（自带 Compose v2）** 安装引导——若本机尚未安装，运行脚本后按提示确认即可自动安装；已装好环境则直接开始部署。默认拉取预构建多架构镜像（`linux/amd64` / `linux/arm64`），免装 Git、Python 与求解器，约 **30–60 秒** 启动就绪。
 
 ### Windows 一键安装与升级
 
