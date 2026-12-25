@@ -553,7 +553,12 @@
         ]));
       }
       if (Array.isArray(ds.key_properties) && ds.key_properties.length > 0) {
-        const propsStr = ds.key_properties.slice(0, 3).map((p) => `${p.id}=${p.value ?? ''}${p.unit ? p.unit : ''}`).join(', ');
+        const propsStr = ds.key_properties.slice(0, 3).map((p) => {
+          if (p.value !== undefined && p.value !== null && p.value !== '') {
+            return `${p.id}=${p.value}${p.unit ? p.unit : ''}`;
+          }
+          return p.unit ? `${p.id}(${p.unit})` : `${p.id}`;
+        }).join(', ');
         summaryLines.push(el('div', null, [
           el('strong', { textContent: `${msg('summaryProps')}：` }),
           el('span', { textContent: propsStr }),
