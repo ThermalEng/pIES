@@ -1,0 +1,56 @@
+{
+  "schema": "ies.data-generator-input",
+  "schema_version": "1.0.0",
+  "target_dataset_id": 5,
+  "output_csv_dataset_id": "dataset_5",
+  "seed": null,
+  "project_baseline": {
+    "resolution": "1h",
+    "start_year": 2025,
+    "operation_years": 1,
+    "scenario_mode": "single",
+    "step_duration_hours": 1.0,
+    "horizon_point_count": 24
+  },
+  "expected_output": {
+    "schema": "ies.device-data",
+    "resolution": "1h",
+    "source_mode": "data_raw",
+    "columns": [
+      {
+        "name": "net_load",
+        "unit": "kW"
+      }
+    ]
+  },
+  "resolved_references": [
+    {
+      "slot": "ref_0",
+      "param_path": "inputs.0.source",
+      "dataset_id": 10,
+      "column": "electricity_demand",
+      "schema": "ies.device-data",
+      "resolution": "1h",
+      "source_mode": "data_raw",
+      "unit": "kW",
+      "row_count": 4,
+      "source_stage": "persisted",
+      "dataset_version_id": 100,
+      "input_path": "/work/in/inputs/ref_0.csv"
+    },
+    {
+      "slot": "ref_1",
+      "param_path": "inputs.1.source",
+      "dataset_id": 11,
+      "column": "pv_output",
+      "schema": "ies.device-data",
+      "resolution": "1h",
+      "source_mode": "data_raw",
+      "unit": "kW",
+      "row_count": 4,
+      "source_stage": "persisted",
+      "dataset_version_id": 101,
+      "input_path": "/work/in/inputs/ref_1.csv"
+    }
+  ]
+}

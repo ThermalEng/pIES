@@ -269,6 +269,16 @@ def _create_fake_suite_dir(
             device_data_contract,
         ),
         (
+            "data_generator",
+            "ies.data_generator.formula",
+            "1.0.0",
+            ["ies.data-generator-input@1.0.0"],
+            ["ies.device-data@1.0.0"],
+            "output.csv",
+            sample_device_csv,
+            device_data_contract,
+        ),
+        (
             "generator",
             "ies.generator.highs_milp",
             "1.3.1",
@@ -556,8 +566,8 @@ def test_bootstrap_official_suite_cold_start_restart_and_new_user_enablement(
         plugin_source_root=plugin_src_root,
     )
     assert res["status"] == "initialized"
-    assert len(res["installed"]) == len(OFFICIAL_SUITE_IDS) == 20
-    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS) == 9
+    assert len(res["installed"]) == len(OFFICIAL_SUITE_IDS) == 21
+    assert len(build_calls) == len(OFFICIAL_STAGE_PLUGIN_IDS) == 10
 
     with sf() as db:
         assert (

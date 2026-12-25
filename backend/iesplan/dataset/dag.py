@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import ast
 import copy
+import keyword
+import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from contracts import public_format
 
 from iesplan.core.diagnostics import SEVERITY_ERROR, make_diag
 from iesplan.core.units import units_compatible
@@ -413,6 +418,46 @@ def _resolve_from_param(value: object, parameters: Mapping[str, Any], field: str
     raise _data_ref_error(field, f"输出契约 {field} 定义非法")
 
 
+def _resolve_source_mode(
+    raw_source_mode: object,
+    parameters: Mapping[str, Any],
+    extracted_refs: Sequence[ExtractedDataReference],
+    target_descs: Mapping[int, DatasetColumnDescriptor],
+    *,
+    horizon_points: int | None = None,
+) -> str:
+    if isinstance(raw_source_mode, Mapping) and isinstance(
+        raw_source_mode.get("from_references"), str
+    ):
+        source_param = raw_source_mode["from_references"]
+        matching_refs = [ref for ref in extracted_refs if ref.top_param == source_param]
+        if not matching_refs:
+            raise _data_ref_error(
+                source_param or "output_contract.source_mode",
+                f"output_contract.source_mode 引用的参数 {source_param!r} 至少需提供 1 条上游列引用",
+            )
+        all_full = True
+        for ref in matching_refs:
+            desc = target_descs.get(ref.dataset_id)
+            if desc is None:
+                raise _data_ref_error(
+                    ref.param_path,
+                    f"无法推导上游数据集 #{ref.dataset_id} 的输出模式",
+                )
+            if desc.source_mode != "data_full":
+                all_full = False
+                break
+            if (
+                horizon_points is not None
+                and desc.row_count is not None
+                and desc.row_count != horizon_points
+            ):
+                all_full = False
+                break
+        return "data_full" if all_full else "data_raw"
+    return _resolve_from_param(raw_source_mode, parameters, "output_contract.source_mode")
+
+
 def derive_declared_output(
     output_contract: Mapping[str, Any],
     parameters: Mapping[str, Any],
@@ -420,11 +465,17 @@ def derive_declared_output(
     target_descs: Mapping[int, DatasetColumnDescriptor],
     *,
     baseline_resolution: str,
+    horizon_points: int | None = None,
 ) -> dict[str, Any]:
     """根据插件 ``output_contract`` 与配方参数静态推导 ``declared_output``。"""
+    refs_list = list(extracted_refs)
     schema = str(output_contract.get("schema") or "")
-    source_mode = _resolve_from_param(
-        output_contract.get("source_mode"), parameters, "output_contract.source_mode"
+    source_mode = _resolve_source_mode(
+        output_contract.get("source_mode"),
+        parameters,
+        refs_list,
+        target_descs,
+        horizon_points=horizon_points,
     )
 
     if schema != "ies.device-data":
@@ -443,24 +494,38 @@ def derive_declared_output(
         raw_cols = output_contract.get("columns")
         if not isinstance(raw_cols, list) or not raw_cols:
             raise _data_ref_error("output_contract.columns", "fixed_columns 至少需声明 1 列")
-        for entry in raw_cols:
+        for idx, entry in enumerate(raw_cols):
             if not isinstance(entry, Mapping):
                 raise _data_ref_error("output_contract.columns", "列声明须为对象")
-            name = str(entry.get("name") or "").strip()
+            name = _resolve_from_param(
+                entry.get("name"),
+                parameters,
+                f"output_contract.columns.{idx}.name",
+            )
             unit = _resolve_from_param(
                 entry.get("unit"),
                 parameters,
-                f"output_contract.columns.{name or '?'}.unit",
+                f"output_contract.columns.{name or idx}.unit",
             )
             if not name or not unit or name == "step" or not _COLUMN_NAME_RE.fullmatch(name):
-                raise _data_ref_error("output_contract.columns", f"输出列声明非法: {entry!r}")
+                raise _data_ref_error(
+                    "output_contract.columns",
+                    f"输出列声明非法（列名须匹配 ^[a-z][a-z0-9_]*$ 且不为 step）: {name!r}",
+                )
+            try:
+                public_format.parse_public_unit_tokens(unit)
+            except public_format.PublicFormatError as exc:
+                raise _data_ref_error(
+                    f"output_contract.columns.{name}.unit",
+                    f"输出列 {name!r} 的单位 {unit!r} 不是有效的公共单位：{exc}",
+                ) from exc
             if name in seen_names:
                 raise _data_ref_error("output_contract.columns", f"输出列名重复: {name!r}")
             seen_names.add(name)
             columns.append({"name": name, "unit": unit})
     elif kind == "from_references":
         source_param = str(output_contract.get("source_param") or "")
-        matching_refs = [ref for ref in extracted_refs if ref.top_param == source_param]
+        matching_refs = [ref for ref in refs_list if ref.top_param == source_param]
         if not matching_refs:
             raise _data_ref_error(
                 source_param or "output_contract.source_param",
@@ -1024,6 +1089,397 @@ def validate_period_multiple_of_source(
         )
 
 
+_ALIAS_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_DEFAULT_FORMULA_FUNCTIONS: tuple[str, ...] = (
+    "abs",
+    "min",
+    "max",
+    "clip",
+    "round",
+    "floor",
+    "ceil",
+    "sqrt",
+    "pow",
+    "exp",
+    "log",
+    "sin",
+    "cos",
+    "if_else",
+)
+_DEFAULT_FORMULA_BUILTIN_VARS: tuple[str, ...] = (
+    "step",
+    "hour_of_day",
+    "day_of_year",
+    "month",
+    "year",
+)
+_FORMULA_FUNC_ARITY: dict[str, tuple[int, int | None]] = {
+    "abs": (1, 1),
+    "min": (2, None),
+    "max": (2, None),
+    "clip": (3, 3),
+    "round": (1, 2),
+    "floor": (1, 1),
+    "ceil": (1, 1),
+    "sqrt": (1, 1),
+    "pow": (2, 2),
+    "exp": (1, 1),
+    "log": (1, 1),
+    "sin": (1, 1),
+    "cos": (1, 1),
+    "if_else": (3, 3),
+}
+_ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
+_ALLOWED_UNARYOPS = (ast.UAdd, ast.USub, ast.Not)
+_ALLOWED_CMPOPS = (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)
+_ALLOWED_BOOLOPS = (ast.And, ast.Or)
+
+
+def validate_equal_length_inputs(
+    params: Mapping[str, Any],
+    *,
+    rule: Mapping[str, Any],
+    baseline_resolution: str,
+    target_descs: Mapping[int, DatasetColumnDescriptor],
+) -> None:
+    """校验带 ``equal_length_inputs`` 标注的输入列具有一致的时间分辨率与完全相同的数据长度。"""
+    inputs_field = str(rule.get("inputs_field") or "")
+    source_field = str(rule.get("source_field") or "")
+    if not inputs_field:
+        return
+    raw_inputs = params.get(inputs_field)
+    if not isinstance(raw_inputs, list) or not raw_inputs:
+        return
+
+    first_res: tuple[str, str] | None = None
+    first_len: tuple[str, int] | None = None
+
+    for idx, item in enumerate(raw_inputs):
+        if not isinstance(item, Mapping):
+            continue
+        src = item.get(source_field) if source_field else item
+        if not isinstance(src, Mapping):
+            continue
+        raw_ds_id = src.get("dataset_id")
+        if not isinstance(raw_ds_id, int) or isinstance(raw_ds_id, bool):
+            continue
+        desc = target_descs.get(raw_ds_id)
+        if desc is None:
+            continue
+        col_name = str(src.get("column") or "")
+        alias = item.get("alias")
+        label = (
+            f"{alias} (#{raw_ds_id}.{col_name})"
+            if isinstance(alias, str) and alias.strip()
+            else f"#{raw_ds_id}.{col_name}"
+        )
+
+        if desc.resolution:
+            if baseline_resolution and desc.resolution != baseline_resolution:
+                raise _data_ref_error(
+                    f"{inputs_field}.{idx}",
+                    (
+                        f"输入列 {label} 的时间分辨率（{desc.resolution}）与当前项目基线分辨率"
+                        f"（{baseline_resolution}）不一致"
+                    ),
+                    dataset_id=raw_ds_id,
+                    resolution=desc.resolution,
+                    baseline_resolution=baseline_resolution,
+                )
+            if first_res is None:
+                first_res = (label, desc.resolution)
+            elif desc.resolution != first_res[1]:
+                raise _data_ref_error(
+                    f"{inputs_field}.{idx}",
+                    (
+                        f"输入列时间分辨率不一致：{first_res[0]} 为 {first_res[1]}，"
+                        f"而 {label} 为 {desc.resolution}"
+                    ),
+                    dataset_id=raw_ds_id,
+                    expected_resolution=first_res[1],
+                    actual_resolution=desc.resolution,
+                )
+
+        if desc.row_count is not None and desc.row_count > 0:
+            if first_len is None:
+                first_len = (label, desc.row_count)
+            elif desc.row_count != first_len[1]:
+                raise _data_ref_error(
+                    f"{inputs_field}.{idx}",
+                    (
+                        f"输入数据列长度不一致（{first_len[0]}: {first_len[1]} 步 vs "
+                        f"{label}: {desc.row_count} 步），不允许不同长度混算"
+                    ),
+                    dataset_id=raw_ds_id,
+                    expected_row_count=first_len[1],
+                    actual_row_count=desc.row_count,
+                )
+
+
+def _check_formula_ast_node(
+    node: ast.AST,
+    *,
+    field: str,
+    allowed_names: frozenset[str],
+    allowed_functions: frozenset[str],
+) -> None:
+    if isinstance(node, ast.Expression):
+        _check_formula_ast_node(
+            node.body,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        return
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise _data_ref_error(
+                field,
+                f"公式仅允许有限数值常量，不支持 {type(node.value).__name__} 常量",
+            )
+        try:
+            fval = float(node.value)
+        except OverflowError as exc:
+            raise _data_ref_error(field, "公式常量必须为有限数值") from exc
+        if not math.isfinite(fval):
+            raise _data_ref_error(field, "公式常量必须为有限数值")
+        return
+    if isinstance(node, ast.Name):
+        if node.id not in allowed_names:
+            if node.id in allowed_functions:
+                raise _data_ref_error(
+                    field,
+                    f"函数 {node.id!r} 须以调用形式 {node.id}(...) 使用，不能作为变量直接引用",
+                    identifier=node.id,
+                )
+            raise _data_ref_error(
+                field,
+                f"公式包含未声明的标识符 {node.id!r}",
+                identifier=node.id,
+                allowed_identifiers=sorted(allowed_names),
+            )
+        return
+    if isinstance(node, ast.UnaryOp):
+        if not isinstance(node.op, _ALLOWED_UNARYOPS):
+            raise _data_ref_error(
+                field, f"公式包含不支持的一元运算符：{type(node.op).__name__}"
+            )
+        _check_formula_ast_node(
+            node.operand,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        return
+    if isinstance(node, ast.BinOp):
+        if not isinstance(node.op, _ALLOWED_BINOPS):
+            raise _data_ref_error(
+                field, f"公式包含不支持的二元运算符：{type(node.op).__name__}"
+            )
+        _check_formula_ast_node(
+            node.left,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        _check_formula_ast_node(
+            node.right,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        return
+    if isinstance(node, ast.Compare):
+        for op in node.ops:
+            if not isinstance(op, _ALLOWED_CMPOPS):
+                raise _data_ref_error(
+                    field, f"公式包含不支持的比较运算符：{type(op).__name__}"
+                )
+        _check_formula_ast_node(
+            node.left,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        for comp in node.comparators:
+            _check_formula_ast_node(
+                comp,
+                field=field,
+                allowed_names=allowed_names,
+                allowed_functions=allowed_functions,
+            )
+        return
+    if isinstance(node, ast.BoolOp):
+        if not isinstance(node.op, _ALLOWED_BOOLOPS):
+            raise _data_ref_error(
+                field, f"公式包含不支持的逻辑运算符：{type(node.op).__name__}"
+            )
+        for val in node.values:
+            _check_formula_ast_node(
+                val,
+                field=field,
+                allowed_names=allowed_names,
+                allowed_functions=allowed_functions,
+            )
+        return
+    if isinstance(node, ast.IfExp):
+        _check_formula_ast_node(
+            node.test,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        _check_formula_ast_node(
+            node.body,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        _check_formula_ast_node(
+            node.orelse,
+            field=field,
+            allowed_names=allowed_names,
+            allowed_functions=allowed_functions,
+        )
+        return
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name):
+            raise _data_ref_error(field, "公式仅支持直接调用白名单函数，禁止属性访问或动态调用")
+        func_name = node.func.id
+        if func_name not in allowed_functions:
+            raise _data_ref_error(
+                field,
+                f"公式调用了未允许的函数 {func_name!r}",
+                function=func_name,
+                allowed_functions=sorted(allowed_functions),
+            )
+        if node.keywords:
+            raise _data_ref_error(field, f"函数 {func_name} 不支持关键字参数")
+        for arg in node.args:
+            if isinstance(arg, ast.Starred):
+                raise _data_ref_error(field, f"函数 {func_name} 不支持星号展开参数")
+        arity = _FORMULA_FUNC_ARITY.get(func_name)
+        if arity is not None:
+            min_args, max_args = arity
+            n_args = len(node.args)
+            if n_args < min_args or (max_args is not None and n_args > max_args):
+                if max_args is None:
+                    expected_str = f"至少 {min_args} 个"
+                elif min_args == max_args:
+                    expected_str = f"{min_args} 个"
+                else:
+                    expected_str = f"{min_args}–{max_args} 个"
+                raise _data_ref_error(
+                    field,
+                    f"函数 {func_name} 参数数量错误：需要 {expected_str}参数，实际提供了 {n_args} 个",
+                    function=func_name,
+                )
+        for arg in node.args:
+            _check_formula_ast_node(
+                arg,
+                field=field,
+                allowed_names=allowed_names,
+                allowed_functions=allowed_functions,
+            )
+        return
+
+    raise _data_ref_error(
+        field,
+        f"公式包含不支持的语法元素：{type(node).__name__}",
+        node_type=type(node).__name__,
+    )
+
+
+def validate_formula_expression(
+    params: Mapping[str, Any],
+    *,
+    field: str,
+    rule: Mapping[str, Any],
+) -> None:
+    """校验带 ``formula_expression`` 标注的公式表达式与输入列别名。"""
+    inputs_field = str(rule.get("inputs_field") or "")
+    alias_field = str(rule.get("alias_field") or "")
+    raw_funcs = rule.get("allowed_functions")
+    allowed_functions = frozenset(
+        str(f)
+        for f in (
+            raw_funcs
+            if isinstance(raw_funcs, (list, tuple)) and raw_funcs
+            else _DEFAULT_FORMULA_FUNCTIONS
+        )
+    )
+    raw_builtins = rule.get("builtin_vars")
+    builtin_vars = frozenset(
+        str(v)
+        for v in (
+            raw_builtins
+            if isinstance(raw_builtins, (list, tuple)) and raw_builtins
+            else _DEFAULT_FORMULA_BUILTIN_VARS
+        )
+    )
+
+    declared_aliases: set[str] = set()
+    raw_inputs = params.get(inputs_field)
+    if not isinstance(raw_inputs, list) or not raw_inputs:
+        raise _data_ref_error(inputs_field or field, f"{inputs_field} 至少需要声明 1 个输入数据列")
+    for idx, item in enumerate(raw_inputs):
+        if not isinstance(item, Mapping):
+            raise _data_ref_error(f"{inputs_field}.{idx}", f"{inputs_field}[{idx}] 须为对象")
+        raw_alias = item.get(alias_field)
+        if not isinstance(raw_alias, str) or not raw_alias.strip():
+            raise _data_ref_error(
+                f"{inputs_field}.{idx}.{alias_field}",
+                f"输入列 #{idx + 1} 缺少变量代码（{alias_field}）",
+            )
+        alias = raw_alias.strip()
+        if not _ALIAS_RE.fullmatch(alias):
+            raise _data_ref_error(
+                f"{inputs_field}.{idx}.{alias_field}",
+                f"输入列 #{idx + 1} 变量代码 {alias!r} 非法（须匹配 ^[a-zA-Z_][a-zA-Z0-9_]*$）",
+                alias=alias,
+            )
+        if keyword.iskeyword(alias) or alias in ("True", "False", "None"):
+            raise _data_ref_error(
+                f"{inputs_field}.{idx}.{alias_field}",
+                f"输入列 #{idx + 1} 变量代码 {alias!r} 不能使用保留关键字",
+                alias=alias,
+            )
+        if alias in allowed_functions or alias in builtin_vars:
+            raise _data_ref_error(
+                f"{inputs_field}.{idx}.{alias_field}",
+                f"输入列 #{idx + 1} 变量代码 {alias!r} 与内置变量或函数重名",
+                alias=alias,
+            )
+        if alias in declared_aliases:
+            raise _data_ref_error(
+                f"{inputs_field}.{idx}.{alias_field}",
+                f"输入列变量代码重复：{alias!r}",
+                alias=alias,
+            )
+        declared_aliases.add(alias)
+
+    raw_expr = params.get(field)
+    if not isinstance(raw_expr, str) or not raw_expr.strip():
+        raise _data_ref_error(field, f"公式 {field} 不能为空")
+    expr = raw_expr.strip()
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        raise _data_ref_error(
+            field,
+            f"公式语法错误：{exc.msg}",
+            expression=expr,
+        ) from exc
+
+    allowed_names = frozenset(declared_aliases | builtin_vars)
+    _check_formula_ast_node(
+        tree,
+        field=field,
+        allowed_names=allowed_names,
+        allowed_functions=allowed_functions,
+    )
+
+
 def validate_generator_parameter_semantics(
     parameters_schema: Mapping[str, Any],
     params: Mapping[str, Any],
@@ -1031,7 +1487,11 @@ def validate_generator_parameter_semantics(
     baseline_resolution: str,
     target_descs: Mapping[int, DatasetColumnDescriptor],
 ) -> None:
-    """按 ``parameters_schema`` 通用标注（``daily_schedule``、``period_multiple_of_source``）做保存期校验。"""
+    """按 ``parameters_schema`` 通用标注做保存期校验。
+
+    支持 ``daily_schedule``、``period_multiple_of_source``、``equal_length_inputs``
+    与 ``formula_expression``。
+    """
     props = parameters_schema.get("properties")
     props_map = props if isinstance(props, Mapping) else None
     top_period_rule = parameters_schema.get("period_multiple_of_source")
@@ -1042,6 +1502,14 @@ def validate_generator_parameter_semantics(
             baseline_resolution=baseline_resolution,
             target_descs=target_descs,
             properties_schema=props_map,
+        )
+    top_equal_len_rule = parameters_schema.get("equal_length_inputs")
+    if isinstance(top_equal_len_rule, Mapping):
+        validate_equal_length_inputs(
+            params,
+            rule=top_equal_len_rule,
+            baseline_resolution=baseline_resolution,
+            target_descs=target_descs,
         )
 
     if props_map is None:
@@ -1059,6 +1527,13 @@ def validate_generator_parameter_semantics(
                 reject_sub_resolution_boundaries=bool(
                     ds_rule.get("reject_sub_resolution_boundaries", True)
                 ),
+            )
+        formula_rule = prop_schema.get("formula_expression")
+        if isinstance(formula_rule, Mapping):
+            validate_formula_expression(
+                params,
+                field=str(key),
+                rule=formula_rule,
             )
         prop_period_rule = prop_schema.get("period_multiple_of_source")
         if isinstance(prop_period_rule, Mapping):
@@ -1088,6 +1563,8 @@ __all__ = [
     "topological_sort_generators",
     "topological_sort_versions",
     "validate_daily_schedule_periods",
+    "validate_equal_length_inputs",
+    "validate_formula_expression",
     "validate_generator_parameter_semantics",
     "validate_period_multiple_of_source",
     "validate_reference_compatibility",

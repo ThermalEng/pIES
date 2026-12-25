@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import {
   buildDefaultGeneratorParameters, collectSelectableColumns, deriveStaticOutputPreview,
   extractRecipeReferencedDatasetIds, findDescendantDatasetIds, readDataReferenceConstraint,
-  driverUnitDims, factorUnitCompatible, unitsCompatible,
-  validateDailySchedulePeriods, validateGeneratorParameterSemantics, validatePeriodMultipleOfSource,
+  driverUnitDims, factorUnitCompatible, suggestFormulaAlias, unitsCompatible,
+  validateDailySchedulePeriods, validateEqualLengthInputs, validateFormulaExpression,
+  validateGeneratorParameterSemantics, validatePeriodMultipleOfSource,
 } from '../src/features/datasets/generatorDag.ts'
 
 assert.deepEqual(driverUnitDims('MW', 'integrate_step'), { energy: 1 })
@@ -240,3 +241,173 @@ assert.match(
   ) ?? '',
   /:30/,
 )
+
+// Formula generator: deriveStaticOutputPreview (from_references source_mode & from_param column name)
+const formulaPlugin = {
+  parameters_schema: {
+    equal_length_inputs: { inputs_field: 'inputs', source_field: 'source' },
+    properties: {
+      inputs: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            alias: { type: 'string' },
+            source: { type: 'object', data_reference: { kind: 'dataset_column', allowed_modes: ['data_raw', 'data_full'] } },
+          },
+        },
+      },
+      expression: {
+        type: 'string',
+        formula_expression: { inputs_field: 'inputs', alias_field: 'alias', source_field: 'source' },
+      },
+      output_column: { type: 'string', default: 'result' },
+      output_unit: { type: 'string', default: '1' },
+    },
+  },
+  output_contract: {
+    schema: 'ies.device-data',
+    source_mode: { from_references: 'inputs' },
+    kind: 'fixed_columns',
+    columns: [{ name: { from_param: 'output_column' }, unit: { from_param: 'output_unit' } }],
+  },
+}
+
+const formulaDefaults = buildDefaultGeneratorParameters(formulaPlugin.parameters_schema)
+assert.equal(formulaDefaults.inputs[0].alias, 'x1')
+assert.equal(suggestFormulaAlias(['x1'], ['max', 'hour_of_day'], 'hour_of_day'), 'x2')
+assert.equal(suggestFormulaAlias(['x1'], ['max'], 'pv_output'), 'pv_output')
+
+const formulaCols = [
+  { datasetId: 21, datasetName: 'raw_load', column: 'elec', unit: 'kW', resolution: '1h', rowCount: 24, sourceMode: 'data_raw', isPriceSeries: false, isGenerator: false, hasVersions: true },
+  { datasetId: 22, datasetName: 'raw_pv', column: 'pv', unit: 'kW', resolution: '1h', rowCount: 24, sourceMode: 'data_raw', isPriceSeries: false, isGenerator: false, hasVersions: true },
+  { datasetId: 23, datasetName: 'full_load', column: 'elec', unit: 'kW', resolution: '1h', rowCount: 8760, sourceMode: 'data_full', isPriceSeries: false, isGenerator: false, hasVersions: true },
+  { datasetId: 24, datasetName: 'pending_full', column: 'pv', unit: 'kW', resolution: '1h', rowCount: null, sourceMode: 'data_full', isPriceSeries: false, isGenerator: true, hasVersions: false },
+  { datasetId: 26, datasetName: 'short_full', column: 'elec', unit: 'kW', resolution: '1h', rowCount: 24, sourceMode: 'data_full', isPriceSeries: false, isGenerator: false, hasVersions: true },
+  { datasetId: 25, datasetName: 'half_hour', column: 'elec', unit: 'kW', resolution: '30min', rowCount: 24, sourceMode: 'data_raw', isPriceSeries: false, isGenerator: false, hasVersions: true },
+]
+
+assert.deepEqual(
+  deriveStaticOutputPreview(
+    formulaPlugin,
+    {
+      inputs: [
+        { alias: 'a', source: { dataset_id: 23, column: 'elec' } },
+        { alias: 'b', source: { dataset_id: 24, column: 'pv' } },
+      ],
+      output_column: 'net_load',
+      output_unit: 'kW',
+    },
+    formulaCols,
+  ),
+  { schema: 'ies.device-data', sourceMode: 'data_full', columns: [{ name: 'net_load', unit: 'kW' }] },
+)
+assert.equal(
+  deriveStaticOutputPreview(
+    formulaPlugin,
+    {
+      inputs: [{ alias: 'a', source: { dataset_id: 26, column: 'elec' } }],
+      output_column: 'net_load',
+      output_unit: 'kW',
+    },
+    formulaCols,
+    baseline1h,
+  ).sourceMode,
+  'data_raw',
+)
+assert.deepEqual(
+  deriveStaticOutputPreview(
+    formulaPlugin,
+    {
+      inputs: [
+        { alias: 'a', source: { dataset_id: 21, column: 'elec' } },
+        { alias: 'b', source: { dataset_id: 22, column: 'pv' } },
+      ],
+    },
+    formulaCols,
+  ),
+  { schema: 'ies.device-data', sourceMode: 'data_raw', columns: [{ name: 'result', unit: '1' }] },
+)
+assert.equal(
+  deriveStaticOutputPreview(formulaPlugin, { inputs: [{ alias: 'x1', source: { dataset_id: '', column: '' } }] }, formulaCols).sourceMode,
+  '',
+)
+
+// validateEqualLengthInputs
+const eqRule = formulaPlugin.parameters_schema.equal_length_inputs
+assert.equal(
+  validateEqualLengthInputs(
+    { inputs: [{ alias: 'a', source: { dataset_id: 21, column: 'elec' } }, { alias: 'b', source: { dataset_id: 22, column: 'pv' } }] },
+    eqRule, formulaCols, baseline1h, 'en',
+  ),
+  null,
+)
+assert.equal(
+  validateEqualLengthInputs(
+    { inputs: [{ alias: 'a', source: { dataset_id: 23, column: 'elec' } }, { alias: 'b', source: { dataset_id: 24, column: 'pv' } }] },
+    eqRule, formulaCols, baseline1h, 'en',
+  ),
+  null,
+)
+assert.match(
+  validateEqualLengthInputs(
+    { inputs: [{ alias: 'a', source: { dataset_id: 21, column: 'elec' } }, { alias: 'b', source: { dataset_id: 23, column: 'elec' } }] },
+    eqRule, formulaCols, baseline1h, 'en',
+  ) ?? '',
+  /lengths differ/i,
+)
+assert.match(
+  validateEqualLengthInputs(
+    { inputs: [{ alias: 'a', source: { dataset_id: 21, column: 'elec' } }, { alias: 'b', source: { dataset_id: 25, column: 'elec' } }] },
+    eqRule, formulaCols, baseline1h, 'en',
+  ) ?? '',
+  /resolution/i,
+)
+
+// validateFormulaExpression & validateGeneratorParameterSemantics
+const formulaRule = formulaPlugin.parameters_schema.properties.expression.formula_expression
+const validFormulaParams = {
+  inputs: [
+    { alias: 'load', source: { dataset_id: 21, column: 'elec' } },
+    { alias: 'pv', source: { dataset_id: 22, column: 'pv' } },
+  ],
+  expression: 'max(load - pv, 0) + if_else(0 <= hour_of_day < 12 and not (month == 1), clip(-pv ** 2, -10, 0), round(load, 2))',
+}
+assert.equal(validateFormulaExpression(validFormulaParams, 'expression', formulaRule, 'en'), null)
+assert.equal(
+  validateFormulaExpression({ ...validFormulaParams, expression: 'load / pv if pv > 0 else 0' }, 'expression', formulaRule, 'en'),
+  null,
+)
+assert.equal(
+  validateGeneratorParameterSemantics(formulaPlugin.parameters_schema, validFormulaParams, formulaCols, baseline1h, 'en'),
+  null,
+)
+for (const [expr, pattern] of [
+  ['unknown_id + 1', /Unknown identifier/i],
+  ['eval(load)', /not allowed/i],
+  ['load.__class__', /Unsupported character/i],
+  ['load[0]', /Unsupported character/i],
+  ['abs(load, pv)', /argument/i],
+  ['clip(load, 0)', /argument/i],
+  ['max(load)', /argument/i],
+  ['(load + pv', /Unmatched parenthesis/i],
+  ['load + pv)', /Unmatched closing/i],
+  ['load + True', /keyword/i],
+]) {
+  assert.match(
+    validateFormulaExpression({ ...validFormulaParams, expression: expr }, 'expression', formulaRule, 'en') ?? '',
+    pattern,
+    expr,
+  )
+}
+for (const [inputs, pattern] of [
+  [[{ alias: 'a' }, { alias: 'a' }], /Duplicate/i],
+  [[{ alias: 'for' }], /reserved keyword/i],
+  [[{ alias: 'hour_of_day' }], /shadows/i],
+  [[{ alias: 'max' }], /shadows/i],
+]) {
+  assert.match(
+    validateFormulaExpression({ inputs, expression: 'step' }, 'expression', formulaRule, 'en') ?? '',
+    pattern,
+  )
+}

@@ -305,3 +305,350 @@ def test_validate_period_multiple_of_source():
         baseline_resolution="1h",
         target_descs=descs,
     )
+
+
+def test_derive_declared_output_from_references_source_mode_and_param_column_name():
+    from iesplan.dataset.contracts import DataValidationError
+    from iesplan.dataset.dag import (
+        DatasetColumnDescriptor,
+        derive_declared_output,
+        normalize_and_extract_references,
+    )
+
+    schema = {
+        "properties": {
+            "inputs": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "alias": {"type": "string"},
+                        "source": {
+                            "type": "object",
+                            "data_reference": {
+                                "kind": "dataset_column",
+                                "allowed_modes": ["data_raw", "data_full"],
+                            },
+                        },
+                    },
+                },
+            }
+        }
+    }
+    contract = {
+        "schema": "ies.device-data",
+        "source_mode": {"from_references": "inputs"},
+        "kind": "fixed_columns",
+        "columns": [
+            {"name": {"from_param": "output_column"}, "unit": {"from_param": "output_unit"}}
+        ],
+    }
+    params = {
+        "inputs": [
+            {"alias": "load", "source": {"dataset_id": 10, "column": "elec"}},
+            {"alias": "pv", "source": {"dataset_id": 11, "column": "solar"}},
+        ],
+        "output_column": "net_load",
+        "output_unit": "kW",
+    }
+    norm, refs = normalize_and_extract_references(schema, params)
+
+    # All data_full with matching horizon_points -> data_full
+    full_descs = {
+        10: DatasetColumnDescriptor(
+            10, "ies.device-data", "data_full", "1h", {"elec": "kW"}, row_count=8760
+        ),
+        11: DatasetColumnDescriptor(
+            11, "ies.device-data", "data_full", "1h", {"solar": "kW"}, row_count=8760
+        ),
+    }
+    out_full = derive_declared_output(
+        contract, norm, refs, full_descs, baseline_resolution="1h", horizon_points=8760
+    )
+    assert out_full == {
+        "schema": "ies.device-data",
+        "resolution": "1h",
+        "source_mode": "data_full",
+        "columns": [{"name": "net_load", "unit": "kW"}],
+    }
+
+    # Any data_raw input -> data_raw
+    raw_descs = {
+        10: DatasetColumnDescriptor(10, "ies.device-data", "data_raw", "1h", {"elec": "kW"}, row_count=24),
+        11: DatasetColumnDescriptor(11, "ies.device-data", "data_raw", "1h", {"solar": "kW"}, row_count=24),
+    }
+    out_raw = derive_declared_output(
+        contract, norm, refs, raw_descs, baseline_resolution="1h", horizon_points=8760
+    )
+    assert out_raw["source_mode"] == "data_raw"
+
+    # data_full with row_count != horizon_points -> data_raw
+    stale_horizon_descs = {
+        10: DatasetColumnDescriptor(
+            10, "ies.device-data", "data_full", "1h", {"elec": "kW"}, row_count=8760
+        ),
+        11: DatasetColumnDescriptor(
+            11, "ies.device-data", "data_full", "1h", {"solar": "kW"}, row_count=8760
+        ),
+    }
+    out_mismatch_horizon = derive_declared_output(
+        contract, norm, refs, stale_horizon_descs, baseline_resolution="1h", horizon_points=17520
+    )
+    assert out_mismatch_horizon["source_mode"] == "data_raw"
+
+    # Reserved column name "step" and invalid unit rejected
+    with pytest.raises(DataValidationError, match="step"):
+        derive_declared_output(
+            contract, {**norm, "output_column": "step"}, refs, full_descs, baseline_resolution="1h"
+        )
+    with pytest.raises(DataValidationError, match="单位"):
+        derive_declared_output(
+            contract, {**norm, "output_unit": "not_a_unit"}, refs, full_descs, baseline_resolution="1h"
+        )
+    with pytest.raises(DataValidationError, match="至少需提供 1 条"):
+        derive_declared_output(contract, norm, [], full_descs, baseline_resolution="1h")
+
+
+def test_validate_equal_length_inputs_and_formula_expression_and_nested_schema():
+    import json
+    from pathlib import Path
+
+    from jsonschema import Draft202012Validator
+
+    from iesplan.dataset.contracts import DataValidationError
+    from iesplan.dataset.dag import (
+        DatasetColumnDescriptor,
+        validate_equal_length_inputs,
+        validate_formula_expression,
+        validate_generator_parameter_semantics,
+    )
+
+    eq_rule = {"inputs_field": "inputs", "source_field": "source"}
+    formula_rule = {
+        "inputs_field": "inputs",
+        "alias_field": "alias",
+        "source_field": "source",
+    }
+    schema = {
+        "equal_length_inputs": eq_rule,
+        "properties": {
+            "expression": {"type": "string", "formula_expression": formula_rule},
+        },
+    }
+    descs = {
+        1: DatasetColumnDescriptor(1, "ies.device-data", "data_raw", "1h", {"a": "kW"}, row_count=24),
+        2: DatasetColumnDescriptor(2, "ies.device-data", "data_raw", "1h", {"b": "kW"}, row_count=24),
+        3: DatasetColumnDescriptor(3, "ies.device-data", "data_full", "1h", {"c": "kW"}, row_count=8760),
+        4: DatasetColumnDescriptor(4, "ies.device-data", "data_full", "1h", {"d": "kW"}, row_count=8760),
+        5: DatasetColumnDescriptor(5, "ies.device-data", "data_raw", "30min", {"e": "kW"}, row_count=24),
+    }
+
+    # Equal-length data_raw and data_full both pass
+    valid_raw_params = {
+        "inputs": [
+            {"alias": "load", "source": {"dataset_id": 1, "column": "a"}},
+            {"alias": "pv", "source": {"dataset_id": 2, "column": "b"}},
+        ],
+        "expression": (
+            "max(load - pv, 0) + if_else("
+            "0 <= hour_of_day < 12 and not (month == 1), "
+            "clip(load, 0, 50), round(pv, 2))"
+        ),
+    }
+    validate_generator_parameter_semantics(
+        schema, valid_raw_params, baseline_resolution="1h", target_descs=descs
+    )
+    validate_equal_length_inputs(
+        {
+            "inputs": [
+                {"alias": "c", "source": {"dataset_id": 3, "column": "c"}},
+                {"alias": "d", "source": {"dataset_id": 4, "column": "d"}},
+            ]
+        },
+        rule=eq_rule,
+        baseline_resolution="1h",
+        target_descs=descs,
+    )
+
+    # Mixed-length rejection (24 vs 8760)
+    with pytest.raises(DataValidationError, match="长度不一致"):
+        validate_equal_length_inputs(
+            {
+                "inputs": [
+                    {"alias": "a", "source": {"dataset_id": 1, "column": "a"}},
+                    {"alias": "c", "source": {"dataset_id": 3, "column": "c"}},
+                ]
+            },
+            rule=eq_rule,
+            baseline_resolution="1h",
+            target_descs=descs,
+        )
+
+    # Resolution mismatch rejection
+    with pytest.raises(DataValidationError, match="分辨率"):
+        validate_equal_length_inputs(
+            {
+                "inputs": [
+                    {"alias": "a", "source": {"dataset_id": 1, "column": "a"}},
+                    {"alias": "e", "source": {"dataset_id": 5, "column": "e"}},
+                ]
+            },
+            rule=eq_rule,
+            baseline_resolution="1h",
+            target_descs=descs,
+        )
+
+    # Valid Python ternary & calendar builtins
+    validate_formula_expression(
+        {
+            "inputs": [{"alias": "x1", "source": {"dataset_id": 1, "column": "a"}}],
+            "expression": "x1 * 2 if day_of_year > 100 or year >= 2025 else step + 1",
+        },
+        field="expression",
+        rule=formula_rule,
+    )
+
+    # Disallowed formulas: unknown var, disallowed func, attribute, subscript, comprehension,
+    # keyword arg, starred arg, string/bool constant, arity errors, bare function name
+    bad_exprs = [
+        ("unknown_var + 1", "未声明"),
+        ("__import__('os')", "未允许的函数"),
+        ("eval('1')", "未允许的函数"),
+        ("load.__class__", "语法元素"),
+        ("load[0]", "语法元素"),
+        ("[x for x in load]", "语法元素"),
+        ("round(load, ndigits=2)", "关键字参数"),
+        ("max(*load)", "星号展开"),
+        ("load + True", "有限数值常量"),
+        ("abs(load, pv)", "参数数量"),
+        ("clip(load, 0)", "参数数量"),
+        ("if_else(load > 0, load)", "参数数量"),
+        ("max(load)", "参数数量"),
+        ("max + 1", "调用形式"),
+        ("load // 2", "二元运算符"),
+    ]
+    for expr, match in bad_exprs:
+        with pytest.raises(DataValidationError, match=match):
+            validate_formula_expression(
+                {**valid_raw_params, "expression": expr},
+                field="expression",
+                rule=formula_rule,
+            )
+
+    # Duplicate, keyword, shadowed, and malformed aliases rejected
+    bad_inputs = [
+        ([{"alias": "x1"}, {"alias": "x1"}], "重复"),
+        ([{"alias": "for"}], "保留关键字"),
+        ([{"alias": "True"}], "保留关键字"),
+        ([{"alias": "hour_of_day"}], "内置变量或函数"),
+        ([{"alias": "max"}], "内置变量或函数"),
+        ([{"alias": "1bad"}], "非法"),
+    ]
+    for inputs, match in bad_inputs:
+        with pytest.raises(DataValidationError, match=match):
+            validate_formula_expression(
+                {"inputs": inputs, "expression": "step"},
+                field="expression",
+                rule=formula_rule,
+            )
+
+    # plugin-1.0.0.schema.json rejects misplaced/nested formula_expression & equal_length_inputs
+    repo_root = Path(__file__).resolve().parents[2]
+    plugin_schema = json.loads(
+        (repo_root / "contracts/schemas/plugin-1.0.0.schema.json").read_text(encoding="utf-8")
+    )
+    validator = Draft202012Validator(plugin_schema)
+    base_manifest = {
+        "schema": "ies.algorithm-plugin",
+        "schema_version": "1.0.0",
+        "plugin_id": "acme.data_generator.test_formula",
+        "version": "1.0.0",
+        "kind": "data_generator",
+        "name": {"zh_cn": "测试", "en_us": "Test"},
+        "description": "Test",
+        "license": "MPL-2.0",
+        "compatibility": {"pies": ">=2.0.0,<3.0.0"},
+        "consumes": ["ies.data-generator-input@1.0.0"],
+        "produces": ["ies.device-data@1.0.0"],
+        "output_contract": {
+            "schema": "ies.device-data",
+            "source_mode": {"from_references": "inputs"},
+            "kind": "fixed_columns",
+            "columns": [{"name": {"from_param": "out_col"}, "unit": "kW"}],
+        },
+        "runtime": {"entrypoint": ["python3", "generate.py"]},
+        "parameters_schema": {
+            "type": "object",
+            "equal_length_inputs": {"inputs_field": "inputs", "source_field": "source"},
+            "properties": {
+                "expression": {
+                    "type": "string",
+                    "formula_expression": {
+                        "inputs_field": "inputs",
+                        "alias_field": "alias",
+                        "source_field": "source",
+                    },
+                }
+            },
+        },
+        "resources": {
+            "default": {"cpu": 1, "memory_mb": 256, "timeout_seconds": 60, "process_limit": 8},
+            "maximum": {"cpu": 2, "memory_mb": 512, "timeout_seconds": 120, "process_limit": 16},
+        },
+        "extensions": {},
+    }
+    assert validator.is_valid(base_manifest)
+
+    for bad_params_schema in (
+        # formula_expression on root is forbidden
+        {
+            "type": "object",
+            "formula_expression": {
+                "inputs_field": "inputs",
+                "alias_field": "alias",
+                "source_field": "source",
+            },
+        },
+        # equal_length_inputs on top-level property is forbidden
+        {
+            "type": "object",
+            "properties": {
+                "inputs": {
+                    "type": "array",
+                    "equal_length_inputs": {"inputs_field": "inputs", "source_field": "source"},
+                }
+            },
+        },
+        # Nested formula_expression inside items is forbidden
+        {
+            "type": "object",
+            "properties": {
+                "nested": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "formula_expression": {
+                            "inputs_field": "inputs",
+                            "alias_field": "alias",
+                            "source_field": "source",
+                        },
+                    },
+                }
+            },
+        },
+        # Nested equal_length_inputs inside oneOf is forbidden
+        {
+            "type": "object",
+            "properties": {
+                "nested": {
+                    "oneOf": [
+                        {
+                            "type": "object",
+                            "equal_length_inputs": {"inputs_field": "inputs", "source_field": "source"},
+                        }
+                    ]
+                }
+            },
+        },
+    ):
+        assert not validator.is_valid({**base_manifest, "parameters_schema": bad_params_schema})

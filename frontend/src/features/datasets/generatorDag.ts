@@ -432,6 +432,37 @@ export function buildDefaultGeneratorParameters(
       out[key] = [buildDefaultArrayItem(rawProp.items)]
     }
   }
+  // If any top-level property carries formula_expression, pre-fill a clean default alias on empty first row
+  for (const rawProp of Object.values(schema.properties)) {
+    if (!isPlainObject(rawProp) || !isPlainObject(rawProp.formula_expression)) continue
+    const rule = rawProp.formula_expression
+    const inputsField = typeof rule.inputs_field === 'string' ? rule.inputs_field : ''
+    const aliasField = typeof rule.alias_field === 'string' ? rule.alias_field : ''
+    if (!inputsField || !aliasField) continue
+    const rows = out[inputsField]
+    if (Array.isArray(rows)) {
+      const reserved = new Set<string>([
+        ...(Array.isArray(rule.allowed_functions)
+          ? rule.allowed_functions.filter((x): x is string => typeof x === 'string')
+          : DEFAULT_FORMULA_FUNCTIONS),
+        ...(Array.isArray(rule.builtin_vars)
+          ? rule.builtin_vars.filter((x): x is string => typeof x === 'string')
+          : DEFAULT_FORMULA_BUILTIN_VARS),
+      ])
+      const existing = new Set<string>()
+      for (const row of rows) {
+        if (!isPlainObject(row)) continue
+        const cur = typeof row[aliasField] === 'string' ? row[aliasField].trim() : ''
+        if (cur) {
+          existing.add(cur)
+        } else {
+          const suggested = suggestFormulaAlias(existing, reserved)
+          row[aliasField] = suggested
+          existing.add(suggested)
+        }
+      }
+    }
+  }
   return out
 }
 
@@ -490,26 +521,77 @@ function resolveContractField(
   return ''
 }
 
+function resolveSourceModeFromReferences(
+  sourceParam: string,
+  parameters: Record<string, unknown>,
+  allColumns: readonly SelectableColumnOption[],
+  projectBaseline?: { resolution?: string | null; start_year?: number | null; operation_years?: number | null } | null,
+): string {
+  const rawSource = sourceParam ? parameters[sourceParam] : undefined
+  const matched: SelectableColumnOption[] = []
+  const collectRef = (candidate: unknown) => {
+    if (!isPlainObject(candidate)) return
+    const src = isPlainObject(candidate.source) ? candidate.source : candidate
+    const id = parsePositiveInt(src.dataset_id)
+    const col = typeof src.column === 'string' ? src.column.trim() : ''
+    if (id === null || !col) return
+    const opt = allColumns.find((c) => c.datasetId === id && c.column === col)
+    if (opt) matched.push(opt)
+  }
+  if (Array.isArray(rawSource)) {
+    for (const item of rawSource) collectRef(item)
+  } else {
+    collectRef(rawSource)
+  }
+  if (matched.length === 0) return ''
+  const horizonPoints = computeProjectHorizonSteps(projectBaseline)
+  const allFull = matched.every((opt) => {
+    if (opt.sourceMode !== 'data_full') return false
+    if (
+      horizonPoints !== null &&
+      opt.rowCount !== null &&
+      opt.rowCount !== undefined &&
+      opt.rowCount !== horizonPoints
+    ) {
+      return false
+    }
+    return true
+  })
+  return allFull ? 'data_full' : 'data_raw'
+}
+
 /** 依据插件 output_contract 与当前参数草稿实时推导静态输出预览。 */
 export function deriveStaticOutputPreview(
   plugin: StageCatalogEntryDto | null | undefined,
   parameters: Record<string, unknown>,
   allColumns: readonly SelectableColumnOption[],
+  projectBaseline?: { resolution?: string | null; start_year?: number | null; operation_years?: number | null } | null,
 ): StaticOutputPreview | null {
   if (!plugin || !isPlainObject(plugin.output_contract)) return null
   const contract = plugin.output_contract
   const schema = typeof contract.schema === 'string' ? contract.schema : 'ies.device-data'
-  const sourceMode = resolveContractField(contract.source_mode, parameters, plugin.parameters_schema) || 'data_full'
+  let sourceMode = ''
+  if (isPlainObject(contract.source_mode) && typeof contract.source_mode.from_references === 'string') {
+    sourceMode = resolveSourceModeFromReferences(
+      contract.source_mode.from_references,
+      parameters,
+      allColumns,
+      projectBaseline,
+    )
+  } else {
+    sourceMode = resolveContractField(contract.source_mode, parameters, plugin.parameters_schema) || 'data_full'
+  }
 
   const kind = typeof contract.kind === 'string' ? contract.kind : 'fixed_columns'
   if (kind === 'fixed_columns') {
     const rawCols = Array.isArray(contract.columns) ? contract.columns : []
     const columns: GeneratorDeclaredColumn[] = rawCols
-      .filter((c): c is Record<string, unknown> => isPlainObject(c) && typeof c.name === 'string')
+      .filter((c): c is Record<string, unknown> => isPlainObject(c))
       .map((c) => ({
-        name: String(c.name),
+        name: resolveContractField(c.name, parameters, plugin.parameters_schema),
         unit: resolveContractField(c.unit, parameters, plugin.parameters_schema),
       }))
+      .filter((c) => Boolean(c.name))
     return { schema, sourceMode, columns }
   }
 
@@ -749,7 +831,496 @@ export function validatePeriodMultipleOfSource(
   return null
 }
 
-/** 统一运行 parameters_schema 上的通用业务标注预检（daily_schedule、period_multiple_of_source）。 */
+export const DEFAULT_FORMULA_FUNCTIONS: readonly string[] = [
+  'abs',
+  'min',
+  'max',
+  'clip',
+  'round',
+  'floor',
+  'ceil',
+  'sqrt',
+  'pow',
+  'exp',
+  'log',
+  'sin',
+  'cos',
+  'if_else',
+]
+
+export const DEFAULT_FORMULA_BUILTIN_VARS: readonly string[] = [
+  'step',
+  'hour_of_day',
+  'day_of_year',
+  'month',
+  'year',
+]
+
+const FORMULA_FUNC_ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
+  abs: [1, 1],
+  min: [2, null],
+  max: [2, null],
+  clip: [3, 3],
+  round: [1, 2],
+  floor: [1, 1],
+  ceil: [1, 1],
+  sqrt: [1, 1],
+  pow: [2, 2],
+  exp: [1, 1],
+  log: [1, 1],
+  sin: [1, 1],
+  cos: [1, 1],
+  if_else: [3, 3],
+}
+
+const PYTHON_KEYWORDS = new Set<string>([
+  'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break',
+  'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally',
+  'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal',
+  'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield',
+])
+
+const FORMULA_ALIAS_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/
+
+/** 为多列公式输入行建议唯一合法变量代码（优先清理后的列名，否则 x1/x2/...）。 */
+export function suggestFormulaAlias(
+  existingAliases: Iterable<string>,
+  reservedNames?: Iterable<string>,
+  preferredColumn?: string | null,
+): string {
+  const taken = new Set<string>()
+  for (const a of existingAliases) {
+    if (a.trim()) taken.add(a.trim())
+  }
+  if (reservedNames) {
+    for (const r of reservedNames) {
+      if (r.trim()) taken.add(r.trim())
+    }
+  }
+  if (preferredColumn && preferredColumn.trim()) {
+    let cleaned = preferredColumn.trim().replace(/[^a-zA-Z0-9_]/g, '_')
+    if (/^[0-9]/.test(cleaned)) cleaned = `_${cleaned}`
+    if (
+      FORMULA_ALIAS_RE.test(cleaned) &&
+      !PYTHON_KEYWORDS.has(cleaned) &&
+      !taken.has(cleaned)
+    ) {
+      return cleaned
+    }
+  }
+  for (let i = 1; i < 10000; i++) {
+    const candidate = `x${i}`
+    if (!taken.has(candidate) && !PYTHON_KEYWORDS.has(candidate)) {
+      return candidate
+    }
+  }
+  return 'x_col'
+}
+
+/** 校验带 equal_length_inputs 标注的输入列具有一致的时间分辨率与完全相同的数据长度。 */
+export function validateEqualLengthInputs(
+  params: Record<string, unknown>,
+  rule: Record<string, unknown>,
+  columns: readonly SelectableColumnOption[],
+  projectBaseline: { resolution?: string | null; start_year?: number | null; operation_years?: number | null } | null | undefined,
+  locale: 'zh' | 'en',
+): string | null {
+  const zh = locale === 'zh'
+  const inputsField = typeof rule.inputs_field === 'string' ? rule.inputs_field : ''
+  const sourceField = typeof rule.source_field === 'string' ? rule.source_field : ''
+  if (!inputsField) return null
+  const rawInputs = params[inputsField]
+  if (!Array.isArray(rawInputs) || rawInputs.length === 0) return null
+
+  let firstRes: { label: string; res: string } | null = null
+  let firstLen: { label: string; rows: number } | null = null
+
+  for (const item of rawInputs) {
+    if (!isPlainObject(item)) continue
+    const src = sourceField ? item[sourceField] : item
+    if (!isPlainObject(src)) continue
+    const dsId = parsePositiveInt(src.dataset_id)
+    const colName = typeof src.column === 'string' ? src.column.trim() : ''
+    if (dsId === null || !colName) continue
+    const opt = columns.find((c) => c.datasetId === dsId && c.column === colName)
+    if (!opt) continue
+    const alias = typeof item.alias === 'string' && item.alias.trim() ? item.alias.trim() : ''
+    const label = alias ? `${alias} (#${dsId}.${colName})` : `#${dsId}.${colName}`
+
+    if (opt.resolution) {
+      if (projectBaseline?.resolution && opt.resolution !== projectBaseline.resolution) {
+        return zh
+          ? `输入列 ${label} 的时间分辨率（${opt.resolution}）与当前项目基线分辨率（${projectBaseline.resolution}）不一致`
+          : `Input ${label} resolution (${opt.resolution}) does not match project baseline (${projectBaseline.resolution})`
+      }
+      if (!firstRes) {
+        firstRes = { label, res: opt.resolution }
+      } else if (opt.resolution !== firstRes.res) {
+        return zh
+          ? `输入列时间分辨率不一致：${firstRes.label} 为 ${firstRes.res}，而 ${label} 为 ${opt.resolution}`
+          : `Input resolutions differ: ${firstRes.label} (${firstRes.res}) vs ${label} (${opt.resolution})`
+      }
+    }
+
+    let rows = opt.rowCount ?? null
+    if (rows === null && opt.sourceMode === 'data_full') {
+      rows = computeProjectHorizonSteps(projectBaseline)
+    }
+    if (rows !== null && rows > 0) {
+      if (!firstLen) {
+        firstLen = { label, rows }
+      } else if (rows !== firstLen.rows) {
+        return zh
+          ? `输入数据列长度不一致（${firstLen.label}: ${firstLen.rows} 步 vs ${label}: ${rows} 步），不允许不同长度混算`
+          : `Input lengths differ (${firstLen.label}: ${firstLen.rows} steps vs ${label}: ${rows} steps); mixed-length synthesis is not allowed`
+      }
+    }
+  }
+  return null
+}
+
+type FormulaTokenKind = 'NUMBER' | 'IDENT' | 'OP' | 'LPAREN' | 'RPAREN' | 'COMMA' | 'EOF'
+interface FormulaToken {
+  kind: FormulaTokenKind
+  value: string
+}
+
+function tokenizeFormula(expr: string, zh: boolean): { tokens: FormulaToken[]; error: string | null } {
+  const tokens: FormulaToken[] = []
+  let i = 0
+  const n = expr.length
+  while (i < n) {
+    const ch = expr[i]
+    if (/\s/.test(ch)) {
+      i++
+      continue
+    }
+    if (ch === '(') {
+      tokens.push({ kind: 'LPAREN', value: '(' })
+      i++
+      continue
+    }
+    if (ch === ')') {
+      tokens.push({ kind: 'RPAREN', value: ')' })
+      i++
+      continue
+    }
+    if (ch === ',') {
+      tokens.push({ kind: 'COMMA', value: ',' })
+      i++
+      continue
+    }
+    const two = expr.slice(i, i + 2)
+    if (two === '**' || two === '<=' || two === '>=' || two === '==' || two === '!=') {
+      tokens.push({ kind: 'OP', value: two })
+      i += 2
+      continue
+    }
+    if ('+-*/<>'.includes(ch)) {
+      tokens.push({ kind: 'OP', value: ch })
+      i++
+      continue
+    }
+    // Number literal (int, float, scientific notation like 1e-5, .5)
+    if (/[0-9]/.test(ch) || (ch === '.' && i + 1 < n && /[0-9]/.test(expr[i + 1]))) {
+      const match = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(expr.slice(i))
+      if (!match) {
+        return {
+          tokens: [],
+          error: zh ? `位置 ${i + 1} 处数字字面量无效` : `Invalid numeric literal at position ${i + 1}`,
+        }
+      }
+      const numVal = Number(match[0])
+      if (!Number.isFinite(numVal)) {
+        return {
+          tokens: [],
+          error: zh ? `数值常量超出有限范围：${match[0]}` : `Non-finite numeric literal: ${match[0]}`,
+        }
+      }
+      tokens.push({ kind: 'NUMBER', value: match[0] })
+      i += match[0].length
+      continue
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      const match = /^[a-zA-Z_][a-zA-Z0-9_]*/.exec(expr.slice(i))!
+      tokens.push({ kind: 'IDENT', value: match[0] })
+      i += match[0].length
+      continue
+    }
+    return {
+      tokens: [],
+      error: zh ? `公式包含不支持的字符：${ch}` : `Unsupported character in formula: ${ch}`,
+    }
+  }
+  tokens.push({ kind: 'EOF', value: '' })
+  return { tokens, error: null }
+}
+
+/** 校验带 formula_expression 标注的公式语法、变量代码、白名单函数与参数个数（与后端 dag.py AST 规则对齐）。 */
+export function validateFormulaExpression(
+  params: Record<string, unknown>,
+  fieldKey: string,
+  rule: Record<string, unknown>,
+  locale: 'zh' | 'en',
+): string | null {
+  const zh = locale === 'zh'
+  const inputsField = typeof rule.inputs_field === 'string' ? rule.inputs_field : ''
+  const aliasField = typeof rule.alias_field === 'string' ? rule.alias_field : ''
+  const allowedFuncs = new Set<string>(
+    Array.isArray(rule.allowed_functions) && rule.allowed_functions.length > 0
+      ? rule.allowed_functions.filter((x): x is string => typeof x === 'string')
+      : DEFAULT_FORMULA_FUNCTIONS,
+  )
+  const builtinVars = new Set<string>(
+    Array.isArray(rule.builtin_vars) && rule.builtin_vars.length > 0
+      ? rule.builtin_vars.filter((x): x is string => typeof x === 'string')
+      : DEFAULT_FORMULA_BUILTIN_VARS,
+  )
+
+  const rawInputs = params[inputsField]
+  if (!Array.isArray(rawInputs) || rawInputs.length === 0) {
+    return zh ? '至少需要配置 1 个输入数据列' : 'At least 1 input column is required'
+  }
+  const declaredAliases = new Set<string>()
+  for (let i = 0; i < rawInputs.length; i++) {
+    const item = rawInputs[i]
+    if (!isPlainObject(item)) {
+      return zh ? `输入列 #${i + 1} 格式无效` : `Input item #${i + 1} is invalid`
+    }
+    const rawAlias = typeof item[aliasField] === 'string' ? item[aliasField].trim() : ''
+    if (!rawAlias) {
+      return zh ? `输入列 #${i + 1} 缺少变量代码` : `Input #${i + 1} is missing an alias`
+    }
+    if (!FORMULA_ALIAS_RE.test(rawAlias)) {
+      return zh
+        ? `输入列 #${i + 1} 变量代码 "${rawAlias}" 非法（须为字母/下划线开头的标识符）`
+        : `Input #${i + 1} alias "${rawAlias}" must match ^[a-zA-Z_][a-zA-Z0-9_]*$`
+    }
+    if (PYTHON_KEYWORDS.has(rawAlias)) {
+      return zh
+        ? `输入列 #${i + 1} 变量代码 "${rawAlias}" 不能使用保留关键字`
+        : `Input #${i + 1} alias "${rawAlias}" cannot be a reserved keyword`
+    }
+    if (allowedFuncs.has(rawAlias) || builtinVars.has(rawAlias)) {
+      return zh
+        ? `输入列 #${i + 1} 变量代码 "${rawAlias}" 与内置变量或函数重名`
+        : `Input #${i + 1} alias "${rawAlias}" shadows a built-in variable or function`
+    }
+    if (declaredAliases.has(rawAlias)) {
+      return zh ? `输入列变量代码重复："${rawAlias}"` : `Duplicate input alias "${rawAlias}"`
+    }
+    declaredAliases.add(rawAlias)
+  }
+
+  const rawExpr = params[fieldKey]
+  const expr = typeof rawExpr === 'string' ? rawExpr.trim() : ''
+  if (!expr) {
+    return zh ? '请填写合成公式' : 'Formula expression cannot be empty'
+  }
+
+  const lexed = tokenizeFormula(expr, zh)
+  if (lexed.error) return lexed.error
+  const tokens = lexed.tokens
+  let pos = 0
+  const peek = () => tokens[pos]
+  const consume = () => tokens[pos++]
+  const allowedNames = new Set<string>([...declaredAliases, ...builtinVars])
+
+  const parseExpr = (): string | null => {
+    const err = parseOr()
+    if (err) return err
+    if (peek().kind === 'IDENT' && peek().value === 'if') {
+      consume()
+      const condErr = parseOr()
+      if (condErr) return condErr
+      if (peek().kind !== 'IDENT' || peek().value !== 'else') {
+        return zh ? '条件表达式缺少 else 分支' : 'Conditional expression missing "else"'
+      }
+      consume()
+      return parseExpr()
+    }
+    return null
+  }
+
+  const parseOr = (): string | null => {
+    let err = parseAnd()
+    if (err) return err
+    while (peek().kind === 'IDENT' && peek().value === 'or') {
+      consume()
+      err = parseAnd()
+      if (err) return err
+    }
+    return null
+  }
+
+  const parseAnd = (): string | null => {
+    let err = parseNot()
+    if (err) return err
+    while (peek().kind === 'IDENT' && peek().value === 'and') {
+      consume()
+      err = parseNot()
+      if (err) return err
+    }
+    return null
+  }
+
+  const parseNot = (): string | null => {
+    if (peek().kind === 'IDENT' && peek().value === 'not') {
+      consume()
+      return parseNot()
+    }
+    return parseCompare()
+  }
+
+  const parseCompare = (): string | null => {
+    let err = parseAdd()
+    if (err) return err
+    while (
+      peek().kind === 'OP' &&
+      ['<', '<=', '>', '>=', '==', '!='].includes(peek().value)
+    ) {
+      consume()
+      err = parseAdd()
+      if (err) return err
+    }
+    return null
+  }
+
+  const parseAdd = (): string | null => {
+    let err = parseMul()
+    if (err) return err
+    while (peek().kind === 'OP' && (peek().value === '+' || peek().value === '-')) {
+      consume()
+      err = parseMul()
+      if (err) return err
+    }
+    return null
+  }
+
+  const parseMul = (): string | null => {
+    let err = parseUnary()
+    if (err) return err
+    while (peek().kind === 'OP' && (peek().value === '*' || peek().value === '/')) {
+      consume()
+      err = parseUnary()
+      if (err) return err
+    }
+    return null
+  }
+
+  const parseUnary = (): string | null => {
+    if (peek().kind === 'OP' && (peek().value === '+' || peek().value === '-')) {
+      consume()
+      return parseUnary()
+    }
+    return parsePower()
+  }
+
+  const parsePower = (): string | null => {
+    const err = parsePrimary()
+    if (err) return err
+    if (peek().kind === 'OP' && peek().value === '**') {
+      consume()
+      return parseUnary()
+    }
+    return null
+  }
+
+  const parsePrimary = (): string | null => {
+    const tok = peek()
+    if (tok.kind === 'NUMBER') {
+      consume()
+      return null
+    }
+    if (tok.kind === 'LPAREN') {
+      consume()
+      const err = parseExpr()
+      if (err) return err
+      if (peek().kind !== 'RPAREN') {
+        return zh ? '公式括号未闭合，缺少 ")"' : 'Unmatched parenthesis: missing ")"'
+      }
+      consume()
+      return null
+    }
+    if (tok.kind === 'IDENT') {
+      const name = tok.value
+      consume()
+      if (peek().kind === 'LPAREN') {
+        if (!allowedFuncs.has(name)) {
+          return zh
+            ? `公式调用了未允许的函数 "${name}"`
+            : `Function "${name}" is not allowed`
+        }
+        consume() // '('
+        let argCount = 0
+        if (peek().kind !== 'RPAREN') {
+          while (true) {
+            const argErr = parseExpr()
+            if (argErr) return argErr
+            argCount++
+            if (peek().kind === 'COMMA') {
+              consume()
+              continue
+            }
+            break
+          }
+        }
+        if (peek().kind !== 'RPAREN') {
+          return zh ? `函数 ${name}(...) 缺少闭合括号 ")"` : `Missing ")" in call to ${name}(...)`
+        }
+        consume() // ')'
+        const arity = FORMULA_FUNC_ARITY[name]
+        if (arity) {
+          const [minArgs, maxArgs] = arity
+          if (argCount < minArgs || (maxArgs !== null && argCount > maxArgs)) {
+            const expStr =
+              maxArgs === null
+                ? (zh ? `至少 ${minArgs} 个` : `at least ${minArgs}`)
+                : minArgs === maxArgs
+                  ? `${minArgs}`
+                  : `${minArgs}-${maxArgs}`
+            return zh
+              ? `函数 ${name} 参数数量错误：需要 ${expStr} 个参数，实际提供了 ${argCount} 个`
+              : `Function ${name} expects ${expStr} argument(s), got ${argCount}`
+          }
+        }
+        return null
+      }
+      if (PYTHON_KEYWORDS.has(name)) {
+        return zh ? `公式语法错误：意外的关键字 "${name}"` : `Syntax error: unexpected keyword "${name}"`
+      }
+      if (!allowedNames.has(name)) {
+        if (allowedFuncs.has(name)) {
+          return zh
+            ? `函数 "${name}" 须以调用形式 ${name}(...) 使用`
+            : `Function "${name}" must be called as ${name}(...)`
+        }
+        return zh
+          ? `公式包含未声明的标识符 "${name}"`
+          : `Unknown identifier "${name}" in formula`
+      }
+      return null
+    }
+    return zh
+      ? `公式语法错误：意外的符号 "${tok.value || '结尾'}"`
+      : `Formula syntax error near "${tok.value || 'end of expression'}"`
+  }
+
+  const parseErr = parseExpr()
+  if (parseErr) return parseErr
+  if (peek().kind !== 'EOF') {
+    const extra = peek().value
+    if (extra === ')') {
+      return zh ? '公式存在多余的右括号 ")"' : 'Unmatched closing parenthesis ")"'
+    }
+    return zh
+      ? `公式语法错误：多余的符号 "${extra}"`
+      : `Unexpected token "${extra}" in formula`
+  }
+  return null
+}
+
+/** 统一运行 parameters_schema 上的通用业务标注预检（daily_schedule、period_multiple_of_source、equal_length_inputs、formula_expression）。 */
 export function validateGeneratorParameterSemantics(
   schema: Record<string, unknown> | null | undefined,
   params: Record<string, unknown>,
@@ -771,6 +1342,16 @@ export function validateGeneratorParameterSemantics(
     )
     if (err) return err
   }
+  if (isPlainObject(schema.equal_length_inputs)) {
+    const err = validateEqualLengthInputs(
+      params,
+      schema.equal_length_inputs,
+      columns,
+      projectBaseline,
+      locale,
+    )
+    if (err) return err
+  }
   if (!props) return null
   for (const [key, rawProp] of Object.entries(props)) {
     if (!isPlainObject(rawProp)) continue
@@ -780,6 +1361,15 @@ export function validateGeneratorParameterSemantics(
         rejectSubResolutionBoundaries: rawProp.daily_schedule.reject_sub_resolution_boundaries !== false,
       })
       if (!check.ok && check.error) return check.error
+    }
+    if (isPlainObject(rawProp.formula_expression)) {
+      const err = validateFormulaExpression(
+        params,
+        key,
+        rawProp.formula_expression,
+        locale,
+      )
+      if (err) return err
     }
     if (isPlainObject(rawProp.period_multiple_of_source)) {
       const err = validatePeriodMultipleOfSource(
