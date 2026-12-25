@@ -7,8 +7,8 @@
  * 列(与 application/tasks/views.py 同形); 后端可空事实原样透传为 null
  * (idempotency_key/progress.attempt_no/progress.updated_at 等)。
  * completed_at/latest_* 仅列表项携带(详情/提交一律 null, 不反查);
- * 无 project_id/deadline/outcome_note 键(后端未发布, 不猜测: project_id
- * 取请求作用域入参, deadline/outcome_note 恒为 null)。
+ * 无 project_id/deadline 键(后端未发布, 不猜测: project_id
+ * 取请求作用域入参, deadline 恒为 null)。
  * 畸形体自然抛错可见, 不伪装成功。
  */
 
@@ -134,8 +134,6 @@ export function taskDetailFromServer(body: TaskDetailResponseDto, projectId: num
       source: p.source === 'redis' ? 'redis' : 'pg',
       retry: false,
     },
-    // 后端详情无 outcome_note 键: 恒为 null, 不猜测。
-    outcome_note: null,
     diagnostics: d.diagnostics.map(taskDiagFromServer),
     // 详情体无 evidence 键: 空数组(补充读取见 api.get, 不在此探测)。
     evidence: [],

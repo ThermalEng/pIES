@@ -586,51 +586,6 @@ export function patchDeviceFormInText(
   return stringifyYaml(doc, { lineWidth: 0 })
 }
 
-/** 将常用基础字段表单回写至 device-model YAML，保留 equations 与 inputs 等其余顶层节。 */
-export function applyDeviceFormToText(rawText: string, form: Omit<DeviceBasicFormState, 'valid'>): string {
-  const doc = parseDocForFormEdit(rawText)
-
-  const prevDevice = doc.device && typeof doc.device === 'object' && !Array.isArray(doc.device)
-    ? (doc.device as Record<string, unknown>)
-    : {}
-  const prevNames = prevDevice.names && typeof prevDevice.names === 'object' && !Array.isArray(prevDevice.names)
-    ? (prevDevice.names as Record<string, unknown>)
-    : {}
-  const nextNames: Record<string, unknown> = { ...prevNames }
-  if (form.nameZh.trim()) nextNames['zh-CN'] = form.nameZh
-  else delete nextNames['zh-CN']
-  if (form.nameEn.trim()) nextNames['en-US'] = form.nameEn
-  else delete nextNames['en-US']
-
-  doc.device = {
-    ...prevDevice,
-    id: form.deviceId.trim(),
-    names: nextNames,
-    ...(form.category !== undefined ? { category: form.category } : {}),
-    ...(form.tier !== undefined ? { tier: form.tier } : {}),
-    ...(form.tags !== undefined ? { tags: form.tags } : {}),
-  }
-  if (form.assetOrigin !== undefined) {
-    doc.asset_origin = form.assetOrigin
-  }
-
-  const prevProps = doc.properties && typeof doc.properties === 'object' && !Array.isArray(doc.properties)
-    ? (doc.properties as Record<string, unknown>)
-    : {}
-  doc.properties = mergePropertiesToYaml(prevProps, form.properties)
-
-  const prevIfaces = doc.interfaces && typeof doc.interfaces === 'object' && !Array.isArray(doc.interfaces)
-    ? (doc.interfaces as Record<string, unknown>)
-    : {}
-  doc.interfaces = mergeInterfacesToYaml(prevIfaces, form.interfaces)
-
-  if (!doc.equations || typeof doc.equations !== 'object') {
-    doc.equations = { variables: {}, relations: [] }
-  }
-
-  return stringifyYaml(doc, { lineWidth: 0 })
-}
-
 /** 提取本地制品诊断摘要文本（拒绝原因/构建报错等）。 */
 export function formatArtifactDiagnostics(diagnostics: Record<string, unknown> | null): string | null {
   if (!diagnostics || typeof diagnostics !== 'object') return null

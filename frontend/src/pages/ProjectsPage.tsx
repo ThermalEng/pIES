@@ -32,7 +32,6 @@ import { formatDateTime, formatRelativeTime } from '../lib/format'
 import { copyLayout } from './model/canvasModel'
 import {
   Alert,
-  Badge,
   Button,
   Card,
   Dialog,
@@ -434,7 +433,6 @@ export default function ProjectsPage() {
             <THead>
               <TR>
                 <TH>{t('ies.common.name')}</TH>
-                <TH>{t('ies.project.role')}</TH>
                 <TH>{t('ies.common.status')}</TH>
                 <TH>{t('ies.common.updated_at')}</TH>
                 <TH>{t('ies.project.latest_task')}</TH>
@@ -464,9 +462,6 @@ export default function ProjectsPage() {
                       {project.description ? (
                         <div className="ies-projects__desc">{project.description}</div>
                       ) : null}
-                    </TD>
-                    <TD>
-                      <Badge label={t('ies.project.owner_role')} variant="neutral" />
                     </TD>
                     <TD>
                       <ProjectStatusBadge status={project.status} />

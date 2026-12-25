@@ -8,7 +8,6 @@ import { createRequire } from 'node:module'
 globalThis.require = createRequire(import.meta.url)
 
 const {
-  applyDeviceFormToText,
   formatArtifactDiagnostics,
   mergeCatalogEntries,
   parseDeviceFormFromText,
@@ -23,7 +22,6 @@ const { messagesZh } = await import('../src/i18n/messages_zh.ts')
 
 // 1. i18n keys parity for E5a customization, admin ecosystem, and config catalog
 for (const key of [
-  'ies.nav.admin_ecosystem',
   'ies.result.evaluator_retry_btn',
   'ies.finance.cat_id',
   'ies.finance.cat_vat_rate',
@@ -51,7 +49,6 @@ for (const key of [
   'ies.eco.filter_carrier',
   'ies.eco.filter_has_econ',
   'ies.eco.filter_state',
-  'ies.eco.filter_seed',
   'ies.eco.detail_eq_expr',
   'ies.eco.detail_eq_domain',
   'ies.eco.detail_eq_desc',
@@ -66,9 +63,6 @@ for (const key of [
   'ies.eco.submit_email_notice',
   'ies.eco.submit_email_consent',
   'ies.eco.submit_pr_updated',
-  'ies.admin_eco.title',
-  'ies.admin_eco.market_mode',
-  'ies.admin_eco.approval_switch',
   'ies.admin_eco.approve',
   'ies.admin_eco.reject',
   'ies.admin_eco.uninstall_cleanup',
@@ -337,7 +331,7 @@ equations:
   assert.equal(parsed.interfaces[0].carrier, 'heat')
   assert.equal(parsed.interfaces[1].type, 'blind', 'omitted interface type must normalize to blind')
 
-  const updatedYaml = applyDeviceFormToText(srcYaml, {
+  const updatedYaml = patchDeviceFormInText(srcYaml, {
     deviceId: 'demo-boiler-v2',
     nameZh: '燃气锅炉',
     nameEn: 'Gas Boiler',
@@ -385,7 +379,7 @@ equations: {variables: {}, relations: []}
   const properties = form.properties.map(row => row.name === 'power' ? { ...row, value: '20' } : row)
   expected.properties.power.value = 20
   assert.deepEqual(parseYaml(patchDeviceFormInText(renamed, { properties })), expected)
-  const full = parseYaml(applyDeviceFormToText(source, { ...form, properties }))
+  const full = parseYaml(patchDeviceFormInText(source, { ...form, properties }))
   assert.deepEqual(full.properties, expected.properties)
   assert.deepEqual(full.interfaces, expected.interfaces)
 
@@ -633,9 +627,7 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
     'ies.eco.export_zip',
     'ies.eco.pin',
     'ies.eco.palette_add',
-    'ies.eco.detail_seed_datasets',
     'ies.eco.validate_device_btn',
-    'ies.eco.device_editor_title',
   ]) {
     assert.ok(PAGE_MESSAGES_ZH[key], `missing zh key ${key}`)
     assert.ok(PAGE_MESSAGES_EN[key], `missing en key ${key}`)

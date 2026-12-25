@@ -13,7 +13,7 @@
  *
  * 页面组件约定(路径即约定,不得改名):
  *   src/pages/LoginPage.tsx         默认导出登录组件
- *   src/pages/ProjectListPage.tsx   默认导出项目列表组件
+ *   src/pages/ProjectsPage.tsx      默认导出项目列表组件
  *   src/pages/WorkbenchPage.tsx     默认导出工作台组件(useParams 取 :id)
  *   src/pages/HelpPage.tsx          默认导出帮助中心组件
  *   src/pages/SettingsPage.tsx      默认导出设置组件
@@ -64,7 +64,7 @@ function lazyPage(name: string) {
 }
 
 const LoginPage = lazyPage('LoginPage')
-const ProjectListPage = lazyPage('ProjectListPage')
+const ProjectsPage = lazyPage('ProjectsPage')
 const WorkbenchPage = lazyPage('WorkbenchPage')
 const HelpPage = lazyPage('HelpPage')
 const SettingsPage = lazyPage('SettingsPage')
@@ -326,7 +326,7 @@ export default function App() {
             </RequireAuth>
           }
         >
-          <Route path="/" element={<ProjectListPage />} />
+          <Route path="/" element={<ProjectsPage />} />
           {/* 自定义: 用户模型模板管理(一级菜单) */}
           <Route path="/custom" element={<CustomizationPage />} />
           <Route path="/custom/artifacts/:kind/:artifactId" element={<ArtifactDetailPage />} />

@@ -30,7 +30,6 @@ export {
 } from './api'
 
 export {
-  applyDeviceFormToText,
   editEngineeringText,
   formatArtifactDiagnostics,
   mergeCatalogEntries,
