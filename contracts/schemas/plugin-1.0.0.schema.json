@@ -153,7 +153,75 @@
     },
     "parameters_schema": {
       "type": "object",
-      "$ref": "#/$defs/parameter_semantics"
+      "$ref": "#/$defs/parameter_semantics",
+      "properties": {
+        "daily_schedule": false,
+        "period_multiple_of_source": {
+          "type": "object",
+          "required": ["enabled_field", "period_field", "source_field"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled_field": { "type": "string", "minLength": 1 },
+            "period_field": { "type": "string", "minLength": 1 },
+            "source_field": { "type": "string", "minLength": 1 }
+          }
+        },
+        "properties": {
+          "additionalProperties": {
+            "properties": {
+              "daily_schedule": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "granularity_minutes": { "enum": [30] },
+                  "require_exact_coverage": { "type": "boolean" },
+                  "reject_sub_resolution_boundaries": { "type": "boolean" }
+                }
+              },
+              "period_multiple_of_source": false,
+              "properties": {
+                "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+              },
+              "items": {
+                "$ref": "#/$defs/no_top_level_generator_semantics"
+              },
+              "oneOf": {
+                "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+              },
+              "anyOf": {
+                "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+              },
+              "allOf": {
+                "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+              },
+              "$defs": {
+                "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+              },
+              "definitions": {
+                "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+              }
+            }
+          }
+        },
+        "items": {
+          "$ref": "#/$defs/no_top_level_generator_semantics"
+        },
+        "oneOf": {
+          "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "anyOf": {
+          "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "allOf": {
+          "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "$defs": {
+          "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "definitions": {
+          "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        }
+      }
     },
     "resources": {
       "type": "object",
@@ -434,6 +502,33 @@
         },
         "project_reference": false,
         "factor_reference": false
+      }
+    },
+    "no_top_level_generator_semantics": {
+      "properties": {
+        "properties": {
+          "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "items": {
+          "$ref": "#/$defs/no_top_level_generator_semantics"
+        },
+        "oneOf": {
+          "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "anyOf": {
+          "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "allOf": {
+          "items": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "$defs": {
+          "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "definitions": {
+          "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
+        },
+        "daily_schedule": false,
+        "period_multiple_of_source": false
       }
     },
     "parameter_semantics": {

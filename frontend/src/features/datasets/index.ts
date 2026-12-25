@@ -32,8 +32,12 @@ export {
   extractRecipeReferencedDatasetIds,
   findDescendantDatasetIds,
   readDataReferenceConstraint,
+  validateDailySchedulePeriods,
+  validateGeneratorParameterSemantics,
+  validatePeriodMultipleOfSource,
 } from './generatorDag'
 export type {
+  DailyScheduleCheckResult,
   DataReferenceSchemaConstraint,
   SelectableColumnOption,
   StaticOutputPreview,

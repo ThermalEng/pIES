@@ -65,7 +65,7 @@
 
 首次冷启动默认离线安装的 `2.0.0` 官方基础插件包括：
 
-- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@2.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@3.0.0`（分时电价参数化合成器）、`ies.data_generator.monthly_tou@2.0.0`（分月典型日全期电价展开生成器）、`ies.data_generator.naive@2.0.0`（末值携载与趋势展开生成器）、`ies.data_generator.seasonal_joint@2.0.0`（季节性多列联合数据生成器）、`ies.data_generator.resample@2.0.0`（跨分辨率时间序列重采样生成器）；
+- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@2.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@3.0.0`（分时电价参数化合成器，支持自定义半小时粒度时段、负电价与保存期 24h 完整性校验）、`ies.data_generator.monthly_tou@2.0.0`（分月典型日全期电价展开生成器）、`ies.data_generator.naive@2.0.0`（周期循环展开生成器，支持按天/周/年逐周期倍增）、`ies.data_generator.seasonal_joint@2.0.0`（季节性多列联合数据生成器）、`ies.data_generator.resample@2.0.0`（跨分辨率时间序列重采样生成器）；
 - **计算与评价阶段插件（在「计算配置」页使用）**：
   - `ies.generator.highs_milp@1.4.1`（MILP 求解包生成器，直接消费自包含项目设备节点与冻结数据版本，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费、法定比例表/MACRS 加速折旧、无抵扣池销售税与自动期末残值回收）；
   - `ies.solver.highs@1.16.2`（HiGHS 数学求解器）；

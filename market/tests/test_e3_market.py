@@ -1752,3 +1752,337 @@ def test_migration_entrypoint_rejects_illegal_paths_and_flags(tmp_path: Path) ->
     (bad_ver_dir / "plugin.yaml").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     with pytest.raises(MarketError):
         validate_plugin_package(bad_ver_dir, require_market_fields=True)
+
+
+def _run_plugin_script(script: Path, work_in: Path, work_out: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(script)],
+        env={**os.environ, "PIES_WORK_IN": str(work_in), "PIES_WORK_OUT": str(work_out)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_naive_v2_periodic_growth_and_migration(tmp_path: Path) -> None:
+    """`naive@2.0.0` supports day/week/year growth, rejects non-multiples, and migrates 1.x."""
+    from pies_market._contracts import validate_stage_outputs
+
+    plugin_dir = MARKET_ROOT / "artifacts/ies/ies.data_generator.naive/2.0.0/plugin"
+    gen_script = plugin_dir / "generate.py"
+    mig_script = plugin_dir / "migrate.py"
+
+    def _run_naive(
+        case: str,
+        *,
+        src_vals: list[float],
+        horizon: int,
+        start_year: int,
+        params: dict[str, object],
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
+        w_in = tmp_path / f"{case}_in"
+        w_out = tmp_path / f"{case}_out"
+        (w_in / "inputs").mkdir(parents=True)
+        src_lines = [
+            "# schema: ies.device-data",
+            "# schema_version: 1.0.0",
+            "# dataset_id: src_1",
+            "# source_mode: data_raw",
+            "# resolution: 1h",
+            "# unit.load: kW",
+            "step,load",
+            *[f"{i},{v}" for i, v in enumerate(src_vals)],
+        ]
+        (w_in / "inputs" / "ref_0.csv").write_text("\n".join(src_lines) + "\n", encoding="utf-8")
+        (w_in / "context.json").write_text(
+            json.dumps(
+                {
+                    "schema": "ies.data-generator-input",
+                    "schema_version": "1.0.0",
+                    "target_dataset_id": 10,
+                    "output_csv_dataset_id": "dataset_10",
+                    "project_baseline": {
+                        "resolution": "1h",
+                        "start_year": start_year,
+                        "operation_years": max(1, horizon // 8760),
+                        "scenario_mode": "single",
+                        "step_duration_hours": 1.0,
+                        "horizon_point_count": horizon,
+                    },
+                    "expected_output": {
+                        "schema": "ies.device-data",
+                        "resolution": "1h",
+                        "source_mode": "data_full",
+                        "columns": [{"name": "load", "unit": "kW"}],
+                    },
+                    "resolved_references": [
+                        {
+                            "slot": "ref_0",
+                            "param_path": "source",
+                            "dataset_id": 1,
+                            "column": "load",
+                            "resolution": "1h",
+                            "input_path": "/work/in/inputs/ref_0.csv",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (w_in / "parameters.json").write_text(json.dumps(params), encoding="utf-8")
+        return _run_plugin_script(gen_script, w_in, w_out), w_out
+
+    def _read_vals(out_dir: Path) -> list[float]:
+        rows = [
+            ln.split(",")[1]
+            for ln in (out_dir / "output.csv").read_text(encoding="utf-8").splitlines()
+            if ln and not ln.startswith("#") and not ln.startswith("step,")
+        ]
+        return [float(x) for x in rows]
+
+    # 1. Daily growth (24h source over 48h, scale=2.0, multiplier=1.1)
+    proc, out_day = _run_naive(
+        "day",
+        src_vals=[10.0 + i for i in range(24)],
+        horizon=48,
+        start_year=2025,
+        params={
+            "source": {"dataset_id": 1, "column": "load"},
+            "scale": 2.0,
+            "enable_periodic_growth": True,
+            "growth_period": "day",
+            "period_multiplier": 1.1,
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    validate_stage_outputs("data_generator", out_day, produces=["ies.device-data@1.0.0"])
+    day_vals = _read_vals(out_day)
+    assert day_vals[0] == pytest.approx(20.0)
+    assert day_vals[24] == pytest.approx(22.0)
+
+    # 2. Weekly growth (24h source over 14d = 336h, multiplier=1.05)
+    proc, out_week = _run_naive(
+        "week",
+        src_vals=[100.0] * 24,
+        horizon=336,
+        start_year=2025,
+        params={
+            "source": {"dataset_id": 1, "column": "load"},
+            "scale": 1.0,
+            "enable_periodic_growth": True,
+            "growth_period": "week",
+            "period_multiplier": 1.05,
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    week_vals = _read_vals(out_week)
+    assert week_vals[167] == pytest.approx(100.0)
+    assert week_vals[168] == pytest.approx(105.0)
+
+    # 3. Yearly growth across leap year 2024 (366d=8784h) -> 2025 (365d=8760h)
+    proc, out_year = _run_naive(
+        "year_leap",
+        src_vals=[50.0] * 24,
+        horizon=8784 + 8760,
+        start_year=2024,
+        params={
+            "source": {"dataset_id": 1, "column": "load"},
+            "scale": 1.0,
+            "enable_periodic_growth": True,
+            "growth_period": "year",
+            "period_multiplier": 1.1,
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    year_vals = _read_vals(out_year)
+    assert year_vals[8760] == pytest.approx(50.0)   # 2024-12-31 00:00 still year 0
+    assert year_vals[8784] == pytest.approx(55.0)   # 2025-01-01 00:00 enters year 1
+
+    # 4. Non-multiple period fails when enabled, passes when disabled
+    proc_bad, _ = _run_naive(
+        "non_multiple",
+        src_vals=[10.0] * 5,
+        horizon=24,
+        start_year=2025,
+        params={
+            "source": {"dataset_id": 1, "column": "load"},
+            "enable_periodic_growth": True,
+            "growth_period": "day",
+            "period_multiplier": 1.1,
+        },
+    )
+    assert proc_bad.returncode != 0
+    assert "integer multiple" in proc_bad.stderr
+
+    proc_disabled, _ = _run_naive(
+        "disabled_bypass",
+        src_vals=[10.0] * 5,
+        horizon=24,
+        start_year=2025,
+        params={
+            "source": {"dataset_id": 1, "column": "load"},
+            "enable_periodic_growth": False,
+            "growth_period": "day",
+            "period_multiplier": 1.1,
+        },
+    )
+    assert proc_disabled.returncode == 0, proc_disabled.stderr
+
+    # 5. 1.x migration: carry_last retired, non-zero & zero annual_growth_rate mapped cleanly
+    src_ref = {"dataset_id": 1, "column": "load"}
+    for tag, legacy, expected in (
+        (
+            "growth",
+            {"source": src_ref, "method": "carry_last", "scale": 1.2, "annual_growth_rate": 0.05},
+            {
+                "source": src_ref,
+                "scale": 1.2,
+                "enable_periodic_growth": True,
+                "growth_period": "year",
+                "period_multiplier": 1.05,
+            },
+        ),
+        (
+            "zero",
+            {
+                "source": src_ref,
+                "method": "repeat_cycle",
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+                "annual_growth_rate": 0.0,
+            },
+            {
+                "source": src_ref,
+                "enable_periodic_growth": False,
+                "growth_period": "year",
+                "period_multiplier": 1.0,
+            },
+        ),
+    ):
+        m_in = tmp_path / f"mig_{tag}_in"
+        m_out = tmp_path / f"mig_{tag}_out"
+        m_in.mkdir()
+        (m_in / "migration_request.json").write_text(
+            json.dumps({"from_version": "1.0.0", "to_version": "2.0.0", "parameters": legacy}),
+            encoding="utf-8",
+        )
+        m_proc = _run_plugin_script(mig_script, m_in, m_out)
+        assert m_proc.returncode == 0, m_proc.stderr
+        actual = json.loads((m_out / "migration_result.json").read_text(encoding="utf-8"))
+        assert actual == {"parameters": expected}
+
+
+def test_tou_tariff_v3_custom_30min_negative_price_and_migration(tmp_path: Path) -> None:
+    """`tou_tariff@3.0.0` supports 30min wrap-around & negative prices, rejects 1h :30, migrates <3.0.0."""
+    from pies_market._contracts import validate_stage_outputs
+
+    plugin_dir = MARKET_ROOT / "artifacts/ies/ies.data_generator.tou_tariff/3.0.0/plugin"
+    gen_script = plugin_dir / "generate.py"
+    mig_script = plugin_dir / "migrate.py"
+
+    custom_periods = [
+        {"label": "深谷", "start": "23:30", "end": "06:30", "price": 0.25},
+        {"label": "平段", "start": "06:30", "end": "11:30", "price": 0.60},
+        {"label": "负电价", "start": "11:30", "end": "14:30", "price": -0.15},
+        {"label": "尖峰", "start": "14:30", "end": "23:30", "price": 1.30},
+    ]
+
+    def _run_tou(
+        case: str,
+        *,
+        resolution: str,
+        step_hours: float,
+        horizon: int,
+        params: dict[str, object],
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
+        w_in = tmp_path / f"tou_{case}_in"
+        w_out = tmp_path / f"tou_{case}_out"
+        w_in.mkdir()
+        (w_in / "context.json").write_text(
+            json.dumps(
+                {
+                    "schema": "ies.data-generator-input",
+                    "schema_version": "1.0.0",
+                    "target_dataset_id": 20,
+                    "output_csv_dataset_id": "dataset_20",
+                    "project_baseline": {
+                        "resolution": resolution,
+                        "start_year": 2025,
+                        "operation_years": 2,
+                        "scenario_mode": "single",
+                        "step_duration_hours": step_hours,
+                        "horizon_point_count": horizon,
+                    },
+                    "expected_output": {
+                        "schema": "ies.device-data",
+                        "resolution": resolution,
+                        "source_mode": "data_full",
+                        "columns": [{"name": "price", "unit": "CNY/kWh"}],
+                    },
+                    "resolved_references": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (w_in / "parameters.json").write_text(json.dumps(params), encoding="utf-8")
+        return _run_plugin_script(gen_script, w_in, w_out), w_out
+
+    # 1. Custom 30min schedule with negative price & annual escalation across year boundary
+    proc_30, out_30 = _run_tou(
+        "30min_neg",
+        resolution="30min",
+        step_hours=0.5,
+        horizon=17520 + 48,
+        params={"unit": "CNY/kWh", "periods": custom_periods, "annual_escalation": 0.1},
+    )
+    assert proc_30.returncode == 0, proc_30.stderr
+    validate_stage_outputs("data_generator", out_30, produces=["ies.device-data@1.0.0"])
+    vals_30 = [
+        float(ln.split(",")[1])
+        for ln in (out_30 / "output.csv").read_text(encoding="utf-8").splitlines()
+        if ln and not ln.startswith("#") and not ln.startswith("step,")
+    ]
+    assert vals_30[0] == pytest.approx(0.25)        # 00:00 (wrap-around 23:30-06:30)
+    assert vals_30[12] == pytest.approx(0.25)       # 06:00
+    assert vals_30[13] == pytest.approx(0.60)       # 06:30
+    assert vals_30[23] == pytest.approx(-0.15)      # 11:30 negative price preserved!
+    assert vals_30[47] == pytest.approx(0.25)       # 23:30 wrap-around start
+    assert vals_30[17520 + 23] == pytest.approx(-0.165)  # Year 2 escalated negative price
+
+    # 2. 1h resolution rejects :30 boundaries
+    proc_1h_bad, _ = _run_tou(
+        "1h_halfhour",
+        resolution="1h",
+        step_hours=1.0,
+        horizon=24,
+        params={"unit": "CNY/kWh", "periods": custom_periods},
+    )
+    assert proc_1h_bad.returncode != 0
+    assert ":30" in proc_1h_bad.stderr
+
+    # 3. Migration <3.0.0 produces valid 6-period schedule accepted by generate.py
+    m_in = tmp_path / "tou_mig_in"
+    m_out = tmp_path / "tou_mig_out"
+    m_in.mkdir()
+    (m_in / "migration_request.json").write_text(
+        json.dumps(
+            {
+                "from_version": "2.0.0",
+                "to_version": "3.0.0",
+                "parameters": {
+                    "unit": "CNY/kWh",
+                    "valley_price": 0.28,
+                    "flat_price": 0.66,
+                    "peak_price": 1.12,
+                    "annual_escalation": 0.0,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    m_proc = _run_plugin_script(mig_script, m_in, m_out)
+    assert m_proc.returncode == 0, m_proc.stderr
+    migrated = json.loads((m_out / "migration_result.json").read_text(encoding="utf-8"))["parameters"]
+    proc_mig, out_mig = _run_tou("migrated", resolution="1h", step_hours=1.0, horizon=24, params=migrated)
+    assert proc_mig.returncode == 0, proc_mig.stderr
+    validate_stage_outputs("data_generator", out_mig, produces=["ies.device-data@1.0.0"])

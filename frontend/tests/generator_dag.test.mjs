@@ -3,6 +3,7 @@ import {
   buildDefaultGeneratorParameters, collectSelectableColumns, deriveStaticOutputPreview,
   extractRecipeReferencedDatasetIds, findDescendantDatasetIds, readDataReferenceConstraint,
   driverUnitDims, factorUnitCompatible, unitsCompatible,
+  validateDailySchedulePeriods, validateGeneratorParameterSemantics, validatePeriodMultipleOfSource,
 } from '../src/features/datasets/generatorDag.ts'
 
 assert.deepEqual(driverUnitDims('MW', 'integrate_step'), { energy: 1 })
@@ -121,3 +122,121 @@ for (const [unit, expected] of [['kg/h', 't/s'], ['元/MWh', 'CNY/kWh'], ['kW/kW
   assert.deepEqual(collectSelectableColumns([series], {}, new Set(), constraint).map(o => o.column),
     ['value'], unit + ' compatible with ' + expected)
 }
+
+// buildDefaultGeneratorParameters clones array-of-objects defaults so edits never mutate schema.
+const scheduleSchema = {
+  properties: {
+    periods: {
+      type: 'array',
+      daily_schedule: {
+        granularity_minutes: 30,
+        require_exact_coverage: true,
+        reject_sub_resolution_boundaries: true,
+      },
+      default: [
+        { label: '谷段', start: '22:00', end: '07:00', price: 0.32 },
+        { label: '日间', start: '07:00', end: '22:00', price: 0.85 },
+      ],
+    },
+  },
+}
+const clonedDefaults = buildDefaultGeneratorParameters(scheduleSchema)
+assert.deepEqual(clonedDefaults.periods, scheduleSchema.properties.periods.default)
+assert.notEqual(clonedDefaults.periods, scheduleSchema.properties.periods.default)
+assert.notEqual(clonedDefaults.periods[0], scheduleSchema.properties.periods.default[0])
+clonedDefaults.periods[0].price = -0.2
+assert.equal(scheduleSchema.properties.periods.default[0].price, 0.32)
+
+// validateDailySchedulePeriods: wrap-around, negative price, gap, overlap, 1h :30 rejection
+assert.deepEqual(
+  validateDailySchedulePeriods(clonedDefaults.periods, '1h', 'zh'),
+  { ok: true, coveredSlots: 48, error: null },
+)
+const halfHourSchedule = [
+  { label: '深谷', start: '23:30', end: '06:30', price: -0.15 },
+  { label: '日间', start: '06:30', end: '23:30', price: 0.75 },
+]
+assert.equal(validateDailySchedulePeriods(halfHourSchedule, '30min', 'en').ok, true)
+assert.equal(validateDailySchedulePeriods(halfHourSchedule, '15min', 'en').ok, true)
+const res1h = validateDailySchedulePeriods(halfHourSchedule, '1h', 'zh')
+assert.equal(res1h.ok, false)
+assert.match(res1h.error ?? '', /:30/)
+
+const gapCheck = validateDailySchedulePeriods(
+  [{ start: '00:00', end: '08:00', price: 0.3 }, { start: '10:00', end: '24:00', price: 0.8 }],
+  '1h',
+  'en',
+)
+assert.equal(gapCheck.ok, false)
+assert.equal(gapCheck.coveredSlots, 44)
+assert.match(gapCheck.error ?? '', /08:00-10:00/)
+
+const overlapCheck = validateDailySchedulePeriods(
+  [{ start: '00:00', end: '14:00', price: 0.5 }, { start: '12:00', end: '24:00', price: 0.9 }],
+  '1h',
+  'en',
+)
+assert.equal(overlapCheck.ok, false)
+assert.match(overlapCheck.error ?? '', /12:00-14:00/)
+
+assert.equal(
+  validateDailySchedulePeriods([{ start: '09:00', end: '09:00', price: 0.5 }], '1h', 'en').ok,
+  false,
+)
+assert.equal(
+  validateDailySchedulePeriods([{ start: '09:00', end: '00:00', price: 0.5 }], '1h', 'en').ok,
+  false,
+)
+
+// validatePeriodMultipleOfSource & validateGeneratorParameterSemantics
+const periodRule = {
+  enabled_field: 'enable_periodic_growth',
+  period_field: 'growth_period',
+  source_field: 'source',
+}
+const periodSchema = {
+  period_multiple_of_source: periodRule,
+  properties: { growth_period: { type: 'string', default: 'year' } },
+}
+const periodCols = [
+  { datasetId: 11, datasetName: 'day24', column: 'load', unit: 'kW', resolution: '1h', rowCount: 24, sourceMode: 'data_raw', isPriceSeries: false, isGenerator: false, hasVersions: true },
+  { datasetId: 12, datasetName: 'week168', column: 'load', unit: 'kW', resolution: '1h', rowCount: 168, sourceMode: 'data_raw', isPriceSeries: false, isGenerator: false, hasVersions: true },
+  { datasetId: 13, datasetName: 'pending_full', column: 'load', unit: 'kW', resolution: '1h', rowCount: null, sourceMode: 'data_full', isPriceSeries: false, isGenerator: true, hasVersions: false },
+]
+const baseline1h = { resolution: '1h', start_year: 2025, operation_years: 1 }
+
+assert.equal(
+  validatePeriodMultipleOfSource(
+    { source: { dataset_id: 11, column: 'load' }, enable_periodic_growth: true, growth_period: 'year' },
+    periodRule, periodSchema.properties, periodCols, baseline1h, 'en',
+  ),
+  null,
+)
+assert.equal(
+  validatePeriodMultipleOfSource(
+    { source: { dataset_id: 13, column: 'load' }, enable_periodic_growth: true, growth_period: 'year' },
+    periodRule, periodSchema.properties, periodCols, baseline1h, 'en',
+  ),
+  null,
+)
+const badPeriodErr = validatePeriodMultipleOfSource(
+  { source: { dataset_id: 12, column: 'load' }, enable_periodic_growth: true, growth_period: 'year' },
+  periodRule, periodSchema.properties, periodCols, baseline1h, 'zh',
+)
+assert.match(badPeriodErr ?? '', /整数倍/)
+assert.equal(
+  validateGeneratorParameterSemantics(
+    periodSchema,
+    { source: { dataset_id: 12, column: 'load' }, enable_periodic_growth: false, growth_period: 'year' },
+    periodCols, baseline1h, 'en',
+  ),
+  null,
+)
+assert.match(
+  validateGeneratorParameterSemantics(
+    scheduleSchema,
+    { periods: halfHourSchedule },
+    [], baseline1h, 'en',
+  ) ?? '',
+  /:30/,
+)

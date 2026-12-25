@@ -1,6 +1,6 @@
 # 分时电价参数化合成器（`ies.data_generator.tou_tariff@3.0.0`）
 
-面向 pIES 数据管理的确定性分时电价序列合成插件，输出标准 `ies.device-data` CSV。
+面向 pIES 数据管理的确定性自定义分时电价序列合成插件，支持任意分档（尖/峰/平/谷/深谷等）、最小 30 分钟粒度、跨零点与负电价，并在保存与运行期校验全天 24 小时无缺口无重叠覆盖（`1h` 分辨率项目拒绝 `:30` 边界），输出标准 `ies.device-data` CSV。
 
 - **插件类型**：`data_generator`
 - **输入契约**：`ies.data-generator-input@1.0.0`
