@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from types import MappingProxyType
 from typing import Final
 
-from iesplan.core.econ_units import DAY_POINTS
+from iesplan.core.econ_units import DAY_POINTS, extract_currency
 from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import normalize_unit
 
@@ -1162,7 +1162,7 @@ class AmountDefinition:
             raise FinanceTripletError(f"{field}: 必须为金额定义映射")
         _require_keys(mapping, {"unit", "axis", "constant", "terms"}, field)
         unit = _normalized_unit(mapping["unit"], f"{field}.unit")
-        if not (unit == currency or unit.startswith(f"{currency}/")):
+        if extract_currency(unit) != currency:
             raise FinanceTripletError(f"{field}.unit: 必须使用文件币种 {currency}")
         if _dims(unit).get("currency") != 1:
             raise FinanceTripletError(f"{field}.unit: 必须为金额或明确金额费率")

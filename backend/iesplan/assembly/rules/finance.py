@@ -32,6 +32,7 @@ from iesplan.core.econ_units import (
 from iesplan.core.econ_units import (
     add_dimensions,
     driver_dimensions,
+    extract_currency,
     resolve_tariff_aggregation,
 )
 from iesplan.core.units import UnitError, dims_of, normalize_unit
@@ -378,7 +379,7 @@ def _check_price_unit_dims(
     object_id: str,
 ) -> None:
     canon_price_unit = _normalize_price_unit(price_unit)
-    if not (canon_price_unit == currency or canon_price_unit.startswith(f"{currency}/")):
+    if extract_currency(canon_price_unit) != currency:
         _tar_fail(
             diags,
             field,
@@ -810,7 +811,7 @@ def _check_new_economics(
             except FinanceTripletError as exc:
                 _cost_fail(diags, f"{lfield}.unit_cost", "invalid_money_atom", {"detail": str(exc)}, dev_id)
                 continue
-            if not (uc_m.unit == currency or uc_m.unit.startswith(f"{currency}/")):
+            if extract_currency(uc_m.unit) != currency:
                 _cost_fail(
                     diags,
                     f"{lfield}.unit_cost",
@@ -890,7 +891,7 @@ def _check_new_economics(
             except FinanceTripletError as exc:
                 _cost_fail(diags, f"{mfield}.unit_cost", "invalid_money_atom", {"detail": str(exc)}, dev_id)
                 continue
-            if not uc_m.unit.startswith(f"{currency}/"):
+            if extract_currency(uc_m.unit) != currency or "/" not in uc_m.unit:
                 _cost_fail(
                     diags,
                     f"{mfield}.unit_cost",
@@ -946,7 +947,7 @@ def _check_new_economics(
                 except FinanceTripletError as exc:
                     _cost_fail(diags, sfield, "invalid_money_atom", {"detail": str(exc)}, dev_id)
                     continue
-                if not (amt_m.unit == currency or amt_m.unit.startswith(f"{currency}/")):
+                if extract_currency(amt_m.unit) != currency:
                     _cost_fail(
                         diags,
                         sfield,
@@ -1000,7 +1001,7 @@ def _check_new_economics(
             except FinanceTripletError as exc:
                 _cost_fail(diags, f"{mfield}.unit_cost", "invalid_money_atom", {"detail": str(exc)}, dev_id)
                 continue
-            if not (uc_m.unit == currency or uc_m.unit.startswith(f"{currency}/")):
+            if extract_currency(uc_m.unit) != currency:
                 _cost_fail(
                     diags,
                     f"{mfield}.unit_cost",

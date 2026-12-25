@@ -649,7 +649,7 @@
  * ------------------------------------------------------------------------- */
 
 .mp-sidebar {
-  width: 340px;
+  width: 380px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -657,6 +657,12 @@
   border: 1px solid var(--ies-color-border);
   border-radius: var(--ies-radius-lg);
   overflow: hidden;
+}
+
+@media (max-width: 1280px) {
+  .mp-sidebar {
+    width: 340px;
+  }
 }
 
 .mp-sidebar__head {
@@ -981,6 +987,184 @@
   border-radius: 4px;
   padding: 2px 8px;
   margin-bottom: var(--ies-space-2);
+}
+
+/* ---------------------------------------------------------------------------
+ * 经济参数面板 (DeviceEconomicsEditor)
+ * ------------------------------------------------------------------------- */
+
+.mp-economics {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mp-econ-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mp-econ-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mp-econ-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mp-econ-section + .mp-econ-section {
+  padding-top: 14px;
+  border-top: 1px solid var(--ies-color-border);
+}
+
+.mp-econ-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mp-econ-section__title {
+  font-size: var(--ies-fs-sm);
+  font-weight: 700;
+  color: var(--ies-color-text);
+}
+
+.mp-econ-empty {
+  padding: 12px;
+  border: 1px dashed var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-muted);
+  text-align: center;
+}
+
+.mp-econ-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--ies-color-surface-2, var(--ies-color-surface-subtle, rgba(128, 128, 128, 0.04)));
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+}
+
+.mp-econ-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ies-color-border) 75%, transparent);
+}
+
+.mp-econ-card__title {
+  font-size: var(--ies-fs-sm);
+  font-weight: 600;
+  color: var(--ies-color-text);
+}
+
+.mp-econ-card__remove {
+  margin-left: auto;
+}
+
+.mp-econ-tax {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--ies-color-surface);
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-sm);
+}
+
+.mp-econ-tax__text {
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-secondary);
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.mp-econ-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mp-econ-label {
+  font-size: var(--ies-fs-xs);
+  font-weight: 600;
+  color: var(--ies-color-text-secondary);
+}
+
+.mp-econ-term {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--ies-color-surface);
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-sm);
+}
+
+.mp-econ-select-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.mp-econ-amount-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(92px, 0.9fr);
+  gap: 6px;
+  align-items: center;
+}
+
+.mp-econ-unit-input {
+  font-family: var(--ies-font-mono, monospace);
+  font-size: var(--ies-fs-xs);
+}
+
+.mp-econ-schedule-head,
+.mp-econ-schedule-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1.1fr) minmax(84px, 0.9fr) 28px;
+  gap: 6px;
+  align-items: center;
+}
+
+.mp-econ-schedule-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ies-color-text-muted);
+  padding: 0 2px;
+}
+
+.mp-econ-add-term {
+  align-self: flex-start;
+}
+
+.mp-econ-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ies-color-border);
+}
+
+.mp-econ-ref-quotes {
+  padding: 8px 10px;
+  border-radius: var(--ies-radius-md);
+  border: 1px solid var(--ies-color-border);
+  background: var(--ies-color-surface-2, transparent);
+  font-size: var(--ies-fs-xs);
 }
 
 /* 右侧面板堆叠(连接详情 / 设备侧栏 / 校验诊断) */
