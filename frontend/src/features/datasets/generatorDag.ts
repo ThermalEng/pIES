@@ -28,6 +28,7 @@ export interface SelectableColumnOption {
   column: string
   unit: string | null
   resolution: string | null
+  rowCount?: number | null
   sourceMode: string | null
   isPriceSeries: boolean
   isGenerator: boolean
@@ -400,6 +401,7 @@ export function collectSelectableColumns(
         column: col.name,
         unit: col.unit,
         resolution,
+        rowCount: latest?.quality_report?.row_count ?? null,
         sourceMode,
         isPriceSeries: false,
         isGenerator,
