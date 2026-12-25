@@ -4,15 +4,15 @@
 1. 税率、折旧年限/比例表、残值率与默认税目映射本身不含币种属性；
    内置模板仅维护一份，不按币种复制 `-cny` / `-usd` 模板。
 2. 项目选用模板（或创建项目选定地区自动应用）时，以项目结算币种生成具有
-   独立稳定唯一 ``profile.id`` 的正式 ``FinanceProfile`` 并随项目包保存，
-   避免全局注册表复用冲突或离线项目包跨币种导入冲突。
+   确定性稳定 ``profile.id``（``tpl.<slug>.<currency>``）的正式 ``FinanceProfile``，
+   在全局 ``finance_profiles`` 注册表中按 ID 幂等复用并随项目包保存，
+   既避免随机后缀污染全局注册表，又保证跨币种实例隔离。
 3. ``project.region``（项目实际所在地）与 ``profile.region``（财税制度所属地区）
    独立保存，允许跨地区组合。
 """
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -360,6 +360,9 @@ _TEMPLATE_MAP: Final[dict[str, RegionFinanceTemplate]] = {
     t.template_id: t for t in BUILTIN_REGION_TEMPLATES
 }
 
+#: 内置地区财税模板实例化使用的固定基准年，确保同名 tpl.<slug>.<currency> 在跨项目/跨实例间字节一致。
+BUILTIN_TEMPLATE_BASE_YEAR: Final[int] = 2026
+
 
 def list_region_catalog() -> list[dict[str, object]]:
     return [r.to_dict() for r in REGIONS]
@@ -383,21 +386,28 @@ def get_region_template(template_id: str) -> RegionFinanceTemplate:
     return tpl
 
 
+def deterministic_template_profile_id(template_id: str, currency: str) -> str:
+    """返回内置模板与结算币种对应的确定性稳定 FinanceProfile ID（tpl.<slug>.<currency>）。"""
+    if currency not in CURRENCIES:
+        raise FinanceTripletError(f"不支持的结算币种: {currency!r}")
+    get_region_template(template_id)
+    slug = template_id.replace("-", "_")
+    return f"tpl.{slug}.{currency.lower()}"
+
+
 def instantiate_region_template(
     template_id: str,
     *,
     currency: str,
-    base_year: int,
+    base_year: int = BUILTIN_TEMPLATE_BASE_YEAR,
     profile_id: str | None = None,
 ) -> FinanceProfile:
-    """按项目结算币种实例化内置模板为独立稳定唯一 ID 的正式 FinanceProfile。"""
+    """按项目结算币种实例化内置模板为确定性稳定 ID（tpl.<slug>.<currency>）的正式 FinanceProfile。"""
     if currency not in CURRENCIES:
         raise FinanceTripletError(f"不支持的结算币种: {currency!r}")
     tpl = get_region_template(template_id)
     if profile_id is None:
-        slug = template_id.replace("-", "_")
-        token = secrets.token_hex(6)
-        profile_id = f"tpl.{slug}.{currency.lower()}.{token}"
+        profile_id = deterministic_template_profile_id(template_id, currency)
     body = tpl._body
     income_tax = dict(body["income_tax"])
     income_tax["opening_losses"] = []
@@ -423,9 +433,11 @@ def instantiate_region_template(
 
 __all__ = [
     "BUILTIN_REGION_TEMPLATES",
+    "BUILTIN_TEMPLATE_BASE_YEAR",
     "REGIONS",
     "RegionFinanceTemplate",
     "RegionInfo",
+    "deterministic_template_profile_id",
     "get_region_info",
     "get_region_template",
     "instantiate_region_template",
