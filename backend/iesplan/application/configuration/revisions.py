@@ -325,19 +325,15 @@ def _apply_region_template_to_project(
     project_id: int,
     template_id: str,
     user_id: int,
-    *,
-    base_year: int | None = None,
 ) -> tuple[FinanceProfileRecord, FinanceProfile, int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
-    """按项目结算币种实例化内置币种无关地区模板（生成独立稳定唯一 ID）并绑定至项目。"""
+    """按项目结算币种实例化内置币种无关地区模板（确定性 ID tpl.<slug>.<currency>，按 ID 幂等复用）并绑定。"""
     from iesplan.finance.region_templates import instantiate_region_template
 
     project = project_domain.require_project(db, project_id)
-    year = base_year if base_year is not None else project.baseline_start_year
     try:
         profile = instantiate_region_template(
             template_id,
             currency=project.currency,
-            base_year=year,
         )
     except FinanceTripletError as exc:
         raise InvalidRequestError(
@@ -358,12 +354,10 @@ def apply_region_template_in_transaction(
     project_id: int,
     template_id: str,
     user_id: int,
-    *,
-    base_year: int | None = None,
 ) -> tuple[FinanceProfileRecord, FinanceProfile, int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
     """在调用方事务内实例化并绑定内置地区财税模板（仅 flush，不 commit）。"""
     return _apply_region_template_to_project(
-        db, project_id, template_id, user_id, base_year=base_year
+        db, project_id, template_id, user_id
     )
 
 

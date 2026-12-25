@@ -48,10 +48,10 @@ assembly / computation / 项目包
 
 地区 `FinanceProfile` 与项目 `FinanceOverrides` 可选声明 `default_tax_categories`（省略规范化为 `{}`），**仅负责默认填充 `tax_category`**（绝不修改设备价格币种、含税口径或静默改写已有的用户指定科目）：
 
-- 当新建费用/计价命中显式路由键，或旧预设无路由但按 `kind` / `usage` / `carriers` 过滤后仅剩唯一候选时，前端默认选中该科目并折叠展示只读摘要 + `[更改]`；
-- 当旧预设缺少 `default_tax_categories` 且过滤后无明确匹配或存在**多个候选科目**时，直接展示已过滤的科目选择器并保留人工选择能力；
+- 当新建费用/计价命中显式路由键，或未声明 `default_tax_categories` 的自定义预设按 `kind` / `usage` / `carriers` 过滤后仅剩唯一候选时，前端默认选中该科目并折叠展示只读摘要 + `[更改]`；
+- 当自定义预设未声明 `default_tax_categories` 且过滤后无明确匹配或存在**多个候选科目**时，直接展示已过滤的科目选择器并保留人工选择能力；
 - 切换项目 `FinanceProfile` 导致已有用户科目失效时，展示**待处理清单**供工程师确认或一键应用推荐映射；若 `price_basis` 发生变化，显式提示工程师重新核对已有设备价格，禁止替换币种字符串或执行任何汇率换算。
-- **币种无关的内置地区模板与生成配置 ID 隔离**：税率、折旧年限、残值率与默认税目映射本身无币种属性；内置地区模板保持币种无关（只维护一份，不按币种复制模板）。项目选用模板（或创建项目选定地区自动应用）时，以项目结算币种生成具有**独立稳定唯一 `profile.id`** 的正式 `FinanceProfile` 并随项目包保存（避免同模板 ID 在注册表复用或跨币种离线包导入冲突）；既有用户自定义 `FinanceProfile` 预设继续复用原有登记机制，且**项目绑定任何已登记自定义预设时必须满足 `profile.currency == project.currency`**（允许跨地区，禁止跨币种直接引用，后端绑定入口执行权威校验）；`project.region`（项目所在地）与 `profile.region`（财税制度所属地区）保持独立语义，期初留抵与历史亏损等项目金额统一使用项目结算币种。
+- **币种无关的内置地区模板与确定性配置 ID 复用**：税率、折旧年限、残值率与默认税目映射本身无币种属性；内置地区模板保持币种无关（只维护一份，不按币种复制模板）。项目选用模板（或创建项目选定地区自动应用）时，以项目结算币种生成具有**确定性稳定 `profile.id`（`tpl.<slug>.<currency>`）** 的正式 `FinanceProfile`，在全局 `finance_profiles` 注册表中按 ID 幂等复用并随项目包保存（既避免随机后缀污染全局注册表，又隔离不同结算币种）；既有用户自定义 `FinanceProfile` 预设继续复用原有登记机制，且**项目绑定任何已登记自定义预设时必须满足 `profile.currency == project.currency`**（允许跨地区，禁止跨币种直接引用，后端绑定入口执行权威校验）；`project.region`（项目所在地）与 `profile.region`（财税制度所属地区）保持独立语义，期初留抵与历史亏损等项目金额统一使用项目结算币种。
 - **默认路由区分购售方向**：购入端口按 `energy_by_carrier` → `energy_default` 解析；外售端口按 `energy_sale_by_carrier` → `energy_by_carrier` → `energy_default` 解析，且外售候选排除 `vat_rate > 0` 且 `credit_pool: null` 的纯采购科目。
 
 | 字段 | 类型与约束 | 路由语义 |
