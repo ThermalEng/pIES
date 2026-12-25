@@ -103,7 +103,7 @@ def _run_shell(tmp_path, args, *, env=None, archive=False, terminal=None, redire
 @pytest.mark.parametrize(
     ("args", "ref"),
     [
-        (["--source"], "v2.0.0"),
+        (["--source"], "v2.1.0"),
         (["--branch", "master"], "master"),
         (["--branch", "master", "--tag", "v1.3.0"], "v1.3.0"),
     ],
@@ -148,7 +148,7 @@ def test_shell_installer_archive_precedence(tmp_path, args, env, path):
             [CN_RELEASE, CN_TAGS, GH_RELEASE],
             "v2.7.0",
         ),
-        ("cn", {}, [CN_RELEASE, CN_TAGS, GH_RELEASE], "v2.0.0"),
+        ("cn", {}, [CN_RELEASE, CN_TAGS, GH_RELEASE], "v2.1.0"),
     ],
 )
 def test_shell_installer_stable_archive(tmp_path, mirror, responses, queries, tag):
@@ -166,9 +166,9 @@ def test_shell_installer_stable_archive(tmp_path, mirror, responses, queries, ta
     ("env", "redirect", "expected"),
     [
         ({}, False, "master"),
-        ({"CI": "true"}, False, "v2.0.0"),
-        ({"PIES_NON_INTERACTIVE": "1"}, False, "v2.0.0"),
-        ({}, True, "v2.0.0"),
+        ({"CI": "true"}, False, "v2.1.0"),
+        ({"PIES_NON_INTERACTIVE": "1"}, False, "v2.1.0"),
+        ({}, True, "v2.1.0"),
     ],
 )
 def test_shell_installer_terminal_choice(tmp_path, env, redirect, expected):
@@ -642,14 +642,14 @@ def test_shell_installer_docker_preflight_guidance_non_interactive(tmp_path):
             cwd=tmp_path,
             env={"PATH": str(bin_dir), "TMPDIR": str(tmp_path), **(extra_env or {})},
             stdin=terminal if terminal is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
             check=False,
             timeout=5,
         )
 
-    # 1. Missing docker in non-interactive mode (including PTY + PIES_NON_INTERACTIVE=1) prints guidance and exits.
+    # 1. Missing docker in non-interactive mode (including PTY + PIES_NON_INTERACTIVE=1)
+    #    prints guidance and exits.
     master, slave = os.openpty()
     try:
         res_missing = run_install(extra_env={"PIES_NON_INTERACTIVE": "1"}, terminal=slave)

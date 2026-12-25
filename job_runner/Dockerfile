@@ -36,7 +36,7 @@ EXPOSE 8090
 
 CMD ["uvicorn", "pies_job_runner.app:app", "--host", "0.0.0.0", "--port", "8090"]
 
-ARG PIES_VERSION="2.0.0"
+ARG PIES_VERSION="2.1.0"
 ARG PIES_BUILD_CREATED=""
 
 LABEL org.opencontainers.image.title="pIES Job Runner" \

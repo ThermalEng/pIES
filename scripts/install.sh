@@ -8,14 +8,14 @@
 #   curl -fsSL https://pies.maopao.fun/scripts/install.sh | bash
 #
 # 指定版本标签或自定义端口：
-#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_TAG=v2.0.0 PIES_PORT=8081 bash
+#   curl -fsSL https://pies.maopao.fun/scripts/install.sh | PIES_MIRROR=cn PIES_TAG=v2.1.0 PIES_PORT=8081 bash
 #
 # 开发者源码构建模式（克隆源码本地构建）：
 #   bash scripts/install.sh --source [--mirror cn|global] [--channel stable|latest] [--port 8081] [--dir ./pIES]
 
 set -euo pipefail
 
-DEFAULT_STABLE_TAG="v2.0.0"
+DEFAULT_STABLE_TAG="v2.1.0"
 DEFAULT_LATEST_BRANCH="master"
 
 ENV_MIRROR_RAW="${PIES_MIRROR:-}"
@@ -52,7 +52,7 @@ pIES 一键安装脚本（Linux / macOS）
   --mirror <cn|global>    指定镜像源模式（cn=中国大陆 TCR主/ACR备；global=国际 GHCR主/DockerHub备，默认 global）
   --dir <路径>            指定安装目录（默认 ./pIES；若已在部署/项目目录内则直接使用当前目录）
   --port <端口>           指定 Web 访问端口（优先级高于环境变量 PIES_PORT 与已有 .env，默认 8080）
-  --tag <标签>            显式指定发布版本标签（如 v2.0.0；镜像模式默认拉取 latest 并自动锁定实际版本）
+  --tag <标签>            显式指定发布版本标签（如 v2.1.0；镜像模式默认拉取 latest 并自动锁定实际版本）
   --source                使用源码克隆+本地构建模式（开发者模式；传入 --branch 时自动启用）
   --channel <stable|latest>
                           源码模式下指定版本通道（stable=最新正式 Release；latest=master 分支源码）

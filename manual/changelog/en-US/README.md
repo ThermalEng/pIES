@@ -6,14 +6,24 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `2.0.0` |
-| Latest released version | `1.3.0` (2026-12-02 release; `2.0.0` monorepo, ecosystem dual-publish, starter packages, and installer prep are ready pending `v2.0.0` tagging, Release publication, and default-ref cold-install verification) |
-| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`), evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (`1.12.0` / `ADR-0022`), and single-node consistent ops tooling, public contract freeze & formal compatibility policy (`2.0.0` / `ADR-0023`) delivered |
+| Repository product version (`backend/pyproject.toml`) | `2.1.0` |
+| Latest released version | `2.0.0` (2026-12-20 release; `2.1.0` migration freeze, monorepo version alignment, and installer readiness completed pending `v2.1.0` tag and multi-arch image release) |
+| General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`), evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (`1.12.0` / `ADR-0022`), single-node consistent ops tooling, public contract freeze & formal compatibility policy (`2.0.0` / `ADR-0023`), and `ADR-0024` cleanups, multi-region/5 currencies, monthly predefined mode, formula data generator, `r4` official device polish, guided Docker install & unified package import migration (`2.1.0`) delivered |
 | Next development target | See [Roadmap](roadmap.md) |
-| Limited pilot baseline | `1.12.0` (supports smooth upgrade to `2.0.0` via startup migrations and official-suite convergence) |
+| Minimum direct-upgrade baseline (`MIN_UPGRADE_FROM`) | `2.0.0` (supports both in-place DB upgrades and cross-host `v2.0.0` `.pies.zip` imports migrating seamlessly to `2.1.0`) |
 | First general public release version | `2.0.0` |
 
-## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
+## `2.1.0` — Frozen Release Migration Segment, Multi-Region/5 Currencies, Monthly Mode & Formula Generator, `r4` Device Polish & Unified Package Import Migration
+
+### 2026-12-26 — `2.1.0` Release Freeze: Freeze `v2_1_0` Migration Segment, Align Monorepo Versions & Remove README Construction Banners
+
+- **When completed**: 2026-12-26, completing `v2.1.0` pre-tag freeze and monorepo version alignment.
+- **What changed**:
+  - **Frozen `v2_1_0` migration segment**: Consolidated the 11 idempotent steps from `next_release.py` into immutable `backend/iesplan/migrations/releases/v2_1_0.py`, registered it in `FROZEN_RELEASE_MIGRATIONS` (keeping `MIN_UPGRADE_FROM = "2.0.0"`), reset `next_release.STEPS = ()`, and verified via `python -m iesplan.migrations --verify-release-ready`.
+  - **Aligned all package versions to `2.1.0`**: Updated `backend/pyproject.toml`, `frontend/package.json`, `market/pyproject.toml`, `job_runner/pyproject.toml`, `market_gateway/pyproject.toml`, `CITATION.cff`, and `scripts/install.{sh,ps1}` default stable tag to `2.1.0` / `v2.1.0`.
+  - **Updated bilingual READMEs**: Removed the "Installation upgrade under construction" banners and updated version badges to `v2.1.0`.
+- **What problem it solved**: Satisfies `release-images.yml` tag gates and `AGENTS.md` §7 migration freeze rules so both live `v2.0.0` databases and `v2.0.0` `.pies.zip` packages upgrade cleanly to `v2.1.0`.
+- **Release status**: Repository version is `2.1.0`; ready to merge to `master` and tag `v2.1.0`.
 
 ### 2026-12-25 — Unify Offline Project Package Imports with Release-Segment Migrations
 
@@ -92,6 +102,8 @@ This page records only implemented and accepted changes in reverse chronological
   - **Region flag badge scope tightened**: Kept region flag emoji badges on Market selection cards under **Models & Algorithms** and the collapsible read-only sidebar reference card while removing them from the System Modeling candidate Palette and Library Drawer; synced bilingual developer and user guides.
 - **What problem it solved**: Prevents legacy grid ports from displaying confusing unrelated tax dropdown options by default, clarifies monthly typical-day pricing and PV parameter-scaled CAPEX/O&M billing, and keeps the modeling palette compact.
 - **Release status**: Repository version is `2.0.0`; verified via Docker frontend build, logic unit tests, and targeted Chromium Playwright regression.
+
+## `2.0.0` — Public Contract Freeze, Formal Compatibility Policy, Single-Node Ops & Monorepo Version Alignment (`ADR-0023`)
 
 ### 2026-12-19 — `2.0.0` Release Prep Closeout: Ecosystem Cutover, Starter Packages & CN Mirror Build Fix
 
