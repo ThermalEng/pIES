@@ -15,6 +15,16 @@
 
 ## `2.0.0` — 公开契约冻结、正式兼容迁移政策、单机一致性运维与全仓版本对齐（`ADR-0023`）
 
+### 2026-12-25 — 安装脚本新增 Docker / Compose v2 一键环境安装引导
+
+- **什么时候完成**：2026-12-25，降低非技术用户首次安装前置门槛（不影响已安装环境用户）。
+- **更新了什么**：
+  - [install.sh](../../scripts/install.sh)（Linux / macOS）：未检测到 `docker` 时，按系统给出官方/社区一键安装命令（Linux 国内推荐 `linuxmirrors.cn/docker.sh`、官方 `get.docker.com` 阿里云/国际源；macOS 支持 `brew install --cask docker` 或官网 `.dmg`），交互式终端可确认后直接代为调用并引导启动服务/加入 `docker` 组；`docker info` 与 `docker compose version` 失败时亦区分 macOS 与 Linux 给出对应操作指引。
+  - [install.ps1](../../scripts/install.ps1)（Windows）：未检测到 `docker` 时给出 `winget install -e --id Docker.DockerDesktop` 与官方安装包指引（含 WSL 2 / 虚拟化与重启提示），交互式终端可确认后自动执行 `winget` 安装；检测到已安装但未启动时可交互引导拉起 Docker Desktop。
+  - 已安装并启动 Docker + Compose v2 的用户无任何额外交互，直接进入 pIES 安装流程。
+- **解决了什么问题**：减少非技术用户首次安装时因缺失 Docker / Compose v2 或服务未启动而卡在英文报错与手动查命令的门槛。
+- **版本进展到哪里**：仓库产品版本为 `2.0.0`，已通过 `test_installers.py` 回归及脚本语法/编码校验。
+
 ### 2026-12-25 — 修复纯中文项目名与连线名在装配导出时的 ID 冲突与名称覆盖
 
 - **什么时候完成**：2026-12-25，修复装配导出器对纯中文/非 ASCII 名称的处理缺陷（无需数据库迁移）。

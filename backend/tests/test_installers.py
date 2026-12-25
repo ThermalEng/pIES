@@ -626,3 +626,59 @@ exit 0
     rb_pull_log = ops_log.read_text(encoding="utf-8")
     assert "COMPOSE pull  [ENV PIES_VERSION=v2.0.0]" in rb_pull_log
     assert "ERROR_BUILD_CALLED" not in rb_pull_log
+
+
+def test_shell_installer_docker_preflight_guidance_non_interactive(tmp_path):
+    bin_dir = tmp_path / "bin"
+    _link_minimal_tools(
+        bin_dir,
+        ("awk", "dirname", "grep", "head", "mkdir", "mktemp", "rm", "sed", "sort", "tail", "tr", "uname"),
+    )
+    assert not (bin_dir / "docker").exists()
+
+    def run_install(*, extra_env=None, terminal=None):
+        return subprocess.run(
+            ["/bin/bash", str(SCRIPTS / "install.sh"), "--dir", str(tmp_path / "pIES")],
+            cwd=tmp_path,
+            env={"PATH": str(bin_dir), "TMPDIR": str(tmp_path), **(extra_env or {})},
+            stdin=terminal if terminal is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+
+    # 1. Missing docker in non-interactive mode (including PTY + PIES_NON_INTERACTIVE=1) prints guidance and exits.
+    master, slave = os.openpty()
+    try:
+        res_missing = run_install(extra_env={"PIES_NON_INTERACTIVE": "1"}, terminal=slave)
+    finally:
+        os.close(slave)
+        os.close(master)
+    combined_missing = res_missing.stdout + res_missing.stderr
+    assert res_missing.returncode != 0
+    assert "linuxmirrors.cn/docker.sh" in combined_missing
+    assert "get.docker.com" in combined_missing
+
+    # 2. docker info failure prints service start and docker group guidance without blocking.
+    docker_stub = bin_dir / "docker"
+    docker_stub.write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    docker_stub.chmod(0o755)
+    res_info = run_install()
+    combined_info = res_info.stdout + res_info.stderr
+    assert res_info.returncode != 0
+    assert "systemctl start docker" in combined_info
+    assert "usermod -aG docker" in combined_info
+
+    # 3. docker compose version failure prints Compose v2 one-click guidance.
+    docker_stub.write_text(
+        '#!/bin/bash\nif [[ "$1" == "info" ]]; then exit 0; fi\nexit 1\n',
+        encoding="utf-8",
+    )
+    res_compose = run_install()
+    combined_compose = res_compose.stdout + res_compose.stderr
+    assert res_compose.returncode != 0
+    assert "Docker Compose v2" in combined_compose
+    assert "linuxmirrors.cn/docker.sh" in combined_compose
+
