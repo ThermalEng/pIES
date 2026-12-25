@@ -325,8 +325,8 @@ def test_update_status_and_upgrade_gates_and_audit(
 
     def _mock_meta(
         *,
-        version: str | None = "2.1.0",
-        release_tag: str | None = "v2.1.0",
+        version: str | None = "2.2.0",
+        release_tag: str | None = "v2.2.0",
         reachable: bool = True,
         compose_schema: int | None = 1,
         min_upgrade_from: str | None = "2.0.0",
@@ -357,12 +357,12 @@ def test_update_status_and_upgrade_gates_and_audit(
     assert src_body["deployment_mode"] == "source"
     assert src_body["update_available"] is True
     assert src_body["can_auto_upgrade"] is False
-    assert "gitee.com/ThermalEng/pIES/releases/tag/v2.1.0" in src_body["changelog_url"]
+    assert "gitee.com/ThermalEng/pIES/releases/tag/v2.2.0" in src_body["changelog_url"]
 
     r_post_src = client.post(
         "/api/admin/system/upgrade",
         headers=headers,
-        json={"target_tag": "v2.1.0"},
+        json={"target_tag": "v2.2.0"},
     )
     assert r_post_src.status_code == 400
 
@@ -383,7 +383,7 @@ def test_update_status_and_upgrade_gates_and_audit(
         client.post(
             "/api/admin/system/upgrade",
             headers=headers,
-            json={"target_tag": "v2.1.0"},
+            json={"target_tag": "v2.2.0"},
         ).status_code
         == 409
     )
@@ -401,7 +401,7 @@ def test_update_status_and_upgrade_gates_and_audit(
         client.post(
             "/api/admin/system/upgrade",
             headers=headers,
-            json={"target_tag": "v2.1.0"},
+            json={"target_tag": "v2.2.0"},
         ).status_code
         == 400
     )
@@ -426,7 +426,7 @@ def test_update_status_and_upgrade_gates_and_audit(
     # 5. 全部门禁通过 -> POST 返回 202，调用 job_runner 并落库不可变审计记录
     monkeypatch.setattr(
         "iesplan.application.system.upgrade.fetch_latest_backend_meta",
-        lambda *_a, **_kw: _mock_meta(version="2.1.0", release_tag="v2.1.0", min_upgrade_from="2.0.0"),
+        lambda *_a, **_kw: _mock_meta(version="2.2.0", release_tag="v2.2.0", min_upgrade_from="2.0.0"),
     )
     r_ready = client.get("/api/admin/system/update-status", headers=headers)
     assert r_ready.json()["can_auto_upgrade"] is True
@@ -434,7 +434,7 @@ def test_update_status_and_upgrade_gates_and_audit(
     r_go = client.post(
         "/api/admin/system/upgrade",
         headers=headers,
-        json={"target_tag": "v2.1.0", "image_prefix": "ghcr.io/thermaleng"},
+        json={"target_tag": "v2.2.0", "image_prefix": "ghcr.io/thermaleng"},
     )
     assert r_go.status_code == 202, r_go.text
     go_body = r_go.json()
@@ -451,7 +451,7 @@ def test_update_status_and_upgrade_gates_and_audit(
     assert entry["actor_id"] == admin.id
     assert entry["actor_type"] == "admin"
     assert entry["entity_type"] == "system"
-    assert entry["after"]["result"]["target_tag"] == "v2.1.0"
+    assert entry["after"]["result"]["target_tag"] == "v2.2.0"
     assert entry["after"]["result"]["job_id"] == "upg-test001"
 
     # 6. job_runner 返回 409 冲突时映射为 409
@@ -460,7 +460,7 @@ def test_update_status_and_upgrade_gates_and_audit(
         client.post(
             "/api/admin/system/upgrade",
             headers=headers,
-            json={"target_tag": "v2.1.0"},
+            json={"target_tag": "v2.2.0"},
         ).status_code
         == 409
     )
