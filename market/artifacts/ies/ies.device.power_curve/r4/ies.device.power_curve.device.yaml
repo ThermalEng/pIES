@@ -14,7 +14,7 @@ device:
 asset_origin: existing
 properties:
   installed_capacity_kw:
-    value: 100
+    value: null
     unit: kW
     valid_range:
       minimum: 0

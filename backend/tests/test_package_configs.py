@@ -2277,6 +2277,7 @@ def test_v180_price_series_package_roundtrip_remaps_refs_and_passes_submit_cover
                         "grid",
                         "ies.device.grid_connection",
                         asset_origin="existing",
+                        params={"max_import_power_kw": 1000.0, "max_export_power_kw": 500.0},
                         economics=_tariffs(ver_ts.id, ver_md_v1.id),
                     ),
                 },

@@ -74,6 +74,10 @@
       "zh-CN": "设备参数未在设备模型中声明",
       "en-US": "Parameter is not declared in the device model"
     },
+    "ies.diag.asm.input.param_unset": {
+      "zh-CN": "设备 {device} 的参数 {param} 未设置（当前为 null），须填写具体数值或声明为规划变量",
+      "en-US": "Parameter {param} on device {device} is unset (null); specify a concrete value or declare it as a planning variable"
+    },
     "ies.diag.asm.input.port_unfed": {
       "zh-CN": "设备输入端口缺少输入连接",
       "en-US": "Device input port has no incoming connection"
@@ -1112,6 +1116,11 @@
       "zh-CN": "请检查并修正：设备参数未在设备模型中声明。",
       "en-US": "Inspect and fix: Parameter is not declared in the device model.",
       "agent": "Remove undeclared parameter keys or declare them in device properties."
+    },
+    "ies.fix.asm.input.param_unset": {
+      "zh-CN": "请为设备 {device} 的参数 {param} 填写具体数值，或在规划配置中将其声明为规划变量。",
+      "en-US": "Enter a concrete value for {device}.{param}, or declare it as a planning variable.",
+      "agent": "Set a finite value for devices.{device}.properties.{param}.value via model.upsert_device, or declare ({device}, {param}) in planning.variables."
     },
     "ies.fix.asm.input.port_unfed": {
       "zh-CN": "请检查并修正：设备输入端口缺少输入连接。",

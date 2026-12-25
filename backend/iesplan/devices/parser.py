@@ -311,6 +311,8 @@ def _nonneg_interface_default(
     if prop is None:
         return False
     val = prop.value
+    if val is None:
+        return prop.minimum is not None and prop.minimum >= 0
     return isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 0
 
 
@@ -953,13 +955,17 @@ def parse_device_model_v2(
             diags.append(_diag("SYS-CFG-001", f"properties.{pid} 必须是 mapping", file=file, field=fld))
             continue
         value = praw.get("value")
-        if isinstance(value, (bool, str)) or (isinstance(value, (int, float)) and _is_finite_number(value)):
+        if (
+            value is None
+            or isinstance(value, (bool, str))
+            or (isinstance(value, (int, float)) and _is_finite_number(value))
+        ):
             pass
         else:
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"properties.{pid}.value 必须是有限 JSON 标量",
+                    f"properties.{pid}.value 必须是有限 JSON 标量或 null",
                     file=file,
                     field=f"{fld}.value",
                     actual=value,

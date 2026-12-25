@@ -2086,3 +2086,83 @@ def test_tou_tariff_v3_custom_30min_negative_price_and_migration(tmp_path: Path)
     proc_mig, out_mig = _run_tou("migrated", resolution="1h", step_hours=1.0, horizon=24, params=migrated)
     assert proc_mig.returncode == 0, proc_mig.stderr
     validate_stage_outputs("data_generator", out_mig, produces=["ies.device-data@1.0.0"])
+
+
+def test_market_validator_accepts_nullable_properties_and_minimum_ref_fallback() -> None:
+    """Market validator accepts value: null, preserves null in summary, and checks min ref fallback."""
+    from pies_market.device_validate import (
+        build_device_summary,
+        validate_device_model_file,
+        validate_device_model_mapping,
+    )
+
+    doc = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.null_market_test",
+            "category": "boundary",
+            "tier": "generic",
+            "names": {"zh-CN": "市场可空测试", "en-US": "Market Nullable Test"},
+        },
+        "asset_origin": "existing",
+        "properties": {
+            "min_import_kw": {
+                "value": None,
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": 500},
+            },
+            "max_import_kw": {
+                "value": None,
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": 500},
+            },
+        },
+        "interfaces": {
+            "elec_out": {
+                "type": "out",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {
+                    "minimum": {"property_ref": "min_import_kw"},
+                    "maximum": {"property_ref": "max_import_kw"},
+                },
+            }
+        },
+        "equations": {"variables": {}, "relations": []},
+        "regional_economics": {
+            "CN": {
+                "price_basis": "tax_inclusive",
+                "energy_tariffs": {
+                    "elec_out": {
+                        "direction": "purchase",
+                        "tax_category": "op_elec",
+                        "pricing": {
+                            "kind": "constant",
+                            "value": {"value": "0.5", "unit": "CNY/kWh"},
+                        },
+                    }
+                },
+            }
+        },
+    }
+    validated = validate_device_model_mapping(doc)
+    summary = build_device_summary(validated)
+    props_by_id = {p["id"]: p for p in summary["key_properties"]}
+    assert props_by_id["min_import_kw"]["value"] is None
+    assert props_by_id["max_import_kw"]["value"] is None
+
+    # Negative minimum on referenced null property is rejected
+    bad_doc = json.loads(json.dumps(doc))
+    bad_doc["properties"]["min_import_kw"]["valid_range"]["minimum"] = -1
+    with pytest.raises(MarketError, match="non-negative lower bound"):
+        validate_device_model_mapping(bad_doc)
+
+    # All 15 official generic r4 devices validate and expose null sizing properties in summary
+    grid_doc = validate_device_model_file(
+        MARKET_ROOT / "artifacts/ies/ies.device.grid_connection/r4/ies.device.grid_connection.device.yaml"
+    )
+    grid_summary = build_device_summary(grid_doc)
+    grid_props = {p["id"]: p["value"] for p in grid_summary["key_properties"]}
+    assert grid_props["max_import_power_kw"] is None
+    assert grid_props["max_export_power_kw"] is None

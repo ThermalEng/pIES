@@ -1024,8 +1024,8 @@ export function DevicePackageWorkbench({
                           <Input
                             value={row.value}
                             aria-label={`prop-value-${idx}`}
-                            placeholder="value"
-                            style={{ width: '90px' }}
+                            placeholder={zh ? '未设置(null)' : 'unset (null)'}
+                            style={{ width: '96px' }}
                             onChange={(e) => {
                               const next = [...deviceForm.properties]
                               next[idx] = { ...row, value: e.target.value }

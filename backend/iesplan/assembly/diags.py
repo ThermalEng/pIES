@@ -35,6 +35,7 @@ ASM_OUTPUT_REF = "ASM-OUT-001"  # outputs 引用未定义设备/端口
 ASM_CONV_UNMAPPABLE = "ASM-CONV-001"  # 旧项目形态无法映射到 ies.assembly 3.0.0(迁移/导出阻断)
 ASM_INPUT_UNDECLARED = "ASM-INPUT-006"  # 参数未在设备模型声明(只允许已声明字段)
 ASM_INPUT_PROP_UNIT = "ASM-INPUT-007"  # 属性单位与设备模型量纲不可换算
+ASM_INPUT_UNSET = "ASM-INPUT-008"  # 设备参数未设置(null)且未被规划变量接管
 
 # ---------------------------------------------------------------------------
 # 阶段 B:连接合法性(输入对输出、参数性质一致)
@@ -111,6 +112,7 @@ ASM_MESSAGE_KEYS: dict[str, str] = {
     ASM_INPUT_RANGE: "ies.diag.asm.input.param_range",
     ASM_INPUT_UNDECLARED: "ies.diag.asm.input.param_undeclared",
     ASM_INPUT_PROP_UNIT: "ies.diag.asm.input.prop_unit_dim",
+    ASM_INPUT_UNSET: "ies.diag.asm.input.param_unset",
     # res.*
     ASM_RES_INVALID: "ies.diag.asm.res.invalid",
     # tariff.*
@@ -205,6 +207,7 @@ __all__ = [
     "ASM_CONV_UNMAPPABLE",
     "ASM_INPUT_UNDECLARED",
     "ASM_INPUT_PROP_UNIT",
+    "ASM_INPUT_UNSET",
     "ASM_EDGE_BAD_SOURCE",
     "ASM_EDGE_BAD_SINK",
     "ASM_EDGE_CARRIER",

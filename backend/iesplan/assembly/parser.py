@@ -495,14 +495,15 @@ class _DocBuilder:
             self._diag(ASM_SYN_FIELD, f"{field}.value", {"reason": "missing_field", "key": "value"})
         else:
             val = m["value"]
-            if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-                self._diag(
-                    ASM_SYN_TYPE,
-                    f"{field}.value",
-                    {"reason": "expected_scalar", "actual": type(val).__name__},
-                )
-            elif isinstance(val, (int, float)) and not _is_finite_number(val):
-                self._diag(ASM_SYN_TYPE, f"{field}.value", {"reason": "non_finite_value"})
+            if val is not None:
+                if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+                    self._diag(
+                        ASM_SYN_TYPE,
+                        f"{field}.value",
+                        {"reason": "expected_scalar", "actual": type(val).__name__},
+                    )
+                elif isinstance(val, (int, float)) and not _is_finite_number(val):
+                    self._diag(ASM_SYN_TYPE, f"{field}.value", {"reason": "non_finite_value"})
         unit = m.get("unit")
         if not isinstance(unit, str) or not unit.strip():
             self._diag(ASM_SYN_TYPE, f"{field}.unit", {"reason": "expected_non_empty_unit"})

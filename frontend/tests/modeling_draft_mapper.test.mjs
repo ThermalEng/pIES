@@ -92,5 +92,24 @@ check(
   ) === null,
 )
 
+const nullCapHp = cm.deviceFromDraft(
+  {
+    name: 'hp_null',
+    asset_origin: 'new',
+    properties: {
+      cop: { value: 3.2, unit: '1' },
+      rated_heat_kw: { value: null, unit: 'kW', valid_range: { minimum: 0, maximum: null } },
+    },
+    interfaces: {},
+    equations: { variables: {}, relations: [] },
+    predefined_interfaces: {},
+  },
+  { x: 0, y: 0 },
+)
+const nullCapKey = cm.capacityPropertyKey(nullCapHp.properties)
+check('capacityPropertyKey 识别 value=null 的额定容量属性', nullCapKey === 'rated_heat_kw')
+check('propertyNumber 对 value=null 返回 null', cm.propertyNumber(nullCapHp.properties, nullCapKey) === null)
+check('deviceFromDraft 保留属性 value: null', nullCapHp.properties.rated_heat_kw.value === null)
+
 console.log(failures === 0 ? '\n草稿映射测试: 全部通过' : `\n共 ${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

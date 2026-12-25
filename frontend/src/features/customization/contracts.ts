@@ -76,7 +76,7 @@ export interface DeviceSummaryPortDto {
 
 export interface DeviceSummaryPropertyDto {
   id: string
-  value: unknown
+  value: number | boolean | string | null
   unit?: string | null
   label?: string | Record<string, string> | null
 }

@@ -2014,22 +2014,14 @@ function DeviceSidebar({
   const commitProperty = (key: string, spec: DevicePropertySpec) => {
     if (!propEdits.current.has(key)) return
     const raw = (propDrafts[key] ?? '').trim()
-    let nextValue: unknown
+    let nextValue: number | boolean | string | null
     if (typeof spec.value === 'boolean') {
       nextValue = raw === 'true'
     } else if (typeof spec.value === 'string') {
       nextValue = raw
+    } else if (raw === '') {
+      nextValue = null
     } else {
-      if (raw === '') {
-        setErrors((prev) => ({
-          ...prev,
-          [key]: lt('sidebar.param_invalid', {
-            min: spec.valid_range?.minimum ?? '—',
-            max: spec.valid_range?.maximum ?? '—',
-          }),
-        }))
-        return
-      }
       const num = Number(raw)
       if (!Number.isFinite(num)) {
         setErrors((prev) => ({
@@ -2363,6 +2355,7 @@ function DeviceSidebar({
           {propEntries.map(([key, propSpec]) => {
             const isBool = typeof propSpec.value === 'boolean'
             const isStr = typeof propSpec.value === 'string'
+            const isUnset = propSpec.value === null || propSpec.value === undefined
             const rangeText =
               propSpec.valid_range && (propSpec.valid_range.minimum != null || propSpec.valid_range.maximum != null)
                 ? `${propSpec.valid_range.minimum ?? '—'} ~ ${propSpec.valid_range.maximum ?? '—'}`
@@ -2376,6 +2369,9 @@ function DeviceSidebar({
                     </EngineeringHelp>
                   </span>
                   {propSpec.unit ? <span className="mp-param__unit">{propSpec.unit}</span> : null}
+                  {isUnset ? (
+                    <span className="mp-param__unset-badge">{lt('sidebar.param_unset_badge')}</span>
+                  ) : null}
                 </div>
                 <div className="mp-param__input-wrap">
                   {isBool ? (
@@ -2403,6 +2399,7 @@ function DeviceSidebar({
                       className="mp-param__input"
                       type={isStr ? 'text' : 'number'}
                       value={propDrafts[key] ?? ''}
+                      placeholder={isStr ? undefined : lt('sidebar.param_unset_placeholder')}
                       aria-label={`${key}${propSpec.unit ? ` (${propSpec.unit})` : ''}`}
                       aria-describedby={errors[key] ? `mp-param-err-${key}` : undefined}
                       invalid={Boolean(errors[key])}
@@ -2419,6 +2416,8 @@ function DeviceSidebar({
                   <div id={`mp-param-err-${key}`} className="mp-param__range" role="alert" style={{ color: 'var(--ies-danger-text)' }}>
                     {errors[key]}
                   </div>
+                ) : isUnset ? (
+                  <div className="mp-param__hint">{lt('sidebar.param_unset_hint')}</div>
                 ) : null}
               </div>
             )

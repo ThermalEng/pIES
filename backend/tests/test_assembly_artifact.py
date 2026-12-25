@@ -479,7 +479,7 @@ class TestProjectExport:
                         "grid1",
                         "ies.device.grid_connection",
                         asset_origin="existing",
-                        params={},
+                        params={"max_import_power_kw": 1000.0, "max_export_power_kw": 0.0},
                     ),
                     make_draft_device(
                         "hp1",

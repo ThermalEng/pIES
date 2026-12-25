@@ -662,7 +662,16 @@ export default function CustomizationPage() {
                               ) : null}
                               {entry.deviceSummary.key_properties && entry.deviceSummary.key_properties.length > 0 ? (
                                 <span className="ies-text-note">
-                                  {pt('ies.eco.summary_props')}: {entry.deviceSummary.key_properties.map((p) => `${p.id}=${p.value ?? ''}${p.unit ? p.unit : ''}`).join(', ')}
+                                  {pt('ies.eco.summary_props')}:{' '}
+                                  {entry.deviceSummary.key_properties
+                                    .map((p) => {
+                                      if (p.value === null || p.value === undefined) {
+                                        const unsetLabel = locale === 'zh' ? '未设置' : 'Unset'
+                                        return p.unit ? `${p.id}=${unsetLabel}(${p.unit})` : `${p.id}=${unsetLabel}`
+                                      }
+                                      return `${p.id}=${p.value}${p.unit ? p.unit : ''}`
+                                    })
+                                    .join(', ')}
                                 </span>
                               ) : null}
                               {entry.deviceSummary.has_economics ? (
