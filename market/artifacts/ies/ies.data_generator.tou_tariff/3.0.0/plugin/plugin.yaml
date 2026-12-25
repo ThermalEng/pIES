@@ -6,8 +6,9 @@ kind: data_generator
 name:
   zh_cn: 分时电价参数化合成器
   en_us: Parametric TOU Tariff Generator
-description: Deterministic time-of-use energy price series generator producing standard
-  ies.device-data CSV with optional annual escalation.
+description: Deterministic customizable time-of-use energy price series generator
+  (30-minute granularity, arbitrary tiers, negative prices allowed, full-day coverage
+  validation) producing standard ies.device-data CSV with optional annual escalation.
 license: MPL-2.0
 compatibility:
   pies: '>=2.0.0,<3.0.0'
@@ -25,8 +26,8 @@ output_contract:
       from_param: unit
 migration:
   entrypoint:
-    - python3
-    - migrate.py
+  - python3
+  - migrate.py
   from_versions: '>=1.0.0,<3.0.0'
 runtime:
   entrypoint:
@@ -37,6 +38,8 @@ runtime:
 parameters_schema:
   type: object
   additionalProperties: false
+  required:
+  - periods
   properties:
     unit:
       type: string
@@ -54,39 +57,178 @@ parameters_schema:
         description:
           zh-CN: 生成价格序列的货币/能量单位。
           en-US: Energy price unit for the output ies.device-data CSV.
-    valley_price:
-      type: number
-      minimum: 0
-      default: 0.32
+    periods:
+      type: array
+      minItems: 1
+      daily_schedule:
+        granularity_minutes: 30
+        require_exact_coverage: true
+        reject_sub_resolution_boundaries: true
+      default:
+      - label: 谷段
+        start: '22:00'
+        end: '07:00'
+        price: 0.32
+      - label: 平段
+        start: '07:00'
+        end: '09:00'
+        price: 0.68
+      - label: 峰段
+        start: '09:00'
+        end: '12:00'
+        price: 1.05
+      - label: 平段
+        start: '12:00'
+        end: '14:00'
+        price: 0.68
+      - label: 峰段
+        start: '14:00'
+        end: '18:00'
+        price: 1.05
+      - label: 平段
+        start: '18:00'
+        end: '22:00'
+        price: 0.68
+      items:
+        type: object
+        additionalProperties: false
+        required:
+        - start
+        - end
+        - price
+        properties:
+          label:
+            type: string
+            engineering_semantics:
+              label:
+                zh-CN: 时段名称
+                en-US: Period label
+          start:
+            type: string
+            enum:
+            - '00:00'
+            - '00:30'
+            - '01:00'
+            - '01:30'
+            - '02:00'
+            - '02:30'
+            - '03:00'
+            - '03:30'
+            - '04:00'
+            - '04:30'
+            - '05:00'
+            - '05:30'
+            - '06:00'
+            - '06:30'
+            - '07:00'
+            - '07:30'
+            - '08:00'
+            - '08:30'
+            - '09:00'
+            - '09:30'
+            - '10:00'
+            - '10:30'
+            - '11:00'
+            - '11:30'
+            - '12:00'
+            - '12:30'
+            - '13:00'
+            - '13:30'
+            - '14:00'
+            - '14:30'
+            - '15:00'
+            - '15:30'
+            - '16:00'
+            - '16:30'
+            - '17:00'
+            - '17:30'
+            - '18:00'
+            - '18:30'
+            - '19:00'
+            - '19:30'
+            - '20:00'
+            - '20:30'
+            - '21:00'
+            - '21:30'
+            - '22:00'
+            - '22:30'
+            - '23:00'
+            - '23:30'
+            default: '00:00'
+            engineering_semantics:
+              label:
+                zh-CN: 起始时间
+                en-US: Start time
+          end:
+            type: string
+            enum:
+            - '00:30'
+            - '01:00'
+            - '01:30'
+            - '02:00'
+            - '02:30'
+            - '03:00'
+            - '03:30'
+            - '04:00'
+            - '04:30'
+            - '05:00'
+            - '05:30'
+            - '06:00'
+            - '06:30'
+            - '07:00'
+            - '07:30'
+            - '08:00'
+            - '08:30'
+            - '09:00'
+            - '09:30'
+            - '10:00'
+            - '10:30'
+            - '11:00'
+            - '11:30'
+            - '12:00'
+            - '12:30'
+            - '13:00'
+            - '13:30'
+            - '14:00'
+            - '14:30'
+            - '15:00'
+            - '15:30'
+            - '16:00'
+            - '16:30'
+            - '17:00'
+            - '17:30'
+            - '18:00'
+            - '18:30'
+            - '19:00'
+            - '19:30'
+            - '20:00'
+            - '20:30'
+            - '21:00'
+            - '21:30'
+            - '22:00'
+            - '22:30'
+            - '23:00'
+            - '23:30'
+            - '24:00'
+            default: '24:00'
+            engineering_semantics:
+              label:
+                zh-CN: 结束时间
+                en-US: End time
+          price:
+            type: number
+            default: 0.68
+            engineering_semantics:
+              label:
+                zh-CN: 电价
+                en-US: Price
       engineering_semantics:
         label:
-          zh-CN: 谷段电价
-          en-US: Valley price
+          zh-CN: 分时时段表（全天 24 小时）
+          en-US: Daily TOU periods (24h)
         description:
-          zh-CN: 22:00-07:00 低谷时段电价。
-          en-US: Tariff rate during off-peak hours (22:00-07:00).
-    flat_price:
-      type: number
-      minimum: 0
-      default: 0.68
-      engineering_semantics:
-        label:
-          zh-CN: 平段电价
-          en-US: Flat price
-        description:
-          zh-CN: 07:00-09:00、12:00-14:00 及 18:00-22:00 平段电价。
-          en-US: Tariff rate during shoulder/flat hours.
-    peak_price:
-      type: number
-      minimum: 0
-      default: 1.05
-      engineering_semantics:
-        label:
-          zh-CN: 峰段电价
-          en-US: Peak price
-        description:
-          zh-CN: 09:00-12:00 及 14:00-18:00 高峰时段电价。
-          en-US: Tariff rate during peak hours (09:00-12:00, 14:00-18:00).
+          zh-CN: 自定义任意数量的电价时段（支持尖/峰/平/谷/深谷、跨零点与负电价，最小 30 分钟粒度）；所有时段须完整且无重叠地覆盖 00:00–24:00，1h 分辨率项目不允许半小时（:30）边界。
+          en-US: Customize any number of tariff periods (supports critical peak, deep valley, midnight wrap-around, and negative prices at 30-minute granularity); periods must cover 00:00–24:00 with no gaps or overlaps, and 1h projects reject :30 boundaries.
     annual_escalation:
       type: number
       minimum: -0.5

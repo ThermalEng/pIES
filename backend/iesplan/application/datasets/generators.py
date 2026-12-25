@@ -18,6 +18,7 @@ from iesplan.application.projects import ensure_access
 from iesplan.application.tasks import task_summary
 from iesplan.computation import extract_calc_config_dataset_ids
 from iesplan.computation.contracts.common import check_parameters_against_schema
+from iesplan.core.contracts.baseline import horizon_point_count
 from iesplan.core.diagnostics import SEVERITY_ERROR, SEVERITY_INFO, TASK_QUEUED, make_diag
 from iesplan.core.errors import ConflictError, NotFoundError
 from iesplan.dataset.contracts import (
@@ -34,6 +35,7 @@ from iesplan.dataset.dag import (
     normalize_and_extract_references,
     referenced_dataset_ids_from_recipe,
     topological_sort_generators,
+    validate_generator_parameter_semantics,
     validate_reference_compatibility,
 )
 from iesplan.identity.contracts import UserRecord
@@ -204,6 +206,11 @@ def validate_and_prepare_generator_recipe(
         ]
         topological_sort_generators(simulated)
 
+    project_horizon = horizon_point_count(
+        project.baseline_resolution,
+        project.baseline_start_year,
+        project.baseline_operation_years,
+    )
     target_descs: dict[int, DatasetColumnDescriptor] = {}
     for ref in extracted_refs:
         target_ds = active_by_id.get(ref.dataset_id)
@@ -215,9 +222,20 @@ def validate_and_prepare_generator_recipe(
             )
         desc = target_descs.get(ref.dataset_id)
         if desc is None:
-            desc = describe_dataset_columns(target_ds, latest_map.get(ref.dataset_id))
+            desc = describe_dataset_columns(
+                target_ds,
+                latest_map.get(ref.dataset_id),
+                horizon_points=project_horizon,
+            )
             target_descs[ref.dataset_id] = desc
         validate_reference_compatibility(ref, desc)
+
+    validate_generator_parameter_semantics(
+        parameters_schema,
+        normalized_params,
+        baseline_resolution=project.baseline_resolution,
+        target_descs=target_descs,
+    )
 
     declared_output = derive_declared_output(
         output_contract,

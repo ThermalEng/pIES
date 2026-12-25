@@ -1,4 +1,4 @@
-"""Official `ies.data_generator.naive@2.0.0` data generator plugin (zero SDK dependency)."""
+"""Official `ies.data_generator.naive@2.0.0` (Cycle Repeat Generator) plugin (zero SDK dependency)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 _STEPS_PER_DAY = {"15min": 96, "30min": 48, "1h": 24}
+_GROWTH_PERIOD_DAYS = {"day": 1, "week": 7, "year": 365}
 
 
 def _resolve_input_path(work_in: Path, declared_path: str) -> Path:
@@ -73,16 +74,29 @@ def main() -> int:
     start_year = int(baseline["start_year"])
     step_hours = float(baseline["step_duration_hours"])
     horizon = int(baseline["horizon_point_count"])
+    steps_per_day = _STEPS_PER_DAY.get(resolution)
+    if steps_per_day is None:
+        raise ValueError(f"Unsupported resolution: {resolution!r}")
 
-    method = str(params.get("method", "repeat_cycle"))
     scale = float(params.get("scale", 1.0))
-    annual_growth = float(params.get("annual_growth_rate", 0.0))
-    total_steps = horizon
+    enable_growth = bool(params.get("enable_periodic_growth", False))
+    growth_period = str(params.get("growth_period", "year"))
+    period_multiplier = float(params.get("period_multiplier", 1.0))
+
+    src_len = len(src_values)
+    if enable_growth:
+        days = _GROWTH_PERIOD_DAYS.get(growth_period)
+        if days is None:
+            raise ValueError(f"Unsupported growth_period: {growth_period!r}")
+        period_steps = days * steps_per_day
+        if period_steps % src_len != 0:
+            raise ValueError(
+                f"Growth period ({growth_period} = {period_steps} steps) must be an integer "
+                f"multiple of source series length ({src_len} steps)"
+            )
 
     t0 = datetime(start_year, 1, 1, 0, 0)
     step_delta = timedelta(minutes=int(round(step_hours * 60)))
-    src_len = len(src_values)
-    last_val = src_values[-1]
 
     lines = [
         "# schema: ies.device-data",
@@ -93,12 +107,17 @@ def main() -> int:
         f"# unit.{col_name}: {col_unit}",
         f"step,{col_name}",
     ]
-    for step in range(total_steps):
-        base_val = last_val if method == "carry_last" else src_values[step % src_len]
-        if annual_growth != 0.0:
-            dt = t0 + step * step_delta
-            year_idx = dt.year - start_year
-            mult = scale * ((1.0 + annual_growth) ** year_idx)
+    for step in range(horizon):
+        base_val = src_values[step % src_len]
+        if enable_growth and period_multiplier != 1.0:
+            if growth_period == "day":
+                period_idx = step // steps_per_day
+            elif growth_period == "week":
+                period_idx = step // (7 * steps_per_day)
+            else:
+                dt = t0 + step * step_delta
+                period_idx = dt.year - start_year
+            mult = scale * (period_multiplier ** period_idx)
         else:
             mult = scale
         lines.append(f"{step},{base_val * mult:.6f}")

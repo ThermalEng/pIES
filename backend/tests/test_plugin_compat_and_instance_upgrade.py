@@ -1471,9 +1471,10 @@ def test_entry3_confirm_import_auto_upgrades_official_and_returns_nonofficial_pe
             },
             {
                 "source": {"dataset_id": 1, "column": "electricity_demand"},
-                "method": "repeat_cycle",
                 "scale": 1.2,
-                "annual_growth_rate": 0.03,
+                "enable_periodic_growth": True,
+                "growth_period": "year",
+                "period_multiplier": 1.03,
             },
         ),
         (
@@ -1768,7 +1769,103 @@ def test_layer2_data_generator_dag_upgrades_in_topological_order_when_downstream
     assert b_after.generator_recipe["plugin_ref"] == "ies.data_generator.naive@2.0.0"
     assert b_after.generator_recipe["parameters"] == {
         "source": {"dataset_id": ds_a.id, "column": "electricity_demand"},
-        "method": "repeat_cycle",
         "scale": 1.15,
+        "enable_periodic_growth": False,
+        "growth_period": "year",
+        "period_multiplier": 1.0,
     }
     assert b_after.generator_recipe["declared_output"]["source_mode"] == "data_full"
+
+
+def test_official_tou_tariff_v3_migrate_script_and_schema(tmp_path: Path) -> None:
+    """`ies.data_generator.tou_tariff@3.0.0` migrate.py converts <3.0.0 tariff prices into 24h periods."""
+    import subprocess
+    import sys
+
+    import yaml
+
+    from iesplan.computation.contracts.common import check_parameters_against_schema
+    from iesplan.dataset.dag import validate_generator_parameter_semantics
+
+    repo_root = Path(os.environ.get("PIES_REPO_ROOT", Path(__file__).resolve().parents[2]))
+    plugin_dir = (
+        repo_root / "market" / "artifacts" / "ies" / "ies.data_generator.tou_tariff" / "3.0.0" / "plugin"
+    )
+    if not plugin_dir.is_dir():
+        pytest.skip(f"market plugin dir not available: {plugin_dir}")
+
+    manifest = yaml.safe_load((plugin_dir / "plugin.yaml").read_text(encoding="utf-8"))
+    assert manifest["migration"] == {
+        "entrypoint": ["python3", "migrate.py"],
+        "from_versions": ">=1.0.0,<3.0.0",
+    }
+
+    for from_ver, legacy_params in (
+        (
+            "1.0.0",
+            {
+                "unit": "CNY/kWh",
+                "output_mode": "data_repeat",
+                "repeat_span": "day",
+                "valley_price": 0.25,
+                "flat_price": 0.62,
+                "peak_price": 1.15,
+                "annual_escalation": 0.02,
+            },
+        ),
+        (
+            "2.0.0",
+            {
+                "unit": "USD/kWh",
+                "valley_price": -0.05,
+                "flat_price": 0.12,
+                "peak_price": 0.35,
+            },
+        ),
+    ):
+        work_in = tmp_path / f"in_{from_ver}"
+        work_out = tmp_path / f"out_{from_ver}"
+        work_in.mkdir()
+        (work_in / "migration_request.json").write_text(
+            json.dumps(
+                {
+                    "kind": "data_generator",
+                    "stable_id": "ies.data_generator.tou_tariff",
+                    "scope": "data_generator",
+                    "slot": None,
+                    "from_version": from_ver,
+                    "to_version": "3.0.0",
+                    "parameters": legacy_params,
+                }
+            ),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [sys.executable, str(plugin_dir / "migrate.py")],
+            env={**os.environ, "PIES_WORK_IN": str(work_in), "PIES_WORK_OUT": str(work_out)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        migrated = json.loads((work_out / "migration_result.json").read_text(encoding="utf-8"))["parameters"]
+        assert "output_mode" not in migrated and "repeat_span" not in migrated
+        assert not ({"valley_price", "flat_price", "peak_price"} & set(migrated))
+        assert len(migrated["periods"]) == 6
+        assert migrated["periods"][0] == {
+            "label": "谷段",
+            "start": "22:00",
+            "end": "07:00",
+            "price": legacy_params["valley_price"],
+        }
+        check_parameters_against_schema(
+            manifest["parameters_schema"],
+            migrated,
+            location_label="data_generator/ies.data_generator.tou_tariff@3.0.0",
+        )
+        validate_generator_parameter_semantics(
+            manifest["parameters_schema"],
+            migrated,
+            baseline_resolution="1h",
+            target_descs={},
+        )

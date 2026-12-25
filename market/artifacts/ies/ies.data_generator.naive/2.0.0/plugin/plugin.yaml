@@ -4,10 +4,11 @@ plugin_id: ies.data_generator.naive
 version: 2.0.0
 kind: data_generator
 name:
-  zh_cn: 末值携载与趋势展开生成器
-  en_us: Naive Carry-Forward & Trend Extrapolator
+  zh_cn: 周期循环展开生成器
+  en_us: Cycle Repeat Generator
 description: Deterministic single-column data generator expanding an upstream data_raw/data_full
-  column via cycle repeat or last-value carry-forward with scaling and annual growth.
+  column across the full operating horizon by cycle repeat, with global scaling and
+  optional periodic growth (day/week/year multiplier).
 license: MPL-2.0
 compatibility:
   pies: '>=2.0.0,<3.0.0'
@@ -22,8 +23,8 @@ output_contract:
   source_param: source
 migration:
   entrypoint:
-    - python3
-    - migrate.py
+  - python3
+  - migrate.py
   from_versions: '>=1.0.0,<2.0.0'
 runtime:
   entrypoint:
@@ -36,6 +37,10 @@ parameters_schema:
   additionalProperties: false
   required:
   - source
+  period_multiple_of_source:
+    enabled_field: enable_periodic_growth
+    period_field: growth_period
+    source_field: source
   properties:
     source:
       type: object
@@ -60,22 +65,8 @@ parameters_schema:
           zh-CN: 上游数据列
           en-US: Source data column
         description:
-          zh-CN: 选择作为输入基线的源数据集或上游生成器输出列。
-          en-US: Upstream source or generator column used as the baseline series.
-    method:
-      type: string
-      enum:
-      - repeat_cycle
-      - carry_last
-      default: repeat_cycle
-      engineering_semantics:
-        label:
-          zh-CN: 展开方式
-          en-US: Expansion method
-        description:
-          zh-CN: repeat_cycle 按上游序列循环展开；carry_last 携载上游最后一个有限值。
-          en-US: repeat_cycle wraps upstream values modulo source length; carry_last
-            carries forward the last value.
+          zh-CN: 选择作为循环展开基线的源数据集或上游生成器输出列（如典型日 24h、典型周 7d 或典型年 365d）。
+          en-US: Upstream source or generator column repeated cyclically across the horizon (e.g., 24h day, 7d week, or 365d year).
     scale:
       type: number
       minimum: 0
@@ -87,19 +78,54 @@ parameters_schema:
         description:
           zh-CN: 应用于输出序列的全局线性倍率。
           en-US: Constant linear multiplier applied to all output values.
-    annual_growth_rate:
-      type: number
-      minimum: -0.9
-      maximum: 5.0
-      default: 0.0
+    enable_periodic_growth:
+      type: boolean
+      default: false
       engineering_semantics:
         label:
-          zh-CN: 年均增长率
-          en-US: Annual growth rate
+          zh-CN: 启用逐周期增长
+          en-US: Enable periodic growth
         description:
-          zh-CN: 在 data_full 模式下按运营年逐年复利增长的比例。
-          en-US: Compound annual growth rate applied across operational years in data_full
-            mode.
+          zh-CN: 开启后，按选定周期（天/周/年）逐周期乘以倍数；所选增长周期长度须为原始输入数据长度的整数倍。
+          en-US: When enabled, multiplies the repeated series by period_multiplier each period; the chosen growth period must be an integer multiple of the source length.
+    growth_period:
+      type: string
+      enum:
+      - day
+      - week
+      - year
+      default: year
+      engineering_semantics:
+        label:
+          zh-CN: 增长周期
+          en-US: Growth period
+        description:
+          zh-CN: 启用逐周期增长时的递增周期单位（天、周或年）；须为原始输入数据长度的整数倍。
+          en-US: Period unit for compound growth (day, week, or year); must be an integer multiple of the source length.
+        options:
+          day:
+            label:
+              zh-CN: 天（1 天）
+              en-US: Day (1d)
+          week:
+            label:
+              zh-CN: 周（7 天）
+              en-US: Week (7d)
+          year:
+            label:
+              zh-CN: 年（365 天 / 运营年）
+              en-US: Year (365d / operating year)
+    period_multiplier:
+      type: number
+      minimum: 0
+      default: 1.0
+      engineering_semantics:
+        label:
+          zh-CN: 每周期倍数
+          en-US: Per-period multiplier
+        description:
+          zh-CN: 每个周期相对上一周期的倍率（例如 1.05 表示每周期增长 5%，0.98 表示每周期衰减 2%）。
+          en-US: Factor applied relative to the previous period (e.g. 1.05 for +5% per period, 0.98 for -2%).
 resources:
   default:
     cpu: 1
