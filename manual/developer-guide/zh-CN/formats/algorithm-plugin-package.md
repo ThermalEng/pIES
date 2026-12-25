@@ -204,6 +204,7 @@ extensions: {}
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
 | `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性、数组项及组合分支上标注 `engineering_semantics`、`unit`、`project_reference`、`factor_reference` 与 `data_reference`；运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
+| `migration` | **可选实例参数迁移脚本声明**：`{entrypoint: string[], from_versions: string}`（`additionalProperties: false`）。当新版 `parameters_schema` 对旧实例存在破坏性变更时，平台经 `job_runner` 在插件自身隔离容器内执行 `entrypoint`（输入 `/work/in/migration_request.json`，输出 `/work/out/migration_result.json`） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |
 | `tests` | 无网络自检样例列表（统一使用 `in/` + `expected/` 目录形态；公共市场投稿必填） |
 
@@ -221,3 +222,10 @@ extensions: {}
 ## 参数工程语义
 
 `parameters_schema` 的参数子 Schema 可用 `engineering_semantics` 提供 `label`、`description`（精确定义）、`impact`（工程影响与选用说明）、`direction`、`basis`、`example` 注释及枚举项 `options`。每项声明 `zh-CN`、`en-US` 或两者。注释随公开目录供表单悬停浮层读取，参数值仍按原 JSON Schema 校验。
+
+## 实例参数迁移脚本契约（`migration`）
+
+插件在 `plugin.yaml` 声明 `migration: {entrypoint, from_versions}`（`from_versions` 为 SemVer 约束子句，如 `">=1.0.0,<2.0.0"`；`entrypoint` 为非空命令数组，不经 shell 解析）后，当已安装版本高于实例版本且 `instance_version` 命中 `migration.from_versions` 时，平台会优先选用 `upgrade_mode: "plugin_script"`（优先于免脚本的 `auto_compatible` Schema 兼容校验），在插件自身隔离 Docker 容器内（`1 CPU / 512 MiB`、超时中止、严禁热加载进宿主进程）执行该命令；仅在未命中 `migration` 时才回退校验旧参数是否直接兼容新版 `parameters_schema`：
+
+- **输入 `/work/in/migration_request.json`**：`{kind, stable_id, scope, slot, from_version, to_version, parameters}`
+- **输出 `/work/out/migration_result.json`**：必须为 JSON 对象且包含对象字段 `parameters`（全部数值须有限），随后由平台再次对照新版 `parameters_schema` 与阶段契约权威校验；失败时在升级接口 `failed[].reason_code` 返回 `migration_script_failed`（封装内部 `ECO-MIG-001`）、`migration_output_invalid` 或 `stage_contract_incompatible`，不覆盖原实例。

@@ -204,6 +204,7 @@ extensions: {}
 | `runtime` | Required `entrypoint` non-empty string command array (e.g. `["python3", "solve.py"]`, executed directly inside `/plugin` with zero shell interpolation, reading `PIES_WORK_IN` default `/work/in` and writing `PIES_WORK_OUT` default `/work/out`), plus optional `language`, `python`, and relative `requirements` path; `pies-plugin-base` (`docker/Dockerfile.plugin-base`) provides a pure generic runtime (`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`) with zero pIES private packages and no preset runner `ENTRYPOINT`, allowing dependency-free plugins to build with `--network=none` |
 | `parameters_schema` | Inline Draft 2020-12 JSON Schema governing this plugin's dedicated parameter slot (`generator_recipe.parameters`, `options.<kind>`, or `evaluators[].parameters`, supporting `engineering_semantics`, `unit`, `project_reference`, `factor_reference`, and `data_reference` annotations across properties, array items, and schema combinators; materialized at runtime into `/work/in/parameters.json`) |
 | `resources` | Default and maximum resource requests, capped by deployment policy ceilings |
+| `migration` | **Optional instance-parameter migration script**: `{entrypoint: string[], from_versions: string}` (`additionalProperties: false`). When breaking `parameters_schema` changes prevent auto-upgrade of older instances, the platform executes `entrypoint` inside the plugin's own isolated container via `job_runner` (reading `/work/in/migration_request.json` and writing `/work/out/migration_result.json`) |
 | `iteration` | **Optional internal-loop interface**: single-container iterative progress reporting (appending NDJSON to `/work/out/iterations.jsonl`) |
 | `tests` | Network-free self-test fixtures (`in/` + `expected/` directory form; required for public market submissions) |
 
@@ -221,3 +222,10 @@ extensions: {}
 ## Parameter engineering semantics
 
 A parameter subschema in `parameters_schema` can annotate `label`, `description` (formal definition), `impact` (practical engineering impact), `direction`, `basis`, `example`, and per-option `options` under `engineering_semantics`. Each annotation supports `zh-CN`, `en-US`, or both. The public catalog exposes the annotations for hover/focus form popovers, and the JSON Schema continues to validate parameter values.
+
+## Instance Parameter Migration Script Contract (`migration`)
+
+When a plugin declares `migration: {entrypoint, from_versions}` in `plugin.yaml` (`from_versions` is a SemVer constraint clause such as `">=1.0.0,<2.0.0"`; `entrypoint` is a non-empty command array executed without shell interpolation), whenever the installed version is newer than `instance_version` and `instance_version` matches `migration.from_versions`, the platform selects `upgrade_mode: "plugin_script"` **first** (taking precedence over schema-only `auto_compatible` checks) and invokes `entrypoint` inside the plugin's own isolated Docker container (`1 CPU / 512 MiB`, bounded timeout, never hot-loaded into host processes); direct `parameters_schema` compatibility (`auto_compatible`) is checked only when no matching `migration` applies:
+
+- **Input `/work/in/migration_request.json`**: `{kind, stable_id, scope, slot, from_version, to_version, parameters}`
+- **Output `/work/out/migration_result.json`**: MUST be a JSON object containing object field `parameters` (all numeric values finite), which the platform then re-validates authoritatively against the new `parameters_schema` and stage contracts; failures are reported in `failed[].reason_code` as `migration_script_failed` (wrapping internal `ECO-MIG-001`), `migration_output_invalid`, or `stage_contract_incompatible` without mutating the existing instance.

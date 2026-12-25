@@ -26,3 +26,17 @@ HTTP 响应（200 / 201 / 202 / 204 / 4xx / 500）
 - **统一包装与状态码**：成功 JSON 响应使用语义化顶层键（列表使用 `{items, total}` 或 `{items, next_cursor}`），禁止 `{data, meta}` 通用包装，具体结构由 FastAPI `response_model` 与端点契约测试保障；`400` 用于业务规则失败，`422` 用于请求结构或 Schema 不可处理，`409` 用于资源重名或同版本冲突等业务状态冲突（完整定义见[公共契约](../contracts.md#http-语义)）。
 - **字段与精度安全**：统一 `snake_case`，ID 为不透明字符串，精确金额采用十进制字符串，禁止暴露内部路径、堆栈或 SQL 细节。
 - **OpenAPI 为唯一字段源**：新增或修改端点时先对齐应用用例与 Pydantic `response_model`，由运行程序自动生成 OpenAPI 文档并补充权限、状态码、错误信封与关键数值往返测试。
+
+## 插件兼容性与实例升级接口
+
+面向项目进入前检测与项目内插件实例升级（机制与政策见[公开契约兼容与数据迁移政策](../compatibility-and-migration.md#52-插件--项目实例三入口实例升级机制)）：
+
+- **`GET /api/projects/{project_id}/plugin-compatibility`**（需项目 `view` 权限）
+  - 响应体：`{project_id, compatible, upgradeable_count, incompatible_count, items}`
+  - `items[]` 字段：`instance_key`、`scope`（`calc_config` / `data_generator`）、`slot`（`generator` / `solver` / `algorithm` / `evaluator` / `null`，`data_generator` 为 `null`）、`dataset_id`、`dataset_name`、`kind`、`stable_id`、`is_official`、`instance_version`、`installed_version`、`status`（`compatible` / `upgradeable` / `incompatible`）、`upgrade_mode`（`auto_compatible` / `plugin_script` / `null`）、`reason_code`、`message`、`via_deprecated_wrapper`。
+- **`POST /api/projects/{project_id}/plugin-compatibility/upgrade`**（需项目 `edit` 权限）
+  - 请求体（可选，禁止未知字段）：`{target_keys?: string[] | null}`（省略或为 `null` 时升级项目内全部可升级实例；传入 `instance_key` 列表时仅升级指定项）。
+  - 响应体：`{project_id, upgraded, failed, calculation_config_revision, report}`
+    - `upgraded[]`：`instance_key`、`scope`、`slot`、`dataset_id`、`dataset_name`、`kind`、`stable_id`、`is_official`、`from_version`、`to_version`、`upgrade_mode`；
+    - `failed[]`：`instance_key`、`stable_id`、`from_version`、`to_version`、`reason_code`、`message`；
+    - `calculation_config_revision`：生成的新计算配置修订号（未改动时为 `null`）；`report` 为升级后重新计算的 `plugin-compatibility` 报告。

@@ -85,7 +85,8 @@
 - **按子契约独立升版与有界薄 wrapper**：每类插件只声明自己直接对话的 1–2 份子契约（如求解器仅依赖 `ies.solver-bundle.mps` → `ies.primal-solution`，财务评价器仅依赖 `ies.engineering-solution` → `ies.financial-evaluation`）。当某份子契约发生破坏性升级时，仅升级该子契约主版本，避免误杀无关插件；平台过渡期内最多保留「当前版 + 1 个紧邻旧主版」的薄转换层（wrapper），不维护多代链式垫片。
 - **边界拒绝与存量告警区分**：
   - **导入/安装/提交闸门拒绝**：离线导入（含 `meta.yaml` 或插件包）、在线市场安装以及任务提交/数据生成闸门均强制校验上述三项兼容条件，不满足时立即以 `ECO-COMPAT-001` 拒绝；被拒绝的上传不会入库，也不会出现在健康检查页。
-  - **升级后存量告警**：`GET /api/admin/health` 的 `official_suite.incompatible_artifacts` 汇总**已安装且处于 `ready` 状态但不再兼容当前平台版本或子契约表的存量制品**。
+  - **升级后存量告警**：`GET /api/admin/health` 的 `official_suite` 返回 `{in_sync, synced_pies_version, last_synced_at, disabled_official_ids, incompatible_artifacts}`，其中 `incompatible_artifacts[]` 汇总**已安装且处于 `ready` 状态但不再兼容当前平台版本或子契约表的存量制品**，每项含 `{id, kind, version, required_pies, actual_pies, reason?, unsupported_contracts?}`（镜像元数据通过 OCI 标签 `fun.maopao.pies.min-upgrade-from` 透出最低前置版本 `min_upgrade_from`）。
+  - **市场索引兼容性键**：`meta.yaml` / `index.json` 的 `compatibility` 仅包含必填 `pies` 约束（`additionalProperties: false`）；子接口契约版本统一声明于 `plugin.yaml` 的 `consumes` / `produces`。
 
 ### 5.2 插件 ↔ 项目实例（三入口实例升级机制）
 
