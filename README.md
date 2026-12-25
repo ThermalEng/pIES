@@ -77,6 +77,9 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
 > [!TIP]
 > **实算结果摘要**：最优装机 **屋顶光伏 1,200 kWp + 电化学储能 1,000 kWh + 空气源热泵 269.9 kW**；建设总投资 **530.5 万元**，相对现状基准的 **税后净现值 NPV = +949.7 万元**，**内部收益率 IRR = 30.9%**，**动态回收期 3.94 年**（已证明全局最优，`Gap = 0.0%`）。
 
+<details>
+<summary><strong>展开查看 6 张全流程实景界面截图</strong></summary>
+
 <table>
   <tr>
     <td width="50%" align="center">
@@ -110,13 +113,16 @@ pIES 面向一线能源、暖通、电气与咨询规划工程师，将多能建
   </tr>
 </table>
 
+</details>
+
 ---
 
 ## 🤖 AI 助理直连：从原始数据到报告直出
 
 pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包**（[`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)），开放 61 个工程工具、8 个内置引导流程与 5 份导览资源。连接支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Antigravity 等），即可把清洗原始表格、多方案试算与起草报告交给 AI，基于只读封存证据直出完整方案报告。
 
-### 如何连接 AI 助手
+<details>
+<summary><strong>如何连接 AI 助手</strong></summary>
 
 1. **生成 MCP 凭证**：登录 pIES，进入顶部 **「系统设置」→「MCP 协同凭证」**，填写凭证名称并选择有效期；如需让 AI 直接提交计算与选定方案，勾选 **「允许提交计算任务与选定结果方案」**，点击生成并复制以 `pies_mcp_` 开头的一次性凭证号（默认仅开放读写与建模，项目删除、`/admin` 治理与改密在 MCP 层永久屏蔽）。
 2. **接入 AI 客户端**：
@@ -135,6 +141,8 @@ pIES 内置标准 **MCP 接口（`/api/mcp`）** 与 **官方工作流 Skill 包
      }
      ```
 3. **直接提工程需求**：把甲方原始电费单或负荷 Excel 交给 AI 自动整理上传，用自然语言下达多方案比选需求（如 *“对比光伏 600 / 900 / 1,200 kWp 和电价下浮 10% 时的 IRR 与回收期，并整理成汇报摘要”*）。所有关键指标与现金流均直接取自 pIES 只读封存结果，配合导出的 Excel 测算表即可高效交付（交付前请由工程人员复核文字结论）。
+
+</details>
 
 ---
 
@@ -186,7 +194,8 @@ bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
 > [!NOTE]
 > 默认使用 `8080` 端口；如需改用其他端口（如 `8081`），Windows 在命令前加上 `$env:PIES_PORT="8081";`，Linux / macOS 在 `bash` 前加上 `PIES_PORT=8081`。
 
-### 本地源码构建与升级（开发者）
+<details>
+<summary><strong>本地源码构建与升级（开发者）</strong></summary>
 
 如需基于源码本地编译修改，请先克隆或解压本仓库后按系统执行（源码模式不支持应用内一键升级）：
 
@@ -207,7 +216,10 @@ bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
   bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
   ```
 
-### 版本回滚（在 `pIES` 目录执行）
+</details>
+
+<details>
+<summary><strong>版本回滚（在 <code>pIES</code> 目录执行）</strong></summary>
 
 ```bash
 # Linux / macOS（跳过确认可加 --yes）
@@ -218,6 +230,8 @@ bash scripts/pies-ops.sh rollback
 # Windows PowerShell（跳过确认可加 -Yes）
 powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
 ```
+
+</details>
 
 ### 安装完成后立刻上手
 

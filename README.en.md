@@ -77,6 +77,9 @@ Every screenshot below comes from a live run of our **10-year industrial campus 
 > [!TIP]
 > **Verified Results**: Optimal sizing **1,200 kWp PV + 1,000 kWh Battery + 269.9 kW Heat Pump** · Total CAPEX **5.305M CNY** · Incremental After-Tax **NPV = +9.497M CNY** · **IRR = 30.9%** · **Dynamic Payback = 3.94 years** (proven global optimum, `Gap = 0.0%`).
 
+<details>
+<summary><strong>Expand to view 6 live workbench screenshots</strong></summary>
+
 <table>
   <tr>
     <td width="50%" align="center">
@@ -110,13 +113,16 @@ Every screenshot below comes from a live run of our **10-year industrial campus 
   </tr>
 </table>
 
+</details>
+
 ---
 
 ## 🤖 Direct AI Assistant: From Raw Data to Report
 
 pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **official workflow Skill package** ([`pies-mcp-workflow.zip`](https://github.com/ThermalEng/pIES/releases/latest/download/pies-mcp-workflow.zip)), exposing 61 engineering tools, 8 guided prompts, and 5 navigation resources. Connect any MCP-compatible AI client (Claude Desktop, Cursor, Antigravity, etc.) to handle raw data cleaning, sensitivity studies, and report drafting grounded directly in sealed solver outputs.
 
-### How to Connect Your AI Assistant
+<details>
+<summary><strong>How to Connect Your AI Assistant</strong></summary>
 
 1. **Generate an MCP Credential**: Open **Settings → MCP Credentials** in pIES, enter a credential name, and pick an expiration period. Check **"Allow compute task submission & scheme selection"** if you want AI to submit calculations (default tokens are read/draft-only, and project deletion, `/admin`, password changes, and credential management are permanently blocked in MCP). Copy the one-time `pies_mcp_...` token.
 2. **Connect Your AI Client**:
@@ -135,6 +141,8 @@ pIES includes a built-in **MCP server (`/api/mcp`)** and a downloadable **offici
      }
      ```
 3. **Run Workflows in Plain Language**: Hand raw utility bills or load spreadsheets to your AI to clean and upload, then ask for scenario sweeps (e.g., *"Compare 600 / 900 / 1,200 kWp PV and a 10% lower tariff on IRR and payback, then draft an executive summary"*). All KPIs and cash flows are read directly from pIES's immutable sealed evidence, ready to deliver alongside the exported Excel workbook (engineers should review AI-drafted prose before final handoff).
+
+</details>
 
 ---
 
@@ -186,7 +194,8 @@ bash scripts/pies-ops.sh upgrade --tag latest --auto-rollback
 > [!NOTE]
 > Defaults to port `8080`; to use another port (e.g. `8081`), prepend `$env:PIES_PORT="8081";` on Windows or pass `PIES_PORT=8081` before `bash` on Linux / macOS.
 
-### Local Source Build &amp; Upgrade (Developers)
+<details>
+<summary><strong>Local Source Build &amp; Upgrade (Developers)</strong></summary>
 
 To build locally from source for development or customization, clone or unzip this repository first (in-app auto-upgrade is disabled in source mode):
 
@@ -207,7 +216,10 @@ To build locally from source for development or customization, clone or unzip th
   bash scripts/pies-ops.sh upgrade --branch master --auto-rollback
   ```
 
-### Rollback (Inside `pIES` Folder)
+</details>
+
+<details>
+<summary><strong>Rollback (Inside <code>pIES</code> Folder)</strong></summary>
 
 ```bash
 # Linux / macOS (add --yes to skip confirmation)
@@ -218,6 +230,8 @@ bash scripts/pies-ops.sh rollback
 # Windows PowerShell (add -Yes to skip confirmation)
 powershell -ExecutionPolicy Bypass -File .\scripts\pies-ops.ps1 rollback
 ```
+
+</details>
 
 ### Start Calculating Immediately
 
