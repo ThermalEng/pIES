@@ -622,7 +622,8 @@ def _complex_finance_case(
             "hp": make_inline_device(
                 "ies.device.heat_pump",
                 asset_origin="new",
-                property_values={"rated_heat_kw": 40.0, "cop": 2.0},
+                property_values={"rated_heat_kw": 40.0},
+                predefined_interfaces={"cop": {"mode": "constant", "value": 2.0}},
                 economics={
                     "construction": [
                         {
@@ -750,6 +751,15 @@ def _complex_finance_case(
     materialized = MaterializedSet(
         operation_years=2,
         series=(
+            MaterializedSeries(
+                device="hp",
+                interface="cop",
+                mode="constant",
+                resolution="1h",
+                point_count=17520,
+                values=(2.0,) * 17520,
+                source={"kind": "constant"},
+            ),
             MaterializedSeries(
                 device="hload",
                 interface="heat_demand",
@@ -1146,10 +1156,9 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
             "pv1": make_inline_device(
                 "ies.device.pv",
                 asset_origin="new",
-                property_values={"rated_capacity_kwp": 10},
+                property_values={"installed_capacity_kwp": 10},
                 predefined_interfaces={
-                    "solar_irradiance": {"mode": "constant", "value": 1000},
-                    "ambient_temperature": {"mode": "constant", "value": 25},
+                    "unit_output": {"mode": "constant", "value": 1.0},
                 },
                 economics={
                     "construction": [
@@ -1158,7 +1167,7 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
                             "tax_category": "cap_0",
                             "linear": [
                                 {
-                                    "property": "rated_capacity_kwp",
+                                    "property": "installed_capacity_kwp",
                                     "unit_cost": {"value": "10", "unit": "CNY/kW"},
                                 }
                             ],
@@ -1184,7 +1193,7 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
             "variables": {
                 "v_pv": {
                     "device_ref": "pv1",
-                    "parameter": "rated_capacity_kwp",
+                    "parameter": "installed_capacity_kwp",
                     "unit": "kWp",
                     "lower_bound": "0",
                     "upper_bound": "10",
@@ -1214,20 +1223,11 @@ def test_forward_finance_reconciles_zero_realized_loss_sign_crossing_base(tmp_pa
         series=(
             MaterializedSeries(
                 device="pv1",
-                interface="solar_irradiance",
+                interface="unit_output",
                 mode="constant",
                 resolution="1h",
                 point_count=8760,
-                values=(1000.0,) * 8760,
-                source={"kind": "constant"},
-            ),
-            MaterializedSeries(
-                device="pv1",
-                interface="ambient_temperature",
-                mode="constant",
-                resolution="1h",
-                point_count=8760,
-                values=(25.0,) * 8760,
+                values=(1.0,) * 8760,
                 source={"kind": "constant"},
             ),
         ),
@@ -1374,7 +1374,8 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
             "hp": make_inline_device(
                 "ies.device.heat_pump",
                 asset_origin="new",
-                property_values={"rated_heat_kw": 20, "cop": 2.0},
+                property_values={"rated_heat_kw": 20},
+                predefined_interfaces={"cop": {"mode": "constant", "value": 2.0}},
                 economics={
                     "construction": [
                         {
@@ -1439,6 +1440,15 @@ def test_forward_finance_reconciles_shared_expression_cancellation_no_loss_balan
     materialized = MaterializedSet(
         operation_years=1,
         series=(
+            MaterializedSeries(
+                device="hp",
+                interface="cop",
+                mode="constant",
+                resolution="1h",
+                point_count=8760,
+                values=(2.0,) * 8760,
+                source={"kind": "constant"},
+            ),
             MaterializedSeries(
                 device="hload",
                 interface="heat_demand",

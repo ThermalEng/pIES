@@ -51,7 +51,7 @@ EXPECTED_NULL_PROPS: dict[str, set[str]] = {
     "ies.device.heat_load": {"peak_heat_kw"},
     "ies.device.heat_pump": {"rated_heat_kw"},
     "ies.device.power_curve": {"installed_capacity_kw"},
-    "ies.device.pv": {"rated_capacity_kwp"},
+    "ies.device.pv": {"installed_capacity_kwp"},
     "ies.device.solar_pv_sample": {"rated_capacity_kwp"},
     "ies.device.thermal_storage": {"capacity_kwh", "rated_power_kw"},
     "ies.device.wind_turbine": {"rated_capacity_kw"},
@@ -450,7 +450,7 @@ def test_precheck_matches_assembly_unset_property_rules(
                             "pv1",
                             "ies.device.pv",
                             asset_origin="new",
-                            params={"solar_irradiance": 500.0, "ambient_temperature": 298.15},
+                            params={"unit_output": 0.5},
                             economics={},
                         ),
                     },
@@ -478,11 +478,11 @@ def test_precheck_matches_assembly_unset_property_rules(
             ]
             assert ("grid1", "properties.max_import_power_kw.value") in unset_1
             assert ("grid1", "properties.max_export_power_kw.value") in unset_1
-            assert ("pv1", "properties.rated_capacity_kwp.value") in unset_1
+            assert ("pv1", "properties.installed_capacity_kwp.value") in unset_1
             # Unreferenced electric_load.peak_power_kw must NOT be flagged
             assert ("load1", "properties.peak_power_kw.value") not in unset_1
 
-            # Declare pv1.rated_capacity_kwp as planning variable and fill grid1 bounds
+            # Declare pv1.installed_capacity_kwp as planning variable and fill grid1 bounds
             save_planning_config(
                 db,
                 proj.id,
@@ -491,7 +491,7 @@ def test_precheck_matches_assembly_unset_property_rules(
                     "variables": {
                         "pv_cap": {
                             "device_ref": "pv1",
-                            "parameter": "rated_capacity_kwp",
+                            "parameter": "installed_capacity_kwp",
                             "lower_bound": "0",
                             "upper_bound": "500",
                             "unit": "kWp",

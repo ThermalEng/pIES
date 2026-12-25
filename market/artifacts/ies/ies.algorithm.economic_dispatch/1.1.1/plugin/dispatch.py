@@ -225,7 +225,7 @@ def _extract_demand_and_instances(
             grid_out_port = "electricity_import"
         else:
             gen_ports = [pid for pid in out_elec if pid != "electricity_import"]
-            if gen_ports and not has_predef and not gen_inst:
+            if gen_ports and (has_non_elec_in or not has_predef) and not gen_inst:
                 gen_inst = str(inst_id)
                 gen_out_port = gen_ports[0]
 

@@ -82,7 +82,8 @@ function heatPumpSpecs(includeElectricLoad: boolean): ClonedDeviceSpec[] {
       prototypeId: 'ies.device.heat_pump',
       name: 'hp1',
       assetOrigin: 'new',
-      propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+      propertyValues: { rated_heat_kw: 600 },
+      predefinedInterfaces: { cop: { mode: 'constant', value: 3.5 } },
       position: { x: 1.0, y: 1.0 },
       economics: {
         construction: [
@@ -179,10 +180,9 @@ function pvExportSpecs(): ClonedDeviceSpec[] {
       prototypeId: 'ies.device.pv',
       name: 'pv1',
       assetOrigin: 'new',
-      propertyValues: { rated_capacity_kwp: 100 },
+      propertyValues: { installed_capacity_kwp: 100 },
       predefinedInterfaces: {
-        solar_irradiance: { mode: 'constant', value: 500 },
-        ambient_temperature: { mode: 'constant', value: 25 },
+        unit_output: { mode: 'constant', value: 0.5 },
       },
       position: { x: 1.0, y: 0.0 },
       economics: {
@@ -191,7 +191,7 @@ function pvExportSpecs(): ClonedDeviceSpec[] {
             id: 'pv_array',
             tax_category: 'cap_equip',
             linear: [
-              { property: 'rated_capacity_kwp', unit_cost: { value: '3000', unit: 'CNY/kWp' } },
+              { property: 'installed_capacity_kwp', unit_cost: { value: '3000', unit: 'CNY/kWp' } },
             ],
           },
         ],
@@ -200,7 +200,7 @@ function pvExportSpecs(): ClonedDeviceSpec[] {
             id: 'annual_om',
             kind: 'annual_constant',
             tax_category: 'op_maint',
-            property: 'rated_capacity_kwp',
+            property: 'installed_capacity_kwp',
             unit_cost: { value: '30', unit: 'CNY/kWp/a' },
           },
         ],
@@ -332,7 +332,7 @@ export async function scaffoldProject(
         objective: opts.planningObjective ?? { sense: 'maximize', expression: 'system.after_tax_npv' },
         variables: {
           pv_cap: {
-            device_ref: 'pv1', parameter: 'rated_capacity_kwp',
+            device_ref: 'pv1', parameter: 'installed_capacity_kwp',
             lower_bound: '50', upper_bound: '200', unit: 'kWp',
           },
         },

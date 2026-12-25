@@ -217,7 +217,7 @@ def _seed_rich_project(
                 "ies.device.pv",
                 asset_origin="new",
                 params={
-                    "solar_irradiance": {"mode": "data_full", "dataset_version_id": ds2_v1.id},
+                    "unit_output": {"mode": "data_full", "dataset_version_id": ds2_v1.id},
                 },
                 position={"x": 240, "y": 80},
             ),
@@ -466,14 +466,14 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     pv_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "光伏1")
     load_dev = next(d for d in cloned_content["model"]["devices"] if d["name"] == "电负荷1")
     assert (
-        pv_dev["predefined_interfaces"]["solar_irradiance"]["dataset_version_id"]
+        pv_dev["predefined_interfaces"]["unit_output"]["dataset_version_id"]
         == cloned_ds2_versions[0].id
     )
     assert (
         load_dev["predefined_interfaces"]["electricity_demand"]["dataset_version_id"]
         == cloned_ds1_versions[0].id
     )
-    assert pv_dev["predefined_interfaces"]["solar_irradiance"]["dataset_version_id"] != seeded["ds2_v1_id"]
+    assert pv_dev["predefined_interfaces"]["unit_output"]["dataset_version_id"] != seeded["ds2_v1_id"]
     assert load_dev["predefined_interfaces"]["electricity_demand"]["dataset_version_id"] != seeded["ds_v2_id"]
     assert "project_models" not in cloned_content
 
@@ -570,8 +570,8 @@ def test_clone_copies_working_state_shares_object_refs_and_isolates_edits(
     src_hp = next(d for d in src_devices if d["name"] == "热泵1")
     src_pv = next(d for d in src_devices if d["name"] == "光伏1")
     src_load = next(d for d in src_devices if d["name"] == "电负荷1")
-    assert src_hp["properties"]["cop"]["value"] == 3.6
-    assert src_pv["predefined_interfaces"]["solar_irradiance"]["dataset_version_id"] == seeded["ds2_v1_id"]
+    assert src_hp["predefined_interfaces"]["cop"]["value"] == 3.6
+    assert src_pv["predefined_interfaces"]["unit_output"]["dataset_version_id"] == seeded["ds2_v1_id"]
     assert src_load["predefined_interfaces"]["electricity_demand"]["dataset_version_id"] == seeded["ds_v2_id"]
     assert len(src_after_view["versions"]) == 1
     assert len(tasks_domain.list_tasks(db_session, pid)) == 1

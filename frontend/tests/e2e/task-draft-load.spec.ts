@@ -181,7 +181,7 @@ async function guiLoginTasks(
 function hpCop(draftContent: Json): unknown {
   const rawDevices = draftContent?.model?.devices
   const devices = (Array.isArray(rawDevices) ? rawDevices : Object.values(rawDevices ?? {})) as Json[]
-  return devices.find((d) => d.name === 'hp1')?.properties?.cop?.value
+  return devices.find((d) => d.name === 'hp1')?.predefined_interfaces?.cop?.value
 }
 
 function bindingVids(draftContent: Json): number[] {
@@ -297,7 +297,8 @@ test.describe('任务选择载入草稿：切换恢复全部分类、编辑保�
     await parkForApi(page)
     token = await loginToken(req, soloUser, soloPass)
     await patchDeviceNode(req, pid, token, 'hp1', {
-      propertyValues: { rated_heat_kw: 600, cop: 4.0 },
+      propertyValues: { rated_heat_kw: 600 },
+      predefinedInterfaces: { cop: { mode: 'constant', value: 4.0 } },
       commandId: 'e2e-edit-cop',
     })
     const ds2 = await api(req, 'POST', `/api/projects/${pid}/datasets`, { name: 'e2e-second' }, token)

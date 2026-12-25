@@ -194,10 +194,12 @@ def test_public_model_parser_and_template_instantiator_preserve_units() -> None:
     assert restored.properties["installed_capacity_kw"].value == 75
     assert restored.predefined_interfaces["unit_output"]["path"] == "data/synthetic_curve.data.csv"
 
-    # 两种模型独立共存，气象驱动光伏未改变方程及两个必需气象槽。
+    # 两种模型独立共存：通用功率曲线用无量纲 unit_output(1)，光伏用 kW/kWp 且带弃光变量 curtailment。
     pv = get_device("ies.device.pv")
-    assert set(pv.interfaces) == {"solar_irradiance", "ambient_temperature", "electric_out"}
-    assert "solar_irradiance[t]" in pv.equations.relations[0].expression
+    assert set(pv.interfaces) == {"unit_output", "electric_out"}
+    assert pv.interfaces["unit_output"].unit == "kW/kWp"
+    assert "unit_output[t]" in pv.equations.relations[0].expression
+    assert "curtailment[t]" in pv.equations.relations[0].expression
     assert build_math_contribution(pv).ok
 
 

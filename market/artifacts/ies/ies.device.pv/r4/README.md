@@ -4,23 +4,25 @@
 
 ## Overview
 
-Physics-based photovoltaic array converting solar irradiance (`solar_irradiance`) and ambient temperature (`ambient_temperature`) into electric generation via `temp_coeff` and STC rating.
+Capacity-normalized photovoltaic array scaling a predefined unit-output profile (`unit_output`, in `kW/kWp`) by installed capacity (`installed_capacity_kwp`), with an internal `curtailment` variable (`electric_out[t] + curtailment[t] = installed_capacity_kwp * unit_output[t]`). Complex irradiance, tilt, weather, and temperature modeling belongs to external tools or PV data generator plugins.
 
-All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
+All technical parameters in this device definition stay separated from project-specific finance assumptions; default regional economics live in `regional_economics` and can be customized per instance in System Modeling.
 
 ## Interfaces
 
 | Port | Direction | Carrier | Unit |
 |---|---|---|---|
-| `solar_irradiance` | `predefined` | `solar` | `W/m2` |
-| `ambient_temperature` | `predefined` | `environment` | `°C` |
+| `unit_output` | `predefined` | `solar` | `kW/kWp` |
 | `electric_out` | `out` | `electricity` | `kW` |
 
 ## Parameters
 
-| Property | Default | Unit |
+| Property | Role | Default | Unit |
+|---|---|---|---|
+| `installed_capacity_kwp` | `sizing` | `null` | `kWp` |
+
+## Internal Variables
+
+| Variable | Bounds | Unit |
 |---|---|---|
-| `rated_capacity_kwp` | `100` | `kWp` |
-| `reference_irradiance` | `1000` | `W/m2` |
-| `temp_coeff` | `-0.004` | `1` |
-| `stc_reference_temperature` | `298.15` | `K` |
+| `curtailment` | `>= 0` | `kW` |

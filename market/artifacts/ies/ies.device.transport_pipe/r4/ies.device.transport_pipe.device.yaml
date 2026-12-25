@@ -17,6 +17,7 @@ properties:
   loss_rate:
     value: 0.02
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0
       maximum: 0.5

@@ -1035,7 +1035,7 @@ def _prepare_build_project(
         "id": "pv_capex",
         "tax_category": "cap_equip",
         "linear": [
-            {"property": "rated_capacity_kwp", "unit_cost": {"value": "3500", "unit": "CNY/kW"}},
+            {"property": "installed_capacity_kwp", "unit_cost": {"value": "3500", "unit": "CNY/kW"}},
         ],
     }
     if fixed_upfront is not None:
@@ -1047,7 +1047,7 @@ def _prepare_build_project(
                 "id": "pv_fixed_om",
                 "kind": "annual_constant",
                 "tax_category": "op_maint",
-                "property": "rated_capacity_kwp",
+                "property": "installed_capacity_kwp",
                 "unit_cost": {"value": "35", "unit": "CNY/kW/a"},
             },
             {
@@ -1066,17 +1066,11 @@ def _prepare_build_project(
                     "electricity_demand", "kW", ANNUAL_LOAD_KW),
         "electricity_demand", "kW",
     )
-    irr_vid = _craft_series_version(
-        db, client, pid, user, "irr2y",
-        _annual_csv("irr_two_years", "ies.device.pv",
-                    "solar_irradiance", "W/m2", ANNUAL_IRR_W_M2),
-        "solar_irradiance", "W/m2",
-    )
-    temp_vid = _craft_series_version(
-        db, client, pid, user, "temp2y",
-        _annual_csv("temp_two_years", "ies.device.pv",
-                    "ambient_temperature", "°C", ANNUAL_TEMP_C),
-        "ambient_temperature", "°C",
+    unit_output_vid = _craft_series_version(
+        db, client, pid, user, "pv_unit_output2y",
+        _annual_csv("pv_unit_output_two_years", "ies.device.pv",
+                    "unit_output", "kW/kWp", ANNUAL_PV_KW_PER_KW),
+        "unit_output", "kW/kWp",
     )
     view = client.get(f"/api/projects/{pid}", headers=login_headers(client, user)).json()
     revision = view["draft"]["revision"]
@@ -1121,14 +1115,9 @@ def _prepare_build_project(
                 "ies.device.pv",
                 asset_origin="new",
                 params={
-                    "temp_coeff": 0,
-                    "solar_irradiance": {
+                    "unit_output": {
                         "mode": "data_full",
-                        "dataset_version_id": irr_vid,
-                    },
-                    "ambient_temperature": {
-                        "mode": "data_full",
-                        "dataset_version_id": temp_vid,
+                        "dataset_version_id": unit_output_vid,
                     },
                 },
                 economics=pv_economics,
@@ -1178,7 +1167,7 @@ def _prepare_build_project(
         "variables": {
             "pv_cap": {
                 "device_ref": "pv1",
-                "parameter": "rated_capacity_kwp",
+                "parameter": "installed_capacity_kwp",
                 **({} if cap_lower is None else {"lower_bound": cap_lower}),
                 "upper_bound": cap_upper,
                 "unit": "kWp",

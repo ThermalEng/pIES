@@ -52,7 +52,8 @@ test.describe('C1/C2: 应用方案修订与请求生命周期', () => {
           prototypeId: 'ies.device.heat_pump',
           name: 'hp2',
           assetOrigin: 'new',
-          propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+          propertyValues: { rated_heat_kw: 500 },
+          predefinedInterfaces: { cop: { mode: 'constant', value: 4.0 } },
           position: { x: 6.0, y: 6.0 },
           economics: {
             construction: [

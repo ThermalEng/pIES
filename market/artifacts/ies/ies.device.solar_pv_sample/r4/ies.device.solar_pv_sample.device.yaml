@@ -17,6 +17,7 @@ properties:
   rated_capacity_kwp:
     value: null
     unit: kWp
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000
@@ -28,11 +29,12 @@ properties:
         zh-CN: 简化线性光伏模型在参考辐照度 G_ref 下的铭牌峰值功率（单位：kWp），满足 electric_out[t] = P_kwp · G[t] / G_ref。
         en-US: "Nameplate peak capacity of the simplified linear PV model at G_ref (kWp): electric_out[t] = P_kwp · G[t] / G_ref."
       impact:
-        zh-CN: 本示例模型不含温度修正，适合快速演示；正式项目建议选用含温度修正的标准光伏（ies.device.pv）。
-        en-US: Simplified demo model without temperature derating; use standard PV (ies.device.pv) for production studies.
+        zh-CN: 本示例模型仅作辐照度线性演示；正式项目建议选用基于标幺出力曲线并支持弃光统计的标准光伏（ies.device.pv）。
+        en-US: Simplified linear irradiance demo; use standard PV (ies.device.pv) with normalized unit_output curves and curtailment tracking for production studies.
   reference_irradiance:
     value: 1000
     unit: W/m2
+    role: constant
     valid_range:
       minimum: 1
       maximum: null
