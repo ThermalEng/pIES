@@ -53,12 +53,16 @@ for (const key of ['env_card', 'co2', 'emission_boundary', 'factor_version', 're
   for (const messages of [messagesZh, messagesEn]) assert.equal('ies.result.' + key in messages, false)
 }
 
-// 1. i18n keys exist in both zh & en for F4 config & results
+// 1. i18n keys exist in both zh & en for F4 config & results (including backend calc_config.py unsupported_* keys)
 for (const key of [
   'ies.config.evaluators',
+  'ies.config.unsupported_mode',
+  'ies.config.unsupported_precision',
+  'ies.config.unsupported_solver',
   'ies.config.unsupported_evaluators',
-  'ies.config.hint_evaluators',
-  'ies.config.hint_options',
+  'ies.config.unsupported_outputs',
+  'ies.config.unsupported_generator',
+  'ies.config.unsupported_algorithm',
   'ies.config.invalid_json_array',
   'ies.config.invalid_json_object',
   'ies.result.fin_absence_evaluators_empty',
@@ -71,7 +75,6 @@ for (const key of [
   'ies.result.evaluator_status_skipped',
   'ies.result.evaluator_retry_btn',
   'ies.result.evaluator_retry_ok',
-  'ies.result.eval_reports_title',
 ]) {
   assert.ok(messagesZh[key], `missing zh key ${key}`)
   assert.ok(messagesEn[key], `missing en key ${key}`)

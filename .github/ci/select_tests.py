@@ -147,7 +147,6 @@ PAGE_SPECS = {
     ),
     "PlanningPage.tsx": ("planning-issue05.spec.ts",),
     "SystemEquationsEditor.tsx": ("system-equations.spec.ts",),
-    "ProjectListPage.tsx": ("data-project-d3.spec.ts",),
     "ProjectPage.tsx": ("data-project-d3.spec.ts",),
     "ProjectsPage.tsx": ("data-project-d3.spec.ts",),
     "ResultsPage.tsx": ("result-planning-solution.spec.ts", "e5a-open-ecosystem.spec.ts"),
@@ -183,7 +182,7 @@ FRONTEND_GROUPS = {
     "results": ("result_view_no_synthetic_diagnostics.test.mjs",
                 "f4_results_evaluators.test.mjs",
                 "hourly_absence.test.mjs", "hourly_consume.test.mjs",
-                "hourly_pages.test.mjs", "task_selection.test.mjs"),
+                "task_selection.test.mjs"),
     "tasks": ("tasks_mappers.test.mjs", "task_selection.test.mjs",
               "evidence_collect.test.mjs"),
     "worker": ("tasks_mappers.test.mjs",),
@@ -691,10 +690,6 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
             elif path.startswith(("frontend/src/lib/helpMarkdown", "frontend/src/features/admin-help/")):
                 browser.update((SMOKE_BROWSER, HELP_BROWSER, *BASIC_SPECS))
                 frontend.add(HELP_LOGIC)
-            elif path == "frontend/src/api/hourlyPages.ts":
-                browser.update((SMOKE_BROWSER, "hourly-r3.spec.ts", "hourly-steps.spec.ts"))
-                frontend.update(("hourly_pages.test.mjs", "hourly_absence.test.mjs",
-                                 "hourly_consume.test.mjs"))
             elif path == "frontend/src/application/exportTaskReport.ts":
                 browser.update((SMOKE_BROWSER, "export-assessment-r7.spec.ts",
                                 "excel-export-lang.spec.ts"))
@@ -962,7 +957,6 @@ def self_test() -> None:
     check("backend/iesplan/db.py", "test_db_immutable_triggers.py")
     check("frontend/src/styles.css", *BASIC_SPECS)
     check("frontend/src/shared/http.ts", "auth_admin_contracts.test.mjs", "error-envelope.spec.ts")
-    check("frontend/src/api/hourlyPages.ts", "hourly_pages.test.mjs", "hourly-r3.spec.ts")
     check("frontend/src/application/exportTaskReport.ts", "export_no_implicit_assessment.test.mjs")
     check("frontend/scripts/generate-help.mjs", HELP_BROWSER, HELP_LOGIC)
     for path in RELEASE_METADATA:

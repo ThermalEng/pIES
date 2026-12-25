@@ -22,7 +22,6 @@ export function qualityFromServer(q: QualityReportDto): QualityReport {
   return {
     missing_rate: rowCount > 0 ? Number(missing.total ?? 0) / rowCount : null,
     outlier_rate: rowCount > 0 ? Number(ranges.total ?? 0) / rowCount : null,
-    interpolation_notes: null,
     row_count: explicitRows,
     unit: typeof q.unit === 'string' && q.unit ? q.unit : null,
     source_mode: typeof q.source_mode === 'string' && q.source_mode ? q.source_mode : null,

@@ -44,15 +44,6 @@ export function pickMetrics(
     .map(([, m]) => m)
 }
 
-export function findMetric(
-  metrics: Record<string, MetricValue> | null,
-  patterns: RegExp[],
-): MetricValue | null {
-  if (!metrics) return null
-  const hit = Object.entries(metrics).find(([id]) => patterns.some((re) => re.test(id)))
-  return hit ? hit[1] : null
-}
-
 /** 指标数值格式化(金额/CO2/百分比特殊处理,其余按数值 + 单位)。 */
 export function formatMetricValue(m: MetricValue, currency: Currency): string {
   if (m.value === null || m.value === undefined || Number.isNaN(m.value)) return '—'
@@ -82,48 +73,6 @@ export function MetricTable({ metrics, currency }: { metrics: MetricValue[]; cur
         ))}
       </tbody>
     </table>
-  )
-}
-
-/** 财务指标组:IRR 状态 + 关键指标。 */
-export function MetricGroup({
-  metrics,
-  currency,
-  labels,
-  irrKey,
-}: {
-  metrics: MetricValue[]
-  currency: Currency
-  labels: { irr: string; irrStatus: string }
-  irrKey: IrrStatusKey | null
-}) {
-  const { t } = useI18n()
-  const irrMetric = metrics.find((m) => /irr/i.test(m.id) && !/status/i.test(m.id)) ?? null
-  const others = metrics.filter((m) => m !== irrMetric)
-  return (
-    <>
-      <dl className="ies-kv">
-        <dt>{labels.irr}</dt>
-        <dd>{irrMetric ? formatMetricValue(irrMetric, currency) : '—'}</dd>
-        {irrKey ? (
-          <>
-            <dt>{labels.irrStatus}</dt>
-            <dd>
-              <Badge
-                variant={irrKey === 'unique' ? 'success' : 'warning'}
-                icon={irrKey === 'unique' ? 'check' : 'warning'}
-                label={t(`ies.result.irr_${irrKey}`)}
-              />
-            </dd>
-          </>
-        ) : null}
-      </dl>
-      {others.length > 0 ? (
-        <div style={{ marginTop: 'var(--ies-space-3)' }}>
-          <MetricTable metrics={others} currency={currency} />
-        </div>
-      ) : null}
-    </>
   )
 }
 

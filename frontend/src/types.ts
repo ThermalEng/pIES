@@ -694,7 +694,6 @@ export interface DatasetField {
 export interface QualityReport {
   missing_rate: number | null
   outlier_rate: number | null
-  interpolation_notes: string[] | null
   row_count?: number | null
   unit?: string | null
   source_mode?: DatasetSourceMode | string | null
@@ -924,7 +923,6 @@ export interface TaskDetail extends Task {
   attempts: TaskAttempt[]
   current_lease: TaskLease | null
   progress: TaskProgress | null
-  outcome_note: string | null
   diagnostics: Diagnostic[]
   evidence: EvidencePackageSummary[]
   calc_snapshot: CalcSnapshotSummary | null

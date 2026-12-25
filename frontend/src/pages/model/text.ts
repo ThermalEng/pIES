@@ -39,31 +39,16 @@ const TEXTS: Record<string, Entry> = {
   // 画布与 Copy-on-Drop 通知
   'canvas.placeholder': { zh: '从左侧选框拖拽设备原型到画布，即可 Copy-on-Drop 克隆节点', en: 'Drag prototypes from the palette onto the canvas to Copy-on-Drop' },
   'canvas.drop_new': { zh: '克隆 {type} 到画布', en: 'Clone {type} to canvas' },
-  'clone.unbound_title': {
-    zh: '部分内置示例数据与项目分辨率不匹配，未自动绑定（请上传或手工绑定目标列）：',
-    en: 'Some bundled seed datasets did not match the project resolution and remain unbound:',
-  },
-  'clone.unbound_item': {
-    zh: '{slot}（示例 {csvRes} ≠ 项目 {projRes}）',
-    en: '{slot} (seed {csvRes} != project {projRes})',
-  },
 
   // 工具栏
-  'toolbar.zoom_in': { zh: '放大', en: 'Zoom in' },
-  'toolbar.zoom_out': { zh: '缩小', en: 'Zoom out' },
   'toolbar.fit': { zh: '适应视图', en: 'Fit view' },
-  'toolbar.validate': { zh: '校验', en: 'Validate' },
-  'toolbar.validating': { zh: '校验中…', en: 'Validating…' },
 
   // 保存
-  'save.button': { zh: '保存', en: 'Save' },
   'save.auto': { zh: '自动保存', en: 'Auto-save' },
   'save.dirty': { zh: '有未保存更改', en: 'Unsaved changes' },
   'save.saving': { zh: '保存中…', en: 'Saving…' },
   'save.saved': { zh: '已保存', en: 'Saved' },
   'save.error': { zh: '保存失败', en: 'Save failed' },
-  'save.conflict': { zh: '保存冲突', en: 'Save conflict' },
-  'save.conflict_reload': { zh: '加载服务器版本', en: 'Load server version' },
 
   // 预定义接口来源（多列共享数据集按 column 精确绑定）
   'source.section': { zh: '预定义接口数据绑定', en: 'Predefined Interface Bindings' },
@@ -82,7 +67,6 @@ const TEXTS: Record<string, Entry> = {
     zh: '检测到多列数据集，请显式选择目标数据列后再参与计算。',
     en: 'Multiple columns found; explicitly choose a target column.',
   },
-  'source.target_type': { zh: '预测目标类型', en: 'Prediction target type' },
   'source.loading': { zh: '数据集版本加载中…', en: 'Loading dataset versions…' },
   'source.load_failed': { zh: '数据集版本加载失败', en: 'Failed to load dataset versions' },
   'source.retry': { zh: '重试', en: 'Retry' },
@@ -97,9 +81,6 @@ const TEXTS: Record<string, Entry> = {
   'port.direction_in': { zh: '输入', en: 'Input' },
   'conn.from': { zh: '源', en: 'From' },
   'conn.to': { zh: '汇', en: 'To' },
-  'conn.disconnect': { zh: '断开连接', en: 'Disconnect' },
-  'conn.disconnect_ok': { zh: '连接已断开', en: 'Connection removed' },
-  'conn.none_selected': { zh: '选择一条连接以查看详情', en: 'Select a connection to view details' },
   'conn.incompatible_type': { zh: '能源类型不兼容:{a} 与 {b} 类型不同', en: 'Energy type mismatch: {a} and {b} differ' },
   'conn.incompatible_direction': {
     zh: '连接方向不兼容:需从输出端(out,源)指向输入端(in,汇),当前为 {a} → {b}',
@@ -107,7 +88,6 @@ const TEXTS: Record<string, Entry> = {
   },
   'conn.incompatible_same_device': { zh: '不能将设备连接到自身', en: 'Cannot connect a device to itself' },
   'conn.incompatible_duplicate': { zh: '这两个端口之间已存在相同连接', en: 'A connection already exists between these ports' },
-  'conn.incompatible_solar': { zh: '太阳辐射端口为资源输入,不支持连线', en: 'Solar ports are resource inputs and cannot be wired' },
   'conn.port_missing': {
     zh: '节点未声明匹配的端口（类型/方向不兼容），请刷新或解锁「高级」查看接口定义',
     en: 'No matching port on node interfaces; refresh or unlock Advanced tab to inspect ports',
@@ -119,7 +99,6 @@ const TEXTS: Record<string, Entry> = {
   'node.capacity': { zh: '容量', en: 'Capacity' },
   'node.capacity_none': { zh: '未设数值参数', en: 'No numeric capacity' },
 
-  'sidebar.title': { zh: '设备属性', en: 'Device properties' },
   'sidebar.source_proto': { zh: '复制来源原型', en: 'Cloned from prototype' },
   'sidebar.origin_custom': { zh: '独立节点（自定义/未绑定原型）', en: 'Standalone inline node' },
   'sidebar.duplicate': { zh: '复制节点', en: 'Duplicate node' },
@@ -134,7 +113,6 @@ const TEXTS: Record<string, Entry> = {
   'sidebar.save_lib_rev_placeholder': { zh: '留空默认 1，可填正整数覆盖/升级修订', en: 'Blank defaults to 1; positive integer to upgrade' },
   'sidebar.save_lib_rev_invalid': { zh: '修订号必须为正整数', en: 'Revision must be a positive integer' },
   'sidebar.save_lib_econ': { zh: '同时保存当前节点经济参数（economics）', en: 'Include node economics' },
-  'sidebar.save_lib_seed': { zh: '将当前绑定的数据序列打包为默认示例数据', en: 'Bundle bound data series as seed CSV' },
   'sidebar.save_lib_ok': { zh: '已另存为设备原型 {id} (r{rev})', en: 'Saved to library as {id} (r{rev})' },
   'sidebar.tab_physical': { zh: '物理参数', en: 'Physical & Data' },
   'sidebar.tab_economics': { zh: '经济参数', en: 'Economics' },
@@ -157,14 +135,8 @@ const TEXTS: Record<string, Entry> = {
   },
   'sidebar.adv_interfaces_label': { zh: '端口声明 (interfaces YAML / JSON)', en: 'Interfaces YAML / JSON' },
   'sidebar.adv_equations_label': { zh: '数学方程 (equations YAML / JSON)', en: 'Equations YAML / JSON' },
-  'sidebar.delete_confirm': {
-    zh: '确定删除设备 {name}？相关连接将一并删除。',
-    en: 'Delete device {name}? Its connections will be removed too.',
-  },
   'sidebar.params_none': { zh: '该设备未声明属性参数', en: 'This device declares no properties' },
   'sidebar.param_invalid': { zh: '取值应在 [{min}, {max}] 内', en: 'Value must be within [{min}, {max}]' },
-  'sidebar.param_dict_incomplete': { zh: '请填写全部子项', en: 'Fill in all sub-values' },
-  'sidebar.param_dict_invalid': { zh: '子项 {key} 不是有效数值', en: 'Sub-value {key} is not a valid number' },
 
   // 诊断
   'diag.title': { zh: '校验诊断', en: 'Validation diagnostics' },
