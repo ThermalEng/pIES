@@ -250,7 +250,8 @@ def test_official_suite_cold_start_and_detail_asset_endpoints(
     assert "修订 r2" in detail["docs"]["changelog_zh"]
     assert len(detail["media"]) == 1
     assert detail["media"][0]["url"] == f"/api/ecosystem/artifacts/{hp.id}/assets/overview.svg"
-    assert "cop" in detail["specs"]["properties"]
+    assert "rated_heat_kw" in detail["specs"]["properties"]
+    assert "cop" in detail["specs"]["interfaces"]
     assert "heat_out" in detail["specs"]["interfaces"]
 
     svg_resp = client.get(detail["media"][0]["url"], headers=eng_headers)

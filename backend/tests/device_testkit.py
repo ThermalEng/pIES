@@ -182,7 +182,10 @@ def make_draft_device(
 ) -> dict[str, Any]:
     """Build a 1.9.0 self-contained `model.upsert_device` payload from legacy-shaped test kwargs."""
     doc = get_device(type_id)
-    predef: dict[str, Any] = {}
+    predef: dict[str, Any] = {
+        k: dict(v)
+        for k, v in doc.predefined_interfaces.items()
+    }
     prop_vals: dict[str, Any] = {}
     for k, v in (params or {}).items():
         iface = doc.interfaces.get(k)
@@ -198,7 +201,7 @@ def make_draft_device(
         name=name,
         asset_origin=asset_origin,
         property_values=prop_vals,
-        predefined_interfaces=predef,
+        predefined_interfaces=predef or None,
         economics=economics,
     )
     if isinstance(node.get("economics"), dict):

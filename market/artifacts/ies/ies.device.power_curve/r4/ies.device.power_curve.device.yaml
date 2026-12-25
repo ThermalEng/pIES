@@ -16,6 +16,7 @@ properties:
   installed_capacity_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000

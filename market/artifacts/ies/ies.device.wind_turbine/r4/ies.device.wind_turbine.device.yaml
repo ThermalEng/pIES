@@ -17,22 +17,24 @@ properties:
   rated_capacity_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000
     engineering_semantics:
       label:
-        zh-CN: 额定出力
-        en-US: Rated output capacity
+        zh-CN: 装机规模
+        en-US: Installed capacity
       description:
-        zh-CN: 风电机组满发工况下的铭牌有功装机容量 P_rated（单位：kW），满足 electric_out[t] = P_rated · η_avail · CF[t]。
-        en-US: Nameplate active power capacity P_rated at full load (kW), entering electric_out[t] = P_rated · η_avail · CF[t].
+        zh-CN: 风电机组满发工况下的铭牌有功装机容量 P_rated（单位：kW），满足 electric_out[t] + curtailment[t] = P_rated · η_avail · CF[t]。
+        en-US: Nameplate active power capacity P_rated at full load (kW), entering electric_out[t] + curtailment[t] = P_rated · η_avail · CF[t].
       impact:
         zh-CN: 按拟建单机或风电场总装机功率填写（如 5 MW 填 5000）；可在规划页设为待优化容量变量。
         en-US: Enter planned turbine or wind farm nameplate power (e.g., 5000 for 5 MW), or optimize it on the Planning page.
   availability_factor:
     value: 0.98
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0
       maximum: 1
@@ -84,8 +86,13 @@ interfaces:
         zh-CN: 正值（+）表示机组向电母线供电输出。
         en-US: Positive (+) supplies active power to the electric bus.
 equations:
-  variables: {}
-  relations: [{id: wind_generation, expression: 'electric_out[t] = rated_capacity_kw * availability_factor * wind_capacity_factor[t]'}]
+  variables:
+    curtailment:
+      unit: kW
+      valid_range:
+        minimum: 0
+        maximum: null
+  relations: [{id: wind_generation, expression: 'electric_out[t] + curtailment[t] = rated_capacity_kw * availability_factor * wind_capacity_factor[t]'}]
 regional_economics:
   CN-Mainland:
     price_basis: tax_inclusive

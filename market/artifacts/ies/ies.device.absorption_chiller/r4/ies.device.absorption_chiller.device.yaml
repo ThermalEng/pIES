@@ -17,6 +17,7 @@ properties:
   rated_cooling_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000
@@ -30,25 +31,10 @@ properties:
       impact:
         zh-CN: 常与燃气 CHP 或园区废热源配套用于夏季余热制冷；按夏季余热可驱动规模与冷负荷峰值确定。
         en-US: Commonly paired with gas CHP or waste heat sources for summer cooling; size to available heat and peak cooling load.
-  thermal_cop:
-    value: 1.2
-    unit: '1'
-    valid_range:
-      minimum: 0.5
-      maximum: 2.5
-    engineering_semantics:
-      label:
-        zh-CN: 热力性能系数
-        en-US: Thermal COP
-      description:
-        zh-CN: 有效制冷功率与驱动热功率输入之比 COP_th（无量纲），满足 cool_out[t] = heat_in[t] · COP_th。
-        en-US: "Ratio of useful cooling output to driving thermal input COP_th (dimensionless): cool_out[t] = heat_in[t] · COP_th."
-      impact:
-        zh-CN: 单效热水型溴化锂机组通常取 0.65～0.80，双效蒸汽/烟气型机组通常取 1.1～1.4。
-        en-US: Single-effect hot-water LiBr units typically achieve 0.65–0.80; double-effect steam/exhaust units achieve 1.1–1.4.
   aux_electric_ratio:
     value: 0.03
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0
       maximum: 0.2
@@ -63,6 +49,23 @@ properties:
         zh-CN: 按小数填写（3% 填 0.03）；常规溴化锂机组本体辅机电耗约 0.01～0.03，若将冷却塔与冷却水泵一并折算可取 0.06～0.10。
         en-US: Enter as a decimal (0.03 for 3%); unit auxiliaries alone are ~0.01–0.03, or 0.06–0.10 if cooling-tower/pump power is bundled.
 interfaces:
+  thermal_cop:
+    type: predefined
+    carrier: environment
+    unit: '1'
+    valid_range:
+      minimum: 0.5
+      maximum: 2.5
+    engineering_semantics:
+      label:
+        zh-CN: 热力性能系数
+        en-US: Thermal COP
+      description:
+        zh-CN: 有效制冷功率与驱动热功率输入之比 COP_th[t]（无量纲），满足 cool_out[t] = heat_in[t] · thermal_cop[t]。默认常值 1.2，可在项目中切换为按月（monthly）或逐时序列（data_full）。
+        en-US: "Ratio of useful cooling output to driving thermal input COP_th[t] (dimensionless): cool_out[t] = heat_in[t] · thermal_cop[t]. Defaults to constant 1.2; switchable to monthly or data_full in projects."
+      impact:
+        zh-CN: 单效热水型溴化锂机组通常取 0.65～0.80，双效蒸汽/烟气型机组通常取 1.1～1.4。
+        en-US: Single-effect hot-water LiBr units typically achieve 0.65–0.80; double-effect steam/exhaust units achieve 1.1–1.4.
   heat_in:
     type: in
     carrier: heat
@@ -117,7 +120,11 @@ interfaces:
         en-US: Positive (+) supplies cooling power to the cooling bus.
 equations:
   variables: {}
-  relations: [{id: cooling_generation, expression: 'cool_out[t] = heat_in[t] * thermal_cop'}, {id: auxiliary_power, expression: 'electricity_in[t] = cool_out[t] * aux_electric_ratio'}]
+  relations: [{id: cooling_generation, expression: 'cool_out[t] = heat_in[t] * thermal_cop[t]'}, {id: auxiliary_power, expression: 'electricity_in[t] = cool_out[t] * aux_electric_ratio'}]
+predefined_interfaces:
+  thermal_cop:
+    mode: constant
+    value: 1.2
 regional_economics:
   CN-Mainland:
     price_basis: tax_inclusive

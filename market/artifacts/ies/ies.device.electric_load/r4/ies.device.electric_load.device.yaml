@@ -16,6 +16,7 @@ properties:
   peak_power_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 10000000

@@ -37,7 +37,8 @@ async function addSecondHeatPump(
         name: 'hp2',
         assetOrigin: 'new',
         position: { x: 6.0, y: 6.0 },
-        propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+        propertyValues: { rated_heat_kw: 500 },
+        predefinedInterfaces: { cop: { mode: 'constant', value: 4.0 } },
         economics: {
           construction: [
             {

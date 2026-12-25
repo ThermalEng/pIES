@@ -166,7 +166,8 @@ test.describe('外部数据 CSV 绑定与提交', () => {
           prototypeId: 'ies.device.heat_pump',
           name: 'hp1',
           assetOrigin: 'new',
-          propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+          propertyValues: { rated_heat_kw: 600 },
+          predefinedInterfaces: { cop: { mode: 'constant', value: 3.5 } },
           position: { x: 1.0, y: 1.0 },
           economics: {
             construction: [

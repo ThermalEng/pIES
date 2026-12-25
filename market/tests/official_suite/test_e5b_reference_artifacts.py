@@ -236,10 +236,12 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
     from iesplan.devices import to_assembly_node_dict
 
     def _inline(dev_id: str, *, asset_origin: str, props: dict[str, Any], predef: dict[str, Any], econ=None):
+        merged_predef = {k: dict(v) for k, v in documents[dev_id].predefined_interfaces.items()}
+        merged_predef.update(predef)
         node = to_assembly_node_dict(
             documents[dev_id],
             asset_origin=asset_origin,
-            predefined_interfaces=predef,
+            predefined_interfaces=merged_predef,
             economics={} if econ is None else econ,
         )
         for pk, pv in props.items():

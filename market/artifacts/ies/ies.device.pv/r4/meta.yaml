@@ -6,7 +6,7 @@ revision: 4
 name:
   zh_cn: 光伏
   en_us: Photovoltaic (PV)
-description: Converts a prescribed solar output profile into electricity using installed capacity.
+description: Converts a predefined unit-output solar profile into electricity and curtailment using installed capacity.
 publisher: ies
 license: MPL-2.0
 compatibility:
