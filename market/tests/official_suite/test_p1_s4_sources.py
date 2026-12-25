@@ -19,7 +19,7 @@ from test_project_model import TANK_YAML, _contribution, _inputs
 @pytest.fixture(scope="module")
 def generated():
     inputs = _campus_inputs()
-    model, units, _, _, _, _, sources = build_project_model_package(*inputs, presolve_fixed=True)
+    model, units, _, _, _, sources = build_project_model_package(*inputs, presolve_fixed=True)
     bundle = HIGHS_MILP_PROVIDER.generate(*inputs)
     published = json.loads(materialized_file(bundle, "input/parameters.json"))["model_sources"]
     assert published == json.loads(b"".join(json_chunks(sources)))
@@ -66,8 +66,7 @@ def test_technical_capacity_bus_and_transformed_mutex_are_distinct(generated):
 def test_series_components_and_cash_use_explicit_source_references(generated):
     _, _, sources, _ = generated
     assert any(out["path"][:1] == ["series"] for out in sources["outputs"])
-    assert any(out["path"][:2] == ["solution", "components"] for out in sources["outputs"])
-    assert any(out["path"] == ["financial_facts", "annual_net_flows"] for out in sources["outputs"])
+    assert any(out["path"] == ["solution", "objective_value"] for out in sources["outputs"])
     for output in sources["outputs"]:
         assert all(ref in sources["sources"] for ref in output["sources"])
 
@@ -124,13 +123,17 @@ def test_same_time_payments_retain_distinct_frozen_positions():
     inputs[-1] = replace(inputs[-1], construction_payments=(
         ConstructionPayment(t=0, ratio="0.6"), ConstructionPayment(t=0, ratio="0.4"),
     ))
-    _, _, _, facts, _, _, sources = build_project_model_package(*inputs)
-    assert len(facts["payments_applied"]) == 2
-    refs = [entry for entry in sources["outputs"]
-            if entry["path"][:2] == ["financial_facts", "payments_applied"]]
-    assert len(refs) == 2 and refs[0]["sources"] != refs[1]["sources"]
-    assert [sources["sources"][entry["sources"][0]]["location"]["field_path"]
-            for entry in refs] == ["evaluation.construction_payments.0", "evaluation.construction_payments.1"]
+    _, _, _, _, _, sources = build_project_model_package(*inputs)
+    payment_sources = sorted(
+        (key, entry)
+        for key, entry in sources["sources"].items()
+        if entry["kind"] == "construction_payment"
+    )
+    assert len(payment_sources) == 2
+    assert [entry["location"]["field_path"] for _, entry in payment_sources] == [
+        "evaluation.construction_payments.0",
+        "evaluation.construction_payments.1",
+    ]
 
 
 def test_same_model_instances_and_cross_year_state_have_separate_origins():

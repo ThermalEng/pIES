@@ -173,7 +173,7 @@ def test_campus_exports_verified_technical_mutexes_matching_mps() -> None:
     )
     assert ACCELERATION_PATH in bundle.files
 
-    model, _unit_map, _obj_unit, _facts, _components, _series, sources = (
+    model, _unit_map, _obj_unit, _facts, _series, sources = (
         build_project_model_package(
             artifact, models, materialized, finance, cfg_on, evaluation, presolve_fixed=True
         )
@@ -183,11 +183,16 @@ def test_campus_exports_verified_technical_mutexes_matching_mps() -> None:
     assert accel["schema_version"] == ACCELERATION_SCHEMA_VERSION
     assert accel["num_columns"] == len(model.columns)
     assert accel["num_rows"] == len(model.rows)
+    assert "technical_mutex_pairs" not in accel
 
-    pairs = accel["technical_mutex_pairs"]
+    pairs = [
+        pair
+        for fam in accel["complementarity_families"]
+        if fam["kind"] == "technical"
+        for pair in fam["pairs"]
+    ]
     assert len(pairs) == 17520
-    bin_cols = [pair[0] for pair in pairs]
-    assert bin_cols == sorted(bin_cols)
+    bin_cols = sorted(pair[0] for pair in pairs)
     assert len(set(bin_cols)) == len(bin_cols)
 
     mps_cols, mps_rows = _parse_mps_names(materialized_file(bundle, "input/problem.mps"))

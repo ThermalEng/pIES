@@ -20,7 +20,7 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
-from _compiler_testkit import HIGHS_MILP_PROVIDER
+from _compiler_testkit import HIGHS_MILP_PROVIDER, evaluate_forward_finance
 from bundle_testkit import materialized_file
 from device_testkit import validate_assembly_text
 from ies_official_compute.finance_rules import (
@@ -562,18 +562,25 @@ def test_gas_volume_driver_same_source_across_gates() -> None:
     assert float(finance_fee) == pytest.approx(float(hand), rel=1e-9)
 
 
-def _solution_components(solution) -> dict:
-    return {name: dict(entry) for name, entry in solution["components"].items()}
+def _evaluate_chain_finance(eng_sol, inputs) -> dict:
+    artifact, models, materialized, finance, _config, evaluation = inputs
+    return evaluate_forward_finance(
+        eng_sol,
+        artifact=artifact,
+        finance=finance,
+        evaluation=evaluation,
+        materialized=materialized,
+        device_models=models,
+    )
 
 
 def test_chain_success_reports_declared_components() -> None:
-    """成功链发布声明财务分量：键/单位/口径与同解交叉核对一致。
+    """成功链经前向财务评价器恢复分项成本：键/单位与同解交叉核对一致。
 
     campus 手算关系（发布值均为业务单位 CNY）：
-    pv1__construction == 3500 × pv_cap；
-    pv1__maintenance__annual_om == 35 × pv_cap；
-    objective == pv1__construction + pv1__maintenance
-      + grid__electricity_import__energy_purchase。
+    pv1 construction == 3500 × pv_cap；
+    pv1 annual_om == 35 × pv_cap；
+    objective == pv1 construction + pv1 maintenance + grid electricity_import energy_purchase。
     """
     inputs = _timed("components.inputs", _campus_inputs)
     bundle = _timed("components.generate_bundle", _generate_bundle, inputs)
@@ -584,73 +591,48 @@ def test_chain_success_reports_declared_components() -> None:
     result = _timed("components.adapt", _adapt, bundle, receipt, collected)
     assert result.math_status == "solved"
     solution = result.outputs["solution"]
-    components = _solution_components(solution)
-    assert set(components) == {
-        "pv1__construction",
-        "pv1__construction__equip",
-        "pv1__maintenance",
-        "pv1__maintenance__annual_om",
-        "pv1__maintenance__var_om",
-        "bat1__construction",
-        "bat1__construction__equip",
-        "bat1__maintenance",
-        "bat1__maintenance__annual_om",
-        "hp1__construction",
-        "hp1__construction__equip",
-        "hp1__maintenance",
-        "hp1__maintenance__annual_om",
-        "hp1__maintenance__var_om",
-        # 端口计费只发布与方向一致的后缀，不双计：
-        # electricity_import 为购电、electricity_export 为售电。
-        "grid__electricity_import__energy_purchase",
-        "grid__electricity_export__energy_sale",
-    }
-    for name, entry in components.items():
-        assert set(entry) == {"value", "unit", "caliber"}
-        assert entry["unit"] == "CNY", name
-        if "__construction" in name:
-            assert entry["caliber"] == "upfront", name
-        else:
-            assert entry["caliber"] == "period", name
-        assert math.isfinite(entry["value"])
+    facts = _evaluate_chain_finance(result.outputs, inputs)
+    assert facts["currency"] == "CNY"
+
+    cost_items = facts["cost_items"]
+    assert cost_items
+    by_key: dict[tuple[str, str, str | None, str | None], float] = {}
+    for item in cost_items:
+        assert item["unit"] == "CNY"
+        val = float(item["raw"])
+        assert math.isfinite(val)
+        key = (item["instance_id"], item["component"], item["item_id"], item["interface_id"])
+        by_key[key] = by_key.get(key, 0.0) + val
+
+    assert ("pv1", "construction", "equip", None) in by_key
+    assert ("pv1", "maintenance", "annual_om", None) in by_key
+    assert ("pv1", "maintenance", "var_om", None) in by_key
+    assert ("bat1", "construction", "equip", None) in by_key
+    assert ("bat1", "maintenance", "annual_om", None) in by_key
+    assert ("hp1", "construction", "equip", None) in by_key
+    assert ("hp1", "maintenance", "annual_om", None) in by_key
+    assert ("hp1", "maintenance", "var_om", None) in by_key
+    assert ("grid", "energy_purchase", None, "electricity_import") in by_key
+    assert ("grid", "energy_sale", None, "electricity_export") in by_key
 
     by_name = {item["name"]: item for item in solution["variables"]}
     pv_cap = by_name["pv_cap"]["value"]
-    upfront = components["pv1__construction"]["value"]
-    annual = components["pv1__maintenance__annual_om"]["value"]
+    upfront = by_key[("pv1", "construction", "equip", None)]
+    annual = by_key[("pv1", "maintenance", "annual_om", None)]
+    var_om = by_key[("pv1", "maintenance", "var_om", None)]
+    grid_purchase = by_key[("grid", "energy_purchase", None, "electricity_import")]
     assert upfront == pytest.approx(3500.0 * pv_cap, rel=1e-9)
     assert annual == pytest.approx(35.0 * pv_cap, rel=1e-9)
-    assert components["pv1__maintenance"]["value"] == pytest.approx(
-        annual + components["pv1__maintenance__var_om"]["value"], rel=1e-9
-    )
-    expect = (
-        upfront
-        + components["pv1__maintenance"]["value"]
-        + components["grid__electricity_import__energy_purchase"]["value"]
-    )
+    expect = upfront + annual + var_om + grid_purchase
     assert solution["objective_value"] == pytest.approx(expect, rel=1e-9)
 
 
-def _yearly_flows(solution) -> tuple[float, float]:
-    """单次真实解 → (t=0 投资取负, 年净流)。
-
-    只汇总设备顶层聚合分量（`<inst>__construction`、`<inst>__maintenance`）与端口
-    计费分量（不与子项明细重复累计）：t=0 投资 = −construction 合计；年净流 =
-    −(maintenance + tariff 合计)，其中 sale 分量已带负号。
-    """
-    components = _solution_components(solution)
-    upfront = sum(
-        entry["value"]
-        for name, entry in components.items()
-        if len(name.split("__")) == 2 and name.endswith("__construction")
-    )
-    annual_cost = sum(
-        entry["value"]
-        for name, entry in components.items()
-        if (len(name.split("__")) == 2 and name.endswith("__maintenance"))
-        or name.endswith(("__energy_purchase", "__energy_sale", "__max_capacity_charge"))
-    )
-    return -upfront, -annual_cost
+def _yearly_flows(eng_sol, inputs) -> tuple[float, float]:
+    """单次真实解 → (t=0 投资取负, 年净流)。"""
+    facts = _evaluate_chain_finance(eng_sol, inputs)
+    invest = -float(facts["construction_total"])
+    annual_net = float(facts["annual_operation"][0]["net"])
+    return invest, annual_net
 
 
 def test_chain_two_solves_feed_yearly_evaluation() -> None:
@@ -671,7 +653,8 @@ def test_chain_two_solves_feed_yearly_evaluation() -> None:
     )
     _report_solver_receipt("yearly.solve_one", receipt1)
     assert receipt1.status == "succeeded", receipt1.termination_reason
-    solution1 = _timed("yearly.adapt_one", _adapt, bundle1, receipt1, collected1).outputs["solution"]
+    result1 = _timed("yearly.adapt_one", _adapt, bundle1, receipt1, collected1)
+    solution1 = result1.outputs["solution"]
 
     assembly_source = (
         SAMPLES / "valid" / "campus.assembly.yaml"
@@ -684,19 +667,18 @@ def test_chain_two_solves_feed_yearly_evaluation() -> None:
     )
     assert validated2.ok, [(d.code, d.params) for d in validated2.diagnostics if d.blocking]
     _artifact1, models, materialized, finance, config, evaluation = inputs1
-    bundle2 = _timed(
-        "yearly.generate_two", _generate_bundle,
-        (validated2.artifact, models, materialized, finance, config, evaluation),
-    )
+    inputs2 = (validated2.artifact, models, materialized, finance, config, evaluation)
+    bundle2 = _timed("yearly.generate_two", _generate_bundle, inputs2)
     receipt2, collected2 = _timed(
         "yearly.solve_two", runtime.run, bundle2, _attempt("yr2"), command=_command()
     )
     _report_solver_receipt("yearly.solve_two", receipt2)
     assert receipt2.status == "succeeded", receipt2.termination_reason
-    solution2 = _timed("yearly.adapt_two", _adapt, bundle2, receipt2, collected2).outputs["solution"]
+    result2 = _timed("yearly.adapt_two", _adapt, bundle2, receipt2, collected2)
+    solution2 = result2.outputs["solution"]
 
-    invest, net1 = _yearly_flows(solution1)
-    invest2, net2 = _yearly_flows(solution2)
+    invest, net1 = _yearly_flows(result1.outputs, inputs1)
+    invest2, net2 = _yearly_flows(result2.outputs, inputs2)
     # 同一建设方案断言：建设决策变量与建设投入跨两次求解一致，
     # t=0 才可作为同一项目的投资。
     vars1 = {item["name"]: item for item in solution1["variables"]}

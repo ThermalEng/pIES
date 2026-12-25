@@ -195,7 +195,7 @@ def test_annual_rates_subcomponent_net_basis_and_cash_periods(tmp_path):
                for group in provenance["groups"])
     assert any(group["role"] == "row:income" and group["axis"] == "year"
                for group in provenance["groups"])
-    assert any(output["path"][:3] == ["financial_facts", "tax_cash", "depreciation"]
+    assert any(output["path"] == ["solution", "objective_value"]
                for output in provenance["outputs"])
     taxable = facts["tax_cash"]["income"]
     expected_annual_basis = yearly - 2 * 500 * 0.1 / 1.1
@@ -399,6 +399,7 @@ def test_recovery_and_annual_fee_switch_main_solution(tmp_path, recovery, annual
 @pytest.mark.parametrize("currency", ("CNY", "USD"))
 def test_same_currency_annual_fixed_and_linear_end_to_end(tmp_path, currency):
     """One genuine HiGHS solution -> forward finance -> year/NPV/components."""
+    from _compiler_testkit import builder_finance_components
     from bundle_testkit import evaluate_fact_expressions
     from legacy_solve_testkit import evaluate_builder_forward_finance
 
@@ -426,7 +427,7 @@ def test_same_currency_annual_fixed_and_linear_end_to_end(tmp_path, currency):
         float(coef) * float(solved[name]) for (name, _), coef in model.objective.terms
     )
     assert objective == pytest.approx(-29500.0)
-    comp_defs = builder.finance_components()
+    comp_defs = builder_finance_components(builder)
     components = evaluate_fact_expressions(comp_defs, solved)
     assert comp_defs["a__maintenance"]["unit"] == currency
     assert comp_defs["b__maintenance"]["unit"] == currency

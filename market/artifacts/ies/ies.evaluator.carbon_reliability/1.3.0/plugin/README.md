@@ -21,6 +21,6 @@ Self-describing KPI, chart, and bilingual table evaluator computing CO₂ emissi
 | `emission_bindings` | `array` | List of `{label?, port: project_reference(device_interface), factor: factor_reference}` bindings |
 | `renewable_devices` | `array` | List of `project_reference(device)` (`generation` category) |
 | `demand_devices` | `array` | List of `project_reference(device)` (`load` category) |
-| `grid_import_variable_ids` | `array` | `['electricity_import', 'grid_import_kw']` |
+| `grid_import_variable_ids` | `array` | `['electricity_import']` |
 | `generation_variable_ids` | `array` | `['electric_out']` |
-| `demand_variable_ids` | `array` | `['electricity_in', 'load_kw']` |
+| `demand_variable_ids` | `array` | `['electricity_in']` |

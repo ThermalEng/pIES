@@ -22,7 +22,10 @@ from iesplan.finance import (
     parse_comparison,
 )
 from iesplan.tasks.contracts import parse_evaluation_input
-from legacy_solve_testkit import HIGHS_ADAPTER_PATH
+from legacy_solve_testkit import (
+    HIGHS_ADAPTER_PATH,
+    evaluate_builder_forward_finance,
+)
 from legacy_solve_testkit import parse_highs_solution as _parse_solution
 from milp.mps import write_mps
 from milp.project import _ProjectBuilder
@@ -344,9 +347,17 @@ def test_pre_lowering_amount_sources_bind_cost_and_maintenance_to_income() -> No
     assert not any(name.startswith("inc__") for name in builder.variables)
 
 
-def _amount(node: dict, **values: float) -> float:
-    return float(node["constant"]) + sum(float(coeff) * values[name]
-                                        for name, coeff in node["terms"].items())
+def _amount(node: object, **values: float) -> float:
+    if isinstance(node, (str, int, float)):
+        return float(node)
+    if hasattr(node, "constant") and hasattr(node, "terms"):
+        return float(node.constant) + sum(
+            float(coeff) * values[name] for name, coeff in node.terms.items()
+        )
+    assert isinstance(node, dict)
+    return float(node["constant"]) + sum(
+        float(coeff) * values[name] for name, coeff in node["terms"].items()
+    )
 
 
 def _tiny_solve(builder: _ProjectBuilder, tmp_path, *, with_model=False):
@@ -368,7 +379,7 @@ def _tiny_solve(builder: _ProjectBuilder, tmp_path, *, with_model=False):
     columns = _mps_column_names(raw.encode("utf-8"))
     assert len(columns) == len(solution["primals"])
     solved = dict(zip(columns, solution["primals"], strict=True))
-    facts = builder.financial_facts()
+    facts = evaluate_builder_forward_finance(builder, solved, model=model)
     return (solved, facts, model) if with_model else (solved, facts)
 
 
@@ -387,17 +398,16 @@ def test_affine_amount_instance_scope_zero_and_full_cash() -> None:
         }
     )
     builder.build()
-    facts = builder.financial_facts()
-    maintenance = facts["annual_operation"][0]["maintenance"]
+    maintenance = builder._annual_maint[1]
     # b: 17 + 7*100 = 717; a fixed: 11 => constant 728; a scale: 22 CNY/kW * 10 kW = 220 => 948
-    assert isinstance(maintenance, dict) and maintenance["constant"] == pytest.approx(728)
+    assert maintenance.constant == pytest.approx(728)
     assert _amount(maintenance, cap_a=0) == pytest.approx(728)
     assert _amount(maintenance, cap_a=10000) == pytest.approx(948)
     # 建设额：只有本课题新建 a/b，存量 old 沉没不进入 CF[0]。
-    assert _amount(facts["construction_total"], cap_a=10000) == pytest.approx(22000)
-    assert _amount(facts["annual_net_flows"][0], cap_a=10000) == pytest.approx(-22000)
-    assert _amount(facts["annual_net_flows"][1], cap_a=10000) == pytest.approx(-948)
-    assert _amount(facts["annual_net_flows"][2], cap_a=10000) == pytest.approx(0)
+    assert _amount(builder._fact_construction, cap_a=10000) == pytest.approx(22000)
+    assert _amount(builder._fact_cash[0], cap_a=10000) == pytest.approx(-22000)
+    assert _amount(builder._fact_cash[1], cap_a=10000) == pytest.approx(-948)
+    assert _amount(builder._fact_cash[2], cap_a=10000) == pytest.approx(0)
 
 
 def test_usd_unit_cost_preserves_currency_without_fx() -> None:
@@ -410,7 +420,7 @@ def test_usd_unit_cost_preserves_currency_without_fx() -> None:
         currency="USD",
     )
     builder.build()
-    amount = builder.financial_facts()["annual_operation"][0]["maintenance"]
+    amount = builder._annual_maint[1]
     assert _amount(amount, cap_a=0) == pytest.approx(5)
     assert _amount(amount, cap_a=10000) == pytest.approx(225)
 

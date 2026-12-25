@@ -19,30 +19,6 @@ from typing import Final
 from .metrics import IRRStatus, cashflow_irr, cashflow_zero_tolerance
 
 
-def vat_gross_factor(price_basis: str, rate: object) -> float:
-    """Ratio of VAT amount to raw contract price under explicit price_basis."""
-    value = float(rate.value if hasattr(rate, "value") else rate)
-    return value if price_basis == "tax_exclusive" else value / (1.0 + value)
-
-
-def vat_gross_split_factor(price_basis: str, rate: object) -> float:
-    """Gross-basis VAT split factor `r / (1 + r)` (price_basis-independent)."""
-    _ = price_basis
-    value = float(rate.value if hasattr(rate, "value") else rate)
-    return value / (1.0 + value)
-
-
-def amount_basis(raw: float, gross: float, net: float, basis: str) -> float:
-    """Select canonical monetary basis (`raw`, `gross`, `net_basis`/`net_revenue`, `tax`)."""
-    if basis == "raw":
-        return raw
-    if basis == "gross":
-        return gross
-    if basis in ("net_basis", "net_revenue"):
-        return net
-    return gross - net
-
-
 def category_tax_factors(
     price_basis: str,
     *,

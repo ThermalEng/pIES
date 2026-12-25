@@ -6,7 +6,7 @@ kind: evaluator
 name:
   zh_cn: 官方财务评价器
   en_us: Official Financial Evaluator
-description: Official 1.9.0 financial evaluator computing device-bound project cash flows, regional taxes, monthly tiered/capacity billing, salvage recoveries, and investment indicators from ies.engineering-solution@1.0.0.
+description: Official 2.0.0 financial evaluator computing device-bound project cash flows, regional taxes, monthly tiered/capacity billing, salvage recoveries, and investment indicators from ies.engineering-solution@1.0.0.
 license: MPL-2.0
 compatibility:
   pies: ">=2.0.0,<3.0.0"

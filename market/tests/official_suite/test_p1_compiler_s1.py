@@ -275,8 +275,8 @@ def test_public_generate_adapter_reuses_one_bundle_mapping(measured_generate):
     assert eng_sol["series"][series["series_id"]]["values"][0] == pytest.approx(
         variable["value"],
     )
-    assert "annual_net_flows" in params["financial_facts"]
-    assert "annual_operation" in params["financial_facts"]
+    assert "construction_units" in params["financial_facts"]
+    assert "annual_net_flows" not in params["financial_facts"]
     assert eng_sol["model_sources"] == params["model_sources"]
 
 
@@ -367,4 +367,4 @@ def test_two_instances_planned_initial_and_varying_steps():
                     if s["series_id"] == "tank1.soc")) == POINTS
     assert len(next(s["columns"] for s in metadata["step_series"]
                     if s["series_id"] == "tank2.soc")) == POINTS
-    assert metadata["financial_facts"]["annual_net_flows"]
+    assert "construction_units" in metadata["financial_facts"]

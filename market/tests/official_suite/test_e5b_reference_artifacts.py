@@ -222,7 +222,7 @@ def _build_multi_energy_inputs(*, include_tes: bool = True) -> tuple[
     documents = {doc.device.id: doc for doc in list_devices()}
 
     for dev_id in _DEVICE_IDS:
-        yaml_path = market_dir / dev_id / "r3" / f"{dev_id}.device.yaml"
+        yaml_path = market_dir / dev_id / "r4" / f"{dev_id}.device.yaml"
         assert yaml_path.is_file(), f"Missing reference device model: {yaml_path}"
         parsed = parse_device_model_v2(yaml_load(yaml_path.read_text(encoding="utf-8")), file=str(yaml_path))
         assert parsed.ok, [(d.code, d.message_key, d.params) for d in parsed.diagnostics]

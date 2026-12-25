@@ -48,7 +48,7 @@ def test_difference_objective_adapter_and_metrics_select_same_cashflow(tmp_path)
     assert float(result.outputs["solution"]["objective_value"]) == pytest.approx(sum(expected))
     assert list(comparison["baseline_net_flows"]) == ["-100", "60", "60"]
     assert comparison["facts"]["limit"]["values"] == ["0", "10", "20"]
-    assert any(row["path"] == ["financial_facts", "comparison"] for row in builder.model_sources()["outputs"])
+    assert "relation:evaluation.comparison" in builder.model_sources()["sources"]
 
 
 def _budget(profile):

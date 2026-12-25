@@ -228,7 +228,7 @@ def test_campus_generate_full_bundle() -> None:
 
     proven_fixed: dict[str, float] = {}
     req = _model_request(artifact, models, materialized, finance, (), config=config, evaluation=evaluation)
-    model, unit_map, objective_unit, _, _, _, _ = build_project_model_package_from_normalized(
+    model, unit_map, objective_unit, _, _, _ = build_project_model_package_from_normalized(
         req, proven_fixed=proven_fixed
     )
     presolved = presolve_fixed_columns(model, proven_fixed=proven_fixed)
