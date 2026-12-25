@@ -1,0 +1,16 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.data_generator.formula
+kind: data_generator
+version: 1.0.0
+name:
+  zh_cn: 多列公式合成生成器
+  en_us: Formula Series Synthesizer
+description: Deterministic element-wise multi-column formula synthesizer supporting
+  custom mathematical expressions, built-in calendar time variables, and equal-length
+  data_raw/data_full inputs.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

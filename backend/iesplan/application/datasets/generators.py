@@ -243,6 +243,7 @@ def validate_and_prepare_generator_recipe(
         extracted_refs,
         target_descs,
         baseline_resolution=project.baseline_resolution,
+        horizon_points=project_horizon,
     )
 
     canonical_recipe: dict[str, Any] = {

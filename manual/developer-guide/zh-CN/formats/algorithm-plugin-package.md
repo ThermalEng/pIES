@@ -26,8 +26,8 @@
 为支持配置保存与实际生成解耦（在尚未运行容器前，下游数据生成器即可在下拉框中按量纲绑定上游生成器的输出列引用），`kind: data_generator` 的 `plugin.yaml` 必须声明顶层 **`output_contract`**，并通过 `parameters_schema` 中的 **`data_reference`** 标注上游序列列引用参数：
 
 1. **静态输出契约 `output_contract`**：
-   - **统一产出设备与价格数据序列（`produces: ["ies.device-data@1.0.0"]`）**：声明 `schema: ies.device-data`、`source_mode`（`data_full`、`data_raw` 或 `{from_param: "<参数名>"}`），并按以下二选一形态静态推导输出列清单 `[{name, unit}]`：
-     - **`kind: fixed_columns`（固定输出列，适用于参数化合成或价格/固定表头转换）**：显式列出 `columns: [{name: "<lower_snake_case>", unit: "<纯单位串>" | {from_param: "<参数名>"}}]`；
+   - **统一产出设备与价格数据序列（`produces: ["ies.device-data@1.0.0"]`）**：声明 `schema: ies.device-data`、`source_mode`（`data_full`、`data_raw`、`{from_param: "<参数名>"}` 或 `{from_references: "<引用参数名>"}`——当所有引用上游均为 `data_full` 且长度等于项目全运营期步数时推导为 `data_full`，否则推导为 `data_raw`），并按以下二选一形态静态推导输出列清单 `[{name, unit}]`：
+     - **`kind: fixed_columns`（固定输出列，适用于参数化合成、价格或自定义公式合成）**：显式列出 `columns: [{name: "<lower_snake_case>" | {from_param: "<参数名>"}, unit: "<纯单位串>" | {from_param: "<参数名>"}}]`；
      - **`kind: from_references`（从所引用的输入列继承，适用于单列外推或多列联合变换）**：通过 `source_param: "<参数名>"` 指向 `parameters_schema` 中的单个列引用参数或列引用数组参数（数组项支持 `{source: {dataset_id, column}, output_column?: "<col>"}`），保存配方时直接从被引用上游列（源数据集列或上游生成器的静态声明列）一对一推导输出列名与物理单位（推导列名重复时以 `400 DATA-VAL-001` 拒绝）。
 2. **输入数据列引用 `data_reference` 与数据集双标识语义**：
    - 在 `parameters_schema` 的属性（或数组 `items`）中标注 `data_reference: {kind: "dataset_column", unit_compatible_with?: "<纯单位串>", allowed_modes?: ["data_raw" | "data_full"]}`；
@@ -195,14 +195,14 @@ extensions: {}
 | `kind` | 封闭枚举：`data_generator` / `generator` / `solver` / `evaluator` / `algorithm` |
 | `compatibility` | 兼容的 `pies` 平台版本范围（如 `pies: ">=2.0.0,<3.0.0"`），不满足时在安装与任务提交/数据生成闸门明确报错拒绝 |
 | `consumes` / `produces` | 公开输入/输出数据契约标识列表，作为校验上下游可组合性、数据生成器产出格式及评价器角色（主财务 vs 报告块）的权威依据 |
-| `output_contract` | **`data_generator` 必填**（其他 `kind` 禁止声明）：静态声明产出契约（`ies.device-data` 的 `fixed_columns` / `from_references`，列单位支持纯单位串或 `{from_param}`），使未运行容器前即可静态推导出输出列与物理/价格单位 |
+| `output_contract` | **`data_generator` 必填**（其他 `kind` 禁止声明）：静态声明产出契约（`ies.device-data` 的 `fixed_columns` / `from_references`，`source_mode` 支持常量、`{from_param}` 或 `{from_references}`，`fixed_columns` 列名与单位均支持常量或 `{from_param}`），使未运行容器前即可静态推导出输出列与物理/价格单位 |
 | `capabilities` | 公开能力标识列表（唯一字符串数组，如 `finance.vat`、`finance.frozen_baseline`、`solver.milp` 等）；任务提交与对比门禁只读取本清单声明，禁止按插件 ID 推断能力；能力声明仅表示插件自称支持范围，不构成平台正确性认证 |
 | `modes` / `precisions` / `outputs` | 插件支持的计算模式（如 `planning`）、计算精度（`low` / `medium` / `high`）与输出类型（如 `solution`、`metrics`）；其中 `generator` / `algorithm` 必须显式声明三项，`evaluator` 必须显式声明 `outputs`，`data_generator` 不要求 |
 | `indicators` | **仅限 `evaluator` 可选**：静态输出指标目录 `[{id, label, unit, description?}]`，仅用于扩展中心、市场索引、计算配置与 MCP 运行前透明展示（不含启停开关或阈值） |
 | `factor_presets` / `parameter_presets` | **仅限 `evaluator` / `algorithm` 可选**：插件内建参考因子预设（`[{id, label, carrier?, value, unit, basis?}]`）与整体参数预设（`[{id, label, description?, values}]`），选用时执行 Copy-on-Pick 值拷贝 |
 | `composition` | **可选组合约束段**：声明 `companions`（`generator` / `solver` / `evaluator`）及 `solvers` / `evaluators` 兼容白名单 |
 | `runtime` | 必填 `entrypoint` 非空字符串命令数组（如 `["python3", "solve.py"]`，容器工作目录固定为 `/plugin`，不经 shell 解析，读写 `PIES_WORK_IN` 默认 `/work/in` 与 `PIES_WORK_OUT` 默认 `/work/out`），及可选 `language`、`python`、`requirements` 相对路径；`pies-plugin-base`（`docker/Dockerfile.plugin-base`）仅提供通用基础运行时（`python:3.12-slim` + `numpy` + `highspy==1.16.1` + `highspy-extras==1.16.1` + `pyyaml`），零 pIES 私有包且无预设 runner `ENTRYPOINT`，未声明额外依赖时直接以 `--network=none` 构建 |
-| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性、数组项及组合分支上标注 `engineering_semantics`、`unit`、`project_reference`、`factor_reference` 与 `data_reference`；另仅支持在顶层 `parameters_schema` 根对象标注 `period_multiple_of_source` 及在顶层 `parameters_schema.properties.<name>` 标注 `daily_schedule`；运行期由 `backend` 写入 `/work/in/parameters.json`） |
+| `parameters_schema` | 内联 Draft 2020-12 JSON Schema，对应本插件在数据生成器配方 `generator_recipe.parameters`、`options.<kind>` 或 `evaluators[].parameters` 中的专属参数槽（支持在属性、数组项及组合分支上标注 `engineering_semantics`、`unit`、`project_reference`、`factor_reference` 与 `data_reference`；另仅支持在顶层 `parameters_schema` 根对象标注 `period_multiple_of_source` 与 `equal_length_inputs`，及在顶层 `parameters_schema.properties.<name>` 标注 `daily_schedule` 与 `formula_expression`；运行期由 `backend` 写入 `/work/in/parameters.json`） |
 | `resources` | 默认与上限资源建议，最终受部署策略上限强制裁决 |
 | `migration` | **可选实例参数迁移脚本声明**：`{entrypoint: string[], from_versions: string}`（`additionalProperties: false`）。当新版 `parameters_schema` 对旧实例存在破坏性变更时，平台经 `job_runner` 在插件自身隔离容器内执行 `entrypoint`（输入 `/work/in/migration_request.json`，输出 `/work/out/migration_result.json`） |
 | `iteration` | **可选内部循环专用接口**：单容器内自闭环迭代进度上报（追加 NDJSON 至 `/work/out/iterations.jsonl`） |

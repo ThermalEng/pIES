@@ -156,6 +156,7 @@
       "$ref": "#/$defs/parameter_semantics",
       "properties": {
         "daily_schedule": false,
+        "formula_expression": false,
         "period_multiple_of_source": {
           "type": "object",
           "required": ["enabled_field", "period_field", "source_field"],
@@ -163,6 +164,15 @@
           "properties": {
             "enabled_field": { "type": "string", "minLength": 1 },
             "period_field": { "type": "string", "minLength": 1 },
+            "source_field": { "type": "string", "minLength": 1 }
+          }
+        },
+        "equal_length_inputs": {
+          "type": "object",
+          "required": ["inputs_field", "source_field"],
+          "additionalProperties": false,
+          "properties": {
+            "inputs_field": { "type": "string", "minLength": 1 },
             "source_field": { "type": "string", "minLength": 1 }
           }
         },
@@ -178,7 +188,49 @@
                   "reject_sub_resolution_boundaries": { "type": "boolean" }
                 }
               },
+              "formula_expression": {
+                "type": "object",
+                "required": ["inputs_field", "alias_field", "source_field"],
+                "additionalProperties": false,
+                "properties": {
+                  "inputs_field": { "type": "string", "minLength": 1 },
+                  "alias_field": { "type": "string", "minLength": 1 },
+                  "source_field": { "type": "string", "minLength": 1 },
+                  "allowed_functions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "abs",
+                        "min",
+                        "max",
+                        "clip",
+                        "round",
+                        "floor",
+                        "ceil",
+                        "sqrt",
+                        "pow",
+                        "exp",
+                        "log",
+                        "sin",
+                        "cos",
+                        "if_else"
+                      ]
+                    }
+                  },
+                  "builtin_vars": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": ["step", "hour_of_day", "day_of_year", "month", "year"]
+                    }
+                  }
+                }
+              },
               "period_multiple_of_source": false,
+              "equal_length_inputs": false,
               "properties": {
                 "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
               },
@@ -528,7 +580,9 @@
           "additionalProperties": { "$ref": "#/$defs/no_top_level_generator_semantics" }
         },
         "daily_schedule": false,
-        "period_multiple_of_source": false
+        "formula_expression": false,
+        "period_multiple_of_source": false,
+        "equal_length_inputs": false
       }
     },
     "parameter_semantics": {
@@ -673,6 +727,14 @@
         "from_param": { "type": "string", "minLength": 1 }
       }
     },
+    "from_references_ref": {
+      "type": "object",
+      "required": ["from_references"],
+      "additionalProperties": false,
+      "properties": {
+        "from_references": { "type": "string", "minLength": 1 }
+      }
+    },
     "output_contract": {
       "oneOf": [
         {
@@ -684,7 +746,8 @@
             "source_mode": {
               "oneOf": [
                 { "enum": ["data_full", "data_raw"] },
-                { "$ref": "#/$defs/from_param_ref" }
+                { "$ref": "#/$defs/from_param_ref" },
+                { "$ref": "#/$defs/from_references_ref" }
               ]
             },
             "kind": { "const": "fixed_columns" },
@@ -697,8 +760,13 @@
                 "additionalProperties": false,
                 "properties": {
                   "name": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9_]*$"
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      { "$ref": "#/$defs/from_param_ref" }
+                    ]
                   },
                   "unit": {
                     "oneOf": [
@@ -720,7 +788,8 @@
             "source_mode": {
               "oneOf": [
                 { "enum": ["data_full", "data_raw"] },
-                { "$ref": "#/$defs/from_param_ref" }
+                { "$ref": "#/$defs/from_param_ref" },
+                { "$ref": "#/$defs/from_references_ref" }
               ]
             },
             "kind": { "const": "from_references" },
