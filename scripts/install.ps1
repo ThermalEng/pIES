@@ -604,20 +604,51 @@ function Invoke-PiesInstall {
         $envPortParsed = $tmpPort
     }
 
-    # 1. 检查 Docker 与 Docker Compose v2
+    # 1. 检查 Docker 与 Docker Compose v2（已装好环境的老用户直接跳过引导）
     Write-Info "1/5 检查 Docker Desktop 环境..."
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-        Stop-WithError "未检测到 docker 命令。请先安装 Docker Desktop（https://www.docker.com/products/docker-desktop/），启动后再运行本脚本。"
+        Write-Warn "未检测到 Docker Desktop，pIES 需要先安装 Docker 与 Docker Compose v2。"
+        Write-Host ""
+        Write-Host "  推荐安装方式（Windows 10/11）：" -ForegroundColor Cyan
+        $hasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
+        Write-Host "    方式 1（winget 一键安装）：winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements"
+        Write-Host "    方式 2（官方图形安装包）： https://www.docker.com/products/docker-desktop/"
+        Write-Host "    说明：首次安装可能需要开启 WSL 2 或 BIOS 虚拟化，并按提示重启一次电脑。"
+        if ($hasWinget -and (Test-InteractivePromptAvailable)) {
+            Write-Host ""
+            $ans = Read-Host "是否现在使用 winget 自动安装 Docker Desktop？[y/N]"
+            if ($ans -match '^(y|Y|yes|YES)$') {
+                Write-Info "正在执行：winget install -e --id Docker.DockerDesktop ..."
+                & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Ok "Docker Desktop 安装完成！请按提示重启电脑（如有），然后打开 Docker Desktop，等待左下角显示 Engine running 后重新运行本安装脚本。"
+                    if ($IsFileInvocation) { exit 0 }
+                    return
+                }
+                Write-Warn "winget 自动安装未完成（退出码 $LASTEXITCODE），请改用官方安装包手动安装。"
+            }
+        }
+        Stop-WithError "请先安装并启动 Docker Desktop（https://www.docker.com/products/docker-desktop/），等待左下角显示 Engine running 后再运行本脚本。"
     }
 
     & docker info 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
+        $dockerExe = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
+        if ((Test-Path -LiteralPath $dockerExe) -and (Test-InteractivePromptAvailable)) {
+            $ans = Read-Host "检测到 Docker Desktop 已安装但尚未启动，是否现在为您启动？[y/N]"
+            if ($ans -match '^(y|Y|yes|YES)$') {
+                Start-Process -FilePath $dockerExe | Out-Null
+                Write-Info "已发起启动 Docker Desktop，请等待左下角显示 Engine running 后重新运行本安装脚本。"
+                if ($IsFileInvocation) { exit 0 }
+                return
+            }
+        }
         Stop-WithError "Docker Desktop 尚未启动或引擎未就绪。请先打开 Docker Desktop，等待左下角显示 Engine running 后再重试。"
     }
 
     & docker compose version 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        Stop-WithError "未检测到 Docker Compose v2（docker compose）。请更新至最新版 Docker Desktop 后重试。"
+        Stop-WithError "未检测到 Docker Compose v2（docker compose）。请更新至最新版 Docker Desktop（https://www.docker.com/products/docker-desktop/）后重试。"
     }
     Write-Ok "Docker Desktop 与 Docker Compose 环境正常。"
 
