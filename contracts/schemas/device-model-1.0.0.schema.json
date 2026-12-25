@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ies.device-model/1.0.0",
   "title": "ies.device-model",
-  "description": "设备原型 YAML 1.0.0 机器可读 schema（自包含原型契约）。包含 device（含必填 category 与可选 tier/tags）、properties、interfaces、equations，以及可选 default asset_origin、predefined_interfaces（仅 constant）、regional_economics 与 extensions；已退役旧版模板 inputs、单块 economics 与包内 CSV。",
+  "description": "设备原型 YAML 1.0.0 机器可读 schema（自包含原型契约）。包含 device（含必填 category 与可选 tier/tags）、properties（含可选 role）、interfaces、equations，以及可选 default asset_origin、predefined_interfaces（constant 或 monthly）、regional_economics 与 extensions；已退役旧版模板 inputs、单块 economics 与包内 CSV。",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -130,6 +130,11 @@
           "unit": {
             "type": "string",
             "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": ["sizing", "technical", "constant"],
+            "description": "可选属性角色分类：sizing（规模/容量参数）、technical（可调技术性能参数）、constant（物理/参考常数）。"
           },
           "valid_range": {
             "type": [
@@ -396,15 +401,33 @@
     },
     "predefined_interfaces": {
       "type": "object",
-      "description": "可选默认预定义接口来源（设备原型仅允许 constant 常数默认值；时序序列在项目数据管理与数据生成器中绑定）。",
+      "description": "可选默认预定义接口来源（设备原型允许 constant 常数默认或 monthly 12 月历表默认；时序序列在项目数据管理与数据生成器中绑定）。",
       "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["mode", "value"],
-        "properties": {
-          "mode": { "const": "constant" },
-          "value": { "type": "number" }
-        }
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "value"],
+            "properties": {
+              "mode": { "const": "constant" },
+              "value": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "values"],
+            "properties": {
+              "mode": { "const": "monthly" },
+              "values": {
+                "type": "array",
+                "minItems": 12,
+                "maxItems": 12,
+                "items": { "type": "number" }
+              }
+            }
+          }
+        ]
       }
     },
     "regional_economics": {

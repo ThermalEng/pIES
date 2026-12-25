@@ -57,7 +57,13 @@ const TEXTS: Record<string, Entry> = {
     en: 'Bind directly to a specific column of any compatible project dataset.',
   },
   'source.mode_none': { zh: '未设置', en: 'Not set' },
+  'source.mode_monthly': { zh: '按月设定 (1–12月)', en: 'Monthly (Jan–Dec)' },
   'source.constant_value': { zh: '常量值', en: 'Constant value' },
+  'source.monthly_fill_all': { zh: '将1月应用至全年', en: 'Fill all from Jan' },
+  'source.monthly_required': {
+    zh: '请为 1–12 月全部填入有限数值',
+    en: 'Enter finite numbers for all 12 months',
+  },
   'source.version_choose': { zh: '选择数据集版本', en: 'Choose dataset version' },
   'source.version_empty': { zh: '项目暂无数据集版本', en: 'No dataset versions in this project' },
   'source.column': { zh: '数据列 (column)', en: 'Column' },

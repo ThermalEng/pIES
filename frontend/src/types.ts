@@ -502,10 +502,14 @@ export interface DeviceValidRange {
   maximum: number | null
 }
 
+/** 可选设备属性角色分类（规模/容量、可调技术参数、物理常数）。 */
+export type DevicePropertyRole = 'sizing' | 'technical' | 'constant'
+
 /** 1.9.0 自包含设备属性定义。 */
 export interface DevicePropertySpec {
   value: unknown
   unit?: string | null
+  role?: DevicePropertyRole
   valid_range?: DeviceValidRange | null
   engineering_semantics?: EngineeringSemantics
 }
@@ -525,9 +529,10 @@ export interface DeviceEquationsSpec {
   relations?: unknown[]
 }
 
-/** 1.10.0 预定义接口实例来源绑定（多列共享数据集按 column 精确绑定；不再支持 data_predict）。 */
+/** 1.10.0 预定义接口实例来源绑定（多列共享数据集按 column 精确绑定；支持 constant / monthly / data_full）。 */
 export type PredefinedInterfaceBinding =
   | { mode: 'constant'; value: number }
+  | { mode: 'monthly'; values: number[] }
   | {
       mode: 'data_full'
       dataset_version_id: number

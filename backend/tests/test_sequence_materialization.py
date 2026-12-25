@@ -183,3 +183,66 @@ def test_quoted_numeric_cells_consumed() -> None:
         _artifact(baseline, devices), {"obj-61": raw}, operation_years=1
     )
     assert list(result.series[0].values)[:2] == [48.3, 46.7]
+
+
+@pytest.mark.parametrize(
+    ("resolution", "step_hours", "start_year", "operation_years", "expected_points"),
+    [
+        ("1h", 1.0, 2026, 1, 8760),
+        ("1h", 1.0, 2024, 1, 8784),
+        ("30min", 0.5, 2024, 1, 17568),
+        ("15min", 0.25, 2024, 1, 35136),
+        ("1h", 1.0, 2024, 2, 8784 + 8760),
+    ],
+)
+def test_monthly_expansion_matches_vat_month_spans_including_leap_years(
+    resolution: str,
+    step_hours: float,
+    start_year: int,
+    operation_years: int,
+    expected_points: int,
+) -> None:
+    """monthly 12 月历表展开在平年/闰年/多年与 15min/30min/1h 下与 vat_month_spans 逐点一致。"""
+    from iesplan.computation.stage_inputs import compute_vat_month_spans, resolve_unit_spec
+
+    monthly_vals = [-5.5, -2.0, 4.5, 12.0, 18.5, 24.0, 28.5, 27.0, 21.0, 14.0, 6.0, -1.5]
+    baseline = {
+        "resolution": resolution,
+        "start_year": start_year,
+        "scenario_mode": "single",
+        "operation_years": operation_years,
+    }
+    devices = {
+        "hp1": {
+            "predefined_interfaces": {
+                "t_amb": {"mode": "monthly", "values": monthly_vals},
+            }
+        }
+    }
+    result = materialize_non_predictive_series(
+        _artifact(baseline, devices), {}, operation_years=operation_years
+    )
+    assert len(result.series) == 1
+    series = result.series[0]
+    assert series.mode == "monthly"
+    assert series.source == {"kind": "monthly"}
+    assert series.point_count == expected_points == len(series.values)
+
+    spans = compute_vat_month_spans(start_year, step_hours, 0, expected_points)
+    assert len(spans) == 12 * operation_years
+    for month_idx_1based, start_step, end_step in spans:
+        cal_month = (month_idx_1based - 1) % 12
+        expected_val = monthly_vals[cal_month]
+        slice_vals = series.values[start_step:end_step]
+        assert slice_vals and all(v == expected_val for v in slice_vals)
+
+    # Verify Feb 29 exists in 2024 leap year
+    if start_year == 2024:
+        feb_span = spans[1]
+        steps_per_day = int(round(24.0 / step_hours))
+        assert feb_span[2] - feb_span[1] == 29 * steps_per_day
+
+    # Verify affine °C -> K unit conversion metadata yields exact SI Kelvin for negative values
+    c_spec = resolve_unit_spec("°C")
+    assert c_spec["is_affine"] is True
+    assert series.values[0] * c_spec["to_si"] + c_spec["offset"] == pytest.approx(267.65)

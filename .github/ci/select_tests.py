@@ -129,7 +129,7 @@ PAGE_SPECS = {
     "AdminUsersPage.tsx": ("admin-help-lang.spec.ts",),
     "ArtifactDetailPage.tsx": ("e5a-open-ecosystem.spec.ts", "device-prototypes-v190.spec.ts", "evaluator-bindings.spec.ts"),
     "ConfigPage.tsx": ("config-revision.spec.ts", "e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"),
-    "CustomizationPage.tsx": ("device-prototypes-v190.spec.ts", "e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"),
+    "CustomizationPage.tsx": ("monthly-predefined-role.spec.ts", "device-prototypes-v190.spec.ts", "e5a-open-ecosystem.spec.ts", "evaluator-bindings.spec.ts"),
     "DataPage.tsx": ("data-config-tasks.spec.ts", "data-preview-d5.spec.ts", "device-data-upload.spec.ts"),
     "ExportPage.tsx": ("excel-export-lang.spec.ts", "export-assessment-r7.spec.ts"),
     "FinancePage.tsx": (
@@ -138,6 +138,7 @@ PAGE_SPECS = {
     "HelpPage.tsx": ("admin-help-lang.spec.ts",),
     "LoginPage.tsx": ("auth-navigation-model.spec.ts",),
     "ModelPage.tsx": (
+        "monthly-predefined-role.spec.ts",
         "auth-navigation-model.spec.ts",
         "model-load-state.spec.ts",
         "model-edge-highlight.spec.ts",
@@ -677,6 +678,12 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                 if path.endswith("DeviceEconomicsEditor.tsx"):
                     frontend.add("tax_routing.test.mjs")
                 browser.add("economic-bindings-issue03.spec.ts")
+            if path in (
+                "frontend/src/features/customization/components/DevicePackageWorkbench.tsx",
+                "frontend/src/features/customization/mappers.ts",
+                "frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
+            ):
+                browser.add("monthly-predefined-role.spec.ts")
             if path.startswith("frontend/src/features/validation/"):
                 frontend.add("config_validation_mappers.test.mjs")
             if path.startswith(
@@ -939,6 +946,14 @@ def self_test() -> None:
     check("frontend/src/pages/ModelPage.tsx", "device-prototypes-v190.spec.ts", "economic-bindings-issue03.spec.ts", "quote_localization.test.mjs")
     check("frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
           "v180_device_economics_and_yaml.test.mjs", "tax_routing.test.mjs", "economic-bindings-issue03.spec.ts")
+    for monthly_path in (
+        "frontend/src/pages/ModelPage.tsx",
+        "frontend/src/pages/CustomizationPage.tsx",
+        "frontend/src/features/customization/components/DevicePackageWorkbench.tsx",
+        "frontend/src/features/customization/mappers.ts",
+        "frontend/src/features/modeling/components/DeviceEconomicsEditor.tsx",
+    ):
+        check(monthly_path, "monthly-predefined-role.spec.ts")
     check("frontend/src/features/finance/taxRouting.ts", "tax_routing.test.mjs")
     check("frontend/src/pages/FinancePage.tsx", "tax_routing.test.mjs", "economic-bindings-issue03.spec.ts")
     check("frontend/src/shared/yamlDoc.ts", "v180_device_economics_and_yaml.test.mjs")

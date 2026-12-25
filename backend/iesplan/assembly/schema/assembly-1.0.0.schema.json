@@ -389,7 +389,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "节点标量技术常量（含可选 valid_range/engineering_semantics）",
+            "description": "节点标量技术常量（含可选 role/valid_range/engineering_semantics）",
             "additionalProperties": {
               "type": "object",
               "required": [
@@ -408,6 +408,10 @@
                 "unit": {
                   "type": "string",
                   "minLength": 1
+                },
+                "role": {
+                  "type": "string",
+                  "enum": ["sizing", "technical", "constant"]
                 },
                 "valid_range": {
                   "type": ["object", "null"],
@@ -437,7 +441,7 @@
           },
           "predefined_interfaces": {
             "type": "object",
-            "description": "每个 predefined 槽恰好一个显式来源声明（支持可选 column）",
+            "description": "每个 predefined 槽恰好一个显式来源声明（支持 constant、monthly 或 data_full + 可选 column）",
             "additionalProperties": {
               "oneOf": [
                 {
@@ -452,6 +456,26 @@
                   "required": [
                     "mode",
                     "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "properties": {
+                    "mode": {
+                      "const": "monthly"
+                    },
+                    "values": {
+                      "type": "array",
+                      "minItems": 12,
+                      "maxItems": 12,
+                      "items": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "values"
                   ],
                   "additionalProperties": false
                 },

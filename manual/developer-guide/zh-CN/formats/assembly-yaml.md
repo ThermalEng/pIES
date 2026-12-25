@@ -239,7 +239,7 @@ extensions: {}
 | `category` | 否 | 自包含设备技术分类（6 类闭合枚举：`boundary` / `generation` / `conversion` / `storage` / `load` / `network`），从设备原型 Copy-on-Drop 克隆时一次性拷贝固化进项目节点，供下游评价器/算法 `project_reference.allowed_categories` 等按项目内固化事实筛选，绝不回查全局设备库；手写或既有装配省略该字段保持合法 |
 | `source_prototype` | 否 | 只读非语义溯源标记 `{id: <namespaced_id>, revision?: <positive_int>}`，记录该节点最初从哪个设备库原型克隆而来；**不参与装配校验、目录查询或构模求解**，手写或项目内自定义节点可省略 |
 | `asset_origin` | 是 | 必填 `existing`（已建/虚拟边界设备）或 `new`（新建设备），不得隐式推断 |
-| `properties` | 是 | 本节点标量技术参数映射（无参数写 `{}`），每项 `{value, unit, valid_range?, engineering_semantics?}` 规则与 `ies.device-model` 完全一致 |
+| `properties` | 是 | 本节点标量技术参数映射（无参数写 `{}`），每项 `{value, unit, role?, valid_range?, engineering_semantics?}` 规则与 `ies.device-model` 完全一致（可选 `role` 为 `sizing` / `technical` / `constant`） |
 | `interfaces` | 是 | 本节点五类序列端口映射（`in` / `out` / `bidirectional` / `predefined` / `blind`，无端口写 `{}`），`blind` 端口不可连线或绑定外部来源 |
 | `equations` | 是 | 本节点 `{variables, relations}` 受限声明式技术方程，仅引用本节点 `properties`、`interfaces`、`equations.variables` 与项目公开步长 `step_duration` |
 | `predefined_interfaces` | 是 | 本节点全部 `type: predefined` 端口的外部来源绑定映射（无 `predefined` 端口时写 `{}`） |
@@ -248,6 +248,7 @@ extensions: {}
 
 - **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；已退役 `data_repeat`、`data_predict` 与 `target_type`，且拒绝将仅作数据生成器输入的 `data_raw` 绑定至设备端口）：
   - `{mode: constant, value}`
+  - `{mode: monthly, values: [v1, ..., v12]}`（纯声明式 12 月历表配置：`values` 为恰好 12 个有限数值，按索引 `0..11` 对应公历 1–12 月，采用接口声明单位并逐月核对接口 `valid_range`；阶段输入物化时按项目基线 `start_year`、`operation_years` 与 `resolution` 对应公历自然月确定性展开至全运营期步长序列，下游求解器与评价器零改动直接消费）
   - `{mode: data_full, path, column?}`
   其中可选 `column` 指定目标 [设备数据 CSV](device-data-csv.md) 中的数据列名：省略 `column` 时，单数据列 CSV 自动绑定唯一数据列（无需列名与端口同名），多数据列 CSV 默认按与端口同名的列 `<iface>` 匹配；装配与物化阶段统一校验 `resolution`、`source_mode`（`data_full` 行数在装配阶段直接对照 `project_baseline` 全运营期总步数核对）及 `unit.<column>` 与端口 `unit` 的物理量纲兼容性并自动完成单位换算。
 

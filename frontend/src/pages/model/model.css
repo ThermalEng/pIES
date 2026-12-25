@@ -895,6 +895,45 @@
   color: var(--ies-color-text-muted);
 }
 
+/* 预定义接口按月设定 (1–12月) 3×4 紧凑网格 */
+.mp-source-monthly {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px;
+  background: var(--ies-color-surface-2, var(--ies-color-surface-subtle, rgba(128, 128, 128, 0.04)));
+  border: 1px solid var(--ies-color-border);
+  border-radius: var(--ies-radius-md);
+}
+
+.mp-source-monthly__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--ies-fs-xs);
+  color: var(--ies-color-text-secondary);
+}
+
+.mp-source-monthly__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mp-source-monthly__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mp-source-monthly__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ies-color-text-muted);
+}
+
 .mp-sidebar__footer {
   padding: var(--ies-space-3) var(--ies-space-4);
   border-top: 1px solid var(--ies-color-border);

@@ -36,7 +36,7 @@ from iesplan.assembly.diags import make_asm_diag as make_diag
 from iesplan.core.diagnostics import Diagnostic
 from iesplan.core.yamlmini import YamlParseError as _YamlParseError
 from iesplan.core.yamlmini import load as _load_yaml
-from iesplan.devices.contracts import DEVICE_CATEGORIES
+from iesplan.devices.contracts import DEVICE_CATEGORIES, PROPERTY_ROLES
 
 #: 顶层章节(各节均必需,无内容写空 {} 或 [];resources 数据集注册表已删除,
 #: 预定义来源直接在设备 predefined_interfaces 中声明路径/值/目标类型)
@@ -71,14 +71,16 @@ _DEVICE_KEYS: tuple[str, ...] = (
 #: 存量/新增身份(不得推断，缺失阻断)
 _ASSET_ORIGINS: tuple[str, ...] = ("existing", "new")
 #: 预定义来源模式判别联合
-_PREDEFINED_MODES: tuple[str, ...] = ("constant", "data_full")
+_PREDEFINED_MODES: tuple[str, ...] = ("constant", "monthly", "data_full")
 #: 各模式允许的必填/可选精确键集合
 _PREDEFINED_REQUIRED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
+    "monthly": frozenset({"mode", "values"}),
     "data_full": frozenset({"mode", "path"}),
 }
 _PREDEFINED_ALLOWED_KEYS: dict[str, frozenset] = {
     "constant": frozenset({"mode", "value"}),
+    "monthly": frozenset({"mode", "values"}),
     "data_full": frozenset({"mode", "path", "column"}),
 }
 
@@ -484,13 +486,15 @@ class _DocBuilder:
                 self._diag(ASM_SYN_TYPE, f"{field}.revision", {"reason": "expected_positive_int"})
 
     def _build_property(self, value: Any, field: str) -> None:
-        """properties.<name>: {value, unit, valid_range?, engineering_semantics?}。"""
+        """properties.<name>: {value, unit, role?, valid_range?, engineering_semantics?}。"""
         m = self._require_map(value, field)
         if m is None:
             return
         for key in m:
-            if key not in ("value", "unit", "valid_range", "engineering_semantics"):
+            if key not in ("value", "unit", "role", "valid_range", "engineering_semantics"):
                 self._diag(ASM_SYN_PARSE, f"{field}.{key}", {"reason": "unknown_key", "key": key})
+        if "role" in m and m["role"] is not None:
+            self._enum(m.get("role"), PROPERTY_ROLES, f"{field}.role")
         if "value" not in m:
             self._diag(ASM_SYN_FIELD, f"{field}.value", {"reason": "missing_field", "key": "value"})
         else:
@@ -542,6 +546,31 @@ class _DocBuilder:
                 )
             elif not _is_finite_number(val):
                 self._diag(ASM_SYN_TYPE, f"{field}.value", {"reason": "non_finite_value"})
+        elif mode == "monthly":
+            vals = m.get("values")
+            if not isinstance(vals, list) or len(vals) != 12:
+                self._diag(
+                    ASM_SYN_TYPE,
+                    f"{field}.values",
+                    {
+                        "reason": "expected_12_numbers",
+                        "actual": len(vals) if isinstance(vals, list) else type(vals).__name__,
+                    },
+                )
+            else:
+                for idx, item in enumerate(vals):
+                    if isinstance(item, bool) or not isinstance(item, (int, float)):
+                        self._diag(
+                            ASM_SYN_TYPE,
+                            f"{field}.values[{idx}]",
+                            {"reason": "expected_finite_number", "actual": type(item).__name__},
+                        )
+                    elif not _is_finite_number(item):
+                        self._diag(
+                            ASM_SYN_TYPE,
+                            f"{field}.values[{idx}]",
+                            {"reason": "non_finite_value"},
+                        )
         else:
             path = m.get("path")
             if isinstance(path, str) and path:

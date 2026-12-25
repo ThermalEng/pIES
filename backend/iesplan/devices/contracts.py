@@ -44,6 +44,9 @@ DEVICE_CATEGORIES: tuple[str, ...] = (
 #: 设备通用度分层
 DEVICE_TIERS: tuple[str, ...] = ("generic", "specialized")
 
+#: 可选属性角色分类（规模/容量、可调技术参数、物理常数）
+PROPERTY_ROLES: tuple[str, ...] = ("sizing", "technical", "constant")
+
 #: 检索标签约束（单源读取自 contracts/schemas/device-model-1.0.0.schema.json）
 MAX_TAGS, MAX_TAG_LEN = public_format.device_tag_limits()
 
@@ -112,6 +115,7 @@ class PropertySpec:
     unit: str
     valid_range: tuple[float | None, float | None] | None = None
     engineering_semantics: Mapping[str, Any] | None = None
+    role: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "engineering_semantics", _freeze(self.engineering_semantics))
@@ -253,6 +257,7 @@ def to_dict(document: DeviceModelDocument) -> dict[str, Any]:
         pid: {
             "value": p.value,
             "unit": p.unit,
+            **({"role": p.role} if p.role is not None else {}),
             **engineering_semantics_dict(p.engineering_semantics),
             "valid_range": (
                 {"minimum": p.valid_range[0], "maximum": p.valid_range[1]}
@@ -357,6 +362,7 @@ def from_dict(raw: Mapping[str, Any]) -> DeviceModelDocument:
                 unit=str(item["unit"]),
                 valid_range=_valid_range_of(item.get("valid_range")),
                 engineering_semantics=item.get("engineering_semantics"),
+                role=str(item["role"]) if item.get("role") is not None else None,
             )
             for pid, item in (raw.get("properties") or {}).items()
         }
@@ -573,6 +579,8 @@ def build_device_summary(document: DeviceModelDocument) -> dict[str, Any]:
             "value": prop.value,
             "unit": prop.unit,
         }
+        if prop.role is not None:
+            prop_entry["role"] = prop.role
         lbl = _summary_label(prop.engineering_semantics)
         if lbl is not None:
             prop_entry["label"] = lbl
@@ -610,6 +618,7 @@ __all__ = [
     "INTERFACE_TYPES",
     "MAX_TAGS",
     "MAX_TAG_LEN",
+    "PROPERTY_ROLES",
     "REGION_CODE_PATTERN",
     "SCHEMA_ID",
     "SCHEMA_VERSION",

@@ -148,11 +148,14 @@ class TestSchemaFile:
             "predefined_interfaces"
         ]["additionalProperties"]
         branches = entry["oneOf"]
-        assert len(branches) == 2
+        assert len(branches) == 3
         assert all(b["additionalProperties"] is False for b in branches)
         by_mode = {b["properties"]["mode"]["const"]: b for b in branches}
-        assert set(by_mode) == {"constant", "data_full"}
+        assert set(by_mode) == {"constant", "monthly", "data_full"}
         assert set(by_mode["constant"]["required"]) == {"mode", "value"}
+        assert set(by_mode["monthly"]["required"]) == {"mode", "values"}
+        assert by_mode["monthly"]["properties"]["values"]["minItems"] == 12
+        assert by_mode["monthly"]["properties"]["values"]["maxItems"] == 12
         assert set(by_mode["data_full"]["required"]) == {"mode", "path"}
 
     def test_schema_device_economics_closed_defs(self):
@@ -1558,3 +1561,58 @@ class TestArtifact:
             resources={"ds": {"columns": ["load"]}},
         )
         assert first.to_dict() == second.to_dict()
+
+
+class TestMonthlyPredefinedAndPropertyRole:
+    def test_monthly_binding_and_property_role_accepted_and_invalid_rejected(self):
+        from device_testkit import validate_assembly_doc
+
+        doc = _campus_tree()
+        doc["devices"]["pv1"]["properties"]["rated_capacity_kwp"]["role"] = "sizing"
+        doc["devices"]["pv1"]["properties"]["temp_coeff"]["role"] = "technical"
+        doc["devices"]["pv1"]["properties"]["reference_irradiance"]["role"] = "constant"
+        doc["devices"]["pv1"]["predefined_interfaces"]["ambient_temperature"] = {
+            "mode": "monthly",
+            "values": [-5.0, -2.0, 5.0, 13.0, 20.0, 25.0, 28.0, 27.0, 21.0, 14.0, 6.0, -1.0],
+        }
+        doc["devices"]["elec_load"]["predefined_interfaces"]["electricity_demand"] = {
+            "mode": "monthly",
+            "values": [10.0 + i for i in range(12)],
+        }
+        result = validate_assembly_doc(doc, package_dir=SAMPLES_DIR)
+        assert result.artifact is not None, [d.to_dict() for d in result.diagnostics]
+
+        # Invalid role rejected at structure stage
+        bad_role_doc = _campus_tree()
+        bad_role_doc["devices"]["pv1"]["properties"]["temp_coeff"]["role"] = "bogus"
+        diags: list = []
+        assert run_structure_checks(bad_role_doc, diags=diags) is None
+        assert any(d.code == ASM_SYN_TYPE and "role" in d.location["field"] for d in diags)
+
+        # Malformed monthly (wrong length / bool / NaN / extra key) rejected at structure stage
+        for bad_monthly in (
+            {"mode": "monthly", "values": [1.0] * 11},
+            {"mode": "monthly", "values": [True] + [1.0] * 11},
+            {"mode": "monthly", "values": [float("nan")] + [1.0] * 11},
+            {"mode": "monthly", "values": [1.0] * 12, "column": "x"},
+        ):
+            bad_doc = _campus_tree()
+            bad_doc["devices"]["elec_load"]["predefined_interfaces"]["electricity_demand"] = bad_monthly
+            diags = []
+            assert run_structure_checks(bad_doc, diags=diags) is None, bad_monthly
+            assert any(d.blocking for d in diags)
+
+        # Out-of-range monthly rejected at validation stage
+        oor_doc = _campus_tree()
+        oor_doc["devices"]["elec_load"]["predefined_interfaces"]["electricity_demand"] = {
+            "mode": "monthly",
+            "values": [10.0, 10.0, 10.0, -5.0] + [10.0] * 8,
+        }
+        oor_res = validate_assembly_doc(oor_doc, package_dir=SAMPLES_DIR)
+        assert oor_res.artifact is None
+        assert any(
+            d.code == ASM_BIND_INVALID
+            and d.params.get("reason") == "monthly_out_of_range"
+            and d.params.get("month") == 4
+            for d in oor_res.diagnostics
+        )
