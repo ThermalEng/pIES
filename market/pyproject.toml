@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "numpy>=1.26",
     "pytest>=8.2",
     "ruff>=0.5",
 ]
