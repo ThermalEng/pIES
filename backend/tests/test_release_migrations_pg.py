@@ -880,6 +880,73 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
     assert V2_0_0_LEGACY_SENTINEL in RETIRED_MIGRATION_VERSIONS
 
 
+def test_v200_all_nine_real_schema_migrations_precheck_and_upgrade_pg(
+    pg_engine, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """Seeding all 9 real v2.0.0 schema_migrations rows passes precheck/CLI and upgrades idempotently."""
+    v200_real_versions = (
+        "20261126_120_calc_config",
+        "20261127_120_ecosystem",
+        "20261203_130_ecosystem_default_urls",
+        "20261203_150_mcp_tokens",
+        "20261205_150_retire_legacy_batch",
+        "20261205_150_retire_builtin_assessment",
+        "20261211_180_device_bound_economics",
+        "20261212_190_device_prototypes",
+        V2_0_0_LEGACY_SENTINEL,
+    )
+    assert set(v200_real_versions) <= RETIRED_MIGRATION_VERSIONS
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (v200_eng, _schema):
+        Base.metadata.create_all(v200_eng)
+        with v200_eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            for idx, ver in enumerate(v200_real_versions, start=1):
+                conn.execute(
+                    text(
+                        "INSERT INTO schema_migrations (version, applied_at) "
+                        "VALUES (:ver, :ts)"
+                    ),
+                    {"ver": ver, "ts": f"2026-12-{idx:02d}T00:00:00+00:00"},
+                )
+
+        with v200_eng.connect() as conn:
+            status = migration_status(conn)
+            assert status["unknown_versions"] == []
+            assert status["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+
+        pre = precheck_migrations(v200_eng)
+        assert pre["ok"] is True
+        assert pre["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+
+        monkeypatch.setattr(db_mod, "engine", v200_eng)
+        assert migrations_cli_main(["--precheck"]) == 0
+        cli_pre = json.loads(capsys.readouterr().out)
+        assert cli_pre["ok"] is True
+        assert cli_pre["pending_versions"] == [BASELINE_RELEASE, PENDING_RELEASE_VERSION]
+
+        report = run_migrations(v200_eng)
+        assert report.fresh_stamped is False
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+
+        # Normal re-run and explicit rolling reapply are both clean no-ops.
+        second = run_migrations(v200_eng)
+        assert second.applied_versions == ()
+        assert second.changed_count == 0
+        assert second.notices == ()
+
+        replay = run_migrations(v200_eng, reapply_next=True)
+        assert replay.applied_versions == ()
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+
+
 def test_release_workflow_migration_guard(tmp_path: Path) -> None:
     """Verify release-images.yml prepare/build/smoke_test migration & MIN_UPGRADE_FROM guards."""
     repo_root = Path(__file__).resolve().parents[2]
