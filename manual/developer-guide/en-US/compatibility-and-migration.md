@@ -1,6 +1,6 @@
 # Public Contract Compatibility and Data Migration Policy
 
-> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: Architecture Constitution (`1.31.0`)
+> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: Architecture Constitution (`1.33.0`)
 
 This page is the **sole authoritative** specification governing product versioning, public contract freeze boundaries, data upgrade/migration guarantees, and third-party artifact compatibility starting with the `2.0.0` general public release.
 
@@ -89,7 +89,7 @@ Compatibility is strictly separated into **two decoupled layers**—**Platform �
 
 ### 5.2 Plugin ↔ Project Instance (Three-Entry Upgrade Lifecycle)
 
-- **Schema auto-upgrade & container-isolated migration scripts**: Plugin software versions (e.g. `ies.solver.highs@1.16.1`) evolve independently. When an instance pins an older version than the installed plugin, it is directly upgradeable if its existing parameters validate against the new plugin's `parameters_schema` and bindings. For breaking parameter changes, a plugin MAY declare an optional `migration: {entrypoint, from_versions}` in `plugin.yaml`, executed strictly inside the **plugin's own isolated Docker container** via `job_runner` using pure JSON-in/JSON-out (never hot-loaded into API/Worker host processes). Missing/non-matching migration scripts, script failures, or older installed plugin versions are reported as incompatible.
+- **Schema auto-upgrade & container-isolated migration scripts**: Plugin software versions (e.g. `ies.solver.highs@1.16.2`) evolve independently. When an instance pins an older version than the installed plugin, it is directly upgradeable if its existing parameters validate against the new plugin's `parameters_schema` and bindings. For breaking parameter changes, a plugin MAY declare an optional `migration: {entrypoint, from_versions}` in `plugin.yaml`, executed strictly inside the **plugin's own isolated Docker container** via `job_runner` using pure JSON-in/JSON-out (never hot-loaded into API/Worker host processes). Missing/non-matching migration scripts, script failures, or older installed plugin versions are reported as incompatible.
 - **Three coordinated entry points**:
   1. **Official upgrade**: `bootstrap_official_suite` upgrades official plugins first, then automatically migrates affected official plugin instances across all non-deleted projects (`active` + `archived`).
   2. **Entering a project**: Opening a project calls `GET /api/projects/{id}/plugin-compatibility` to compare all editable instances—silent when compatible; prompts "incompatible, upgrade?" for upgradeable instances (`POST /api/projects/{id}/plugin-compatibility/upgrade`); displays an explicit incompatibility dialog when no applicable migration script or ready plugin exists.
