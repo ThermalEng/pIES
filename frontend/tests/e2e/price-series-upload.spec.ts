@@ -4,6 +4,7 @@
 // - 支持 data_raw（供 monthly_tou@2.0.0 生成全运营期序列）与 data_full（直接绑定到存量设备能源计价）；
 // - 设备侧栏选择价格列后保存为 pricing: { kind: 'time_series', mode: 'data_full', dataset_version_id, column }。
 
+import { readFileSync } from 'node:fs'
 import { OFFICIAL_GENERATOR } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { Browser, Page, BrowserContext } from '@playwright/test'
@@ -96,7 +97,7 @@ async function uploadPriceCsv(
 }
 
 test.describe('价格序列统一上传（ies.device-data）', () => {
-  test('上传标准价格 CSV 后版本详情持久可查且不展示已退役价格对象 ID', async ({ browser }) => {
+  test('上传标准价格 CSV 后主表版本持久可查、支持下载且不展示已退役价格对象 ID', async ({ browser }) => {
     const { username, password, projectName } = await prepareProject(browser, 'es-priceupload')
     const context: BrowserContext = await browser.newContext()
     const page: Page = await context.newPage()
@@ -105,15 +106,24 @@ test.describe('价格序列统一上传（ies.device-data）', () => {
     await expect(page.getByLabel(/价格对象 ID|Price object ID/)).toHaveCount(0)
     await page.getByRole('button', { name: /^确定$|^OK$/i }).click()
 
-    await page.getByRole('row').filter({ hasText: 'e2e-price-series' }).first().getByRole('button', { name: /版本|Versions/ }).click()
-    const versionsDialog = page.getByRole('dialog').filter({ hasText: /版本列表/ })
-    await versionsDialog.getByRole('row').filter({ hasText: /v1/ }).first().click()
-    await expect(versionsDialog.locator('#price-oid-detail')).toHaveCount(0)
+    const priceRow = page.getByRole('row').filter({ hasText: 'e2e-price-series' }).first()
+    await expect(priceRow.getByText('v1', { exact: true })).toBeVisible()
+    await expect(priceRow.getByText('1h', { exact: true })).toBeVisible()
+    await expect(page.locator('#price-oid-detail')).toHaveCount(0)
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 60_000 }),
+      priceRow.getByRole('button', { name: /下载 CSV|Download CSV/i }).click(),
+    ])
+    expect(download.suggestedFilename()).toBe('e2e-price-series_v1.csv')
+    const downloadPath = await download.path()
+    expect(downloadPath).toBeTruthy()
+    expect(readFileSync(downloadPath as string, 'utf-8')).toContain('step,price')
 
     await page.reload()
-    await page.getByRole('row').filter({ hasText: 'e2e-price-series' }).first().getByRole('button', { name: /版本|Versions/ }).click()
-    const versionsDialog2 = page.getByRole('dialog').filter({ hasText: /版本列表/ })
-    await expect(versionsDialog2.getByRole('row').filter({ hasText: /v1/ }).first()).toBeVisible()
+    const priceRowReloaded = page.getByRole('row').filter({ hasText: 'e2e-price-series' }).first()
+    await expect(priceRowReloaded.getByText('v1', { exact: true })).toBeVisible()
+    await expect(priceRowReloaded.getByText('1h', { exact: true })).toBeVisible()
+    await expect(priceRowReloaded.getByRole('button', { name: /下载 CSV|Download CSV/i })).toBeEnabled()
 
     session.assertNoErrors()
     await context.close()

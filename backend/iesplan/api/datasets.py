@@ -8,7 +8,9 @@
 - GET    /api/projects/{project_id}/datasets/{dataset_id}  版本列表+质量报告;
 - POST   /api/projects/{project_id}/datasets/{dataset_id}/sample  生成内置样例数据;
 - GET    /api/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}
-                                                       版本元数据+溯源(不返回数据文件)。
+                                                       版本元数据+溯源(不返回数据文件);
+- GET    /api/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}/download
+                                                       下载版本原始 CSV 数据文件。
 
 错误统一 AppError + 标准错误信封(宪法 §8.3); 数据校验失败返回
 400 + 信封, 诊断明细入 params.diagnostics(字段/行号定位, file-formats §设备数据 CSV)。
@@ -25,7 +27,9 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
@@ -129,6 +133,18 @@ def _validation_response(exc: DataValidationError) -> JSONResponse:
             },
         ),
     )
+
+
+def _content_disposition_attachment(filename: str, *, fallback_filename: str) -> str:
+    """构造 RFC 5987 兼容的 attachment Content-Disposition（ASCII fallback + UTF-8 filename*）。"""
+    stem, ext = filename.rsplit(".", 1) if "." in filename else (filename, "")
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
+    if not ascii_stem or re.fullmatch(r"v\d+", ascii_stem):
+        ascii_name = fallback_filename
+    else:
+        ascii_name = f"{ascii_stem}.{ext}" if ext else ascii_stem
+    encoded = quote(filename, safe="")
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
 
 
 def _parse_json_field(raw: str | None, name: str) -> dict:
@@ -364,6 +380,30 @@ def get_version(project_id: int, dataset_id: int, version_no: int, db: DbSession
         "files": result["files"],
         "data": result["data"],
     }
+
+
+@router.get(
+    "/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}/download",
+    summary="下载数据集版本 CSV",
+)
+def download_version_csv(
+    project_id: int,
+    dataset_id: int,
+    version_no: int,
+    db: DbSession,
+    user: CurrentUser,
+) -> Response:
+    """下载指定数据集版本的原始 CSV 数据文件（需项目 view 权限）。"""
+    csv_bytes, filename = dataset_ops.download_dataset_version_csv_case(
+        db, user, project_id=project_id, dataset_id=dataset_id, version_no=version_no
+    )
+    headers = {
+        "Content-Disposition": _content_disposition_attachment(
+            filename,
+            fallback_filename=f"dataset_{dataset_id}_v{version_no}.csv",
+        )
+    }
+    return Response(content=csv_bytes, media_type="text/csv; charset=utf-8", headers=headers)
 
 
 @router.get("/projects/{project_id}/datasets/{dataset_id}/versions/{version_no}/profile")

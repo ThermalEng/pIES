@@ -7,6 +7,7 @@ import {
   DataGeneratorDialog,
   datasetProfile,
   deleteDataset,
+  downloadDatasetVersionCsv,
   downloadTemplate as downloadDatasetTemplate,
   extractRecipeReferencedDatasetIds,
   formatSeriesDuration,
@@ -45,7 +46,7 @@ import {
 } from '../components/ui'
 import { errorMessage, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
-import { formatDateTime, formatPercent } from '../lib/format'
+import { formatPercent } from '../lib/format'
 import type {
   Dataset,
   DatasetGenerationStatus,
@@ -446,65 +447,21 @@ function UploadDialog({ projectId, open, onClose, onUploaded }: UploadDialogProp
   )
 }
 
-// ---------------------------------------------------------------------------
-// 版本历史与质量报告详情
-// ---------------------------------------------------------------------------
-
-function VersionDetail({ version }: { version: DatasetVersion }) {
-  const { t } = useI18n()
-  const q = version.quality_report
-  return (
-    <div style={{ marginTop: 'var(--ies-space-4)' }}>
-      <h3 className="ies-config-section-title" style={{ marginTop: 0 }}>
-        {pt('ies.data.version_detail')} v{version.version_no}
-      </h3>
-      <div className="ies-meta-grid">
-        <div>
-          <h4 className="ies-config-section-title" style={{ marginTop: 0 }}>
-            {pt('ies.data.quality')}
-          </h4>
-          <div className="ies-flex" style={{ flexWrap: 'wrap' }}>
-            <span className="ies-form-message">
-              {pt('ies.data.missing_rate')}: {q ? formatPercent(q.missing_rate) : '—'}
-            </span>
-            <span className="ies-form-message">
-              {pt('ies.data.outlier_rate')}: {q ? formatPercent(q.outlier_rate) : '—'}
-            </span>
-          </div>
-        </div>
-        <div>
-          <h4 className="ies-config-section-title" style={{ marginTop: 0 }}>
-            {pt('ies.data.provenance_detail')}
-          </h4>
-          <pre className="ies-pre">{version.provenance ? JSON.stringify(version.provenance, null, 2) : '—'}</pre>
-        </div>
-      </div>
-      <h4 className="ies-config-section-title">{t('ies.data.fields')}</h4>
-      <Table>
-        <THead>
-          <TR>
-            <TH>{t('ies.common.name')}</TH>
-            <TH>{t('ies.common.type')}</TH>
-            <TH>{t('ies.data.field_unit')}</TH>
-            <TH>{t('ies.common.description')}</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {Object.entries(version.fields ?? {}).map(([fieldName, f]) => (
-            <TR key={fieldName}>
-              <TD>
-                <span className="ies-mono">{fieldName}</span>
-              </TD>
-              <TD>{f.type}</TD>
-              <TD>{f.unit ?? '—'}</TD>
-              <TD>{f.description ?? '—'}</TD>
-            </TR>
-          ))}
-        </TBody>
-      </Table>
-    </div>
-  )
+function buildDatasetCsvFilename(ds: Dataset, versionNo: number): string {
+  const cleaned = [...ds.name]
+    .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || '<>:"/\\|?*;'.includes(ch) ? '_' : ch))
+    .join('')
+    .replace(/_+/g, '_')
+    .replace(/^[\s._]+|[\s._]+$/g, '')
+    .slice(0, 80)
+    .replace(/[\s._]+$/g, '')
+  const stem = cleaned || `dataset_${ds.id}`
+  return `${stem}_v${versionNo}.csv`
 }
+
+// ---------------------------------------------------------------------------
+// 序列时间长度展示
+// ---------------------------------------------------------------------------
 
 function SeriesDurationCell({
   version,
@@ -547,101 +504,6 @@ function SeriesDurationCell({
     )
   }
   return <span className="ies-text-note">—</span>
-}
-
-function VersionsDialog({
-  dataset,
-  versions,
-  usage,
-  projectBaseline,
-  open,
-  onClose,
-}: {
-  dataset: Dataset | null
-  versions: DatasetVersion[]
-  usage: DraftDatasetUsage | undefined
-  projectBaseline: {
-    resolution?: string | null
-    start_year?: number | null
-    operation_years?: number | null
-  } | null
-  open: boolean
-  onClose: () => void
-}) {
-  const { t } = useI18n()
-  const [selected, setSelected] = useState<DatasetVersion | null>(null)
-
-  useEffect(() => {
-    if (open) setSelected(null)
-  }, [open])
-
-  const sorted = [...versions].sort((a, b) => b.version_no - a.version_no)
-
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={`${dataset?.name ?? ''} · ${t('ies.data.versions')}`}
-      size="lg"
-      footer={
-        <Button variant="primary" onClick={onClose}>
-          {t('ies.common.close')}
-        </Button>
-      }
-    >
-      <Table>
-        <THead>
-          <TR>
-            <TH>#</TH>
-            <TH>{t('ies.common.created_at')}</TH>
-            <TH>{pt('ies.data.resolution')}</TH>
-            <TH>{pt('ies.data.duration')}</TH>
-            <TH>{pt('ies.data.quality')}</TH>
-            <TH>{pt('ies.data.license')}</TH>
-            <TH>{pt('ies.data.usage')}</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {sorted.length === 0 ? (
-            <TR>
-              <TD colSpan={7}>{pt('ies.data.no_versions')}</TD>
-            </TR>
-          ) : (
-            sorted.map((v) => {
-              const refs = versionUsageRefs(usage, v)
-              return (
-                <TR key={v.id} clickable onClick={() => setSelected(v)}>
-                  <TD>
-                    <div className="ies-flex">
-                      <Badge label={`v${v.version_no}`} variant={selected?.id === v.id ? 'primary' : 'neutral'} />
-                      {v.version_no === sorted[0].version_no ? (
-                        <Badge label={pt('ies.data.latest')} variant="success" size="sm" />
-                      ) : null}
-                    </div>
-                  </TD>
-                  <TD>{formatDateTime(v.created_at)}</TD>
-                  <TD>
-                    <span className="ies-mono">{v.resolution}</span>
-                  </TD>
-                  <TD>
-                    <SeriesDurationCell version={v} projectBaseline={projectBaseline} />
-                  </TD>
-                  <TD>
-                    <QualityBadge version={v} />
-                  </TD>
-                  <TD>{v.license ?? '—'}</TD>
-                  <TD>
-                    <UsageCell refs={refs} />
-                  </TD>
-                </TR>
-              )
-            })
-          )}
-        </TBody>
-      </Table>
-      {selected ? <VersionDetail version={selected} /> : null}
-    </Dialog>
-  )
 }
 
 // ---------------------------------------------------------------------------
@@ -802,7 +664,7 @@ export function DataPage() {
   const wasRegeneratingRef = useRef(false)
   const [deleteTarget, setDeleteTarget] = useState<Dataset | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
-  const [versionsTarget, setVersionsTarget] = useState<Dataset | null>(null)
+  const [downloadingDatasetIds, setDownloadingDatasetIds] = useState<ReadonlySet<number>>(() => new Set())
   const [previewTarget, setPreviewTarget] = useState<Dataset | null>(null)
   const [templateBusy, setTemplateBusy] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
@@ -832,13 +694,16 @@ export function DataPage() {
   }, [])
 
   useEffect(() => {
+    setDownloadingDatasetIds(new Set())
+  }, [pid])
+
+  useEffect(() => {
     let cancelled = false
     async function load() {
       setLoading(true)
       setLoadError(null)
       setDatasets(null)
       setVersions({})
-      setVersionsTarget(null)
       try {
         const [metaItems, regen] = await Promise.all([
           listDatasetsWithMeta(pid),
@@ -971,6 +836,29 @@ export function DataPage() {
       setDeleteTarget(null)
     } finally {
       setDeleteBusy(false)
+    }
+  }
+
+  async function handleDownloadCsv(ds: Dataset, version: DatasetVersion) {
+    setDownloadingDatasetIds((prev) => {
+      if (prev.has(ds.id)) return prev
+      const next = new Set(prev)
+      next.add(ds.id)
+      return next
+    })
+    setNotice(null)
+    try {
+      const blob = await downloadDatasetVersionCsv(pid, ds.id, version.version_no)
+      downloadBlob(blob, buildDatasetCsvFilename(ds, version.version_no))
+    } catch (err) {
+      setNotice({ kind: 'error', text: errorMessage(err) })
+    } finally {
+      setDownloadingDatasetIds((prev) => {
+        if (!prev.has(ds.id)) return prev
+        const next = new Set(prev)
+        next.delete(ds.id)
+        return next
+      })
     }
   }
 
@@ -1291,8 +1179,17 @@ export function DataPage() {
                             {pt('ies.data.edit_recipe')}
                           </Button>
                         ) : null}
-                        <Button variant="secondary" size="sm" onClick={() => setVersionsTarget(ds)}>
-                          {t('ies.data.versions')}
+                        <Button
+                          data-testid={`data-download-${ds.id}`}
+                          variant="secondary"
+                          size="sm"
+                          disabled={!v || downloadingDatasetIds.has(ds.id)}
+                          loading={downloadingDatasetIds.has(ds.id)}
+                          onClick={() => {
+                            if (v && !downloadingDatasetIds.has(ds.id)) void handleDownloadCsv(ds, v)
+                          }}
+                        >
+                          {pt('ies.data.download_csv')}
                         </Button>
                         <Button
                           variant="secondary"
@@ -1374,14 +1271,6 @@ export function DataPage() {
           {pt('ies.data.delete_confirm', { name: deleteTarget?.name ?? '' })}
         </Alert>
       </Dialog>
-      <VersionsDialog
-        dataset={versionsTarget}
-        versions={versionsTarget ? versions[versionsTarget.id] ?? [] : []}
-        usage={effectiveUsage}
-        projectBaseline={proj.project_baseline}
-        open={versionsTarget !== null}
-        onClose={() => setVersionsTarget(null)}
-      />
       {previewTarget && pid !== undefined ? (
         <PreviewDialog key={previewTarget.id} dataset={previewTarget} versions={versions[previewTarget.id] ?? []}
           projectId={pid} onClose={() => setPreviewTarget(null)} />
