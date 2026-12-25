@@ -336,13 +336,15 @@ def _check_devices(doc: dict, diags: list[Diagnostic]) -> dict[str, Any]:
         ):
             continue
         proto_id = str((dev.get("source_prototype") or {}).get("id") or sid)
+        raw_cat = dev.get("category")
+        category = raw_cat.strip() if isinstance(raw_cat, str) and raw_cat.strip() else "conversion"
         candidate = {
             "schema": "ies.device-model",
             "schema_version": "1.0.0",
             "device": {
                 "id": proto_id,
                 "names": dict(dev.get("names") or {"zh-CN": sid}),
-                "category": "conversion",
+                "category": category,
             },
             "properties": dev.get("properties") or {},
             "interfaces": dev.get("interfaces") or {},

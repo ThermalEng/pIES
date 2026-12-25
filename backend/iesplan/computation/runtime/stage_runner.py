@@ -140,7 +140,6 @@ class StageRunResult:
     stage_id: str
     workspace_rel: str
     status: str
-    reused: bool
     exit_code: int | None
     termination_reason: str | None
     started_at: str | None
@@ -229,7 +228,6 @@ class ContainerStageRunner:
                 stage_id=spec.stage_id,
                 workspace_rel=workspace_rel,
                 status=pre_stop,
-                reused=False,
                 exit_code=None,
                 termination_reason=pre_stop,
                 started_at=None,
@@ -294,7 +292,6 @@ class ContainerStageRunner:
             stage_id=final_inspection.stage_id,
             workspace_rel=workspace_rel,
             status=status,
-            reused=False,
             exit_code=final_inspection.exit_code,
             termination_reason=final_inspection.termination_reason,
             started_at=final_inspection.started_at,
@@ -329,7 +326,6 @@ class ContainerStageRunner:
             stage_id=result.stage_id,
             workspace_rel=result.workspace_rel,
             status=result.status,
-            reused=result.reused,
             exit_code=result.exit_code,
             termination_reason=result.termination_reason,
             started_at=result.started_at,

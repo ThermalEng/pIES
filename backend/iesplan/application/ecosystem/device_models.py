@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
 
+from contracts import public_format
 from sqlalchemy.orm import Session
 
-from contracts import public_format
 from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
@@ -574,23 +574,18 @@ def get_enabled_device_prototype(
     db: Session,
     user_id: int,
     *,
-    artifact_id: int | None = None,
-    prototype_id: str | None = None,
+    prototype_id: str,
 ) -> tuple[ecosystem_domain.LocalArtifactRecord, DeviceModelDocument]:
     """解析当前成员已安装启用的设备原型与其规范化文档（仅用于 Copy-on-Drop / 另存检验）。"""
     record: ecosystem_domain.LocalArtifactRecord | None = None
-    if artifact_id is not None:
-        record = ecosystem_domain.get_artifact(db, int(artifact_id))
-        if record is not None and record.kind != "device_model":
-            record = None
-    elif isinstance(prototype_id, str) and prototype_id.strip():
+    if isinstance(prototype_id, str) and prototype_id.strip():
         record = ecosystem_domain.get_artifact_by_stable_id(
             db, "device_model", prototype_id.strip()
         )
     if record is None or record.approval_status != "approved" or record.install_status != "ready":
         raise EcosystemArtifactNotFoundError(
             "请求的设备原型不存在或未审批就绪",
-            params={"artifact_id": artifact_id, "prototype_id": prototype_id},
+            params={"prototype_id": prototype_id},
         )
     install = ecosystem_domain.get_member_install(db, user_id, record.id)
     if install is None or not install.enabled:

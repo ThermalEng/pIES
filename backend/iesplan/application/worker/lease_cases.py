@@ -2,7 +2,7 @@
 
 单进程控制面下的任务尝试所有权与行级读写转调，不持有锁表或租约状态机：
 - 领取/进度/完成/失败/取消信号 → tasks 域门面；
-- 证据对象写入/引用 → ``storage.put_content`` / ``storage.add_ref``；
+- 证据对象写入/引用 → ``storage.put_content`` / ``storage.attach``；
 - 证据包/评估/结果索引 → results 域门面。
 
 本模块不拥有事务（只经领域公开门面写入 + flush）；短事务的提交/回滚由
@@ -26,7 +26,7 @@ from iesplan.core.diagnostics import (
     TASK_QUEUED,
 )
 from iesplan.core.errors import NotFoundError
-from iesplan.storage import add_ref, put_content
+from iesplan.storage import attach, put_content
 from iesplan.tasks import (
     BUSINESS_OUTCOMES,
     POOL_BY_TYPE,
@@ -201,13 +201,13 @@ def clear_cancel_signal(task_id: int) -> None:
 
 def store_result_blob(db: Session, blob: Content, *, actor_id: int | None) -> int:
     """证据载荷写入对象存储，返回对象 id。"""
+    del actor_id
     return put_content(
         db,
         blob,
         "application/json",
         source_category="evidence",
         purpose="evidence_package",
-        actor_id=actor_id,
     ).id
 
 
@@ -215,13 +215,13 @@ def attach_result_ref(
     db: Session, object_id: int, evidence_id: int, *, actor_id: int | None
 ) -> Any:
     """证据包对象引用挂接。"""
-    return add_ref(
+    del actor_id
+    return attach(
         db,
         object_id,
         "evidence_package",
         evidence_id,
         purpose="evidence_package",
-        actor_id=actor_id,
     )
 
 

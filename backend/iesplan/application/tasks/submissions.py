@@ -89,7 +89,7 @@ from iesplan.devices import document_from_assembly_node
 from iesplan.identity.contracts import UserRecord
 from iesplan.project.contracts import ProjectRecord, ProjectVersionRecord
 from iesplan.storage import (
-    add_ref,
+    attach,
     get_object,
     object_info,
 )
@@ -692,7 +692,7 @@ def _assemble_snapshot(
     _check_system_capabilities(artifact, selected_ref, generator_capabilities)
     receipt = artifact.receipt.to_dict()
     # 快照对实际计费使用的价格对象建 storage owner 引用（与快照同事务；
-    # add_ref 幂等，复用路径重复建引用不重复计数）。
+    # attach 幂等，复用路径重复建引用不重复计数）。
     price_oids = _used_price_oids(artifact)
     for candidate in tasks_domain.list_snapshots_for_version(db, version.id):
         if _snapshot_inputs_equal(
@@ -711,9 +711,9 @@ def _assemble_snapshot(
             device_models=device_models,
         ):
             for oid in price_oids:
-                add_ref(db, oid, "snapshot_ref", candidate.id, purpose="快照冻结时变价格")
+                attach(db, oid, "snapshot_ref", candidate.id, purpose="快照冻结时变价格")
             for oid_int in param_series_oids:
-                add_ref(db, oid_int, "snapshot_ref", candidate.id, purpose="快照冻结计算配置参数序列")
+                attach(db, oid_int, "snapshot_ref", candidate.id, purpose="快照冻结计算配置参数序列")
             return candidate  # 相同输入复用既有快照(不可变, 复用安全)
 
     snapshot = tasks_domain.create_snapshot(
@@ -734,9 +734,9 @@ def _assemble_snapshot(
         assembly_receipt=receipt,
     )
     for oid in price_oids:
-        add_ref(db, oid, "snapshot_ref", snapshot.id, purpose="快照冻结时变价格")
+        attach(db, oid, "snapshot_ref", snapshot.id, purpose="快照冻结时变价格")
     for oid_int in param_series_oids:
-        add_ref(db, oid_int, "snapshot_ref", snapshot.id, purpose="快照冻结计算配置参数序列")
+        attach(db, oid_int, "snapshot_ref", snapshot.id, purpose="快照冻结计算配置参数序列")
     return snapshot
 
 
@@ -1212,11 +1212,7 @@ def _check_submit_coverage(
 ) -> None:
     """The unique horizon & source-metadata validation at submit (1.8.0)."""
     from iesplan.core.unitparse import UnitParseError, parse_unit_string
-    from iesplan.devices.datacontract import (
-        canonicalize_device_data_v2,
-        resolve_device_data_column,
-    )
-    from iesplan.storage.contracts import ObjectCorruptError
+    from iesplan.devices.datacontract import resolve_device_data_column
 
     canonical = json.loads(artifact.canonical_text)
     baseline = canonical.get("project_baseline") or {}
@@ -1301,92 +1297,60 @@ def _check_submit_coverage(
                         },
                     ) from None
                 ver = dataset_domain.get_version_by_object_id(db, obj["id"])
-                if ver is not None:
-                    qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
-                    if qr.get("schema") != "ies.device-data" or qr.get("row_count") is None:
-                        raise InvalidRequestError(
-                            "价格来源对象内容不可解析",
-                            code="TASK-REQ-017",
-                            params={
-                                "instance": inst,
-                                "interface": iface,
-                                "reason": "object_unparsable",
-                            },
-                            location={
-                                "object_type": "device",
-                                "object_id": str(inst),
-                                "field": field,
-                            },
-                        )
-                    cols = [
-                        c
-                        for c in (
-                            qr.get("column_order")
-                            or list((ver.units or {}).keys())
-                        )
-                        if c != "step"
-                    ]
-                    col_name, _ = resolve_device_data_column(cols, "price", col_opt)
-                    raw_unit = str(
-                        ((qr.get("units") or {}).get(col_name) if col_name else None)
-                        or ((ver.units or {}).get(col_name) if col_name else None)
-                        or ""
+                if ver is None:
+                    raise InvalidRequestError(
+                        "价格来源对象未关联有效数据集版本",
+                        code="TASK-REQ-017",
+                        params={
+                            "instance": inst,
+                            "interface": iface,
+                            "reason": "object_unavailable",
+                        },
+                        location={
+                            "object_type": "device",
+                            "object_id": str(inst),
+                            "field": field,
+                        },
                     )
-                    try:
-                        canon_unit, _ = parse_unit_string(raw_unit)
-                    except UnitParseError:
-                        canon_unit = raw_unit
-                    source_meta_by_key[cache_key] = (
-                        int(qr["row_count"]),
-                        str(qr.get("resolution") or ver.resolution or ""),
-                        canon_unit,
+                qr = ver.quality_report if isinstance(ver.quality_report, Mapping) else {}
+                if qr.get("schema") != "ies.device-data" or qr.get("row_count") is None:
+                    raise InvalidRequestError(
+                        "价格来源对象内容不可解析",
+                        code="TASK-REQ-017",
+                        params={
+                            "instance": inst,
+                            "interface": iface,
+                            "reason": "object_unparsable",
+                        },
+                        location={
+                            "object_type": "device",
+                            "object_id": str(inst),
+                            "field": field,
+                        },
                     )
-                else:
-                    try:
-                        raw = get_object(db, obj_key)
-                    except (NotFoundError, ObjectCorruptError):
-                        raise InvalidRequestError(
-                            "价格来源对象不存在或不可读取",
-                            code="TASK-REQ-017",
-                            params={
-                                "instance": inst,
-                                "interface": iface,
-                                "reason": "object_unavailable",
-                            },
-                            location={
-                                "object_type": "device",
-                                "object_id": str(inst),
-                                "field": field,
-                            },
-                        ) from None
-                    res = canonicalize_device_data_v2(raw)
-                    if any(d.blocking for d in res.diagnostics):
-                        raise InvalidRequestError(
-                            "价格来源对象内容不可解析",
-                            code="TASK-REQ-017",
-                            params={
-                                "instance": inst,
-                                "interface": iface,
-                                "reason": "object_unparsable",
-                            },
-                            location={
-                                "object_type": "device",
-                                "object_id": str(inst),
-                                "field": field,
-                            },
-                        )
-                    cols = [c for c in res.column_order if c != "step"]
-                    col_name, _ = resolve_device_data_column(cols, "price", col_opt)
-                    raw_unit = str(res.meta.units.get(col_name) if col_name else "")
-                    try:
-                        canon_unit, _ = parse_unit_string(raw_unit)
-                    except UnitParseError:
-                        canon_unit = raw_unit
-                    source_meta_by_key[cache_key] = (
-                        len(res.steps),
-                        res.meta.resolution,
-                        canon_unit,
+                cols = [
+                    c
+                    for c in (
+                        qr.get("column_order")
+                        or list((ver.units or {}).keys())
                     )
+                    if c != "step"
+                ]
+                col_name, _ = resolve_device_data_column(cols, "price", col_opt)
+                raw_unit = str(
+                    ((qr.get("units") or {}).get(col_name) if col_name else None)
+                    or ((ver.units or {}).get(col_name) if col_name else None)
+                    or ""
+                )
+                try:
+                    canon_unit, _ = parse_unit_string(raw_unit)
+                except UnitParseError:
+                    canon_unit = raw_unit
+                source_meta_by_key[cache_key] = (
+                    int(qr["row_count"]),
+                    str(qr.get("resolution") or ver.resolution or ""),
+                    canon_unit,
+                )
             actual_count, actual_resolution, actual_unit = source_meta_by_key[cache_key]
             decl_count = declared.get("point_count")
             decl_res = declared.get("resolution")

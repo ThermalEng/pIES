@@ -21,20 +21,20 @@ from iesplan.api.auth import router as auth_router
 from iesplan.api.deps import get_request_db
 from iesplan.api.objects import router as objects_router
 from iesplan.application import identity
+from iesplan.audit.persistence import AuditLog, RetentionRule
 from iesplan.config import settings
 from iesplan.core.errors import AppError
 from iesplan.db import Base
-from iesplan.main import create_app
-from iesplan.audit.persistence import AuditLog, RetentionRule
 from iesplan.identity.persistence import User
+from iesplan.main import create_app
 from iesplan.storage import (
     ObjectHandle,
-    add_ref,
+    attach,
+    detach,
     get_object,
     list_refs,
     object_info,
     put_object,
-    remove_ref,
     safe_cleanup,
 )
 from iesplan.storage.persistence import StoredObject
@@ -245,18 +245,18 @@ def test_add_remove_list_refs(session: Session, data_dir) -> None:
     """
     obj = _put(session, b"ref-target" * 4)
     session.commit()
-    ref = add_ref(session, obj.id, "version_ref", 7, purpose="版本发布")
+    ref = attach(session, obj.id, "version_ref", 7, purpose="版本发布")
     session.commit()
     assert ref.ref_entity_type == "project_versions"  # REF_ENTITY_TYPE_MAP 推断
     assert object_info(session, obj.id)["ref_count"] == 1
     assert len(list_refs(session, obj.id)) == 1
 
     # 重复引用幂等: 不重复计数
-    add_ref(session, obj.id, "version_ref", 7)
+    attach(session, obj.id, "version_ref", 7)
     session.commit()
     assert object_info(session, obj.id)["ref_count"] == 1
 
-    remove_ref(session, obj.id, "version_ref", 7)
+    detach(session, obj.id, "version_ref", 7)
     session.commit()
     assert object_info(session, obj.id)["ref_count"] == 0
     assert object_info(session, obj.id)["status"] == "orphaned"  # 引用归零 → orphaned
@@ -264,7 +264,7 @@ def test_add_remove_list_refs(session: Session, data_dir) -> None:
 
     # orphaned 对象重新建立 owner 引用 → 自动恢复为 stored
     # 替换场景: 同内容对象被旧引用解绑后再次 attach, 必须恢复可用状态)
-    add_ref(session, obj.id, "version_ref", 8, purpose="重新引用")
+    attach(session, obj.id, "version_ref", 8, purpose="重新引用")
     session.commit()
     assert object_info(session, obj.id)["status"] == "stored"
     assert object_info(session, obj.id)["ref_count"] == 1
@@ -275,7 +275,7 @@ def test_remove_ref_unknown_raises(session: Session, data_dir) -> None:
     obj = _put(session, b"no-ref" * 3)
     session.commit()
     with pytest.raises(AppError) as exc:
-        remove_ref(session, obj.id, "report", 1)
+        detach(session, obj.id, "report", 1)
     assert exc.value.http_status == 404
 
 
@@ -288,7 +288,7 @@ def test_safe_cleanup_dry_run_plan(session: Session, data_dir) -> None:
     """清理计划: dry_run 只列出无引用对象, 不删任何数据。"""
     orphan = _put(session, b"orphan-1" * 5)
     kept = _put(session, b"kept-1" * 5)
-    add_ref(session, kept.id, "snapshot_ref", 3)
+    attach(session, kept.id, "snapshot_ref", 3)
     session.commit()
 
     plan = safe_cleanup(session, dry_run=True)
@@ -312,7 +312,7 @@ def test_safe_cleanup_keeps_referenced_and_protected(session: Session, data_dir)
     ]
     for ref_type, ref_id, _entity in objects_to_ref:
         obj = _put(session, f"protected-{ref_type}-{ref_id}".encode() * 3)
-        add_ref(session, obj.id, ref_type, ref_id)
+        attach(session, obj.id, ref_type, ref_id)
     session.commit()
 
     plan = safe_cleanup(session, dry_run=True)
@@ -370,7 +370,7 @@ def test_api_storage_view(client: TestClient, session: Session, data_dir) -> Non
     headers = login(client, "admin", ADMIN_PASSWORD)
     _put(session, b"api-storage-1" * 3)
     kept = _put(session, b"api-storage-2" * 3)
-    add_ref(session, kept.id, "report", 9)
+    attach(session, kept.id, "report", 9)
     session.commit()
 
     resp = client.get("/api/admin/storage", headers=headers)
@@ -428,7 +428,7 @@ class TestTransactionIsolation:
         obj = _put(session, b"txn-isolation" * 3)
         session.commit()
         # 先建立引用
-        add_ref(session, obj.id, "version_ref", 7)
+        attach(session, obj.id, "version_ref", 7)
         session.commit()
 
         # 业务修改(同事务未提交): 设置对象的媒体类型
@@ -436,7 +436,7 @@ class TestTransactionIsolation:
         row.media_type = "application/json"
 
         # 重复引用(唯一键冲突路径) → 幂等返回, 不应回滚外层事务
-        ref = add_ref(session, obj.id, "version_ref", 7)
+        ref = attach(session, obj.id, "version_ref", 7)
         session.commit()
         assert ref is not None
         # 业务修改仍在: 媒体类型已保存

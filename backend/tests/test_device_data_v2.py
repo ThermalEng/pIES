@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-import json
-
 from iesplan.devices.contracts import (
     DeviceInfo,
     DeviceModelDocument,
@@ -18,11 +16,10 @@ from iesplan.devices.datacontract import (
     SCHEMA_ID,
     SCHEMA_VERSION,
     STEP_COL,
+    build_data_quality_report_v2,
     canonicalize_device_data_v2,
     parse_data_file_v2,
     parse_metadata_v2,
-    pending_from_result,
-    summary_json_v2,
 )
 
 
@@ -264,15 +261,14 @@ class TestCanonicalAndPending:
         result = canonicalize_device_data_v2(
             _csv_text(prepared=True, point_count=3).encode(), _device_doc()
         )
-        report = json.loads(summary_json_v2(result))
-        pending = pending_from_result(result)
+        report = build_data_quality_report_v2(result)
         assert report["column_order"] == [STEP_COL, "ambient_temperature"]
         assert report["transformations"] == ["steps_validated", "units_declared", "values_checked"]
-        assert pending is not None
-        assert pending.prepared is True
-        assert pending.point_count == 3
-        assert pending.column_order == (STEP_COL, "ambient_temperature")
+        assert not any(d.blocking for d in result.diagnostics)
+        assert result.meta.prepared is True
+        assert result.meta.point_count == 3
+        assert result.column_order == (STEP_COL, "ambient_temperature")
 
-    def test_blocking_result_cannot_be_pending(self) -> None:
+    def test_blocking_result_has_blocking_diagnostic(self) -> None:
         result = canonicalize_device_data_v2(_csv_text(rows=["0,70"]).encode(), _device_doc())
-        assert pending_from_result(result) is None
+        assert any(d.blocking for d in result.diagnostics)

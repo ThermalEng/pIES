@@ -157,9 +157,6 @@ def put_object(
     ref_id: int | None = None,
     ref_entity_type: str | None = None,
     purpose: str | None = None,
-    *,
-    actor_id: int | None = None,
-    actor_type: str = "system",
 ) -> ObjectHandle:
     """写入新对象(架构宪法 §10 存储与数据生命周期), 返回公开句柄。
 
@@ -175,14 +172,14 @@ def put_object(
         content: 对象字节内容。
         content_type: 媒体类型(MIME, 记入 objects.media_type)。
         source_category: 来源类别(如 user_upload/evidence/report/export;
-            记入对象行来源字段, 需要审计的业务用例自行记录)。
+            需要审计的业务用例自行记录)。
         ref_type/ref_id/ref_entity_type/purpose: 可选初始业务引用(见 attach)。
     返回:
         ObjectHandle(新建对象)。
     """
     return put_content(
         db, MemoryContent(content), content_type, source_category,
-        ref_type, ref_id, ref_entity_type, purpose, actor_id=actor_id, actor_type=actor_type,
+        ref_type, ref_id, ref_entity_type, purpose,
     )
 
 
@@ -190,9 +187,9 @@ def put_content(
     db: Session, content: Content, content_type: str, source_category: str,
     ref_type: str | None = None, ref_id: int | None = None,
     ref_entity_type: str | None = None, purpose: str | None = None,
-    *, actor_id: int | None = None, actor_type: str = "system",
 ) -> ObjectHandle:
     """Consume chunks atomically; size is the actual write count, never a second read."""
+    del source_category
     # 1. 对象 id(随机 64 位 hex; 文件名即 oid)
     oid = secrets.token_hex(32)
 
@@ -223,7 +220,6 @@ def put_content(
         attach(
             db, obj.id, ref_type, ref_id,
             ref_entity_type=ref_entity_type, purpose=purpose,
-            actor_id=actor_id, actor_type=actor_type,
         )
     return _to_handle(obj)
 
@@ -307,9 +303,6 @@ def attach(
     ref_id: int | str,
     ref_entity_type: str | None = None,
     purpose: str | None = None,
-    *,
-    actor_id: int | None = None,
-    actor_type: str = "system",
 ) -> RefInfo | None:
     """建立 owner 引用(重复引用幂等返回既有行)。
 
@@ -347,9 +340,6 @@ def detach(
     ref_type: str,
     ref_id: int | str,
     ref_entity_type: str | None = None,
-    *,
-    actor_id: int | None = None,
-    actor_type: str = "system",
 ) -> None:
     """解除 owner 引用；引用归零时对象状态置 orphaned。"""
     obj = _resolve_object(db, object_id)
@@ -375,42 +365,6 @@ def detach(
     if has_other_refs is None:
         obj.status = OBJ_STATUS_ORPHANED
         obj.last_referenced_at = None
-
-
-def add_ref(
-    db: Session,
-    object_id: int | str,
-    ref_type: str,
-    ref_id: int | str,
-    ref_entity_type: str | None = None,
-    purpose: str | None = None,
-    *,
-    actor_id: int | None = None,
-    actor_type: str = "system",
-) -> RefInfo | None:
-    """公开门面: 建立 owner 引用(委托 attach, 返回引用公开视图)。"""
-    return attach(
-        db, object_id, ref_type, ref_id,
-        ref_entity_type=ref_entity_type, purpose=purpose,
-        actor_id=actor_id, actor_type=actor_type,
-    )
-
-
-def remove_ref(
-    db: Session,
-    object_id: int | str,
-    ref_type: str,
-    ref_id: int | str,
-    ref_entity_type: str | None = None,
-    *,
-    actor_id: int | None = None,
-    actor_type: str = "system",
-) -> None:
-    """公开门面: 解除 owner 引用(委托 detach)。"""
-    detach(
-        db, object_id, ref_type, ref_id,
-        ref_entity_type=ref_entity_type, actor_id=actor_id, actor_type=actor_type,
-    )
 
 
 def list_refs(db: Session, object_id: int | str) -> list[RefInfo]:

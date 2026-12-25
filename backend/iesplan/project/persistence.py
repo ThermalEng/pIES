@@ -282,14 +282,6 @@ def get_draft(db: Session, draft_id: int) -> DraftRecord | None:
     return _row_to_draft(row) if row is not None else None
 
 
-def get_draft_revision(db: Session, project_id: int, revision: int) -> DraftRecord | None:
-    """按综合修订号取草稿行。"""
-    row = db.execute(
-        select(Draft).where(Draft.project_id == project_id, Draft.revision == revision)
-    ).scalar_one_or_none()
-    return _row_to_draft(row) if row is not None else None
-
-
 def create_draft(
     db: Session,
     *,

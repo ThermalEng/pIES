@@ -33,7 +33,7 @@ from iesplan.computation import (
 from iesplan.computation.bundle import export_bundle_files
 from iesplan.computation.runtime.stage_runner import StageExecutionSpec
 from iesplan.core.content import Content, GeneratedContent, MemoryContent, json_chunks, read_content
-from iesplan.storage import add_ref, find_refs_by_owner, get_object, get_object_content, put_object
+from iesplan.storage import attach, find_refs_by_owner, get_object, get_object_content, put_object
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +86,7 @@ def _publish(
         source_category="evidence",
         purpose="worker_checkpoint",
     )
-    add_ref(
+    attach(
         db,
         handle.id,
         "task_checkpoint",
@@ -96,7 +96,7 @@ def _publish(
     )
     for group in groups.values():
         for descriptor in group.values():
-            add_ref(
+            attach(
                 db,
                 descriptor["object_id"],
                 "checkpoint_file",
@@ -675,7 +675,7 @@ def save_evaluator_retry_request(
         source_category="evidence",
         purpose="evaluator_retry",
     )
-    add_ref(
+    attach(
         db,
         handle.id,
         "evaluator_retry",
@@ -683,7 +683,7 @@ def save_evaluator_retry_request(
         "tasks",
         purpose="evaluator_retry",
     )
-    add_ref(
+    attach(
         db,
         handle.id,
         "evaluator_retry_child",

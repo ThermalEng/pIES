@@ -112,7 +112,7 @@ class ObjectWriteError(AppError):
 
 
 class ReferenceNotFoundError(AppError):
-    """引用不存在(remove_ref/detach 时; 业务代码可捕获并视为已解绑)。"""
+    """引用不存在(detach 时; 业务代码可捕获并视为已解绑)。"""
 
     code = "OBJ-REF-001"
     message_key = "ies.diag.obj.ref_not_found"

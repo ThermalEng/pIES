@@ -4,15 +4,9 @@
 - 1.9.0 自包含原型值对象与规范化：``SCHEMA_ID`` / ``SCHEMA_VERSION`` / ``DeviceModelDocument``
   / ``build_device_summary`` / ``to_assembly_node_dict`` / ``canonical_bytes`` 来自 ``contracts``；
 - 五阶段原型校验与 `.device.zip` 归档门禁来自 ``parser`` 与 ``package``；
-- 设备数据 CSV 解析（无 ``device_id``、支持多列 ``column`` 绑定与量纲换算）来自 ``datacontract``；
-- 候选 YAML 文本入口门禁来自 ``candidate``。
+- 设备数据 CSV 解析（无 ``device_id``、支持多列 ``column`` 绑定与量纲换算）来自 ``datacontract``。
 """
 
-from iesplan.devices.candidate import (
-    MAX_CANDIDATE_YAML_BYTES,
-    CandidateTextFailure,
-    parse_candidate_text,
-)
 from iesplan.devices.contracts import (
     CONNECTABLE_TYPES,
     DEVICE_CATEGORIES,
@@ -49,13 +43,6 @@ from iesplan.devices.datacontract import (
     read_schema_marker,
     resolve_device_data_column,
 )
-from iesplan.devices.loader import (
-    discover_device_dirs,
-    load_all_devices,
-    load_device_file,
-    validate_device_dir,
-    validate_device_file,
-)
 from iesplan.devices.package import (
     DevicePackageContents,
     pack_device_zip,
@@ -76,17 +63,14 @@ __all__ = [
     "MAX_TAG_LEN",
     "SCHEMA_ID",
     "SCHEMA_VERSION",
-    "CandidateTextFailure",
     "DeviceInfo",
     "DeviceModelDocument",
     "DevicePackageContents",
     "PropertySpec",
-    "MAX_CANDIDATE_YAML_BYTES",
     "CanonicalModel",
     "build_device_summary",
     "canonicalize_device_data_v2",
     "document_from_assembly_node",
-    "parse_candidate_text",
     "ParsedDataFile2",
     "parse_data_file_v2",
     "pack_device_zip",
@@ -99,13 +83,8 @@ __all__ = [
     "check_device_data_row_count",
     "is_device_data_csv",
     "read_schema_marker",
-    "discover_device_dirs",
-    "load_all_devices",
-    "load_device_file",
     "thaw_json",
     "to_assembly_node_dict",
-    "validate_device_dir",
-    "validate_device_file",
     "canonical_bytes",
     "canonical_receipt",
     "from_dict",

@@ -21,7 +21,11 @@ from typing import Any
 
 from contracts import public_format
 
-from iesplan.core.econ_units import extract_currency
+from iesplan.core.econ_units import (
+    REGION_CODE_PATTERN,
+    detect_economics_currency,
+    is_valid_region_code,
+)
 
 #: 统一文件契约标识与版本
 SCHEMA_ID = "ies.device-model"
@@ -51,14 +55,6 @@ CONNECTABLE_TYPES: tuple[str, ...] = ("in", "out", "bidirectional")
 
 #: 稳定设备类型 ID（非项目实例 ID）
 _ID_PATTERN = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*$")
-
-#: 地区代码（ISO 3166-1 alpha-2 或 <ISO2>-<Subregion>，禁止 CUSTOM）
-REGION_CODE_PATTERN = re.compile(r"^[A-Z]{2}(?:-[A-Za-z0-9]+)?$")
-
-
-def is_valid_region_code(value: object) -> bool:
-    """校验设备原型经济预设地区代码。"""
-    return isinstance(value, str) and value != "CUSTOM" and bool(REGION_CODE_PATTERN.fullmatch(value))
 
 #: 规范序列化选项（稳定键序、紧凑、非 ASCII 保留）
 _CANONICAL_KWARGS: dict[str, Any] = {
@@ -500,72 +496,12 @@ def _summary_label(semantics: Mapping[str, Any] | None) -> dict[str, str] | None
     return out or None
 
 
-def _detect_currency(econ: Mapping[str, Any]) -> str | None:
-    for item in econ.get("construction") or ():
-        if not isinstance(item, Mapping):
-            continue
-        fixed = item.get("fixed")
-        if isinstance(fixed, Mapping) and isinstance(fixed.get("unit"), str):
-            cur = extract_currency(fixed["unit"])
-            if cur:
-                return cur
-        for lin in item.get("linear") or ():
-            if isinstance(lin, Mapping):
-                uc = lin.get("unit_cost")
-                if isinstance(uc, Mapping) and isinstance(uc.get("unit"), str):
-                    cur = extract_currency(uc["unit"])
-                    if cur:
-                        return cur
-    for item in econ.get("maintenance") or ():
-        if not isinstance(item, Mapping):
-            continue
-        uc = item.get("unit_cost")
-        if isinstance(uc, Mapping) and isinstance(uc.get("unit"), str):
-            cur = extract_currency(uc["unit"])
-            if cur:
-                return cur
-        sched = item.get("schedule")
-        if isinstance(sched, Mapping):
-            for val in sched.values():
-                if isinstance(val, Mapping) and isinstance(val.get("unit"), str):
-                    cur = extract_currency(val["unit"])
-                    if cur:
-                        return cur
-    tariffs = econ.get("energy_tariffs") or {}
-    if isinstance(tariffs, Mapping):
-        for entry in tariffs.values():
-            if not isinstance(entry, Mapping):
-                continue
-            pricing = entry.get("pricing") or {}
-            if isinstance(pricing, Mapping):
-                val = pricing.get("value")
-                if isinstance(val, Mapping) and isinstance(val.get("unit"), str):
-                    cur = extract_currency(val["unit"])
-                    if cur:
-                        return cur
-                for tier in pricing.get("tiers") or ():
-                    if isinstance(tier, Mapping) and isinstance(tier.get("price"), Mapping):
-                        u = tier["price"].get("unit")
-                        if isinstance(u, str):
-                            cur = extract_currency(u)
-                            if cur:
-                                return cur
-            mcc = entry.get("max_capacity_charge")
-            if isinstance(mcc, Mapping) and isinstance(mcc.get("rate"), Mapping):
-                u = mcc["rate"].get("unit")
-                if isinstance(u, str):
-                    cur = extract_currency(u)
-                    if cur:
-                        return cur
-    return None
-
-
 def _summarize_econ_block(
     econ: Mapping[str, Any],
     *,
     region_code: str,
 ) -> dict[str, Any]:
-    currency = _detect_currency(econ)
+    currency = detect_economics_currency(econ)
     construction_sum: list[dict[str, Any]] = []
     for item in econ.get("construction") or []:
         c_entry: dict[str, Any] = {"id": item["id"]}
@@ -674,6 +610,7 @@ __all__ = [
     "INTERFACE_TYPES",
     "MAX_TAGS",
     "MAX_TAG_LEN",
+    "REGION_CODE_PATTERN",
     "SCHEMA_ID",
     "SCHEMA_VERSION",
     "CanonicalModel",
@@ -690,6 +627,7 @@ __all__ = [
     "document_from_assembly_node",
     "from_dict",
     "is_valid_id",
+    "is_valid_region_code",
     "thaw_json",
     "to_assembly_node_dict",
     "to_dict",

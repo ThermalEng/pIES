@@ -23,8 +23,6 @@ append_planning = persistence.append_planning
 create_calculation_config = persistence.create_calculation_config
 get_calculation_config_revision = persistence.get_calculation_config_revision
 get_current_effective = persistence.get_current_effective
-get_current_overrides = persistence.get_current_overrides
-get_current_planning = persistence.get_current_planning
 get_effective_revision = persistence.get_effective_revision
 get_latest_calculation_config = persistence.get_latest_calculation_config
 get_overrides_revision = persistence.get_overrides_revision
@@ -55,8 +53,6 @@ __all__ = [
     "create_calculation_config",
     "get_calculation_config_revision",
     "get_current_effective",
-    "get_current_overrides",
-    "get_current_planning",
     "get_effective_revision",
     "get_latest_calculation_config",
     "get_overrides_revision",

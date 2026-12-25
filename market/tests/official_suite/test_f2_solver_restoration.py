@@ -32,7 +32,6 @@ from iesplan.computation.result_adapters import (
     PRIMAL_SOLUTION_VERSION,
     ResultAdapter,
     project_engineering_solution,
-    restore_from_bundle_dir,
 )
 from iesplan.core.content import Content, GeneratedContent, MemoryContent, read_content
 from jsonschema import Draft202012Validator
@@ -44,6 +43,52 @@ def _read_restored(res: Any) -> dict[str, Any]:
     sol_path = Path(str(res.outputs["engineering_solution_path"]))
     assert sol_path.is_file()
     return json.loads(sol_path.read_text(encoding="utf-8"))
+
+
+class _PathContent:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def iter_chunks(self, chunk_size: int = 1024 * 1024):
+        with self.path.open("rb") as fh:
+            while chunk := fh.read(chunk_size):
+                yield chunk
+
+
+def _restore_from_bundle_dir(
+    bundle_dir: Path,
+    primal_path: Path,
+    receipt: Any,
+    **kwargs: Any,
+) -> Any:
+    files = {
+        p.relative_to(bundle_dir).as_posix(): _PathContent(p)
+        for p in sorted(bundle_dir.rglob("*"))
+        if p.is_file() and p.relative_to(bundle_dir).as_posix().startswith("input/")
+    }
+    manifest = SolverBundleManifest(
+        bundle={"generator": "acme.generator.custom@1.0.0", "contract": SOLVER_BUNDLE_MPS_CONTRACT},
+        inputs=[{"path": rel, "media_type": "application/octet-stream"} for rel in files],
+        outputs=[
+            {
+                "path": PRIMAL_SOLUTION_OUTPUT_PATH,
+                "media_type": "application/json",
+                "required": True,
+            }
+        ],
+        extensions={},
+    )
+    bundle = SolverBundle(manifest=manifest, files=files)
+    return ResultAdapter().restore_with_outcome(
+        bundle,
+        receipt,
+        {PRIMAL_SOLUTION_OUTPUT_PATH: _PathContent(primal_path)},
+        **kwargs,
+    )
+
+
+def _restore(adapter: ResultAdapter, *args: Any, **kwargs: Any) -> Any:
+    return adapter.restore_with_outcome(*args, **kwargs).compute_result
 
 HIGHS_EXECUTABLE = Path(os.environ.get("PIES_OFFICIAL_HIGHS_SOLVER", "/usr/local/bin/ies-highs-solver"))
 
@@ -368,7 +413,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
         },
         "extensions": {},
     }
-    res_rest = adapter.restore(
+    res_rest = _restore(adapter,
         bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal_restricted).encode()},
@@ -392,7 +437,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
             "original_model_verified": True,
         },
     }
-    res_orig = adapter.restore(
+    res_orig = _restore(adapter,
         bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal_tl_orig).encode()},
@@ -423,7 +468,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
             "receipt": {"solver": "ies.solver.highs@1.16.2"},
             "extensions": {},
         }
-        res_fail = adapter.restore(
+        res_fail = _restore(adapter,
             bundle,
             _succeeded_receipt(),
             {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal_fail).encode()},
@@ -467,7 +512,7 @@ def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
                 receipt_kwargs["signal_number"] = 9
             else:
                 receipt_kwargs["exit_code"] = 1
-        res_err = adapter.restore(
+        res_err = _restore(adapter,
             bundle,
             ExecutionReceipt(**receipt_kwargs),
             {PRIMAL_SOLUTION_OUTPUT_PATH: corrupt_bytes},
@@ -542,7 +587,7 @@ def test_f2_affine_conversions_streaming_boundary_and_strict_errors(tmp_path: Pa
         + '"values": [298.15, 2500.0]}\n'
     )
     adapter = ResultAdapter()
-    res = adapter.restore(
+    res = _restore(adapter,
         bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: primal_text.encode("utf-8")},
@@ -573,7 +618,7 @@ def test_f2_affine_conversions_streaming_boundary_and_strict_errors(tmp_path: Pa
         "extensions": {},
     }
     with pytest.raises(ComputationUnavailableError, match="construction_units"):
-        adapter.restore(
+        _restore(adapter,
             no_facts_bundle,
             _succeeded_receipt(),
             {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal_1).encode()},
@@ -583,7 +628,7 @@ def test_f2_affine_conversions_streaming_boundary_and_strict_errors(tmp_path: Pa
     # Non-finite values must fail explicitly.
     bad_nan = json.dumps({**primal_1, "values": [1.0]}).replace('"values": [1.0]', '"values": [NaN]', 1)
     with pytest.raises(ComputationUnavailableError, match="解析失败"):
-        adapter.restore(
+        _restore(adapter,
             bundle,
             _succeeded_receipt(),
             {PRIMAL_SOLUTION_OUTPUT_PATH: bad_nan.encode()},
@@ -716,7 +761,7 @@ out_path.write_text(json.dumps({
     )
     assert proc.returncode == 0
 
-    res = ResultAdapter().restore(
+    res = _restore(ResultAdapter(),
         bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: MemoryContent(primal_file.read_bytes())},
@@ -803,7 +848,7 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
 
     rss_before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     sol_out = tmp_path / "solution.json"
-    outcome = restore_from_bundle_dir(
+    outcome = _restore_from_bundle_dir(
         bundle_dir,
         primal_path,
         _succeeded_receipt(),
@@ -829,17 +874,17 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
 
     # 2. Invalid budgets raise ValueError cleanly.
     with pytest.raises(ValueError):
-        restore_from_bundle_dir(bundle_dir, primal_path, _succeeded_receipt(), memory_limit_mb=0)
+        _restore_from_bundle_dir(bundle_dir, primal_path, _succeeded_receipt(), memory_limit_mb=0)
     with pytest.raises(ValueError):
-        restore_from_bundle_dir(bundle_dir, primal_path, _succeeded_receipt(), timeout_seconds=0.0)
+        _restore_from_bundle_dir(bundle_dir, primal_path, _succeeded_receipt(), timeout_seconds=0.0)
     with pytest.raises(ValueError):
-        restore_from_bundle_dir(
+        _restore_from_bundle_dir(
             bundle_dir, primal_path, _succeeded_receipt(), timeout_seconds=float("nan")
         )
 
     # 3. Pre-spawn stop probe aborts without starting child process.
     with pytest.raises(ComputationUnavailableError) as exc_pre:
-        restore_from_bundle_dir(
+        _restore_from_bundle_dir(
             bundle_dir, primal_path, _succeeded_receipt(), stop=lambda: "cancelled"
         )
     assert exc_pre.value.reason == "cancelled"
@@ -904,12 +949,12 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
     bad_primal = tmp_path / "bad_primal.json"
     bad_primal.write_text("{broken", encoding="utf-8")
     with pytest.raises(ComputationUnavailableError):
-        restore_from_bundle_dir(bundle_dir, bad_primal, _succeeded_receipt())
+        _restore_from_bundle_dir(bundle_dir, bad_primal, _succeeded_receipt())
     assert list(auto_tmp.iterdir()) == []
 
     monkeypatch.setattr(ta, "_subprocess_restore_entry", _slow_restore_stub)
     with pytest.raises(ComputationUnavailableError) as exc_to:
-        restore_from_bundle_dir(
+        _restore_from_bundle_dir(
             bundle_dir, primal_path, _succeeded_receipt(), timeout_seconds=0.15
         )
     assert exc_to.value.reason == "timed_out"
@@ -923,7 +968,7 @@ def test_f2_subprocess_isolation_memory_timeout_and_cancellation(
         return "cancelled" if calls >= 3 else None
 
     with pytest.raises(ComputationUnavailableError) as exc_cancel:
-        restore_from_bundle_dir(
+        _restore_from_bundle_dir(
             bundle_dir, primal_path, _succeeded_receipt(), stop=_cancel_after_two, timeout_seconds=5.0
         )
     assert exc_cancel.value.reason == "cancelled"
@@ -995,7 +1040,7 @@ def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_p
         }
     ).encode("utf-8")
 
-    res_gen = ResultAdapter().restore(
+    res_gen = _restore(ResultAdapter(),
         generated_bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: primal_1},
@@ -1035,7 +1080,7 @@ def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_p
         ],
     )
     with pytest.raises(ComputationUnavailableError, match="显式 scale/offset"):
-        ResultAdapter().restore(
+        _restore(ResultAdapter(),
             mismatched_bundle,
             _succeeded_receipt(),
             {PRIMAL_SOLUTION_OUTPUT_PATH: primal_1},
@@ -1084,7 +1129,7 @@ def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_p
             ],
         ],
     )
-    res_exp = ResultAdapter().restore(
+    res_exp = _restore(ResultAdapter(),
         explicit_bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: primal_1},
@@ -1138,7 +1183,7 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
             },
         )
         with pytest.raises(ComputationUnavailableError):
-            adapter.restore(
+            _restore(adapter,
                 bad_b,
                 _succeeded_receipt(),
                 {PRIMAL_SOLUTION_OUTPUT_PATH: valid_primal_bytes},
@@ -1177,7 +1222,7 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
             files={**dict(valid_bundle.files), "input/parameters.jsonl": MemoryContent(jsonl)},
         )
         with pytest.raises(ComputationUnavailableError):
-            adapter.restore(
+            _restore(adapter,
                 bad_b,
                 _succeeded_receipt(),
                 {PRIMAL_SOLUTION_OUTPUT_PATH: valid_primal_bytes},
@@ -1193,7 +1238,7 @@ def test_f2_f1_boundary_validation_rejects_malformed_inputs(tmp_path: Path) -> N
         {**valid_primal, "extensions": []},
     ):
         with pytest.raises(ComputationUnavailableError):
-            adapter.restore(
+            _restore(adapter,
                 valid_bundle,
                 _succeeded_receipt(),
                 {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(bad_primal).encode("utf-8")},
@@ -1243,7 +1288,7 @@ def test_f2_restores_standalone_planning_variables_and_rejects_invalid_entries(
         "receipt": {"solver": "acme.solver@1.0.0"},
         "extensions": {},
     }
-    res = ResultAdapter().restore(
+    res = _restore(ResultAdapter(),
         bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal).encode("utf-8")},
@@ -1277,7 +1322,7 @@ def test_f2_restores_standalone_planning_variables_and_rejects_invalid_entries(
             ],
         )
         with pytest.raises(ComputationUnavailableError):
-            ResultAdapter().restore(
+            _restore(ResultAdapter(),
                 bad_bundle,
                 _succeeded_receipt(),
                 {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(primal).encode("utf-8")},
@@ -1434,7 +1479,7 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
             else:
                 target.write_bytes(b"".join(content.iter_chunks()))
         with pytest.raises(ComputationUnavailableError, match=r"records 路径(非法|越界)"):
-            restore_from_bundle_dir(
+            _restore_from_bundle_dir(
                 tampered_dir,
                 primal_file,
                 _succeeded_receipt(),
@@ -1488,7 +1533,7 @@ def test_p2_01_file_backed_inputs_reuse_path_without_chunk_streaming(
             ["facts", {"construction_units": []}],
         ],
     )
-    int_res = ResultAdapter().restore(
+    int_res = _restore(ResultAdapter(),
         int_bundle,
         _succeeded_receipt(),
         {PRIMAL_SOLUTION_OUTPUT_PATH: json.dumps(large_int_primal).encode("utf-8")},

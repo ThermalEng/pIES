@@ -1436,9 +1436,9 @@ def test_confirm_failure_rolls_back_all_writes(client: TestClient, db: Session, 
     # 中途创建的项目行与其配置行均已消失, 不只列表无新增。
     new_pid = recorded["project_id"]
     assert project_domain.get_project(db, new_pid) is None
-    assert configuration_domain.get_current_overrides(db, new_pid) is None
+    assert configuration_domain.get_overrides_revision(db, new_pid, 1) is None
     assert configuration_domain.get_current_effective(db, new_pid) is None
-    assert configuration_domain.get_current_planning(db, new_pid) is None
+    assert configuration_domain.get_planning_revision(db, new_pid, 1) is None
     listed = client.get("/api/projects", headers=_h(client, importer)).json()["projects"]
     assert listed == []
 

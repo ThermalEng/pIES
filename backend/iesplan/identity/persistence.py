@@ -163,14 +163,6 @@ def get_user_by_email(db: Session, email: str) -> UserRecord | None:
     return _row_to_user(row) if row is not None else None
 
 
-def get_user_by_namespace(db: Session, namespace: str) -> UserRecord | None:
-    """按公开命名空间取用户；不存在返回 None。"""
-    row = db.execute(
-        select(User).where(User.public_namespace == namespace)
-    ).scalar_one_or_none()
-    return _row_to_user(row) if row is not None else None
-
-
 def list_users(db: Session) -> list[UserRecord]:
     """全部用户（含停用），按 id 升序。"""
     rows = db.execute(select(User).order_by(User.id)).scalars().all()

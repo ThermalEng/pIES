@@ -61,7 +61,7 @@ from iesplan.finance import (
 )
 from iesplan.planning.contracts import validate_planning_domain
 from iesplan.project.contracts import ProjectRecord
-from iesplan.storage import add_ref, get_object, put_object
+from iesplan.storage import attach, get_object, put_object
 
 
 class InvalidRequestError(AppError):
@@ -148,7 +148,7 @@ def _register_finance_profile(
         created_by=user_id,
     )
     # 建立稳定 owner 引用, 防止对象被当作 orphan 清理(宪法 10.3)
-    add_ref(
+    attach(
         db,
         obj.id,
         "finance_profile",
@@ -443,7 +443,7 @@ def publish_accepted_finance_state(
     )
     # 内容对象登记 owner 引用(引用清单为唯一权威, 防 orphan 清理误回收;
     # 与调用方同一事务 flush/提交/回滚, 不新增校验/receipt)。
-    add_ref(
+    attach(
         db,
         eff_obj.id,
         "effective_finance_revision",
@@ -556,7 +556,7 @@ def _save_finance_overrides(
         created_by=user_id,
         content_object_id=content_handle.id,
     )
-    add_ref(
+    attach(
         db,
         content_handle.id,
         "effective_finance_revision",
