@@ -436,10 +436,28 @@ _SOURCE_DECL_REQUIRED_KEYS: dict[str, frozenset] = {
 def parse_predefined_source_declaration(value: Mapping) -> tuple[dict | None, str | None]:
     """来源声明纯解析: 映射 → (绑定声明, None), 形态不符 → (None, reason)。
 
-    接受 ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}``；
-    路径由构造器按版本合成(``dataset_export_path``)。
+    接受：
+    - ``{"mode": "data_full", "dataset_version_id": int, "column"?: str}``（路径按版本合成）；
+    - ``{"mode": "monthly", "values": [12 个有限数值]}``（1–12 月公历配置表）。
     """
+    import math
+
     mode = value.get("mode")
+    if mode == "monthly":
+        if set(value) != {"mode", "values"}:
+            return None, "source_declaration_keys"
+        raw_values = value.get("values")
+        if not isinstance(raw_values, (list, tuple)) or len(raw_values) != 12:
+            return None, "source_monthly_values"
+        parsed_values: list[float] = []
+        for item in raw_values:
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                return None, "source_monthly_values"
+            fval = float(item)
+            if not math.isfinite(fval):
+                return None, "source_monthly_values"
+            parsed_values.append(fval)
+        return {"mode": "monthly", "values": parsed_values}, None
     if mode != "data_full":
         return None, "unknown_source_mode"
     req_keys = _SOURCE_DECL_REQUIRED_KEYS[mode]
@@ -519,6 +537,10 @@ def _build_instance(
             mode = val.get("mode")
             if mode == "constant":
                 predefined_out[str(iface_id)] = {"mode": "constant", "value": val.get("value")}
+            elif mode == "monthly":
+                declared = _predefined_source_declaration(dev_id, str(iface_id), val, diags)
+                if declared is not None:
+                    predefined_out[str(iface_id)] = declared
             elif "dataset_version_id" in val or "path" not in val:
                 declared = _predefined_source_declaration(dev_id, str(iface_id), val, diags)
                 if declared is not None:

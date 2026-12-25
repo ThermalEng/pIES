@@ -301,4 +301,67 @@ const econEditor = require('/tmp/v180-econ-editor.cjs')
   assert.equal(deriveInterfaceFlowUnitCostUnit('CNY', 'kW'), 'CNY/kWh')
 }
 
+// 7. filterSizingPropertyNames (properties.<pid>.role economic billing-basis filtering)
+{
+  const { filterSizingPropertyNames } = econEditor
+  const allNames = ['rated_heat_kw', 'storage_kwh', 'cop', 'ref_irradiance']
+
+  // Annotated device: exposes only role === 'sizing' properties
+  const annotated = [
+    { name: 'rated_heat_kw', role: 'sizing' },
+    { name: 'storage_kwh', role: 'sizing' },
+    { name: 'cop', role: 'technical' },
+    { name: 'ref_irradiance', role: 'constant' },
+  ]
+  assert.deepEqual(
+    filterSizingPropertyNames(allNames, annotated),
+    ['rated_heat_kw', 'storage_kwh'],
+  )
+
+  // Unannotated device (no role anywhere or omitted options): falls back to all propertyNames
+  assert.deepEqual(
+    filterSizingPropertyNames(allNames, allNames.map((name) => ({ name }))),
+    allNames,
+  )
+  assert.deepEqual(filterSizingPropertyNames(allNames, undefined), allNames)
+
+  // Zero sizing properties (all technical/constant): returns empty array (never picks technical/constant)
+  const noSizing = [
+    { name: 'cop', role: 'technical' },
+    { name: 'ref_irradiance', role: 'constant' },
+  ]
+  assert.deepEqual(filterSizingPropertyNames(['cop', 'ref_irradiance'], noSizing), [])
+
+  // Explicit non-numeric properties are excluded in both the unannotated and annotated paths;
+  // null remains a numeric placeholder for an unset sizing parameter.
+  assert.deepEqual(
+    filterSizingPropertyNames(
+      ['rated_heat_kw', 'label', 'enabled', 'unset_capacity'],
+      [
+        { name: 'rated_heat_kw', isNumeric: true },
+        { name: 'label', isNumeric: false },
+        { name: 'enabled', isNumeric: false },
+        { name: 'unset_capacity', isNumeric: true },
+      ],
+    ),
+    ['rated_heat_kw', 'unset_capacity'],
+  )
+  assert.deepEqual(
+    filterSizingPropertyNames(
+      ['rated_heat_kw', 'label', 'unset_capacity'],
+      [
+        { name: 'rated_heat_kw', role: 'sizing', isNumeric: true },
+        { name: 'label', role: 'sizing', isNumeric: false },
+        { name: 'unset_capacity', role: 'sizing', isNumeric: true },
+      ],
+    ),
+    ['rated_heat_kw', 'unset_capacity'],
+  )
+
+  // Legacy bound property outside sizing list is NOT in filtered list, so UI fallback option triggers
+  const filtered = filterSizingPropertyNames(allNames, annotated)
+  assert.equal(filtered.includes('cop'), false)
+  assert.equal(filtered.includes('rated_heat_kw'), true)
+}
+
 console.log('1.8.0 YAML decimal preservation, tiered convexity, form representability, and unit sync checks passed')

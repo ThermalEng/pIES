@@ -42,6 +42,7 @@ from iesplan.devices.contracts import (
     INTERFACE_TYPES,
     MAX_TAG_LEN,
     MAX_TAGS,
+    PROPERTY_ROLES,
     SCHEMA_VERSION,
     DeviceInfo,
     DeviceModelDocument,
@@ -340,6 +341,16 @@ def _validate_proto_predefined(
             diags.append(_diag("SYS-CFG-001", f"{fld} 必须是 mapping", file=file, field=fld))
             continue
         mode = binding.get("mode")
+        lo = spec.minimum
+        hi = spec.maximum
+        if lo is None and spec.minimum_property_ref and spec.minimum_property_ref in document.properties:
+            pv = document.properties[spec.minimum_property_ref].value
+            if isinstance(pv, (int, float)) and not isinstance(pv, bool):
+                lo = float(pv)
+        if hi is None and spec.maximum_property_ref and spec.maximum_property_ref in document.properties:
+            pv = document.properties[spec.maximum_property_ref].value
+            if isinstance(pv, (int, float)) and not isinstance(pv, bool):
+                hi = float(pv)
         if mode == "constant":
             val = binding.get("value")
             if not _is_finite_number(val):
@@ -348,16 +359,6 @@ def _validate_proto_predefined(
                 )
                 continue
             fval = float(val)
-            lo = spec.minimum
-            hi = spec.maximum
-            if lo is None and spec.minimum_property_ref and spec.minimum_property_ref in document.properties:
-                pv = document.properties[spec.minimum_property_ref].value
-                if isinstance(pv, (int, float)) and not isinstance(pv, bool):
-                    lo = float(pv)
-            if hi is None and spec.maximum_property_ref and spec.maximum_property_ref in document.properties:
-                pv = document.properties[spec.maximum_property_ref].value
-                if isinstance(pv, (int, float)) and not isinstance(pv, bool):
-                    hi = float(pv)
             if (lo is not None and fval < lo) or (hi is not None and fval > hi):
                 diags.append(
                     _diag(
@@ -367,11 +368,44 @@ def _validate_proto_predefined(
                         field=f"{fld}.value",
                     )
                 )
+        elif mode == "monthly":
+            vals = binding.get("values")
+            if not isinstance(vals, (list, tuple)) or len(vals) != 12:
+                diags.append(
+                    _diag(
+                        "SYS-CFG-001",
+                        f"{fld}.values 必须是长度为 12 的有限数值数组（1–12 月）",
+                        file=file,
+                        field=f"{fld}.values",
+                    )
+                )
+                continue
+            for month_idx, item in enumerate(vals):
+                if not _is_finite_number(item):
+                    diags.append(
+                        _diag(
+                            "SYS-CFG-001",
+                            f"{fld}.values[{month_idx}] 必须是有限数值",
+                            file=file,
+                            field=f"{fld}.values[{month_idx}]",
+                        )
+                    )
+                    continue
+                fval = float(item)
+                if (lo is not None and fval < lo) or (hi is not None and fval > hi):
+                    diags.append(
+                        _diag(
+                            "SYS-CFG-001",
+                            f"{fld}.values[{month_idx}]={fval} 超出端口值域 [{lo}, {hi}]",
+                            file=file,
+                            field=f"{fld}.values[{month_idx}]",
+                        )
+                    )
         else:
             diags.append(
                 _diag(
                     "SYS-CFG-001",
-                    f"{fld}.mode={mode!r} 非法（设备原型仅允许 constant 常数默认）",
+                    f"{fld}.mode={mode!r} 非法（设备原型仅允许 constant 或 monthly）",
                     file=file,
                     field=f"{fld}.mode",
                 )
@@ -1004,12 +1038,29 @@ def parse_device_model_v2(
                     vrange = _check_range_bounds(vr.get("minimum"), vr.get("maximum"), file, fld)
                 except ParseError as exc:
                     diags.append(_diag("SYS-CFG-001", str(exc), file=file, field=f"{fld}.valid_range"))
+        raw_role = praw.get("role")
+        role: str | None = None
+        if raw_role is not None:
+            if not isinstance(raw_role, str) or raw_role not in PROPERTY_ROLES:
+                diags.append(
+                    _diag(
+                        "SYS-CFG-001",
+                        f"properties.{pid}.role 必须是 {PROPERTY_ROLES} 之一",
+                        file=file,
+                        field=f"{fld}.role",
+                        expected=PROPERTY_ROLES,
+                        actual=raw_role,
+                    )
+                )
+            else:
+                role = raw_role
         properties[pid] = PropertySpec(
             id=pid,
             value=value,
             unit=unit.strip(),
             valid_range=vrange,
             engineering_semantics=praw.get("engineering_semantics"),
+            role=role,
         )
 
     ifaces_raw = raw.get("interfaces") or {}

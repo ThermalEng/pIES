@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.device-model`；目标 `schema_version`：`"1.0.0"`（`1.9.0` 生效目标契约）；推荐文件名：单文件 `<device-id>.device.yaml`，完整原型包 `<device-id>-r<revision>.device.zip`
 
-`ies.device-model` 定义可复用的**自包含工程设备原型**，与项目装配中的设备节点（`assembly.devices.<instance_id>`）结构同构：除稳定身份与分类元数据（`device`）、非时变技术参数（`properties`）、五类序列接口（`interfaces`）和受限声明式技术方程（`equations`）外，允许可选携带默认资产属性（`asset_origin`）、按地区分键的经济预设（`regional_economics`）与常数默认预定义接口绑定（`predefined_interfaces`，仅 `constant`），并可通过 `.device.zip` 原型包附带双语说明文档与原理示意图（设备原型与项目时序数据彻底解耦，禁止在 `.device.zip` 中捆绑 `data/*.csv`）。
+`ies.device-model` 定义可复用的**自包含工程设备原型**，与项目装配中的设备节点（`assembly.devices.<instance_id>`）结构同构：除稳定身份与分类元数据（`device`）、非时变技术参数（`properties`）、五类序列接口（`interfaces`）和受限声明式技术方程（`equations`）外，允许可选携带默认资产属性（`asset_origin`）、按地区分键的经济预设（`regional_economics`）与无时间轴耦合的默认预定义接口绑定（`predefined_interfaces`，支持 `constant` 常数或 `monthly` 12 月历表），并可通过 `.device.zip` 原型包附带双语说明文档与原理示意图（设备原型与项目时序数据彻底解耦，禁止在 `.device.zip` 中捆绑 `data/*.csv`）。
 
 设备原型不设单设备语义版本（由稳定命名空间 ID 与正整数发布 `revision` 标识），退役未实例化模板 `inputs` 与项目私有 `_N` 模型表。原型文件中**严禁**内嵌地区具体增值税率、折旧制度、评价期/折现率假设、求解精度、算法选择或任何可执行代码路径。
 
@@ -96,7 +96,7 @@ extensions: {}
 | `interfaces` | 是 | 随计算步变化的五类序列端口定义 |
 | `equations` | 是 | `properties`、接口序列与内部状态变量之间的受限声明式关系 |
 | `asset_origin` | 否 | 默认资产属性：`existing`（已建/虚拟边界）或 `new`（新建）；省略时规范化为 `new`，**当 `regional_economics` 非空时必须显式声明** |
-| `predefined_interfaces` | 否 | 对部分或全部 `predefined` 端口的默认来源绑定（仅允许 `mode: constant`；省略等价于 `{}`；时序序列在项目数据管理中绑定） |
+| `predefined_interfaces` | 否 | 对部分或全部 `predefined` 端口的默认来源绑定（允许 `{mode: constant, value}` 或 `{mode: monthly, values: [12 个有限数值]}`；省略等价于 `{}`；时序序列在项目数据管理中绑定） |
 | `regional_economics` | 否 | 按地区分键的多地区默认经济预设 `{<region_code>: {price_basis, construction?, maintenance?, energy_tariffs?}}`（已退役旧单块 `economics`），严格遵守 `existing` / `new` 二分规则 |
 | `extensions` | 否 | 命名空间化扩展区（省略等价于 `{}`，不得改变核心计算或安全语义） |
 
@@ -114,13 +114,21 @@ extensions: {}
 
 ## `properties`
 
-`properties` 的键为稳定属性 ID（不含 `__` 的小写标识符），每项包含 `value`、`unit` 及可选 `valid_range`、`engineering_semantics`：
+`properties` 的键为稳定属性 ID（不含 `__` 的小写标识符），每项包含 `value`、`unit` 及可选 `role`、`valid_range`、`engineering_semantics`：
 
 ```yaml
 properties:
+  rated_heat_kw:
+    value: 1000
+    unit: kW
+    role: sizing
+    valid_range:
+      minimum: 0
+      maximum: 10000
   efficiency:
     value: 0.9
     unit: "1"
+    role: technical
     valid_range:
       minimum: 0
       maximum: 1
@@ -130,6 +138,10 @@ properties:
   - 通用设备原型（`tier: generic`）只预设本征/物理/效率常量，规模与容量类属性统一置为 `value: null`，不猜测项目级装机规模；专有/厂商型号原型（`tier: specialized`）仍可填写具体额定容量。
   - 当 `value` 为 `null` 时，设备原型入库阶段跳过数值范围越界校验，`valid_range` 继续表达物理有效域，且 `interfaces`/`equations.variables` 中的 `valid_range.*.property_ref` 与 `regional_economics` 线性属性引用保持符号有效；拖入项目画布后，若该属性在装配中被引用，须在项目节点填写具体数值或由 `planning.variables` 接管（见[装配 YAML](assembly-yaml.md#自包含设备节点与预定义来源)）。
 - `unit` 必须显式声明且为**纯单位串**（来自公开单位词汇，去首尾空白后 1–64 字符，无量纲填 `"1"`）：允许连乘分隔符 `·`/`*`、中文乘数前缀（`百`/`千`/`万`/`亿`）与连续除法（`a/b/c` 按 `a/(b·c)` 归一），别名按公开词表优先级归一（例如 `度` 指 `kWh`），禁止括号、空段、未知符号或夹带数值前缀（如 `25 °C`、`0.35元/kWh` 属于数量文本，不可直接填入 `unit` 字段）。带偏移的仿射温度单位（`°C`/`℃`/`C`/`F`）仅允许独立出现，温差相关复合单位须使用绝对温标 `K`（如 `kW/K` 合法，`kW/°C`、`°C/h`、`kW/F` 均拒绝）。
+- `role`（可选）：属性角色分类枚举 `sizing` / `technical` / `constant`，用于向画布与经济编辑器传达参数工程角色（完全向后兼容，未标注时行为与既有模型一致）：
+  - `sizing`：规模/容量参数（如额定功率、装机容量、储能量）。当设备任意属性声明了 `role` 时，建设费与维护费的「按规模乘算」计费基准下拉框仅列出 `role: sizing` 属性，画布节点主容量展示亦优先选用首个 `sizing` 属性；
+  - `technical`：可调技术性能参数（如效率、COP、爬坡率、初始荷电状态）；
+  - `constant`：物理或参考常数（如标准测试辐照度 `reference_irradiance`、参考温度、燃料低位热值等，不参与经济规模乘算）。
 - `valid_range` 定义可选闭区间上下限 `{minimum, maximum}`（省略等价于 `null`，单侧 `null` 表示该侧无有限界）。
 - 禁止在 `properties` 内声明优化开关（如 `optimizable`）、内联单价或环境变量引用。
 
@@ -195,7 +207,7 @@ equations:
      - **同预设内单一币种与量纲校验**：**同一地区预设内**的所有金额、费率与单价原子必须共享**单一一致币种**（不同地区预设可各自采用当地币种，如 `CN-Mainland` 用 `CNY`、`US` 用 `USD`、`EU` 用 `EUR`）；各费用项严格按[装配 YAML](assembly-yaml.md#设备节点内聚经济配置-economics) 对应种类的量纲公式校验；
    - 各费用项的 `tax_category` 为 `lower_snake_case` 财税科目槽位 ID：设备库入库边界仅校验标识符语法与字段完整性；拖入命中地区预设时，缺失或不适用科目按项目当前 `default_tax_categories` 自动初始化；项目装配第 4 阶段依据 `EffectiveFinanceConfig` 核对科目是否存在及其 `kind` 是否匹配费用用途。
 2. **设备原型与项目时序数据彻底解耦**：
-   - 无论单文件 `<id>.device.yaml` 还是原型包 `<id>-r<revision>.device.zip`，`predefined_interfaces` 仅允许 `{mode: "constant", value}`，`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（禁止 `time_series`、`path`、`ref`、`data_full`、`data_repeat` 或任何包内 `data/*.csv`）；
+   - 无论单文件 `<id>.device.yaml` 还是原型包 `<id>-r<revision>.device.zip`，`predefined_interfaces` 允许 `{mode: "constant", value}` 与 `{mode: "monthly", values: [v1, ..., v12]}`（其中 `monthly` 的 `values` 为恰好 12 个有限数值，依次对应公历 1–12 月，采用接口声明单位并逐月校验接口 `valid_range`，适用于供暖季启停、月度效率或月均环境参数等无分辨率耦合的周期配置），`energy_tariffs.*.pricing` 仅允许 `constant` 与 `monthly_tiered`（禁止 `time_series`、`path`、`ref`、`data_full`、`data_repeat` 或任何包内 `data/*.csv`）；
    - 时序负荷、气象与分时电价统一在项目「数据管理」通过上传真实数据或运行数据生成器（如 `ies.data_generator.tou_tariff`、`ies.data_generator.monthly_tou`）按项目基线生成后绑定。
 
 ## `.device.zip` 设备原型包结构
@@ -227,7 +239,7 @@ equations:
 2. `device` 稳定 ID、本地化名称与 `category` / `tier` / `tags` 枚举及长度检查；
 3. `properties` 标量/单位/值域与五类 `interfaces` 载体/量纲/引用检查；
 4. `equations` 变量、符号引用、量纲约简与 `[t]`/`[t-1]` 一阶时间索引检查；
-5. 可选 `asset_origin`、`predefined_interfaces`（仅 `constant`）、`regional_economics` 二分结构、按费用种类的量纲公式与同地区单一币种一致性检查。
+5. 可选 `asset_origin`、`predefined_interfaces`（`constant` 或 `monthly`）、`regional_economics` 二分结构、按费用种类的量纲公式与同地区单一币种一致性检查。
 
 ### 2. Copy-on-Drop 纯原型克隆与项目零引用锁
 

@@ -316,14 +316,56 @@ def _validate_inline_device_node(
                 continue
             if isinstance(val, Mapping) and val.get("mode") == "constant":
                 diags.extend(
-                    _check_predefined_constant(str(iface_id), val.get("value"), ispec, loc)
+                    _check_predefined_constant(
+                        str(iface_id), val.get("value"), ispec, loc, properties=spec.properties
+                    )
                 )
             else:
-                diags.extend(_check_predefined_constant(str(iface_id), val, ispec, loc))
+                diags.extend(
+                    _check_predefined_constant(
+                        str(iface_id), val, ispec, loc, properties=spec.properties
+                    )
+                )
     return diags
 
 
-def _check_predefined_constant(name: str, value: Any, ispec: Any, loc: dict) -> list[Diagnostic]:
+def _resolve_interface_bounds(
+    ispec: Any,
+    properties: Mapping[str, Any] | None,
+) -> tuple[float | None, float | None]:
+    """解析接口有效范围上下界（优先字面量，其次 property_ref；null 属性安全跳过）。"""
+    minimum: float | None = (
+        float(ispec.minimum)
+        if not isinstance(ispec.minimum, bool) and isinstance(ispec.minimum, (int, float))
+        else None
+    )
+    maximum: float | None = (
+        float(ispec.maximum)
+        if not isinstance(ispec.maximum, bool) and isinstance(ispec.maximum, (int, float))
+        else None
+    )
+    if properties:
+        min_ref = getattr(ispec, "minimum_property_ref", None)
+        if minimum is None and min_ref and min_ref in properties:
+            pv = properties[min_ref].value
+            if not isinstance(pv, bool) and isinstance(pv, (int, float)) and math.isfinite(float(pv)):
+                minimum = float(pv)
+        max_ref = getattr(ispec, "maximum_property_ref", None)
+        if maximum is None and max_ref and max_ref in properties:
+            pv = properties[max_ref].value
+            if not isinstance(pv, bool) and isinstance(pv, (int, float)) and math.isfinite(float(pv)):
+                maximum = float(pv)
+    return minimum, maximum
+
+
+def _check_predefined_constant(
+    name: str,
+    value: Any,
+    ispec: Any,
+    loc: dict,
+    *,
+    properties: Mapping[str, Any] | None = None,
+) -> list[Diagnostic]:
     """预定义接口显式来源的入口校验(与 builder 对齐: 0.12-A2 标量 / 0.15 声明)。
 
     标量: 仅接受有效数值标量, bool/非数值/NaN/Infinity → PARAM-UNIT-002;
@@ -334,21 +376,56 @@ def _check_predefined_constant(name: str, value: Any, ispec: Any, loc: dict) -> 
     形态不符 → PARAM-UNIT-002(actual=dict:{reason}), 不放行任意 dict。
     """
     if isinstance(value, Mapping):
-        _declared, reason = parse_predefined_source_declaration(value)
-        if reason is None:
-            return []
-        return [
-            make_diag(
-                PARAM_UNIT_MISMATCH,
-                severity=SEVERITY_ERROR,
-                params={
-                    "param": name,
-                    "expected": "source_declaration",
-                    "actual": f"dict:{reason}",
-                },
-                location={**loc, "field": name},
-            )
-        ]
+        declared, reason = parse_predefined_source_declaration(value)
+        if reason is not None:
+            return [
+                make_diag(
+                    PARAM_UNIT_MISMATCH,
+                    severity=SEVERITY_ERROR,
+                    params={
+                        "param": name,
+                        "expected": "source_declaration",
+                        "actual": f"dict:{reason}",
+                    },
+                    location={**loc, "field": name},
+                )
+            ]
+        if declared is not None and declared.get("mode") == "monthly":
+            minimum, maximum = _resolve_interface_bounds(ispec, properties)
+            range_diags: list[Diagnostic] = []
+            for idx, mval in enumerate(declared["values"]):
+                if minimum is not None and mval < minimum:
+                    range_diags.append(
+                        make_diag(
+                            PARAM_RNG_OUT,
+                            severity=SEVERITY_ERROR,
+                            params={
+                                "param": name,
+                                "month": idx + 1,
+                                "value": mval,
+                                "min": minimum,
+                                "max": maximum,
+                            },
+                            location={**loc, "field": f"{name}.values[{idx}]"},
+                        )
+                    )
+                elif maximum is not None and mval > maximum:
+                    range_diags.append(
+                        make_diag(
+                            PARAM_RNG_OUT,
+                            severity=SEVERITY_ERROR,
+                            params={
+                                "param": name,
+                                "month": idx + 1,
+                                "value": mval,
+                                "min": minimum,
+                                "max": maximum,
+                            },
+                            location={**loc, "field": f"{name}.values[{idx}]"},
+                        )
+                    )
+            return range_diags
+        return []
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return [
             make_diag(
@@ -367,8 +444,7 @@ def _check_predefined_constant(name: str, value: Any, ispec: Any, loc: dict) -> 
                 location={**loc, "field": name},
             )
         ]
-    minimum = ispec.minimum if isinstance(ispec.minimum, (int, float)) else None
-    maximum = ispec.maximum if isinstance(ispec.maximum, (int, float)) else None
+    minimum, maximum = _resolve_interface_bounds(ispec, properties)
     if minimum is not None and float(value) < minimum:
         return [
             make_diag(

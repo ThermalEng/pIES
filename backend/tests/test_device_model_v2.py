@@ -459,3 +459,125 @@ def test_device_model_engineering_semantics_nested_options_serializable() -> Non
     canonical = canonical_bytes(res.document).decode("utf-8")
     assert "Standard mode" in canonical
     assert "标准档" in canonical
+
+
+def test_predefined_monthly_and_property_role_roundtrip_and_rejection() -> None:
+    """Generic predefined_interfaces mode=monthly and optional properties.<pid>.role contract."""
+    from iesplan.devices import (
+        build_device_summary,
+        document_from_assembly_node,
+        from_dict,
+        to_assembly_node_dict,
+    )
+
+    monthly_vals = [-5.5, -2.0, 4.5, 12.0, 18.5, 24.0, 28.5, 27.0, 21.0, 14.0, 6.0, -1.5]
+    base_doc = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.seasonal_hp",
+            "names": {"zh-CN": "季节热泵", "en-US": "Seasonal HP"},
+            "category": "conversion",
+            "tier": "specialized",
+        },
+        "asset_origin": "new",
+        "properties": {
+            "rated_heat_kw": {"value": 500.0, "unit": "kW", "role": "sizing"},
+            "cop": {"value": 3.5, "unit": "1", "role": "technical"},
+            "t_ref": {"value": 20.0, "unit": "°C", "role": "constant"},
+            "legacy_flag": {"value": 1.0, "unit": "1"},
+            "max_temp": {"value": 45.0, "unit": "°C"},
+        },
+        "interfaces": {
+            "electricity_in": {
+                "type": "in",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": None},
+            },
+            "heat_out": {
+                "type": "out",
+                "carrier": "heat",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "rated_heat_kw"}},
+            },
+            "t_amb": {
+                "type": "predefined",
+                "carrier": "heat",
+                "unit": "°C",
+                "valid_range": {"minimum": -30.0, "maximum": {"property_ref": "max_temp"}},
+            },
+        },
+        "equations": {
+            "variables": {},
+            "relations": [
+                {"id": "heat_balance", "expression": "heat_out[t] = electricity_in[t] * cop"}
+            ],
+        },
+        "predefined_interfaces": {
+            "t_amb": {"mode": "monthly", "values": monthly_vals},
+        },
+    }
+
+    parsed = parse_device_model_v2(base_doc)
+    assert parsed.ok and parsed.document is not None, parsed.diagnostics
+    doc = parsed.document
+    assert doc.properties["rated_heat_kw"].role == "sizing"
+    assert doc.properties["cop"].role == "technical"
+    assert doc.properties["t_ref"].role == "constant"
+    assert doc.properties["legacy_flag"].role is None
+
+    as_dict = to_dict(doc)
+    assert as_dict["properties"]["rated_heat_kw"]["role"] == "sizing"
+    assert "role" not in as_dict["properties"]["legacy_flag"]
+    assert as_dict["predefined_interfaces"]["t_amb"] == {"mode": "monthly", "values": monthly_vals}
+
+    rehydrated = from_dict(as_dict)
+    assert rehydrated.properties["rated_heat_kw"].role == "sizing"
+    assert rehydrated.properties["legacy_flag"].role is None
+    assert rehydrated.predefined_interfaces["t_amb"]["mode"] == "monthly"
+
+    summary = build_device_summary(doc)
+    by_id = {p["id"]: p for p in summary["key_properties"]}
+    assert by_id["rated_heat_kw"]["role"] == "sizing"
+    assert by_id["cop"]["role"] == "technical"
+    assert by_id["t_ref"]["role"] == "constant"
+    assert "role" not in by_id["legacy_flag"]
+
+    node = to_assembly_node_dict(doc, revision=2)
+    assert node["properties"]["rated_heat_kw"]["role"] == "sizing"
+    assert "role" not in node["properties"]["legacy_flag"]
+    assert node["predefined_interfaces"]["t_amb"] == {"mode": "monthly", "values": monthly_vals}
+    roundtripped = document_from_assembly_node("hp1", node)
+    assert roundtripped.properties["rated_heat_kw"].role == "sizing"
+    assert roundtripped.properties["legacy_flag"].role is None
+
+    # Reject malformed monthly payloads
+    for bad_binding in (
+        {"mode": "monthly", "values": [1.0] * 11},
+        {"mode": "monthly", "values": [1.0] * 13},
+        {"mode": "monthly", "values": [True] + [1.0] * 11},
+        {"mode": "monthly", "values": [float("nan")] + [1.0] * 11},
+        {"mode": "monthly", "values": [float("inf")] + [1.0] * 11},
+        {"mode": "monthly", "values": ["1"] + [1.0] * 11},
+        {"mode": "monthly", "values": [1.0] * 12, "extra": 1},
+    ):
+        bad = copy.deepcopy(base_doc)
+        bad["predefined_interfaces"]["t_amb"] = bad_binding
+        r = parse_device_model_v2(bad)
+        assert not r.ok, bad_binding
+
+    # Reject out-of-range monthly against literal minimum and property_ref maximum
+    low_bad = copy.deepcopy(base_doc)
+    low_bad["predefined_interfaces"]["t_amb"]["values"][0] = -35.0
+    assert not parse_device_model_v2(low_bad).ok
+
+    high_bad = copy.deepcopy(base_doc)
+    high_bad["predefined_interfaces"]["t_amb"]["values"][6] = 50.0
+    assert not parse_device_model_v2(high_bad).ok
+
+    # Reject invalid role values
+    for bad_role in ("capacity", 123, None):
+        bad = copy.deepcopy(base_doc)
+        bad["properties"]["cop"]["role"] = bad_role
+        assert not parse_device_model_v2(bad).ok, bad_role

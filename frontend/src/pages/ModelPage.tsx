@@ -2293,19 +2293,51 @@ function DeviceSidebar({
     }))
   }
 
-  // ---- 预定义接口来源（多列共享数据集按 column 精确绑定） ----
-  type SourceDraft = { mode: string; value: string; datasetVersionId: string; column: string }
+  // ---- 预定义接口来源（多列共享数据集按 column 精确绑定；支持 constant / monthly / data_full） ----
+  const MONTH_LABELS_ZH = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'] as const
+  const MONTH_LABELS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+  const monthLabels = locale === 'zh' ? MONTH_LABELS_ZH : MONTH_LABELS_EN
+
+  type SourceDraft = {
+    mode: string
+    value: string
+    monthlyValues: string[]
+    datasetVersionId: string
+    column: string
+  }
+  const makeDefaultMonthly = (fill = '0'): string[] => Array.from({ length: 12 }, () => fill)
   const draftFromPredefined = (iface: string, predef = device.predefinedInterfaces): SourceDraft => {
     const raw = predef[iface]
     if (typeof raw === 'number') {
-      return { mode: 'constant', value: String(raw), datasetVersionId: '', column: '' }
+      return {
+        mode: 'constant',
+        value: String(raw),
+        monthlyValues: makeDefaultMonthly(String(raw)),
+        datasetVersionId: '',
+        column: '',
+      }
     }
     if (raw !== null && typeof raw === 'object') {
       const obj = raw as Record<string, unknown>
       if (obj.mode === 'constant') {
+        const valStr = obj.value != null ? String(obj.value) : ''
         return {
           mode: 'constant',
-          value: obj.value != null ? String(obj.value) : '',
+          value: valStr,
+          monthlyValues: makeDefaultMonthly(valStr || '0'),
+          datasetVersionId: '',
+          column: '',
+        }
+      }
+      if (obj.mode === 'monthly') {
+        const arr = Array.isArray(obj.values) ? obj.values : []
+        const monthlyValues = Array.from({ length: 12 }, (_, idx) =>
+          arr[idx] != null ? String(arr[idx]) : '0',
+        )
+        return {
+          mode: 'monthly',
+          value: monthlyValues[0] ?? '0',
+          monthlyValues,
           datasetVersionId: '',
           column: '',
         }
@@ -2313,11 +2345,12 @@ function DeviceSidebar({
       return {
         mode: typeof obj.mode === 'string' ? obj.mode : '',
         value: '',
+        monthlyValues: makeDefaultMonthly('0'),
         datasetVersionId: obj.dataset_version_id != null ? String(obj.dataset_version_id) : '',
         column: typeof obj.column === 'string' ? obj.column : '',
       }
     }
-    return { mode: '', value: '', datasetVersionId: '', column: '' }
+    return { mode: '', value: '', monthlyValues: makeDefaultMonthly('0'), datasetVersionId: '', column: '' }
   }
 
   const [sourceDrafts, setSourceDrafts] = useState<Record<string, SourceDraft>>({})
@@ -2366,6 +2399,23 @@ function DeviceSidebar({
       })).then(finish)
       return true
     }
+    if (draft.mode === 'monthly') {
+      if (draft.monthlyValues.length !== 12) return false
+      const parsed: number[] = []
+      for (const rawCell of draft.monthlyValues) {
+        const trimmed = rawCell.trim()
+        const num = Number(trimmed)
+        if (trimmed === '' || !Number.isFinite(num)) return false
+        parsed.push(num)
+      }
+      void onPatch((cur) => ({
+        predefinedInterfaces: {
+          ...cur.predefinedInterfaces,
+          [iface]: { mode: 'monthly', values: parsed },
+        },
+      })).then(finish)
+      return true
+    }
     if (!draft.datasetVersionId) return false
     const decl: Record<string, unknown> = {
       mode: draft.mode,
@@ -2384,7 +2434,11 @@ function DeviceSidebar({
     const ok = persistSource(iface, draft)
     setSourceErrors((prev) => ({
       ...prev,
-      [iface]: ok ? null : lt('source.value_required'),
+      [iface]: ok
+        ? null
+        : draft.mode === 'monthly'
+          ? lt('source.monthly_required')
+          : lt('source.value_required'),
     }))
   }
 
@@ -2740,8 +2794,29 @@ function DeviceSidebar({
                           return
                         }
                         if (picked === 'constant') {
-                          const next = { ...draft, mode: 'constant' }
-                          patchSource(portName, { mode: 'constant' })
+                          const nextVal =
+                            draft.mode === 'monthly'
+                              ? (draft.monthlyValues[0]?.trim() || '0')
+                              : draft.value
+                          const next = { ...draft, mode: 'constant', value: nextVal }
+                          patchSource(portName, { mode: 'constant', value: nextVal })
+                          persistSource(portName, next)
+                          setSourceErrors((prev) => ({ ...prev, [portName]: null }))
+                          return
+                        }
+                        if (picked === 'monthly') {
+                          const fillSeed =
+                            draft.mode === 'constant'
+                              && draft.value.trim() !== ''
+                              && Number.isFinite(Number(draft.value))
+                              ? draft.value.trim()
+                              : '0'
+                          const nextMonthly =
+                            draft.mode === 'monthly' && draft.monthlyValues.length === 12
+                              ? draft.monthlyValues
+                              : makeDefaultMonthly(fillSeed)
+                          const next = { ...draft, mode: 'monthly', monthlyValues: nextMonthly }
+                          patchSource(portName, { mode: 'monthly', monthlyValues: nextMonthly })
                           persistSource(portName, next)
                           setSourceErrors((prev) => ({ ...prev, [portName]: null }))
                           return
@@ -2756,6 +2831,7 @@ function DeviceSidebar({
                       <option value="">{lt('source.mode_none')}</option>
                       <option value="data">{locale === 'zh' ? '项目数据序列' : 'Project dataset series'}</option>
                       <option value="constant">{locale === 'zh' ? '固定常数' : 'Fixed constant'}</option>
+                      <option value="monthly">{lt('source.mode_monthly')}</option>
                     </Select>
                     {uiMode === 'constant' ? (
                       <Input
@@ -2771,6 +2847,54 @@ function DeviceSidebar({
                         }}
                         onBlur={() => commitSource(portName)}
                       />
+                    ) : null}
+                    {uiMode === 'monthly' ? (
+                      <div className="mp-source-monthly" data-testid={`mp-source-monthly-${portName}`}>
+                        <div className="mp-source-monthly__head">
+                          <span>{portSpec.unit ? `${locale === 'zh' ? '单位' : 'Unit'}: ${portSpec.unit}` : lt('source.mode_monthly')}</span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            id={`mp-source-monthly-fill-${portName}`}
+                            onClick={() => {
+                              const firstVal = draft.monthlyValues[0]?.trim() || '0'
+                              const filled = makeDefaultMonthly(firstVal)
+                              const next = { ...draft, mode: 'monthly', monthlyValues: filled }
+                              patchSource(portName, { monthlyValues: filled })
+                              const ok = persistSource(portName, next)
+                              setSourceErrors((prev) => ({
+                                ...prev,
+                                [portName]: ok ? null : lt('source.monthly_required'),
+                              }))
+                            }}
+                          >
+                            {lt('source.monthly_fill_all')}
+                          </Button>
+                        </div>
+                        <div className="mp-source-monthly__grid">
+                          {monthLabels.map((mLabel, mIdx) => (
+                            <label className="mp-source-monthly__cell" key={mIdx}>
+                              <span className="mp-source-monthly__label">{mLabel}</span>
+                              <Input
+                                id={`mp-source-monthly-${portName}-${mIdx + 1}`}
+                                type="text"
+                                inputMode="decimal"
+                                aria-label={`${portName} ${mLabel}`}
+                                value={draft.monthlyValues[mIdx] ?? '0'}
+                                invalid={Boolean(sourceErrors[portName])}
+                                onChange={(event) => {
+                                  const nextMonthly = [...draft.monthlyValues]
+                                  while (nextMonthly.length < 12) nextMonthly.push('0')
+                                  nextMonthly[mIdx] = event.target.value
+                                  patchSource(portName, { monthlyValues: nextMonthly })
+                                  setSourceErrors((prev) => ({ ...prev, [portName]: null }))
+                                }}
+                                onBlur={() => commitSource(portName)}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
                     ) : null}
                     {uiMode === 'data' ? (
                       <>
@@ -2941,6 +3065,8 @@ function DeviceSidebar({
               name,
               label: engineeringText(spec.engineering_semantics?.label, locale) ?? name,
               unit: spec.unit ?? '',
+              isNumeric: spec.value === null || spec.value === undefined || typeof spec.value === 'number',
+              ...(spec.role ? { role: spec.role } : {}),
             }))}
             economics={device.economics}
             taxCategories={taxCategories}

@@ -1412,6 +1412,10 @@ def save_device_to_library_case(
             continue
         if decl.get("mode") == "constant":
             predef_out[str(iface_id)] = {"mode": "constant", "value": decl.get("value")}
+        elif decl.get("mode") == "monthly":
+            vals = decl.get("values")
+            if isinstance(vals, (list, tuple)):
+                predef_out[str(iface_id)] = {"mode": "monthly", "values": list(vals)}
 
     econ_out: dict[str, Any] | None = None
     if include_economics and isinstance(device.get("economics"), Mapping):

@@ -2379,3 +2379,96 @@ def test_formula_data_generator_runtime_and_guards(tmp_path: Path) -> None:
             expression=expr,
         )
         assert proc_ast.returncode != 0, f"{tag} should fail"
+
+
+def test_market_predefined_monthly_and_property_role_validation_and_summary() -> None:
+    """Market validator accepts/rejects predefined mode='monthly' and exposes optional property role."""
+    import copy
+
+    from pies_market.device_validate import build_device_summary
+
+    monthly_vals = [-8.0, -4.0, 3.0, 11.0, 18.0, 24.0, 29.0, 28.0, 21.0, 13.0, 5.0, -3.0]
+    base_doc = {
+        "schema": "ies.device-model",
+        "schema_version": "1.0.0",
+        "device": {
+            "id": "acme.device.monthly_hp",
+            "names": {"zh-CN": "月度热泵", "en-US": "Monthly HP"},
+            "category": "conversion",
+            "tier": "specialized",
+        },
+        "asset_origin": "new",
+        "properties": {
+            "rated_heat_kw": {"value": 500, "unit": "kW", "role": "sizing"},
+            "cop": {"value": 3.4, "unit": "1", "role": "technical"},
+            "t_ref": {"value": 20, "unit": "°C", "role": "constant"},
+            "max_temp": {"value": 45, "unit": "°C"},
+        },
+        "interfaces": {
+            "elec_in": {
+                "type": "in",
+                "carrier": "electricity",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": None},
+            },
+            "heat_out": {
+                "type": "out",
+                "carrier": "heat",
+                "unit": "kW",
+                "valid_range": {"minimum": 0, "maximum": {"property_ref": "rated_heat_kw"}},
+            },
+            "t_amb": {
+                "type": "predefined",
+                "carrier": "heat",
+                "unit": "°C",
+                "valid_range": {"minimum": -30, "maximum": {"property_ref": "max_temp"}},
+            },
+        },
+        "equations": {
+            "variables": {},
+            "relations": [{"id": "r1", "expression": "heat_out[t] = elec_in[t] * cop"}],
+        },
+        "predefined_interfaces": {
+            "t_amb": {"mode": "monthly", "values": monthly_vals},
+        },
+    }
+
+    validated = validate_device_model_mapping(base_doc)
+    summary = build_device_summary(validated)
+    by_id = {p["id"]: p for p in summary["key_properties"]}
+    assert by_id["rated_heat_kw"]["role"] == "sizing"
+    assert by_id["cop"]["role"] == "technical"
+    assert by_id["t_ref"]["role"] == "constant"
+    assert "role" not in by_id["max_temp"]
+
+    # Reject invalid role
+    for bad_role in ("capacity", None, 42):
+        bad = copy.deepcopy(base_doc)
+        bad["properties"]["cop"]["role"] = bad_role
+        with pytest.raises(MarketError):
+            validate_device_model_mapping(bad)
+
+    # Reject invalid monthly payloads (wrong length, bool, NaN/Inf, extra key)
+    for bad_binding in (
+        {"mode": "monthly", "values": [1.0] * 11},
+        {"mode": "monthly", "values": [1.0] * 13},
+        {"mode": "monthly", "values": [True] + [1.0] * 11},
+        {"mode": "monthly", "values": [float("nan")] + [1.0] * 11},
+        {"mode": "monthly", "values": [float("inf")] + [1.0] * 11},
+        {"mode": "monthly", "values": [1.0] * 12, "extra": 1},
+    ):
+        bad = copy.deepcopy(base_doc)
+        bad["predefined_interfaces"]["t_amb"] = bad_binding
+        with pytest.raises(MarketError):
+            validate_device_model_mapping(bad)
+
+    # Reject out-of-range monthly (literal minimum & property_ref maximum)
+    below_min = copy.deepcopy(base_doc)
+    below_min["predefined_interfaces"]["t_amb"]["values"][0] = -31.0
+    with pytest.raises(MarketError, match="out of valid_range"):
+        validate_device_model_mapping(below_min)
+
+    above_ref_max = copy.deepcopy(base_doc)
+    above_ref_max["predefined_interfaces"]["t_amb"]["values"][6] = 46.0
+    with pytest.raises(MarketError, match="out of valid_range"):
+        validate_device_model_mapping(above_ref_max)

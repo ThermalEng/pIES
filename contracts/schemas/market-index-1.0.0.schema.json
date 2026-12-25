@@ -205,6 +205,7 @@
         "id": { "type": "string", "minLength": 1 },
         "value": { "type": ["number", "string", "boolean", "null"] },
         "unit": { "type": "string", "minLength": 1 },
+        "role": { "enum": ["sizing", "technical", "constant"] },
         "label": { "$ref": "#/$defs/localized_name" }
       }
     },

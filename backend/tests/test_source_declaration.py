@@ -46,7 +46,12 @@ def _content(params: dict) -> dict:
             ],
             "connections": [],
         },
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+        "project_baseline": {
+            "resolution": "1h",
+            "start_year": 2026,
+            "scenario_mode": "single",
+            "operation_years": 1,
+        },
     }
 
 
@@ -215,7 +220,12 @@ def _gate_repeat_artifact():
                 },
             ],
         },
-        "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+        "project_baseline": {
+            "resolution": "1h",
+            "start_year": 2026,
+            "scenario_mode": "single",
+            "operation_years": 1,
+        },
     }
     result = validate_project_export(
         content,
@@ -338,7 +348,12 @@ class TestGateAndMaterialize:
                     },
                 ],
             },
-            "project_baseline": {"resolution": "1h", "start_year": 2026, "scenario_mode": "single", "operation_years": 1},
+            "project_baseline": {
+                "resolution": "1h",
+                "start_year": 2026,
+                "scenario_mode": "single",
+                "operation_years": 1,
+            },
         }
         result = validate_project_export(
             content,
@@ -468,3 +483,198 @@ class TestGateAndMaterialize:
 
         with pytest.raises(UnitError):
             _convert_bound_to_iface_unit(10.0, "kg", "kW", "1h")
+
+
+class TestMonthlyPredefinedSource:
+    """mode='monthly' 在 builder / precheck / assembly gate 的端到端一致性。"""
+
+    def test_builder_and_precheck_accept_and_reject_monthly(self, devices) -> None:
+        from iesplan.application.validations.precheck import _validate_inline_device_node
+        from iesplan.assembly import parse_predefined_source_declaration
+        from iesplan.devices import document_from_assembly_node
+
+        valid_monthly = {"mode": "monthly", "values": [10.0 + i for i in range(12)]}
+        declared, reason = parse_predefined_source_declaration(valid_monthly)
+        assert reason is None
+        assert declared == valid_monthly
+        assert _binding({"electricity_demand": valid_monthly}) == valid_monthly
+
+        dev = make_draft_device(
+            "load1",
+            "ies.device.electric_load",
+            params={"peak_power_kw": 100.0, "electricity_demand": valid_monthly},
+        )
+        spec = document_from_assembly_node("load1", dev)
+        assert _validate_inline_device_node(dev, spec, device_name="load1") == []
+
+        bad_cases = (
+            {"mode": "monthly", "values": [1.0] * 11},
+            {"mode": "monthly", "values": [1.0] * 13},
+            {"mode": "monthly", "values": [True] + [1.0] * 11},
+            {"mode": "monthly", "values": [float("nan")] + [1.0] * 11},
+            {"mode": "monthly", "values": [float("inf")] + [1.0] * 11},
+            {"mode": "monthly", "values": [1.0] * 12, "column": "x"},
+        )
+        for bad in bad_cases:
+            _d, err = parse_predefined_source_declaration(bad)
+            assert err is not None, bad
+            res = build_assembly_doc_from_content(_content({"electricity_demand": bad}))
+            assert res.doc is None and any(d.blocking for d in res.diagnostics), bad
+            bad_dev = make_draft_device(
+                "load1", "ies.device.electric_load", params={"electricity_demand": bad}
+            )
+            bad_spec = document_from_assembly_node("load1", bad_dev)
+            diags = _validate_inline_device_node(bad_dev, bad_spec, device_name="load1")
+            assert any(d.code == "PARAM-UNIT-002" for d in diags), (bad, diags)
+
+        # Out of literal minimum (0) caught by precheck with month index
+        neg_monthly = {"mode": "monthly", "values": [10.0, -2.0] + [10.0] * 10}
+        neg_dev = make_draft_device(
+            "load1",
+            "ies.device.electric_load",
+            params={"peak_power_kw": 100.0, "electricity_demand": neg_monthly},
+        )
+        neg_spec = document_from_assembly_node("load1", neg_dev)
+        rng_diags = _validate_inline_device_node(neg_dev, neg_spec, device_name="load1")
+        assert any(
+            d.code == "PARAM-RNG-003" and d.params.get("month") == 2 and d.params.get("value") == -2.0
+            for d in rng_diags
+        ), rng_diags
+
+    def test_monthly_passes_full_assembly_gate_and_enforces_bounds(self, devices) -> None:
+        from test_assembly_artifact import (  # noqa: E402
+            _EXPORT_FINANCE,
+            _EXPORT_PLANNING,
+            _HP_ECONOMICS,
+            _finance_snapshots,
+        )
+
+        def _make_content(monthly_vals: list[float]) -> dict:
+            return {
+                "name": "monthly_gate",
+                "model": {
+                    "devices": [
+                        make_draft_device(
+                            "grid1",
+                            "ies.device.grid_connection",
+                            asset_origin="existing",
+                            params={"max_import_power_kw": 800, "max_export_power_kw": 200},
+                            economics={},
+                        ),
+                        make_draft_device(
+                            "hp1",
+                            "ies.device.heat_pump",
+                            asset_origin="new",
+                            params={"rated_heat_kw": 600, "cop": 3.5},
+                            economics=_HP_ECONOMICS,
+                        ),
+                        make_draft_device(
+                            "load1",
+                            "ies.device.electric_load",
+                            asset_origin="new",
+                            params={
+                                "peak_power_kw": 100,
+                                "electricity_demand": {"mode": "monthly", "values": monthly_vals},
+                            },
+                            economics={},
+                        ),
+                    ],
+                    "connections": [
+                        {
+                            "name": "c-grid-hp",
+                            "from_device": "grid1",
+                            "from_port": "electricity_import",
+                            "to_device": "hp1",
+                            "to_port": "electricity_in",
+                        },
+                        {
+                            "name": "c-grid-load",
+                            "from_device": "grid1",
+                            "from_port": "electricity_import",
+                            "to_device": "load1",
+                            "to_port": "electricity_in",
+                        },
+                    ],
+                },
+                "project_baseline": {
+                    "resolution": "1h",
+                    "start_year": 2024,
+                    "scenario_mode": "single",
+                    "operation_years": 1,
+                },
+            }
+
+        ok_vals = [20.0 + 5.0 * i for i in range(12)]
+        ok_res = validate_project_export(
+            _make_content(ok_vals),
+            finance=dict(_EXPORT_FINANCE),
+            finance_snapshots=_finance_snapshots(),
+            planning=dict(_EXPORT_PLANNING),
+        )
+        assert ok_res.ok and ok_res.artifact is not None, [
+            (d.code, d.params) for d in ok_res.diagnostics if d.blocking
+        ]
+        doc = json.loads(ok_res.artifact.canonical_text)
+        assert doc["devices"]["load1"]["predefined_interfaces"]["electricity_demand"] == {
+            "mode": "monthly",
+            "values": ok_vals,
+        }
+
+        # Out of range (negative below minimum=0) blocked with monthly_out_of_range
+        bad_vals = [10.0, 10.0, -1.0] + [10.0] * 9
+        bad_res = validate_project_export(
+            _make_content(bad_vals),
+            finance=dict(_EXPORT_FINANCE),
+            finance_snapshots=_finance_snapshots(),
+            planning=dict(_EXPORT_PLANNING),
+        )
+        assert not bad_res.ok
+        assert any(
+            d.params.get("reason") == "monthly_out_of_range"
+            and d.params.get("month") == 3
+            and d.params.get("value") == -1.0
+            for d in bad_res.diagnostics
+        ), bad_res.diagnostics
+
+    @pytest.mark.parametrize("mode", ["constant", "monthly"])
+    @pytest.mark.parametrize(
+        ("bound_name", "outside", "inside"),
+        [("minimum", 99.0, 100.0), ("maximum", 101.0, 100.0)],
+    )
+    @pytest.mark.parametrize("bound_value", [100.0, None])
+    def test_precheck_resolves_property_ref_bounds_and_skips_null(
+        self, devices, mode, bound_name, outside, inside, bound_value
+    ) -> None:
+        """两种来源均解析引用上下界；null 只跳过相应接口范围约束。"""
+        from iesplan.application.validations.precheck import _validate_inline_device_node
+        from iesplan.devices import document_from_assembly_node
+
+        source = (
+            {"mode": "constant", "value": outside}
+            if mode == "constant"
+            else {"mode": "monthly", "values": [inside, outside] + [inside] * 10}
+        )
+        dev = make_draft_device(
+            "load1",
+            "ies.device.electric_load",
+            params={"peak_power_kw": bound_value, "electricity_demand": source},
+        )
+        dev["interfaces"]["electricity_demand"]["valid_range"] = {
+            bound_name: {"property_ref": "peak_power_kw"},
+        }
+        spec = document_from_assembly_node("load1", dev)
+        diags = _validate_inline_device_node(dev, spec, device_name="load1")
+        interface_diags = [d for d in diags if d.params.get("param") == "electricity_demand"]
+        if bound_value is None:
+            assert interface_diags == [], diags
+        else:
+            assert len(interface_diags) == 1, diags
+            diag = interface_diags[0]
+            assert diag.code == "PARAM-RNG-003"
+            assert diag.params == {
+                "param": "electricity_demand",
+                "value": outside,
+                "min": bound_value if bound_name == "minimum" else None,
+                "max": bound_value if bound_name == "maximum" else None,
+                **({"month": 2} if mode == "monthly" else {}),
+            }
