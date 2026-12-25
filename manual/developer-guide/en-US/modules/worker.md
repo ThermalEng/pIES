@@ -26,7 +26,7 @@ backend single-process async scheduling control plane (in-process slots & stop s
             └─ Publish Evidence, query projection & task terminal state
 ```
 
-- **Control-plane vs. computation-plane separation**: Each computation step runs inside an independent network-disabled ephemeral Docker container launched by `job_runner`, while the control plane manages in-process bounded thread-pool slots, fixed five-operation lifecycle dispatch, and result persistence; inside `backend`, HTTP request threads stay separate from background scheduling, large-file I/O, and image-build workers so API threads never stall.
+- **Control-plane vs. computation-plane separation**: Each computation step runs inside an independent network-disabled ephemeral Docker container launched by `job_runner`, while the control plane manages in-process bounded thread-pool slots, fixed five-operation lifecycle dispatch, and result persistence; inside `backend`, `EmbeddedScheduler` hosts bounded `compute` and `build` pools separate from HTTP request threads so API threads never stall (`io_slots` is retained only for `pies.toml` config compatibility).
 - **Persist-before-cleanup and startup sweep**: Once an ephemeral container exits, exit status, container limits/OOM state, and declared outputs/checkpoints are collected and persisted before invoking `cleanup_stage` (cleanup failures log warnings without polluting business outcomes). On `backend` startup, leftover ephemeral computation containers are swept once and interrupted active `TaskAttempt` records are marked failed (without cross-restart live-container adoption).
 - **Cancellation, exits, and resource exhaustion**: User cancellations and deployment timeouts signal `job_runner` to immediately terminate the ephemeral container, collect exit status and resource observations, clean up the container, and release slots. Confirmed `MemoryError` or container `State.OOMKilled` exits settle cleanly as resource exhausted and release slots without auto-retrying under identical limits.
 
@@ -34,11 +34,11 @@ backend single-process async scheduling control plane (in-process slots & stop s
 
 - **Stage checkpoints (`ies.worker-checkpoint@1.0.0`)**: `generated` and `execution` artifacts of planning solve jobs persist via `storage` per stage. When interrupted and retried by the user, execution can resume from persisted valid checkpoints or recompute from the frozen snapshot (solver search trees are never resumed mid-solve; dataset DAG unified generation uses all-or-nothing single-transaction publication and reruns the topological pass cleanly on retry). Missing or unreadable checkpoint objects fail explicitly rather than silently reverting to drafts.
 - **Single-node cancel and retry**: Stuck tasks are resolved via normal cancellation and rerun/retry without maintaining separate lease tables, Fencing Tokens, or admin-unlock requeue state machines.
-- **Lightweight result projection**: Evidence publication atomically populates a rebuildable `evidence_projection` index used by result summaries, financial panels, and windowed step curves; operators can backfill legacy large evidence via `docker compose exec backend python -m iesplan.cli.index_result --evidence-package-id <id>`.
+- **Lightweight result projection**: Evidence publication atomically populates a rebuildable `evidence_projection` index used by result summaries, financial panels, and windowed step curves.
 
 ## Standards for Adding New Task Types
 
-1. Define the task input snapshot, result contract, optional idempotency key semantics, and resource pool (`compute` vs. `io`);
+1. Define the task input snapshot, result contract, optional idempotency key semantics, and bounded `compute` execution slot behavior;
 2. Register short-transaction state-advancement and stage commands under `application.worker`;
 3. Wire in-process cancellation and timeout signals into long-running steps;
 4. Verify normal submission, cancellation, timeouts, and checkpoint execution inside Docker.

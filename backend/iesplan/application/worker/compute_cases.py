@@ -38,7 +38,6 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +61,6 @@ from iesplan.computation import (
     ExecutionReceipt,
     GeneratorRegistry,
     MaterializedPriceSeries,
-    MaterializedSeries,
     MaterializedSet,
     SolverBundle,
     SolverBundleManifest,
@@ -89,10 +87,8 @@ from iesplan.computation.stage_inputs import (
 )
 from iesplan.core.content import (
     Content,
-    GeneratedContent,
     MemoryContent,
     SizedContent,
-    json_chunks,
     read_content,
 )
 from iesplan.core.contracts import horizon_point_count
@@ -110,9 +106,7 @@ __all__ = [
     "StageExecutionError",
     "attach_evidence_objects",
     "build_attempt_context",
-    "build_hourly_files",
     "business_outcome_for",
-    "complete_materialized",
     "format_public_stage_error",
     "generate_bundle",
     "load_compute_inputs",
@@ -515,15 +509,6 @@ def _materialize_price_series(
             )
         )
     return tuple(out)
-
-
-def complete_materialized(
-    base: MaterializedSet | FrozenSeriesInputs,
-    predicted: tuple[MaterializedSeries, ...] = (),
-) -> MaterializedSet | FrozenSeriesInputs:
-    """透传已完成物化集合（1.10.0 运行期无预测阶段）。"""
-    _ = predicted
-    return base
 
 
 def resolve_stage_descriptor(
@@ -1530,36 +1515,6 @@ def result_step_series(outputs: Mapping[str, object]) -> dict[str, dict]:
         for identity, entry in outputs.get(key, {}).items():
             result[identity] = {"series_id": identity, "kind": kind, **entry}
     return result
-
-
-def build_hourly_files(
-    outputs: Mapping[str, object],
-) -> dict[str, tuple[Content, str]]:
-    """已恢复统一序列 → hourly 对象字节（只序列化已恢复序列）。
-
-    消费 ``ComputeResult.outputs["series"]``（ResultAdapter 按生成器声明
-    用同一次真实解恢复的业务单位统一序列）；无该键或为空时返回空组
-    （metrics-only/无可发布步变量诚实缺席，不伪造空对象）。
-    对象形状复用既有 ``{data, meta.units}`` 语义，并保留序列身份元数据
-    （``meta.series``），供读取 DTO 公开；键排序规范 JSON。
-    本函数不解释求解列、不做长度/hash 复核；残缺即自然错误可见。
-    （输入为冻结映射，判定用 ``Mapping`` 而非 ``dict``。）
-    无 ``series`` 键即未请求该输出（metrics-only），合法缺席；
-    键存在但集合为空即无可发布步变量，同样缺席；其余形态直接消费。
-    """
-    series = result_step_series(outputs)
-    if not series:
-        return {}
-    data: dict[str, Sequence[float]] = {}
-    units: dict[str, str] = {}
-    identities: dict[str, dict[str, str]] = {}
-    for series_id in sorted(series):
-        entry = series[series_id]
-        data[series_id] = entry["values"]  # immutable shared sequence, no second value array
-        units[series_id] = entry["unit"]  # type: ignore[index]
-        identities[series_id] = {key: value for key, value in entry.items() if key != "values"}
-    value = {"data": data, "meta": {"units": units, "series": identities}}
-    return {HOURLY_OBJECT_PATH: (GeneratedContent(partial(json_chunks, value)), HOURLY_OBJECT_MEDIA_TYPE)}
 
 
 def seal_output_objects(

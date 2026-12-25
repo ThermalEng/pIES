@@ -510,7 +510,6 @@ def test_runner_evaluator_retry_decoupled_from_official_finance_id(
             else base_payload
         ),
     )
-    monkeypatch.setattr(worker_app, "complete_materialized", lambda m: m)
     monkeypatch.setattr(worker_app, "build_attempt_context", lambda *_a: SimpleNamespace())
     monkeypatch.setattr(
         worker_app,

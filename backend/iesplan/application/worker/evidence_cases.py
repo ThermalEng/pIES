@@ -15,31 +15,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from iesplan import results as results_domain
-from iesplan import tasks as tasks_domain
 from iesplan.results import EvidencePackageRecord
 
 __all__ = [
     "get_evidence_record",
-    "get_latest_evidence_for_project",
-    "get_latest_evidence_for_task",
     "load_retry_base_evidence",
 ]
-
-
-def get_latest_evidence_for_task(db: Session, task_id: int) -> EvidencePackageRecord | None:
-    """取任务最新证据包(id 倒序首个); 无返回 None。"""
-    return results_domain.latest_evidence_for_task(db, task_id)
-
-
-def get_latest_evidence_for_project(db: Session, project_id: int) -> EvidencePackageRecord | None:
-    """取项目最新证据包(项目任务 id 升序枚举后取 id 最大者); 无返回 None。"""
-    task_ids = tasks_domain.list_task_ids(db, project_id)
-    if not task_ids:
-        return None
-    packages = results_domain.list_evidence_for_tasks(db, task_ids)
-    if not packages:
-        return None
-    return max(packages, key=lambda package: package.id)
 
 
 def get_evidence_record(db: Session, evidence_package_id: int) -> EvidencePackageRecord | None:
