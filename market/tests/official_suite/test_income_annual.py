@@ -362,7 +362,7 @@ def _gen_solve(inputs, tmp_path):
         generation_seconds, bound_seconds, bound_calls,
     )
     started = perf_counter()
-    result = _solve_internal(bundle, tmp_path, check_soc_pin=False)
+    result = _solve_internal(bundle, tmp_path, check_soc_pin=False, inputs=inputs)
     logging.getLogger(__name__).warning(
         "P2_INCOME_PROFILE solver_seconds=%.3f", perf_counter() - started,
     )
@@ -591,7 +591,9 @@ def test_income_vat_mix_matches_hand_and_b0(tmp_path) -> None:
     out, inp = _hand_monthly(con_ratio=Decimal("0.5"))
     inp[12 * 2 - 1] += extra * GROSS_FACTOR
     paids, carries = _hand_chain(out, inp)
-    value, solved, _ = _solve_internal(bundle, tmp_path)
+    value, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(float(paids[month - 1]), rel=1e-6)
         assert solved[f"vat__main_pool__carry__m{month}"] == pytest.approx(
@@ -683,7 +685,9 @@ def test_income_vat_mix_exclusive_matches_hand_and_b0(tmp_path) -> None:
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
     out, inp = _hand_monthly_exclusive_half_energy()
     paids, carries = _hand_chain(out, inp)
-    value, solved, _ = _solve_internal(bundle, tmp_path)
+    value, solved, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved[f"vat__main_pool__paid__m{month}"] == pytest.approx(float(paids[month - 1]), rel=1e-6)
         assert solved[f"vat__main_pool__carry__m{month}"] == pytest.approx(
@@ -769,13 +773,17 @@ def test_income_equivalent_gross_net_statement_matches(tmp_path) -> None:
         payload=incl_payload, doc_patch=incl_patch
     )
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
-    value_incl, solved_incl, _ = _solve_internal(bundle, tmp_path)
+    value_incl, solved_incl, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     artifact, models, materialized, finance, config, evaluation = _inputs(
         payload=excl_payload, export_values=export_values, doc_patch=excl_patch
     )
     assert finance.price_basis == "tax_exclusive"
     bundle = HIGHS_MILP_PROVIDER.generate(artifact, models, materialized, finance, config, evaluation)
-    value_excl, solved_excl, _ = _solve_internal(bundle, tmp_path)
+    value_excl, solved_excl, _ = _solve_internal(
+        bundle, tmp_path, inputs=(artifact, models, materialized, finance, config, evaluation)
+    )
     for month in range(1, 37):
         assert solved_incl[f"vat__main_pool__paid__m{month}"] == pytest.approx(
             float(paids[month - 1]), rel=1e-6

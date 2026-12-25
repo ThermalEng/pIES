@@ -196,7 +196,6 @@ def build_project_model_package(
     config=None,
     evaluation=None,
     stop=None,
-    epigraphs=None,
     presolve_fixed: bool = False,
     fixed_values_out: dict[str, float] | None = None,
     affine_substitutions_out: list[Any] | None = None,
@@ -205,7 +204,6 @@ def build_project_model_package(
     return project.build_project_model_package_from_normalized(
         request,
         stop=stop,
-        epigraphs=epigraphs,
         presolve_fixed=presolve_fixed,
         fixed_values_out=fixed_values_out,
         affine_substitutions_out=affine_substitutions_out,
@@ -217,9 +215,46 @@ def make_project_builder(artifact, models, materialized, finance, *args, config=
     return project._new_builder_from_normalized(request, stop=stop)
 
 
+def builder_finance_components(builder: Any) -> dict[str, dict[str, Any]]:
+    """Test-only inspection of `_ProjectBuilder` scalar financial component affines."""
+    if not builder._economics_prepared:
+        builder._prepare_device_economics()
+    out: dict[str, dict[str, Any]] = {}
+    cur = builder.finance.currency
+    for ident in sorted(builder._ident_names()):
+        parts = ident.split("__")
+        caliber = "upfront" if (len(parts) >= 2 and parts[1] == "construction") else "period"
+        affine = builder._ident_affine(ident)
+        out[ident] = {
+            "unit": cur,
+            "caliber": caliber,
+            "constant": affine.constant,
+            "terms": dict(sorted(affine.terms.items())),
+        }
+    return out
+
+
 def finance_component_declarations(artifact, models, materialized, finance, evaluation):
     request = _request(artifact, models, materialized, finance, evaluation)
-    return project.finance_component_declarations_from_normalized(request)
+    builder = project._new_builder_from_normalized(request)
+    buses = builder._compute_buses()
+    builder._declare_global_symbols()
+    bound_instances = builder._bind_technical_scopes()
+    builder._collect_semantic_relations(
+        buses, bound_instances,
+        include_planning=False,
+        include_objective=False,
+    )
+    for inst in sorted(bound_instances):
+        builder._expand_instance(inst, bound_instances[inst])
+    if builder.analysis.relations("demand"):
+        builder._build_monthly_demand()
+    if builder.analysis.relations("tiered"):
+        builder._build_monthly_tiered()
+    builder._build_construction_rows()
+    builder._verify_optional_construction_zero_flow()
+    builder._prepare_device_economics()
+    return builder_finance_components(builder)
 
 
 def step_series_declarations(artifact, models, materialized, finance, evaluation, **kwargs):

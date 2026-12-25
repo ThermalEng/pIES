@@ -350,7 +350,7 @@ def build_project_model_with_facts_from_normalized(
     *,
     work_in: Path | None = None,
 ) -> tuple[SparseModel, Mapping[str, str], str, Mapping[str, object]]:
-    model, unit_map, objective_unit, facts, _, _, _ = build_project_model_package_from_normalized(
+    model, unit_map, objective_unit, facts, _, _ = build_project_model_package_from_normalized(
         stage_input, work_in=work_in
     )
     return model, unit_map, objective_unit, facts
@@ -361,7 +361,6 @@ def build_project_model_package_from_normalized(
     *,
     work_in: Path | None = None,
     stop: StopProbe | None = None,
-    epigraphs: list[tuple[str, tuple[str, ...]]] | None = None,
     proven_fixed: dict[str, float] | None = None,
     presolve_fixed: bool = False,
     fixed_values_out: dict[str, float] | None = None,
@@ -369,15 +368,13 @@ def build_project_model_package_from_normalized(
     affine_substitutions_out: list[Any] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
-    Mapping[str, Mapping[str, object]], tuple[Mapping[str, object], ...],
+    tuple[Mapping[str, object], ...],
     Mapping[str, object],
 ]:
-    """一次建模取得 MPS、财务事实、分量与时序声明，不重复展开月峰。"""
+    """一次建模取得 MPS、最小财务事实与时序声明，不重复展开月峰。"""
     builder = _new_builder_from_normalized(stage_input, work_in=work_in, stop=stop)
     if presolve_fixed:
         model, unit_map, objective_unit, direct = builder.build_presolved()
-        if epigraphs is not None:
-            epigraphs.extend(builder.demand_epigraphs())
         if fixed_values_holder is not None:
             fixed_values_holder.append(direct.fixed_values)
         if fixed_values_out is not None:
@@ -389,18 +386,16 @@ def build_project_model_package_from_normalized(
         sources = remap_raw_sources(builder.model_sources(), direct, checkpoint=builder._checkpoint)
         return (
             model, unit_map, objective_unit,
-            builder.financial_facts(), builder.finance_components(),
+            builder.financial_facts(),
             builder.step_series(),
             sources,
         )
     model, unit_map, objective_unit = builder.build()
-    if epigraphs is not None:
-        epigraphs.extend(builder.demand_epigraphs())
     if proven_fixed is not None:
         proven_fixed.update(builder.proven_fixed_values())
     return (
         model, unit_map, objective_unit,
-        builder.financial_facts(), builder.finance_components(),
+        builder.financial_facts(),
         builder.step_series(),
         builder.model_sources(),
     )
@@ -444,16 +439,6 @@ def _new_builder_from_normalized(
         stop=stop,
         system_equations=receipt.get("system_equations") or {},
     )
-
-
-def finance_component_declarations_from_normalized(
-    stage_input: Mapping[str, Any],
-    *,
-    work_in: Path | None = None,
-) -> Mapping[str, Mapping[str, object]]:
-    builder = _new_builder_from_normalized(stage_input, work_in=work_in)
-    builder.prepare_finance_components()
-    return builder.finance_components()
 
 
 def step_series_declarations_from_normalized(
@@ -507,7 +492,6 @@ class _ProjectBuilder:
     ) -> None:
         self.stop = stop
         self._checkpoint = _sampled_stop_checkpoint(stop)
-        self._frozen_amounts: dict[int, tuple[_AffineAcc, dict[str, object]]] = {}
         self.doc = doc
         self.devices = devices
         self.models = models
@@ -557,7 +541,6 @@ class _ProjectBuilder:
         self._demand_epigraphs: list[tuple[str, tuple[str, ...]]] = []
         self._demand_rows: list[dict[str, Any]] = []
         self._demand_totals: dict[tuple[str, str], _AffineAcc] = {}
-        self._tiered_rows: list[dict[str, Any]] = []
         self._tiered_month_affines: dict[tuple[str, str, int], _AffineAcc] = {}
         self._tiered_totals: dict[tuple[str, str], _AffineAcc] = {}
         self._construction_item_affines: dict[tuple[str, str], dict[str, _AffineAcc]] = {}
@@ -577,21 +560,8 @@ class _ProjectBuilder:
         self._annual_demand: dict[int, _AffineAcc] = {}
         self._economics_prepared = False
         self._fact_cash: dict[int, _AffineAcc] = {}
-        self._fact_annual: dict[int, dict[str, _AffineAcc]] = {}
         self._fact_construction = _AffineAcc()
-        self._fact_fixed_om = _AffineAcc()
-        self._fact_payments: list[tuple[int, str, _AffineAcc]] = []
-        self._fact_salvage: list[dict[str, Any]] = []
-        self._fact_vat: list[dict[str, Any]] = []
-        self._fact_vat_categories: list[dict[str, Any]] = []
-        self._fact_refunds: list[dict[str, Any]] = []
-        self._fact_income: list[dict[str, Any]] = []
         self._tax_sos1: list[tuple[str, str, str]] = []
-        self._fact_depr: list[dict[str, Any]] = []
-        self._fact_balances: list[dict[str, Any]] = []
-        self._fact_net_cashflows: list[dict[str, Any]] = []
-        self._fact_cost_items: list[dict[str, object]] = []
-        self._component_declarations: Mapping[str, Mapping[str, object]] | None = None
         self._conditional_amounts: dict[tuple, _AffineAcc] = {}
         self._named_amounts: dict[tuple[str, int], _AffineAcc] = {}
         self._amount_year_spans: tuple[tuple[int, int], ...] | None = self._annual_bounds
@@ -604,9 +574,6 @@ class _ProjectBuilder:
         self._income_built = 0
         self._income_bases: dict[int, _AffineAcc] = {}
         self._movement_values: dict[tuple[str, str, int], dict[str, _AffineAcc]] = {}
-        self._fact_movements: list[dict[str, Any]] = []
-        self._fact_assets: list[dict[str, Any]] = []
-        self._fact_derived: list[dict[str, Any]] = []
         self.point_count = int(time_axis["point_count"])
         self.step_s = float(time_axis["step_s"])
         self.series: dict[tuple[str, str], list[float]] = {}
@@ -2451,20 +2418,6 @@ class _ProjectBuilder:
                     self._financial_values[pkey] = self._surtax_value(sid, surtax.axis, p, "paid")
         self._ensure_income_year(self.evaluation.evaluation_years)
 
-        self._fact_assets.sort(key=lambda row: row["id"])
-        self._fact_salvage.sort(key=lambda row: (row["t"], row["asset_id"]))
-        self._fact_movements.sort(key=lambda row: (row["id"], row["axis"], row["period"]))
-        self._fact_derived.sort(key=lambda row: (row["surtax_id"], row["period"]))
-        self._fact_vat.sort(key=lambda row: (row["pool"], row["month"]))
-        self._fact_vat_categories.sort(key=lambda row: (row["tax_category"], row["month"]))
-        self._fact_income.sort(key=lambda row: row["year"])
-        self._fact_depr.sort(key=lambda row: (row["tax_category"], row["base_from"], row["year"]))
-        self._fact_balances.sort(key=lambda row: (row["vintage_id"], row["year"]))
-
-    @staticmethod
-    def _time_point(axis, period):
-        return {"kind": axis, "year" if axis == "financial_year" else "month": period}
-
     def _retain_movement(self, identity, axis, period) -> _AffineAcc:
         movement = self.finance.cash_movements[identity]
         raw = self._amount_reference(movement.amount, axis, period).snapshot()
@@ -2493,32 +2446,14 @@ class _ProjectBuilder:
                 self._add_vat_cat_out(str(cat_id), confirm_month, values["output_tax"], 1.0)
 
         limit = self.evaluation.evaluation_years * (12 if axis == "tax_month" else 1)
-        payments, unpaid = [], _AffineAcc()
         for payment in movement.payments:
             paid_period = period + int(payment.offset)
-            amount = _AffineAcc()
-            amount.add_scaled(values["gross"], float(payment.ratio))
-            payments.append({
-                "at": self._time_point(axis, paid_period),
-                "ratio": str(payment.ratio),
-                "amount": amount,
-            })
             if paid_period <= limit:
+                amount = _AffineAcc()
+                amount.add_scaled(values["gross"], float(payment.ratio))
                 year = paid_period if axis == "financial_year" else (paid_period + 11) // 12
                 self._year_cash(year).add_scaled(amount, 1.0 if movement.direction == "inflow" else -1.0)
-            else:
-                unpaid.add_scaled(amount, 1.0)
         self._movement_values[(identity, axis, period)] = values
-        self._fact_movements.append({
-            "id": identity,
-            "axis": axis,
-            "period": period,
-            "direction": movement.direction,
-            "tax_category": str(cat_id) if cat_id is not None else None,
-            **values,
-            "payments": payments,
-            "end_unpaid": unpaid,
-        })
         return raw
 
     def _asset_value(self, identity, year, measure) -> _AffineAcc:
@@ -2613,14 +2548,6 @@ class _ProjectBuilder:
         if payment_period <= limit:
             year = payment_period if axis == "financial_year" else (payment_period + 11) // 12
             self._year_cash(year).add_scaled(assessed, -1.0)
-        self._fact_derived.append({
-            "surtax_id": surtax_id,
-            "axis": axis,
-            "period": period,
-            "assessed": assessed,
-            "payment_period": payment_period,
-            "paid": assessed.snapshot(),
-        })
         return assessed
 
     def _ensure_vat_period(self, pool_id, month) -> None:
@@ -2642,14 +2569,6 @@ class _ProjectBuilder:
                 zero = _AffineAcc()
                 for measure in ("taxable_base", "loss_used", "assessed", "paid"):
                     self._financial_values[("income_tax", "income_tax", "financial_year", yr, measure)] = zero
-                self._fact_income.append({
-                    "year": yr,
-                    "base": zero,
-                    "used_acc": zero,
-                    "gen_acc": zero,
-                    "expired_acc": zero,
-                    "tax_acc": zero,
-                })
                 self._income_built = yr
             return
         if self._income_iterator is None:
@@ -3687,40 +3606,6 @@ class _ProjectBuilder:
         self._conditional_amounts[cache_key] = result
         return result
 
-    def _record_cost_item(
-        self,
-        *,
-        instance_id: str,
-        component: str,
-        item_id: str | None,
-        interface_id: str | None,
-        tax_category: str,
-        axis: str,
-        period: int,
-        raw: _AffineAcc,
-        gross: _AffineAcc,
-        deductible_input: _AffineAcc,
-        output_tax: _AffineAcc,
-        net_basis: _AffineAcc,
-        net_revenue: _AffineAcc,
-    ) -> None:
-        self._fact_cost_items.append({
-            "instance_id": instance_id,
-            "component": component,
-            "item_id": item_id,
-            "interface_id": interface_id,
-            "tax_category": tax_category,
-            "axis": axis,
-            "period": period,
-            "raw": self._decl_affine(raw),
-            "gross": self._decl_affine(gross),
-            "deductible_input": self._decl_affine(deductible_input),
-            "output_tax": self._decl_affine(output_tax),
-            "net_basis": self._decl_affine(net_basis),
-            "net_revenue": self._decl_affine(net_revenue),
-            "unit": self.finance.currency,
-        })
-
     def _register_asset_schedule(
         self, spec: AutoAssetSpec, basis_acc: _AffineAcc,
     ) -> list[dict[str, Any]]:
@@ -3744,12 +3629,6 @@ class _ProjectBuilder:
                 d_acc = _AffineAcc()
                 d_acc.add_scaled(basis_acc, factor)
                 self._add_depr_by_year(year, d_acc, 1.0)
-                self._fact_depr.append({
-                    "tax_category": spec.tax_category,
-                    "base_from": spec.asset_id,
-                    "year": year,
-                    "amount": d_acc,
-                })
                 acc_depr.add_scaled(d_acc, 1.0)
             if year < spec.cap_year:
                 bv = _AffineAcc()
@@ -3757,26 +3636,10 @@ class _ProjectBuilder:
                 bv = basis_acc.snapshot()
                 bv.add_scaled(acc_depr, -1.0)
             book_values.append({"year": year, "value": bv})
-        self._fact_assets.append({
-            "id": spec.asset_id,
-            "tax_category": spec.tax_category,
-            "basis": basis_acc.snapshot(),
-            "capitalized_at": dict(spec.capitalized_at),
-            "available_from": spec.available_from,
-            "book_values": book_values,
-        })
         if spec.salvage_recovery and E >= spec.cap_year:
             end_bv = basis_acc.snapshot()
             end_bv.add_scaled(acc_depr, -1.0)
             self._year_cash(E).add_scaled(end_bv, 1.0)
-            self._fact_salvage.append({
-                "asset_id": spec.asset_id,
-                "instance_id": spec.instance_id,
-                "component": spec.component,
-                "item_id": spec.item_id,
-                "t": E,
-                "amount": end_bv,
-            })
         return book_values
 
     def _split_affines(
@@ -3827,16 +3690,6 @@ class _ProjectBuilder:
             vals = self._split_affines(raw, spec.tax_category, "outflow")
             self._construction_item_affines[(spec.instance, spec.item_id)] = vals
             self._fact_construction.add_scaled(vals["gross"], 1.0)
-            self._record_cost_item(
-                instance_id=spec.instance,
-                component="construction",
-                item_id=spec.item_id,
-                interface_id=None,
-                tax_category=spec.tax_category,
-                axis="scalar",
-                period=0,
-                **vals,
-            )
             cat = self.finance.tax_categories[spec.tax_category]
             if cat.credit_pool is not None:
                 for p in self.evaluation.construction_payments:
@@ -3891,7 +3744,6 @@ class _ProjectBuilder:
                     ("maint_const", inst, item_id),
                 )
                 vals = self._split_affines(raw_yr, spec_m.tax_category, "outflow")
-                self._fact_fixed_om.add_scaled(vals["gross"], 1.0)
                 total_raw = _AffineAcc()
                 total_raw.add_scaled(raw_yr, float(N))
                 self._maint_item_total_raw[(inst, item_id)] = total_raw
@@ -3899,11 +3751,6 @@ class _ProjectBuilder:
                     y = K + j
                     self._acc_add(self._annual_fixed_om, y, vals["gross"], 1.0)
                     self._maint_item_year_affines[(inst, item_id, y)] = vals
-                    self._record_cost_item(
-                        instance_id=inst, component="maintenance", item_id=item_id,
-                        interface_id=None, tax_category=spec_m.tax_category,
-                        axis="financial_year", period=y, **vals,
-                    )
                     if cat.credit_pool is not None:
                         self._add_vat_cat_in(spec_m.tax_category, 12 * y, vals["deductible_input"], 1.0)
                     if bool(cat.cit_included):
@@ -3929,11 +3776,6 @@ class _ProjectBuilder:
                     vals = self._split_affines(raw_j, spec_m.tax_category, "outflow")
                     self._acc_add(self._annual_maint, y, vals["gross"], 1.0)
                     self._maint_item_year_affines[(inst, item_id, y)] = vals
-                    self._record_cost_item(
-                        instance_id=inst, component="maintenance", item_id=item_id,
-                        interface_id=None, tax_category=spec_m.tax_category,
-                        axis="financial_year", period=y, **vals,
-                    )
                     if cat.credit_pool is not None:
                         self._add_vat_cat_in(spec_m.tax_category, 12 * y, vals["deductible_input"], 1.0)
                     if cat.kind == "operating":
@@ -4001,11 +3843,6 @@ class _ProjectBuilder:
                     vals = self._split_affines(raw_y, spec_m.tax_category, "outflow")
                     self._acc_add(self._annual_var_om, y, vals["gross"], 1.0)
                     self._maint_item_year_affines[(inst, item_id, y)] = vals
-                    self._record_cost_item(
-                        instance_id=inst, component="maintenance", item_id=item_id,
-                        interface_id=None, tax_category=spec_m.tax_category,
-                        axis="financial_year", period=y, **vals,
-                    )
                     if bool(cat.cit_included):
                         self._add_cit_static(y, vals["net_basis"], -1.0)
                 self._maint_item_total_raw[(inst, item_id)] = total_raw
@@ -4017,7 +3854,6 @@ class _ProjectBuilder:
             inst, iface, direction = spec_t.instance, spec_t.interface, spec_t.direction
             dir_flow = "outflow" if direction == "purchase" else "inflow"
             cat = self.finance.tax_categories[spec_t.tax_category]
-            comp = "energy_purchase" if direction == "purchase" else "energy_sale"
             for month, ms, me in spans:
                 fin_year = (month - 1) // 12 + 1
                 if spec_t.pricing_kind == "monthly_tiered":
@@ -4038,11 +3874,6 @@ class _ProjectBuilder:
                         self._add_vat_cat_in(spec_t.tax_category, month, vals["deductible_input"], 1.0)
                     if bool(cat.cit_included):
                         self._add_cit_static(fin_year, vals["net_basis"], -1.0)
-                self._record_cost_item(
-                    instance_id=inst, component=comp, item_id=None,
-                    interface_id=iface, tax_category=spec_t.tax_category,
-                    axis="tax_month", period=month, **vals,
-                )
 
         # 4) Existing-device max_capacity_charge
         for row in self._demand_rows:
@@ -4056,19 +3887,10 @@ class _ProjectBuilder:
                 self._add_vat_cat_in(cat_id, month, vals["deductible_input"], 1.0)
             if bool(cat.cit_included):
                 self._add_cit_static(fin_year, vals["net_basis"], -1.0)
-            self._record_cost_item(
-                instance_id=inst, component="max_capacity", item_id=None,
-                interface_id=iface, tax_category=cat_id,
-                axis="tax_month", period=month, **vals,
-            )
 
         # 5) Register auto book assets independently of income_tax.enabled
         for spec_a, basis_acc in sorted(self._auto_assets, key=lambda pair: pair[0].asset_id):
             self._register_asset_schedule(spec_a, basis_acc)
-
-        self._fact_cost_items.sort(key=lambda r: (
-            r["instance_id"], r["component"], r["item_id"] or "", r["interface_id"] or "", r["period"],
-        ))
 
     def _prop_const(self, inst: str, prop: str) -> float:
         value, unit = self._prop_value_unit(inst, prop)
@@ -4261,34 +4083,17 @@ class _ProjectBuilder:
             self.doc, self.finance, self.analysis, self._financial_graph,
             discount_rate=self.evaluation.discount_rate,
         )
-        baseline_year = self.doc["project_baseline"]["start_year"]
-        construction = self.evaluation.construction_period
         for operation in self.analysis.relations("tiered"):
             spec: TieredMonthSpec = operation.payload
             self._source(operation.identity, "tiered", "month", spec.month)
             inst, iface, month = spec.instance, spec.interface, spec.month
             qty = self._driver_energy(inst, iface, spec.aggregation, spec.start, spec.end)
             K = len(spec.tiers)
-            tier_entries: list[dict[str, Any]] = []
             raw_m = _AffineAcc()
 
             if not qty.terms:
-                t_rows, total_ch = evaluate_tiered_bill(qty.constant, spec.tiers)
+                _t_rows, total_ch = evaluate_tiered_bill(qty.constant, spec.tiers)
                 raw_m.add_const(total_ch)
-                for idx, q_si, _p_si, ch in t_rows:
-                    q_biz = _AffineAcc()
-                    q_biz.add_const(q_si / spec.qty_scale)
-                    ch_acc = _AffineAcc()
-                    ch_acc.add_const(ch)
-                    tier_entries.append({
-                        "tier_index": idx,
-                        "quantity": q_biz,
-                        "rate": {
-                            "value": str(spec.raw_tiers[idx]["price"]["value"]),
-                            "unit": str(spec.raw_tiers[idx]["price"]["unit"]),
-                        },
-                        "charge": ch_acc,
-                    })
             else:
                 certified = (inst, iface) in envelope_meters
                 min_term_abs = min(abs(c) for c in qty.terms.values())
@@ -4368,43 +4173,12 @@ class _ProjectBuilder:
                             name=f"{inst}__{iface}__tier_m{month}__fill_last",
                             expression=last_row.freeze(), sense="le", rhs=0.0,
                         ))
-                q_biz_scale = var_scale / spec.qty_scale
                 for idx in range(K):
                     p_var = spec.tiers[idx][1] * var_scale
-                    q_name = q_names[idx]
-                    raw_m.add_term(q_name, p_var)
-                    q_biz = _AffineAcc()
-                    q_biz.add_term(q_name, q_biz_scale)
-                    ch_acc = _AffineAcc()
-                    ch_acc.add_term(q_name, p_var)
-                    tier_entries.append({
-                        "tier_index": idx,
-                        "quantity": q_biz,
-                        "rate": {
-                            "value": str(spec.raw_tiers[idx]["price"]["value"]),
-                            "unit": str(spec.raw_tiers[idx]["price"]["unit"]),
-                        },
-                        "charge": ch_acc,
-                    })
+                    raw_m.add_term(q_names[idx], p_var)
 
             self._tiered_month_affines[(inst, iface, month)] = raw_m
             self._acc_add(self._tiered_totals, (inst, iface), raw_m, 1.0)
-            qty_biz = _AffineAcc()
-            qty_biz.add_scaled(qty, 1.0 / spec.qty_scale)
-            op_month = month - 12 * construction - 1
-            self._tiered_rows.append({
-                "instance_id": inst,
-                "interface_id": iface,
-                "direction": spec.direction,
-                "calendar_year": baseline_year + op_month // 12,
-                "calendar_month": op_month % 12 + 1,
-                "financial_year": (month - 1) // 12 + 1,
-                "month": month,
-                "total_quantity": qty_biz,
-                "quantity_unit": spec.qty_unit,
-                "tiers": tier_entries,
-                "total_charge": raw_m,
-            })
 
     def _ident_affine(self, ident: str) -> _AffineAcc:
         """1.8.0 scalar financial component identifier -> raw currency affine expression."""
@@ -4527,46 +4301,6 @@ class _ProjectBuilder:
         symbols, _ = self._planning_symbols()
         return set(symbols) - set(self.plan_vars)
 
-    def prepare_finance_components(self) -> None:
-        if self.analysis is not None:
-            return
-        buses = self._compute_buses()
-        self._declare_global_symbols()
-        bound_instances = self._bind_technical_scopes()
-        self._collect_semantic_relations(
-            buses, bound_instances,
-            include_planning=False,
-            include_objective=False,
-        )
-        for inst in sorted(bound_instances):
-            self._expand_instance(inst, bound_instances[inst])
-        if self.analysis.relations("demand"):
-            self._build_monthly_demand()
-        if self.analysis.relations("tiered"):
-            self._build_monthly_tiered()
-        self._build_construction_rows()
-        self._verify_optional_construction_zero_flow()
-        self._prepare_device_economics()
-
-    def finance_components(self) -> Mapping[str, Mapping[str, object]]:
-        """All 1.8.0 scalar financial component declarations (raw currency basis)."""
-        if self._component_declarations is not None:
-            return self._component_declarations
-        if not self._economics_prepared:
-            self._prepare_device_economics()
-        out: dict[str, Mapping[str, object]] = {}
-        cur = self.finance.currency
-        for ident in sorted(self._ident_names()):
-            parts = ident.split("__")
-            caliber = "upfront" if (len(parts) >= 2 and parts[1] == "construction") else "period"
-            affine = self._ident_affine(ident)
-            out[ident] = {
-                "unit": cur,
-                "caliber": caliber,
-                **self._decl_affine(affine),
-            }
-        return MappingProxyType(out)
-
     def _year_cash(self, year: int) -> _AffineAcc:
         """评价年未折现现金累积（与目标同一表达式并行累积，同源声明用）"""
         slot = self._fact_cash.get(year)
@@ -4604,10 +4338,7 @@ class _ProjectBuilder:
         construction = self._fact_construction
         for relation in self.analysis.relations("construction_payment"):
             payment = relation.payload
-            amount = _AffineAcc()
-            amount.add_scaled(construction, payment.ratio)
             self._year_cash(payment.year).add_scaled(construction, -payment.ratio)
-            self._fact_payments.append((payment.year, str(payment.ratio), amount.snapshot()))
         for relation in self.analysis.relations("annual_cash"):
             year_no = relation.payload.year
             energy = self._annual_energy_net.get(year_no, _AffineAcc()).snapshot()
@@ -4621,14 +4352,6 @@ class _ProjectBuilder:
             annual.add_scaled(maintenance, -1.0)
             annual.add_scaled(demand, -1.0)
             self._year_cash(year_no).add_scaled(annual, 1.0)
-            self._fact_annual[year_no] = {
-                "energy": energy,
-                "variable": variable,
-                "fixed": fixed,
-                "maintenance": maintenance,
-                "demand": demand,
-                "net": annual,
-            }
 
     # -- VAT 月度精确关系（1.8.0 地区财税科目与抵扣池）--
 
@@ -4647,13 +4370,6 @@ class _ProjectBuilder:
             c_in = self._vat_cat_in.get((cat_id, month), _AffineAcc()).snapshot()
             out.add_scaled(c_out, 1.0)
             inp.add_scaled(c_in, 1.0)
-            self._fact_vat_categories.append({
-                "tax_category": cat_id,
-                "pool": pool_id,
-                "month": month,
-                "output_tax": c_out,
-                "deductible_input": c_in,
-            })
         return out, inp
 
     def _tax_split_bounds(self, base, label, relation, period):
@@ -4702,7 +4418,6 @@ class _ProjectBuilder:
 
         pool_id = operation.payload.pool_id
         self._source(operation.identity, "vat")
-        pool = operation.payload.pool
         periods = tuple(sorted(
             (
                 relation for relation in self.analysis.relations("vat_period")
@@ -4710,13 +4425,6 @@ class _ProjectBuilder:
             ),
             key=lambda relation: relation.payload.month,
         ))
-        for refund in pool.refunds:
-            self._fact_refunds.append({
-                "pool": pool_id,
-                "period": int(refund.period),
-                "arrival_period": int(refund.arrival_period),
-                "amount": self._money_to_internal(refund.amount),
-            })
         previous = _AffineAcc()
         previous.add_const(periods[0].payload.opening_credit if periods else 0.0)
         for period_relation in periods:
@@ -4779,17 +4487,6 @@ class _ProjectBuilder:
             self._year_cash(year).add_term(paid_name, -1.0)
             if period.refund_arrival:
                 self._year_cash(year).add_const(period.refund_arrival)
-            self._fact_vat.append({
-                "pool": pool_id,
-                "month": month,
-                "output_tax": output.snapshot(),
-                "deductible_input": eligible_input.snapshot(),
-                "paid": paid_name,
-                "carry": carry_name,
-                "claim": claim,
-                "arrival": period.refund_arrival,
-                "receivable": self._pool_value(pool_id, month, "receivable"),
-            })
             previous = _AffineAcc()
             previous.add_term(carry_name, 1.0)
             previous.add_const(-claim)
@@ -4861,11 +4558,6 @@ class _ProjectBuilder:
                 raise LoweringUnsupportedError(f"不支持的 net_cashflow 金额类型: {entry.amount.kind!r}")
             direction = 1.0 if entry.direction == "inflow" else -1.0
             self._year_cash(t).add_scaled(amount, direction)
-            self._fact_net_cashflows.append({
-                "id": cash_id, "t": t, "direction": entry.direction,
-                "amount": amount.snapshot(),
-            })
-        self._fact_net_cashflows.sort(key=lambda row: (row["t"], row["id"]))
 
     def _build_income(self) -> _AffineAcc | None:
         self._ensure_income_year(self.evaluation.evaluation_years)
@@ -4998,22 +4690,9 @@ class _ProjectBuilder:
             cash.add_scaled(used_total, tax_rate / discount(year))
             self._year_cash(year).add_term(profit_name, -tax_rate)
             self._year_cash(year).add_scaled(used_total, tax_rate)
-            expired_acc = _AffineAcc()
-            for _, _, acc in expired:
-                expired_acc.add_scaled(acc, 1.0)
-            gen_acc_out = _AffineAcc()
-            gen_acc_out.add_term(gen_name, 1.0)
             assessed = _AffineAcc()
             assessed.add_term(profit_name, tax_rate)
             assessed.add_scaled(used_total, -tax_rate)
-            self._fact_income.append({
-                "year": year,
-                "base": base_kept,
-                "used_acc": used_total.snapshot(),
-                "gen_acc": gen_acc_out,
-                "expired_acc": expired_acc,
-                "tax_acc": assessed.snapshot(),
-            })
             if gen_hi != 0.0:
                 gen_acc = _AffineAcc()
                 gen_acc.add_term(gen_name, 1.0)
@@ -5026,14 +4705,6 @@ class _ProjectBuilder:
                     "origin_index": year,
                 })
                 seq_next += 1
-            for vintage in vintages:
-                if vintage["last"] >= year:
-                    self._fact_balances.append({
-                        "vintage_id": f"v{vintage['seq']}",
-                        "year": year,
-                        "last": vintage["last"],
-                        "rem": vintage["rem"].snapshot(),
-                    })
             for measure, value in (
                 ("taxable_base", base_kept),
                 ("loss_used", used_total),
@@ -5203,19 +4874,7 @@ class _ProjectBuilder:
         return tuple(out)
 
     def model_sources(self) -> Mapping[str, object]:
-        """Expose 1.8.0 provenance references from the same build, never parse solver names."""
-        def financial_sources(*keys) -> list[str]:
-            return [f"relation:{self._financial_identity(key)}" for key in keys]
-
-        def asset_sources(asset_id: str) -> list[str]:
-            if asset_id.startswith("construction:"):
-                _, inst, item_id = asset_id.split(":", 2)
-                return [f"relation:construction_item.{inst}.{item_id}"]
-            if asset_id.startswith("maintenance:"):
-                parts = asset_id.split(":")
-                return [f"relation:maintenance_item.{parts[1]}.{parts[2]}"]
-            return financial_sources(("asset", asset_id, "scalar", 0, "basis"))
-
+        """Expose provenance references from the same build, never parse solver names."""
         outputs = [{"path": ["solution", "objective_value"],
                     "sources": ["relation:planning.objective"]}]
         for inst, local in sorted(self._step_columns):
@@ -5226,215 +4885,14 @@ class _ProjectBuilder:
         for selection in self.doc["outputs"].get("system_series", []):
             ident = f"system:{selection['block']}.{selection['variable']}"
             outputs.append({"path": ["system_series", ident], "sources": [f"symbol:{ident}"]})
-        component_sources: dict[str, list[str]] = {}
-        for operation in self.inventory.operations:
-            if operation.kind in ("construction_item", "maintenance_item", "tariff", "tiered", "demand"):
-                for ident in operation.output_symbols:
-                    component_sources.setdefault(ident, []).append(f"relation:{operation.identity}")
-        for ident, refs in sorted(component_sources.items()):
-            outputs.append({"path": ["solution", "components", ident], "sources": list(dict.fromkeys(refs))})
-        for index, operation in enumerate(self.analysis.relations("annual_cash")):
-            outputs.append({"path": ["financial_facts", "annual_operation", index],
-                            "sources": [f"relation:{operation.identity}"]})
-        for index, item in enumerate(self._fact_vat):
-            outputs.append({"path": ["financial_facts", "tax_cash", "vat", index],
-                            "sources": [f"relation:vat.{item['pool']}.m{item['month']}"]})
-        for index, item in enumerate(self._fact_vat_categories):
-            outputs.append({"path": ["financial_facts", "tax_cash", "vat_categories", index],
-                            "sources": [f"relation:vat_category.{item['tax_category']}"]})
-        cit_enabled = bool(self.finance.income_tax.enabled)
-        for index, item in enumerate(self._fact_income):
-            outputs.append({"path": ["financial_facts", "tax_cash", "income", index],
-                            "sources": [f"relation:income.y{item['year']}"] if cit_enabled else []})
-        for index, item in enumerate(self._fact_balances):
-            outputs.append({"path": ["financial_facts", "tax_cash", "loss_balances", index],
-                            "sources": [f"relation:income.y{item['year']}"] if cit_enabled else []})
-        for index, item in enumerate(self._fact_refunds):
-            outputs.append({"path": ["financial_facts", "tax_cash", "refunds", index],
-                            "sources": [f"relation:vat.{item['pool']}.m{item['period']}"]})
-        for index, item in enumerate(self._demand_rows):
-            outputs.append({
-                "path": ["financial_facts", "monthly_demand", index],
-                "sources": [f"relation:demand.{item['instance_id']}.{item['interface_id']}.m{item['month']}"],
-            })
-        for index, item in enumerate(self._tiered_rows):
-            outputs.append({
-                "path": ["financial_facts", "monthly_tiered_bills", index],
-                "sources": [f"relation:tiered.{item['instance_id']}.{item['interface_id']}.m{item['month']}"],
-            })
-        for index, item in enumerate(self._fact_depr):
-            outputs.append({"path": ["financial_facts", "tax_cash", "depreciation", index],
-                            "sources": asset_sources(str(item["base_from"]))})
-        for index, item in enumerate(self._fact_salvage):
-            outputs.append({"path": ["financial_facts", "salvage_recoveries", index],
-                            "sources": asset_sources(str(item["asset_id"]))})
-        for index, item in enumerate(self._fact_net_cashflows):
-            outputs.append({"path": ["financial_facts", "net_cashflows", index],
-                            "sources": [f"relation:net_cash.{item['id']}"]})
-        for index, item in enumerate(self._fact_movements):
-            sources = financial_sources(("movement", item["id"], item["axis"], item["period"], "raw"))
-            outputs.append({"path": ["financial_facts", "cash_movements", index], "sources": sources})
-        for index, item in enumerate(self._fact_assets):
-            aid = str(item["id"])
-            if aid in self.finance.assets:
-                sources = financial_sources(("asset", aid, "scalar", 0, "basis"))
-                for val in item["book_values"]:
-                    sources.extend(financial_sources(("asset", aid, "financial_year", val["year"], "book_value")))
-            else:
-                sources = asset_sources(aid)
-            outputs.append({"path": ["financial_facts", "assets", index],
-                            "sources": list(dict.fromkeys(sources))})
-        for index, item in enumerate(self._fact_derived):
-            sources = financial_sources(("surtax", item["surtax_id"], item["axis"], item["period"], "assessed"))
-            outputs.append({"path": ["financial_facts", "tax_cash", "derived", index], "sources": sources})
-        for index, item in enumerate(self._fact_cost_items):
-            comp = item["component"]
-            if comp == "construction":
-                rel = f"relation:construction_item.{item['instance_id']}.{item['item_id']}"
-            elif comp == "maintenance":
-                rel = f"relation:maintenance_item.{item['instance_id']}.{item['item_id']}"
-            elif comp == "max_capacity":
-                rel = f"relation:demand.{item['instance_id']}.{item['interface_id']}.m{item['period']}"
-            else:
-                rel = f"relation:tariff.{item['instance_id']}.{item['interface_id']}"
-            outputs.append({"path": ["financial_facts", "cost_items", index], "sources": [rel]})
-        for index, amount_id in enumerate(sorted(self._consumed_amounts)):
-            outputs.append({"path": ["financial_facts", "amounts", index],
-                            "sources": [f"relation:amount.{amount_id}"]})
-        for index, operation in enumerate(self.analysis.relations("construction_payment")):
-            outputs.append({"path": ["financial_facts", "payments_applied", index],
-                            "sources": [f"relation:{operation.identity}"]})
-        outputs.append({
-            "path": ["financial_facts", "construction_total"],
-            "sources": [f"relation:{op.identity}" for op in self.inventory.operations if op.kind == "construction_item"],
-        })
-        outputs.append({
-            "path": ["financial_facts", "annual_fixed_om"],
-            "sources": [
-                f"relation:{op.identity}" for op in self.inventory.operations
-                if op.kind == "maintenance_item" and op.payload.kind == "annual_constant"
-            ],
-        })
-        outputs.append({
-            "path": ["financial_facts", "annual_net_flows"],
-            "sources": [
-                f"relation:{op.identity}" for op in self.inventory.operations
-                if op.kind in ("annual_cash", "construction_payment", "vat", "income", "net_cash")
-            ],
-        })
-        if self.evaluation.comparison.mode != "absolute":
-            outputs.append({"path": ["financial_facts", "comparison"],
-                            "sources": ["relation:evaluation.comparison"]})
         return MappingProxyType(self.source_trace.export(outputs))
-
-    def _decl_affine(self, acc: _AffineAcc) -> dict[str, object]:
-        identity = id(acc)
-        if identity not in self._frozen_amounts:
-            self._frozen_amounts[identity] = (
-                acc, {"constant": acc.constant, "terms": dict(sorted(acc.terms.items()))},
-            )
-        return self._frozen_amounts[identity][1]
 
     @staticmethod
     def _decl_var(name: str) -> dict[str, object]:
         return {"constant": 0.0, "terms": {name: 1.0}}
 
-    @staticmethod
-    def _decl_const(value: float) -> dict[str, object]:
-        return {"constant": value, "terms": {}}
-
-    def _decl_business_amount(self, amount: _AffineAcc, unit: str) -> dict[str, object]:
-        unit_scale = self._to_internal(1.0, unit)
-        if unit_scale == 1.0:
-            return self._decl_affine(amount)
-        business = _AffineAcc()
-        business.add_scaled(amount, 1.0 / unit_scale)
-        return self._decl_affine(business)
-
     def financial_facts(self) -> Mapping[str, object]:
-        """1.8.0 structured financial facts declaration (identical schema to ies.evaluator.finance@1.1.0)."""
-        years = self.evaluation.evaluation_years
-        annual_operation: list[dict[str, object]] = []
-        for year_no in sorted(self._fact_annual):
-            fields = self._fact_annual[year_no]
-            annual_operation.append({
-                "financial_year": year_no,
-                "energy_net": self._decl_affine(fields["energy"]),
-                "variable_om": self._decl_affine(fields["variable"]),
-                "fixed_om": self._decl_affine(fields["fixed"]),
-                "maintenance": self._decl_affine(fields["maintenance"]),
-                "demand_charge": self._decl_affine(fields["demand"]),
-                "net": self._decl_affine(fields["net"]),
-            })
-        vat: list[dict[str, object]] = []
-        for row in self._fact_vat:
-            vat.append({
-                "pool": row["pool"],
-                "month": row["month"],
-                "output_tax": self._decl_affine(row["output_tax"]),
-                "deductible_input": self._decl_affine(row["deductible_input"]),
-                "paid": self._decl_var(row["paid"]),
-                "refund_claimed": self._decl_const(row["claim"]),
-                "refund_arrived": self._decl_const(row["arrival"]),
-                "carry": {"constant": -row["claim"], "terms": {row["carry"]: 1.0}},
-                "receivable": self._decl_affine(row["receivable"]),
-            })
-        income: list[dict[str, object]] = []
-        for row in self._fact_income:
-            tax_decl = self._decl_affine(row["tax_acc"])
-            income.append({
-                "year": row["year"],
-                "taxable_base": self._decl_affine(row["base"]),
-                "loss_used": self._decl_affine(row["used_acc"]),
-                "loss_generated": self._decl_affine(row["gen_acc"]),
-                "loss_expired": self._decl_affine(row["expired_acc"]),
-                "assessed": tax_decl,
-            })
-        demand_sorted = sorted(
-            self._demand_rows,
-            key=lambda r: (r["instance_id"], r["interface_id"], r["calendar_year"], r["calendar_month"]),
-        )
-        monthly_demand: list[dict[str, object]] = []
-        for row in demand_sorted:
-            peak_biz = _AffineAcc()
-            peak_biz.add_scaled(row["peak"], 1.0 / float(row["peak_scale"]))
-            monthly_demand.append({
-                "instance_id": row["instance_id"],
-                "interface_id": row["interface_id"],
-                "calendar_year": row["calendar_year"],
-                "calendar_month": row["calendar_month"],
-                "financial_year": row["financial_year"],
-                "peak_power": self._decl_affine(peak_biz),
-                "peak_unit": row["peak_unit"],
-                "rate": row["rate"],
-                "charge": self._decl_affine(row["base_charge"]),
-            })
-        tiered_sorted = sorted(
-            self._tiered_rows,
-            key=lambda r: (r["instance_id"], r["interface_id"], r["calendar_year"], r["calendar_month"]),
-        )
-        monthly_tiered_bills: list[dict[str, object]] = []
-        for row in tiered_sorted:
-            monthly_tiered_bills.append({
-                "instance_id": row["instance_id"],
-                "interface_id": row["interface_id"],
-                "direction": row["direction"],
-                "calendar_year": row["calendar_year"],
-                "calendar_month": row["calendar_month"],
-                "financial_year": row["financial_year"],
-                "total_quantity": self._decl_affine(row["total_quantity"]),
-                "quantity_unit": row["quantity_unit"],
-                "tiers": [
-                    {
-                        "tier_index": t["tier_index"],
-                        "quantity": self._decl_affine(t["quantity"]),
-                        "rate": t["rate"],
-                        "charge": self._decl_affine(t["charge"]),
-                    }
-                    for t in row["tiers"]
-                ],
-                "total_charge": self._decl_affine(row["total_charge"]),
-            })
+        """Minimal structural facts consumed by ResultAdapter (construction_units + planning_variables)."""
         unit_scale_names: set[str] = set()
         construction_units: list[dict[str, object]] = []
         for inst, cfg in sorted(
@@ -5468,150 +4926,9 @@ class _ProjectBuilder:
                 "value": self._decl_var(pname),
                 "unit": unit,
             })
-        out: dict[str, object] = {
-            **({"planning_variables": planning_variables} if planning_variables else {}),
-            "currency": self.finance.currency,
-            "monthly_demand": monthly_demand,
-            "monthly_tiered_bills": monthly_tiered_bills,
-            "construction_total": self._decl_affine(self._fact_construction),
-            "annual_fixed_om": self._decl_affine(self._fact_fixed_om),
-            "payments_applied": [
-                {"t": t, "ratio": ratio, "amount": self._decl_affine(acc)}
-                for t, ratio, acc in self._fact_payments
-            ],
-            "salvage_recoveries": [
-                {
-                    "asset_id": row["asset_id"],
-                    "instance_id": row["instance_id"],
-                    "component": row["component"],
-                    "item_id": row["item_id"],
-                    "t": row["t"],
-                    "amount": self._decl_affine(row["amount"]),
-                }
-                for row in self._fact_salvage
-            ],
-            "net_cashflows": [
-                {"id": row["id"], "t": row["t"], "direction": row["direction"],
-                 "amount": self._decl_affine(row["amount"])}
-                for row in self._fact_net_cashflows
-            ],
-            "annual_operation": annual_operation,
-            "tax_cash": {
-                "vat": vat,
-                "vat_categories": [
-                    {
-                        "tax_category": row["tax_category"],
-                        "pool": row["pool"],
-                        "month": row["month"],
-                        "output_tax": self._decl_affine(row["output_tax"]),
-                        "deductible_input": self._decl_affine(row["deductible_input"]),
-                    }
-                    for row in self._fact_vat_categories
-                ],
-                "refunds": [
-                    {
-                        "pool": row["pool"],
-                        "period": row["period"],
-                        "arrival_period": row["arrival_period"],
-                        "amount": self._decl_const(row["amount"]),
-                    }
-                    for row in self._fact_refunds
-                ],
-                "income": income,
-                "depreciation": [
-                    {
-                        "tax_category": row["tax_category"],
-                        "base_from": row["base_from"],
-                        "year": row["year"],
-                        "amount": self._decl_affine(row["amount"]),
-                    }
-                    for row in self._fact_depr
-                ],
-                "loss_balances": [
-                    {
-                        "vintage_id": row["vintage_id"],
-                        "year": row["year"],
-                        "last_usable_year": row["last"],
-                        "amount": self._decl_affine(row["rem"]),
-                    }
-                    for row in self._fact_balances
-                ],
-                "derived": [
-                    {
-                        "surtax_id": row["surtax_id"],
-                        "axis": row["axis"],
-                        "period": row["period"],
-                        "assessed": self._decl_affine(row["assessed"]),
-                        "payment_period": row["payment_period"],
-                        "paid": self._decl_affine(row["paid"]),
-                    }
-                    for row in self._fact_derived
-                ],
-            },
-            "cash_movements": [
-                {
-                    "id": row["id"],
-                    "axis": row["axis"],
-                    "period": row["period"],
-                    "direction": row["direction"],
-                    "tax_category": row["tax_category"],
-                    **{
-                        field: self._decl_affine(row[field])
-                        for field in (
-                            "raw", "gross", "deductible_input", "net_basis", "output_tax",
-                            "net_revenue", "end_unpaid",
-                        )
-                    },
-                    "payments": [
-                        {
-                            "at": payment["at"],
-                            "ratio": payment["ratio"],
-                            "amount": self._decl_affine(payment["amount"]),
-                        }
-                        for payment in row["payments"]
-                    ],
-                }
-                for row in self._fact_movements
-            ],
-            "assets": [
-                {
-                    "id": row["id"],
-                    "tax_category": row["tax_category"],
-                    "basis": self._decl_affine(row["basis"]),
-                    "capitalized_at": row["capitalized_at"],
-                    "available_from": row["available_from"],
-                    "book_values": [
-                        {"year": value["year"], "value": self._decl_affine(value["value"])}
-                        for value in row["book_values"]
-                    ],
-                }
-                for row in self._fact_assets
-            ],
-            "annual_net_flows": [
-                self._decl_affine(self._fact_cash.get(t) or _AffineAcc())
-                for t in range(years + 1)
-            ],
-        }
-        out["construction_units"] = construction_units
-        out["amounts"] = [
-            {
-                "id": amount_id, "axis": definition.axis, "unit": definition.unit,
-                "values": [
-                    {"period": period, "value": self._decl_business_amount(value, definition.unit)}
-                    for (identity, period), value in sorted(self._named_amounts.items())
-                    if identity == amount_id
-                ],
-            }
-            for amount_id, definition in sorted(self.finance.amounts.items())
-            if amount_id in self._consumed_amounts
-        ]
-        out["cost_items"] = self._fact_cost_items
-        comparison = self.evaluation.comparison
-        out["comparison"] = comparison.to_dict() if comparison.mode != "absolute" else {"mode": "absolute"}
-        if comparison.mode == "difference":
-            out["comparison"]["evaluation_net_flows"] = [
-                self._decl_affine(self._evaluation_cash(year)) for year in range(years + 1)
-            ]
+        out: dict[str, object] = {"construction_units": construction_units}
+        if planning_variables:
+            out["planning_variables"] = planning_variables
         return MappingProxyType(out)
 
     def demand_epigraphs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -5740,7 +5057,6 @@ class _ProjectBuilder:
                 self._source("planning.objective", "objective")
                 objective, objective_unit = self._build_objective()
         self._checkpoint()
-        self._component_declarations = self.finance_components()
         return objective, objective_unit
 
     def _build(self) -> tuple[SparseModel, Mapping[str, str], str]:
@@ -5788,6 +5104,5 @@ __all__ = [
     "build_project_model_from_normalized",
     "build_project_model_with_facts_from_normalized",
     "build_project_model_package_from_normalized",
-    "finance_component_declarations_from_normalized",
     "step_series_declarations_from_normalized",
 ]

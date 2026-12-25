@@ -9,7 +9,7 @@ import json
 import subprocess
 
 import pytest
-from _compiler_testkit import make_synthetic_builder
+from _compiler_testkit import builder_finance_components, make_synthetic_builder
 from device_testkit import list_devices
 from iesplan.devices.contracts2 import canonical_bytes, from_dict, to_dict
 from iesplan.devices.parser2 import parse_device_model_v2
@@ -285,7 +285,7 @@ def test_cost_and_annual_maintenance_use_the_same_planned_size(battery):
     assert b.inventory.sealed
     assert any(op.kind == "construction_item" for op in b.inventory.operations)
     assert any(op.kind == "maintenance_item" for op in b.inventory.operations)
-    components = b.finance_components()
+    components = builder_finance_components(b)
     for field in ("construction", "maintenance"):
         component = components[f"cell__{field}"]
         assert component["constant"] == 0
@@ -423,9 +423,7 @@ def test_planned_capacity_capex_and_dated_maintenance_recover_from_one_solution(
     assert len(b.analysis.relations("maintenance_item")) == 3
     assert len(b.analysis.relations("annual_cash")) == 2
     b._retain_operating_facts()
-    declared = b.financial_facts()
-    assert declared["annual_operation"][0]["financial_year"] == 2
-    assert declared["annual_operation"][1]["financial_year"] == 3
+    assert [rel.payload.year for rel in b.analysis.relations("annual_cash")] == [2, 3]
 
     primal = _solve(b, tmp_path, demand_w=4000)
     assert primal["battery_size"] == pytest.approx(36_000_000, abs=1)

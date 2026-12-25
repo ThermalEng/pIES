@@ -115,9 +115,9 @@ parameter_presets:
       emission_bindings: []
       renewable_devices: []
       demand_devices: []
-      grid_import_variable_ids: [electricity_import, grid_import_kw]
+      grid_import_variable_ids: [electricity_import]
       generation_variable_ids: [electric_out]
-      demand_variable_ids: [electricity_in, load_kw]
+      demand_variable_ids: [electricity_in]
 runtime:
   entrypoint: [python3, evaluate.py]
   language: python
@@ -238,8 +238,8 @@ parameters_schema:
           zh-CN: 末端电负荷设备
           en-US: End-use electric load devices
         description:
-          zh-CN: 选择参与供能可靠性与负荷满足率统计的负荷类设备实例；留空时仅回退匹配变量名为 load_kw 的序列。
-          en-US: Select load device instances for supply-reliability KPIs; when empty, falls back to matching variable_id == 'load_kw' only.
+          zh-CN: 选择参与供能可靠性与负荷满足率统计的负荷类设备实例；留空时供能可靠率指标为空。
+          en-US: Select load device instances for supply-reliability KPIs; when empty, supply reliability is unavailable.
         impact:
           zh-CN: 官方电负荷模型使用 electricity_in 端口，建议显式绑定全部电负荷实例以确保可靠率指标可用。
           en-US: Official electric_load uses electricity_in; bind your electric load instances explicitly so supply reliability is evaluated.
@@ -247,7 +247,7 @@ parameters_schema:
       type: array
       items:
         type: string
-      default: [electricity_import, grid_import_kw]
+      default: [electricity_import]
       engineering_semantics:
         label:
           zh-CN: 购电变量标识
@@ -277,7 +277,7 @@ parameters_schema:
       type: array
       items:
         type: string
-      default: [electricity_in, load_kw]
+      default: [electricity_in]
       engineering_semantics:
         label:
           zh-CN: 负荷变量标识

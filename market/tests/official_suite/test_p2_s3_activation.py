@@ -188,12 +188,12 @@ def test_fixed_residual_zero_basis_does_not_request_a_lower_bound() -> None:
         salvage_recovery=True,
     )
     builder._register_asset_schedule(spec, _AffineAcc())
-    assert len(builder._fact_depr) == 1
-    assert builder._fact_depr[0]["amount"].terms == {}
-    assert builder._fact_depr[0]["amount"].constant == 0.0
-    assert len(builder._fact_salvage) == 1
-    assert builder._fact_salvage[0]["amount"].terms == {}
-    assert builder._fact_salvage[0]["amount"].constant == 0.0
+    assert 1 in builder._depr_by_year
+    assert builder._depr_by_year[1].terms == {}
+    assert builder._depr_by_year[1].constant == 0.0
+    assert 1 in builder._fact_cash
+    assert builder._fact_cash[1].terms == {}
+    assert builder._fact_cash[1].constant == 0.0
     assert builder.rows == []
 
 
@@ -222,7 +222,7 @@ def test_fixed_residual_formed_basis_uses_only_its_proven_lower_side() -> None:
         salvage_recovery=True,
     )
     builder._register_asset_schedule(spec, basis)
-    annual = builder._fact_depr[0]["amount"]
+    annual = builder._depr_by_year[1]
     # (1 - 0.05) / 10 = 0.095 -> 50000 * 0.095 = 4750, 3500 * 0.095 = 332.5
     assert annual.constant == pytest.approx(4750.0)
     assert annual.terms == {"q": pytest.approx(332.5)}

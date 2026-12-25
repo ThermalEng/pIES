@@ -345,11 +345,6 @@ def build_acceleration_payload(
 ) -> dict[str, Any]:
     """Build the ``ies.solver-acceleration`` JSON document for ``input/acceleration.json``."""
     families, non_mutex_ints = extract_verified_complementarity_families(model, sources)
-    technical_pairs: list[list[int]] = []
-    for fam in families:
-        if fam["kind"] == "technical":
-            technical_pairs.extend(fam["pairs"])
-    technical_pairs.sort(key=lambda item: item[0])
     global_continuous = sorted({
         int(col) for group in sources.get("groups", ())
         if group.get("role") == "column:planning"
@@ -361,7 +356,6 @@ def build_acceleration_payload(
         "schema_version": ACCELERATION_SCHEMA_VERSION,
         "num_columns": len(model.columns),
         "num_rows": len(model.rows),
-        "technical_mutex_pairs": technical_pairs,
         "complementarity_families": families,
         "non_mutex_integer_cols": non_mutex_ints,
         "global_continuous_cols": global_continuous,

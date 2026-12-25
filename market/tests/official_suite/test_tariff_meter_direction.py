@@ -9,7 +9,12 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-from _compiler_testkit import build_project_model_package, inline_assembly_doc
+from _compiler_testkit import (
+    build_project_model_package,
+    builder_finance_components,
+    inline_assembly_doc,
+    make_project_builder,
+)
 from device_testkit import validate_assembly_doc
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import dump as yaml_dump
@@ -107,9 +112,11 @@ def test_four_port_and_settlement_combinations_reach_cashflow(interface, directi
         mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.16.2",
         precision="medium", time_limit_seconds=600, outputs=["solution"],
     )
-    model, _, unit, facts, components, _, _ = build_project_model_package(
+    builder = make_project_builder(
         checked.artifact, models, materialized, finance, config, _evaluation()
     )
+    model, _, unit = builder.build()
+    components = builder_finance_components(builder)
     assert unit == "CNY"
     name = f"heater1__{interface}__energy_{direction}"
     assert name in components
@@ -124,17 +131,14 @@ def test_four_port_and_settlement_combinations_reach_cashflow(interface, directi
     assert all(key.startswith(f"heater1__{interface}__t") for key in own_terms)
     assert dict(model.objective.terms)[(target, 0)] == pytest.approx(expected)
 
-    first_year = facts["annual_operation"][0]
-    assert first_year["financial_year"] == 2
-    assert first_year["energy_net"]["terms"][target] == pytest.approx(-expected)
-    assert len(first_year["energy_net"]["terms"]) == 8760
+    energy_y2 = builder._annual_energy_net[2].terms
+    assert energy_y2[target] == pytest.approx(-expected)
+    assert len(energy_y2) == 8760
     # Even if an entirely different input is nonzero, no implicit 'all inputs' sale.
     other = "electricity_in" if interface == "heat_out" else "heat_out"
     assert all(not key.startswith(f"heater1__{other}__") for key in own_terms)
     # Cash contains this period's net, including any independently priced O&M.
-    assert facts["annual_net_flows"][2]["terms"][target] == pytest.approx(
-        first_year["net"]["terms"][target]
-    )
+    assert builder._fact_cash[2].terms[target] == pytest.approx(energy_y2[target])
 
 
 @pytest.mark.parametrize(("price", "expected"), [("1.2", -0.0012), ("0", 0), ("-0.4", 0.0004)])
@@ -147,12 +151,14 @@ def test_source_out_sale_keeps_signed_positive_zero_negative_prices(price, expec
         mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.16.2",
         precision="medium", time_limit_seconds=600, outputs=["solution"],
     )
-    _, _, _, facts, components, _, _ = build_project_model_package(
+    builder = make_project_builder(
         checked.artifact, models, materialized, finance, config, _evaluation()
     )
+    builder.build()
+    components = builder_finance_components(builder)
     source = components["heater1__heat_out__energy_sale"]
     assert source["terms"].get("heater1__heat_out__t0", 0) == pytest.approx(expected)
-    assert facts["annual_operation"][0]["energy_net"]["terms"].get(
+    assert builder._annual_energy_net[2].terms.get(
         "heater1__heat_out__t0", 0
     ) == pytest.approx(-expected)
 
@@ -205,7 +211,7 @@ def test_property_ref_meter_uses_effective_planning_floor(
         mode="planning", generator=GENERATOR_REF, solver="ies.solver.highs@1.16.2",
         precision="medium", time_limit_seconds=600, outputs=["solution"],
     )
-    model, _, _, _, _, _, _ = build_project_model_package(
+    model, _, _, _, _, _ = build_project_model_package(
         checked.artifact, models, materialized, finance, config, _evaluation(),
     )
     variables = {var.name: var for var in model.variables}

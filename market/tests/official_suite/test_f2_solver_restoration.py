@@ -308,31 +308,6 @@ def test_f2_target_generator_and_highs_e2e_equivalence(tmp_path: Path) -> None:
     assert isinstance(eng["system_series"], dict)
 
 
-def test_f2_epigraphs_emitted_when_monthly_demand_present() -> None:
-    """When demand epigraphs exist, input/epigraphs.json is emitted cleanly."""
-    from milp.highs_milp import epigraphs_bytes
-    from milp.linear import LinearExpression, LinearModel, LinearVariable
-    from milp.matrix import SparseModel
-
-    lin = LinearModel(
-        variables=(
-            LinearVariable("peak", lower=0.0),
-            LinearVariable("f0", lower=0.0),
-            LinearVariable("f1", lower=0.0),
-        ),
-        constraints=(),
-        objective=LinearExpression(terms=((("peak", 0), 1.0),), constant=0.0),
-    )
-    sparse = SparseModel.from_public(lin)
-    raw = json.loads(epigraphs_bytes(sparse, [("peak", ("f0", "f1"))]))
-    assert raw == {
-        "schema": "ies.solver-epigraph",
-        "schema_version": "1.0.0",
-        "num_columns": 3,
-        "epigraphs": [{"peak_col": 2, "flow_cols": [0, 1]}],
-    }
-
-
 def test_f2_dual_state_statuses_and_receipt_failures(tmp_path: Path) -> None:
     """Verify feasible/time_limit/infeasible/unbounded and non-succeeded receipt handling."""
     bundle = _minimal_bundle(
@@ -974,7 +949,6 @@ def test_f2_planning_scale_explicit_conversions_and_no_unit_label_guessing(tmp_p
         target_parameter_records(
             sparse,
             {"cap_w": "W"},
-            {},
             (),
             {
                 "construction_units": [

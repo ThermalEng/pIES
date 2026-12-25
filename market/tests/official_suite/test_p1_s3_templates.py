@@ -13,6 +13,7 @@ import tracemalloc
 
 import pytest
 from _compiler_testkit import (
+    builder_finance_components,
     compile_technical,
     lower_expression,
     lower_relation,
@@ -485,7 +486,7 @@ def test_same_docker_s2_s3_full_campus_build_and_exact_mps(tmp_path):
     old_blob = (tmp_path / "s2-reference.mps")
     old_blob.write_text(old_mps, encoding="utf-8")
     old_facts = old_builder.financial_facts()
-    old_components = old_builder.finance_components()
+    old_components = builder_finance_components(old_builder)
     # Do not retain the S2 full-series/column maps in the Python heap when
     # measuring S3's tracemalloc peak: serialize the exact comparison facts.
     (tmp_path / "s2-units.json").write_text(
@@ -513,7 +514,7 @@ def test_same_docker_s2_s3_full_campus_build_and_exact_mps(tmp_path):
     )
     assert current_mps == old_blob.read_text(encoding="utf-8")
     assert builder.financial_facts() == old_facts
-    assert builder.finance_components() == old_components
+    assert builder_finance_components(builder) == old_components
     assert list(builder.step_series()) == json.loads(
         (tmp_path / "s2-series.json").read_text(encoding="utf-8")
     )

@@ -36,7 +36,7 @@ def _copy_market(dest: Path) -> Path:
 
 def test_device_equation_grammar_cycle_and_package_limits(tmp_path: Path) -> None:
     """P1: Market device validator aligns equation grammar, LHS arity, cycles, and package limits."""
-    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r3/ies.device.heat_pump.device.yaml"
+    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r4/ies.device.heat_pump.device.yaml"
     base_doc = load_strict_yaml(sample_path, label="heat_pump")
     assert (
         validate_device_model_mapping(base_doc, allow_user_namespace=False)["device"]["id"]
@@ -71,20 +71,15 @@ def test_device_equation_grammar_cycle_and_package_limits(tmp_path: Path) -> Non
         validate_device_model_mapping(cyc, allow_user_namespace=False)
 
     mkt = _copy_market(tmp_path / "pkg_limit_market")
-    dev_dir = mkt / "artifacts/ies/ies.device.heat_pump/r3"
-    data_dir = dev_dir / "data"
-    data_dir.mkdir(exist_ok=True)
-    csv_body = (
-        "# schema: ies.device-data\n"
-        "# schema_version: 1.0.0\n"
-        "# source_mode: data_full\n"
-        "# resolution: 1h\n"
-        "# unit.val: kW\n"
-        "step,val\n"
-        + "".join(f"{i},1.0\n" for i in range(24))
+    dev_dir = mkt / "artifacts/ies/ies.device.heat_pump/r4"
+    assets_dir = dev_dir / "assets"
+    assets_dir.mkdir(exist_ok=True)
+    svg_body = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<rect width="10" height="10"/></svg>\n'
     )
     for i in range(MAX_DEVICE_PACKAGE_ENTRIES):
-        (data_dir / f"extra_{i:03d}.csv").write_text(csv_body, encoding="utf-8")
+        (assets_dir / f"extra_{i:03d}.svg").write_text(svg_body, encoding="utf-8")
     with pytest.raises(MarketValidationError, match="exceeds max entries"):
         check_market_pr(mkt)
     with pytest.raises(MarketError, match="exceeds max entries"):
@@ -295,7 +290,7 @@ def test_yaml12_scalars_on_off_and_leading_zero_int() -> None:
 
 def test_equation_decimal_constant_and_variable_valid_range() -> None:
     """Decimal constants like 0.5 are allowed; variable valid_range minimum > maximum is rejected."""
-    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r3/ies.device.heat_pump.device.yaml"
+    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r4/ies.device.heat_pump.device.yaml"
     base_doc = load_strict_yaml(sample_path)
 
     good_doc = copy.deepcopy(base_doc)
@@ -358,7 +353,7 @@ def test_public_unit_vocabulary_parity_accepts_celsius_and_rejects_degc() -> Non
     assert parse_unit_dims("°C") == {"temperature": 1}
     assert is_known_unit("degC") is False
 
-    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r3/ies.device.heat_pump.device.yaml"
+    sample_path = MARKET_ROOT / "artifacts/ies/ies.device.heat_pump/r4/ies.device.heat_pump.device.yaml"
     base_doc = load_strict_yaml(sample_path, label="heat_pump")
 
     ok_doc = copy.deepcopy(base_doc)

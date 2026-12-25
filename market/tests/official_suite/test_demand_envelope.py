@@ -25,7 +25,7 @@ from legacy_solve_testkit import (
     succeeded_receipt,
 )
 from milp import project
-from milp.parameters import RECORDS_PATH
+from milp.highs_milp import RECORDS_PATH
 from test_issue04_d2 import POWER_KW, _inputs
 from test_p3_f1_contract import _amount, _money
 from test_vat_monthly import _solve_internal
@@ -683,16 +683,10 @@ def test_mixed_certified_and_uncertified_meters_isolated_in_same_model(tmp_path,
     assert re.findall(rb"grid1__supply__demand_peak_m\d+__floor_\d+", mps_raw)
     assert re.findall(rb"gen1__supply__demand_peak_m\d+__bit\d+", mps_raw)
     assert re.findall(rb"gen1__supply__demand_peak_m\d+__select_\d+", mps_raw)
-    col_names = []
-    epigraph_peaks = []
-    for line in text_lines(bundle.files[RECORDS_PATH]):
-        rec = json.loads(line)
-        if rec[0] == "column_names":
-            col_names.extend(rec[1])
-        elif rec[0] == "epigraph":
-            epigraph_peaks.append(col_names[rec[1]])
-    assert len(epigraph_peaks) == 12
-    assert all(name.startswith("grid1__supply__demand_peak_m") for name in epigraph_peaks)
+    assert not any(
+        json.loads(line)[0] in ("epigraph", "epigraph_flows", "epigraph_end")
+        for line in text_lines(bundle.files[RECORDS_PATH])
+    )
 
     monkeypatch.setattr(project, "monotone_demand_meters", lambda *_, **__: frozenset())
     exact, exact_sealed, _ = _solved(inputs, tmp_path / "exact")
