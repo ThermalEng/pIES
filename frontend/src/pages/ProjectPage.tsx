@@ -200,7 +200,7 @@ function AutosaveIndicator({ status }: { status: AutosaveStatus }) {
 export default function ProjectPage() {
   const { t } = useI18n()
   const navigate = useNavigate()
-  const { projectId, project, currentVersion, autosave, refresh } = useWorkbench()
+  const { projectId, project, isOwner, currentVersion, autosave, refresh } = useWorkbench()
   const [cloneOpen, setCloneOpen] = useState(false)
   const [compatReport, setCompatReport] = useState<ProjectPluginCompatibilityReport | null>(null)
   const [compatDialogOpen, setCompatDialogOpen] = useState(false)
@@ -280,7 +280,7 @@ export default function ProjectPage() {
           </div>
           <div className="wb-header__status">
             <AutosaveIndicator status={autosave} />
-            {project && project.role === 'owner' ? (
+            {isOwner ? (
               <Button size="sm" variant="secondary" onClick={() => setCloneOpen(true)}>
                 {t('ies.project.clone_title')}
               </Button>
@@ -304,7 +304,7 @@ export default function ProjectPage() {
         open={compatDialogOpen}
         projectId={projectId}
         report={compatReport}
-        canUpgrade={Boolean(project && project.role === 'owner' && project.status === 'active')}
+        canUpgrade={Boolean(isOwner && project?.status === 'active')}
         onClose={() => setCompatDialogOpen(false)}
         onUpgraded={(nextReport) => {
           setCompatReport(nextReport)

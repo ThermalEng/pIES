@@ -16,7 +16,7 @@ import { getProject } from '../features/projects'
 import { listVersions } from '../features/project-versions'
 import { getTaskDetail, listTasks, loadTaskDraft } from '../features/tasks'
 import { errorMessage, translateError } from '../i18n'
-import type { ApiError, Project, ProjectVersion, Task, TaskDetail } from '../types'
+import type { ApiError, Project, ProjectVersion, Task, TaskDetail, User } from '../types'
 import { selectDefaultTaskId, selectEvidencePackage, type SelectedEvidence } from '../lib/taskSelection'
 
 /** 自动保存状态(工作台头部指示)。 */
@@ -27,6 +27,8 @@ export interface WorkbenchValue {
   projectId: number
   /** 项目信息(加载中与加载失败均为 null, 以 projectLoading/projectError 区分)。 */
   project: Project | null
+  /** 当前登录用户是否为该项目所有者（由 project.owner_id === currentUser.id 权威派生）。 */
+  isOwner: boolean
   /** 项目主体仍在加载(初始与每次重读期间为 true)。 */
   projectLoading: boolean
   /** 项目主体读取失败的真实错误(成功与加载中为 null)。 */
@@ -94,7 +96,15 @@ export function useAutosave(): { status: AutosaveStatus; setStatus: (status: Aut
  * 工作台上下文 Provider:加载项目信息与版本列表,跟踪在线/离线状态,
  * 持有自动保存状态(由子页面通过 setAutosave 更新)。
  */
-export function WorkbenchProvider({ projectId, children }: { projectId: number; children: ReactNode }) {
+export function WorkbenchProvider({
+  projectId,
+  currentUser = null,
+  children,
+}: {
+  projectId: number
+  currentUser?: User | null
+  children: ReactNode
+}) {
   const [project, setProject] = useState<Project | null>(null)
   const [projectLoading, setProjectLoading] = useState(true)
   const [projectError, setProjectError] = useState<string | null>(null)
@@ -246,11 +256,13 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
   }, [refresh])
 
   const currentVersion = versions.length > 0 ? versions[versions.length - 1] : null
+  const isOwner = Boolean(project && currentUser && project.owner_id === currentUser.id)
 
   const value = useMemo<WorkbenchValue>(
     () => ({
       projectId,
       project,
+      isOwner,
       projectLoading,
       projectError,
       versions,
@@ -265,7 +277,7 @@ export function WorkbenchProvider({ projectId, children }: { projectId: number; 
       refresh,
       refreshDetailed,
     }),
-    [projectId, project, projectLoading, projectError, versions, currentVersion, autosave, refresh, refreshDetailed, selectedTaskId, setSelectedTaskId, draftLoadingTaskId, selectTaskWithDraft, loadTaskIntoWorkspace],
+    [projectId, project, isOwner, projectLoading, projectError, versions, currentVersion, autosave, refresh, refreshDetailed, selectedTaskId, setSelectedTaskId, draftLoadingTaskId, selectTaskWithDraft, loadTaskIntoWorkspace],
   )
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>

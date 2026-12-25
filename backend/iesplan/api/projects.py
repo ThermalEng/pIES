@@ -156,7 +156,7 @@ def create_project_endpoint(
         baseline_scenario_mode=payload.baseline_scenario_mode,
         description=payload.description,
     )
-    return {"project": project_ops.project_to_dict(project), "my_role": "owner"}
+    return {"project": project_ops.project_to_dict(project)}
 
 
 @router.get("", summary="我可见的项目列表")

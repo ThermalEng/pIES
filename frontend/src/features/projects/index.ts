@@ -60,4 +60,3 @@ export type {
   ProjectMutationResponseDto,
   ProjectViewResponseDto,
 } from './contracts'
-export { roleOf } from './contracts'

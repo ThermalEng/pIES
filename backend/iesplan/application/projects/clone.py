@@ -473,7 +473,6 @@ def clone_project_case(
     cloned = clone_project(db, user, project_id, name=name, description=description)
     return {
         "project": project_to_dict(cloned),
-        "my_role": "owner",
     }
 
 

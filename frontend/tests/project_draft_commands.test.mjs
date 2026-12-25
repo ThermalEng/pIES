@@ -97,7 +97,6 @@ globalThis.fetch = async (url, init = {}) => {
             task_working_inputs: { sample: 'val' },
           },
         },
-        my_role: 'owner',
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     )
@@ -192,7 +191,6 @@ globalThis.fetch = async (url, init = {}) => {
         },
       },
     },
-    my_role: 'owner',
   }
   const section = modelSectionFromView(viewDto)
   check('modelSectionFromView: 修订号透传', section.revision === 7)

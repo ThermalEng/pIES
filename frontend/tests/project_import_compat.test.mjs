@@ -91,13 +91,12 @@ const sampleProjectDto = {
 
   const mapped = confirmFromServer({
     project: sampleProjectDto,
-    my_role: 'owner',
     plugin_compatibility: compatPayload,
   })
   check(
-    'confirmFromServer: 透传 project / myRole / pluginCompatibility',
+    'confirmFromServer: 透传 project / pluginCompatibility 且不再输出 myRole',
     mapped.project.id === 108
-      && mapped.myRole === 'owner'
+      && !('myRole' in mapped)
       && mapped.pluginCompatibility !== null
       && mapped.pluginCompatibility.auto_upgraded.length === 1
       && mapped.pluginCompatibility.auto_upgraded[0].stable_id === 'ies.generator.highs_milp'
@@ -107,7 +106,6 @@ const sampleProjectDto = {
 
   const mappedMissing = confirmFromServer({
     project: sampleProjectDto,
-    my_role: 'owner',
   })
   check(
     'confirmFromServer: 缺省 plugin_compatibility 时归一化为 null',

@@ -9,7 +9,6 @@ import type {
   ImportConfirmResponseDto,
   ImportProposalResponseDto,
 } from './contracts'
-import { confirmedRole } from './contracts'
 import type { ProposalView } from './model'
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -53,11 +52,10 @@ export function proposalFromServer(body: ImportProposalResponseDto): ImportPropo
   }
 }
 
-/** 确认信封 {project, my_role, plugin_compatibility?} → 前端确认结果(项目主体经 projects 映射复用)。 */
+/** 确认信封 {project, plugin_compatibility?} → 前端确认结果(项目主体经 projects 映射复用)。 */
 export function confirmFromServer(body: ImportConfirmResponseDto): ImportConfirmResult {
   return {
-    project: projectFromDto(body.project, body.my_role),
-    myRole: confirmedRole(body.my_role),
+    project: projectFromDto(body.project),
     pluginCompatibility: body.plugin_compatibility ?? null,
   }
 }

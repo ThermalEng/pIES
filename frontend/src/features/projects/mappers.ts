@@ -26,16 +26,15 @@ import type {
   ProjectMutationResponseDto,
   ProjectViewResponseDto,
 } from './contracts'
-import { roleOf } from './contracts'
 
-/** 列表信封 {projects} → 项目模型(行内 my_role 提升为 role)。 */
+/** 列表信封 {projects} → 项目模型。 */
 export function projectListFromServer(body: ProjectListResponseDto, params?: ProjectListParams): Project[] {
   void params
-  return body.projects.map((p) => projectFromDto(p, p.my_role))
+  return body.projects.map((p) => projectFromDto(p))
 }
 
 /** 项目主体 DTO → 前端 Project(草稿缺席时无 draft 键, 不猜测)。 */
-export function projectFromDto(p: ProjectDto, myRole: unknown): Project {
+export function projectFromDto(p: ProjectDto): Project {
   return {
     id: p.id,
     name: p.name,
@@ -51,13 +50,12 @@ export function projectFromDto(p: ProjectDto, myRole: unknown): Project {
     created_at: p.created_at,
     updated_at: p.updated_at,
     created_by: p.created_by,
-    role: roleOf(myRole),
   }
 }
 
-/** 项目视图 {project, draft, my_role} → 前端 Project(含草稿摘要)。 */
+/** 项目视图 {project, draft} → 前端 Project(含草稿摘要)。 */
 export function projectFromView(body: ProjectViewResponseDto): Project {
-  const out = projectFromDto(body.project, body.my_role)
+  const out = projectFromDto(body.project)
   out.draft = draftFromView(body.draft)
   return out
 }
@@ -186,7 +184,7 @@ export function resolveCloneSubmitInput(
   return { name: trimmed }
 }
 
-/** 创建/克隆/归档响应 {project, my_role} → 前端 Project。 */
+/** 创建/克隆/归档响应 {project} → 前端 Project。 */
 export function projectFromMutation(res: ProjectMutationResponseDto): Project {
-  return projectFromDto(res.project, res.my_role)
+  return projectFromDto(res.project)
 }

@@ -376,15 +376,14 @@ def test_success_wrappers_projects_domain(client: TestClient, db: Session) -> No
         headers=_bearer(tok),
     )
     assert resp.status_code == 201, resp.text
-    body = _assert_wrapper(resp, {"project", "my_role"})
+    body = _assert_wrapper(resp, {"project"})
     _assert_wrapper(client.get("/api/projects", headers=_bearer(tok)), {"projects"})
     pid = body["project"]["id"]
     view = _assert_wrapper(
         client.get(f"/api/projects/{pid}", headers=_bearer(tok)),
-        {"project", "draft", "versions", "my_role"},
+        {"project", "draft", "versions"},
     )
     assert isinstance(view["draft"], dict) and "revision" in view["draft"]
-    assert isinstance(view["my_role"], str)
     _assert_wrapper(client.get(f"/api/projects/{pid}/versions", headers=_bearer(tok)), {"versions"})
 
 

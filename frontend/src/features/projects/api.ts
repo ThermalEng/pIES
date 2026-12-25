@@ -43,7 +43,7 @@ export async function listProjects(params?: ProjectListParams): Promise<PageResu
   return { items, next_cursor: null, limit: items.length }
 }
 
-/** 创建项目(请求体与后端 ProjectCreateRequest 同形; 响应 {project, my_role})。 */
+/** 创建项目(请求体与后端 ProjectCreateRequest 同形; 响应 {project})。 */
 export async function createProject(input: ProjectCreateInput): Promise<Project> {
   const body = await request<ProjectMutationResponseDto>('/projects', {
     method: 'POST',
@@ -52,13 +52,13 @@ export async function createProject(input: ProjectCreateInput): Promise<Project>
   return projectFromMutation(body)
 }
 
-/** 项目视图(精确 {project, draft, versions, my_role}; versions 由版本特性消费)。 */
+/** 项目视图(精确 {project, draft, versions}; versions 由版本特性消费)。 */
 export async function getProject(id: number): Promise<Project> {
   const body = await request<ProjectViewResponseDto>(`/projects/${id}`)
   return projectFromView(body)
 }
 
-/** 轻量克隆项目(请求体与后端 ProjectCloneRequest 同形; 响应 {project, my_role})。 */
+/** 轻量克隆项目(请求体与后端 ProjectCloneRequest 同形; 响应 {project})。 */
 export async function cloneProject(id: number, input?: ProjectCloneInput): Promise<Project> {
   const body = await request<ProjectMutationResponseDto>(`/projects/${id}/clone`, {
     method: 'POST',
@@ -67,13 +67,13 @@ export async function cloneProject(id: number, input?: ProjectCloneInput): Promi
   return projectFromMutation(body)
 }
 
-/** 归档项目(响应 {project, my_role})。 */
+/** 归档项目(响应 {project})。 */
 export async function archiveProject(id: number): Promise<Project> {
   const body = await request<ProjectMutationResponseDto>(`/projects/${id}/archive`, { method: 'POST' })
   return projectFromMutation(body)
 }
 
-/** 撤销归档(响应 {project, my_role})。 */
+/** 撤销归档(响应 {project})。 */
 export async function unarchiveProject(id: number): Promise<Project> {
   const body = await request<ProjectMutationResponseDto>(`/projects/${id}/unarchive`, { method: 'POST' })
   return projectFromMutation(body)
