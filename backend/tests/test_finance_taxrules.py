@@ -740,7 +740,7 @@ def test_manual_examples_bilingual_structural_parity(zh_rel: str, en_rel: str) -
         assert proto_doc["device"]["category"] == "conversion"
         assert proto_doc["device"]["tier"] == "specialized"
         assert proto_doc["asset_origin"] == "new"
-        assert "construction" in proto_doc["economics"]
+        assert "construction" in proto_doc["regional_economics"]["CN-Mainland"]
 
 
 # ---------------------------------------------------------------------------

@@ -191,27 +191,27 @@ def test_device_model_rejects_retired_monthly_daily_pricing() -> None:
             }
         },
         "equations": {"variables": {}, "relations": []},
-        "economics": {
-            "quote_region": "CN-Mainland",
-            "price_basis": "tax_inclusive",
-            "energy_tariffs": {
-                "elec_out": {
-                    "direction": "purchase",
-                    "tax_category": "power_trade",
-                    "pricing": {
-                        "kind": "monthly_daily",
-                        "months": {str(m): {"path": "data/day.price.csv"} for m in range(1, 13)},
-                    },
-                }
+        "regional_economics": {
+            "CN-Mainland": {
+                "price_basis": "tax_inclusive",
+                "energy_tariffs": {
+                    "elec_out": {
+                        "direction": "purchase",
+                        "tax_category": "power_trade",
+                        "pricing": {
+                            "kind": "monthly_daily",
+                            "months": {str(m): {"path": "data/day.price.csv"} for m in range(1, 13)},
+                        },
+                    }
+                },
             },
         },
     }
-    bundled = {"data/day.price.csv": _make_price_csv(["0.5"] * 24)}
-    result = parse_device_model_v2(raw, bundled_files=bundled)
+    result = parse_device_model_v2(raw)
     assert not result.ok
     assert any(
         d.severity == "error"
-        and d.location.get("field") == "economics.energy_tariffs.elec_out.pricing"
+        and d.location.get("field") == "regional_economics.CN-Mainland.energy_tariffs.elec_out.pricing"
         for d in result.diagnostics
     )
 

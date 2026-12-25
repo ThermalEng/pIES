@@ -66,7 +66,7 @@ predefined_interfaces: {}
 
 regional_economics:
   CN-Mainland:
-    price_basis: tax_exclusive
+    price_basis: tax_inclusive
     construction:
       - id: equipment
         tax_category: equip_10y
