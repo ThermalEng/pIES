@@ -71,7 +71,7 @@ def build_assembly_doc_from_content(
       interface ID。无 model 节、无 devices 表即阻断，不读扁平内容。
 
     字段映射:
-    - assembly.id/name: 内容 name(必填, 缺失阻断; id 为其 slug);
+    - assembly.id/name: 内容 name(必填, 缺失阻断; id 优先由 name slug 派生, 无可用 ASCII 字符时回退 `"assembly"`, name 保留原文);
     - project_baseline: 内容 project_baseline 显式声明
       (resolution/start_year/scenario_mode 必填, 缺失/非法阻断;
       不保存时区与起止时间);
@@ -111,16 +111,7 @@ def build_assembly_doc_from_content(
         return BuildDocResult(doc=None, diagnostics=diags)
     slug = _slugify_id(name)
     if not slug:
-        diags.append(
-            make_diag(
-                ASM_CONV_UNMAPPABLE,
-                severity="error",
-                blocking=True,
-                params={"reason": "assembly_id_empty", "value": name},
-                location={"object_type": "assembly", "field": "name"},
-            )
-        )
-        return BuildDocResult(doc=None, diagnostics=diags)
+        slug = "assembly"
 
     # 1) 项目计算基线(resolution/start_year/scenario_mode 必须显式声明,
     #    无静默默认;不保存时区与起止时间)
@@ -211,11 +202,11 @@ def build_assembly_doc_from_content(
     for d, ref in zip(devices_raw, refs, strict=True):
         if not isinstance(d, Mapping):
             continue
-        name = d.get("name")
-        if isinstance(name, str) and name and name not in name_ref_of:
-            name_ref_of[name] = ref
+        dev_name = d.get("name")
+        if isinstance(dev_name, str) and dev_name and dev_name not in name_ref_of:
+            name_ref_of[dev_name] = ref
             ifaces = d.get("interfaces")
-            name_ifaces_of[name] = ifaces if isinstance(ifaces, Mapping) else {}
+            name_ifaces_of[dev_name] = ifaces if isinstance(ifaces, Mapping) else {}
     devices_out: dict[str, dict] = {}
     seen_refs: set[str] = set()
     for d, dev_id in sorted(zip(devices_raw, refs, strict=True), key=lambda t: t[1]):
@@ -250,13 +241,13 @@ def build_assembly_doc_from_content(
 
     # 4) 连接(2.0 名键形态: from_device/from_port/to_device/to_port 显式端点,
     #    端口名即设备描述的真实 interface ID);
-    #    边 id 由连接 name 确定性派生(slug),满足新格式局部 ID(lower_snake)约束;
-    #    端点缺失 / 设备或接口不可解析 / 边 id 重复一律阻断(无静默丢弃)
+    #    边 id: 纯 ASCII 连接名由连接 name slug 派生; 含非 ASCII 字符或 slug 为空时
+    #    改为基于已唯一化端点(from_ref_base/from_port/to_ref_base/to_port)确定性派生,
+    #    避免剥离中文后发生碰撞; 端点缺失 / 设备或接口不可解析 / 边 id 重复一律阻断(无静默丢弃)
     connections_out: dict[str, dict] = {}
     for c in sorted(conns_raw, key=lambda x: str(x.get("name") or "")):
         raw_name = c.get("name") if isinstance(c, Mapping) else None
-        edge_id = _slugify_id(raw_name) if isinstance(raw_name, str) else ""
-        if not edge_id:
+        if not isinstance(raw_name, str) or not raw_name.strip():
             diags.append(
                 make_diag(
                     ASM_CONV_UNMAPPABLE,
@@ -267,6 +258,8 @@ def build_assembly_doc_from_content(
                 )
             )
             continue
+        raw_slug = _slugify_id(raw_name)
+        edge_id = raw_slug or raw_name
         ends = (
             c.get("from_device"),
             c.get("from_port"),
@@ -327,6 +320,8 @@ def build_assembly_doc_from_content(
                 )
             )
             continue
+        if not raw_name.isascii() or not raw_slug:
+            edge_id = _slugify_id(f"{from_ref_base}_{from_port}_to_{to_ref_base}_{to_port}")
         if edge_id in connections_out:
             diags.append(
                 make_diag(
