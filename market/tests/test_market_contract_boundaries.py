@@ -108,14 +108,14 @@ def test_official_immutability_in_check_pr_and_export(tmp_path: Path) -> None:
         check_market_pr(repo, base_ref="main")
 
     git("checkout", "-b", "delist-official", "main")
-    hp_meta = repo / "artifacts/ies/ies.device.heat_pump/r3/meta.yaml"
+    hp_meta = repo / "artifacts/ies/ies.device.heat_pump/r4/meta.yaml"
     meta_txt = hp_meta.read_text(encoding="utf-8")
     if "delisted:" in meta_txt:
         meta_txt = meta_txt.replace("delisted: false", "delisted: true")
     else:
         meta_txt = meta_txt + "delisted: true\n"
     hp_meta.write_text(meta_txt, encoding="utf-8")
-    git("commit", "-am", "delist official r3")
+    git("commit", "-am", "delist official r4")
     assert check_market_pr(repo, base_ref="main")["ok"] is True
 
     target = tmp_path / "export_target"
