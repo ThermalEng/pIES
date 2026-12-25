@@ -648,11 +648,13 @@ def test_effective_deep_immutable():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("unit", ["CNY/kW", "元/kW", "1"])
+@pytest.mark.parametrize(
+    "unit", ["CNY/kW", "元/kW", "1", "CNY·m2/W", "CNY·m2/W/a", "CNY·h/m3", "CNY·K"]
+)
 def test_triplet_unit_fields_accept_valid_pure_units(unit: str):
     assert Money.from_dict({"value": "1450", "unit": unit}, field="money").unit == unit
     assert SeriesMeta.from_dict({"resolution": "1h", "point_count": 24, "unit": unit}).unit == unit
-    if unit == "CNY/kW":
+    if unit.startswith("CNY"):
         amt = AmountDefinition.from_dict(
             {
                 "axis": "scalar",
