@@ -491,13 +491,11 @@ class TestComputeChainEndToEnd:
     def test_retired_predictions_rejected_at_save(
         self, client: TestClient, db: Session
     ) -> None:
-        from stage_testkit import OFFICIAL_NAIVE_PREDICTOR_REF as NAIVE_PREDICTOR_REF  # noqa: E402
-
         body = dict(CALCULATION_CONFIG)
         body["predictions"] = [
             {
                 "target": {"instance": "d1", "interface": "e_load"},
-                "algorithm": NAIVE_PREDICTOR_REF,
+                "algorithm": "ies.predictor.naive@1.0.0",
                 "parameters": {},
             }
         ]

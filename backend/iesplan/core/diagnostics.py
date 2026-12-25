@@ -211,7 +211,7 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
             "DATA-STEP-003": "step_not_contiguous",
             "DATA-STEP-004": "step_count_mismatch",
             "DATA-STEP-005": "step_not_contiguous_raw",
-            "DATA-DAG-001": "dag_cycle_detected",
+            "DATA-DAG-001": "dag_cycle",
             "DATA-DAG-002": "dag_delete_blocked",
         }.items()
     },
