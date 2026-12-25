@@ -35,9 +35,9 @@
 
 ## 💡 Free, Easy to Use, and Flexible
 
-Built for frontline energy, HVAC, electrical, and consulting engineers, pIES brings multi-energy modeling, long-horizon optimization, and lifecycle financial analysis into one local browser workbench:
+Built for frontline energy, HVAC, electrical, and consulting engineers, pIES brings multi-energy modeling, long-horizon optimization, and lifecycle financial analysis into one browser-based workbench (available for local single-machine use, and recommended as a shared B/S server deployment for teams):
 
-- **Free**: Open-source under MPL-2.0 with zero commercial license fees; core models, datasets, and solver runs stay inside local containers, with explicit scoped-token boundaries when connecting external AI assistants.
+- **Free**: Open-source under MPL-2.0 with zero commercial license fees; core models, datasets, and solver runs stay inside your local or self-hosted server containers, with explicit scoped-token boundaries when connecting external AI assistants.
 - **Easy to Use**: Zero-code visual modeling with a built-in industrial solver and full tax-finance engine; connect your AI assistant to clean raw spreadsheets, run multi-scenario studies, and draft reports directly from sealed results.
 - **Flexible**: Equipment models, regional tax/finance presets, data generators, and solvers are completely modular—combine or customize any component without black-box lock-in.
 
@@ -170,6 +170,13 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 ## ⚡ Install and Upgrade (Windows / Linux / macOS)
 
 **Ready out of the box**: The one-click installer includes guided **Docker (with Compose v2)** setup—if Docker is not yet installed, confirm the prompt to install it automatically; if it is already running, deployment starts immediately. By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
+
+> [!TIP]
+> **Deployment Recommendation: Local Workstation vs. Team Server (Recommended for Teams)**
+>
+> pIES runs natively as a **browser-based (B/S) web workbench**:
+> - **Individual Evaluation**: One-command local setup on Windows, macOS, or Linux gets you running in minutes.
+> - **Engineering Teams &amp; Research Groups (Recommended)**: Deploying pIES on a shared Linux server or intranet workstation lets teammates **work directly in their browser with zero local Docker setup**, while dedicated server CPU/RAM keeps long 10–25 year MILP optimization runs stable without laptop sleep or memory interruptions—and simplifies account management, backups, and upgrades. See the [Deployment &amp; Operations Guide](manual/developer-guide/en-US/deployment.md) for server production setup.
 
 ### Windows One-Click Install &amp; Upgrade
 
