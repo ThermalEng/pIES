@@ -16,6 +16,9 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   // 数据管理(设计输入 §8 数据约束 / §15.3 时序字段)
   // -------------------------------------------------------------------------
   'ies.data.resolution': '时间分辨率',
+  'ies.data.duration': '时间长度',
+  'ies.data.steps_count': '{count} 步',
+  'ies.data.full_horizon_pending': '全期（{years} 年）',
   'ies.data.quality_good': '质量良好',
   'ies.data.usage': '设备引用',
   'ies.data.in_use': '已引用 ({count})',
@@ -408,6 +411,9 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
 const PAGE_MESSAGES_EN: Record<string, string> = {
   // Data management (Design Input §8 data constraints / §15.3 time-series fields)
   'ies.data.resolution': 'Resolution',
+  'ies.data.duration': 'Duration',
+  'ies.data.steps_count': '{count} steps',
+  'ies.data.full_horizon_pending': 'Full ({years}y)',
   'ies.data.quality_good': 'Good quality',
   'ies.data.usage': 'Device usage',
   'ies.data.in_use': 'In use ({count})',

@@ -9,6 +9,7 @@ import {
   deleteDataset,
   downloadTemplate as downloadDatasetTemplate,
   extractRecipeReferencedDatasetIds,
+  formatSeriesDuration,
   getDatasetRegenerationStatus,
   listDatasetsWithMeta,
   listVersions,
@@ -505,16 +506,65 @@ function VersionDetail({ version }: { version: DatasetVersion }) {
   )
 }
 
+function SeriesDurationCell({
+  version,
+  sourceMode,
+  projectBaseline,
+}: {
+  version: DatasetVersion | undefined
+  sourceMode?: string | null
+  projectBaseline: {
+    resolution?: string | null
+    start_year?: number | null
+    operation_years?: number | null
+  } | null
+}) {
+  const { locale } = useI18n()
+  const rowCount = version?.quality_report?.row_count ?? null
+  if (version && rowCount !== null && rowCount > 0) {
+    const label = formatSeriesDuration({
+      rowCount,
+      resolution: version.resolution,
+      locale,
+      projectBaseline,
+    })
+    return (
+      <div className="ies-stack" style={{ gap: '2px' }}>
+        <span className="ies-mono">{label ?? pt('ies.data.steps_count', { count: rowCount.toLocaleString() })}</span>
+        {label ? (
+          <span className="ies-text-note ies-mono">
+            {pt('ies.data.steps_count', { count: rowCount.toLocaleString() })}
+          </span>
+        ) : null}
+      </div>
+    )
+  }
+  if (!version && sourceMode === 'data_full' && projectBaseline?.operation_years) {
+    return (
+      <span className="ies-text-note">
+        {pt('ies.data.full_horizon_pending', { years: projectBaseline.operation_years })}
+      </span>
+    )
+  }
+  return <span className="ies-text-note">—</span>
+}
+
 function VersionsDialog({
   dataset,
   versions,
   usage,
+  projectBaseline,
   open,
   onClose,
 }: {
   dataset: Dataset | null
   versions: DatasetVersion[]
   usage: DraftDatasetUsage | undefined
+  projectBaseline: {
+    resolution?: string | null
+    start_year?: number | null
+    operation_years?: number | null
+  } | null
   open: boolean
   onClose: () => void
 }) {
@@ -545,6 +595,7 @@ function VersionsDialog({
             <TH>#</TH>
             <TH>{t('ies.common.created_at')}</TH>
             <TH>{pt('ies.data.resolution')}</TH>
+            <TH>{pt('ies.data.duration')}</TH>
             <TH>{pt('ies.data.quality')}</TH>
             <TH>{pt('ies.data.license')}</TH>
             <TH>{pt('ies.data.usage')}</TH>
@@ -553,7 +604,7 @@ function VersionsDialog({
         <TBody>
           {sorted.length === 0 ? (
             <TR>
-              <TD colSpan={6}>{pt('ies.data.no_versions')}</TD>
+              <TD colSpan={7}>{pt('ies.data.no_versions')}</TD>
             </TR>
           ) : (
             sorted.map((v) => {
@@ -571,6 +622,9 @@ function VersionsDialog({
                   <TD>{formatDateTime(v.created_at)}</TD>
                   <TD>
                     <span className="ies-mono">{v.resolution}</span>
+                  </TD>
+                  <TD>
+                    <SeriesDurationCell version={v} projectBaseline={projectBaseline} />
                   </TD>
                   <TD>
                     <QualityBadge version={v} />
@@ -1128,6 +1182,7 @@ export function DataPage() {
               <TR>
                 <TH>{t('ies.common.name')}</TH>
                 <TH>{t('ies.data.version')}</TH>
+                <TH>{pt('ies.data.duration')}</TH>
                 <TH>{pt('ies.data.quality')}</TH>
                 <TH>{pt('ies.data.provenance_source')}</TH>
                 <TH>{pt('ies.data.license')}</TH>
@@ -1196,6 +1251,13 @@ export function DataPage() {
                           )}
                         </div>
                       </div>
+                    </TD>
+                    <TD>
+                      <SeriesDurationCell
+                        version={v}
+                        sourceMode={sourceMode}
+                        projectBaseline={proj.project_baseline}
+                      />
                     </TD>
                     <TD>
                       <QualityBadge version={v} />
@@ -1271,6 +1333,7 @@ export function DataPage() {
         datasets={allDatasets}
         latestVersionByDs={latestVersionByDs}
         editingDataset={editingGenerator}
+        projectBaseline={proj.project_baseline}
         onClose={() => {
           setGeneratorDialogOpen(false)
           setEditingGenerator(null)
@@ -1315,6 +1378,7 @@ export function DataPage() {
         dataset={versionsTarget}
         versions={versionsTarget ? versions[versionsTarget.id] ?? [] : []}
         usage={effectiveUsage}
+        projectBaseline={proj.project_baseline}
         open={versionsTarget !== null}
         onClose={() => setVersionsTarget(null)}
       />
