@@ -66,22 +66,22 @@ VAT paid/credit and income profit/generated-loss splits first bound the complete
 
 ### Time Structure and Equivalent Optimization
 
-- **Multi-axis isolation**: Operating steps (`step`), tax months (`tax_month`), and evaluation financial years (`financial_year`) retain exact indices and Gregorian calendar mappings; repeating inputs via `data_repeat` never authorizes unverified repetition of optimization decisions or tax periods.
+- **Multi-axis isolation**: Operating steps (`step`), tax months (`tax_month`), and evaluation financial years (`financial_year`) retain exact indices and Gregorian calendar mappings; expanding inputs into `data_full` via a data generator never authorizes unverified repetition of optimization decisions or tax periods.
 - **Structural reuse and equivalence prerequisites**: Prefer expression template reuse and compact numeric storage to cut memory and modeling overhead; any decision compression or simplified formulation MUST be strictly equivalent mathematically to the full-horizon model (spanning state continuity, month boundaries, tax carry-forwards, and objective). In particular, for monthly peak demand (`max_capacity_charge`) and convex calendar-month tiered tariffs (`monthly_tiered` with non-decreasing `purchase` or non-increasing `sale` rates), generators use zero-binary continuous piecewise-linear upper/lower envelopes strictly when objective and all downstream tax, `amounts`, `amount_relation`, and `cash_movements` dependencies are certified monotone-tightening; whenever monotonicity certification fails or tiers are non-convex, generators MUST automatically fall back to exact monthly maximum or exact monthly piecewise encoding (with the specific binary/SOS2 formulation owned by each generator plugin).
 
 ### Structural Metadata Export for Solver Acceleration
 
-Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.4.0`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
+Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.4.1`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
 
 ### Cooperative Cancellation During Generation
 
 Standard generation entry points retain pure input signatures; Providers supporting mid-generation cancellation implement `generate_with_stop(..., stop)`. When external task cancellation or timeout occurs, the stop probe returns the stop reason and the generator aborts modeling and file emission promptly by raising `ComputationUnavailableError` with that cause, avoiding wasted work or half-built Bundles.
 
-## Official Default Generator: `ies.generator.highs_milp@1.4.0`
+## Official Default Generator: `ies.generator.highs_milp@1.4.1`
 
 | Protocol Aspect | Constraints and Semantics |
 |---|---|
-| Companion stack | Solver `ies.solver.highs@1.16.1` (executed inside ephemeral network-disabled containers via `job_runner` and restored by built-in `backend` `ResultAdapter` subprocess) |
+| Companion stack | Solver `ies.solver.highs@1.16.2` (executed inside ephemeral network-disabled containers via `job_runner` and restored by built-in `backend` `ResultAdapter` subprocess) |
 | Computation support | `mode: planning`, `precision: medium`, `options.acceleration.mode` defaulting to `"on_demand_mutex"` (`"off"` to opt out), `outputs` supporting `solution` and `metrics`; `seed` `null` fixes `0` |
 | Math expressiveness | Affine relations, exact Big-M complementarity `x * y = 0` under finite non-negative bounds, two-member SOS1 for unbounded positive/negative tax splits, first-order `[t]`/`[t-1]` states, construction activation, and piecewise financial/tax rules (general bilinearity unsupported) |
 | Units and coordinates | Physical quantities convert to internal SI; monetary values preserve the frozen finance currency; objective constants pass separately via `objective_offset` |

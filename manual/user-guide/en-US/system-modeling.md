@@ -54,7 +54,7 @@ When a project already has a normalized power output curve rather than meteorolo
 
 1. On the **Data** page, upload and bind a curve dataset (device ID `ies.device.power_curve`, data column `unit_output`, unit declared as `1`, representing per-unit output in kW/kW).
 2. Drag the device onto the canvas and enter the reference installed capacity `installed_capacity_kw` (kW) in the inspector. To let the optimizer size the installation, set this parameter as a planning variable later in **Planning config**.
-3. Under predefined interface sources, choose `data_repeat` (typical day/week/year cycle) for `unit_output` and bind the corresponding dataset version.
+3. Under predefined interface sources, choose `data_full` (upload a full-horizon curve, or upload typical measurements as `data_raw` and expand to `data_full` via a data generator in **Data**) for `unit_output` and bind the corresponding dataset version.
 
 *(Note: If the raw generation data is the absolute output in kW of an existing plant, divide by that plant's installed capacity to normalize into `0..1` per-unit values before uploading. If inverter AC limits or curtailment relations are needed, unlock the inspector's **Advanced (Ports & Equations)** tab and declare them explicitly in the node YAML.)*
 

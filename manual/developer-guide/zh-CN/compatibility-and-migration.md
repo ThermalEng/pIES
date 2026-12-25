@@ -1,6 +1,6 @@
 # 公开契约兼容与数据迁移政策
 
-> 文档状态：生效规范；规范版本：`1.0.0`；上位规范：架构宪法（`1.31.0`）
+> 文档状态：生效规范；规范版本：`1.0.0`；上位规范：架构宪法（`1.33.0`）
 
 本页是 pIES 自 `2.0.0` 公众正式版起的**唯一权威**版本演进、公开契约冻结、数据升级迁移与第三方制品兼容政策。
 
@@ -89,7 +89,7 @@
 
 ### 5.2 插件 ↔ 项目实例（三入口实例升级机制）
 
-- **声明与隔离边界**：插件自身语义版本（如 `ies.solver.highs@1.16.1`）独立演进。实例版本低于已安装插件版本时，若现有实例参数直接通过新版 `parameters_schema` 与绑定校验，可自动升级；若参数结构存在破坏性变更，插件可在 `plugin.yaml` 中可选声明 `migration: {entrypoint, from_versions}`，由平台经 `job_runner` 在**插件自己的隔离 Docker 容器**内以纯 JSON-in/JSON-out 执行（严禁热加载进 API/Worker 宿主进程）。无满足条件的迁移脚本、脚本失败或本地插件版本低于实例版本时均判为不兼容。
+- **声明与隔离边界**：插件自身语义版本（如 `ies.solver.highs@1.16.2`）独立演进。实例版本低于已安装插件版本时，若现有实例参数直接通过新版 `parameters_schema` 与绑定校验，可自动升级；若参数结构存在破坏性变更，插件可在 `plugin.yaml` 中可选声明 `migration: {entrypoint, from_versions}`，由平台经 `job_runner` 在**插件自己的隔离 Docker 容器**内以纯 JSON-in/JSON-out 执行（严禁热加载进 API/Worker 宿主进程）。无满足条件的迁移脚本、脚本失败或本地插件版本低于实例版本时均判为不兼容。
 - **三入口协同闭环**：
   1. **官方升级**：`bootstrap_official_suite` 先完成官方插件升版，再对库中全部未删除项目（`active` + `archived`）自动升级受影响的官方插件实例；
   2. **进入项目**：点击进入项目时调用 `GET /api/projects/{id}/plugin-compatibility` 比对项目全部实例——兼容则静默进入；不兼容但允许升级则弹窗询问是否升级（经 `POST /api/projects/{id}/plugin-compatibility/upgrade` 执行）；无升级脚本或不满足则明确弹窗告知不兼容原因；

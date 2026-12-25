@@ -4,7 +4,7 @@
 
 ## 插入数据生成器与整体重新生成
 
-1. 点击「插入数据生成器」，填写数据集名称并选择已启用的 `data_generator` 插件（官方套件提供 `ies.data_generator.sample_load@1.0.0`、`ies.data_generator.tou_tariff@1.0.0`、`ies.data_generator.monthly_tou@1.0.0`、`ies.data_generator.naive@1.0.0`、`ies.data_generator.seasonal_joint@1.0.0` 与跨分辨率重采样插件 `ies.data_generator.resample@1.0.0`）。
+1. 点击「插入数据生成器」，填写数据集名称并选择已启用的 `data_generator` 插件（官方套件提供 `ies.data_generator.sample_load@2.0.0`、`ies.data_generator.tou_tariff@3.0.0`、`ies.data_generator.monthly_tou@2.0.0`、`ies.data_generator.naive@2.0.0`、`ies.data_generator.seasonal_joint@2.0.0` 与跨分辨率重采样插件 `ies.data_generator.resample@2.0.0`）。
 2. 在参数表单中配置标量参数及上游数据列引用（可引用已上传的源数据集，也可直接引用尚未执行的其他数据生成器声明输出列；系统自动排除自身与下游节点以防止循环依赖），点击保存仅登记配方、不立即启动容器。
 3. 当存在「未生成」或上游已变更（「待重新生成」）的数据生成器时，点击顶部「重新生成全部」发起异步整体拓扑生成任务。所有数据生成器按 DAG 依赖拓扑序依次在隔离容器中执行，并在全部成功后原子发布新版本；任一节点失败时原有已发布版本保持不变。
 4. 已被下游数据生成器引用的数据集不可直接删除（返回 `409 DATA-DAG-002`），需先修改或删除下游引用。
