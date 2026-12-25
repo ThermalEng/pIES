@@ -122,7 +122,6 @@ export async function upsertDevice(
 ): Promise<{ revision: number }> {
   const payload: Record<string, unknown> = { name: input.name }
   if (input.asset_origin !== undefined) payload.asset_origin = input.asset_origin
-  else if (input.kind !== undefined) payload.asset_origin = input.kind
   if (input.names !== undefined) payload.names = input.names
   if (input.source_prototype !== undefined) payload.source_prototype = input.source_prototype
   if (input.properties !== undefined) payload.properties = input.properties

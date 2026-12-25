@@ -353,7 +353,7 @@ export function findInvalidDeviceTaxCategories(
   for (const dev of devices) {
     const econ = dev.economics
     if (!econ || !isPlainObject(econ)) continue
-    if ((dev.asset_origin ?? dev.kind) === 'existing') {
+    if (dev.asset_origin === 'existing') {
       const tariffs = isPlainObject(econ.energy_tariffs) ? econ.energy_tariffs : {}
       for (const [portName, rawTariff] of Object.entries(tariffs)) {
         if (!isPlainObject(rawTariff)) continue

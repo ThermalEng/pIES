@@ -229,7 +229,7 @@ export function deviceFromDraft(
   return {
     id: device.name,
     editorId: Symbol(),
-    kind: device.asset_origin ?? device.kind ?? 'new',
+    kind: device.asset_origin,
     name: device.name,
     ...(device.names !== undefined ? { names: device.names } : {}),
     ...(device.source_prototype !== undefined ? { sourcePrototype: device.source_prototype } : {}),

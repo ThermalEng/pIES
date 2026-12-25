@@ -877,16 +877,12 @@ export interface TaskLease {
   acquired_at: ISO8601
 }
 
-/** Deployment facts, not a per-task reservation or a memory forecast. */
+/** Deployment facts from stage container attrs, not a per-task reservation or a memory forecast. */
 export interface WorkerResourceUsage {
-  source: 'cgroup_v2'
-  scope: 'worker_cgroup'
-  memory_limit: { status: 'limited' | 'unlimited' | 'unknown'; bytes: number | null }
-  swap_limit: { status: 'limited' | 'unlimited' | 'unknown'; bytes: number | null }
-  memory_current_bytes: number | null
-  memory_peak_bytes: number | null
-  swap_current_bytes: number | null
-  oom_kill_count: number | null
+  source: string
+  memory_limit_bytes?: number | null
+  cpu_limit_cores?: number | null
+  oom_killed?: boolean | null
 }
 
 export interface TaskProgress {
@@ -1379,15 +1375,12 @@ export interface ExcelExportInput {
   task_id: EntityId
   /** 当前所选任务的证据包，不回退到其他任务。 */
   evidence_package_id: EntityId
-  include_hourly?: boolean
-  include_diagnostics?: boolean
   /** 报告语言(与后端 ExcelExportRequest.lang 一致, 缺省 zh)。 */
   lang?: 'zh' | 'en'
 }
 
 export interface PackageExportInput {
   project_id: EntityId
-  include_versions?: boolean
 }
 
 // ---------------------------------------------------------------------------

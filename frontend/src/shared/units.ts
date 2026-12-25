@@ -1,5 +1,5 @@
 /**
- * 前端公共币种常量、币种别名规范化与分辨率步数工具（单源真值）。
+ * 前端公共币种常量、币种别名映射与分辨率步数工具（单源真值）。
  */
 
 export const SUPPORTED_CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'GBP'] as const
@@ -23,17 +23,6 @@ export const CURRENCY_ALIAS_MAP: Readonly<Record<string, SupportedCurrency>> = {
   GBP: 'GBP',
   gbp: 'GBP',
   英镑: 'GBP',
-}
-
-/** 从完整单位字符串（如 "元/kWh"、"USD/kW"）或币种别名提取规范 ISO 币种代码。 */
-export function normalizeCurrencyUnitHead(unit: string | null | undefined): string | null {
-  if (!unit) return null
-  const trimmed = unit.trim()
-  if (!trimmed) return null
-  const slashIdx = trimmed.indexOf('/')
-  const head = (slashIdx >= 0 ? trimmed.slice(0, slashIdx) : trimmed).trim()
-  if (!head) return null
-  return CURRENCY_ALIAS_MAP[head] ?? CURRENCY_ALIAS_MAP[head.toLowerCase()] ?? head
 }
 
 /** 按时间分辨率返回每日步数（单源）。 */
