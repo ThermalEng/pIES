@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DataGeneratorDialog,
   DatasetUploadDialog,
+  buildDatasetCsvFilename,
   datasetProfile,
   deleteDataset,
   downloadDatasetVersionCsv,
@@ -181,18 +182,6 @@ function QualityBadge({ version }: { version: DatasetVersion | undefined }) {
     return <Badge label={stats} variant="warning" icon="warning" />
   }
   return <Badge label={pt('ies.data.quality_good')} variant="success" icon="check" />
-}
-
-function buildDatasetCsvFilename(ds: Dataset, versionNo: number): string {
-  const cleaned = [...ds.name]
-    .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || '<>:"/\\|?*;'.includes(ch) ? '_' : ch))
-    .join('')
-    .replace(/_+/g, '_')
-    .replace(/^[\s._]+|[\s._]+$/g, '')
-    .slice(0, 80)
-    .replace(/[\s._]+$/g, '')
-  const stem = cleaned || `dataset_${ds.id}`
-  return `${stem}_v${versionNo}.csv`
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +574,7 @@ export function DataPage() {
     setNotice(null)
     try {
       const blob = await downloadDatasetVersionCsv(pid, ds.id, version.version_no)
-      downloadBlob(blob, buildDatasetCsvFilename(ds, version.version_no))
+      downloadBlob(blob, buildDatasetCsvFilename(ds.name, ds.id, version.version_no))
     } catch (err) {
       setNotice({ kind: 'error', text: errorMessage(err) })
     } finally {
