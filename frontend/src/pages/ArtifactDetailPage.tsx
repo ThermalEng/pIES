@@ -817,7 +817,13 @@ export default function ArtifactDetailPage() {
                       {deviceProperties.map(([name, info]) => (
                         <TR key={name}>
                           <TD className="ies-mono">{name}</TD>
-                          <TD className="ies-mono">{info.value !== undefined && info.value !== null ? String(info.value) : '—'}</TD>
+                          <TD className="ies-mono">
+                            {info.value !== undefined && info.value !== null
+                              ? String(info.value)
+                              : locale === 'zh'
+                                ? '未设置'
+                                : 'Unset'}
+                          </TD>
                           <TD className="ies-mono">{String(info.unit ?? '—')}</TD>
                           <TD className="ies-mono">{formatValidRange(info.valid_range)}</TD>
                           <TD>{localizedSemanticsText(info, locale, 'description') || localizedSemanticsText(info, locale, 'label') || '—'}</TD>

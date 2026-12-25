@@ -502,9 +502,9 @@ export interface DeviceValidRange {
   maximum: number | null
 }
 
-/** 1.9.0 自包含设备属性定义。 */
+/** 1.9.0 自包含设备属性定义（value 允许 null 表示未设置）。 */
 export interface DevicePropertySpec {
-  value: unknown
+  value: number | boolean | string | null
   unit?: string | null
   valid_range?: DeviceValidRange | null
   engineering_semantics?: EngineeringSemantics

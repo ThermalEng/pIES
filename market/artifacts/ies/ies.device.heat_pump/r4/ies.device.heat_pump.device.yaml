@@ -31,7 +31,7 @@ properties:
         zh-CN: COP 越高单位制热耗电越少；空气源热泵综合季节能效通常取 2.5～3.5，水源/地源热泵通常取 3.5～4.8。
         en-US: Higher COP lowers electricity use per unit of heat; typical seasonal COP is 2.5–3.5 for air-source and 3.5–4.8 for ground/water-source heat pumps.
   rated_heat_kw:
-    value: 500
+    value: null
     unit: kW
     valid_range:
       minimum: 0

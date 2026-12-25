@@ -56,6 +56,7 @@ from iesplan.assembly.rules.step import check_step_relations
 from iesplan.assembly.system_equations import system_relations
 from iesplan.assembly.validator import (
     AssemblyValidationResult,
+    check_unset_properties,
     validate_assembly_doc,
     validate_assembly_text,
     validate_project_export,
@@ -84,6 +85,7 @@ __all__ = [
     "annotate_device_refs",
     # 校验入口与产物签发
     "AssemblyValidationResult",
+    "check_unset_properties",
     "validate_assembly_text",
     "validate_assembly_doc",
     "validate_project_export",

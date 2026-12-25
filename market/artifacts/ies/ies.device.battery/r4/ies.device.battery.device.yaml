@@ -15,7 +15,7 @@ device:
 asset_origin: new
 properties:
   capacity_kwh:
-    value: 1000
+    value: null
     unit: kWh
     valid_range:
       minimum: 0
@@ -31,7 +31,7 @@ properties:
         zh-CN: 决定可移峰填谷的总电量；容量规划优化时可将该参数设为规划变量，按实际电池舱标称电量填写（如 2 MWh 填 2000）。
         en-US: Governs total peak-shaving energy capacity; can be set as a capacity planning variable (e.g., enter 2000 for a 2 MWh container).
   rated_power_kw:
-    value: 500
+    value: null
     unit: kW
     valid_range:
       minimum: 0

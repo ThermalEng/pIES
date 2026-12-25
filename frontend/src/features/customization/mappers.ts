@@ -417,7 +417,7 @@ export function parseDeviceFormFromText(rawText: string): DeviceBasicFormState {
 
 function parseScalarForYaml(text: string): unknown {
   const trimmed = text.trim()
-  if (trimmed === '') return ''
+  if (trimmed === '' || trimmed === 'null' || trimmed === '~') return null
   if (trimmed === 'true') return true
   if (trimmed === 'false') return false
   const num = Number(trimmed)
@@ -455,9 +455,12 @@ function mergePropertiesToYaml(
     const existing = prevProps[sourceKey] && typeof prevProps[sourceKey] === 'object' && !Array.isArray(prevProps[sourceKey])
       ? ({ ...(prevProps[sourceKey] as Record<string, unknown>) })
       : {}
-    const hadValue = 'value' in existing && existing.value !== undefined && existing.value !== null
-    // 未改动原值时保留原类型（如 "001"、"true"），避免无意义的标量重推断
-    if (!(hadValue && String(existing.value) === row.value)) {
+    const hadValue = 'value' in existing && existing.value !== undefined
+    const sameAsExisting =
+      (existing.value === null && row.value.trim() === '') ||
+      (existing.value !== null && hadValue && String(existing.value) === row.value)
+    // 未改动原值时保留原类型（如 "001"、"true"、null），避免无意义的标量重推断
+    if (!sameAsExisting) {
       existing.value = parseScalarForYaml(row.value)
     }
     const existingUnit = typeof existing.unit === 'string' ? existing.unit : ''

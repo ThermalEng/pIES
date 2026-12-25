@@ -49,6 +49,7 @@ from iesplan.assembly.diags import (
     ASM_INPUT_PROP_UNIT,
     ASM_INPUT_RANGE,
     ASM_INPUT_UNDECLARED,
+    ASM_INPUT_UNSET,
     ASM_OUTPUT_REF,
     ASM_REF_MODEL_UNREG,
     ASM_RES_INVALID,
@@ -193,6 +194,7 @@ def _run_validation(
     # --- 阶段 2:自包含节点 / 属性 / 预定义来源 --------------------------------
     registry = _check_devices(doc, diags)
     _check_properties(doc, registry, diags)
+    check_unset_properties(doc, registry, diags)
     resource_media = _check_predefined(
         doc, registry, package_dir, dataset_contents, diags,
         operation_years=operation_years,
@@ -464,6 +466,139 @@ def _check_properties(doc: dict, registry: Mapping[str, Any], diags: list[Diagno
                         },
                     )
                 )
+
+
+def _referenced_device_properties(
+    dev_id: str,
+    dev: Mapping[str, Any],
+    descriptor: Any,
+    sys_eq_refs: Mapping[str, set[str]],
+) -> set[str]:
+    """收集设备实例在方程、接口值域、经济配置及系统方程中实际引用的属性名集合。"""
+    from iesplan.core.equation_grammar import EquationSyntaxError, reference_atoms, split_relation
+
+    prop_names = set(descriptor.properties)
+    referenced: set[str] = set()
+
+    for iface in descriptor.interfaces.values():
+        if iface.minimum_property_ref in prop_names:
+            referenced.add(iface.minimum_property_ref)
+        if iface.maximum_property_ref in prop_names:
+            referenced.add(iface.maximum_property_ref)
+
+    for var in descriptor.equations.variables.values():
+        if var.minimum_property_ref in prop_names:
+            referenced.add(var.minimum_property_ref)
+        if var.maximum_property_ref in prop_names:
+            referenced.add(var.maximum_property_ref)
+        if var.initial_property_ref in prop_names:
+            referenced.add(var.initial_property_ref)
+        if var.initial_expression:
+            try:
+                atoms, _ = reference_atoms(var.initial_expression, f"{var.id}.initial")
+            except EquationSyntaxError:
+                atoms = ()
+            referenced.update(a for a in atoms if a in prop_names)
+
+    for rel in descriptor.equations.relations:
+        try:
+            lhs, rhs = split_relation(rel.expression)
+            lhs_atoms, _ = reference_atoms(lhs, rel.id)
+            rhs_atoms, _ = reference_atoms(rhs, rel.id)
+        except EquationSyntaxError:
+            continue
+        referenced.update(a for a in (*lhs_atoms, *rhs_atoms) if a in prop_names)
+
+    econ = dev.get("economics")
+    if isinstance(econ, Mapping):
+        for item in econ.get("construction") or ():
+            if not isinstance(item, Mapping):
+                continue
+            for fac in item.get("linear") or ():
+                if isinstance(fac, Mapping):
+                    pname = fac.get("property")
+                    if isinstance(pname, str) and pname in prop_names:
+                        referenced.add(pname)
+        for item in econ.get("maintenance") or ():
+            if isinstance(item, Mapping):
+                pname = item.get("property")
+                if isinstance(pname, str) and pname in prop_names:
+                    referenced.add(pname)
+
+    referenced.update(p for p in sys_eq_refs.get(dev_id, ()) if p in prop_names)
+    return referenced
+
+
+def check_unset_properties(
+    doc: Mapping[str, Any],
+    registry: Mapping[str, Any],
+    diags: list[Diagnostic],
+) -> None:
+    """校验 value=null 的未设置属性：仅当被规划变量接管或完全未被引用时放行，否则阻断。"""
+    planned_props: set[tuple[str, str]] = set()
+    planning_vars = (doc.get("planning") or {}).get("variables") or {}
+    if isinstance(planning_vars, Mapping):
+        for raw_var in planning_vars.values():
+            if not isinstance(raw_var, Mapping):
+                continue
+            dref = raw_var.get("device_ref")
+            pname = raw_var.get("parameter")
+            if isinstance(dref, str) and isinstance(pname, str):
+                planned_props.add((dref, pname))
+
+    sys_eq_refs: dict[str, set[str]] = {}
+    sys_blocks = doc.get("system_equations") or {}
+    if isinstance(sys_blocks, Mapping):
+        for block in sys_blocks.values():
+            if not isinstance(block, Mapping):
+                continue
+            refs = block.get("references") or {}
+            if not isinstance(refs, Mapping):
+                continue
+            for ref in refs.values():
+                if isinstance(ref, Mapping) and ref.get("kind") == "property":
+                    inst = ref.get("instance")
+                    prop = ref.get("property")
+                    if isinstance(inst, str) and isinstance(prop, str):
+                        sys_eq_refs.setdefault(inst, set()).add(prop)
+
+    for dev_id, dev in (doc.get("devices") or {}).items():
+        if not isinstance(dev, Mapping):
+            continue
+        sid = str(dev_id)
+        descriptor = registry.get(sid)
+        if descriptor is None:
+            continue
+        unset_names = [name for name, ps in descriptor.properties.items() if ps.value is None]
+        if not unset_names:
+            continue
+        referenced = _referenced_device_properties(sid, dev, descriptor, sys_eq_refs)
+        for name in unset_names:
+            if (sid, name) in planned_props:
+                continue
+            if name not in referenced:
+                continue
+            diags.append(
+                make_diag(
+                    ASM_INPUT_UNSET,
+                    severity="error",
+                    blocking=True,
+                    params={
+                        "device": sid,
+                        "param": name,
+                        "reason": "unset_property",
+                        "detail": (
+                            f"设备 {sid} 的参数 {name} 未设置（value: null），"
+                            "请填写具体数值或在 planning.variables 中声明为规划变量"
+                        ),
+                    },
+                    location={
+                        "object_type": "device",
+                        "object_id": sid,
+                        "field": f"properties.{name}.value",
+                    },
+                )
+            )
 
 
 def _check_predefined(
@@ -1084,6 +1219,7 @@ def _any_blocking(diags: list[Diagnostic]) -> bool:
 
 __all__ = [
     "AssemblyValidationResult",
+    "check_unset_properties",
     "validate_assembly_text",
     "validate_assembly_doc",
     "validate_project_export",

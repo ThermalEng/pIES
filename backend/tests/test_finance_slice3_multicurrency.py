@@ -458,6 +458,7 @@ def test_poolless_sales_tax_assembly_purchase_capex_allowed_sale_inflow_rejected
         "grid_buy",
         "ies.device.grid_connection",
         asset_origin="existing",
+        params={"max_import_power_kw": 1000.0, "max_export_power_kw": 500.0},
         economics={
             "energy_tariffs": {
                 "electricity_import": {
@@ -479,6 +480,7 @@ def test_poolless_sales_tax_assembly_purchase_capex_allowed_sale_inflow_rejected
         "hp1",
         "ies.device.heat_pump",
         asset_origin="new",
+        params={"rated_heat_kw": 500.0},
         economics={
             "construction": [
                 {

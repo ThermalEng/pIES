@@ -15,7 +15,7 @@ device:
 asset_origin: new
 properties:
   capacity_kwh:
-    value: 2000
+    value: null
     unit: kWh
     valid_range:
       minimum: 0
@@ -31,7 +31,7 @@ properties:
         zh-CN: 用于在谷电时段蓄热、峰电时段放热或平抑 CHP 昼夜热电不匹配；可在规划页作为优化变量求解最优容积。
         en-US: Shifts heating from off-peak to peak periods or decouples CHP heat/power; can be optimized as a planning variable.
   rated_power_kw:
-    value: 500
+    value: null
     unit: kW
     valid_range:
       minimum: 0

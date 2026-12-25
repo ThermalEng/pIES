@@ -122,7 +122,13 @@
         ],
         "properties": {
           "value": {
-            "description": "非时变技术常量；有限 JSON 标量（number/boolean/string），类型从值本身确定。"
+            "type": [
+              "number",
+              "boolean",
+              "string",
+              "null"
+            ],
+            "description": "非时变技术常量；有限 JSON 标量（number/boolean/string）或 null（未设置，通用设备原型可留空规模/容量参数，使用前须在项目节点填写具体数值或声明为规划变量）。"
           },
           "engineering_semantics": {
             "$ref": "#/$defs/engineering_semantics"

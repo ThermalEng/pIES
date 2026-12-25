@@ -301,11 +301,17 @@ class _ForwardFinanceEvaluator:
             return self.plan_var_si[bound_var]
         overrides = self.devices[inst].get("properties") or {}
         if prop in overrides:
-            return self.units.to_internal(float(overrides[prop]["value"]), str(overrides[prop]["unit"]))
+            raw_val = overrides[prop].get("value")
+            if raw_val is None:
+                raise ValueError(f"实例 {inst!r} 的属性 {prop!r} 未设置且未被规划变量接管")
+            return self.units.to_internal(float(raw_val), str(overrides[prop]["unit"]))
         entry = self._model_prop_entry(inst, prop)
         if entry is not None:
+            raw_val = _attr_or_key(entry, "value")
+            if raw_val is None:
+                raise ValueError(f"实例 {inst!r} 的属性 {prop!r} 未设置且未被规划变量接管")
             return self.units.to_internal(
-                float(_attr_or_key(entry, "value")), str(_attr_or_key(entry, "unit"))
+                float(raw_val), str(_attr_or_key(entry, "unit"))
             )
         raise KeyError(f"实例 {inst!r} 的属性 {prop!r} 不在装配覆盖或设备模型中")
 

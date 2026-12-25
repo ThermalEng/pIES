@@ -464,7 +464,7 @@ def _check_bound_refs(
             ))
             continue
         value, unit_of = prop.value, prop.unit
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             diags.append(_diag(
                 MOD_EQ_UNIT_CONFLICT,
                 f"{name!r} valid_range.{side}.property_ref {ref!r} 非数值",

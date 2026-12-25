@@ -15,7 +15,7 @@ device:
 asset_origin: existing
 properties:
   rated_capacity_kwp:
-    value: 100
+    value: null
     unit: kWp
     valid_range:
       minimum: 0

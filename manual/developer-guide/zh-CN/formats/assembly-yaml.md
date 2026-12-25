@@ -239,13 +239,14 @@ extensions: {}
 | `category` | 否 | 自包含设备技术分类（6 类闭合枚举：`boundary` / `generation` / `conversion` / `storage` / `load` / `network`），从设备原型 Copy-on-Drop 克隆时一次性拷贝固化进项目节点，供下游评价器/算法 `project_reference.allowed_categories` 等按项目内固化事实筛选，绝不回查全局设备库；手写或既有装配省略该字段保持合法 |
 | `source_prototype` | 否 | 只读非语义溯源标记 `{id: <namespaced_id>, revision?: <positive_int>}`，记录该节点最初从哪个设备库原型克隆而来；**不参与装配校验、目录查询或构模求解**，手写或项目内自定义节点可省略 |
 | `asset_origin` | 是 | 必填 `existing`（已建/虚拟边界设备）或 `new`（新建设备），不得隐式推断 |
-| `properties` | 是 | 本节点标量技术参数映射（无参数写 `{}`），每项 `{value, unit, valid_range?, engineering_semantics?}` 规则与 `ies.device-model` 完全一致 |
+| `properties` | 是 | 本节点标量技术参数映射（无参数写 `{}`），每项 `{value, unit, valid_range?, engineering_semantics?}` 规则与 `ies.device-model` 完全一致（允许 `value: null` 表示未设置，见下方未设置属性校验规则） |
 | `interfaces` | 是 | 本节点五类序列端口映射（`in` / `out` / `bidirectional` / `predefined` / `blind`，无端口写 `{}`），`blind` 端口不可连线或绑定外部来源 |
 | `equations` | 是 | 本节点 `{variables, relations}` 受限声明式技术方程，仅引用本节点 `properties`、`interfaces`、`equations.variables` 与项目公开步长 `step_duration` |
 | `predefined_interfaces` | 是 | 本节点全部 `type: predefined` 端口的外部来源绑定映射（无 `predefined` 端口时写 `{}`） |
 | `economics` | 否 | 本节点内聚经济配置（无费用时可省略或写 `{}`），严格按 `asset_origin` 二分 |
 | `extensions` | 否 | 节点级命名空间化扩展区（省略等价于 `{}`） |
 
+- **未设置属性（`properties.<name>.value: null`）校验规则**：节点参数允许保持 `value: null` 仅当满足以下两条件之一：（1）`(device_id, name)` 已在 `planning.variables` 中声明为规划变量（`device_ref == device_id` 且 `parameter == name`），或（2）该属性未被本设备的 `equations`、`interfaces.*.valid_range.*.property_ref`、`economics`（`construction[].linear[].property` / `maintenance[].property`）、`system_equations` 或被消费的财务 `amounts`（`device_property`）引用（例如仅作参考元数据的负荷峰值属性）。否则装配校验与提交前预检将产出阻断诊断 `ASM-INPUT-008`（定位至 `properties.<name>.value`），要求填写具体数值或将其声明为规划变量。
 - **预定义接口绑定与列选择**：本节点声明的**每一个** `predefined` 端口都必须在 `predefined_interfaces` 中恰好声明以下一种判别联合来源（手写/项目包内使用相对 CSV 路径 `path`，已持久化工作区/快照使用数据集版本对象引用；已退役 `data_repeat`、`data_predict` 与 `target_type`，且拒绝将仅作数据生成器输入的 `data_raw` 绑定至设备端口）：
   - `{mode: constant, value}`
   - `{mode: data_full, path, column?}`
