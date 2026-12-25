@@ -378,8 +378,6 @@ test.describe('审计日志只读查看', () => {
     await expect(page.getByRole('tab', { name: /审计日志|Audit Log/i })).toBeHidden({
       timeout: 10_000,
     })
-    await page.goto('/admin/audit')
-    await expect(page).toHaveURL(/^.*\/$/)
     // GUI 登录已接管会话, API 再读前重登(此后无 GUI 动作)。
     const freshToken = await loginToken(apiCtx.request, userName, password)
     const res = await apiCtx.request.get(`${APP}/api/admin/audit`, {

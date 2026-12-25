@@ -232,7 +232,7 @@ export default function ResultsPage() {
   useEffect(() => {
     setExportLang(locale)
   }, [locale])
-  const [exportBusy, setExportBusy] = useState<'excel' | 'package' | null>(null)
+  const [exportBusy, setExportBusy] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportOk, setExportOk] = useState(false)
 
@@ -480,7 +480,7 @@ export default function ResultsPage() {
       try {
         const versions = await listVersions(projectId)
         const hit = versions.find((v) => v.id === snapRefs.project_version_id)
-        const page = await listDatasets({ project_id: projectId, limit: 50 })
+        const page = await listDatasets({ project_id: projectId })
         const matched = new Set<number>()
         const shown: string[] = []
         for (const ds of page.items) {
@@ -584,14 +584,12 @@ export default function ResultsPage() {
     if (!selectedPkgId) return
     setExportError(null)
     setExportOk(false)
-    setExportBusy('excel')
+    setExportBusy(true)
     try {
       const input: ExcelExportInput = {
         project_id: projectId,
         task_id: pickedTaskId,
         evidence_package_id: selectedPkgId,
-        include_hourly: true,
-        include_diagnostics: true,
         lang: exportLang,
       }
       const { blob, filename } = await exportTaskReport(input)
@@ -600,7 +598,7 @@ export default function ResultsPage() {
     } catch (err) {
       setExportError(translateError(err as ApiError))
     } finally {
-      setExportBusy(null)
+      setExportBusy(false)
     }
   }, [projectId, selectedPkgId, pickedTaskId, exportLang])
 
@@ -772,7 +770,7 @@ export default function ResultsPage() {
             size="sm"
             variant="primary"
             icon="download"
-            loading={exportBusy === 'excel'}
+            loading={exportBusy}
             disabled={!selectedPkgId}
             onClick={() => void exportExcel()}
           >

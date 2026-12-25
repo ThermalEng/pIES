@@ -15,18 +15,6 @@ function check(name, cond, detail = '') {
 
 const md = require('/tmp/modeling-mappers.cjs')
 
-check('数字: 普通小数', md.parseFiniteNumber('3.2') === 3.2)
-check('数字: 整数', md.parseFiniteNumber('42') === 42)
-check('数字: 科学计数', md.parseFiniteNumber('1e3') === 1000)
-check('数字: 空串拒绝', md.parseFiniteNumber('') === null)
-check('数字: NaN 拒绝', md.parseFiniteNumber('NaN') === null)
-check('数字: 十六进制拒绝', md.parseFiniteNumber('0x10') === null)
-
-const vr = md.validRangeFromServer({ minimum: 0, maximum: 1000000 })
-check('范围: 解析双边界', vr && vr.minimum === 0 && vr.maximum === 1000000)
-check('范围: 值在区间内', md.numberInRange(5, { minimum: 0, maximum: 10 }) === true)
-check('范围: 超界拒绝', md.numberInRange(-1, { minimum: 0, maximum: 10 }) === false)
-
 check('ID: 合法三段命名空间 ID', md.isValidDeviceId('acme.device.heat_pump') === true)
 check('ID: 合法四段个人原型 ID', md.isValidDeviceId('user.0123456789ab.device.custom_hp') === true)
 check('ID: 非 device 段拒绝', md.isValidDeviceId('acme.solver.highs') === false)

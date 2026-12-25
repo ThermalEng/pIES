@@ -10,3 +10,12 @@ export function downloadBlob(blob: Blob, filename: string): void {
   anchor.remove()
   URL.revokeObjectURL(url)
 }
+
+/** 触发浏览器下载文本文件（默认 YAML UTF-8）。 */
+export function downloadTextFile(
+  filename: string,
+  text: string,
+  mimeType = 'text/yaml;charset=utf-8',
+): void {
+  downloadBlob(new Blob([text], { type: mimeType }), filename)
+}

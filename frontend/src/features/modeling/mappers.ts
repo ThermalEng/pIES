@@ -14,36 +14,7 @@ import type {
   DevicePropertySpec,
   DraftModelSection,
 } from '../../types'
-import type { DraftConnectionDto, DraftDeviceDto, ValidRangeDto } from './contracts'
-
-const DECIMAL_NUMBER_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
-
-/** 解析表单数字文本 → 有限数值。 */
-export function parseFiniteNumber(text: string): number | null {
-  const trimmed = text.trim()
-  if (trimmed === '' || !DECIMAL_NUMBER_PATTERN.test(trimmed)) return null
-  const value = Number(trimmed)
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  return value
-}
-
-/** 校验数值是否落在闭区间内(null 边界表示无界)。 */
-export function numberInRange(value: number, vr: { minimum: number | null; maximum: number | null } | null): boolean {
-  if (!vr) return true
-  if (vr.minimum !== null && value < vr.minimum) return false
-  if (vr.maximum !== null && value > vr.maximum) return false
-  return true
-}
-
-/** 后端 valid_range(含 null) → 前端闭区间(null 表示无该侧边界)。 */
-export function validRangeFromServer(value: unknown): ValidRangeDto | null {
-  if (value === null || value === undefined) return null
-  if (typeof value !== 'object' || Array.isArray(value)) return null
-  const rec = value as Record<string, unknown>
-  const minimum = typeof rec.minimum === 'number' ? rec.minimum : null
-  const maximum = typeof rec.maximum === 'number' ? rec.maximum : null
-  return { minimum, maximum }
-}
+import type { DraftConnectionDto, DraftDeviceDto } from './contracts'
 
 /** 轻量检查设备 ID 语法（格式 `<publisher>.device.<slug>` 或 `user.<ns>.device.<slug>`，完整校验由后端执行）。 */
 export function isValidDeviceId(value: string): boolean {
@@ -99,7 +70,7 @@ export function buildYamlSkeleton(): string {
 
 /** 草稿自包含设备条目 → 前端 Device。 */
 export function deviceFromDraft(d: DraftDeviceDto | DraftContentDeviceDto): Device {
-  const origin: DeviceKind = d.asset_origin ?? d.kind ?? 'new'
+  const origin: DeviceKind = d.asset_origin ?? 'new'
   const properties =
     d.properties && typeof d.properties === 'object'
       ? (d.properties as Record<string, DevicePropertySpec>)

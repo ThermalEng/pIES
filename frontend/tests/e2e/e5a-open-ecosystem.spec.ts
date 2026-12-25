@@ -1,5 +1,5 @@
 // E5a 开放生态前端产品集成回归验收：
-// 1. 管理员治理页(/admin/ecosystem): 正交模式切换(local × requires_approval)与待审批队列通过；
+// 1. 管理员治理页(/custom?tab=admin): 正交模式切换(local × requires_approval)与待审批队列通过；
 // 2. 统一页(/custom): 默认「我的创作/草稿」兼容、本地 .device.yaml 导入、切换「市场与已安装」完成成员安装；
 // 3. 计算配置页(/projects/:id/config): 消费 /api/ecosystem/stage-catalog 与多评价器组装；
 // 4. 在线市场三态与免登录 OTP 投稿向导 + ResultsPage 自描述评价报告与失败评价器重试。
@@ -226,7 +226,7 @@ test.describe('E5a open ecosystem product integration', () => {
 
       // 同一管理员在本地下架设备后，切回市场不应再看到该设备的安装入口。
       await adminPage.unroute('**/api/ecosystem/settings')
-      await adminPage.goto('/admin/ecosystem')
+      await adminPage.goto('/custom?tab=admin')
       await expect(adminPage).toHaveURL(/\/custom\?tab=admin$/)
       const marketTab = adminPage.getByRole('tab', { name: /市场与已安装|Market & Installed/i })
       const adminCard = adminPage.locator(`[data-artifact-key="device_model:${deviceId}"]`)
