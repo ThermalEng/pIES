@@ -41,7 +41,7 @@
 参照 `68e98d8a` 提前退役 `monthly_daily` 的先例，在 `2.0.0` 早期窗口经 `ADR-0024` 统一批准对 4 组历史遗留公开契约字段/模式在 `"1.0.0"` 基线内原地收口，避免长期保留双轨垫片：
 
 1. **4 份冻结 Schema 废弃字段清理**：`ies.financial-evaluation` 移除 `tax_cash.income[].tax`（统一使用 `.assessed`）；`ies.platform-semantics` 与规划约束白名单将旧 5 类标量约束标签（`load_balance` / `capacity_limit` / `co2_limit` / `annual_purchase_cost_limit` / `ratio`）收口为 `scalar_relation`（与 `step_relation`、`amount_relation` 对齐）；`ies.algorithm-plugin` 移除 `advanced`（`streaming_bundle` / `binary`）与 `tests[].input`（统一使用 `tests[].in`）；`ies.market-index` 移除 `compatibility.sdk`。
-2. **禁用 `data_repeat`（B2）**：生成器、设备模型、CSV 头与装配契约全面禁止 `data_repeat`，存量活动草稿由迁移脚本转为待重绑 `data_full`。
+2. **禁用 `data_repeat`（B2）**：生成器、设备模型、CSV 头与装配契约全面禁止 `data_repeat`；迁移脚本为存量手工上传的 `data_repeat` 数据集追加 `data_raw` 新版本（保留历史版本不可变），并为可解析的活动草稿 `data_repeat` 绑定（含短周期旧价格序列）自动创建并物化 `ies.data_generator.naive@2.0.0`（`data_full`）后重绑，仅在来源无法解析时安全回退为解绑。
 3. **合并 `ies.price-series` 与替换 `pricing.ref`（B3）**：保留 `constant` 固定单价与阶梯电价；仅对 `time_series` 计价将 `ies.price-series` 合并进 `ies.device-data`，`pricing.ref` 替换为 `pricing.dataset_version_id`（并支持可选 `column`），并由迁移脚本自动将库内旧价格数据集与活动草稿的 `price_object_id` 迁移为项目 `ies.device-data` 数据集版本。
 4. **移除设备原型旧单块 `economics` 与自带示例 CSV（B9）**：设备原型 Schema 与解析器仅保留 `regional_economics` 与 `constant` 预定义默认，禁止 `.device.zip` 携带 `data/*.csv`；库内旧原型由迁移脚本按地区/币种自动包装迁移（无有效地区且无币种时不伪造地区并明确报告），全部 16 个官方设备统一升版至 `r4`。
 
