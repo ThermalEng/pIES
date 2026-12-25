@@ -26,3 +26,17 @@ HTTP Response (200 / 201 / 202 / 204 / 4xx / 500)
 - **Unified wrappers and status codes**: Successful JSON responses use semantic top-level keys (`{items, total}` or `{items, next_cursor}` for lists), prohibiting generic `{data, meta}` wrappers, enforced via FastAPI `response_model` schemas and endpoint contract tests; `400` handles domain rule violations, `422` handles structural/schema rejections, and `409` handles business state conflicts such as duplicate names or duplicate artifact versions (full details in [HTTP Semantics](../contracts.md#http-semantics)).
 - **Field and precision safety**: Uniform `snake_case`, opaque string IDs, decimal fixed-point strings for exact currency amounts, and strict suppression of internal paths, stack traces, and SQL details.
 - **OpenAPI as sole field source**: When adding or modifying endpoints, align the application use case and Pydantic `response_model` first, let the running app emit OpenAPI automatically, and add tests covering permissions, status codes, error envelopes, and critical value round-trips.
+
+## Plugin Compatibility and Instance Upgrade Endpoints
+
+Used for pre-entry project checks and explicit plugin-instance upgrades (policy and lifecycle in [Public Contract Compatibility and Data Migration Policy](../compatibility-and-migration.md#52-plugin--project-instance-three-entry-upgrade-lifecycle)):
+
+- **`GET /api/projects/{project_id}/plugin-compatibility`** (requires project `view` permission)
+  - Response: `{project_id, compatible, upgradeable_count, incompatible_count, items}`
+  - `items[]` fields: `instance_key`, `scope` (`calc_config` / `data_generator`), `slot` (`generator` / `solver` / `algorithm` / `evaluator` / `null`; `null` for `data_generator`), `dataset_id`, `dataset_name`, `kind`, `stable_id`, `is_official`, `instance_version`, `installed_version`, `status` (`compatible` / `upgradeable` / `incompatible`), `upgrade_mode` (`auto_compatible` / `plugin_script` / `null`), `reason_code`, `message`, `via_deprecated_wrapper`.
+- **`POST /api/projects/{project_id}/plugin-compatibility/upgrade`** (requires project `edit` permission)
+  - Optional request body (`extra="forbid"`): `{target_keys?: string[] | null}` (when omitted or `null`, upgrades all upgradeable instances in the project; when provided, upgrades only the specified `instance_key`s).
+  - Response: `{project_id, upgraded, failed, calculation_config_revision, report}`
+    - `upgraded[]`: `instance_key`, `scope`, `slot`, `dataset_id`, `dataset_name`, `kind`, `stable_id`, `is_official`, `from_version`, `to_version`, `upgrade_mode`;
+    - `failed[]`: `instance_key`, `stable_id`, `from_version`, `to_version`, `reason_code`, `message`;
+    - `calculation_config_revision`: newly created calculation config revision number (`null` if unchanged); `report` is the refreshed `plugin-compatibility` payload.
