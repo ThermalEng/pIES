@@ -17,6 +17,7 @@ properties:
   capacity_kwh:
     value: null
     unit: kWh
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 10000000
@@ -33,6 +34,7 @@ properties:
   rated_power_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000
@@ -49,6 +51,7 @@ properties:
   charge_efficiency:
     value: 0.95
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0.5
       maximum: 1
@@ -68,6 +71,7 @@ properties:
   discharge_efficiency:
     value: 0.95
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0.5
       maximum: 1
@@ -84,6 +88,7 @@ properties:
   initial_soc:
     value: 0.5
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0
       maximum: 1
@@ -100,6 +105,7 @@ properties:
   min_soc:
     value: 0.1
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0
       maximum: 0.5
@@ -116,6 +122,7 @@ properties:
   max_soc:
     value: 0.9
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0.5
       maximum: 1
@@ -132,6 +139,7 @@ properties:
   cycle_life:
     value: 6000
     unit: '1'
+    role: technical
     valid_range:
       minimum: 100
       maximum: 20000

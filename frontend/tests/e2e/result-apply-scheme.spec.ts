@@ -47,7 +47,8 @@ test.describe('S3-B: 应用方案写回与派生', () => {
           prototypeId: 'ies.device.heat_pump',
           name: 'hp2',
           assetOrigin: 'new',
-          propertyValues: { rated_heat_kw: 500, cop: 4.0 },
+          propertyValues: { rated_heat_kw: 500 },
+          predefinedInterfaces: { cop: { mode: 'constant', value: 4.0 } },
           position: { x: 6.0, y: 6.0 },
           economics: {
             construction: [
@@ -132,7 +133,8 @@ test.describe('S3-B: 应用方案写回与派生', () => {
         prototypeId: 'ies.device.heat_pump',
         name: 'hp3',
         assetOrigin: 'new',
-        propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+        propertyValues: { rated_heat_kw: 600 },
+        predefinedInterfaces: { cop: { mode: 'constant', value: 3.5 } },
         position: { x: 9.0, y: 9.0 },
         economics: null,
       },

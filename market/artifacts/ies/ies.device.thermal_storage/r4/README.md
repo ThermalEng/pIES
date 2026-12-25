@@ -4,9 +4,7 @@
 
 ## Overview
 
-Sensible/latent thermal storage tank supporting bidirectional heat charging/discharging (`heat`) with standby retention and SOC bounds.
-
-All technical parameters in this device definition stay economics-free; project-specific construction, maintenance, and port tariffs are configured per instance in System Modeling.
+Sensible/latent thermal storage tank supporting bidirectional heat charging/discharging (`heat`) with resolution-independent hourly standby loss rate (`hourly_loss_rate * step_duration`) and SOC bounds.
 
 ## Interfaces
 
@@ -16,13 +14,13 @@ All technical parameters in this device definition stay economics-free; project-
 
 ## Parameters
 
-| Property | Default | Unit |
-|---|---|---|
-| `capacity_kwh` | `2000` | `kWh` |
-| `rated_power_kw` | `500` | `kW` |
-| `charge_efficiency` | `0.96` | `1` |
-| `discharge_efficiency` | `0.96` | `1` |
-| `standby_retention` | `0.99` | `1` |
-| `initial_soc` | `0.5` | `1` |
-| `min_soc` | `0.1` | `1` |
-| `max_soc` | `0.95` | `1` |
+| Property | Role | Default | Unit |
+|---|---|---|---|
+| `capacity_kwh` | `sizing` | `null` | `kWh` |
+| `rated_power_kw` | `sizing` | `null` | `kW` |
+| `charge_efficiency` | `technical` | `0.96` | `1` |
+| `discharge_efficiency` | `technical` | `0.96` | `1` |
+| `hourly_loss_rate` | `technical` | `0.005` | `1/h` |
+| `initial_soc` | `technical` | `0.5` | `1` |
+| `min_soc` | `technical` | `0.1` | `1` |
+| `max_soc` | `technical` | `0.95` | `1` |

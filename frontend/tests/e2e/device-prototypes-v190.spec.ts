@@ -502,7 +502,7 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await page.getByTestId('mp-browse-library').click()
     await page.getByTestId('drawer-proto-ies.device.pv').getByRole('button', { name: '克隆到画布' }).click()
     await page.locator('.react-flow__node').click()
-    const mode = page.locator('#mp-source-mode-solar_irradiance')
+    const mode = page.locator('#mp-source-mode-unit_output')
     await expect(mode).toHaveValue('')
     await mode.selectOption('data')
 
@@ -518,9 +518,9 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
       '# dataset_id: v190_raw_solar_1h',
       '# source_mode: data_raw',
       '# resolution: 1h',
-      '# unit.solar_irradiance: W/m2',
-      'step,solar_irradiance',
-      ...Array.from({ length: 24 }, (_, step) => `${step},${step >= 6 && step <= 18 ? 500 : 0}`),
+      '# unit.unit_output: kW/kWp',
+      'step,unit_output',
+      ...Array.from({ length: 24 }, (_, step) => `${step},${step >= 6 && step <= 18 ? 0.5 : 0}`),
     ].join('\n') + '\n'
     const dsCreated = await requestJson(page.request, 'POST', `/api/projects/${projectId}/datasets`, {
       name: rawSolarName,
@@ -546,8 +546,8 @@ test.describe('1.9.0 自包含设备原型与分层设备库', () => {
     await expect(row).toContainText('1h')
     await nav.getByText('系统建模', { exact: true }).click()
     await page.locator('.react-flow__node').click()
-    await page.locator('#mp-source-mode-solar_irradiance').selectOption('data')
-    await expect(page.locator('#mp-source-version-solar_irradiance')).not.toContainText(rawSolarName)
+    await page.locator('#mp-source-mode-unit_output').selectOption('data')
+    await expect(page.locator('#mp-source-version-unit_output')).not.toContainText(rawSolarName)
     await expect(page.getByRole('link', { name: /去数据管理生成.*上传数据/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /导入本设备默认示例数据/ })).toHaveCount(0)
     session.assertNoErrors([

@@ -39,7 +39,7 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
         prototypeId: 'ies.device.heat_pump',
         name: '源热泵',
         assetOrigin: 'new',
-        propertyValues: { cop: 3.5 },
+        predefinedInterfaces: { cop: { mode: 'constant', value: 3.5 } },
         position: { x: 100, y: 120 },
       },
     ])
