@@ -1,4 +1,4 @@
-"""FastAPI application exposing ONLY /healthz, /readyz, and the 5 job_runner operations."""
+"""FastAPI application exposing ONLY /healthz, /readyz, and the 9 fixed job_runner endpoints."""
 
 import logging
 from importlib.metadata import version as _pkg_version
