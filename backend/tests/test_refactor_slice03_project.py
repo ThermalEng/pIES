@@ -147,15 +147,10 @@ def test_draft_lifecycle_and_current_invariant(db_session: Session) -> None:
     )
     assert second.revision == 2
     assert second.parent_draft_id == first.id
-    by_revision = project_domain.get_draft_revision(db_session, created.id, 1)
-    assert by_revision is not None and by_revision.id == first.id
-    assert project_domain.get_draft_revision(db_session, created.id, 99) is None
     by_id = project_domain.get_draft(db_session, second.id)
     assert by_id is not None and by_id.content_object_id == 12
     assert project_domain.get_draft(db_session, 999999) is None
-    # drafts 表无 created_at 列：记录恒为 None，与旧 ORM 缺失属性读值一致，
-    # 保证 draft_to_dict 输出形状不变（回归：test_auth_api 删除用户链路）。
-    assert first.created_at is None
+    assert not hasattr(first, "created_at")
 
 
 def test_update_draft_content_ref(db_session: Session) -> None:

@@ -169,17 +169,6 @@ def get_overrides_revision(db: Session, project_id: int, revision: int) -> Overr
     return _row_to_overrides(row) if row is not None else None
 
 
-def get_current_overrides(db: Session, project_id: int) -> OverridesRevisionRecord | None:
-    """取项目表内最新 Overrides 行；无行返回 None。"""
-    row = db.execute(
-        select(FinanceOverridesRevision)
-        .where(FinanceOverridesRevision.project_id == project_id)
-        .order_by(FinanceOverridesRevision.revision.desc())
-        .limit(1)
-    ).scalar_one_or_none()
-    return _row_to_overrides(row) if row is not None else None
-
-
 def next_overrides_revision(db: Session, project_id: int) -> int:
     """表内 max(revision)+1（指针清空不重置计数）。"""
     current = db.execute(
@@ -285,17 +274,6 @@ def get_planning_revision(db: Session, project_id: int, revision: int) -> Planni
             PlanningConfigRevision.project_id == project_id,
             PlanningConfigRevision.revision == revision,
         )
-    ).scalar_one_or_none()
-    return _row_to_planning(row) if row is not None else None
-
-
-def get_current_planning(db: Session, project_id: int) -> PlanningRevisionRecord | None:
-    """取项目表内最新规划配置行；无行返回 None。"""
-    row = db.execute(
-        select(PlanningConfigRevision)
-        .where(PlanningConfigRevision.project_id == project_id)
-        .order_by(PlanningConfigRevision.revision.desc())
-        .limit(1)
     ).scalar_one_or_none()
     return _row_to_planning(row) if row is not None else None
 

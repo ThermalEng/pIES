@@ -12,7 +12,7 @@ from iesplan.application.projects import ensure_access
 from iesplan.core.content import Content
 from iesplan.core.errors import NotFoundError
 from iesplan.identity.contracts import UserRecord
-from iesplan.storage import add_ref, get_object_content, list_refs, put_object
+from iesplan.storage import attach, get_object_content, list_refs, put_object
 
 EXCEL_MEDIA_TYPE = package_domain.EXCEL_MEDIA_TYPE
 PACKAGE_MEDIA_TYPE = package_domain.PACKAGE_MEDIA_TYPE
@@ -40,7 +40,7 @@ def export_excel_report(
         obj = put_object(
             db, excel_bytes, EXCEL_MEDIA_TYPE, source_category="excel_report",
         )
-        add_ref(
+        attach(
             db, obj.id, "export_excel", project_id,
             ref_entity_type="projects", purpose="Excel 报告导出",
         )

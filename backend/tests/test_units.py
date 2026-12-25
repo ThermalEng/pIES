@@ -5,10 +5,7 @@ import pytest
 from iesplan.core.units import (
     UnitError,
     convert,
-    energy_to_joules,
     format_value,
-    power_to_watts,
-    temperature_kelvin,
 )
 
 
@@ -34,20 +31,20 @@ class TestConvertEnergy:
         assert convert(value, from_unit, to_unit) == pytest.approx(expected)
 
     def test_energy_to_joules(self):
-        assert energy_to_joules(1.0, "kWh") == pytest.approx(3.6e6)
-        assert energy_to_joules(1.0, "MWh") == pytest.approx(3.6e9)
-        assert energy_to_joules(1.0, "GJ") == pytest.approx(1e9)
-        assert energy_to_joules(1.0, "J") == 1.0
+        assert convert(1.0, "kWh", "J") == pytest.approx(3.6e6)
+        assert convert(1.0, "MWh", "J") == pytest.approx(3.6e9)
+        assert convert(1.0, "GJ", "J") == pytest.approx(1e9)
+        assert convert(1.0, "J", "J") == 1.0
 
 
 class TestConvertPower:
     """功率换算(02 §2.2:1 kW = 1e3 W)。"""
 
     def test_power_to_watts(self):
-        assert power_to_watts(1.0, "kW") == pytest.approx(1000.0)
-        assert power_to_watts(1.0, "MW") == pytest.approx(1e6)
-        assert power_to_watts(1.0, "W") == 1.0
-        assert power_to_watts(2.5, "MW") == pytest.approx(2.5e6)
+        assert convert(1.0, "kW", "W") == pytest.approx(1000.0)
+        assert convert(1.0, "MW", "W") == pytest.approx(1e6)
+        assert convert(1.0, "W", "W") == 1.0
+        assert convert(2.5, "MW", "W") == pytest.approx(2.5e6)
 
     def test_convert_between_power_units(self):
         assert convert(1000.0, "kW", "MW") == pytest.approx(1.0)
@@ -59,9 +56,9 @@ class TestConvertTemperature:
     """温度仿射换算(02 §2.2:T[K] = θ[°C] + 273.15)。"""
 
     def test_temperature_kelvin(self):
-        assert temperature_kelvin(0.0, "C") == pytest.approx(273.15)
-        assert temperature_kelvin(25.0, "C") == pytest.approx(298.15)
-        assert temperature_kelvin(273.15, "K") == pytest.approx(273.15)
+        assert convert(0.0, "C", "K") == pytest.approx(273.15)
+        assert convert(25.0, "C", "K") == pytest.approx(298.15)
+        assert convert(273.15, "K", "K") == pytest.approx(273.15)
 
     def test_kelvin_to_celsius(self):
         assert convert(273.15, "K", "C") == pytest.approx(0.0)

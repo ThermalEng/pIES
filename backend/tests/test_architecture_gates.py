@@ -866,7 +866,7 @@ def test_api_worker_use_application_public_facades():
 def test_application_gate_detects_family_module_object_import():
     """三段式族导入中的实现模块对象必须被门禁识别。"""
     assert _is_application_impl_module_import("iesplan.application.tasks", "maintenance")
-    assert not _is_application_impl_module_import("iesplan.application.tasks", "enqueue_task")
+    assert not _is_application_impl_module_import("iesplan.application.tasks", "get_diagnostics")
 
 
 # ---------------------------------------------------------------------------

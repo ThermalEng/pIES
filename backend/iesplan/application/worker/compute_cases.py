@@ -95,7 +95,7 @@ from iesplan.core.contracts import horizon_point_count
 from iesplan.core.diagnostics import Diagnostic
 from iesplan.finance import EffectiveFinanceConfig, EvaluationInput
 from iesplan.modeling import DeviceMathContribution, contribution_from_dict
-from iesplan.storage import add_ref, get_object, get_object_content, put_content
+from iesplan.storage import attach, get_object, get_object_content, put_content
 from iesplan.tasks import BUSINESS_OUTCOMES
 
 __all__ = [
@@ -1525,6 +1525,7 @@ def seal_output_objects(
     字节原样入对象（不做文本校验与编码猜测）；媒体类型取 manifest/回执
     的声明值，由调用方按声明传入。提交由调用方短会话负责。
     """
+    del actor_id
     sealed: dict[str, dict[str, object]] = {}
     for path in sorted(files):
         data, media_type = files[path]
@@ -1534,7 +1535,6 @@ def seal_output_objects(
             media_type,
             source_category="evidence",
             purpose="evidence_output",
-            actor_id=actor_id,
         )
         sealed[path] = {
             "object_id": handle.id,
@@ -1552,14 +1552,14 @@ def attach_evidence_objects(
     actor_id: int | None,
 ) -> None:
     """封存对象挂接证据引用（防清理误删；只 flush，提交由调用方负责）。"""
+    del actor_id
     for path in sorted(sealed):
-        add_ref(
+        attach(
             db,
             int(sealed[path]["object_id"]),
             "evidence_package",
             evidence_id,
             purpose="evidence_output",
-            actor_id=actor_id,
         )
 
 

@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from iesplan.db import Base, JSONB, bigint_pk
+from iesplan.db import JSONB, Base, bigint_pk
 from iesplan.package.contracts import (
     ImportProposalRecord,
     PackageConflictError,
@@ -92,27 +92,6 @@ def get_proposal(db: Session, proposal_id: int) -> ImportProposalRecord | None:
     """按 id 取导入提案；不存在返回 None。"""
     row = db.get(ImportProposal, proposal_id)
     return _row_to_proposal(row) if row is not None else None
-
-
-def claim_proposal_for_confirm(db: Session, proposal_id: int) -> ImportProposalRecord | None:
-    """确认领取: 原子抢占未确认提案的行锁, 持有到调用方事务提交/回滚。
-
-    UPDATE ... WHERE status 仍可确认: 首个提交者抢到行锁并继续确认;
-    等候者在行锁上阻塞到前者提交/回滚 — 前者提交且已应用则本次返回 None
-    (调用方重读最新 applied 并重放同一项目), 前者回滚则等候者抢到锁并
-    继续确认。无实质列变更, 只为串行化同一提案的确认; 不新增锁表/状态。
-    """
-    result = db.execute(
-        sa.update(ImportProposal)
-        .where(
-            ImportProposal.id == proposal_id,
-            ImportProposal.status.in_(["proposed", "validated", "approved"]),
-        )
-        .values(status=ImportProposal.status)
-    )
-    if result.rowcount != 1:
-        return None
-    return get_proposal(db, proposal_id)
 
 
 def list_proposals(db: Session, project_id: int) -> list[ImportProposalRecord]:

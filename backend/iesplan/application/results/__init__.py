@@ -4,7 +4,7 @@
 顶层用例拥有事务提交/回滚, 内部步骤只 flush。
 """
 
-from iesplan.application.results.content import index_evidence_projection, store_evidence_projection
+from iesplan.application.results.content import store_evidence_projection
 from iesplan.application.results.endpoint_cases import (
     get_selection_diff,
     read_task_hourly,
@@ -39,7 +39,6 @@ from iesplan.application.results.writes import (
 from iesplan.results import EvidenceInvalidError
 
 __all__ = [
-    "index_evidence_projection",
     "store_evidence_projection",
     "DEFAULT_HOURLY_LIMIT",
     "EVIDENCE_COMPLETE",

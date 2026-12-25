@@ -383,15 +383,11 @@ def test_owner_can_export_excel_bilingual_and_fixed_reference(
     )
     assert f"evidence_package={ep_id}" in joined
     sheet_names = wb.sheetnames
-    assert any("主要指标" in name for name in sheet_names)
     assert any("设备配置" in name for name in sheet_names)
     assert any("财务摘要" in name for name in sheet_names)
-    assert any("环境摘要" in name for name in sheet_names)
-    assert any("工程摘要" in name for name in sheet_names)
-    # 主要指标表含证据包 KPI
-    kp = wb[[n for n in sheet_names if "主要指标" in n][0]]
-    kp_values = [str(kp.cell(row=r, column=1).value) for r in range(3, 8)]
-    assert "年购电量" in kp_values
+    assert not any("主要指标" in name for name in sheet_names)
+    assert not any("环境摘要" in name for name in sheet_names)
+    assert not any("工程摘要" in name for name in sheet_names)
 
 
 def test_non_owner_cannot_export_package_and_bad_identity(

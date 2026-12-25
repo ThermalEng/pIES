@@ -23,7 +23,6 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from iesplan import identity as identity_domain  # noqa: E402
 from iesplan.application import identity as identity_uc  # noqa: E402
-from iesplan.application.datasets import default_user  # noqa: E402
 from iesplan.core.namespace import is_valid_namespace  # noqa: E402
 from iesplan.db import Base  # noqa: E402
 
@@ -58,7 +57,7 @@ def test_allocate_public_namespace_returns_unused_value(db: Session) -> None:
     """公开分配函数: 无需既有用户即返回合法且未被占用的命名空间值。"""
     ns = identity_domain.allocate_public_namespace(db)
     assert is_valid_namespace(ns)
-    assert identity_domain.get_user_by_namespace(db, ns) is None
+    assert all(u.public_namespace != ns for u in identity_domain.list_users(db))
 
 
 def test_seed_builtin_admin_allocates_stable_namespace(db: Session) -> None:
@@ -84,14 +83,3 @@ def test_registration_allocates_namespace(db: Session) -> None:
     assert is_valid_namespace(user.public_namespace)
     reloaded = identity_domain.get_user(db, user.id)
     assert reloaded.public_namespace == user.public_namespace
-
-
-def test_default_user_creation_branch_carries_namespace(db: Session) -> None:
-    """默认操作者创建分支: 无 admin 时建号并携带命名空间, 重复调用复用同一账号。"""
-    user = default_user(db)
-    assert user.username == "admin"
-    assert is_valid_namespace(user.public_namespace)
-
-    again = default_user(db)
-    assert again.id == user.id
-    assert again.public_namespace == user.public_namespace

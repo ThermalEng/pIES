@@ -184,7 +184,7 @@ def test_configuration_domain_profile_and_revisions(db: Session) -> None:
     configuration_domain.append_overrides(
         db, project_id=project.id, revision=1, content={"o": 1}, profile_id="p1", created_by=7
     )
-    current = configuration_domain.get_current_overrides(db, project.id)
+    current = configuration_domain.get_overrides_revision(db, project.id, 1)
     assert current is not None and current.revision == 1
     assert configuration_domain.next_overrides_revision(db, project.id) == 2
 
@@ -200,7 +200,7 @@ def test_configuration_domain_profile_and_revisions(db: Session) -> None:
     configuration_domain.append_planning(
         db, project_id=project.id, revision=1, content={"pl": 1}, created_by=7
     )
-    planning = configuration_domain.get_current_planning(db, project.id)
+    planning = configuration_domain.get_planning_revision(db, project.id, 1)
     assert planning is not None and planning.revision == 1
 
 

@@ -846,14 +846,14 @@ def test_worker_preserves_negative_values(db, tmp_path) -> None:
 
 def test_snapshot_ref_retains_object_after_dataset_detach(db, tmp_path) -> None:
     from iesplan.application.worker.compute_cases import _materialize_price_series  # noqa: E402
-    from iesplan.storage import add_ref, get_object, list_refs, remove_ref  # noqa: E402
+    from iesplan.storage import attach, detach, get_object, list_refs  # noqa: E402
 
     oid = _stored_price(db, tmp_path, ["0.4", "0.45"], 8760)
-    add_ref(db, oid, "dataset_file", 11, ref_entity_type="dataset_files")
-    add_ref(db, oid, "snapshot_ref", 77, purpose="快照冻结时变价格")
+    attach(db, oid, "dataset_file", 11, ref_entity_type="dataset_files")
+    attach(db, oid, "snapshot_ref", 77, purpose="快照冻结时变价格")
     refs = [(r.ref_type, r.ref_entity_id) for r in list_refs(db, oid)]
     assert ("snapshot_ref", "77") in refs
-    remove_ref(db, oid, "dataset_file", 11, ref_entity_type="dataset_files")
+    detach(db, oid, "dataset_file", 11, ref_entity_type="dataset_files")
     db.flush()
     refs = [(r.ref_type, r.ref_entity_id) for r in list_refs(db, oid)]
     assert refs == [("snapshot_ref", "77")]

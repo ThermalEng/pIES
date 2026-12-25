@@ -10,14 +10,15 @@ from typing import Any
 from iesplan import assembly as assembly_domain
 from iesplan import ecosystem
 from iesplan.assembly.context import CheckContext as AssemblyCheckContext
+from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import (
     DeviceModelDocument,
     build_device_summary,
     canonical_bytes,
-    load_device_file,
     parse_device_zip,
     to_assembly_node_dict,
 )
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.storage import attach, put_object
 
 OFFICIAL_DEVICE_IDS = (
@@ -73,7 +74,9 @@ def get_device(type_id: str) -> DeviceModelDocument:
         pkg, diags = parse_device_zip(path.read_bytes(), source_name=path.name)
         assert not diags and pkg is not None
         return pkg.document
-    return load_device_file(path)
+    res = parse_device_model_v2(yaml_load(path.read_text(encoding="utf-8")), file=str(path))
+    assert res.ok and res.document is not None, res.diagnostics
+    return res.document
 
 
 def list_devices() -> list[DeviceModelDocument]:

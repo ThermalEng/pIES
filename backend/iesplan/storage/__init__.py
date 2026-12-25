@@ -25,7 +25,6 @@ from iesplan.storage.contracts import (
     RetentionPolicy,
 )
 from iesplan.storage.service import (
-    add_ref,
     attach,
     detach,
     find_refs_by_entity_type,
@@ -36,7 +35,6 @@ from iesplan.storage.service import (
     object_info,
     put_content,
     put_object,
-    remove_ref,
     safe_cleanup,
     storage_stats,
 )
@@ -49,7 +47,6 @@ __all__ = [
     "RefInfo",
     "ReferenceNotFoundError",
     "RetentionPolicy",
-    "add_ref",
     "attach",
     "detach",
     "find_refs_by_entity_type",
@@ -60,7 +57,6 @@ __all__ = [
     "object_info",
     "put_object",
     "put_content",
-    "remove_ref",
     "safe_cleanup",
     "storage_stats",
 ]

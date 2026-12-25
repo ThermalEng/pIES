@@ -97,7 +97,6 @@ class StageInspectResponse(_StrictModel):
     container_name: str
     image: str
     workspace_rel: str
-    reused: bool = False
     status: str
     running: bool
     exit_code: int | None = None

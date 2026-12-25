@@ -354,7 +354,6 @@ class DockerJobRunnerService:
         self,
         container: Any,
         *,
-        reused: bool = False,
         iterations_tail: int = 20,
         stop_reason: StopReason | None = None,
     ) -> StageInspectResponse:
@@ -429,7 +428,6 @@ class DockerJobRunnerService:
             container_name=str(container.name),
             image=str(config.get("Image") or ""),
             workspace_rel=workspace_rel,
-            reused=reused,
             status=status,
             running=running,
             exit_code=exit_code,
@@ -700,7 +698,7 @@ class DockerJobRunnerService:
         except DockerException as exc:
             raise DockerUnavailableError(f"docker run failed: {exc}") from exc
 
-        return self._build_inspect_response(container, reused=False)
+        return self._build_inspect_response(container)
 
     def _chown_out_dir(self, out_dir: Path) -> None:
         if os.geteuid() != 0:
@@ -725,7 +723,6 @@ class DockerJobRunnerService:
             raise StageNotFoundError(f"stage container not found: {stage_execution_id}")
         return self._build_inspect_response(
             container,
-            reused=False,
             iterations_tail=iterations_tail,
         )
 
@@ -756,7 +753,6 @@ class DockerJobRunnerService:
         items = [
             self._build_inspect_response(
                 container,
-                reused=False,
                 iterations_tail=iterations_tail,
             )
             for container in containers
@@ -794,7 +790,7 @@ class DockerJobRunnerService:
             except DockerException as exc:
                 raise DockerUnavailableError(f"docker stop failed: {exc}") from exc
 
-        return self._build_inspect_response(container, reused=False, stop_reason=applied_reason)
+        return self._build_inspect_response(container, stop_reason=applied_reason)
 
     def cleanup_stage(
         self,

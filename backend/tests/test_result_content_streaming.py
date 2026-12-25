@@ -192,16 +192,10 @@ def test_frozen_financial_facts_remain_objects_in_stored_projection():
     )
 
 
-def test_explicit_index_publishes_only_projection_and_is_repeatable(monkeypatch):
-    package = SimpleNamespace(id=10, object_id=20, calc_snapshot_id=None)
+def test_store_evidence_projection_publishes_only_projection(monkeypatch):
     db = Mock()
     refs = []
     saved = []
-    monkeypatch.setattr(result_content, "get_evidence", lambda *a: package)
-    monkeypatch.setattr(result_content, "find_refs_by_owner", lambda *a: refs)
-    monkeypatch.setattr(
-        result_content, "get_object_content", lambda *a: MemoryContent(json.dumps(document()).encode())
-    )
 
     def save(db, content, media_type, **kwargs):
         saved.append(json.loads(b"".join(content.iter_chunks())))
@@ -209,13 +203,11 @@ def test_explicit_index_publishes_only_projection_and_is_repeatable(monkeypatch)
         return SimpleNamespace(id=30)
 
     monkeypatch.setattr(result_content, "put_content", save)
-    monkeypatch.setattr(result_content, "add_ref", lambda *a, **kw: refs.append({"object_id": 30}))
-    assert result_content.index_evidence_projection(db, 10) == 30
-    assert result_content.index_evidence_projection(db, 10) == 30
+    monkeypatch.setattr(result_content, "attach", lambda *a, **kw: refs.append({"object_id": 30}))
+    assert result_content.store_evidence_projection(db, 10, document(), None) == 30
     assert len(saved) == 1
+    assert len(refs) == 1
     assert saved[0] == project_value(document(), result_content.evidence_selection(()))
-    db.commit.assert_called_once()
-    db.rollback.assert_not_called()
 
 
 def test_skipped_large_arrays_are_not_materialized():
