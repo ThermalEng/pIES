@@ -17,6 +17,7 @@ properties:
   rated_heat_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000
@@ -33,6 +34,7 @@ properties:
   thermal_efficiency:
     value: 0.9
     unit: '1'
+    role: technical
     valid_range:
       minimum: 0.5
       maximum: 1
@@ -49,6 +51,7 @@ properties:
   lhv_kwh_per_m3:
     value: 9.97
     unit: kWh/m3
+    role: constant
     valid_range:
       minimum: 5
       maximum: 20

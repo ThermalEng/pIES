@@ -44,7 +44,8 @@ test.describe('系统建模画布：选中设备卡片强调相连连线', () =>
           prototypeId: 'ies.device.heat_pump',
           name: 'hp1',
           assetOrigin: 'new',
-          propertyValues: { rated_heat_kw: 600, cop: 3.5 },
+          propertyValues: { rated_heat_kw: 600 },
+          predefinedInterfaces: { cop: { mode: 'constant', value: 3.5 } },
         },
         {
           id: 'hl-dev-heatload',

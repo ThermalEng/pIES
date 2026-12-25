@@ -4,9 +4,7 @@
 
 ## 功能介绍
 
-风力发电机组，将预定义风电出力系数曲线（`wind_capacity_factor`）与额定容量及可利用率相乘得到上网电力。
-
-本模型严格保持纯技术属性（不含造价与电价）；具体项目的建设费、维护费与端口能源计价均在「系统建模」的设备实例经济侧栏中独立配置。
+风力发电机组，将预定义风电出力系数曲线（`wind_capacity_factor`）与装机规模及可用率相乘，并内置弃风内部变量 `curtailment`（`electric_out[t] + curtailment[t] = rated_capacity_kw * availability_factor * wind_capacity_factor[t]`）。
 
 ## 端口定义
 
@@ -17,7 +15,13 @@
 
 ## 技术参数
 
-| 参数名称 | 默认值 | 单位 |
+| 参数名称 | 角色 | 默认值 | 单位 |
+|---|---|---|---|
+| `rated_capacity_kw` | `sizing` | `null` | `kW` |
+| `availability_factor` | `technical` | `0.98` | `1` |
+
+## 内部变量
+
+| 变量名称 | 取值范围 | 单位 |
 |---|---|---|
-| `rated_capacity_kw` | `1000` | `kW` |
-| `availability_factor` | `0.98` | `1` |
+| `curtailment` | `>= 0` | `kW` |

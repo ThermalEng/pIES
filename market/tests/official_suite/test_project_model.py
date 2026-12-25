@@ -1016,15 +1016,41 @@ def test_static_capacity_om_stays_constant_annual_rate() -> None:
         assert annual["constant"] == pytest.approx(per_year * years)
 
 
-def _pv_25c_inputs():
-    """25°C 恒温＋标准辐照的内置 PV 输入（温度折减应为零）。
+_PV_TEMP_YAML = """
+schema: ies.device-model
+schema_version: "1.0.0"
+device:
+  id: acme.device.pv_temp_derating
+  category: generation
+  names: {zh-CN: 温度折减光伏, en-US: Temp-Derating PV}
+properties:
+  rated_capacity_kwp: {value: 50, unit: kWp, valid_range: {minimum: 0, maximum: 1000000}}
+  reference_irradiance: {value: 1000, unit: W/m2, valid_range: {minimum: 1, maximum: null}}
+  temp_coeff: {value: -0.004, unit: "1", valid_range: {minimum: -0.01, maximum: 0}}
+  stc_reference_temperature: {value: 298.15, unit: K, valid_range: {minimum: 0, maximum: null}}
+interfaces:
+  solar_irradiance: {type: predefined, carrier: solar, unit: W/m2, valid_range: {minimum: 0, maximum: 2000}}
+  ambient_temperature: {type: predefined, carrier: environment, unit: "°C", valid_range: {minimum: -50, maximum: 60}}
+  electric_out: {type: out, carrier: electricity, unit: kW, valid_range: {minimum: 0, maximum: null}}
+equations:
+  variables: {}
+  relations:
+    - id: pv_generation
+      expression: "electric_out[t] = rated_capacity_kwp * solar_irradiance[t] / reference_irradiance * (1 + temp_coeff * (ambient_temperature[t] - stc_reference_temperature))"
+"""
 
-    直接消费官方 Market 光伏模型（不复制方程）：
+
+def _pv_25c_inputs():
+    """25°C 恒温＋标准辐照的带温度折减 PV 输入（温度折减应为零）。
+
     额定 50kWp、辐照恒为参考值 1000W/m²、环境恒为 25°C，
-    `temp_coeff` 取目录默认值 −0.004（非零，不得以 0 绕开）。
+    `temp_coeff` 取非零值 −0.004（不得以 0 绕开），专门回归验证
+    °C 声明单位接口不被错误转换为 K 后再减 25。
     返回 (model, rows)。
     """
-    pv_doc = get_device("ies.device.pv")
+    parsed = parse_device_model_v2(yaml_load(_PV_TEMP_YAML), file="pv_temp_derating.yaml")
+    assert parsed.ok and parsed.document is not None, parsed.diagnostics
+    pv_doc = parsed.document
     built = build_math_contribution(pv_doc)
     assert built.ok, built.diagnostics
     contribution = built.contribution
@@ -1037,7 +1063,7 @@ def _pv_25c_inputs():
         },
         "devices": {
             "pv1": {
-                "definition": {"id": "ies.device.pv"},
+                "definition": {"id": "acme.device.pv_temp_derating"},
                 "asset_origin": "new",
                 "properties": {
                     "rated_capacity_kwp": {"value": 50, "unit": "kWp"},
@@ -1065,7 +1091,7 @@ def _pv_25c_inputs():
         },
         "outputs": {"series": []},
     }
-    doc = inline_assembly_doc(doc, {"ies.device.pv": pv_doc})
+    doc = inline_assembly_doc(doc, {"acme.device.pv_temp_derating": pv_doc})
     artifact = ValidatedAssemblyArtifact(
         canonical_text=json.dumps(doc), receipt=ValidationReceipt(),
     )

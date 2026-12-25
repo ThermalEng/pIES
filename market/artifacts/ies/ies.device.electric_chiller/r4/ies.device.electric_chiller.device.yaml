@@ -16,6 +16,7 @@ properties:
   rated_cooling_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 1000000
@@ -29,8 +30,10 @@ properties:
       impact:
         zh-CN: 1 冷吨（RT）约合 3.517 kW；按园区夏季设计冷负荷规模填写或设为规划容量变量。
         en-US: 1 refrigeration ton (RT) is roughly 3.517 kW; size to peak cooling load or optimize as a planning variable.
+interfaces:
   cop:
-    value: 4.0
+    type: predefined
+    carrier: environment
     unit: '1'
     valid_range:
       minimum: 1.5
@@ -40,12 +43,11 @@ properties:
         zh-CN: 性能系数
         en-US: Coefficient of performance
       description:
-        zh-CN: 有效热或冷输出功率与输入电功率之比 COP（无量纲），满足 cool_out[t] = electricity_in[t] · COP。
-        en-US: Useful thermal output divided by electric input (dimensionless COP), satisfying cool_out[t] = electricity_in[t] · COP.
+        zh-CN: 有效制冷输出功率与输入电功率之比 COP[t]（无量纲），满足 cool_out[t] = electricity_in[t] · cop[t]。默认常值 4.0，可在项目中切换为按月（monthly）或逐时序列（data_full）。
+        en-US: Useful cooling output divided by electric input COP[t] (dimensionless), satisfying cool_out[t] = electricity_in[t] · cop[t]. Defaults to constant 4.0; switchable to monthly or data_full in projects.
       impact:
         zh-CN: 离心式水冷冷水机组综合 COP 通常取 5.0～6.2，螺杆机取 4.2～5.0，风冷机组取 2.8～3.5（含冷却水泵/冷却塔综合能效时宜适当折减）。
         en-US: Typical COP is 5.0–6.2 for centrifugal water-cooled chillers, 4.2–5.0 for screw chillers, and 2.8–3.5 for air-cooled units (derate if bundling auxiliary pumps/towers).
-interfaces:
   electricity_in:
     type: in
     carrier: electricity
@@ -83,7 +85,11 @@ interfaces:
         en-US: Positive (+) supplies cooling power to the cooling bus.
 equations:
   variables: {}
-  relations: [{id: cooling_generation, expression: 'cool_out[t] = electricity_in[t] * cop'}]
+  relations: [{id: cooling_generation, expression: 'cool_out[t] = electricity_in[t] * cop[t]'}]
+predefined_interfaces:
+  cop:
+    mode: constant
+    value: 4.0
 regional_economics:
   CN-Mainland:
     price_basis: tax_inclusive

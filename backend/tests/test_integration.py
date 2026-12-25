@@ -349,7 +349,7 @@ _ALL_DEVICES = ["grid", "pv", "battery", "hp", "boiler", "chiller", "eload", "hl
 #: 2.0 契约要求每个 predefined 接口必须声明来源；constant 为一等来源模式，
 #: 经与 GUI 同构的 model.upsert_device 起草命令显式声明(非静默默认)。
 CONSTANT_BINDINGS = {
-    "pv": {"solar_irradiance": 800.0, "ambient_temperature": 25.0},
+    "pv": {"unit_output": 0.8},
     "eload": {"electricity_demand": 800.0},
     "hload": {"heat_demand": 800.0},
     "cload": {"cool_demand": 800.0},
@@ -363,7 +363,7 @@ def _declare_constant_bindings(
     from device_testkit import make_draft_device
 
     base_devices = {
-        "pv": (D_PV, {"rated_capacity_kwp": 500}),
+        "pv": (D_PV, {"installed_capacity_kwp": 500}),
         "eload": (D_ELOAD, {"peak_power_kw": 800}),
         "hload": (D_HLOAD, {"peak_heat_kw": 800}),
         "cload": (D_CLOAD, {"peak_cooling_kw": 800}),
@@ -496,7 +496,7 @@ def _prepare_project(
         client, user_id, pid, revision, D_GRID, "grid",
         {"max_import_power_kw": 10000, "max_export_power_kw": 0},
     )
-    revision = _add_device(client, user_id, pid, revision, D_PV, "pv", {"rated_capacity_kwp": 500})
+    revision = _add_device(client, user_id, pid, revision, D_PV, "pv", {"installed_capacity_kwp": 500})
     revision = _add_device(
         client, user_id, pid, revision, D_BATTERY, "battery",
         {"capacity_kwh": 200, "rated_power_kw": 100, "initial_soc": 0.5,

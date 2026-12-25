@@ -20,7 +20,7 @@ function pvTaxEconomics(overhaulY1Raw = '88.49557522', overhaulY2Raw = '50', y1C
       {
         id: 'pv_array',
         tax_category: 'cap_equip',
-        linear: [{ property: 'rated_capacity_kwp', unit_cost: { value: '3000', unit: 'CNY/kWp' } }],
+        linear: [{ property: 'installed_capacity_kwp', unit_cost: { value: '3000', unit: 'CNY/kWp' } }],
       },
     ],
     maintenance: [
@@ -28,7 +28,7 @@ function pvTaxEconomics(overhaulY1Raw = '88.49557522', overhaulY2Raw = '50', y1C
         id: 'annual_om',
         kind: 'annual_constant',
         tax_category: 'op_maint',
-        property: 'rated_capacity_kwp',
+        property: 'installed_capacity_kwp',
         unit_cost: { value: '30', unit: 'CNY/kWp/a' },
       },
       {
@@ -128,7 +128,7 @@ async function saveAfterTaxPlanningObjective(page: Page, projectId: number): Pro
       objective: { sense: 'maximize', expression: 'system.after_tax_npv' },
       variables: {
         pv_cap: {
-          device_ref: 'pv1', parameter: 'rated_capacity_kwp',
+          device_ref: 'pv1', parameter: 'installed_capacity_kwp',
           lower_bound: '50', upper_bound: '200', unit: 'kWp',
         },
       },

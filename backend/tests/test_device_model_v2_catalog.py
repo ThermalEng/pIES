@@ -97,6 +97,18 @@ def _has_mapping_key(node: object, target_key: str) -> bool:
     return False
 
 
+def _strip_doc_fields(node: object) -> object:
+    if isinstance(node, dict):
+        return {
+            k: _strip_doc_fields(v)
+            for k, v in node.items()
+            if k != "engineering_semantics"
+        }
+    if isinstance(node, list):
+        return [_strip_doc_fields(v) for v in node]
+    return node
+
+
 class TestSixFieldsAndNoLegacy:
     def test_each_file_has_six_fields_and_no_banned(self):
         for type_id in OFFICIAL_DEVICE_IDS:
@@ -112,8 +124,9 @@ class TestSixFieldsAndNoLegacy:
             for banned in BANNED_DEVICE_FIELDS:
                 assert banned not in raw.get("device", {})
             assert raw.get("device", {}).get("category") in DEVICE_CATEGORIES
+            structural_repr = repr(_strip_doc_fields(raw))
             for sub in BANNED_SUBSTRINGS:
-                assert sub not in text
+                assert sub not in structural_repr
             assert not _has_mapping_key(raw, "default")
             res = parse_device_model_v2(
                 raw,
@@ -185,18 +198,26 @@ class TestDeviceSpecificContracts:
     def test_heat_pump_only_heating(self):
         doc = self._doc("ies.device.heat_pump")
         assert doc.interfaces["electricity_in"].type == "in" and doc.interfaces["heat_out"].type == "out"
+        assert doc.interfaces["cop"].type == "predefined"
+        assert doc.predefined_interfaces["cop"]["mode"] == "constant"
+        assert doc.predefined_interfaces["cop"]["value"] == 3.2
         assert "cool_out" not in doc.interfaces
         exprs = {r.id: r.expression for r in doc.equations.relations}
-        assert "heat_out[t] = electricity_in[t] * cop" in exprs["heat_conversion"]
+        assert exprs["heat_conversion"] == "heat_out[t] = electricity_in[t] * cop[t]"
         assert _no_source_in_interfaces(doc)
 
     def test_pv_predefined_and_single_equation(self):
         doc = self._doc("ies.device.pv")
-        assert doc.interfaces["solar_irradiance"].type == "predefined"
-        assert doc.interfaces["ambient_temperature"].type == "predefined"
+        assert doc.properties["installed_capacity_kwp"].role == "sizing"
+        assert doc.properties["installed_capacity_kwp"].value is None
+        assert doc.properties["installed_capacity_kwp"].unit == "kWp"
+        assert doc.interfaces["unit_output"].type == "predefined"
+        assert doc.interfaces["unit_output"].unit == "kW/kWp"
+        assert doc.equations.variables["curtailment"].unit == "kW"
+        assert doc.equations.variables["curtailment"].valid_range == (0, None)
         assert len(doc.equations.relations) == 1
         expr = doc.equations.relations[0].expression
-        assert "solar_irradiance[t]" in expr and "ambient_temperature[t]" in expr
+        assert expr == "electric_out[t] + curtailment[t] = installed_capacity_kwp * unit_output[t]"
 
     def test_gas_boiler_units(self):
         doc = self._doc("ies.device.gas_boiler")

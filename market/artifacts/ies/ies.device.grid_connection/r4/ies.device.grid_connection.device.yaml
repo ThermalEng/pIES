@@ -17,6 +17,7 @@ properties:
   max_import_power_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 200000
@@ -33,6 +34,7 @@ properties:
   max_export_power_kw:
     value: null
     unit: kW
+    role: sizing
     valid_range:
       minimum: 0
       maximum: 200000
