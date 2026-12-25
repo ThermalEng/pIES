@@ -20,7 +20,7 @@ properties:
     role: sizing
     valid_range:
       minimum: 0
-      maximum: 200000
+      maximum: null
     engineering_semantics:
       label:
         zh-CN: 购电功率上限
@@ -37,7 +37,7 @@ properties:
     role: sizing
     valid_range:
       minimum: 0
-      maximum: 200000
+      maximum: null
     engineering_semantics:
       label:
         zh-CN: 售电功率上限

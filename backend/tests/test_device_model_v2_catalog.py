@@ -238,6 +238,18 @@ class TestDeviceSpecificContracts:
         assert doc.interfaces["electricity_in"].type == "in" and doc.interfaces["cool_out"].type == "out"
         assert _no_source_in_interfaces(doc)
 
+    def test_official_sizing_properties_have_unbounded_maximum(self):
+        sizing_count = 0
+        for doc in list_devices():
+            for prop_name, prop in doc.properties.items():
+                if prop.role == "sizing":
+                    sizing_count += 1
+                    assert prop.valid_range == (0, None), (
+                        f"{doc.device.id}.{prop_name} sizing valid_range 应为 (0, None)，"
+                        f"实际 {prop.valid_range}"
+                    )
+        assert sizing_count >= 10
+
 
 PER_DEVICE_VALID = {
     "ies.device.battery": (
