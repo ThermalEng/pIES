@@ -742,7 +742,7 @@ def _import_new_project(client: TestClient, user, zip_bytes: bytes) -> tuple[int
     resp = client.post(f"/api/projects/import/{prop_id}/confirm", headers=_h(client, user))
     assert resp.status_code == 201, resp.text
     assert resp.json()["project"]["id"] is not None
-    assert resp.json()["my_role"] == "owner"
+    assert "my_role" not in resp.json()
     return resp.json()["project"]["id"], prop_id
 
 

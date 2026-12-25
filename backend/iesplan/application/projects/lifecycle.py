@@ -411,7 +411,6 @@ def get_project_summary_view(
 
     result: dict[str, Any] = {
         "project": project_to_dict(project),
-        "my_role": get_role(db, user, project_id),
         "draft_summary": draft_summary,
         "configs_status": _build_configs_status(db, project),
         "versions_summary": versions_summary,
@@ -431,7 +430,6 @@ def get_project_view(db: Session, user: UserRecord, project_id: int) -> dict:
         "project": project_to_dict(project),
         "draft": {**draft_to_dict(draft), "content": content},
         "versions": [version_to_dict(v) for v in versions],
-        "my_role": get_role(db, user, project_id),
     }
 
 
@@ -445,7 +443,7 @@ def list_visible_projects(db: Session, user: UserRecord, status: str | None = No
     """
     statuses = [status] if status in ("active", "archived") else ["active", "archived"]
     page = project_domain.list_projects(db, owner_id=user.id, statuses=statuses)
-    return [{**project_to_dict(p), "my_role": "owner"} for p in page.items]
+    return [project_to_dict(p) for p in page.items]
 
 
 def list_all_projects(db: Session) -> list[dict]:
@@ -522,28 +520,26 @@ def unarchive_project(db: Session, user: UserRecord, project_id: int) -> Project
 
 
 def archive_project_case(db: Session, user: UserRecord, project_id: int) -> dict:
-    """归档项目完整用例(路由原顺序: 归档 → 序列化 → 当前角色; 提交由归档用例拥有)。
+    """归档项目完整用例(路由原顺序: 归档 → 序列化; 提交由归档用例拥有)。
 
     ``archive_project`` 的事务型记录契约保持不变(测试继续使用); 本用例在其上
-    追加序列化与角色查询, 供归档端点一次转交。返回响应就绪字典。
+    追加序列化, 供归档端点一次转交。返回响应就绪字典。
     """
     project = archive_project(db, user, project_id)
     return {
         "project": project_to_dict(project),
-        "my_role": get_role(db, user, project_id),
     }
 
 
 def unarchive_project_case(db: Session, user: UserRecord, project_id: int) -> dict:
-    """撤销归档完整用例(路由原顺序: 撤销归档 → 序列化 → 当前角色; 提交由用例拥有)。
+    """撤销归档完整用例(路由原顺序: 撤销归档 → 序列化; 提交由用例拥有)。
 
     ``unarchive_project`` 的事务型记录契约保持不变(测试继续使用); 本用例在其上
-    追加序列化与角色查询, 供撤销归档端点一次转交。返回响应就绪字典。
+    追加序列化, 供撤销归档端点一次转交。返回响应就绪字典。
     """
     project = unarchive_project(db, user, project_id)
     return {
         "project": project_to_dict(project),
-        "my_role": get_role(db, user, project_id),
     }
 
 

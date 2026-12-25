@@ -29,7 +29,8 @@ test.describe('模型页读取状态', () => {
       baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
-    // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
+    expect(created).not.toHaveProperty('my_role')
+    // 创建响应精确信封 {project}: 直接消费具名键, 不做兼容猜测。
     const pid: number = created.project.id
     expect(pid).toBeTruthy()
     // 公开 API 预置非空模型(电网→负荷/热泵等 6 设备); 成功后按真实设备名对照。
@@ -153,7 +154,7 @@ test.describe('模型页读取状态', () => {
       baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
-    // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
+    // 创建响应精确信封 {project}: 直接消费具名键, 不做兼容猜测。
     const pid: number = created.project.id
     expect(pid).toBeTruthy()
     await apiCtx.close()
@@ -230,7 +231,7 @@ test.describe('模型页读取状态', () => {
       baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
-    // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
+    // 创建响应精确信封 {project}: 直接消费具名键, 不做兼容猜测。
     const pid: number = created.project.id
     expect(pid).toBeTruthy()
     await buildMinimalModel(apiCtx.request, pid, userToken)
@@ -348,7 +349,7 @@ test.describe('模型页读取状态', () => {
       baseline_operation_years: 1,
       baseline_scenario_mode: 'single',
     }, userToken)
-    // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
+    // 创建响应精确信封 {project}: 直接消费具名键, 不做兼容猜测。
     const pid: number = created.project.id
     expect(pid).toBeTruthy()
     await apiCtx.close()
@@ -443,7 +444,7 @@ test.describe('模型页读取状态', () => {
         baseline_operation_years: 1,
         baseline_scenario_mode: 'single',
       }, userToken)
-      // 创建响应精确信封 {project, my_role}: 直接消费具名键, 不做兼容猜测。
+      // 创建响应精确信封 {project}: 直接消费具名键, 不做兼容猜测。
       const pid: number = created.project.id
       expect(pid).toBeTruthy()
       return pid

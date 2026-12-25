@@ -211,7 +211,7 @@ def _create_project(client: TestClient, user_id: int, name: str = "集成测试�
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    assert body["my_role"] == "owner"
+    assert "my_role" not in body
     project = body["project"]
     assert project["status"] == "active"
     return project["id"]

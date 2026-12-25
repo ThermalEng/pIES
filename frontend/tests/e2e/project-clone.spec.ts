@@ -102,7 +102,9 @@ test.describe('Slice 4a: 轻量项目克隆', () => {
         && new URL(r.url()).pathname === `/api/projects/${sourceId}/clone`,
     )
     await dialog.getByRole('button', { name: /确认克隆|^Clone$/i }).click()
-    expect((await okResp).status()).toBe(201)
+    const cloneResponse = await okResp
+    expect(cloneResponse.status()).toBe(201)
+    expect(await cloneResponse.json()).not.toHaveProperty('my_role')
     await expect(dialog).toBeHidden({ timeout: 10_000 })
 
     const clonedRow = page.locator('.ies-table__body .ies-table__row', { hasText: clonedName })
