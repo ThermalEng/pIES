@@ -45,7 +45,6 @@ referenced_dataset_version_ids = _content.referenced_dataset_version_ids
 strip_legacy_draft_keys = _content.strip_legacy_draft_keys
 get_current_draft = persistence.get_current_draft
 get_draft = persistence.get_draft
-get_draft_revision = persistence.get_draft_revision
 get_project = persistence.get_project
 get_project_version_content_id = persistence.get_project_version_content_id
 get_version = persistence.get_version
@@ -82,7 +81,6 @@ __all__ = [
     "draft_to_dict",
     "get_current_draft",
     "get_draft",
-    "get_draft_revision",
     "get_project",
     "get_project_version_content_id",
     "get_role",

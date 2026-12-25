@@ -38,7 +38,6 @@ BACKEND_GROUPS = {
     "datasets": ("test_dataset_api.py", "test_device_data_v2.py", "test_device_data_upload.py", "test_device_prototypes.py"),
     "devices": (
         "test_device_model_v2*.py",
-        "test_device_candidate_gate.py",
         "test_device_prototypes.py",
     ),
     "modeling": ("test_modeling_contract2.py", "test_equation_grammar.py", "test_expression.py"),

@@ -183,7 +183,6 @@ def test_job_runner_client_start_inspect_stop() -> None:
             "container_name": "pies-stage-10--solver",
             "image": "pies-plugin/ies.solver.highs:1.7.2",
             "workspace_rel": "10--solver",
-            "reused": False,
             "status": "running",
             "running": True,
             "exit_code": None,

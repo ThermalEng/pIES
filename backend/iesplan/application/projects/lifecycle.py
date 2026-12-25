@@ -647,7 +647,6 @@ def _apply_clone_prototype_command(
     record, doc = ecosystem_app.get_enabled_device_prototype(
         db,
         user.id,
-        artifact_id=None,
         prototype_id=resolved_prototype_id,
     )
     rev_int = int(record.version) if record.version.isdigit() else 1
@@ -672,8 +671,6 @@ def _apply_clone_prototype_command(
     eff_row = configuration_domain.get_current_effective(db, project.id)
     if eff_row is not None and isinstance(eff_row.content, Mapping):
         raw_pb = eff_row.content.get("price_basis")
-        if not isinstance(raw_pb, str) and isinstance(eff_row.content.get("profile"), Mapping):
-            raw_pb = eff_row.content["profile"].get("price_basis")
         if isinstance(raw_pb, str) and raw_pb.strip():
             project_price_basis = raw_pb.strip()
 

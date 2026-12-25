@@ -18,101 +18,19 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from iesplan.core.econ_units import extract_currency
+from iesplan.core.econ_units import (
+    REGION_CODE_PATTERN as REGION_CODE_RE,
+)
+from iesplan.core.econ_units import (
+    collect_economics_currencies,
+    detect_economics_currency,
+    is_valid_region_code,
+)
 from iesplan.finance.triplet import PRICE_BASIS_VALUES
-
-REGION_CODE_RE = re.compile(r"^[A-Z]{2}(?:-[A-Za-z0-9]+)?$")
-
-
-def is_valid_region_code(code: object) -> bool:
-    """校验设备原型经济预设地区代码（ISO2 或 ISO2-Subregion，禁止 CUSTOM）。"""
-    return isinstance(code, str) and code != "CUSTOM" and bool(REGION_CODE_RE.match(code))
-
-
-def _unit_currency(unit: object) -> str | None:
-    if not isinstance(unit, str) or not unit.strip():
-        return None
-    return extract_currency(unit)
-
-
-def _iter_economics_units(economics: Mapping[str, Any] | None) -> list[str]:
-    units: list[str] = []
-    if not isinstance(economics, Mapping) or not economics:
-        return units
-    for item in economics.get("construction") or ():
-        if not isinstance(item, Mapping):
-            continue
-        fixed = item.get("fixed")
-        if isinstance(fixed, Mapping) and isinstance(fixed.get("unit"), str):
-            units.append(fixed["unit"])
-        for term in item.get("linear") or ():
-            if isinstance(term, Mapping) and isinstance(term.get("unit_cost"), Mapping):
-                u = term["unit_cost"].get("unit")
-                if isinstance(u, str):
-                    units.append(u)
-    for item in economics.get("maintenance") or ():
-        if not isinstance(item, Mapping):
-            continue
-        uc = item.get("unit_cost")
-        if isinstance(uc, Mapping) and isinstance(uc.get("unit"), str):
-            units.append(uc["unit"])
-        sched = item.get("schedule")
-        if isinstance(sched, Mapping):
-            for atom in sched.values():
-                if isinstance(atom, Mapping) and isinstance(atom.get("unit"), str):
-                    units.append(atom["unit"])
-    tariffs = economics.get("energy_tariffs")
-    if isinstance(tariffs, Mapping):
-        for tariff in tariffs.values():
-            if not isinstance(tariff, Mapping):
-                continue
-            pricing = tariff.get("pricing")
-            if isinstance(pricing, Mapping):
-                pkind = pricing.get("kind")
-                if pkind == "constant" and isinstance(pricing.get("value"), Mapping):
-                    u = pricing["value"].get("unit")
-                    if isinstance(u, str):
-                        units.append(u)
-                elif pkind == "time_series" and isinstance(pricing.get("series_meta"), Mapping):
-                    u = pricing["series_meta"].get("unit")
-                    if isinstance(u, str):
-                        units.append(u)
-                elif pkind == "monthly_tiered":
-                    for tier in pricing.get("tiers") or ():
-                        if isinstance(tier, Mapping) and isinstance(tier.get("price"), Mapping):
-                            u = tier["price"].get("unit")
-                            if isinstance(u, str):
-                                units.append(u)
-            mcc = tariff.get("max_capacity_charge")
-            if isinstance(mcc, Mapping) and isinstance(mcc.get("rate"), Mapping):
-                u = mcc["rate"].get("unit")
-                if isinstance(u, str):
-                    units.append(u)
-    return units
-
-
-def collect_economics_currencies(economics: Mapping[str, Any] | None) -> set[str]:
-    """收集设备 economics 经济原子中出现的所有规范币种代码。"""
-    currencies: set[str] = set()
-    for unit in _iter_economics_units(economics):
-        cur = _unit_currency(unit)
-        if cur:
-            currencies.add(cur)
-    return currencies
-
-
-def detect_economics_currency(economics: Mapping[str, Any] | None) -> str | None:
-    """从设备 economics 经济原子中识别原始报价币种（不从地区推断）。"""
-    for unit in _iter_economics_units(economics):
-        cur = _unit_currency(unit)
-        if cur:
-            return cur
-    return None
 
 
 def _thaw(value: Any) -> Any:

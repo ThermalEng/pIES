@@ -235,8 +235,7 @@ def setup_environment(
     dver_id: int | None = None
     if with_dataset:
         csv_bytes = MINI_CSV.encode("utf-8")
-        obj = put_object(db, csv_bytes, "text/csv", "dataset_file", purpose="dataset_data",
-                                 actor_id=user.id)
+        obj = put_object(db, csv_bytes, "text/csv", "dataset_file", purpose="dataset_data")
         dset = Dataset(name=f"迷你数据集-{_env_seq}", status="draft", created_by=user.id)
         db.add(dset)
         db.flush()
@@ -310,7 +309,7 @@ def seal_test_evidence(db: Session, task_id: int, attempt_id: int, payload: dict
     """Seed a sealed evidence fixture independently of the Worker lifecycle."""
     from iesplan import results, tasks
     from iesplan.application.results.content import store_evidence_projection
-    from iesplan.storage import add_ref, put_object
+    from iesplan.storage import attach, put_object
 
     task = tasks.get_task(db, task_id)
     obj = put_object(db, json.dumps(payload).encode(), "application/json", source_category="evidence")
@@ -318,7 +317,7 @@ def seal_test_evidence(db: Session, task_id: int, attempt_id: int, payload: dict
         db, task_id=task_id, calc_snapshot_id=task.calc_snapshot_id,
         object_id=obj.id, status="complete", attempt_id=attempt_id, created_by=task.requested_by,
     )
-    add_ref(db, obj.id, "evidence_package", package.id, purpose="evidence_content")
+    attach(db, obj.id, "evidence_package", package.id, purpose="evidence_content")
     store_evidence_projection(db, package.id, payload, tasks.get_snapshot(db, task.calc_snapshot_id))
     db.commit()
     return package

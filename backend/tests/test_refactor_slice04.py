@@ -110,8 +110,8 @@ def test_identity_user_crud_and_conflicts(db: Session) -> None:
 
     namespaced = identity_domain.set_public_namespace(db, created.id, "ns-001")
     assert namespaced.public_namespace == "ns-001"
-    found_ns = identity_domain.get_user_by_namespace(db, "ns-001")
-    assert found_ns is not None and found_ns.id == created.id
+    reloaded = identity_domain.get_user(db, created.id)
+    assert reloaded is not None and reloaded.public_namespace == "ns-001"
     other = identity_domain.create_user(db, username="u2", display_name="U2")
     db.commit()
     with pytest.raises(IdentityConflictError):
@@ -348,7 +348,9 @@ def _upload_meta() -> dict:
 def test_service_dataset_crud_and_conflicts(db: Session, data_dir: Path) -> None:
     proj = _make_project(db)
     db.commit()  # 请求边界: 后续冲突路径的回滚不得抹掉已提交的建置
-    created = datasets_uc.create_dataset(db, proj.id, "ds1", license="CC-BY-4.0", description="d1")
+    created = datasets_uc.create_dataset(
+        db, proj.id, "ds1", license="CC-BY-4.0", description="d1", user_id=7
+    )
     db.commit()
     assert created.id > 0 and created.status == "draft"
     assert created.default_license == "CC-BY-4.0"
@@ -358,9 +360,9 @@ def test_service_dataset_crud_and_conflicts(db: Session, data_dir: Path) -> None
     assert datasets_uc.get_dataset(db, 999999) is None
 
     with pytest.raises(ConflictError):
-        datasets_uc.create_dataset(db, proj.id, "ds1")
+        datasets_uc.create_dataset(db, proj.id, "ds1", user_id=7)
     with pytest.raises(NotFoundError):
-        datasets_uc.create_dataset(db, 999999, "ghost")
+        datasets_uc.create_dataset(db, 999999, "ghost", user_id=7)
     with pytest.raises(NotFoundError):
         datasets_uc.require_project(db, 999999)
     datasets_uc.require_project(db, proj.id)
@@ -376,13 +378,13 @@ def test_service_dataset_crud_and_conflicts(db: Session, data_dir: Path) -> None
 def test_service_dataset_upload_and_version_detail(db: Session, data_dir: Path) -> None:
     proj = _make_project(db)
     db.commit()
-    created = datasets_uc.create_dataset(db, proj.id, "ds-upload")
+    created = datasets_uc.create_dataset(db, proj.id, "ds-upload", user_id=7)
     db.commit()
     csv_bytes = make_csv("1h", n=8760)
 
-    v1 = datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
+    v1 = datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta(), user_id=7)
     assert v1.version_no == 1 and v1.created_at is not None
-    v2 = datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
+    v2 = datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta(), user_id=7)
     assert v2.version_no == 2
 
     versions = datasets_uc.list_dataset_versions(db, created.id)
@@ -406,18 +408,20 @@ def test_service_dataset_upload_and_version_detail(db: Session, data_dir: Path) 
 
     dataset_domain.set_dataset_status(db, created.id, "deprecated")
     with pytest.raises(ConflictError):
-        datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta())
+        datasets_uc.upload_dataset_version(db, created.id, "1h", csv_bytes, _upload_meta(), user_id=7)
 
 
 def test_service_dataset_upload_twice(db: Session, data_dir: Path) -> None:
     proj = _make_project(db, "slice4-sample-proj")
     db.commit()
     from test_dataset_api import make_csv
-    ds = datasets_uc.create_dataset(db, proj.id, "test")
-    v1 = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(), {"provenance":{"region":"beijing"}})
+    ds = datasets_uc.create_dataset(db, proj.id, "test", user_id=7)
+    v1 = datasets_uc.upload_dataset_version(
+        db, ds.id, "1h", make_csv(), {"provenance": {"region": "beijing"}}, user_id=7
+    )
     assert v1.version_no == 1
     assert v1.provenance is not None and v1.provenance["region"] == "beijing"
-    v2 = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(), {})
+    v2 = datasets_uc.upload_dataset_version(db, ds.id, "1h", make_csv(), {}, user_id=7)
     assert v2.version_no == 2
     items = datasets_uc.list_datasets_with_latest(db, proj.id)
     assert len(items) == 1 and items[0]["latest_version"].version_no == 2

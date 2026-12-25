@@ -5,16 +5,10 @@ tasks 域队列视图与 ``storage`` 公开门面；队列本身无 DB 事务，
 storage_stats 为只读诊断):
 
 - ``queue_status``：队列后端/降级标记/各池深度(运维诊断与 healthy 判定输入)；
-- ``enqueue_task``：解锁任务的重排队；
 - ``storage_stats``：对象存储健康与用量(运维诊断 healthy 判定输入；
-  submissions 已复用 storage 门面做容量决策，此处仅补健康视图)。
-
-管理端收尾(``iesplan.api.admin`` 全部取数与解锁事务上收):
-
+  submissions 已复用 storage 门面做容量决策，此处仅补健康视图)；
 - ``get_diagnostics``：运维诊断视图(任务分组计数/最近失败/保留规则/
-  维护记录/存储/队列；只读，不提交事务)；
-- ``unlock_task_case``：解锁完整用例(存在性 → 危险确认 → 终态/已排队
-  预检 → 解锁执行；返回 UnlockDecision，错误/响应映射归 API)。
+  存储/队列；只读，不提交事务)。
 
 数据访问只经领域公开门面(tasks 域、application.audits、storage)，
 不新增校验/hash/完整性复核/防御分支。
@@ -39,17 +33,6 @@ from iesplan.storage import storage_stats as _storage_stats
 def queue_status() -> dict[str, Any]:
     """队列服务状态(后端类型/降级标记/各池深度；无 DB 写)。"""
     return tasks_domain.queue_status()
-
-
-def enqueue_task(
-    task_id: int,
-    pool: str,
-    *,
-    task_type: str | None = None,
-    snapshot_id: int | None = None,
-) -> None:
-    """任务重排队(解锁后回到 queued；无 DB 写)。"""
-    tasks_domain.enqueue(task_id, pool, task_type=task_type, snapshot_id=snapshot_id)
 
 
 def count_inflight_artifact_refs(
@@ -118,7 +101,6 @@ def get_diagnostics(db: Session) -> dict[str, Any]:
 
 __all__ = [
     "count_inflight_artifact_refs",
-    "enqueue_task",
     "get_diagnostics",
     "queue_status",
     "storage_stats",

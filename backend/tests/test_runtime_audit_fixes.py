@@ -102,7 +102,6 @@ def _stage_payload(
         "container_name": f"pies-stage-{stage_execution_id}",
         "image": "pies-plugin/ies.solver.highs:1.7.2",
         "workspace_rel": workspace_rel or stage_execution_id,
-        "reused": False,
         "status": status,
         "running": running,
         "exit_code": exit_code,

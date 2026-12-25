@@ -727,7 +727,7 @@ class MockJobRunnerBackend:
                 self.on_start(body)
             with self._lock:
                 if seid in self._stages:
-                    payload = self._payload(self._stages[seid], reused=True)
+                    payload = self._payload(self._stages[seid])
                     return httpx.Response(200, json=payload)
                 stop_ev = threading.Event()
                 self._stop_events[seid] = stop_ev
@@ -746,7 +746,6 @@ class MockJobRunnerBackend:
                     "termination_reason": None,
                     "started_at": _utc_now(),
                     "finished_at": None,
-                    "reused": False,
                 }
                 self._stages[seid] = st
             t = threading.Thread(target=self._run_stage_worker, args=(st, body, stop_ev), daemon=True)
@@ -805,12 +804,11 @@ class MockJobRunnerBackend:
             )
         return httpx.Response(404, json={"detail": f"Unhandled path: {path}"})
 
-    def _payload(self, st: Mapping[str, Any], *, reused: bool | None = None) -> dict[str, Any]:
+    def _payload(self, st: Mapping[str, Any]) -> dict[str, Any]:
         out_dir = self.stage_root / st["workspace_rel"] / "out"
         is_oom = st["termination_reason"] == "oom"
         return {
             **st,
-            "reused": st["reused"] if reused is None else reused,
             "resources": {
                 "source": "docker_and_cgroup_v2",
                 "stage_execution_id": st["stage_execution_id"],

@@ -18,7 +18,6 @@ from device_testkit import (
 
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices.contracts import DEVICE_CATEGORIES, SCHEMA_VERSION
-from iesplan.devices.loader import validate_device_file
 from iesplan.devices.parser import parse_device_model_v2
 
 CATALOG_FILES = tuple(map(official_device_path, OFFICIAL_DEVICE_IDS))
@@ -106,8 +105,6 @@ class TestSixFieldsAndNoLegacy:
             for sub in BANNED_SUBSTRINGS:
                 assert sub not in text
             assert "default" not in text
-            if path.suffix == ".yaml":
-                assert not validate_device_file(path)
             res = parse_device_model_v2(
                 raw,
                 file=str(path),

@@ -136,7 +136,6 @@ class StageInspection:
     container_name: str
     image: str
     workspace_rel: str
-    reused: bool
     status: str
     running: bool
     exit_code: int | None
@@ -158,7 +157,6 @@ class StageInspection:
             container_name=str(data["container_name"]),
             image=str(data["image"]),
             workspace_rel=str(data["workspace_rel"]),
-            reused=bool(data.get("reused", False)),
             status=str(data["status"]),
             running=bool(data["running"]),
             exit_code=data.get("exit_code"),

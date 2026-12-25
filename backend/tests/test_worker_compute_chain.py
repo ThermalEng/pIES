@@ -610,18 +610,18 @@ class TestSingleUnitSeal:
         """
         from iesplan.application.worker import compute_cases  # noqa: E402
 
-        real_add_ref = compute_cases.add_ref
+        real_attach = compute_cases.attach
 
         def _fail_output_refs(db, object_id, ref_type, ref_id, ref_entity_type=None,
-                              purpose=None, *, actor_id=None, actor_type="system"):
+                              purpose=None):
             if purpose == "evidence_output":
                 raise RuntimeError("injected-ref-failure")
-            return real_add_ref(
+            return real_attach(
                 db, object_id, ref_type, ref_id, ref_entity_type=ref_entity_type,
-                purpose=purpose, actor_id=actor_id, actor_type=actor_type,
+                purpose=purpose,
             )
 
-        monkeypatch.setattr(compute_cases, "add_ref", _fail_output_refs)
+        monkeypatch.setattr(compute_cases, "attach", _fail_output_refs)
         task_id = _submit_calc_task(client, db, dict(CALCULATION_CONFIG), dict(PLANNING_BODY))
         claim = _claim(db, task_id)
         before = []
