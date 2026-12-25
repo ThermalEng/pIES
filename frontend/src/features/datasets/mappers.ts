@@ -10,7 +10,70 @@
  */
 
 import type { DatasetVersion, QualityReport } from '../../types'
+import { computeProjectHorizonSteps } from '../../shared/units'
 import type { DatasetVersionDto, QualityReportDto } from './contracts'
+
+const STEP_MINUTES_BY_RESOLUTION: Readonly<Record<string, number>> = {
+  '15min': 15,
+  '30min': 30,
+  '1h': 60,
+}
+
+export interface SeriesDurationFormatOptions {
+  rowCount: number | null | undefined
+  resolution: string | null | undefined
+  locale: 'zh' | 'en'
+  projectBaseline?: {
+    resolution?: string | null
+    start_year?: number | null
+    operation_years?: number | null
+  } | null
+}
+
+/**
+ * 将 (rowCount, resolution) 格式化为可读时间长度（如 24h、365 天 / 365d、25 年 / 25y）。
+ * 对多年项目（operation_years >= 2）优先匹配项目公历全运营期总步数（含闰年）；未知分辨率或无效步数返回 null。
+ */
+export function formatSeriesDuration({
+  rowCount,
+  resolution,
+  locale,
+  projectBaseline,
+}: SeriesDurationFormatOptions): string | null {
+  if (typeof rowCount !== 'number' || !Number.isInteger(rowCount) || rowCount <= 0) return null
+  const stepMin = resolution ? STEP_MINUTES_BY_RESOLUTION[resolution] : undefined
+  if (!stepMin) return null
+
+  const zh = locale === 'zh'
+  if (projectBaseline?.operation_years && projectBaseline.operation_years >= 2 && projectBaseline.start_year) {
+    const horizonForRes = computeProjectHorizonSteps({
+      resolution,
+      start_year: projectBaseline.start_year,
+      operation_years: projectBaseline.operation_years,
+    })
+    if (horizonForRes !== null && rowCount === horizonForRes) {
+      return zh ? `${projectBaseline.operation_years} 年` : `${projectBaseline.operation_years}y`
+    }
+  }
+
+  const totalMinutes = rowCount * stepMin
+  if (totalMinutes % 60 !== 0) {
+    return `${totalMinutes}min`
+  }
+  const totalHours = totalMinutes / 60
+  if (totalHours <= 48 || totalHours % 24 !== 0) {
+    return `${totalHours}h`
+  }
+  const days = totalHours / 24
+  if (days <= 366) {
+    return zh ? `${days} 天` : `${days}d`
+  }
+  const approxYears = Math.round(days / 365.2425)
+  if (approxYears >= 2 && days >= approxYears * 365 && days <= approxYears * 366) {
+    return zh ? `${approxYears} 年` : `${approxYears}y`
+  }
+  return zh ? `${days} 天` : `${days}d`
+}
 
 /** 后端质量报告 dict(checks 聚合形态) → 前端 QualityReport。 */
 export function qualityFromServer(q: QualityReportDto): QualityReport {

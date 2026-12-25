@@ -19,7 +19,8 @@
  *     node /tmp/dataset-version-mapping.mjs'
  */
 
-import { listDatasets, listVersions } from '../src/features/datasets/index.ts'
+import { formatSeriesDuration, listDatasets, listVersions } from '../src/features/datasets/index.ts'
+import { PAGE_MESSAGES_EN, PAGE_MESSAGES_ZH } from '../src/i18n/pageMessages.ts'
 
 let failures = 0
 function check(name, cond, detail = '') {
@@ -141,6 +142,7 @@ async function expectApiError(promise) {
   check('单位表', v.units.e_load === 'kWh' && v.units.step === 'step')
   check('缺失率实算', v.quality_report?.missing_rate === 12 / 8760, `r=${v.quality_report?.missing_rate}`)
   check('越界率实算', v.quality_report?.outlier_rate === 0)
+  check('行数透传', v.quality_report?.row_count === 8760, `rows=${v.quality_report?.row_count}`)
   check('许可缺席保留 null', v.license === null)
   check('创建人/事由', v.created_by === 5 && v.created_reason === 'upload')
 }
@@ -176,6 +178,92 @@ async function expectApiError(promise) {
 {
   const err = await expectApiError(listVersions(7, 6))
   check('畸形抛错', err !== null)
+}
+
+// 7. formatSeriesDuration：分辨率、闰年、项目基线全运营期、非整年回退与非法输入边界。
+{
+  const baseline25y = { resolution: '1h', start_year: 2026, operation_years: 25 } // 9131d (6 leap years)
+  const baseline2yLeap = { resolution: '1h', start_year: 2024, operation_years: 2 } // 731d (2024 leap + 2025)
+  const baseline1yLeap = { resolution: '1h', start_year: 2024, operation_years: 1 } // 366d
+
+  const cases = [
+    // Sub-hour & hour across 15min / 30min / 1h
+    ['15min 1步', { rowCount: 1, resolution: '15min', locale: 'zh' }, '15min'],
+    ['15min 3步', { rowCount: 3, resolution: '15min', locale: 'en' }, '45min'],
+    ['15min 4步=1h', { rowCount: 4, resolution: '15min', locale: 'zh' }, '1h'],
+    ['15min 5步=75min', { rowCount: 5, resolution: '15min', locale: 'en' }, '75min'],
+    ['15min 96步=24h', { rowCount: 96, resolution: '15min', locale: 'zh' }, '24h'],
+    ['15min 192步=48h', { rowCount: 192, resolution: '15min', locale: 'en' }, '48h'],
+    ['15min 288步=3天', { rowCount: 288, resolution: '15min', locale: 'zh' }, '3 天'],
+    ['15min 288步=3d', { rowCount: 288, resolution: '15min', locale: 'en' }, '3d'],
+    ['30min 1步', { rowCount: 1, resolution: '30min', locale: 'zh' }, '30min'],
+    ['30min 2步=1h', { rowCount: 2, resolution: '30min', locale: 'en' }, '1h'],
+    ['30min 3步=90min', { rowCount: 3, resolution: '30min', locale: 'zh' }, '90min'],
+    ['30min 48步=24h', { rowCount: 48, resolution: '30min', locale: 'en' }, '24h'],
+    ['1h 1步', { rowCount: 1, resolution: '1h', locale: 'zh' }, '1h'],
+    ['1h 24步', { rowCount: 24, resolution: '1h', locale: 'en' }, '24h'],
+    ['1h 48步', { rowCount: 48, resolution: '1h', locale: 'zh' }, '48h'],
+    ['1h 50步非整日保持小时', { rowCount: 50, resolution: '1h', locale: 'zh' }, '50h'],
+    ['1h 72步=3天', { rowCount: 72, resolution: '1h', locale: 'zh' }, '3 天'],
+    ['1h 168步=7d', { rowCount: 168, resolution: '1h', locale: 'en' }, '7d'],
+    // 365d & 366d (non-leap & leap single year)
+    ['1h 365天', { rowCount: 8760, resolution: '1h', locale: 'zh' }, '365 天'],
+    ['1h 365d', { rowCount: 8760, resolution: '1h', locale: 'en' }, '365d'],
+    ['1h 366天闰年', { rowCount: 8784, resolution: '1h', locale: 'zh' }, '366 天'],
+    ['1h 366d闰年', { rowCount: 8784, resolution: '1h', locale: 'en' }, '366d'],
+    ['30min 365d', { rowCount: 17520, resolution: '30min', locale: 'en' }, '365d'],
+    ['30min 366天', { rowCount: 17568, resolution: '30min', locale: 'zh' }, '366 天'],
+    ['15min 365天', { rowCount: 35040, resolution: '15min', locale: 'zh' }, '365 天'],
+    ['15min 366d', { rowCount: 35136, resolution: '15min', locale: 'en' }, '366d'],
+    ['1年期基线仍按天数展示366d', { rowCount: 8784, resolution: '1h', locale: 'en', projectBaseline: baseline1yLeap }, '366d'],
+    // Multi-year exact project baseline horizon (with leap years)
+    ['25年基线 1h zh', { rowCount: 219144, resolution: '1h', locale: 'zh', projectBaseline: baseline25y }, '25 年'],
+    ['25年基线 1h en', { rowCount: 219144, resolution: '1h', locale: 'en', projectBaseline: baseline25y }, '25y'],
+    ['25年基线 30min en', { rowCount: 438288, resolution: '30min', locale: 'en', projectBaseline: baseline25y }, '25y'],
+    ['25年基线 15min zh', { rowCount: 876576, resolution: '15min', locale: 'zh', projectBaseline: baseline25y }, '25 年'],
+    ['2年含闰年基线 1h zh', { rowCount: 17544, resolution: '1h', locale: 'zh', projectBaseline: baseline2yLeap }, '2 年'],
+    ['2年含闰年基线 1h en', { rowCount: 17544, resolution: '1h', locale: 'en', projectBaseline: baseline2yLeap }, '2y'],
+    // Multi-year fallback without projectBaseline & non-year day counts
+    ['无基线 2年平年 730d', { rowCount: 17520, resolution: '1h', locale: 'en' }, '2y'],
+    ['无基线 2年含闰年 731d', { rowCount: 17544, resolution: '1h', locale: 'zh' }, '2 年'],
+    ['无基线 25年 9131d', { rowCount: 219144, resolution: '1h', locale: 'en' }, '25y'],
+    ['非整年 400天', { rowCount: 9600, resolution: '1h', locale: 'zh' }, '400 天'],
+    ['非整年 550d', { rowCount: 13200, resolution: '1h', locale: 'en' }, '550d'],
+    ['非整年 1000天', { rowCount: 24000, resolution: '1h', locale: 'zh' }, '1000 天'],
+    // Invalid / unknown inputs -> null
+    ['未知分辨率 5min', { rowCount: 8760, resolution: '5min', locale: 'zh' }, null],
+    ['未知分辨率 1d', { rowCount: 365, resolution: '1d', locale: 'en' }, null],
+    ['空分辨率', { rowCount: 8760, resolution: '', locale: 'zh' }, null],
+    ['null 分辨率', { rowCount: 8760, resolution: null, locale: 'en' }, null],
+    ['零步数', { rowCount: 0, resolution: '1h', locale: 'zh' }, null],
+    ['负步数', { rowCount: -24, resolution: '1h', locale: 'en' }, null],
+    ['非整数步数', { rowCount: 12.5, resolution: '1h', locale: 'zh' }, null],
+    ['NaN 步数', { rowCount: Number.NaN, resolution: '1h', locale: 'en' }, null],
+    ['null 步数', { rowCount: null, resolution: '1h', locale: 'zh' }, null],
+    ['undefined 步数', { rowCount: undefined, resolution: '1h', locale: 'en' }, null],
+  ]
+
+  for (const [label, opts, expected] of cases) {
+    const actual = formatSeriesDuration(opts)
+    check(`formatSeriesDuration: ${label}`, actual === expected, `got=${String(actual)} expected=${String(expected)}`)
+  }
+}
+
+// 8. 新增数据时间长度 i18n 键中英文对称与占位符一致。
+{
+  const newKeys = [
+    ['ies.data.duration', []],
+    ['ies.data.steps_count', ['{count}']],
+    ['ies.data.full_horizon_pending', ['{years}']],
+  ]
+  for (const [key, placeholders] of newKeys) {
+    const zhVal = PAGE_MESSAGES_ZH[key]
+    const enVal = PAGE_MESSAGES_EN[key]
+    check(`i18n 键对称: ${key}`, typeof zhVal === 'string' && zhVal.length > 0 && typeof enVal === 'string' && enVal.length > 0)
+    for (const ph of placeholders) {
+      check(`i18n 占位符对称: ${key} ${ph}`, zhVal?.includes(ph) && enVal?.includes(ph))
+    }
+  }
 }
 
 if (failures > 0) {
