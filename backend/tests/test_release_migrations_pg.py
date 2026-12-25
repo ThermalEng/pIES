@@ -2216,19 +2216,29 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
         )
         assert any(
             f"dataset 'legacy_manual_repeat' (#{ds_manual_id})" in n
-            and "manually uploaded legacy data_repeat dataset" in n
+            and "manually uploaded data_repeat dataset will append v2 as data_raw" in n
             for n in pre["notices"]
         )
         assert not any("gen_repeat" in n for n in pre["notices"])
         assert not any("deprecated_manual_repeat" in n for n in pre["notices"])
         assert not any(f"project #{clean_pid}" in n for n in pre["notices"])
 
-        # 2. Apply migration: active draft unbound, historical draft / version / snapshot untouched
+        # 2. Apply migration: unify_price_series handles unmatched pricing.ref first, then
+        #    retire_data_repeat_drafts upgrades manual data_repeat -> v2 data_raw & unbinds missing pv_1
         report = run_migrations(eng)
         assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
-        assert report.changed_count >= 1
+        assert report.changed_count >= 2
         assert any("pv_1" in n and "retired data_repeat unbound" in n for n in report.notices)
-        assert any("grid_1" in n and "retired data_repeat unbound" in n for n in report.notices)
+        assert any(
+            "grid_1.electricity_import -> dataset_version_id=None (mode=data_full)" in n
+            for n in report.notices
+        )
+        assert any(
+            f"dataset 'legacy_manual_repeat' (#{ds_manual_id})" in n
+            and "appended v2" in n
+            and "data_repeat -> data_raw" in n
+            for n in report.notices
+        )
 
         with Session(eng) as db:
             p_dirty = db.get(Project, dirty_pid)
@@ -2240,8 +2250,12 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
             assert old_cur is not None and old_cur.is_current is False
             new_cur = db.get(Draft, p_dirty.current_draft_id)
             assert new_cur is not None and new_cur.id != d_cur_id
-            assert new_cur.revision == 3 and new_cur.parent_draft_id == d_cur_id
+            # rev 2 -> rev 3 (unify_price_series_to_device_data) -> rev 4 (retire_data_repeat_drafts)
+            assert new_cur.revision == 4
             assert new_cur.is_current is True
+            mid_cur = db.get(Draft, new_cur.parent_draft_id)
+            assert mid_cur is not None and mid_cur.revision == 3
+            assert mid_cur.parent_draft_id == d_cur_id and mid_cur.is_current is False
 
             migrated = json.loads(get_object(db, new_cur.content_object_id).decode("utf-8"))
             devs = {d["name"]: d for d in migrated["model"]["devices"]}
@@ -2258,6 +2272,21 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
                 "kind": "constant",
                 "value": {"value": "0.35", "unit": "CNY/kWh"},
             }
+
+            # Manual data_repeat dataset appended v2 as data_raw while preserving v1 immutable
+            manual_vers = (
+                db.execute(
+                    sa.select(DatasetVersion)
+                    .where(DatasetVersion.dataset_id == ds_manual_id)
+                    .order_by(DatasetVersion.version_no)
+                )
+                .scalars()
+                .all()
+            )
+            assert [v.version_no for v in manual_vers] == [1, 2]
+            assert manual_vers[0].quality_report["source_mode"] == "data_repeat"
+            assert manual_vers[1].quality_report["source_mode"] == "data_raw"
+            assert manual_vers[1].created_reason == "migration_data_repeat_to_raw"
 
             # Inactive draft, ProjectVersion, and CalcSnapshot remain byte-for-byte immutable
             hist_row = db.get(Draft, d_hist_id)
@@ -2280,7 +2309,7 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
         assert replay.notices == ()
         pre_after = precheck_migrations(eng, reapply_next=True)
         assert not any("predefined_interface" in n or "energy_tariff" in n for n in pre_after["notices"])
-        assert any("legacy_manual_repeat" in n for n in pre_after["notices"])
+        assert not any("legacy_manual_repeat" in n for n in pre_after["notices"])
 
         # 4. Restoring frozen historical ProjectVersion automatically unbinds data_repeat via
         #    strip_legacy_draft_keys while preserving the frozen ProjectVersion content immutably.
@@ -2321,13 +2350,15 @@ def test_unify_price_series_to_device_data_migration_pg16(
     - Full-horizon ies.price-series -> ies.device-data@1.0.0 (data_full) &
       draft pricing.ref -> dataset_version_id;
     - projects.current_draft_id updated & parent_draft_id linked;
-    - Short 24h ies.price-series -> ies.device-data@1.0.0 (data_raw) &
-      draft pricing.ref -> dataset_version_id=None;
+    - Short 24h ies.price-series -> ies.device-data@1.0.0 (data_raw) -> handed off
+      to retire_data_repeat_drafts, which auto-creates ies.data_generator.naive@2.0.0
+      (data_full, 8760 rows, preserving CNY/kWh) and rebinds energy_tariffs.*.pricing;
     - Two projects with identical CSV bytes never cross-bind across projects;
     - Historical immutable ProjectVersion with pricing.ref stays untouched in DB,
       and restore_version cleans it via strip_legacy_draft_keys to dataset_version_id=None;
     - Re-running & reapply_next are strictly idempotent.
     """
+    from iesplan import dataset as dataset_domain
     from iesplan.application.projects import versions as project_versions_app
     from iesplan.dataset.persistence import Dataset, DatasetFile, DatasetVersion
     from iesplan.identity.contracts import UserRecord
@@ -2730,11 +2761,15 @@ def test_unify_price_series_to_device_data_migration_pg16(
                 ).scalar_one()
                 assert old_status == "orphaned"
 
-            # Verify Project A active draft updated, parent_draft_id linked, current_draft_id synced
+            # Verify Project A active draft updated:
+            # rev 1 -> rev 2 (unify_price_series_to_device_data) -> rev 3 (retire_data_repeat_drafts)
             pa = db.get(Project, pid_a)
             assert pa is not None and pa.current_draft_id != da_id
             new_da = db.get(Draft, pa.current_draft_id)
-            assert new_da is not None and new_da.parent_draft_id == da_id and new_da.is_current is True
+            assert new_da is not None and new_da.revision == 3 and new_da.is_current is True
+            mid_da = db.get(Draft, new_da.parent_draft_id)
+            assert mid_da is not None and mid_da.revision == 2
+            assert mid_da.parent_draft_id == da_id and mid_da.is_current is False
             old_da = db.get(Draft, da_id)
             assert old_da is not None and old_da.is_current is False
 
@@ -2742,8 +2777,70 @@ def test_unify_price_series_to_device_data_migration_pg16(
             tariffs_a = migrated_a["model"]["devices"][0]["economics"]["energy_tariffs"]
             assert "ref" not in tariffs_a["electricity_import"]["pricing"]
             assert tariffs_a["electricity_import"]["pricing"]["dataset_version_id"] == dv_a_full_id
-            assert "ref" not in tariffs_a["electricity_export"]["pricing"]
-            assert tariffs_a["electricity_export"]["pricing"]["dataset_version_id"] is None
+            assert tariffs_a["electricity_import"]["pricing"]["mode"] == "data_full"
+            assert tariffs_a["electricity_import"]["pricing"]["column"] == "price"
+
+            # Short 24h price series was handed off and auto-expanded via naive@2.0.0
+            export_pricing = tariffs_a["electricity_export"]["pricing"]
+            assert "ref" not in export_pricing
+            assert export_pricing["kind"] == "time_series"
+            assert export_pricing["mode"] == "data_full"
+            assert export_pricing["column"] == "price"
+            assert export_pricing["series_meta"] == {
+                "resolution": "1h",
+                "point_count": 8760,
+                "unit": "CNY/kWh",
+            }
+            gen_price_vid = export_pricing["dataset_version_id"]
+            assert isinstance(gen_price_vid, int) and gen_price_vid not in (
+                dv_a_full_id,
+                dv_a_short_id,
+                dv_b_full_id,
+            )
+            gen_price_ver = db.get(DatasetVersion, gen_price_vid)
+            assert gen_price_ver is not None and gen_price_ver.version_no == 1
+            gen_price_ds = db.get(Dataset, gen_price_ver.dataset_id)
+            assert gen_price_ds is not None and gen_price_ds.project_id == pid_a
+            assert gen_price_ds.generator_recipe == {
+                "plugin_ref": "ies.data_generator.naive@2.0.0",
+                "parameters": {
+                    "source": {"dataset_id": v_as.dataset_id, "column": "price"},
+                    "scale": 1.0,
+                    "enable_periodic_growth": False,
+                    "growth_period": "year",
+                    "period_multiplier": 1.0,
+                },
+                "seed": None,
+                "reference_paths": ["source"],
+                "declared_output": {
+                    "schema": "ies.device-data",
+                    "resolution": "1h",
+                    "source_mode": "data_full",
+                    "columns": [{"name": "price", "unit": "CNY/kWh"}],
+                },
+            }
+            assert gen_price_ver.quality_report["source_mode"] == "data_full"
+            assert gen_price_ver.quality_report["row_count"] == 8760
+            assert gen_price_ver.units == {"step": "step", "price": "CNY/kWh"}
+            gen_df = db.execute(
+                text(
+                    "SELECT object_id FROM dataset_files "
+                    "WHERE dataset_version_id = :vid AND file_kind = 'data'"
+                ),
+                {"vid": gen_price_vid},
+            ).scalar_one()
+            gen_csv = get_object(db, int(gen_df)).decode("utf-8")
+            assert "# source_mode: data_full" in gen_csv
+            assert "# unit.price: CNY/kWh" in gen_csv
+            assert "0,0.55\n" in gen_csv
+            assert "8759,0.55\n" in gen_csv
+            # Staleness check reports up_to_date
+            proj_a_ds = dataset_domain.list_datasets(db, pid_a)
+            proj_a_latest = {
+                ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in proj_a_ds
+            }
+            staleness_a = dataset_domain.compute_dataset_staleness(proj_a_ds, proj_a_latest)
+            assert staleness_a[gen_price_ds.id] == "up_to_date"
 
             # Verify Project B binds ONLY its own dv_b_full_id, never Project A's dv_a_full_id
             pb = db.get(Project, pid_b)
@@ -3651,3 +3748,1116 @@ def test_consolidate_template_finance_profiles_pg(
         replay = run_migrations(eng, reapply_next=True)
         assert replay.changed_count == 0
         assert replay.notices == ()
+
+
+def test_retire_data_repeat_auto_naive_generator_dedup_staleness_and_transfer_pg(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PG16 end-to-end test for automatic data_repeat -> data_raw + naive@2.0.0 migration.
+
+    Covers:
+    - Manually uploaded multi-column data_repeat dataset (non-ASCII Chinese name, SQL NULL and
+      JSONB 'null' generator_recipe variants) -> append-only v2 data_raw while preserving v1
+      dataset_versions / dataset_files / CSV object bytes untouched;
+    - Automatic creation of ies.data_generator.naive@2.0.0 generators with sanitized ASCII
+      dataset_id, exact cyclic data_full materialization preserving input column units (W/m2, kW),
+      and deduplication across two devices sharing the same (project_id, src_dataset_id, col);
+    - Active draft predefined_interfaces and energy_tariffs rebinding;
+    - compute_dataset_staleness == 'up_to_date';
+    - package export_package + propose_import round-trip compatibility;
+    - Strict idempotency on re-run & reapply_next.
+    """
+    import csv
+    import io
+
+    from iesplan import dataset as dataset_domain
+    from iesplan.application.packages import operations as package_ops
+    from iesplan.dataset.persistence import Dataset, DatasetFile, DatasetVersion
+    from iesplan.devices.datacontract import parse_data_file_v2
+    from iesplan.identity.contracts import UserRecord
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    solar_24 = [round(0.0 if h < 6 or h > 18 else 50.0 * (1 + (h % 5)), 3) for h in range(24)]
+    load_24 = [round(100.0 + 12.5 * h, 3) for h in range(24)]
+    tou_24 = [0.35 if h < 8 else (1.15 if h < 18 else 0.72) for h in range(24)]
+
+    multi_repeat_csv = (
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# dataset_id: typical_day_multi\n"
+        "# source_mode: data_repeat\n"
+        "# resolution: 1h\n"
+        "# unit.solar_irradiance: W/m2\n"
+        "# unit.elec_load: kW\n"
+        "step,solar_irradiance,elec_load\n"
+        + "".join(f"{h},{solar_24[h]},{load_24[h]}\n" for h in range(24))
+    ).encode("utf-8")
+
+    short_price_csv = (
+        "# schema: ies.price-series\n"
+        "# schema_version: 1.0.0\n"
+        "# resolution: 1h\n"
+        "# unit: CNY/kWh\n"
+        "step,price\n"
+        + "".join(f"{h},{tou_24[h]}\n" for h in range(24))
+    ).encode("utf-8")
+
+    # Second manual data_repeat dataset whose generator_recipe will be stored as JSONB 'null'
+    jsonb_null_repeat_csv = (
+        "# schema: ies.device-data\n"
+        "# schema_version: 1.0.0\n"
+        "# dataset_id: jsonb_null_repeat\n"
+        "# source_mode: data_repeat\n"
+        "# resolution: 1h\n"
+        "# unit.heat_load: kW\n"
+        "step,heat_load\n"
+        + "".join(f"{h},{50.0 + h}\n" for h in range(24))
+    ).encode("utf-8")
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        with Session(eng) as db:
+            user = User(username="dr_auto_user", display_name="DR Auto", status="active")
+            db.add(user)
+            db.flush()
+
+            proj = Project(
+                name="典型园区光伏迁移项目",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add(proj)
+            db.flush()
+
+            obj_multi = put_object(db, multi_repeat_csv, "text/csv", "dataset")
+            obj_price = put_object(db, short_price_csv, "text/csv", "dataset")
+            obj_jsonb_null = put_object(db, jsonb_null_repeat_csv, "text/csv", "dataset")
+
+            ds_multi = Dataset(
+                project_id=proj.id,
+                name="典型日气象与负荷",
+                status="draft",
+                created_by=user.id,
+                generator_recipe=None,
+            )
+            ds_price = Dataset(
+                project_id=proj.id,
+                name="分时电价典型日",
+                status="draft",
+                created_by=user.id,
+                generator_recipe=None,
+            )
+            ds_jsonb_null = Dataset(
+                project_id=proj.id,
+                name="典型日热负荷（JSONB空）",
+                status="draft",
+                created_by=user.id,
+                generator_recipe=None,
+            )
+            db.add_all([ds_multi, ds_price, ds_jsonb_null])
+            db.flush()
+            # Explicitly force SQL NULL on ds_multi and JSONB 'null' on ds_jsonb_null
+            db.execute(
+                text("UPDATE datasets SET generator_recipe = NULL WHERE id = :id"),
+                {"id": ds_multi.id},
+            )
+            db.execute(
+                text("UPDATE datasets SET generator_recipe = CAST('null' AS jsonb) WHERE id = :id"),
+                {"id": ds_jsonb_null.id},
+            )
+
+            dv_multi_v1 = DatasetVersion(
+                dataset_id=ds_multi.id,
+                version_no=1,
+                resolution="1h",
+                fields={
+                    "step": {"type": "integer", "unit": "step"},
+                    "solar_irradiance": {"type": "float", "unit": "W/m2"},
+                    "elec_load": {"type": "float", "unit": "kW"},
+                },
+                units={"step": "step", "solar_irradiance": "W/m2", "elec_load": "kW"},
+                quality_report={
+                    "schema": "ies.device-data",
+                    "schema_version": "1.0.0",
+                    "dataset_id": "typical_day_multi",
+                    "source_mode": "data_repeat",
+                    "resolution": "1h",
+                    "row_count": 24,
+                    "column_order": ["step", "solar_irradiance", "elec_load"],
+                    "has_blocking_errors": False,
+                },
+                created_by=user.id,
+            )
+            dv_price_v1 = DatasetVersion(
+                dataset_id=ds_price.id,
+                version_no=1,
+                resolution="1h",
+                fields={
+                    "step": {"type": "integer", "unit": "step"},
+                    "price": {"type": "decimal", "unit": "CNY/kWh"},
+                },
+                units={"step": "step", "price": "CNY/kWh"},
+                quality_report={
+                    "schema": "ies.price-series",
+                    "schema_version": "1.0.0",
+                    "resolution": "1h",
+                    "unit": "CNY/kWh",
+                    "row_count": 24,
+                    "price_object_id": obj_price.oid,
+                },
+                created_by=user.id,
+            )
+            dv_jsonb_null_v1 = DatasetVersion(
+                dataset_id=ds_jsonb_null.id,
+                version_no=1,
+                resolution="1h",
+                fields={
+                    "step": {"type": "integer", "unit": "step"},
+                    "heat_load": {"type": "float", "unit": "kW"},
+                },
+                units={"step": "step", "heat_load": "kW"},
+                quality_report={
+                    "schema": "ies.device-data",
+                    "schema_version": "1.0.0",
+                    "dataset_id": "jsonb_null_repeat",
+                    "source_mode": "data_repeat",
+                    "resolution": "1h",
+                    "row_count": 24,
+                },
+                created_by=user.id,
+            )
+            db.add_all([dv_multi_v1, dv_price_v1, dv_jsonb_null_v1])
+            db.flush()
+
+            files = [
+                DatasetFile(
+                    dataset_version_id=dv_multi_v1.id,
+                    object_id=obj_multi.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=24,
+                    size_bytes=len(multi_repeat_csv),
+                ),
+                DatasetFile(
+                    dataset_version_id=dv_price_v1.id,
+                    object_id=obj_price.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=24,
+                    size_bytes=len(short_price_csv),
+                ),
+                DatasetFile(
+                    dataset_version_id=dv_jsonb_null_v1.id,
+                    object_id=obj_jsonb_null.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=24,
+                    size_bytes=len(jsonb_null_repeat_csv),
+                ),
+            ]
+            db.add_all(files)
+            db.flush()
+            for df_row in files:
+                attach(
+                    db,
+                    df_row.object_id,
+                    "dataset_file",
+                    df_row.id,
+                    ref_entity_type="dataset_files",
+                    purpose="数据集版本数据本体",
+                )
+
+            draft_doc = {
+                "schema_version": 1,
+                "language": "zh-CN",
+                "model": {
+                    "devices": [
+                        {
+                            "name": "pv_east",
+                            "asset_origin": "existing",
+                            "properties": {},
+                            "interfaces": {
+                                "solar_irradiance": {
+                                    "type": "predefined",
+                                    "carrier": "signal",
+                                    "unit": "W/m2",
+                                    "valid_range": {"minimum": 0, "maximum": 2000},
+                                }
+                            },
+                            "equations": {"variables": {}, "relations": []},
+                            "predefined_interfaces": {
+                                "solar_irradiance": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": dv_multi_v1.id,
+                                    "column": "solar_irradiance",
+                                }
+                            },
+                        },
+                        {
+                            "name": "pv_west",
+                            "asset_origin": "existing",
+                            "properties": {},
+                            "interfaces": {
+                                "solar_irradiance": {
+                                    "type": "predefined",
+                                    "carrier": "signal",
+                                    "unit": "W/m2",
+                                    "valid_range": {"minimum": 0, "maximum": 2000},
+                                }
+                            },
+                            "equations": {"variables": {}, "relations": []},
+                            "predefined_interfaces": {
+                                "solar_irradiance": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": dv_multi_v1.id,
+                                    "column": "solar_irradiance",
+                                }
+                            },
+                        },
+                        {
+                            "name": "elec_load_1",
+                            "asset_origin": "existing",
+                            "properties": {},
+                            "interfaces": {
+                                "elec_load": {
+                                    "type": "predefined",
+                                    "carrier": "electricity",
+                                    "unit": "kW",
+                                    "valid_range": {"minimum": 0, "maximum": 10000},
+                                }
+                            },
+                            "equations": {"variables": {}, "relations": []},
+                            "predefined_interfaces": {
+                                "elec_load": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": dv_multi_v1.id,
+                                    "column": "elec_load",
+                                }
+                            },
+                        },
+                        {
+                            "name": "grid_main",
+                            "asset_origin": "existing",
+                            "properties": {},
+                            "interfaces": {},
+                            "equations": {"variables": {}, "relations": []},
+                            "predefined_interfaces": {},
+                            "economics": {
+                                "energy_tariffs": {
+                                    "import_port": {
+                                        "direction": "purchase",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_full",
+                                            "ref": obj_price.oid,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 24,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        },
+                                    },
+                                    "backup_import": {
+                                        "direction": "purchase",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_repeat",
+                                            "ref": obj_price.oid,
+                                            "series_meta": {
+                                                "resolution": "1h",
+                                                "point_count": 24,
+                                                "unit": "CNY/kWh",
+                                            },
+                                        },
+                                    },
+                                }
+                            },
+                        },
+                    ],
+                    "connections": [],
+                },
+            }
+            draft_bytes = json.dumps(
+                draft_doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            draft_obj = put_object(
+                db,
+                draft_bytes,
+                "application/json",
+                "project_content",
+            )
+            attach(db, draft_obj.id, "draft_content", draft_obj.id, ref_entity_type="drafts", purpose="draft")
+            draft = Draft(
+                project_id=proj.id,
+                revision=1,
+                content_object_id=draft_obj.id,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db.add(draft)
+            db.flush()
+            proj.current_draft_id = draft.id
+            db.commit()
+
+            uid, pid = user.id, proj.id
+            ds_multi_id, dv_multi_v1_id, obj_multi_id = ds_multi.id, dv_multi_v1.id, obj_multi.id
+            ds_price_id, dv_price_v1_id = ds_price.id, dv_price_v1.id
+            ds_jsonb_null_id, dv_jsonb_null_v1_id = ds_jsonb_null.id, dv_jsonb_null_v1.id
+
+        # 1. Read-only precheck flags both manual data_repeat datasets (SQL NULL and JSONB 'null')
+        pre = precheck_migrations(eng)
+        assert pre["ok"] is True
+        assert any(f"(#{ds_multi_id})" in n and "append v2 as data_raw" in n for n in pre["notices"])
+        assert any(f"(#{ds_jsonb_null_id})" in n and "append v2 as data_raw" in n for n in pre["notices"])
+        assert any(f"dataset_version #{dv_price_v1_id}" in n for n in pre["notices"])
+
+        # 2. Run migrations
+        report = run_migrations(eng)
+        assert report.applied_versions == (BASELINE_RELEASE, PENDING_RELEASE_VERSION)
+        assert report.changed_count >= 5
+
+        with Session(eng) as db:
+            # 2a. Verify append-only v2 data_raw on both manual data_repeat datasets & immutable v1
+            for ds_id, v1_id, orig_bytes in (
+                (ds_multi_id, dv_multi_v1_id, multi_repeat_csv),
+                (ds_jsonb_null_id, dv_jsonb_null_v1_id, jsonb_null_repeat_csv),
+            ):
+                vers = (
+                    db.execute(
+                        sa.select(DatasetVersion)
+                        .where(DatasetVersion.dataset_id == ds_id)
+                        .order_by(DatasetVersion.version_no)
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert [v.version_no for v in vers] == [1, 2]
+                v1, v2 = vers
+                assert v1.id == v1_id
+                assert v1.quality_report["source_mode"] == "data_repeat"
+                v1_file = db.execute(
+                    sa.select(DatasetFile).where(
+                        DatasetFile.dataset_version_id == v1.id,
+                        DatasetFile.file_kind == "data",
+                    )
+                ).scalar_one()
+                assert get_object(db, v1_file.object_id) == orig_bytes
+
+                assert v2.quality_report["source_mode"] == "data_raw"
+                assert v2.created_reason == "migration_data_repeat_to_raw"
+                assert v2.provenance["migrated_from_data_repeat"]["previous_version_id"] == v1.id
+                v2_file = db.execute(
+                    sa.select(DatasetFile).where(
+                        DatasetFile.dataset_version_id == v2.id,
+                        DatasetFile.file_kind == "data",
+                    )
+                ).scalar_one()
+                v2_csv_bytes = get_object(db, v2_file.object_id)
+                assert b"# source_mode: data_raw\n" in v2_csv_bytes
+                assert b"# source_mode: data_repeat" not in v2_csv_bytes
+                parsed_v2, diags_v2 = parse_data_file_v2(v2_csv_bytes)
+                assert parsed_v2 is not None and not any(d.blocking for d in diags_v2)
+                assert parsed_v2.meta.source_mode == "data_raw"
+
+            assert get_object(db, obj_multi_id) == multi_repeat_csv
+
+            # 2b. Verify active draft rebinding + deduplication
+            proj_row = db.get(Project, pid)
+            assert proj_row is not None
+            cur_draft = db.get(Draft, proj_row.current_draft_id)
+            assert cur_draft is not None and cur_draft.is_current is True
+            migrated_doc = json.loads(get_object(db, cur_draft.content_object_id).decode("utf-8"))
+            devs = {d["name"]: d for d in migrated_doc["model"]["devices"]}
+
+            pv_east_bind = devs["pv_east"]["predefined_interfaces"]["solar_irradiance"]
+            pv_west_bind = devs["pv_west"]["predefined_interfaces"]["solar_irradiance"]
+            load_bind = devs["elec_load_1"]["predefined_interfaces"]["elec_load"]
+            imp_pricing = devs["grid_main"]["economics"]["energy_tariffs"]["import_port"]["pricing"]
+            bak_pricing = devs["grid_main"]["economics"]["energy_tariffs"]["backup_import"]["pricing"]
+
+            # Deduplication: pv_east & pv_west share exact same generator version
+            assert pv_east_bind["mode"] == "data_full"
+            assert pv_east_bind["column"] == "solar_irradiance"
+            assert pv_east_bind == pv_west_bind
+
+            # Different column on same multi-column source creates distinct generator version
+            assert load_bind["mode"] == "data_full"
+            assert load_bind["column"] == "elec_load"
+            assert load_bind["dataset_version_id"] != pv_east_bind["dataset_version_id"]
+
+            # Deduplication: two tariff ports sharing short price series share same generator version
+            assert imp_pricing["mode"] == "data_full"
+            assert imp_pricing["column"] == "price"
+            assert imp_pricing["series_meta"] == {
+                "resolution": "1h",
+                "point_count": 8760,
+                "unit": "CNY/kWh",
+            }
+            assert imp_pricing == bak_pricing
+
+            # Exactly 3 generator datasets created: solar_irradiance, elec_load, price
+            all_ds = db.execute(
+                sa.select(Dataset).where(Dataset.project_id == pid).order_by(Dataset.id)
+            ).scalars().all()
+            gen_datasets = [d for d in all_ds if isinstance(d.generator_recipe, dict)]
+            assert len(gen_datasets) == 3
+
+            # 2c. Verify exact cyclic CSV expansion, sanitized dataset_id, units & quality_report
+            expected_specs = [
+                (pv_east_bind["dataset_version_id"], ds_multi_id, "solar_irradiance", "W/m2", solar_24),
+                (load_bind["dataset_version_id"], ds_multi_id, "elec_load", "kW", load_24),
+                (imp_pricing["dataset_version_id"], ds_price_id, "price", "CNY/kWh", tou_24),
+            ]
+            for gen_vid, src_ds_id, col_name, unit_str, src_24 in expected_specs:
+                gv = db.get(DatasetVersion, gen_vid)
+                assert gv is not None and gv.version_no == 1
+                gds = db.get(Dataset, gv.dataset_id)
+                assert gds is not None
+                assert gds.generator_recipe["plugin_ref"] == "ies.data_generator.naive@2.0.0"
+                assert gds.generator_recipe["parameters"] == {
+                    "source": {"dataset_id": src_ds_id, "column": col_name},
+                    "scale": 1.0,
+                    "enable_periodic_growth": False,
+                    "growth_period": "year",
+                    "period_multiplier": 1.0,
+                }
+                assert gds.generator_recipe["seed"] is None
+                assert gds.generator_recipe["reference_paths"] == ["source"]
+                assert gds.generator_recipe["declared_output"] == {
+                    "schema": "ies.device-data",
+                    "resolution": "1h",
+                    "source_mode": "data_full",
+                    "columns": [{"name": col_name, "unit": unit_str}],
+                }
+                assert gv.units == {"step": "step", col_name: unit_str}
+                assert gv.quality_report["dataset_id"] == f"dataset_{gds.id}"
+                assert gv.quality_report["source_mode"] == "data_full"
+                assert gv.quality_report["row_count"] == 8760
+                assert gv.quality_report["column_bounds"] == {
+                    col_name: {"min": min(src_24), "max": max(src_24)}
+                }
+
+                gfile = db.execute(
+                    sa.select(DatasetFile).where(
+                        DatasetFile.dataset_version_id == gv.id,
+                        DatasetFile.file_kind == "data",
+                    )
+                ).scalar_one()
+                gbytes = get_object(db, gfile.object_id)
+                parsed_g, diags_g = parse_data_file_v2(gbytes)
+                assert parsed_g is not None and not any(d.blocking for d in diags_g)
+                assert parsed_g.meta.dataset_id == f"dataset_{gds.id}"
+                assert parsed_g.meta.source_mode == "data_full"
+                assert parsed_g.meta.units == {col_name: unit_str}
+                assert len(parsed_g.rows) == 8760
+                # Spot-check and full cyclic match
+                csv_rows = list(
+                    csv.reader(
+                        io.StringIO(
+                            "\n".join(
+                                ln
+                                for ln in gbytes.decode("utf-8").splitlines()
+                                if ln and not ln.startswith("#")
+                            )
+                        )
+                    )
+                )
+                assert csv_rows[0] == ["step", col_name]
+                assert len(csv_rows) == 8761
+                for step in (0, 1, 7, 23, 24, 25, 1000, 8759):
+                    assert int(csv_rows[step + 1][0]) == step
+                    assert float(csv_rows[step + 1][1]) == pytest.approx(src_24[step % 24])
+
+            # 2d. compute_dataset_staleness reports up_to_date for all generated datasets
+            ds_records = dataset_domain.list_datasets(db, pid)
+            latest_map = {ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in ds_records}
+            staleness = dataset_domain.compute_dataset_staleness(ds_records, latest_map)
+            for gds in gen_datasets:
+                assert staleness[gds.id] == "up_to_date"
+            assert staleness[ds_multi_id] == "source"
+            assert staleness[ds_price_id] == "source"
+            assert staleness[ds_jsonb_null_id] == "source"
+
+            # 2e. Export + propose_import round-trip compatibility
+            actor = UserRecord(
+                id=uid,
+                username="dr_auto_user",
+                display_name="DR Auto",
+                status="active",
+                is_system=False,
+            )
+            exp = package_ops.export_package(db, actor, pid)
+            prop = package_ops.propose_import(db, actor, get_object(db, exp.object_id))
+            assert prop.id > 0
+
+        # 3. Strict idempotency
+        assert run_migrations(eng).changed_count == 0
+        assert precheck_migrations(eng, reapply_next=True)["notices"] == []
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0
+        assert replay.notices == ()
+
+
+@pytest.mark.parametrize(
+    "latest_mode", ["data_repeat", "data_raw"], ids=["append-latest-raw", "reuse-latest-raw"]
+)
+def test_retire_data_repeat_preserves_exact_bound_versions_pg(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, latest_mode: str
+) -> None:
+    """Different bound versions retain their values, while repeated historical bindings share a source."""
+    import csv
+    import io
+
+    from iesplan import dataset as dataset_domain
+    from iesplan.dataset.persistence import Dataset, DatasetFile, DatasetVersion
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    with pg_engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE schema_migrations ("
+                "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"
+            ),
+            {"v": V2_0_0_LEGACY_SENTINEL},
+        )
+
+    with Session(pg_engine) as db:
+        user = User(username="exact_bound_versions", display_name="Versions", status="active")
+        db.add(user)
+        db.flush()
+        project = Project(
+            name="Exact bound source versions",
+            owner_id=user.id,
+            created_by=user.id,
+            baseline_resolution="1h",
+            baseline_start_year=2028,
+            baseline_operation_years=1,
+            baseline_scenario_mode="single",
+            currency="CNY",
+        )
+        db.add(project)
+        db.flush()
+        source = Dataset(
+            project_id=project.id, name="Typical day", status="draft", created_by=user.id
+        )
+        db.add(source)
+        db.flush()
+        original_versions = []
+        for vno, value, mode in ((1, 10, "data_repeat"), (2, 20, latest_mode)):
+            raw = (
+                "# schema: ies.device-data\n# schema_version: 1.0.0\n"
+                "# dataset_id: typical_day\n"
+                f"# source_mode: {mode}\n# resolution: 1h\n"
+                "# unit.power: kW\nstep,power\n"
+                + "".join(f"{h},{value}\n" for h in range(24))
+            ).encode("utf-8")
+            obj = put_object(db, raw, "text/csv", "dataset")
+            qr = {
+                "schema": "ies.device-data",
+                "schema_version": "1.0.0",
+                "source_mode": mode,
+                "resolution": "1h",
+                "row_count": 24,
+                "column_order": ["step", "power"],
+                "has_blocking_errors": False,
+            }
+            version = DatasetVersion(
+                dataset_id=source.id,
+                version_no=vno,
+                resolution="1h",
+                fields={"step": {"type": "integer", "unit": "step"},
+                        "power": {"type": "float", "unit": "kW"}},
+                units={"step": "step", "power": "kW"},
+                quality_report=qr,
+                created_by=user.id,
+            )
+            db.add(version)
+            db.flush()
+            file = DatasetFile(
+                dataset_version_id=version.id, object_id=obj.id, file_kind="data",
+                format="csv", row_count=24, size_bytes=len(raw),
+            )
+            db.add(file)
+            db.flush()
+            attach(db, obj.id, "dataset_file", file.id, ref_entity_type="dataset_files", purpose="data")
+            original_versions.append((version.id, file.id, obj.id, raw, qr))
+
+        old_vid, latest_vid = [item[0] for item in original_versions]
+        doc = {
+            "schema_version": 1,
+            "model": {
+                "devices": [
+                    {
+                        "name": name,
+                        "predefined_interfaces": {
+                            "power": {
+                                "mode": "data_repeat", "dataset_version_id": vid, "column": "power",
+                            }
+                        },
+                    }
+                    for name, vid in (("old_a", old_vid), ("old_b", old_vid), ("latest", latest_vid))
+                ],
+                "connections": [],
+            },
+        }
+        draft_bytes = json.dumps(doc).encode("utf-8")
+        draft_obj = put_object(db, draft_bytes, "application/json", "project_content")
+        draft = Draft(
+            project_id=project.id, revision=1, content_object_id=draft_obj.id,
+            is_current=True, updated_by=user.id,
+        )
+        db.add(draft)
+        db.flush()
+        project.current_draft_id = draft.id
+        pid, source_id, draft_oid = project.id, source.id, draft_obj.id
+        db.commit()
+
+    assert run_migrations(pg_engine).changed_count > 0
+    with Session(pg_engine) as db:
+        project = db.get(Project, pid)
+        draft = db.get(Draft, project.current_draft_id)
+        migrated = json.loads(get_object(db, draft.content_object_id))
+        bindings = [dev["predefined_interfaces"]["power"] for dev in migrated["model"]["devices"]]
+        assert bindings[0] == bindings[1]
+        assert bindings[0]["dataset_version_id"] != bindings[2]["dataset_version_id"]
+        for binding, expected_value in zip(bindings, (10.0, 10.0, 20.0), strict=True):
+            assert binding["mode"] == "data_full"
+            assert binding["column"] == "power"
+            file = db.execute(
+                sa.select(DatasetFile).where(
+                    DatasetFile.dataset_version_id == binding["dataset_version_id"],
+                    DatasetFile.file_kind == "data",
+                )
+            ).scalar_one()
+            rows = list(csv.reader(io.StringIO("\n".join(
+                line for line in get_object(db, file.object_id).decode().splitlines()
+                if line and not line.startswith("#")
+            ))))
+            assert rows[0] == ["step", "power"]
+            assert len(rows) == 8785
+            assert all(float(row[1]) == expected_value for row in rows[1:])
+
+        datasets = dataset_domain.list_datasets(db, pid)
+        generators = [ds for ds in datasets if isinstance(ds.generator_recipe, dict)]
+        assert len(datasets) == 4  # Original source, one historical copy, two generators.
+        assert len(generators) == 2
+        upstream_ids = {ds.generator_recipe["parameters"]["source"]["dataset_id"] for ds in generators}
+        assert source_id in upstream_ids
+        historical_source_id = (upstream_ids - {source_id}).pop()
+        latest_versions = {ds.id: dataset_domain.get_latest_version(db, ds.id) for ds in datasets}
+        historical = latest_versions[historical_source_id]
+        assert historical.version_no == 1
+        assert historical.quality_report["source_mode"] == "data_raw"
+        assert historical.provenance["migrated_from_data_repeat"]["previous_version_id"] == old_vid
+        assert latest_versions[source_id].version_no == (3 if latest_mode == "data_repeat" else 2)
+        assert latest_versions[source_id].quality_report["source_mode"] == "data_raw"
+        staleness = dataset_domain.compute_dataset_staleness(datasets, latest_versions)
+        assert all(staleness[ds.id] == "up_to_date" for ds in generators)
+        for vid, fid, oid, raw, qr in original_versions:
+            assert db.get(DatasetVersion, vid).quality_report == qr
+            assert db.get(DatasetFile, fid).object_id == oid
+            assert get_object(db, oid) == raw
+        assert get_object(db, draft_oid) == draft_bytes
+
+    assert run_migrations(pg_engine, reapply_next=True).changed_count == 0
+    assert precheck_migrations(pg_engine, reapply_next=True)["notices"] == []
+
+
+def test_retire_data_repeat_fallback_unbinding_and_sqlite_parity(
+    pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fallback unbinding for missing/cross-project/resolution-mismatched/deprecated/ambiguous sources
+    on PG16, plus SQLite parity for auto naive@2.0.0 generation.
+    """
+    from iesplan.dataset.persistence import Dataset, DatasetFile, DatasetVersion
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+
+    csv_15min = (
+        b"# schema: ies.device-data\n"
+        b"# schema_version: 1.0.0\n"
+        b"# dataset_id: res_15min\n"
+        b"# source_mode: data_raw\n"
+        b"# resolution: 15min\n"
+        b"# unit.solar: W/m2\n"
+        b"step,solar\n"
+        b"0,10.0\n"
+        b"1,20.0\n"
+    )
+    csv_1h_other_proj = (
+        b"# schema: ies.device-data\n"
+        b"# schema_version: 1.0.0\n"
+        b"# dataset_id: other_proj\n"
+        b"# source_mode: data_raw\n"
+        b"# resolution: 1h\n"
+        b"# unit.solar: W/m2\n"
+        b"step,solar\n"
+        b"0,100.0\n"
+        b"1,200.0\n"
+    )
+    csv_ambiguous_multi = (
+        b"# schema: ies.device-data\n"
+        b"# schema_version: 1.0.0\n"
+        b"# dataset_id: ambig_cols\n"
+        b"# source_mode: data_raw\n"
+        b"# resolution: 1h\n"
+        b"# unit.col_a: kW\n"
+        b"# unit.col_b: kW\n"
+        b"step,col_a,col_b\n"
+        b"0,1.0,2.0\n"
+    )
+
+    pg_url = pg_engine.url.render_as_string(hide_password=False)
+    with _isolated_pg_schema(pg_url) as (eng, _schema):
+        Base.metadata.create_all(eng)
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO schema_migrations (version, applied_at) "
+                    "VALUES (:v, '2026-12-15T00:00:00+00:00')"
+                ),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+
+        with Session(eng) as db:
+            user = User(username="dr_fb_user", display_name="DR FB", status="active")
+            db.add(user)
+            db.flush()
+
+            proj_main = Project(
+                name="fb_main",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            proj_other = Project(
+                name="fb_other",
+                owner_id=user.id,
+                created_by=user.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add_all([proj_main, proj_other])
+            db.flush()
+
+            def _seed_ds(
+                proj_id: int,
+                name: str,
+                raw_bytes: bytes,
+                res: str,
+                units: dict[str, str],
+                *,
+                status: str = "draft",
+            ) -> int:
+                obj = put_object(db, raw_bytes, "text/csv", "dataset")
+                ds = Dataset(project_id=proj_id, name=name, status=status, created_by=user.id)
+                db.add(ds)
+                db.flush()
+                dv = DatasetVersion(
+                    dataset_id=ds.id,
+                    version_no=1,
+                    resolution=res,
+                    fields={},
+                    units=units,
+                    quality_report={
+                        "schema": "ies.device-data",
+                        "source_mode": "data_raw",
+                        "resolution": res,
+                    },
+                    created_by=user.id,
+                )
+                db.add(dv)
+                db.flush()
+                df = DatasetFile(
+                    dataset_version_id=dv.id,
+                    object_id=obj.id,
+                    file_kind="data",
+                    format="csv",
+                    row_count=2,
+                    size_bytes=len(raw_bytes),
+                )
+                db.add(df)
+                db.flush()
+                attach(db, obj.id, "dataset_file", df.id, ref_entity_type="dataset_files", purpose="data")
+                return dv.id
+
+            vid_15min = _seed_ds(proj_main.id, "ds_15min", csv_15min, "15min", {"solar": "W/m2"})
+            vid_other = _seed_ds(proj_other.id, "ds_other", csv_1h_other_proj, "1h", {"solar": "W/m2"})
+            vid_dep = _seed_ds(
+                proj_main.id, "ds_dep", csv_1h_other_proj, "1h", {"solar": "W/m2"}, status="deprecated"
+            )
+            vid_ambig = _seed_ds(
+                proj_main.id, "ds_ambig", csv_ambiguous_multi, "1h", {"col_a": "kW", "col_b": "kW"}
+            )
+
+            draft_doc = {
+                "schema_version": 1,
+                "language": "zh-CN",
+                "model": {
+                    "devices": [
+                        {
+                            "name": "dev_fallback",
+                            "predefined_interfaces": {
+                                "missing_vid": {"mode": "data_repeat", "dataset_version_id": 999999},
+                                "cross_project": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": vid_other,
+                                    "column": "solar",
+                                },
+                                "res_mismatch": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": vid_15min,
+                                    "column": "solar",
+                                },
+                                "dep_source": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": vid_dep,
+                                    "column": "solar",
+                                },
+                                "ambig_col": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": vid_ambig,
+                                },
+                                "keep_const": {"mode": "constant", "value": 12.0},
+                            },
+                            "economics": {
+                                "energy_tariffs": {
+                                    "bad_res_tariff": {
+                                        "direction": "purchase",
+                                        "pricing": {
+                                            "kind": "time_series",
+                                            "mode": "data_repeat",
+                                            "dataset_version_id": vid_15min,
+                                            "column": "solar",
+                                            "series_meta": {
+                                                "resolution": "15min",
+                                                "point_count": 2,
+                                                "unit": "W/m2",
+                                            },
+                                        },
+                                    }
+                                }
+                            },
+                        }
+                    ],
+                    "connections": [],
+                },
+            }
+            dobj = put_object(
+                db, json.dumps(draft_doc).encode("utf-8"), "application/json", "project_content"
+            )
+            attach(db, dobj.id, "draft_content", dobj.id, ref_entity_type="drafts", purpose="draft")
+            draft = Draft(
+                project_id=proj_main.id,
+                revision=1,
+                content_object_id=dobj.id,
+                is_current=True,
+                updated_by=user.id,
+            )
+            db.add(draft)
+            db.flush()
+            proj_main.current_draft_id = draft.id
+            db.commit()
+            pid_main = proj_main.id
+
+        report = run_migrations(eng)
+        assert report.changed_count >= 1
+        assert any("missing_vid" in n and "not found" in n for n in report.notices)
+        assert any("cross_project" in n and "belongs to another project" in n for n in report.notices)
+        assert any("res_mismatch" in n and "mismatches project baseline" in n for n in report.notices)
+        assert any("dep_source" in n and "deprecated" in n for n in report.notices)
+        assert any("ambig_col" in n and "ambiguous column" in n for n in report.notices)
+        assert any("bad_res_tariff" in n and "mismatches project baseline" in n for n in report.notices)
+
+        with Session(eng) as db:
+            # Zero bogus generators created (only the 3 seeded source datasets exist)
+            gen_count = db.execute(
+                text(
+                    "SELECT COUNT(*) FROM datasets "
+                    "WHERE project_id = :pid AND jsonb_typeof(generator_recipe) = 'object'"
+                ),
+                {"pid": pid_main},
+            ).scalar_one()
+            assert gen_count == 0
+            total_ds_count = db.execute(
+                text("SELECT COUNT(*) FROM datasets WHERE project_id = :pid"),
+                {"pid": pid_main},
+            ).scalar_one()
+            assert total_ds_count == 3
+            pm = db.get(Project, pid_main)
+            cur = db.get(Draft, pm.current_draft_id)
+            doc = json.loads(get_object(db, cur.content_object_id).decode("utf-8"))
+            dev = doc["model"]["devices"][0]
+            assert dev["predefined_interfaces"] == {"keep_const": {"mode": "constant", "value": 12.0}}
+            assert dev["economics"]["energy_tariffs"]["bad_res_tariff"]["pricing"] == {
+                "kind": "time_series",
+                "mode": "data_full",
+                "dataset_version_id": None,
+                "series_meta": {"resolution": "15min", "point_count": 2, "unit": "W/m2"},
+            }
+
+        assert run_migrations(eng, reapply_next=True).changed_count == 0
+
+    # SQLite parity check for append-only data_raw upgrade + auto naive@2.0.0 generation
+    sq_eng = sa.create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(sq_eng)
+        with sq_eng.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE schema_migrations ("
+                    "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+                )
+            )
+            conn.execute(
+                text("INSERT INTO schema_migrations VALUES (:v, '2026-12-15T00:00:00+00:00')"),
+                {"v": V2_0_0_LEGACY_SENTINEL},
+            )
+        sq_csv = (
+            "# schema: ies.device-data\n"
+            "# schema_version: 1.0.0\n"
+            "# dataset_id: sq_day\n"
+            "# source_mode: data_repeat\n"
+            "# resolution: 1h\n"
+            "# unit.power: kW\n"
+            "step,power\n"
+            + "".join(f"{h},{10.0 + h}\n" for h in range(24))
+        ).encode("utf-8")
+        with Session(sq_eng) as db:
+            u = User(username="sq_dr", display_name="SQ DR", status="active")
+            db.add(u)
+            db.flush()
+            p = Project(
+                name="sq_proj",
+                owner_id=u.id,
+                created_by=u.id,
+                baseline_resolution="1h",
+                baseline_start_year=2026,
+                baseline_operation_years=1,
+                baseline_scenario_mode="single",
+                currency="CNY",
+            )
+            db.add(p)
+            db.flush()
+            obj = put_object(db, sq_csv, "text/csv", "dataset")
+            ds = Dataset(project_id=p.id, name="sq_repeat", status="draft", created_by=u.id)
+            db.add(ds)
+            db.flush()
+            dv = DatasetVersion(
+                dataset_id=ds.id,
+                version_no=1,
+                resolution="1h",
+                fields={},
+                units={"step": "step", "power": "kW"},
+                quality_report={
+                    "schema": "ies.device-data",
+                    "source_mode": "data_repeat",
+                    "resolution": "1h",
+                },
+                created_by=u.id,
+            )
+            db.add(dv)
+            db.flush()
+            df = DatasetFile(
+                dataset_version_id=dv.id,
+                object_id=obj.id,
+                file_kind="data",
+                format="csv",
+                row_count=24,
+                size_bytes=len(sq_csv),
+            )
+            db.add(df)
+            db.flush()
+            attach(db, obj.id, "dataset_file", df.id, ref_entity_type="dataset_files", purpose="data")
+            ddoc = {
+                "schema_version": 1,
+                "model": {
+                    "devices": [
+                        {
+                            "name": "load_sq",
+                            "predefined_interfaces": {
+                                "power": {
+                                    "mode": "data_repeat",
+                                    "dataset_version_id": dv.id,
+                                    "column": "power",
+                                }
+                            },
+                        }
+                    ],
+                    "connections": [],
+                },
+            }
+            dobj = put_object(db, json.dumps(ddoc).encode("utf-8"), "application/json", "project_content")
+            d = Draft(
+                project_id=p.id, revision=1, content_object_id=dobj.id, is_current=True, updated_by=u.id
+            )
+            db.add(d)
+            db.flush()
+            p.current_draft_id = d.id
+            db.commit()
+            sq_pid, sq_ds_id = p.id, ds.id
+
+        sq_rep = run_migrations(sq_eng)
+        assert sq_rep.changed_count >= 3
+        with Session(sq_eng) as db:
+            vers = db.execute(
+                sa.select(DatasetVersion)
+                .where(DatasetVersion.dataset_id == sq_ds_id)
+                .order_by(DatasetVersion.version_no)
+            ).scalars().all()
+            assert [v.version_no for v in vers] == [1, 2]
+            assert vers[0].quality_report["source_mode"] == "data_repeat"
+            assert vers[1].quality_report["source_mode"] == "data_raw"
+            sp = db.get(Project, sq_pid)
+            sc = db.get(Draft, sp.current_draft_id)
+            sdoc = json.loads(get_object(db, sc.content_object_id).decode("utf-8"))
+            binding = sdoc["model"]["devices"][0]["predefined_interfaces"]["power"]
+            assert binding["mode"] == "data_full"
+            assert binding["column"] == "power"
+            assert binding["dataset_version_id"] != vers[0].id
+        assert run_migrations(sq_eng, reapply_next=True).changed_count == 0
+    finally:
+        sq_eng.dispose()

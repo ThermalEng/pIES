@@ -15,7 +15,10 @@
 from __future__ import annotations
 
 import calendar
+import csv
+import io
 import json
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -884,53 +887,198 @@ def _find_data_repeat_bindings(content: dict[str, Any]) -> list[tuple[str, str, 
     return found
 
 
-def _rewrite_data_repeat_in_content(content: dict[str, Any]) -> list[tuple[str, str, str]]:
-    converted: list[tuple[str, str, str]] = []
-    model = content.get("model")
-    if not isinstance(model, dict):
-        return converted
-    devices = model.get("devices")
-    if not isinstance(devices, list):
-        return converted
-    for dev in devices:
-        if not isinstance(dev, dict):
+_MIG_COL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_NAIVE_GENERATOR_PLUGIN_REF = "ies.data_generator.naive@2.0.0"
+
+
+def _rewrite_csv_source_mode_repeat_to_raw(
+    raw: bytes,
+) -> tuple[bytes, dict[str, str], str | None]:
+    """将 CSV 头部 `# source_mode: data_repeat` 改写为 `# source_mode: data_raw`，保留其余元信息与数据行。"""
+    text_body = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text_body.split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+    out_lines: list[str] = []
+    header_units: dict[str, str] = {}
+    header_resolution: str | None = None
+    in_header = True
+    seen_source_mode = False
+    for line in lines:
+        stripped = line.strip()
+        if in_header and not stripped:
+            out_lines.append(line)
             continue
-        dev_name = str(dev.get("name") or dev.get("id") or "<unknown>")
-        predef = dev.get("predefined_interfaces")
-        if isinstance(predef, dict):
-            for iface_id in sorted(list(predef.keys())):
-                binding = predef.get(iface_id)
-                if isinstance(binding, dict) and binding.get("mode") == "data_repeat":
-                    del predef[iface_id]
-                    converted.append((dev_name, "predefined_interface", str(iface_id)))
-        econ = dev.get("economics")
-        tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
-        if isinstance(tariffs, dict):
-            for port_name, tariff in sorted(tariffs.items()):
-                if not isinstance(tariff, dict):
+        if in_header and stripped.startswith("#"):
+            kv = stripped[1:].strip()
+            if ":" in kv:
+                k, v = kv.split(":", 1)
+                key = k.strip()
+                key_lower = key.lower()
+                val = v.strip()
+                if key_lower == "source_mode":
+                    seen_source_mode = True
+                    out_lines.append("# source_mode: data_raw")
                     continue
-                pricing = tariff.get("pricing")
-                if (
-                    isinstance(pricing, dict)
-                    and pricing.get("kind") == "time_series"
-                    and pricing.get("mode") == "data_repeat"
-                ):
-                    meta = pricing.get("series_meta")
-                    if not isinstance(meta, dict):
-                        meta = {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"}
-                    tariff["pricing"] = {
-                        "kind": "time_series",
-                        "mode": "data_full",
-                        "dataset_version_id": None,
-                        "series_meta": meta,
-                    }
-                    converted.append((dev_name, "energy_tariff", str(port_name)))
-    return converted
+                if key_lower == "resolution" and val:
+                    header_resolution = val
+                elif key_lower.startswith("unit."):
+                    col_name = key[5:].strip().lower()
+                    if col_name and val:
+                        header_units[col_name] = val
+            out_lines.append(line)
+        else:
+            if in_header:
+                in_header = False
+                if not seen_source_mode:
+                    out_lines.append("# source_mode: data_raw")
+            out_lines.append(line)
+    return ("\n".join(out_lines) + "\n").encode("utf-8"), header_units, header_resolution
+
+
+def _parse_device_data_csv_pure(
+    raw: bytes,
+) -> tuple[str | None, str | None, dict[str, str], list[str], dict[str, list[float]]] | None:
+    """纯标准库解析 ies.device-data@1.0.0 CSV，返回 (resolution, source_mode, units, data_cols, values)。"""
+    try:
+        text_body = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError:
+        return None
+    lines = text_body.split("\n")
+    resolution: str | None = None
+    source_mode: str | None = None
+    units: dict[str, str] = {}
+    header_idx: int | None = None
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            kv = stripped[1:].strip()
+            if ":" in kv:
+                k, v = kv.split(":", 1)
+                key = k.strip()
+                key_lower = key.lower()
+                val = v.strip()
+                if key_lower == "resolution" and val:
+                    resolution = val
+                elif key_lower == "source_mode" and val:
+                    source_mode = val
+                elif key_lower.startswith("unit."):
+                    col_name = key[5:].strip().lower()
+                    if col_name and val:
+                        units[col_name] = val
+            continue
+        header_idx = idx
+        break
+    if header_idx is None:
+        return None
+    try:
+        header = next(csv.reader([lines[header_idx]]))
+    except (StopIteration, csv.Error):
+        return None
+    norm_header = [c.strip().lower() for c in header]
+    if len(norm_header) < 2 or norm_header[0] != "step":
+        return None
+    data_cols = norm_header[1:]
+    if len(set(data_cols)) != len(data_cols):
+        return None
+    values_by_col: dict[str, list[float]] = {c: [] for c in data_cols}
+    try:
+        reader = csv.reader(io.StringIO("\n".join(lines[header_idx + 1 :])))
+        for row in reader:
+            if not row or all(not cell.strip() for cell in row):
+                continue
+            if len(row) != len(norm_header):
+                return None
+            for pos, col_name in enumerate(data_cols, start=1):
+                raw_cell = row[pos].strip()
+                if not raw_cell:
+                    return None
+                try:
+                    num = float(raw_cell)
+                except ValueError:
+                    return None
+                if not math.isfinite(num):
+                    return None
+                values_by_col[col_name].append(num)
+    except csv.Error:
+        return None
+    if not values_by_col[data_cols[0]]:
+        return None
+    return resolution, source_mode, units, data_cols, values_by_col
+
+
+def _build_cycle_repeat_csv(
+    *,
+    output_csv_dataset_id: str,
+    resolution: str,
+    col_name: str,
+    col_unit: str,
+    src_values: list[float],
+    target_steps: int,
+) -> tuple[bytes, float, float]:
+    """按 ies.data_generator.naive@2.0.0（scale=1.0, enable_periodic_growth=false）确定性循环展开 CSV。"""
+    src_len = len(src_values)
+    out = io.StringIO(newline="")
+    out.write("# schema: ies.device-data\n")
+    out.write("# schema_version: 1.0.0\n")
+    out.write(f"# dataset_id: {output_csv_dataset_id}\n")
+    out.write("# source_mode: data_full\n")
+    out.write(f"# resolution: {resolution}\n")
+    out.write(f"# unit.{col_name}: {col_unit}\n")
+    out.write(f"step,{col_name}\n")
+    min_val = math.inf
+    max_val = -math.inf
+    for step in range(target_steps):
+        val = src_values[step % src_len]
+        if val < min_val:
+            min_val = val
+        if val > max_val:
+            max_val = val
+        out.write(f"{step},{val!r}\n")
+    return out.getvalue().encode("utf-8"), min_val, max_val
+
+
+def _unique_mig_dataset_name(used_names: set[str], base_name: str) -> str:
+    candidate = base_name
+    suffix = 2
+    while candidate in used_names:
+        candidate = f"{base_name} ({suffix})"
+        suffix += 1
+    used_names.add(candidate)
+    return candidate
 
 
 def _precheck_retire_data_repeat_drafts(conn: Connection) -> list[str]:
-    """只读预检：列出仍含已退役 data_repeat 绑定的活动项目草稿与手工上传的旧 data_repeat 数据集。"""
+    """只读预检：列出将自动升级为 data_raw 的旧手工 data_repeat 数据集及将自动生成并重绑的活动草稿绑定。"""
     notices: list[str] = []
+    tables = set(sa_inspect(conn).get_table_names())
+    if "datasets" in tables and "dataset_versions" in tables:
+        ds_rows = conn.execute(
+            text(
+                "SELECT d.id, d.project_id, d.name, d.generator_recipe, dv.version_no, dv.quality_report "
+                "FROM datasets d "
+                "JOIN dataset_versions dv ON dv.dataset_id = d.id "
+                "WHERE d.status != 'deprecated' "
+                "  AND dv.version_no = ("
+                "    SELECT MAX(v2.version_no) FROM dataset_versions v2 WHERE v2.dataset_id = d.id"
+                "  ) "
+                "ORDER BY d.id"
+            )
+        ).mappings().all()
+        for row in ds_rows:
+            recipe = _decode_json_dict(row.get("generator_recipe"))
+            if recipe is not None:
+                continue
+            qr = _decode_json_dict(row.get("quality_report"))
+            if qr is not None and qr.get("source_mode") == "data_repeat":
+                notices.append(
+                    f"project #{row['project_id']} dataset {row['name']!r} (#{row['id']}): "
+                    f"manually uploaded data_repeat dataset will append v{int(row['version_no']) + 1} "
+                    f"as data_raw (preserving v{int(row['version_no'])} immutable) "
+                    f"for {_NAIVE_GENERATOR_PLUGIN_REF}"
+                )
     rows = _active_draft_rows(conn)
     if rows:
         with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
@@ -942,51 +1090,892 @@ def _precheck_retire_data_repeat_drafts(conn: Connection) -> list[str]:
                 for dev_name, kind, slot_name in _find_data_repeat_bindings(parsed):
                     notices.append(
                         f"project #{row['project_id']} device {dev_name!r} {kind} {slot_name!r}: "
-                        "uses retired data_repeat mode and will be unbound (regenerate a data_full "
-                        "series via a data generator and rebind)"
+                        f"uses retired data_repeat mode and will be auto-migrated to "
+                        f"{_NAIVE_GENERATOR_PLUGIN_REF} (data_full) and rebound "
+                        "(or unbound if source cannot be resolved)"
                     )
-    tables = set(sa_inspect(conn).get_table_names())
-    if "datasets" in tables and "dataset_versions" in tables:
-        ds_rows = conn.execute(
-            text(
-                "SELECT d.id, d.project_id, d.name, d.generator_recipe, dv.quality_report "
-                "FROM datasets d "
-                "JOIN dataset_versions dv ON dv.dataset_id = d.id "
-                "WHERE d.status != 'deprecated' "
-                "  AND dv.version_no = ("
-                "    SELECT MAX(v2.version_no) FROM dataset_versions v2 WHERE v2.dataset_id = d.id"
-                "  ) "
-                "ORDER BY d.id"
-            )
-        ).mappings().all()
-        for row in ds_rows:
-            recipe = row["generator_recipe"]
-            if isinstance(recipe, str):
-                recipe = json.loads(recipe)
-            if recipe is not None:
-                continue
-            qr = row["quality_report"]
-            if isinstance(qr, str):
-                qr = json.loads(qr)
-            if isinstance(qr, dict) and qr.get("source_mode") == "data_repeat":
-                notices.append(
-                    f"project #{row['project_id']} dataset {row['name']!r} (#{row['id']}): "
-                    "manually uploaded legacy data_repeat dataset cannot be bound or consumed "
-                    "by 2.0.0 data generators (re-upload as data_raw and expand via generator)"
-                )
     return notices
 
 
 def _upgrade_retire_data_repeat_drafts(conn: Connection) -> tuple[int, list[str]]:
-    """将活动草稿中的已退役 data_repeat 绑定解绑并转为待重绑 data_full，不触碰历史快照/证据。"""
-    rows = _active_draft_rows(conn)
-    if not rows:
-        return 0, []
+    """将手工上传 data_repeat 数据集升级为 data_raw，并为活动草稿自动生成 data_full 并重绑。
+
+    - 绝不改写历史不可变 dataset_versions / dataset_files / project_versions / calc_snapshots / evidence；
+    - 仅在来源无法解析、跨项目、基线不匹配或列/单位缺失时安全回退为解绑并明确汇报原因。
+    """
+    tables = set(sa_inspect(conn).get_table_names())
+    is_pg = conn.dialect.name == "postgresql"
+    json_cast = "CAST(:val AS jsonb)" if is_pg else ":val"
+    has_dataset_tables = {
+        "datasets",
+        "dataset_versions",
+        "dataset_files",
+        "objects",
+        "projects",
+    }.issubset(tables)
+
     changed = 0
     notices: list[str] = []
     now = datetime.now(UTC)
+
     with Session(bind=conn, autoflush=False, expire_on_commit=False) as db:
-        for row in rows:
+        # 1) 手工上传的 data_repeat 数据集（非废弃且无 generator_recipe）：追加新 data_raw 版本
+        upgraded_raw_version_by_old_version_id: dict[int, int] = {}
+        if has_dataset_tables:
+            ds_rows = conn.execute(
+                text(
+                    "SELECT d.id AS dataset_id, d.project_id, d.name, d.default_license, "
+                    "d.generator_recipe, dv.id AS version_id, dv.version_no, dv.resolution, "
+                    "dv.fields, dv.units, dv.quality_report, dv.provenance, dv.license, "
+                    "dv.created_by AS version_created_by, "
+                    "df.object_id AS data_object_id, df.format AS file_format, "
+                    "df.row_count AS file_row_count "
+                    "FROM datasets d "
+                    "JOIN dataset_versions dv ON dv.dataset_id = d.id "
+                    "LEFT JOIN dataset_files df ON df.dataset_version_id = dv.id "
+                    "  AND df.file_kind = 'data' "
+                    "WHERE d.status != 'deprecated' "
+                    "  AND dv.version_no = ("
+                    "    SELECT MAX(v2.version_no) FROM dataset_versions v2 WHERE v2.dataset_id = d.id"
+                    "  ) "
+                    "ORDER BY d.id"
+                )
+            ).mappings().all()
+            for row in ds_rows:
+                recipe = _decode_json_dict(row.get("generator_recipe"))
+                if recipe is not None:
+                    continue
+                qr = _decode_json_dict(row.get("quality_report"))
+                if qr is None or qr.get("source_mode") != "data_repeat":
+                    continue
+
+                ds_id = int(row["dataset_id"])
+                old_ver_id = int(row["version_id"])
+                old_ver_no = int(row["version_no"])
+                new_ver_no = old_ver_no + 1
+
+                new_qr = json.loads(json.dumps(qr))
+                new_qr["source_mode"] = "data_raw"
+                new_units = _decode_json_dict(row.get("units")) or {}
+                new_fields = _decode_json_dict(row.get("fields")) or {}
+                new_resolution = row.get("resolution")
+
+                rewritten_csv: bytes | None = None
+                handle_id: int | None = None
+                data_object_id = row.get("data_object_id")
+                if data_object_id is not None:
+                    try:
+                        old_raw_csv = get_object(db, int(data_object_id))
+                    except Exception:
+                        old_raw_csv = None
+                    if old_raw_csv is not None:
+                        rewritten_csv, hdr_units, hdr_res = _rewrite_csv_source_mode_repeat_to_raw(
+                            old_raw_csv
+                        )
+                        for col_k, unit_v in hdr_units.items():
+                            if not new_units.get(col_k):
+                                new_units[col_k] = unit_v
+                        if hdr_res and not new_resolution:
+                            new_resolution = hdr_res
+                        if hdr_res and not new_qr.get("resolution"):
+                            new_qr["resolution"] = hdr_res
+                        handle = put_object(
+                            db,
+                            rewritten_csv,
+                            "text/csv",
+                            source_category="dataset",
+                        )
+                        handle_id = int(handle.id)
+
+                new_prov = _decode_json_dict(row.get("provenance")) or {}
+                new_prov.setdefault("source_category", "dataset")
+                new_prov["migrated_from_data_repeat"] = {
+                    "previous_version_id": old_ver_id,
+                    "previous_version_no": old_ver_no,
+                    "previous_source_mode": "data_repeat",
+                }
+
+                new_ver_id = int(
+                    conn.execute(
+                        text(
+                            "INSERT INTO dataset_versions "
+                            "(dataset_id, version_no, resolution, fields, units, quality_report, "
+                            "provenance, license, created_by, created_at, created_reason) "
+                            "VALUES (:ds_id, :vno, :res, "
+                            f"{json_cast.replace(':val', ':fields')}, "
+                            f"{json_cast.replace(':val', ':units')}, "
+                            f"{json_cast.replace(':val', ':qr')}, "
+                            f"{json_cast.replace(':val', ':prov')}, "
+                            ":lic, :uid, :now, :reason) "
+                            "RETURNING id"
+                        ),
+                        {
+                            "ds_id": ds_id,
+                            "vno": new_ver_no,
+                            "res": new_resolution,
+                            "fields": json.dumps(
+                                new_fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                            ),
+                            "units": json.dumps(
+                                new_units, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                            ),
+                            "qr": json.dumps(
+                                new_qr, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                            ),
+                            "prov": json.dumps(
+                                new_prov, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                            ),
+                            "lic": (
+                                row["license"]
+                                if row["license"] is not None
+                                else row["default_license"]
+                            ),
+                            "uid": int(row["version_created_by"]),
+                            "now": now,
+                            "reason": "migration_data_repeat_to_raw",
+                        },
+                    ).scalar_one()
+                )
+                if handle_id is not None and rewritten_csv is not None:
+                    new_file_id = int(
+                        conn.execute(
+                            text(
+                                "INSERT INTO dataset_files "
+                                "(dataset_version_id, object_id, file_kind, format, "
+                                "row_count, size_bytes, created_at) "
+                                "VALUES (:vid, :oid, 'data', :fmt, :rc, :sz, :now) "
+                                "RETURNING id"
+                            ),
+                            {
+                                "vid": new_ver_id,
+                                "oid": handle_id,
+                                "fmt": str(row.get("file_format") or "csv"),
+                                "rc": int(row.get("file_row_count") or new_qr.get("row_count") or 0),
+                                "sz": len(rewritten_csv),
+                                "now": now,
+                            },
+                        ).scalar_one()
+                    )
+                    attach(
+                        db,
+                        handle_id,
+                        "dataset_file",
+                        new_file_id,
+                        ref_entity_type="dataset_files",
+                        purpose="数据集版本数据本体",
+                    )
+                    db.flush()
+
+                upgraded_raw_version_by_old_version_id[old_ver_id] = new_ver_id
+                changed += 1
+                notices.append(
+                    f"project #{row['project_id']} dataset {row['name']!r} (#{ds_id}): "
+                    f"appended v{new_ver_no} (#{new_ver_id}) upgrading source_mode "
+                    f"data_repeat -> data_raw (v{old_ver_no} preserved immutable)"
+                )
+
+        # 2) 处理活动草稿中的 data_repeat 绑定：自动创建/复用 naive@2.0.0 生成器、物化 data_full 并重绑
+        draft_rows = _active_draft_rows(conn)
+        if not draft_rows:
+            return changed, notices
+
+        # 辅助缓存（按项目惰性加载）
+        project_meta_cache: dict[int, dict[str, Any] | None] = {}
+        project_used_names_cache: dict[int, set[str]] = {}
+        # (project_id, src_dataset_id, src_col) -> (gen_ds_id, gen_ver_id, src_unit)
+        gen_ver_cache: dict[tuple[int, int, str], tuple[int, int, str]] = {}
+        # version_id -> parsed source version info dict (or None)
+        version_source_cache: dict[int, dict[str, Any] | None] = {}
+        # historical bound version_id -> dedicated standalone data_raw source info dict
+        historical_raw_source_cache: dict[int, dict[str, Any]] = {}
+
+        def _get_project_meta(pid: int) -> dict[str, Any] | None:
+            if pid not in project_meta_cache:
+                if not has_dataset_tables:
+                    project_meta_cache[pid] = None
+                else:
+                    prow = conn.execute(
+                        text(
+                            "SELECT id, baseline_resolution, baseline_start_year, "
+                            "baseline_operation_years, created_by "
+                            "FROM projects WHERE id = :pid"
+                        ),
+                        {"pid": pid},
+                    ).mappings().first()
+                    project_meta_cache[pid] = dict(prow) if prow is not None else None
+            return project_meta_cache[pid]
+
+        def _get_project_used_names(pid: int) -> set[str]:
+            if pid not in project_used_names_cache:
+                name_rows = conn.execute(
+                    text("SELECT name FROM datasets WHERE project_id = :pid"),
+                    {"pid": pid},
+                ).scalars().all()
+                project_used_names_cache[pid] = {str(n) for n in name_rows}
+            return project_used_names_cache[pid]
+
+        def _load_version_source(version_id: int) -> dict[str, Any] | None:
+            if version_id in version_source_cache:
+                return version_source_cache[version_id]
+            srow = conn.execute(
+                text(
+                    "SELECT d.id AS dataset_id, d.project_id, d.name, d.status, "
+                    "d.default_license, d.created_by, "
+                    "dv.id AS version_id, dv.version_no, dv.resolution, dv.fields, dv.units, "
+                    "dv.quality_report, dv.provenance, dv.license, "
+                    "dv.created_by AS version_created_by, "
+                    "df.object_id AS data_object_id, df.format AS file_format, "
+                    "df.row_count AS file_row_count "
+                    "FROM dataset_versions dv "
+                    "JOIN datasets d ON d.id = dv.dataset_id "
+                    "LEFT JOIN dataset_files df ON df.dataset_version_id = dv.id "
+                    "  AND df.file_kind = 'data' "
+                    "WHERE dv.id = :vid"
+                ),
+                {"vid": version_id},
+            ).mappings().first()
+            if srow is None or srow["status"] == "deprecated" or srow["data_object_id"] is None:
+                version_source_cache[version_id] = None
+                return None
+            try:
+                raw_csv = get_object(db, int(srow["data_object_id"]))
+            except Exception:
+                version_source_cache[version_id] = None
+                return None
+            parsed_csv = _parse_device_data_csv_pure(raw_csv)
+            if parsed_csv is None:
+                version_source_cache[version_id] = None
+                return None
+            csv_res, csv_sm, csv_units, data_cols, values_by_col = parsed_csv
+            qr = _decode_json_dict(srow.get("quality_report")) or {}
+            dv_units = _decode_json_dict(srow.get("units")) or {}
+            dv_fields = _decode_json_dict(srow.get("fields")) or {}
+            qr_units = qr.get("units") if isinstance(qr.get("units"), dict) else {}
+            merged_units: dict[str, str] = {}
+            for col_name in data_cols:
+                u = csv_units.get(col_name) or dv_units.get(col_name) or qr_units.get(col_name)
+                if isinstance(u, str) and u.strip():
+                    merged_units[col_name] = u.strip()
+            src_mode = qr.get("source_mode") or csv_sm
+            src_res = csv_res or srow.get("resolution") or qr.get("resolution")
+            info = {
+                "dataset_id": int(srow["dataset_id"]),
+                "project_id": int(srow["project_id"]) if srow["project_id"] is not None else None,
+                "name": str(srow["name"]),
+                "default_license": srow["default_license"],
+                "created_by": int(srow["created_by"]),
+                "version_id": int(srow["version_id"]),
+                "version_no": int(srow["version_no"]),
+                "version_created_by": int(srow["version_created_by"]),
+                "license": srow["license"],
+                "fields": dv_fields,
+                "quality_report": qr,
+                "provenance": _decode_json_dict(srow.get("provenance")) or {},
+                "file_format": str(srow.get("file_format") or "csv"),
+                "file_row_count": srow.get("file_row_count"),
+                "raw_csv": raw_csv,
+                "source_mode": str(src_mode) if isinstance(src_mode, str) else None,
+                "resolution": str(src_res) if isinstance(src_res, str) else None,
+                "data_cols": data_cols,
+                "units": merged_units,
+                "values_by_col": values_by_col,
+            }
+            version_source_cache[version_id] = info
+            return info
+
+        def _ensure_historical_raw_source(
+            *,
+            project_id: int,
+            actor_id: int,
+            bound_info: dict[str, Any],
+        ) -> dict[str, Any]:
+            """为绑定了非最新历史版本的槽位物化独立 data_raw 源数据集，保留原选定版本精确数值且不改写历史。"""
+            nonlocal changed
+            orig_ver_id = int(bound_info["version_id"])
+            if orig_ver_id in historical_raw_source_cache:
+                return historical_raw_source_cache[orig_ver_id]
+
+            orig_ds_id = int(bound_info["dataset_id"])
+            orig_vno = int(bound_info["version_no"])
+            used_names = _get_project_used_names(project_id)
+            hist_name = _unique_mig_dataset_name(used_names, f"{bound_info['name']}（v{orig_vno}）")
+
+            hist_ds_id = int(
+                conn.execute(
+                    text(
+                        "INSERT INTO datasets "
+                        "(project_id, name, description, status, default_license, "
+                        "generator_recipe, created_by, created_at, updated_at) "
+                        "VALUES (:pid, :name, :desc, 'draft', :lic, NULL, :uid, :now, :now) "
+                        "RETURNING id"
+                    ),
+                    {
+                        "pid": project_id,
+                        "name": hist_name,
+                        "desc": (
+                            f"由迁移按历史版本精确保留的原始序列"
+                            f"（原数据集 #{orig_ds_id} v{orig_vno} / 版本 #{orig_ver_id}）"
+                        ),
+                        "lic": bound_info["default_license"],
+                        "uid": actor_id,
+                        "now": now,
+                    },
+                ).scalar_one()
+            )
+
+            rewritten_csv, hdr_units, hdr_res = _rewrite_csv_source_mode_repeat_to_raw(
+                bound_info["raw_csv"]
+            )
+            # 若原 CSV 头部不是 data_repeat（例如历史 data_full），也统一规范为 data_raw 以便上游引用
+            rewritten_lines: list[str] = []
+            seen_sm = False
+            in_hdr = True
+            for line in rewritten_csv.decode("utf-8-sig").splitlines():
+                st = line.strip()
+                if in_hdr and st.startswith("#"):
+                    kv = st[1:].strip()
+                    if ":" in kv:
+                        k, _ = kv.split(":", 1)
+                        if k.strip().lower() == "source_mode":
+                            rewritten_lines.append("# source_mode: data_raw")
+                            seen_sm = True
+                            continue
+                    rewritten_lines.append(line)
+                else:
+                    if in_hdr and st:
+                        in_hdr = False
+                        if not seen_sm:
+                            rewritten_lines.append("# source_mode: data_raw")
+                    rewritten_lines.append(line)
+            hist_csv = ("\n".join(rewritten_lines) + "\n").encode("utf-8")
+
+            hist_handle = put_object(db, hist_csv, "text/csv", source_category="dataset")
+            hist_handle_id = int(hist_handle.id)
+
+            hist_qr = json.loads(json.dumps(bound_info["quality_report"]))
+            hist_qr["source_mode"] = "data_raw"
+            if hdr_res and not hist_qr.get("resolution"):
+                hist_qr["resolution"] = hdr_res
+            hist_units = dict(bound_info["units"])
+            for col_k, unit_v in hdr_units.items():
+                if not hist_units.get(col_k):
+                    hist_units[col_k] = unit_v
+            hist_fields = dict(bound_info["fields"]) or {
+                col: "number" for col in bound_info["data_cols"]
+            }
+            hist_prov = json.loads(json.dumps(bound_info["provenance"]))
+            hist_prov.setdefault("source_category", "dataset")
+            hist_prov["migrated_from_data_repeat"] = {
+                "previous_dataset_id": orig_ds_id,
+                "previous_version_id": orig_ver_id,
+                "previous_version_no": orig_vno,
+                "previous_source_mode": bound_info["source_mode"],
+            }
+            hist_res = bound_info["resolution"] or hdr_res
+            hist_ver_id = int(
+                conn.execute(
+                    text(
+                        "INSERT INTO dataset_versions "
+                        "(dataset_id, version_no, resolution, fields, units, quality_report, "
+                        "provenance, license, created_by, created_at, created_reason) "
+                        "VALUES (:ds_id, 1, :res, "
+                        f"{json_cast.replace(':val', ':fields')}, "
+                        f"{json_cast.replace(':val', ':units')}, "
+                        f"{json_cast.replace(':val', ':qr')}, "
+                        f"{json_cast.replace(':val', ':prov')}, "
+                        ":lic, :uid, :now, :reason) "
+                        "RETURNING id"
+                    ),
+                    {
+                        "ds_id": hist_ds_id,
+                        "res": hist_res,
+                        "fields": json.dumps(
+                            hist_fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "units": json.dumps(
+                            hist_units, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "qr": json.dumps(
+                            hist_qr, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "prov": json.dumps(
+                            hist_prov, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "lic": (
+                            bound_info["license"]
+                            if bound_info["license"] is not None
+                            else bound_info["default_license"]
+                        ),
+                        "uid": int(bound_info["version_created_by"]),
+                        "now": now,
+                        "reason": "migration_data_repeat_to_raw",
+                    },
+                ).scalar_one()
+            )
+            hist_row_count = int(
+                bound_info["file_row_count"]
+                or hist_qr.get("row_count")
+                or (
+                    len(next(iter(bound_info["values_by_col"].values())))
+                    if bound_info["values_by_col"]
+                    else 0
+                )
+            )
+            hist_file_id = int(
+                conn.execute(
+                    text(
+                        "INSERT INTO dataset_files "
+                        "(dataset_version_id, object_id, file_kind, format, "
+                        "row_count, size_bytes, created_at) "
+                        "VALUES (:vid, :oid, 'data', :fmt, :rc, :sz, :now) "
+                        "RETURNING id"
+                    ),
+                    {
+                        "vid": hist_ver_id,
+                        "oid": hist_handle_id,
+                        "fmt": bound_info["file_format"],
+                        "rc": hist_row_count,
+                        "sz": len(hist_csv),
+                        "now": now,
+                    },
+                ).scalar_one()
+            )
+            attach(
+                db,
+                hist_handle_id,
+                "dataset_file",
+                hist_file_id,
+                ref_entity_type="dataset_files",
+                purpose="数据集版本数据本体",
+            )
+            db.flush()
+            changed += 1
+            notices.append(
+                f"project #{project_id} dataset {bound_info['name']!r} (#{orig_ds_id}) "
+                f"historical v{orig_vno} (#{orig_ver_id}): materialized dedicated data_raw "
+                f"source {hist_name!r} (#{hist_ds_id} v1 #{hist_ver_id}) to preserve exact "
+                "historical bound values"
+            )
+            cloned_info = dict(bound_info)
+            cloned_info.update(
+                {
+                    "dataset_id": hist_ds_id,
+                    "name": hist_name,
+                    "version_id": hist_ver_id,
+                    "version_no": 1,
+                    "source_mode": "data_raw",
+                    "raw_csv": hist_csv,
+                    "units": hist_units,
+                    "fields": hist_fields,
+                    "quality_report": hist_qr,
+                    "provenance": hist_prov,
+                }
+            )
+            historical_raw_source_cache[orig_ver_id] = cloned_info
+            return cloned_info
+
+        def _find_existing_matching_generator(
+            pid: int,
+            *,
+            src_dataset_id: int,
+            src_raw_ver_id: int,
+            expected_params: dict[str, Any],
+            baseline_resolution: str,
+            target_steps: int,
+        ) -> tuple[int, int] | None:
+            cand_rows = conn.execute(
+                text(
+                    "SELECT d.id AS dataset_id, d.generator_recipe, "
+                    "dv.id AS version_id, dv.resolution, dv.quality_report, dv.provenance "
+                    "FROM datasets d "
+                    "JOIN dataset_versions dv ON dv.dataset_id = d.id "
+                    "WHERE d.project_id = :pid AND d.status != 'deprecated' "
+                    "  AND dv.version_no = ("
+                    "    SELECT MAX(v2.version_no) FROM dataset_versions v2 WHERE v2.dataset_id = d.id"
+                    "  ) "
+                    "ORDER BY d.id"
+                ),
+                {"pid": pid},
+            ).mappings().all()
+            expected_upstreams = {str(src_dataset_id): src_raw_ver_id}
+            for crow in cand_rows:
+                rec = _decode_json_dict(crow.get("generator_recipe"))
+                if not isinstance(rec, dict):
+                    continue
+                if (
+                    rec.get("plugin_ref") != _NAIVE_GENERATOR_PLUGIN_REF
+                    or rec.get("parameters") != expected_params
+                    or rec.get("seed") is not None
+                    or rec.get("reference_paths") != ["source"]
+                ):
+                    continue
+                cqr = _decode_json_dict(crow.get("quality_report")) or {}
+                cprov = _decode_json_dict(crow.get("provenance")) or {}
+                gen_meta = cprov.get("generator_generation")
+                if not isinstance(gen_meta, dict):
+                    continue
+                if (
+                    cqr.get("source_mode") == "data_full"
+                    and cqr.get("row_count") == target_steps
+                    and (cqr.get("resolution") or crow.get("resolution")) == baseline_resolution
+                    and gen_meta.get("plugin_ref") == _NAIVE_GENERATOR_PLUGIN_REF
+                    and gen_meta.get("parameters") == expected_params
+                    and gen_meta.get("seed") is None
+                    and gen_meta.get("reference_paths") == ["source"]
+                    and gen_meta.get("upstream_versions") == expected_upstreams
+                ):
+                    return int(crow["dataset_id"]), int(crow["version_id"])
+            return None
+
+        def _ensure_naive_generator_version(
+            *,
+            project_id: int,
+            actor_id: int,
+            raw_vid: Any,
+            explicit_col: Any,
+            slot_kind: str,
+            slot_name: str,
+        ) -> tuple[tuple[int, int, str, str, str, int] | None, str | None]:
+            """解析源绑定并确保存在物化后的 naive@2.0.0 data_full 版本。
+
+            成功返回 ``((gen_ds_id, gen_ver_id, src_col, src_unit, baseline_res, target_steps), None)``；
+            失败返回 ``(None, reason)``，调用方回退为解绑。
+            """
+            if not has_dataset_tables:
+                return None, "dataset tables unavailable"
+            pmeta = _get_project_meta(project_id)
+            if pmeta is None:
+                return None, "project metadata unavailable"
+            baseline_res = pmeta.get("baseline_resolution")
+            target_steps = _mig_horizon_points(
+                baseline_res,
+                pmeta.get("baseline_start_year"),
+                pmeta.get("baseline_operation_years"),
+            )
+            if not isinstance(baseline_res, str) or target_steps is None or target_steps < 1:
+                return None, "project baseline missing or invalid"
+            if not isinstance(raw_vid, int) or isinstance(raw_vid, bool) or raw_vid < 1:
+                return None, "missing or invalid dataset_version_id"
+
+            vrow = conn.execute(
+                text(
+                    "SELECT dv.dataset_id, d.project_id, d.status "
+                    "FROM dataset_versions dv "
+                    "JOIN datasets d ON d.id = dv.dataset_id "
+                    "WHERE dv.id = :vid"
+                ),
+                {"vid": raw_vid},
+            ).mappings().first()
+            if vrow is None:
+                return None, f"dataset_version #{raw_vid} not found"
+            if vrow["project_id"] is None or int(vrow["project_id"]) != project_id:
+                return None, f"dataset_version #{raw_vid} belongs to another project"
+            if vrow["status"] == "deprecated":
+                return None, f"source dataset #{vrow['dataset_id']} is deprecated"
+
+            orig_dataset_id = int(vrow["dataset_id"])
+            effective_ver_id = upgraded_raw_version_by_old_version_id.get(raw_vid, raw_vid)
+            bound_info = _load_version_source(effective_ver_id)
+            if bound_info is None:
+                return None, f"source dataset_version #{raw_vid} has unreadable or missing CSV"
+            if bound_info["source_mode"] not in ("data_raw", "data_full", "data_repeat"):
+                return (
+                    None,
+                    f"source dataset_version #{raw_vid} mode {bound_info['source_mode']!r} "
+                    "is not data_raw/data_full/data_repeat",
+                )
+            if bound_info["resolution"] != baseline_res:
+                return (
+                    None,
+                    f"source dataset_version #{raw_vid} resolution {bound_info['resolution']!r} "
+                    f"mismatches project baseline {baseline_res!r}",
+                )
+
+            data_cols: list[str] = bound_info["data_cols"]
+            clean_explicit = (
+                explicit_col.strip().lower()
+                if isinstance(explicit_col, str) and explicit_col.strip()
+                else None
+            )
+            if clean_explicit is not None:
+                src_col = clean_explicit
+            elif slot_kind == "energy_tariff":
+                if "price" in data_cols:
+                    src_col = "price"
+                elif len(data_cols) == 1:
+                    src_col = data_cols[0]
+                else:
+                    return None, f"ambiguous tariff column in source dataset #{orig_dataset_id}"
+            else:
+                if len(data_cols) == 1:
+                    src_col = data_cols[0]
+                elif slot_name.lower() in data_cols:
+                    src_col = slot_name.lower()
+                else:
+                    return (
+                        None,
+                        f"ambiguous column for interface {slot_name!r} in dataset #{orig_dataset_id}",
+                    )
+
+            if src_col not in data_cols or src_col == "step" or not _MIG_COL_NAME_RE.fullmatch(src_col):
+                return None, f"column {src_col!r} missing or invalid in dataset #{orig_dataset_id}"
+
+            src_unit = bound_info["units"].get(src_col)
+            if not isinstance(src_unit, str) or not src_unit.strip():
+                return None, f"missing unit for {orig_dataset_id}.{src_col}"
+            src_unit = src_unit.strip()
+
+            latest_ver_id = conn.execute(
+                text(
+                    "SELECT id FROM dataset_versions WHERE dataset_id = :ds_id "
+                    "ORDER BY version_no DESC LIMIT 1"
+                ),
+                {"ds_id": orig_dataset_id},
+            ).scalar()
+            if (
+                latest_ver_id is not None
+                and int(latest_ver_id) == effective_ver_id
+                and bound_info["source_mode"] in ("data_raw", "data_full")
+            ):
+                src_info = bound_info
+            else:
+                src_info = _ensure_historical_raw_source(
+                    project_id=project_id,
+                    actor_id=actor_id,
+                    bound_info=bound_info,
+                )
+            src_dataset_id = int(src_info["dataset_id"])
+
+            cache_key = (project_id, src_dataset_id, src_col)
+            if cache_key in gen_ver_cache:
+                gen_ds_id, gen_ver_id, cached_unit = gen_ver_cache[cache_key]
+                return (
+                    gen_ds_id,
+                    gen_ver_id,
+                    src_col,
+                    cached_unit,
+                    baseline_res,
+                    target_steps,
+                ), None
+
+            src_raw_ver_id = int(src_info["version_id"])
+            gen_params: dict[str, Any] = {
+                "source": {"dataset_id": src_dataset_id, "column": src_col},
+                "scale": 1.0,
+                "enable_periodic_growth": False,
+                "growth_period": "year",
+                "period_multiplier": 1.0,
+            }
+
+            reused = _find_existing_matching_generator(
+                project_id,
+                src_dataset_id=src_dataset_id,
+                src_raw_ver_id=src_raw_ver_id,
+                expected_params=gen_params,
+                baseline_resolution=baseline_res,
+                target_steps=target_steps,
+            )
+            if reused is not None:
+                gen_ds_id, gen_ver_id = reused
+                gen_ver_cache[cache_key] = (gen_ds_id, gen_ver_id, src_unit)
+                return (
+                    gen_ds_id,
+                    gen_ver_id,
+                    src_col,
+                    src_unit,
+                    baseline_res,
+                    target_steps,
+                ), None
+
+            declared_output: dict[str, Any] = {
+                "schema": "ies.device-data",
+                "resolution": baseline_res,
+                "source_mode": "data_full",
+                "columns": [{"name": src_col, "unit": src_unit}],
+            }
+            generator_recipe: dict[str, Any] = {
+                "plugin_ref": _NAIVE_GENERATOR_PLUGIN_REF,
+                "parameters": gen_params,
+                "seed": None,
+                "reference_paths": ["source"],
+                "declared_output": declared_output,
+            }
+
+            used_names = _get_project_used_names(project_id)
+            base_gen_name = (
+                f"{src_info['name']}（全周期展开）"
+                if len(data_cols) == 1
+                else f"{src_info['name']} - {src_col}（全周期展开）"
+            )
+            gen_name = _unique_mig_dataset_name(used_names, base_gen_name)
+
+            gen_ds_id = int(
+                conn.execute(
+                    text(
+                        "INSERT INTO datasets "
+                        "(project_id, name, description, status, default_license, "
+                        "generator_recipe, created_by, created_at, updated_at) "
+                        "VALUES (:pid, :name, :desc, 'draft', :lic, "
+                        f"{json_cast.replace(':val', ':recipe')}, :uid, :now, :now) "
+                        "RETURNING id"
+                    ),
+                    {
+                        "pid": project_id,
+                        "name": gen_name,
+                        "desc": (
+                            f"由迁移自动创建的周期循环展开数据生成器"
+                            f"（源数据集 #{src_dataset_id} 列 {src_col}）"
+                        ),
+                        "lic": src_info["default_license"],
+                        "recipe": json.dumps(
+                            generator_recipe,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                        "uid": actor_id,
+                        "now": now,
+                    },
+                ).scalar_one()
+            )
+
+            output_csv_dataset_id = f"dataset_{gen_ds_id}"
+            csv_bytes, min_val, max_val = _build_cycle_repeat_csv(
+                output_csv_dataset_id=output_csv_dataset_id,
+                resolution=baseline_res,
+                col_name=src_col,
+                col_unit=src_unit,
+                src_values=src_info["values_by_col"][src_col],
+                target_steps=target_steps,
+            )
+            obj_handle = put_object(
+                db,
+                csv_bytes,
+                "text/csv",
+                source_category="data_generator",
+            )
+            fields_info = {
+                "step": {
+                    "type": "integer",
+                    "unit": "step",
+                    "description_zh": "行序号",
+                    "description_en": "Row step index",
+                },
+                src_col: {
+                    "type": "float",
+                    "unit": src_unit,
+                    "description_zh": src_col,
+                    "description_en": src_col,
+                },
+            }
+            units_map = {"step": "step", src_col: src_unit}
+            quality_report = {
+                "schema": "ies.device-data",
+                "schema_version": "1.0.0",
+                "dataset_id": output_csv_dataset_id,
+                "source_mode": "data_full",
+                "resolution": baseline_res,
+                "prepared": False,
+                "point_count": None,
+                "row_count": target_steps,
+                "column_order": ["step", src_col],
+                "has_blocking_errors": False,
+                "transformations": ["data-generator-canonical"],
+                "diagnostics": [],
+                "column_bounds": {src_col: {"min": min_val, "max": max_val}},
+            }
+            provenance = {
+                "source_category": "data_generator",
+                "generator_generation": {
+                    "plugin_ref": _NAIVE_GENERATOR_PLUGIN_REF,
+                    "parameters": gen_params,
+                    "seed": None,
+                    "reference_paths": ["source"],
+                    "upstream_versions": {str(src_dataset_id): src_raw_ver_id},
+                    "regeneration_task_id": None,
+                },
+            }
+            gen_ver_id = int(
+                conn.execute(
+                    text(
+                        "INSERT INTO dataset_versions "
+                        "(dataset_id, version_no, resolution, fields, units, quality_report, "
+                        "provenance, license, created_by, created_at, created_reason) "
+                        "VALUES (:ds_id, 1, :res, "
+                        f"{json_cast.replace(':val', ':fields')}, "
+                        f"{json_cast.replace(':val', ':units')}, "
+                        f"{json_cast.replace(':val', ':qr')}, "
+                        f"{json_cast.replace(':val', ':prov')}, "
+                        ":lic, :uid, :now, 'data_generator') "
+                        "RETURNING id"
+                    ),
+                    {
+                        "ds_id": gen_ds_id,
+                        "res": baseline_res,
+                        "fields": json.dumps(
+                            fields_info, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "units": json.dumps(
+                            units_map, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "qr": json.dumps(
+                            quality_report, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "prov": json.dumps(
+                            provenance, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
+                        "lic": src_info["default_license"],
+                        "uid": actor_id,
+                        "now": now,
+                    },
+                ).scalar_one()
+            )
+            gen_file_id = int(
+                conn.execute(
+                    text(
+                        "INSERT INTO dataset_files "
+                        "(dataset_version_id, object_id, file_kind, format, "
+                        "row_count, size_bytes, created_at) "
+                        "VALUES (:vid, :oid, 'data', 'csv', :rc, :sz, :now) "
+                        "RETURNING id"
+                    ),
+                    {
+                        "vid": gen_ver_id,
+                        "oid": int(obj_handle.id),
+                        "rc": target_steps,
+                        "sz": len(csv_bytes),
+                        "now": now,
+                    },
+                ).scalar_one()
+            )
+            attach(
+                db,
+                obj_handle.id,
+                "dataset_file",
+                gen_file_id,
+                ref_entity_type="dataset_files",
+                purpose="数据生成器版本数据本体",
+            )
+            db.flush()
+
+            gen_ver_cache[cache_key] = (gen_ds_id, gen_ver_id, src_unit)
+            nonlocal changed
+            changed += 1
+            notices.append(
+                f"project #{project_id} dataset {gen_name!r} (#{gen_ds_id}): "
+                f"created {_NAIVE_GENERATOR_PLUGIN_REF} from dataset #{src_dataset_id}.{src_col} "
+                f"and materialized data_full v1 (#{gen_ver_id}, {target_steps} rows)"
+            )
+            return (
+                gen_ds_id,
+                gen_ver_id,
+                src_col,
+                src_unit,
+                baseline_res,
+                target_steps,
+            ), None
+
+        for row in draft_rows:
             draft_id = int(row["id"])
             project_id = int(row["project_id"])
             updated_by = int(row["updated_by"])
@@ -994,8 +1983,108 @@ def _upgrade_retire_data_repeat_drafts(conn: Connection) -> tuple[int, list[str]
             parsed = json.loads(raw.decode("utf-8"))
             if not isinstance(parsed, dict):
                 continue
-            converted = _rewrite_data_repeat_in_content(parsed)
-            if not converted:
+            model = parsed.get("model")
+            devices = model.get("devices") if isinstance(model, dict) else None
+            if not isinstance(devices, list):
+                continue
+
+            slot_events: list[str] = []
+            for dev in devices:
+                if not isinstance(dev, dict):
+                    continue
+                dev_name = str(dev.get("name") or dev.get("id") or "<unknown>")
+                predef = dev.get("predefined_interfaces")
+                if isinstance(predef, dict):
+                    for iface_id in sorted(list(predef.keys())):
+                        binding = predef.get(iface_id)
+                        if not isinstance(binding, dict) or binding.get("mode") != "data_repeat":
+                            continue
+                        resolved, err_reason = _ensure_naive_generator_version(
+                            project_id=project_id,
+                            actor_id=updated_by,
+                            raw_vid=binding.get("dataset_version_id"),
+                            explicit_col=binding.get("column"),
+                            slot_kind="predefined_interface",
+                            slot_name=str(iface_id),
+                        )
+                        if resolved is not None:
+                            gen_ds_id, gen_ver_id, src_col, _u, _res, _steps = resolved
+                            predef[iface_id] = {
+                                "mode": "data_full",
+                                "dataset_version_id": gen_ver_id,
+                                "column": src_col,
+                            }
+                            slot_events.append(
+                                f"project #{project_id} device {dev_name!r} "
+                                f"predefined_interface {iface_id!r}: rebound data_repeat -> "
+                                f"data_full dataset #{gen_ds_id} v1 (#{gen_ver_id}, column={src_col!r})"
+                            )
+                        else:
+                            del predef[iface_id]
+                            slot_events.append(
+                                f"project #{project_id} device {dev_name!r} "
+                                f"predefined_interface {iface_id!r}: retired data_repeat unbound "
+                                f"({err_reason}; regenerate a data_full series and rebind)"
+                            )
+
+                econ = dev.get("economics")
+                tariffs = econ.get("energy_tariffs") if isinstance(econ, dict) else None
+                if isinstance(tariffs, dict):
+                    for port_name, tariff in sorted(tariffs.items()):
+                        if not isinstance(tariff, dict):
+                            continue
+                        pricing = tariff.get("pricing")
+                        if not (
+                            isinstance(pricing, dict)
+                            and pricing.get("kind") == "time_series"
+                            and pricing.get("mode") == "data_repeat"
+                        ):
+                            continue
+                        resolved, err_reason = _ensure_naive_generator_version(
+                            project_id=project_id,
+                            actor_id=updated_by,
+                            raw_vid=pricing.get("dataset_version_id"),
+                            explicit_col=pricing.get("column"),
+                            slot_kind="energy_tariff",
+                            slot_name=str(port_name),
+                        )
+                        if resolved is not None:
+                            gen_ds_id, gen_ver_id, src_col, src_unit, baseline_res, target_steps = (
+                                resolved
+                            )
+                            tariff["pricing"] = {
+                                "kind": "time_series",
+                                "mode": "data_full",
+                                "dataset_version_id": gen_ver_id,
+                                "column": src_col,
+                                "series_meta": {
+                                    "resolution": baseline_res,
+                                    "point_count": target_steps,
+                                    "unit": src_unit,
+                                },
+                            }
+                            slot_events.append(
+                                f"project #{project_id} device {dev_name!r} "
+                                f"energy_tariff {port_name!r}: rebound data_repeat -> "
+                                f"data_full dataset #{gen_ds_id} v1 (#{gen_ver_id}, column={src_col!r})"
+                            )
+                        else:
+                            meta = pricing.get("series_meta")
+                            if not isinstance(meta, dict):
+                                meta = {"resolution": "1h", "point_count": 24, "unit": "CNY/kWh"}
+                            tariff["pricing"] = {
+                                "kind": "time_series",
+                                "mode": "data_full",
+                                "dataset_version_id": None,
+                                "series_meta": meta,
+                            }
+                            slot_events.append(
+                                f"project #{project_id} device {dev_name!r} "
+                                f"energy_tariff {port_name!r}: retired data_repeat unbound "
+                                f"({err_reason}; regenerate a data_full series and rebind)"
+                            )
+
+            if not slot_events:
                 continue
 
             payload = json.dumps(
@@ -1051,11 +2140,7 @@ def _upgrade_retire_data_repeat_drafts(conn: Connection) -> tuple[int, list[str]
                 {"did": int(new_draft_id), "now": now, "pid": project_id},
             )
             changed += 1
-            for dev_name, kind, slot_name in converted:
-                notices.append(
-                    f"project #{project_id} device {dev_name!r} {kind} {slot_name!r}: "
-                    "retired data_repeat unbound (regenerate a data_full series and rebind)"
-                )
+            notices.extend(slot_events)
     return changed, notices
 
 
@@ -1270,6 +2355,8 @@ def _upgrade_unify_price_series_to_device_data(conn: Connection) -> tuple[int, l
             )
         ).mappings().all()
         for frow in all_files:
+            if frow["project_id"] is None:
+                continue
             pid = int(frow["project_id"])
             vid = int(frow["version_id"])
             oid = str(frow["data_oid"] or "")
@@ -1374,9 +2461,9 @@ def _upgrade_unify_price_series_to_device_data(conn: Connection) -> tuple[int, l
                 qr["column_order"] = ["step", "price"]
             fields_dict = _decode_json_dict(row.get("fields")) or {"price": "number"}
             units_dict = _decode_json_dict(row.get("units")) or {}
-            if unit_str and "price" not in units_dict:
+            if unit_str and not units_dict.get("price"):
                 units_dict["price"] = unit_str
-            if unit_str and "units" not in qr:
+            if unit_str and not qr.get("units"):
                 qr["units"] = {"price": unit_str}
 
             conn.execute(
@@ -1404,7 +2491,7 @@ def _upgrade_unify_price_series_to_device_data(conn: Connection) -> tuple[int, l
                 f"ies.device-data@1.0.0 ({resolved_mode})"
             )
 
-        # 3) 迁移活动草稿中的 pricing.ref -> pricing.dataset_version_id（仅限当前项目内 data_full 版本）
+        # 3) 迁移活动草稿 pricing.ref -> dataset_version_id（data_raw 标为 data_repeat 供下一步生成）
         for row in _active_draft_rows(conn):
             draft_id = int(row["id"])
             project_id = int(row["project_id"])
@@ -1442,10 +2529,18 @@ def _upgrade_unify_price_series_to_device_data(conn: Connection) -> tuple[int, l
                         matched = proj_map.get(old_ref) if old_ref else None
                         if matched is not None and matched[1] == "data_full":
                             pricing["dataset_version_id"] = matched[0]
+                            pricing["column"] = "price"
+                            pricing["mode"] = "data_full"
+                        elif matched is not None and matched[1] in ("data_raw", "data_repeat"):
+                            pricing["dataset_version_id"] = matched[0]
+                            pricing["column"] = "price"
+                            pricing["mode"] = "data_repeat"
                         else:
                             pricing["dataset_version_id"] = None
+                            pricing["mode"] = "data_full"
                     migrated_ports.append(
-                        f"{dev_name}.{port_name} -> dataset_version_id={pricing.get('dataset_version_id')}"
+                        f"{dev_name}.{port_name} -> dataset_version_id={pricing.get('dataset_version_id')} "
+                        f"(mode={pricing.get('mode')})"
                     )
 
             payload = json.dumps(
@@ -2707,12 +3802,6 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         precheck=_precheck_migrate_legacy_planning_constraint_types,
     ),
     PendingMigrationStep(
-        name="retire_data_repeat_drafts",
-        summary="将活动草稿中的已退役 data_repeat 绑定解绑并转为待重绑 data_full",
-        upgrade=_upgrade_retire_data_repeat_drafts,
-        precheck=_precheck_retire_data_repeat_drafts,
-    ),
-    PendingMigrationStep(
         name="unify_price_series_to_device_data",
         summary=(
             "将存量 ies.price-series 数据集与活动草稿 pricing.ref 统一迁移为 "
@@ -2720,6 +3809,16 @@ STEPS: tuple[PendingMigrationStep, ...] = (
         ),
         upgrade=_upgrade_unify_price_series_to_device_data,
         precheck=_precheck_unify_price_series_to_device_data,
+    ),
+    PendingMigrationStep(
+        name="retire_data_repeat_drafts",
+        summary=(
+            "将手工上传的旧 data_repeat 数据集追加升级为 data_raw，"
+            "为活动草稿 data_repeat 绑定自动创建 ies.data_generator.naive@2.0.0 "
+            "并物化重绑为 data_full"
+        ),
+        upgrade=_upgrade_retire_data_repeat_drafts,
+        precheck=_precheck_retire_data_repeat_drafts,
     ),
     PendingMigrationStep(
         name="migrate_device_prototypes_b9",
