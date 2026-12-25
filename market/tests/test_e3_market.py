@@ -427,6 +427,22 @@ def test_device_validator_ast_equations_and_forbidden_fields() -> None:
         validate_device_model_mapping(bad_initial)
 
 
+def test_official_r4_sizing_properties_have_unbounded_maximum() -> None:
+    r4_files = sorted((MARKET_ROOT / "artifacts" / "ies").glob("*/r4/*.device.yaml"))
+    assert len(r4_files) == 16
+    sizing_props: list[tuple[str, str]] = []
+    for path in r4_files:
+        doc = validate_device_model_file(path, allow_user_namespace=False)
+        device_id = doc["device"]["id"]
+        for prop_name, prop in doc["properties"].items():
+            if prop.get("role") == "sizing":
+                sizing_props.append((device_id, prop_name))
+                vr = prop["valid_range"]
+                assert vr["minimum"] == 0, f"{device_id}.{prop_name} minimum={vr['minimum']}"
+                assert vr["maximum"] is None, f"{device_id}.{prop_name} maximum={vr['maximum']}"
+    assert len(sizing_props) == 18
+
+
 def test_docker_selftest_builds_requirements_sets_limits_and_cleans_on_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
