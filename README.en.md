@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Install-Windows%20%7C%20Linux%20%7C%20macOS%20One--Click-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Windows, Linux & macOS One-Click Install" />
     <img src="https://img.shields.io/badge/AI%20Assistant-Direct%20Reporting-165dcc?style=flat-square" alt="AI Assistant Direct Reporting" />
     <a href="#-community-ecosystem"><img src="https://img.shields.io/badge/Community-Latest%20Devices%20%26%20Compute%20Models-1b7a34?style=flat-square" alt="Community: Latest Devices & Compute Models" /></a>
-    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v2.0.0-0891b2?style=flat-square" alt="Version v2.0.0" /></a>
+    <a href="manual/changelog/en-US/README.md#current-version-status"><img src="https://img.shields.io/badge/Version-v2.1.0-0891b2?style=flat-square" alt="Version v2.1.0" /></a>
   </p>
 
   <p>
@@ -26,11 +26,6 @@
     <a href="#-install-and-upgrade-windows--linux--macos">Install &amp; Upgrade</a>
   </p>
 </div>
-
-> [!WARNING]
-> ## 🚧 Installation Upgrade Under Construction · Stay Tuned
->
-> **The installation method is being switched to Docker image deployment with one-click upgrades and is currently under construction. The previous installation method is not recommended — please stay tuned.**
 
 <p align="center">
   <img src="frontend/src/assets/brand/pies-workbench-tour-en.gif" alt="pIES live workflow tour: multi-energy canvas -> 8,760-hour data preview -> 11-year financial KPIs & cashflow -> optimal capacity sizing -> dark-mode dispatch curves -> AI MCP integration" width="94%" />
@@ -173,9 +168,6 @@ pIES is built on a clean, open extension architecture that is **ready out of the
 ---
 
 ## ⚡ Install and Upgrade (Windows / Linux / macOS)
-
-> [!WARNING]
-> **Under Construction**: The installation method is being switched to **Docker image deployment** with **one-click upgrades** and is currently under construction. The previous installation method is not recommended — please stay tuned.
 
 **Ready out of the box**: The one-click installer includes guided **Docker (with Compose v2)** setup—if Docker is not yet installed, confirm the prompt to install it automatically; if it is already running, deployment starts immediately. By default, pIES pulls prebuilt multi-arch images (`linux/amd64` / `linux/arm64`) with no Git, Python, or solver needed on the host, typically ready in **30–60 seconds**.
 

@@ -482,7 +482,7 @@ function Invoke-PiesInstall {
         return "$resolvedData/stages"
     }
 
-    $DefaultStableTag = "v2.0.0"
+    $DefaultStableTag = "v2.1.0"
     $DefaultLatestBranch = "master"
 
     $MirrorExplicit = $false

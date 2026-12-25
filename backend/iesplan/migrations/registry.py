@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 from sqlalchemy.engine import Connection
 
-from iesplan.migrations.releases import next_release
+from iesplan.migrations.releases import next_release, v2_1_0
 
 #: 首个面向公众发布的基线版本。
 BASELINE_RELEASE: str = "2.0.0"
@@ -79,6 +79,15 @@ FROZEN_RELEASE_MIGRATIONS: tuple[ReleaseMigration, ...] = (
         version=BASELINE_RELEASE,
         summary="Public baseline release v2.0.0",
         upgrade=_noop_baseline,
+    ),
+    ReleaseMigration(
+        version=v2_1_0.RELEASE_VERSION,
+        summary=(
+            "Public release v2.1.0: multi-region/5 currencies, ADR-0024 cleanups, "
+            "retire monthly_daily/data_repeat/ies.price-series, B7/B9 convergence"
+        ),
+        upgrade=v2_1_0.upgrade_v2_1_0,
+        precheck=v2_1_0.precheck_v2_1_0,
     ),
 )
 

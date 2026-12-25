@@ -475,7 +475,7 @@ def test_v200_legacy_package_import_end_to_end_migration_and_isolation(
     summary = proposal["review_summary"]
     assert summary["configs"]["planning"]["present"] is True
     assert summary["migration"]["from_version"] == "2.0.0"
-    assert "next" in summary["migration"]["pending_segments"]
+    assert summary["migration"]["pending_segments"] == ["2.1.0"]
     assert summary["migration"]["deferred_planning_validation"] is True
 
     # 3) Confirm import -> triggers same-transaction release-segment migration + finalization.
