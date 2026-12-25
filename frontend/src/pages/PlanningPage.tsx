@@ -148,6 +148,14 @@ export default function PlanningPage() {
   const newDevices = useMemo(() => devices.filter((d) => d.asset_origin === 'new'), [devices])
   const existingDevices = useMemo(() => devices.filter((d) => d.asset_origin !== 'new'), [devices])
   const deviceByRef = useMemo(() => new Map(devices.map((d) => [d.ref, d])), [devices])
+  const formatScaleVarLabel = (v: VariableRow, vIdx: number): string => {
+    const devLabel = v.device_ref
+      ? (deviceByRef.get(v.device_ref)?.display_name || v.device_ref)
+      : ''
+    const paramPart = `${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''}`
+    const prefix = zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`
+    return devLabel ? `${prefix} · ${devLabel} (${paramPart})` : `${prefix} (${paramPart})`
+  }
 
   function applyConfig(body: PlanningConfigBody | null, rev: number | null, currentDevices: Device[] = devices) {
     setBaseConfig(body)
@@ -1051,6 +1059,11 @@ export default function PlanningPage() {
 
                     {row.uiKind === 'scale_sum' ? (
                       <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                        <p className="ies-text-secondary" style={{ fontSize: 12, margin: 0 }}>
+                          {zh
+                            ? '勾选参与合计的待优化规模（来自上方「待优化规模」列表，同量纲可多选，勾选后限额自动沿用所选单位）：'
+                            : 'Select scales to sum (from Optimization Scales above; same dimension, limit unit follows selection):'}
+                        </p>
                         <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)' }}>
                           {variables.map((v, vIdx) => {
                             const selected = row.selectedTerms ?? []
@@ -1072,7 +1085,7 @@ export default function PlanningPage() {
                                     updateConstraint(row.id, { selectedTerms: next })
                                   }}
                                 />
-                                <span>{`${zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`} (${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''})`}</span>
+                                <span>{formatScaleVarLabel(v, vIdx)}</span>
                               </label>
                             )
                           })}
@@ -1095,7 +1108,14 @@ export default function PlanningPage() {
                           />
                           {(() => {
                             const firstVar = variables.find((v) => v.name === (row.selectedTerms ?? [])[0])
-                            return firstVar?.unit && firstVar.unit !== '1' ? (
+                            if (!firstVar) {
+                              return (
+                                <span className="ies-text-secondary" style={{ fontSize: 12 }}>
+                                  {zh ? '（勾选规模后显示单位）' : '(unit follows selected scale)'}
+                                </span>
+                              )
+                            }
+                            return firstVar.unit && firstVar.unit !== '1' ? (
                               <Badge size="sm" variant="neutral" label={firstVar.unit} />
                             ) : null
                           })()}
@@ -1104,62 +1124,69 @@ export default function PlanningPage() {
                     ) : null}
 
                     {row.uiKind === 'scale_ratio' ? (
-                      <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
-                        <Select
-                          aria-label={zh ? '规模 A' : 'Scale A'}
-                          value={row.varA ?? ''}
-                          onChange={(e) => {
-                            const nextA = e.target.value
-                            const varAObj = variables.find((x) => x.name === nextA)
-                            const varBObj = variables.find((x) => x.name === row.varB)
-                            const keepB = !varAObj || !varBObj
-                              || roughUnitDimension(varAObj.unit) === roughUnitDimension(varBObj.unit)
-                              || (roughUnitDimension(varAObj.unit) === 'energy' && roughUnitDimension(varBObj.unit) === 'power')
-                            updateConstraint(row.id, keepB ? { varA: nextA } : { varA: nextA, varB: '' })
-                          }}
-                        >
-                          <option value="">{zh ? '选择规模 A' : 'Select Scale A'}</option>
-                          {variables.map((v, vIdx) => (
-                            <option key={v.name} value={v.name}>
-                              {`${zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`} (${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''})`}
-                            </option>
-                          ))}
-                        </Select>
-                        <Select
-                          aria-label={zh ? '比较符号' : 'Operator'}
-                          value={row.op ?? '>='}
-                          onChange={(e) => updateConstraint(row.id, { op: e.target.value as '<=' | '>=' | '==' })}
-                        >
-                          <option value=">=">≥</option>
-                          <option value="<=">≤</option>
-                          <option value="==">=</option>
-                        </Select>
-                        <Input
-                          aria-label={zh ? '配比系数' : 'Ratio factor'}
-                          value={row.factor ?? ''}
-                          placeholder="2"
-                          style={{ width: 90 }}
-                          onChange={(e) => updateConstraint(row.id, { factor: e.target.value })}
-                        />
-                        <span>×</span>
-                        <Select
-                          aria-label={zh ? '规模 B' : 'Scale B'}
-                          value={row.varB ?? ''}
-                          onChange={(e) => updateConstraint(row.id, { varB: e.target.value })}
-                        >
-                          <option value="">{zh ? '选择规模 B' : 'Select Scale B'}</option>
-                          {variables.map((v, vIdx) => {
-                            const varAObj = variables.find((x) => x.name === row.varA)
-                            const dimA = varAObj ? roughUnitDimension(varAObj.unit) : ''
-                            const dimB = roughUnitDimension(v.unit)
-                            const compatible = !varAObj || dimA === dimB || (dimA === 'energy' && dimB === 'power')
-                            return (
-                              <option key={v.name} value={v.name} disabled={!compatible}>
-                                {`${zh ? `待优化规模 #${vIdx + 1}` : `Scale #${vIdx + 1}`} (${v.parameter || v.name}${v.unit ? ` · ${v.unit}` : ''})`}
+                      <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                        <p className="ies-text-secondary" style={{ fontSize: 12, margin: 0 }}>
+                          {zh
+                            ? '仅列出上方「待优化规模」中已添加的设备规模；如需约束其他设备，请先在上方添加规划变量。'
+                            : 'Lists scales declared under Optimization Scales above; add more planning variables above if needed.'}
+                        </p>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                          <Select
+                            aria-label={zh ? '规模 A' : 'Scale A'}
+                            value={row.varA ?? ''}
+                            onChange={(e) => {
+                              const nextA = e.target.value
+                              const varAObj = variables.find((x) => x.name === nextA)
+                              const varBObj = variables.find((x) => x.name === row.varB)
+                              const keepB = !varAObj || !varBObj
+                                || roughUnitDimension(varAObj.unit) === roughUnitDimension(varBObj.unit)
+                                || (roughUnitDimension(varAObj.unit) === 'energy' && roughUnitDimension(varBObj.unit) === 'power')
+                              updateConstraint(row.id, keepB ? { varA: nextA } : { varA: nextA, varB: '' })
+                            }}
+                          >
+                            <option value="">{zh ? '选择规模 A' : 'Select Scale A'}</option>
+                            {variables.map((v, vIdx) => (
+                              <option key={v.name} value={v.name}>
+                                {formatScaleVarLabel(v, vIdx)}
                               </option>
-                            )
-                          })}
-                        </Select>
+                            ))}
+                          </Select>
+                          <Select
+                            aria-label={zh ? '比较符号' : 'Operator'}
+                            value={row.op ?? '>='}
+                            onChange={(e) => updateConstraint(row.id, { op: e.target.value as '<=' | '>=' | '==' })}
+                          >
+                            <option value=">=">≥</option>
+                            <option value="<=">≤</option>
+                            <option value="==">=</option>
+                          </Select>
+                          <Input
+                            aria-label={zh ? '配比系数' : 'Ratio factor'}
+                            value={row.factor ?? ''}
+                            placeholder="2"
+                            style={{ width: 90 }}
+                            onChange={(e) => updateConstraint(row.id, { factor: e.target.value })}
+                          />
+                          <span>×</span>
+                          <Select
+                            aria-label={zh ? '规模 B' : 'Scale B'}
+                            value={row.varB ?? ''}
+                            onChange={(e) => updateConstraint(row.id, { varB: e.target.value })}
+                          >
+                            <option value="">{zh ? '选择规模 B' : 'Select Scale B'}</option>
+                            {variables.map((v, vIdx) => {
+                              const varAObj = variables.find((x) => x.name === row.varA)
+                              const dimA = varAObj ? roughUnitDimension(varAObj.unit) : ''
+                              const dimB = roughUnitDimension(v.unit)
+                              const compatible = !varAObj || dimA === dimB || (dimA === 'energy' && dimB === 'power')
+                              return (
+                                <option key={v.name} value={v.name} disabled={!compatible}>
+                                  {formatScaleVarLabel(v, vIdx)}
+                                </option>
+                              )
+                            })}
+                          </Select>
+                        </div>
                       </div>
                     ) : null}
 

@@ -569,8 +569,8 @@ export default function FinancePage(props: FinancePageProps) {
           <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }} data-testid="finance-pending-categories">
             <Alert variant="warning">
               {zh
-                ? `检测到 ${pendingCategoryIssues.length} 项设备费用引用的财税科目在当前预设中缺失或不适用。系统不会静默改写已有工程假设，请确认映射后再提交校验或计算。`
-                : `${pendingCategoryIssues.length} device fee binding(s) reference missing or invalid tax categories under the active profile. Existing assumptions are not rewritten silently; review and confirm below.`}
+                ? `有 ${pendingCategoryIssues.length} 项设备费用的原财税科目在当前预设中不存在，或无法用于该费用项（详见各行原因）。请核对右侧推荐科目后点击「应用」或下方一键应用（系统不会未经确认自动修改）。`
+                : `${pendingCategoryIssues.length} device fee binding(s) still reference tax categories not valid in the active profile. Review the suggested replacements on the right and click Apply (or apply all below); nothing is overwritten automatically.`}
             </Alert>
             <div className="ies-table-wrap">
               <table className="ies-metric-table" aria-label={zh ? '待确认财税科目清单' : 'Pending tax category review'}>
@@ -578,8 +578,8 @@ export default function FinancePage(props: FinancePageProps) {
                   <tr>
                     <th>{zh ? '设备' : 'Device'}</th>
                     <th>{zh ? '费用项' : 'Fee item'}</th>
-                    <th>{zh ? '当前科目 / 原因' : 'Current / Reason'}</th>
-                    <th>{zh ? '目标科目' : 'Target category'}</th>
+                    <th>{zh ? '设备原科目 / 原因' : 'Device category / Reason'}</th>
+                    <th>{zh ? '替换为（当前预设）' : 'Replace with (active profile)'}</th>
                     <th>{zh ? '操作' : 'Action'}</th>
                   </tr>
                 </thead>
