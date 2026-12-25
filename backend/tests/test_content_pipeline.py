@@ -6,13 +6,14 @@ import json
 import weakref
 import zipfile
 from array import array
+from functools import partial
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from iesplan.application.packages.archive import ArchiveBuilder
-from iesplan.application.worker.compute_cases import build_hourly_files
+from iesplan.application.worker.compute_cases import result_step_series
 from iesplan.computation import ComputeResult
 from iesplan.config import settings
 from iesplan.core.content import (
@@ -58,9 +59,11 @@ def test_streamed_json_shares_frozen_array_and_keeps_public_serialization():
     chunks = list(json_chunks(view))
     assert max(map(len, chunks)) <= CHUNK_BYTES
     assert json.loads(b"".join(chunks)) == result.to_dict()
-    hourly, _media = build_hourly_files(result.outputs)["hourly/series.json"]
-    assert json.loads(read_content(hourly))["data"]["a"] == list(reference())
-    assert read_content(hourly) == read_content(hourly)
+    step_series = result_step_series(result.outputs)
+    assert step_series["a"]["values"] is result.outputs["series"]["a"]["values"]
+    streamed = GeneratedContent(partial(json_chunks, {"data": {"a": step_series["a"]["values"]}}))
+    assert json.loads(read_content(streamed))["data"]["a"] == list(reference())
+    assert read_content(streamed) == read_content(streamed)
 
 
 def test_json_batches_preserve_nested_boundaries_and_exact_public_bytes():

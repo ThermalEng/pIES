@@ -122,7 +122,6 @@ class StageExecutionSpec:
     command: tuple[str, ...] | None = None
     environment: Mapping[str, str] = field(default_factory=dict)
     input_files: Mapping[str, Content | bytes] = field(default_factory=dict)
-    prepare_inputs: Callable[[Path], None] | None = None
     required_outputs: tuple[str, ...] = ()
     optional_outputs: tuple[str, ...] = ()
     collect_all_outputs: bool = False
@@ -403,8 +402,6 @@ class ContainerStageRunner:
             with open(target, "wb") as handle:
                 for chunk in chunk_source.iter_chunks():
                     handle.write(chunk)
-        if spec.prepare_inputs is not None:
-            spec.prepare_inputs(in_dir)
 
     def _wait_for_exit(
         self,

@@ -267,7 +267,6 @@ def _make_client(
     tmp_path: Path,
     *,
     ping_ok: bool = True,
-    cgroup_root: Path | None = None,
     required_images: str = "",
     present_images: set[str] | dict[str, dict[str, str]] | None = None,
     ncpu: int = 16,
@@ -288,7 +287,6 @@ def _make_client(
         system_status_dir=system_status_dir,
         updater_image=updater_image,
         plugin_source_root=plugin_root,
-        cgroup_root=cgroup_root or (tmp_path / "nonexistent_cgroup"),
         required_images=required_images,
         default_build_timeout_seconds=default_build_timeout_seconds,
     )

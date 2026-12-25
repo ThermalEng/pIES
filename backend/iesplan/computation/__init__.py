@@ -77,9 +77,7 @@ from iesplan.computation.protocols import (
     CalculationConfig,
     ComputeResult,
     ExecutionReceipt,
-    ExecutorProvider,
     GeneratorProvider,
-    ProcessOutcome,
     SolverBundle,
     SolverBundleManifest,
     StopProbe,
@@ -92,9 +90,6 @@ from iesplan.computation.protocols import (
 )
 from iesplan.computation.runtime import (
     AttemptContext,
-    ExecutorDescriptor,
-    LocalResourceUsage,
-    observe_local_resources,
 )
 from iesplan.computation.sequences import (
     MaterializedPriceSeries,
@@ -105,8 +100,6 @@ from iesplan.computation.sequences import (
 )
 
 __all__ = [
-    "LocalResourceUsage",
-    "observe_local_resources",
     "CALCULATION_CONFIG_FIELDS",
     "CALCULATION_CONFIG_SCHEMA",
     "CALCULATION_CONFIG_VERSION",
@@ -139,8 +132,6 @@ __all__ = [
     "DevicePortInfo",
     "EvaluatorRegistry",
     "ExecutionReceipt",
-    "ExecutorDescriptor",
-    "ExecutorProvider",
     "GeneratorDescriptor",
     "GeneratorProvider",
     "GeneratorRegistry",
@@ -149,7 +140,6 @@ __all__ = [
     "MaterializedSet",
     "ParameterBindingError",
     "ParameterBindingValidationResult",
-    "ProcessOutcome",
     "ProjectDatasetInfo",
     "ProjectDeviceInfo",
     "RECEIPT_STATUSES",

@@ -11,7 +11,6 @@ from iesplan.computation.result_adapters.adapter import (
     RestorationOutcome,
     ResultAdapter,
     project_engineering_solution,
-    restore_bundle_outputs,
     restore_from_bundle_dir,
 )
 
@@ -26,6 +25,5 @@ __all__ = [
     "RestorationOutcome",
     "ResultAdapter",
     "project_engineering_solution",
-    "restore_bundle_outputs",
     "restore_from_bundle_dir",
 ]
