@@ -401,9 +401,10 @@
                   "type": [
                     "number",
                     "string",
-                    "boolean"
+                    "boolean",
+                    "null"
                   ],
-                  "description": "有限标量"
+                  "description": "有限标量或 null（未设置；被方程/值域/经济配置引用时须由规划变量接管，否则在装配校验阻断）"
                 },
                 "unit": {
                   "type": "string",

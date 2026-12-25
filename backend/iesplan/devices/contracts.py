@@ -105,10 +105,10 @@ class DeviceInfo:
 
 @dataclass(frozen=True, slots=True)
 class PropertySpec:
-    """``properties`` 单项：非时变技术常量。"""
+    """``properties`` 单项：非时变技术常量（允许 ``value=None`` 表示未设置）。"""
 
     id: str
-    value: float | bool | str
+    value: float | bool | str | None
     unit: str
     valid_range: tuple[float | None, float | None] | None = None
     engineering_semantics: Mapping[str, Any] | None = None

@@ -126,7 +126,9 @@ properties:
       maximum: 1
 ```
 
-- `value` 必须为有限 JSON 标量（`number` / `boolean` / `string`，由值本身确定类型，无额外类型标签字段），作为拖入项目画布时的初始默认参数值。
+- `value` 必须为有限 JSON 标量（`number` / `boolean` / `string`，由值本身确定类型，无额外类型标签字段）或 `null`（表示**未设置**）：
+  - 通用设备原型（`tier: generic`）只预设本征/物理/效率常量，规模与容量类属性统一置为 `value: null`，不猜测项目级装机规模；专有/厂商型号原型（`tier: specialized`）仍可填写具体额定容量。
+  - 当 `value` 为 `null` 时，设备原型入库阶段跳过数值范围越界校验，`valid_range` 继续表达物理有效域，且 `interfaces`/`equations.variables` 中的 `valid_range.*.property_ref` 与 `regional_economics` 线性属性引用保持符号有效；拖入项目画布后，若该属性在装配中被引用，须在项目节点填写具体数值或由 `planning.variables` 接管（见[装配 YAML](assembly-yaml.md#自包含设备节点与预定义来源)）。
 - `unit` 必须显式声明且为**纯单位串**（来自公开单位词汇，去首尾空白后 1–64 字符，无量纲填 `"1"`）：允许连乘分隔符 `·`/`*`、中文乘数前缀（`百`/`千`/`万`/`亿`）与连续除法（`a/b/c` 按 `a/(b·c)` 归一），别名按公开词表优先级归一（例如 `度` 指 `kWh`），禁止括号、空段、未知符号或夹带数值前缀（如 `25 °C`、`0.35元/kWh` 属于数量文本，不可直接填入 `unit` 字段）。带偏移的仿射温度单位（`°C`/`℃`/`C`/`F`）仅允许独立出现，温差相关复合单位须使用绝对温标 `K`（如 `kW/K` 合法，`kW/°C`、`°C/h`、`kW/F` 均拒绝）。
 - `valid_range` 定义可选闭区间上下限 `{minimum, maximum}`（省略等价于 `null`，单侧 `null` 表示该侧无有限界）。
 - 禁止在 `properties` 内声明优化开关（如 `optimizable`）、内联单价或环境变量引用。

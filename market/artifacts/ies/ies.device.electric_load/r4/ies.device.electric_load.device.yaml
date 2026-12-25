@@ -14,7 +14,7 @@ device:
 asset_origin: existing
 properties:
   peak_power_kw:
-    value: 0
+    value: null
     unit: kW
     valid_range:
       minimum: 0
@@ -27,8 +27,8 @@ properties:
         zh-CN: 电负荷节点的设计峰值功率标称常量（单位：kW）；节点逐时平衡方程固定为 electricity_in[t] = electricity_demand[t]。
         en-US: Nominal design peak electric load constant (kW); hourly balance follows electricity_in[t] = electricity_demand[t].
       impact:
-        zh-CN: 仅作设计峰值记录或供财务/规划约束引用，不直接截断绑定的逐时负荷序列，常规可填负荷曲线最大值或保持 0。
-        en-US: Recorded for design reference or financial/planning references only; does not clip the bound demand curve.
+        zh-CN: 仅作设计峰值记录或供财务/规划约束引用，不直接截断绑定的逐时负荷序列，常规可填负荷曲线最大值或留空。
+        en-US: Recorded for design reference or financial/planning references only; does not clip the bound demand curve. Leave unset or enter peak load.
 interfaces:
   electricity_in:
     type: in

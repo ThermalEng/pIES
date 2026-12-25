@@ -87,6 +87,16 @@ class TestCatalogFilesExist:
         assert ids == EXPECTED_IDS
 
 
+def _has_mapping_key(node: object, target_key: str) -> bool:
+    if isinstance(node, dict):
+        if target_key in node:
+            return True
+        return any(_has_mapping_key(v, target_key) for v in node.values())
+    if isinstance(node, list):
+        return any(_has_mapping_key(v, target_key) for v in node)
+    return False
+
+
 class TestSixFieldsAndNoLegacy:
     def test_each_file_has_six_fields_and_no_banned(self):
         for type_id in OFFICIAL_DEVICE_IDS:
@@ -104,7 +114,7 @@ class TestSixFieldsAndNoLegacy:
             assert raw.get("device", {}).get("category") in DEVICE_CATEGORIES
             for sub in BANNED_SUBSTRINGS:
                 assert sub not in text
-            assert "default" not in text
+            assert not _has_mapping_key(raw, "default")
             res = parse_device_model_v2(
                 raw,
                 file=str(path),

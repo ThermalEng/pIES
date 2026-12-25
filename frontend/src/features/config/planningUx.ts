@@ -59,11 +59,22 @@ export function propertyDisplayLabel(
   return label ? `${label} (${key}${unitPart})` : `${key}${unitPart}`
 }
 
-/** 过滤设备中可作为待优化规模参数的标量数值属性。 */
+/** 过滤设备中可作为待优化规模参数的标量数值属性（含值为 null 但具物理单位或数值有效域的属性）。 */
 export function scalarNumericProperties(device: Device): Array<[string, DevicePropertySpec]> {
   return Object.entries(device.properties ?? {}).filter(([, spec]) => {
+    if (!spec || typeof spec !== 'object') return false
     const v = spec.value
-    return typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
+    if (typeof v === 'number' && Number.isFinite(v)) return true
+    if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return true
+    if (v === null) {
+      const hasNumericRange =
+        spec.valid_range !== null &&
+        spec.valid_range !== undefined &&
+        (typeof spec.valid_range.minimum === 'number' || typeof spec.valid_range.maximum === 'number')
+      const hasUnit = typeof spec.unit === 'string' && spec.unit.trim() !== ''
+      return hasNumericRange || hasUnit
+    }
+    return false
   })
 }
 

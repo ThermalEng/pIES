@@ -745,4 +745,69 @@ assert.equal(formatArtifactDiagnostics({ message: 'missing manifest' }), 'missin
   assert.equal(futureOnly.updateAvailable, false)
 }
 
+// Nullable property value round-trip and clearing to null in DevicePackageWorkbench mappers
+{
+  const nullYaml = `schema: ies.device-model
+schema_version: "1.0.0"
+device:
+  id: acme.device.null_form
+  category: generation
+  tier: generic
+  names:
+    zh-CN: 可空表单设备
+    en-US: Nullable Form Device
+asset_origin: new
+properties:
+  rated_capacity_kwp:
+    value: null
+    unit: kWp
+    valid_range:
+      minimum: 0
+      maximum: null
+  efficiency:
+    value: 0.9
+    unit: "1"
+interfaces: {}
+equations:
+  variables: {}
+  relations: []
+`
+  const parsedForm = parseDeviceFormFromText(nullYaml)
+  assert.equal(parsedForm.valid, true)
+  const capRow = parsedForm.properties.find((p) => p.name === 'rated_capacity_kwp')
+  assert.ok(capRow)
+  assert.equal(capRow.value, '', 'null property maps to empty input string')
+
+  // Untouched round-trip preserves value: null
+  const untouchedYaml = patchDeviceFormInText(nullYaml, parsedForm)
+  const untouchedDoc = parseYaml(untouchedYaml)
+  assert.equal(untouchedDoc.properties.rated_capacity_kwp.value, null)
+  assert.equal(untouchedDoc.properties.efficiency.value, 0.9)
+
+  // Clearing a numeric property to empty string or explicit "null" writes null; entering a number writes number
+  const editedForm = {
+    ...parsedForm,
+    properties: parsedForm.properties.map((p) =>
+      p.name === 'rated_capacity_kwp'
+        ? { ...p, value: '250' }
+        : p.name === 'efficiency'
+          ? { ...p, value: '' }
+          : p,
+    ),
+  }
+  const editedDoc = parseYaml(patchDeviceFormInText(nullYaml, editedForm))
+  assert.equal(editedDoc.properties.rated_capacity_kwp.value, 250)
+  assert.equal(editedDoc.properties.efficiency.value, null)
+
+  // Explicit "~" also clears to null
+  const tildeForm = {
+    ...parsedForm,
+    properties: parsedForm.properties.map((p) =>
+      p.name === 'efficiency' ? { ...p, value: '~' } : p,
+    ),
+  }
+  const tildeDoc = parseYaml(patchDeviceFormInText(nullYaml, tildeForm))
+  assert.equal(tildeDoc.properties.efficiency.value, null)
+}
+
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

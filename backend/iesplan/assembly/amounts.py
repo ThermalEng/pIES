@@ -11,7 +11,13 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 
-from iesplan.assembly.diags import ASM_PLAN_DIM, ASM_PLAN_SYNTAX, ASM_PLAN_UNDEF, make_asm_diag
+from iesplan.assembly.diags import (
+    ASM_INPUT_UNSET,
+    ASM_PLAN_DIM,
+    ASM_PLAN_SYNTAX,
+    ASM_PLAN_UNDEF,
+    make_asm_diag,
+)
 from iesplan.assembly.rules.finance import (
     add_dimensions,
     driver_dimensions,
@@ -190,6 +196,34 @@ def check_amount_sources(doc: Mapping, finance, registry: Mapping, diags: list) 
                                 "amount_unknown_property",
                                 instance=inst,
                                 property=source["property"],
+                            )
+                            broken = True
+                        elif prop_spec.value is None and not any(
+                            isinstance(v, Mapping)
+                            and v.get("device_ref") == inst
+                            and v.get("parameter") == source["property"]
+                            for v in planning_variables.values()
+                        ):
+                            diags.append(
+                                make_asm_diag(
+                                    ASM_INPUT_UNSET,
+                                    severity="error",
+                                    blocking=True,
+                                    params={
+                                        "device": inst,
+                                        "param": source["property"],
+                                        "reason": "unset_property",
+                                        "detail": (
+                                            f"设备 {inst} 的参数 {source['property']} 未设置（value: null），"
+                                            "且被财务金额引用但未声明为规划变量"
+                                        ),
+                                    },
+                                    location={
+                                        "object_type": "device",
+                                        "object_id": inst,
+                                        "field": f"properties.{source['property']}.value",
+                                    },
+                                )
                             )
                             broken = True
                         else:

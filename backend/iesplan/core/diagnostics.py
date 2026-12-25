@@ -152,6 +152,7 @@ NEW_DIAG_CODES: dict[str, str] = {
     "ASM-FIN-001": "finance 精确引用/有效快照非法(引用形状/快照身份/解析)",
     "ASM-BIND-002": "设备成本绑定非法(实例缺席/类别/driver/量纲)",
     "ASM-INPUT-007": "设备属性单位与模型量纲不可换算",
+    "ASM-INPUT-008": "设备参数未设置且未被规划变量接管",
     "ASM-EDGE-011": "连接端点不可连接(predefined/blind 永不进入 connections)",
     # 技术方程建模 2.0.0 contract(0.8.0 切片): 公共 AST 与数学贡献诊断
     "MOD-EQ-001": "方程表达式语法非法: {detail}",

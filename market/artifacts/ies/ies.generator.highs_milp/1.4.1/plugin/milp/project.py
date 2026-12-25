@@ -783,9 +783,18 @@ class _ProjectBuilder:
         dev = self.devices[inst]
         overrides = dev.get("properties") or {}
         if prop in overrides:
-            return float(overrides[prop]["value"]), overrides[prop]["unit"]
-        var = self.models[inst].variables[prop]
-        return float(var.value), var.unit  # type: ignore[arg-type]
+            raw_val = overrides[prop].get("value")
+            unit = overrides[prop]["unit"]
+        else:
+            var = self.models[inst].variables[prop]
+            raw_val = var.value
+            unit = var.unit
+        if raw_val is None:
+            raise ComputationUnavailableError(
+                f"实例 {inst!r} 的属性 {prop!r} 未设置且未被规划变量接管",
+                reason="unset-property",
+            )
+        return float(raw_val), unit
 
     def _limit(
         self, inst: str, unit: str, number: float | None, ref: str | None,
@@ -1000,12 +1009,11 @@ class _ProjectBuilder:
             if var.kind != "property":
                 continue
             if name in overrides:
-                value = float(overrides[name]["value"])
+                raw_val = overrides[name].get("value")
                 unit = overrides[name]["unit"]
             else:
-                value = float(var.value)  # type: ignore[arg-type]
+                raw_val = var.value
                 unit = var.unit
-            prop_const[name] = self._to_internal(value, unit)
             prop_unit[name] = unit
             source = SourceLocation(
                 f"devices.{inst}.properties.{name}" if name in overrides
@@ -1014,13 +1022,16 @@ class _ProjectBuilder:
             )
             identity = self.bound_prop.get((inst, name), f"{inst}.{name}")
             self.inventory.property_bindings[(inst, name)] = identity
-            if (inst, name) not in self.bound_prop:
-                self.inventory.symbols[identity] = SymbolDeclaration(
-                    identity, "property", IndexDomain("scalar"), unit, source,
-                )
-                self.inventory.coefficients[identity] = KnownCoefficient(
-                    identity, "fixed_property", source, prop_const[name],
-                )
+            if (inst, name) in self.bound_prop or raw_val is None:
+                continue
+            value = float(raw_val)
+            prop_const[name] = self._to_internal(value, unit)
+            self.inventory.symbols[identity] = SymbolDeclaration(
+                identity, "property", IndexDomain("scalar"), unit, source,
+            )
+            self.inventory.coefficients[identity] = KnownCoefficient(
+                identity, "fixed_property", source, prop_const[name],
+            )
         symbols: dict[str, tuple] = {}
         caps: list[tuple[str, str, str]] = []
         for name, var in contribution.variables.items():
@@ -1030,7 +1041,7 @@ class _ProjectBuilder:
                     pname = self.bound_prop[key]
                     var_decl = self.variables[pname]
                     symbols[name] = ("var", var_decl.lower, var_decl.upper)
-                else:
+                elif name in prop_const:
                     symbols[name] = ("const", prop_const[name])
             else:
                 lower, pname_lo = self._limit(
@@ -3190,6 +3201,7 @@ class _ProjectBuilder:
 
         scale_params = {self.plan_vars[pname]["parameter"] for pname in cfg["scales"]}
         bounds: dict[str, tuple[float | None, float | None]] = {}
+        overrides = self.devices[inst].get("properties") or {}
         for name, var in model.variables.items():
             if var.kind != "property":
                 continue
@@ -3199,6 +3211,9 @@ class _ProjectBuilder:
                 vdecl = self.variables[self.bound_prop[(inst, name)]]
                 bounds[name] = (vdecl.lower, vdecl.upper)
             else:
+                raw_val = overrides[name].get("value") if name in overrides else var.value
+                if raw_val is None:
+                    continue
                 c = self._prop_const(inst, name)
                 bounds[name] = (c, c)
         bounds[TIMELINE_STEP_DURATION_VAR] = (self.step_s, self.step_s)
