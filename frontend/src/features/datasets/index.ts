@@ -31,7 +31,12 @@ export type {
   DatasetProfileResponse,
   DatasetUploadDetailedInput,
 } from './api'
-export { datasetVersionFromServer, formatSeriesDuration, qualityFromServer } from './mappers'
+export {
+  buildDatasetCsvFilename,
+  datasetVersionFromServer,
+  formatSeriesDuration,
+  qualityFromServer,
+} from './mappers'
 export type { SeriesDurationFormatOptions } from './mappers'
 export {
   buildDefaultArrayItem,
