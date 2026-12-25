@@ -15,6 +15,16 @@
 
 ## `2.0.0` — 公开契约冻结、正式兼容迁移政策、单机一致性运维与全仓版本对齐（`ADR-0023`）
 
+### 2026-12-25 — 离线项目包导入接入统一公开版本段迁移链
+
+- **什么时候完成**：2026-12-25，打通旧版 `.pies.zip` 离线项目包导入与平台公开版本段向前迁移机制，零重复维护第二套兼容代码。
+- **更新了什么**：
+  - **版本护栏与迁移编排（[runner.py](../../backend/iesplan/migrations/runner.py)、[guards.py](../../backend/iesplan/migrations/guards.py)）**：新增 `PackageMigrationError`、`plan_package_import_migrations` 与 `run_package_import_migrations`，对项目包 `manifest.exporter_version` 执行与整库升级对称的版本护栏（低于 `MIN_UPGRADE_FROM` 或高于当前版本在导入提案阶段明确拒收）。
+  - **导入提案与同事务迁移（[transfers.py](../../backend/iesplan/application/packages/transfers.py)）**：`import_proposal` 对需迁移旧版包保留全部安全、结构与含 `price_object_id` 的数据集闭包校验，并在 `review_summary.migration` 披露待执行版本段；`confirm_import` 先落库恢复包内原始状态（兼容目标库已回填同名 `FinanceProfile` 复用），随即在同一数据库事务内直接复用既有公开版本段迁移函数、同步有效财务快照并按当前最新契约严格校验（失败整体回滚），随后照常执行 `upgrade_project_plugin_instances`。
+  - **双语兼容政策同步**：更新中英文 [compatibility-and-migration.md](../developer-guide/zh-CN/compatibility-and-migration.md)，明确整库升级与项目包导入共用同一套公开版本段向前链式迁移机制。
+- **解决了什么问题**：由于设备节点采用 Copy-on-Drop 固化在草稿中、仅靠插件实例升级无法覆盖平台数据契约演进，接入统一版本段迁移后，旧公开版（如 `v2.0.0`）导出的 `.pies.zip` 项目包（含 `monthly_daily`、`data_repeat`、`ies.price-series` / `pricing.ref`、旧规划约束标签与待回填财税预设）可直接跨机导入新版 pIES 并自动完成无损升级。
+- **版本进展到哪里**：仓库产品版本为 `2.0.0`，已通过 Docker 迁移与项目包导入回归验证。
+
 ### 2026-12-25 — 安装脚本新增 Docker / Compose v2 一键环境安装引导
 
 - **什么时候完成**：2026-12-25，降低非技术用户首次安装前置门槛（不影响已安装环境用户）。
