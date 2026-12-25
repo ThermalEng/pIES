@@ -15,7 +15,6 @@ from _compiler_testkit import (
     finance_component_declarations,
     inline_assembly_doc,
 )
-from device_testkit import get_device
 from iesplan.assembly.contracts import ValidatedAssemblyArtifact, ValidationReceipt
 from iesplan.computation import CalculationConfig, MaterializedSet, materialize_non_predictive_series
 from iesplan.core.expression import ExpressionError
