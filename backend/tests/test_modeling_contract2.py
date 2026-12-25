@@ -10,7 +10,7 @@ from __future__ import annotations
 import inspect
 
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.contracts2 import (
+from iesplan.devices.contracts import (
     DeviceInfo,
     DeviceModelDocument,
     EquationRelation,
@@ -19,8 +19,8 @@ from iesplan.devices.contracts2 import (
     InterfaceSpec,
     PropertySpec,
 )
-from iesplan.devices.parser2 import parse_device_model_v2
-from iesplan.modeling.contract2 import (
+from iesplan.devices.parser import parse_device_model_v2
+from iesplan.modeling.contract import (
     MOD_EQ_BLIND_REF,
     MOD_EQ_CYCLE,
     MOD_EQ_OUTPUT_CONFLICT,
@@ -52,7 +52,7 @@ def _make_document(
     variables: dict | None = None,
     relations: list[tuple[str, str]] | None = None,
 ) -> DeviceModelDocument:
-    """手工构造 2.0 descriptor(绕过 parser2,用于 contract2 防御性校验测试)。"""
+    """手工构造 2.0 descriptor(绕过 parser,用于 contract 防御性校验测试)。"""
 
     def _range(r):
         return (r["minimum"], r["maximum"]) if r else None
@@ -357,7 +357,7 @@ class TestInvalidEquations:
         assert MOD_EQ_SYNTAX in self._codes(doc)
 
     def test_syntax_lhs_two_vars_accepted_as_constraint(self):
-        # 与 parser2 的 1-or-2 规则对齐: 左侧恰好两个变量为非输出约束关系
+        # 与 parser 的 1-or-2 规则对齐: 左侧恰好两个变量为非输出约束关系
         # (如充放互斥), 不登记输出, 不报 MOD_EQ_SYNTAX
         doc = _make_document(
             interfaces={"a": _out("a"), "b": _out("b")},
@@ -463,9 +463,9 @@ class TestNoOldModelCommand:
         import ast as _ast
         import inspect
 
-        import iesplan.modeling.contract2 as contract2
+        import iesplan.modeling.contract as contract_mod
 
-        tree = _ast.parse(inspect.getsource(contract2))
+        tree = _ast.parse(inspect.getsource(contract_mod))
         imported: list[str] = []
         for node in _ast.walk(tree):
             if isinstance(node, _ast.Import):
@@ -477,8 +477,8 @@ class TestNoOldModelCommand:
             for m in imported
         ), imported
         # 模块命名空间中不存在旧 1.0 类型
-        assert "ModelCommand" not in dir(contract2)
-        assert "DeviceSpec" not in dir(contract2)
+        assert "ModelCommand" not in dir(contract_mod)
+        assert "DeviceSpec" not in dir(contract_mod)
 
     def test_contribution_public_dict(self):
         c = build_math_contribution(_doc(HEAT_PUMP)).contribution
@@ -494,9 +494,9 @@ class TestNoOldModelCommand:
         assert isinstance(c, DeviceMathContribution)
 
     def test_no_dynamic_import(self):
-        import iesplan.modeling.contract2 as contract2
+        import iesplan.modeling.contract as contract_mod
 
-        src = inspect.getsource(contract2)
+        src = inspect.getsource(contract_mod)
         assert "__import__" not in src
         assert "importlib" not in src
         assert "exec(" not in src

@@ -18,7 +18,7 @@ from iesplan.assembly.schema import AssemblyDevice, AssemblyEdge, AssemblySpec
 from iesplan.computation import CalculationConfig, materialize_non_predictive_series
 from iesplan.core.yamlmini import load as yaml_load
 from iesplan.devices import to_assembly_node_dict
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.finance import FinanceProfile, merge_effective
 from iesplan.modeling import build_math_contribution, contribution_to_dict
 from iesplan.tasks.contracts import InvalidRequestError

@@ -12,7 +12,7 @@ import pytest  # type: ignore[import-untyped]
 from _compiler_testkit import compile_test_planning_expression as compile_planning_expression
 from _compiler_testkit import lower_expression, lower_relation
 from iesplan.core.yamlmini import load as yaml_load
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.parser import parse_device_model_v2
 from iesplan.modeling import (
     BinaryNode,
     MathRelation,

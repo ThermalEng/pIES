@@ -3,7 +3,7 @@
 - 受控加载：任一设备校验失败 → 整体拒绝加载；
 - 诊断以 Diagnostic 列表输出，error 级拒载。
 
-本模块是 2.0 目录的最小公开门面，只依赖 parser2/contracts2 与安全 YAML，
+本模块是 2.0 目录的最小公开门面，只依赖 parser/contracts 与安全 YAML，
 不依赖旧 pricing/csv/1.0 spec，不恢复兼容分支。
 """
 
@@ -19,8 +19,8 @@ from iesplan.core.diagnostics import (
     make_diag,
 )
 from iesplan.core.errors import AppError
-from iesplan.devices.contracts2 import DeviceModelDocument
-from iesplan.devices.parser2 import parse_device_model_v2
+from iesplan.devices.contracts import DeviceModelDocument
+from iesplan.devices.parser import parse_device_model_v2
 
 # ---------------------------------------------------------------------------
 # 目录发现

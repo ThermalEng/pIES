@@ -1364,7 +1364,7 @@ def test_tariff_preservation_units_headers_and_asset_origin(
         == "38"
     )
 
-    # Codex #3 & CSV header tightening: kWh rejected against kW at BOTH datacontract2 & assembly
+    # Codex #3 & CSV header tightening: kWh rejected against kW at BOTH datacontract & assembly
     load_doc = get_device("ies.device.electric_load")
     kwh_csv = _device_data_csv(
         resolution="1h",
@@ -1978,7 +1978,7 @@ def test_http_rejects_null_interface_and_property_entries(
         assert bad_prop.status_code in (400, 422), bad_prop.text
         assert bad_prop.json()["error"]["code"] == "PROJ-CMD-005"
 
-    # P2 #4: interface omitting `type` defaults to `blind` per Schema/parser2 and must succeed
+    # P2 #4: interface omitting `type` defaults to `blind` per Schema/parser and must succeed
     omitted_type_ok = client.put(
         f"/api/projects/{pid}/draft",
         json={

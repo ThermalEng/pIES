@@ -3,7 +3,7 @@
 from collections import Counter
 
 from iesplan.core.units import UnitError, dims_of
-from iesplan.modeling.contract2 import BinaryNode, NumberNode, RefNode, UnaryNode
+from iesplan.modeling.contract import BinaryNode, NumberNode, RefNode, UnaryNode
 
 
 def equation_unit_dimensions(unit):

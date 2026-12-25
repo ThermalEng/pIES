@@ -1212,7 +1212,7 @@ def _check_submit_coverage(
 ) -> None:
     """The unique horizon & source-metadata validation at submit (1.8.0)."""
     from iesplan.core.unitparse import UnitParseError, parse_unit_string
-    from iesplan.devices.datacontract2 import (
+    from iesplan.devices.datacontract import (
         canonicalize_device_data_v2,
         resolve_device_data_column,
     )

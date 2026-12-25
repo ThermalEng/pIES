@@ -18,6 +18,7 @@ from functools import lru_cache
 from typing import Any
 
 from contracts import public_format
+
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.econ_units import (
     DIM_POWER,
@@ -35,7 +36,7 @@ from iesplan.core.equation_grammar import (
     split_relation,
 )
 from iesplan.core.units import dims_of, normalize_unit
-from iesplan.devices.contracts2 import (
+from iesplan.devices.contracts import (
     DEVICE_CATEGORIES,
     DEVICE_TIERS,
     INTERFACE_TYPES,
@@ -408,7 +409,7 @@ def _validate_proto_economics(
                 )
             )
     if "quote_region" in econ:
-        from iesplan.devices.contracts2 import is_valid_region_code
+        from iesplan.devices.contracts import is_valid_region_code
 
         qr = econ["quote_region"]
         if not is_valid_region_code(qr):
@@ -1184,7 +1185,7 @@ def parse_device_model_v2(
             diags=diags,
         )
     if reg_econ_raw:
-        from iesplan.devices.contracts2 import is_valid_region_code
+        from iesplan.devices.contracts import is_valid_region_code
 
         for r_code, r_block in reg_econ_raw.items():
             if not is_valid_region_code(r_code):

@@ -706,7 +706,7 @@ def _validate_selftest_output_schema(
 ) -> None:
     if kind == "data_generator" and rel_out == "output.csv":
         if "ies.device-data@1.0.0" in produces:
-            from iesplan.devices.datacontract2 import canonicalize_device_data_v2
+            from iesplan.devices.datacontract import canonicalize_device_data_v2
 
             res = canonicalize_device_data_v2(actual_bytes)
             blocking = [d for d in res.diagnostics if d.blocking]
