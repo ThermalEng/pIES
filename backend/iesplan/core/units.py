@@ -334,7 +334,6 @@ _UNITPARSE_EXPORTS: Final[tuple[str, ...]] = (
     "UnitParseError",
     "decompose",
     "parse_number",
-    "parse_quantity",
     "parse_unit_string",
     "si_unit_of",
 )
@@ -630,25 +629,3 @@ def is_known_unit(unit: str) -> bool:
         return True
     except UnitError:
         return False
-
-
-# ---------------------------------------------------------------------------
-# 数据字段单位契约(01 §5.2/§5.6;worker 与 assembly 共用)
-# ---------------------------------------------------------------------------
-
-#: 数据集/引擎输入字段 → 声明单位(01 §5.2;键与 dataset.STANDARD_FIELDS 一致,
-#: 额外提供 01 原文键名的等价映射)
-DATA_FIELD_UNITS: Final[dict[str, str]] = {
-    "e_load": "kWh",
-    "h_load": "kWh",
-    "c_load": "kWh",
-    "t_ambient": "C",
-    "temperature": "C",  # 01 §5.2 原文键(引擎侧温度输入)
-    "ghi": "W/m²",
-    "electricity_price": "CNY/kWh",
-    "tariff_buy": "CNY/kWh",  # 01 §5.2 原文键(购电/售电分时电价)
-    "tariff_sell": "CNY/kWh",
-    "grid_emission_factor": "kg/kWh",
-    "emission_factor_grid": "kg/kWh",  # 01 §5.2 原文键
-    "gas_price": "CNY/m³",
-}

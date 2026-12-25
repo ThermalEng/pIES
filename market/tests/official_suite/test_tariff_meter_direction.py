@@ -87,7 +87,6 @@ def _case(interface: str, direction: str, price: str = "0.7", *, bad_unit=False,
     checked = validate_assembly_doc(
         inline_assembly_doc(doc, documents),
         finance_snapshots={"obj-finance": finance},
-        device_documents=documents,
         operation_years=2,
     )
     return checked, finance, device_yamls

@@ -171,7 +171,6 @@ def _case(efficiency, unit_price, comparison=None):
         }
     checked = validate_assembly_doc(
         doc,
-        device_documents=documents,
         finance_snapshots={"obj-finance": finance},
     )
     assert checked.ok, [(d.location, d.params) for d in checked.diagnostics]

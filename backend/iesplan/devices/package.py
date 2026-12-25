@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import io
-import re
 import stat
-import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,6 +12,7 @@ from types import MappingProxyType
 from typing import Any
 
 from contracts import public_format
+
 from iesplan.core.diagnostics import SEVERITY_ERROR, Diagnostic, make_diag
 from iesplan.core.yamlmini import YamlParseError
 from iesplan.core.yamlmini import dump as yaml_dump
@@ -31,9 +30,6 @@ _ALLOWLIST_DOC_NAMES = frozenset(
     {"README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md"}
 )
 _MEDIA_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".webp"})
-_SVG_PRE_PARSE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_SVG_UNSAFE_URI_RE = re.compile(r"(?:javascript:|data\s*:\s*text/html)", re.IGNORECASE)
-_SVG_FORBIDDEN_TAGS = frozenset({"script", "foreignobject"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,40 +58,6 @@ def _diag(detail: str, *, file: str, field_name: str | None = None) -> Diagnosti
     )
 
 
-def _check_safe_svg(raw_bytes: bytes, *, path: str) -> str | None:
-    try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        return f"{path}: 非合法 UTF-8 SVG ({exc})"
-    if _SVG_PRE_PARSE_RE.search(text):
-        return f"{path}: SVG 包含禁止的 DOCTYPE/ENTITY"
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as exc:
-        return f"{path}: SVG XML 解析失败 ({exc})"
-    if root.tag.rsplit("}", 1)[-1].lower() != "svg":
-        return f"{path}: SVG 根节点必须为 <svg>"
-    for elem in root.iter():
-        if elem.tag.rsplit("}", 1)[-1].lower() in _SVG_FORBIDDEN_TAGS:
-            return f"{path}: SVG 包含禁止元素"
-        for attr_name, attr_val in elem.attrib.items():
-            if attr_name.rsplit("}", 1)[-1].lower().startswith("on"):
-                return f"{path}: SVG 包含禁止事件处理器"
-            cleaned = re.sub(r"[\s\x00-\x1f]+", "", attr_val)
-            if _SVG_UNSAFE_URI_RE.search(cleaned):
-                return f"{path}: SVG 包含不安全 URI"
-    return None
-
-
-def _normalize_zip_entry(name: str) -> str | None:
-    if not name or "\\" in name or name.startswith("/"):
-        return None
-    p = PurePosixPath(name)
-    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
-        return None
-    return p.as_posix()
-
-
 def parse_device_zip(
     zip_bytes: bytes,
     *,
@@ -120,8 +82,9 @@ def parse_device_zip(
             mode = (info.external_attr >> 16) & 0o170000
             if mode == stat.S_IFLNK:
                 return None, [_diag(f"归档禁止符号链接: {info.filename!r}", file=source_name)]
-            norm = _normalize_zip_entry(info.filename)
-            if norm is None:
+            try:
+                norm = public_format.check_archive_entry_name(info.filename)
+            except public_format.PublicFormatError:
                 return None, [_diag(f"归档包含非法路径: {info.filename!r}", file=source_name)]
             if norm in entries:
                 return None, [_diag(f"归档包含重复路径: {norm!r}", file=source_name)]
@@ -170,9 +133,10 @@ def parse_device_zip(
                 diags.append(_diag(f"媒体文件 {rel_path!r} 大小越界", file=source_name, field_name=rel_path))
                 continue
             if rel_path.lower().endswith(".svg"):
-                svg_err = _check_safe_svg(content, path=rel_path)
-                if svg_err:
-                    diags.append(_diag(svg_err, file=source_name, field_name=rel_path))
+                try:
+                    public_format.validate_safe_svg(content, label=rel_path)
+                except public_format.PublicFormatError as exc:
+                    diags.append(_diag(str(exc), file=source_name, field_name=rel_path))
                     continue
             media[rel_path] = content
         else:

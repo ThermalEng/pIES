@@ -58,7 +58,6 @@ def build_assembly_doc_from_content(
     *,
     finance: Mapping[str, Any] | None = None,
     planning: Mapping[str, Any] | None = None,
-    device_documents: Mapping[str, Any] | None = None,
 ) -> BuildDocResult:
     """项目内容 → ies.assembly 3.0.0 文档(无静默默认)。
 
@@ -87,8 +86,6 @@ def build_assembly_doc_from_content(
       否则阻断; 只映射显式端点引用，不解释、不合成、不补绑定。
     - finance/planning: 调用方显式提供, 原样透传进文档(缺席则结构阶段按节缺失阻断);
       设备经济参数内聚在 devices.<id>.economics 中。
-    - device_documents: 调用方显式提供的项目设备文档(已保存模型),
-      与公开目录合并消费且同 ID 以显式文档为准; 本构造器不访问 DB/storage。
 
     返回 (doc, diagnostics)。任一阻断错误 → doc=None(不进入校验器)。
     """
@@ -428,20 +425,6 @@ def _conv_fail(dev_id: str, field: str, reason: str, extra: dict | None = None) 
         params=params,
         location={"object_type": "device", "object_id": dev_id, "field": field},
     )
-
-
-def _descriptor_of(type_id: str, device_documents: Mapping[str, Any] | None = None):
-    return device_documents.get(type_id) if device_documents is not None else None
-
-
-def _descriptor_unit(
-    type_id: str, prop: str, device_documents: Mapping[str, Any] | None = None
-) -> str:
-    descriptor = _descriptor_of(type_id, device_documents)
-    if descriptor is None:
-        return "1"
-    spec = descriptor.properties.get(prop)
-    return spec.unit if spec is not None and spec.unit else "1"
 
 
 #: 数据序列来源声明允许的形态(支持可选 column 字段)。

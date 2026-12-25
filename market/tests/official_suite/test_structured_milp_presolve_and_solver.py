@@ -2161,7 +2161,6 @@ def test_end_to_end_presolve_fixed_false_vs_true_equivalence_through_result_adap
 
     checked = validate_assembly_doc(
         inline_assembly_doc(doc, documents),
-        device_documents=documents,
         finance_snapshots={"obj-finance": eff_finance},
     )
     assert checked.ok, [(d.code, d.location, d.params) for d in checked.diagnostics]

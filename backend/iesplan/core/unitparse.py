@@ -27,22 +27,18 @@ from __future__ import annotations
 
 import difflib
 import re
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from contracts import public_format
 
 from iesplan.core.errors import AppError
 from iesplan.core.units import (
-    AFFINE_UNITS,
     ALIAS_MAP,
     MULTIPLIERS,
     SI_BASE_SYMBOL,
     UNITS,
     UnitSpec,
 )
-
-if TYPE_CHECKING:
-    from iesplan.core.units import Quantity
 
 # ---------------------------------------------------------------------------
 # 词法
@@ -173,87 +169,3 @@ def si_unit_of(canonical: str) -> str:
     if "·" in den:
         return f"{num}/({den})"
     return f"{num}/{den}"
-
-
-def parse_quantity(text: str, *, context: str | None = None) -> Quantity:
-    """解析 "数值+单位" 字符串为 Quantity(唯一解析入口,01 §4.3)。
-
-    参数:
-        text: 输入原文(如 "1000 kW"、"1.5MWh"、"3 元/kWh"、"25℃"、"1.5万")。
-        context: 期望单位(注册表 ParameterSpec.unit / 数据集声明单位);
-            单位串缺失时兜底(01 §3.1 约束 2),未提供则抛 UnitParseError。
-
-    返回:
-        Quantity(value=原数值, unit=规范形, si_value=SI 数值, si_unit=SI 单位)。
-        仿射单位(温度)经 to_si 语义(含偏移);其余线性 × 组合系数。
-
-    异常:
-        UnitParseError: 数字缺失 / 单位无法识别 / 单位缺失且无 context。
-    """
-    from iesplan.core.units import Quantity  # 延迟导入避免 convert↔parse 循环
-
-    stripped = text.strip()
-    if not stripped:
-        raise UnitParseError(
-            "输入为空",
-            params={"text": text, "position": 0, "expected": "数值或 数值+单位", "suggestions": []}
-        )
-    match = NUMBER_RE.match(stripped)
-    if match is None:
-        raise UnitParseError(
-            f"数值格式无法识别: {stripped!r}",
-            params={
-                "text": text,
-                "position": 0,
-                "expected": "数字格式示例: 1000 / 1,000.5 / 1.5e3 / 1.5万",
-                "suggestions": [],
-            },
-        )
-    value = parse_number(match.group())
-    rest = stripped[match.end():].strip()
-    unit_s = rest
-    position = match.end()
-    if not rest:
-        if context is None:
-            raise UnitParseError(
-                "单位缺失且未提供期望单位(context)",
-                params={
-                    "text": text,
-                    "position": match.end(),
-                    "expected": "已注册单位",
-                    "suggestions": [],
-                },
-            )
-        unit_s = context
-        position = len(stripped)
-    elif all(ch in MULTIPLIERS for ch in rest):
-        # 纯乘数无单位符号("0.5 万"):必须带 symbol 或 context(01 §3.1 约束 4)
-        if context is None:
-            raise UnitParseError(
-                f"纯乘数无单位符号: {rest!r},必须带单位符号或 context",
-                params={
-                    "text": text,
-                    "position": match.end(),
-                    "expected": "单位符号或期望单位",
-                    "suggestions": [],
-                },
-            )
-        for ch in rest:
-            value *= MULTIPLIERS[ch]
-        unit_s = context
-        position = len(stripped)
-    try:
-        norm, factor = parse_unit_string(unit_s)
-    except UnitParseError as exc:
-        # 失败偏移修正到原文绝对位置(单位串起始处)
-        raise UnitParseError(
-            exc.args[0] if exc.args else "单位无法识别",
-            params={**exc.params, "text": text, "position": position},
-        ) from None
-    if norm in AFFINE_UNITS:
-        spec = UNITS[norm]
-        si_value = value * spec.to_si + spec.offset
-    else:
-        si_value = value * factor
-
-    return Quantity(value=value, unit=norm, si_value=si_value, si_unit=si_unit_of(norm))

@@ -13,6 +13,7 @@ from iesplan import identity as identity_domain
 from iesplan import project as project_domain
 from iesplan.application.projects import ensure_access
 from iesplan.core.contracts import horizon_point_count
+from iesplan.core.contracts.baseline import RESOLUTIONS
 from iesplan.core.diagnostics import (
     RES_NUM_INVALID,
     SEVERITY_ERROR,
@@ -20,7 +21,6 @@ from iesplan.core.diagnostics import (
     make_diag,
 )
 from iesplan.core.errors import ConflictError, NotFoundError, http_error
-from iesplan.core.timeaxis import RESOLUTIONS
 from iesplan.dataset import (
     DATA_MEDIA_TYPE,
     DEFAULT_SOURCE_CATEGORY,

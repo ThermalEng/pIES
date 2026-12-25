@@ -241,7 +241,6 @@ def stage_inputs(
     validated = validate_assembly_doc(
         doc,
         dataset_contents=dataset_contents,
-        device_documents=descriptors,
         finance_snapshots={"fin-snap": finance},
         operation_years=evaluation.operation_years,
     )
