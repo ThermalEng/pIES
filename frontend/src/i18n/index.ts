@@ -85,7 +85,8 @@ export function interpolate(template: string, params?: Record<string, unknown> |
   if (!params) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) => {
     const value = params[name]
-    return value === undefined || value === null ? match : String(value)
+    if (value === undefined || value === null) return match
+    return Array.isArray(value) ? value.join(', ') : String(value)
   })
 }
 
@@ -165,6 +166,15 @@ export function translateDiagnostic(diag: Diagnostic): string {
   return rendered
 }
 
+function localizeErrorParams(params?: Record<string, unknown> | null): Record<string, unknown> | undefined {
+  if (!params) return undefined
+  const expectedType = params.expected_type
+  if (typeof expectedType !== 'string' || !expectedType.trim()) return params
+  const typeKey = `ies.finance.type.${expectedType.trim()}`
+  const translated = translate(typeKey)
+  return translated !== typeKey ? { ...params, expected_type: translated } : params
+}
+
 /** 将后端错误信封(ApiError)渲染为文案。 */
 export function translateError(err: ApiError): string {
   // 405 等 HTTP 信封的 status_code 是权威可诊断内容；通用英文
@@ -180,7 +190,10 @@ export function translateError(err: ApiError): string {
       if (typeof d === 'object' && d !== null) {
         const diag = d as Record<string, unknown>
         if (typeof diag.message_key === 'string' && diag.message_key) {
-          const rendered = translate(diag.message_key as MessageKey, diag.params as Record<string, unknown> | undefined)
+          const rendered = translate(
+            diag.message_key as MessageKey,
+            localizeErrorParams(diag.params as Record<string, unknown> | undefined),
+          )
           if (hasResolvedTranslation(rendered, diag.message_key)) {
             return typeof diag.code === 'string' && diag.code ? `${diag.code}: ${rendered}` : rendered
           }
@@ -199,7 +212,7 @@ export function translateError(err: ApiError): string {
 
   // 2. 尝试顶层国际化消息键（优先于裸 params.detail）
   if (err.message_key) {
-    const rendered = translate(err.message_key, err.params)
+    const rendered = translate(err.message_key, localizeErrorParams(err.params))
     if (hasResolvedTranslation(rendered, err.message_key)) {
       return rendered
     }

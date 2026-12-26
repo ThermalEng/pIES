@@ -878,6 +878,7 @@ def _check_amount_capabilities(
         raise InvalidRequestError(
             "所选生成器缺命名金额关系或其来源及同次恢复能力，不允许静默忽略",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={"generator": generator_ref, "missing_capabilities": missing, "fields": fields},
             location={"object_type": "task", "field": fields[0]},
         )
@@ -905,6 +906,7 @@ def _check_construction_capabilities(
         raise InvalidRequestError(
             "所选生成器缺建设激活或同次财务事实恢复能力",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={"generator": generator_ref, "missing_capabilities": missing, "fields": fields},
             location={"object_type": "task", "field": fields[0]},
         )
@@ -927,6 +929,7 @@ def _check_demand_capabilities(artifact: Any, generator_ref: object, capabilitie
         raise InvalidRequestError(
             "所选生成器缺自然月最大容量费及同次财务事实能力；不忽略费用",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": missing,
@@ -1030,6 +1033,7 @@ def _check_tax_capabilities(
         raise InvalidRequestError(
             "所选生成器缺税务或财务计算能力，不按税前执行",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": missing,
@@ -1061,6 +1065,7 @@ def _check_tax_capabilities(
                 raise InvalidRequestError(
                     f"所选财务评价器 {ev_ref} 缺少财务计算能力：{', '.join(ev_missing)}",
                     code="TASK-REQ-007",
+                    message_key="ies.diag.task.evaluator_missing_capabilities",
                     params={
                         "evaluator": ev_ref,
                         "missing_capabilities": ev_missing,
@@ -1092,6 +1097,7 @@ def _check_monthly_tiered_capabilities(
         raise InvalidRequestError(
             "所选生成器不支持按月阶梯计价及同次财务事实能力，不忽略已声明阶梯电价",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": missing,
@@ -1121,6 +1127,7 @@ def _check_maintenance_capabilities(
         raise InvalidRequestError(
             "所选生成器不支持新建设备混合维护项及同次财务事实能力，不忽略已声明维护费",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": missing,
@@ -1148,6 +1155,7 @@ def _check_step_constraint_capability(
         raise InvalidRequestError(
             "所选生成器尚未实现逐步技术关系，不允许静默忽略",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": ["technical.step_constraints"],
@@ -1176,6 +1184,7 @@ def _check_network_capability(
         raise InvalidRequestError(
             "所选生成器尚未实现未连接端口关闭关系，不允许静默忽略",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": ["network.closed_ports"],
@@ -1202,6 +1211,7 @@ def _check_system_capabilities(artifact: Any, generator_ref: object, capabilitie
         raise InvalidRequestError(
             "所选生成器不支持已声明的系统关系/输出",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={
                 "generator": generator_ref,
                 "missing_capabilities": [cap for cap, _ in missing],

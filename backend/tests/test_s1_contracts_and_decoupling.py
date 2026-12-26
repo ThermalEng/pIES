@@ -256,6 +256,9 @@ def test_manifest_capabilities_and_composition_drive_descriptors_without_id_infe
             evaluation, artifact, finance, "ies.generator.highs_milp@1.1.0", ("affine",)
         )
     assert exc_info.value.code == "TASK-REQ-007"
+    assert exc_info.value.message_key == "ies.diag.task.generator_missing_capabilities"
+    assert exc_info.value.params["generator"] == "ies.generator.highs_milp@1.1.0"
+    assert exc_info.value.params["fields"] == ["evaluation.comparison"]
     assert set(exc_info.value.params["missing_capabilities"]) == {
         "finance.frozen_baseline",
         "finance.financial_facts",

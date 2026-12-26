@@ -250,8 +250,18 @@ def test_surtax_rate_ratio_bounds_and_measure_validation():
         FinanceProfile.from_dict(raw)
     raw = _fixture()
     raw["surtaxes"]["surcharge"]["base_from"]["measure"] = "inferred_tax"
-    with pytest.raises(FinanceTripletError, match="不适用于税额来源"):
+    with pytest.raises(FinanceTripletError) as exc:
         FinanceProfile.from_dict(raw)
+    assert exc.value.message_key == "ies.finance.error.invalid_choice"
+    assert exc.value.field_path == "surtaxes.surcharge.base_from.measure"
+    assert exc.value.params == {
+        "field": "surtaxes.surcharge.base_from.measure",
+        "allowed": (
+            "credit_balance, deductible_input, output_tax, paid, receivable, "
+            "refund_confirmed, refund_received"
+        ),
+        "actual": "'inferred_tax'",
+    }
 
 
 def test_f2_overrides_replace_parameters_and_add_project_entries():

@@ -41,12 +41,12 @@ Save and task submission gates strictly enforce mutual exclusivity—specifying 
   "schema": "ies.calculation-config",
   "schema_version": "1.0.0",
   "mode": "planning",
-  "generator": "ies.generator.highs_milp@1.4.1",
+  "generator": "ies.generator.highs_milp@1.4.2",
   "solver": "ies.solver.highs@1.16.2",
   "algorithm": null,
   "evaluators": [
     {
-      "evaluator": "ies.evaluator.finance@1.3.1",
+      "evaluator": "ies.evaluator.finance@1.3.2",
       "parameters": {}
     }
   ],

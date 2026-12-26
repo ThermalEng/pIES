@@ -45,7 +45,7 @@ import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '.
 import { runValidation } from '../features/validation'
 import type { CreateForm, EvaluationField } from '../features/tasks'
 import { getMe } from '../features/auth'
-import { translate, translateDiagnostic, translateError, useI18n } from '../i18n'
+import { errorMessage, formatErrorTechnicalDetails, translate, translateDiagnostic, translateError, useI18n } from '../i18n'
 import {
   Alert,
   Badge,
@@ -285,6 +285,7 @@ export default function TasksPage() {
   const [paymentDrafts, setPaymentDrafts] = useState<Record<number, string>>({ 0: '1' })
   const [comparisonJsonOpen, setComparisonJsonOpen] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [formErrorDetail, setFormErrorDetail] = useState<string | null>(null)
   const [evaluationAttempted, setEvaluationAttempted] = useState(false)
   const [evaluationServerError, setEvaluationServerError] = useState<{ field: string; message: string } | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -514,6 +515,7 @@ export default function TasksPage() {
       setForm(next)
       setEvaluationServerError(null)
       setFormError(null)
+      setFormErrorDetail(null)
       dirtyRef.current = true
       setAutosaveStatus('dirty')
     },
@@ -539,12 +541,14 @@ export default function TasksPage() {
       setEvaluationServerError(null)
       if (parseEvaluation(submittedForm) === null) {
         setFormError(t('ies.task.evaluation_invalid'))
+        setFormErrorDetail(null)
         return
       }
       if (dirtyRef.current) {
         const flushed = await persistWorking(submittedForm)
         if (!flushed) {
           setFormError(t('ies.task.working_save_failed'))
+          setFormErrorDetail(null)
           return
         }
       }
@@ -558,6 +562,7 @@ export default function TasksPage() {
         setBlockers(blocking)
         if (blocking.length > 0) {
           setFormError(null)
+          setFormErrorDetail(null)
           return
         }
       } catch {
@@ -566,6 +571,7 @@ export default function TasksPage() {
         setChecking(false)
       }
       setFormError(null)
+      setFormErrorDetail(null)
       setSubmitting(true)
       try {
         const created = await createTask(input)
@@ -575,12 +581,13 @@ export default function TasksPage() {
         await loadList()
       } catch (err) {
         const error = err as ApiError
+        setFormErrorDetail(formatErrorTechnicalDetails(err))
         if (error.code === 'TASK-REQ-015') {
           const field = error.location?.field ?? 'evaluation'
           const message = t('ies.task.evaluation_rejected', { field, code: error.code })
           setEvaluationServerError({ field, message })
           setFormError(message)
-        } else setFormError(translateError(error))
+        } else setFormError(errorMessage(err))
       } finally {
         setSubmitting(false)
       }
@@ -1127,6 +1134,7 @@ export default function TasksPage() {
         onClose={() => {
           setCreateOpen(false)
           setFormError(null)
+          setFormErrorDetail(null)
           void flushWorking()
         }}
         title={t('ies.task.submit')}
@@ -1139,6 +1147,7 @@ export default function TasksPage() {
                 // 与对话框 onClose 同语义: 立即关闭, 脏输入后台落定。
                 setCreateOpen(false)
                 setFormError(null)
+                setFormErrorDetail(null)
                 void flushWorking()
               }}
             >
@@ -1595,7 +1604,13 @@ export default function TasksPage() {
 
         {formError ? (
           <Alert variant="error" title={t('ies.task.create_failed_short', { reason: '' })}>
-            {formError}
+            <div>{formError}</div>
+            {formErrorDetail ? (
+              <details style={{ marginTop: 8 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 12 }}>{t('ies.common.tech_details')}</summary>
+                <pre style={{ marginTop: 6, marginBottom: 0, whiteSpace: 'pre-wrap', fontSize: 12 }}>{formErrorDetail}</pre>
+              </details>
+            ) : null}
           </Alert>
         ) : null}
       </Dialog>

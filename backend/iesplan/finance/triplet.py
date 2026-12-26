@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import builtins
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation, localcontext
 from types import MappingProxyType
@@ -174,9 +174,25 @@ def _dims(unit: str) -> Mapping[str, int]:
     return dims_of(unit)
 
 
+def _invalid_choice(field: str, allowed: Iterable[str], actual: object) -> FinanceTripletError:
+    choices = tuple(allowed)
+    allowed_text = ", ".join(choices)
+    return FinanceTripletError(
+        f"{field} 取值必须为 {allowed_text} 之一，实际：{actual!r}",
+        message_key="ies.finance.error.invalid_choice",
+        params={"field": field, "allowed": allowed_text, "actual": repr(actual)},
+        field_path=field,
+    )
+
+
 def _validate_local_id(value: object, field: str) -> str:
     if not isinstance(value, str) or not _LOCAL_ID_RE.fullmatch(value) or "__" in value:
-        raise FinanceTripletError(f"{field}: 必须为 lower_snake_case 且不含 '__': {value!r}")
+        raise FinanceTripletError(
+            f"{field}: 必须为 lower_snake_case 且不含 '__': {value!r}",
+            message_key="ies.finance.error.invalid_identifier",
+            params={"field": field, "value": repr(value)},
+            field_path=field,
+        )
     return value
 
 
@@ -402,7 +418,7 @@ class SeriesMeta:
 
     def __post_init__(self) -> None:
         if self.resolution not in RESOLUTION_VALUES:
-            raise FinanceTripletError(f"series_meta.resolution 非法: {self.resolution!r}")
+            raise _invalid_choice("series_meta.resolution", RESOLUTION_VALUES, self.resolution)
         if (
             not isinstance(self.point_count, int)
             or isinstance(self.point_count, bool)
@@ -421,7 +437,7 @@ class SeriesMeta:
         _require_keys(mapping, {"resolution", "point_count", "unit"}, field)
         res = mapping["resolution"]
         if not isinstance(res, str) or res not in RESOLUTION_VALUES:
-            raise FinanceTripletError(f"{field}.resolution 非法: {res!r}")
+            raise _invalid_choice(f"{field}.resolution", RESOLUTION_VALUES, res)
         pc = _pos_int(mapping["point_count"], f"{field}.point_count")
         unit = _normalized_unit(mapping["unit"], f"{field}.unit")
         return cls(resolution=res, point_count=pc, unit=unit)
@@ -479,7 +495,7 @@ class CreditPool:
         opening = _currency_money(mapping["opening_credit"], currency, f"{field}.opening_credit")
         policy = mapping["receivable_policy"]
         if policy not in RECEIVABLE_POLICIES:
-            raise FinanceTripletError(f"{field}.receivable_policy 必须为 'end_receivable': {policy!r}")
+            raise _invalid_choice(f"{field}.receivable_policy", RECEIVABLE_POLICIES, policy)
         refunds_raw = _as_list(mapping["refunds"], f"{field}.refunds")
         refunds = tuple(
             PoolRefund.from_dict(item, currency=currency, field=f"{field}.refunds[{i}]")
@@ -527,9 +543,7 @@ class DepreciationSpec:
             raise FinanceTripletError(f"{field}: 必须为折旧字典")
         method = mapping.get("method")
         if method not in DEPRECIATION_METHODS:
-            raise FinanceTripletError(
-                f"{field}.method 必须为 'straight_line' 或 'schedule': {method!r}"
-            )
+            raise _invalid_choice(f"{field}.method", DEPRECIATION_METHODS, method)
         if method == "straight_line":
             _require_keys(
                 mapping, {"method", "life_years", "residual_ratio", "salvage_recovery"}, field
@@ -600,7 +614,7 @@ class OperatingTaxCategory:
 
     def __post_init__(self) -> None:
         if self.usage not in OPERATING_TAX_USAGES:
-            raise FinanceTripletError(f"operating 科目 usage 非法: {self.usage!r}")
+            raise _invalid_choice("usage", OPERATING_TAX_USAGES, self.usage)
         if self.carriers is not None:
             if self.usage != "energy":
                 raise FinanceTripletError("carriers 仅允许在 usage='energy' 时声明")
@@ -651,7 +665,7 @@ def _parse_tax_category(mapping: object, *, field: str) -> TaxCategory:
         raise FinanceTripletError(f"{field}: 必须为财税科目字典")
     kind = mapping.get("kind")
     if kind not in TAX_CATEGORY_KINDS:
-        raise FinanceTripletError(f"{field}.kind 必须为 operating/capital: {kind!r}")
+        raise _invalid_choice(f"{field}.kind", TAX_CATEGORY_KINDS, kind)
     display_name = _nonempty_str(mapping.get("display_name"), f"{field}.display_name")
     if kind == "operating":
         required_op = {"kind", "display_name", "vat_rate", "deductible_ratio", "credit_pool", "cit_included"}
@@ -670,9 +684,7 @@ def _parse_tax_category(mapping: object, *, field: str) -> TaxCategory:
         _check_vat_pool_biconditional(vat_rate, pool, field, deductible_ratio=deductible_ratio)
         usage_raw = mapping.get("usage", "general")
         if not isinstance(usage_raw, str) or usage_raw not in OPERATING_TAX_USAGES:
-            raise FinanceTripletError(
-                f"{field}.usage 必须为 energy/maintenance/general: {usage_raw!r}"
-            )
+            raise _invalid_choice(f"{field}.usage", OPERATING_TAX_USAGES, usage_raw)
         carriers: tuple[str, ...] | None = None
         if "carriers" in mapping:
             if usage_raw != "energy":
@@ -1098,13 +1110,17 @@ def parse_amount_period(mapping: object, *, field: str = "period") -> AmountPeri
         _require_keys(mapping, {"kind", "axis", "first", "last"}, field)
         axis = mapping["axis"]
         if axis not in ("financial_year", "tax_month"):
-            raise FinanceTripletError(f"{field}.axis 必须为 financial_year/tax_month")
+            raise _invalid_choice(f"{field}.axis", ("financial_year", "tax_month"), axis)
         first = _pos_int(mapping["first"], f"{field}.first")
         last = _pos_int(mapping["last"], f"{field}.last")
         if first > last:
             raise FinanceTripletError(f"{field}.first 不得晚于 last")
         return AmountPeriod(kind=kind, axis=axis, first=first, last=last)
-    raise FinanceTripletError(f"{field}.kind 非法: {kind!r}")
+    raise _invalid_choice(
+        f"{field}.kind",
+        ("scalar", "current", "financial_year", "tax_month", "year_months", "range"),
+        kind,
+    )
 
 
 def expand_amount_period(
@@ -1236,7 +1252,7 @@ def parse_amount_reference(mapping: object, *, field: str = "source") -> AmountR
         raise FinanceTripletError(f"{field}: 必须为来源引用映射")
     kind = mapping.get("kind")
     if not isinstance(kind, str) or kind not in _AMOUNT_REFERENCE_REQUIRED:
-        raise FinanceTripletError(f"{field}.kind 非法: {kind!r}")
+        raise _invalid_choice(f"{field}.kind", sorted(_AMOUNT_REFERENCE_REQUIRED), kind)
     required = {"kind", *_AMOUNT_REFERENCE_REQUIRED[kind]}
     optional = {"period"} if kind == "device_property" else set()
     unknown = set(mapping) - (required | optional)
@@ -1253,13 +1269,13 @@ def parse_amount_reference(mapping: object, *, field: str = "source") -> AmountR
             values[key] = parse_amount_period(raw, field=f"{field}.period")
         elif key == "basis":
             if raw not in AMOUNT_BASES:
-                raise FinanceTripletError(f"{field}.basis 非法: {raw!r}")
+                raise _invalid_choice(f"{field}.basis", AMOUNT_BASES, raw)
             if kind in ("device_cost", "device_max_capacity") and raw in ("output_tax", "net_revenue"):
                 raise FinanceTripletError(f"{field}.basis 支出来源不允许 {raw!r}")
             values[key] = raw
         elif key == "aggregation":
             if raw not in ("integrate_positive", "sum_positive"):
-                raise FinanceTripletError(f"{field}.aggregation 必须为 integrate_positive/sum_positive")
+                raise _invalid_choice(f"{field}.aggregation", ("integrate_positive", "sum_positive"), raw)
             values[key] = raw
         elif key == "target":
             values[key] = _validate_device_cost_target(raw, f"{field}.target")
@@ -1276,7 +1292,7 @@ def parse_amount_reference(mapping: object, *, field: str = "source") -> AmountR
                     kind=skind, id=_validate_local_id(raw["id"], f"{field}.source.id")
                 )
             else:
-                raise FinanceTripletError(f"{field}.source.kind 必须为 pool/income_tax/surtax: {skind!r}")
+                raise _invalid_choice(f"{field}.source.kind", ("pool", "income_tax", "surtax"), skind)
         elif kind == "system_quantity" and key in ("block", "variable"):
             values[key] = _nonempty_str(raw, f"{field}.{key}")
         elif key == "measure":
@@ -1293,14 +1309,16 @@ def parse_amount_reference(mapping: object, *, field: str = "source") -> AmountR
         raise FinanceTripletError(f"{field}.period: construction_unit 只接受 scalar")
     if ref.kind == "asset":
         if ref.measure not in ("basis", "depreciation", "book_value"):
-            raise FinanceTripletError(f"{field}.measure: 非法资产量 {ref.measure!r}")
+            raise _invalid_choice(f"{field}.measure", ("basis", "depreciation", "book_value"), ref.measure)
         if ref.measure == "basis" and ref.period is not None and ref.period.kind != "scalar":
             raise FinanceTripletError(f"{field}.period: 资产基础只接受 scalar")
     if ref.kind == "tax":
         assert ref.source is not None
         if ref.measure not in _TAX_MEASURES[ref.source.kind]:
-            raise FinanceTripletError(
-                f"{field}.measure: {ref.measure!r} 不适用于税额来源 {ref.source.kind!r}"
+            raise _invalid_choice(
+                f"{field}.measure",
+                sorted(_TAX_MEASURES[ref.source.kind]),
+                ref.measure,
             )
     return ref
 
@@ -1344,7 +1362,7 @@ class AmountDefinition:
             raise FinanceTripletError(f"{field}.unit: 必须为金额或明确金额费率")
         axis = mapping["axis"]
         if axis not in AMOUNT_AXES:
-            raise FinanceTripletError(f"{field}.axis 非法: {axis!r}")
+            raise _invalid_choice(f"{field}.axis", AMOUNT_AXES, axis)
         constant = Money.from_dict(mapping["constant"], allow_negative=True, field=f"{field}.constant")
         _check_same_unit(constant.unit, unit, f"{field}.constant")
         if not isinstance(mapping["terms"], Mapping):
@@ -1480,7 +1498,7 @@ def _parse_surtax(surtax_id: str, mapping: object) -> SurtaxRule:
     display_name = _nonempty_str(mapping["display_name"], f"{field}.display_name")
     axis = mapping["axis"]
     if axis not in ("tax_month", "financial_year"):
-        raise FinanceTripletError(f"{field}.axis 必须为 tax_month/financial_year")
+        raise _invalid_choice(f"{field}.axis", ("tax_month", "financial_year"), axis)
     rate = _ratio_money(mapping["rate"], f"{field}.rate")
     deduct_refunds = (
         _strict_bool(mapping["deduct_credit_refunds"], f"{field}.deduct_credit_refunds")
@@ -1587,7 +1605,7 @@ def _parse_cashflow_at(mapping: object, field: str) -> CashflowAt:
     if kind == "financial_year":
         _require_keys(mapping, {"kind", "year"}, field)
         return FinancialYearAt(year=_nonneg_int(mapping["year"], f"{field}.year"))
-    raise FinanceTripletError(f"{field}.kind 非法: {kind!r}")
+    raise _invalid_choice(f"{field}.kind", CASHFLOW_AT_KINDS, kind)
 
 
 def _parse_cashflow_amount(mapping: object, currency: str, field: str) -> CashflowAmount:
@@ -1600,7 +1618,7 @@ def _parse_cashflow_amount(mapping: object, currency: str, field: str) -> Cashfl
     if kind == "amount_ref":
         _require_keys(mapping, {"kind", "id"}, field)
         return AmountRefCashflowAmount(id=_validate_local_id(mapping["id"], f"{field}.id"))
-    raise FinanceTripletError(f"{field}.kind 必须为 fixed/amount_ref: {kind!r}")
+    raise _invalid_choice(f"{field}.kind", CASHFLOW_AMOUNT_KINDS, kind)
 
 
 def _parse_net_cashflows(mapping: Mapping, currency: str) -> Mapping[str, NetCashflowEntry]:
@@ -1613,7 +1631,7 @@ def _parse_net_cashflows(mapping: Mapping, currency: str) -> Mapping[str, NetCas
         _require_keys(raw, {"at", "direction", "amount"}, field)
         direction = raw["direction"]
         if direction not in CASHFLOW_DIRECTIONS:
-            raise FinanceTripletError(f"{field}.direction 非法: {direction!r}")
+            raise _invalid_choice(f"{field}.direction", CASHFLOW_DIRECTIONS, direction)
         out[cf_id] = NetCashflowEntry(
             at=_parse_cashflow_at(raw["at"], f"{field}.at"),
             direction=direction,
@@ -1652,7 +1670,7 @@ def parse_financial_time_point(mapping: object, *, field: str = "at") -> Financi
     if kind == "tax_month":
         _require_keys(mapping, {"kind", "month"}, field)
         return FinancialTimePoint(kind, month=_pos_int(mapping["month"], f"{field}.month"))
-    raise FinanceTripletError(f"{field}.kind 必须为 financial_year/tax_month")
+    raise _invalid_choice(f"{field}.kind", ("financial_year", "tax_month"), kind)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1725,13 +1743,13 @@ def _parse_recognition(mapping: object, field: str) -> MovementRecognition:
         _require_keys(mapping, {"kind", "axis", "first", "last"}, field)
         axis = mapping["axis"]
         if axis not in ("financial_year", "tax_month"):
-            raise FinanceTripletError(f"{field}.axis 必须为 financial_year/tax_month")
+            raise _invalid_choice(f"{field}.axis", ("financial_year", "tax_month"), axis)
         first = _pos_int(mapping["first"], f"{field}.first")
         last = _pos_int(mapping["last"], f"{field}.last")
         if first > last:
             raise FinanceTripletError(f"{field}.first 不得晚于 last")
         return MovementRecognition(kind=kind, axis=axis, first=first, last=last)
-    raise FinanceTripletError(f"{field}.kind 必须为 at/each")
+    raise _invalid_choice(f"{field}.kind", ("at", "each"), kind)
 
 
 def _parse_payments(value: object, field: str) -> tuple[MovementPayment, ...]:
@@ -1769,7 +1787,7 @@ def _parse_movements(mapping: Mapping) -> Mapping[str, CashMovement]:
             raise FinanceTripletError(f"{field}.amount 只能引用 kind: amount")
         direction = raw["direction"]
         if direction not in CASHFLOW_DIRECTIONS:
-            raise FinanceTripletError(f"{field}.direction 非法: {direction!r}")
+            raise _invalid_choice(f"{field}.direction", CASHFLOW_DIRECTIONS, direction)
         tc_raw = raw["tax_category"]
         tc = None if tc_raw is None else _validate_local_id(tc_raw, f"{field}.tax_category")
         out[movement_id] = CashMovement(
@@ -2425,13 +2443,13 @@ class FinanceProfile:
         region = _nonempty_str(profile_raw["region"], "profile.region")
         currency = str(profile_raw["currency"])
         if currency not in CURRENCIES:
-            raise FinanceTripletError(f"profile.currency 非法: {currency!r}")
+            raise _invalid_choice("profile.currency", CURRENCIES, currency)
         base_year = profile_raw["base_year"]
         if not isinstance(base_year, int) or isinstance(base_year, bool) or not 1900 <= base_year <= 2999:
             raise FinanceTripletError(f"profile.base_year 非法: {base_year!r}")
         price_basis = str(profile_raw["price_basis"])
         if price_basis not in PRICE_BASIS_VALUES:
-            raise FinanceTripletError(f"profile.price_basis 非法: {price_basis!r}")
+            raise _invalid_choice("profile.price_basis", PRICE_BASIS_VALUES, price_basis)
         profile = {
             "id": pid,
             "region": region,
@@ -2804,7 +2822,7 @@ class EffectiveFinanceConfig:
         if not _PROFILE_ID_RE.fullmatch(self.profile_id) or "__" in self.profile_id:
             raise FinanceTripletError(f"profile_id 非法: {self.profile_id!r}")
         if self.currency not in CURRENCIES:
-            raise FinanceTripletError(f"currency 非法: {self.currency!r}")
+            raise _invalid_choice("currency", CURRENCIES, self.currency)
         if (
             not isinstance(self.base_year, int)
             or isinstance(self.base_year, bool)
@@ -2812,7 +2830,7 @@ class EffectiveFinanceConfig:
         ):
             raise FinanceTripletError(f"base_year 超出范围: {self.base_year!r}")
         if self.price_basis not in PRICE_BASIS_VALUES:
-            raise FinanceTripletError(f"price_basis 非法: {self.price_basis!r}")
+            raise _invalid_choice("price_basis", PRICE_BASIS_VALUES, self.price_basis)
         object.__setattr__(self, "credit_pools", MappingProxyType(dict(sorted(self.credit_pools.items()))))
         object.__setattr__(
             self, "tax_categories", MappingProxyType(dict(sorted(self.tax_categories.items())))
@@ -2881,13 +2899,13 @@ class EffectiveFinanceConfig:
             raise FinanceTripletError(f"profile_id 非法: {profile_id!r}")
         currency = str(mapping["currency"])
         if currency not in CURRENCIES:
-            raise FinanceTripletError(f"currency 非法: {currency!r}")
+            raise _invalid_choice("currency", CURRENCIES, currency)
         base_year = mapping["base_year"]
         if not isinstance(base_year, int) or isinstance(base_year, bool) or not 1900 <= base_year <= 2999:
             raise FinanceTripletError(f"base_year 非法: {base_year!r}")
         price_basis = str(mapping["price_basis"])
         if price_basis not in PRICE_BASIS_VALUES:
-            raise FinanceTripletError(f"price_basis 非法: {price_basis!r}")
+            raise _invalid_choice("price_basis", PRICE_BASIS_VALUES, price_basis)
 
         pools_raw = _require_section(mapping, "credit_pools", "credit_pools")
         credit_pools = {

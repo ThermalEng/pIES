@@ -754,9 +754,17 @@
       "zh-CN": "任务 {task_id} 已完成",
       "en-US": "Task {task_id} completed."
     },
+    "ies.diag.task.evaluator_missing_capabilities": {
+      "zh-CN": "所选财务评价器 {evaluator} 缺少所需计算能力：{missing_capabilities}（触发字段：{fields}），请升级或更换插件",
+      "en-US": "Selected financial evaluator {evaluator} lacks required capabilities: {missing_capabilities} (fields: {fields}). Upgrade or switch the plugin."
+    },
     "ies.diag.task.exec_unavailable": {
       "zh-CN": "任务执行器当前不可用",
       "en-US": "Task execution backend is currently unavailable"
+    },
+    "ies.diag.task.generator_missing_capabilities": {
+      "zh-CN": "所选生成器/算法 {generator} 缺少所需计算能力：{missing_capabilities}（触发字段：{fields}），请升级或更换插件",
+      "en-US": "Selected generator/algorithm {generator} lacks required capabilities: {missing_capabilities} (fields: {fields}). Upgrade or switch the plugin."
     },
     "ies.diag.task.infeasible": {
       "zh-CN": "任务 {task_id} 无可行解:请检查容量约束与平衡约束",
@@ -1178,9 +1186,17 @@
       "zh-CN": "{field} 禁止出现字段：{fields}",
       "en-US": "{field} contains forbidden fields: {fields}"
     },
+    "ies.finance.error.invalid_choice": {
+      "zh-CN": "{field} 取值必须为 {allowed} 之一，实际：{actual}",
+      "en-US": "{field} must be one of {allowed}, got {actual}"
+    },
     "ies.finance.error.invalid_decimal": {
       "zh-CN": "{field} 十进制数值格式非法",
       "en-US": "{field} has an invalid decimal format"
+    },
+    "ies.finance.error.invalid_identifier": {
+      "zh-CN": "{field} 标识符格式非法（须为 lower_snake_case 且不含 '__'）：{value}",
+      "en-US": "Invalid identifier for {field} (must be lower_snake_case without '__'): {value}"
     },
     "ies.finance.error.invalid_schema": {
       "zh-CN": "{field} 非法（预期 {expected}，实际 {actual}）",
@@ -1245,6 +1261,14 @@
     "ies.finance.error.unsupported_currency": {
       "zh-CN": "不支持的结算币种：{currency}",
       "en-US": "Unsupported settlement currency: {currency}"
+    },
+    "ies.finance.error.validation_failed": {
+      "zh-CN": "财务配置校验失败，请展开技术详情查看具体原因",
+      "en-US": "Finance configuration validation failed; expand technical details for specifics."
+    },
+    "ies.finance.error.validation_failed_field": {
+      "zh-CN": "{field} 校验失败，请展开技术详情查看具体原因",
+      "en-US": "Validation failed for {field}; expand technical details for specifics."
     },
     "ies.msg.err.generic": {
       "zh-CN": "操作失败:{reason}",

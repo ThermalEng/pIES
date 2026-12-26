@@ -157,6 +157,7 @@ def check_comparison_inputs(evaluation, artifact, finance, generator, capabiliti
         raise InvalidRequestError(
             "所选生成器缺冻结基准及同次比较能力",
             code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
             params={"generator": generator, "missing_capabilities": missing, "fields": [field]},
             location={"object_type": "task", "field": field},
         )

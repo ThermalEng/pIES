@@ -353,6 +353,90 @@ def test_finance_validation_envelope(client, db_session, field, value, unit, suf
     assert params["field"] in params["raw_detail"] and "detail" not in params
 
 
+def test_finance_validation_envelope_structured_and_fallback(client, db_session):
+    from iesplan.application.configuration.revisions import _triplet_error_kwargs
+    from iesplan.finance.triplet import FinanceTripletError
+
+    headers, _ = _owner(client, db_session)
+
+    # 1. bad-ID -> ies.finance.error.invalid_identifier
+    bad_id_payload = {
+        **PROFILE_PAYLOAD,
+        "tax_categories": {
+            **PROFILE_PAYLOAD["tax_categories"],
+            "bad-ID": dict(PROFILE_PAYLOAD["tax_categories"]["op_elec"]),
+        },
+    }
+    resp_id = client.post("/api/finance-profiles", json={"finance_profile": bad_id_payload}, headers=headers)
+    assert resp_id.status_code == 400, resp_id.text
+    err_id = resp_id.json()["error"]
+    assert err_id["code"] == "PROJ-FIN-001"
+    assert err_id["message_key"] == "ies.finance.error.invalid_identifier"
+    assert err_id["params"]["field"] == "tax_categories.id"
+    assert err_id["params"]["value"] == "'bad-ID'"
+    assert "detail" not in err_id["params"]
+    assert "bad-ID" in err_id["params"]["raw_detail"]
+
+    # 2. depreciation.method="bad" -> ies.finance.error.invalid_choice
+    bad_dep_cat = {
+        "kind": "capital",
+        "display_name": "MACRS 5Y",
+        "vat_rate": {"value": "0", "unit": "1"},
+        "deductible_ratio": {"value": "0", "unit": "1"},
+        "credit_pool": None,
+        "depreciation": {"method": "bad"},
+    }
+    bad_dep_payload = {
+        **PROFILE_PAYLOAD,
+        "tax_categories": {**PROFILE_PAYLOAD["tax_categories"], "macrs_5y": bad_dep_cat},
+    }
+    resp_dep = client.post(
+        "/api/finance-profiles", json={"finance_profile": bad_dep_payload}, headers=headers
+    )
+    assert resp_dep.status_code == 400, resp_dep.text
+    err_dep = resp_dep.json()["error"]
+    assert err_dep["code"] == "PROJ-FIN-001"
+    assert err_dep["message_key"] == "ies.finance.error.invalid_choice"
+    assert err_dep["params"]["field"] == "tax_categories.macrs_5y.depreciation.method"
+    assert err_dep["params"]["allowed"] == "straight_line, schedule"
+    assert err_dep["params"]["actual"] == "'bad'"
+    assert "detail" not in err_dep["params"]
+    assert "depreciation.method" in err_dep["params"]["raw_detail"]
+
+    # 3. loss_carryforward_years=-1 -> ies.finance.error.invalid_type (expected_type=nonnegative_integer)
+    bad_loss_payload = {
+        **PROFILE_PAYLOAD,
+        "income_tax": {**PROFILE_PAYLOAD["income_tax"], "loss_carryforward_years": -1},
+    }
+    resp_loss = client.post(
+        "/api/finance-profiles", json={"finance_profile": bad_loss_payload}, headers=headers
+    )
+    assert resp_loss.status_code == 400, resp_loss.text
+    err_loss = resp_loss.json()["error"]
+    assert err_loss["code"] == "PROJ-FIN-001"
+    assert err_loss["message_key"] == "ies.finance.error.invalid_type"
+    assert err_loss["params"]["field"] == "income_tax.loss_carryforward_years"
+    assert err_loss["params"]["expected_type"] == "nonnegative_integer"
+    assert "detail" not in err_loss["params"]
+    assert "loss_carryforward_years" in err_loss["params"]["raw_detail"]
+
+    # 4. Unmapped FinanceTripletError fallback: validation_failed_field / validation_failed
+    kw_field = _triplet_error_kwargs(
+        FinanceTripletError("原始中文校验错误", field_path="income_tax.custom")
+    )
+    assert kw_field["message_key"] == "ies.finance.error.validation_failed_field"
+    assert kw_field["params"]["field"] == "income_tax.custom"
+    assert kw_field["params"]["raw_detail"] == "原始中文校验错误"
+    assert "detail" not in kw_field["params"]
+    assert kw_field["location"] == {"object_type": "finance_profile", "field": "income_tax.custom"}
+
+    kw_generic = _triplet_error_kwargs(FinanceTripletError("无字段原始校验错误"))
+    assert kw_generic["message_key"] == "ies.finance.error.validation_failed"
+    assert kw_generic["params"]["raw_detail"] == "无字段原始校验错误"
+    assert "detail" not in kw_generic["params"]
+    assert "location" not in kw_generic
+
+
 def test_overrides_save_remerges_effective(client: TestClient, db_session: Session) -> None:
     headers, pid = _owner(client, db_session)
     _register_profile(client, headers)
@@ -433,6 +517,72 @@ def _tax_profile_payload() -> dict:
         "opening_losses": [],
     }
     return payload
+
+
+@pytest.mark.parametrize(
+    ("field", "allowed"),
+    [
+        ("surtaxes.urban.axis", "tax_month, financial_year"),
+        ("net_cashflows.deposit.at.kind", "evaluation_end, financial_year"),
+        ("net_cashflows.deposit.amount.kind", "fixed, amount_ref"),
+        ("amounts.cost.axis", "scalar, financial_year, tax_month"),
+        ("amounts.cost.terms.tax.source.measure", "assessed, loss_used, paid, taxable_base"),
+        ("cash_movements.invoice.recognition.at.kind", "financial_year, tax_month"),
+    ],
+)
+def test_finance_validation_envelope_invalid_choice(client, db_session, field, allowed):
+    headers, _ = _owner(client, db_session)
+    payload = _tax_profile_payload()
+    payload["net_cashflows"] = {
+        "deposit": {
+            "at": {"kind": "evaluation_end"},
+            "direction": "inflow",
+            "amount": {"kind": "fixed", "value": {"value": "1", "unit": "CNY"}},
+        },
+    }
+    payload["amounts"] = {
+        "cost": {
+            "axis": "scalar",
+            "unit": "CNY",
+            "constant": {"value": "0", "unit": "CNY"},
+            "terms": {
+                "tax": {
+                    "coefficient": {"value": "1", "unit": "1"},
+                    "source": {
+                        "kind": "tax",
+                        "source": {"kind": "income_tax"},
+                        "measure": "paid",
+                        "period": {"kind": "financial_year", "year": 1},
+                    },
+                },
+            },
+        },
+    }
+    payload["cash_movements"] = {
+        "invoice": {
+            "amount": {"kind": "amount", "id": "cost", "period": {"kind": "scalar"}},
+            "direction": "outflow",
+            "tax_category": None,
+            "recognition": {"kind": "at", "at": {"kind": "financial_year", "year": 1}},
+            "payments": [{"offset": 0, "ratio": "1"}],
+        },
+    }
+    *path, key = field.split(".")
+    target = payload
+    for part in path:
+        target = target[part]
+    target[key] = "bad"
+    resp = client.post("/api/finance-profiles", json={"finance_profile": payload}, headers=headers)
+    assert resp.status_code == 400, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "PROJ-FIN-001"
+    assert error["message_key"] == "ies.finance.error.invalid_choice"
+    assert error["location"]["field"] == field
+    params = error["params"]
+    assert params["field"] == field
+    assert params["allowed"] == allowed
+    assert params["actual"] == "'bad'"
+    assert field in params["raw_detail"] and "detail" not in params
 
 
 def test_tax_rules_revision_roundtrip_and_effective(client: TestClient, db_session: Session) -> None:

@@ -244,6 +244,144 @@ async function expectApiError(promise) {
     String(techDetails))
   check('R3 formatErrorTechnicalDetails 对非 ApiError 返回 null',
     formatErrorTechnicalDetails(new Error('plain')) === null)
+
+  // 4.7 第三轮复查回归：expected_type 本地化、财务错误键无中文泄露、TASK-REQ-007 数组参数连接
+  const errNonNegInt = new ApiError(400, {
+    code: 'PROJ-FIN-001',
+    message_key: 'ies.finance.error.invalid_type',
+    severity: 'error',
+    blocking: false,
+    params: {
+      field: 'income_tax.loss_carryforward_years',
+      expected_type: 'nonnegative_integer',
+      raw_detail: 'income_tax.loss_carryforward_years 必须为非负整数: -1',
+    },
+  })
+  const errInvalidId = new ApiError(400, {
+    code: 'PROJ-FIN-001',
+    message_key: 'ies.finance.error.invalid_identifier',
+    severity: 'error',
+    blocking: false,
+    params: {
+      field: 'tax_categories.id',
+      value: "'bad-ID'",
+      raw_detail: "tax_categories.id: 必须为 lower_snake_case 且不含 '__': 'bad-ID'",
+    },
+  })
+  const errInvalidChoice = new ApiError(400, {
+    code: 'PROJ-FIN-001',
+    message_key: 'ies.finance.error.invalid_choice',
+    severity: 'error',
+    blocking: false,
+    params: {
+      field: 'tax_categories.macrs_5y.depreciation.method',
+      allowed: 'straight_line, schedule',
+      actual: "'bad'",
+      raw_detail: "tax_categories.macrs_5y.depreciation.method 必须为 'straight_line' 或 'schedule': 'bad'",
+    },
+  })
+  const errFallbackField = new ApiError(400, {
+    code: 'PROJ-FIN-001',
+    message_key: 'ies.finance.error.validation_failed_field',
+    severity: 'error',
+    blocking: false,
+    params: {
+      field: 'income_tax.custom',
+      raw_detail: '未映射的中文校验错误',
+    },
+  })
+  const errNestedType = new ApiError(400, {
+    code: 'PROJ-FIN-001',
+    message_key: 'ies.diag.param.invalid',
+    severity: 'error',
+    blocking: false,
+    params: {
+      diagnostics: [
+        {
+          code: 'PROJ-FIN-001',
+          message_key: 'ies.finance.error.invalid_type',
+          params: { field: 'income_tax.loss_carryforward_years', expected_type: 'nonnegative_integer' },
+        },
+      ],
+    },
+  })
+  const errGenCaps = new ApiError(400, {
+    code: 'TASK-REQ-007',
+    message_key: 'ies.diag.task.generator_missing_capabilities',
+    severity: 'error',
+    blocking: false,
+    params: {
+      generator: 'ies.generator.highs_milp@1.4.1',
+      missing_capabilities: ['finance.income_tax_indefinite_loss', 'finance.income_tax_loss_limit'],
+      fields: ['effective_finance.income_tax.loss_carryforward_indefinite', 'effective_finance.income_tax.loss_deduction_limit_ratio'],
+    },
+  })
+  const errEvCaps = new ApiError(400, {
+    code: 'TASK-REQ-007',
+    message_key: 'ies.diag.task.evaluator_missing_capabilities',
+    severity: 'error',
+    blocking: false,
+    params: {
+      evaluator: 'ies.evaluator.finance@1.3.1',
+      missing_capabilities: ['finance.income_tax_indefinite_loss', 'finance.income_tax_loss_limit'],
+      fields: ['effective_finance.income_tax.loss_carryforward_indefinite', 'effective_finance.income_tax.loss_deduction_limit_ratio'],
+    },
+  })
+
+  withLocale('zh', () => {
+    const zhType = errorMessage(errNonNegInt)
+    check('中文 expected_type 本地化为非负整数',
+      zhType === 'income_tax.loss_carryforward_years 类型非法，预期 非负整数', zhType)
+    const zhNested = errorMessage(errNestedType)
+    check('中文嵌套诊断 expected_type 本地化',
+      zhNested === 'PROJ-FIN-001: income_tax.loss_carryforward_years 类型非法，预期 非负整数', zhNested)
+    const zhGen = errorMessage(errGenCaps)
+    check('中文生成器缺能力提示包含插件与逗号分隔列表',
+      zhGen.includes('ies.generator.highs_milp@1.4.1')
+        && zhGen.includes('finance.income_tax_indefinite_loss, finance.income_tax_loss_limit')
+        && zhGen.includes('effective_finance.income_tax.loss_carryforward_indefinite, effective_finance.income_tax.loss_deduction_limit_ratio'),
+      zhGen)
+    const zhEv = errorMessage(errEvCaps)
+    check('中文评价器缺能力提示包含插件与逗号分隔列表',
+      zhEv.includes('ies.evaluator.finance@1.3.1')
+        && zhEv.includes('finance.income_tax_indefinite_loss, finance.income_tax_loss_limit'),
+      zhEv)
+  })
+
+  const hasCJK = (s) => /[\u4e00-\u9fff]/.test(s)
+  withLocale('en', () => {
+    const enType = errorMessage(errNonNegInt)
+    check('英文 expected_type 本地化为 non-negative integer',
+      enType === 'Invalid type for income_tax.loss_carryforward_years, expected non-negative integer', enType)
+    const enNested = errorMessage(errNestedType)
+    check('英文嵌套诊断 expected_type 本地化',
+      enNested === 'PROJ-FIN-001: Invalid type for income_tax.loss_carryforward_years, expected non-negative integer', enNested)
+    const enId = errorMessage(errInvalidId)
+    check('英文 invalid_identifier 无中文泄露',
+      !hasCJK(enId) && enId.includes('tax_categories.id') && enId.includes("'bad-ID'"), enId)
+    const enChoice = errorMessage(errInvalidChoice)
+    check('英文 invalid_choice 无中文泄露',
+      !hasCJK(enChoice) && enChoice.includes('straight_line, schedule') && enChoice.includes("'bad'"), enChoice)
+    const enFallback = errorMessage(errFallbackField)
+    check('英文 validation_failed_field 无中文泄露且技术详情保留 raw_detail',
+      !hasCJK(enFallback)
+        && enFallback.includes('income_tax.custom')
+        && Boolean(formatErrorTechnicalDetails(errFallbackField)?.includes('raw_detail=未映射的中文校验错误')),
+      enFallback)
+    const enGen = errorMessage(errGenCaps)
+    check('英文生成器缺能力提示无中文且数组用逗号空格连接',
+      !hasCJK(enGen)
+        && enGen.includes('ies.generator.highs_milp@1.4.1')
+        && enGen.includes('finance.income_tax_indefinite_loss, finance.income_tax_loss_limit')
+        && enGen.includes('effective_finance.income_tax.loss_carryforward_indefinite, effective_finance.income_tax.loss_deduction_limit_ratio'),
+      enGen)
+    const enEv = errorMessage(errEvCaps)
+    check('英文评价器缺能力提示无中文且数组用逗号空格连接',
+      !hasCJK(enEv)
+        && enEv.includes('ies.evaluator.finance@1.3.1')
+        && enEv.includes('finance.income_tax_indefinite_loss, finance.income_tax_loss_limit'),
+      enEv)
+  })
 }
 
 if (failures > 0) {

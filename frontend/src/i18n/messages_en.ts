@@ -839,6 +839,15 @@ export const messagesEn: Record<string, string> = {
   'ies.finance.doc_must_be_object': 'Document must be a YAML/JSON mapping object',
   'ies.finance.invalid_json': 'YAML/JSON parse failed',
   'ies.finance.see_diagnostics': 'See the error title above.',
+  'ies.finance.type.nonempty_string': 'non-empty string',
+  'ies.finance.type.list': 'list',
+  'ies.finance.type.positive_integer': 'positive integer',
+  'ies.finance.type.nonnegative_integer': 'non-negative integer',
+  'ies.finance.type.boolean': 'boolean',
+  'ies.finance.type.string': 'string',
+  'ies.finance.type.integer': 'integer',
+  'ies.finance.type.mapping': 'mapping',
+  'ies.finance.type.number': 'number',
   'ies.nav.finance': 'Finance',
   // Exports
   // -------------------------------------------------------------------------

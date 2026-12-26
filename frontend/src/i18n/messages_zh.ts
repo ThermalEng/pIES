@@ -849,6 +849,15 @@ export const messagesZh: Record<string, string> = {
   'ies.finance.doc_must_be_object': '文档须为 YAML/JSON 映射对象',
   'ies.finance.invalid_json': 'YAML/JSON 解析失败',
   'ies.finance.see_diagnostics': '见上标题行错误说明。',
+  'ies.finance.type.nonempty_string': '非空字符串',
+  'ies.finance.type.list': '列表',
+  'ies.finance.type.positive_integer': '正整数',
+  'ies.finance.type.nonnegative_integer': '非负整数',
+  'ies.finance.type.boolean': '布尔值',
+  'ies.finance.type.string': '字符串',
+  'ies.finance.type.integer': '整数',
+  'ies.finance.type.mapping': '映射对象',
+  'ies.finance.type.number': '数值',
   'ies.nav.finance': '财务配置',
   // 导出
   // -------------------------------------------------------------------------

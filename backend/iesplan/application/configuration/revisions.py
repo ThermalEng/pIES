@@ -91,19 +91,23 @@ def _diag_params(diags: Sequence) -> dict:
 def _triplet_error_kwargs(exc: FinanceTripletError, *, default_field: str | None = None) -> dict:
     """将 FinanceTripletError 转为结构化错误信封参数（raw_detail 与结构化参数严格分离）。"""
     raw_detail = str(exc)
+    field_path = exc.field_path or default_field
     params: dict[str, object] = {}
     if exc.params:
         params.update(exc.params)
     params["raw_detail"] = raw_detail
-    if "detail" not in params and not exc.message_key:
-        params["detail"] = raw_detail
+    if exc.message_key:
+        message_key = exc.message_key
+    elif field_path:
+        message_key = "ies.finance.error.validation_failed_field"
+        params.setdefault("field", field_path)
+    else:
+        message_key = "ies.finance.error.validation_failed"
     kwargs: dict[str, object] = {
         "code": FIN_TRIPLET_INVALID,
+        "message_key": message_key,
         "params": params,
     }
-    if exc.message_key:
-        kwargs["message_key"] = exc.message_key
-    field_path = exc.field_path or default_field
     if field_path:
         kwargs["location"] = {"object_type": "finance_profile", "field": field_path}
     return kwargs

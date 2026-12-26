@@ -40,7 +40,6 @@ import pytest  # noqa: E402
 from auth_helpers import login_headers, make_user  # noqa: E402
 from device_testkit import make_draft_device, seed_official_devices  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from market.official_shared.ies_official_compute import schedule_period_amount  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
@@ -110,6 +109,7 @@ from iesplan.package import ImportValidationError  # noqa: E402
 from iesplan.storage import get_object  # noqa: E402
 from iesplan.tasks.contracts import InvalidRequestError as TaskInvalidRequestError  # noqa: E402
 from iesplan.tasks.persistence import Task as _TaskForDDL  # noqa: E402,F401
+from market.official_shared.ies_official_compute import schedule_period_amount  # noqa: E402
 
 _REPO_ROOT = Path(os.environ.get("PIES_REPO_ROOT", str(Path(__file__).resolve().parents[2])))
 
@@ -1786,6 +1786,7 @@ def test_r1_tax_rule_capability_gate_matrix() -> None:
                 plugin_specs={"ies.evaluator.finance@1.3.1": ev_131},
             )
         assert exc_ev.value.code == "TASK-REQ-007"
+        assert exc_ev.value.message_key == "ies.diag.task.evaluator_missing_capabilities"
         assert exc_ev.value.params["evaluator"] == "ies.evaluator.finance@1.3.1"
         assert exc_ev.value.params["missing_capabilities"] == expected_caps
         assert exc_ev.value.params["fields"] == expected_fields
@@ -1800,6 +1801,7 @@ def test_r1_tax_rule_capability_gate_matrix() -> None:
                 plugin_specs={"ies.evaluator.finance@1.3.2": ev_132},
             )
         assert exc_gen.value.code == "TASK-REQ-007"
+        assert exc_gen.value.message_key == "ies.diag.task.generator_missing_capabilities"
         assert exc_gen.value.params["generator"] == "ies.generator.highs_milp@1.4.1"
         assert exc_gen.value.params["missing_capabilities"] == expected_caps
         assert exc_gen.value.params["fields"] == expected_fields
@@ -1850,6 +1852,7 @@ def test_r1_tax_rule_capability_gate_matrix() -> None:
             plugin_specs={"ies.evaluator.finance@1.3.2": ev_132},
         )
     assert exc_open_gen.value.code == "TASK-REQ-007"
+    assert exc_open_gen.value.message_key == "ies.diag.task.generator_missing_capabilities"
     assert exc_open_gen.value.params["missing_capabilities"] == ["finance.income_tax_indefinite_loss"]
     assert exc_open_gen.value.params["fields"] == ["effective_finance.income_tax.opening_losses"]
 
@@ -1862,6 +1865,7 @@ def test_r1_tax_rule_capability_gate_matrix() -> None:
             plugin_specs={"ies.evaluator.finance@1.3.1": ev_131},
         )
     assert exc_open_ev.value.code == "TASK-REQ-007"
+    assert exc_open_ev.value.message_key == "ies.diag.task.evaluator_missing_capabilities"
     assert exc_open_ev.value.params["missing_capabilities"] == ["finance.income_tax_indefinite_loss"]
     assert exc_open_ev.value.params["fields"] == ["effective_finance.income_tax.opening_losses"]
 
