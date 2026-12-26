@@ -612,6 +612,7 @@ def test_planning_requires_current_effective(client: TestClient, db_session: Ses
     )
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "PROJ-PLAN-002"
+    assert resp.json()["error"]["message_key"] == "ies.diag.planning.missing_finance_config"
     # 生成 Effective 后保存 → 成功, GET 一致
     _register_profile(client, headers)
     client.put(

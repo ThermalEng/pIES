@@ -42,7 +42,7 @@ import type { ConstraintUiKind, ObjectivePreset } from '../features/config/plann
 import { getModel } from '../features/modeling'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { useWorkbench } from './workbench'
-import { errorMessage, useI18n } from '../i18n'
+import { errorMessage, formatErrorTechnicalDetails, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
 import type { Device } from '../types'
@@ -615,6 +615,7 @@ export default function PlanningPage() {
       setNotice(pt('ies.planning.saved', { revision: saved.revision }))
     } catch (err) {
       const baseMsg = errorMessage(err)
+      setFormErrorDetail(formatErrorTechnicalDetails(err))
       const rawDiags = err instanceof ApiError && Array.isArray(err.params?.diagnostics)
         ? (err.params.diagnostics as Array<Record<string, unknown>>)
         : []

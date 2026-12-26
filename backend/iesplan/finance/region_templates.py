@@ -453,7 +453,7 @@ def instantiate_region_template(
     base_year: int = BUILTIN_TEMPLATE_BASE_YEAR,
     profile_id: str | None = None,
 ) -> FinanceProfile:
-    """按项目结算币种实例化内置模板为确定性稳定 ID（tpl.<slug>.<currency>）的正式 FinanceProfile。"""
+    """按项目结算币种实例化内置模板为确定性稳定 ID（tpl.<slug>[.v<N>].<currency>）的正式 FinanceProfile。"""
     if currency not in CURRENCIES:
         raise FinanceTripletError(
             f"不支持的结算币种: {currency!r}",

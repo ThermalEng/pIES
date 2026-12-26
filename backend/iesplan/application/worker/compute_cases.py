@@ -116,6 +116,7 @@ __all__ = [
     "run_evaluators_stage",
     "run_single_evaluator",
     "seal_output_objects",
+    "stderr_excerpt",
 ]
 
 
@@ -575,7 +576,8 @@ def format_public_stage_error(stderr: str, fallback: str) -> str:
     return text or fallback
 
 
-def _stderr_excerpt(raw: object, *, max_chars: int = 400) -> str:
+def stderr_excerpt(raw: object, *, max_chars: int = 400) -> str:
+    """Extract a public, traceback-free stderr summary bounded to ``max_chars``."""
     if not isinstance(raw, str) or not raw.strip():
         return ""
     public_text = format_public_stage_error(raw, "")
@@ -591,7 +593,7 @@ def _stderr_excerpt(raw: object, *, max_chars: int = 400) -> str:
 
 
 def _raise_stage_error(stage: str, stage_result: Any) -> None:
-    excerpt = _stderr_excerpt(getattr(stage_result, "stderr_tail", ""))
+    excerpt = stderr_excerpt(getattr(stage_result, "stderr_tail", ""))
     base_detail = (
         f"阶段 {stage} 未成功"
         f"(status={stage_result.status}, reason={stage_result.termination_reason})"

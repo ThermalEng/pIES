@@ -813,7 +813,7 @@ def test_regeneration_publish(session, recipe_pair, monkeypatch, fail):
         assert meta["reference_paths"] == ["source"]
 
 
-@pytest.mark.parametrize("case", ["ok", "bad_csv", "unit_changed", "compatible_unit"])
+@pytest.mark.parametrize("case", ["ok", "bad_csv", "plugin_error", "unit_changed", "compatible_unit"])
 def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
     import json
     from types import SimpleNamespace
@@ -881,6 +881,17 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
         contexts.append(context)
         calls.append(context["target_dataset_id"])
         inputs.append(spec.input_files)
+        if case == "plugin_error" and len(calls) == 2:
+            return SimpleNamespace(
+                status="process_failed", termination_reason="exit", resources={},
+                stderr_tail=(
+                    'Traceback (most recent call last):\n'
+                    '  File "/plugin/generate.py", line 190, in _eval_ast\n'
+                    '    result = 1 / x\n'
+                    '             ~~^~~\n'
+                    'plugin.formula.ValueError: Division by zero in formula evaluation\n'
+                ),
+            )
         raw = make_csv(n=8760, mode="data_full").replace(
             b"test_electric_load", context["output_csv_dataset_id"].encode()
         )
@@ -917,6 +928,19 @@ def test_regeneration_batch_inputs(client, recipe_pair, session, engine, case):
         assert rejected.status_code == 400 and "DATA-VAL-001" in rejected.text, rejected.text
         return
     assert calls == [a["id"], b["id"]]
+    if case == "plugin_error":
+        from iesplan import tasks
+
+        failure = next(d for d in tasks.list_diagnostics(session, task_id) if d.code == "TASK-SOLVE-001")
+        assert failure.context["stage"] == f"data_generator:{b['id']}"
+        assert failure.context["reason_code"] == "engine_run_error"
+        assert failure.message.endswith(": ValueError: Division by zero in formula evaluation")
+        assert not any(s in failure.message for s in ("Traceback", "/plugin/", "result = ", "~~^~~"))
+        detail = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        public = next(d for d in detail.json()["task"]["diagnostics"] if d["id"] == failure.id)
+        assert public["message"] == failure.message
+        assert public["stack_trace"] is None
     for context in contexts:
         validate(context, schema)
         assert context["project_baseline"]["horizon_point_count"] == 8760

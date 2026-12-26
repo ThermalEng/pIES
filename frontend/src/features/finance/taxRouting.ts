@@ -35,103 +35,124 @@ export interface TaxCategoryOption {
 
 interface BuiltinCategoryLabel {
   zhDefaults: readonly string[]
+  zh: string
   en: string
 }
 
 const BUILTIN_TAX_CATEGORY_LABELS: Record<string, Record<string, BuiltinCategoryLabel>> = {
   cn_general_industrial: {
     general_energy_trade: {
-      zhDefaults: ['通用能源与货物交易 (13%)'],
-      en: 'General Energy & Goods Trade (13%)',
+      zhDefaults: ['通用能源与货物交易 (13%)', '通用能源与货物交易'],
+      zh: '通用能源与货物交易',
+      en: 'General Energy & Goods Trade',
     },
     power_trade: {
-      zhDefaults: ['电力购售交易 (13%)'],
-      en: 'Electricity Trade (13%)',
+      zhDefaults: ['电力购售交易 (13%)', '电力购售'],
+      zh: '电力购售',
+      en: 'Electricity Trade',
     },
     gas_heat_trade: {
-      zhDefaults: ['燃气与热力购售 (9%)', '燃气与冷热购售 (9%)', '燃气与冷热力购售 (9%)'],
-      en: 'Gas, Heat & Cooling Trade (9%)',
+      zhDefaults: ['燃气与热力购售 (9%)', '燃气与冷热购售 (9%)', '燃气与冷热力购售 (9%)', '燃气与热力购售'],
+      zh: '燃气与热力购售',
+      en: 'Gas, Heat & Cooling Trade',
     },
     om_service: {
-      zhDefaults: ['日常运维服务 (6%)'],
-      en: 'Routine O&M Service (6%)',
+      zhDefaults: ['日常运维服务 (6%)', '日常运维服务'],
+      zh: '日常运维服务',
+      en: 'Routine O&M Service',
     },
     equip_capex: {
-      zhDefaults: ['设备投资折旧 (13%, 20年)'],
-      en: 'Equipment CAPEX Depreciation (13%, 20y)',
+      zhDefaults: ['设备投资折旧 (13%, 20年)', '设备投资折旧'],
+      zh: '设备投资折旧',
+      en: 'Equipment CAPEX Depreciation',
     },
     overhaul_10y: {
-      zhDefaults: ['设备大修更换 (13%, 10年)'],
-      en: 'Major Overhaul / Replacement (13%, 10y)',
+      zhDefaults: ['设备大修更换 (13%, 10年)', '设备大修更换'],
+      zh: '设备大修更换',
+      en: 'Major Overhaul / Replacement',
     },
   },
   us_commercial_macrs: {
     energy_purchase_tax: {
-      zhDefaults: ['能源采购销售税 (7%)'],
-      en: 'Energy Purchase Sales Tax (7%)',
+      zhDefaults: ['能源采购销售税 (7%)', '能源采购销售税'],
+      zh: '能源采购销售税',
+      en: 'Energy Purchase Sales Tax',
     },
     energy_sale_exempt: {
-      zhDefaults: ['能源外售免税 (0%)', '能源外售 (0%)'],
-      en: 'Energy Sale (0%)',
+      zhDefaults: ['能源外售免税 (0%)', '能源外售 (0%)', '能源外售'],
+      zh: '能源外售',
+      en: 'Energy Sale',
     },
     om_expense: {
-      zhDefaults: ['日常运维费用 (0%)'],
-      en: 'Routine O&M Expense (0%)',
+      zhDefaults: ['日常运维费用 (0%)', '日常运维费用'],
+      zh: '日常运维费用',
+      en: 'Routine O&M Expense',
     },
     macrs_5y: {
-      zhDefaults: ['设备投资 MACRS 5年 (7%销售税)'],
-      en: 'Equipment CAPEX MACRS 5y (7% Sales Tax)',
+      zhDefaults: ['设备投资 MACRS 5年 (7%销售税)', '设备投资 MACRS 5年'],
+      zh: '设备投资 MACRS 5年',
+      en: 'Equipment CAPEX MACRS 5y',
     },
     macrs_7y: {
-      zhDefaults: ['设备投资 MACRS 7年 (7%销售税)'],
-      en: 'Equipment CAPEX MACRS 7y (7% Sales Tax)',
+      zhDefaults: ['设备投资 MACRS 7年 (7%销售税)', '设备投资 MACRS 7年'],
+      zh: '设备投资 MACRS 7年',
+      en: 'Equipment CAPEX MACRS 7y',
     },
   },
   eu_commercial_vat: {
     energy_vat: {
-      zhDefaults: ['能源购售增值税 (19%)'],
-      en: 'Energy Trade VAT (19%)',
+      zhDefaults: ['能源购售增值税 (19%)', '能源购售增值税'],
+      zh: '能源购售增值税',
+      en: 'Energy Trade VAT',
     },
     om_vat: {
-      zhDefaults: ['日常运维增值税 (19%)'],
-      en: 'Routine O&M VAT (19%)',
+      zhDefaults: ['日常运维增值税 (19%)', '日常运维增值税'],
+      zh: '日常运维增值税',
+      en: 'Routine O&M VAT',
     },
     equip_capex: {
-      zhDefaults: ['设备投资折旧 (19%, 20年)'],
-      en: 'Equipment CAPEX Depreciation (19%, 20y)',
+      zhDefaults: ['设备投资折旧 (19%, 20年)', '设备投资折旧'],
+      zh: '设备投资折旧',
+      en: 'Equipment CAPEX Depreciation',
     },
     overhaul_capex: {
-      zhDefaults: ['设备大修折旧 (19%, 10年)'],
-      en: 'Major Overhaul Depreciation (19%, 10y)',
+      zhDefaults: ['设备大修折旧 (19%, 10年)', '设备大修折旧'],
+      zh: '设备大修折旧',
+      en: 'Major Overhaul Depreciation',
     },
   },
   intl_pre_tax_benchmark: {
     energy_pretax: {
       zhDefaults: ['能源购售（税前）'],
+      zh: '能源购售（税前）',
       en: 'Energy Trade (Pre-Tax)',
     },
     om_pretax: {
       zhDefaults: ['运维费用（税前）'],
+      zh: '运维费用（税前）',
       en: 'O&M Expense (Pre-Tax)',
     },
     capex_pretax: {
-      zhDefaults: ['建设投资（税前, 20年）'],
-      en: 'CAPEX (Pre-Tax, 20y)',
+      zhDefaults: ['建设投资（税前, 20年）', '建设投资（税前）'],
+      zh: '建设投资（税前）',
+      en: 'CAPEX (Pre-Tax)',
     },
   },
 }
 
+const BUILTIN_TEMPLATE_ID_PATTERN = /^tpl\.([a-z0-9_]+)(?:\.v[2-9]\d*)?\.[a-z]{3}$/
+
 function extractBuiltinTemplateSlug(profileId: string | null | undefined): string | null {
-  if (!profileId || !profileId.startsWith('tpl.')) return null
-  const parts = profileId.split('.')
-  if (parts.length < 3) return null
-  const slug = parts[1]
-  return slug && Object.prototype.hasOwnProperty.call(BUILTIN_TAX_CATEGORY_LABELS, slug) ? slug : null
+  if (!profileId) return null
+  const match = BUILTIN_TEMPLATE_ID_PATTERN.exec(profileId)
+  if (!match) return null
+  const slug = match[1]
+  return Object.prototype.hasOwnProperty.call(BUILTIN_TAX_CATEGORY_LABELS, slug) ? slug : null
 }
 
 /**
- * 为内置模板财税科目提供双语显示名，同时完整保留用户自定义 display_name。
- * 仅当英文界面且 display_name 精确匹配已知内置中文默认值时返回英文名称。
+ * 为内置模板财税科目提供双语无硬编码税率显示名，同时完整保留用户自定义 display_name。
+ * 仅当 profileId 命中内置模板且 display_name 精确匹配已知内置默认值时返回对应语言名称。
  */
 export function localizeTaxCategoryDisplayName(
   categoryId: string,
@@ -141,12 +162,13 @@ export function localizeTaxCategoryDisplayName(
 ): string {
   const trimmed = rawDisplayName.trim()
   if (!trimmed) return categoryId
-  if (locale === 'zh') return trimmed
 
   const slug = extractBuiltinTemplateSlug(profileId)
   if (!slug) return trimmed
   const entry = BUILTIN_TAX_CATEGORY_LABELS[slug]?.[categoryId]
-  if (entry && entry.zhDefaults.includes(trimmed)) return entry.en
+  if (entry && entry.zhDefaults.includes(trimmed)) {
+    return locale === 'zh' ? entry.zh : entry.en
+  }
   return trimmed
 }
 

@@ -2860,7 +2860,7 @@ _TOOLS: tuple[_ToolSpec, ...] = (
         "apply_finance_template",
         "Instantiate a built-in currency-agnostic regional finance template for the project's "
         "settlement currency and bind it to the project (deterministically reuses or creates "
-        "tpl.<slug>.<currency> in the FinanceProfile registry).",
+        "tpl.<slug>[.v<N>].<currency> in the FinanceProfile registry).",
         {
             "type": "object",
             "required": ["project_id", "template_id"],

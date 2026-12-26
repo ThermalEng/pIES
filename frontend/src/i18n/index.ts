@@ -113,18 +113,46 @@ export function translate(
   return interpolate(template, params)
 }
 
+function hasResolvedTranslation(rendered: string, key: string): boolean {
+  return Boolean(rendered) && rendered !== key && !/\{[a-zA-Z0-9_]+\}/.test(rendered)
+}
+
 /** 将后端诊断对象渲染为文案(消息 + 可选修复建议)。 */
 export function translateDiagnostic(diag: Diagnostic): string {
   let params = diag.params
-  const reasonCode =
-    typeof params?.reason_code === 'string' && params.reason_code.trim()
-      ? params.reason_code.trim()
-      : null
-  if (reasonCode && diag.source === 'task') {
-    const reasonKey = `ies.task.reason.${reasonCode}`
-    const reasonText = translate(reasonKey)
-    if (reasonText !== reasonKey) {
-      params = { ...params, reason: reasonText }
+  if (diag.source === 'task') {
+    const reasonCode =
+      typeof params?.reason_code === 'string' && params.reason_code.trim()
+        ? params.reason_code.trim()
+        : null
+    if (reasonCode) {
+      const reasonKey = `ies.task.reason.${reasonCode}`
+      const reasonText = translate(reasonKey)
+      if (reasonText !== reasonKey) {
+        params = { ...params, reason: reasonText }
+      }
+    }
+    const stageCode =
+      typeof params?.stage === 'string' && params.stage.trim()
+        ? params.stage.trim()
+        : null
+    if (stageCode) {
+      const stageKey = `ies.task.stage.${stageCode}`
+      const stageText = translate(stageKey)
+      if (stageText !== stageKey) {
+        params = { ...params, stage: stageText }
+      } else {
+        const colonIdx = stageCode.indexOf(':')
+        if (colonIdx > 0) {
+          const prefix = stageCode.slice(0, colonIdx)
+          const suffix = stageCode.slice(colonIdx + 1)
+          const prefixKey = `ies.task.stage.${prefix}`
+          const prefixText = translate(prefixKey)
+          if (prefixText !== prefixKey && suffix) {
+            params = { ...params, stage: `${prefixText} (${suffix})` }
+          }
+        }
+      }
     }
   }
   const rendered = translate(diag.message_key, params)
@@ -145,52 +173,67 @@ export function translateError(err: ApiError): string {
     && typeof err.params?.status_code === 'number') {
     return translate(err.message_key, err.params)
   }
-  // 1. 优先提取公开详情(params.detail)
-  const detail = typeof err.params?.detail === 'string' && err.params.detail.trim()
-    ? err.params.detail.trim()
-    : null
 
-  // 2. 聚合诊断(params.diagnostics): 必须完整保留所有项，不能只取第一项而丢失其余内容
-  let diagText: string | null = null
+  // 1. 聚合诊断(params.diagnostics): 优先翻译每项 message_key + params，完整保留所有项
   if (Array.isArray(err.params?.diagnostics) && err.params.diagnostics.length > 0) {
     const formatted = err.params.diagnostics.map((d) => {
       if (typeof d === 'object' && d !== null) {
         const diag = d as Record<string, unknown>
-        if (typeof diag.detail === 'string' && diag.detail.trim()) {
-          return diag.detail.trim()
-        }
         if (typeof diag.message_key === 'string' && diag.message_key) {
           const rendered = translate(diag.message_key as MessageKey, diag.params as Record<string, unknown> | undefined)
-          if (rendered !== diag.message_key && !/\{[a-zA-Z0-9_]+\}/.test(rendered)) {
-            return diag.code ? `${diag.code}: ${rendered}` : rendered
+          if (hasResolvedTranslation(rendered, diag.message_key)) {
+            return typeof diag.code === 'string' && diag.code ? `${diag.code}: ${rendered}` : rendered
           }
+        }
+        if (typeof diag.detail === 'string' && diag.detail.trim()) {
+          return diag.detail.trim()
         }
         if (diag.code) return String(diag.code)
       }
       return String(d)
     }).filter(Boolean)
     if (formatted.length > 0) {
-      diagText = formatted.join('; ')
+      return formatted.join('; ')
     }
   }
 
-  if (detail && diagText) {
-    return detail.includes(diagText) ? detail : `${detail} (${diagText})`
+  // 2. 尝试顶层国际化消息键（优先于裸 params.detail）
+  if (err.message_key) {
+    const rendered = translate(err.message_key, err.params)
+    if (hasResolvedTranslation(rendered, err.message_key)) {
+      return rendered
+    }
   }
-  if (detail) return detail
-  if (diagText) return diagText
 
-  // 3. 尝试国际化消息键
-  const raw = translate(err.message_key, err.params)
-  if (raw !== err.message_key && !/\{[a-zA-Z0-9_]+\}/.test(raw)) {
-    return raw
-  }
+  // 3. 消息键缺失或未完全插值时，回退至公开详情(params.detail)
+  const detail = typeof err.params?.detail === 'string' && err.params.detail.trim()
+    ? err.params.detail.trim()
+    : null
+  if (detail) return detail
 
   // 4. 无详情/未匹配/含未替换占位符时：显示本地化通用提示及错误码，不显示原始键或未替换占位符
   if (err.code && err.code !== 'API-UNKNOWN') {
     return translate('ies.error.operation_failed_with_code', { code: err.code })
   }
   return translate('ies.error.operation_failed')
+}
+
+/** 提取后端诊断技术详情(错误码/位置/原始 detail/raw_detail/参数), 供页面可折叠排查。 */
+export function formatErrorTechnicalDetails(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null
+  const parts: string[] = []
+  if (err.code && err.code !== 'API-UNKNOWN') parts.push(`code=${err.code}`)
+  if (err.location) parts.push(`location=${JSON.stringify(err.location)}`)
+  if (typeof err.params?.detail === 'string' && err.params.detail.trim()) {
+    parts.push(`detail=${err.params.detail.trim()}`)
+  }
+  if (typeof err.params?.raw_detail === 'string' && err.params.raw_detail.trim()) {
+    parts.push(`raw_detail=${err.params.raw_detail.trim()}`)
+  }
+  if (err.params && Object.keys(err.params).length > 0) {
+    parts.push(`params=${JSON.stringify(err.params)}`)
+  }
+  return parts.length > 0 ? parts.join('\n') : null
 }
 
 /** 任意异常 → 用户可读文案:ApiError 走 translateError,其余统一"未知错误"兜底。 */

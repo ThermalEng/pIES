@@ -19,6 +19,9 @@ capabilities:
   - evaluator.financial_evaluation
   - evaluator.project_investment
   - finance.schedule_depreciation
+  - finance.income_tax_loss_limit
+  - finance.income_tax_indefinite_loss
+  - finance.surtax_refund_deduction
 outputs:
   - solution
   - metrics

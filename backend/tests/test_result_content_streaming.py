@@ -174,6 +174,16 @@ def test_excel_transpose_crosses_pages_and_keeps_all_values(monkeypatch):
     assert list(result["步序列目录"].values)[1][-1] == 8200
     result.close()
 
+    # R5: English hourly sheets use English names while default Chinese stays unchanged
+    wb_en = Workbook(write_only=True)
+    report_series.write_hourly_sheets(None, wb_en, [{"object_id": 1}], lang="en")
+    out_en = io.BytesIO()
+    wb_en.save(out_en)
+    result_en = load_workbook(io.BytesIO(out_en.getvalue()), read_only=True, data_only=True)
+    assert result_en.sheetnames == ["Step Series Index", "Step Series Values"]
+    assert list(result_en["Step Series Index"].values)[1][-1] == 8200
+    result_en.close()
+
 
 def test_stream_parse_failure_remains_visible(monkeypatch):
     monkeypatch.setattr(result_content, "find_refs_by_owner", lambda *a: [])

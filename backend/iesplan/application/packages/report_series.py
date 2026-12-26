@@ -38,10 +38,10 @@ class Column:
     rows: int
 
 
-def write_hourly_sheets(db, wb, refs) -> None:
+def write_hourly_sheets(db, wb, refs, *, lang: str = "zh") -> None:
     """Disk-backed transpose; RAM is one row page, not all values or Excel cells."""
-    directory = wb.create_sheet("步序列目录")
-    values_sheet = wb.create_sheet("步序列值")
+    directory = wb.create_sheet("Step Series Index" if lang == "en" else "步序列目录")
+    values_sheet = wb.create_sheet("Step Series Values" if lang == "en" else "步序列值")
     headings = ("series_id", "kind", "instance_id", "variable_id", "block", "variable", "unit", "rows")
     append_plain_row(directory, headings)
     columns = {}

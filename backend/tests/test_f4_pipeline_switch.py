@@ -1753,6 +1753,11 @@ def test_r1_strict_output_contracts_and_variable_map_stream_invariants(tmp_path:
         )
     balance["last_usable_year"] = 3
     validate_financial_evaluation_doc(financial)
+    for lang, label in (("zh", "可用至y=3"), ("en", "Usable through y=3")):
+        assert any(
+            label in name and amount == "50 CNY"
+            for name, amount in _sealed_evaluation_rows(financial, lang=lang)
+        )
     for invalid in (True, "3", 3.0):
         balance["last_usable_year"] = invalid
         with pytest.raises(ValueError, match="last_usable_year"):

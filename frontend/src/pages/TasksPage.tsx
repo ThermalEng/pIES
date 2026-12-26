@@ -182,7 +182,7 @@ function ProgressBar({ percent, running }: { percent: number; running: boolean }
   )
 }
 
-/** 单条诊断(消息 + 定位 + 修复建议)。 */
+/** 单条诊断(消息 + 定位 + 修复建议 + 可展开脱敏技术详情)。 */
 function DiagnosticItem({ diag }: { diag: Diagnostic }) {
   const { t } = useI18n()
   const loc = diag.location
@@ -190,6 +190,14 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
     ? Array.isArray(loc.row)
       ? loc.row.join(', ')
       : String(loc.row)
+    : null
+  const renderedMessage = translateDiagnostic(diag)
+  const rawMessage = typeof diag.params?.message === 'string' && diag.params.message.trim()
+    ? diag.params.message.trim()
+    : null
+  const isLifecycleDiag = diag.message_key.startsWith('ies.task.diag.')
+  const techDetail = rawMessage && !isLifecycleDiag && rawMessage !== renderedMessage
+    ? rawMessage
     : null
   return (
     <li className={`ies-diag ies-diag--${diag.severity}`}>
@@ -200,7 +208,13 @@ function DiagnosticItem({ diag }: { diag: Diagnostic }) {
           <time className="ies-diag__time">{formatDateTime(diag.occurred_at)}</time>
         ) : null}
       </div>
-      <p className="ies-diag__msg">{translateDiagnostic(diag)}</p>
+      <p className="ies-diag__msg">{renderedMessage}</p>
+      {techDetail ? (
+        <details className="ies-diag__detail">
+          <summary style={{ cursor: 'pointer', fontSize: 12 }}>{t('ies.common.tech_details')}</summary>
+          <pre style={{ marginTop: 6, marginBottom: 0, whiteSpace: 'pre-wrap', fontSize: 12 }}>{techDetail}</pre>
+        </details>
+      ) : null}
       {loc ? (
         <p className="ies-diag__loc">
           {t('ies.task.diagnostic_location')}: {loc.object_type}

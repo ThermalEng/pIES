@@ -1657,16 +1657,221 @@ def test_schedule_period_amount_and_official_plugin_releases() -> None:
     ev_yaml_path = _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.2/plugin/plugin.yaml"
     ev_yaml = yaml_load(ev_yaml_path.read_text(encoding="utf-8"))
     assert ev_yaml["version"] == "1.3.2"
-    assert "finance.schedule_depreciation" in ev_yaml["capabilities"]
+    for cap in (
+        "finance.schedule_depreciation",
+        "finance.income_tax_loss_limit",
+        "finance.income_tax_indefinite_loss",
+        "finance.surtax_refund_deduction",
+    ):
+        assert cap in ev_yaml["capabilities"]
+
+    ev_old_yaml = yaml_load(
+        (_REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.1/plugin/plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    for cap in (
+        "finance.income_tax_loss_limit",
+        "finance.income_tax_indefinite_loss",
+        "finance.surtax_refund_deduction",
+    ):
+        assert cap not in ev_old_yaml["capabilities"]
 
     gen_dir = _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.2/plugin"
     gen_yaml = yaml_load((gen_dir / "plugin.yaml").read_text(encoding="utf-8"))
     assert gen_yaml["version"] == "1.4.2"
-    assert "finance.schedule_depreciation" in gen_yaml["capabilities"]
+    for cap in (
+        "finance.schedule_depreciation",
+        "finance.income_tax_loss_limit",
+        "finance.income_tax_indefinite_loss",
+        "finance.surtax_refund_deduction",
+    ):
+        assert cap in gen_yaml["capabilities"]
+
+    gen_old_yaml = yaml_load(
+        (_REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.1/plugin/plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    for cap in (
+        "finance.income_tax_loss_limit",
+        "finance.income_tax_indefinite_loss",
+        "finance.surtax_refund_deduction",
+    ):
+        assert cap not in gen_old_yaml["capabilities"]
 
     # Generator Python module constant must match plugin.yaml version (no stale 1.3.1 in emitted bundles!)
     highs_py = (gen_dir / "milp/highs_milp.py").read_text(encoding="utf-8")
     assert 'GENERATOR_VERSION = "1.4.2"' in highs_py
+
+
+def test_r1_tax_rule_capability_gate_matrix() -> None:
+    """R1: loss limit, indefinite loss carryforward/opening_losses, and surtax refund deduction
+    must gate both generator/algorithm and financial evaluator, while legacy v1 configs stay compatible."""
+    from iesplan.finance.region_templates import instantiate_region_template
+
+    gen_141_yaml = yaml_load(
+        (_REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.1/plugin/plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    gen_142_yaml = yaml_load(
+        (_REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.2/plugin/plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    ev_131_yaml = yaml_load(
+        (_REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.1/plugin/plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    ev_132_yaml = yaml_load(
+        (_REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.2/plugin/plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    gen_141_caps = tuple(gen_141_yaml["capabilities"])
+    gen_142_caps = tuple(gen_142_yaml["capabilities"])
+    ev_131 = SimpleNamespace(
+        produces=tuple(ev_131_yaml["produces"]),
+        capabilities=tuple(ev_131_yaml["capabilities"]),
+    )
+    ev_132 = SimpleNamespace(
+        produces=tuple(ev_132_yaml["produces"]),
+        capabilities=tuple(ev_132_yaml["capabilities"]),
+    )
+
+    us_v2 = merge_effective(instantiate_region_template("us-commercial-macrs", currency="USD"), None)
+    cn_v2 = merge_effective(instantiate_region_template("cn-general-industrial", currency="CNY"), None)
+    eu_v1 = merge_effective(instantiate_region_template("eu-commercial-vat", currency="EUR"), None)
+
+    # 1. Old v1 config (finite carryforward, no loss limit, no refund deduction) passes on 1.4.1 + 1.3.1
+    _check_tax_capabilities(
+        "ies.generator.highs_milp@1.4.1",
+        gen_141_caps,
+        eu_v1,
+        calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.1"}]},
+        plugin_specs={"ies.evaluator.finance@1.3.1": ev_131},
+    )
+
+    # 2. US v2 (loss_limit + indefinite_loss) & CN v2 (surtax_refund_deduction):
+    #    generator-only upgraded, evaluator-only upgraded, both upgraded
+    cases = [
+        (
+            us_v2,
+            ["finance.income_tax_indefinite_loss", "finance.income_tax_loss_limit"],
+            [
+                "effective_finance.income_tax.loss_carryforward_indefinite",
+                "effective_finance.income_tax.loss_deduction_limit_ratio",
+            ],
+        ),
+        (
+            cn_v2,
+            ["finance.surtax_refund_deduction"],
+            [
+                "effective_finance.surtaxes.education_surcharge.deduct_credit_refunds",
+                "effective_finance.surtaxes.local_education.deduct_credit_refunds",
+                "effective_finance.surtaxes.urban_maintenance.deduct_credit_refunds",
+            ],
+        ),
+    ]
+    for eff, expected_caps, expected_fields in cases:
+        # 2a. Generator-only upgraded (1.4.2 + 1.3.1) -> TASK-REQ-007 on evaluator
+        with pytest.raises(TaskInvalidRequestError) as exc_ev:
+            _check_tax_capabilities(
+                "ies.generator.highs_milp@1.4.2",
+                gen_142_caps,
+                eff,
+                calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.1"}]},
+                plugin_specs={"ies.evaluator.finance@1.3.1": ev_131},
+            )
+        assert exc_ev.value.code == "TASK-REQ-007"
+        assert exc_ev.value.params["evaluator"] == "ies.evaluator.finance@1.3.1"
+        assert exc_ev.value.params["missing_capabilities"] == expected_caps
+        assert exc_ev.value.params["fields"] == expected_fields
+
+        # 2b. Evaluator-only upgraded (1.4.1 + 1.3.2) -> TASK-REQ-007 on generator
+        with pytest.raises(TaskInvalidRequestError) as exc_gen:
+            _check_tax_capabilities(
+                "ies.generator.highs_milp@1.4.1",
+                gen_141_caps,
+                eff,
+                calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.2"}]},
+                plugin_specs={"ies.evaluator.finance@1.3.2": ev_132},
+            )
+        assert exc_gen.value.code == "TASK-REQ-007"
+        assert exc_gen.value.params["generator"] == "ies.generator.highs_milp@1.4.1"
+        assert exc_gen.value.params["missing_capabilities"] == expected_caps
+        assert exc_gen.value.params["fields"] == expected_fields
+
+        # 2c. Both upgraded (1.4.2 + 1.3.2) -> PASSES
+        _check_tax_capabilities(
+            "ies.generator.highs_milp@1.4.2",
+            gen_142_caps,
+            eff,
+            calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.2"}]},
+            plugin_specs={"ies.evaluator.finance@1.3.2": ev_132},
+        )
+
+    # 3. Indefinite opening_losses (last_usable_year=None) with finite carryforward
+    opening_prof = FinanceProfile.from_dict(
+        {
+            "schema": "ies.finance-profile",
+            "schema_version": "1.0.0",
+            "profile": {
+                "id": "opening-indef-gate-test",
+                "region": "US",
+                "currency": "USD",
+                "base_year": 2026,
+                "price_basis": "tax_exclusive",
+            },
+            "credit_pools": {},
+            "tax_categories": {},
+            "surtaxes": {},
+            "income_tax": {
+                "enabled": True,
+                "rate": {"value": "0.21", "unit": "1"},
+                "loss_carryforward_years": 5,
+                "opening_losses": [
+                    {"amount": {"value": "1000", "unit": "USD"}, "last_usable_year": None}
+                ],
+            },
+            "net_cashflows": {},
+        }
+    )
+    opening_eff = merge_effective(opening_prof, None)
+
+    with pytest.raises(TaskInvalidRequestError) as exc_open_gen:
+        _check_tax_capabilities(
+            "ies.generator.highs_milp@1.4.1",
+            gen_141_caps,
+            opening_eff,
+            calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.2"}]},
+            plugin_specs={"ies.evaluator.finance@1.3.2": ev_132},
+        )
+    assert exc_open_gen.value.code == "TASK-REQ-007"
+    assert exc_open_gen.value.params["missing_capabilities"] == ["finance.income_tax_indefinite_loss"]
+    assert exc_open_gen.value.params["fields"] == ["effective_finance.income_tax.opening_losses"]
+
+    with pytest.raises(TaskInvalidRequestError) as exc_open_ev:
+        _check_tax_capabilities(
+            "ies.generator.highs_milp@1.4.2",
+            gen_142_caps,
+            opening_eff,
+            calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.1"}]},
+            plugin_specs={"ies.evaluator.finance@1.3.1": ev_131},
+        )
+    assert exc_open_ev.value.code == "TASK-REQ-007"
+    assert exc_open_ev.value.params["missing_capabilities"] == ["finance.income_tax_indefinite_loss"]
+    assert exc_open_ev.value.params["fields"] == ["effective_finance.income_tax.opening_losses"]
+
+    _check_tax_capabilities(
+        "ies.generator.highs_milp@1.4.2",
+        gen_142_caps,
+        opening_eff,
+        calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.3.2"}]},
+        plugin_specs={"ies.evaluator.finance@1.3.2": ev_132},
+    )
 
 
 # ---------------------------------------------------------------------------

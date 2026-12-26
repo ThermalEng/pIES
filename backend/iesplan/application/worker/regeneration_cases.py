@@ -28,6 +28,7 @@ from iesplan.application.worker.compute_cases import (
     ComputeExecutionPlane,
     StageExecutionError,
     resolve_stage_descriptor,
+    stderr_excerpt,
 )
 from iesplan.application.worker.lease_cases import (
     Claim,
@@ -638,13 +639,13 @@ def run_dataset_regeneration_node(
     if on_stage_resources is not None and stage_result.resources:
         on_stage_resources(stage_result.resources)
     if stage_result.status != "succeeded":
-        stderr_tail = str(getattr(stage_result, "stderr_tail", "") or "").strip()
+        excerpt = stderr_excerpt(getattr(stage_result, "stderr_tail", ""), max_chars=400)
         detail = (
             f"数据生成器节点 #{node.dataset_id}({node.plugin_ref}) 执行失败"
             f"(status={stage_result.status}, reason={stage_result.termination_reason})"
         )
-        if stderr_tail:
-            detail = f"{detail}: {stderr_tail[-400:]}"
+        if excerpt:
+            detail = f"{detail}: {excerpt}"
         raise StageExecutionError(
             stage=f"data_generator:{node.dataset_id}",
             status=str(stage_result.status),

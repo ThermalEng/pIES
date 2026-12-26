@@ -948,7 +948,14 @@ def _check_tax_capabilities(
     from iesplan.finance import CapitalTaxCategory, OperatingTaxCategory
 
     required: dict[str, list[str]] = {}
-    schedule_fields: list[str] = []
+    ev_required: dict[str, list[str]] = {}
+
+    def _require_plugin_cap(marker: str, field: str, *, include_evaluator: bool = False) -> None:
+        if marker not in capabilities:
+            required.setdefault(marker, []).append(field)
+        if include_evaluator:
+            ev_required.setdefault(marker, []).append(field)
+
     if effective.credit_pools:
         pool_fields = [
             f"effective_finance.credit_pools.{pool_id}" for pool_id in sorted(effective.credit_pools)
@@ -971,14 +978,31 @@ def _check_tax_capabilities(
             if "finance.financial_facts" not in capabilities:
                 required.setdefault("finance.financial_facts", []).append(field)
         if isinstance(cat, CapitalTaxCategory) and cat.depreciation.method == "schedule":
-            dep_field = f"{field}.depreciation"
-            schedule_fields.append(dep_field)
-            if "finance.schedule_depreciation" not in capabilities:
-                required.setdefault("finance.schedule_depreciation", []).append(dep_field)
+            _require_plugin_cap(
+                "finance.schedule_depreciation", f"{field}.depreciation", include_evaluator=True
+            )
     if effective.income_tax.enabled:
         for marker in ("finance.income_tax", "finance.financial_facts"):
             if marker not in capabilities:
                 required.setdefault(marker, []).append("effective_finance.income_tax")
+        if effective.income_tax.loss_deduction_limit_ratio is not None:
+            _require_plugin_cap(
+                "finance.income_tax_loss_limit",
+                "effective_finance.income_tax.loss_deduction_limit_ratio",
+                include_evaluator=True,
+            )
+        if effective.income_tax.loss_carryforward_indefinite:
+            _require_plugin_cap(
+                "finance.income_tax_indefinite_loss",
+                "effective_finance.income_tax.loss_carryforward_indefinite",
+                include_evaluator=True,
+            )
+        if any(ol.last_usable_year is None for ol in effective.income_tax.opening_losses):
+            _require_plugin_cap(
+                "finance.income_tax_indefinite_loss",
+                "effective_finance.income_tax.opening_losses",
+                include_evaluator=True,
+            )
     if effective.surtaxes:
         surtax_fields = [
             f"effective_finance.surtaxes.{sid}" for sid in sorted(effective.surtaxes)
@@ -986,6 +1010,13 @@ def _check_tax_capabilities(
         for marker in ("finance.derived_tax", "finance.financial_facts"):
             if marker not in capabilities:
                 required.setdefault(marker, []).extend(surtax_fields)
+        for sid, surtax in sorted(effective.surtaxes.items()):
+            if getattr(surtax, "deduct_credit_refunds", False):
+                _require_plugin_cap(
+                    "finance.surtax_refund_deduction",
+                    f"effective_finance.surtaxes.{sid}.deduct_credit_refunds",
+                    include_evaluator=True,
+                )
     if effective.net_cashflows:
         cf_fields = [
             f"effective_finance.net_cashflows.{cf_id}" for cf_id in sorted(effective.net_cashflows)
@@ -1006,7 +1037,7 @@ def _check_tax_capabilities(
             },
             location={"object_type": "task", "field": fields[0]},
         )
-    if schedule_fields and calc_config and plugin_specs:
+    if ev_required and calc_config and plugin_specs:
         for entry in calc_config.get("evaluators") or ():
             ev_ref = entry.get("evaluator") if isinstance(entry, Mapping) else None
             if not isinstance(ev_ref, str) or not ev_ref:
@@ -1020,14 +1051,20 @@ def _check_tax_capabilities(
                 "ies.financial-evaluation@1.0.0" in ev_produces
                 or "evaluator.financial_evaluation" in ev_caps
             )
-            if is_financial_ev and "finance.schedule_depreciation" not in ev_caps:
+            if not is_financial_ev:
+                continue
+            ev_missing = sorted(marker for marker in ev_required if marker not in ev_caps)
+            if ev_missing:
+                ev_fields = sorted(
+                    {field for marker in ev_missing for field in ev_required[marker]}
+                )
                 raise InvalidRequestError(
-                    f"所选财务评价器 {ev_ref} 缺少加速折旧能力 finance.schedule_depreciation",
+                    f"所选财务评价器 {ev_ref} 缺少财务计算能力：{', '.join(ev_missing)}",
                     code="TASK-REQ-007",
                     params={
                         "evaluator": ev_ref,
-                        "missing_capabilities": ["finance.schedule_depreciation"],
-                        "fields": sorted(schedule_fields),
+                        "missing_capabilities": ev_missing,
+                        "fields": ev_fields,
                     },
                     location={"object_type": "calculation_config", "field": "evaluators"},
                 )

@@ -19,7 +19,7 @@
 import catalog from '../../contracts/diagnostics/messages-1.0.0.json'
 import { validateModel } from '../src/features/modeling/index.ts'
 import { retryTask } from '../src/features/tasks/index.ts'
-import { errorMessage, translate } from '../src/i18n/index.ts'
+import { errorMessage, formatErrorTechnicalDetails, getLocale, initializeLocale, translate } from '../src/i18n/index.ts'
 import { ApiError } from '../src/types.ts'
 
 let failures = 0
@@ -180,6 +180,70 @@ async function expectApiError(promise) {
   })
   check('HTTP 异常信封优先显示真实状态码而非通用 detail',
     errorMessage(httpError) === '请求失败(HTTP 405)')
+
+  // 4.6 R3 统一错误优先级：顶层 message_key 优先于裸 detail/raw_detail，聚合诊断优先翻译 message_key
+  const withLocale = (locale, fn) => {
+    const prev = getLocale()
+    const prevDoc = globalThis.document
+    const prevWin = globalThis.window
+    globalThis.document = { documentElement: { lang: '' } }
+    globalThis.window = { localStorage: { getItem: () => locale } }
+    try {
+      initializeLocale()
+      return fn()
+    } finally {
+      globalThis.window = { localStorage: { getItem: () => prev } }
+      initializeLocale()
+      if (prevDoc === undefined) delete globalThis.document
+      else globalThis.document = prevDoc
+      if (prevWin === undefined) delete globalThis.window
+      else globalThis.window = prevWin
+    }
+  }
+  const planMissingFin = new ApiError(400, {
+    code: 'PROJ-PLAN-002',
+    message_key: 'ies.diag.planning.missing_finance_config',
+    severity: 'error',
+    blocking: false,
+    params: { detail: '项目尚未生成 EffectiveFinanceConfig', raw_detail: '项目尚未生成 EffectiveFinanceConfig' },
+  })
+  check('R3 中文下顶层 message_key 优先于裸 detail',
+    errorMessage(planMissingFin) === '保存规划配置前，请先为项目设置有效的财务配置',
+    errorMessage(planMissingFin))
+  withLocale('en', () => {
+    check('R3 英文下 PROJ-PLAN-002 不泄露中文 raw_detail/detail',
+      errorMessage(planMissingFin) === 'Set a valid financial configuration for the project before saving planning configuration.',
+      errorMessage(planMissingFin))
+    const aggErr = new ApiError(400, {
+      code: 'FIN-001',
+      message_key: 'ies.diag.param.invalid',
+      severity: 'error',
+      blocking: false,
+      params: {
+        detail: '原始聚合错误详情',
+        diagnostics: [
+          {
+            code: 'PROJ-PLAN-002',
+            message_key: 'ies.diag.planning.missing_finance_config',
+            detail: '项目尚未生成 EffectiveFinanceConfig',
+          },
+        ],
+      },
+    })
+    check('R3 聚合诊断优先翻译 message_key 而非原始 detail',
+      errorMessage(aggErr) === 'PROJ-PLAN-002: Set a valid financial configuration for the project before saving planning configuration.',
+      errorMessage(aggErr))
+    check('R3 聚合错误的顶层 detail 仍可在技术详情中查看',
+      formatErrorTechnicalDetails(aggErr)?.includes('detail=原始聚合错误详情'))
+  })
+  const techDetails = formatErrorTechnicalDetails(planMissingFin)
+  check('R3 formatErrorTechnicalDetails 提取 code/detail/raw_detail/params',
+    typeof techDetails === 'string'
+      && techDetails.includes('code=PROJ-PLAN-002')
+      && techDetails.includes('raw_detail=项目尚未生成 EffectiveFinanceConfig'),
+    String(techDetails))
+  check('R3 formatErrorTechnicalDetails 对非 ApiError 返回 null',
+    formatErrorTechnicalDetails(new Error('plain')) === null)
 }
 
 if (failures > 0) {

@@ -451,16 +451,119 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
       diag.params.stage === 'solve' && diag.params.reason_code === reason && diag.params.reason === reason &&
       diag.params.message === '执行器返回的技术详情')
     // A terminal task is fetched once. Changing the UI language reuses this diagnostic.
-    for (const locale of ['zh', 'en', 'zh']) {
+    for (const [locale, expectedStage] of [['zh', '求解'], ['en', 'Solve'], ['zh', '求解']]) {
       withLocale(locale, () => {
         const text = i18n.translateDiagnostic(diag)
         const expected = i18n.translate(`ies.task.reason.${reason}`)
-        check(`I4 ${key} switches to ${locale}`,
-          text.includes(expected) && text.includes('solve') && !text.includes('技术详情') &&
-          diag.params.reason === reason, text)
+        check(`I4/R4 ${key} switches to ${locale}`,
+          text.includes(expected) && text.includes(expectedStage) && !text.includes('技术详情') &&
+          diag.params.reason === reason && diag.params.stage === 'solve', text)
       })
     }
   }
+
+  for (const [stage, zh, en] of [
+    ['start', '启动', 'Start'],
+    ['materialize', '输入准备', 'Materialize'],
+    ['restore_round', '恢复断点', 'Restore checkpoint'],
+    ['execute', '执行计算', 'Execute'],
+    ['evaluate_retry', '评价器重试', 'Evaluator retry'],
+    ['publish', '结果发布', 'Publish'],
+    ['submit', '提交结果', 'Submit'],
+  ]) {
+    const diag = failure('TASK-RESOURCE-001', { task_id: 7, stage, reason_code: 'cgroup_oom' })
+    for (const [locale, label] of [['zh', zh], ['en', en]]) {
+      const text = withLocale(locale, () => i18n.translateDiagnostic(diag))
+      check(`R4 resource failure at ${stage} in ${locale}`,
+        text.includes(label) && diag.params.stage === stage, text)
+    }
+  }
+
+  // R4: same-stage engine failures keep localized stage + distinct sanitized params.message
+  const solverErrA = tk.taskDiagFromServer({
+    id: 104,
+    attempt_id: 2,
+    level: 'error',
+    code: 'TASK-SOLVE-001',
+    message: 'Invalid input',
+    context: {
+      task_id: 4,
+      stage: 'solver',
+      reason_code: 'engine_run_error',
+      message_key: 'ies.diag.task.solve_failed_detail',
+      fix_hint_key: 'ies.fix.task.solve_failed',
+    },
+    created_at: '2026-12-26T00:00:00Z',
+  })
+  const solverErrB = tk.taskDiagFromServer({
+    id: 105,
+    attempt_id: 2,
+    level: 'error',
+    code: 'TASK-SOLVE-001',
+    message: 'Solver exit 1',
+    context: {
+      task_id: 4,
+      stage: 'solver',
+      reason_code: 'engine_run_error',
+      message_key: 'ies.diag.task.solve_failed_detail',
+      fix_hint_key: 'ies.fix.task.solve_failed',
+    },
+    created_at: '2026-12-26T00:00:00Z',
+  })
+  check('R4 distinct sanitized params.message preserved separately',
+    solverErrA.params.message === 'Invalid input' && solverErrB.params.message === 'Solver exit 1')
+  withLocale('en', () => {
+    const enText = i18n.translateDiagnostic(solverErrA)
+    check('R4 English solver stage localized', enText.includes('Solver') && !enText.includes('Invalid input'), enText)
+  })
+  withLocale('zh', () => {
+    const zhText = i18n.translateDiagnostic(solverErrA)
+    check('R4 Chinese solver stage localized', zhText.includes('求解') && !zhText.includes('solver'), zhText)
+  })
+
+  // R4: prefixed data_generator:<dataset_id> & algorithm stages localize cleanly
+  const dgErr = tk.taskDiagFromServer({
+    id: 106,
+    attempt_id: 2,
+    level: 'error',
+    code: 'TASK-SOLVE-001',
+    message: 'Generator crash',
+    context: {
+      task_id: 5,
+      stage: 'data_generator:ds_42',
+      reason_code: 'engine_run_error',
+      message_key: 'ies.diag.task.solve_failed_detail',
+      fix_hint_key: 'ies.fix.task.solve_failed',
+    },
+    created_at: '2026-12-26T00:00:00Z',
+  })
+  const algErr = tk.taskDiagFromServer({
+    id: 107,
+    attempt_id: 2,
+    level: 'error',
+    code: 'TASK-SOLVE-001',
+    message: 'Algo crash',
+    context: {
+      task_id: 6,
+      stage: 'algorithm',
+      reason_code: 'engine_run_error',
+      message_key: 'ies.diag.task.solve_failed_detail',
+      fix_hint_key: 'ies.fix.task.solve_failed',
+    },
+    created_at: '2026-12-26T00:00:00Z',
+  })
+  withLocale('en', () => {
+    const dgEn = i18n.translateDiagnostic(dgErr)
+    const algEn = i18n.translateDiagnostic(algErr)
+    check('R4 English data_generator:ds_42 localized', dgEn.includes('Data generator (ds_42)'), dgEn)
+    check('R4 English algorithm stage localized', algEn.includes('Algorithm'), algEn)
+  })
+  withLocale('zh', () => {
+    const dgZh = i18n.translateDiagnostic(dgErr)
+    const algZh = i18n.translateDiagnostic(algErr)
+    check('R4 Chinese data_generator:ds_42 localized', dgZh.includes('数据生成 (ds_42)'), dgZh)
+    check('R4 Chinese algorithm stage localized', algZh.includes('一体化算法'), algZh)
+  })
 
   for (const seconds of [undefined, 45]) {
     const diag = failure('TASK-TIMEOUT-001', { task_id: 7, reason_code: 'timeout', ...(seconds ? { seconds } : {}) })

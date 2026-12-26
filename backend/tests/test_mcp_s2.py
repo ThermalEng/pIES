@@ -1788,8 +1788,20 @@ def test_mcp_admin_single_account_project_workflow_and_admin_isolation(
     assert result["result"]["planning_objective"] is None
 
     # 历史阶段日志可能把源码行和带模块名的异常拼在一起。管理员 REST 保留原文。
-    for source in ("raise SolverError(msg)", "model = build_model(data)"):
-        raw = f"阶段 solve 未成功: {source} | plugin.solver.SolverError: 储能容量缺少上界"
+    frame = (
+        'File "/plugin/generate.py", line 190, in _eval_ast\n'
+        '    result = 1 / x\n'
+        '             ~~^~~\n'
+    )
+    for source in (
+        "raise SolverError(msg) | ",
+        "model = build_model(data) | ",
+        "Traceback (most recent call last):\n  " + frame,
+        frame,
+        frame[frame.index("nerate.py"):],
+        frame.replace("\n", " "),
+    ):
+        raw = f"阶段 solve 未成功: {source}plugin.solver.SolverError: 储能容量缺少上界"
         diag = tasks_domain.append_diagnostic(
             db, task_id=task.id, level="error", code="TASK-SOLVE-001", message=raw,
         )

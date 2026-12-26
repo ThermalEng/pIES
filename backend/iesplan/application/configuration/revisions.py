@@ -341,7 +341,7 @@ def _apply_region_template_to_project(
     template_id: str,
     user_id: int,
 ) -> tuple[FinanceProfileRecord, FinanceProfile, int, EffectiveRevisionRecord, EffectiveFinanceConfig]:
-    """按项目结算币种实例化内置币种无关地区模板（确定性 ID tpl.<slug>.<currency>，按 ID 幂等复用）并绑定。"""
+    """按项目币种实例化内置地区模板（tpl.<slug>[.v<N>].<currency>，按 ID 幂等复用）并绑定。"""
     from iesplan.finance.region_templates import instantiate_region_template
 
     project = project_domain.require_project(db, project_id)
@@ -779,7 +779,8 @@ def _save_planning_config(
         raise InvalidRequestError(
             "规划配置必须先生成有效财务快照(请先设置 Profile)",
             code="PROJ-PLAN-002",
-            params={"detail": "项目尚未生成 EffectiveFinanceConfig"},
+            message_key="ies.diag.planning.missing_finance_config",
+            params={"raw_detail": "项目尚未生成 EffectiveFinanceConfig"},
         )
     if any(c.type == "amount_relation" for c in config.constraints.values()):
         from iesplan.assembly import check_amount_relations

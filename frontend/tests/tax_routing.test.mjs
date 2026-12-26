@@ -238,39 +238,51 @@ assert.deepEqual(parseDefaultTaxCategories({}), {})
   )
 }
 
-// 6b. I1 bilingual built-in tax category names without overwriting custom names
+// 6b. I1 / R2 bilingual rate-free built-in tax category names without overwriting custom names
 {
-  const tax_categories = { energy_purchase_tax: { display_name: '能源采购销售税 (7%)' } }
+  const tax_categories = { energy_purchase_tax: { display_name: '能源采购销售税 (7%)', vat_rate: { value: '0.06', unit: '1' } } }
   for (const profile_id of ['tpl.us_commercial_macrs.usd', 'tpl.us_commercial_macrs.v2.usd']) {
     const [builtIn] = parseTaxCategoryOptions({ profile_id, tax_categories })
     assert.equal(builtIn.profileId, profile_id)
-    assert.equal(
-      localizeTaxCategoryDisplayName(builtIn.id, builtIn.displayName, 'en', builtIn.profileId),
-      'Energy Purchase Sales Tax (7%)',
-    )
+    const enName = localizeTaxCategoryDisplayName(builtIn.id, builtIn.displayName, 'en', builtIn.profileId)
+    const zhName = localizeTaxCategoryDisplayName(builtIn.id, builtIn.displayName, 'zh', builtIn.profileId)
+    assert.equal(enName, 'Energy Purchase Sales Tax')
+    assert.equal(zhName, '能源采购销售税')
+    // R2: overriding rate 7% -> 6% never shows conflicting 7% in display name alongside 6% summary
+    assert.ok(!enName.includes('7%') && !zhName.includes('7%'))
+    assert.equal(formatTaxCategorySummary(builtIn, false), '6% tax rate')
+    assert.equal(formatTaxCategorySummary(builtIn, true), '税率 6%')
   }
-  for (const profile_id of [undefined, 'company.policy', 'tpl.cn_general_industrial.cny']) {
+  for (const profile_id of [
+    undefined, 'company.policy', 'tpl.cn_general_industrial.cny', 'tpl.us_commercial_macrs.v2.usd.copy',
+  ]) {
     const [other] = parseTaxCategoryOptions({ profile_id, tax_categories })
-    assert.equal(
-      localizeTaxCategoryDisplayName(other.id, other.displayName, 'en', other.profileId),
-      other.displayName,
-    )
+    for (const locale of ['en', 'zh']) {
+      assert.equal(
+        localizeTaxCategoryDisplayName(other.id, other.displayName, locale, other.profileId),
+        '能源采购销售税 (7%)',
+      )
+    }
   }
   assert.equal(
     localizeTaxCategoryDisplayName('energy_purchase_tax', '能源采购销售税 (7%)', 'en', 'tpl.us_commercial_macrs.usd'),
-    'Energy Purchase Sales Tax (7%)',
+    'Energy Purchase Sales Tax',
   )
   assert.equal(
     localizeTaxCategoryDisplayName('gas_heat_trade', '燃气与热力购售 (9%)', 'en', 'tpl.cn_general_industrial.cny'),
-    'Gas, Heat & Cooling Trade (9%)',
+    'Gas, Heat & Cooling Trade',
+  )
+  assert.equal(
+    localizeTaxCategoryDisplayName('gas_heat_trade', '燃气与热力购售 (9%)', 'zh', 'tpl.cn_general_industrial.v2.cny'),
+    '燃气与热力购售',
   )
   assert.equal(
     localizeTaxCategoryDisplayName('energy_purchase_tax', 'My Custom Sales Tax', 'en', 'tpl.us_commercial_macrs.usd'),
     'My Custom Sales Tax',
   )
   assert.equal(
-    localizeTaxCategoryDisplayName('energy_purchase_tax', '能源采购销售税 (7%)', 'zh', 'tpl.us_commercial_macrs.usd'),
-    '能源采购销售税 (7%)',
+    localizeTaxCategoryDisplayName('energy_purchase_tax', '自定义销售税 (7%)', 'zh', 'tpl.us_commercial_macrs.usd'),
+    '自定义销售税 (7%)',
   )
 }
 

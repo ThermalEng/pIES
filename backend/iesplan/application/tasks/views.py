@@ -209,13 +209,47 @@ _PUBLIC_DIAG_RAISE_SEGMENT_RE = re.compile(r"\braise\s+[^|\n]*\|\s*")
 _PUBLIC_DIAG_EXC_PREFIX_RE = re.compile(
     r"(?<!\w)(?:[A-Za-z_][A-Za-z0-9_]*\.)+([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:)"
 )
+_PUBLIC_DIAG_TRACEBACK_RE = re.compile(
+    r'(?:Traceback \(most recent call last\):|(?:File\s+")?[^\s"\n]*",\s*line\s+\d+(?:,\s*in\s+[^\s\n|]+)?)'
+)
+_PUBLIC_DIAG_EXC_TAIL_RE = re.compile(
+    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:.*"
+)
 
 
 def _sanitize_public_diag_message(message: str) -> str:
-    """公开诊断消息脱敏：移除历史或容器 stderr 夹带的 Python 源码帧片段与内部模块路径前缀。"""
+    """公开诊断消息脱敏：移除历史或容器 stderr 夹带的 Python traceback、源码帧与内部模块路径前缀。"""
     if not isinstance(message, str) or not message:
         return message
-    cleaned = _PUBLIC_DIAG_CODE_BEFORE_EXC_RE.sub(r"\1", message)
+    tb_match = _PUBLIC_DIAG_TRACEBACK_RE.search(message)
+    if tb_match is not None:
+        prefix = message[: tb_match.start()].rstrip()
+        tail = message[tb_match.start() :]
+        if "\n" in tail:
+            from iesplan.application.worker import format_public_stage_error
+
+            normalized_tail = tail
+            # 若历史截断导致首帧缺少 `File "` 前缀，将其补齐以便复用 format_public_stage_error 跳过源码行。
+            first_line, rest = normalized_tail.split("\n", 1)
+            if not first_line.lstrip().startswith(('File "', "Traceback (most recent call last):")):
+                normalized_tail = f'File "{first_line.lstrip()}\n{rest}'
+            public_tail = format_public_stage_error(normalized_tail, "")
+            cleaned_tail = " | ".join(
+                line.strip() for line in public_tail.splitlines() if line.strip()
+            )
+        else:
+            exc_match = _PUBLIC_DIAG_EXC_TAIL_RE.search(tail)
+            cleaned_tail = exc_match.group(0).strip() if exc_match else ""
+        if prefix and cleaned_tail:
+            sep = " " if prefix.endswith(":") else ": "
+            cleaned = f"{prefix}{sep}{cleaned_tail}"
+        elif prefix:
+            cleaned = prefix.rstrip(":").rstrip()
+        else:
+            cleaned = cleaned_tail
+    else:
+        cleaned = message
+    cleaned = _PUBLIC_DIAG_CODE_BEFORE_EXC_RE.sub(r"\1", cleaned)
     cleaned = _PUBLIC_DIAG_RAISE_SEGMENT_RE.sub("", cleaned)
     cleaned = _PUBLIC_DIAG_EXC_PREFIX_RE.sub(r"\1", cleaned)
     return cleaned

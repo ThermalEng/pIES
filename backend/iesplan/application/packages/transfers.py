@@ -2529,7 +2529,9 @@ def _sealed_tax_rows(
             if last_year is None:
                 expiry_note = "Indefinite" if lang == "en" else "无限期"
             else:
-                expiry_note = f"可用至y={last_year}"
+                expiry_note = (
+                    f"Usable through y={last_year}" if lang == "en" else f"可用至y={last_year}"
+                )
             rows.append(
                 (
                     f"亏损余额 {row['vintage_id']} y={row['year']} "
@@ -3331,7 +3333,7 @@ def export_excel(
 
     refs = evidence_content.get("hourly_refs") or []
     if refs:
-        write_hourly_sheets(db, wb, refs)
+        write_hourly_sheets(db, wb, refs, lang=lang)
 
     buf = io.BytesIO()
     wb.save(buf)

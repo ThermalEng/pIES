@@ -626,6 +626,10 @@
       "zh-CN": "上传包体积超过限制",
       "en-US": "Uploaded package exceeds size limit"
     },
+    "ies.diag.planning.missing_finance_config": {
+      "zh-CN": "保存规划配置前，请先为项目设置有效的财务配置",
+      "en-US": "Set a valid financial configuration for the project before saving planning configuration."
+    },
     "ies.diag.proj.cmd_format": {
       "zh-CN": "草稿命令对象格式无效：{detail}",
       "en-US": "Draft command item must be a valid object: {detail}"

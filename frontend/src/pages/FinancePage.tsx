@@ -43,7 +43,7 @@ import { getModel, upsertDevice } from '../features/modeling'
 import { getProject } from '../features/projects'
 import { PlatformSemanticsAlert, domainSemantics, usePlatformSemantics } from '../features/semantics'
 import { Alert, Badge, Button, Card, FormField, Select, Spinner, Textarea } from '../components/ui'
-import { translate, translateError, useI18n } from '../i18n'
+import { errorMessage, formatErrorTechnicalDetails, translate, translateError, useI18n } from '../i18n'
 import { pt } from '../i18n/pageMessages'
 import { ApiError } from '../types'
 import type { Device } from '../types'
@@ -74,68 +74,6 @@ function parseFinanceDoc(text: string): {
     }
   }
   return { value: parsed.value, error: null, detail: null }
-}
-
-function hasResolvedTranslation(rendered: string, key: string): boolean {
-  return Boolean(rendered) && rendered !== key && !/\{[a-zA-Z0-9_]+\}/.test(rendered)
-}
-
-/** 财务错误主文案：优先使用本地化 message_key 与 params，避免裸 detail/raw_detail 覆盖翻译。 */
-function formatFinanceError(err: unknown): string {
-  if (!(err instanceof ApiError)) {
-    return err instanceof Error ? err.message : String(err)
-  }
-  if (Array.isArray(err.params?.diagnostics) && err.params.diagnostics.length > 0) {
-    const formatted = err.params.diagnostics.map((item) => {
-      if (typeof item === 'object' && item !== null) {
-        const diag = item as Record<string, unknown>
-        if (typeof diag.message_key === 'string' && diag.message_key) {
-          const rendered = translate(diag.message_key, diag.params as Record<string, unknown> | undefined)
-          if (hasResolvedTranslation(rendered, diag.message_key)) {
-            return typeof diag.code === 'string' && diag.code ? `${diag.code}: ${rendered}` : rendered
-          }
-        }
-        if (typeof diag.code === 'string' && diag.code) return diag.code
-        if (typeof diag.detail === 'string' && diag.detail.trim()) return diag.detail.trim()
-      }
-      return String(item)
-    }).filter(Boolean)
-    if (formatted.length > 0) return formatted.join('; ')
-  }
-  if (err.message_key) {
-    const rawDetail = typeof err.params?.detail === 'string' ? err.params.detail.trim() : ''
-    const rawTechDetail = typeof err.params?.raw_detail === 'string' ? err.params.raw_detail.trim() : ''
-    const rendered = translate(err.message_key, err.params)
-    if (
-      hasResolvedTranslation(rendered, err.message_key)
-      && (!rawDetail || rendered !== rawDetail)
-      && (!rawTechDetail || rendered !== rawTechDetail)
-    ) {
-      return rendered
-    }
-  }
-  if (err.code && err.code !== 'API-UNKNOWN') {
-    return translate('ies.error.operation_failed_with_code', { code: err.code })
-  }
-  return translate('ies.error.operation_failed')
-}
-
-/** 后端诊断技术详情(错误码/位置/原始 detail/raw_detail/参数): 单独展示供排查。 */
-function diagnosticDetail(err: unknown): string | null {
-  if (!(err instanceof ApiError)) return null
-  const parts: string[] = []
-  if (err.code && err.code !== 'API-UNKNOWN') parts.push(`code=${err.code}`)
-  if (err.location) parts.push(`location=${JSON.stringify(err.location)}`)
-  if (typeof err.params?.detail === 'string' && err.params.detail.trim()) {
-    parts.push(`detail=${err.params.detail.trim()}`)
-  }
-  if (typeof err.params?.raw_detail === 'string' && err.params.raw_detail.trim()) {
-    parts.push(`raw_detail=${err.params.raw_detail.trim()}`)
-  }
-  if (err.params && Object.keys(err.params).length > 0) {
-    parts.push(`params=${JSON.stringify(err.params)}`)
-  }
-  return parts.length > 0 ? parts.join('\n') : null
 }
 
 export default function FinancePage(props: FinancePageProps) {
@@ -394,8 +332,8 @@ export default function FinancePage(props: FinancePageProps) {
           : `Instantiated and bound template ${selectedTemplateId} for project currency ${projectCurrency ?? ''}.`,
       })
     } catch (err) {
-      setFieldError(formatFinanceError(err))
-      setFieldDetail(diagnosticDetail(err))
+      setFieldError(errorMessage(err))
+      setFieldDetail(formatErrorTechnicalDetails(err))
     } finally {
       setApplyingTemplate(false)
     }
@@ -438,8 +376,8 @@ export default function FinancePage(props: FinancePageProps) {
       setPlanningHint(true)
       setNotice({ kind: 'success', text: pt('ies.finance.bound_ok', { id: selectedId }) })
     } catch (err) {
-      setFieldError(formatFinanceError(err))
-      setFieldDetail(diagnosticDetail(err))
+      setFieldError(errorMessage(err))
+      setFieldDetail(formatErrorTechnicalDetails(err))
     } finally {
       setBinding(false)
     }
@@ -466,8 +404,8 @@ export default function FinancePage(props: FinancePageProps) {
       if (typeof profile?.id === 'string') setSelectedId(profile.id as string)
       setNotice({ kind: 'success', text: pt('ies.finance.registered_ok') })
     } catch (err) {
-      setFieldError(formatFinanceError(err))
-      setFieldDetail(diagnosticDetail(err))
+      setFieldError(errorMessage(err))
+      setFieldDetail(formatErrorTechnicalDetails(err))
     } finally {
       setRegistering(false)
     }
@@ -493,8 +431,8 @@ export default function FinancePage(props: FinancePageProps) {
       setPlanningHint(true)
       setNotice({ kind: 'success', text: pt('ies.finance.overrides_saved') })
     } catch (err) {
-      setFieldError(formatFinanceError(err))
-      setFieldDetail(diagnosticDetail(err))
+      setFieldError(errorMessage(err))
+      setFieldDetail(formatErrorTechnicalDetails(err))
     } finally {
       setSavingOverrides(false)
     }
@@ -513,8 +451,8 @@ export default function FinancePage(props: FinancePageProps) {
       setPlanningHint(true)
       setNotice({ kind: 'success', text: pt('ies.finance.overrides_cleared') })
     } catch (err) {
-      setFieldError(formatFinanceError(err))
-      setFieldDetail(diagnosticDetail(err))
+      setFieldError(errorMessage(err))
+      setFieldDetail(formatErrorTechnicalDetails(err))
     } finally {
       setSavingOverrides(false)
     }
@@ -569,8 +507,8 @@ export default function FinancePage(props: FinancePageProps) {
           : `Updated ${items.length} device tax category binding(s).`,
       })
     } catch (err) {
-      setFieldError(formatFinanceError(err))
-      setFieldDetail(diagnosticDetail(err))
+      setFieldError(errorMessage(err))
+      setFieldDetail(formatErrorTechnicalDetails(err))
     } finally {
       setApplyingIssueKey(null)
     }
