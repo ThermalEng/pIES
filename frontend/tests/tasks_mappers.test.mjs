@@ -29,6 +29,26 @@ function check(name, cond, detail = '') {
 }
 
 const tk = require('/tmp/b1-tasks.cjs')
+const i18n = require('/tmp/b1-i18n.cjs')
+
+function withLocale(locale, fn) {
+  const prevLocale = i18n.getLocale()
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  globalThis.document = { documentElement: { lang: '' } }
+  globalThis.window = { localStorage: { getItem: () => locale } }
+  try {
+    i18n.initializeLocale()
+    return fn()
+  } finally {
+    globalThis.window = { localStorage: { getItem: () => prevLocale } }
+    i18n.initializeLocale()
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+    if (prevWin === undefined) delete globalThis.window
+    else globalThis.window = prevWin
+  }
+}
 
 {
   const comparison = { mode: 'reference', baseline: { kind: 'declared', currency: 'CNY', evaluation_years: 1,
@@ -150,6 +170,75 @@ function summary(over = {}) {
   check('message 直读', b.params.message === 'm')
   const w = tk.taskDiagFromServer({ id: 2, level: 'warning', code: 'X', message: 'n', stack_trace: null, context: null, attempt_id: null, created_at: '2026-10-16T10:00:00Z' })
   check('warning 口径', w.severity === 'warning' && w.blocking === false && w.code === 'X')
+}
+// 5b. 任务生命周期诊断双语映射与 translateDiagnostic 渲染
+{
+  const diagRow = (code, message) => ({
+    id: 10,
+    level: 'info',
+    code,
+    message,
+    stack_trace: null,
+    context: null,
+    attempt_id: 1,
+    created_at: '2026-10-16T10:00:00Z',
+  })
+  const lifecycleCases = [
+    ['TASK-QUEUE-001', '任务已排队', 'ies.task.diag.queued', '任务已排队', 'Task queued'],
+    ['TASK-QUEUE-001', '手动重试已排队', 'ies.task.diag.retry_queued', '手动重试已排队', 'Manual retry queued'],
+    ['TASK-QUEUE-001', '任务完成', 'ies.task.diag.completed', '任务完成', 'Task completed'],
+    ['TASK-QUEUE-001', '任务已取消', 'ies.task.diag.cancelled', '任务已取消', 'Task cancelled'],
+    ['TASK-QUEUE-001', '数据集整体重新生成任务已入队', 'ies.task.diag.regen_queued', '数据集整体重新生成任务已入队', 'Dataset regeneration queued'],
+    ['TASK-QUEUE-001', '数据集整体重新生成完成', 'ies.task.diag.regen_completed', '数据集整体重新生成完成', 'Dataset regeneration completed'],
+    ['TASK_QUEUED', '任务已排队', 'ies.task.diag.queued', '任务已排队', 'Task queued'],
+  ]
+  for (const [code, raw, expectedKey, expectedZh, expectedEn] of lifecycleCases) {
+    const d = tk.taskDiagFromServer(diagRow(code, raw))
+    const zhText = withLocale('zh', () => i18n.translateDiagnostic(d))
+    const enText = withLocale('en', () => i18n.translateDiagnostic(d))
+    check(
+      `生命周期诊断映射 ${code}/${raw}`,
+      d.message_key === expectedKey && d.params.message === raw && zhText === expectedZh && enText === expectedEn,
+      `key=${d.message_key}, zh=${zhText}, en=${enText}`,
+    )
+  }
+
+  const evalRaw = '单项评价器重试已排队: ies.evaluator.carbon'
+  const evalDiag = tk.taskDiagFromServer(diagRow('TASK_QUEUED', evalRaw))
+  const evalZh = withLocale('zh', () => i18n.translateDiagnostic(evalDiag))
+  const evalEn = withLocale('en', () => i18n.translateDiagnostic(evalDiag))
+  check(
+    '单项评价器重试诊断映射与双语插值',
+    evalDiag.message_key === 'ies.task.diag.evaluator_retry_queued'
+      && evalDiag.params.message === evalRaw
+      && evalDiag.params.evaluator === 'ies.evaluator.carbon'
+      && evalZh === '单项评价器重试已排队：ies.evaluator.carbon'
+      && evalEn === 'Evaluator retry queued: ies.evaluator.carbon',
+    `key=${evalDiag.message_key}, zh=${evalZh}, en=${evalEn}`,
+  )
+
+  const unknownQueue = tk.taskDiagFromServer(diagRow('TASK-QUEUE-001', '自定义排队说明'))
+  check(
+    '队列码下未知消息保持 ies.diag.raw',
+    unknownQueue.message_key === 'ies.diag.raw'
+      && unknownQueue.params.message === '自定义排队说明'
+      && withLocale('en', () => i18n.translateDiagnostic(unknownQueue)) === 'Diagnostic: 自定义排队说明'
+      && withLocale('zh', () => i18n.translateDiagnostic(unknownQueue)) === '诊断: 自定义排队说明',
+  )
+
+  const nonQueueCode = tk.taskDiagFromServer(diagRow('TASK-DATA-001', '任务完成'))
+  check(
+    '非队列诊断码不误映射到生命周期键',
+    nonQueueCode.message_key === 'ies.diag.raw'
+      && nonQueueCode.params.message === '任务完成'
+      && withLocale('en', () => i18n.translateDiagnostic(nonQueueCode)) === 'Diagnostic: 任务完成',
+  )
+
+  const emptyEvaluator = tk.taskDiagFromServer(diagRow('TASK_QUEUED', '单项评价器重试已排队:   '))
+  check(
+    '空评价器名回退 ies.diag.raw',
+    emptyEvaluator.message_key === 'ies.diag.raw' && emptyEvaluator.params.message === '单项评价器重试已排队:   ',
+  )
 }
 // 6. 提交/取消/重试只消费 task 键
 {

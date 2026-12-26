@@ -78,6 +78,36 @@ export function taskListFromServer(body: TaskListResponseDto, projectId: number)
   return body.items.map((t) => taskFromListItem(t, projectId))
 }
 
+const TASK_LIFECYCLE_MESSAGE_KEYS: Record<string, string> = {
+  '任务已排队': 'ies.task.diag.queued',
+  '手动重试已排队': 'ies.task.diag.retry_queued',
+  '任务完成': 'ies.task.diag.completed',
+  '任务已取消': 'ies.task.diag.cancelled',
+  '数据集整体重新生成任务已入队': 'ies.task.diag.regen_queued',
+  '数据集整体重新生成完成': 'ies.task.diag.regen_completed',
+}
+
+function resolveTaskDiagMessage(
+  code: string | null,
+  rawMessage: string,
+): { message_key: string; params: Record<string, string> } {
+  if (code === 'TASK-QUEUE-001' || code === 'TASK_QUEUED') {
+    const trimmed = rawMessage.trim()
+    const exactKey = TASK_LIFECYCLE_MESSAGE_KEYS[trimmed]
+    if (exactKey) {
+      return { message_key: exactKey, params: { message: rawMessage } }
+    }
+    const evalRetry = trimmed.match(/^单项评价器重试已排队:\s*(.+)$/)
+    if (evalRetry && evalRetry[1]) {
+      return {
+        message_key: 'ies.task.diag.evaluator_retry_queued',
+        params: { message: rawMessage, evaluator: evalRetry[1].trim() },
+      }
+    }
+  }
+  return { message_key: 'ies.diag.raw', params: { message: rawMessage } }
+}
+
 /**
  * 后端任务诊断行 → 前端 Diagnostic(与生产者 task_diagnostics 表同口径:
  * level/message/created_at 非空直接消费; code 可空, 缺席用显式展示标签,
@@ -87,10 +117,11 @@ export function taskDiagFromServer(d: TaskDiagDto): Diagnostic {
   const level = d.level
   const severity: Severity =
     level === 'blocking' ? 'blocking' : level === 'warning' ? 'warning' : level === 'info' ? 'info' : 'error'
+  const resolved = resolveTaskDiagMessage(d.code, d.message)
   return {
     code: d.code ?? 'TASK-DIAG',
-    message_key: 'ies.diag.raw',
-    params: { message: d.message },
+    message_key: resolved.message_key,
+    params: resolved.params,
     severity,
     blocking: level === 'blocking' || level === 'error',
     location: null,

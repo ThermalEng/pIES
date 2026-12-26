@@ -831,7 +831,7 @@ export default function ResultsPage() {
           </div>
           <div className="ies-result-bar__pair">
             <dt>{t('ies.result.data_versions')}</dt>
-            <dd>{snapSources && snapSources.datasets.length > 0 ? snapSources.datasets.join('、') : '—'}</dd>
+            <dd>{snapSources && snapSources.datasets.length > 0 ? snapSources.datasets.join(locale === 'zh' ? '、' : ', ') : '—'}</dd>
           </div>
           <div className="ies-result-bar__pair">
             <dt>{t('ies.result.calc_config')}</dt>
