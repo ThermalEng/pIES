@@ -124,6 +124,7 @@ function FrozenInputsView({
     /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/,
     (iso) => formatDateTime(iso),
   )
+  const sep = locale === 'zh' ? '、' : ', '
   return (
     <dl className="ies-kv">
       <dt>{labels.snapshot}</dt>
@@ -135,7 +136,7 @@ function FrozenInputsView({
       <dt>{labels.version}</dt>
       <dd>{versionHit ? `v${versionHit.version_no}` : `id:${snap.project_version_id}`}</dd>
       <dt>{labels.datasets}</dt>
-      <dd>{datasetNames.length > 0 ? datasetNames.join('、') : '—'}</dd>
+      <dd>{datasetNames.length > 0 ? datasetNames.join(sep) : '—'}</dd>
       <dt>{labels.evaluation}</dt>
       <dd title={rawEval}>{displayEval}</dd>
       <dt>{labels.config}</dt>
@@ -145,7 +146,7 @@ function FrozenInputsView({
       <dt>{labels.finance}</dt>
       <dd>{describeFrozenFinance(inputs.frozen_refs.finance_profile_id, inputs.frozen_refs.finance_revision)}</dd>
       <dt>{labels.models}</dt>
-      <dd>{modelIds.length > 0 ? `${modelIds.length} · ${modelIds.join('、')}` : '—'}</dd>
+      <dd>{modelIds.length > 0 ? `${modelIds.length} · ${modelIds.join(sep)}` : '—'}</dd>
     </dl>
   )
 }
