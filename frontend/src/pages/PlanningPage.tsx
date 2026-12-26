@@ -598,7 +598,11 @@ export default function PlanningPage() {
           .filter(Boolean)
         const uniqueLocated = Array.from(new Set(located))
         if (uniqueLocated.length > 0) {
-          setFormError(`${baseMsg}（${uniqueLocated.join('、')}）`)
+          setFormError(
+            zh
+              ? `${baseMsg}（${uniqueLocated.join('、')}）`
+              : `${baseMsg} (${uniqueLocated.join(', ')})`,
+          )
           return
         }
       }
