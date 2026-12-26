@@ -15,7 +15,10 @@ const prereqs = {
   'modeling_draft_mapper.test.mjs': [['src/pages/model/canvasModel.ts', '/tmp/modeling-draft-mapper.cjs']],
   'modeling_mappers.test.mjs': [['src/features/modeling/mappers.ts', '/tmp/modeling-mappers.cjs']],
   'project_versions_mapper.test.mjs': [['src/features/project-versions/mappers.ts', '/tmp/project-versions-mappers.cjs']],
-  'tasks_mappers.test.mjs': [['src/features/tasks/index.ts', '/tmp/b1-tasks.cjs']],
+  'tasks_mappers.test.mjs': [
+    ['src/features/tasks/index.ts', '/tmp/b1-tasks.cjs'],
+    ['src/i18n/index.ts', '/tmp/b1-i18n.cjs'],
+  ],
   'upload_head_scan.test.mjs': [['src/pages/uploadHeadScan.ts', '/tmp/upload-head-scan.cjs']],
   'v180_device_economics_and_yaml.test.mjs': [
     ['src/shared/yamlDoc.ts', '/tmp/v180-yaml-doc.cjs'],
