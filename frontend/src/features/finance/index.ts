@@ -26,6 +26,7 @@ export {
   formatTaxCategorySummary,
   invalidTaxReasonText,
   isPurchaseOnlyCategory,
+  localizeTaxCategoryDisplayName,
   parseDefaultTaxCategories,
   parseTaxCategoryOptions,
   resolveDefaultTaxCategory,

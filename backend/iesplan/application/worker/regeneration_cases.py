@@ -32,11 +32,9 @@ from iesplan.application.worker.compute_cases import (
 from iesplan.application.worker.lease_cases import (
     Claim,
     complete_task,
-    finish_attempt_record,
     get_attempt_record,
     get_task_record,
     record_task_progress,
-    write_diagnostic,
 )
 from iesplan.computation.protocols import StopProbe
 from iesplan.computation.runtime.stage_runner import StageExecutionSpec
@@ -46,8 +44,6 @@ from iesplan.core.contracts.baseline import RESOLUTIONS
 from iesplan.core.diagnostics import (
     RES_NUM_INVALID,
     SEVERITY_ERROR,
-    SEVERITY_INFO,
-    TASK_QUEUED,
     make_diag,
 )
 from iesplan.dataset import DATA_MEDIA_TYPE
@@ -873,18 +869,16 @@ def commit_regeneration_batch(
             {"published_versions": {str(k): v for k, v in new_version_ids.items()}},
             attempt_id=claim.attempt_id,
         )
-        finish_attempt_record(db, claim.attempt_id, status="succeeded", stop_reason=None)
         if task.status != "completed":
-            complete_task(db, task.id, outcome="normal_completion")
-            write_diagnostic(
+            complete_task(
                 db,
                 task.id,
-                claim.attempt_id,
-                level=SEVERITY_INFO,
-                code=TASK_QUEUED,
+                outcome="normal_completion",
+                attempt_id=claim.attempt_id,
                 message="数据集整体重新生成完成",
                 context={
-                    "business_outcome": "normal_completion",
+                    "event": "dataset_regeneration_completed",
+                    "message_key": "ies.task.diag.regen_completed",
                     "published_versions": {str(k): v for k, v in new_version_ids.items()},
                 },
             )

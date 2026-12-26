@@ -389,6 +389,33 @@ def test_owner_can_export_excel_bilingual_and_fixed_reference(
     assert not any("环境摘要" in name for name in sheet_names)
     assert not any("工程摘要" in name for name in sheet_names)
 
+    # I7: English Excel export uses English sheet names & English notes without Chinese leakage
+    resp_en = client.post(
+        f"/api/projects/{pid}/exports/excel",
+        json={"evidence_package_id": ep_id, "lang": "en"},
+        headers=_h(client, owner),
+    )
+    assert resp_en.status_code == 200, resp_en.text
+    status_en, content_en, _ = _download(
+        client, f"/api/projects/{pid}/exports/excel", resp_en.json()["object_id"], headers=_h(client, owner)
+    )
+    assert status_en == 200
+    wb_en = load_workbook(io.BytesIO(content_en))
+    assert "Report Overview" in wb_en.sheetnames
+    assert "Equipment Config" in wb_en.sheetnames
+    assert "Financial Summary" in wb_en.sheetnames
+    assert "报告总览" not in wb_en.sheetnames
+    ws_en = wb_en["Report Overview"]
+    en_rows = "\n".join(
+        str(ws_en.cell(row=r, column=1).value or "")
+        for r in range(1, ws_en.max_row + 1)
+    )
+    assert "Units:" in en_rows
+    assert "Data sources:" in en_rows
+    assert "license:" in en_rows
+    assert "适用单位" not in en_rows
+    assert "许可证" not in en_rows
+
 
 def test_non_owner_cannot_export_package_and_bad_identity(
     client: TestClient, db: Session,

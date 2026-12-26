@@ -49,6 +49,7 @@ test('从任务中心提交并取消排队任务', async ({ browser }) => {
   await page.getByRole('dialog').getByRole('button', { name: '确认', exact: true }).click()
   await expect(row.getByText('已取消', { exact: true })).toBeVisible()
   await expect(detail.getByText('已取消', { exact: true })).toBeVisible()
+  await expect(detail.getByText('TASK-CANCEL-001', { exact: true })).toBeVisible()
   const view = await page.request.get(`/api/projects/${pid}/tasks/${task.id}`)
   expect((await view.json()).task.status).toBe('cancelled')
 

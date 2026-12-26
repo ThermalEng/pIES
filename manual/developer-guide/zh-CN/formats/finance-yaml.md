@@ -51,7 +51,7 @@ assembly / computation / 项目包
 - 当新建费用/计价命中显式路由键，或未声明 `default_tax_categories` 的自定义预设按 `kind` / `usage` / `carriers` 过滤后仅剩唯一候选时，前端默认选中该科目并折叠展示只读摘要 + `[更改]`；
 - 当自定义预设未声明 `default_tax_categories` 且过滤后无明确匹配或存在**多个候选科目**时，直接展示已过滤的科目选择器并保留人工选择能力；
 - 切换项目 `FinanceProfile` 导致已有用户科目失效时，展示**待处理清单**供工程师确认或一键应用推荐映射；若 `price_basis` 发生变化，显式提示工程师重新核对已有设备价格，禁止替换币种字符串或执行任何汇率换算。
-- **币种无关的内置地区模板与确定性配置 ID 复用**：税率、折旧年限、残值率与默认税目映射本身无币种属性；内置地区模板保持币种无关（只维护一份，不按币种复制模板）。项目选用模板（或创建项目选定地区自动应用）时，以项目结算币种生成具有**确定性稳定 `profile.id`（`tpl.<slug>.<currency>`）** 的正式 `FinanceProfile`，在全局 `finance_profiles` 注册表中按 ID 幂等复用并随项目包保存（既避免随机后缀污染全局注册表，又隔离不同结算币种）；既有用户自定义 `FinanceProfile` 预设继续复用原有登记机制，且**项目绑定任何已登记自定义预设时必须满足 `profile.currency == project.currency`**（允许跨地区，禁止跨币种直接引用，后端绑定入口执行权威校验）；`project.region`（项目所在地）与 `profile.region`（财税制度所属地区）保持独立语义，期初留抵与历史亏损等项目金额统一使用项目结算币种。
+- **币种无关的内置地区模板与确定性配置 ID 复用**：税率、折旧年限、残值率与默认税目映射本身无币种属性；内置地区模板保持币种无关（只维护一份，不按币种复制模板）。项目选用模板（或创建项目选定地区自动应用）时，以项目结算币种生成具有**确定性稳定 `profile.id`（v1 为 `tpl.<slug>.<currency>`；模板语义变更升版后为 `tpl.<slug>.v<N>.<currency>`，如 `tpl.cn_general_industrial.v2.cny`）** 的正式 `FinanceProfile`，在全局 `finance_profiles` 注册表中按 ID 幂等复用并随项目包保存（既避免随机后缀污染全局注册表，又确保旧版已登记模板不可变、离线项目包往返无损）；既有用户自定义 `FinanceProfile` 预设继续复用原有登记机制，且**项目绑定任何已登记自定义预设时必须满足 `profile.currency == project.currency`**（允许跨地区，禁止跨币种直接引用，后端绑定入口执行权威校验）；`project.region`（项目所在地）与 `profile.region`（财税制度所属地区）保持独立语义，期初留抵与历史亏损等项目金额统一使用项目结算币种。
 - **默认路由区分购售方向**：购入端口按 `energy_by_carrier` → `energy_default` 解析；外售端口按 `energy_sale_by_carrier` → `energy_by_carrier` → `energy_default` 解析，且外售候选排除 `vat_rate > 0` 且 `credit_pool: null` 的纯采购科目。
 
 | 字段 | 类型与约束 | 路由语义 |
@@ -77,7 +77,8 @@ assembly / computation / 项目包
 
 - **金额、发生与用途分离**：纯数值配方（`amounts`）只定义计算公式，不自动扣减现金或计税；实际收付由 `cash_movements`（绑定 `operating` 科目参与同次优化与涉税核算）或 `net_cashflows`（不涉税纯税后净现金流）显式触发。
 - **显式口径与期间**：严格区分标量（`scalar`）、财务评价年（`financial_year`）与税务结算月（`tax_month`）三类坐标轴。
-- **派生附加税与选建门控**：附加税按指定增值税抵扣池当期实缴税额（或无环跨税源引用）乘已知费率计取；新建可选建设备的费用自动门控规则见[费用发生条件](assembly-yaml.md#费用发生条件)。
+- **派生附加税与选建门控**：附加税按指定增值税抵扣池当期实缴税额（或无环跨税源引用）乘已知费率计取；`base_pool` 模式下可选 `deduct_credit_refunds: true`（默认 `false`），使到账留抵退税自下一申报期起抵减附加税计税依据并向后结转（按池共享，适用于中国大陆公告 2021 年第 28 号场景）。新建可选建设备的费用自动门控规则见[费用发生条件](assembly-yaml.md#费用发生条件)。
+- **企业所得税亏损结转扩展（`income_tax`）**：在既有 `loss_carryforward_years` 之外，支持可选字段 `loss_deduction_limit_ratio`（`(0, 1]` 无量纲比例，默认 `null` 表示 100%）与 `loss_carryforward_indefinite`（布尔值，默认 `false`；设为 `true` 时新生亏损无限期结转），且 `opening_losses[].last_usable_year` 允许为 `null`（无限期；混合期初余额按先到期先抵、无限期后抵）。美国模板默认启用 `0.8` 限额与无限期结转（26 USC §172）。
 
 ## `ies.finance-profile@1.0.0`
 

@@ -14,6 +14,7 @@ from ies_official_compute import (
     straight_line_period_amount,
     use_losses,
 )
+from ies_official_compute.finance_rules import apply_refund_base_deduction
 
 RATE_25 = Decimal("0.25")
 
@@ -92,9 +93,32 @@ def test_vat_over_claim_fails_and_zero_claim_invents_nothing():
     assert (none.refund_applied, none.carry_next) == (Decimal("0"), Decimal("2600"))
 
 
+def test_surtax_refund_base_carries_unconsumed_balance():
+    """F2 已到账的 40 元次期抵减 15 元，余下 25 元继续结转。"""
+    first = apply_refund_base_deduction(paid_vat=Decimal("15"), pending_deduction=Decimal("40"))
+    assert (first.deducted, first.taxable_base, first.carry_next) == (15, 0, 25)
+    later = apply_refund_base_deduction(paid_vat=Decimal("30"), pending_deduction=first.carry_next)
+    assert (later.deducted, later.taxable_base, later.carry_next) == (25, 5, 0)
+
+
 # ---------------------------------------------------------------------------
 # 亏损结转：使用 / 顺序 / 到期 / 产生
 # ---------------------------------------------------------------------------
+
+
+def test_indefinite_loss_cap_and_expiry_order():
+    """F4 年度抵扣上限为 80%，先抵扣有到期日的余额。"""
+    first = use_losses(
+        taxable_base=Decimal("-100"), balances=(), year=1,
+        carryforward_years=0, carryforward_indefinite=True, deduction_limit_ratio=Decimal("0.8"),
+    )
+    assert first.remaining == (LossBalance(Decimal("100"), None),)
+    later = use_losses(
+        taxable_base=Decimal("100"), balances=(*first.remaining, LossBalance(Decimal("30"), 22)),
+        year=22, carryforward_years=0, carryforward_indefinite=True, deduction_limit_ratio=Decimal("0.8"),
+    )
+    assert later.uses == (Decimal("50"), Decimal("30"))
+    assert later.remaining == (LossBalance(Decimal("50"), None),)
 
 
 def test_loss_review_case_uses_20_and_tax_2_5():

@@ -235,7 +235,7 @@ _CALC_PAYLOAD: dict = {
     "schema": "ies.calculation-config",
     "schema_version": "1.0.0",
     "mode": "planning",
-    "generator": "ies.generator.highs_milp@1.4.1",
+    "generator": "ies.generator.highs_milp@1.4.2",
     "solver": "ies.solver.highs@1.16.2",
     "algorithm": None,
     "evaluators": [],

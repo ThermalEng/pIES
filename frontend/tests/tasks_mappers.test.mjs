@@ -402,6 +402,79 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   check('K 缩短后不可提交已隐藏的超期付款项', tk.parseEvaluation(form) === null)
 }
 
+// M1 / I4: distinct completion/cancel codes & structured resource_exhausted / timeout diagnostics
+{
+  const comp = tk.taskDiagFromServer({
+    id: 101,
+    attempt_id: 2,
+    level: 'info',
+    code: 'TASK-COMPLETE-001',
+    message: '任务完成',
+    context: { event: 'completed', message_key: 'ies.task.diag.completed', business_outcome: 'normal_completion' },
+    created_at: '2026-12-26T00:00:00Z',
+  })
+  check('M1 TASK-COMPLETE-001 maps to ies.task.diag.completed', comp.message_key === 'ies.task.diag.completed')
+
+  const cancel = tk.taskDiagFromServer({
+    id: 102,
+    attempt_id: 2,
+    level: 'info',
+    code: 'TASK-CANCEL-001',
+    message: '任务已取消',
+    context: { event: 'cancelled', message_key: 'ies.task.diag.cancelled' },
+    created_at: '2026-12-26T00:00:00Z',
+  })
+  check('M1 TASK-CANCEL-001 maps to ies.task.diag.cancelled', cancel.message_key === 'ies.task.diag.cancelled')
+
+  function failure(code, context) {
+    return tk.taskDiagFromServer({
+      id: 103, attempt_id: 2, level: 'error', code,
+      message: '执行器返回的技术详情', context,
+      created_at: '2026-12-26T00:00:00Z',
+    })
+  }
+
+  const oom = failure('TASK-RESOURCE-001', {
+    task_id: 7, stage: 'solve', reason_code: 'oom_killed', cause: '执行器确认 OOM',
+    message_key: 'ies.diag.task.resource_exhausted_detail', fix_hint_key: 'ies.fix.task.resource_exhausted',
+  })
+  const solve = failure('TASK-SOLVE-001', {
+    task_id: 7, stage: 'solve', reason_code: 'engine_run_error',
+    message_key: 'ies.diag.task.solve_failed_detail', fix_hint_key: 'ies.fix.task.solve_failed',
+  })
+  for (const [diag, key, hint, reason] of [
+    [oom, 'resource_exhausted_detail', 'resource_exhausted', 'oom_killed'],
+    [solve, 'solve_failed_detail', 'solve_failed', 'engine_run_error'],
+  ]) {
+    check(`I4 ${key} preserves structured context and separate technical message`,
+      diag.message_key === `ies.diag.task.${key}` && diag.fix_hint_key === `ies.fix.task.${hint}` &&
+      diag.params.stage === 'solve' && diag.params.reason_code === reason && diag.params.reason === reason &&
+      diag.params.message === '执行器返回的技术详情')
+    // A terminal task is fetched once. Changing the UI language reuses this diagnostic.
+    for (const locale of ['zh', 'en', 'zh']) {
+      withLocale(locale, () => {
+        const text = i18n.translateDiagnostic(diag)
+        const expected = i18n.translate(`ies.task.reason.${reason}`)
+        check(`I4 ${key} switches to ${locale}`,
+          text.includes(expected) && text.includes('solve') && !text.includes('技术详情') &&
+          diag.params.reason === reason, text)
+      })
+    }
+  }
+
+  for (const seconds of [undefined, 45]) {
+    const diag = failure('TASK-TIMEOUT-001', { task_id: 7, reason_code: 'timeout', ...(seconds ? { seconds } : {}) })
+    const en = withLocale('en', () => i18n.translateDiagnostic(diag))
+    check('I4 timeout renders only available parameters', en === (
+      seconds ? 'Task 7 exceeded the solve time limit of 45 seconds.' : 'Task 7 timed out.'
+    ), en)
+  }
+  const old = failure('TASK-SOLVE-001', { outcome: null })
+  const oldText = withLocale('en', () => i18n.translateDiagnostic(old))
+  check('I4 historical solver failures have no unresolved placeholders',
+    old.message_key === 'ies.diag.raw' && oldText === 'Diagnostic: 执行器返回的技术详情', oldText)
+}
+
 if (failures > 0) {
   console.error(`FAILURES: ${failures}`)
   process.exit(1)

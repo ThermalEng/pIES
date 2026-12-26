@@ -49,6 +49,12 @@ from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.tasks.persistence import CalcSnapshot
 
+_FROZEN_VERSIONS = (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+
+
+def _active_versions() -> tuple[str, ...]:
+    return (*_FROZEN_VERSIONS, PENDING_RELEASE_VERSION) if next_release.STEPS else _FROZEN_VERSIONS
+
 
 @contextmanager
 def _isolated_pg_schema(pg_url: str):
@@ -363,7 +369,7 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
         pre = precheck_migrations(v200_eng)
         assert pre["ok"] is True
         assert pre["min_upgrade_from"] == MIN_UPGRADE_FROM
-        assert pre["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
+        assert pre["pending_versions"] == list(_active_versions())
         assert len(pre["notices"]) == 2
         assert any("port 'import'" in msg and "monthly_daily" in msg for msg in pre["notices"])
         assert any("port 'export'" in msg and "monthly_daily" in msg for msg in pre["notices"])
@@ -413,7 +419,7 @@ def test_v200_pg_upgrade_precheck_schema_parity_and_draft_conversion(
         # 2. Apply release-segment migrations
         report = run_migrations(v200_eng)
         assert report.fresh_stamped is False
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 5
         assert len(report.notices) == 2
 
@@ -825,7 +831,7 @@ def test_guards_pre200_future_and_inflight_tasks(pg_engine, status_val: str) -> 
                 text("UPDATE tasks SET status = 'completed', business_outcome = 'normal_completion'")
             )
         assert precheck_migrations(eng)["ok"] is True
-        assert run_migrations(eng).applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert run_migrations(eng).applied_versions == _active_versions()
 
 
 def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -834,13 +840,16 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
     assert capsys.readouterr().out.strip() == MIN_UPGRADE_FROM
 
     # Empty STEPS (frozen release state) passes release readiness check
-    assert next_release.STEPS == ()
-    assert migrations_cli_main(["--verify-release-ready"]) == 0
-    assert capsys.readouterr().out.strip().startswith("OK:")
+    with monkeypatch.context() as mp:
+        mp.setattr(next_release, "STEPS", ())
+        assert tuple(seg.version for seg in active_release_migrations()) == _FROZEN_VERSIONS
+        assert migrations_cli_main(["--verify-release-ready"]) == 0
+        assert capsys.readouterr().out.strip().startswith("OK:")
 
     # Non-empty STEPS fails release readiness check
     with monkeypatch.context() as mp:
         mp.setattr(next_release, "STEPS", (v2_1_0.STEPS[0],))
+        assert tuple(seg.version for seg in active_release_migrations()) == (*_FROZEN_VERSIONS, "next")
         assert migrations_cli_main(["--verify-release-ready"]) == 1
         assert "next_release.py" in capsys.readouterr().err
 
@@ -851,7 +860,7 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
         assert migrations_cli_main(["--status"]) == 0
         status_doc = json.loads(capsys.readouterr().out)
         assert status_doc["applied_count"] == 0
-        assert status_doc["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
+        assert status_doc["pending_versions"] == list(_active_versions())
 
         assert migrations_cli_main(["--precheck"]) == 0
         pre_doc = json.loads(capsys.readouterr().out)
@@ -859,11 +868,11 @@ def test_cli_entrypoints(pg_engine, monkeypatch: pytest.MonkeyPatch, capsys) -> 
 
         assert migrations_cli_main(["--apply"]) == 0
         apply_doc = json.loads(capsys.readouterr().out)
-        assert apply_doc["applied_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
+        assert apply_doc["applied_versions"] == list(_active_versions())
 
         assert migrations_cli_main(["--precheck", "--reapply-next"]) == 0
         replay_pre = json.loads(capsys.readouterr().out)
-        assert replay_pre["pending_versions"] == []
+        assert replay_pre["pending_versions"] == ([PENDING_RELEASE_VERSION] if next_release.STEPS else [])
         assert migrations_cli_main(["--apply", "--reapply-next"]) == 0
         assert json.loads(capsys.readouterr().out)["changed_count"] == 0
         assert migrations_cli_main([]) == 0
@@ -923,21 +932,21 @@ def test_v200_all_nine_real_schema_migrations_precheck_and_upgrade_pg(
         with v200_eng.connect() as conn:
             status = migration_status(conn)
             assert status["unknown_versions"] == []
-            assert status["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
+            assert status["pending_versions"] == list(_active_versions())
 
         pre = precheck_migrations(v200_eng)
         assert pre["ok"] is True
-        assert pre["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
+        assert pre["pending_versions"] == list(_active_versions())
 
         monkeypatch.setattr(db_mod, "engine", v200_eng)
         assert migrations_cli_main(["--precheck"]) == 0
         cli_pre = json.loads(capsys.readouterr().out)
         assert cli_pre["ok"] is True
-        assert cli_pre["pending_versions"] == [BASELINE_RELEASE, v2_1_0.RELEASE_VERSION]
+        assert cli_pre["pending_versions"] == list(_active_versions())
 
         report = run_migrations(v200_eng)
         assert report.fresh_stamped is False
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
 
         # Normal re-run and explicit rolling reapply are both clean no-ops.
         second = run_migrations(v200_eng)
@@ -1500,7 +1509,7 @@ def test_pg_next_release_strip_legacy_draft_keys_and_backfill_finance_profile(
 
         # 2. Apply migrations on real PostgreSQL (exercises CAST(:content AS jsonb))
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 5
 
         with Session(eng) as db:
@@ -1870,7 +1879,7 @@ def test_adr0024_deprecated_metadata_and_constraint_migrations_on_pg(pg_engine) 
 
         # 2. Apply migrations on real PG (JSONB writes + append-only planning_configs insert)
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 3
 
         with Session(eng) as db:
@@ -2230,7 +2239,7 @@ def test_retire_data_repeat_drafts_migration_and_version_restore_on_pg(
         # 2. Apply migration: unify_price_series handles unmatched pricing.ref first, then
         #    retire_data_repeat_drafts upgrades manual data_repeat -> v2 data_raw & unbinds missing pv_1
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 2
         assert any("pv_1" in n and "retired data_repeat unbound" in n for n in report.notices)
         assert any(
@@ -2708,7 +2717,7 @@ def test_unify_price_series_to_device_data_migration_pg16(
 
         # 2. Apply migration
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 5
 
         with Session(eng) as db:
@@ -3121,7 +3130,7 @@ def test_migrate_device_prototypes_b9_pg(
 
         # 2. Run migration
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 1
         assert any("acme.device.legacy_b9_grid" in n for n in report.notices)
 
@@ -3281,6 +3290,139 @@ def test_migrate_device_prototypes_b9_unattributable_economics_pg(
         assert v2_1_0._upgrade_migrate_device_prototypes_b9(conn) == (0, [])
 
 
+def _v210_profile(template_id, *, currency, base_year=2026, profile_id=None):
+    from iesplan.finance import FinanceProfile
+
+    slug = template_id.replace("-", "_")
+    frozen = v2_1_0._FROZEN_BUILTIN_TEMPLATE_DOCS[slug]
+    doc = json.loads(json.dumps(frozen).replace("<CURRENCY>", currency))
+    doc["profile"].update(id=profile_id or f"tpl.{slug}.{currency.lower()}", base_year=base_year)
+    return FinanceProfile.from_dict(doc)
+
+
+def test_pg_upgrade_v210_builtin_finance_templates(pg_engine, tmp_path, monkeypatch):
+    from iesplan.application.configuration.revisions import (
+        apply_region_template_to_project,
+        get_effective_finance_config,
+        register_finance_profile,
+        set_project_finance_profile,
+    )
+    from iesplan.application.packages import operations as package_ops
+    from iesplan.application.projects.lifecycle import create_project
+    from iesplan.application.projects.versions import create_version, restore_version
+    from iesplan.finance import instantiate_region_template
+    from iesplan.identity.contracts import UserRecord
+    from iesplan.migrations.registry import FROZEN_RELEASE_MIGRATIONS
+    from iesplan.migrations.runner import stamp_current_migrations
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
+    cn = _v210_profile("cn-general-industrial", currency="CNY")
+    us = _v210_profile("us-commercial-macrs", currency="USD")
+    custom = _v210_profile(
+        "cn-general-industrial", currency="CNY", profile_id="tpl.cn-general-industrial.cny"
+    )
+    with _isolated_pg_schema(pg_engine.url.render_as_string(hide_password=False)) as (eng, _):
+        Base.metadata.create_all(eng)
+        assert stamp_current_migrations(eng, migrations=FROZEN_RELEASE_MIGRATIONS) == list(_FROZEN_VERSIONS)
+        with Session(eng) as db:
+            user = User(username="upgrade_owner", display_name="Owner", status="active")
+            db.add(user)
+            db.flush()
+            uid = user.id
+            actor = UserRecord(
+                id=uid, username="upgrade_owner", display_name="Owner", status="active", is_system=False
+            )
+            for profile in (cn, us, custom):
+                register_finance_profile(db, profile.to_dict(), uid)
+            project = Project(
+                name="v210", owner_id=uid, created_by=uid, baseline_resolution="1h",
+                baseline_start_year=2026, baseline_operation_years=1,
+                baseline_scenario_mode="single", currency="CNY", region="CN-Mainland",
+            )
+            db.add(project)
+            db.flush()
+            pid = project.id
+            draft_obj = put_object(
+                db, b'{"model":{"devices":[],"connections":[]}}', "application/json", "project_content"
+            )
+            db.add(Draft(
+                project_id=pid, revision=1, content_object_id=draft_obj.id, is_current=True, updated_by=uid
+            ))
+            set_project_finance_profile(db, pid, cn.profile_id, uid)
+            create_version(db, actor, pid, "v1 snapshot")
+            exported = package_ops.export_package(db, actor, pid)
+            legacy_package = get_object(db, exported.object_id)
+            assert package_ops.propose_import(db, actor, legacy_package).id > 0
+
+        def read_state():
+            with eng.connect() as conn:
+                profiles = dict(conn.execute(text("SELECT profile_id, content FROM finance_profiles")).all())
+                snapshots = conn.execute(text("SELECT * FROM effective_finance_revisions ORDER BY id")).all()
+                return profiles, snapshots
+
+        before, snapshots = read_state()
+        assert snapshots and before == {p.profile_id: p.to_dict() for p in (cn, us, custom)}
+        # v2 has a separate registry identity. An upgrade must leave v1 and the
+        # similarly named user profile intact, including on explicit replay.
+        pre = precheck_migrations(eng)
+        pending = [PENDING_RELEASE_VERSION] if next_release.STEPS else []
+        assert pre["pending_versions"] == pending
+        assert read_state() == (before, snapshots)
+        report = run_migrations(eng)
+        assert report.applied_versions == tuple(pending)
+        assert read_state() == (before, snapshots)
+        replay = run_migrations(eng, reapply_next=True)
+        assert replay.changed_count == 0 and replay.notices == ()
+        assert read_state() == (before, snapshots)
+
+        expected = dict(before)
+        with Session(eng) as db:
+            for region, currency, template_id, profile_id in (
+                ("CN-Mainland", "CNY", "cn-general-industrial", "tpl.cn_general_industrial.v2.cny"),
+                ("US", "USD", "us-commercial-macrs", "tpl.us_commercial_macrs.v2.usd"),
+            ):
+                created = create_project(
+                    db, actor, f"new {region}", currency, region=region, baseline_resolution="1h",
+                    baseline_start_year=2027, baseline_operation_years=1, baseline_scenario_mode="single",
+                )
+                current, _, _ = get_effective_finance_config(db, created.id)
+                assert current.profile_id == profile_id
+                expected[profile_id] = instantiate_region_template(template_id, currency=currency).to_dict()
+            legacy, _, _ = get_effective_finance_config(db, pid)
+            assert legacy.profile_id == cn.profile_id
+            for package in (
+                legacy_package,
+                get_object(db, package_ops.export_package(db, actor, pid).object_id),
+            ):
+                proposal = package_ops.propose_import(db, actor, package)
+                imported = package_ops.confirm_import(db, actor, proposal.id)
+                previous, _, _ = get_effective_finance_config(db, imported.id)
+                assert previous.to_dict() == legacy.to_dict()
+            _, _, _, _, rebound = apply_region_template_to_project(db, pid, "cn-general-industrial", uid)
+            assert rebound.profile_id == "tpl.cn_general_industrial.v2.cny"
+            assert "cool" in rebound.tax_categories["gas_heat_trade"].carriers
+            assert rebound.surtaxes["urban_maintenance"].deduct_credit_refunds is True
+
+        # Confirm the import, not just the proposal. Both the current v2 draft
+        # and the frozen v1 version must resolve against the same registry.
+        with Session(eng) as db:
+            exported = package_ops.export_package(db, actor, pid)
+            proposal = package_ops.propose_import(db, actor, get_object(db, exported.object_id))
+            imported = package_ops.confirm_import(db, actor, proposal.id)
+            active, _, _ = get_effective_finance_config(db, imported.id)
+            assert active.to_dict() == rebound.to_dict()
+            version = db.execute(
+                sa.select(ProjectVersion).where(ProjectVersion.project_id == imported.id)
+            ).scalar_one()
+            restore_version(db, actor, imported.id, version.id)
+            restored, _, _ = get_effective_finance_config(db, imported.id)
+            assert restored.to_dict() == legacy.to_dict()
+        after, revisions = read_state()
+        assert after == expected
+        assert revisions[:len(snapshots)] == snapshots
+
+
 @pytest.mark.parametrize("customized_first", [False, True], ids=["builtin-first", "customized-first"])
 def test_consolidate_template_finance_profiles_pg(
     pg_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, customized_first: bool
@@ -3298,11 +3440,12 @@ def test_consolidate_template_finance_profiles_pg(
         FinanceProfile,
         effective_from_yaml,
         effective_to_yaml,
-        instantiate_region_template,
         merge_effective,
     )
     from iesplan.identity.contracts import UserRecord
 
+    # Isolate the frozen consolidation and its package round trip from later template edits.
+    monkeypatch.setattr(next_release, "STEPS", ())
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(storage_service, "_blob_store", FileSystemBlobStore())
 
@@ -3328,26 +3471,26 @@ def test_consolidate_template_finance_profiles_pg(
         canonical_cn = "tpl.cn_general_industrial.cny"
         canonical_us = "tpl.us_commercial_macrs.usd"
 
-        prof_cn_1 = instantiate_region_template(
+        prof_cn_1 = _v210_profile(
             "cn-general-industrial", currency="CNY", base_year=2025, profile_id=rand_cn_1
         )
-        prof_cn_2 = instantiate_region_template(
+        prof_cn_2 = _v210_profile(
             "cn-general-industrial", currency="CNY", base_year=2026, profile_id=rand_cn_2
         )
-        prof_cn_orphan = instantiate_region_template(
+        prof_cn_orphan = _v210_profile(
             "cn-general-industrial", currency="CNY", base_year=2026, profile_id=rand_cn_orphan
         )
-        prof_us_snap = instantiate_region_template(
+        prof_us_snap = _v210_profile(
             "us-commercial-macrs", currency="USD", base_year=2026, profile_id=rand_us_snap_only
         )
         customized_pid = "tpl.cn_general_industrial.cny.eeee55555555"
         custom_pid = "tpl.company_policy.cny.ffff66666666"
-        customized_doc = instantiate_region_template(
+        customized_doc = _v210_profile(
             "cn-general-industrial", currency="CNY", base_year=2025, profile_id=customized_pid
         ).to_dict()
         customized_doc["income_tax"]["rate"]["value"] = "0.17"
         customized_profile = FinanceProfile.from_dict(customized_doc)
-        custom_doc = instantiate_region_template(
+        custom_doc = _v210_profile(
             "cn-general-industrial", currency="CNY", base_year=2025, profile_id=custom_pid
         ).to_dict()
         custom_doc["income_tax"]["rate"]["value"] = "0.18"
@@ -3582,7 +3725,7 @@ def test_consolidate_template_finance_profiles_pg(
 
         # 2. Apply migration
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 5
 
         with Session(eng) as db:
@@ -3590,7 +3733,7 @@ def test_consolidate_template_finance_profiles_pg(
             canon_cn_row = db.execute(
                 sa.select(FinanceProfileORM).where(FinanceProfileORM.profile_id == canonical_cn)
             ).scalar_one()
-            assert canon_cn_row.content == instantiate_region_template(
+            assert canon_cn_row.content == _v210_profile(
                 "cn-general-industrial", currency="CNY"
             ).to_dict()
             canon_refs = db.execute(
@@ -4140,7 +4283,7 @@ def test_retire_data_repeat_auto_naive_generator_dedup_staleness_and_transfer_pg
 
         # 2. Run migrations
         report = run_migrations(eng)
-        assert report.applied_versions == (BASELINE_RELEASE, v2_1_0.RELEASE_VERSION)
+        assert report.applied_versions == _active_versions()
         assert report.changed_count >= 5
 
         with Session(eng) as db:

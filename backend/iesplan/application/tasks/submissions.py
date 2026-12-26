@@ -79,6 +79,7 @@ from iesplan.core.diagnostics import (
     SEVERITY_ERROR,
     SEVERITY_INFO,
     SYS_STORE_CORRUPT,
+    TASK_CANCELLED,
     TASK_DATA_SNAPSHOT_MISSING,
     TASK_QUEUED,
 )
@@ -1841,6 +1842,7 @@ def _submit_task(
         deadline=deadline,
     )
     queued_context: dict[str, Any] = {
+        "event": "queued",
         "trace_id": trace_id,
         "queue": pool,
         "snapshot_id": task.calc_snapshot_id,
@@ -1930,6 +1932,18 @@ def _cancel_task(
     if task.status == "queued":
         task = tasks_domain.set_task_status(db, task.id, "cancelled")
         tasks_domain.remove(task.id, POOL_BY_TYPE[task.type])
+        _write_diagnostic(
+            db,
+            task.id,
+            level=SEVERITY_INFO,
+            code=TASK_CANCELLED,
+            message="任务已取消",
+            context={
+                "event": "cancelled",
+                "message_key": "ies.task.diag.cancelled",
+                "reason_code": reason,
+            },
+        )
         return task, ()
     if task.status == "cancelling":
         return task, (task.id,)
@@ -1994,6 +2008,7 @@ def _retry_task(
     # 清残留取消信号: 失败/超时落终态前若有未被观察的取消请求, 不得让新尝试被立即取消。
     tasks_domain.clear_cancel(task.id)
     retry_context: dict[str, Any] = {
+        "event": "retry_queued",
         "trace_id": trace_id,
         "queue": pool,
         "snapshot_id": task.calc_snapshot_id,

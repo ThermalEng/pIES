@@ -42,6 +42,8 @@ PARAM_CONFLICT = "PARAM-CONF-001"  # 参数相互冲突
 
 # TASK 域:任务
 TASK_QUEUED = "TASK-QUEUE-001"  # 已加入队列
+TASK_COMPLETED = "TASK-COMPLETE-001"  # 任务完成
+TASK_CANCELLED = "TASK-CANCEL-001"  # 任务取消
 TASK_EXEC_UNAVAILABLE = "TASK-EXEC-001"  # 任务执行入口未实现/不可用(非求解失败)
 TASK_SOLVE_FAILED = "TASK-SOLVE-001"  # 求解失败
 TASK_RESOURCE_EXHAUSTED = "TASK-RESOURCE-001"  # 有直接证据的资源耗尽
@@ -176,6 +178,8 @@ DIAG_MESSAGE_KEYS: dict[str, str] = {
     PARAM_UNIT_INCONSISTENT: "ies.diag.param.unit_mismatch",
     PARAM_CONFLICT: "ies.diag.param.conflict",
     TASK_QUEUED: "ies.diag.task.queued",
+    TASK_COMPLETED: "ies.diag.task.completed",
+    TASK_CANCELLED: "ies.diag.task.cancel_ok",
     TASK_EXEC_UNAVAILABLE: "ies.diag.task.exec_unavailable",
     TASK_SOLVE_FAILED: "ies.diag.task.solve_failed",
     TASK_RESOURCE_EXHAUSTED: "ies.diag.task.resource_exhausted",

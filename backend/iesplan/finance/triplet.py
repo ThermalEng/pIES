@@ -84,6 +84,19 @@ _LOCAL_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]*$")
 class FinanceTripletError(ValueError):
     """财务三件套校验失败（非法结构 / 数值 / 越权覆盖 / 同期间循环）。"""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        message_key: str | None = None,
+        params: Mapping[str, object] | None = None,
+        field_path: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message_key = message_key
+        self.params: dict[str, object] = dict(params) if params is not None else {}
+        self.field_path = field_path
+
 
 # ---------------------------------------------------------------------------
 # 十进制与通用原子校验工具
@@ -93,15 +106,35 @@ class FinanceTripletError(ValueError):
 def _to_decimal_str(value: object, field_name: str) -> Decimal:
     """只接受十进制字符串（禁止 float/int/bool/null/前后空白与非有限数）。"""
     if not isinstance(value, str):
-        raise FinanceTripletError(f"{field_name}: 数值必须为十进制字符串，禁止 float/int/bool/null")
+        raise FinanceTripletError(
+            f"{field_name}: 数值必须为十进制字符串，禁止 float/int/bool/null",
+            message_key="ies.finance.error.decimal_string_required",
+            params={"field": field_name},
+            field_path=field_name,
+        )
     if value.strip() != value or not value:
-        raise FinanceTripletError(f"{field_name}: 禁止空字符串或前后空白: {value!r}")
+        raise FinanceTripletError(
+            f"{field_name}: 禁止空字符串或前后空白: {value!r}",
+            message_key="ies.finance.error.invalid_decimal",
+            params={"field": field_name},
+            field_path=field_name,
+        )
     try:
         d = Decimal(value)
-        if not d.is_finite():
-            raise FinanceTripletError(f"{field_name}: 禁止 NaN/Infinity")
     except (InvalidOperation, ValueError) as exc:
-        raise FinanceTripletError(f"{field_name}: 十进制解析失败: {value!r}") from exc
+        raise FinanceTripletError(
+            f"{field_name}: 十进制解析失败: {value!r}",
+            message_key="ies.finance.error.invalid_decimal",
+            params={"field": field_name},
+            field_path=field_name,
+        ) from exc
+    if not d.is_finite():
+        raise FinanceTripletError(
+            f"{field_name}: 禁止 NaN/Infinity",
+            message_key="ies.finance.error.nonfinite_number",
+            params={"field": field_name},
+            field_path=field_name,
+        )
     digits = d.as_tuple().digits
     exponent = d.as_tuple().exponent
     if len(digits) - (int(exponent) if isinstance(exponent, int) else 0) > MAX_DIGITS:
@@ -117,11 +150,21 @@ def _decimal_to_canonical(d: Decimal) -> str:
 
 def _normalized_unit(unit: object, field: str) -> str:
     if not isinstance(unit, str) or not unit.strip():
-        raise FinanceTripletError(f"{field}: 单位必须为非空字符串")
+        raise FinanceTripletError(
+            f"{field}: 单位必须为非空字符串",
+            message_key="ies.finance.error.invalid_type",
+            params={"field": field, "expected_type": "nonempty_string"},
+            field_path=field,
+        )
     try:
         parse_unit_string(unit)
     except UnitParseError as exc:
-        raise FinanceTripletError(f"{field}: 单位无法识别 {unit!r}: {exc}") from exc
+        raise FinanceTripletError(
+            f"{field}: 单位无法识别 {unit!r}: {exc}",
+            message_key="ies.finance.error.invalid_unit",
+            params={"field": field, "unit": unit},
+            field_path=field,
+        ) from exc
     return unit
 
 
@@ -146,16 +189,33 @@ def _reference_id(value: object, field: str) -> str:
 def _require_keys(mapping: Mapping, keys: set[str], field: str) -> None:
     unknown = set(mapping) - keys
     if unknown:
-        raise FinanceTripletError(f"{field}: 未知字段 {sorted(unknown)}")
+        sorted_u = sorted(unknown)
+        raise FinanceTripletError(
+            f"{field}: 未知字段 {sorted_u}",
+            message_key="ies.finance.error.unknown_fields",
+            params={"field": field, "fields": ", ".join(sorted_u)},
+            field_path=field,
+        )
     missing = keys - set(mapping)
     if missing:
-        raise FinanceTripletError(f"{field}: 缺少字段 {sorted(missing)}")
+        sorted_m = sorted(missing)
+        raise FinanceTripletError(
+            f"{field}: 缺少字段 {sorted_m}",
+            message_key="ies.finance.error.missing_fields",
+            params={"field": field, "fields": ", ".join(sorted_m)},
+            field_path=field,
+        )
 
 
 def _require_section(mapping: Mapping, key: str, field: str) -> Mapping:
     raw = mapping.get(key)
     if not isinstance(raw, Mapping):
-        raise FinanceTripletError(f"{field}: 必须为字典，禁止 null")
+        raise FinanceTripletError(
+            f"{field}: 必须为字典，禁止 null",
+            message_key="ies.finance.error.mapping_required",
+            params={"field": field},
+            field_path=field,
+        )
     return raw
 
 
@@ -164,37 +224,67 @@ def _optional_section(mapping: Mapping, key: str, field: str) -> Mapping:
         return {}
     raw = mapping[key]
     if not isinstance(raw, Mapping):
-        raise FinanceTripletError(f"{field}: 必须为字典，禁止 null")
+        raise FinanceTripletError(
+            f"{field}: 必须为字典，禁止 null",
+            message_key="ies.finance.error.mapping_required",
+            params={"field": field},
+            field_path=field,
+        )
     return raw
 
 
 def _as_list(value: object, field: str) -> list:
     if not isinstance(value, list):
-        raise FinanceTripletError(f"{field}: 必须为列表")
+        raise FinanceTripletError(
+            f"{field}: 必须为列表",
+            message_key="ies.finance.error.invalid_type",
+            params={"field": field, "expected_type": "list"},
+            field_path=field,
+        )
     return value
 
 
 def _pos_int(value: object, field: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise FinanceTripletError(f"{field}: 必须为正整数")
+        raise FinanceTripletError(
+            f"{field}: 必须为正整数",
+            message_key="ies.finance.error.invalid_type",
+            params={"field": field, "expected_type": "positive_integer"},
+            field_path=field,
+        )
     return value
 
 
 def _nonneg_int(value: object, field: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-        raise FinanceTripletError(f"{field}: 必须为非负整数")
+        raise FinanceTripletError(
+            f"{field}: 必须为非负整数",
+            message_key="ies.finance.error.invalid_type",
+            params={"field": field, "expected_type": "nonnegative_integer"},
+            field_path=field,
+        )
     return value
 
 
 def _strict_bool(value: object, field: str) -> bool:
     if not isinstance(value, bool):
-        raise FinanceTripletError(f"{field}: 必须为布尔值")
+        raise FinanceTripletError(
+            f"{field}: 必须为布尔值",
+            message_key="ies.finance.error.invalid_type",
+            params={"field": field, "expected_type": "boolean"},
+            field_path=field,
+        )
     return value
 
 
 def _nonempty_str(value: object, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise FinanceTripletError(f"{field}: 必须为非空字符串")
+        raise FinanceTripletError(
+            f"{field}: 必须为非空字符串",
+            message_key="ies.finance.error.invalid_type",
+            params={"field": field, "expected_type": "nonempty_string"},
+            field_path=field,
+        )
     return value
 
 
@@ -254,26 +344,51 @@ class Money:
         _require_keys(mapping, {"value", "unit"}, field)
         value = _to_decimal_str(mapping["value"], f"{field}.value")
         if not allow_negative and value < 0:
-            raise FinanceTripletError(f"{field}.value: 禁止负数: {value}")
+            raise FinanceTripletError(
+                f"{field}.value: 禁止负数: {value}",
+                message_key="ies.finance.error.negative_forbidden",
+                params={"field": f"{field}.value"},
+                field_path=f"{field}.value",
+            )
         unit = mapping["unit"]
         if unit is None:
-            raise FinanceTripletError(f"{field}.unit: 禁止 null")
+            raise FinanceTripletError(
+                f"{field}.unit: 禁止 null",
+                message_key="ies.finance.error.invalid_type",
+                params={"field": f"{field}.unit", "expected_type": "nonempty_string"},
+                field_path=f"{field}.unit",
+            )
         return cls(value=value, unit=_normalized_unit(unit, f"{field}.unit"))
 
 
 def _ratio_money(value: object, field: str) -> Money:
     m = Money.from_dict(value, field=field)
     if m.unit != _DIMLESS_UNIT:
-        raise FinanceTripletError(f"{field}.unit: 无量纲比例单位必须为 '1'，实际 {m.unit!r}")
+        raise FinanceTripletError(
+            f"{field}.unit: 无量纲比例单位必须为 '1'，实际 {m.unit!r}",
+            message_key="ies.finance.error.unit_mismatch",
+            params={"field": f"{field}.unit", "expected": _DIMLESS_UNIT, "actual": m.unit},
+            field_path=f"{field}.unit",
+        )
     if m.value > Decimal("1"):
-        raise FinanceTripletError(f"{field}.value: 比例不得超过 1: {m.value}")
+        raise FinanceTripletError(
+            f"{field}.value: 比例不得超过 1: {m.value}",
+            message_key="ies.finance.error.ratio_out_of_range",
+            params={"field": f"{field}.value"},
+            field_path=f"{field}.value",
+        )
     return m
 
 
 def _currency_money(value: object, currency: str, field: str, *, allow_negative: bool = False) -> Money:
     m = Money.from_dict(value, allow_negative=allow_negative, field=field)
     if m.unit != currency:
-        raise FinanceTripletError(f"{field}.unit: 必须匹配币种 {currency!r}，实际 {m.unit!r}")
+        raise FinanceTripletError(
+            f"{field}.unit: 必须匹配币种 {currency!r}，实际 {m.unit!r}",
+            message_key="ies.finance.error.currency_mismatch",
+            params={"field": f"{field}.unit", "expected": currency, "actual": m.unit},
+            field_path=f"{field}.unit",
+        )
     return m
 
 
@@ -824,7 +939,7 @@ def _validate_default_tax_categories(
 @dataclass(frozen=True, slots=True)
 class OpeningLoss:
     amount: Money
-    last_usable_year: int
+    last_usable_year: int | None
 
     def to_dict(self) -> dict[str, object]:
         return {"amount": self.amount.to_dict(), "last_usable_year": self.last_usable_year}
@@ -832,10 +947,16 @@ class OpeningLoss:
     @classmethod
     def from_dict(cls, mapping: object, *, currency: str, field: str) -> OpeningLoss:
         if not isinstance(mapping, Mapping):
-            raise FinanceTripletError(f"{field}: 必须为字典")
+            raise FinanceTripletError(
+                f"{field}: 必须为字典",
+                message_key="ies.finance.error.mapping_required",
+                params={"field": field},
+                field_path=field,
+            )
         _require_keys(mapping, {"amount", "last_usable_year"}, field)
         amount = _currency_money(mapping["amount"], currency, f"{field}.amount")
-        last_year = _pos_int(mapping["last_usable_year"], f"{field}.last_usable_year")
+        raw_last = mapping["last_usable_year"]
+        last_year = None if raw_last is None else _pos_int(raw_last, f"{field}.last_usable_year")
         return cls(amount=amount, last_usable_year=last_year)
 
 
@@ -845,20 +966,51 @@ class IncomeTaxConfig:
     rate: Money
     loss_carryforward_years: int = 0
     opening_losses: tuple[OpeningLoss, ...] = ()
+    loss_deduction_limit_ratio: Money | None = None
+    loss_carryforward_indefinite: bool = False
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "enabled": self.enabled,
             "rate": self.rate.to_dict(),
             "loss_carryforward_years": self.loss_carryforward_years,
             "opening_losses": [item.to_dict() for item in self.opening_losses],
         }
+        if self.loss_deduction_limit_ratio is not None:
+            out["loss_deduction_limit_ratio"] = self.loss_deduction_limit_ratio.to_dict()
+        if self.loss_carryforward_indefinite:
+            out["loss_carryforward_indefinite"] = True
+        return out
 
     @classmethod
     def from_dict(cls, mapping: object, *, currency: str, field: str = "income_tax") -> IncomeTaxConfig:
         if not isinstance(mapping, Mapping):
-            raise FinanceTripletError(f"{field}: 必须为字典")
-        _require_keys(mapping, {"enabled", "rate", "loss_carryforward_years", "opening_losses"}, field)
+            raise FinanceTripletError(
+                f"{field}: 必须为字典",
+                message_key="ies.finance.error.mapping_required",
+                params={"field": field},
+                field_path=field,
+            )
+        required = {"enabled", "rate", "loss_carryforward_years", "opening_losses"}
+        optional = {"loss_deduction_limit_ratio", "loss_carryforward_indefinite"}
+        unknown = set(mapping) - (required | optional)
+        if unknown:
+            sorted_u = sorted(unknown)
+            raise FinanceTripletError(
+                f"{field}: 未知字段 {sorted_u}",
+                message_key="ies.finance.error.unknown_fields",
+                params={"field": field, "fields": ", ".join(sorted_u)},
+                field_path=field,
+            )
+        missing = required - set(mapping)
+        if missing:
+            sorted_m = sorted(missing)
+            raise FinanceTripletError(
+                f"{field}: 缺少字段 {sorted_m}",
+                message_key="ies.finance.error.missing_fields",
+                params={"field": field, "fields": ", ".join(sorted_m)},
+                field_path=field,
+            )
         enabled = _strict_bool(mapping["enabled"], f"{field}.enabled")
         rate = _ratio_money(mapping["rate"], f"{field}.rate")
         carry = _nonneg_int(mapping["loss_carryforward_years"], f"{field}.loss_carryforward_years")
@@ -867,7 +1019,31 @@ class IncomeTaxConfig:
             OpeningLoss.from_dict(item, currency=currency, field=f"{field}.opening_losses[{i}]")
             for i, item in enumerate(losses_raw)
         )
-        return cls(enabled=enabled, rate=rate, loss_carryforward_years=carry, opening_losses=losses)
+        limit_ratio: Money | None = None
+        if mapping.get("loss_deduction_limit_ratio") is not None:
+            limit_ratio = _ratio_money(
+                mapping["loss_deduction_limit_ratio"], f"{field}.loss_deduction_limit_ratio"
+            )
+            if limit_ratio.value <= 0:
+                raise FinanceTripletError(
+                    f"{field}.loss_deduction_limit_ratio: 必须 > 0",
+                    message_key="ies.finance.error.must_be_positive",
+                    params={"field": f"{field}.loss_deduction_limit_ratio"},
+                    field_path=f"{field}.loss_deduction_limit_ratio",
+                )
+        indefinite = (
+            _strict_bool(mapping["loss_carryforward_indefinite"], f"{field}.loss_carryforward_indefinite")
+            if "loss_carryforward_indefinite" in mapping
+            else False
+        )
+        return cls(
+            enabled=enabled,
+            rate=rate,
+            loss_carryforward_years=carry,
+            opening_losses=losses,
+            loss_deduction_limit_ratio=limit_ratio,
+            loss_carryforward_indefinite=indefinite,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1213,10 +1389,18 @@ class SurtaxRule:
     cit_deductible: bool
     base_pool: str | None = None
     base_from: AmountReference | None = None
+    deduct_credit_refunds: bool = False
 
     def __post_init__(self) -> None:
         if (self.base_pool is None) == (self.base_from is None):
             raise FinanceTripletError("surtax 必须在 base_pool 与 base_from 之间严格二选一互斥")
+        if self.deduct_credit_refunds and self.base_pool is None:
+            raise FinanceTripletError(
+                "surtax.deduct_credit_refunds 仅允许在 base_pool 模式下启用",
+                message_key="ies.finance.error.requires_base_pool",
+                params={"field": "surtax.deduct_credit_refunds"},
+                field_path="surtax.deduct_credit_refunds",
+            )
 
     @property
     def effective_base_from(self) -> AmountReference:
@@ -1248,26 +1432,61 @@ class SurtaxRule:
         else:
             assert self.base_from is not None
             out["base_from"] = self.base_from.to_dict()
+        if self.deduct_credit_refunds:
+            out["deduct_credit_refunds"] = True
         return out
 
 
 def _parse_surtax(surtax_id: str, mapping: object) -> SurtaxRule:
     field = f"surtaxes.{surtax_id}"
     if not isinstance(mapping, Mapping):
-        raise FinanceTripletError(f"{field}: 必须为字典")
+        raise FinanceTripletError(
+            f"{field}: 必须为字典",
+            message_key="ies.finance.error.mapping_required",
+            params={"field": field},
+            field_path=field,
+        )
     has_pool = "base_pool" in mapping
     has_from = "base_from" in mapping
     if has_pool == has_from:
-        raise FinanceTripletError(f"{field}: base_pool 与 base_from 必须严格二选一互斥")
-    expected_keys = {"display_name", "axis", "rate", "payment_lag", "cit_deductible"} | (
+        raise FinanceTripletError(
+            f"{field}: base_pool 与 base_from 必须严格二选一互斥",
+            message_key="ies.finance.error.base_pool_exclusive",
+            params={"field": field},
+            field_path=field,
+        )
+    required_keys = {"display_name", "axis", "rate", "payment_lag", "cit_deductible"} | (
         {"base_pool"} if has_pool else {"base_from"}
     )
-    _require_keys(mapping, expected_keys, field)
+    optional_keys = {"deduct_credit_refunds"}
+    unknown = set(mapping) - (required_keys | optional_keys)
+    if unknown:
+        sorted_u = sorted(unknown)
+        raise FinanceTripletError(
+            f"{field}: 未知字段 {sorted_u}",
+            message_key="ies.finance.error.unknown_fields",
+            params={"field": field, "fields": ", ".join(sorted_u)},
+            field_path=field,
+        )
+    missing = required_keys - set(mapping)
+    if missing:
+        sorted_m = sorted(missing)
+        raise FinanceTripletError(
+            f"{field}: 缺少字段 {sorted_m}",
+            message_key="ies.finance.error.missing_fields",
+            params={"field": field, "fields": ", ".join(sorted_m)},
+            field_path=field,
+        )
     display_name = _nonempty_str(mapping["display_name"], f"{field}.display_name")
     axis = mapping["axis"]
     if axis not in ("tax_month", "financial_year"):
         raise FinanceTripletError(f"{field}.axis 必须为 tax_month/financial_year")
     rate = _ratio_money(mapping["rate"], f"{field}.rate")
+    deduct_refunds = (
+        _strict_bool(mapping["deduct_credit_refunds"], f"{field}.deduct_credit_refunds")
+        if "deduct_credit_refunds" in mapping
+        else False
+    )
     payment_lag = _nonneg_int(mapping["payment_lag"], f"{field}.payment_lag")
     cit_deductible = _strict_bool(mapping["cit_deductible"], f"{field}.cit_deductible")
     if has_pool:
@@ -1278,6 +1497,14 @@ def _parse_surtax(surtax_id: str, mapping: object) -> SurtaxRule:
             payment_lag=payment_lag,
             cit_deductible=cit_deductible,
             base_pool=_validate_local_id(mapping["base_pool"], f"{field}.base_pool"),
+            deduct_credit_refunds=deduct_refunds,
+        )
+    if deduct_refunds:
+        raise FinanceTripletError(
+            f"{field}.deduct_credit_refunds 仅允许在 base_pool 模式下启用",
+            message_key="ies.finance.error.requires_base_pool",
+            params={"field": f"{field}.deduct_credit_refunds"},
+            field_path=f"{field}.deduct_credit_refunds",
         )
     base = parse_amount_reference(mapping["base_from"], field=f"{field}.base_from")
     if base.kind != "tax" or base.period is None or not (
@@ -2136,7 +2363,12 @@ class FinanceProfile:
     @classmethod
     def from_dict(cls, mapping: object) -> FinanceProfile:
         if not isinstance(mapping, Mapping):
-            raise FinanceTripletError("FinanceProfile 必须是字典")
+            raise FinanceTripletError(
+                "FinanceProfile 必须是字典",
+                message_key="ies.finance.error.mapping_required",
+                params={"field": "FinanceProfile"},
+                field_path="FinanceProfile",
+            )
         required = {
             "schema",
             "schema_version",
@@ -2150,14 +2382,40 @@ class FinanceProfile:
         optional = {"amounts", "cash_movements", "assets", "default_tax_categories"}
         unknown = set(mapping) - (required | optional)
         if unknown:
-            raise FinanceTripletError(f"FinanceProfile 未知字段: {sorted(unknown)}")
+            sorted_u = sorted(unknown)
+            raise FinanceTripletError(
+                f"FinanceProfile 未知字段: {sorted_u}",
+                message_key="ies.finance.error.unknown_fields",
+                params={"field": "FinanceProfile", "fields": ", ".join(sorted_u)},
+                field_path="FinanceProfile",
+            )
         missing = required - set(mapping)
         if missing:
-            raise FinanceTripletError(f"FinanceProfile 缺少字段: {sorted(missing)}")
+            sorted_m = sorted(missing)
+            raise FinanceTripletError(
+                f"FinanceProfile 缺少字段: {sorted_m}",
+                message_key="ies.finance.error.missing_fields",
+                params={"field": "FinanceProfile", "fields": ", ".join(sorted_m)},
+                field_path="FinanceProfile",
+            )
         if mapping["schema"] != SCHEMA_PROFILE:
-            raise FinanceTripletError(f"schema 非法: {mapping['schema']!r}")
+            raise FinanceTripletError(
+                f"schema 非法: {mapping['schema']!r}",
+                message_key="ies.finance.error.invalid_schema",
+                params={"field": "schema", "expected": SCHEMA_PROFILE, "actual": str(mapping["schema"])},
+                field_path="schema",
+            )
         if mapping["schema_version"] != SCHEMA_VERSION:
-            raise FinanceTripletError(f"schema_version 非法: {mapping['schema_version']!r}")
+            raise FinanceTripletError(
+                f"schema_version 非法: {mapping['schema_version']!r}",
+                message_key="ies.finance.error.invalid_schema",
+                params={
+                    "field": "schema_version",
+                    "expected": SCHEMA_VERSION,
+                    "actual": str(mapping["schema_version"]),
+                },
+                field_path="schema_version",
+            )
 
         profile_raw = _require_section(mapping, "profile", "profile")
         _require_keys(profile_raw, {"id", "region", "currency", "base_year", "price_basis"}, "profile")
@@ -2354,10 +2612,20 @@ class FinanceOverrides:
     @classmethod
     def from_dict(cls, mapping: object, *, profile: FinanceProfile | None = None) -> FinanceOverrides:
         if not isinstance(mapping, Mapping):
-            raise FinanceTripletError("FinanceOverrides 必须是字典")
+            raise FinanceTripletError(
+                "FinanceOverrides 必须是字典",
+                message_key="ies.finance.error.mapping_required",
+                params={"field": "FinanceOverrides"},
+                field_path="FinanceOverrides",
+            )
         for forbidden in _FORBIDDEN_OVERRIDE_TOP:
             if forbidden in mapping:
-                raise FinanceTripletError(f"FinanceOverrides 禁止出现字段: {forbidden!r}")
+                raise FinanceTripletError(
+                    f"FinanceOverrides 禁止出现字段: {forbidden!r}",
+                    message_key="ies.finance.error.forbidden_fields",
+                    params={"field": "FinanceOverrides", "fields": forbidden},
+                    field_path=forbidden,
+                )
         known = {
             "schema",
             "schema_version",
@@ -2374,23 +2642,64 @@ class FinanceOverrides:
         }
         unknown = set(mapping) - known
         if unknown:
-            raise FinanceTripletError(f"FinanceOverrides 未知字段: {sorted(unknown)}")
+            sorted_u = sorted(unknown)
+            raise FinanceTripletError(
+                f"FinanceOverrides 未知字段: {sorted_u}",
+                message_key="ies.finance.error.unknown_fields",
+                params={"field": "FinanceOverrides", "fields": ", ".join(sorted_u)},
+                field_path="FinanceOverrides",
+            )
         missing = {"schema", "schema_version", "profile_ref"} - set(mapping)
         if missing:
-            raise FinanceTripletError(f"FinanceOverrides 缺少字段: {sorted(missing)}")
+            sorted_m = sorted(missing)
+            raise FinanceTripletError(
+                f"FinanceOverrides 缺少字段: {sorted_m}",
+                message_key="ies.finance.error.missing_fields",
+                params={"field": "FinanceOverrides", "fields": ", ".join(sorted_m)},
+                field_path="FinanceOverrides",
+            )
         if mapping["schema"] != SCHEMA_OVERRIDES:
-            raise FinanceTripletError(f"schema 非法: {mapping['schema']!r}")
+            raise FinanceTripletError(
+                f"schema 非法: {mapping['schema']!r}",
+                message_key="ies.finance.error.invalid_schema",
+                params={"field": "schema", "expected": SCHEMA_OVERRIDES, "actual": str(mapping["schema"])},
+                field_path="schema",
+            )
         if mapping["schema_version"] != SCHEMA_VERSION:
-            raise FinanceTripletError(f"schema_version 非法: {mapping['schema_version']!r}")
+            raise FinanceTripletError(
+                f"schema_version 非法: {mapping['schema_version']!r}",
+                message_key="ies.finance.error.invalid_schema",
+                params={
+                    "field": "schema_version",
+                    "expected": SCHEMA_VERSION,
+                    "actual": str(mapping["schema_version"]),
+                },
+                field_path="schema_version",
+            )
 
         ref_raw = mapping["profile_ref"]
         if not isinstance(ref_raw, Mapping) or set(ref_raw) != {"id"}:
-            raise FinanceTripletError("profile_ref 必须为 {id}")
+            raise FinanceTripletError(
+                "profile_ref 必须为 {id}",
+                message_key="ies.finance.error.mapping_required",
+                params={"field": "profile_ref"},
+                field_path="profile_ref",
+            )
         ref_id = str(ref_raw["id"])
         if not _PROFILE_ID_RE.fullmatch(ref_id) or "__" in ref_id:
-            raise FinanceTripletError(f"profile_ref.id 非法: {ref_id!r}")
+            raise FinanceTripletError(
+                f"profile_ref.id 非法: {ref_id!r}",
+                message_key="ies.finance.error.invalid_value",
+                params={"field": "profile_ref.id"},
+                field_path="profile_ref.id",
+            )
         if profile is not None and profile.profile_id != ref_id:
-            raise FinanceTripletError(f"profile_ref 与目标 Profile 不一致 (id={ref_id})")
+            raise FinanceTripletError(
+                f"profile_ref 与目标 Profile 不一致 (id={ref_id})",
+                message_key="ies.finance.error.profile_ref_mismatch",
+                params={"profile_id": ref_id},
+                field_path="profile_ref.id",
+            )
 
         sections: dict[str, Mapping[str, object]] = {}
         for sec in (
@@ -2407,15 +2716,33 @@ class FinanceOverrides:
             for item_id, item_val in raw_sec.items():
                 item_id = _validate_local_id(item_id, f"{sec}.id")
                 if not isinstance(item_val, Mapping) or not item_val:
-                    raise FinanceTripletError(f"{sec}.{item_id} 必须为非空映射")
+                    raise FinanceTripletError(
+                        f"{sec}.{item_id} 必须为非空映射",
+                        message_key="ies.finance.error.mapping_required",
+                        params={"field": f"{sec}.{item_id}"},
+                        field_path=f"{sec}.{item_id}",
+                    )
                 validated[item_id] = dict(item_val)
             sections[sec] = validated
 
         inc_raw = _optional_section(mapping, "income_tax", "income_tax")
         if inc_raw:
-            bad_inc = set(inc_raw) - {"enabled", "rate", "loss_carryforward_years", "opening_losses"}
+            bad_inc = set(inc_raw) - {
+                "enabled",
+                "rate",
+                "loss_carryforward_years",
+                "opening_losses",
+                "loss_deduction_limit_ratio",
+                "loss_carryforward_indefinite",
+            }
             if bad_inc:
-                raise FinanceTripletError(f"income_tax 未知覆盖字段: {sorted(bad_inc)}")
+                sorted_b = sorted(bad_inc)
+                raise FinanceTripletError(
+                    f"income_tax 未知覆盖字段: {sorted_b}",
+                    message_key="ies.finance.error.unknown_fields",
+                    params={"field": "income_tax", "fields": ", ".join(sorted_b)},
+                    field_path="income_tax",
+                )
 
         defaults_raw = _optional_section(mapping, "default_tax_categories", "default_tax_categories")
         defaults_dict = (
@@ -2725,6 +3052,8 @@ def merge_effective(
                 existing.pop("base_from", None)
             elif "base_from" in patch and "base_pool" not in patch:
                 existing.pop("base_pool", None)
+                if "deduct_credit_refunds" not in patch:
+                    existing.pop("deduct_credit_refunds", None)
             surtaxes_out[sid] = _merge_dict_patch(existing, patch)
         else:
             surtaxes_out[sid] = _thaw(patch)

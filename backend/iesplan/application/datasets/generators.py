@@ -477,7 +477,12 @@ def trigger_dataset_regeneration_case(
             level=SEVERITY_INFO,
             code=TASK_QUEUED,
             message="数据集整体重新生成任务已入队",
-            context={"dataset_count": len(topo_ids), "topological_order": topo_ids},
+            context={
+                "event": "regen_queued",
+                "message_key": "ies.task.diag.regen_queued",
+                "dataset_count": len(topo_ids),
+                "topological_order": topo_ids,
+            },
         )
         tasks_domain.enqueue(
             task.id,

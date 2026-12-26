@@ -37,15 +37,22 @@ function preserveDecimalAtoms(ast: ParsedNode | null, jsVal: unknown): void {
 
 export function parseYamlOrJsonObject(
   text: string,
-): { value: Record<string, unknown> | null; errorKind: 'empty' | 'not_object' | 'syntax' | null; detail?: string } {
-  const trimmed = text.trim()
-  if (!trimmed) return { value: null, errorKind: 'empty' }
-  const doc = parseDocument(trimmed, { uniqueKeys: true, strict: true })
+): {
+  value: Record<string, unknown> | null
+  errorKind: 'empty' | 'not_object' | 'syntax' | null
+  detail?: string
+  line?: number
+  col?: number
+} {
+  if (!text.trim()) return { value: null, errorKind: 'empty' }
+  const doc = parseDocument(text, { uniqueKeys: true, strict: true })
   if (doc.errors.length > 0) {
+    const firstPos = doc.errors[0]?.linePos?.[0]
     return {
       value: null,
       errorKind: 'syntax',
       detail: doc.errors.map((e) => e.message).join('; '),
+      ...(firstPos ? { line: firstPos.line, col: firstPos.col } : {}),
     }
   }
   if (!isMap(doc.contents)) {

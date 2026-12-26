@@ -22,6 +22,7 @@ import {
 } from '../features/config'
 import type { PlanningConfigBody, PlanningConstraintDto, PlanningVariableDto } from '../features/config'
 import { ExpressionVariablePicker } from '../features/config/ExpressionVariablePicker'
+import { PlanningYamlError } from '../features/config/planningDocument'
 import {
   allocateUniqueKey,
   buildObjectivePresetExpression,
@@ -126,6 +127,7 @@ export default function PlanningPage() {
   const [documentText, setDocumentText] = useState(planningToYaml(EMPTY_PLANNING))
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [formErrorDetail, setFormErrorDetail] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const [devices, setDevices] = useState<Device[]>([])
@@ -508,6 +510,7 @@ export default function PlanningPage() {
       }
     }
     setFormError(null)
+    setFormErrorDetail(null)
     return {
       ...(baseConfig ?? EMPTY_PLANNING),
       objective: { ...(baseConfig?.objective ?? {}), sense, expression: expression.trim() },
@@ -545,17 +548,47 @@ export default function PlanningPage() {
             !parsed.objective || typeof parsed.objective !== 'object' || Array.isArray(parsed.objective) ||
             (parsed.variables !== undefined && (typeof parsed.variables !== 'object' || Array.isArray(parsed.variables))) ||
             (parsed.constraints !== undefined && (typeof parsed.constraints !== 'object' || Array.isArray(parsed.constraints)))) {
-          throw new Error('Planning YAML root needs an objective mapping')
+          throw new PlanningYamlError('missing_objective', 'Planning YAML root needs an objective mapping')
         }
         setBaseConfig(parsed)
         populateForm(parsed, devices)
       } catch (err) {
-        setFormError(String(err instanceof Error ? err.message : err))
+        applyPlanningYamlError(err)
         return
       }
     }
     setFormError(null)
+    setFormErrorDetail(null)
     setView(target)
+  }
+
+  function applyPlanningYamlError(err: unknown): void {
+    if (err instanceof PlanningYamlError) {
+      if (err.kind === 'root_not_mapping') {
+        setFormError(pt('ies.planning.yaml_root_not_mapping'))
+        setFormErrorDetail(null)
+        return
+      }
+      if (err.kind === 'missing_objective') {
+        setFormError(pt('ies.planning.yaml_missing_objective'))
+        setFormErrorDetail(null)
+        return
+      }
+      if (err.kind === 'missing_decimal_source') {
+        setFormError(pt('ies.planning.yaml_missing_decimal_source', { field: err.field ?? '' }))
+        setFormErrorDetail(null)
+        return
+      }
+      const header =
+        err.line !== undefined && err.col !== undefined
+          ? pt('ies.planning.yaml_syntax_error_at', { line: err.line, col: err.col })
+          : pt('ies.planning.yaml_syntax_error')
+      setFormError(header)
+      setFormErrorDetail(err.detail ?? null)
+      return
+    }
+    setFormError(pt('ies.planning.yaml_syntax_error'))
+    setFormErrorDetail(String(err instanceof Error ? err.message : err))
   }
 
   async function handleSave() {
@@ -565,7 +598,7 @@ export default function PlanningPage() {
       try {
         body = planningFromYaml(documentText)
       } catch (err) {
-        setFormError(String(err instanceof Error ? err.message : err))
+        applyPlanningYamlError(err)
         return
       }
     } else {
@@ -575,6 +608,7 @@ export default function PlanningPage() {
     }
     setSaving(true)
     setNotice(null)
+    setFormErrorDetail(null)
     try {
       const saved = await savePlanningConfig(projectId, body)
       applyConfig(saved.planning_config, saved.revision, devices)
@@ -662,7 +696,17 @@ export default function PlanningPage() {
         </div>
       </div>
       {notice && <Alert variant="success">{notice}</Alert>}
-      {formError && <Alert variant="error">{formError}</Alert>}
+      {formError && (
+        <Alert variant="error">
+          <div>{formError}</div>
+          {formErrorDetail && (
+            <details style={{ marginTop: 8 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12 }}>{pt('ies.common.tech_details')}</summary>
+              <pre style={{ marginTop: 6, marginBottom: 0, whiteSpace: 'pre-wrap', fontSize: 12 }}>{formErrorDetail}</pre>
+            </details>
+          )}
+        </Alert>
+      )}
       <PlatformSemanticsAlert error={semanticsError} />
 
       <fieldset disabled={saving} className="ies-fieldset-reset">

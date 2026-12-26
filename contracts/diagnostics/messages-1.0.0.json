@@ -774,6 +774,10 @@
       "zh-CN": "任务资源耗尽：{reason}",
       "en-US": "Task resources exhausted: {reason}"
     },
+    "ies.diag.task.resource_exhausted_detail": {
+      "zh-CN": "任务在阶段 {stage} 资源耗尽：{reason}",
+      "en-US": "Task resources exhausted at stage {stage}: {reason}."
+    },
     "ies.diag.task.running": {
       "zh-CN": "任务 {task_id} 正在求解(算法 {algo},精度等级 {precision})",
       "en-US": "Task {task_id} is running ({algo}, precision level {precision})."
@@ -786,6 +790,10 @@
       "zh-CN": "任务 {task_id} 求解失败:{reason}",
       "en-US": "Task {task_id} failed to solve: {reason}."
     },
+    "ies.diag.task.solve_failed_detail": {
+      "zh-CN": "任务 {task_id} 在阶段 {stage} 失败：{reason}",
+      "en-US": "Task {task_id} failed at stage {stage}: {reason}."
+    },
     "ies.diag.task.state_conflict": {
       "zh-CN": "任务当前状态不允许此操作",
       "en-US": "Current task state does not allow this operation"
@@ -793,6 +801,10 @@
     "ies.diag.task.timeout": {
       "zh-CN": "任务 {task_id} 超过求解时限 {seconds} 秒",
       "en-US": "Task {task_id} exceeded the solve time limit of {seconds} seconds."
+    },
+    "ies.diag.task.timeout_generic": {
+      "zh-CN": "任务 {task_id} 执行超时",
+      "en-US": "Task {task_id} timed out."
     },
     "ies.diag.tpl.api.device_id_mismatch": {
       "zh-CN": "device.id 与服务端计算结果不一致",
@@ -839,8 +851,148 @@
       "en-US": "Template YAML parse failed"
     },
     "ies.diag.valid.config_binding_invalid": {
-      "zh-CN": "计算配置中引用的设备、端口、因子单位或数据集列失效或不兼容：{detail}",
-      "en-US": "Calculation config binding (device, port, factor unit, or dataset column) is invalid or incompatible: {detail}"
+      "zh-CN": "计算配置绑定 {field} 无效或不兼容（原因：{reason_code}）",
+      "en-US": "Calculation config binding {field} is invalid or incompatible (reason: {reason_code})"
+    },
+    "ies.diag.valid.config_binding.data_raw_forbidden": {
+      "zh-CN": "{field} 禁止直接引用原始观测数据集 (data_raw) #{dataset_id}",
+      "en-US": "{field} must not reference raw observation dataset (data_raw) #{dataset_id}"
+    },
+    "ies.diag.valid.config_binding.data_reference_unit_mismatch": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 列 {column} 单位 {unit} 与要求量纲 {expected_unit} 不兼容",
+      "en-US": "{field} references dataset #{dataset_id} column {column} with unit {unit}, incompatible with expected dimension {expected_unit}"
+    },
+    "ies.diag.valid.config_binding.dataset_column_missing": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 不包含列 {column}",
+      "en-US": "{field} references dataset #{dataset_id}, which does not contain column {column}"
+    },
+    "ies.diag.valid.config_binding.dataset_missing": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 不存在、已废弃或不属于当前项目",
+      "en-US": "{field} references dataset #{dataset_id}, which does not exist, is deprecated, or belongs to another project"
+    },
+    "ies.diag.valid.config_binding.dataset_mode_not_allowed": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 模式 {source_mode} 不在允许列表 [{allowed_modes}] 中",
+      "en-US": "{field} references dataset #{dataset_id} with mode {source_mode}, not in allowed modes [{allowed_modes}]"
+    },
+    "ies.diag.valid.config_binding.dataset_not_up_to_date": {
+      "zh-CN": "{field} 引用的数据生成器数据集 #{dataset_id} 状态为 {generation_status}，须先重新生成",
+      "en-US": "{field} references generated dataset #{dataset_id} with status {generation_status}; regenerate it first"
+    },
+    "ies.diag.valid.config_binding.dataset_quality_blocked": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 最新版本 #{dataset_version_id} 存在阻断性质量错误",
+      "en-US": "{field} references dataset #{dataset_id} version #{dataset_version_id} with blocking quality errors"
+    },
+    "ies.diag.valid.config_binding.dataset_unready": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 尚未上传有效版本或缺少静态输出列声明",
+      "en-US": "{field} references dataset #{dataset_id}, which has no valid version or declared output columns"
+    },
+    "ies.diag.valid.config_binding.dataset_version_missing": {
+      "zh-CN": "{field} 引用的数据集 #{dataset_id} 缺少已物化的有效版本",
+      "en-US": "{field} references dataset #{dataset_id}, which lacks a materialized valid version"
+    },
+    "ies.diag.valid.config_binding.device_asset_origin_mismatch": {
+      "zh-CN": "{field} 引用的设备 {instance_id} 资产来源 {asset_origin} 不在允许列表 [{allowed_asset_origins}] 中",
+      "en-US": "{field} references device {instance_id} with asset origin {asset_origin}, not in allowed origins [{allowed_asset_origins}]"
+    },
+    "ies.diag.valid.config_binding.device_category_mismatch": {
+      "zh-CN": "{field} 引用的设备 {instance_id} 类别 {category} 不在允许列表 [{allowed_categories}] 中",
+      "en-US": "{field} references device {instance_id} with category {category}, not in allowed categories [{allowed_categories}]"
+    },
+    "ies.diag.valid.config_binding.device_not_found": {
+      "zh-CN": "{field} 引用的设备实例 {instance_id} 不存在于当前项目模型中",
+      "en-US": "{field} references device instance {instance_id}, which does not exist in the current project model"
+    },
+    "ies.diag.valid.config_binding.duplicate_target_reference": {
+      "zh-CN": "{field} 重复引用了同一目标 {target_label}",
+      "en-US": "{field} duplicates a reference to target {target_label}"
+    },
+    "ies.diag.valid.config_binding.factor_product_dimension_mismatch": {
+      "zh-CN": "{field} 的因子单位 {factor_unit} 与端口 {instance_id}.{interface} ({port_unit}) 的乘积量纲与目标 {product_unit_compatible_with} 不兼容",
+      "en-US": "{field} factor unit {factor_unit} multiplied by port {instance_id}.{interface} ({port_unit}) is incompatible with target dimension {product_unit_compatible_with}"
+    },
+    "ies.diag.valid.config_binding.interface_carrier_mismatch": {
+      "zh-CN": "{field} 引用的端口 {instance_id}.{interface} 载体 {carrier} 不在允许列表 [{allowed_carriers}] 中",
+      "en-US": "{field} references port {instance_id}.{interface} with carrier {carrier}, not in allowed carriers [{allowed_carriers}]"
+    },
+    "ies.diag.valid.config_binding.interface_not_found": {
+      "zh-CN": "{field} 引用的端口 {instance_id}.{interface} 不存在于设备模型中",
+      "en-US": "{field} references port {instance_id}.{interface}, which does not exist on the device model"
+    },
+    "ies.diag.valid.config_binding.interface_type_mismatch": {
+      "zh-CN": "{field} 引用的端口 {instance_id}.{interface} 类型 {interface_type} 不在允许列表 [{allowed_interface_types}] 中",
+      "en-US": "{field} references port {instance_id}.{interface} with type {interface_type}, not in allowed types [{allowed_interface_types}]"
+    },
+    "ies.diag.valid.config_binding.interface_unit_mismatch": {
+      "zh-CN": "{field} 引用的端口 {instance_id}.{interface} 单位 {unit} 与要求量纲 {expected_unit} 不兼容",
+      "en-US": "{field} references port {instance_id}.{interface} with unit {unit}, incompatible with expected dimension {expected_unit}"
+    },
+    "ies.diag.valid.config_binding.invalid_column": {
+      "zh-CN": "{field}.column（数据集 #{dataset_id}）须为非空数据列名",
+      "en-US": "{field}.column (dataset #{dataset_id}) must be a non-empty column name"
+    },
+    "ies.diag.valid.config_binding.invalid_data_reference": {
+      "zh-CN": "{field} 须为数据集列引用对象",
+      "en-US": "{field} must be a dataset column reference object"
+    },
+    "ies.diag.valid.config_binding.invalid_data_reference_shape": {
+      "zh-CN": "{field} 数据集列引用须恰含 dataset_id 与 column 字段",
+      "en-US": "{field} dataset column reference must contain only dataset_id and column"
+    },
+    "ies.diag.valid.config_binding.invalid_dataset_id": {
+      "zh-CN": "{field} 的数据集 ID 无效",
+      "en-US": "{field} has an invalid dataset ID"
+    },
+    "ies.diag.valid.config_binding.invalid_factor_kind": {
+      "zh-CN": "{field}.kind 须为 constant 或 dataset_column，实际为 {kind}",
+      "en-US": "{field}.kind must be constant or dataset_column, got {kind}"
+    },
+    "ies.diag.valid.config_binding.invalid_factor_reference": {
+      "zh-CN": "{field} 须为因子值对象 (constant 或 dataset_column)",
+      "en-US": "{field} must be a factor reference object (constant or dataset_column)"
+    },
+    "ies.diag.valid.config_binding.invalid_factor_reference_shape": {
+      "zh-CN": "{field} 因子引用字段结构不正确",
+      "en-US": "{field} has an invalid factor reference shape"
+    },
+    "ies.diag.valid.config_binding.invalid_factor_value": {
+      "zh-CN": "{field}.value 须为有限数字",
+      "en-US": "{field}.value must be a finite number"
+    },
+    "ies.diag.valid.config_binding.invalid_instance_id": {
+      "zh-CN": "{field}.instance_id 须为非空设备实例 ID",
+      "en-US": "{field}.instance_id must be a non-empty device instance ID"
+    },
+    "ies.diag.valid.config_binding.invalid_interface_id": {
+      "zh-CN": "{field}.interface（设备 {instance_id}）须为非空端口 ID",
+      "en-US": "{field}.interface (device {instance_id}) must be a non-empty port ID"
+    },
+    "ies.diag.valid.config_binding.invalid_parameters": {
+      "zh-CN": "{field} 须为参数对象",
+      "en-US": "{field} must be a parameters object"
+    },
+    "ies.diag.valid.config_binding.invalid_product_unit": {
+      "zh-CN": "{field} 乘积量纲校验单位解析失败（端口单位 {port_unit}，因子单位 {factor_unit}）",
+      "en-US": "{field} failed to parse units for product dimension check (port unit: {port_unit}, factor unit: {factor_unit})"
+    },
+    "ies.diag.valid.config_binding.invalid_project_reference": {
+      "zh-CN": "{field} 须为项目实体引用对象",
+      "en-US": "{field} must be a project entity reference object"
+    },
+    "ies.diag.valid.config_binding.invalid_unit": {
+      "zh-CN": "{field} 使用了非法或未注册单位 {unit}",
+      "en-US": "{field} uses an invalid or unregistered unit: {unit}"
+    },
+    "ies.diag.valid.config_binding.missing_paired_port": {
+      "zh-CN": "{field} 缺少成对绑定的同级端口字段 {port_field}",
+      "en-US": "{field} is missing the paired sibling port field {port_field}"
+    },
+    "ies.diag.valid.config_binding.paired_port_not_found": {
+      "zh-CN": "{field} 配对的端口 {instance_id}.{interface} 不存在于当前项目模型中",
+      "en-US": "{field} paired port {instance_id}.{interface} does not exist in the current project model"
+    },
+    "ies.diag.valid.config_binding.unannotated_dataset_reference": {
+      "zh-CN": "{field} 使用了保留的数据集列引用结构，但 Schema 未声明 data_reference 或 factor_reference",
+      "en-US": "{field} uses a reserved dataset column reference shape without a data_reference or factor_reference schema annotation"
     },
     "ies.diag.valid.config_not_saved": {
       "zh-CN": "计算配置未保存(无默认配置可用)",
@@ -1005,6 +1157,90 @@
     "ies.expr.type_error": {
       "zh-CN": "表达式 {expr} 类型错误:{reason}",
       "en-US": "Expression {expr} type error: {reason}"
+    },
+    "ies.finance.error.base_pool_exclusive": {
+      "zh-CN": "{field} 的 base_pool 与 base_from 必须严格二选一",
+      "en-US": "{field} must specify exactly one of base_pool or base_from"
+    },
+    "ies.finance.error.currency_mismatch": {
+      "zh-CN": "{field} 币种不匹配（预期 {expected}，实际 {actual}）",
+      "en-US": "{field} currency mismatch (expected {expected}, got {actual})"
+    },
+    "ies.finance.error.decimal_string_required": {
+      "zh-CN": "{field} 必须为十进制字符串（禁止 float/int/bool/null）",
+      "en-US": "{field} must be a decimal string (float/int/bool/null forbidden)"
+    },
+    "ies.finance.error.forbidden_fields": {
+      "zh-CN": "{field} 禁止出现字段：{fields}",
+      "en-US": "{field} contains forbidden fields: {fields}"
+    },
+    "ies.finance.error.invalid_decimal": {
+      "zh-CN": "{field} 十进制数值格式非法",
+      "en-US": "{field} has an invalid decimal format"
+    },
+    "ies.finance.error.invalid_schema": {
+      "zh-CN": "{field} 非法（预期 {expected}，实际 {actual}）",
+      "en-US": "Invalid {field} (expected {expected}, got {actual})"
+    },
+    "ies.finance.error.invalid_type": {
+      "zh-CN": "{field} 类型非法，预期 {expected_type}",
+      "en-US": "Invalid type for {field}, expected {expected_type}"
+    },
+    "ies.finance.error.invalid_unit": {
+      "zh-CN": "{field} 单位无法识别：{unit}",
+      "en-US": "Unrecognized unit for {field}: {unit}"
+    },
+    "ies.finance.error.invalid_value": {
+      "zh-CN": "{field} 取值非法",
+      "en-US": "Invalid value for {field}"
+    },
+    "ies.finance.error.mapping_required": {
+      "zh-CN": "{field} 必须为映射对象",
+      "en-US": "{field} must be a mapping"
+    },
+    "ies.finance.error.missing_fields": {
+      "zh-CN": "{field} 缺少必填字段：{fields}",
+      "en-US": "{field} is missing required fields: {fields}"
+    },
+    "ies.finance.error.must_be_positive": {
+      "zh-CN": "{field} 必须大于 0",
+      "en-US": "{field} must be greater than 0"
+    },
+    "ies.finance.error.negative_forbidden": {
+      "zh-CN": "{field} 不得为负数",
+      "en-US": "{field} must be non-negative"
+    },
+    "ies.finance.error.nonfinite_number": {
+      "zh-CN": "{field} 禁止 NaN 或 Infinity",
+      "en-US": "{field} must be finite (NaN/Infinity forbidden)"
+    },
+    "ies.finance.error.profile_ref_mismatch": {
+      "zh-CN": "profile_ref 与目标 Profile 不一致 (id={profile_id})",
+      "en-US": "profile_ref does not match target Profile (id={profile_id})"
+    },
+    "ies.finance.error.ratio_out_of_range": {
+      "zh-CN": "{field} 比例不得超过 1",
+      "en-US": "{field} ratio must not exceed 1"
+    },
+    "ies.finance.error.requires_base_pool": {
+      "zh-CN": "{field} 仅允许在 base_pool 模式下启用",
+      "en-US": "{field} is only allowed with base_pool"
+    },
+    "ies.finance.error.unit_mismatch": {
+      "zh-CN": "{field} 单位不匹配（预期 {expected}，实际 {actual}）",
+      "en-US": "{field} unit mismatch (expected {expected}, got {actual})"
+    },
+    "ies.finance.error.unknown_fields": {
+      "zh-CN": "{field} 存在未知字段：{fields}",
+      "en-US": "{field} has unknown fields: {fields}"
+    },
+    "ies.finance.error.unknown_template": {
+      "zh-CN": "未知的内置地区财税模板：{template_id}",
+      "en-US": "Unknown built-in regional finance template: {template_id}"
+    },
+    "ies.finance.error.unsupported_currency": {
+      "zh-CN": "不支持的结算币种：{currency}",
+      "en-US": "Unsupported settlement currency: {currency}"
     },
     "ies.msg.err.generic": {
       "zh-CN": "操作失败:{reason}",

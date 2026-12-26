@@ -641,7 +641,7 @@ export default function SettingsPage() {
               target="_blank"
               rel="noopener noreferrer"
               className="ies-about-brand"
-              aria-label="pIES Official Website"
+              aria-label={t('ies.about.official_website_aria')}
             >
               <BrandMark className="ies-about-brand__mark" title="pIES" />
               <div className="ies-about-brand__meta">

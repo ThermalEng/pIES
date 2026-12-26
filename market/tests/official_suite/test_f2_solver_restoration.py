@@ -109,7 +109,7 @@ def _target_campus_config(
 ) -> CalculationConfig:
     return CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.1",
+        generator="ies.generator.highs_milp@1.4.2",
         solver="ies.solver.highs@1.16.2",
         algorithm=None,
         evaluators=(),
@@ -128,7 +128,7 @@ def _succeeded_receipt(*, bundle_id: str = "bundle-f2", receipt_id: str = "rcpt-
         assembly_id="asm-1",
         calculation_config_id="cfg-1",
         attempt_id="att-1",
-        generator_ref="ies.generator.highs_milp@1.4.1",
+        generator_ref="ies.generator.highs_milp@1.4.2",
         solver_ref="ies.solver.highs@1.16.2",
         executor_ref="ies.executor.local_process@1.0.0",
         executable_ref="ies.solver.highs@1.16.2",

@@ -193,10 +193,7 @@ function DiagnosticItem({
       {loc ? <p className="ies-diagnostics__loc">{loc}</p> : null}
       {diag.fix_hint_key ? (
         <p className="ies-diagnostics__fix">
-          {pt('ies.diag.fix_hint')}:{' '}
-          {diag.code === 'CONN-NODE-001' && diag.location?.field === 'incoming'
-            ? translate('ies.fix.conn.node_no_incoming', diag.params)
-            : translate(diag.fix_hint_key, diag.params)}
+          {pt('ies.diag.fix_hint')}: {translate(diag.fix_hint_key, diag.params)}
         </p>
       ) : null}
     </li>

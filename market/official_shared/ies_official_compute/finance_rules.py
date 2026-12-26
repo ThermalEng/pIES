@@ -107,11 +107,34 @@ def settle_vat_period(
 
 
 @dataclass(frozen=True, slots=True)
+class SurtaxBaseDeduction:
+    """留抵退税次期抵减附加税计税依据单期结果（财政部/税务总局公告 2021 年第 28 号）。"""
+
+    deducted: Decimal
+    taxable_base: Decimal
+    carry_next: Decimal
+
+
+def apply_refund_base_deduction(
+    *,
+    paid_vat: Decimal,
+    pending_deduction: Decimal,
+) -> SurtaxBaseDeduction:
+    """本期从附加税计税依据中扣减可用留抵退税待抵减余额，未扣完继续结转下期。"""
+    deducted = min(max(paid_vat, Decimal("0")), max(pending_deduction, Decimal("0")))
+    return SurtaxBaseDeduction(
+        deducted=deducted,
+        taxable_base=paid_vat - deducted,
+        carry_next=pending_deduction - deducted,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class LossBalance:
-    """一笔可抵扣亏损余额：amount 金额，last_usable_year 最后可用年度（含）。"""
+    """一笔可抵扣亏损余额：amount 金额，last_usable_year 最后可用年度（含；None 表示无限期结转）。"""
 
     amount: Decimal
-    last_usable_year: int
+    last_usable_year: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,21 +156,32 @@ def use_losses(
     balances: tuple[LossBalance, ...],
     year: int,
     carryforward_years: int,
+    deduction_limit_ratio: Decimal | None = None,
+    carryforward_indefinite: bool = False,
 ) -> LossUseResult:
-    """先到期先用：``last_usable_year < year`` 先全额核销；未到期按
-    ``(last_usable_year, 输入顺序)`` 抵扣当年正基数。新生亏损
-    ``max(−base, 0)``，``last_usable_year = year + carryforward_years``，
-    本期不参与抵扣、只进入以后可用余额。"""
+    """先到期先用：``last_usable_year < year`` 先全额核销（``None`` 无限期不过期）；
+    未到期按 ``(是否无限期, last_usable_year, 输入顺序)`` 抵扣当年正基数。
+    ``deduction_limit_ratio`` 非空时年度抵扣上限为 ``max(base, 0) * ratio``（如美国 26 USC §172 80% 限额）。
+    新生亏损 ``max(−base, 0)``，``last_usable_year`` 在 ``carryforward_indefinite`` 为 True 时为 ``None``，
+    否则为 ``year + carryforward_years``；本期不参与抵扣、只进入以后可用余额。"""
     uses = [Decimal("0")] * len(balances)
     write_offs = [Decimal("0")] * len(balances)
     survivors: list[tuple[int, LossBalance]] = []
     for position, item in enumerate(balances):
-        if item.last_usable_year < year:
+        if item.last_usable_year is not None and item.last_usable_year < year:
             write_offs[position] = item.amount
         else:
             survivors.append((position, item))
-    need = max(taxable_base, Decimal("0"))
-    for position, item in sorted(survivors, key=lambda entry: (entry[1].last_usable_year, entry[0])):
+    pos_base = max(taxable_base, Decimal("0"))
+    need = pos_base if deduction_limit_ratio is None else pos_base * deduction_limit_ratio
+    for position, item in sorted(
+        survivors,
+        key=lambda entry: (
+            entry[1].last_usable_year is None,
+            entry[1].last_usable_year or 0,
+            entry[0],
+        ),
+    ):
         take = min(item.amount, need)
         uses[position] = take
         need -= take
@@ -158,7 +192,8 @@ def use_losses(
         if left > 0:
             remaining.append(LossBalance(amount=left, last_usable_year=item.last_usable_year))
     if generated > 0:
-        remaining.append(LossBalance(amount=generated, last_usable_year=year + carryforward_years))
+        last_year = None if carryforward_indefinite else (year + carryforward_years)
+        remaining.append(LossBalance(amount=generated, last_usable_year=last_year))
     return LossUseResult(
         uses=tuple(uses),
         write_offs=tuple(write_offs),

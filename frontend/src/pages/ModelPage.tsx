@@ -1497,7 +1497,7 @@ function PrototypeLibraryDrawer({
   onTogglePreference: (item: LocalArtifactDto, patch: { in_palette?: boolean; pinned?: boolean }) => void
   onCloneToCanvas: (item: LocalArtifactDto) => void
 }) {
-  const { locale } = useI18n()
+  const { t, locale } = useI18n()
   const [q, setQ] = useState('')
   const [catFilter, setCatFilter] = useState<'all' | DeviceCategory>('all')
   const [tierFilter, setTierFilter] = useState<'all' | DeviceTier>('all')
@@ -1533,7 +1533,7 @@ function PrototypeLibraryDrawer({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={locale === 'zh' ? '按名称 / ID / 标签搜索…' : 'Search name / ID / tag…'}
-          aria-label="Search library"
+          aria-label={t('ies.modeling.search_library')}
         />
         <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value as 'all' | DeviceCategory)} aria-label={lt('sidebar.save_lib_cat')}>
           <option value="all">{lt('panel.drawer_all')}</option>
@@ -1546,7 +1546,7 @@ function PrototypeLibraryDrawer({
           <option value="generic">{lt('panel.tier_generic')}</option>
           <option value="specialized">{lt('panel.tier_specialized')}</option>
         </Select>
-        <Select value={carrierFilter} onChange={(e) => setCarrierFilter(e.target.value)} aria-label="Carrier filter">
+        <Select value={carrierFilter} onChange={(e) => setCarrierFilter(e.target.value)} aria-label={t('ies.modeling.carrier_filter')}>
           <option value="all">{locale === 'zh' ? '全部介质' : 'All carriers'}</option>
           {allCarriers.map((c) => (
             <option key={c} value={c}>{c}</option>

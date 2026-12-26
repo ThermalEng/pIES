@@ -200,11 +200,16 @@ constraints:
 
   const stable = await page.locator('#planning-yaml').inputValue()
   // Syntax failure: local editor keeps the user's exact erroneous bytes.
-  const malformed = stable + '\nbad_yaml: ['
+  const malformed = '\n\n' + stable + '\nbad_yaml: ['
   await page.locator('#planning-yaml').fill(malformed)
   await page.getByRole('button', { name: /保存规划配置|Save planning config/ }).click()
   await expect(page.locator('#planning-yaml')).toHaveValue(malformed)
-  await expect(page.getByRole('alert').first()).toBeVisible()
+  const line = malformed.split('\n').length
+  const syntax = page.locator('.ies-alert--error').filter({ hasText: `规划 YAML 语法无效（第 ${line} 行` })
+  await expect(syntax).toBeVisible()
+  await expect(syntax.locator('pre')).toBeHidden()
+  await syntax.getByText('技术详情').click()
+  await expect(syntax.locator('pre')).toContainText(`line ${line}`)
 
   // Semantic failures: dispatch the real PUT, display the server's public
   // diagnostic rather than discarding or converting the input.

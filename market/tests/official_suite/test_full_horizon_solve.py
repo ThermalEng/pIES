@@ -687,7 +687,7 @@ class TestGeneratorEmptySeriesHorizon:
         finance = merge_effective(FinanceProfile.from_dict(payload), None)
         config = CalculationConfig(
             mode="planning",
-            generator="ies.generator.highs_milp@1.4.1",
+            generator="ies.generator.highs_milp@1.4.2",
             solver="ies.solver.highs@1.16.2",
             precision="medium",
             time_limit_seconds=600,

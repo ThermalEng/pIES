@@ -1110,7 +1110,7 @@ def validate_parameter_bindings(
             raise ParameterBindingError(
                 f"{field_label} 乘积量纲校验单位解析失败: {exc}",
                 field=field_label,
-                reason="invalid_unit",
+                reason="invalid_product_unit",
                 params={"port_unit": port.unit, "factor_unit": factor_unit, "detail": str(exc)},
             ) from exc
 

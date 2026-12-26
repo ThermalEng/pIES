@@ -13,6 +13,17 @@ This page records only implemented and accepted changes in reverse chronological
 | Minimum direct-upgrade baseline (`MIN_UPGRADE_FROM`) | `2.0.0` (supports both in-place DB upgrades and cross-host `v2.0.0` `.pies.zip` imports migrating seamlessly to `2.1.0`) |
 | First general public release version | `2.0.0` |
 
+## Unreleased (`beta`)
+
+### 2026-12-26 — Regional Tax Rule Fixes, Official Plugin Patch Versions & Bilingual Diagnostics Cleanup
+
+- **When completed**: 2026-12-26 (`beta` branch, not yet frozen for release).
+- **What changed**:
+  - **Regional tax rules & plugin patch releases**: Fixed CN-Mainland cooling carrier `cooling` → `cool` (keeping `water` neutral), added pool-shared CN VAT credit refund next-period surtax base deduction (`deduct_credit_refunds`) and US post-2017 ordinary corporate NOL 80% cap & indefinite carryforward (`loss_deduction_limit_ratio`, `loss_carryforward_indefinite`, nullable `last_usable_year`). Left published `ies.generator.highs_milp@1.4.1` and `ies.evaluator.finance@1.3.1` untouched and added `1.4.2` / `1.3.2`. Added `template_version` deterministic versioning to built-in regional templates (`tpl.<slug>.<currency>` for v1; `tpl.<slug>.v2.<currency>` for bumped CN/US v2), keeping previously registered templates immutable for lossless package round-trips and leaving `next_release.STEPS` empty.
+  - **Diagnostics & bilingual parity**: Added structured `ies.finance.error.*` keys without `{detail}` in primary templates, separated raw technical details into `raw_detail`, and synced bilingual developer/user manuals (removing erroneous claims of built-in JP/UK templates).
+- **What problem it solved**: Fixed official cooling port tax-category mismatch, missing CN refund surtax base deduction, US post-2017 NOL modeling gap, and cross-language error leaks.
+- **Release status**: On `beta` pending final verification and release-segment freeze.
+
 ## `2.1.0` — Frozen Release Migration Segment, Multi-Region/5 Currencies, Monthly Mode & Formula Generator, `r4` Device Polish & Unified Package Import Migration
 
 ### 2026-12-26 — `2.1.0` Release Freeze: Freeze `v2_1_0` Migration Segment, Align Monorepo Versions & Remove README Construction Banners

@@ -321,6 +321,38 @@ def test_effective_not_authorable(client: TestClient, db_session: Session) -> No
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "unit", "suffix", "key"),
+    [
+        ("rate", "1.20", "1", ".value", "ratio_out_of_range"),
+        ("rate", "0.25", "", ".unit", "invalid_type"),
+        ("rate", "0.25", 1, ".unit", "invalid_type"),
+        ("rate", "0.25", "bad_unit", ".unit", "invalid_unit"),
+        ("loss_deduction_limit_ratio", "0", "1", "", "must_be_positive"),
+    ],
+)
+def test_finance_validation_envelope(client, db_session, field, value, unit, suffix, key):
+    headers, _ = _owner(client, db_session)
+    income = {**PROFILE_PAYLOAD["income_tax"], field: {"value": value, "unit": unit}}
+    resp = client.post(
+        "/api/finance-profiles",
+        json={"finance_profile": {**PROFILE_PAYLOAD, "income_tax": income}},
+        headers=headers,
+    )
+    assert resp.status_code == 400, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "PROJ-FIN-001"
+    assert error["message_key"] == f"ies.finance.error.{key}"
+    params = error["params"]
+    if key == "invalid_type":
+        assert params["expected_type"] == "nonempty_string"
+    elif key == "invalid_unit":
+        assert params["unit"] == unit
+    assert params["field"].endswith(f"income_tax.{field}{suffix}")
+    assert params["field"] == error["location"]["field"]
+    assert params["field"] in params["raw_detail"] and "detail" not in params
+
+
 def test_overrides_save_remerges_effective(client: TestClient, db_session: Session) -> None:
     headers, pid = _owner(client, db_session)
     _register_profile(client, headers)
@@ -1113,7 +1145,7 @@ def test_restoring_pre_upgrade_version_keeps_planning_editable(client, db_sessio
 def test_apply_finance_template_reuses_single_registry_row(
     client: TestClient, db_session: Session
 ) -> None:
-    """反复应用同一内置地区模板（含跨项目同币种）必须按 tpl.<slug>.<currency> 幂等复用单行。"""
+    """反复应用同一内置地区模板（含跨项目同币种）必须按模板版本与币种 幂等复用单行。"""
     from iesplan.storage import list_refs
 
     headers, pid1 = _owner(client, db_session, "tpl_reuse_1")
@@ -1138,7 +1170,7 @@ def test_apply_finance_template_reuses_single_registry_row(
     )
     assert r1.status_code == 200, r1.text
     row1 = r1.json()["row"]
-    assert row1["profile_id"] == "tpl.cn_general_industrial.cny"
+    assert row1["profile_id"] == "tpl.cn_general_industrial.v2.cny"
 
     r2 = client.post(
         f"/api/projects/{pid1}/finance-profile/from-template",
@@ -1158,11 +1190,12 @@ def test_apply_finance_template_reuses_single_registry_row(
 
     listed = client.get("/api/finance-profiles", headers=headers).json()
     assert listed["count"] == 1
-    assert listed["items"][0]["profile_id"] == "tpl.cn_general_industrial.cny"
+    assert listed["items"][0]["profile_id"] == "tpl.cn_general_industrial.v2.cny"
     assert listed["items"][0]["id"] == row1["id"]
 
     total_rows = db_session.execute(
-        text("SELECT COUNT(*) FROM finance_profiles WHERE profile_id LIKE 'tpl.cn_general_industrial.cny%'")
+        text("SELECT COUNT(*) FROM finance_profiles WHERE profile_id LIKE :prefix"),
+        {"prefix": "tpl.cn_general_industrial.%"},
     ).scalar_one()
     assert total_rows == 1
 

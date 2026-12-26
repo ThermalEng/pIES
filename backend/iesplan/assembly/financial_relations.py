@@ -190,7 +190,12 @@ def financial_dependency_graph(doc, finance, evaluation) -> FinancialDependencyG
                 edges.append(
                     FinancialDependencyEdge(("income_tax", "income_tax", axis, period, "taxable_base"), field)
                 )
-                for prev in range(max(1, period - finance.income_tax.loss_carryforward_years), period):
+                start = (
+                    1
+                    if finance.income_tax.loss_carryforward_indefinite
+                    else max(1, period - finance.income_tax.loss_carryforward_years)
+                )
+                for prev in range(start, period):
                     edges.append(
                         FinancialDependencyEdge(
                             ("income_tax", "income_tax", axis, prev, "taxable_base"),

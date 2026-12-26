@@ -646,14 +646,28 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
     await expect(page).toHaveURL(/\/finance$/)
 
     // 非法 YAML/JSON: 本地拦截, 输入保留
-    const badYaml = 'schema: ies.finance-profile\ntax_categories: [broken'
+    const badYaml = '\n\nschema: ies.finance-profile\ntax_categories: [broken'
     await page.locator('#finance-profile-doc').fill(badYaml, { timeout: 30_000 })
     await page.getByRole('button', { name: '登记', exact: true }).click({ timeout: 30_000 })
-    await expect(page.getByText(/解析失败|parse|invalid/i).first()).toBeVisible({ timeout: 10_000 })
+    const syntax = page.locator('.ies-alert--error').filter({ hasText: '解析失败（第 4 行' })
+    await expect(syntax).toBeVisible()
+    await expect(syntax.locator('pre')).toBeHidden()
+    await syntax.getByText('技术详情').click()
+    await expect(syntax.locator('pre')).toContainText('line 4')
     expect(await page.locator('#finance-profile-doc').inputValue()).toBe(badYaml)
 
     // 后端字段诊断: 未知科目 kind, 输入保留并展示错误
     const profile: Record<string, any> = taxProfile(`d3_error_${Date.now()}`)
+    const badRate = JSON.stringify({
+      ...profile,
+      income_tax: { ...profile.income_tax, rate: { value: '1.20', unit: '1' } },
+    })
+    await page.locator('#finance-profile-doc').fill(badRate)
+    await page.getByRole('button', { name: '登记', exact: true }).click()
+    const ratio = page.locator('.ies-alert--error').filter({ hasText: 'income_tax.rate.value 比例不得超过 1' })
+    await expect(ratio).toBeVisible()
+    await ratio.getByText('技术详情').click()
+    await expect(ratio.locator('pre')).toContainText('1.20')
     const badDoc = JSON.stringify({
       ...profile,
       tax_categories: { ...profile.tax_categories, bogus: { kind: 'no_such_kind' } },
@@ -674,7 +688,7 @@ test.describe('D3 (1.8.0): 税务主链(财务页→提交→求解→税额→�
 
     await apiCtx.close()
     session.assertNoErrors([
-      { method: 'POST', path: '/api/finance-profiles', status: 400, times: 1 },
+      { method: 'POST', path: '/api/finance-profiles', status: 400, times: 2 },
     ])
     await context.close()
     void pid

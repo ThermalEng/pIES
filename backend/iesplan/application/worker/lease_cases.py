@@ -22,8 +22,8 @@ from iesplan.core.content import Content
 from iesplan.core.diagnostics import (
     SEVERITY_ERROR,
     SEVERITY_INFO,
+    TASK_COMPLETED,
     TASK_DATA_SNAPSHOT_MISSING,
-    TASK_QUEUED,
 )
 from iesplan.core.errors import NotFoundError
 from iesplan.storage import attach, put_content
@@ -132,7 +132,15 @@ def record_task_progress(
     return attempt
 
 
-def complete_task(db: Session, task_id: int, *, outcome: str) -> Any:
+def complete_task(
+    db: Session,
+    task_id: int,
+    *,
+    outcome: str,
+    attempt_id: int | None = None,
+    message: str = "任务完成",
+    context: dict[str, Any] | None = None,
+) -> Any:
     """任务正常完成（running → completed；取消竞态下 cancelling → completed）。不提交事务。"""
     if outcome not in BUSINESS_OUTCOMES:
         raise InvalidRequestError(
@@ -144,17 +152,28 @@ def complete_task(db: Session, task_id: int, *, outcome: str) -> Any:
     if task.status == "completed":
         return task
     check_transition(task, "completed")
-    attempt = _finish_attempt(db, task, status="succeeded", stop_reason=None)
+    if attempt_id is not None:
+        attempt = finish_attempt_record(db, attempt_id, status="succeeded", stop_reason=None)
+        resolved_attempt_id = attempt.id if attempt is not None else attempt_id
+    else:
+        attempt = _finish_attempt(db, task, status="succeeded", stop_reason=None)
+        resolved_attempt_id = attempt.id if attempt is not None else None
     task = tasks_domain.set_task_status(db, task.id, "completed", business_outcome=outcome)
     tasks_domain.clear_cancel(task.id)
+    diag_context: dict[str, Any] = {
+        "event": "completed",
+        "message_key": "ies.task.diag.completed",
+        **(context or {}),
+        "business_outcome": outcome,
+    }
     _write_task_diagnostic(
         db,
         task.id,
         level=SEVERITY_INFO,
-        code=TASK_QUEUED,
-        message="任务完成",
-        attempt_id=attempt.id if attempt else None,
-        context={"business_outcome": outcome},
+        code=TASK_COMPLETED,
+        message=message,
+        attempt_id=resolved_attempt_id,
+        context=diag_context,
     )
     return task
 

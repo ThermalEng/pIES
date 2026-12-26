@@ -133,7 +133,7 @@ class TestCompletionRequiresExplicitOutcome:
         monkeypatch.setattr(
             runner,
             "_execute_compute",
-            lambda ctx: ({"result_kind": "external", "status": "ok"}, None),
+            lambda ctx: {"result_kind": "external", "status": "ok"},
         )
 
         status = runner.run_task(factory, claim, worker_id="w-outcome")
@@ -152,10 +152,7 @@ class TestCompletionRequiresExplicitOutcome:
         monkeypatch.setattr(
             runner,
             "_execute_compute",
-            lambda ctx: (
-                {"result_kind": "external", "status": "ok", "outcome": "not_a_real_outcome"},
-                None,
-            ),
+            lambda ctx: {"result_kind": "external", "status": "ok", "outcome": "not_a_real_outcome"},
         )
 
         status = runner.run_task(factory, claim, worker_id="w-outcome")
@@ -208,6 +205,41 @@ class TestWorkerExecutionGuards:
         assert recorded
         assert all("original diagnostic" in entry.message for entry in recorded)
 
+    @pytest.mark.parametrize(
+        ("status", "termination", "code", "key", "reason"),
+        [
+            ("process_failed", "oom", "TASK-RESOURCE-001", "resource_exhausted_detail", "oom_killed"),
+            ("timed_out", "timeout", "TASK-TIMEOUT-001", "timeout_generic", "timeout"),
+            ("process_failed", "exited", "TASK-SOLVE-001", "solve_failed_detail", "engine_run_error"),
+        ],
+    )
+    def test_solver_receipt_diagnostic(
+        self, db, env, factory, monkeypatch, status, termination, code, key, reason,
+    ):
+        from types import SimpleNamespace
+
+        task = env["task"]
+        claim = _claim_task(db, task.id)
+
+        def fail_dispatch(ctx):
+            ctx.progress(20, "solve")
+            runner._raise_for_receipt_status(SimpleNamespace(
+                status=status, termination_reason=termination, receipt_id="r1", error="solver detail",
+            ))
+
+        monkeypatch.setattr(runner, "dispatch", fail_dispatch)
+        expected = "timed_out" if status == "timed_out" else "failed"
+        assert runner.run_task(factory, claim) == expected
+        diag, = [d for d in _task_diagnostics(db, task.id) if d.code == code]
+        assert diag.attempt_id == claim.attempt_id and "solver detail" in diag.message
+        assert diag.context["task_id"] == task.id
+        assert diag.context["message_key"] == f"ies.diag.task.{key}"
+        assert diag.context["reason_code"] == reason
+        if status == "timed_out":
+            assert "seconds" not in diag.context
+        else:
+            assert diag.context["stage"] == "solve"
+
     def test_cancel_signal_closes_run_as_cancelled(self, db: Session, env: dict[str, Any], factory):
         task = env["task"]
         claim = _claim_task(db, task.id)
@@ -222,3 +254,49 @@ class TestWorkerExecutionGuards:
         view = _task_view(db, task.id)
         assert view is not None and view.status == "cancelled", view
         assert queue.get_cancel(task.id) is None
+        cancel_diags = [d for d in _task_diagnostics(db, task.id) if d.code == "TASK-CANCEL-001"]
+        assert len(cancel_diags) == 1
+        assert cancel_diags[0].attempt_id == claim.attempt_id
+        assert (cancel_diags[0].context or {}).get("event") == "cancelled"
+
+    def test_completion_single_diagnostic_and_preserves_trace_id(
+        self, db: Session, env: dict[str, Any],
+    ):
+        """M1: 成功收尾仅写一条带 attempt_id 的 TASK-COMPLETE-001，且摘要保留入队 trace_id。"""
+        from iesplan.application.tasks.views import task_summary
+        from iesplan.application.worker.lease_cases import write_diagnostic
+        from iesplan.core.diagnostics import SEVERITY_INFO, TASK_QUEUED
+
+        task = env["task"]
+        write_diagnostic(
+            db,
+            task.id,
+            None,
+            level=SEVERITY_INFO,
+            code=TASK_QUEUED,
+            message="任务已排队",
+            context={"event": "queued", "trace_id": "audit-trace-m1"},
+        )
+        db.commit()
+
+        claim = _claim_task(db, task.id)
+        receipt = worker_app.submit_attempt_result(
+            db,
+            claim,
+            payload={"outcome": "normal_completion", "result_kind": "external"},
+            outcome="normal_completion",
+            actor_id=env["user"].id,
+        )
+        db.expire_all()
+
+        diags = _task_diagnostics(db, task.id)
+        completed = [d for d in diags if d.code == "TASK-COMPLETE-001"]
+        assert len(completed) == 1
+        assert completed[0].attempt_id == claim.attempt_id
+        assert (completed[0].context or {}).get("business_outcome") == "normal_completion"
+        assert (completed[0].context or {}).get("evidence_package_id") == receipt.evidence_package_id
+        queued = [d for d in diags if d.code == TASK_QUEUED]
+        assert len(queued) == 1
+
+        summary = task_summary(db, _task_view(db, task.id))
+        assert summary.get("trace_id") == "audit-trace-m1"

@@ -2417,7 +2417,12 @@ def _is_sealed_evaluation(section: Any) -> bool:
     return isinstance(section, dict) and section.get("status") == "evaluated"
 
 
-def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
+def _sealed_tax_rows(
+    fin: dict[str, Any],
+    ccy: str,
+    *,
+    lang: str = "zh",
+) -> list[tuple[str, Any]]:
     """同次解税务事实与税后现金流明细行（封存原样消费，不重算、不截断）。
 
     封存块 ``ies.financial-evaluation@1.0.0`` 的 ``tax_cash`` 与
@@ -2520,10 +2525,15 @@ def _sealed_tax_rows(fin: dict[str, Any], ccy: str) -> list[tuple[str, Any]]:
     balances = tax["loss_balances"]
     if balances:
         for row in balances:
+            last_year = row["last_usable_year"]
+            if last_year is None:
+                expiry_note = "Indefinite" if lang == "en" else "无限期"
+            else:
+                expiry_note = f"可用至y={last_year}"
             rows.append(
                 (
                     f"亏损余额 {row['vintage_id']} y={row['year']} "
-                    f"(可用至y={row['last_usable_year']}) / Loss balance",
+                    f"({expiry_note}) / Loss balance",
                     f"{row['amount']} {ccy}",
                 )
             )
@@ -2551,7 +2561,7 @@ def _format_perspective(fin: Mapping[str, Any]) -> str:
     return base
 
 
-def _sealed_evaluation_rows(fin: dict[str, Any]) -> list[tuple[str, Any]]:
+def _sealed_evaluation_rows(fin: dict[str, Any], *, lang: str = "zh") -> list[tuple[str, Any]]:
     """已封存评价块 → 展示行(纯展示格式化, 不重算、不读最新配置)。
 
     必需字段直接消费, 缺件自然失败, 不跳行、不回退; 金额均为封存字符
@@ -2610,7 +2620,7 @@ def _sealed_evaluation_rows(fin: dict[str, Any]) -> list[tuple[str, Any]]:
                 f"{item['cumulative_discounted']} {ccy}",
             )
         )
-    rows.extend(_sealed_tax_rows(fin, ccy))
+    rows.extend(_sealed_tax_rows(fin, ccy, lang=lang))
     rows.append(("净现值 NPV / NPV", f"{evaluation['npv']} {evaluation['npv_unit']}"))
     irr = evaluation["irr"]
     irr_text = (
@@ -2978,11 +2988,15 @@ def _write_non_financial_evaluator_sheets(
                         )
 
 
-def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
+def _excel_sheet_name(name_zh: str, name_en: str, lang: str) -> str:
+    return name_en if lang == "en" else name_zh
+
+
+def _write_sealed_transactions(wb, fin: dict[str, Any], *, lang: str = "zh") -> None:
     """Separate occurrence, payment, asset, book value and tax facts, including post-horizon records."""
     ccy = fin["currency"]
     movements = fin["cash_movements"]
-    ws = wb.create_sheet("收付发生项")
+    ws = wb.create_sheet(_excel_sheet_name("收付发生项", "Cash Movement Occurrences", lang))
     _set_sheet_title(ws, "收付发生项（封存）", "Sealed Cash Movement Occurrences")
     _write_frozen_relation_table(ws, (
         "发生项 / ID", "轴 / Axis", "发生期间 / Period", "方向 / Direction",
@@ -3008,7 +3022,7 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
                 item["id"], item["axis"], item["period"], position, at["kind"], period,
                 payment["ratio"], payment["amount"], ccy,
             ))
-    ws = wb.create_sheet("收付支付计划")
+    ws = wb.create_sheet(_excel_sheet_name("收付支付计划", "Payment Schedule", lang))
     _set_sheet_title(ws, "收付支付计划（含期外）", "Sealed Payments Including Post-horizon")
     _write_frozen_relation_table(ws, (
         "发生项 / ID", "发生轴 / Occurrence axis", "发生期间 / Occurrence period", "顺序 / Position",
@@ -3026,21 +3040,21 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
             at["kind"], period, asset["available_from"], ccy,
         ))
         book_rows.extend((asset["id"], value["year"], value["value"], ccy) for value in asset["book_values"])
-    ws = wb.create_sheet("资产基础")
+    ws = wb.create_sheet(_excel_sheet_name("资产基础", "Asset Bases", lang))
     _set_sheet_title(ws, "资产基础（封存，非新增付款）", "Sealed Asset Bases, Not Additional Payments")
     _write_frozen_relation_table(ws, (
         "资产 / ID", "财税科目 / Tax category", "净基础 / Basis", "资本化轴 / Capitalization axis",
         "资本化期间 / Capitalization period", "可开始计提运营年 / First available operating year",
         "币种 / Currency",
     ), asset_rows)
-    ws = wb.create_sheet("资产账面值")
+    ws = wb.create_sheet(_excel_sheet_name("资产账面值", "Asset Book Values", lang))
     _set_sheet_title(ws, "资产账面值（非回收现金）", "Sealed Book Values, Not Cash Recoveries")
     _write_frozen_relation_table(ws, (
         "资产 / ID", "评价年 / Financial year", "账面值 / Book value", "币种 / Currency",
     ), book_rows)
 
     vat_cat_rows = fin["tax_cash"].get("vat_categories") or []
-    ws = wb.create_sheet("科目级增值税")
+    ws = wb.create_sheet(_excel_sheet_name("科目级增值税", "Category VAT", lang))
     _set_sheet_title(ws, "科目级增值税确认（非池实缴）", "Category VAT Recognition, Not Pool Payments")
     _write_frozen_relation_table(ws, (
         "财税科目 / Tax category", "池 / Pool", "确认月 / Month", "销项税额 / Output tax",
@@ -3052,7 +3066,7 @@ def _write_sealed_transactions(wb, fin: dict[str, Any]) -> None:
         )
         for row in vat_cat_rows
     ])
-    ws = wb.create_sheet("派生税费")
+    ws = wb.create_sheet(_excel_sheet_name("派生税费", "Derived Taxes", lang))
     _set_sheet_title(ws, "派生税费（应计与支付）", "Sealed Derived Tax Accruals and Payments")
     _write_frozen_relation_table(ws, (
         "附加税 / Surtax", "轴 / Axis", "应计期间 / Accrual period", "应计税额 / Assessed",
@@ -3130,9 +3144,9 @@ def export_excel(
         )
 
     wb = Workbook(write_only=True)
-    ws = wb.create_sheet("报告总览")
+    ws = wb.create_sheet(_excel_sheet_name("报告总览", "Report Overview", lang))
     if solver_summary is not None:
-        solver_sheet = wb.create_sheet("求解状态")
+        solver_sheet = wb.create_sheet(_excel_sheet_name("求解状态", "Solver Status", lang))
         _set_sheet_title(solver_sheet, "求解状态（封存）", "Sealed Solver Status")
         _write_kv(solver_sheet, [
             ("终止原因 / Termination", solver_summary["termination_reason"]),
@@ -3194,21 +3208,47 @@ def export_excel(
     note.data_type = "s"
     note.font = Font(italic=True)
     ws.append((note,))
-    _append_row(ws, ("适用单位 / Units: 指标单位以各摘要表注记为准(如 kWh、MW、°C、元/kWh、kgCO₂/kWh)。",))
+    if lang == "en":
+        _append_row(
+            ws,
+            (
+                "Units: Refer to each summary table note "
+                "(e.g., kWh, MW, °C, currency/kWh, kgCO₂/kWh).",
+            ),
+        )
+    else:
+        _append_row(
+            ws,
+            ("适用单位 / Units: 指标单位以各摘要表注记为准(如 kWh、MW、°C、元/kWh、kgCO₂/kWh)。",),
+        )
+
     def _format_dataset_source(item: Mapping[str, Any]) -> str:
         prov = item.get("provenance")
         note = prov.get("conversion_note") if isinstance(prov, Mapping) else None
+        if lang == "en":
+            note_part = f", note: {note}" if isinstance(note, str) and note else ""
+            return (
+                f"{item['dataset']} v{item['version_no']} "
+                f"({item['resolution']}, license: {item['license'] or '—'}{note_part})"
+            )
         note_part = f", 说明 {note}" if isinstance(note, str) and note else ""
         return (
             f"{item['dataset']} v{item['version_no']}"
             f"({item['resolution']}, 许可证 {item['license'] or '—'}{note_part})"
         )
 
-    _append_row(ws, ("数据来源 / Data sources: "
-        + (
-            "; ".join(_format_dataset_source(d) for d in dataset_rows)
-            or "无绑定数据版本"
-        ),))
+    if lang == "en":
+        _append_row(ws, ("Data sources: "
+            + (
+                "; ".join(_format_dataset_source(d) for d in dataset_rows)
+                or "No bound dataset versions"
+            ),))
+    else:
+        _append_row(ws, ("数据来源 / Data sources: "
+            + (
+                "; ".join(_format_dataset_source(d) for d in dataset_rows)
+                or "无绑定数据版本"
+            ),))
     if dataset_rows:
         ws.append(())
         ds_title = WriteOnlyCell(ws, value="绑定数据版本明细 / Bound Dataset Versions")
@@ -3240,7 +3280,7 @@ def export_excel(
             )
 
     # 设备配置(来自版本内容模型, 只展示不重算, REQ-RESULT-002)
-    dev_sheet = wb.create_sheet("设备配置")
+    dev_sheet = wb.create_sheet(_excel_sheet_name("设备配置", "Equipment Config", lang))
     _set_sheet_title(dev_sheet, "设备配置", "Equipment Configuration")
     devices = version_content.get("model", {}).get("devices", [])
     if devices:
@@ -3266,24 +3306,24 @@ def export_excel(
 
     # 财务摘要(来自封存的 financial_evaluation 证据块, 固定引用, 不重新求解)
     fin_section = evidence_content.get("financial_evaluation")
-    ws_s = wb.create_sheet("财务摘要")
+    ws_s = wb.create_sheet(_excel_sheet_name("财务摘要", "Financial Summary", lang))
     _set_sheet_title(ws_s, "财务摘要", "Financial Summary")
     if _is_sealed_evaluation(fin_section):
-        rows = _sealed_evaluation_rows(fin_section)
+        rows = _sealed_evaluation_rows(fin_section, lang=lang)
         _write_kv(ws_s, rows if rows else [("无摘要数据 / No summary data", "—")])
-        construction_sheet = wb.create_sheet("建设决策")
+        construction_sheet = wb.create_sheet(_excel_sheet_name("建设决策", "Construction Decisions", lang))
         _write_sealed_construction_units(construction_sheet, fin_section)
-        demand_sheet = wb.create_sheet("最大容量费账单")
+        demand_sheet = wb.create_sheet(_excel_sheet_name("最大容量费账单", "Max Capacity Charges", lang))
         _write_sealed_monthly_demand(demand_sheet, fin_section)
-        tiered_sheet = wb.create_sheet("阶梯计价账单")
+        tiered_sheet = wb.create_sheet(_excel_sheet_name("阶梯计价账单", "Tiered Billing", lang))
         _write_sealed_monthly_tiered_bills(tiered_sheet, fin_section)
-        salvage_sheet = wb.create_sheet("期末残值回收")
+        salvage_sheet = wb.create_sheet(_excel_sheet_name("期末残值回收", "Salvage Recoveries", lang))
         _write_sealed_salvage_recoveries(salvage_sheet, fin_section)
-        item_sheet = wb.create_sheet("经济明细")
+        item_sheet = wb.create_sheet(_excel_sheet_name("经济明细", "Economic Line Items", lang))
         _write_sealed_cost_items(item_sheet, fin_section)
-        amount_sheet = wb.create_sheet("命名金额")
+        amount_sheet = wb.create_sheet(_excel_sheet_name("命名金额", "Named Amounts", lang))
         _write_sealed_amounts(amount_sheet, fin_section)
-        _write_sealed_transactions(wb, fin_section)
+        _write_sealed_transactions(wb, fin_section, lang=lang)
     else:
         _write_kv(ws_s, [("无摘要数据 / No summary data", "—")])
 

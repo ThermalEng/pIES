@@ -23,7 +23,6 @@ from iesplan.application.worker.compute_cases import (
     HOURLY_OBJECT_PATH,
     attach_evidence_objects,
     result_step_series,
-    seal_output_objects,
 )
 from iesplan.application.worker.lease_cases import (
     Claim,
@@ -45,11 +44,11 @@ from iesplan.application.worker.lease_cases import (
     timeout_task_record,
     write_diagnostic,
 )
-from iesplan.core.content import Content, GeneratedContent, json_chunks
+from iesplan.core.content import GeneratedContent, json_chunks
 from iesplan.core.diagnostics import (
     SEVERITY_ERROR,
     SEVERITY_INFO,
-    TASK_QUEUED,
+    TASK_CANCELLED,
     TASK_RESOURCE_EXHAUSTED,
     TASK_SOLVE_FAILED,
     TASK_TIMEOUT,
@@ -120,7 +119,6 @@ def submit_attempt_result(
     payload: dict,
     outcome: str,
     actor_id: int | None = None,
-    output_files: Mapping[str, Mapping[str, tuple[Content | bytes, str]]] | None = None,
     sealed_output_files: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
     evidence_task_id: int | None = None,
 ) -> SubmitReceipt:
@@ -143,10 +141,6 @@ def submit_attempt_result(
         snapshot = get_snapshot_record(db, task.calc_snapshot_id) if task.calc_snapshot_id else None
         if snapshot is not None:
             sealed_groups = {key: dict(value) for key, value in (sealed_output_files or {}).items()}
-            if output_files is not None:
-                for key, raw in output_files.items():
-                    sealed = seal_output_objects(db, raw, actor_id=who)
-                    sealed_groups.setdefault(key, {}).update(sealed)
             payload.update(sealed_groups)
             if "hourly" in sealed_groups and "hourly_refs" not in payload:
                 hourly_desc = sealed_groups["hourly"][HOURLY_OBJECT_PATH]
@@ -188,21 +182,16 @@ def submit_attempt_result(
                 only_if_latest_owner_task_id=evidence_task_id,
             )
 
-        finish_attempt_record(db, attempt_id, status="succeeded", stop_reason=None)
         if task.status != "completed":
-            complete_task(db, task.id, outcome=outcome)
-            write_diagnostic(
+            complete_task(
                 db,
                 task.id,
-                attempt_id,
-                level=SEVERITY_INFO,
-                code=TASK_QUEUED,
-                message="任务完成",
-                context={
-                    "business_outcome": outcome,
-                    "evidence_package_id": evidence_id,
-                },
+                outcome=outcome,
+                attempt_id=attempt_id,
+                context={"evidence_package_id": evidence_id},
             )
+        else:
+            finish_attempt_record(db, attempt_id, status="succeeded", stop_reason=None)
         receipt = SubmitReceipt(evidence_id, index_id, outcome)
         db.commit()
         logger.info(
@@ -270,12 +259,42 @@ def _format_memory_budget(resources: Mapping[str, object]) -> str:
     return "未知"
 
 
+def _memory_limit_info(resources: Mapping[str, object]) -> tuple[str, int | None]:
+    raw_bytes = resources.get("memory_limit_bytes")
+    if isinstance(raw_bytes, (int, float)):
+        return "limited", int(raw_bytes)
+    if isinstance(raw_bytes, Mapping):
+        if raw_bytes.get("status") == "limited" and isinstance(raw_bytes.get("value"), (int, float)):
+            return "limited", int(raw_bytes["value"])
+        if raw_bytes.get("status") == "unlimited":
+            return "unlimited", None
+    return "unknown", None
+
+
+def _infer_resource_reason_code(cause: str, resources: Mapping[str, object]) -> str:
+    lowered = cause.lower()
+    if "cgroup" in lowered and "oom" in lowered:
+        return "cgroup_oom"
+    if resources.get("oom_killed") is True or "oom" in lowered:
+        return "oom_killed"
+    if "memoryerror" in lowered:
+        return "memory_error"
+    return "memory_limit_exceeded"
+
+
 def fail_resource_attempt(
-    db: Session, claim: Claim, *, cause: str, resources: dict,
+    db: Session,
+    claim: Claim,
+    *,
+    cause: str,
+    resources: dict,
+    reason_code: str | None = None,
 ) -> TaskRecord:
     """Resource exhaustion is terminal, not an identical-resource retry loop."""
     progress = tasks_domain.get_progress(db, claim.attempt_id)
     stage = progress.stage if progress is not None else "not_reported"
+    limit_status, limit_bytes = _memory_limit_info(resources)
+    resolved_reason_code = reason_code or _infer_resource_reason_code(cause, resources)
     budget = _format_memory_budget(resources)
     return fail_attempt(
         db,
@@ -286,7 +305,18 @@ def fail_resource_attempt(
             "本次停止，不自动重复尝试；请调整部署资源后手动重试，"
             "系统将复用已提交的阶段产物，未保存的阶段仍需重做。"
         ),
-        context={"stage": stage, "worker_resources": resources, "cause": cause},
+        context={
+            "task_id": claim.task_id,
+            "stage": stage,
+            "reason_code": resolved_reason_code,
+            "reason": resolved_reason_code,
+            "cause": cause,
+            "memory_limit_status": limit_status,
+            "memory_limit_bytes": limit_bytes,
+            "worker_resources": resources,
+            "message_key": "ies.diag.task.resource_exhausted_detail",
+            "fix_hint_key": "ies.fix.task.resource_exhausted",
+        },
     )
 
 
@@ -317,9 +347,13 @@ def cancel_attempt(
             task.id,
             claim.attempt_id,
             level=SEVERITY_INFO,
-            code=TASK_QUEUED,
+            code=TASK_CANCELLED,
             message="任务已取消",
-            context={"business_outcome": outcome},
+            context={
+                "event": "cancelled",
+                "message_key": "ies.task.diag.cancelled",
+                "business_outcome": outcome,
+            },
         )
         db.commit()
         return cancelled
@@ -328,7 +362,14 @@ def cancel_attempt(
         raise
 
 
-def timeout_attempt(db: Session, claim: Claim, *, message: str) -> TaskRecord:
+def timeout_attempt(
+    db: Session,
+    claim: Claim,
+    *,
+    message: str,
+    seconds: int | None = None,
+    reason_code: str = "timeout",
+) -> TaskRecord:
     """实际运行已超时并收口：attempt stopped + task timed_out。"""
     try:
         task = get_task_record(db, claim.task_id)
@@ -344,6 +385,16 @@ def timeout_attempt(db: Session, claim: Claim, *, message: str) -> TaskRecord:
         finish_attempt_record(db, claim.attempt_id, status="stopped", stop_reason="timeout")
         timed_out = timeout_task_record(db, task.id)
         clear_cancel_signal(task.id)
+        diag_context: dict[str, object] = {
+            "task_id": task.id,
+            "reason_code": reason_code,
+            "fix_hint_key": "ies.fix.task.timeout",
+        }
+        if seconds is not None:
+            diag_context["seconds"] = int(seconds)
+            diag_context["message_key"] = "ies.diag.task.timeout"
+        else:
+            diag_context["message_key"] = "ies.diag.task.timeout_generic"
         write_diagnostic(
             db,
             task.id,
@@ -351,6 +402,7 @@ def timeout_attempt(db: Session, claim: Claim, *, message: str) -> TaskRecord:
             level=SEVERITY_ERROR,
             code=TASK_TIMEOUT,
             message=message,
+            context=diag_context,
         )
         db.commit()
         return timed_out
@@ -374,6 +426,13 @@ def fail_interrupted_attempts(db: Session) -> list[int]:
                     task.id,
                     code=TASK_SOLVE_FAILED,
                     message="控制面重启，中断的运行尝试已标记失败，请重试",
+                    context={
+                        "task_id": task.id,
+                        "stage": "control_plane",
+                        "reason_code": "control_plane_restart",
+                        "message_key": "ies.diag.task.solve_failed_detail",
+                        "fix_hint_key": "ies.fix.task.solve_failed",
+                    },
                 )
             interrupted_ids.append(attempt.id)
         db.commit()

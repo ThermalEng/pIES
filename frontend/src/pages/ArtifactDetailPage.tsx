@@ -145,7 +145,7 @@ function summarizeParamBinding(schema: Record<string, unknown>): string {
 }
 
 export default function ArtifactDetailPage() {
-  const { locale } = useI18n()
+  const { t, locale } = useI18n()
   const { kind: rawKind, artifactId: rawArtifactId } = useParams<{ kind: string; artifactId: string }>()
   const [searchParams] = useSearchParams()
   const fromAdmin = searchParams.get('from') === 'admin'
@@ -919,7 +919,7 @@ export default function ArtifactDetailPage() {
                           >
                             <div className="ies-text-note">
                               <strong>{flag ? `${flag} ` : ''}{regionCode}</strong>
-                              {' · '}Currency: {regionEcon.currency ?? '—'}
+                              {' · '}{t('ies.eco.detail_currency')}: {regionEcon.currency ?? '—'}
                               {regionEcon.price_basis ? ` · ${regionEcon.price_basis}` : ''}
                             </div>
                             {regionEcon.construction?.map((c) => (
@@ -1108,9 +1108,9 @@ export default function ArtifactDetailPage() {
                     <THead>
                       <TR>
                         <TH>CPU</TH>
-                        <TH>Memory (MB)</TH>
-                        <TH>Timeout (s)</TH>
-                        <TH>Process Limit</TH>
+                        <TH>{t('ies.eco.detail_resource_memory')}</TH>
+                        <TH>{t('ies.eco.detail_resource_timeout')}</TH>
+                        <TH>{t('ies.eco.detail_resource_process_limit')}</TH>
                       </TR>
                     </THead>
                     <TBody>

@@ -945,7 +945,9 @@ export function ResultDetailView({
                         <tr key={`${row.vintage_id}-${row.year}-${index}`}>
                           <td>
                             {row.vintage_id} / y={row.year} /{' '}
-                            {t('ies.result.fin_tax_last_usable', { y: row.last_usable_year })}
+                            {row.last_usable_year === null
+                              ? t('ies.results.nol_indefinite')
+                              : t('ies.result.fin_tax_last_usable', { y: row.last_usable_year })}
                           </td>
                           <td>{row.amount} {ccy}</td>
                         </tr>

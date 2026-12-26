@@ -2,7 +2,7 @@
 
 覆盖契约：
 1. 发布段迁移见 ``test_release_migrations_pg.py``；
-2. 3+1 个内置币种无关地区财税模板（5 币种、确定性稳定 profile.id ``tpl.<slug>.<currency>``
+2. 3+1 个内置币种无关地区财税模板（5 币种、确定性稳定 profile.id ``tpl.<slug>[.vN].<currency>``
    幂等复用、US MACRS 5/7y + 无池销售税，移除旧 3 国模板）；
 3. 自定义 FinanceProfile 绑定币种门禁（跨地区允许、跨币种拒绝）与模板绑定 API；
 4. 无池不可抵扣销售税端到端（FinanceProfile -> merge_effective -> assembly 采购/建设放行、
@@ -190,7 +190,10 @@ def _price_csv(
 @pytest.mark.parametrize("currency", CURRENCIES)
 def test_all_builtin_region_templates_instantiate_for_all_currencies(tpl, currency: str) -> None:
     expected_id = deterministic_template_profile_id(tpl.template_id, currency)
-    assert expected_id == f"tpl.{tpl.template_id.replace('-', '_')}.{currency.lower()}"
+    version = 2 if tpl.template_id in {"cn-general-industrial", "us-commercial-macrs"} else 1
+    assert tpl.template_version == version
+    version_part = ".v2" if version == 2 else ""
+    assert expected_id == f"tpl.{tpl.template_id.replace('-', '_')}{version_part}.{currency.lower()}"
     p1 = instantiate_region_template(tpl.template_id, currency=currency, base_year=2026)
     p2 = instantiate_region_template(tpl.template_id, currency=currency, base_year=2026)
     assert isinstance(p1, FinanceProfile)
@@ -315,7 +318,7 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     first_row_id = tpl_resp.json()["row"]["id"]
     assert bound["profile"]["currency"] == "EUR"
     assert bound["profile"]["region"] == "CN-Mainland"
-    assert bound["profile"]["id"] == "tpl.cn_general_industrial.eur"
+    assert bound["profile"]["id"] == "tpl.cn_general_industrial.v2.eur"
 
     # Repeated from-template on same project and on a second EUR project must reuse the exact same row
     tpl_resp_2 = client.post(
@@ -325,7 +328,7 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     )
     assert tpl_resp_2.status_code == 200, tpl_resp_2.text
     assert tpl_resp_2.json()["row"]["id"] == first_row_id
-    assert tpl_resp_2.json()["finance_profile"]["profile"]["id"] == "tpl.cn_general_industrial.eur"
+    assert tpl_resp_2.json()["finance_profile"]["profile"]["id"] == "tpl.cn_general_industrial.v2.eur"
 
     resp_p2 = client.post(
         "/api/projects",
@@ -350,7 +353,7 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
     assert tpl_resp_3.status_code == 200, tpl_resp_3.text
     assert tpl_resp_3.json()["row"]["id"] == first_row_id
     listed = client.get("/api/finance-profiles", headers=hdrs).json()["items"]
-    cn_eur_rows = [it for it in listed if it["profile_id"] == "tpl.cn_general_industrial.eur"]
+    cn_eur_rows = [it for it in listed if it["profile_id"] == "tpl.cn_general_industrial.v2.eur"]
     assert len(cn_eur_rows) == 1
     assert cn_eur_rows[0]["id"] == first_row_id
 
@@ -375,7 +378,7 @@ def test_finance_profile_binding_rejects_cross_currency_allows_cross_region(
 def test_builtin_template_package_portability_across_different_start_years(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Deterministic tpl.<slug>.<currency> must have identical canonical content across
+    """Deterministic tpl.<slug>[.vN].<currency> must have identical canonical content across
     instances regardless of each project's baseline_start_year so .pies.zip import succeeds."""
     from iesplan.application.projects import lifecycle as proj_lifecycle
     from iesplan.identity.contracts import UserRecord
@@ -1573,7 +1576,7 @@ def test_schedule_depreciation_capability_gate_across_generators_algorithms_and_
 
     with pytest.raises(TaskInvalidRequestError) as exc_ev1:
         _check_tax_capabilities(
-            "ies.generator.highs_milp@1.4.1",
+            "ies.generator.highs_milp@1.4.2",
             sched_caps,
             eff,
             calc_config={"evaluators": [{"evaluator": "ies.evaluator.finance@1.2.0"}]},
@@ -1589,7 +1592,7 @@ def test_schedule_depreciation_capability_gate_across_generators_algorithms_and_
     ):
         with pytest.raises(TaskInvalidRequestError) as exc_tp:
             _check_tax_capabilities(
-                "ies.generator.highs_milp@1.4.1",
+                "ies.generator.highs_milp@1.4.2",
                 sched_caps,
                 eff,
                 calc_config={"evaluators": [{"evaluator": ref}]},
@@ -1599,17 +1602,17 @@ def test_schedule_depreciation_capability_gate_across_generators_algorithms_and_
 
     # Unrelated carbon evaluator + capable financial evaluator -> PASSES
     _check_tax_capabilities(
-        "ies.generator.highs_milp@1.4.1",
+        "ies.generator.highs_milp@1.4.2",
         sched_caps,
         eff,
         calc_config={
             "evaluators": [
-                {"evaluator": "ies.evaluator.finance@1.3.1"},
+                {"evaluator": "ies.evaluator.finance@1.3.2"},
                 {"evaluator": "ies.evaluator.carbon_reliability@1.1.0"},
             ]
         },
         plugin_specs={
-            "ies.evaluator.finance@1.3.1": new_fin_ev,
+            "ies.evaluator.finance@1.3.2": new_fin_ev,
             "ies.evaluator.carbon_reliability@1.1.0": carbon_ev,
         },
     )
@@ -1651,19 +1654,19 @@ def test_schedule_period_amount_and_official_plugin_releases() -> None:
         == Decimal("0")
     )
 
-    ev_yaml_path = _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.1/plugin/plugin.yaml"
+    ev_yaml_path = _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.2/plugin/plugin.yaml"
     ev_yaml = yaml_load(ev_yaml_path.read_text(encoding="utf-8"))
-    assert ev_yaml["version"] == "1.3.1"
+    assert ev_yaml["version"] == "1.3.2"
     assert "finance.schedule_depreciation" in ev_yaml["capabilities"]
 
-    gen_dir = _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.1/plugin"
+    gen_dir = _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.2/plugin"
     gen_yaml = yaml_load((gen_dir / "plugin.yaml").read_text(encoding="utf-8"))
-    assert gen_yaml["version"] == "1.4.1"
+    assert gen_yaml["version"] == "1.4.2"
     assert "finance.schedule_depreciation" in gen_yaml["capabilities"]
 
     # Generator Python module constant must match plugin.yaml version (no stale 1.3.1 in emitted bundles!)
     highs_py = (gen_dir / "milp/highs_milp.py").read_text(encoding="utf-8")
-    assert 'GENERATOR_VERSION = "1.4.1"' in highs_py
+    assert 'GENERATOR_VERSION = "1.4.2"' in highs_py
 
 
 # ---------------------------------------------------------------------------
@@ -1924,11 +1927,48 @@ def test_cn_template_general_energy_fallback_and_energy_default_forbids_carrier_
     assert "general_energy_trade" in cn_prof.tax_categories
     assert cn_prof.tax_categories["general_energy_trade"].carriers is None
     assert cn_prof.default_tax_categories.energy_default == "general_energy_trade"
-    for carrier in ("electricity", "gas", "heat", "cooling", "steam"):
+    for carrier in ("electricity", "gas", "heat", "cool", "steam"):
         assert carrier in cn_prof.default_tax_categories.energy_by_carrier
+    assert "cooling" not in cn_prof.default_tax_categories.energy_by_carrier
+    assert "cool" in (cn_prof.tax_categories["gas_heat_trade"].carriers or ())
+    assert "cooling" not in (cn_prof.tax_categories["gas_heat_trade"].carriers or ())
+    # F2: CN template surtaxes enable refund base deduction
+    for sid in ("urban_maintenance", "education_surcharge", "local_education"):
+        assert cn_prof.surtaxes[sid].deduct_credit_refunds is True
+
+    # F1: official 'cool' routes to 9% gas_heat_trade; 'water' stays neutral -> general_energy_trade
+    cn_eff = merge_effective(cn_prof, None).to_dict()
+    econ_cool_water = {
+        "energy_tariffs": {
+            "cool_in": {
+                "direction": "purchase",
+                "tax_category": "legacy_missing",
+                "pricing": {"kind": "constant", "value": {"value": "0.3", "unit": "CNY/kWh"}},
+            },
+            "water_in": {
+                "direction": "purchase",
+                "tax_category": "legacy_missing",
+                "pricing": {"kind": "constant", "value": {"value": "4.0", "unit": "CNY/m³"}},
+            },
+        }
+    }
+    routed_cw, _ = route_missing_tax_categories(
+        econ_cool_water,
+        cn_eff,
+        interfaces={"cool_in": {"carrier": "cool"}, "water_in": {"carrier": "water"}},
+    )
+    assert routed_cw is not None
+    assert routed_cw["energy_tariffs"]["cool_in"]["tax_category"] == "gas_heat_trade"
+    assert routed_cw["energy_tariffs"]["water_in"]["tax_category"] == "general_energy_trade"
+
+    # F4: US template uses post-2017 corporate NOL 80% cap & indefinite carryforward
+    us_prof = instantiate_region_template("us-commercial-macrs", currency="USD", base_year=2026)
+    assert us_prof.income_tax.loss_carryforward_indefinite is True
+    assert us_prof.income_tax.loss_carryforward_years == 0
+    assert us_prof.income_tax.loss_deduction_limit_ratio is not None
+    assert str(us_prof.income_tax.loss_deduction_limit_ratio.value) == "0.8"
 
     # New carrier (e.g. hydrogen) falls back to general_energy_trade
-    cn_eff = merge_effective(cn_prof, None).to_dict()
     econ_h2 = {
         "energy_tariffs": {
             "h2_in": {
@@ -2149,6 +2189,13 @@ def test_mcp_finance_templates_closure_and_fx_removed(
         "intl-pre-tax-benchmark",
     }
 
+    assert {t["template_id"]: t["template_version"] for t in d_all["templates"]} == {
+        "cn-general-industrial": 2,
+        "us-commercial-macrs": 2,
+        "eu-commercial-vat": 1,
+        "intl-pre-tax-benchmark": 1,
+    }
+
     r_us, d_us = _call("list_finance_templates", {"region": "US"})
     assert r_us["isError"] is False, d_us
     assert {t["template_id"] for t in d_us["templates"]} == {
@@ -2203,7 +2250,7 @@ def test_mcp_finance_templates_closure_and_fx_removed(
         {"project_id": pid, "template_id": "us-commercial-macrs"},
     )
     assert r_tpl["isError"] is False, d_tpl
-    assert d_tpl["finance_profile"]["profile"]["id"] == "tpl.us_commercial_macrs.usd"
+    assert d_tpl["finance_profile"]["profile"]["id"] == "tpl.us_commercial_macrs.v2.usd"
     assert d_tpl["finance_profile"]["profile"]["currency"] == "USD"
     assert d_tpl["finance_profile"]["profile"]["region"] == "US"
     assert d_tpl["effective_finance_config"]["price_basis"] == "tax_exclusive"
@@ -2215,10 +2262,10 @@ def test_mcp_finance_templates_closure_and_fx_removed(
     )
     assert r_tpl2["isError"] is False, d_tpl2
     assert d_tpl2["row"]["id"] == d_tpl["row"]["id"]
-    assert d_tpl2["finance_profile"]["profile"]["id"] == "tpl.us_commercial_macrs.usd"
+    assert d_tpl2["finance_profile"]["profile"]["id"] == "tpl.us_commercial_macrs.v2.usd"
     r_list, d_list = _call("list_finance_profiles", {})
     assert r_list["isError"] is False, d_list
-    us_rows = [it for it in d_list["items"] if it["profile_id"] == "tpl.us_commercial_macrs.usd"]
+    us_rows = [it for it in d_list["items"] if it["profile_id"] == "tpl.us_commercial_macrs.v2.usd"]
     assert len(us_rows) == 1
 
     for bad_tpl in ("nonexistent-tpl", "jp-general-industrial", "de-commercial", "gb-commercial"):
@@ -2374,10 +2421,10 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
     )
     calc_cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.1",
+        generator="ies.generator.highs_milp@1.4.2",
         solver="ies.solver.highs@1.16.2",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.2", "parameters": {}},),
         precision="medium",
         time_limit_seconds=60,
         options={"generator": {}, "solver": {}},
@@ -2403,11 +2450,11 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
     (gen_in / "request.json").write_text(json.dumps(req), encoding="utf-8")
 
     gen_dir = _assemble_plugin_with_shared(
-        _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.1/plugin",
+        _REPO_ROOT / "market/artifacts/ies/ies.generator.highs_milp/1.4.2/plugin",
         tmp_path / "plugin_gen_141",
     )
     ev_dir = _assemble_plugin_with_shared(
-        _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.1/plugin",
+        _REPO_ROOT / "market/artifacts/ies/ies.evaluator.finance/1.3.2/plugin",
         tmp_path / "plugin_ev_131",
     )
     solver_dir = _REPO_ROOT / "market/artifacts/ies/ies.solver.highs/1.16.2/plugin"
@@ -2452,7 +2499,7 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
         assembly_id="us_macrs_e2e",
         calculation_config_id="macrs-e2e-cfg",
         attempt_id="macrs-e2e-att",
-        generator_ref="ies.generator.highs_milp@1.4.1",
+        generator_ref="ies.generator.highs_milp@1.4.2",
         solver_ref="ies.solver.highs@1.16.2",
         executor_ref="ies.executor.highs@1.16.1",
         executable_ref="ies.solver.highs@1.16.2",
@@ -2479,7 +2526,7 @@ def test_macrs_e2e_generator_140_solver_and_evaluator_130_parity(tmp_path: Path)
     }
     bundle = SolverBundle(
         manifest=SolverBundleManifest(
-            bundle={"generator": "ies.generator.highs_milp@1.4.1", "contract": SOLVER_BUNDLE_MPS_CONTRACT},
+            bundle={"generator": "ies.generator.highs_milp@1.4.2", "contract": SOLVER_BUNDLE_MPS_CONTRACT},
             inputs=[{"path": rel, "media_type": "application/octet-stream"} for rel in bundle_files],
             outputs=[
                 {

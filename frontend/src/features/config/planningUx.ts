@@ -7,6 +7,7 @@
  */
 
 import type { Device, DeviceInterfaceSpec, DevicePropertySpec } from '../../types'
+import { parseUnitDims } from '../../shared/unitDimensions'
 import type { PlanningConstraintDto } from './contracts'
 
 export type ObjectivePreset = 'after_tax_npv' | 'total_cost' | 'initial_capex' | 'custom'
@@ -85,18 +86,18 @@ export function connectableFlowPorts(device: Device): Array<[string, DeviceInter
   )
 }
 
-/** 粗粒度量纲分类，用于装机配比（能量 vs 功率自动补 `h`）与合计装机限额兼容过滤。 */
+/** 量纲分类（复用 generatorDag.parseUnitDims 公开词表），用于装机配比（能量 vs 功率自动补 `h`）与合计装机限额兼容过滤。 */
 export function roughUnitDimension(unit: string | null | undefined): string {
-  const u = (unit ?? '').trim().toLowerCase()
+  const u = (unit ?? '').trim()
   if (!u || u === '1' || u === '%') return 'dimensionless'
-  if (['w', 'kw', 'mw', 'gw', 'kwp', 'mwp', 'kw_e', 'kw_th', 'rt'].includes(u)) return 'power'
-  if (['j', 'kj', 'mj', 'gj', 'wh', 'kwh', 'mwh', 'gwh'].includes(u)) return 'energy'
-  if (['m3/h', 'm³/h', 'm3/s', 'm³/s', 'nm3/h', 'nm³/h', 'l/s', 'l/h'].includes(u)) return 'vol_flow'
-  if (['kg/s', 'kg/h', 't/h', 't/a'].includes(u)) return 'mass_flow'
-  if (['m2', 'm²', 'km2', 'km²'].includes(u)) return 'area'
-  if (['m3', 'm³', 'l'].includes(u)) return 'volume'
-  if (['kg', 't', 'g'].includes(u)) return 'mass'
-  return `raw:${u}`
+  const dims = parseUnitDims(u)
+  if (dims !== null) {
+    const entries = Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))
+    if (entries.length === 0) return 'dimensionless'
+    if (entries.length === 1 && entries[0][1] === 1) return entries[0][0]
+    return entries.map(([k, v]) => (v === 1 ? k : `${k}^${v}`)).join('*')
+  }
+  return `raw:${u.toLowerCase()}`
 }
 
 /** 扫描画布中实际已配置经济分量的设备与端口，生成确定性分量列表。 */

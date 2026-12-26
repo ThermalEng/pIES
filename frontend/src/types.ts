@@ -1109,7 +1109,7 @@ export interface FinancialNetCashflow {
 export interface FinancialTaxCashLossBalance {
   vintage_id: string
   year: number
-  last_usable_year: number
+  last_usable_year: number | null
   amount: string
 }
 

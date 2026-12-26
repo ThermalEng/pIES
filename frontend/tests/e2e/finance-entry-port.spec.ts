@@ -132,14 +132,14 @@ test.describe('财务入口与反向代理', () => {
     }
     await expect(page.getByText(/已按项目结算币种|Instantiated and bound template/).first()).toBeVisible()
     for (const control of lockedControls) await expect(control).toBeEnabled()
-    await expect(page.locator('dd').filter({ hasText: 'tpl.us_commercial_macrs.cny' }).first()).toHaveText(
-      'tpl.us_commercial_macrs.cny (US)',
+    await expect(page.locator('dd').filter({ hasText: 'tpl.us_commercial_macrs.v2.cny' }).first()).toHaveText(
+      'tpl.us_commercial_macrs.v2.cny (US)',
     )
     await page.unroute(applyUrl)
     await page.unroute(effectiveUrl)
     await page.reload()
-    await expect(page.locator('dd').filter({ hasText: 'tpl.us_commercial_macrs.cny' }).first()).toHaveText(
-      'tpl.us_commercial_macrs.cny (US)',
+    await expect(page.locator('dd').filter({ hasText: 'tpl.us_commercial_macrs.v2.cny' }).first()).toHaveText(
+      'tpl.us_commercial_macrs.v2.cny (US)',
     )
 
     await apiCtx.close()

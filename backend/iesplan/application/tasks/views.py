@@ -38,10 +38,12 @@ from iesplan.tasks.contracts import TaskRecord
 
 
 def _task_trace_id(db: Session, task: TaskRecord) -> str | None:
-    """任务 trace_id(取自入队诊断 context)。"""
-    diag = tasks_domain.latest_diagnostic(db, task.id, TASK_QUEUED)
-    if diag is not None and diag.context:
-        return diag.context.get("trace_id")
+    """任务 trace_id(取自最近一条实际携带 trace_id 的入队诊断 context)。"""
+    for diag in reversed(tasks_domain.list_diagnostics(db, task.id)):
+        if diag.code in (TASK_QUEUED, "TASK_QUEUED") and isinstance(diag.context, Mapping):
+            trace_id = diag.context.get("trace_id")
+            if isinstance(trace_id, str) and trace_id:
+                return trace_id
     return None
 
 
@@ -192,8 +194,10 @@ def _task_summary_prefetched(
 #: 任务诊断 context 白名单: 仅这些内部字段可向普通项目成员展示,
 #: 其余(路径/对象 id/求解器参数等)仅管理员可见或置空
 _DIAG_CONTEXT_ALLOWLIST: frozenset[str] = frozenset(
-    {"trace_id", "queue", "snapshot_id", "business_outcome", "outcome", "model_source",
-     "stage", "worker_resources", "cause", "exit_code",
+    {"task_id", "seconds", "trace_id", "queue", "snapshot_id", "business_outcome", "outcome",
+     "model_source", "stage", "reason", "reason_code", "worker_resources", "cause", "exit_code",
+     "memory_limit_status", "memory_limit_bytes", "evaluator",
+     "event", "retry", "message_key", "fix_hint_key",
      "channel", "confirmation_channel", "mcp_token_id"}
 )
 

@@ -56,10 +56,12 @@ class RegionFinanceTemplate:
     price_basis: str
     uses_schedule_depreciation: bool
     _body: Mapping[str, Any]
+    template_version: int = 1
 
     def to_summary_dict(self) -> dict[str, object]:
         return {
             "template_id": self.template_id,
+            "template_version": self.template_version,
             "region": self.region,
             "name_zh": self.name_zh,
             "name_en": self.name_en,
@@ -192,11 +194,20 @@ _MACRS_7Y_RATES: Final[list[str]] = [
 BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
     RegionFinanceTemplate(
         template_id="cn-general-industrial",
+        template_version=2,
         region="CN-Mainland",
         name_zh="中国一般工商业",
         name_en="China General Industrial & Commercial",
-        summary_zh="含税口径；电力 13%、气热 9%、运维 6%、附加税 12%、所得税 25%",
-        summary_en="Tax-inclusive; VAT 13% power / 9% gas-heat / 6% O&M, surtax 12%, CIT 25%",
+        summary_zh=(
+            "含税口径；电力 13%、气热冷汽 9%（水按用途另选）、日常运维 6%、设备购置 13%、"
+            "市区附加税 12%（7%/5%/1% 按所在地覆写，留抵退税次期抵减附加税基）、所得税 25%。"
+            "简化：不含分期预缴汇算清缴与跨期开票差。"
+        ),
+        summary_en=(
+            "Tax-inclusive; VAT 13% power / 9% gas-heat-cool-steam (classify water by use) / "
+            "6% O&M / 13% equip, urban surtax 12% (7%/5%/1% by location; credit refund deducts "
+            "next-period base), CIT 25%. Simplified annual CIT payment & billing timing."
+        ),
         default_currency="CNY",
         price_basis="tax_inclusive",
         uses_schedule_depreciation=False,
@@ -213,7 +224,7 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                 ),
                 "gas_heat_trade": _op(
                     "燃气与热力购售 (9%)", "0.09", "1", "main_pool",
-                    usage="energy", carriers=["gas", "heat", "cooling", "steam"],
+                    usage="energy", carriers=["gas", "heat", "cool", "steam"],
                 ),
                 "om_service": _op("日常运维服务 (6%)", "0.06", "1", "main_pool", usage="maintenance"),
                 "equip_capex": _cap_sl("设备投资折旧 (13%, 20年)", "0.13", "1", "main_pool", 20, "0.05"),
@@ -225,7 +236,7 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                     "electricity": "power_trade",
                     "gas": "gas_heat_trade",
                     "heat": "gas_heat_trade",
-                    "cooling": "gas_heat_trade",
+                    "cool": "gas_heat_trade",
                     "steam": "gas_heat_trade",
                 },
                 "maintenance": "om_service",
@@ -240,6 +251,7 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                     "rate": _m("0.07"),
                     "payment_lag": 0,
                     "cit_deductible": True,
+                    "deduct_credit_refunds": True,
                 },
                 "education_surcharge": {
                     "display_name": "教育费附加 (3%)",
@@ -248,6 +260,7 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                     "rate": _m("0.03"),
                     "payment_lag": 0,
                     "cit_deductible": True,
+                    "deduct_credit_refunds": True,
                 },
                 "local_education": {
                     "display_name": "地方教育附加 (2%)",
@@ -256,6 +269,7 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                     "rate": _m("0.02"),
                     "payment_lag": 0,
                     "cit_deductible": True,
+                    "deduct_credit_refunds": True,
                 },
             },
             "income_tax": {"enabled": True, "rate": _m("0.25"), "loss_carryforward_years": 5},
@@ -263,11 +277,20 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
     ),
     RegionFinanceTemplate(
         template_id="us-commercial-macrs",
+        template_version=2,
         region="US",
         name_zh="美国工商业（含 MACRS）",
         name_en="US Commercial (MACRS)",
-        summary_zh="不含税口径；无池州销售税 7%（仅采购/建设）、售电 0%、MACRS 5/7年、联邦所得税 21%",
-        summary_en="Tax-exclusive; pool-less 7% sales tax (purchase/capex), 0% sale, MACRS 5/7y, CIT 21%",
+        summary_zh=(
+            "不含税口径；示例无池销售税 7%（仅采购/建设，实际应按州/市及豁免政策覆写）、外售 0%、"
+            "MACRS 5/7年（账面折旧完毕残值为 0，不含处置追缴）、联邦所得税 21%、"
+            "2017后一般公司 NOL 按应税所得 80% 限额无限期结转（26 USC §172）。"
+        ),
+        summary_en=(
+            "Tax-exclusive; illustrative pool-less 7% sales tax (purchase/capex; override per "
+            "state/exemption), 0% sale, MACRS 5/7y (no disposal recapture modeled), federal CIT 21%, "
+            "post-2017 corp NOL 80% cap & indefinite carryforward (26 USC §172)."
+        ),
         default_currency="USD",
         price_basis="tax_exclusive",
         uses_schedule_depreciation=True,
@@ -295,7 +318,13 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
                 "construction": "macrs_5y",
             },
             "surtaxes": {},
-            "income_tax": {"enabled": True, "rate": _m("0.21"), "loss_carryforward_years": 20},
+            "income_tax": {
+                "enabled": True,
+                "rate": _m("0.21"),
+                "loss_carryforward_years": 0,
+                "loss_carryforward_indefinite": True,
+                "loss_deduction_limit_ratio": _m("0.8"),
+            },
         },
     ),
     RegionFinanceTemplate(
@@ -303,8 +332,15 @@ BUILTIN_REGION_TEMPLATES: Final[tuple[RegionFinanceTemplate, ...]] = (
         region="EU",
         name_zh="欧洲工商业（标准增值税框架）",
         name_en="Europe Commercial (Standard VAT Framework)",
-        summary_zh="不含税口径；标准增值税抵扣池 19%（可按国别覆盖）、直线折旧 20年、所得税 25%",
-        summary_en="Tax-exclusive; standard VAT credit pool 19% (overridable), 20y straight-line, CIT 25%",
+        summary_zh=(
+            "不含税口径；通用参数示例（非特定国别法定税制）：增值税抵扣池 19%、"
+            "直线折旧 20年、所得税 25%。跨国别税率、跨年变率与季度申报请按实际国家覆写。"
+        ),
+        summary_en=(
+            "Tax-exclusive; generic parameter example (not country-specific statutory law): "
+            "VAT pool 19%, 20y straight-line, CIT 25%. Override for specific member-state, "
+            "multi-year, or quarterly rules."
+        ),
         default_currency="EUR",
         price_basis="tax_exclusive",
         uses_schedule_depreciation=False,
@@ -382,16 +418,31 @@ def list_region_templates(*, region: str | None = None) -> list[dict[str, object
 def get_region_template(template_id: str) -> RegionFinanceTemplate:
     tpl = _TEMPLATE_MAP.get(template_id)
     if tpl is None:
-        raise FinanceTripletError(f"未知的内置地区财税模板: {template_id!r}")
+        raise FinanceTripletError(
+            f"未知的内置地区财税模板: {template_id!r}",
+            message_key="ies.finance.error.unknown_template",
+            params={"template_id": template_id},
+            field_path="template_id",
+        )
     return tpl
 
 
 def deterministic_template_profile_id(template_id: str, currency: str) -> str:
-    """返回内置模板与结算币种对应的确定性稳定 FinanceProfile ID（tpl.<slug>.<currency>）。"""
+    """返回内置模板与结算币种对应的确定性稳定 FinanceProfile ID。
+
+    v1 为 ``tpl.<slug>.<currency>``；``template_version >= 2`` 为 ``tpl.<slug>.vN.<currency>``。
+    """
     if currency not in CURRENCIES:
-        raise FinanceTripletError(f"不支持的结算币种: {currency!r}")
-    get_region_template(template_id)
+        raise FinanceTripletError(
+            f"不支持的结算币种: {currency!r}",
+            message_key="ies.finance.error.unsupported_currency",
+            params={"currency": currency},
+            field_path="currency",
+        )
+    tpl = get_region_template(template_id)
     slug = template_id.replace("-", "_")
+    if tpl.template_version > 1:
+        return f"tpl.{slug}.v{tpl.template_version}.{currency.lower()}"
     return f"tpl.{slug}.{currency.lower()}"
 
 
@@ -404,7 +455,12 @@ def instantiate_region_template(
 ) -> FinanceProfile:
     """按项目结算币种实例化内置模板为确定性稳定 ID（tpl.<slug>.<currency>）的正式 FinanceProfile。"""
     if currency not in CURRENCIES:
-        raise FinanceTripletError(f"不支持的结算币种: {currency!r}")
+        raise FinanceTripletError(
+            f"不支持的结算币种: {currency!r}",
+            message_key="ies.finance.error.unsupported_currency",
+            params={"currency": currency},
+            field_path="currency",
+        )
     tpl = get_region_template(template_id)
     if profile_id is None:
         profile_id = deterministic_template_profile_id(template_id, currency)

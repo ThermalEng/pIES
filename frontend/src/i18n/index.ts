@@ -16,6 +16,7 @@ import type { Diagnostic } from '../types'
 import { ApiError } from '../types'
 import { messagesEn } from './messages_en'
 import { messagesZh } from './messages_zh'
+import { PAGE_MESSAGES_EN, PAGE_MESSAGES_ZH } from './pageMessages'
 
 export type Locale = 'zh' | 'en'
 
@@ -24,10 +25,17 @@ export type MessageKey = string
 /** 语言偏好存储键。 */
 const LOCALE_STORAGE_KEY = 'pies.locale'
 
-/** 消息表注册表:语言 -> 键表。 */
-const MESSAGES: Record<Locale, Record<string, string>> = {
-  zh: messagesZh,
-  en: messagesEn,
+/** 消息表注册表:语言 -> 统一键表(惰性合并全局表与页面分文件资源，规避循环导入求值顺序问题)。 */
+let mergedMessages: Record<Locale, Record<string, string>> | null = null
+
+function getMessages(lang: Locale): Record<string, string> {
+  if (!mergedMessages) {
+    mergedMessages = {
+      zh: { ...messagesZh, ...PAGE_MESSAGES_ZH },
+      en: { ...messagesEn, ...PAGE_MESSAGES_EN },
+    }
+  }
+  return mergedMessages[lang]
 }
 
 /** 当前语言(模块级,供非 React 环境如 lib/format 使用)。 */
@@ -93,7 +101,7 @@ export function translate(
   locale?: Locale,
 ): string {
   const lang = locale ?? currentLocale
-  const table = MESSAGES[lang]
+  const table = getMessages(lang)
   const template = table[key]
   if (template === undefined) {
     // 缺失键:开发期提示,运行期回退键名(便于排查后端新增键)。
@@ -107,10 +115,19 @@ export function translate(
 
 /** 将后端诊断对象渲染为文案(消息 + 可选修复建议)。 */
 export function translateDiagnostic(diag: Diagnostic): string {
-  if (diag.code === 'CONN-NODE-001' && diag.location?.field === 'incoming') {
-    return translate('ies.diag.conn.node_no_incoming', diag.params)
+  let params = diag.params
+  const reasonCode =
+    typeof params?.reason_code === 'string' && params.reason_code.trim()
+      ? params.reason_code.trim()
+      : null
+  if (reasonCode && diag.source === 'task') {
+    const reasonKey = `ies.task.reason.${reasonCode}`
+    const reasonText = translate(reasonKey)
+    if (reasonText !== reasonKey) {
+      params = { ...params, reason: reasonText }
+    }
   }
-  const rendered = translate(diag.message_key, diag.params)
+  const rendered = translate(diag.message_key, params)
   const detail = typeof diag.params?.detail === 'string' && diag.params.detail.trim()
     ? diag.params.detail.trim()
     : null

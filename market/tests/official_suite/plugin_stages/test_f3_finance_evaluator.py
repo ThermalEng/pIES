@@ -205,7 +205,7 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     check_compatibility(manifest)
 
     assert manifest.plugin_id == "ies.evaluator.finance"
-    assert manifest.version == "1.3.1"
+    assert manifest.version == "1.3.2"
     assert manifest.kind == "evaluator"
     assert manifest.compatibility["pies"] == ">=2.0.0,<3.0.0"
     assert list(manifest.consumes) == ["ies.engineering-solution@1.0.0"]
@@ -234,6 +234,25 @@ def test_evaluator_finance_manifest_and_offline_minimal_fixture(tmp_path: Path) 
     assert Decimal(fin_eval["construction_total"]) == Decimal("1000")
     assert [Decimal(v) for v in fin_eval["annual_net_flows"]] == [Decimal("-1000"), Decimal("6072.5")]
     assert Decimal(fin_eval["evaluation"]["npv"]) == Decimal("5072.5")
+
+
+def test_f3_indefinite_opening_loss_passes_public_output_contract(tmp_path: Path) -> None:
+    from iesplan.computation.contracts.outputs import validate_financial_evaluation_doc
+    from iesplan.finance import instantiate_region_template
+
+    work_in = tmp_path / "in"
+    work_out = tmp_path / "out"
+    shutil.copytree(EVAL_FINANCE_DIR / "tests" / "minimal" / "in", work_in)
+    request = read_json_file(work_in / "request.json")
+    tax = instantiate_region_template("us-commercial-macrs", currency="CNY").to_dict()["income_tax"]
+    tax["opening_losses"] = request["finance"]["income_tax"]["opening_losses"]
+    tax["opening_losses"][0]["last_usable_year"] = None
+    request["finance"]["income_tax"] = tax
+    write_json_file(work_in / "request.json", request)
+    run_plugin(manifest_path=EVAL_FINANCE_MANIFEST, work_in=work_in, work_out=work_out)
+    result = read_json_file(work_out / "financial_evaluation.json")
+    validate_financial_evaluation_doc(result)
+    assert any(row["last_usable_year"] is None for row in result["tax_cash"]["loss_balances"])
 
 
 def test_gate4_evaluator_finance_zero_forbidden_deps_and_zero_sha256() -> None:
@@ -276,10 +295,10 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
 
     target_cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.1",
+        generator="ies.generator.highs_milp@1.4.2",
         solver="ies.solver.highs@1.16.2",
         algorithm=None,
-        evaluators=({"evaluator": "ies.evaluator.finance@1.3.1", "parameters": {}},),
+        evaluators=({"evaluator": "ies.evaluator.finance@1.3.2", "parameters": {}},),
         precision="medium",
         time_limit_seconds=120,
         options={"generator": {}, "solver": {}},
@@ -328,7 +347,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         assembly_id="campus_demo",
         calculation_config_id="f3-cfg-1",
         attempt_id="f3-att-1",
-        generator_ref="ies.generator.highs_milp@1.4.1",
+        generator_ref="ies.generator.highs_milp@1.4.2",
         solver_ref="ies.solver.highs@1.16.2",
         executor_ref=EXECUTOR_REF,
         executable_ref=SOLVER_REF,

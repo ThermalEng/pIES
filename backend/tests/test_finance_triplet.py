@@ -922,3 +922,188 @@ def test_overrides_merge_default_tax_categories_and_usage_transitions():
     )
     assert "default_tax_categories" not in ov_empty.to_dict()
     assert "default_tax_categories" not in merge_effective(legacy, ov_empty).to_dict()
+
+
+# ---------------------------------------------------------------------------
+# F1 / F2 / F4 / I2: 退税抵减附加税基、无限期/限额 NOL、结构化错误键、next_release 迁移
+# ---------------------------------------------------------------------------
+
+
+def test_f2_surtax_deduct_credit_refunds_roundtrip_and_base_from_rejection():
+    payload = _profile_payload()
+    payload["surtaxes"]["urban_tax"]["deduct_credit_refunds"] = True
+    profile = FinanceProfile.from_dict(payload)
+    assert profile.surtaxes["urban_tax"].deduct_credit_refunds is True
+    assert profile.to_dict()["surtaxes"]["urban_tax"]["deduct_credit_refunds"] is True
+    eff = merge_effective(profile, None)
+    assert eff.surtaxes["urban_tax"].deduct_credit_refunds is True
+
+    # Default omitted -> False and omitted from to_dict
+    default_profile = FinanceProfile.from_dict(_profile_payload())
+    assert default_profile.surtaxes["urban_tax"].deduct_credit_refunds is False
+    assert "deduct_credit_refunds" not in default_profile.to_dict()["surtaxes"]["urban_tax"]
+
+    # base_from mode forbids deduct_credit_refunds=True
+    bad = _profile_payload()
+    bad["surtaxes"]["urban_tax"] = {
+        "display_name": "自定义附加税",
+        "base_from": {
+            "kind": "tax",
+            "source": {"kind": "pool", "id": "main_pool"},
+            "measure": "paid",
+            "period": {"kind": "current"},
+        },
+        "axis": "tax_month",
+        "rate": {"value": "0.07", "unit": "1"},
+        "payment_lag": 0,
+        "cit_deductible": True,
+        "deduct_credit_refunds": True,
+    }
+    with pytest.raises(FinanceTripletError) as exc_info:
+        FinanceProfile.from_dict(bad)
+    assert exc_info.value.message_key == "ies.finance.error.requires_base_pool"
+
+
+def test_f4_income_tax_nol_cap_and_indefinite_roundtrip_and_compat():
+    payload = _profile_payload()
+    payload["income_tax"] = {
+        "enabled": True,
+        "rate": {"value": "0.21", "unit": "1"},
+        "loss_carryforward_years": 0,
+        "loss_carryforward_indefinite": True,
+        "loss_deduction_limit_ratio": {"value": "0.8", "unit": "1"},
+        "opening_losses": [
+            {"amount": {"value": "500", "unit": "CNY"}, "last_usable_year": None},
+            {"amount": {"value": "200", "unit": "CNY"}, "last_usable_year": 3},
+        ],
+    }
+    profile = FinanceProfile.from_dict(payload)
+    assert profile.income_tax.loss_carryforward_indefinite is True
+    assert profile.income_tax.loss_deduction_limit_ratio is not None
+    assert str(profile.income_tax.loss_deduction_limit_ratio.value) == "0.8"
+    assert profile.income_tax.opening_losses[0].last_usable_year is None
+    assert profile.income_tax.opening_losses[1].last_usable_year == 3
+    eff = merge_effective(profile, None)
+    assert eff.income_tax.loss_carryforward_indefinite is True
+    assert eff.income_tax.loss_deduction_limit_ratio is not None
+
+    # Zero limit ratio rejected with structured error key
+    bad = _profile_payload()
+    bad["income_tax"]["loss_deduction_limit_ratio"] = {"value": "0", "unit": "1"}
+    with pytest.raises(FinanceTripletError) as exc_info:
+        FinanceProfile.from_dict(bad)
+    assert exc_info.value.message_key == "ies.finance.error.must_be_positive"
+
+
+def test_i2_structured_finance_triplet_error_keys():
+    from iesplan.finance.region_templates import instantiate_region_template
+
+    bad_ov = {
+        "schema": "ies.finance-overrides",
+        "schema_version": "1.0.0",
+        "profile_ref": {"id": "cn_profile"},
+        "bad_extra": 1,
+    }
+    with pytest.raises(FinanceTripletError) as exc_info:
+        FinanceOverrides.from_dict(bad_ov)
+    assert exc_info.value.message_key == "ies.finance.error.unknown_fields"
+    assert exc_info.value.params.get("fields") == "bad_extra"
+    assert exc_info.value.field_path == "FinanceOverrides"
+
+    with pytest.raises(FinanceTripletError) as exc_tpl:
+        instantiate_region_template("no-such-template", currency="CNY", base_year=2026)
+    assert exc_tpl.value.message_key == "ies.finance.error.unknown_template"
+
+    with pytest.raises(FinanceTripletError) as exc_ccy:
+        instantiate_region_template("cn-general-industrial", currency="XXX", base_year=2026)
+    assert exc_ccy.value.message_key == "ies.finance.error.unsupported_currency"
+
+
+def test_f1_template_versioning_preserves_legacy_cn_profile():
+    import json
+
+    from sqlalchemy import create_engine, text
+
+    from iesplan.migrations.releases.next_release import (
+        precheck_next_release,
+        upgrade_next_release,
+    )
+
+    eng = create_engine("sqlite+pysqlite://")
+    legacy_cn = {
+        "tax_categories": {
+            "gas_heat_trade": {"carriers": ["gas", "heat", "cooling", "steam"]},
+        },
+        "default_tax_categories": {
+            "energy_by_carrier": {"gas": "gas_heat_trade", "cooling": "gas_heat_trade", "custom": "my_cat"},
+        },
+    }
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE finance_profiles "
+                "(id INTEGER PRIMARY KEY, profile_id TEXT, content TEXT)"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO finance_profiles (id, profile_id, content) VALUES (1, :pid, :content)"),
+            {"pid": "tpl.cn_general_industrial.cny", "content": json.dumps(legacy_cn)},
+        )
+        # Template v2 receives its own ID. Upgrading must never rewrite a v1 source.
+        for _ in range(2):
+            assert precheck_next_release(conn) == []
+            assert upgrade_next_release(conn) == (0, [])
+            assert conn.execute(text("SELECT profile_id, content FROM finance_profiles")).all() == [
+                ("tpl.cn_general_industrial.cny", json.dumps(legacy_cn))
+            ]
+    eng.dispose()
+
+
+def test_b4_indefinite_nol_financial_dependency_graph_edges_and_surtax_override_switch():
+    from types import SimpleNamespace
+
+    from iesplan.assembly.financial_relations import financial_dependency_graph
+    from iesplan.finance.region_templates import instantiate_region_template
+
+    # B4: US template (loss_carryforward_indefinite=True, loss_carryforward_years=0)
+    # must include prior-year taxable_base dependency edges for all years 1..year-1.
+    us_eff = merge_effective(
+        instantiate_region_template("us-commercial-macrs", currency="USD", base_year=2026),
+        None,
+    )
+    graph = financial_dependency_graph(
+        {"planning": {"constraints": {}}},
+        us_eff,
+        SimpleNamespace(evaluation_years=4, construction_period=0),
+    )
+    by_key = {node.key: node for node in graph.nodes}
+    y4_paid = by_key[("income_tax", "income_tax", "financial_year", 4, "paid")]
+    for prev_year in (1, 2, 3):
+        expected_edge = ("income_tax", "income_tax", "financial_year", prev_year, "taxable_base")
+        assert expected_edge in y4_paid.dependencies
+    assert graph.unresolved == ()
+
+    # Non-blocking: overriding a CN pool surtax (deduct_credit_refunds=True) to base_from
+    # without explicitly specifying deduct_credit_refunds clears the pool-only flag cleanly.
+    cn_prof = instantiate_region_template("cn-general-industrial", currency="CNY", base_year=2026)
+    ov = FinanceOverrides.from_dict(
+        {
+            "schema": "ies.finance-overrides",
+            "schema_version": "1.0.0",
+            "profile_ref": {"id": cn_prof.profile_id},
+            "surtaxes": {
+                "urban_maintenance": {
+                    "base_from": {
+                        "kind": "tax",
+                        "source": {"kind": "pool", "id": "main_pool"},
+                        "measure": "paid",
+                        "period": {"kind": "current"},
+                    },
+                }
+            },
+        },
+        profile=cn_prof,
+    )
+    cn_eff = merge_effective(cn_prof, ov)
+    assert cn_eff.surtaxes["urban_maintenance"].base_pool is None
+    assert cn_eff.surtaxes["urban_maintenance"].deduct_credit_refunds is False

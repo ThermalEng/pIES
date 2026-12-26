@@ -88,9 +88,25 @@ def _diag_params(diags: Sequence) -> dict:
     }
 
 
-def _triplet_error_code(exc: FinanceTripletError) -> str:
-    """契约校验失败 → 400(PROJ-FIN-001 财务三件套结构非法)。"""
-    return "PROJ-FIN-001"
+def _triplet_error_kwargs(exc: FinanceTripletError, *, default_field: str | None = None) -> dict:
+    """将 FinanceTripletError 转为结构化错误信封参数（raw_detail 与结构化参数严格分离）。"""
+    raw_detail = str(exc)
+    params: dict[str, object] = {}
+    if exc.params:
+        params.update(exc.params)
+    params["raw_detail"] = raw_detail
+    if "detail" not in params and not exc.message_key:
+        params["detail"] = raw_detail
+    kwargs: dict[str, object] = {
+        "code": FIN_TRIPLET_INVALID,
+        "params": params,
+    }
+    if exc.message_key:
+        kwargs["message_key"] = exc.message_key
+    field_path = exc.field_path or default_field
+    if field_path:
+        kwargs["location"] = {"object_type": "finance_profile", "field": field_path}
+    return kwargs
 
 
 # ---------------------------------------------------------------------------
@@ -123,8 +139,7 @@ def _register_finance_profile(
     except FinanceTripletError as exc:
         raise InvalidRequestError(
             f"FinanceProfile 非法: {exc}",
-            code=_triplet_error_code(exc),
-            params={"detail": str(exc)},
+            **_triplet_error_kwargs(exc),
         ) from exc
     existing = configuration_domain.get_profile(db, profile.profile_id)
     # 注册表按 profile_id 唯一(0007 起): 同 id 已存在即复用既有行, 不改写
@@ -336,12 +351,9 @@ def _apply_region_template_to_project(
             currency=project.currency,
         )
     except FinanceTripletError as exc:
-        raise InvalidRequestError(
-            str(exc),
-            code=FIN_TRIPLET_INVALID,
-            params={"template_id": template_id, "detail": str(exc)},
-            location={"object_type": "finance_profile", "field": "template_id"},
-        ) from exc
+        err_kw = _triplet_error_kwargs(exc, default_field="template_id")
+        err_kw["params"]["template_id"] = template_id
+        raise InvalidRequestError(str(exc), **err_kw) from exc
     profile_row, registered = _register_finance_profile(db, profile.to_dict(), user_id)
     overrides_rev, eff_row, effective = _set_project_finance_profile(
         db, project_id, registered.profile_id, user_id
@@ -527,8 +539,7 @@ def _save_finance_overrides(
     except FinanceTripletError as exc:
         raise InvalidRequestError(
             f"FinanceOverrides 非法: {exc}",
-            code=_triplet_error_code(exc),
-            params={"detail": str(exc)},
+            **_triplet_error_kwargs(exc),
         ) from exc
     next_overrides_rev = configuration_domain.next_overrides_revision(db, project_id)
     configuration_domain.append_overrides(

@@ -13,13 +13,14 @@ import { Alert, Badge, Button, Input, Select, Textarea } from '../../../componen
 import { useI18n } from '../../../i18n'
 import {
   formatTaxCategorySummary,
+  localizeTaxCategoryDisplayName,
   resolveDefaultTaxCategory,
-} from '../../finance/taxRouting'
+} from '../../finance'
 import type {
   DefaultTaxCategories,
   ResolvedTaxCategory,
   TaxCategoryOption,
-} from '../../finance/taxRouting'
+} from '../../finance'
 import {
   defaultEnergyVolumeUnit,
   deriveAnnualConstantUnitCostUnit,
@@ -857,6 +858,7 @@ export function DeviceEconomicsEditor({
       taxCategoriesState === 'ready' || (taxCategoriesState === 'idle' && taxCategories.length > 0)
     const currentCat = value ? pool.find((c) => c.id === value) : undefined
     const rawCat = value ? taxCategories.find((c) => c.id === value) : undefined
+    const catLabel = (c: TaxCategoryOption) => localizeTaxCategoryDisplayName(c.id, c.displayName, locale, c.profileId)
     const isInvalid = Boolean(categoriesLoaded && value && !currentCat)
     const hasValidCategory = Boolean(value && currentCat)
     const isExpanded =
@@ -873,7 +875,7 @@ export function DeviceEconomicsEditor({
           data-testid={`${id}-summary`}
         >
           <span className="mp-econ-tax__text">
-            {zh ? `税制：${currentCat.displayName}` : `Tax: ${currentCat.displayName}`}
+            {zh ? `税制：${catLabel(currentCat)}` : `Tax: ${catLabel(currentCat)}`}
             {summary ? `（${summary}）` : ''}
           </span>
           <Button
@@ -907,13 +909,13 @@ export function DeviceEconomicsEditor({
             <option value="">{emptyLabel ?? (zh ? '选择财税科目' : 'Select tax category')}</option>
             {value && !currentCat ? (
               <option value={value}>
-                {rawCat ? rawCat.displayName : value}
+                {rawCat ? catLabel(rawCat) : value}
                 {isInvalid ? (zh ? '（当前不适用/未找到）' : ' (invalid / missing)') : ''}
               </option>
             ) : null}
             {pool.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.displayName}
+                {catLabel(c)}
               </option>
             ))}
           </Select>
@@ -933,8 +935,8 @@ export function DeviceEconomicsEditor({
             <div className="ies-flex" style={{ justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <span>
                 {zh
-                  ? `当前科目「${rawCat ? rawCat.displayName : value}」在当前预设下缺失或不适用，请重新确认。`
-                  : `Category "${rawCat ? rawCat.displayName : value}" is missing or invalid under the active profile.`}
+                  ? `当前科目「${rawCat ? catLabel(rawCat) : value}」在当前预设下缺失或不适用，请重新确认。`
+                  : `Category "${rawCat ? catLabel(rawCat) : value}" is missing or invalid under the active profile.`}
               </span>
               {recommendedCat ? (
                 <Button
@@ -946,7 +948,7 @@ export function DeviceEconomicsEditor({
                     setCatRowExpanded(rowKey, false)
                   }}
                 >
-                  {zh ? `改用推荐：${recommendedCat.displayName}` : `Use: ${recommendedCat.displayName}`}
+                  {zh ? `改用推荐：${catLabel(recommendedCat)}` : `Use: ${catLabel(recommendedCat)}`}
                 </Button>
               ) : null}
             </div>

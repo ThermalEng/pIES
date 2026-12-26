@@ -21,6 +21,7 @@ from iesplan import tasks as tasks_domain
 from iesplan.application.projects import ensure_access
 from iesplan.application.results import writes as results_writes
 from iesplan.application.tasks import ensure_task_belongs, task_summary
+from iesplan.core.diagnostics import TASK_QUEUED
 from iesplan.core.errors import NotFoundError
 from iesplan.identity.contracts import UserRecord
 from iesplan.results.contracts import ResultSelectionRecord
@@ -309,6 +310,8 @@ def retry_evaluator_case(
             idempotency_key=idempotency_key,
         )
         retry_diag_context: dict[str, Any] = {
+            "event": "evaluator_retry_queued",
+            "message_key": "ies.task.diag.evaluator_retry_queued",
             "source_task_id": source_task.id,
             "evaluator": evaluator,
             "base_evidence_id": package.id,
@@ -320,7 +323,7 @@ def retry_evaluator_case(
             db,
             task_id=retry_task.id,
             level="info",
-            code="TASK_QUEUED",
+            code=TASK_QUEUED,
             message=f"单项评价器重试已排队: {evaluator}",
             context=retry_diag_context,
         )

@@ -684,6 +684,13 @@ def test_regenerate_accepted(client, session, recipe_pair):
     r = client.post(base + "/regenerate", headers=headers)
     assert r.status_code == 202, r.text
     assert r.json()["task"]["type"] == "dataset_regeneration"
+    task_id = r.json()["task"]["id"]
+    pid = recipe_pair[4]
+    task = client.get(f"/api/projects/{pid}/tasks/{task_id}", headers=headers).json()["task"]
+    queued, = task["diagnostics"]
+    assert queued["code"] == "TASK-QUEUE-001" and queued["attempt_id"] is None
+    assert queued["context"]["event"] == "regen_queued"
+    assert queued["context"]["message_key"] == "ies.task.diag.regen_queued"
     assert count_inflight_artifact_refs(
         session, kind="data_generator", stable_id="acme.load", version="1.0.0"
     ) == 1

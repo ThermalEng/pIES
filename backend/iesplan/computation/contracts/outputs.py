@@ -517,6 +517,8 @@ def _validate_fin_spec_row(
     for k in str_keys:
         _require_str(obj[k], f"{label}.{k}", fail)
     for k in int_keys:
+        if k == "last_usable_year" and obj[k] is None:
+            continue
         _require_int(obj[k], f"{label}.{k}", fail)
     for k in num_keys:
         _require_amount_or_num(obj[k], f"{label}.{k}", fail)

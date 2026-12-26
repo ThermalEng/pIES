@@ -305,7 +305,7 @@ def test_submit_accepts_tax_rules_with_capable_generator(
     ).scalar_one()
     assert snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert snapshot.executor == "ies.executor.container@1.0.0"
-    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.4.1"
+    assert snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.4.2"
     assert db.execute(select(func.count(Task.id))).scalar() == 1
     config_cases.set_project_finance_profile(db, pid, "cn-north-demo", owner.id)
     save_compute_planning(db, pid, owner.id, device_ref)
@@ -411,7 +411,7 @@ def test_submit_legacy_path_freezes_and_new_cashflow_is_accepted(
     cashflow_snapshot = db.get(CalcSnapshot, body["task"]["calc_snapshot_id"])
     assert cashflow_snapshot is not None
     assert cashflow_snapshot.schema_version == "1.0.0"  # CalcSnapshot remains independent
-    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.4.1"
+    assert cashflow_snapshot.calc_config_snapshot["generator"] == "ies.generator.highs_milp@1.4.2"
     assert cashflow_snapshot.result_adapter == "ies.backend.result_adapter@1.0.0"
     assert cashflow_snapshot.canonical_assembly_text
     assert db.execute(select(func.count(Task.id))).scalar() == 2
@@ -935,6 +935,13 @@ def test_cancel_flow(client: TestClient, db: Session) -> None:
     assert resp.status_code == 200
     assert set(resp.json()) == {"cancel_status", "diagnostic", "task"}
     assert resp.json()["cancel_status"] == "cancelled"
+    detail = client.get(
+        f"/api/projects/{pid}/tasks/{queued_id}", headers=login_headers(client, owner)
+    ).json()["task"]
+    cancel, = [d for d in detail["diagnostics"] if d["code"] == "TASK-CANCEL-001"]
+    assert cancel["attempt_id"] is None
+    assert cancel["context"]["event"] == "cancelled"
+    assert cancel["context"]["message_key"] == "ies.task.diag.cancelled"
     assert queue.queue_position(queued_id, "compute") is None
 
     # running → cancelling(发信号) → acknowledge → cancelled

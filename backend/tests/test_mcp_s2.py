@@ -190,7 +190,7 @@ def _calc_config_body(**overrides: Any) -> dict[str, Any]:
         "schema": "ies.calculation-config",
         "schema_version": "1.0.0",
         "mode": "planning",
-        "generator": "ies.generator.highs_milp@1.4.1",
+        "generator": "ies.generator.highs_milp@1.4.2",
         "solver": "ies.solver.highs@1.16.2",
         "algorithm": None,
         "evaluators": [],
@@ -1044,7 +1044,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         ("retry_task", {"project_id": pid, "task_id": 1}),
         (
             "retry_task_evaluator",
-            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.3.1"},
+            {"project_id": pid, "task_id": 1, "evaluator": "ies.evaluator.finance@1.3.2"},
         ),
         (
             "select_task_result",
@@ -1268,7 +1268,7 @@ def test_mcp_s2_gated_compute_selection_provenance_and_postprocessing(
         },
         "evaluator_results": [
             {
-                "evaluator": "ies.evaluator.finance@1.3.1",
+                "evaluator": "ies.evaluator.finance@1.3.2",
                 "status": "failed",
                 "error": {"code": "EVAL-TIMEOUT", "message": "timeout"},
             }

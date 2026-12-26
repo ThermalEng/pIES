@@ -23,6 +23,7 @@ export interface TaxCategoryOption {
   id: string
   kind: 'operating' | 'capital'
   displayName: string
+  profileId?: string
   usage?: TaxCategoryUsage
   carriers?: string[]
   vatRate?: string
@@ -30,6 +31,123 @@ export interface TaxCategoryOption {
   creditPool?: string | null
   depreciationMethod?: string
   lifeYears?: number
+}
+
+interface BuiltinCategoryLabel {
+  zhDefaults: readonly string[]
+  en: string
+}
+
+const BUILTIN_TAX_CATEGORY_LABELS: Record<string, Record<string, BuiltinCategoryLabel>> = {
+  cn_general_industrial: {
+    general_energy_trade: {
+      zhDefaults: ['通用能源与货物交易 (13%)'],
+      en: 'General Energy & Goods Trade (13%)',
+    },
+    power_trade: {
+      zhDefaults: ['电力购售交易 (13%)'],
+      en: 'Electricity Trade (13%)',
+    },
+    gas_heat_trade: {
+      zhDefaults: ['燃气与热力购售 (9%)', '燃气与冷热购售 (9%)', '燃气与冷热力购售 (9%)'],
+      en: 'Gas, Heat & Cooling Trade (9%)',
+    },
+    om_service: {
+      zhDefaults: ['日常运维服务 (6%)'],
+      en: 'Routine O&M Service (6%)',
+    },
+    equip_capex: {
+      zhDefaults: ['设备投资折旧 (13%, 20年)'],
+      en: 'Equipment CAPEX Depreciation (13%, 20y)',
+    },
+    overhaul_10y: {
+      zhDefaults: ['设备大修更换 (13%, 10年)'],
+      en: 'Major Overhaul / Replacement (13%, 10y)',
+    },
+  },
+  us_commercial_macrs: {
+    energy_purchase_tax: {
+      zhDefaults: ['能源采购销售税 (7%)'],
+      en: 'Energy Purchase Sales Tax (7%)',
+    },
+    energy_sale_exempt: {
+      zhDefaults: ['能源外售免税 (0%)', '能源外售 (0%)'],
+      en: 'Energy Sale (0%)',
+    },
+    om_expense: {
+      zhDefaults: ['日常运维费用 (0%)'],
+      en: 'Routine O&M Expense (0%)',
+    },
+    macrs_5y: {
+      zhDefaults: ['设备投资 MACRS 5年 (7%销售税)'],
+      en: 'Equipment CAPEX MACRS 5y (7% Sales Tax)',
+    },
+    macrs_7y: {
+      zhDefaults: ['设备投资 MACRS 7年 (7%销售税)'],
+      en: 'Equipment CAPEX MACRS 7y (7% Sales Tax)',
+    },
+  },
+  eu_commercial_vat: {
+    energy_vat: {
+      zhDefaults: ['能源购售增值税 (19%)'],
+      en: 'Energy Trade VAT (19%)',
+    },
+    om_vat: {
+      zhDefaults: ['日常运维增值税 (19%)'],
+      en: 'Routine O&M VAT (19%)',
+    },
+    equip_capex: {
+      zhDefaults: ['设备投资折旧 (19%, 20年)'],
+      en: 'Equipment CAPEX Depreciation (19%, 20y)',
+    },
+    overhaul_capex: {
+      zhDefaults: ['设备大修折旧 (19%, 10年)'],
+      en: 'Major Overhaul Depreciation (19%, 10y)',
+    },
+  },
+  intl_pre_tax_benchmark: {
+    energy_pretax: {
+      zhDefaults: ['能源购售（税前）'],
+      en: 'Energy Trade (Pre-Tax)',
+    },
+    om_pretax: {
+      zhDefaults: ['运维费用（税前）'],
+      en: 'O&M Expense (Pre-Tax)',
+    },
+    capex_pretax: {
+      zhDefaults: ['建设投资（税前, 20年）'],
+      en: 'CAPEX (Pre-Tax, 20y)',
+    },
+  },
+}
+
+function extractBuiltinTemplateSlug(profileId: string | null | undefined): string | null {
+  if (!profileId || !profileId.startsWith('tpl.')) return null
+  const parts = profileId.split('.')
+  if (parts.length < 3) return null
+  const slug = parts[1]
+  return slug && Object.prototype.hasOwnProperty.call(BUILTIN_TAX_CATEGORY_LABELS, slug) ? slug : null
+}
+
+/**
+ * 为内置模板财税科目提供双语显示名，同时完整保留用户自定义 display_name。
+ * 仅当英文界面且 display_name 精确匹配已知内置中文默认值时返回英文名称。
+ */
+export function localizeTaxCategoryDisplayName(
+  categoryId: string,
+  rawDisplayName: string,
+  locale: 'zh' | 'en',
+  profileId?: string | null,
+): string {
+  const trimmed = rawDisplayName.trim()
+  if (!trimmed) return categoryId
+  if (locale === 'zh') return trimmed
+
+  const slug = extractBuiltinTemplateSlug(profileId)
+  if (!slug) return trimmed
+  const entry = BUILTIN_TAX_CATEGORY_LABELS[slug]?.[categoryId]
+  if (entry && entry.zhDefaults.includes(trimmed)) return entry.en
+  return trimmed
 }
 
 export interface DefaultTaxCategories {
@@ -104,6 +222,15 @@ export function parseTaxCategoryOptions(effectiveConfig: Record<string, unknown>
   const rawCats = isPlainObject(effectiveConfig?.tax_categories)
     ? effectiveConfig.tax_categories
     : {}
+  const profileObj = isPlainObject(effectiveConfig?.profile) ? effectiveConfig.profile : null
+  const topLevelProfileId = typeof effectiveConfig?.profile_id === 'string' && effectiveConfig.profile_id.trim()
+    ? effectiveConfig.profile_id.trim()
+    : undefined
+  const profileId = topLevelProfileId ?? (
+    typeof profileObj?.id === 'string' && profileObj.id.trim()
+      ? profileObj.id.trim()
+      : undefined
+  )
   const opts: TaxCategoryOption[] = []
   for (const [id, rawEntry] of Object.entries(rawCats)) {
     const entry = isPlainObject(rawEntry) ? rawEntry : {}
@@ -127,6 +254,7 @@ export function parseTaxCategoryOptions(effectiveConfig: Record<string, unknown>
       id,
       kind,
       displayName,
+      ...(profileId ? { profileId } : {}),
       ...(kind === 'operating' ? { usage: usage ?? 'general' } : {}),
       ...(carriers && carriers.length > 0 ? { carriers } : {}),
       ...(typeof vatObj?.value === 'string' ? { vatRate: vatObj.value } : {}),
@@ -265,9 +393,9 @@ export function formatTaxCategorySummary(cat: TaxCategoryOption, zh: boolean): s
   const pct = decimalPercentLabel(cat.vatRate)
   if (pct !== null) {
     if (pct === '0%') {
-      parts.push(zh ? '免税/0%' : '0% tax')
+      parts.push(zh ? '税率 0%' : '0% tax rate')
     } else {
-      parts.push(zh ? `税率 ${pct}` : `${pct} VAT`)
+      parts.push(zh ? `税率 ${pct}` : `${pct} tax rate`)
     }
   }
   if (cat.kind === 'capital') {

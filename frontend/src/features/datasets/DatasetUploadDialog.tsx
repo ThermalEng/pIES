@@ -107,7 +107,7 @@ export function DatasetUploadDialog({
   const [license, setLicense] = useState('')
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
-  const [schemaMode, setSchemaMode] = useState<'generic' | 'device-data' | 'price-series'>('generic')
+  const [schemaMode, setSchemaMode] = useState<'generic' | 'device-data'>('generic')
   const [fileResolution, setFileResolution] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [headUnreadable, setHeadUnreadable] = useState(false)

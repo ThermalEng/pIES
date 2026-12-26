@@ -489,7 +489,7 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=True)
     cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.1",
+        generator="ies.generator.highs_milp@1.4.2",
         solver="ies.solver.highs@1.16.2",
         algorithm=None,
         evaluators=(),
@@ -553,7 +553,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
-        generator="ies.generator.highs_milp@1.4.1",
+        generator="ies.generator.highs_milp@1.4.2",
         solver="ies.solver.highs@1.16.2",
         algorithm=None,
         evaluators=(),
@@ -807,7 +807,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
             snap = CalcSnapshot(
                 project_version_id=ver.id,
                 dataset_version_ids=[],
-                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.4.1"},
+                calc_config_snapshot={"params": {}, "algorithm": "ies.generator.highs_milp@1.4.2"},
                 program_version="1.9.0",
                 extension_versions={},
                 random_seed=7,

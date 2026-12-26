@@ -805,6 +805,48 @@ def _check_outputs(content: Mapping[str, Any], diags: list[Diagnostic]) -> None:
         )
 
 
+_BINDING_REASON_MESSAGE_KEYS: dict[str, str] = {
+    reason: f"ies.diag.valid.config_binding.{reason}"
+    for reason in (
+        "data_raw_forbidden",
+        "data_reference_unit_mismatch",
+        "dataset_column_missing",
+        "dataset_missing",
+        "dataset_mode_not_allowed",
+        "dataset_not_up_to_date",
+        "dataset_quality_blocked",
+        "dataset_unready",
+        "dataset_version_missing",
+        "device_asset_origin_mismatch",
+        "device_category_mismatch",
+        "device_not_found",
+        "duplicate_target_reference",
+        "factor_product_dimension_mismatch",
+        "interface_carrier_mismatch",
+        "interface_not_found",
+        "interface_type_mismatch",
+        "interface_unit_mismatch",
+        "invalid_column",
+        "invalid_data_reference",
+        "invalid_data_reference_shape",
+        "invalid_dataset_id",
+        "invalid_factor_kind",
+        "invalid_factor_reference",
+        "invalid_factor_reference_shape",
+        "invalid_factor_value",
+        "invalid_instance_id",
+        "invalid_interface_id",
+        "invalid_parameters",
+        "invalid_product_unit",
+        "invalid_project_reference",
+        "invalid_unit",
+        "missing_paired_port",
+        "paired_port_not_found",
+        "unannotated_dataset_reference",
+    )
+}
+
+
 def _check_config(
     db: Session,
     project: ProjectRecord,
@@ -839,16 +881,25 @@ def _check_config(
         devices=devices,
         datasets=datasets,
     ):
+        params: dict[str, Any] = {
+            "project_id": project.id,
+            "field": err.field,
+            "reason_code": err.reason,
+            **err.params,
+        }
+        if err.reason == "duplicate_target_reference" and isinstance(params.get("target"), list):
+            params["target_label"] = ".".join(str(x) for x in params["target"])
+        for nullable_key in ("category", "asset_origin", "unit", "source_mode", "kind"):
+            if nullable_key in params and params[nullable_key] is None:
+                params[nullable_key] = "none"
         diags.append(
             make_diag(
                 VALID_CONFIG_BINDING_INVALID,
                 severity=SEVERITY_ERROR,
-                params={
-                    "project_id": project.id,
-                    "detail": str(err),
-                    "reason_code": err.reason,
-                    **err.params,
-                },
+                message_key=_BINDING_REASON_MESSAGE_KEYS.get(
+                    err.reason, "ies.diag.valid.config_binding_invalid"
+                ),
+                params=params,
                 location={
                     "object_type": "calculation_config",
                     "object_id": str(project.id),

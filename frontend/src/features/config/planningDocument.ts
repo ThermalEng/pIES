@@ -35,15 +35,50 @@ export function planningDraftToYaml(
   return doc.toString({ lineWidth: 0 })
 }
 
+export type PlanningYamlErrorKind =
+  | 'syntax'
+  | 'root_not_mapping'
+  | 'missing_objective'
+  | 'missing_decimal_source'
+
+export class PlanningYamlError extends Error {
+  readonly kind: PlanningYamlErrorKind
+  readonly line?: number
+  readonly col?: number
+  readonly detail?: string
+  readonly field?: string
+
+  constructor(
+    kind: PlanningYamlErrorKind,
+    message: string,
+    meta?: { line?: number; col?: number; detail?: string; field?: string },
+  ) {
+    super(message)
+    this.name = 'PlanningYamlError'
+    this.kind = kind
+    this.line = meta?.line
+    this.col = meta?.col
+    this.detail = meta?.detail
+    this.field = meta?.field
+  }
+}
+
 export function planningFromYaml(source: string): PlanningConfigBody {
   const doc = parseDocument(source, { uniqueKeys: true, strict: true })
   if (doc.errors.length) {
-    throw new Error(doc.errors.map((e) => e.message).join('; '))
+    const firstPos = doc.errors[0]?.linePos?.[0]
+    const detail = doc.errors.map((e) => e.message).join('; ')
+    throw new PlanningYamlError('syntax', detail, {
+      detail,
+      ...(firstPos ? { line: firstPos.line, col: firstPos.col } : {}),
+    })
   }
-  if (!isMap(doc.contents)) throw new Error('Planning YAML root must be a mapping')
+  if (!isMap(doc.contents)) {
+    throw new PlanningYamlError('root_not_mapping', 'Planning YAML root must be a mapping')
+  }
   const body = doc.toJS({ maxAliasCount: 0 }) as PlanningConfigBody
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw new Error('Planning YAML root must be a mapping')
+    throw new PlanningYamlError('root_not_mapping', 'Planning YAML root must be a mapping')
   }
 
   // YAML numerical scalars are parsed as JS numbers by default. Read the
@@ -60,7 +95,13 @@ export function planningFromYaml(source: string): PlanningConfigBody {
         const node = pair.value.get(bound, true)
         if (!isScalar(node) || node.value === null) continue
         if (typeof node.value === 'number') {
-          if (!node.source) throw new Error(`variables.${name}.${bound}: missing decimal source`)
+          if (!node.source) {
+            throw new PlanningYamlError(
+              'missing_decimal_source',
+              `variables.${name}.${bound}: missing decimal source`,
+              { field: `variables.${name}.${bound}` },
+            )
+          }
           variable[bound] = node.source
         }
       }

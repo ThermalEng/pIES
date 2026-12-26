@@ -179,7 +179,7 @@ def _solve_round(
     return bundle, receipt, collected, restored, outcome, sealed
 
 
-def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> tuple[dict, dict | None]:
+def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> dict:
     """Single-evaluator retry reusing frozen CalcSnapshot and sealed ``ies.engineering-solution@1.0.0``."""
     task = ctx.task
     snapshot = ctx.snapshot
@@ -272,10 +272,10 @@ def _execute_evaluator_retry(ctx: RunContext, retry_req: Mapping[str, Any]) -> t
             merged_payload["financial_evaluation"] = dict(ev_out["financial_evaluation"])
         else:
             merged_payload.pop("financial_evaluation", None)
-    return merged_payload, None
+    return merged_payload
 
 
-def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
+def _execute_compute(ctx: RunContext) -> dict:
     """1.2.0 单向计算流水线: 单趟预测 → 核心求解/还原 → 0..N 并联评价器 → 不可变证据。"""
     if ctx.task.type == "evaluator_retry":
         retry_req = worker_app.run_worker_transaction(
@@ -372,7 +372,7 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
             ]
         if eval_financial is not None:
             payload["financial_evaluation"] = dict(eval_financial)
-        return payload, None
+        return payload
 
     bundle, receipt, _collected, restored, outcome, sealed = _solve_round(
         ctx, plane, snapshot, artifact, models, completed, finance, config, evaluation, attempt,
@@ -400,7 +400,6 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
     )
 
     ctx.sealed_output_files.update(sealed)
-    output_files = {}
     payload = {
         "outcome": outcome,
         "compute_result": result.to_mapping(),
@@ -416,20 +415,20 @@ def _execute_compute(ctx: RunContext) -> tuple[dict, dict | None]:
         ]
     if financial_evaluation is not None:
         payload["financial_evaluation"] = dict(financial_evaluation)
-    return payload, output_files
+    return payload
 
 
 def dispatch(
     ctx: RunContext,
-) -> tuple[dict, dict | None]:
-    """按任务类型分派到执行器(返回结果 payload 与待封存输出文件, 含显式 outcome)。
+) -> dict:
+    """按任务类型分派到执行器(返回结果 payload, 含显式 outcome)。
 
     未实现的 I/O 执行器抛 tasks 域执行不可用错误(上抛, 不落成功);
     未知任务类型抛 InvalidTaskTypeError。计算类任务走真实链
     (``_execute_compute``): 任务/快照记录缺失即确定性失败, 不解释任何
-    输入字段；计算阶段资产已通过公开网关持久化，新输出字节在payload
-    之外返回，由最终提交单元与已有对象引用一起原子发布业务结果。
-    Blob字节落盘不参与数据库原子提交，本层不直接写数据库。
+    输入字段；计算阶段资产已通过公开网关持久化并封存于
+    ``ctx.sealed_output_files``，由最终提交单元与已有对象引用一起原子发布
+    业务结果。Blob字节落盘不参与数据库原子提交，本层不直接写数据库。
     """
     task_type = ctx.task.type
     if task_type in COMPUTE_TASK_TYPES:
@@ -552,7 +551,7 @@ def run_task(
         ctx.progress(0, "start")
         if task.type == "dataset_regeneration":
             return _execute_dataset_regeneration(ctx)
-        payload, output_files = dispatch(ctx)
+        payload = dispatch(ctx)
         ctx.checkpoint("submit")
         outcome = payload.get("outcome")
         if outcome not in worker_app.BUSINESS_OUTCOMES:
@@ -561,7 +560,7 @@ def run_task(
             factory,
             lambda db: worker_app.submit_attempt_result(
                 db, claim, payload=payload, outcome=outcome,
-                actor_id=task.requested_by, output_files=output_files,
+                actor_id=task.requested_by,
                 sealed_output_files=ctx.sealed_output_files,
                 evidence_task_id=ctx.evidence_target_task_id,
             ),
@@ -587,25 +586,35 @@ def run_task(
             )
             return "timed_out"
         if exc.status == "oom":
+            oom_reason = "cgroup_oom" if "cgroup" in exc.detail.lower() else "oom_killed"
             worker_app.run_worker_transaction(
                 factory, worker_app.fail_resource_attempt, claim,
                 cause=exc.detail,
+                reason_code=oom_reason,
                 resources=dict(exc.resources or ctx.stage_resources or {}),
             )
             return "failed"
-        return _handle_failure(factory, ctx, claim, EngineRunError(exc.detail))
+        return _handle_failure(factory, ctx, claim, EngineRunError(exc.detail), stage=exc.stage)
     except (SnapshotInputError, EngineRunError, AppError) as exc:
         return _handle_failure(factory, ctx, claim, exc)
     except (MemoryError, ResourceExhaustedError) as exc:
+        res_reason = (
+            "memory_error"
+            if isinstance(exc, MemoryError)
+            else ("oom_killed" if "oom" in str(exc).lower() else "memory_limit_exceeded")
+        )
         worker_app.run_worker_transaction(
             factory, worker_app.fail_resource_attempt, claim,
             cause=type(exc).__name__ + (f": {exc}" if str(exc) else ""),
+            reason_code=res_reason,
             resources=dict(ctx.stage_resources or {}),
         )
         return "failed"
     except Exception as exc:  # noqa: BLE001 - 尝试边界: 任何未预期异常落确定性失败
         logger.exception("任务执行内部错误: task=%s", task.id)
-        return _handle_failure(factory, ctx, claim, RuntimeError(f"内部错误: {exc}"))
+        return _handle_failure(
+            factory, ctx, claim, RuntimeError(f"内部错误: {exc}"), reason_code="internal_error",
+        )
 
 
 def _handle_cancel(
@@ -635,13 +644,22 @@ def _handle_cancel(
         return _handle_failure(
             factory, ctx, claim,
             EngineRunError("停止信号与权威取消状态不一致，执行已停止"),
+            stage=stage,
+            reason_code="cancel_state_mismatch",
         )
 
 
 def _handle_failure(
-    factory: Callable[[], Session], ctx: RunContext, claim: worker_app.Claim, exc: Exception,
+    factory: Callable[[], Session],
+    ctx: RunContext,
+    claim: worker_app.Claim,
+    exc: Exception,
+    *,
+    stage: str | None = None,
+    reason_code: str | None = None,
 ) -> str:
     """失败收拢(03 §6.3): 快照/输入问题 → blocking insufficient_evidence。"""
+    resolved_stage = stage or "solve"
     if isinstance(exc, worker_app.ComputationUnavailableError):
         worker_app.run_worker_transaction(
             factory, worker_app.fail_attempt, claim, code=TASK_SOLVE_FAILED,
@@ -649,6 +667,13 @@ def _handle_failure(
             level=SEVERITY_ERROR,
             model_source=exc.model_source,
             stack_trace=traceback.format_exc(limit=10),
+            context={
+                "task_id": claim.task_id,
+                "stage": stage or "generate",
+                "reason_code": exc.reason or "compute_unavailable",
+                "message_key": "ies.diag.task.exec_unavailable",
+                "fix_hint_key": "ies.fix.task.exec_unavailable",
+            },
         )
         return "failed"
     if isinstance(exc, SnapshotInputError):
@@ -656,11 +681,32 @@ def _handle_failure(
             factory, worker_app.fail_attempt, claim,
             code=exc.code, message=str(exc), level=exc.severity,
             outcome="insufficient_evidence",
+            context={
+                "task_id": claim.task_id,
+                "stage": "snapshot",
+                "reason_code": "snapshot_missing",
+                "message_key": "ies.diag.task.snapshot_missing",
+                "fix_hint_key": "ies.fix.task.snapshot_missing",
+            },
         )
         return "failed"
     code = exc.code if isinstance(exc, AppError) else TASK_SOLVE_FAILED
+    resolved_reason = (
+        reason_code
+        or (exc.code if isinstance(exc, AppError) else None)
+        or ("engine_run_error" if isinstance(exc, EngineRunError) else "internal_error")
+    )
+    fail_context: dict[str, Any] = {
+        "task_id": claim.task_id,
+        "stage": resolved_stage,
+        "reason_code": resolved_reason,
+        "fix_hint_key": "ies.fix.task.solve_failed",
+    }
+    if code == TASK_SOLVE_FAILED:
+        fail_context["message_key"] = "ies.diag.task.solve_failed_detail"
     worker_app.run_worker_transaction(
         factory, worker_app.fail_attempt, claim, code=code, message=str(exc),
         stack_trace=traceback.format_exc(limit=10),
+        context=fail_context,
     )
     return "failed"

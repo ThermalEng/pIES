@@ -217,6 +217,7 @@ test.describe('R8: Excel 导出语言', () => {
     expect(zhPkg).toBeGreaterThan(0)
     const zhText = xlsxText(zhBuf)
     expect(zhText).toContain(ZH_LANG_LINE)
+    expect(zhText).toContain('name="报告总览"')
     expect(zhText).not.toContain(EN_LANG_LINE)
 
     // 结果页: 切换英文导出, 同一证据来源。
@@ -227,6 +228,9 @@ test.describe('R8: Excel 导出语言', () => {
     expect(posts[1]?.evidence_package_id).toBe(zhPkg)
     const enText = xlsxText(enBuf)
     expect(enText).toContain(EN_LANG_LINE)
+    expect(enText).toContain('name="Report Overview"')
+    expect(enText).toContain('name="Financial Summary"')
+    expect(enText).toContain('Data sources:')
     expect(enText).not.toContain(ZH_LANG_LINE)
 
     // 独立导出页: 先走中文默认选择→真实下载, 再切换英文导出, 同一证据来源。

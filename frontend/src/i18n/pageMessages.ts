@@ -1,15 +1,13 @@
 /**
- * 页面级文案资源(数据管理页 / 计算配置页 / 项目校验页 / 导出页专用)。
+ * 页面级文案分文件资源(数据管理页 / 计算配置页 / 项目校验页 / 导出页等)。
  *
- * 背景:主消息表(i18n/messages_zh|en.ts)由基础层并行维护,为避免并行
- * 编辑冲突,本文件收纳这些页面新增的文案键,键名仍遵循 "ies.*" 约定;
- * 查询顺序:本表 -> 全局消息表 -> 键名本身(与全局 translate 回退行为一致)。
+ * 与主消息表(messages_zh|en.ts)在 i18n/index.ts 中合并为单一统一查找表，
+ * 避免重复键与占位符漂移。键名遵循 "ies.*" 约定。
  *
- * 用法:pt('ies.data.resolution') 等价于全局 t(),支持 {name} 占位插值。
+ * 用法:pt('ies.data.resolution') 等价于全局 translate()，支持 {name} 占位插值。
  */
 
-import { getLocale, interpolate, translate } from './index'
-import type { Locale } from './index'
+import { getLocale, translate } from './index'
 
 const PAGE_MESSAGES_ZH: Record<string, string> = {
   // -------------------------------------------------------------------------
@@ -795,19 +793,12 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.config_eco.context_load_warn': 'Failed to load project devices/datasets ({reason}); selectors are unavailable, but YAML editing still works.',
 }
 
-function table(locale: Locale): Record<string, string> {
-  return locale === 'zh' ? PAGE_MESSAGES_ZH : PAGE_MESSAGES_EN
-}
-
 /**
- * 页面级翻译:先查本表,再回退全局消息表,最后回退键名本身。
- * 可在 React 组件内直接调用(非 hook,无需 provider 重新渲染,语言切换时随全局表联动)。
+ * 页面级翻译:直接委托统一查找表(i18n/index.ts 已合并 PAGE_MESSAGES_ZH/EN)。
+ * 可在 React 组件内直接调用(非 hook,语言切换时随全局语言联动)。
  */
 export function pt(key: string, params?: Record<string, unknown> | null): string {
-  const lang = getLocale()
-  const template = table(lang)[key]
-  if (template !== undefined) return interpolate(template, params)
-  return translate(key, params, lang)
+  return translate(key, params, getLocale())
 }
 
 export { PAGE_MESSAGES_ZH, PAGE_MESSAGES_EN }

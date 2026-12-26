@@ -78,7 +78,7 @@ export function taskListFromServer(body: TaskListResponseDto, projectId: number)
   return body.items.map((t) => taskFromListItem(t, projectId))
 }
 
-const TASK_LIFECYCLE_MESSAGE_KEYS: Record<string, string> = {
+const LEGACY_TASK_LIFECYCLE_MESSAGE_KEYS: Record<string, string> = {
   '任务已排队': 'ies.task.diag.queued',
   '手动重试已排队': 'ies.task.diag.retry_queued',
   '任务完成': 'ies.task.diag.completed',
@@ -87,25 +87,170 @@ const TASK_LIFECYCLE_MESSAGE_KEYS: Record<string, string> = {
   '数据集整体重新生成完成': 'ies.task.diag.regen_completed',
 }
 
-function resolveTaskDiagMessage(
+interface ResolvedTaskDiag {
+  message_key: string
+  params: Record<string, unknown>
+  fix_hint_key: string | null
+}
+
+function extractReasonCode(ctx: Record<string, unknown>): string | null {
+  if (typeof ctx.reason_code === 'string' && ctx.reason_code.trim()) {
+    return ctx.reason_code.trim()
+  }
+  if (typeof ctx.reason === 'string' && ctx.reason.trim()) {
+    return ctx.reason.trim()
+  }
+  return null
+}
+
+function resolveTaskDiag(
   code: string | null,
   rawMessage: string,
-): { message_key: string; params: Record<string, string> } {
+  context: Record<string, unknown> | null,
+): ResolvedTaskDiag {
+  const ctx = context && typeof context === 'object' ? context : {}
+  const ctxMessageKey = typeof ctx.message_key === 'string' && ctx.message_key.trim() ? ctx.message_key.trim() : null
+  const ctxFixHintKey = typeof ctx.fix_hint_key === 'string' && ctx.fix_hint_key.trim() ? ctx.fix_hint_key.trim() : null
+  const event = typeof ctx.event === 'string' ? ctx.event.trim() : null
+  const stage = typeof ctx.stage === 'string' && ctx.stage.trim() ? ctx.stage.trim() : null
+  const reasonCode = extractReasonCode(ctx)
+
+  if (
+    code === 'TASK-RESOURCE-001'
+    || ctxMessageKey === 'ies.diag.task.resource_exhausted'
+    || ctxMessageKey === 'ies.diag.task.resource_exhausted_detail'
+  ) {
+    const messageKey = !reasonCode
+      ? 'ies.diag.raw'
+      : stage
+        ? 'ies.diag.task.resource_exhausted_detail'
+        : 'ies.diag.task.resource_exhausted'
+    return {
+      message_key: messageKey,
+      params: {
+        ...ctx,
+        ...(stage ? { stage } : {}),
+        ...(reasonCode ? { reason_code: reasonCode, reason: reasonCode } : {}),
+        message: rawMessage,
+      },
+      fix_hint_key: ctxFixHintKey ?? 'ies.fix.task.resource_exhausted',
+    }
+  }
+
+  if (
+    code === 'TASK-TIMEOUT-001'
+    || ctxMessageKey === 'ies.diag.task.timeout'
+    || ctxMessageKey === 'ies.diag.task.timeout_generic'
+  ) {
+    const hasTaskId = ctx.task_id !== undefined && ctx.task_id !== null
+    const hasSeconds = ctx.seconds !== undefined && ctx.seconds !== null
+    const messageKey = hasTaskId && hasSeconds
+      ? 'ies.diag.task.timeout'
+      : hasTaskId
+        ? 'ies.diag.task.timeout_generic'
+        : 'ies.diag.raw'
+    return {
+      message_key: messageKey,
+      params: { ...ctx, message: rawMessage },
+      fix_hint_key: ctxFixHintKey ?? 'ies.fix.task.timeout',
+    }
+  }
+
+  if (code === 'TASK-SOLVE-001' || ctxMessageKey === 'ies.diag.task.solve_failed_detail') {
+    if (ctxMessageKey === 'ies.diag.task.exec_unavailable') {
+      return {
+        message_key: ctxMessageKey,
+        params: { ...ctx, message: rawMessage },
+        fix_hint_key: ctxFixHintKey ?? 'ies.fix.task.exec_unavailable',
+      }
+    }
+    const hasTaskId = ctx.task_id !== undefined && ctx.task_id !== null
+    if (hasTaskId && stage && reasonCode) {
+      return {
+        message_key: 'ies.diag.task.solve_failed_detail',
+        params: {
+          ...ctx,
+          stage,
+          reason_code: reasonCode,
+          reason: reasonCode,
+          message: rawMessage,
+        },
+        fix_hint_key: ctxFixHintKey ?? 'ies.fix.task.solve_failed',
+      }
+    }
+    if (hasTaskId && reasonCode) {
+      return {
+        message_key: 'ies.diag.task.solve_failed',
+        params: {
+          ...ctx,
+          reason_code: reasonCode,
+          reason: reasonCode,
+          message: rawMessage,
+        },
+        fix_hint_key: ctxFixHintKey ?? 'ies.fix.task.solve_failed',
+      }
+    }
+    return {
+      message_key: 'ies.diag.raw',
+      params: { ...ctx, message: rawMessage },
+      fix_hint_key: ctxFixHintKey ?? 'ies.fix.task.solve_failed',
+    }
+  }
+
+  if (ctxMessageKey) {
+    return {
+      message_key: ctxMessageKey,
+      params: { ...ctx, message: rawMessage },
+      fix_hint_key: ctxFixHintKey,
+    }
+  }
+
+  if (code === 'TASK-COMPLETE-001' || code === 'TASK_COMPLETED') {
+    return {
+      message_key: event === 'dataset_regeneration_completed' ? 'ies.task.diag.regen_completed' : 'ies.task.diag.completed',
+      params: { ...ctx, message: rawMessage },
+      fix_hint_key: ctxFixHintKey,
+    }
+  }
+
+  if (code === 'TASK-CANCEL-001' || code === 'TASK_CANCELLED') {
+    return {
+      message_key: 'ies.task.diag.cancelled',
+      params: { ...ctx, message: rawMessage },
+      fix_hint_key: ctxFixHintKey,
+    }
+  }
+
   if (code === 'TASK-QUEUE-001' || code === 'TASK_QUEUED') {
+    if (event === 'retry_queued' || ctx.retry === true) {
+      return { message_key: 'ies.task.diag.retry_queued', params: { ...ctx, message: rawMessage }, fix_hint_key: ctxFixHintKey }
+    }
+    if (event === 'queued') {
+      return { message_key: 'ies.task.diag.queued', params: { ...ctx, message: rawMessage }, fix_hint_key: ctxFixHintKey }
+    }
+    if (event === 'regen_queued' || event === 'dataset_regeneration_queued') {
+      return { message_key: 'ies.task.diag.regen_queued', params: { ...ctx, message: rawMessage }, fix_hint_key: ctxFixHintKey }
+    }
+    if (event === 'evaluator_retry_queued') {
+      return { message_key: 'ies.task.diag.evaluator_retry_queued', params: { ...ctx, message: rawMessage }, fix_hint_key: ctxFixHintKey }
+    }
+    // Bounded legacy fallback for historical rows without context.event (and external emitters).
     const trimmed = rawMessage.trim()
-    const exactKey = TASK_LIFECYCLE_MESSAGE_KEYS[trimmed]
+    const exactKey = LEGACY_TASK_LIFECYCLE_MESSAGE_KEYS[trimmed]
     if (exactKey) {
-      return { message_key: exactKey, params: { message: rawMessage } }
+      return { message_key: exactKey, params: { ...ctx, message: rawMessage }, fix_hint_key: ctxFixHintKey }
     }
     const evalRetry = trimmed.match(/^单项评价器重试已排队:\s*(.+)$/)
     if (evalRetry && evalRetry[1]) {
       return {
         message_key: 'ies.task.diag.evaluator_retry_queued',
-        params: { message: rawMessage, evaluator: evalRetry[1].trim() },
+        params: { ...ctx, message: rawMessage, evaluator: evalRetry[1].trim() },
+        fix_hint_key: ctxFixHintKey,
       }
     }
   }
-  return { message_key: 'ies.diag.raw', params: { message: rawMessage } }
+
+  return { message_key: 'ies.diag.raw', params: { ...ctx, message: rawMessage }, fix_hint_key: ctxFixHintKey }
 }
 
 /**
@@ -117,7 +262,7 @@ export function taskDiagFromServer(d: TaskDiagDto): Diagnostic {
   const level = d.level
   const severity: Severity =
     level === 'blocking' ? 'blocking' : level === 'warning' ? 'warning' : level === 'info' ? 'info' : 'error'
-  const resolved = resolveTaskDiagMessage(d.code, d.message)
+  const resolved = resolveTaskDiag(d.code, d.message, d.context)
   return {
     code: d.code ?? 'TASK-DIAG',
     message_key: resolved.message_key,
@@ -125,7 +270,7 @@ export function taskDiagFromServer(d: TaskDiagDto): Diagnostic {
     severity,
     blocking: level === 'blocking' || level === 'error',
     location: null,
-    fix_hint_key: null,
+    fix_hint_key: resolved.fix_hint_key,
     ref_ids: [],
     occurred_at: d.created_at,
     source: 'task',
