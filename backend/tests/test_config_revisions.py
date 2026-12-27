@@ -306,14 +306,26 @@ def test_effective_not_authorable(client: TestClient, db_session: Session) -> No
     # 未引用 Profile → 无 Effective(404)
     resp = client.get(f"/api/projects/{pid}/effective-finance", headers=headers)
     assert resp.status_code == 404
-    # 未引用 Profile 直接保存 Overrides → 400(无静默默认)
+    # 未引用 Profile 直接保存 Overrides → 400(无静默默认，携带可翻译 message_key 且无裸 detail)
     resp = client.put(
         f"/api/projects/{pid}/finance-overrides",
         json={"finance_overrides": _overrides_payload(_profile()), "expected_revision": None},
         headers=headers,
     )
     assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "PROJ-FIN-002"
+    err = resp.json()["error"]
+    assert err["code"] == "PROJ-FIN-002"
+    assert err["message_key"] == "ies.finance.error.profile_not_set"
+    assert err["params"].get("raw_detail") == "项目未设置 Profile"
+    assert "detail" not in err["params"]
+    # 未引用 Profile 清空 Overrides（_save_finance_overrides_empty）→ 同样返回标准双语信封
+    del_resp = client.delete(f"/api/projects/{pid}/finance-overrides", headers=headers)
+    assert del_resp.status_code == 400
+    del_err = del_resp.json()["error"]
+    assert del_err["code"] == "PROJ-FIN-002"
+    assert del_err["message_key"] == "ies.finance.error.profile_not_set"
+    assert del_err["params"].get("raw_detail") == "项目未设置 Profile"
+    assert "detail" not in del_err["params"]
 
 
 # ---------------------------------------------------------------------------
@@ -844,7 +856,84 @@ def test_planning_unknown_year_offset_rejected(
         headers=headers,
     )
     assert resp.status_code == 400, resp.text
-    assert resp.json()["error"]["code"] == "PROJ-PLAN-001"
+    err = resp.json()["error"]
+    assert err["code"] == "PROJ-PLAN-001"
+    assert err["message_key"] == "ies.diag.planning.invalid_config"
+    assert "raw_detail" in err["params"]
+    assert "detail" not in err["params"]
+
+
+@pytest.mark.parametrize(
+    ("mutator", "expected_key", "expected_field", "expected_params"),
+    [
+        (
+            lambda p: p.__setitem__("variables", {}),
+            "ies.diag.planning.empty_variables",
+            "variables",
+            {},
+        ),
+        (
+            lambda p: p["objective"].__setitem__("sense", "min"),
+            "ies.diag.planning.invalid_objective_sense",
+            "objective.sense",
+            {"allowed": "minimize, maximize", "actual": "'min'"},
+        ),
+        (
+            lambda p: p["objective"].__setitem__("expression", "   "),
+            "ies.diag.planning.empty_objective_expression",
+            "objective.expression",
+            {},
+        ),
+        (
+            lambda p: p["constraints"].__setitem__(
+                "c_bad", {"type": "bogus", "expression": "hp_cap >= 0", "enabled": True}
+            ),
+            "ies.diag.planning.invalid_constraint_type",
+            "constraints.type",
+            {"field": "constraints.type", "actual": "'bogus'"},
+        ),
+        (
+            lambda p: p["variables"]["hp_cap"].update({"lower_bound": "10", "upper_bound": "5"}),
+            "ies.diag.planning.invalid_bounds",
+            None,
+            {"lower": "10", "upper": "5"},
+        ),
+        (
+            lambda p: p["variables"]["hp_cap"].__setitem__("lower_bound", "-5"),
+            "ies.diag.planning.invalid_config",
+            None,
+            {},
+        ),
+    ],
+)
+def test_planning_validation_envelope(
+    client: TestClient,
+    db_session: Session,
+    mutator: object,
+    expected_key: str,
+    expected_field: str | None,
+    expected_params: dict[str, str],
+) -> None:
+    """第四轮回归: PROJ-PLAN-001 结构化错误信封（raw_detail 与结构化参数严格分离）。"""
+    headers, pid = _owner(client, db_session)
+    _planning_saved_effective(client, headers, pid)
+    payload = _planning_payload()
+    mutator(payload)  # type: ignore[operator]
+    resp = client.put(
+        f"/api/projects/{pid}/planning-config",
+        json={"planning_config": payload, "expected_revision": None},
+        headers=headers,
+    )
+    assert resp.status_code == 400, resp.text
+    err = resp.json()["error"]
+    assert err["code"] == "PROJ-PLAN-001"
+    assert err["message_key"] == expected_key
+    assert "raw_detail" in err["params"] and err["params"]["raw_detail"]
+    assert "detail" not in err["params"]
+    for k, v in expected_params.items():
+        assert err["params"].get(k) == v
+    if expected_field is not None:
+        assert err["location"] == {"object_type": "planning_config", "field": expected_field}
 
 
 # ---------------------------------------------------------------------------

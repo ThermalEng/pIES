@@ -18,12 +18,12 @@ generator/solver 选项(属于计算配置)。
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, Overflow, localcontext
-import re
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 
 from iesplan.core.diagnostics import Diagnostic, make_diag
 
@@ -45,6 +45,19 @@ PLANNING_CONFIG_INVALID = "PROJ-PLAN-001"
 
 class PlanningConfigError(ValueError):
     """PlanningConfig 校验失败(非法字段/类型/范围/未知键)。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        message_key: str | None = None,
+        params: Mapping[str, object] | None = None,
+        field_path: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message_key = message_key
+        self.params: dict[str, object] = dict(params) if params is not None else {}
+        self.field_path = field_path
 
 def _to_decimal(value: object, field_name: str) -> Decimal:
     """字段 → Decimal(与 finance_config 同规: 拒 float/bool/NaN/Infinity)。"""
@@ -90,10 +103,21 @@ class Objective:
     def __post_init__(self) -> None:
         if self.sense not in OBJECTIVE_SENSES:
             raise PlanningConfigError(
-                f"非法目标方向: {self.sense!r}, 允许值 {OBJECTIVE_SENSES}"
+                f"非法目标方向: {self.sense!r}, 允许值 {OBJECTIVE_SENSES}",
+                message_key="ies.diag.planning.invalid_objective_sense",
+                params={
+                    "field": "objective.sense",
+                    "allowed": ", ".join(OBJECTIVE_SENSES),
+                    "actual": repr(self.sense),
+                },
+                field_path="objective.sense",
             )
         if not isinstance(self.expression, str) or not self.expression.strip():
-            raise PlanningConfigError("目标表达式必须为非空字符串")
+            raise PlanningConfigError(
+                "目标表达式必须为非空字符串",
+                message_key="ies.diag.planning.empty_objective_expression",
+                field_path="objective.expression",
+            )
         if len(self.expression) > EXPRESSION_MAX_LENGTH:
             raise PlanningConfigError(
                 f"目标表达式超出长度上限 {EXPRESSION_MAX_LENGTH}"
@@ -103,7 +127,7 @@ class Objective:
         return {"sense": self.sense, "expression": self.expression}
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "Objective":
+    def from_dict(cls, mapping: object) -> Objective:
         if not isinstance(mapping, Mapping):
             raise PlanningConfigError("objective 必须是字典")
         unknown = set(mapping) - {"sense", "expression"}
@@ -155,7 +179,12 @@ class PlanningVariable:
         if self.lower_bound is not None and self.upper_bound is not None:
             if self.lower_bound > self.upper_bound:
                 raise PlanningConfigError(
-                    f"规划变量上下界颠倒: lower={self.lower_bound} > upper={self.upper_bound}"
+                    f"规划变量上下界颠倒: lower={self.lower_bound} > upper={self.upper_bound}",
+                    message_key="ies.diag.planning.invalid_bounds",
+                    params={
+                        "lower": str(self.lower_bound),
+                        "upper": str(self.upper_bound),
+                    },
                 )
         if self.unit is not None and (not isinstance(self.unit, str) or not self.unit):
             raise PlanningConfigError("规划变量 unit 必须为非空字符串")
@@ -179,7 +208,7 @@ class PlanningVariable:
         return res
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "PlanningVariable":
+    def from_dict(cls, mapping: object) -> PlanningVariable:
         if not isinstance(mapping, Mapping):
             raise PlanningConfigError("规划变量必须是字典")
         unknown = set(mapping) - {
@@ -227,7 +256,14 @@ class Constraint:
     def __post_init__(self) -> None:
         if self.type not in CONSTRAINT_TYPES:
             raise PlanningConfigError(
-                f"非法约束种类: {self.type!r}, 允许值 {CONSTRAINT_TYPES}"
+                f"非法约束种类: {self.type!r}, 允许值 {CONSTRAINT_TYPES}",
+                message_key="ies.diag.planning.invalid_constraint_type",
+                params={
+                    "field": "constraints.type",
+                    "allowed": ", ".join(CONSTRAINT_TYPES),
+                    "actual": repr(self.type),
+                },
+                field_path="constraints.type",
             )
         if not isinstance(self.expression, str) or not self.expression.strip():
             raise PlanningConfigError("约束表达式必须为非空字符串")
@@ -247,7 +283,10 @@ class Constraint:
                     raise PlanningConfigError(f"非法局部别名: {alias!r}")
                 if not isinstance(target, Mapping) or set(target) != {"instance", "interface"}:
                     raise PlanningConfigError(f"引用 {alias!r} 只允许 instance/interface 两个字段")
-                if any(not isinstance(target[key], str) or not target[key] for key in ("instance", "interface")):
+                if any(
+                    not isinstance(target[key], str) or not target[key]
+                    for key in ("instance", "interface")
+                ):
                     raise PlanningConfigError(f"引用 {alias!r} 必须明确实例与真实端口")
                 refs[alias] = MappingProxyType(dict(target))
             object.__setattr__(self, "references", MappingProxyType(refs))
@@ -282,7 +321,7 @@ class Constraint:
         return value
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "Constraint":
+    def from_dict(cls, mapping: object) -> Constraint:
         if not isinstance(mapping, Mapping):
             raise PlanningConfigError("约束必须是字典")
         unknown = set(mapping) - {"type", "expression", "enabled", "references"}
@@ -356,7 +395,7 @@ class ConstructionScale:
         }
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "ConstructionScale":
+    def from_dict(cls, mapping: object) -> ConstructionScale:
         if not isinstance(mapping, Mapping):
             raise PlanningConfigError("construction_units.scales 项必须为映射")
         unknown = set(mapping) - {"active_lower_bound", "active_upper_bound"}
@@ -399,7 +438,7 @@ class ConstructionUnit:
         }
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "ConstructionUnit":
+    def from_dict(cls, mapping: object) -> ConstructionUnit:
         if not isinstance(mapping, Mapping) or set(mapping) != {"device_ref", "mode", "scales"}:
             raise PlanningConfigError("construction_unit 必须且仅含 device_ref/mode/scales")
         raw = mapping["scales"]
@@ -433,7 +472,11 @@ class PlanningConfig:
 
     def __post_init__(self) -> None:
         if not self.variables:
-            raise PlanningConfigError("规划配置必须至少声明一个规划变量")
+            raise PlanningConfigError(
+                "规划配置必须至少声明一个规划变量",
+                message_key="ies.diag.planning.empty_variables",
+                field_path="variables",
+            )
         used_instances: set[str] = set()
         used_scales: set[str] = set()
         for unit_id, unit in self.construction_units.items():
@@ -487,7 +530,7 @@ class PlanningConfig:
         }
 
     @classmethod
-    def from_dict(cls, mapping: object) -> "PlanningConfig":
+    def from_dict(cls, mapping: object) -> PlanningConfig:
         """严格恢复: 未知字段拒绝; 必需字段缺失拒绝; 枚举之外拒绝。"""
         if not isinstance(mapping, Mapping):
             raise PlanningConfigError(

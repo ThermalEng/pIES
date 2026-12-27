@@ -279,6 +279,7 @@ def verify_submission_ecosystem_artifacts(
             raise InvalidRequestError(
                 f"引用的生态插件 {stable_id}@{version} 未安装、已下架、版本已变更或未启用，无法提交计算任务",
                 code="TASK-REQ-007",
+                message_key="ies.diag.task.plugin_unavailable",
                 params={
                     "ref": f"{stable_id}@{version}",
                     "install_status": rec.install_status if rec is not None else "not_installed",

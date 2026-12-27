@@ -19,7 +19,7 @@
 import catalog from '../../contracts/diagnostics/messages-1.0.0.json'
 import { validateModel } from '../src/features/modeling/index.ts'
 import { retryTask } from '../src/features/tasks/index.ts'
-import { errorMessage, formatErrorTechnicalDetails, getLocale, initializeLocale, translate } from '../src/i18n/index.ts'
+import { errorMessage, formatErrorTechnicalDetails, getLocale, initializeLocale, translate, translateError } from '../src/i18n/index.ts'
 import { ApiError } from '../src/types.ts'
 
 let failures = 0
@@ -381,6 +381,104 @@ async function expectApiError(promise) {
         && enEv.includes('ies.evaluator.finance@1.3.1')
         && enEv.includes('finance.income_tax_indefinite_loss, finance.income_tax_loss_limit'),
       enEv)
+  })
+
+  // 4.8 第四轮复查回归：规划保存错误、未绑定财务预设、未安装插件提交提示（中英文与技术详情）
+  const errPlanEmptyVars = new ApiError(400, {
+    code: 'PROJ-PLAN-001',
+    message_key: 'ies.diag.planning.empty_variables',
+    severity: 'error',
+    blocking: false,
+    params: { raw_detail: '规划配置必须至少声明一个规划变量' },
+    location: { object_type: 'planning_config', field: 'variables' },
+  })
+  const errPlanBadSense = new ApiError(400, {
+    code: 'PROJ-PLAN-001',
+    message_key: 'ies.diag.planning.invalid_objective_sense',
+    severity: 'error',
+    blocking: false,
+    params: {
+      field: 'objective.sense',
+      allowed: 'minimize, maximize',
+      actual: "'min'",
+      raw_detail: "非法目标方向: 'min', 允许值 ('minimize', 'maximize')",
+    },
+    location: { object_type: 'planning_config', field: 'objective.sense' },
+  })
+  const errPlanFallback = new ApiError(400, {
+    code: 'PROJ-PLAN-001',
+    message_key: 'ies.diag.planning.invalid_config',
+    severity: 'error',
+    blocking: false,
+    params: { raw_detail: '规划变量 lower_bound 不可为负, 实际 -5' },
+  })
+  const errProfileNotSet = new ApiError(400, {
+    code: 'PROJ-FIN-002',
+    message_key: 'ies.finance.error.profile_not_set',
+    severity: 'error',
+    blocking: false,
+    params: { raw_detail: '项目未设置 Profile' },
+  })
+  const errPluginUnavailable = new ApiError(400, {
+    code: 'TASK-REQ-007',
+    message_key: 'ies.diag.task.plugin_unavailable',
+    severity: 'error',
+    blocking: false,
+    params: {
+      ref: 'ies.generator.highs_milp@1.4.1',
+      install_status: 'not_installed',
+    },
+  })
+
+  withLocale('zh', () => {
+    check('R4 中文 empty_variables 主提示正确',
+      errorMessage(errPlanEmptyVars) === '规划配置必须至少声明一个规划变量'
+        && translateError(errPlanEmptyVars) === '规划配置必须至少声明一个规划变量',
+      errorMessage(errPlanEmptyVars))
+    const zhSense = errorMessage(errPlanBadSense)
+    check('R4 中文 invalid_objective_sense 含允许值与实际值',
+      zhSense.includes('minimize, maximize') && zhSense.includes("'min'"), zhSense)
+    check('R4 中文 invalid_config 兜底提示正确',
+      errorMessage(errPlanFallback) === '规划配置校验失败，请展开技术详情查看具体原因',
+      errorMessage(errPlanFallback))
+    check('R4 中文 profile_not_set 主提示正确',
+      errorMessage(errProfileNotSet) === '请先为项目选择财务预设',
+      errorMessage(errProfileNotSet))
+    const zhPlugin = errorMessage(errPluginUnavailable)
+    check('R4 中文 plugin_unavailable 主提示含插件引用 ref',
+      zhPlugin.includes('ies.generator.highs_milp@1.4.1') && !zhPlugin.includes('操作失败'),
+      zhPlugin)
+  })
+
+  withLocale('en', () => {
+    const enEmpty = errorMessage(errPlanEmptyVars)
+    check('R4 英文 empty_variables 无中文泄露',
+      !hasCJK(enEmpty) && enEmpty === 'Planning configuration must declare at least one planning variable.'
+        && translateError(errPlanEmptyVars) === enEmpty,
+      enEmpty)
+    const enSense = errorMessage(errPlanBadSense)
+    check('R4 英文 invalid_objective_sense 无中文泄露且含参数',
+      !hasCJK(enSense) && enSense.includes('minimize, maximize') && enSense.includes("'min'"),
+      enSense)
+    const enFallback = errorMessage(errPlanFallback)
+    check('R4 英文 invalid_config 兜底无中文泄露且技术详情保留 raw_detail',
+      !hasCJK(enFallback)
+        && enFallback === 'Planning configuration validation failed; expand technical details for specifics.'
+        && Boolean(formatErrorTechnicalDetails(errPlanFallback)?.includes('raw_detail=规划变量 lower_bound 不可为负, 实际 -5')),
+      enFallback)
+    const enProfile = errorMessage(errProfileNotSet)
+    check('R4 英文 profile_not_set 无中文泄露且技术详情保留 raw_detail',
+      !hasCJK(enProfile)
+        && enProfile === 'Please select a financial profile for the project first.'
+        && Boolean(formatErrorTechnicalDetails(errProfileNotSet)?.includes('raw_detail=项目未设置 Profile')),
+      enProfile)
+    const enPlugin = errorMessage(errPluginUnavailable)
+    check('R4 英文 plugin_unavailable 主提示无中文泄露且含 ref',
+      !hasCJK(enPlugin)
+        && enPlugin.includes('ies.generator.highs_milp@1.4.1')
+        && !enPlugin.includes('Operation failed')
+        && Boolean(formatErrorTechnicalDetails(errPluginUnavailable)?.includes('"ref":"ies.generator.highs_milp@1.4.1"')),
+      enPlugin)
   })
 }
 

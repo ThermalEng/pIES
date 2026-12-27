@@ -626,6 +626,34 @@
       "zh-CN": "上传包体积超过限制",
       "en-US": "Uploaded package exceeds size limit"
     },
+    "ies.diag.planning.empty_objective_expression": {
+      "zh-CN": "目标表达式不能为空",
+      "en-US": "Objective expression must not be empty."
+    },
+    "ies.diag.planning.empty_variables": {
+      "zh-CN": "规划配置必须至少声明一个规划变量",
+      "en-US": "Planning configuration must declare at least one planning variable."
+    },
+    "ies.diag.planning.invalid_bounds": {
+      "zh-CN": "规划变量上下界非法：下界 {lower} 大于上界 {upper}",
+      "en-US": "Invalid planning variable bounds: lower bound {lower} exceeds upper bound {upper}."
+    },
+    "ies.diag.planning.invalid_config": {
+      "zh-CN": "规划配置校验失败，请展开技术详情查看具体原因",
+      "en-US": "Planning configuration validation failed; expand technical details for specifics."
+    },
+    "ies.diag.planning.invalid_config_field": {
+      "zh-CN": "{field} 校验失败，请展开技术详情查看具体原因",
+      "en-US": "Planning configuration validation failed at {field}; expand technical details for specifics."
+    },
+    "ies.diag.planning.invalid_constraint_type": {
+      "zh-CN": "{field} 约束类型非法，允许值：{allowed}，实际：{actual}",
+      "en-US": "Invalid constraint type for {field}: expected one of {allowed}, got {actual}."
+    },
+    "ies.diag.planning.invalid_objective_sense": {
+      "zh-CN": "目标方向非法，允许值：{allowed}，实际：{actual}",
+      "en-US": "Invalid objective sense: expected one of {allowed}, got {actual}."
+    },
     "ies.diag.planning.missing_finance_config": {
       "zh-CN": "保存规划配置前，请先为项目设置有效的财务配置",
       "en-US": "Set a valid financial configuration for the project before saving planning configuration."
@@ -769,6 +797,10 @@
     "ies.diag.task.infeasible": {
       "zh-CN": "任务 {task_id} 无可行解:请检查容量约束与平衡约束",
       "en-US": "Task {task_id} is infeasible. Check capacity and balance constraints."
+    },
+    "ies.diag.task.plugin_unavailable": {
+      "zh-CN": "所选插件或版本 {ref} 不可用，请检查安装、启用状态或重新选择版本",
+      "en-US": "Selected plugin or version {ref} is unavailable. Check installation and enabled status, or choose another version."
     },
     "ies.diag.task.process_exited": {
       "zh-CN": "任务进程异常退出：{reason}",
@@ -1233,6 +1265,10 @@
     "ies.finance.error.nonfinite_number": {
       "zh-CN": "{field} 禁止 NaN 或 Infinity",
       "en-US": "{field} must be finite (NaN/Infinity forbidden)"
+    },
+    "ies.finance.error.profile_not_set": {
+      "zh-CN": "请先为项目选择财务预设",
+      "en-US": "Please select a financial profile for the project first."
     },
     "ies.finance.error.profile_ref_mismatch": {
       "zh-CN": "profile_ref 与目标 Profile 不一致 (id={profile_id})",

@@ -1785,3 +1785,21 @@ def test_adr0024_upload_rejects_deprecated_plugin_and_device_fields(
             admin,
             zip_bytes=buf.getvalue(),
         )
+
+
+def test_verify_submission_unavailable_plugin_envelope(db: Session) -> None:
+    """第四轮回归: 提交前插件不可用返回 TASK-REQ-007 + ies.diag.task.plugin_unavailable + ref。"""
+    member = make_user(db, f"unavail_{uuid.uuid4().hex[:8]}", role="engineer")
+    ref = "ies.generator.highs_milp@1.4.1"
+    with pytest.raises(tasks_domain.InvalidRequestError) as exc_info:
+        ecosystem_app.verify_submission_ecosystem_artifacts(
+            db,
+            user_id=member.id,
+            calc_config={"generator": ref, "solver": None, "algorithm": None, "evaluators": []},
+        )
+    exc = exc_info.value
+    assert exc.code == "TASK-REQ-007"
+    assert exc.message_key == "ies.diag.task.plugin_unavailable"
+    assert exc.params["ref"] == ref
+    assert exc.params["install_status"] == "not_installed"
+    assert "detail" not in exc.params

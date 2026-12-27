@@ -113,6 +113,31 @@ def _triplet_error_kwargs(exc: FinanceTripletError, *, default_field: str | None
     return kwargs
 
 
+def _planning_error_kwargs(exc: PlanningConfigError) -> dict:
+    """将 PlanningConfigError 转为结构化错误信封参数（raw_detail 与结构化参数严格分离）。"""
+    raw_detail = str(exc)
+    field_path = exc.field_path
+    params: dict[str, object] = {}
+    if exc.params:
+        params.update(exc.params)
+    params["raw_detail"] = raw_detail
+    if exc.message_key:
+        message_key = exc.message_key
+    elif field_path:
+        message_key = "ies.diag.planning.invalid_config_field"
+        params.setdefault("field", field_path)
+    else:
+        message_key = "ies.diag.planning.invalid_config"
+    kwargs: dict[str, object] = {
+        "code": "PROJ-PLAN-001",
+        "message_key": message_key,
+        "params": params,
+    }
+    if field_path:
+        kwargs["location"] = {"object_type": "planning_config", "field": field_path}
+    return kwargs
+
+
 # ---------------------------------------------------------------------------
 # Profile 注册表
 # ---------------------------------------------------------------------------
@@ -528,7 +553,8 @@ def _save_finance_overrides(
         raise InvalidRequestError(
             "项目尚未引用已注册 FinanceProfile(请先选择地区 Profile)",
             code="PROJ-FIN-002",
-            params={"detail": "项目未设置 Profile"},
+            message_key="ies.finance.error.profile_not_set",
+            params={"raw_detail": "项目未设置 Profile"},
         )
     profile_row = configuration_domain.get_profile_row(db, project.finance_profile_id)
     if profile_row is None:
@@ -621,7 +647,8 @@ def _save_finance_overrides_empty(
         raise InvalidRequestError(
             "项目尚未引用已注册 FinanceProfile",
             code="PROJ-FIN-002",
-            params={"detail": "项目未设置 Profile"},
+            message_key="ies.finance.error.profile_not_set",
+            params={"raw_detail": "项目未设置 Profile"},
         )
     profile = FinanceProfile.from_dict(profile_row.content)
     empty = FinanceOverrides.empty_for_profile(profile)
@@ -734,7 +761,8 @@ def _save_planning_config(
         config = PlanningConfig.from_dict(payload)
     except PlanningConfigError as exc:
         raise InvalidRequestError(
-            f"规划配置非法: {exc}", code="PROJ-PLAN-001", params={"detail": str(exc)}
+            f"规划配置非法: {exc}",
+            **_planning_error_kwargs(exc),
         ) from exc
     diags = validate_planning_domain(config)
     if diags:
