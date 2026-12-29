@@ -968,6 +968,7 @@ export const messagesEn: Record<string, string> = {
   // -------------------------------------------------------------------------
   // Algorithms (keys match registry algorithm names)
   // -------------------------------------------------------------------------
+  'ies.generator.milp': 'Standard MILP generator',
   'ies.generator.highs_milp': 'HiGHS MILP generator',
 
   // -------------------------------------------------------------------------

@@ -58,7 +58,7 @@
 计算配置页顶部提供**表单编辑**与**完整 YAML 文档**双视图切换（与规划配置页保持一致，YAML 1.2 原生兼容直接粘贴 JSON，避免在表单下方重复展示高级参数文本框）：
 
 - **表单编辑**：上半区配置基础计算参数（`mode`、`precision`、`time_limit_seconds`、`seed` 与 `outputs` 勾选）；下半区自动加载 `/api/ecosystem/stage-catalog`，统一展示当前账号已安装并启用的就绪算法插件（官方套件插件与第三方插件完全平权）：
-  - **分步模式（求解包生成器 `generator` + 求解器 `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定插件后，下方按其声明的 `parameters_schema` 渲染标量输入（带 `unit` 物理单位标注）与结构化绑定表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
+  - **分步模式（求解包生成器 `generator` + 求解器 `solver`）或一体化模式（`algorithm`）**：二选一互斥；选定生成器或求解器后，表单会展示其声明的数学模型能力（`math_model`，含问题类型、必需/条件求解能力或求解器支持范围），并在两者同时选中时提供即时的**数学能力匹配提示**——若求解包契约或必需数学能力不匹配则给出错误提示；若生成器声明了条件求解能力（如 `sos1`）而所选求解器未声明支持，则给出**非阻断提醒**（不含对应特性的项目仍可正常保存并求解，实际产出含该能力的求解包将在求解前被精准拦截）。选定插件后，下方按其声明的 `parameters_schema` 渲染标量输入（带 `unit` 物理单位标注）与结构化绑定表单并同步至 `options`（分槽结构为 `{"generator": {...}, "solver": {...}}` 或 `{"algorithm": {...}}`）。
   - **对象与数组参数**：对未声明绑定标注的通用对象/数组参数，点击“在 JSON 中编辑”即可就地展开双向同步的行内编辑器，也可点击“在 YAML 文档中查看”切换至完整 YAML 视图；对带细虚线下划线标注的参数路径或字段标签，悬停或聚焦即可查看双层工程说明。
   - **并联评价器（`evaluators[]`）与通用 Schema 驱动绑定**：可添加 `0..N` 个后置评价插件（其中产出主财务契约 `ies.financial-evaluation@1.0.0` 的主财务评价器单次任务最多启用 **1** 个，如官方财务评价 `ies.evaluator.finance@1.3.2` 或第三方主财务评价器；通用 `ies.evaluation-report@1.0.0` 评价器数量不限；空数组 `[]` 表示跳过评价直接交付标准工程解与步曲线），每项独立配置 `parameters`：
     - **运行前指标透明预览**：若评价器声明了静态 `indicators[]`，选定或添加评价器后页面直接展示其将产出的指标名称与物理单位（只读展示，不设逐指标开关或阈值）。
@@ -66,21 +66,21 @@
     - **画布实体、端口与动态因子绑定**：若插件在 `parameters_schema` 中声明了 `project_reference`、`factor_reference` 或 `data_reference`（`evaluator` / `algorithm` 通用），表单自动按约束筛选当前项目画布中的设备/端口，并支持在**常数值**与**动态项目数据集列**（仅支持 `data_full`，严禁引用 `data_raw`）间切换，按端口与目标乘积量纲自动过滤兼容列；仍被引用的数据集受删除保护（`409 DATA-DAG-002`），并在项目克隆与离线包导出/导入时自动闭环重映射。
 - **完整 YAML 文档**：用于直接编辑完整 12 字段计算配置（包括自定义 `outputs`、未列于目录的插件精确引用或原始 `options`），双向同步回表单并支持直接保存。
 
-### `2.0.0` 官方基础插件与可替换示例插件
+### 官方基础插件与可替换示例插件
 
-首次冷启动默认离线安装的 `2.0.0` 官方基础插件包括：
+首次冷启动默认离线安装的官方基础插件包括：
 
-- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@2.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@3.0.0`（分时电价参数化合成器，支持自定义半小时粒度时段、负电价与保存期 24h 完整性校验）、`ies.data_generator.monthly_tou@2.0.0`（分月典型日全期电价展开生成器）、`ies.data_generator.naive@2.0.0`（周期循环展开生成器，支持按天/周/年逐周期倍增）、`ies.data_generator.seasonal_joint@2.0.0`（季节性多列联合数据生成器）、`ies.data_generator.resample@2.0.0`（跨分辨率时间序列重采样生成器）；
+- **数据生成器（`data_generator`，在「数据管理」页使用）**：`ies.data_generator.sample_load@2.0.0`（典型负荷参数化合成器）、`ies.data_generator.tou_tariff@3.0.0`（分时电价参数化合成器，支持自定义半小时粒度时段、负电价与保存期 24h 完整性校验）、`ies.data_generator.monthly_tou@2.0.0`（分月典型日全期电价展开生成器）、`ies.data_generator.naive@2.0.0`（周期循环展开生成器，支持按天/周/年逐周期倍增）、`ies.data_generator.seasonal_joint@2.0.0`（季节性多列联合数据生成器）、`ies.data_generator.resample@2.0.0`（跨分辨率时间序列重采样生成器）、`ies.data_generator.formula@1.0.0`（公式数据生成器）；
 - **计算与评价阶段插件（在「计算配置」页使用）**：
-  - `ies.generator.highs_milp@1.4.2`（MILP 求解包生成器，直接消费自包含项目设备节点与冻结数据版本，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费、法定比例表/MACRS 加速折旧、无抵扣池销售税与自动期末残值回收）；
-  - `ies.solver.highs@1.16.2`（HiGHS 数学求解器）；
+  - `ies.generator.milp@1.0.0`（求解器无关的标准 MILP 求解包生成器，声明 `problem_type: milp` 与条件能力 `sos1`，直接消费自包含项目设备节点与冻结数据版本，输出纯标准 SI `problem.mps`、`variable_map` 与实例 `math_model`，支持设备内聚经济建模、凸/非凸按月梯度计价、最大使用容量费、混合维护费、法定比例表/MACRS 加速折旧、无抵扣池销售税与自动期末残值回收；无求解器私有参数）；
+  - `ies.solver.highs@1.16.3`（HiGHS 数学求解器，声明支持 `lp`/`milp` 与 `sos1`，从标准 `problem.mps` 自主识别互补互斥结构与整数列，提供 `options.solver.strategy: "auto" | "off"` 动态求解策略开关，默认 `"auto"`）；
   - `ies.evaluator.finance@1.3.2`（主财务评价器，直接消费自包含节点事实，支持比例表/MACRS 加速折旧与多地区多币种财税模板，与求解包生成器保持全量手算口径一致）。
 
-> 自 `2.0.0` 起，镜像升级重启会自动增量收敛未禁用的官方内置插件（不复活管理员已手动停用的制品）；联网或离线环境下如何升级或导入官方插件，详见[版本升级与开放生态排查](administration-and-troubleshooting.md#版本升级与开放生态排查)。
+> 自 `2.0.0` 起，镜像升级重启会自动增量收敛未禁用的官方内置插件（不复活管理员已手动停用的制品）；升级至 `2.2.0` 时，平台还会自动将可编辑项目中的旧官方生成器 `ies.generator.highs_milp` 平滑迁移至 `ies.generator.milp@1.0.0`（并在求解器对齐 `ies.solver.highs@1.16.3` 时将旧 `acceleration.mode: "off"` 迁入 `options.solver.strategy: "off"`）。详见[版本升级与开放生态排查](administration-and-troubleshooting.md#版本升级与开放生态排查)。
 
 此外，还可在市场或本地引入官方可替换示例插件（全部遵循零私有 SDK 的纯命令行与文件契约）：
 
-- `ies.solver.highspy_ref`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的外部参考求解器；
+- `ies.solver.highspy_ref@1.2.0`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的极简参考求解器，声明支持 `lp`/`milp`（**不含 `sos1`**），可用于验证生成器与求解器的多对多解耦及条件能力拦截机制；
 - `ies.algorithm.economic_dispatch`（`algorithm`）：带 `iterations.jsonl` 收敛记录的一体化经济调度参考算法；
 - `ies.evaluator.carbon_reliability@1.3.0` / `ies.evaluator.sample_carbon@1.3.0`（`evaluator`）：声明输出指标目录与参考因子预设，支持按端口绑定常数或逐时动态排放因子并输出双语自描述评价报告（`ies.evaluation-report@1.0.0`）。
 

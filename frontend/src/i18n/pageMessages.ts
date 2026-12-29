@@ -260,6 +260,7 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.eco.detail_specs_properties': '技术参数',
   'ies.eco.detail_specs_equations': '数学方程规模',
   'ies.eco.detail_specs_contracts': '阶段输入输出契约',
+  'ies.eco.detail_specs_math_model': '数学模型能力声明',
   'ies.eco.detail_specs_indicators': '声明输出指标目录',
   'ies.eco.detail_specs_factor_presets': '内建参考因子预设',
   'ies.eco.detail_specs_param_presets': '内建参数预设',
@@ -272,6 +273,12 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.eco.detail_consumes': '消费契约',
   'ies.eco.detail_produces': '产出契约',
   'ies.eco.detail_capabilities': '能力声明',
+  'ies.eco.math_problem_type': '数学问题类型',
+  'ies.eco.math_supported_problem_types': '支持问题类型',
+  'ies.eco.math_required_caps': '必需求解能力',
+  'ies.eco.math_conditional_caps': '条件求解能力',
+  'ies.eco.math_supported_caps': '支持求解能力',
+  'ies.eco.math_conditional_note': '仅在具体算例启用对应建模特性（如无界财税分段 SOS1）时才会在求解包中声明。',
   'ies.eco.detail_eq_vars': '内部变量数',
   'ies.eco.detail_eq_rels': '方程约束数',
   'ies.eco.detail_eq_expr': '数学表达式',
@@ -402,6 +409,10 @@ const PAGE_MESSAGES_ZH: Record<string, string> = {
   'ies.config_eco.binding_add_row': '+ 添加一项',
   'ies.config_eco.binding_empty': '暂未添加绑定条目，点击「+ 添加一项」从当前画布与数据集中选择。',
   'ies.config_eco.context_load_warn': '项目画布或数据集摘要读取失败（{reason}），下拉选择暂不可用，仍可在 YAML 视图直接编辑。',
+  'ies.config_eco.math_compatible': '数学能力匹配：{gen}（{type}）与 {sol} 兼容。',
+  'ies.config_eco.math_incompatible_contract': '求解包格式不兼容：{gen} 产出 [{produces}]，但 {sol} 仅消费 [{consumes}]。',
+  'ies.config_eco.math_incompatible_model': '数学能力不兼容：{gen} 产出 {type}，{sol} 支持 [{supported}]，缺失必需能力：[{missing}]。',
+  'ies.config_eco.math_conditional_warn': '条件能力提示：{gen} 在部分算例中可能产出 [{caps}]，但 {sol} 未声明支持。若当前项目不含对应特性仍可正常保存并求解；若实际生成的模型包包含上述能力，将在求解前被精准拦截。',
 }
 
 const PAGE_MESSAGES_EN: Record<string, string> = {
@@ -649,6 +660,7 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.eco.detail_specs_properties': 'Technical Properties',
   'ies.eco.detail_specs_equations': 'Equation Scale',
   'ies.eco.detail_specs_contracts': 'Stage Contracts',
+  'ies.eco.detail_specs_math_model': 'Math Model Declaration',
   'ies.eco.detail_specs_indicators': 'Declared Output Indicators',
   'ies.eco.detail_specs_factor_presets': 'Built-in Reference Factor Presets',
   'ies.eco.detail_specs_param_presets': 'Built-in Parameter Presets',
@@ -661,6 +673,12 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.eco.detail_consumes': 'Consumes',
   'ies.eco.detail_produces': 'Produces',
   'ies.eco.detail_capabilities': 'Capabilities',
+  'ies.eco.math_problem_type': 'Problem type',
+  'ies.eco.math_supported_problem_types': 'Supported problem types',
+  'ies.eco.math_required_caps': 'Required capabilities',
+  'ies.eco.math_conditional_caps': 'Conditional capabilities',
+  'ies.eco.math_supported_caps': 'Supported capabilities',
+  'ies.eco.math_conditional_note': 'Requested in the emitted bundle only when a concrete instance activates the corresponding feature (such as unbounded tax SOS1).',
   'ies.eco.detail_eq_vars': 'Variables',
   'ies.eco.detail_eq_rels': 'Relations',
   'ies.eco.detail_eq_expr': 'Expression',
@@ -791,6 +809,10 @@ const PAGE_MESSAGES_EN: Record<string, string> = {
   'ies.config_eco.binding_add_row': '+ Add item',
   'ies.config_eco.binding_empty': 'No entries yet. Click "+ Add item" to pick from project devices and datasets.',
   'ies.config_eco.context_load_warn': 'Failed to load project devices/datasets ({reason}); selectors are unavailable, but YAML editing still works.',
+  'ies.config_eco.math_compatible': 'Math model compatible: {gen} ({type}) matches {sol}.',
+  'ies.config_eco.math_incompatible_contract': 'Bundle contract mismatch: {gen} produces [{produces}], whereas {sol} consumes [{consumes}].',
+  'ies.config_eco.math_incompatible_model': 'Math model incompatible: {gen} emits {type}; {sol} supports [{supported}], missing required capabilities: [{missing}].',
+  'ies.config_eco.math_conditional_warn': 'Conditional capability notice: {gen} may emit [{caps}] on some instances, which {sol} does not declare. You can still save and solve instances that do not activate it; if the generated bundle requires it, solve preflight will block with a diagnostic.',
 }
 
 /**

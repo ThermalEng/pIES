@@ -4,7 +4,7 @@
 // 3. 计算配置页(/projects/:id/config): 消费 /api/ecosystem/stage-catalog 与多评价器组装；
 // 4. 在线市场三态与免登录 OTP 投稿向导 + ResultsPage 自描述评价报告与失败评价器重试。
 
-import { OFFICIAL_SOLVER } from './setup/assembly'
+import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
@@ -23,56 +23,180 @@ function crc32(buf: Buffer): number {
 }
 
 function buildStoredZip(filename: string, content: string): Buffer {
-  const nameBuf = Buffer.from(filename, 'utf8')
-  const dataBuf = Buffer.from(content, 'utf8')
-  const crc = crc32(dataBuf)
+  return buildMultiFileStoredZip({ [filename]: content })
+}
 
-  const localHeader = Buffer.alloc(30 + nameBuf.length)
-  localHeader.writeUInt32LE(0x04034b50, 0)
-  localHeader.writeUInt16LE(20, 4)
-  localHeader.writeUInt16LE(0, 6)
-  localHeader.writeUInt16LE(0, 8)
-  localHeader.writeUInt16LE(0, 10)
-  localHeader.writeUInt16LE(0, 12)
-  localHeader.writeUInt32LE(crc, 14)
-  localHeader.writeUInt32LE(dataBuf.length, 18)
-  localHeader.writeUInt32LE(dataBuf.length, 22)
-  localHeader.writeUInt16LE(nameBuf.length, 26)
-  localHeader.writeUInt16LE(0, 28)
-  nameBuf.copy(localHeader, 30)
+function buildMultiFileStoredZip(files: Record<string, string>): Buffer {
+  const localParts: Buffer[] = []
+  const centralParts: Buffer[] = []
+  let offset = 0
+  const entries = Object.entries(files)
 
-  const cdOffset = localHeader.length + dataBuf.length
-  const centralDir = Buffer.alloc(46 + nameBuf.length)
-  centralDir.writeUInt32LE(0x02014b50, 0)
-  centralDir.writeUInt16LE(20, 4)
-  centralDir.writeUInt16LE(20, 6)
-  centralDir.writeUInt16LE(0, 8)
-  centralDir.writeUInt16LE(0, 10)
-  centralDir.writeUInt16LE(0, 12)
-  centralDir.writeUInt16LE(0, 14)
-  centralDir.writeUInt32LE(crc, 16)
-  centralDir.writeUInt32LE(dataBuf.length, 20)
-  centralDir.writeUInt32LE(dataBuf.length, 24)
-  centralDir.writeUInt16LE(nameBuf.length, 28)
-  centralDir.writeUInt16LE(0, 30)
-  centralDir.writeUInt16LE(0, 32)
-  centralDir.writeUInt16LE(0, 34)
-  centralDir.writeUInt16LE(0, 36)
-  centralDir.writeUInt32LE(0, 38)
-  centralDir.writeUInt32LE(0, 42)
-  nameBuf.copy(centralDir, 46)
+  for (const [filename, content] of entries) {
+    const nameBuf = Buffer.from(filename, 'utf8')
+    const dataBuf = Buffer.from(content, 'utf8')
+    const crc = crc32(dataBuf)
 
+    const localHeader = Buffer.alloc(30 + nameBuf.length)
+    localHeader.writeUInt32LE(0x04034b50, 0)
+    localHeader.writeUInt16LE(20, 4)
+    localHeader.writeUInt16LE(0, 6)
+    localHeader.writeUInt16LE(0, 8)
+    localHeader.writeUInt16LE(0, 10)
+    localHeader.writeUInt16LE(0, 12)
+    localHeader.writeUInt32LE(crc, 14)
+    localHeader.writeUInt32LE(dataBuf.length, 18)
+    localHeader.writeUInt32LE(dataBuf.length, 22)
+    localHeader.writeUInt16LE(nameBuf.length, 26)
+    localHeader.writeUInt16LE(0, 28)
+    nameBuf.copy(localHeader, 30)
+
+    const centralDir = Buffer.alloc(46 + nameBuf.length)
+    centralDir.writeUInt32LE(0x02014b50, 0)
+    centralDir.writeUInt16LE(20, 4)
+    centralDir.writeUInt16LE(20, 6)
+    centralDir.writeUInt16LE(0, 8)
+    centralDir.writeUInt16LE(0, 10)
+    centralDir.writeUInt16LE(0, 12)
+    centralDir.writeUInt16LE(0, 14)
+    centralDir.writeUInt32LE(crc, 16)
+    centralDir.writeUInt32LE(dataBuf.length, 20)
+    centralDir.writeUInt32LE(dataBuf.length, 24)
+    centralDir.writeUInt16LE(nameBuf.length, 28)
+    centralDir.writeUInt16LE(0, 30)
+    centralDir.writeUInt16LE(0, 32)
+    centralDir.writeUInt16LE(0, 34)
+    centralDir.writeUInt16LE(0, 36)
+    centralDir.writeUInt32LE(0, 38)
+    centralDir.writeUInt32LE(offset, 42)
+    nameBuf.copy(centralDir, 46)
+
+    localParts.push(localHeader, dataBuf)
+    centralParts.push(centralDir)
+    offset += localHeader.length + dataBuf.length
+  }
+
+  const centralBuf = Buffer.concat(centralParts)
   const eocd = Buffer.alloc(22)
   eocd.writeUInt32LE(0x06054b50, 0)
   eocd.writeUInt16LE(0, 4)
   eocd.writeUInt16LE(0, 6)
-  eocd.writeUInt16LE(1, 8)
-  eocd.writeUInt16LE(1, 10)
-  eocd.writeUInt32LE(centralDir.length, 12)
-  eocd.writeUInt32LE(cdOffset, 16)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt32LE(centralBuf.length, 12)
+  eocd.writeUInt32LE(offset, 16)
   eocd.writeUInt16LE(0, 20)
 
-  return Buffer.concat([localHeader, dataBuf, centralDir, eocd])
+  return Buffer.concat([...localParts, centralBuf, eocd])
+}
+
+function makeOfflineTestSolverZip(params: {
+  pluginId: string
+  version: string
+  supportedProblemTypes: string[]
+  supportedCapabilities: string[]
+}): Buffer {
+  const ref = `${params.pluginId}@${params.version}`
+  const expectedSolution = JSON.stringify(
+    {
+      schema: 'ies.primal-solution',
+      schema_version: '1.0.0',
+      math_status: 'solved',
+      termination_reason: 'optimal',
+      has_feasible_solution: true,
+      objective_value: 0.0,
+      best_bound: 0.0,
+      relative_gap: 0.0,
+      column_count: 1,
+      values: [0.0],
+      receipt: {
+        solver: ref,
+        solve_domain: 'original',
+        original_model_verified: true,
+        solver_diagnostics: { mock: true },
+      },
+    },
+    null,
+    2,
+  )
+  const pluginYaml = `schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ${params.pluginId}
+version: ${params.version}
+kind: solver
+name:
+  zh_cn: 测试求解器 ${params.pluginId}
+  en_us: Test Solver ${params.pluginId}
+description: Offline dependency-free E2E solver fixture for math_model UI checks.
+license: MIT
+compatibility:
+  pies: '>=2.2.0,<3.0.0'
+consumes: [ies.solver-bundle.mps@1.0.0]
+produces: [ies.primal-solution@1.0.0]
+math_model:
+  supported_problem_types: [${params.supportedProblemTypes.join(', ')}]
+  supported_capabilities: [${params.supportedCapabilities.join(', ')}]
+runtime:
+  entrypoint: [python3, solver.py]
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+resources:
+  default: { cpu: 1, memory_mb: 256, timeout_seconds: 60, process_limit: 8 }
+  maximum: { cpu: 2, memory_mb: 512, timeout_seconds: 120, process_limit: 16 }
+tests:
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
+extensions: {}
+`
+  const solverPy = `import json, os, pathlib
+out_dir = pathlib.Path(os.environ.get("PIES_WORK_OUT", "/work/out"))
+out_dir.mkdir(parents=True, exist_ok=True)
+(out_dir / "primal_solution.json").write_text(${JSON.stringify(`${expectedSolution}\n`)}, encoding="utf-8")
+`
+  const bundleYaml = `schema: ies.solver-bundle
+schema_version: "1.0.0"
+bundle:
+  generator: ${OFFICIAL_GENERATOR}
+  contract: ies.solver-bundle.mps@1.0.0
+math_model:
+  problem_type: lp
+  required_capabilities: [linear_objective, linear_constraints]
+inputs:
+  - path: input/problem.mps
+    media_type: application/mps
+outputs:
+  - path: output/primal_solution.json
+    media_type: application/json
+    required: true
+extensions: {}
+`
+  const minimalMps = `NAME          MINIMAL
+ROWS
+ N  OBJ
+ G  R1
+COLUMNS
+    X0        OBJ       1.0
+    X0        R1        1.0
+RHS
+    RHS1      R1        0.0
+BOUNDS
+ LO BND       X0        0.0
+ENDATA
+`
+  return buildMultiFileStoredZip({
+    'plugin.yaml': pluginYaml,
+    'solver.py': solverPy,
+    'tests/minimal/in/bundle/bundle.yaml': bundleYaml,
+    'tests/minimal/in/bundle/input/problem.mps': minimalMps,
+    'tests/minimal/in/parameters.json': '{}\n',
+    'tests/minimal/in/request.json': '{"parameters": {}, "seed": 0, "time_limit_seconds": 30}\n',
+    'tests/minimal/expected/primal_solution.json': `${expectedSolution}\n`,
+  })
 }
 
 const makeCustomDeviceYaml = (deviceId: string): string => `schema: ies.device-model
@@ -885,13 +1009,28 @@ test.describe('E5a open ecosystem product integration', () => {
     sess.assertNoErrors()
   })
 
-  test('P1-01 regression: local r1 with newer remote r2 does not mix r2 docs/media into r1 detail', async ({
+  test('P1-01 regression: keep device docs/media and solver math_model isolated by displayed version', async ({
     page,
     request,
   }) => {
     const userName = uniqueName('e5a-ver')
     const userPass = strongPassword()
     const eng = await createEngineer(request, userName, userPass)
+    const remoteSolver = {
+      id: 'acme.solver.example', kind: 'solver', version: '2.0.0',
+      name: { en_us: 'Remote solver' }, description: 'Remote solver without a declaration',
+      publisher: 'acme', license: 'MIT', compatibility: { pies: '>=2.2.0,<3.0.0' },
+      consumes: ['ies.solver-bundle.mps@1.0.0'], produces: ['ies.primal-solution@1.0.0'],
+      sha256: 'b'.repeat(64), size_bytes: 1024,
+    }
+    const disabledSolver = {
+      id: 702, kind: remoteSolver.kind, stable_id: remoteSolver.id, version: '1.0.0',
+      ref: `${remoteSolver.id}@1.0.0`, source_origin: 'offline_import',
+      approval_status: 'approved', install_status: 'disabled', installed: false, enabled: false,
+      metadata: {
+        math_model: { supported_problem_types: ['milp'], supported_capabilities: ['integer_vars'] },
+      },
+    }
 
     await page.route('**/api/ecosystem/settings', async (route) => {
       await route.fulfill({
@@ -929,6 +1068,7 @@ test.describe('E5a open ecosystem product integration', () => {
               created_at: '2026-12-01T00:00:00Z',
               updated_at: '2026-12-01T00:00:00Z',
             },
+            disabledSolver,
           ],
         },
       })
@@ -987,12 +1127,25 @@ test.describe('E5a open ecosystem product integration', () => {
               local_version: '1',
               update_available: true,
             },
+            {
+              ...remoteSolver, member_state: 'remote', local_artifact_id: disabledSolver.id,
+              local_version: disabledSolver.version, update_available: true,
+            },
           ],
         },
       })
     })
     await page.route('**/api/ecosystem/market/detail*', async (route) => {
       const url = new URL(route.request().url())
+      if (url.searchParams.get('artifact_id') === remoteSolver.id) {
+        await route.fulfill({
+          json: {
+            source: 'market', item: remoteSolver, local_artifact: disabledSolver, docs: {}, media: [],
+            specs: { kind: 'solver', consumes: remoteSolver.consumes, produces: remoteSolver.produces },
+          },
+        })
+        return
+      }
       const ver = url.searchParams.get('version_or_revision')
       if (ver === '1') {
         await route.fulfill({ status: 404, json: { error: { code: 'ECO-MARKET-ARTIFACT-NOT-FOUND', message: 'not found' } } })
@@ -1017,6 +1170,211 @@ test.describe('E5a open ecosystem product integration', () => {
     await expect(page.locator('body')).not.toContainText('REMOTE_R2_DESC_SHOULD_NOT_APPEAR')
     await expect(page.locator('body')).not.toContainText('REMOTE_R2_PUBLISHER')
     await expect(page.locator('body')).not.toContainText('r2-leak@acme.test')
+
+    // The remote solver has no math_model. Do not borrow the disabled local version's declaration.
+    await page.goto('/custom?tab=market&section=plugins')
+    const card = page.locator(`[data-artifact-key="solver:${remoteSolver.id}"]`)
+    await expect(card).toContainText(remoteSolver.version)
+    await expect(card.getByTestId('catalog-math-model')).toHaveCount(0)
+    await card.getByTestId('artifact-detail-link').click()
+    const header = page.locator('.ies-eco-detail__header')
+    await expect(header).toContainText(remoteSolver.version)
+    await expect(header).not.toContainText('MILP')
+    await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+    await expect(page.getByText(remoteSolver.consumes[0], { exact: true }).first()).toBeVisible()
+    await expect(page.getByTestId('artifact-detail-math-model')).toHaveCount(0)
     sess.assertNoErrors([{ method: 'GET', path: '/api/ecosystem/market/detail', status: 404 }])
+  })
+
+  test('2.2.0 math_model badges, detail specs, and ConfigPage pair compatibility & non-blocking sos1 warning', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000)
+    const userName = uniqueName('e5a-math')
+    const userPass = strongPassword()
+    const eng = await createEngineer(request, userName, userPass)
+    const engToken = await loginToken(request, eng.username, eng.password)
+    const admToken = await adminToken(request)
+    const project = await createProject(request, engToken, uniqueName('e5a-math-proj'))
+
+    const slug = uniqueName('mm').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 18)
+    const noSos1Id = `acme.solver.nosos1_${slug}`
+    const lpOnlyId = `acme.solver.lponly_${slug}`
+    const uploadedArtifactIds: number[] = []
+
+    const uploadAndInstallSolver = async (
+      pluginId: string,
+      supportedProblemTypes: string[],
+      supportedCapabilities: string[],
+    ): Promise<string> => {
+      const zipBuf = makeOfflineTestSolverZip({
+        pluginId,
+        version: '1.0.0',
+        supportedProblemTypes,
+        supportedCapabilities,
+      })
+      const uploadResp = await request.post('/api/ecosystem/plugins/upload', {
+        headers: { Authorization: `Bearer ${admToken}` },
+        multipart: {
+          file: {
+            name: `${pluginId}-1.0.0.algorithm.zip`,
+            mimeType: 'application/zip',
+            buffer: zipBuf,
+          },
+          source_origin: 'local_upload',
+        },
+      })
+      expect(uploadResp.status(), await uploadResp.text()).toBe(201)
+      const uploaded = await uploadResp.json()
+      const artId = uploaded.artifact?.id ?? uploaded.id
+      expect(typeof artId).toBe('number')
+      uploadedArtifactIds.push(artId)
+
+      await expect
+        .poll(
+          async () => {
+            const list = await requestJson(request, 'GET', '/api/ecosystem/artifacts', undefined, admToken)
+            const row = (list.items as Array<Record<string, unknown>>).find((it) => it.id === artId)
+            return row?.install_status
+          },
+          { timeout: 60_000, intervals: [500, 1000, 1500] },
+        )
+        .toBe('ready')
+
+      await requestJson(request, 'POST', `/api/ecosystem/artifacts/${artId}/install`, undefined, engToken)
+      return `${pluginId}@1.0.0`
+    }
+
+    try {
+      const noSos1Ref = await uploadAndInstallSolver(
+        noSos1Id,
+        ['lp', 'milp'],
+        ['linear_objective', 'linear_constraints', 'integer_vars', 'binary_vars'],
+      )
+      const lpOnlyRef = await uploadAndInstallSolver(
+        lpOnlyId,
+        ['lp'],
+        ['linear_objective', 'linear_constraints'],
+      )
+
+      const sess = await createSession(page, eng.username, eng.password)
+
+      // 1. CustomizationPage & ArtifactDetailPage render generator/solver math_model from real backend
+      await page.goto('/custom?tab=market&section=plugins')
+      const genCard = page.locator('[data-artifact-key="generator:ies.generator.milp"]')
+      const solverCard = page.locator('[data-artifact-key="solver:ies.solver.highs"]')
+      const evalCard = page.locator('[data-artifact-key="evaluator:ies.evaluator.finance"]')
+      await expect(genCard).toBeVisible()
+      await expect(solverCard).toBeVisible()
+      await expect(evalCard).toBeVisible()
+
+      const genCardMm = genCard.getByTestId('catalog-math-model')
+      await expect(genCardMm).toBeVisible()
+      await expect(genCardMm).toContainText('MILP')
+      await expect(genCardMm).toContainText('linear_objective')
+      await expect(genCardMm).toContainText('sos1')
+
+      const solverCardMm = solverCard.getByTestId('catalog-math-model')
+      await expect(solverCardMm).toBeVisible()
+      await expect(solverCardMm).toContainText('LP')
+      await expect(solverCardMm).toContainText('MILP')
+      await expect(solverCardMm).toContainText('sos1')
+      await expect(evalCard.getByTestId('catalog-math-model')).toHaveCount(0)
+
+      // Generator detail page: header MILP badge + Specs tab math_model card
+      await genCard.getByTestId('artifact-detail-link').click()
+      await expect(page).toHaveURL(/\/custom\/artifacts\/generator\/ies\.generator\.milp$/)
+      await expect(page.locator('.ies-eco-detail__header')).toContainText('MILP')
+      await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+      const genDetailMm = page.getByTestId('artifact-detail-math-model')
+      await expect(genDetailMm).toBeVisible()
+      await expect(genDetailMm).toContainText('MILP')
+      await expect(genDetailMm).toContainText('linear_objective')
+      await expect(genDetailMm).toContainText('integer_vars')
+      await expect(genDetailMm).toContainText('sos1')
+      await expect(genDetailMm).toContainText(/仅在具体算例|Requested in the emitted bundle/i)
+
+      // Back to plugins & inspect Solver detail page: header LP / MILP badge + Specs tab math_model card
+      await page.getByTestId('artifact-detail-back').click()
+      await expect(page).toHaveURL(/\/custom\?tab=market&section=plugins$/)
+      await solverCard.getByTestId('artifact-detail-link').click()
+      await expect(page).toHaveURL(/\/custom\/artifacts\/solver\/ies\.solver\.highs$/)
+      await expect(page.locator('.ies-eco-detail__header')).toContainText('LP / MILP')
+      await page.getByRole('tab', { name: /技术规格与参数|Specs & Parameters/i }).click()
+      const solDetailMm = page.getByTestId('artifact-detail-math-model')
+      await expect(solDetailMm).toBeVisible()
+      await expect(solDetailMm).toContainText('LP')
+      await expect(solDetailMm).toContainText('MILP')
+      await expect(solDetailMm).toContainText('sos1')
+
+      // 2. ConfigPage: official pair compatible -> real save v1
+      await page.goto(`/projects/${project.id}/config`)
+      await page.locator('#calc-mode').fill('planning')
+      await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
+      await page.locator('#calc-catalog-solver').selectOption(OFFICIAL_SOLVER)
+      await page.locator('#calc-precision').selectOption('medium')
+      await page.locator('#calc-output-solution').check()
+
+      await expect(page.getByTestId('config-generator-math-model')).toContainText('MILP')
+      await expect(page.getByTestId('config-generator-math-model')).toContainText('sos1')
+      await expect(page.getByTestId('config-solver-math-model')).toContainText('LP')
+      await expect(page.getByTestId('config-solver-math-model')).toContainText('MILP')
+      await expect(page.getByTestId('config-solver-math-model')).toContainText('sos1')
+      await expect(page.getByTestId('config-math-model-compatible')).toBeVisible()
+      await expect(page.getByTestId('config-math-model-conditional-warning')).toHaveCount(0)
+      await expect(page.getByTestId('config-math-model-incompatible')).toHaveCount(0)
+
+      await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
+      await expect(page.getByText(/已保存 revision v1|Saved revision v1/i).first()).toBeVisible({ timeout: 10_000 })
+
+      // 3. ConfigPage: conditional capability (sos1) missing -> non-blocking warning, real save v2 succeeds & persists
+      await page.locator('#calc-catalog-solver').selectOption(noSos1Ref)
+      await expect(page.getByTestId('config-solver-math-model')).toContainText('MILP')
+      await expect(page.getByTestId('config-solver-math-model')).not.toContainText('sos1')
+      const condWarn = page.getByTestId('config-math-model-conditional-warning')
+      await expect(condWarn).toBeVisible()
+      await expect(condWarn).toContainText('sos1')
+      await expect(page.getByTestId('config-math-model-compatible')).toHaveCount(0)
+      await expect(page.getByTestId('config-math-model-incompatible')).toHaveCount(0)
+
+      await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
+      await expect(page.getByText(/已保存 revision v2|Saved revision v2/i).first()).toBeVisible({ timeout: 10_000 })
+      await page.reload()
+      await expect(page.locator('#calc-catalog-solver')).toHaveValue(noSos1Ref)
+      await expect(page.getByTestId('config-math-model-conditional-warning')).toBeVisible()
+
+      // 4. ConfigPage: incompatible math_model (MILP generator + LP-only solver) -> error alert, backend blocks save (422)
+      await page.locator('#calc-catalog-solver').selectOption(lpOnlyRef)
+      const incompatAlert = page.getByTestId('config-math-model-incompatible')
+      await expect(incompatAlert).toBeVisible()
+      await expect(incompatAlert).toContainText('MILP')
+      await expect(incompatAlert).toContainText('LP')
+      await expect(incompatAlert).toContainText('binary_vars')
+      await expect(incompatAlert).toContainText('integer_vars')
+
+      const saveResponse = page.waitForResponse((res) =>
+        res.request().method() === 'PUT' && new URL(res.url()).pathname === `/api/projects/${project.id}/config`,
+      )
+      await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
+      const rejected = await saveResponse
+      expect(rejected.status()).toBe(422)
+      expect((await rejected.json()).error.message_key).toBe('ies.diag.task.solver_math_model_incompatible')
+      await expect(page.locator('#calc-catalog-solver')).toHaveAttribute('aria-invalid', 'true')
+      await expect(page.locator('#calc-catalog-solver')).toHaveValue(lpOnlyRef)
+      await expect(page.getByText(/当前 revision: v2|Current revision.*v2/i)).toBeVisible()
+
+      sess.assertNoErrors([
+        { method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 },
+        { method: 'PUT', path: `/api/projects/${project.id}/config`, status: 422, times: 1 },
+      ])
+    } finally {
+      for (const artId of uploadedArtifactIds) {
+        await request.post(`/api/ecosystem/admin/artifacts/${artId}/uninstall-image`, {
+          headers: { Authorization: `Bearer ${admToken}` },
+          data: { force: true },
+        })
+      }
+    }
   })
 })

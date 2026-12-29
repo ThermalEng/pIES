@@ -14,7 +14,7 @@
 - **「模型与算法」页面内“设备模型 vs 算法插件”分栏与管理后台分工**：统一入口（`/custom`）内部按工程心智模型将**设备原型选型库**与**软件算法插件**彻底分开展示，包含以下核心视图：
   - **「市场与已安装」**（含 URL 持久化的**「设备模型」**与**「算法插件」**两个独立子视图）：
     - **设备模型子视图（工程选型与设备库中心）**：采用工程设备选型卡片网格，直接呈现设备原理示意图（`assets/*`）、输入→输出端口能流与介质、需外部绑定的 `predefined` 数据槽、关键默认技术参数与按地区分键的 `regional_economics` 摘要，支持按 6 大工程功能类（`category`）、通用/专有分层（`tier`: `generic` / `specialized`）、能源介质（`carriers`）、是否含默认经济参数、自由标签（`tags`）及安装状态检索筛选，并在已安装条目上提供成员级**星标置顶（`pinned`）**与**画布选框常驻（`in_palette`）**快捷开关；二级详情页（`/custom/artifacts/device_model/:artifactId`）除双语 `README` / `CHANGELOG` 与配图画廊外，还提供完整端口/方程/分地区经济参数表；
-    - **算法插件子视图**：面向五类软件计算插件（`data_generator` 数据生成器 / `generator` 求解包生成器 / `solver` 求解器 / `evaluator` 评价器 / `algorithm` 一体化算法），聚焦版本、`consumes` / `produces` 数据契约匹配、评价器静态 `indicators` 摘要、许可证、`sha256` 与二级说明/参数 Schema/参考因子预设详情页；
+    - **算法插件子视图**：面向五类软件计算插件（`data_generator` 数据生成器 / `generator` 求解包生成器 / `solver` 求解器 / `evaluator` 评价器 / `algorithm` 一体化算法），聚焦版本、`consumes` / `produces` 数据契约匹配、生成器/求解器数学模型能力声明（`math_model`）、评价器静态 `indicators` 摘要、许可证、`sha256` 与二级说明/数学能力/参数 Schema/参考因子预设详情页；
     - 两类子视图均统一标注三类主状态：**`远端`**（仅联网模式可见）、**`本地（未安装）`**（本地目录 `ready` 但当前成员未安装启用）、**`本地（已安装）`**（当前成员已安装进个人设备库或插件目录）。
   - **「我的创作/草稿」**：承载个人自包含设备原型编辑（表单/YAML/文件导入导出、草稿保存与入库发布，以及从项目画布「另存为设备库原型」沉淀的专有设备）与个人向本地提交设备原型或算法插件的后台状态（`pending_approval` 待审批 / `building` 构建自检中 / `ready` 可用 / `build_failed` 构建或自检失败 / `disabled` 已停用）及诊断记录。
   - **管理后台（`/admin`）**：集中承载两个正交实例开关（运行模式 `market_mode` 与本地上传审批 `local_upload_requires_approval`）、市场索引与投稿网关地址、可选 `pip_index_url` 镜像/内网源、待审批队列，以及本地目录条目的启停与卸载清理。
@@ -115,6 +115,10 @@
       "compatibility": { "pies": ">=2.0.0,<3.0.0" },
       "consumes": ["ies.solver-bundle.mps@1.0.0"],
       "produces": ["ies.primal-solution@1.0.0"],
+      "math_model": {
+        "supported_problem_types": ["lp", "milp"],
+        "supported_capabilities": ["linear_objective", "linear_constraints", "integer_vars", "binary_vars"]
+      },
       "url": "artifacts/acme.solver.cbc_mps-1.0.0.algorithm.zip",
       "readme_url": "artifacts/acme.solver.cbc_mps-1.0.0.README.md",
       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -127,7 +131,7 @@
 - **版本标识与 `.device.zip` 原子打包**：不新增平行制品 `kind`，设备原型继续使用 `kind: "device_model"` 与正整数 `revision`；构建索引时统一将整个设备源目录打包为 `artifacts/<id>-r<revision>.device.zip`（`sha256` 与 `size_bytes` 覆盖完整 ZIP，确保模型、经济预设、文档与配图原子一致；禁止包含 `data/*.csv`），同时由 `build_index` 从 `.device.yaml` 自动提取只读 `device_summary` 投影，使未安装的远端条目无需预下载整包即可渲染完整工程选型卡片（均不要求在 `.device.yaml` 新增手工摘要字段）：
   - `key_properties` 按 `.device.yaml` `properties` 声明顺序取前 6 项；
   - `ports[]` 与 `key_properties[]` 自动带出可选 `label`（映射自各自 `engineering_semantics.label`，省略时界面回退显示字段 ID）；
-  - `supported_regions` 与 `regional_economics_summary`（无经济预设时为 `null`）按地区投影选型成本概览：统一币种 `currency`、`price_basis`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`；其中 `kind: evaluator` 且在 `plugin.yaml` 声明了静态 `indicators` 时，`build_index` 自动投影可选 `indicators[]`（`{id, label: {zh_cn?, en_us?}, unit}`）到 `index.json` 供未安装条目展示输出指标概览（其他插件 `kind` 禁止携带该键）。
+  - `supported_regions` 与 `regional_economics_summary`（无经济预设时为 `null`）按地区投影选型成本概览：统一币种 `currency`、`price_basis`、`construction[]`（`{id, fixed?, linear?}`）、`maintenance[]`（`annual_constant` / 含 `schedule_count` 的 `annual_series` / `interface_flow`）与 `energy_tariffs[]`（`{interface, direction, pricing_kind, value?, has_max_capacity_charge}`）。五类算法插件继续使用三段式语义化 `version` 与 `.algorithm.zip`；其中 `kind: evaluator` 且在 `plugin.yaml` 声明了静态 `indicators` 时，`build_index` 自动投影可选 `indicators[]`（`{id, label: {zh_cn?, en_us?}, unit}`）到 `index.json` 供未安装条目展示输出指标概览（其他插件 `kind` 禁止携带该键）；`kind: generator` / `solver` 且在 `plugin.yaml` 声明了 `math_model` 时，`build_index` 同步投影可选 `math_model` 供市场选型与二级详情展示数学能力（其他插件 `kind` 禁止携带该键）。
 - **维护者公开联系邮箱与治理分离**：`build_index` 按 `publishers.yaml` 实时向每个上架条目投影可选 `maintainer_email`（未配置邮箱的 `ies` 制品省略该键），供静态市场页与 pIES 扩展中心展示 `mailto:` 联系入口；发布者 `status: suspended` 仅阻止新增或更新投稿（全量构建与存量制品下架不受影响），单个版本下架独立由对应 `meta.yaml` 的 `delisted: true` 控制。
 - **下架隔离**：公共市场下架仅将对应条目从远端可分发索引移除（或标记停止分发），**绝不远程自动撤销或破坏各 pIES 实例本地已安装的制品**。
 
@@ -154,7 +158,7 @@
 1. **两阶段单向执行、框架零拷贝交接、极简子进程还原与并联可重试评价**：遵循[算法插件包](formats/algorithm-plugin-package.md)（`plugin.yaml`）与[计算配置](formats/calculation-config.md)，五类插件按职责分属两段单向运行链——数据管理阶段按项目数据集依赖 DAG 拓扑序运行 `data_generator` 产出不可变标准 CSV 版本，计算任务阶段按 `冻结输入 → (generator → solver → backend 极简子进程还原工程解 | algorithm) → [evaluators[]: 0..N 个独立评价器并联执行] → 结果` 单趟单向运行：
    - **单进单出容器与框架硬链接交接**：临时容器仅运行单输入单输出的可插拔计算插件，不承担文件搬运职责；跨环节只读上下文统一由调度框架经硬链接零拷贝组装进目标环节只读 `/work/in`；
    - **项目数据集 DAG 整体拓扑生成与单容器内部迭代**：数据生成器（`data_generator`）在保存配方时通过 `output_contract` 静态推导输出列与单位并做 Kahn 拓扑防环校验，仅经「数据管理」整体异步触发按确定性拓扑序依次执行并单事务原子落盘全部新 `DatasetVersion`（支持单次多列联合输出以保留多序列相关性）；含内部迭代寻优的算法统一在单容器内经 `iteration` 完成；
-   - **`backend` 极简子进程还原与并联可重试评价**：分步模式 `solver` 按 0-based 输入原始列序输出原变量解后，由 `backend` 在极简 `spawn` 子进程内流式结合 `variable_map` 忠实还原为业务单位标准工程解（退出即释放内存，不替第三方求解器做重新验算；无可行解时跳过依赖可行解的评价器）；核心求解成功时顶层任务结局仅反映核心求解，下游并联运行 `0..N` 个独立 `evaluator`——局部评价器失败不破坏已封存工程解与其他成功评价块，并支持在结果页单独重试该失败评价器；官方财务评价器复用同源财务规则做全量正向财评，第三方评价器按自描述 `metrics` / `charts` / `tables` 协议由前端通用渲染；插件组合兼容以 `consumes` / `produces` 判定。
+   - **`backend` 极简子进程还原与并联可重试评价**：分步模式 `solver` 按 0-based 输入原始列序输出原变量解后，由 `backend` 在极简 `spawn` 子进程内流式结合 `variable_map` 忠实还原为业务单位标准工程解（退出即释放内存，不替第三方求解器做重新验算；无可行解时跳过依赖可行解的评价器）；核心求解成功时顶层任务结局仅反映核心求解，下游并联运行 `0..N` 个独立 `evaluator`——局部评价器失败不破坏已封存工程解与其他成功评价块，并支持在结果页单独重试该失败评价器；官方财务评价器复用同源财务规则做全量正向财评，第三方评价器按自描述 `metrics` / `charts` / `tables` 协议由前端通用渲染；插件组合兼容按 `consumes` / `produces` 与生成器/求解器可选 `math_model` 数学能力三层匹配判定。
 2. **构建阶段信任边界与单一指定源规则**：
    - 无 `requirements.txt` 的插件强制以 `--network=none` 直接基于本地 `pies-plugin-base` 构建；
    - 含 `requirements.txt` 的插件在 `job_runner` 内存受控上下文中构建，**严禁挂载宿主机业务目录、严禁注入数据库/Redis/密钥等业务凭证，并采用简单超时终止机制（构建在独立执行单元中进行，不深入 Docker SDK 私有对象、底层 socket 或响应流内部建设额外中断逻辑）**；`pip_index_url` 留空走默认公网 PyPI，**非空时仅传 `--index-url <pip_index_url>`**（不拼接 `--extra-index-url`，防多源混合选版与企业内网依赖混淆；上游代理回退由镜像服务端自身负责）；依赖安装失败时后台标记 `build_failed` 并明确弹窗提示具体缺失依赖/插件名称及“请联系管理员安装或配置依赖源”。

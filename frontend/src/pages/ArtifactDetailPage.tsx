@@ -55,9 +55,15 @@ import type {
   MarketIndexItemDto,
   UnifiedCatalogEntry,
 } from '../features/customization'
+import {
+  formatProblemTypeLabel,
+  isGeneratorMathModel,
+  isSolverMathModel,
+} from '../features/config'
 import type {
   PluginFactorPresetDto,
   PluginIndicatorDto,
+  PluginMathModelDto,
   PluginParameterPresetDto,
 } from '../features/config'
 import { downloadBlob, downloadTextFile } from '../shared/download'
@@ -530,6 +536,11 @@ export default function ArtifactDetailPage() {
   const pluginResources = specs.resources && typeof specs.resources === 'object'
     ? (specs.resources as { default?: Record<string, unknown>; maximum?: Record<string, unknown> })
     : null
+  const pluginMathModel: PluginMathModelDto | null = entry
+    ? entry.mathModel
+    : ((specs.math_model as PluginMathModelDto | null | undefined) ?? null)
+  const genMathModel = validKind === 'generator' && isGeneratorMathModel(pluginMathModel) ? pluginMathModel : null
+  const solMathModel = validKind === 'solver' && isSolverMathModel(pluginMathModel) ? pluginMathModel : null
 
   return (
     <div className="ies-stack ies-eco-detail">
@@ -549,6 +560,16 @@ export default function ArtifactDetailPage() {
             <div className="ies-flex" style={{ gap: 'var(--ies-space-2)' }}>
               <Badge variant="neutral" size="sm" label={pt(`ies.eco.kind.${validKind}`)} />
               <Badge variant="neutral" size="sm" label={verDisplay} />
+              {genMathModel ? (
+                <Badge variant="primary" size="sm" label={formatProblemTypeLabel(genMathModel.problem_type)} />
+              ) : null}
+              {solMathModel ? (
+                <Badge
+                  variant="primary"
+                  size="sm"
+                  label={solMathModel.supported_problem_types.map(formatProblemTypeLabel).join(' / ')}
+                />
+              ) : null}
               {validKind === 'device_model' && deviceSummary?.category ? (
                 <Badge variant="neutral" size="sm" label={deviceSummary.category} />
               ) : null}
@@ -987,6 +1008,64 @@ export default function ArtifactDetailPage() {
                   ) : null}
                 </div>
               </Card>
+
+              {genMathModel || solMathModel ? (
+                <Card title={pt('ies.eco.detail_specs_math_model')}>
+                  <div className="ies-stack--sm" data-testid="artifact-detail-math-model">
+                    {genMathModel ? (
+                      <>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: '8px', alignItems: 'center' }}>
+                          <strong>{pt('ies.eco.math_problem_type')}：</strong>
+                          <Badge variant="primary" size="sm" label={formatProblemTypeLabel(genMathModel.problem_type)} />
+                        </div>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', alignItems: 'center' }}>
+                          <strong>{pt('ies.eco.math_required_caps')}：</strong>
+                          {genMathModel.required_capabilities.length > 0 ? (
+                            genMathModel.required_capabilities.map((cap) => (
+                              <Badge key={cap} variant="neutral" size="sm" label={cap} />
+                            ))
+                          ) : (
+                            <span>—</span>
+                          )}
+                        </div>
+                        {genMathModel.conditional_capabilities && genMathModel.conditional_capabilities.length > 0 ? (
+                          <div className="ies-stack--xs">
+                            <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', alignItems: 'center' }}>
+                              <strong>{pt('ies.eco.math_conditional_caps')}：</strong>
+                              {genMathModel.conditional_capabilities.map((cap) => (
+                                <Badge key={cap} variant="warning" size="sm" label={cap} />
+                              ))}
+                            </div>
+                            <p className="ies-text-note" style={{ margin: 0 }}>
+                              {pt('ies.eco.math_conditional_note')}
+                            </p>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {solMathModel ? (
+                      <>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', alignItems: 'center' }}>
+                          <strong>{pt('ies.eco.math_supported_problem_types')}：</strong>
+                          {solMathModel.supported_problem_types.map((ptCode) => (
+                            <Badge key={ptCode} variant="primary" size="sm" label={formatProblemTypeLabel(ptCode)} />
+                          ))}
+                        </div>
+                        <div className="ies-flex ies-flex--wrap" style={{ gap: '6px', alignItems: 'center' }}>
+                          <strong>{pt('ies.eco.math_supported_caps')}：</strong>
+                          {solMathModel.supported_capabilities.length > 0 ? (
+                            solMathModel.supported_capabilities.map((cap) => (
+                              <Badge key={cap} variant="neutral" size="sm" label={cap} />
+                            ))
+                          ) : (
+                            <span>—</span>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                </Card>
+              ) : null}
 
               {pluginIndicators.length > 0 ? (
                 <Card title={pt('ies.eco.detail_specs_indicators')}>

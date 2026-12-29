@@ -49,17 +49,29 @@ export type {
   ProjectPortOption,
   ProjectReferenceConstraint,
 } from './parameterBindings'
+export {
+  PROBLEM_TYPE_SUBSUMED_BY,
+  assessGeneratorSolverPair,
+  formatProblemTypeLabel,
+  isGeneratorMathModel,
+  isSolverMathModel,
+  problemTypeSupported,
+} from './mathModelCompatibility'
+export type { GeneratorSolverPairAssessment } from './mathModelCompatibility'
 export type { CalcConfigFormDraft, CalcConfigYamlParseResult } from './calcConfigDocument'
 export type {
   ConfigEnvelopeDto,
   DeploymentDefaultsDto,
+  GeneratorMathModelDto,
   PlanningConfigBody,
   PlanningConfigEnvelopeDto,
   PlanningConstraintDto,
   PlanningVariableDto,
   PluginFactorPresetDto,
   PluginIndicatorDto,
+  PluginMathModelDto,
   PluginParameterPresetDto,
+  SolverMathModelDto,
   StageCatalogDto,
   StageCatalogEntryDto,
 } from './contracts'

@@ -15,7 +15,16 @@ const {
   pickLocalizedDoc,
   resolveArtifactLifecycleStatus,
 } = await import('../src/features/customization/index.ts')
-const { coerceSchemaFieldValue, extractSchemaFields } = await import('../src/features/config/index.ts')
+const {
+  PROBLEM_TYPE_SUBSUMED_BY,
+  assessGeneratorSolverPair,
+  coerceSchemaFieldValue,
+  extractSchemaFields,
+  formatProblemTypeLabel,
+  isGeneratorMathModel,
+  isSolverMathModel,
+  problemTypeSupported,
+} = await import('../src/features/config/index.ts')
 const { PAGE_MESSAGES_EN, PAGE_MESSAGES_ZH, pt } = await import('../src/i18n/pageMessages.ts')
 const { messagesEn } = await import('../src/i18n/messages_en.ts')
 const { messagesZh } = await import('../src/i18n/messages_zh.ts')
@@ -27,6 +36,7 @@ for (const key of [
   'ies.finance.cat_vat_rate',
   'ies.finance.cat_kind_operating',
   'ies.finance.cat_kind_capital',
+  'ies.generator.milp',
 ]) {
   assert.ok(messagesZh[key], `missing zh key ${key}`)
   assert.ok(messagesEn[key], `missing en key ${key}`)
@@ -69,10 +79,24 @@ for (const key of [
   'ies.admin_eco.uninstall_in_use',
   'ies.config_eco.title',
   'ies.config_eco.add_evaluator',
+  'ies.eco.detail_specs_math_model',
+  'ies.eco.math_problem_type',
+  'ies.eco.math_supported_problem_types',
+  'ies.eco.math_required_caps',
+  'ies.eco.math_conditional_caps',
+  'ies.eco.math_supported_caps',
+  'ies.eco.math_conditional_note',
+  'ies.config_eco.math_compatible',
+  'ies.config_eco.math_incompatible_contract',
+  'ies.config_eco.math_incompatible_model',
+  'ies.config_eco.math_conditional_warn',
 ]) {
   assert.ok(PAGE_MESSAGES_ZH[key], `missing zh pageMessage ${key}`)
   assert.ok(PAGE_MESSAGES_EN[key], `missing en pageMessage ${key}`)
   assert.notEqual(pt(key), key)
+  const zhVars = [...PAGE_MESSAGES_ZH[key].matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort()
+  const enVars = [...PAGE_MESSAGES_EN[key].matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort()
+  assert.deepEqual(zhVars, enVars, `i18n placeholder mismatch for ${key}`)
 }
 
 // 2. resolveArtifactLifecycleStatus covers approval_status x install_status
@@ -882,6 +906,224 @@ predefined_interfaces:
   assert.equal(roleDoc.properties.legacy_param.role, 'sizing')
   assert.equal('role' in roleDoc.properties.t_ref, false)
   assert.equal(roleDoc.properties.rated_heat_kw.role, 'sizing')
+}
+
+// 10. 2.2.0 math_model compatibility helpers & mergeCatalogEntries projection / version isolation
+{
+  const genMm = {
+    problem_type: 'milp',
+    required_capabilities: ['linear_objective', 'linear_constraints', 'integer_vars', 'binary_vars'],
+    conditional_capabilities: ['sos1'],
+  }
+  const highsMm = {
+    supported_problem_types: ['lp', 'milp'],
+    supported_capabilities: ['linear_objective', 'linear_constraints', 'integer_vars', 'binary_vars', 'sos1'],
+  }
+  const refSolverMm = {
+    supported_problem_types: ['lp', 'milp'],
+    supported_capabilities: ['linear_objective', 'linear_constraints', 'integer_vars', 'binary_vars'],
+  }
+
+  assert.equal(isGeneratorMathModel(genMm), true)
+  assert.equal(isGeneratorMathModel(highsMm), false)
+  assert.equal(isGeneratorMathModel(null), false)
+  assert.equal(isSolverMathModel(highsMm), true)
+  assert.equal(isSolverMathModel(genMm), false)
+  assert.equal(isSolverMathModel(undefined), false)
+  assert.equal(formatProblemTypeLabel(' milp '), 'MILP')
+
+  // Continuous relaxation inclusion matches backend PROBLEM_TYPE_SUBSUMED_BY
+  assert.deepEqual(Object.keys(PROBLEM_TYPE_SUBSUMED_BY).sort(), ['lp', 'nlp', 'qp', 'socp'])
+  assert.equal(problemTypeSupported('lp', ['milp']), true)
+  assert.equal(problemTypeSupported('qp', ['miqp']), true)
+  assert.equal(problemTypeSupported('socp', ['misocp']), true)
+  assert.equal(problemTypeSupported('nlp', ['minlp']), true)
+  assert.equal(problemTypeSupported('milp', ['lp']), false)
+  assert.equal(problemTypeSupported('miqp', ['qp']), false)
+  assert.equal(problemTypeSupported('minlp', ['lp', 'milp']), false)
+
+  // Layer 1 contract mismatch takes precedence over math_model
+  assert.deepEqual(
+    assessGeneratorSolverPair(
+      { produces: ['ies.solver-bundle.nl@1.0.0'], math_model: genMm },
+      { consumes: ['ies.solver-bundle.mps@1.0.0'], math_model: highsMm },
+    ),
+    {
+      status: 'incompatible_contract',
+      generatorProduces: ['ies.solver-bundle.nl@1.0.0'],
+      solverConsumes: ['ies.solver-bundle.mps@1.0.0'],
+    },
+  )
+
+  // Missing math_model on either side degrades gracefully to Layer 1 compatible with checkedMathModel=false
+  assert.deepEqual(
+    assessGeneratorSolverPair(
+      { produces: ['ies.solver-bundle.mps@1.0.0'], math_model: null },
+      { consumes: ['ies.solver-bundle.mps@1.0.0'], math_model: highsMm },
+    ),
+    { status: 'compatible', missingConditionalCapabilities: [], checkedMathModel: false },
+  )
+
+  // Official compatible pair (milp + highs with sos1)
+  assert.deepEqual(
+    assessGeneratorSolverPair(
+      { produces: ['ies.solver-bundle.mps@1.0.0'], math_model: genMm },
+      { consumes: ['ies.solver-bundle.mps@1.0.0'], math_model: highsMm },
+    ),
+    { status: 'compatible', missingConditionalCapabilities: [], checkedMathModel: true },
+  )
+
+  // Continuous relaxation compatible pair (lp generator + milp-only solver)
+  assert.deepEqual(
+    assessGeneratorSolverPair(
+      {
+        produces: ['ies.solver-bundle.mps@1.0.0'],
+        math_model: { problem_type: 'lp', required_capabilities: ['linear_objective', 'linear_constraints'] },
+      },
+      {
+        consumes: ['ies.solver-bundle.mps@1.0.0'],
+        math_model: { supported_problem_types: ['milp'], supported_capabilities: ['linear_objective', 'linear_constraints', 'integer_vars'] },
+      },
+    ),
+    { status: 'compatible', missingConditionalCapabilities: [], checkedMathModel: true },
+  )
+
+  // Conditional capability missing -> compatible with sorted non-blocking warning list
+  assert.deepEqual(
+    assessGeneratorSolverPair(
+      {
+        produces: ['ies.solver-bundle.mps@1.0.0'],
+        math_model: { ...genMm, conditional_capabilities: ['sos2', 'sos1'] },
+      },
+      { consumes: ['ies.solver-bundle.mps@1.0.0'], math_model: refSolverMm },
+    ),
+    { status: 'compatible', missingConditionalCapabilities: ['sos1', 'sos2'], checkedMathModel: true },
+  )
+
+  // Incompatible problem type & missing required capabilities (sorted)
+  assert.deepEqual(
+    assessGeneratorSolverPair(
+      {
+        produces: ['ies.solver-bundle.mps@1.0.0'],
+        math_model: {
+          problem_type: 'minlp',
+          required_capabilities: ['quadratic_objective', 'linear_objective', 'nonlinear_constraints'],
+        },
+      },
+      { consumes: ['ies.solver-bundle.mps@1.0.0'], math_model: highsMm },
+    ),
+    {
+      status: 'incompatible_math_model',
+      problemType: 'minlp',
+      supportedProblemTypes: ['lp', 'milp'],
+      missingCapabilities: ['nonlinear_constraints', 'quadratic_objective'],
+    },
+  )
+
+  // The displayed version owns the math_model, including when it has no declaration.
+  const mathCatalog = {
+    localArtifacts: [
+      {
+        id: 301,
+        kind: 'generator',
+        stable_id: 'ies.generator.milp',
+        version: '1.0.0',
+        source_origin: 'offline_import',
+        approval_status: 'approved',
+        install_status: 'ready',
+        enabled: true,
+        installed: true,
+        metadata: { names: { 'zh-CN': '标准 MILP 生成器' }, math_model: genMm },
+        diagnostics: null,
+        created_at: null,
+      },
+      {
+        id: 302,
+        kind: 'solver',
+        stable_id: 'ies.solver.highs',
+        version: '1.16.2',
+        source_origin: 'offline_import',
+        approval_status: 'approved',
+        install_status: 'ready',
+        enabled: true,
+        installed: true,
+        metadata: { names: { 'zh-CN': 'HiGHS 1.16.2' } },
+        diagnostics: null,
+        created_at: null,
+      },
+    ],
+    marketItems: [
+      {
+        id: 'ies.solver.highs',
+        kind: 'solver',
+        version: '1.16.3',
+        name: { zh_cn: 'HiGHS 1.16.3', en_us: 'HiGHS 1.16.3' },
+        description: 'HiGHS with math_model',
+        publisher: 'ies',
+        license: 'MIT',
+        compatibility: { pies: '>=2.2.0,<3.0.0' },
+        consumes: ['ies.solver-bundle.mps@1.0.0'],
+        produces: ['ies.primal-solution@1.0.0'],
+        math_model: highsMm,
+        sha256: '1'.repeat(64),
+        size_bytes: 1024,
+        member_state: 'local_installed',
+        local_artifact_id: 302,
+        local_version: '1.16.2',
+        update_available: true,
+      },
+      {
+        id: 'ies.solver.highspy_ref',
+        kind: 'solver',
+        version: '1.2.0',
+        name: { zh_cn: 'HiGHS 参考求解器', en_us: 'HiGHS Ref Solver' },
+        description: 'Ref solver without sos1',
+        publisher: 'ies',
+        license: 'MIT',
+        compatibility: { pies: '>=2.2.0,<3.0.0' },
+        consumes: ['ies.solver-bundle.mps@1.0.0'],
+        produces: ['ies.primal-solution@1.0.0'],
+        math_model: refSolverMm,
+        sha256: '2'.repeat(64),
+        size_bytes: 1024,
+        member_state: 'remote',
+        update_available: false,
+      },
+    ],
+    marketMode: 'online',
+  }
+  const mathMerged = mergeCatalogEntries(mathCatalog)
+  const byKey = Object.fromEntries(mathMerged.map((e) => [e.key, e]))
+  assert.deepEqual(byKey['generator:ies.generator.milp'].mathModel, genMm)
+  assert.deepEqual(byKey['solver:ies.solver.highspy_ref'].mathModel, refSolverMm)
+  assert.equal(
+    byKey['solver:ies.solver.highs'].mathModel,
+    null,
+    'older installed local version without math_model must not inherit newer remote version math_model',
+  )
+
+  const [remoteOnly] = mergeCatalogEntries({
+    marketMode: 'online',
+    localArtifacts: [{
+      ...mathCatalog.localArtifacts[1],
+      stable_id: 'acme.solver.example',
+      install_status: 'disabled',
+      installed: false,
+      enabled: false,
+      metadata: { math_model: highsMm },
+    }],
+    marketItems: [{
+      ...mathCatalog.marketItems[0],
+      id: 'acme.solver.example',
+      name: { en_us: 'Remote solver' },
+      description: 'No declared math model',
+      publisher: 'acme',
+      member_state: 'remote',
+      math_model: undefined,
+    }],
+  })
+  assert.equal(remoteOnly.versionOrRevision, '1.16.3')
+  assert.equal(remoteOnly.mathModel, null, 'remote version must not inherit disabled local capabilities')
 }
 
 console.log('ALL E5A ECOSYSTEM MAPPER CHECKS PASSED')

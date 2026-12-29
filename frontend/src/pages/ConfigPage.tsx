@@ -19,14 +19,18 @@ import {
   PluginIndicatorsPreview,
   PluginParameterFields,
   PluginParameterPresetsBar,
+  assessGeneratorSolverPair,
   calcConfigDraftFromBody,
   calcConfigFromYaml,
   calcConfigToYaml,
   emptyCalcConfigDraft,
   extractSchemaFields,
+  formatProblemTypeLabel,
   getCalcConfig,
   getDeploymentDefaults,
   getStageCatalog,
+  isGeneratorMathModel,
+  isSolverMathModel,
   saveCalcConfig,
 } from '../features/config'
 import type {
@@ -771,6 +775,11 @@ function StageCatalogPanel(props: {
   const hasCustomGenerator = Boolean(generator && !genEntry)
   const hasCustomSolver = Boolean(solver && !solEntry)
   const hasCustomAlgorithm = Boolean(algorithm && !algEntry)
+  const genMathModel = genEntry && isGeneratorMathModel(genEntry.math_model) ? genEntry.math_model : null
+  const solMathModel = solEntry && isSolverMathModel(solEntry.math_model) ? solEntry.math_model : null
+  const pairAssessment = !algorithm.trim() && genEntry && solEntry
+    ? assessGeneratorSolverPair(genEntry, solEntry)
+    : null
 
   const handleAddEvaluator = () => {
     const evalRef = selectedEvaluator || catalog.evaluators[0]?.ref || ''
@@ -822,6 +831,26 @@ function StageCatalogPanel(props: {
             ))}
             {hasCustomGenerator ? <option value={generator}>{generator}</option> : null}
           </Select>
+          {genMathModel ? (
+            <div
+              className="ies-flex ies-flex--wrap ies-mt-2"
+              style={{ gap: '6px' }}
+              data-testid="config-generator-math-model"
+            >
+              <Badge variant="primary" size="sm" label={formatProblemTypeLabel(genMathModel.problem_type)} />
+              {genMathModel.required_capabilities.map((cap) => (
+                <Badge key={cap} variant="neutral" size="sm" label={cap} />
+              ))}
+              {(genMathModel.conditional_capabilities ?? []).map((cap) => (
+                <Badge
+                  key={`cond-${cap}`}
+                  variant="warning"
+                  size="sm"
+                  label={`${pt('ies.eco.math_conditional_caps')}: ${cap}`}
+                />
+              ))}
+            </div>
+          ) : null}
         </FormField>
         <FormField
           label={pt('ies.config_eco.pick_solver')}
@@ -844,6 +873,20 @@ function StageCatalogPanel(props: {
             ))}
             {hasCustomSolver ? <option value={solver}>{solver}</option> : null}
           </Select>
+          {solMathModel ? (
+            <div
+              className="ies-flex ies-flex--wrap ies-mt-2"
+              style={{ gap: '6px' }}
+              data-testid="config-solver-math-model"
+            >
+              {solMathModel.supported_problem_types.map((ptCode) => (
+                <Badge key={ptCode} variant="primary" size="sm" label={formatProblemTypeLabel(ptCode)} />
+              ))}
+              {solMathModel.supported_capabilities.map((cap) => (
+                <Badge key={cap} variant="neutral" size="sm" label={cap} />
+              ))}
+            </div>
+          ) : null}
         </FormField>
         <FormField
           label={pt('ies.config_eco.pick_algorithm')}
@@ -867,6 +910,53 @@ function StageCatalogPanel(props: {
           </Select>
         </FormField>
       </div>
+
+      {pairAssessment && genEntry && solEntry ? (
+        pairAssessment.status === 'incompatible_contract' ? (
+          <div data-testid="config-math-model-incompatible">
+            <Alert variant="error">
+              {pt('ies.config_eco.math_incompatible_contract', {
+                gen: genEntry.ref,
+                sol: solEntry.ref,
+                produces: pairAssessment.generatorProduces.join(', ') || '—',
+                consumes: pairAssessment.solverConsumes.join(', ') || '—',
+              })}
+            </Alert>
+          </div>
+        ) : pairAssessment.status === 'incompatible_math_model' ? (
+          <div data-testid="config-math-model-incompatible">
+            <Alert variant="error">
+              {pt('ies.config_eco.math_incompatible_model', {
+                gen: genEntry.ref,
+                sol: solEntry.ref,
+                type: formatProblemTypeLabel(pairAssessment.problemType),
+                supported: pairAssessment.supportedProblemTypes.map(formatProblemTypeLabel).join(', ') || '—',
+                missing: pairAssessment.missingCapabilities.join(', ') || '—',
+              })}
+            </Alert>
+          </div>
+        ) : pairAssessment.missingConditionalCapabilities.length > 0 ? (
+          <div data-testid="config-math-model-conditional-warning">
+            <Alert variant="warning">
+              {pt('ies.config_eco.math_conditional_warn', {
+                gen: genEntry.ref,
+                sol: solEntry.ref,
+                caps: pairAssessment.missingConditionalCapabilities.join(', '),
+              })}
+            </Alert>
+          </div>
+        ) : pairAssessment.checkedMathModel && genMathModel ? (
+          <div data-testid="config-math-model-compatible">
+            <Alert variant="success">
+              {pt('ies.config_eco.math_compatible', {
+                gen: genEntry.ref,
+                sol: solEntry.ref,
+                type: formatProblemTypeLabel(genMathModel.problem_type),
+              })}
+            </Alert>
+          </div>
+        ) : null
+      ) : null}
 
       {activeSlots.map(({ slot, entry }) => {
         const hasFields = extractSchemaFields(entry.parameters_schema).length > 0

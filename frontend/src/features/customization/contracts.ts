@@ -7,8 +7,9 @@
 import type {
   PluginFactorPresetDto,
   PluginIndicatorDto,
+  PluginMathModelDto,
   PluginParameterPresetDto,
-} from '../config/contracts'
+} from '../config'
 
 /** 后端诊断条目(与 backend/core/diagnostics 对应)。 */
 export interface ModelDiagnosticDto {
@@ -143,6 +144,7 @@ export interface LocalArtifactDto {
     has_economics?: boolean
     names?: Record<string, string>
     device_summary?: DeviceSummaryDto
+    math_model?: PluginMathModelDto | null
     indicators?: PluginIndicatorDto[]
     factor_presets?: PluginFactorPresetDto[]
     parameter_presets?: PluginParameterPresetDto[]
@@ -240,6 +242,7 @@ export interface MarketIndexItemDto {
   local_version: string | null
   update_available: boolean
   device_summary?: DeviceSummaryDto | null
+  math_model?: PluginMathModelDto | null
   indicators?: PluginIndicatorDto[]
 }
 
@@ -266,6 +269,7 @@ export interface MarketArtifactDetailResponseDto {
     compatibility: Record<string, string>
     consumes: string[]
     produces: string[]
+    math_model?: PluginMathModelDto | null
     indicators?: PluginIndicatorDto[]
     sha256: string
     size_bytes: number

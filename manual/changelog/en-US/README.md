@@ -6,14 +6,25 @@ This page records only implemented and accepted changes in reverse chronological
 
 | Scope | Current Status |
 |---|---|
-| Repository product version (`backend/pyproject.toml`) | `2.1.0` |
+| Repository product version (`backend/pyproject.toml`) | `2.2.0` (unreleased on `beta`) |
 | Latest released version | `2.1.0` (released 2026-12-26 with GHCR/TCR/ACR/Docker Hub quad-registry multi-arch images, GitHub Release, and 30 official artifacts dual-published on `pIES-Market`) |
 | General modeling & computation upgrade | Declarative device/system equations, monthly TOU prices, monthly peak demand, embedded tax modeling, unidirectional parallel evaluation pipeline, open plugin & model ecosystem, engineering semantics & dataset profiling, MCP collaborative workflow, full-site visual design & UX polish, long-horizon MILP acceleration & stability regression, device-bound economic modeling & regional generic tax refactoring (`ADR-0019`), self-contained device prototype contract & Copy-on-Drop nodes (`ADR-0020`), Data Generator & whole-DAG topological regeneration (`ADR-0021`), Agent-ergonomic MCP information architecture, progressive disclosure & self-correction (`1.11.0`), evaluator self-declared indicators, reference factor presets & calculation-config entity/factor bindings (`1.12.0` / `ADR-0022`), single-node consistent ops tooling, public contract freeze & formal compatibility policy (`2.0.0` / `ADR-0023`), and `ADR-0024` cleanups, multi-region/5 currencies, monthly predefined mode, formula data generator, `r4` official device polish, guided Docker install & unified package import migration (`2.1.0`) delivered |
 | Next development target | See [Roadmap](roadmap.md) |
-| Minimum direct-upgrade baseline (`MIN_UPGRADE_FROM`) | `2.0.0` (supports both in-place DB upgrades and cross-host `v2.0.0` `.pies.zip` imports migrating seamlessly to `2.1.0`) |
+| Minimum direct-upgrade baseline (`MIN_UPGRADE_FROM`) | `2.0.0` (supports both in-place DB upgrades and cross-host legacy `.pies.zip` imports migrating seamlessly to the current release) |
 | First general public release version | `2.0.0` |
 
 ## Unreleased (`beta`)
+
+### 2026-12-29 — Computation Role Re-anchoring, Generator/Solver Math-Model Decoupling & Capability-Aware Frontend Selection (`2.2.0` / `ADR-0025`)
+
+- **When completed**: 2026-12-29 (`beta` branch, not yet frozen for release).
+- **What changed**:
+  - **Role re-anchoring & three-layer mathematical capability matching**: Extended the frozen 14-asset `1.0.0` public contract baseline backward-compatibly with optional `math_model` declarations (`plugin` / `solver-bundle` / `market-index`, zero new contract files), establishing many-to-many decoupling between `generator` (mathematical modeling) and `solver` (mathematical solving). Implemented Layer 1 bundle-contract checks, Layer 2 static capability matching (including continuous relaxation inclusion such as `lp ⊆ milp` and conditional-capability notices), and Layer 3 dynamic instance verification at bundle export and pre-solve gates.
+  - **Solver-agnostic official generator & autonomous MPS-detecting solvers**: Bumped monorepo version metadata to `2.2.0`; added solver-agnostic `ies.generator.milp@1.0.0` (emitting pure SI `problem.mps`, `variable_map`, and instance `math_model` with zero solver-private parameters or sidecar hint files); added `ies.solver.highs@1.16.3` (autonomously detecting complementarity pairs and integer columns directly from `problem.mps` in $O(\text{nnz})$, retaining internal power-of-two Ruiz equilibration and dynamic strategies under `options.solver.strategy: "auto" | "off"`) and minimal reference solver `ies.solver.highspy_ref@1.2.0` (without `sos1`); delisted legacy `ies.generator.highs_milp/*`, `ies.solver.highs/1.16.2`, and `ies.solver.highspy_ref/1.1.0`, switching the official suite default generator to `ies.generator.milp` (inheriting admin disablement, non-builtin overrides, and per-member enablement preferences in `bootstrap_suite.py`).
+  - **Smooth editable-config migration**: Registered `project_id`-scoped pure SQL/JSON migration in `next_release.py` (covering both whole-DB upgrades and offline `.pies.zip` imports) that appends a new `calc_configs` revision migrating legacy `ies.generator.highs_milp` references to `ies.generator.milp@1.0.0`—and atomically maps legacy `acceleration.mode: "off"` to `options.solver.strategy: "off"` when aligning with `ies.solver.highs@1.16.3`—without mutating historical revisions or sealed snapshots.
+  - **Capability-aware frontend UI & documentation sync**: Added `math_model` capability badges and live pair compatibility alerts (including non-blocking notices for conditional capabilities such as `sos1`) across `ConfigPage`, `CustomizationPage`, and `ArtifactDetailPage`, and synced platform semantics, bilingual user/developer manuals, and the `pies-mcp-workflow` Skill.
+- **What problem it solved**: Eliminated solver-coupled `ies.generator.highs_milp` and `acceleration.json` sidecar hints, enabling researchers to swap modeling methods and solvers independently while catching capability mismatches cleanly before solve.
+- **Release status**: On `beta` pending release-segment freeze (`next_release.py` rolling segment remains unfrozen).
 
 ### 2026-12-26 — Regional Tax Rule Fixes, Official Plugin Patch Versions & Bilingual Diagnostics Cleanup
 

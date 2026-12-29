@@ -52,6 +52,21 @@ export interface PluginParameterPresetDto {
   values: Record<string, unknown>
 }
 
+/** 生成器数学模型能力声明（plugin-1.0.0.schema.json generator_math_model）。 */
+export interface GeneratorMathModelDto {
+  problem_type: string
+  required_capabilities: string[]
+  conditional_capabilities?: string[]
+}
+
+/** 求解器数学模型能力声明（plugin-1.0.0.schema.json solver_math_model）。 */
+export interface SolverMathModelDto {
+  supported_problem_types: string[]
+  supported_capabilities: string[]
+}
+
+export type PluginMathModelDto = GeneratorMathModelDto | SolverMathModelDto
+
 /** 阶段插件目录条目(GET /api/ecosystem/stage-catalog)。 */
 export interface StageCatalogEntryDto {
   ref: string
@@ -63,6 +78,7 @@ export interface StageCatalogEntryDto {
   produces: string[]
   parameters_schema: Record<string, unknown> | null
   output_contract?: Record<string, unknown> | null
+  math_model?: PluginMathModelDto | null
   indicators?: PluginIndicatorDto[]
   factor_presets?: PluginFactorPresetDto[]
   parameter_presets?: PluginParameterPresetDto[]

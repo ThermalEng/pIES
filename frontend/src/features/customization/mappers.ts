@@ -3,7 +3,7 @@
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import type { PluginIndicatorDto } from '../config/contracts'
+import type { PluginIndicatorDto, PluginMathModelDto } from '../config'
 import type {
   DeviceCategory,
   DeviceKind,
@@ -58,6 +58,7 @@ export interface UnifiedCatalogEntry {
   updateAvailable: boolean
   remoteVersionOrRevision: string | null
   deviceSummary: DeviceSummaryDto | null
+  mathModel: PluginMathModelDto | null
   indicators: PluginIndicatorDto[]
   tags: string[]
   inPalette: boolean
@@ -239,6 +240,9 @@ export function mergeCatalogEntries(params: {
       const deviceSummary = (localReady
         ? (meta.device_summary ?? activeRemote?.device_summary ?? m.device_summary)
         : m.device_summary) ?? null
+      const mathModel = localReady
+        ? (meta.math_model ?? activeRemote?.math_model ?? null)
+        : (m.math_model ?? null)
       const rawIndicators = localReady
         ? (Array.isArray(meta.indicators) ? meta.indicators : activeRemote?.indicators ?? m.indicators)
         : m.indicators
@@ -286,6 +290,7 @@ export function mergeCatalogEntries(params: {
         updateAvailable: Boolean(m.update_available),
         remoteVersionOrRevision: remoteVer,
         deviceSummary,
+        mathModel,
         indicators,
         tags,
         inPalette: Boolean(local?.in_palette),
@@ -332,6 +337,7 @@ export function mergeCatalogEntries(params: {
       updateAvailable: false,
       remoteVersionOrRevision: null,
       deviceSummary: meta.device_summary ?? null,
+      mathModel: meta.math_model ?? null,
       indicators: Array.isArray(meta.indicators) ? (meta.indicators as PluginIndicatorDto[]) : [],
       tags: Array.isArray(meta.device_summary?.tags)
         ? meta.device_summary!.tags!.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)

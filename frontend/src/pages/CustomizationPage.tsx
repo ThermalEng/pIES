@@ -40,6 +40,11 @@ import {
   TR,
 } from '../components/ui'
 import {
+  formatProblemTypeLabel,
+  isGeneratorMathModel,
+  isSolverMathModel,
+} from '../features/config'
+import {
   createEmptyDevicePackageDraft,
   exportDeviceModel,
   exportDeviceModelZip,
@@ -742,6 +747,40 @@ export default function CustomizationPage() {
                                   />
                                 )
                               })}
+                            </div>
+                          ) : null}
+                          {entry.kind === 'generator' && isGeneratorMathModel(entry.mathModel) ? (
+                            <div
+                              className="ies-custom-card__meta"
+                              data-testid="catalog-math-model"
+                              style={{ marginTop: 4, flexWrap: 'wrap', gap: '6px' }}
+                            >
+                              <Badge variant="primary" size="sm" label={formatProblemTypeLabel(entry.mathModel.problem_type)} />
+                              {entry.mathModel.required_capabilities.map((cap) => (
+                                <Badge key={cap} variant="neutral" size="sm" label={cap} />
+                              ))}
+                              {(entry.mathModel.conditional_capabilities ?? []).map((cap) => (
+                                <Badge
+                                  key={`cond-${cap}`}
+                                  variant="warning"
+                                  size="sm"
+                                  label={`${pt('ies.eco.math_conditional_caps')}: ${cap}`}
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+                          {entry.kind === 'solver' && isSolverMathModel(entry.mathModel) ? (
+                            <div
+                              className="ies-custom-card__meta"
+                              data-testid="catalog-math-model"
+                              style={{ marginTop: 4, flexWrap: 'wrap', gap: '6px' }}
+                            >
+                              {entry.mathModel.supported_problem_types.map((ptCode) => (
+                                <Badge key={ptCode} variant="primary" size="sm" label={formatProblemTypeLabel(ptCode)} />
+                              ))}
+                              {entry.mathModel.supported_capabilities.map((cap) => (
+                                <Badge key={cap} variant="neutral" size="sm" label={cap} />
+                              ))}
                             </div>
                           ) : null}
                         </div>

@@ -165,8 +165,8 @@
           "en-US": "Business mode identifier for the computation pipeline; must be supported by the selected generator or unified algorithm manifest."
         },
         "impact": {
-          "zh-CN": "官方 HiGHS 生成器当前填 planning（同时完成容量规划与运行调度优化）；自定义算法插件按其清单声明模式填写。",
-          "en-US": "Enter planning for the official HiGHS generator (joint capacity and dispatch optimization); follow manifest declarations for custom plugins."
+          "zh-CN": "官方 MILP 生成器当前填 planning（同时完成容量规划与运行调度优化）；自定义算法插件按其清单声明模式填写。",
+          "en-US": "Enter planning for the official MILP generator (joint capacity and dispatch optimization); follow manifest declarations for custom plugins."
         },
         "example": {
           "zh-CN": "例：planning",
@@ -180,8 +180,8 @@
           "en-US": "Stepped-mode compiler plugin reference (<stable_id>@<version>) that transforms standardized frozen inputs into a deterministic solver bundle (e.g., .mps plus variable_map). Mutually exclusive with unified algorithm."
         },
         "impact": {
-          "zh-CN": "常规规划项目从上方目录直接选用官方 HiGHS MILP 求解包生成器即可，无需手拼版本号。",
-          "en-US": "Select the official HiGHS MILP Bundle Generator from the catalog above for standard planning workflows."
+          "zh-CN": "常规规划项目从上方目录直接选用官方 MILP 求解包生成器（ies.generator.milp）即可，无需手拼版本号。",
+          "en-US": "Select the official MILP Bundle Generator (ies.generator.milp) from the catalog above for standard planning workflows."
         }
       },
       "solver": {
@@ -202,8 +202,8 @@
           "en-US": "Single-stage closed-loop algorithm reference (<stable_id>@<version>) that consumes frozen inputs and directly emits a standard engineering solution inside one offline container. Mutually exclusive with generator + solver."
         },
         "impact": {
-          "zh-CN": "仅在使用自定义启发式、迭代寻优或专用一体化算法插件时填写；使用官方 HiGHS 分步求解时留空。",
-          "en-US": "Fill only when using a custom heuristic, iterative, or unified algorithm plugin; leave blank when using official stepped HiGHS."
+          "zh-CN": "仅在使用自定义启发式、迭代寻优或专用一体化算法插件时填写；使用分步模式（生成器 + 求解器）时留空。",
+          "en-US": "Fill only when using a custom heuristic, iterative, or unified algorithm plugin; leave blank when using stepped mode (generator + solver)."
         }
       },
       "precision": {
@@ -213,8 +213,8 @@
           "en-US": "Target numerical convergence tier (low / medium / high) mapped by the selected generator or algorithm to MIP relative gap and tolerance settings; must be listed in the plugin manifest's precisions."
         },
         "impact": {
-          "zh-CN": "官方 HiGHS 生成器默认支持 medium（兼顾最优性与耗时）；高精度通常显著增加求解时间，初探方案可先用较低档位。",
-          "en-US": "The official HiGHS generator supports medium (balancing optimality and runtime); higher precision generally increases solve time."
+          "zh-CN": "官方 MILP 生成器默认支持 medium（兼顾最优性与耗时）；高精度通常显著增加求解时间，初探方案可先用较低档位。",
+          "en-US": "The official MILP generator supports medium (balancing optimality and runtime); higher precision generally increases solve time."
         },
         "options": {
           "low": {
@@ -235,8 +235,8 @@
               "en-US": "Standard engineering precision tier enforcing strict physical and financial feasibility with tight convergence."
             },
             "impact": {
-              "zh-CN": "官方 HiGHS 生成器的标准推荐档位，适用于绝大多数园区可行性研究与正式方案对比。",
-              "en-US": "Recommended standard tier for the official HiGHS generator and formal engineering studies."
+              "zh-CN": "官方 MILP 生成器的标准推荐档位，适用于绝大多数园区可行性研究与正式方案对比。",
+              "en-US": "Recommended standard tier for the official MILP generator and formal engineering studies."
             }
           },
           "high": {
@@ -307,8 +307,8 @@
           "en-US": "Stage-slotted JSON options object: stepped mode allows only generator and solver keys, unified mode allows only algorithm; each slot validates against its plugin's parameters_schema."
         },
         "impact": {
-          "zh-CN": "一般直接在上方目录的插件表单中填写即可，此处适合查看或批量编辑嵌套对象参数（如结构加速 acceleration.mode）。",
-          "en-US": "Prefer the structured catalog controls above for scalar parameters; edit JSON directly here for nested objects such as acceleration.mode."
+          "zh-CN": "一般直接在上方目录的插件表单中填写即可，此处适合查看或批量编辑各阶段插件参数（如官方 HiGHS 求解器的 strategy 策略开关）。",
+          "en-US": "Prefer the structured catalog controls above for scalar parameters; edit JSON directly here for stage options such as the official HiGHS solver strategy switch."
         }
       }
     },
