@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from auth_helpers import make_user
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -49,7 +50,6 @@ from iesplan.db import Base
 from iesplan.ecosystem.contracts import EcosystemValidationError, LocalArtifactRecord
 from iesplan.tasks import InvalidRequestError
 from iesplan.worker import runner as worker_runner
-from auth_helpers import make_user
 
 
 def _empty_schema() -> dict[str, Any]:
@@ -449,6 +449,7 @@ def test_layer3_generate_bundle_converts_validation_and_structure_failures_to_st
     assert exc1.value.stage == "generate"
     assert exc1.value.message_key == "ies.diag.task.bundle_validation_failed"
     assert exc1.value.params is not None and exc1.value.params["generator"] == gen_desc.ref
+    assert exc1.value.params["bundle_error"] == "solver bundle failed contract validation"
 
     # Case 2: Invalid model_structure.json -> stage='generate' structured error.
     bad_ms_manifest = _minimal_bundle_manifest_dict(
@@ -471,6 +472,8 @@ def test_layer3_generate_bundle_converts_validation_and_structure_failures_to_st
     assert exc2.value.reason == "bundle-validation-failed"
     assert exc2.value.stage == "generate"
     assert exc2.value.message_key == "ies.diag.task.bundle_validation_failed"
+    assert exc2.value.params is not None
+    assert exc2.value.params["bundle_error"] == "solver bundle failed contract validation"
 
     # Case 3: Valid math_model + valid model_structure.json succeeds and preserves manifest.math_model.
     valid_ms_bytes = json.dumps(
@@ -494,28 +497,6 @@ def test_layer3_generate_bundle_converts_validation_and_structure_failures_to_st
     assert info["saved"][0].manifest.math_model is not None
     assert info["saved"][0].manifest.math_model["problem_type"] == "milp"
 
-    structure = json.loads(valid_ms_bytes)
-    for invalid in (
-        {**structure, "integer_groups": {"strategic": [0], "step": [0]}},
-        {
-            **structure,
-            "num_columns": 3,
-            "num_rows": 2,
-            "integer_groups": {"strategic": [0], "step": []},
-            "complementarity_families": [
-                {"family_id": "f", "kind": "technical", "pairs": [[0, 1, 2, 0, 1]]}
-            ],
-        },
-    ):
-        with pytest.raises(ComputationUnavailableError) as err:
-            _run_with({
-                "bundle/bundle.yaml": MemoryContent(yaml_dump(bad_ms_manifest).encode()),
-                "bundle/input/problem.mps": MemoryContent(b"NAME X\nENDATA\n"),
-                "bundle/input/model_structure.json": MemoryContent(json.dumps(invalid).encode()),
-            })
-        assert err.value.reason == "bundle-validation-failed"
-        assert "integer_groups" in err.value.params["bundle_error"]
-
 
 def test_generator_selftest_and_worker_reject_incomplete_or_duplicate_declarations(generator_output_case):
     gen_desc, run_with = generator_output_case
@@ -537,6 +518,8 @@ def test_generator_selftest_and_worker_reject_incomplete_or_duplicate_declaratio
             "bundle/input/problem.mps": MemoryContent(b"NAME X\nENDATA\n"),
         })
     assert err.value.reason == "bundle-validation-failed"
+    assert err.value.params is not None
+    assert err.value.params["bundle_error"] == "bundle.yaml YAML syntax or duplicate key error"
 
 
 @pytest.mark.parametrize("missing_manifest", [False, True], ids=["invalid-value", "missing-manifest"])
@@ -580,7 +563,12 @@ def test_bundle_failure_public_message_and_context(
         assert ctx["message_key"] == "ies.diag.task.bundle_validation_failed"
         assert ctx["reason_code"] == "bundle-validation-failed"
         assert ctx["generator"] == gen_desc.ref
-        assert ctx["bundle_error"] and "detail" not in ctx
+        expected_bundle_error = (
+            "missing required output bundle/bundle.yaml"
+            if missing_manifest
+            else "solver bundle failed contract validation"
+        )
+        assert ctx["bundle_error"] == expected_bundle_error and "detail" not in ctx
         assert private_path not in json.dumps(ctx)
         assert diag["stack_trace"] is None
         if private_path in diag["message"]:

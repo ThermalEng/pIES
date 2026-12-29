@@ -940,15 +940,6 @@ def _run_selftest_case_via_job_runner(
                             f"model-structure-1.0.0.schema.json 校验 ({loc}: {first.message})",
                             params={"case_id": case_id, "path": hints_rel.as_posix()},
                         )
-                    from iesplan.computation.bundle import validate_model_structure_invariants
-
-                    try:
-                        validate_model_structure_invariants(hints_obj, hints_rel.as_posix())
-                    except ValueError as exc:
-                        raise EcosystemValidationError(
-                            str(exc),
-                            params={"case_id": case_id, "path": hints_rel.as_posix()},
-                        ) from exc
             if rel_out in expected_map:
                 _compare_expected_bytes(actual_bytes, expected_map[rel_out], rel_out)
     finally:

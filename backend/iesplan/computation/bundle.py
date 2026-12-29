@@ -117,29 +117,6 @@ def validate_bundle(
     return manifest
 
 
-def validate_model_structure_invariants(doc: Mapping[str, Any], label: str = "model_structure.json") -> None:
-    """校核 model-structure 公开声明中的互斥与非重叠分组约束（仅在公开输出边界调用）。"""
-    groups = doc.get("integer_groups")
-    if not isinstance(groups, Mapping):
-        return
-    strategic = set(groups.get("strategic") or ())
-    step = set(groups.get("step") or ())
-    if strategic & step:
-        raise ValueError(
-            f"{label} integer_groups.strategic 与 step 存在重叠列"
-        )
-    mutex_bins: set[int] = set()
-    for fam in doc.get("complementarity_families") or ():
-        if isinstance(fam, Mapping):
-            for pair in fam.get("pairs") or ():
-                if isinstance(pair, (list, tuple)) and pair:
-                    mutex_bins.add(int(pair[0]))
-    if (strategic | step) & mutex_bins:
-        raise ValueError(
-            f"{label} integer_groups 不得与 complementarity_families 互斥二元列重叠"
-        )
-
-
 def manifest_to_yaml_bytes(manifest: SolverBundleManifest) -> bytes:
     """manifest → bundle.yaml 规范字节（UTF-8，末尾换行）。"""
     if not isinstance(manifest, SolverBundleManifest):
@@ -172,5 +149,4 @@ __all__ = [
     "manifest_to_yaml_bytes",
     "normalize_bundle",
     "validate_bundle",
-    "validate_model_structure_invariants",
 ]

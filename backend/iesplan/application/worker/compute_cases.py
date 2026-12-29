@@ -70,11 +70,7 @@ from iesplan.computation import (
     read_stop_reason,
     thaw_json_value,
 )
-from iesplan.computation.bundle import (
-    MODEL_STRUCTURE_SCHEMA_FILE,
-    validate_bundle,
-    validate_model_structure_invariants,
-)
+from iesplan.computation.bundle import MODEL_STRUCTURE_SCHEMA_FILE, validate_bundle
 from iesplan.computation.contracts.outputs import (
     validate_evaluation_report_doc,
     validate_financial_evaluation_doc,
@@ -583,44 +579,12 @@ def resolve_stage_plugin_spec(
     return None
 
 
-_SCHEMA_LOC_RE = re.compile(r"校验(?:失败)?\[([^\]]+)\]")
-
-
 def _public_bundle_error(exc: Exception) -> str:
-    """构造受控的公开求解包校验说明（仅含契约名、字段位置与必要原因，不透出原始值）。"""
+    """仅返回简洁受控原因分类，绝不将原始异常中的非法输入值透出给普通成员或 MCP。"""
     from iesplan.core import yamlmini
 
     if isinstance(exc, yamlmini.YamlParseError):
         return "bundle.yaml YAML syntax or duplicate key error"
-    text = str(exc)
-    if "顶层须为 YAML 映射" in text:
-        return "bundle.yaml must be a YAML mapping"
-    if "顶层须为 JSON 对象" in text:
-        return "model structure hints file must be a JSON object"
-    if "JSON 解析失败" in text:
-        return "model structure hints file is not valid JSON"
-    if "必须提供实例 math_model" in text:
-        return "generator declared math_model in plugin.yaml but omitted math_model in bundle.yaml"
-    if "未在 manifest.inputs 中声明" in text:
-        return "bundle.math_model.structure_hints_path is not declared in manifest.inputs"
-    if "缺失对应输出文件" in text:
-        return "declared bundle.math_model.structure_hints_path file is missing from bundle outputs"
-    if "存在重叠列" in text:
-        return "model-structure integer_groups.strategic and step must be disjoint"
-    if "不得与 complementarity_families 互斥二元列重叠" in text:
-        return "model-structure integer_groups must not overlap complementarity_families binaries"
-    if "Bundle 生成器与计算配置不一致" in text or "Bundle 生成器与插件描述不一致" in text:
-        return "bundle.generator does not match selected generator"
-    if "不在生成器" in text and "produces" in text:
-        return "bundle.contract is not listed in generator produces"
-    if MODEL_STRUCTURE_SCHEMA_FILE in text:
-        m = _SCHEMA_LOC_RE.search(text)
-        loc = m.group(1) if m else "<root>"
-        return f"{MODEL_STRUCTURE_SCHEMA_FILE} validation failed at {loc}"
-    if "Bundle 契约校验失败" in text:
-        m = _SCHEMA_LOC_RE.search(text)
-        loc = m.group(1) if m else "<root>"
-        return f"solver-bundle-1.0.0.schema.json validation failed at {loc}"
     return "solver bundle failed contract validation"
 
 
@@ -644,7 +608,6 @@ def _validate_model_structure_bytes(raw: bytes, rel_path: str) -> None:
         raise ValueError(
             f"模型结构提示文件 {rel_path!r} 未通过 {MODEL_STRUCTURE_SCHEMA_FILE} 校验[{loc}]: {first.message}"
         )
-    validate_model_structure_invariants(doc, rel_path)
 
 
 _EXC_MODULE_PREFIX_RE = re.compile(

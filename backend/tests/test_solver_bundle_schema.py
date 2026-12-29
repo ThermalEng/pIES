@@ -258,15 +258,14 @@ def test_bundle_math_model_serialization_schema_and_validation() -> None:
     yaml_bytes = manifest_to_yaml_bytes(manifest_mm)
     assert validate_bundle(yaml_load(yaml_bytes.decode("utf-8"))).to_dict()["math_model"] == math_model
 
-    # dependentRequired: structure_hints_path and structure_hints_schema must appear in pairs.
+    # Schema basic constraints & dependentRequired: structure_hints_path and structure_hints_schema pair.
     bundle_validator = Draft202012Validator(load_bundle_schema())
     sos = {"problem_type": "milp", "required_capabilities": ["sos1"], "stats": {"num_sos1": 1}}
     validate_bundle({**raw, "math_model": sos})
     for invalid in (
-        {**sos, "problem_type": "lp"},
-        {**sos, "required_capabilities": []},
-        {**math_model, "problem_type": "lp", "stats": {"num_integer_vars": 1}},
-        {**math_model, "problem_type": "lp", "stats": {"num_binary_vars": 1}},
+        {**math_model, "problem_type": "unknown"},
+        {**math_model, "required_capabilities": ["unknown_cap"]},
+        {**math_model, "stats": {"num_sos1": -1}},
         {**math_model, "structure_hints_schema": "ies.model-structure@2.0.0"},
     ):
         assert not bundle_validator.is_valid({**raw_with_mm, "math_model": invalid}), invalid

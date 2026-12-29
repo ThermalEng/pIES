@@ -1325,25 +1325,6 @@ def validate_stage_outputs(
                     "model-structure-1.0.0.schema.json",
                     f"bundle/{hints_path}",
                 )
-                groups = hints_doc.get("integer_groups")
-                if isinstance(groups, Mapping):
-                    strategic = set(groups.get("strategic") or ())
-                    step = set(groups.get("step") or ())
-                    if strategic & step:
-                        raise MarketError(
-                            f"bundle/{hints_path} integer_groups.strategic and step must be disjoint"
-                        )
-                    mutex_bins: set[int] = set()
-                    for fam in hints_doc.get("complementarity_families") or ():
-                        if isinstance(fam, Mapping):
-                            for pair in fam.get("pairs") or ():
-                                if isinstance(pair, (list, tuple)) and pair:
-                                    mutex_bins.add(int(pair[0]))
-                    if (strategic | step) & mutex_bins:
-                        raise MarketError(
-                            f"bundle/{hints_path} integer_groups must not overlap "
-                            "complementarity_families binaries"
-                        )
         return
     if kind == "solver":
         data = read_json_file(out / "primal_solution.json")

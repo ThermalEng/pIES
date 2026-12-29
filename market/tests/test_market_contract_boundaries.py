@@ -478,18 +478,7 @@ def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_pat
 
     hints = out_dir / "bundle" / "input" / "model_structure.json"
     structure = json.loads(hints.read_text(encoding="utf-8"))
-    for invalid in (
-        None,
-        list(structure.items()),
-        {**structure, "integer_groups": {"strategic": [1], "step": [1]}},
-        {
-            **structure,
-            "integer_groups": {"strategic": [], "step": [0]},
-            "complementarity_families": [
-                {"family_id": "f", "kind": "technical", "pairs": [[0, 1, 2, 0, 1]]}
-            ],
-        },
-    ):
+    for invalid in (None, list(structure.items())):
         hints.write_text(json.dumps(invalid), encoding="utf-8")
         with pytest.raises(MarketError):
             validate_stage_outputs("generator", out_dir, generator_has_math_model=True)

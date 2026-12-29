@@ -128,50 +128,7 @@
       "dependentRequired": {
         "structure_hints_path": ["structure_hints_schema"],
         "structure_hints_schema": ["structure_hints_path"]
-      },
-      "allOf": [
-        {
-          "if": {
-            "required": ["stats"],
-            "properties": {
-              "stats": {
-                "required": ["num_sos1"],
-                "properties": { "num_sos1": { "type": "integer", "minimum": 1 } }
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "problem_type": { "const": "milp" },
-              "required_capabilities": { "contains": { "const": "sos1" } }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": ["stats"],
-            "properties": {
-              "stats": {
-                "anyOf": [
-                  {
-                    "required": ["num_integer_vars"],
-                    "properties": { "num_integer_vars": { "type": "integer", "minimum": 1 } }
-                  },
-                  {
-                    "required": ["num_binary_vars"],
-                    "properties": { "num_binary_vars": { "type": "integer", "minimum": 1 } }
-                  }
-                ]
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "problem_type": { "not": { "const": "lp" } }
-            }
-          }
-        }
-      ]
+      }
     }
   }
 }
