@@ -51,20 +51,173 @@ jobs:
           chmod 600 "$HOME/.ssh/config"
 
       - name: Push master branch and release tags to Gitee
+        id: sync_master
         run: |
           git remote remove gitee 2>/dev/null || true
           git remote add gitee git@gitee.com:ThermalEng/pIES.git
           git fetch --force origin refs/heads/master:refs/remotes/origin/master --tags
-          git push gitee refs/remotes/origin/master:refs/heads/master
+          GITEE_MASTER_REF="$(git ls-remote gitee refs/heads/master)"
+          if [ -n "$GITEE_MASTER_REF" ]; then
+            git fetch --force gitee refs/heads/master:refs/remotes/gitee/master
+          fi
+
+          # Gitee keeps Simplified Chinese as default README.md and English as README.en.md,
+          # while preserving a strictly fast-forward master history for Gitee clones.
+          TARGET_SHA="$(python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import tempfile
+
+
+          def git(
+              *args: str,
+              input_bytes: bytes | None = None,
+              env: dict[str, str] | None = None,
+              check: bool = True,
+          ) -> subprocess.CompletedProcess[bytes]:
+              res = subprocess.run(
+                  ["git", *args],
+                  input=input_bytes,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  env=env,
+                  check=False,
+              )
+              if check and res.returncode != 0:
+                  sys.stderr.write(res.stderr.decode("utf-8", errors="replace"))
+                  sys.exit(f"git {' '.join(args)} failed with exit code {res.returncode}")
+              return res
+
+
+          def rev_parse(ref: str) -> str | None:
+              res = git("rev-parse", "--verify", "--quiet", ref, check=False)
+              if res.returncode != 0:
+                  return None
+              return res.stdout.decode().strip()
+
+
+          def is_ancestor(ancestor: str, descendant: str) -> bool:
+              return git("merge-base", "--is-ancestor", ancestor, descendant, check=False).returncode == 0
+
+
+          origin_sha = rev_parse("refs/remotes/origin/master")
+          if not origin_sha:
+              sys.exit("Missing refs/remotes/origin/master")
+          gitee_sha = rev_parse("refs/remotes/gitee/master")
+
+          has_zh = git("cat-file", "-e", f"{origin_sha}:README.zh-CN.md", check=False).returncode == 0
+
+          if has_zh:
+              en_text = git("show", f"{origin_sha}:README.md").stdout.decode("utf-8")
+              zh_text = git("show", f"{origin_sha}:README.zh-CN.md").stdout.decode("utf-8")
+
+              en_old = '<strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>'
+              en_new = '<a href="README.md">简体中文</a> · <strong>English</strong>'
+              zh_old = '<a href="README.md">English</a> · <strong>简体中文</strong>'
+              zh_new = '<strong>简体中文</strong> · <a href="README.en.md">English</a>'
+
+              if en_old not in en_text:
+                  sys.exit("Expected English README language switcher not found")
+              if zh_old not in zh_text:
+                  sys.exit("Expected Chinese README language switcher not found")
+
+              en_swapped = en_text.replace(en_old, en_new, 1).encode("utf-8")
+              zh_swapped = zh_text.replace(zh_old, zh_new, 1).encode("utf-8")
+
+              zh_blob = git("hash-object", "-w", "--stdin", input_bytes=zh_swapped).stdout.decode().strip()
+              en_blob = git("hash-object", "-w", "--stdin", input_bytes=en_swapped).stdout.decode().strip()
+
+              with tempfile.TemporaryDirectory() as tmpdir:
+                  idx_env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmpdir, "index"))
+                  git("read-tree", origin_sha, env=idx_env)
+                  git("update-index", "--force-remove", "README.zh-CN.md", env=idx_env)
+                  git("update-index", "--add", "--cacheinfo", f"100644,{zh_blob},README.md", env=idx_env)
+                  git("update-index", "--add", "--cacheinfo", f"100644,{en_blob},README.en.md", env=idx_env)
+                  target_tree = git("write-tree", env=idx_env).stdout.decode().strip()
+          else:
+              target_tree = rev_parse(f"{origin_sha}^{{tree}}")
+              if not target_tree:
+                  sys.exit("Failed to resolve origin tree")
+
+          origin_tree = rev_parse(f"{origin_sha}^{{tree}}")
+          committer_name = (
+              git("show", "-s", "--format=%cn", origin_sha).stdout.decode("utf-8").strip()
+              or "github-actions[bot]"
+          )
+          committer_email = (
+              git("show", "-s", "--format=%ce", origin_sha).stdout.decode("utf-8").strip()
+              or "41898282+github-actions[bot]@users.noreply.github.com"
+          )
+          commit_env = dict(
+              os.environ,
+              GIT_AUTHOR_NAME=committer_name,
+              GIT_AUTHOR_EMAIL=committer_email,
+              GIT_COMMITTER_NAME=committer_name,
+              GIT_COMMITTER_EMAIL=committer_email,
+          )
+          short_sha = origin_sha[:8]
+
+          if gitee_sha and is_ancestor(origin_sha, gitee_sha):
+              gitee_tree = rev_parse(f"{gitee_sha}^{{tree}}")
+              if gitee_tree == target_tree:
+                  target_sha = gitee_sha
+              else:
+                  target_sha = git(
+                      "commit-tree",
+                      target_tree,
+                      "-p",
+                      gitee_sha,
+                      "-m",
+                      f"chore(gitee): update Chinese default README for master ({short_sha})",
+                      env=commit_env,
+                  ).stdout.decode().strip()
+          elif not gitee_sha or is_ancestor(gitee_sha, origin_sha):
+              if target_tree == origin_tree:
+                  target_sha = origin_sha
+              else:
+                  target_sha = git(
+                      "commit-tree",
+                      target_tree,
+                      "-p",
+                      origin_sha,
+                      "-m",
+                      f"chore(gitee): use Chinese default README for master ({short_sha})",
+                      env=commit_env,
+                  ).stdout.decode().strip()
+          else:
+              target_sha = git(
+                  "commit-tree",
+                  target_tree,
+                  "-p",
+                  gitee_sha,
+                  "-p",
+                  origin_sha,
+                  "-m",
+                  f"chore(gitee): sync master ({short_sha}) with Chinese default README",
+                  env=commit_env,
+              ).stdout.decode().strip()
+
+          print(target_sha)
+          PY
+          )"
+
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Origin master SHA : $(git rev-parse refs/remotes/origin/master)"
+          echo "Target Gitee SHA  : ${TARGET_SHA}"
+          git push gitee "${TARGET_SHA}:refs/heads/master"
           git push gitee "+refs/tags/v*:refs/tags/v*"
 
       - name: Verify synced commit SHA and tags
+        env:
+          TARGET_SHA: ${{ steps.sync_master.outputs.target_sha }}
         run: |
-          LOCAL_SHA="$(git rev-parse refs/remotes/origin/master)"
+          ORIGIN_SHA="$(git rev-parse refs/remotes/origin/master)"
           REMOTE_SHA="$(git ls-remote gitee refs/heads/master | awk '{print $1}')"
-          echo "Local master SHA : $LOCAL_SHA"
-          echo "Gitee master SHA : $REMOTE_SHA"
-          if [ "$LOCAL_SHA" != "$REMOTE_SHA" ]; then
+          echo "Origin master SHA : $ORIGIN_SHA"
+          echo "Target Gitee SHA  : $TARGET_SHA"
+          echo "Gitee master SHA  : $REMOTE_SHA"
+          if [ "$TARGET_SHA" != "$REMOTE_SHA" ]; then
             echo "::error::Gitee master SHA mismatch"
             exit 1
           fi
