@@ -366,8 +366,8 @@ def test_public_unit_vocabulary_parity_accepts_celsius_and_rejects_degc() -> Non
         validate_device_model_mapping(bad_doc, allow_user_namespace=False)
 
 
-def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_path: Path) -> None:
-    """Slice 1: build_market_index projects math_model; validate_stage_outputs validates structure hints."""
+def test_market_projects_math_model_and_validates_bundle_math_model(tmp_path: Path) -> None:
+    """Slice 1: build_market_index projects math_model; validate_stage_outputs enforces bundle math_model."""
     from pies_market._contracts import _validate_against_schema, validate_stage_outputs
     from pies_market.build_index import build_market_index
     from pies_market.check_pr import scan_and_validate_artifacts
@@ -392,9 +392,6 @@ def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_pat
             "    - binary_vars\n"
             "  conditional_capabilities:\n"
             "    - sos1\n"
-            "  structure_hints:\n"
-            "    - complementarity_families\n"
-            "    - integer_groups\n"
         ),
         encoding="utf-8",
     )
@@ -411,8 +408,6 @@ def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_pat
             "    - integer_vars\n"
             "    - binary_vars\n"
             "    - sos1\n"
-            "  supported_structure_hints:\n"
-            "    - complementarity_families\n"
         ),
         encoding="utf-8",
     )
@@ -433,7 +428,7 @@ def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_pat
     assert idx_by_id["ies.solver.highs"]["math_model"]["supported_problem_types"] == ["lp", "milp"]
     assert "math_model" not in idx_by_id["ies.evaluator.finance"]
 
-    # 2. validate_stage_outputs validates bundle.yaml math_model and declared structure hints file.
+    # 2. validate_stage_outputs validates bundle.yaml math_model schema & generator closure.
     out_dir = tmp_path / "gen_out"
     (out_dir / "bundle" / "input").mkdir(parents=True)
     bundle_yaml = (
@@ -447,13 +442,9 @@ def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_pat
         '  required_capabilities:\n'
         '    - linear_objective\n'
         '    - linear_constraints\n'
-        '  structure_hints_path: input/model_structure.json\n'
-        '  structure_hints_schema: ies.model-structure@1.0.0\n'
         'inputs:\n'
         '  - path: input/problem.mps\n'
         '    media_type: text/plain\n'
-        '  - path: input/model_structure.json\n'
-        '    media_type: application/json\n'
         'outputs:\n'
         '  - path: output/primal_solution.json\n'
         '    media_type: application/json\n'
@@ -461,49 +452,16 @@ def test_market_projects_math_model_and_validates_bundle_structure_hints(tmp_pat
         'extensions: {}\n'
     )
     (out_dir / "bundle" / "bundle.yaml").write_text(bundle_yaml, encoding="utf-8")
-    (out_dir / "bundle" / "input" / "model_structure.json").write_text(
-        json.dumps(
-            {
-                "schema": "ies.model-structure",
-                "schema_version": "1.0.0",
-                "problem_type": "milp",
-                "num_columns": 4,
-                "num_rows": 2,
-                "integer_groups": {"strategic": [], "step": []},
-            }
-        ),
-        encoding="utf-8",
-    )
     validate_stage_outputs("generator", out_dir)
+    validate_stage_outputs("generator", out_dir, generator_has_math_model=True)
 
-    hints = out_dir / "bundle" / "input" / "model_structure.json"
-    structure = json.loads(hints.read_text(encoding="utf-8"))
-    for invalid in (None, list(structure.items())):
-        hints.write_text(json.dumps(invalid), encoding="utf-8")
-        with pytest.raises(MarketError):
-            validate_stage_outputs("generator", out_dir, generator_has_math_model=True)
-
-    # Invalid structure hints JSON fails schema check.
-    (out_dir / "bundle" / "input" / "model_structure.json").write_text(
-        json.dumps({"schema": "ies.model-structure", "schema_version": "1.0.0"}),
-        encoding="utf-8",
-    )
-    with pytest.raises(MarketError, match="model_structure\\.json invalid"):
+    # Invalid math_model value fails schema check.
+    bad_mm_yaml = bundle_yaml.replace("problem_type: milp", "problem_type: unknown")
+    (out_dir / "bundle" / "bundle.yaml").write_text(bad_mm_yaml, encoding="utf-8")
+    with pytest.raises(MarketError):
         validate_stage_outputs("generator", out_dir)
 
-    # Missing declared structure hints file fails.
-    (out_dir / "bundle" / "input" / "model_structure.json").unlink()
-    with pytest.raises(MarketError, match="missing declared structure hints file"):
-        validate_stage_outputs("generator", out_dir)
-
-    # structure_hints_path not listed in bundle.inputs fails.
-    undeclared_yaml = bundle_yaml.replace(
-        "  - path: input/model_structure.json\n    media_type: application/json\n", ""
-    )
-    (out_dir / "bundle" / "bundle.yaml").write_text(undeclared_yaml, encoding="utf-8")
-    with pytest.raises(MarketError, match="not declared in bundle.inputs"):
-        validate_stage_outputs("generator", out_dir)
-
+    # Legacy bundle without math_model passes for legacy generator, fails if generator declared math_model.
     legacy_yaml = bundle_yaml.split("math_model:")[0] + "inputs:" + bundle_yaml.split("inputs:")[1]
     (out_dir / "bundle" / "bundle.yaml").write_text(legacy_yaml, encoding="utf-8")
     validate_stage_outputs("generator", out_dir)

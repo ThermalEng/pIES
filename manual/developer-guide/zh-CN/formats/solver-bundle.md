@@ -2,7 +2,7 @@
 
 > 契约标识：`ies.solver-bundle`；`schema_version`：`"1.0.0"`；生产者：`GeneratorProvider`；消费者：`SolverRuntime` 与 `ResultAdapter`
 
-Solver Bundle 是计算生成与进程隔离执行之间的不可变交接包：生成器将已校验的装配、配置、物化序列与财务规则编译为求解器输入文件和结构化运行命令；运行时只负责按命令安全执行并采集结果，使“数学构模”和“安全进程控制”彻底解耦。
+Solver Bundle 是数学建模（`generator`）与隔离求解（`solver`）之间的不可变交接包：生成器将已校验的装配、配置、物化序列与财务规则编译为标准数学模型文件、变量映射与实例数学能力声明；平台按公开契约与数学能力匹配将包挂载给对应的 `solver` 容器执行并采集原始解，使“数学建模”与“数学求解/安全进程控制”彻底解耦。
 
 ## 目录结构与 Manifest
 
@@ -48,7 +48,7 @@ extensions: {}
 
 官方可选 `input/acceleration.json` 使用 `ies.solver-acceleration@1.0.0`，以原始 MPS 的 0-based 行列位置描述经核验的有限界互斥族、按全局/逐步分类的非互斥整数列，以及可选的全局连续规划列 `global_continuous_cols`。这些列提示用于构造初始可行候选，不增加模型约束。临时固定的上下界与整数性必须恢复；候选须通过原模型检查，受限候选不构成全局最优证明。
 
-自 `2.2.0` 契约扩展起，`bundle.yaml` 可选携带 `math_model` 实例特征段（`problem_type`、`required_capabilities`、可选成对的 `structure_hints_path` / `structure_hints_schema` 与可选规模统计 `stats`），并支持以通用求解器无关的 `input/model_structure.json`（`ies.model-structure@1.0.0`，含互斥 `complementarity_families`、非互斥整数列分组 `integer_groups`、`global_continuous_cols` 与可选非零 `column_scale_exponents`）替代求解器专属加速提示。无显式整数/二元列但包含 `SOS1` 节时，`problem_type` 必须标为 `milp` 且 `required_capabilities` 必须包含 `sos1`。凡在 `plugin.yaml` 声明了 `math_model` 的生成器，在产出 `bundle.yaml` 时必须提供实例 `math_model`。
+自 `2.2.0` 契约扩展起，`bundle.yaml` 可选携带 `math_model` 实例特征段（`problem_type`、`required_capabilities` 与可选规模统计 `stats`），不新增任何生成器→求解器的私有结构提示文件；求解器直接从标准模型文件（如 `input/problem.mps`）自主识别互补互斥等数学结构。无显式整数/二元列但包含 `SOS1` 节时，`problem_type` 必须标为 `milp` 且 `required_capabilities` 必须包含 `sos1`。凡在 `plugin.yaml` 声明了 `math_model` 的生成器，在产出 `bundle.yaml` 时必须提供实例 `math_model`。
 
 ### 分块内容与生命周期
 

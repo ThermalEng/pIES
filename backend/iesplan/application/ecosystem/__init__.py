@@ -20,7 +20,6 @@ from iesplan.application.ecosystem.integration import (
     configured_plugin_identities,
     resolve_local_evaluator_produces,
     resolve_local_stage_descriptor,
-    resolve_local_stage_plugin_spec,
     resolve_stage_specs_for_user,
     verify_submission_ecosystem_artifacts,
 )
@@ -111,7 +110,6 @@ __all__ = [
     "request_market_otp_case",
     "resolve_local_evaluator_produces",
     "resolve_local_stage_descriptor",
-    "resolve_local_stage_plugin_spec",
     "resolve_stage_specs_for_user",
     "set_member_artifact_enabled_case",
     "set_member_artifact_preferences_case",

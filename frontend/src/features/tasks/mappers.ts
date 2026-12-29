@@ -158,24 +158,18 @@ function resolveTaskDiag(
 
   if (code === 'TASK-SOLVE-001' || ctxMessageKey === 'ies.diag.task.solve_failed_detail') {
     if (
-      ctxMessageKey === 'ies.diag.task.exec_unavailable'
-      || ctxMessageKey === 'ies.diag.task.solver_contract_incompatible'
-      || ctxMessageKey === 'ies.diag.task.solver_bundle_contract_incompatible'
-      || ctxMessageKey === 'ies.diag.task.solver_math_model_incompatible'
-      || ctxMessageKey === 'ies.diag.task.solver_bundle_math_model_incompatible'
-      || ctxMessageKey === 'ies.diag.task.bundle_validation_failed'
+      ctxMessageKey
+      && ctxMessageKey !== 'ies.diag.task.solve_failed_detail'
+      && ctxMessageKey !== 'ies.diag.task.solve_failed'
     ) {
-      const defaultFix =
-        ctxMessageKey === 'ies.diag.task.solver_contract_incompatible'
-        || ctxMessageKey === 'ies.diag.task.solver_bundle_contract_incompatible'
-        || ctxMessageKey === 'ies.diag.task.solver_math_model_incompatible'
-        || ctxMessageKey === 'ies.diag.task.solver_bundle_math_model_incompatible'
-          ? 'ies.fix.task.solver_math_incompatible'
-          : 'ies.fix.task.exec_unavailable'
       return {
         message_key: ctxMessageKey,
         params: { ...ctx, message: rawMessage },
-        fix_hint_key: ctxFixHintKey ?? defaultFix,
+        fix_hint_key: ctxFixHintKey ?? (
+          ctxMessageKey === 'ies.diag.task.exec_unavailable'
+            ? 'ies.fix.task.exec_unavailable'
+            : 'ies.fix.task.solve_failed'
+        ),
       }
     }
     const hasTaskId = ctx.task_id !== undefined && ctx.task_id !== null

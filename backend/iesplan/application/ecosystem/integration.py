@@ -323,6 +323,9 @@ def resolve_local_stage_descriptor(
                 kind=rec.kind,
                 image=rec.image_ref,
                 entrypoint=entrypoint,
+                consumes=tuple(rec.metadata_json.get("consumes") or ()),
+                produces=tuple(rec.metadata_json.get("produces") or ()),
+                math_model=rec.metadata_json.get("math_model"),
             )
     return None
 
@@ -350,22 +353,3 @@ def resolve_stage_specs_for_user(
         if rec.kind in ("generator", "solver", "evaluator", "algorithm"):
             specs[rec.ref] = _stage_spec_from_artifact(rec)
     return specs
-
-
-def resolve_local_stage_plugin_spec(
-    db: Session,
-    ref: str,
-    *,
-    kind_label: str | None = None,
-) -> StagePluginSpec | None:
-    """读取已批准本地阶段插件的 ``StagePluginSpec``（不限当前 install_status）。"""
-    parts = _split_ref(ref)
-    if parts is None:
-        return None
-    stable_id, version = parts
-    kinds = (kind_label,) if kind_label in PLUGIN_KINDS else PLUGIN_KINDS
-    for kind in kinds:
-        rec = ecosystem_domain.get_artifact_by_identity(db, kind, stable_id, version)
-        if rec is not None and rec.approval_status == "approved":
-            return _stage_spec_from_artifact(rec)
-    return None

@@ -190,9 +190,6 @@
         "indicator_constraints"
       ]
     },
-    "structure_hint": {
-      "enum": ["complementarity_families", "integer_groups", "global_continuous"]
-    },
     "generator_math_model": {
       "type": "object",
       "required": ["problem_type", "required_capabilities"],
@@ -207,11 +204,6 @@
         "conditional_capabilities": {
           "type": "array",
           "items": { "$ref": "#/$defs/math_capability" },
-          "uniqueItems": true
-        },
-        "structure_hints": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/structure_hint" },
           "uniqueItems": true
         }
       }
@@ -230,11 +222,6 @@
         "supported_capabilities": {
           "type": "array",
           "items": { "$ref": "#/$defs/math_capability" },
-          "uniqueItems": true
-        },
-        "supported_structure_hints": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/structure_hint" },
           "uniqueItems": true
         }
       }

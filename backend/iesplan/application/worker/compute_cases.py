@@ -47,7 +47,6 @@ from iesplan import configuration as configuration_domain
 from iesplan.application.ecosystem import (
     resolve_local_evaluator_produces,
     resolve_local_stage_descriptor,
-    resolve_local_stage_plugin_spec,
 )
 from iesplan.application.worker.lease_cases import Claim
 from iesplan.application.worker.transactions import run_worker_transaction
@@ -69,8 +68,8 @@ from iesplan.computation import (
     materialize_non_predictive_series,
     read_stop_reason,
     thaw_json_value,
+    validate_bundle,
 )
-from iesplan.computation.bundle import MODEL_STRUCTURE_SCHEMA_FILE, validate_bundle
 from iesplan.computation.contracts.outputs import (
     validate_evaluation_report_doc,
     validate_financial_evaluation_doc,
@@ -541,44 +540,6 @@ def resolve_stage_descriptor(
 _stage_descriptor = resolve_stage_descriptor
 
 
-def resolve_stage_plugin_spec(
-    plane: ComputeExecutionPlane,
-    ref: str,
-    *,
-    kind_label: str,
-    session_factory: Callable[[], Session] | None = None,
-) -> Any | None:
-    """解析阶段插件的完整 ``StagePluginSpec``（DB 已审批元数据优先，无 DB 时查内存目录）。"""
-    sf = session_factory or getattr(plane, "session_factory", None)
-    if sf is not None:
-        with sf() as db:
-            resolved = resolve_local_stage_plugin_spec(db, ref, kind_label=kind_label)
-            if resolved is not None:
-                return resolved
-    if kind_label == "generator":
-        reg = getattr(plane, "generator_registry", None)
-        if reg is not None:
-            try:
-                provider = reg.get(ref)
-            except (KeyError, ComputationUnavailableError) as exc:
-                if isinstance(exc, ComputationUnavailableError) and exc.reason != "no-provider":
-                    raise
-                return None
-            desc = getattr(provider, "descriptor", None)
-            if desc is not None and hasattr(desc, "to_stage_spec"):
-                return desc.to_stage_spec()
-    elif kind_label == "solver":
-        reg = getattr(plane, "solver_registry", None)
-        if reg is not None:
-            try:
-                return reg.get(ref)
-            except (KeyError, ComputationUnavailableError) as exc:
-                if isinstance(exc, ComputationUnavailableError) and exc.reason != "no-provider":
-                    raise
-                return None
-    return None
-
-
 def _public_bundle_error(exc: Exception) -> str:
     """仅返回简洁受控原因分类，绝不将原始异常中的非法输入值透出给普通成员或 MCP。"""
     from iesplan.core import yamlmini
@@ -586,28 +547,6 @@ def _public_bundle_error(exc: Exception) -> str:
     if isinstance(exc, yamlmini.YamlParseError):
         return "bundle.yaml YAML syntax or duplicate key error"
     return "solver bundle failed contract validation"
-
-
-def _validate_model_structure_bytes(raw: bytes, rel_path: str) -> None:
-    """按公开契约 ``model-structure-1.0.0.schema.json`` 校验可选模型结构提示文件。"""
-    from jsonschema import Draft202012Validator
-
-    from iesplan.core.schemas import load_contract_schema
-
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"模型结构提示文件 {rel_path!r} JSON 解析失败: {exc}") from exc
-    if not isinstance(doc, Mapping):
-        raise ValueError(f"模型结构提示文件 {rel_path!r} 顶层须为 JSON 对象")
-    validator = Draft202012Validator(load_contract_schema(MODEL_STRUCTURE_SCHEMA_FILE))
-    errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.absolute_path))
-    if errors:
-        first = errors[0]
-        loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
-        raise ValueError(
-            f"模型结构提示文件 {rel_path!r} 未通过 {MODEL_STRUCTURE_SCHEMA_FILE} 校验[{loc}]: {first.message}"
-        )
 
 
 _EXC_MODULE_PREFIX_RE = re.compile(
@@ -736,8 +675,10 @@ def generate_bundle(
             return None
         from iesplan.core import yamlmini
 
-        gen_spec = resolve_stage_plugin_spec(
-            plane, gen_ref, kind_label="generator", session_factory=session_factory
+        gen_contract = (
+            gen_stage
+            if (gen_stage.produces is not None or gen_stage.math_model is not None)
+            else None
         )
         bundle_files: dict[str, Content] = {
             rel.removeprefix("bundle/"): content
@@ -752,19 +693,9 @@ def generate_bundle(
                 raise ValueError("bundle.yaml 顶层须为 YAML 映射")
             manifest = validate_bundle(
                 manifest_raw,
-                generator_spec=gen_spec,
+                generator_spec=gen_contract,
                 config=config,
             )
-            if manifest.math_model is not None:
-                hints_path = manifest.math_model.get("structure_hints_path")
-                if isinstance(hints_path, str):
-                    if hints_path not in bundle_files:
-                        raise ValueError(
-                            f"Bundle math_model.structure_hints_path {hints_path!r} 缺失对应输出文件"
-                        )
-                    _validate_model_structure_bytes(
-                        read_content(bundle_files[hints_path]), hints_path
-                    )
             bundle = SolverBundle(manifest, bundle_files)
         except (ValueError, TypeError, KeyError, UnicodeDecodeError) as exc:
             bundle_error = _public_bundle_error(exc)

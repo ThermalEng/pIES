@@ -639,14 +639,16 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
         stage: 'generate',
         reason_code: 'bundle-validation-failed',
         generator: 'acme.gen@1.0.0',
-        bundle_error: 'missing math_model',
+        bundle_error: 'solver bundle failed contract validation',
       },
     ],
   ]
   for (const [msgKey, expectedFix, extraCtx] of mathCases) {
-    const diag = failure('TASK-SOLVE-001', { ...extraCtx, message_key: msgKey })
+    const diag = failure('TASK-SOLVE-001', {
+      ...extraCtx, message_key: msgKey, fix_hint_key: expectedFix,
+    })
     check(
-      `Slice1 ${msgKey} preserved with default fix_hint_key`,
+      `Slice1 ${msgKey} preserves the worker's fix_hint_key`,
       diag.message_key === msgKey && diag.fix_hint_key === expectedFix,
       `got key=${diag.message_key}, fix=${diag.fix_hint_key}`,
     )

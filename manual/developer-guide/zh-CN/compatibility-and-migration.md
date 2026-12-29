@@ -16,11 +16,11 @@
 
 ## 2. 公开契约冻结基线（`"1.0.0"`）
 
-`2.0.0` 将 `contracts/schemas/` 目录下的公开契约资产正式冻结于 `schema_version: "1.0.0"` 稳定基线；`2.2.0` 在同主版本内新增可选模型结构提示契约 `ies.model-structure@1.0.0`，当前共计 **15 份契约资产（14 份公共 JSON Schema + 1 份平台工程语义数据文件）**：
+`2.0.0` 将 `contracts/schemas/` 目录下的全部 **14 份契约资产（13 份公共 JSON Schema + 1 份平台工程语义数据文件）** 正式冻结于 `schema_version: "1.0.0"` 稳定基线：
 
-- **14 份公共 JSON Schema（`schema_version: "1.0.0"`）**：
+- **13 份公共 JSON Schema（`schema_version: "1.0.0"`）**：
   - 设备与数据生成：`ies.device-model`、`ies.data-generator-input`
-  - 计算与评价：`ies.calculation-config`、`ies.solver-bundle`、`ies.model-structure`（`model-structure-1.0.0.schema.json`，可选求解器无关模型结构信息）、`ies.variable-map`（`variable-map-header-1.0.0.schema.json`）、`ies.primal-solution`、`ies.engineering-solution`、`ies.financial-evaluation`、`ies.evaluation-report`
+  - 计算与评价：`ies.calculation-config`、`ies.solver-bundle`、`ies.variable-map`（`variable-map-header-1.0.0.schema.json`）、`ies.primal-solution`、`ies.engineering-solution`、`ies.financial-evaluation`、`ies.evaluation-report`
   - 生态与市场：`ies.algorithm-plugin`、`ies.market-index`、`ies.market-submission`、`ies.publishers`
 - **1 份平台工程语义数据文件（`schema_version: "1.0.0"`）**：`ies.platform-semantics`（`platform-semantics-1.0.0.json`）
 

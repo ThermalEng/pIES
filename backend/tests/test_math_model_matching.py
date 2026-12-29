@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from auth_helpers import make_user
+from jsonschema import Draft202012Validator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from iesplan import ecosystem
 from iesplan.api import mcp as mcp_api
 from iesplan.api import tasks as tasks_api
 from iesplan.application import projects as projects_app
@@ -47,7 +50,7 @@ from iesplan.core.diagnostics import TASK_SOLVE_FAILED
 from iesplan.core.errors import AppError
 from iesplan.core.yamlmini import dump as yaml_dump
 from iesplan.db import Base
-from iesplan.ecosystem.contracts import EcosystemValidationError, LocalArtifactRecord
+from iesplan.ecosystem.contracts import EcosystemValidationError
 from iesplan.tasks import InvalidRequestError
 from iesplan.worker import runner as worker_runner
 
@@ -309,16 +312,12 @@ def _minimal_bundle_manifest_dict(
     generator_ref: str = "acme.generator.milp@1.0.0",
     contract: str = SOLVER_BUNDLE_MPS_CONTRACT,
     math_model: dict[str, Any] | None = None,
-    extra_inputs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     doc: dict[str, Any] = {
         "schema": "ies.solver-bundle",
         "schema_version": "1.0.0",
         "bundle": {"generator": generator_ref, "contract": contract},
-        "inputs": [
-            {"path": "input/problem.mps", "media_type": "text/plain"},
-            *(extra_inputs or []),
-        ],
+        "inputs": [{"path": "input/problem.mps", "media_type": "text/plain"}],
         "outputs": [
             {"path": "output/primal_solution.json", "media_type": "application/json", "required": True}
         ],
@@ -339,8 +338,6 @@ def generator_output_case(factory, monkeypatch: pytest.MonkeyPatch):
         }
     )
     sol_spec = _make_solver_spec()
-    gen_reg = build_registry([_StubGenerator(gen_desc)])
-    sol_reg = build_solver_registry([sol_spec])
 
     monkeypatch.setattr(
         compute_cases,
@@ -376,8 +373,11 @@ def generator_output_case(factory, monkeypatch: pytest.MonkeyPatch):
 
     def _resolver(ref: str, kind: str) -> StageContainerDescriptor:
         pid, ver = ref.split("@", 1)
+        spec = gen_desc if kind == "generator" else sol_spec
+        assert ref == spec.ref
         return StageContainerDescriptor(
-            plugin_id=pid, version=ver, kind=kind, image="stub:latest", entrypoint=("python3", "main.py")
+            plugin_id=pid, version=ver, kind=kind, image="stub:latest", entrypoint=("python3", "main.py"),
+            produces=spec.produces, consumes=spec.consumes, math_model=spec.math_model,
         )
 
     config = CalculationConfig(
@@ -399,8 +399,7 @@ def generator_output_case(factory, monkeypatch: pytest.MonkeyPatch):
 
     def _run_with(outputs: dict[str, MemoryContent]) -> tuple[int, dict[str, Any]]:
         plane = compute_cases.ComputeExecutionPlane(
-            generator_registry=gen_reg,
-            solver_registry=sol_reg,
+            generator_registry=build_registry([]),
             stage_runner=_FakeStageRunner(outputs),
             stage_descriptor_resolver=_resolver,
         )
@@ -430,10 +429,10 @@ def generator_output_case(factory, monkeypatch: pytest.MonkeyPatch):
     return gen_desc, _run_with
 
 
-def test_layer3_generate_bundle_converts_validation_and_structure_failures_to_structured_error(
+def test_layer3_generate_bundle_converts_validation_failures_to_structured_error(
     generator_output_case,
 ) -> None:
-    """generate_bundle wraps bundle/structure violations as stage='generate' structured error."""
+    """generate_bundle wraps bundle contract violations as stage='generate' structured error."""
     gen_desc, _run_with = generator_output_case
 
     # Case 1: Generator declared math_model, emitted bundle without it -> stage='generate' error.
@@ -451,22 +450,18 @@ def test_layer3_generate_bundle_converts_validation_and_structure_failures_to_st
     assert exc1.value.params is not None and exc1.value.params["generator"] == gen_desc.ref
     assert exc1.value.params["bundle_error"] == "solver bundle failed contract validation"
 
-    # Case 2: Invalid model_structure.json -> stage='generate' structured error.
-    bad_ms_manifest = _minimal_bundle_manifest_dict(
+    # Case 2: Invalid math_model schema -> stage='generate' structured error.
+    bad_mm_manifest = _minimal_bundle_manifest_dict(
         math_model={
-            "problem_type": "milp",
-            "required_capabilities": ["linear_objective", "linear_constraints"],
-            "structure_hints_path": "input/model_structure.json",
-            "structure_hints_schema": "ies.model-structure@1.0.0",
-        },
-        extra_inputs=[{"path": "input/model_structure.json", "media_type": "application/json"}],
+            "problem_type": "unknown",
+            "required_capabilities": ["linear_objective"],
+        }
     )
     with pytest.raises(ComputationUnavailableError) as exc2:
         _run_with(
             {
-                "bundle/bundle.yaml": MemoryContent(yaml_dump(bad_ms_manifest).encode("utf-8")),
+                "bundle/bundle.yaml": MemoryContent(yaml_dump(bad_mm_manifest).encode("utf-8")),
                 "bundle/input/problem.mps": MemoryContent(b"NAME X\nENDATA\n"),
-                "bundle/input/model_structure.json": MemoryContent(b'{"schema": "wrong"}'),
             }
         )
     assert exc2.value.reason == "bundle-validation-failed"
@@ -475,22 +470,17 @@ def test_layer3_generate_bundle_converts_validation_and_structure_failures_to_st
     assert exc2.value.params is not None
     assert exc2.value.params["bundle_error"] == "solver bundle failed contract validation"
 
-    # Case 3: Valid math_model + valid model_structure.json succeeds and preserves manifest.math_model.
-    valid_ms_bytes = json.dumps(
-        {
-            "schema": "ies.model-structure",
-            "schema_version": "1.0.0",
+    # Case 3: Valid math_model succeeds and preserves manifest.math_model.
+    valid_mm_manifest = _minimal_bundle_manifest_dict(
+        math_model={
             "problem_type": "milp",
-            "num_columns": 2,
-            "num_rows": 1,
-            "integer_groups": {"strategic": [], "step": []},
+            "required_capabilities": ["linear_objective", "linear_constraints"],
         }
-    ).encode("utf-8")
+    )
     gid, info = _run_with(
         {
-            "bundle/bundle.yaml": MemoryContent(yaml_dump(bad_ms_manifest).encode("utf-8")),
+            "bundle/bundle.yaml": MemoryContent(yaml_dump(valid_mm_manifest).encode("utf-8")),
             "bundle/input/problem.mps": MemoryContent(b"NAME X\nENDATA\n"),
-            "bundle/input/model_structure.json": MemoryContent(valid_ms_bytes),
         }
     )
     assert gid == 42
@@ -616,8 +606,6 @@ def test_layer3_execute_saved_bundle_blocks_contract_and_math_mismatch_including
             ],
         },
     )
-    sol_reg = build_solver_registry([solver_no_sos1])
-
     stage_invoked = False
 
     class _NeverRunStageRunner:
@@ -627,14 +615,16 @@ def test_layer3_execute_saved_bundle_blocks_contract_and_math_mismatch_including
             raise AssertionError("solver container MUST NOT start when Layer 3 rejects bundle")
 
     def _resolver(ref: str, kind: str) -> StageContainerDescriptor:
-        pid, ver = ref.split("@", 1)
+        assert (ref, kind) == (solver_no_sos1.ref, "solver")
         return StageContainerDescriptor(
-            plugin_id=pid, version=ver, kind=kind, image="stub:latest", entrypoint=("python3", "solve.py")
+            plugin_id=solver_no_sos1.plugin_id, version=solver_no_sos1.version, kind=kind,
+            image="stub:latest", entrypoint=("python3", "solve.py"),
+            consumes=solver_no_sos1.consumes, produces=solver_no_sos1.produces,
+            math_model=solver_no_sos1.math_model,
         )
 
     plane = compute_cases.ComputeExecutionPlane(
         generator_registry=build_registry([]),
-        solver_registry=sol_reg,
         stage_runner=_NeverRunStageRunner(),
         stage_descriptor_resolver=_resolver,
     )
@@ -769,18 +759,16 @@ def test_runner_handle_failure_and_views_allowlist_preserve_public_math_diagnost
     assert admin_diag["context"]["internal_host_path"] == "/var/lib/secret/bundle.mps"
 
 
-def test_catalog_ecosystem_and_mcp_project_math_model() -> None:
+def test_catalog_ecosystem_and_mcp_project_math_model(db: Session) -> None:
     """Ecosystem metadata extraction, registries, detail specs, and MCP summaries project math_model."""
     gen_mm = {
         "problem_type": "milp",
         "required_capabilities": ["linear_objective", "linear_constraints", "integer_vars"],
         "conditional_capabilities": ["sos1"],
-        "structure_hints": ["complementarity_families"],
     }
     sol_mm = {
         "supported_problem_types": ["lp", "milp"],
         "supported_capabilities": ["linear_objective", "linear_constraints", "integer_vars", "sos1"],
-        "supported_structure_hints": ["complementarity_families"],
     }
 
     gen_manifest = {
@@ -806,18 +794,19 @@ def test_catalog_ecosystem_and_mcp_project_math_model() -> None:
     meta = eco_plugins._extract_metadata_from_manifest(gen_manifest)
     assert meta["math_model"] == gen_mm
 
-    gen_rec = LocalArtifactRecord(
-        id=1,
+    owner = make_user(db, "catalog_owner", role="engineer")
+    gen_rec = ecosystem.create_artifact(
+        db,
         kind="generator",
         stable_id="acme.generator.milp",
         version="1.0.0",
         source_origin="local_upload",
         approval_status="approved",
         install_status="ready",
-        uploaded_by=1,
+        uploaded_by=owner.id,
         object_id="obj-1",
         metadata_json=meta,
-        approved_by=1,
+        approved_by=owner.id,
         image_ref="stub:latest",
     )
     spec = eco_integration._stage_spec_from_artifact(gen_rec)
@@ -827,6 +816,33 @@ def test_catalog_ecosystem_and_mcp_project_math_model() -> None:
     assert eco_plugins._build_plugin_detail_specs(gen_rec)["math_model"] == gen_mm
 
     sol_spec = _make_solver_spec(math_model=sol_mm)
+    sol_rec = ecosystem.create_artifact(
+        db, kind="solver", stable_id=sol_spec.plugin_id, version=sol_spec.version,
+        source_origin="local_upload", approval_status="approved", install_status="ready",
+        uploaded_by=owner.id, approved_by=owner.id, object_id="obj-2", image_ref="stub:solver",
+        metadata_json={
+            "entrypoint": ["python3", "solve.py"], "parameters_schema": _empty_schema(),
+            "consumes": list(sol_spec.consumes), "produces": list(sol_spec.produces),
+            "math_model": sol_mm,
+        },
+    )
+    # Each stage obtains its image, command and matching data from the same approved record.
+    for rec in (gen_rec, sol_rec):
+        with (
+            patch.object(
+                ecosystem, "get_artifact_by_identity", wraps=ecosystem.get_artifact_by_identity
+            ) as lookup,
+            patch.object(Draft202012Validator, "check_schema") as check_schema,
+        ):
+            stage = eco_integration.resolve_local_stage_descriptor(db, rec.ref, kind_label=rec.kind)
+        lookup.assert_called_once_with(db, rec.kind, rec.stable_id, rec.version)
+        check_schema.assert_not_called()
+        assert stage is not None and stage.image == rec.image_ref
+        assert stage.command == tuple(rec.metadata_json["entrypoint"])
+        assert stage.consumes == tuple(rec.metadata_json["consumes"])
+        assert stage.produces == tuple(rec.metadata_json["produces"])
+        assert thaw_json_value(stage.math_model) == rec.metadata_json["math_model"]
+
     sol_reg_dict = build_solver_registry([sol_spec]).to_dict()
     assert sol_reg_dict["solvers"][0]["math_model"] == sol_mm
 

@@ -1296,35 +1296,10 @@ def validate_stage_outputs(
         if not isinstance(data, Mapping):
             raise MarketError("bundle/bundle.yaml must be a mapping")
         _validate_against_schema(data, "solver-bundle-1.0.0.schema.json", "bundle/bundle.yaml")
-        math_model = data.get("math_model")
-        if generator_has_math_model and not isinstance(math_model, Mapping):
+        if generator_has_math_model and data.get("math_model") is None:
             raise MarketError(
                 "generator declared math_model in plugin.yaml but bundle/bundle.yaml omitted math_model"
             )
-        if isinstance(math_model, Mapping):
-            hints_path = math_model.get("structure_hints_path")
-            if isinstance(hints_path, str):
-                declared_inputs = {
-                    str(entry.get("path"))
-                    for entry in (data.get("inputs") or ())
-                    if isinstance(entry, Mapping)
-                }
-                if hints_path not in declared_inputs:
-                    raise MarketError(
-                        f"bundle/bundle.yaml math_model.structure_hints_path {hints_path!r} "
-                        "not declared in bundle.inputs"
-                    )
-                hints_file = out / "bundle" / hints_path
-                if not hints_file.is_file():
-                    raise MarketError(
-                        f"generator output missing declared structure hints file bundle/{hints_path}"
-                    )
-                hints_doc = read_json_file(hints_file)
-                _validate_against_schema(
-                    hints_doc,
-                    "model-structure-1.0.0.schema.json",
-                    f"bundle/{hints_path}",
-                )
         return
     if kind == "solver":
         data = read_json_file(out / "primal_solution.json")

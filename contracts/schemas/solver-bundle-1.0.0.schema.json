@@ -110,8 +110,6 @@
           "items": { "$ref": "#/$defs/math_capability" },
           "uniqueItems": true
         },
-        "structure_hints_path": { "$ref": "#/$defs/input_relative_path" },
-        "structure_hints_schema": { "const": "ies.model-structure@1.0.0" },
         "stats": {
           "type": "object",
           "additionalProperties": false,
@@ -124,10 +122,6 @@
             "num_sos1": { "type": "integer", "minimum": 0 }
           }
         }
-      },
-      "dependentRequired": {
-        "structure_hints_path": ["structure_hints_schema"],
-        "structure_hints_schema": ["structure_hints_path"]
       }
     }
   }

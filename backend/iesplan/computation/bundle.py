@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from jsonschema import Draft202012Validator
 
-from iesplan.computation.contracts.compatibility import MODEL_STRUCTURE_SCHEMA_FILE
 from iesplan.computation.protocols import (
     CalculationConfig,
     SolverBundle,
@@ -23,6 +22,7 @@ from iesplan.core.yamlmini import dump as _yaml_dump
 
 if TYPE_CHECKING:
     from iesplan.computation.contracts.compatibility import StagePluginSpec
+    from iesplan.computation.runtime.stage_runner import StageContainerDescriptor
 
 SCHEMA_FILE = "solver-bundle-1.0.0.schema.json"
 PRIMAL_SOLUTION_OUTPUT_PATH = "output/primal_solution.json"
@@ -55,11 +55,10 @@ def _normalize_value(value: object) -> object:
 def validate_bundle(
     data: Mapping[str, Any],
     *,
-    generator_spec: StagePluginSpec | None = None,
-    solver_spec: StagePluginSpec | None = None,
+    generator_spec: StagePluginSpec | StageContainerDescriptor | None = None,
     config: CalculationConfig | None = None,
 ) -> SolverBundleManifest:
-    """校验契约解耦 SolverBundle manifest 映射并构造不可变 manifest 载体。"""
+    """校验契约解耦 SolverBundle manifest 映射并构造不可变 manifest 载体（生成出口闸门）。"""
     normalized = normalize_bundle(data)
     validator = Draft202012Validator(load_bundle_schema())
     errors = sorted(validator.iter_errors(normalized), key=lambda e: list(e.absolute_path))
@@ -70,14 +69,6 @@ def validate_bundle(
     manifest = SolverBundleManifest(**normalized)
     bundle_generator = str(manifest.bundle["generator"])
     bundle_contract = str(manifest.bundle["contract"])
-    declared_inputs = {str(entry["path"]) for entry in manifest.inputs}
-
-    if manifest.math_model is not None:
-        hints_path = manifest.math_model.get("structure_hints_path")
-        if isinstance(hints_path, str) and hints_path not in declared_inputs:
-            raise ValueError(
-                f"Bundle math_model.structure_hints_path {hints_path!r} 未在 manifest.inputs 中声明"
-            )
 
     if config is not None:
         if config.generator is None:
@@ -93,26 +84,15 @@ def validate_bundle(
             raise ValueError(
                 f"Bundle 生成器与插件描述不一致: {bundle_generator!r} x {generator_spec.ref!r}"
             )
-        if bundle_contract not in generator_spec.produces:
+        generator_produces = generator_spec.produces or ()
+        if bundle_contract not in generator_produces:
             raise ValueError(
                 f"Bundle 契约 {bundle_contract!r} 不在生成器 {generator_spec.ref!r} "
-                f"声明的 produces={list(generator_spec.produces)!r} 中"
+                f"声明的 produces={list(generator_produces)!r} 中"
             )
         if generator_spec.math_model is not None and manifest.math_model is None:
             raise ValueError(
                 f"生成器 {generator_spec.ref!r} 已声明 math_model，产出的 bundle.yaml 必须提供实例 math_model"
-            )
-    if solver_spec is not None:
-        if solver_spec.kind != "solver":
-            raise ValueError(f"solver_spec 须为 solver 类型，得到 {solver_spec.kind!r}")
-        if config is not None and solver_spec.ref != config.solver:
-            raise ValueError(
-                f"solver_spec 与计算配置不一致: {solver_spec.ref!r} x {config.solver!r}"
-            )
-        if bundle_contract not in solver_spec.consumes:
-            raise ValueError(
-                f"求解器 {solver_spec.ref!r} consumes={list(solver_spec.consumes)!r} "
-                f"不兼容 Bundle 契约 {bundle_contract!r}"
             )
     return manifest
 
@@ -142,7 +122,6 @@ def export_bundle_files(bundle: SolverBundle) -> dict[str, Content]:
 
 
 __all__ = [
-    "MODEL_STRUCTURE_SCHEMA_FILE",
     "PRIMAL_SOLUTION_OUTPUT_PATH",
     "export_bundle_files",
     "load_bundle_schema",

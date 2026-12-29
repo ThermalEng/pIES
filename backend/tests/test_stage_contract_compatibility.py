@@ -20,7 +20,7 @@ from iesplan.computation.contracts import (
     StagePluginSpec,
     validate_stage_compatibility,
 )
-from iesplan.core.schemas import load_contract_schema
+from iesplan.core.schemas import list_contract_schemas, load_contract_schema
 
 CC_VALID = Path(__file__).parent / "fixtures" / "computation_contracts" / "calculation-config" / "valid"
 SAMPLES = Path(__file__).parent.parent / "iesplan" / "computation" / "samples" / "calculation-config"
@@ -520,7 +520,8 @@ def test_plugin_manifest_requires_stage_contract_declarations() -> None:
 
 
 def test_plugin_and_market_index_schemas_restrict_math_model_by_kind() -> None:
-    """Slice 1: allOf enforces math_model only on generator/solver with matching shape."""
+    """Slice 1: 14 frozen contract assets; allOf enforces math_model only on generator/solver."""
+    assert len(list_contract_schemas()) == 14
     plugin_validator = Draft202012Validator(load_contract_schema("plugin-1.0.0.schema.json"))
     market_validator = Draft202012Validator(load_contract_schema("market-index-1.0.0.schema.json"))
 
@@ -528,12 +529,10 @@ def test_plugin_and_market_index_schemas_restrict_math_model_by_kind() -> None:
         "problem_type": "milp",
         "required_capabilities": ["linear_objective", "linear_constraints", "integer_vars"],
         "conditional_capabilities": ["sos1"],
-        "structure_hints": ["complementarity_families", "integer_groups"],
     }
     sol_mm = {
         "supported_problem_types": ["lp", "milp"],
         "supported_capabilities": ["linear_objective", "linear_constraints", "integer_vars", "sos1"],
-        "supported_structure_hints": ["complementarity_families"],
     }
 
     def _base_plugin(kind: str) -> dict[str, Any]:
@@ -598,9 +597,15 @@ def test_plugin_and_market_index_schemas_restrict_math_model_by_kind() -> None:
     plugin_validator.validate(_base_plugin("solver"))
     plugin_validator.validate({**_base_plugin("solver"), "math_model": sol_mm})
 
-    # Wrong math_model shape on generator or solver must fail.
+    # Wrong math_model shape or unknown keys on generator or solver must fail.
     assert not plugin_validator.is_valid({**_base_plugin("generator"), "math_model": sol_mm})
     assert not plugin_validator.is_valid({**_base_plugin("solver"), "math_model": gen_mm})
+    assert not plugin_validator.is_valid(
+        {**_base_plugin("generator"), "math_model": {**gen_mm, "unexpected_key": True}}
+    )
+    assert not plugin_validator.is_valid(
+        {**_base_plugin("solver"), "math_model": {**sol_mm, "unexpected_key": True}}
+    )
 
     # Non-generator/solver kinds MUST reject math_model.
     for forbidden_kind in ("evaluator", "algorithm", "data_generator"):
@@ -649,11 +654,8 @@ def test_plugin_and_market_index_schemas_restrict_math_model_by_kind() -> None:
 
 def test_math_model_three_layer_matching_engine() -> None:
     """Slice 1: continuous subsumption, Layer 2 static checks, conditional hints, and Layer 3 bundle check."""
-    from iesplan.computation.contracts import (
-        assess_generator_solver_compatibility,
-        problem_type_supported,
-        validate_bundle_for_solver,
-    )
+    from iesplan.computation import assess_generator_solver_compatibility, validate_bundle_for_solver
+    from iesplan.computation.contracts import problem_type_supported
 
     # Continuous degeneracy subsumption: lp ⊆ milp, qp ⊆ miqp, socp ⊆ misocp, nlp ⊆ minlp.
     for cont, mixed in (("lp", "milp"), ("qp", "miqp"), ("socp", "misocp"), ("nlp", "minlp")):
@@ -661,18 +663,6 @@ def test_math_model_three_layer_matching_engine() -> None:
         assert problem_type_supported(cont, [cont]) is True
         assert problem_type_supported(mixed, [cont]) is False
     assert problem_type_supported("lp", ["qp"]) is False
-
-    # StagePluginSpec forbids math_model on non-generator/solver kinds.
-    with pytest.raises(ValueError, match="仅 generator/solver 允许声明 math_model"):
-        StagePluginSpec(
-            plugin_id="acme.evaluator.bad",
-            version="1.0.0",
-            kind="evaluator",
-            consumes=(ENGINEERING_SOLUTION_CONTRACT,),
-            produces=(EVALUATION_REPORT_CONTRACT,),
-            parameters_schema=_empty_object_schema(),
-            math_model={"problem_type": "lp", "required_capabilities": []},
-        )
 
     def _gen(
         *,
@@ -717,7 +707,6 @@ def test_math_model_three_layer_matching_engine() -> None:
                 "binary_vars",
             ],
             "conditional_capabilities": ["sos1"],
-            "structure_hints": ["complementarity_families", "integer_groups"],
         }
     )
     lp_gen = _gen(
@@ -735,7 +724,6 @@ def test_math_model_three_layer_matching_engine() -> None:
                 "integer_vars",
                 "binary_vars",
             ],
-            "supported_structure_hints": ["integer_groups"],
         }
     )
     lp_only_sol = _sol(
@@ -745,11 +733,10 @@ def test_math_model_three_layer_matching_engine() -> None:
         }
     )
 
-    # Layer 2: compatible with non-blocking conditional warning (sos1) and matched structure hint.
+    # Layer 2: compatible with non-blocking conditional warning (sos1).
     pair_ok = assess_generator_solver_compatibility(milp_gen, milp_only_sol)
     assert pair_ok.compatible is True
     assert pair_ok.missing_conditional_capabilities == ("sos1",)
-    assert pair_ok.matched_structure_hints == ("integer_groups",)
 
     # Layer 2: lp generator paired with milp-only solver passes via lp ⊆ milp.
     assert assess_generator_solver_compatibility(lp_gen, milp_only_sol).compatible is True

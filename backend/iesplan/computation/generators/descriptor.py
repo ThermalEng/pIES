@@ -136,9 +136,7 @@ class GeneratorDescriptor:
             normalized_companions[role] = check_provider_ref(ref, f"companions.{role}")
         object.__setattr__(self, "companions", freeze_json_value(normalized_companions))
         if self.math_model is not None:
-            if not isinstance(self.math_model, Mapping):
-                raise TypeError("math_model 须为 Mapping 或 None")
-            object.__setattr__(self, "math_model", freeze_json_value(dict(self.math_model)))
+            object.__setattr__(self, "math_model", freeze_json_value(self.math_model))
 
     @property
     def ref(self) -> str:

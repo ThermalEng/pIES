@@ -2,7 +2,7 @@
 
 > Contract ID: `ies.solver-bundle`; `schema_version`: `"1.0.0"`; Producer: `GeneratorProvider`; Consumers: `SolverRuntime` and `ResultAdapter`
 
-Solver Bundle is the immutable handoff package bridging computation generation and isolated process execution: the generator compiles validated assembly, configuration, materialized series, and financial rules into solver input files and a structured execution command, while the runtime safely executes the command and collects outputs—decoupling "mathematical modeling" completely from "secure process control".
+Solver Bundle is the immutable handoff package bridging mathematical modeling (`generator`) and isolated solving (`solver`): the generator compiles validated assembly, configuration, materialized series, and financial rules into standard math-model files, a variable map, and instance math-model capability declarations; the platform matches and mounts the bundle to an eligible `solver` container and collects raw primal outputs—decoupling "mathematical modeling" completely from "mathematical solving and secure process control".
 
 ## Directory Layout and Manifest
 
@@ -48,7 +48,7 @@ extensions: {}
 
 The optional official `input/acceleration.json` uses `ies.solver-acceleration@1.0.0` and original 0-based MPS positions to describe verified finite-bound complementarity families, global/step non-mutex integer columns, and optional global continuous planning columns in `global_continuous_cols`. These hints help construct an initial feasible candidate without adding model constraints. Temporary bounds and integrality changes must be restored. Candidates must satisfy the original model; restricted candidates do not prove global optimality.
 
-Starting with the `2.2.0` additive extension, `bundle.yaml` may optionally carry an instance `math_model` block (`problem_type`, `required_capabilities`, optional paired `structure_hints_path` / `structure_hints_schema`, and optional `stats`), and supports the solver-agnostic `input/model_structure.json` (`ies.model-structure@1.0.0`, carrying `complementarity_families`, disjoint non-mutex `integer_groups`, `global_continuous_cols`, and optional non-zero `column_scale_exponents`) as the universal structural metadata format. Models containing any `SOS1` set (even without integer/binary columns) MUST report `problem_type: milp` and include `sos1` in `required_capabilities`. Any generator declaring `math_model` in `plugin.yaml` MUST emit instance `math_model` in `bundle.yaml`.
+Starting with the `2.2.0` additive extension, `bundle.yaml` may optionally carry an instance `math_model` block (`problem_type`, `required_capabilities`, and optional `stats`). No generator-to-solver sidecar structure hint file is used; solvers autonomously detect complementarity and other mathematical structure directly from the standard model file (e.g. `input/problem.mps`). Models containing any `SOS1` set (even without integer/binary columns) MUST report `problem_type: milp` and include `sos1` in `required_capabilities`. Any generator declaring `math_model` in `plugin.yaml` MUST emit instance `math_model` in `bundle.yaml`.
 
 ### Chunked Content and Lifecycle
 

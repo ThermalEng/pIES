@@ -705,7 +705,7 @@ def _validate_selftest_output_schema(
     actual_bytes: bytes,
     case_id: str,
     generator_has_math_model: bool = False,
-) -> dict[str, Any] | None:
+) -> None:
     if kind == "data_generator" and rel_out == "output.csv":
         if "ies.device-data@1.0.0" in produces:
             from iesplan.devices.datacontract import canonicalize_device_data_v2
@@ -718,13 +718,13 @@ def _validate_selftest_output_schema(
                     f"(用例 {case_id!r}, {blocking[0].code})",
                     params={"case_id": case_id, "path": rel_out, "code": blocking[0].code},
                 )
-        return None
+        return
     target = _resolve_selftest_output_schema(kind, produces)
     if target is None:
-        return None
+        return
     expected_name, schema_file = target
     if rel_out != expected_name:
-        return None
+        return
     try:
         text = actual_bytes.decode("utf-8")
         if expected_name.endswith(".yaml"):
@@ -753,13 +753,12 @@ def _validate_selftest_output_schema(
             params={"case_id": case_id, "path": rel_out, "schema": schema_file},
         )
     if kind == "generator" and rel_out == "bundle/bundle.yaml":
-        if generator_has_math_model and not isinstance(doc.get("math_model"), Mapping):
+        if generator_has_math_model and doc.get("math_model") is None:
             raise EcosystemValidationError(
                 "生成器已在 plugin.yaml 声明 math_model，"
                 f"断网自检 bundle/bundle.yaml 必须提供实例 math_model (用例 {case_id!r})",
                 params={"case_id": case_id, "path": rel_out},
             )
-    return doc
 
 
 def _run_selftest_case_via_job_runner(
@@ -875,7 +874,7 @@ def _run_selftest_case_via_job_runner(
                     params={"case_id": case_id, "missing_output": rel_out},
                 )
             actual_bytes = candidate_path.read_bytes()
-            bundle_doc = _validate_selftest_output_schema(
+            _validate_selftest_output_schema(
                 kind=kind,
                 produces=produces,
                 rel_out=rel_out,
@@ -883,63 +882,6 @@ def _run_selftest_case_via_job_runner(
                 case_id=case_id,
                 generator_has_math_model=generator_has_math_model,
             )
-            if (
-                kind == "generator"
-                and rel_out == "bundle/bundle.yaml"
-                and isinstance(bundle_doc, Mapping)
-                and isinstance(bundle_doc.get("math_model"), Mapping)
-            ):
-                hints_path = bundle_doc["math_model"].get("structure_hints_path")
-                if isinstance(hints_path, str):
-                    declared = {
-                        str(e.get("path"))
-                        for e in (bundle_doc.get("inputs") or ())
-                        if isinstance(e, Mapping)
-                    }
-                    if hints_path not in declared:
-                        raise EcosystemValidationError(
-                            f"插件断网自检 bundle/bundle.yaml 声明的 structure_hints_path "
-                            f"{hints_path!r} 未列入 bundle.inputs",
-                            params={"case_id": case_id, "path": hints_path},
-                        )
-                    hints_rel = PurePosixPath("bundle") / hints_path
-                    hints_file = out_dir / hints_rel
-                    if (
-                        not hints_file.is_file()
-                        or hints_file.is_symlink()
-                        or not hints_file.resolve().is_relative_to(resolved_out)
-                    ):
-                        raise EcosystemValidationError(
-                            f"插件断网自检缺少声明的结构提示文件 {hints_rel.as_posix()!r}",
-                            params={"case_id": case_id, "missing_output": hints_rel.as_posix()},
-                        )
-                    try:
-                        hints_obj = json.loads(hints_file.read_bytes().decode("utf-8"))
-                    except Exception as exc:
-                        raise EcosystemValidationError(
-                            f"插件断网自检结构提示文件 {hints_rel.as_posix()!r} JSON 解析失败: {exc}",
-                            params={"case_id": case_id, "path": hints_rel.as_posix()},
-                        ) from exc
-                    if not isinstance(hints_obj, Mapping):
-                        raise EcosystemValidationError(
-                            f"插件断网自检结构提示文件 {hints_rel.as_posix()!r} 顶层须为 JSON 对象",
-                            params={"case_id": case_id, "path": hints_rel.as_posix()},
-                        )
-                    ms_validator = Draft202012Validator(
-                        load_contract_schema("model-structure-1.0.0.schema.json")
-                    )
-                    ms_errs = sorted(
-                        ms_validator.iter_errors(hints_obj),
-                        key=lambda e: list(e.absolute_path),
-                    )
-                    if ms_errs:
-                        first = ms_errs[0]
-                        loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
-                        raise EcosystemValidationError(
-                            f"插件断网自检结构提示文件 {hints_rel.as_posix()!r} 未通过 "
-                            f"model-structure-1.0.0.schema.json 校验 ({loc}: {first.message})",
-                            params={"case_id": case_id, "path": hints_rel.as_posix()},
-                        )
             if rel_out in expected_map:
                 _compare_expected_bytes(actual_bytes, expected_map[rel_out], rel_out)
     finally:

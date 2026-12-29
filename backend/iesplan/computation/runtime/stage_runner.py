@@ -20,7 +20,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from iesplan.computation.protocols import StopProbe, check_provider_ref, read_stop_reason
+from iesplan.computation.protocols import (
+    StopProbe,
+    check_provider_ref,
+    freeze_json_value,
+    read_stop_reason,
+)
 from iesplan.computation.runtime.job_runner_client import (
     JobRunnerBadRequestError,
     JobRunnerClientError,
@@ -80,6 +85,9 @@ class StageContainerDescriptor:
     kind: str
     image: str
     entrypoint: tuple[str, ...]
+    consumes: tuple[str, ...] | None = None
+    produces: tuple[str, ...] | None = None
+    math_model: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         check_provider_ref(self.ref, "stage_plugin")
@@ -99,6 +107,12 @@ class StageContainerDescriptor:
                 f"stage entrypoint must be a non-empty command array: {self.entrypoint!r}"
             )
         object.__setattr__(self, "entrypoint", normalized)
+        if self.consumes is not None:
+            object.__setattr__(self, "consumes", tuple(self.consumes))
+        if self.produces is not None:
+            object.__setattr__(self, "produces", tuple(self.produces))
+        if self.math_model is not None:
+            object.__setattr__(self, "math_model", freeze_json_value(self.math_model))
 
     @property
     def ref(self) -> str:
