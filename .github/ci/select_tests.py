@@ -738,7 +738,7 @@ def pick(changed: list[str], full: bool = False) -> dict[str, str]:
                                                           "/formats/device-model-yaml.md")):
             backend.update((SMOKE_BACKEND, "test_finance_taxrules.py"))
         elif path.startswith(("manual/", "docs/")) or path in (
-            "README.md", "README.en.md", "LICENSE", "AGENTS.md", "CLAUDE.md", ".gitignore", ".dockerignore"
+            "README.md", "README.zh-CN.md", "LICENSE", "AGENTS.md", "CLAUDE.md", ".gitignore", ".dockerignore"
         ):
             pass  # documentation-only changes do not require an app build
         else:
@@ -983,7 +983,7 @@ def self_test() -> None:
     check("frontend/src/pages/DataPage.tsx", "data-config-tasks.spec.ts", "device-data-upload.spec.ts")
     check("frontend/src/features/finance/api.ts", "economic-bindings-issue03.spec.ts")
     check("backend/iesplan/api/mcp.py", "test_mcp_s3.py", "mcp-live-closures.spec.ts")
-    for path in ("docs/reviews/notes.md", "README.md"):
+    for path in ("docs/reviews/notes.md", "README.md", "README.zh-CN.md"):
         assert not any(v == "true" for k, v in pick([path]).items() if k.endswith("_run"))
     solo = pick(["market/tests/official_suite/test_campus_project_chain.py"])
     assert solo["market_run"] == solo["gateway_run"] == "false"
