@@ -1,0 +1,48 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.generator.milp
+version: 1.0.0
+kind: generator
+name:
+  zh_cn: 全时序 MILP 数学模型生成器
+  en_us: Full-Horizon MILP Model Generator
+description: Official deterministic full-horizon MILP/LP mathematical model generator compiling self-contained device prototypes, device-cohesive economics, monthly tiered/capacity billing, regional tax categories, and physical network equations into standard SI ies.solver-bundle.mps@1.0.0 with exact provenance and instance math_model declarations.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.2.0,<3.0.0'
+consumes: [ies.stage-input@1.0.0]
+produces: [ies.solver-bundle.mps@1.0.0]
+math_model:
+  problem_type: milp
+  required_capabilities:
+    - linear_objective
+    - linear_constraints
+    - integer_vars
+    - binary_vars
+  conditional_capabilities:
+    - sos1
+capabilities: [affine, mutex_bigm, finance.vat, finance.construction_input_vat, finance.income_tax, finance.income_tax_loss_limit, finance.income_tax_indefinite_loss, finance.credit_pools, finance.financial_facts, finance.frozen_baseline, finance.cashflow_difference, finance.cash_movements, finance.assets, finance.derived_tax, finance.surtax_refund_deduction, finance.monthly_demand, finance.monthly_tiered_prices, finance.affine_maintenance, finance.net_cashflows, finance.schedule_depreciation, technical.step_constraints, network.closed_ports, modeling.system_equations, outputs.system_series, planning.construction_activation, finance.amount_references, finance.amount_constraints]
+modes: [planning]
+precisions: [medium]
+outputs: [solution, metrics]
+runtime:
+  language: python
+  python: '3.12'
+  entrypoint: [python3, generator_stage.py]
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+resources:
+  default:
+    cpu: 2
+    memory_mb: 4096
+    timeout_seconds: 1800
+    process_limit: 16
+  maximum:
+    cpu: 8
+    memory_mb: 16384
+    timeout_seconds: 43200
+    process_limit: 64
+tests: [{id: minimal, in: tests/minimal/in, expected: tests/minimal/expected}]
+extensions: {}

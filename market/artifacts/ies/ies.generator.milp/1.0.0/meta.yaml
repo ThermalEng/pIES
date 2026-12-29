@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.generator.milp
+kind: generator
+version: 1.0.0
+name:
+  zh_cn: 全时序 MILP 数学模型生成器
+  en_us: Full-Horizon MILP Model Generator
+description: Official deterministic full-horizon MILP/LP mathematical model generator compiling self-contained device prototypes, device-cohesive economics, monthly tiered/capacity billing, regional tax categories, and physical network equations into standard SI ies.solver-bundle.mps@1.0.0 with exact provenance and instance math_model declarations.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.2.0,<3.0.0'
+delisted: false

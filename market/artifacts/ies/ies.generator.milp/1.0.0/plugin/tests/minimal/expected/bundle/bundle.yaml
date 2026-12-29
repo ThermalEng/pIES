@@ -1,0 +1,31 @@
+schema: ies.solver-bundle
+schema_version: 1.0.0
+bundle:
+  generator: ies.generator.milp@1.0.0
+  contract: ies.solver-bundle.mps@1.0.0
+inputs:
+- path: input/problem.mps
+  media_type: application/mps
+- path: input/parameters.json
+  media_type: application/json
+- path: input/parameters.jsonl
+  media_type: application/x-ndjson
+outputs:
+- path: output/primal_solution.json
+  media_type: application/json
+  required: true
+extensions: {}
+math_model:
+  problem_type: milp
+  required_capabilities:
+  - linear_objective
+  - linear_constraints
+  - integer_vars
+  - binary_vars
+  stats:
+    num_columns: 8778
+    num_rows: 17526
+    num_nonzeros: 43826
+    num_integer_vars: 2
+    num_binary_vars: 2
+    num_sos1: 0
