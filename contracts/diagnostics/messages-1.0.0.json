@@ -794,6 +794,26 @@
       "zh-CN": "所选生成器/算法 {generator} 缺少所需计算能力：{missing_capabilities}（触发字段：{fields}），请升级或更换插件",
       "en-US": "Selected generator/algorithm {generator} lacks required capabilities: {missing_capabilities} (fields: {fields}). Upgrade or switch the plugin."
     },
+    "ies.diag.task.solver_contract_incompatible": {
+      "zh-CN": "生成器 {generator} 与求解器 {solver} 的求解包契约不兼容（生成器产出：{generator_produces}；求解器消费：{solver_consumes}）",
+      "en-US": "Solver bundle contract mismatch between generator {generator} (produces: {generator_produces}) and solver {solver} (consumes: {solver_consumes})."
+    },
+    "ies.diag.task.solver_bundle_contract_incompatible": {
+      "zh-CN": "实际生成的求解包契约 {contract} 与所选求解器 {solver} 不兼容（求解器消费：{solver_consumes}）",
+      "en-US": "Generated solver bundle contract {contract} is incompatible with solver {solver} (consumes: {solver_consumes})."
+    },
+    "ies.diag.task.solver_math_model_incompatible": {
+      "zh-CN": "所选求解器 {solver} 不满足生成器 {generator} 的数学模型要求（问题类型：{problem_type}；求解器支持类型：{supported_problem_types}；缺少能力：{missing_capabilities}）",
+      "en-US": "Solver {solver} does not satisfy the mathematical model requirements of generator {generator} (problem type: {problem_type}; supported types: {supported_problem_types}; missing capabilities: {missing_capabilities})."
+    },
+    "ies.diag.task.solver_bundle_math_model_incompatible": {
+      "zh-CN": "实际生成的数学模型与所选求解器 {solver} 不兼容（问题类型：{problem_type}；求解器支持类型：{supported_problem_types}；缺少能力：{missing_capabilities}）",
+      "en-US": "The generated mathematical model instance is incompatible with solver {solver} (problem type: {problem_type}; supported types: {supported_problem_types}; missing capabilities: {missing_capabilities})."
+    },
+    "ies.diag.task.bundle_validation_failed": {
+      "zh-CN": "生成器 {generator} 产出的求解包未通过契约校验：{bundle_error}",
+      "en-US": "Solver bundle emitted by generator {generator} failed contract validation: {bundle_error}"
+    },
     "ies.diag.task.infeasible": {
       "zh-CN": "任务 {task_id} 无可行解:请检查容量约束与平衡约束",
       "en-US": "Task {task_id} is infeasible. Check capacity and balance constraints."
@@ -1781,6 +1801,11 @@
     "ies.fix.task.solve_failed": {
       "zh-CN": "检查输入与求解器状态后重新运行",
       "en-US": "Check inputs and solver status, then rerun"
+    },
+    "ies.fix.task.solver_math_incompatible": {
+      "zh-CN": "请更换支持对应问题类型与数学能力的求解器，或改用产出目标问题类型的生成器",
+      "en-US": "Switch to a solver supporting the required problem type and mathematical capabilities, or select a generator producing a compatible model.",
+      "agent": "Inspect math_model declarations via list_available_plugins and pick a compatible generator/solver pair in save_project_calculation_config."
     },
     "ies.fix.task.timeout": {
       "zh-CN": "适当延长求解时限或调整计算配置",

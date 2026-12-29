@@ -97,6 +97,7 @@ class MarketArtifactEntry:
     media_paths: tuple[tuple[str, Path, str], ...] = ()
     device_summary: Mapping[str, Any] | None = None
     indicators: tuple[dict[str, Any], ...] = ()
+    math_model: Mapping[str, Any] | None = None
 
 
 def _validate_compatibility(compat: object) -> dict[str, str]:
@@ -703,7 +704,12 @@ def _run_docker_plugin_selftest(
                     f"case {case_id!r}: {proc.stderr or proc.stdout}"
                 )
 
-            validate_stage_outputs(manifest["kind"], case_out, produces=manifest["produces"])
+            validate_stage_outputs(
+                manifest["kind"],
+                case_out,
+                produces=manifest["produces"],
+                generator_has_math_model=isinstance(manifest.get("math_model"), Mapping),
+            )
             _compare_dir_outputs(src_exp, case_out, case_id)
         return len(tests)
     finally:
@@ -1032,6 +1038,12 @@ def scan_and_validate_artifacts(
                             changelog_zh_path=changelog_zh_candidate,
                             media_paths=media_paths,
                             indicators=tuple(indicators_summary),
+                            math_model=(
+                                dict(pkg_info["manifest"]["math_model"])
+                                if kind in ("generator", "solver")
+                                and isinstance(pkg_info["manifest"].get("math_model"), Mapping)
+                                else None
+                            ),
                         )
                     )
     return entries

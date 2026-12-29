@@ -1,6 +1,6 @@
 # Public Contract Compatibility and Data Migration Policy
 
-> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: Architecture Constitution (`1.33.0`)
+> Status: Effective Specification; Spec Version: `1.0.0`; Governing Spec: Architecture Constitution (`1.34.0`)
 
 This page is the **sole authoritative** specification governing product versioning, public contract freeze boundaries, data upgrade/migration guarantees, and third-party artifact compatibility starting with the `2.0.0` general public release.
 
@@ -16,11 +16,11 @@ The product version is anchored to package metadata (`backend/pyproject.toml` as
 
 ## 2. Frozen Public Contract Baseline (`"1.0.0"`)
 
-`2.0.0` formally freezes all **14 contract assets** under `contracts/schemas/` (**13 public JSON Schemas + 1 platform engineering semantics data file**) at the `schema_version: "1.0.0"` stable baseline:
+`2.0.0` formally freezes the public contract assets under `contracts/schemas/` at the `schema_version: "1.0.0"` stable baseline; `2.2.0` adds the optional solver-agnostic model structure contract `ies.model-structure@1.0.0` within the same major line, totaling **15 contract assets** (**14 public JSON Schemas + 1 platform engineering semantics data file**):
 
-- **13 Public JSON Schemas (`schema_version: "1.0.0"`)**:
+- **14 Public JSON Schemas (`schema_version: "1.0.0"`)**:
   - Devices & Data Generation: `ies.device-model`, `ies.data-generator-input`
-  - Computation & Evaluation: `ies.calculation-config`, `ies.solver-bundle`, `ies.variable-map` (`variable-map-header-1.0.0.schema.json`), `ies.primal-solution`, `ies.engineering-solution`, `ies.financial-evaluation`, `ies.evaluation-report`
+  - Computation & Evaluation: `ies.calculation-config`, `ies.solver-bundle`, `ies.model-structure` (`model-structure-1.0.0.schema.json`, optional solver-agnostic structural hints), `ies.variable-map` (`variable-map-header-1.0.0.schema.json`), `ies.primal-solution`, `ies.engineering-solution`, `ies.financial-evaluation`, `ies.evaluation-report`
   - Ecosystem & Market: `ies.algorithm-plugin`, `ies.market-index`, `ies.market-submission`, `ies.publishers`
 - **1 Platform Engineering Semantics Data File (`schema_version: "1.0.0"`)**: `ies.platform-semantics` (`platform-semantics-1.0.0.json`)
 

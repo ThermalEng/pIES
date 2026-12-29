@@ -217,6 +217,8 @@ def get_stage_catalog_case(
                 entry["precisions"] = list(meta["precisions"])
             if "outputs" in meta:
                 entry["outputs"] = list(meta["outputs"])
+        if spec.kind in ("generator", "solver") and spec.math_model is not None:
+            entry["math_model"] = thaw_json_value(spec.math_model)
         if spec.kind == "evaluator" and spec.indicators:
             entry["indicators"] = thaw_json_value(spec.indicators)
         if spec.kind in ("evaluator", "algorithm"):
@@ -431,6 +433,11 @@ def get_market_index_case(
                     if kind == "evaluator" and isinstance(entry.get("indicators"), list)
                     else {}
                 ),
+                **(
+                    {"math_model": dict(entry["math_model"])}
+                    if kind in ("generator", "solver") and isinstance(entry.get("math_model"), Mapping)
+                    else {}
+                ),
                 "sha256": str(entry["sha256"]),
                 "size_bytes": int(entry.get("size_bytes") or 0),
                 "readme_url": (
@@ -621,6 +628,10 @@ def get_market_artifact_detail_case(
     elif kind == "evaluator" and isinstance(entry.get("indicators"), list):
         dev_extra = {
             "indicators": list(entry["indicators"]),
+        }
+    elif kind in ("generator", "solver") and isinstance(entry.get("math_model"), Mapping):
+        dev_extra = {
+            "math_model": dict(entry["math_model"]),
         }
     return {
         "source": "market",

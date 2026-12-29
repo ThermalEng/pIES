@@ -16,7 +16,6 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import yaml
 from contracts import public_format
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
@@ -611,6 +610,8 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         meta["factor_presets"] = [dict(item) for item in manifest["factor_presets"]]
     if manifest.get("parameter_presets") is not None:
         meta["parameter_presets"] = [dict(item) for item in manifest["parameter_presets"]]
+    if isinstance(manifest.get("math_model"), Mapping):
+        meta["math_model"] = dict(manifest["math_model"])
     return meta
 
 
@@ -703,7 +704,8 @@ def _validate_selftest_output_schema(
     rel_out: str,
     actual_bytes: bytes,
     case_id: str,
-) -> None:
+    generator_has_math_model: bool = False,
+) -> dict[str, Any] | None:
     if kind == "data_generator" and rel_out == "output.csv":
         if "ies.device-data@1.0.0" in produces:
             from iesplan.devices.datacontract import canonicalize_device_data_v2
@@ -716,16 +718,21 @@ def _validate_selftest_output_schema(
                     f"(用例 {case_id!r}, {blocking[0].code})",
                     params={"case_id": case_id, "path": rel_out, "code": blocking[0].code},
                 )
-        return
+        return None
     target = _resolve_selftest_output_schema(kind, produces)
     if target is None:
-        return
+        return None
     expected_name, schema_file = target
     if rel_out != expected_name:
-        return
+        return None
     try:
         text = actual_bytes.decode("utf-8")
-        doc = yaml.safe_load(text) if expected_name.endswith(".yaml") else json.loads(text)
+        if expected_name.endswith(".yaml"):
+            from iesplan.core import yamlmini
+
+            doc = yamlmini.load(text)
+        else:
+            doc = json.loads(text)
     except Exception as exc:
         raise EcosystemValidationError(
             f"插件断网自检输出 {rel_out!r} 解析失败 (用例 {case_id!r}): {exc}",
@@ -745,6 +752,14 @@ def _validate_selftest_output_schema(
             f"插件断网自检输出 {rel_out!r} 未通过契约 {schema_file} 校验 ({loc}: {first.message})",
             params={"case_id": case_id, "path": rel_out, "schema": schema_file},
         )
+    if kind == "generator" and rel_out == "bundle/bundle.yaml":
+        if generator_has_math_model and not isinstance(doc.get("math_model"), Mapping):
+            raise EcosystemValidationError(
+                "生成器已在 plugin.yaml 声明 math_model，"
+                f"断网自检 bundle/bundle.yaml 必须提供实例 math_model (用例 {case_id!r})",
+                params={"case_id": case_id, "path": rel_out},
+            )
+    return doc
 
 
 def _run_selftest_case_via_job_runner(
@@ -758,6 +773,7 @@ def _run_selftest_case_via_job_runner(
     plugin_id: str,
     case: Mapping[str, Any],
     files: Mapping[str, bytes],
+    generator_has_math_model: bool = False,
     poll_interval: float = 0.05,
     timeout_seconds: float = 120.0,
 ) -> None:
@@ -859,13 +875,80 @@ def _run_selftest_case_via_job_runner(
                     params={"case_id": case_id, "missing_output": rel_out},
                 )
             actual_bytes = candidate_path.read_bytes()
-            _validate_selftest_output_schema(
+            bundle_doc = _validate_selftest_output_schema(
                 kind=kind,
                 produces=produces,
                 rel_out=rel_out,
                 actual_bytes=actual_bytes,
                 case_id=case_id,
+                generator_has_math_model=generator_has_math_model,
             )
+            if (
+                kind == "generator"
+                and rel_out == "bundle/bundle.yaml"
+                and isinstance(bundle_doc, Mapping)
+                and isinstance(bundle_doc.get("math_model"), Mapping)
+            ):
+                hints_path = bundle_doc["math_model"].get("structure_hints_path")
+                if isinstance(hints_path, str):
+                    declared = {
+                        str(e.get("path"))
+                        for e in (bundle_doc.get("inputs") or ())
+                        if isinstance(e, Mapping)
+                    }
+                    if hints_path not in declared:
+                        raise EcosystemValidationError(
+                            f"插件断网自检 bundle/bundle.yaml 声明的 structure_hints_path "
+                            f"{hints_path!r} 未列入 bundle.inputs",
+                            params={"case_id": case_id, "path": hints_path},
+                        )
+                    hints_rel = PurePosixPath("bundle") / hints_path
+                    hints_file = out_dir / hints_rel
+                    if (
+                        not hints_file.is_file()
+                        or hints_file.is_symlink()
+                        or not hints_file.resolve().is_relative_to(resolved_out)
+                    ):
+                        raise EcosystemValidationError(
+                            f"插件断网自检缺少声明的结构提示文件 {hints_rel.as_posix()!r}",
+                            params={"case_id": case_id, "missing_output": hints_rel.as_posix()},
+                        )
+                    try:
+                        hints_obj = json.loads(hints_file.read_bytes().decode("utf-8"))
+                    except Exception as exc:
+                        raise EcosystemValidationError(
+                            f"插件断网自检结构提示文件 {hints_rel.as_posix()!r} JSON 解析失败: {exc}",
+                            params={"case_id": case_id, "path": hints_rel.as_posix()},
+                        ) from exc
+                    if not isinstance(hints_obj, Mapping):
+                        raise EcosystemValidationError(
+                            f"插件断网自检结构提示文件 {hints_rel.as_posix()!r} 顶层须为 JSON 对象",
+                            params={"case_id": case_id, "path": hints_rel.as_posix()},
+                        )
+                    ms_validator = Draft202012Validator(
+                        load_contract_schema("model-structure-1.0.0.schema.json")
+                    )
+                    ms_errs = sorted(
+                        ms_validator.iter_errors(hints_obj),
+                        key=lambda e: list(e.absolute_path),
+                    )
+                    if ms_errs:
+                        first = ms_errs[0]
+                        loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
+                        raise EcosystemValidationError(
+                            f"插件断网自检结构提示文件 {hints_rel.as_posix()!r} 未通过 "
+                            f"model-structure-1.0.0.schema.json 校验 ({loc}: {first.message})",
+                            params={"case_id": case_id, "path": hints_rel.as_posix()},
+                        )
+                    from iesplan.computation.bundle import validate_model_structure_invariants
+
+                    try:
+                        validate_model_structure_invariants(hints_obj, hints_rel.as_posix())
+                    except ValueError as exc:
+                        raise EcosystemValidationError(
+                            str(exc),
+                            params={"case_id": case_id, "path": hints_rel.as_posix()},
+                        ) from exc
             if rel_out in expected_map:
                 _compare_expected_bytes(actual_bytes, expected_map[rel_out], rel_out)
     finally:
@@ -974,6 +1057,7 @@ def _execute_plugin_build_and_selftest(
                 plugin_id=plugin_id,
                 case=case,
                 files=files,
+                generator_has_math_model=isinstance(meta.get("math_model"), Mapping),
             )
 
         with session_factory() as db:
@@ -1655,6 +1739,11 @@ def _build_plugin_detail_specs(record: LocalArtifactRecord) -> dict[str, Any]:
         **(
             {"parameter_presets": list(meta["parameter_presets"])}
             if isinstance(meta.get("parameter_presets"), list) and meta["parameter_presets"]
+            else {}
+        ),
+        **(
+            {"math_model": dict(meta["math_model"])}
+            if record.kind in ("generator", "solver") and isinstance(meta.get("math_model"), Mapping)
             else {}
         ),
         "parameters_schema": dict(meta.get("parameters_schema") or {}),

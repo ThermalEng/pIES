@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +27,52 @@ EVALUATION_REPORT_CONTRACT = "ies.evaluation-report@1.0.0"
 SUPPORTED_EVALUATOR_OUTPUT_CONTRACTS = frozenset(
     {FINANCIAL_EVALUATION_CONTRACT, EVALUATION_REPORT_CONTRACT}
 )
+MODEL_STRUCTURE_CONTRACT = "ies.model-structure@1.0.0"
+MODEL_STRUCTURE_SCHEMA_FILE = "model-structure-1.0.0.schema.json"
+
+#: 混合整数类型天然包容对应的连续特例（连续退化包容规则）。
+PROBLEM_TYPE_SUBSUMED_BY: dict[str, frozenset[str]] = {
+    "lp": frozenset({"lp", "milp"}),
+    "qp": frozenset({"qp", "miqp"}),
+    "socp": frozenset({"socp", "misocp"}),
+    "nlp": frozenset({"nlp", "minlp"}),
+}
+
+
+def problem_type_supported(
+    required_type: str,
+    supported_types: Sequence[str] | set[str] | frozenset[str],
+) -> bool:
+    """判定求解器声明的 problem_types 是否支持目标问题类型（含连续退化包容）。"""
+    supported = set(supported_types)
+    if required_type in supported:
+        return True
+    accepted = PROBLEM_TYPE_SUBSUMED_BY.get(required_type)
+    if accepted is not None and (accepted & supported):
+        return True
+    return False
+
+
+def _freeze_math_model(kind: str, raw: object) -> Mapping[str, object] | None:
+    if raw is None:
+        return None
+    if kind not in ("generator", "solver"):
+        raise ValueError(f"仅 generator/solver 允许声明 math_model，当前 kind={kind!r}")
+    if not isinstance(raw, Mapping):
+        raise TypeError("math_model 须为 Mapping 或 None")
+    return freeze_json_value(dict(raw))  # type: ignore[return-value]
+
+
+@dataclass(frozen=True, slots=True)
+class GeneratorSolverCompatibility:
+    """生成器与求解器配对的只读兼容性评估结果（Layer 1 + Layer 2）。"""
+
+    compatible: bool
+    reason: str | None = None
+    message_key: str | None = None
+    params: Mapping[str, Any] = field(default_factory=dict)
+    missing_conditional_capabilities: tuple[str, ...] = ()
+    matched_structure_hints: tuple[str, ...] = ()
 
 
 def _freeze_contract_list(values: object, name: str) -> tuple[str, ...]:
@@ -57,6 +103,7 @@ class StagePluginSpec:
     indicators: tuple[Mapping[str, object], ...] = ()
     factor_presets: tuple[Mapping[str, object], ...] = ()
     parameter_presets: tuple[Mapping[str, object], ...] = ()
+    math_model: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         check_provider_ref(f"{self.plugin_id}@{self.version}", "plugin")
@@ -75,6 +122,7 @@ class StagePluginSpec:
         if len(set(capabilities)) != len(capabilities):
             raise ValueError(f"capabilities 条目不得重复: {list(capabilities)!r}")
         object.__setattr__(self, "capabilities", capabilities)
+        object.__setattr__(self, "math_model", _freeze_math_model(self.kind, self.math_model))
         for attr in ("modes", "outputs"):
             raw = tuple(getattr(self, attr))
             if any(not isinstance(item, str) or not item for item in raw):
@@ -141,6 +189,114 @@ class StagePluginSpec:
             indicators=tuple(manifest.get("indicators") or ()),
             factor_presets=tuple(manifest.get("factor_presets") or ()),
             parameter_presets=tuple(manifest.get("parameter_presets") or ()),
+            math_model=manifest.get("math_model"),
+        )
+
+
+def assess_generator_solver_compatibility(
+    gen_spec: StagePluginSpec,
+    sol_spec: StagePluginSpec,
+) -> GeneratorSolverCompatibility:
+    """只读评估生成器与求解器静态兼容性（Layer 1 文件契约 + Layer 2 数学模型能力）。"""
+    if not sol_spec.consumes or not (set(gen_spec.produces) & set(sol_spec.consumes)):
+        gen_produces = ", ".join(gen_spec.produces)
+        sol_consumes = ", ".join(sol_spec.consumes)
+        return GeneratorSolverCompatibility(
+            compatible=False,
+            reason="incompatible-solver-contract",
+            message_key="ies.diag.task.solver_contract_incompatible",
+            params={
+                "generator": gen_spec.ref,
+                "solver": sol_spec.ref,
+                "generator_produces": gen_produces,
+                "solver_consumes": sol_consumes,
+            },
+        )
+
+    gen_mm = gen_spec.math_model
+    sol_mm = sol_spec.math_model
+    if gen_mm is None or sol_mm is None:
+        return GeneratorSolverCompatibility(compatible=True)
+
+    problem_type = str(gen_mm.get("problem_type") or "")
+    supported_types = tuple(str(x) for x in (sol_mm.get("supported_problem_types") or ()))
+    required_caps = tuple(str(x) for x in (gen_mm.get("required_capabilities") or ()))
+    conditional_caps = tuple(str(x) for x in (gen_mm.get("conditional_capabilities") or ()))
+    supported_caps = {str(x) for x in (sol_mm.get("supported_capabilities") or ())}
+    gen_hints = {str(x) for x in (gen_mm.get("structure_hints") or ())}
+    sol_hints = {str(x) for x in (sol_mm.get("supported_structure_hints") or ())}
+
+    type_ok = problem_type_supported(problem_type, supported_types)
+    missing_req = tuple(sorted(c for c in required_caps if c not in supported_caps))
+    if not type_ok or missing_req:
+        return GeneratorSolverCompatibility(
+            compatible=False,
+            reason="incompatible-math-model",
+            message_key="ies.diag.task.solver_math_model_incompatible",
+            params={
+                "generator": gen_spec.ref,
+                "solver": sol_spec.ref,
+                "problem_type": problem_type,
+                "supported_problem_types": ", ".join(supported_types),
+                "missing_capabilities": ", ".join(missing_req) if missing_req else "—",
+            },
+        )
+
+    missing_cond = tuple(sorted(c for c in conditional_caps if c not in supported_caps))
+    matched_hints = tuple(sorted(gen_hints & sol_hints))
+    return GeneratorSolverCompatibility(
+        compatible=True,
+        missing_conditional_capabilities=missing_cond,
+        matched_structure_hints=matched_hints,
+    )
+
+
+def validate_bundle_for_solver(
+    *,
+    bundle_contract: str,
+    bundle_math_model: Mapping[str, object] | None,
+    solver_spec: StagePluginSpec,
+) -> None:
+    """Layer 3 求解启动前闸门：核对实际 Bundle 契约与实例数学能力是否满足求解器声明。"""
+    if bundle_contract not in solver_spec.consumes:
+        sol_consumes = ", ".join(solver_spec.consumes)
+        raise ComputationUnavailableError(
+            f"实际生成的求解包契约 {bundle_contract!r} 与求解器 {solver_spec.ref!r} "
+            f"consumes={list(solver_spec.consumes)!r} 不兼容",
+            reason="incompatible-solver-contract",
+            message_key="ies.diag.task.solver_bundle_contract_incompatible",
+            params={
+                "contract": bundle_contract,
+                "solver": solver_spec.ref,
+                "solver_consumes": sol_consumes,
+            },
+            stage="solve",
+        )
+
+    sol_mm = solver_spec.math_model
+    if bundle_math_model is None or sol_mm is None:
+        return
+
+    problem_type = str(bundle_math_model.get("problem_type") or "")
+    supported_types = tuple(str(x) for x in (sol_mm.get("supported_problem_types") or ()))
+    required_caps = tuple(str(x) for x in (bundle_math_model.get("required_capabilities") or ()))
+    supported_caps = {str(x) for x in (sol_mm.get("supported_capabilities") or ())}
+
+    type_ok = problem_type_supported(problem_type, supported_types)
+    missing_req = tuple(sorted(c for c in required_caps if c not in supported_caps))
+    if not type_ok or missing_req:
+        raise ComputationUnavailableError(
+            f"实际生成的数学模型 (problem_type={problem_type!r}, missing={list(missing_req)!r}) "
+            f"与求解器 {solver_spec.ref!r} 不兼容",
+            reason="incompatible-math-model",
+            message_key="ies.diag.task.solver_bundle_math_model_incompatible",
+            params={
+                "solver": solver_spec.ref,
+                "problem_type": problem_type,
+                "supported_problem_types": ", ".join(supported_types),
+                "missing_capabilities": ", ".join(missing_req) if missing_req else "—",
+            },
+            stage="solve",
         )
 
 
@@ -342,11 +498,24 @@ def validate_stage_compatibility(
                     location_label="options/solver",
                 )
         if gen_spec is not None and sol_spec is not None:
-            if not sol_spec.consumes or not (set(gen_spec.produces) & set(sol_spec.consumes)):
+            pair_check = assess_generator_solver_compatibility(gen_spec, sol_spec)
+            if not pair_check.compatible:
+                if pair_check.reason == "incompatible-solver-contract":
+                    msg = (
+                        f"生成器 {gen_spec.ref!r} produces={list(gen_spec.produces)!r} "
+                        f"与求解器 {sol_spec.ref!r} consumes={list(sol_spec.consumes)!r} 不匹配"
+                    )
+                else:
+                    msg = (
+                        f"求解器 {sol_spec.ref!r} 不满足生成器 {gen_spec.ref!r} 的数学模型要求 "
+                        f"(problem_type={pair_check.params.get('problem_type')!r}, "
+                        f"missing={pair_check.params.get('missing_capabilities')!r})"
+                    )
                 raise ComputationUnavailableError(
-                    f"生成器 {gen_spec.ref!r} produces={list(gen_spec.produces)!r} "
-                    f"与求解器 {sol_spec.ref!r} consumes={list(sol_spec.consumes)!r} 不匹配",
-                    reason="incompatible-contracts",
+                    msg,
+                    reason=pair_check.reason or "incompatible-math-model",
+                    message_key=pair_check.message_key,
+                    params=pair_check.params,
                 )
         # Backend restricted-subprocess ResultAdapter restores primal-solution -> engineering-solution.
         downstream_available_contracts = {ENGINEERING_SOLUTION_CONTRACT}

@@ -446,6 +446,7 @@ class SolverBundleManifest:
     inputs: tuple[Mapping[str, object], ...] = ()
     outputs: tuple[Mapping[str, object], ...] = ()
     extensions: Mapping[str, object] = field(default_factory=dict)
+    math_model: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         if self.schema != SOLVER_BUNDLE_SCHEMA:
@@ -461,14 +462,19 @@ class SolverBundleManifest:
         if not isinstance(self.extensions, Mapping):
             raise TypeError("extensions 须为 Mapping")
         check_finite_json(self.extensions, "extensions")
+        if self.math_model is not None:
+            if not isinstance(self.math_model, Mapping):
+                raise TypeError("math_model 须为 Mapping 或 None")
+            check_finite_json(self.math_model, "math_model")
+            object.__setattr__(self, "math_model", freeze_json_value(dict(self.math_model)))
         object.__setattr__(self, "bundle", freeze_json_value(dict(self.bundle)))
         object.__setattr__(self, "inputs", _freeze_io_entries(self.inputs, "inputs"))
         object.__setattr__(self, "outputs", _freeze_io_entries(self.outputs, "outputs"))
         object.__setattr__(self, "extensions", freeze_json_value(dict(self.extensions)))
 
     def to_dict(self) -> dict[str, Any]:
-        """序列化为 JSON 兼容独立副本。"""
-        return {
+        """序列化为 JSON 兼容独立副本（仅在非 None 时写出 math_model 以保持旧包字节不变）。"""
+        payload: dict[str, Any] = {
             "schema": self.schema,
             "schema_version": self.schema_version,
             "bundle": thaw_json_value(self.bundle),
@@ -476,6 +482,9 @@ class SolverBundleManifest:
             "outputs": [_thaw_entry(entry) for entry in self.outputs],
             "extensions": thaw_json_value(self.extensions),
         }
+        if self.math_model is not None:
+            payload["math_model"] = thaw_json_value(self.math_model)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ies.model-structure/1.0.0",
+  "title": "ies.model-structure 1.0.0 Optional Solver-Agnostic Model Structure Contract",
+  "description": "Optional solver-agnostic structural metadata emitted alongside a Solver Bundle (0-based original MPS row/column indices). Solvers may freely consume or ignore this document.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schema_version",
+    "problem_type",
+    "num_columns",
+    "num_rows"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "ies.model-structure" },
+    "schema_version": { "const": "1.0.0" },
+    "problem_type": {
+      "enum": ["lp", "milp", "qp", "miqp", "socp", "misocp", "nlp", "minlp"]
+    },
+    "num_columns": { "type": "integer", "minimum": 0 },
+    "num_rows": { "type": "integer", "minimum": 0 },
+    "complementarity_families": {
+      "type": "array",
+      "description": "Verified complementarity mutual-exclusion families using 0-based original MPS indices: [z_col, x_col, y_col, row_x, row_y].",
+      "items": {
+        "type": "object",
+        "required": ["family_id", "kind", "pairs"],
+        "additionalProperties": false,
+        "properties": {
+          "family_id": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "minLength": 1 },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "minItems": 5,
+              "maxItems": 5,
+              "items": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "integer_groups": {
+      "type": "object",
+      "description": "Disjoint partition of all non-mutex integer/binary columns (excluding binaries listed in complementarity_families[].pairs). Empty arrays explicitly certify zero non-mutex integer columns.",
+      "required": ["strategic", "step"],
+      "additionalProperties": false,
+      "properties": {
+        "strategic": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "uniqueItems": true
+        },
+        "step": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "uniqueItems": true
+        }
+      }
+    },
+    "global_continuous_cols": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0 },
+      "uniqueItems": true
+    },
+    "column_scale_exponents": {
+      "type": "object",
+      "description": "Optional non-zero power-of-2 column scaling exponents {col_index_str: int_exp} representing original_x = 2^exp * scaled_x, allowing solvers to map absolute zero tolerances back to the original scale.",
+      "propertyNames": { "pattern": "^(0|[1-9][0-9]*)$" },
+      "additionalProperties": { "type": "integer", "not": { "const": 0 } }
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Reserved extension point for future structural metadata (e.g. temporal blocks, stochastic scenario trees, robust uncertainty sets)."
+    }
+  }
+}

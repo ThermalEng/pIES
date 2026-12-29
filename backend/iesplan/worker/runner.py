@@ -661,19 +661,30 @@ def _handle_failure(
     """失败收拢(03 §6.3): 快照/输入问题 → blocking insufficient_evidence。"""
     resolved_stage = stage or "solve"
     if isinstance(exc, worker_app.ComputationUnavailableError):
+        fail_stage = stage or exc.stage or "generate"
+        is_math_incompat = exc.reason in ("incompatible-math-model", "incompatible-solver-contract")
+        fail_msg_key = exc.message_key or "ies.diag.task.exec_unavailable"
+        fail_fix_key = (
+            "ies.fix.task.solver_math_incompatible"
+            if is_math_incompat
+            else "ies.fix.task.exec_unavailable"
+        )
+        fail_ctx: dict[str, Any] = {
+            "task_id": claim.task_id,
+            "stage": fail_stage,
+            "reason_code": exc.reason or "compute_unavailable",
+            "message_key": fail_msg_key,
+            "fix_hint_key": fail_fix_key,
+        }
+        if exc.params:
+            fail_ctx.update(exc.params)
         worker_app.run_worker_transaction(
             factory, worker_app.fail_attempt, claim, code=TASK_SOLVE_FAILED,
             message=f"{exc} (reason={exc.reason})",
             level=SEVERITY_ERROR,
             model_source=exc.model_source,
             stack_trace=traceback.format_exc(limit=10),
-            context={
-                "task_id": claim.task_id,
-                "stage": stage or "generate",
-                "reason_code": exc.reason or "compute_unavailable",
-                "message_key": "ies.diag.task.exec_unavailable",
-                "fix_hint_key": "ies.fix.task.exec_unavailable",
-            },
+            context=fail_ctx,
         )
         return "failed"
     if isinstance(exc, SnapshotInputError):

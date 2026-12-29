@@ -48,6 +48,8 @@ extensions: {}
 
 官方可选 `input/acceleration.json` 使用 `ies.solver-acceleration@1.0.0`，以原始 MPS 的 0-based 行列位置描述经核验的有限界互斥族、按全局/逐步分类的非互斥整数列，以及可选的全局连续规划列 `global_continuous_cols`。这些列提示用于构造初始可行候选，不增加模型约束。临时固定的上下界与整数性必须恢复；候选须通过原模型检查，受限候选不构成全局最优证明。
 
+自 `2.2.0` 契约扩展起，`bundle.yaml` 可选携带 `math_model` 实例特征段（`problem_type`、`required_capabilities`、可选成对的 `structure_hints_path` / `structure_hints_schema` 与可选规模统计 `stats`），并支持以通用求解器无关的 `input/model_structure.json`（`ies.model-structure@1.0.0`，含互斥 `complementarity_families`、非互斥整数列分组 `integer_groups`、`global_continuous_cols` 与可选非零 `column_scale_exponents`）替代求解器专属加速提示。无显式整数/二元列但包含 `SOS1` 节时，`problem_type` 必须标为 `milp` 且 `required_capabilities` 必须包含 `sos1`。凡在 `plugin.yaml` 声明了 `math_model` 的生成器，在产出 `bundle.yaml` 时必须提供实例 `math_model`。
+
 ### 分块内容与生命周期
 
 Bundle 内输入与输出文件统一采用可重复按块读取的只读内容协议（`Content.iter_chunks() -> Iterator[bytes]`），避免在生成、检查点持久化、运行时复制与结果适配过程中把大文件整包拼装进内存：

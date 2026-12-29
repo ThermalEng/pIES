@@ -98,6 +98,12 @@
                 "minItems": 1,
                 "items": { "$ref": "#/$defs/indicator_summary" }
               },
+              "math_model": {
+                "oneOf": [
+                  { "$ref": "#/$defs/generator_math_model" },
+                  { "$ref": "#/$defs/solver_math_model" }
+                ]
+              },
               "url": { "$ref": "#/$defs/relative_path" },
               "readme_url": { "$ref": "#/$defs/relative_path" },
               "readme_zh_url": { "$ref": "#/$defs/relative_path" },
@@ -111,8 +117,24 @@
               "sha256": { "$ref": "#/$defs/sha256_hex" },
               "size_bytes": { "type": "integer", "minimum": 1 }
             },
-            "if": { "properties": { "kind": { "const": "evaluator" } }, "required": ["kind"] },
-            "else": { "not": { "required": ["indicators"] } }
+            "allOf": [
+              {
+                "if": { "properties": { "kind": { "const": "evaluator" } }, "required": ["kind"] },
+                "else": { "not": { "required": ["indicators"] } }
+              },
+              {
+                "if": { "properties": { "kind": { "const": "generator" } }, "required": ["kind"] },
+                "then": { "properties": { "math_model": { "$ref": "#/$defs/generator_math_model" } } }
+              },
+              {
+                "if": { "properties": { "kind": { "const": "solver" } }, "required": ["kind"] },
+                "then": { "properties": { "math_model": { "$ref": "#/$defs/solver_math_model" } } }
+              },
+              {
+                "if": { "properties": { "kind": { "enum": ["generator", "solver"] } }, "required": ["kind"] },
+                "else": { "not": { "required": ["math_model"] } }
+              }
+            ]
           }
         ]
       }
@@ -147,6 +169,74 @@
         "id": { "type": "string", "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$" },
         "label": { "$ref": "#/$defs/localized_name" },
         "unit": { "type": "string", "minLength": 1 }
+      }
+    },
+    "problem_type": {
+      "enum": ["lp", "milp", "qp", "miqp", "socp", "misocp", "nlp", "minlp"]
+    },
+    "math_capability": {
+      "enum": [
+        "linear_objective",
+        "linear_constraints",
+        "integer_vars",
+        "binary_vars",
+        "sos1",
+        "sos2",
+        "quadratic_objective",
+        "quadratic_constraints",
+        "conic_constraints",
+        "nonlinear_objective",
+        "nonlinear_constraints",
+        "indicator_constraints"
+      ]
+    },
+    "structure_hint": {
+      "enum": ["complementarity_families", "integer_groups", "global_continuous"]
+    },
+    "generator_math_model": {
+      "type": "object",
+      "required": ["problem_type", "required_capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "problem_type": { "$ref": "#/$defs/problem_type" },
+        "required_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "conditional_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "structure_hints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/structure_hint" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "solver_math_model": {
+      "type": "object",
+      "required": ["supported_problem_types", "supported_capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "supported_problem_types": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/problem_type" },
+          "uniqueItems": true
+        },
+        "supported_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "supported_structure_hints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/structure_hint" },
+          "uniqueItems": true
+        }
       }
     },
     "localized_name": {

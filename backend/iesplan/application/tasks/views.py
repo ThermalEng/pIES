@@ -198,7 +198,9 @@ _DIAG_CONTEXT_ALLOWLIST: frozenset[str] = frozenset(
      "model_source", "stage", "reason", "reason_code", "worker_resources", "cause", "exit_code",
      "memory_limit_status", "memory_limit_bytes", "evaluator",
      "event", "retry", "message_key", "fix_hint_key",
-     "channel", "confirmation_channel", "mcp_token_id"}
+     "channel", "confirmation_channel", "mcp_token_id",
+     "generator", "solver", "contract", "generator_produces", "solver_consumes",
+     "problem_type", "supported_problem_types", "missing_capabilities", "bundle_error"}
 )
 
 

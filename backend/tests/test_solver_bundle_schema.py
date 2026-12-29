@@ -214,3 +214,145 @@ def test_bundle_binding_against_stage_specs_and_config() -> None:
         binding = {"generator_spec": generator, "solver_spec": solver, "config": config, **changes}
         with pytest.raises(ValueError, match=diagnostic):
             validate_bundle(raw, **binding)
+
+
+def test_bundle_math_model_serialization_schema_and_validation() -> None:
+    """Slice 1: bundle.yaml math_model optional serialization, paired hints, and generator closure."""
+    from iesplan.core.schemas import load_contract_schema
+
+    raw = json.loads(OFFICIAL.read_bytes())
+    # Without math_model: to_dict() MUST NOT include "math_model" key (legacy byte parity).
+    legacy_manifest = validate_bundle(raw)
+    assert "math_model" not in legacy_manifest.to_dict()
+
+    math_model = {
+        "problem_type": "milp",
+        "required_capabilities": [
+            "linear_objective",
+            "linear_constraints",
+            "integer_vars",
+            "binary_vars",
+        ],
+        "structure_hints_path": "input/model_structure.json",
+        "structure_hints_schema": "ies.model-structure@1.0.0",
+        "stats": {
+            "num_columns": 120,
+            "num_rows": 80,
+            "num_nonzeros": 400,
+            "num_integer_vars": 10,
+            "num_binary_vars": 10,
+            "num_sos1": 0,
+        },
+    }
+    raw_with_mm = {
+        **raw,
+        "inputs": [
+            *raw["inputs"],
+            {"path": "input/model_structure.json", "media_type": "application/json"},
+        ],
+        "math_model": math_model,
+    }
+    manifest_mm = validate_bundle(raw_with_mm)
+    dumped = manifest_mm.to_dict()
+    assert dumped["math_model"] == math_model
+    yaml_bytes = manifest_to_yaml_bytes(manifest_mm)
+    assert validate_bundle(yaml_load(yaml_bytes.decode("utf-8"))).to_dict()["math_model"] == math_model
+
+    # dependentRequired: structure_hints_path and structure_hints_schema must appear in pairs.
+    bundle_validator = Draft202012Validator(load_bundle_schema())
+    sos = {"problem_type": "milp", "required_capabilities": ["sos1"], "stats": {"num_sos1": 1}}
+    validate_bundle({**raw, "math_model": sos})
+    for invalid in (
+        {**sos, "problem_type": "lp"},
+        {**sos, "required_capabilities": []},
+        {**math_model, "problem_type": "lp", "stats": {"num_integer_vars": 1}},
+        {**math_model, "problem_type": "lp", "stats": {"num_binary_vars": 1}},
+        {**math_model, "structure_hints_schema": "ies.model-structure@2.0.0"},
+    ):
+        assert not bundle_validator.is_valid({**raw_with_mm, "math_model": invalid}), invalid
+    only_path = {
+        **raw_with_mm,
+        "math_model": {k: v for k, v in math_model.items() if k != "structure_hints_schema"},
+    }
+    assert not bundle_validator.is_valid(only_path)
+    with pytest.raises(ValueError, match="structure_hints_schema"):
+        validate_bundle(only_path)
+
+    only_schema = {
+        **raw_with_mm,
+        "math_model": {k: v for k, v in math_model.items() if k != "structure_hints_path"},
+    }
+    assert not bundle_validator.is_valid(only_schema)
+    with pytest.raises(ValueError, match="structure_hints_path"):
+        validate_bundle(only_schema)
+
+    # structure_hints_path not listed in manifest.inputs must be rejected by validate_bundle().
+    undeclared_hints = {**raw, "math_model": math_model}
+    with pytest.raises(ValueError, match=r"structure_hints_path.*manifest\.inputs"):
+        validate_bundle(undeclared_hints)
+
+    # Generator declaring math_model MUST emit bundle.math_model; legacy generator stays exempt.
+    empty_parameters = {"type": "object", "additionalProperties": False}
+    gen_with_mm = StagePluginSpec(
+        plugin_id="ies.generator.highs_milp",
+        version="1.1.0",
+        kind="generator",
+        produces=("ies.solver-bundle.mps@1.0.0",),
+        parameters_schema=empty_parameters,
+        math_model={
+            "problem_type": "milp",
+            "required_capabilities": ["linear_objective", "linear_constraints", "integer_vars"],
+        },
+    )
+    gen_legacy = replace(gen_with_mm, math_model=None)
+    assert validate_bundle(raw, generator_spec=gen_legacy).math_model is None
+    with pytest.raises(ValueError, match=r"已声明 math_model.*必须提供实例 math_model"):
+        validate_bundle(raw, generator_spec=gen_with_mm)
+    assert validate_bundle(raw_with_mm, generator_spec=gen_with_mm).math_model is not None
+
+    # model-structure-1.0.0.schema.json positive & negative cases.
+    ms_validator = Draft202012Validator(load_contract_schema("model-structure-1.0.0.schema.json"))
+    valid_ms = {
+        "schema": "ies.model-structure",
+        "schema_version": "1.0.0",
+        "problem_type": "milp",
+        "num_columns": 120,
+        "num_rows": 80,
+        "complementarity_families": [
+            {"family_id": "bat:mutex", "kind": "technical", "pairs": [[10, 1, 2, 20, 21]]}
+        ],
+        "integer_groups": {"strategic": [0], "step": [11, 12]},
+        "global_continuous_cols": [3, 4],
+        "column_scale_exponents": {"0": 2, "10": -3},
+        "extensions": {},
+    }
+    ms_validator.validate(valid_ms)
+    # Minimal document + empty integer_groups certifying zero non-mutex integers.
+    ms_validator.validate(
+        {
+            "schema": "ies.model-structure",
+            "schema_version": "1.0.0",
+            "problem_type": "lp",
+            "num_columns": 10,
+            "num_rows": 5,
+            "integer_groups": {"strategic": [], "step": []},
+        }
+    )
+
+    invalid_ms_cases = [
+        {k: v for k, v in valid_ms.items() if k != "problem_type"},
+        {**valid_ms, "problem_type": "unknown"},
+        {
+            **valid_ms,
+            "complementarity_families": [{"family_id": "f", "kind": "technical", "pairs": [[1, 2, 3, 4]]}],
+        },
+        {**valid_ms, "integer_groups": {"strategic": [1, 1], "step": []}},
+        {**valid_ms, "integer_groups": {}},
+        {**valid_ms, "integer_groups": {"step": []}},
+        {**valid_ms, "column_scale_exponents": {"1": 0}},
+        {**valid_ms, "column_scale_exponents": {"01": 2}},
+        {**valid_ms, "column_scale_exponents": {"1": 1.5}},
+        {**valid_ms, "unexpected_key": True},
+    ]
+    for bad_ms in invalid_ms_cases:
+        assert not ms_validator.is_valid(bad_ms), bad_ms

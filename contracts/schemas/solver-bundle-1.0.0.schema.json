@@ -26,6 +26,9 @@
         "contract": { "$ref": "#/$defs/provider_ref" }
       }
     },
+    "math_model": {
+      "$ref": "#/$defs/bundle_math_model"
+    },
     "inputs": {
       "type": "array",
       "description": "只读输入文件声明（限定于 input/ 目录下，禁止覆盖保留清单 bundle.yaml）。",
@@ -75,6 +78,100 @@
       "type": "string",
       "description": "Bundle 输出相对路径：须位于 output/ 下，不含反斜杠、空段或 .. 路径段。",
       "pattern": "^(?!.*\\\\)(?!.*/$)(?!.*//)(?!.*(^|/)\\.\\.(/|$))output/.+$"
+    },
+    "problem_type": {
+      "enum": ["lp", "milp", "qp", "miqp", "socp", "misocp", "nlp", "minlp"]
+    },
+    "math_capability": {
+      "enum": [
+        "linear_objective",
+        "linear_constraints",
+        "integer_vars",
+        "binary_vars",
+        "sos1",
+        "sos2",
+        "quadratic_objective",
+        "quadratic_constraints",
+        "conic_constraints",
+        "nonlinear_objective",
+        "nonlinear_constraints",
+        "indicator_constraints"
+      ]
+    },
+    "bundle_math_model": {
+      "type": "object",
+      "description": "本次实际生成数学模型实例的特征声明（求解器无关）。",
+      "required": ["problem_type", "required_capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "problem_type": { "$ref": "#/$defs/problem_type" },
+        "required_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "structure_hints_path": { "$ref": "#/$defs/input_relative_path" },
+        "structure_hints_schema": { "const": "ies.model-structure@1.0.0" },
+        "stats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "num_columns": { "type": "integer", "minimum": 0 },
+            "num_rows": { "type": "integer", "minimum": 0 },
+            "num_nonzeros": { "type": "integer", "minimum": 0 },
+            "num_integer_vars": { "type": "integer", "minimum": 0 },
+            "num_binary_vars": { "type": "integer", "minimum": 0 },
+            "num_sos1": { "type": "integer", "minimum": 0 }
+          }
+        }
+      },
+      "dependentRequired": {
+        "structure_hints_path": ["structure_hints_schema"],
+        "structure_hints_schema": ["structure_hints_path"]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["stats"],
+            "properties": {
+              "stats": {
+                "required": ["num_sos1"],
+                "properties": { "num_sos1": { "type": "integer", "minimum": 1 } }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "problem_type": { "const": "milp" },
+              "required_capabilities": { "contains": { "const": "sos1" } }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["stats"],
+            "properties": {
+              "stats": {
+                "anyOf": [
+                  {
+                    "required": ["num_integer_vars"],
+                    "properties": { "num_integer_vars": { "type": "integer", "minimum": 1 } }
+                  },
+                  {
+                    "required": ["num_binary_vars"],
+                    "properties": { "num_binary_vars": { "type": "integer", "minimum": 1 } }
+                  }
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "problem_type": { "not": { "const": "lp" } }
+            }
+          }
+        }
+      ]
     }
   }
 }

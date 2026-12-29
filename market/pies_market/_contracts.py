@@ -312,9 +312,11 @@ def load_contract_schema(filename: str) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _validate_against_schema(data: Mapping[str, Any], schema_filename: str, label: str) -> None:
+def _validate_against_schema(data: object, schema_filename: str, label: str) -> None:
+    if not isinstance(data, Mapping):
+        raise MarketError(f"{label} must be a JSON object/mapping")
     validator = Draft202012Validator(load_contract_schema(schema_filename))
-    errors = sorted(validator.iter_errors(dict(data)), key=lambda e: list(e.absolute_path))
+    errors = sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path))
     if errors:
         first = errors[0]
         loc = "/".join(str(p) for p in first.absolute_path) or "<root>"
@@ -1279,6 +1281,7 @@ def validate_stage_outputs(
     out_dir: str | Path,
     *,
     produces: list[str] | tuple[str, ...] = (),
+    generator_has_math_model: bool = False,
 ) -> None:
     """Validate stage container output files against single-source contracts/schemas/."""
     out = Path(out_dir)
@@ -1293,6 +1296,54 @@ def validate_stage_outputs(
         if not isinstance(data, Mapping):
             raise MarketError("bundle/bundle.yaml must be a mapping")
         _validate_against_schema(data, "solver-bundle-1.0.0.schema.json", "bundle/bundle.yaml")
+        math_model = data.get("math_model")
+        if generator_has_math_model and not isinstance(math_model, Mapping):
+            raise MarketError(
+                "generator declared math_model in plugin.yaml but bundle/bundle.yaml omitted math_model"
+            )
+        if isinstance(math_model, Mapping):
+            hints_path = math_model.get("structure_hints_path")
+            if isinstance(hints_path, str):
+                declared_inputs = {
+                    str(entry.get("path"))
+                    for entry in (data.get("inputs") or ())
+                    if isinstance(entry, Mapping)
+                }
+                if hints_path not in declared_inputs:
+                    raise MarketError(
+                        f"bundle/bundle.yaml math_model.structure_hints_path {hints_path!r} "
+                        "not declared in bundle.inputs"
+                    )
+                hints_file = out / "bundle" / hints_path
+                if not hints_file.is_file():
+                    raise MarketError(
+                        f"generator output missing declared structure hints file bundle/{hints_path}"
+                    )
+                hints_doc = read_json_file(hints_file)
+                _validate_against_schema(
+                    hints_doc,
+                    "model-structure-1.0.0.schema.json",
+                    f"bundle/{hints_path}",
+                )
+                groups = hints_doc.get("integer_groups")
+                if isinstance(groups, Mapping):
+                    strategic = set(groups.get("strategic") or ())
+                    step = set(groups.get("step") or ())
+                    if strategic & step:
+                        raise MarketError(
+                            f"bundle/{hints_path} integer_groups.strategic and step must be disjoint"
+                        )
+                    mutex_bins: set[int] = set()
+                    for fam in hints_doc.get("complementarity_families") or ():
+                        if isinstance(fam, Mapping):
+                            for pair in fam.get("pairs") or ():
+                                if isinstance(pair, (list, tuple)) and pair:
+                                    mutex_bins.add(int(pair[0]))
+                    if (strategic | step) & mutex_bins:
+                        raise MarketError(
+                            f"bundle/{hints_path} integer_groups must not overlap "
+                            "complementarity_families binaries"
+                        )
         return
     if kind == "solver":
         data = read_json_file(out / "primal_solution.json")

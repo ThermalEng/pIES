@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from jsonschema import Draft202012Validator
 
+from iesplan.computation.contracts.compatibility import MODEL_STRUCTURE_SCHEMA_FILE
 from iesplan.computation.protocols import (
     CalculationConfig,
     SolverBundle,
@@ -69,6 +70,14 @@ def validate_bundle(
     manifest = SolverBundleManifest(**normalized)
     bundle_generator = str(manifest.bundle["generator"])
     bundle_contract = str(manifest.bundle["contract"])
+    declared_inputs = {str(entry["path"]) for entry in manifest.inputs}
+
+    if manifest.math_model is not None:
+        hints_path = manifest.math_model.get("structure_hints_path")
+        if isinstance(hints_path, str) and hints_path not in declared_inputs:
+            raise ValueError(
+                f"Bundle math_model.structure_hints_path {hints_path!r} 未在 manifest.inputs 中声明"
+            )
 
     if config is not None:
         if config.generator is None:
@@ -89,6 +98,10 @@ def validate_bundle(
                 f"Bundle 契约 {bundle_contract!r} 不在生成器 {generator_spec.ref!r} "
                 f"声明的 produces={list(generator_spec.produces)!r} 中"
             )
+        if generator_spec.math_model is not None and manifest.math_model is None:
+            raise ValueError(
+                f"生成器 {generator_spec.ref!r} 已声明 math_model，产出的 bundle.yaml 必须提供实例 math_model"
+            )
     if solver_spec is not None:
         if solver_spec.kind != "solver":
             raise ValueError(f"solver_spec 须为 solver 类型，得到 {solver_spec.kind!r}")
@@ -102,6 +115,29 @@ def validate_bundle(
                 f"不兼容 Bundle 契约 {bundle_contract!r}"
             )
     return manifest
+
+
+def validate_model_structure_invariants(doc: Mapping[str, Any], label: str = "model_structure.json") -> None:
+    """校核 model-structure 公开声明中的互斥与非重叠分组约束（仅在公开输出边界调用）。"""
+    groups = doc.get("integer_groups")
+    if not isinstance(groups, Mapping):
+        return
+    strategic = set(groups.get("strategic") or ())
+    step = set(groups.get("step") or ())
+    if strategic & step:
+        raise ValueError(
+            f"{label} integer_groups.strategic 与 step 存在重叠列"
+        )
+    mutex_bins: set[int] = set()
+    for fam in doc.get("complementarity_families") or ():
+        if isinstance(fam, Mapping):
+            for pair in fam.get("pairs") or ():
+                if isinstance(pair, (list, tuple)) and pair:
+                    mutex_bins.add(int(pair[0]))
+    if (strategic | step) & mutex_bins:
+        raise ValueError(
+            f"{label} integer_groups 不得与 complementarity_families 互斥二元列重叠"
+        )
 
 
 def manifest_to_yaml_bytes(manifest: SolverBundleManifest) -> bytes:
@@ -129,10 +165,12 @@ def export_bundle_files(bundle: SolverBundle) -> dict[str, Content]:
 
 
 __all__ = [
+    "MODEL_STRUCTURE_SCHEMA_FILE",
     "PRIMAL_SOLUTION_OUTPUT_PATH",
     "export_bundle_files",
     "load_bundle_schema",
     "manifest_to_yaml_bytes",
     "normalize_bundle",
     "validate_bundle",
+    "validate_model_structure_invariants",
 ]

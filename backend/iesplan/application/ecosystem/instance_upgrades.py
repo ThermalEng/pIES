@@ -222,6 +222,7 @@ def _build_stage_spec_from_artifact(artifact: LocalArtifactRecord) -> StagePlugi
         "factor_presets",
         "parameter_presets",
         "composition",
+        "math_model",
     ):
         if meta.get(key) is not None:
             manifest_like[key] = meta[key]

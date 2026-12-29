@@ -363,6 +363,14 @@ def _resolve_execution_refs(
                 params={"project_id": project_id, "generator": selected_ref, "solver": config.solver},
                 location={"object_type": "calculation_config", "object_id": project_id, "field": "solver"},
             ) from exc
+        if exc.reason in ("incompatible-solver-contract", "incompatible-math-model"):
+            raise InvalidRequestError(
+                str(exc),
+                code="TASK-REQ-008",
+                message_key=exc.message_key,
+                params={"project_id": project_id, **dict(exc.params or {})},
+                location={"object_type": "calculation_config", "object_id": project_id, "field": "solver"},
+            ) from exc
         msg = str(exc)
         field_map = {
             "no-provider": (

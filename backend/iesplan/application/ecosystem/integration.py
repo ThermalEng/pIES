@@ -87,6 +87,7 @@ def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
             "indicators": list(meta.get("indicators") or ()),
             "factor_presets": list(meta.get("factor_presets") or ()),
             "parameter_presets": list(meta.get("parameter_presets") or ()),
+            "math_model": meta.get("math_model"),
         }
     )
 
@@ -125,6 +126,7 @@ def _generator_descriptor_from_artifact(record: LocalArtifactRecord) -> Generato
         consumes=spec.consumes or ("ies.stage-input@1.0.0",),
         produces=spec.produces or ("ies.solver-bundle.mps@1.0.0",),
         companions=companions,
+        math_model=spec.math_model,
     )
 
 

@@ -55,4 +55,5 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
 
 ## 后续 `2.x` 演进
 
+- **`2.2.0` 计算生态角色重定与生成器/求解器数学能力解耦**：按 `data_generator` / `generator` / `solver` / `algorithm` / `evaluator` 五类独立科研能力重定角色，在 `1.0.0` 契约基线上向后兼容新增可选 `math_model` 与 `ies.model-structure@1.0.0`，建立三层数学能力匹配门禁（格式契约 / 静态数学能力 / 生成出口与求解启动前动态实例核验），并推进官方生成器去求解器化（`ies.generator.milp`）与动态求解策略归位求解器（`ies.solver.highs`）。
 - 后续 `2.x` 按[兼容与迁移政策](../developer-guide/zh-CN/compatibility-and-migration.md)以向后兼容方式持续扩展设备生态、行业评价插件与工程建模能力。

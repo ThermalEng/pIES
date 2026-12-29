@@ -60,7 +60,7 @@ def _map_unavailable_field(exc: ComputationUnavailableError, *, ref_field: str) 
         return "mode"
     if exc.reason == "incompatible-precision":
         return "precision"
-    if exc.reason == "incompatible-solver":
+    if exc.reason in ("incompatible-solver", "incompatible-solver-contract", "incompatible-math-model"):
         return "solver"
     if exc.reason == "incompatible-evaluator":
         return "evaluators"
@@ -164,6 +164,14 @@ def save_calculation_config_case(
         ) from exc
     except ComputationUnavailableError as exc:
         field = _map_unavailable_field(exc, ref_field=ref_field)
+        if exc.reason in ("incompatible-solver-contract", "incompatible-math-model") and exc.message_key:
+            raise _config_validation_error(
+                str(exc),
+                message_key=exc.message_key,
+                params=dict(exc.params or {}),
+                field="solver",
+                project_id=project_id,
+            ) from exc
         supported: list[str] = []
         if field == ref_field:
             supported = [item.ref for item in active_registry.snapshot()]

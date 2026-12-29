@@ -213,6 +213,8 @@ def build_market_index(
             }
             if entry.kind == "evaluator" and entry.indicators:
                 item["indicators"] = [dict(ind) for ind in entry.indicators]
+            if entry.kind in ("generator", "solver") and entry.math_model is not None:
+                item["math_model"] = dict(entry.math_model)
             if maintainer_email:
                 item["maintainer_email"] = maintainer_email
             _emit_entry_docs_and_media(

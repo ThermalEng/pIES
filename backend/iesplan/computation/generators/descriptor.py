@@ -66,6 +66,7 @@ class GeneratorDescriptor:
     consumes: tuple[str, ...] = ("ies.stage-input@1.0.0",)
     produces: tuple[str, ...] = ("ies.solver-bundle.mps@1.0.0",)
     companions: Mapping[str, str] = field(default_factory=dict)
+    math_model: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         check_provider_ref(f"{self.generator_id}@{self.version}", "generator")
@@ -134,6 +135,10 @@ class GeneratorDescriptor:
                 raise ValueError(f"companions 角色非法: {role!r}")
             normalized_companions[role] = check_provider_ref(ref, f"companions.{role}")
         object.__setattr__(self, "companions", freeze_json_value(normalized_companions))
+        if self.math_model is not None:
+            if not isinstance(self.math_model, Mapping):
+                raise TypeError("math_model 须为 Mapping 或 None")
+            object.__setattr__(self, "math_model", freeze_json_value(dict(self.math_model)))
 
     @property
     def ref(self) -> str:
@@ -156,11 +161,12 @@ class GeneratorDescriptor:
             precisions=self.precisions,
             outputs=self.outputs,
             companions=self.companions,
+            math_model=self.math_model,
         )
 
     def to_dict(self) -> dict[str, Any]:
         """序列化为 JSON 兼容独立副本。"""
-        return {
+        payload: dict[str, Any] = {
             "generator_id": self.generator_id,
             "version": self.version,
             "assembly_schema_version": self.assembly_schema_version,
@@ -179,6 +185,9 @@ class GeneratorDescriptor:
             "media_types": list(self.media_types),
             "seed_semantics": self.seed_semantics,
         }
+        if self.math_model is not None:
+            payload["math_model"] = thaw_json_value(self.math_model)
+        return payload
 
 
 __all__ = ["GeneratorDescriptor"]

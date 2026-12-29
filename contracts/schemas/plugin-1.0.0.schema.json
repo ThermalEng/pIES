@@ -78,6 +78,12 @@
       "items": { "$ref": "#/$defs/capability_id" },
       "uniqueItems": true
     },
+    "math_model": {
+      "oneOf": [
+        { "$ref": "#/$defs/generator_math_model" },
+        { "$ref": "#/$defs/solver_math_model" }
+      ]
+    },
     "modes": {
       "type": "array",
       "minItems": 1,
@@ -375,7 +381,8 @@
       "then": {
         "required": ["modes", "precisions", "outputs"],
         "properties": {
-          "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } }
+          "consumes": { "contains": { "const": "ies.stage-input@1.0.0" } },
+          "math_model": { "$ref": "#/$defs/generator_math_model" }
         }
       }
     },
@@ -383,7 +390,19 @@
       "if": { "properties": { "kind": { "const": "solver" } } },
       "then": {
         "properties": {
-          "produces": { "contains": { "const": "ies.primal-solution@1.0.0" } }
+          "produces": { "contains": { "const": "ies.primal-solution@1.0.0" } },
+          "math_model": { "$ref": "#/$defs/solver_math_model" }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "enum": ["generator", "solver"] } },
+        "required": ["kind"]
+      },
+      "else": {
+        "not": {
+          "required": ["math_model"]
         }
       }
     },
@@ -710,6 +729,74 @@
     "capability_id": {
       "type": "string",
       "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$"
+    },
+    "problem_type": {
+      "enum": ["lp", "milp", "qp", "miqp", "socp", "misocp", "nlp", "minlp"]
+    },
+    "math_capability": {
+      "enum": [
+        "linear_objective",
+        "linear_constraints",
+        "integer_vars",
+        "binary_vars",
+        "sos1",
+        "sos2",
+        "quadratic_objective",
+        "quadratic_constraints",
+        "conic_constraints",
+        "nonlinear_objective",
+        "nonlinear_constraints",
+        "indicator_constraints"
+      ]
+    },
+    "structure_hint": {
+      "enum": ["complementarity_families", "integer_groups", "global_continuous"]
+    },
+    "generator_math_model": {
+      "type": "object",
+      "required": ["problem_type", "required_capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "problem_type": { "$ref": "#/$defs/problem_type" },
+        "required_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "conditional_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "structure_hints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/structure_hint" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "solver_math_model": {
+      "type": "object",
+      "required": ["supported_problem_types", "supported_capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "supported_problem_types": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/problem_type" },
+          "uniqueItems": true
+        },
+        "supported_capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/math_capability" },
+          "uniqueItems": true
+        },
+        "supported_structure_hints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/structure_hint" },
+          "uniqueItems": true
+        }
+      }
     },
     "contract_ref": {
       "type": "string",

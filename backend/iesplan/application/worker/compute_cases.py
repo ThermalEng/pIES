@@ -47,6 +47,7 @@ from iesplan import configuration as configuration_domain
 from iesplan.application.ecosystem import (
     resolve_local_evaluator_produces,
     resolve_local_stage_descriptor,
+    resolve_local_stage_plugin_spec,
 )
 from iesplan.application.worker.lease_cases import Claim
 from iesplan.application.worker.transactions import run_worker_transaction
@@ -63,12 +64,16 @@ from iesplan.computation import (
     MaterializedPriceSeries,
     MaterializedSet,
     SolverBundle,
-    SolverBundleManifest,
     StopProbe,
     collect_resource_ids,
     materialize_non_predictive_series,
     read_stop_reason,
     thaw_json_value,
+)
+from iesplan.computation.bundle import (
+    MODEL_STRUCTURE_SCHEMA_FILE,
+    validate_bundle,
+    validate_model_structure_invariants,
 )
 from iesplan.computation.contracts.outputs import (
     validate_evaluation_report_doc,
@@ -540,6 +545,108 @@ def resolve_stage_descriptor(
 _stage_descriptor = resolve_stage_descriptor
 
 
+def resolve_stage_plugin_spec(
+    plane: ComputeExecutionPlane,
+    ref: str,
+    *,
+    kind_label: str,
+    session_factory: Callable[[], Session] | None = None,
+) -> Any | None:
+    """解析阶段插件的完整 ``StagePluginSpec``（DB 已审批元数据优先，无 DB 时查内存目录）。"""
+    sf = session_factory or getattr(plane, "session_factory", None)
+    if sf is not None:
+        with sf() as db:
+            resolved = resolve_local_stage_plugin_spec(db, ref, kind_label=kind_label)
+            if resolved is not None:
+                return resolved
+    if kind_label == "generator":
+        reg = getattr(plane, "generator_registry", None)
+        if reg is not None:
+            try:
+                provider = reg.get(ref)
+            except (KeyError, ComputationUnavailableError) as exc:
+                if isinstance(exc, ComputationUnavailableError) and exc.reason != "no-provider":
+                    raise
+                return None
+            desc = getattr(provider, "descriptor", None)
+            if desc is not None and hasattr(desc, "to_stage_spec"):
+                return desc.to_stage_spec()
+    elif kind_label == "solver":
+        reg = getattr(plane, "solver_registry", None)
+        if reg is not None:
+            try:
+                return reg.get(ref)
+            except (KeyError, ComputationUnavailableError) as exc:
+                if isinstance(exc, ComputationUnavailableError) and exc.reason != "no-provider":
+                    raise
+                return None
+    return None
+
+
+_SCHEMA_LOC_RE = re.compile(r"校验(?:失败)?\[([^\]]+)\]")
+
+
+def _public_bundle_error(exc: Exception) -> str:
+    """构造受控的公开求解包校验说明（仅含契约名、字段位置与必要原因，不透出原始值）。"""
+    from iesplan.core import yamlmini
+
+    if isinstance(exc, yamlmini.YamlParseError):
+        return "bundle.yaml YAML syntax or duplicate key error"
+    text = str(exc)
+    if "顶层须为 YAML 映射" in text:
+        return "bundle.yaml must be a YAML mapping"
+    if "顶层须为 JSON 对象" in text:
+        return "model structure hints file must be a JSON object"
+    if "JSON 解析失败" in text:
+        return "model structure hints file is not valid JSON"
+    if "必须提供实例 math_model" in text:
+        return "generator declared math_model in plugin.yaml but omitted math_model in bundle.yaml"
+    if "未在 manifest.inputs 中声明" in text:
+        return "bundle.math_model.structure_hints_path is not declared in manifest.inputs"
+    if "缺失对应输出文件" in text:
+        return "declared bundle.math_model.structure_hints_path file is missing from bundle outputs"
+    if "存在重叠列" in text:
+        return "model-structure integer_groups.strategic and step must be disjoint"
+    if "不得与 complementarity_families 互斥二元列重叠" in text:
+        return "model-structure integer_groups must not overlap complementarity_families binaries"
+    if "Bundle 生成器与计算配置不一致" in text or "Bundle 生成器与插件描述不一致" in text:
+        return "bundle.generator does not match selected generator"
+    if "不在生成器" in text and "produces" in text:
+        return "bundle.contract is not listed in generator produces"
+    if MODEL_STRUCTURE_SCHEMA_FILE in text:
+        m = _SCHEMA_LOC_RE.search(text)
+        loc = m.group(1) if m else "<root>"
+        return f"{MODEL_STRUCTURE_SCHEMA_FILE} validation failed at {loc}"
+    if "Bundle 契约校验失败" in text:
+        m = _SCHEMA_LOC_RE.search(text)
+        loc = m.group(1) if m else "<root>"
+        return f"solver-bundle-1.0.0.schema.json validation failed at {loc}"
+    return "solver bundle failed contract validation"
+
+
+def _validate_model_structure_bytes(raw: bytes, rel_path: str) -> None:
+    """按公开契约 ``model-structure-1.0.0.schema.json`` 校验可选模型结构提示文件。"""
+    from jsonschema import Draft202012Validator
+
+    from iesplan.core.schemas import load_contract_schema
+
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"模型结构提示文件 {rel_path!r} JSON 解析失败: {exc}") from exc
+    if not isinstance(doc, Mapping):
+        raise ValueError(f"模型结构提示文件 {rel_path!r} 顶层须为 JSON 对象")
+    validator = Draft202012Validator(load_contract_schema(MODEL_STRUCTURE_SCHEMA_FILE))
+    errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.absolute_path))
+    if errors:
+        first = errors[0]
+        loc = ".".join(str(p) for p in first.absolute_path) or "<root>"
+        raise ValueError(
+            f"模型结构提示文件 {rel_path!r} 未通过 {MODEL_STRUCTURE_SCHEMA_FILE} 校验[{loc}]: {first.message}"
+        )
+    validate_model_structure_invariants(doc, rel_path)
+
+
 _EXC_MODULE_PREFIX_RE = re.compile(
     r"(?<!\w)(?:[A-Za-z_][A-Za-z0-9_]*\.)+([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)\s*:)"
 )
@@ -664,24 +771,47 @@ def generate_bundle(
         nonlocal saved_info
         if stage_result.status != "succeeded":
             return None
-        import yaml
+        from iesplan.core import yamlmini
 
-        manifest_raw = yaml.safe_load(
-            read_content(stage_result.outputs["bundle/bundle.yaml"]).decode("utf-8")
+        gen_spec = resolve_stage_plugin_spec(
+            plane, gen_ref, kind_label="generator", session_factory=session_factory
         )
-        manifest = SolverBundleManifest(**manifest_raw)
-        if manifest.bundle["generator"] != gen_ref:
-            raise ComputationUnavailableError(
-                "Bundle 声明生成器与计算配置不一致 "
-                f"(bundle={manifest.bundle['generator']!r}, config={gen_ref!r})",
-                reason="frozen-provider-mismatch",
-            )
         bundle_files: dict[str, Content] = {
             rel.removeprefix("bundle/"): content
             for rel, content in stage_result.outputs.items()
             if rel.startswith("bundle/") and rel != "bundle/bundle.yaml"
         }
-        bundle = SolverBundle(manifest, bundle_files)
+        try:
+            manifest_raw = yamlmini.load(
+                read_content(stage_result.outputs["bundle/bundle.yaml"]).decode("utf-8")
+            )
+            if not isinstance(manifest_raw, Mapping):
+                raise ValueError("bundle.yaml 顶层须为 YAML 映射")
+            manifest = validate_bundle(
+                manifest_raw,
+                generator_spec=gen_spec,
+                config=config,
+            )
+            if manifest.math_model is not None:
+                hints_path = manifest.math_model.get("structure_hints_path")
+                if isinstance(hints_path, str):
+                    if hints_path not in bundle_files:
+                        raise ValueError(
+                            f"Bundle math_model.structure_hints_path {hints_path!r} 缺失对应输出文件"
+                        )
+                    _validate_model_structure_bytes(
+                        read_content(bundle_files[hints_path]), hints_path
+                    )
+            bundle = SolverBundle(manifest, bundle_files)
+        except (ValueError, TypeError, KeyError, UnicodeDecodeError) as exc:
+            bundle_error = _public_bundle_error(exc)
+            raise ComputationUnavailableError(
+                f"生成器 {gen_ref} 产出的求解包未通过契约校验: {bundle_error}",
+                reason="bundle-validation-failed",
+                message_key="ies.diag.task.bundle_validation_failed",
+                params={"generator": gen_ref, "bundle_error": bundle_error},
+                stage="generate",
+            ) from exc
         saved_info = run_worker_transaction(
             session_factory,
             save_checkpoint,
@@ -709,6 +839,18 @@ def generate_bundle(
     if on_stage_resources is not None and stage_result.resources:
         on_stage_resources(stage_result.resources)
     if stage_result.status != "succeeded":
+        if stage_result.status == "output_protocol_failed":
+            bundle_error = "missing required output bundle/bundle.yaml"
+            raise ComputationUnavailableError(
+                f"生成器 {gen_ref} 产出的求解包未通过契约校验: {bundle_error}",
+                reason="bundle-validation-failed",
+                message_key="ies.diag.task.bundle_validation_failed",
+                params={
+                    "generator": gen_ref,
+                    "bundle_error": bundle_error,
+                },
+                stage="generate",
+            )
         _raise_stage_error("generate", stage_result)
     assert saved_info is not None
     return saved_info

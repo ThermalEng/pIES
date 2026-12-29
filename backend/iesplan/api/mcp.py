@@ -339,6 +339,7 @@ def _summarize_plugin_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
         summary["name"] = entry["name"]
     for opt in (
         "capabilities",
+        "math_model",
         "modes",
         "precisions",
         "outputs",
@@ -1622,6 +1623,7 @@ def _tool_get_local_artifact(
         }
         for opt in (
             "capabilities",
+            "math_model",
             "modes",
             "precisions",
             "outputs",

@@ -576,6 +576,90 @@ const PAYMENTS = JSON.stringify([{ t: 0, ratio: '0.6' }, { t: 1, ratio: '0.4' }]
   const oldText = withLocale('en', () => i18n.translateDiagnostic(old))
   check('I4 historical solver failures have no unresolved placeholders',
     old.message_key === 'ies.diag.raw' && oldText === 'Diagnostic: 执行器返回的技术详情', oldText)
+
+  // Slice 1: dedicated generator/solver contract & math_model diagnostic keys are preserved (not rewritten to solve_failed_detail).
+  const mathCases = [
+    [
+      'ies.diag.task.solver_contract_incompatible',
+      'ies.fix.task.solver_math_incompatible',
+      {
+        task_id: 7,
+        stage: 'generate',
+        reason_code: 'incompatible-solver-contract',
+        generator: 'acme.gen@1.0.0',
+        solver: 'acme.sol@1.0.0',
+        generator_produces: 'ies.solver-bundle.mps@1.0.0',
+        solver_consumes: 'acme.solver-bundle.nl@1.0.0',
+      },
+    ],
+    [
+      'ies.diag.task.solver_bundle_contract_incompatible',
+      'ies.fix.task.solver_math_incompatible',
+      {
+        task_id: 7,
+        stage: 'solve',
+        reason_code: 'incompatible-solver-contract',
+        contract: 'acme.solver-bundle.nl@1.0.0',
+        solver: 'acme.sol@1.0.0',
+        solver_consumes: 'ies.solver-bundle.mps@1.0.0',
+      },
+    ],
+    [
+      'ies.diag.task.solver_math_model_incompatible',
+      'ies.fix.task.solver_math_incompatible',
+      {
+        task_id: 7,
+        stage: 'generate',
+        reason_code: 'incompatible-math-model',
+        generator: 'acme.gen@1.0.0',
+        solver: 'acme.sol@1.0.0',
+        problem_type: 'milp',
+        supported_problem_types: 'lp',
+        missing_capabilities: 'integer_vars, binary_vars',
+      },
+    ],
+    [
+      'ies.diag.task.solver_bundle_math_model_incompatible',
+      'ies.fix.task.solver_math_incompatible',
+      {
+        task_id: 7,
+        stage: 'solve',
+        reason_code: 'incompatible-math-model',
+        solver: 'acme.sol@1.0.0',
+        problem_type: 'milp',
+        supported_problem_types: 'milp',
+        missing_capabilities: 'sos1',
+      },
+    ],
+    [
+      'ies.diag.task.bundle_validation_failed',
+      'ies.fix.task.exec_unavailable',
+      {
+        task_id: 7,
+        stage: 'generate',
+        reason_code: 'bundle-validation-failed',
+        generator: 'acme.gen@1.0.0',
+        bundle_error: 'missing math_model',
+      },
+    ],
+  ]
+  for (const [msgKey, expectedFix, extraCtx] of mathCases) {
+    const diag = failure('TASK-SOLVE-001', { ...extraCtx, message_key: msgKey })
+    check(
+      `Slice1 ${msgKey} preserved with default fix_hint_key`,
+      diag.message_key === msgKey && diag.fix_hint_key === expectedFix,
+      `got key=${diag.message_key}, fix=${diag.fix_hint_key}`,
+    )
+    for (const locale of ['zh', 'en']) {
+      const rendered = withLocale(locale, () => i18n.translateDiagnostic(diag))
+      check(
+        `Slice1 ${msgKey} renders cleanly in ${locale}`,
+        rendered !== msgKey && !/\{[a-zA-Z0-9_]+\}/.test(rendered)
+          && (!extraCtx.bundle_error || rendered.includes(extraCtx.bundle_error)),
+        rendered,
+      )
+    }
+  }
 }
 
 if (failures > 0) {

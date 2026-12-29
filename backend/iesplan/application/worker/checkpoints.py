@@ -290,11 +290,25 @@ def execute_saved_bundle(
     session_factory: Callable[[], Session],
     stop=None,
 ) -> tuple[ExecutionReceipt, Mapping[str, Content], dict]:
-    from iesplan.application.worker.compute_cases import resolve_stage_descriptor
+    from iesplan.application.worker.compute_cases import (
+        resolve_stage_descriptor,
+        resolve_stage_plugin_spec,
+    )
+    from iesplan.computation.contracts.compatibility import validate_bundle_for_solver
 
     solver_stage = resolve_stage_descriptor(
         plane, solver_ref, kind_label="solver", session_factory=session_factory
     )
+    # Layer 3 求解启动前统一闸门（覆盖全新运行与检查点恢复，不重复校验生成出口已验结构文件）。
+    solver_spec = resolve_stage_plugin_spec(
+        plane, solver_ref, kind_label="solver", session_factory=session_factory
+    )
+    if solver_spec is not None:
+        validate_bundle_for_solver(
+            bundle_contract=str(bundle.manifest.bundle["contract"]),
+            bundle_math_model=bundle.manifest.math_model,
+            solver_spec=solver_spec,
+        )
 
     input_files: dict[str, Any] = {
         f"bundle/{rel}": content for rel, content in export_bundle_files(bundle).items()

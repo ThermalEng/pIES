@@ -184,6 +184,11 @@ class _BaseStageSpecRegistry:
                     "outputs": list(spec.outputs),
                     "parameters_schema": thaw_json_value(spec.parameters_schema),
                     **(
+                        {"math_model": thaw_json_value(spec.math_model)}
+                        if spec.kind in ("generator", "solver") and spec.math_model is not None
+                        else {}
+                    ),
+                    **(
                         {"indicators": thaw_json_value(spec.indicators)}
                         if spec.kind == "evaluator" and spec.indicators
                         else {}
