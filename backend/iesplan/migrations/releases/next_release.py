@@ -82,10 +82,10 @@ def _can_align_official_milp_generator(conn: Connection, tables: set[str]) -> bo
     )
 
 
-def _can_align_official_highs_solver(conn: Connection, tables: set[str]) -> bool:
-    """判断当前库的 ies.solver.highs 是否可对齐至 >=1.16.3（不违背禁用态或非内置覆盖）。"""
+def _resolve_alignable_highs_solver_ref(conn: Connection, tables: set[str]) -> str | None:
+    """解析当前库可对齐的目标 ies.solver.highs@>=1.16.3 引用（不违背禁用态或非内置覆盖）。"""
     if "local_artifacts" not in tables:
-        return True
+        return _HIGHS_SOLVER_TARGET_REF
     rows = conn.execute(
         text(
             "SELECT version, source_origin, install_status, approval_status "
@@ -94,20 +94,26 @@ def _can_align_official_highs_solver(conn: Connection, tables: set[str]) -> bool
         )
     ).mappings().all()
     if not rows:
-        return True
-    for row in rows:
-        ver = _parse_semver_tuple(str(row["version"] or ""))
-        if (
-            row["approval_status"] == "approved"
-            and row["install_status"] != "disabled"
-            and ver is not None
-            and ver >= _HIGHS_SOLVER_STRATEGY_MIN_VER
-        ):
-            return True
-    return all(
-        row["source_origin"] == "offline_import" and row["install_status"] != "disabled"
+        return _HIGHS_SOLVER_TARGET_REF
+    # 仅对内置官方 offline_import 且处于已审批就绪态的记录直接对齐；
+    # 管理员禁用、构建失败或非内置（local_upload / online_market）替代制品交由实例兼容/升级机制处理。
+    if not all(
+        row["source_origin"] == "offline_import"
+        and row["approval_status"] == "approved"
+        and row["install_status"] == "ready"
         for row in rows
-    )
+    ):
+        return None
+    best_ready: tuple[tuple[int, int, int], str] | None = None
+    for row in rows:
+        raw_ver = str(row["version"] or "")
+        ver = _parse_semver_tuple(raw_ver)
+        if ver is not None and ver >= _HIGHS_SOLVER_STRATEGY_MIN_VER:
+            if best_ready is None or ver > best_ready[0]:
+                best_ready = (ver, f"{_HIGHS_SOLVER_PREFIX}{raw_ver}")
+    if best_ready is not None:
+        return best_ready[1]
+    return _HIGHS_SOLVER_TARGET_REF
 
 
 def _latest_calc_config_rows(
@@ -181,12 +187,14 @@ def _upgrade_migrate_highs_milp_generator(
     *,
     project_id: int | None = None,
 ) -> tuple[int, list[str]]:
-    """将活动项目最新 calc_configs 的 ies.generator.highs_milp 迁移至 ies.generator.milp@1.0.0。
+    """将全部未删除项目（含 active 与 archived）最新 calc_configs 的 ies.generator.highs_milp
+    迁移至 ies.generator.milp@1.0.0。
 
     仅追加新 revision，绝不改写历史 revision、calc_snapshots 或 evidence；
     遵循与 bootstrap_suite 一致的非内置/禁用态保护：目标生成器未安装且旧生成器被禁用或为非内置替代时
-    保留原引用与参数并输出提示；仅当目标求解器已达或可对齐至 ies.solver.highs@>=1.16.3 时，
-    原子同步 solver 与 strategy='off'。
+    保留原引用与参数并输出提示；若配置使用旧版官方 ies.solver.highs（<1.16.3）且当前环境可对齐，
+    无论原加速模式是否为 off 均同步对齐至目标官方求解器版本，仅当原 acceleration.mode='off'
+    且对齐后求解器 >=1.16.3 时写入 options.solver.strategy='off'。
     """
     tables = set(sa_inspect(conn).get_table_names())
     if "calc_configs" not in tables or "projects" not in tables:
@@ -197,7 +205,7 @@ def _upgrade_migrate_highs_milp_generator(
         return 0, []
 
     can_align_gen = _can_align_official_milp_generator(conn, tables)
-    can_align_highs = _can_align_official_highs_solver(conn, tables)
+    highs_target_ref = _resolve_alignable_highs_solver_ref(conn, tables)
     is_pg = conn.dialect.name == "postgresql"
     insert_sql = (
         "INSERT INTO calc_configs (project_id, version, content, created_by, created_at) "
@@ -242,18 +250,27 @@ def _upgrade_migrate_highs_milp_generator(
             options = {}
             content["options"] = options
 
+        solver_ref = str(content.get("solver") or "")
+        is_highs_solver = solver_ref.startswith(_HIGHS_SOLVER_PREFIX)
+        solver_ver = (
+            _parse_semver_tuple(solver_ref.split("@", 1)[1]) if is_highs_solver else None
+        )
+        solver_has_strategy = bool(
+            is_highs_solver
+            and solver_ver is not None
+            and solver_ver >= _HIGHS_SOLVER_STRATEGY_MIN_VER
+        )
+        if is_highs_solver and not solver_has_strategy and highs_target_ref is not None:
+            content["solver"] = highs_target_ref
+            solver_has_strategy = True
+
         if was_accel_off:
-            solver_ref = str(content.get("solver") or "")
-            if solver_ref.startswith(_HIGHS_SOLVER_PREFIX):
-                solver_ver = _parse_semver_tuple(solver_ref.split("@", 1)[1])
-                solver_opts = options.get("solver")
-                if not isinstance(solver_opts, dict):
-                    solver_opts = {}
-                    options["solver"] = solver_opts
-                if solver_ver is not None and solver_ver >= _HIGHS_SOLVER_STRATEGY_MIN_VER:
-                    solver_opts["strategy"] = "off"
-                elif can_align_highs:
-                    content["solver"] = _HIGHS_SOLVER_TARGET_REF
+            if is_highs_solver:
+                if solver_has_strategy:
+                    solver_opts = options.get("solver")
+                    if not isinstance(solver_opts, dict):
+                        solver_opts = {}
+                        options["solver"] = solver_opts
                     solver_opts["strategy"] = "off"
                 else:
                     notices.append(
@@ -286,9 +303,9 @@ STEPS: tuple[PendingMigrationStep, ...] = (
     PendingMigrationStep(
         name="migrate_highs_milp_generator_to_milp",
         summary=(
-            "将可编辑项目最新 calc_configs 的 ies.generator.highs_milp 迁移至 "
-            "ies.generator.milp@1.0.0，并在目标求解器可对齐至 ies.solver.highs@>=1.16.3 时"
-            "将 acceleration.mode='off' 原子迁入 options.solver.strategy='off'"
+            "将未删除项目（含 active 与 archived）最新 calc_configs 的 ies.generator.highs_milp "
+            "迁移至 ies.generator.milp@1.0.0，在可对齐时同步更新官方 ies.solver.highs 版本，"
+            "并仅在原 acceleration.mode='off' 且求解器 >=1.16.3 时写入 options.solver.strategy='off'"
         ),
         upgrade=_upgrade_migrate_highs_milp_generator,
         precheck=_precheck_migrate_highs_milp_generator,

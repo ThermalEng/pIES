@@ -1013,3 +1013,336 @@ def test_many_to_many_layer3_highs_1163_vs_highspy_ref_120(
         )
     assert exc_info.value.reason == "incompatible-math-model"
     assert "sos1" in str(exc_info.value.params.get("missing_capabilities", ""))
+
+
+@pytest.mark.parametrize(
+    ("case_id", "mps", "capabilities", "expected_status", "expected_obj", "expected_values"),
+    [
+        (
+            "sc_non_integer_optimum",
+            # X in {0} U [2.0, 5.0], max 10*X s.t. 2*X <= 7 => X = 3.5, obj = 35.0
+            """NAME          SC_FRAC
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    X         OBJ       10.0
+    X         CAP       2.0
+RHS
+    RHS1      CAP       7.0
+BOUNDS
+ LO BND1      X         2.0
+ SC BND1      X         5.0
+ENDATA
+""",
+            "integer_vars",
+            "solved",
+            35.0,
+            [3.5],
+        ),
+        (
+            "sc_zero_shutdown_point",
+            # X in {0} U [3.0, 10.0], min 2*X + 5*Y s.t. X + Y >= 1 => X = 0.0, Y = 1.0, obj = 5.0
+            """NAME          SC_ZERO
+OBJSENSE
+ MIN
+ROWS
+ N  OBJ
+ G  DEM
+COLUMNS
+    X         OBJ       2.0
+    X         DEM       1.0
+    Y         OBJ       5.0
+    Y         DEM       1.0
+RHS
+    RHS1      DEM       1.0
+BOUNDS
+ LO BND1      X         3.0
+ SC BND1      X         10.0
+ UP BND1      Y         10.0
+ENDATA
+""",
+            "integer_vars",
+            "solved",
+            5.0,
+            [0.0, 1.0],
+        ),
+        (
+            "sc_only_zero_feasible",
+            # X in {0} U [3.0, 10.0], X <= 1.0 => only X = 0.0 is feasible (must NOT be misclassified infeasible)
+            """NAME          SC_ONLY_ZERO
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    X         OBJ       4.0
+    X         CAP       1.0
+RHS
+    RHS1      CAP       1.0
+BOUNDS
+ LO BND1      X         3.0
+ SC BND1      X         10.0
+ENDATA
+""",
+            "integer_vars",
+            "solved",
+            0.0,
+            [0.0],
+        ),
+        (
+            "sc_with_mutex_pair",
+            # X_SC in {0} U [2.0, 5.0] with 2*X_SC <= 7 (X_SC = 3.5 -> +35) + Big-M mutex (X=5, Y=0, Z=1 -> +15)
+            """NAME          SC_MUTEX
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP_SC
+ L  MX_X
+ L  MX_Y
+COLUMNS
+    X_SC      OBJ       10.0
+    X_SC      CAP_SC    2.0
+    X         OBJ       3.0
+    X         MX_X      1.0
+    Y         OBJ       2.0
+    Y         MX_Y      1.0
+    MARKER    'MARKER'                 'INTORG'
+    Z         MX_X     -5.0
+    Z         MX_Y      5.0
+    MARKEND   'MARKER'                 'INTEND'
+RHS
+    RHS1      CAP_SC    7.0
+    RHS1      MX_Y      5.0
+BOUNDS
+ LO BND1      X_SC      2.0
+ SC BND1      X_SC      5.0
+ UP BND1      X         5.0
+ UP BND1      Y         5.0
+ BV BND1      Z
+ENDATA
+""",
+            "binary_vars",
+            "solved",
+            50.0,
+            [3.5, 5.0, 0.0, 1.0],
+        ),
+        (
+            "si_active_integer_optimum",
+            # K in {0} U {3, 4, 5}, max 7*K s.t. K <= 4.6 => K = 4, obj = 28.0
+            """NAME          SI_ACTIVE
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    K         OBJ       7.0
+    K         CAP       1.0
+RHS
+    RHS1      CAP       4.6
+BOUNDS
+ LO BND1      K         3.0
+ SI BND1      K         5.0
+ENDATA
+""",
+            "integer_vars",
+            "solved",
+            28.0,
+            [4.0],
+        ),
+        (
+            "si_zero_shutdown_point",
+            # K in {0} U {3, 4, 5}, K <= 1.5 => K = 0 is the unique feasible point
+            """NAME          SI_ZERO
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    K         OBJ       7.0
+    K         CAP       1.0
+RHS
+    RHS1      CAP       1.5
+BOUNDS
+ LO BND1      K         3.0
+ SI BND1      K         5.0
+ENDATA
+""",
+            "integer_vars",
+            "solved",
+            0.0,
+            [0.0],
+        ),
+        (
+            "sc_with_sos1",
+            # X_SC in {0} U [2.0, 5.0] (2*X_SC <= 7 => 3.5 -> +35) + SOS1(S1A, S1B) (S1B=10 -> +60) = 95.0
+            """NAME          SC_SOS1
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP_SC
+ L  CAP_S
+COLUMNS
+    X_SC      OBJ       10.0
+    X_SC      CAP_SC    2.0
+    S1A       OBJ       4.0
+    S1A       CAP_S     1.0
+    S1B       OBJ       6.0
+    S1B       CAP_S     1.0
+RHS
+    RHS1      CAP_SC    7.0
+    RHS1      CAP_S     10.0
+BOUNDS
+ LO BND1      X_SC      2.0
+ SC BND1      X_SC      5.0
+SOS
+ S1 SOS_PAIR
+    S1A       1.0
+    S1B       2.0
+ENDATA
+""",
+            "integer_vars, sos1",
+            "solved",
+            95.0,
+            [3.5, 0.0, 10.0],
+        ),
+    ],
+    ids=lambda v: v if isinstance(v, str) and not v.startswith("NAME") else "",
+)
+def test_solver_highs_1163_semi_continuous_and_semi_integer_auto_vs_off_parity(
+    tmp_path: Path,
+    case_id: str,
+    mps: str,
+    capabilities: str,
+    expected_status: str,
+    expected_obj: float,
+    expected_values: list[float],
+) -> None:
+    """MPS SC (kSemiContinuous) and SI (kSemiInteger) safely fall back to native HiGHS under auto."""
+    bundle = tmp_path / f"bundle_{case_id}"
+    _write_milp_bundle(bundle, mps, capabilities)
+
+    res_auto = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, bundle, tmp_path / f"run_auto_{case_id}", parameters={"strategy": "auto"}
+    )
+    res_off = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, bundle, tmp_path / f"run_off_{case_id}", parameters={"strategy": "off"}
+    )
+
+    for res in (res_auto, res_off):
+        assert res.math_status == expected_status
+        assert res.has_feasible_solution is True
+        assert res.objective_value == pytest.approx(expected_obj, rel=1e-7, abs=1e-6)
+        assert res.values == pytest.approx(expected_values, rel=1e-7, abs=1e-6)
+    assert res_auto.objective_value == pytest.approx(res_off.objective_value, rel=1e-7, abs=1e-6)
+
+
+@pytest.mark.parametrize("bound_type", ["SC", "SI"])
+@pytest.mark.parametrize("strategy", ["auto", "off"])
+def test_solver_highs_1163_sos1_semi_member_zero_branch(
+    tmp_path: Path, bound_type: str, strategy: str
+) -> None:
+    """The positive lower bound applies only when the semi-variable is active."""
+    # Both members are active at the relaxed optimum. X=0 permits Y=10, while Y=0 caps X at 5.
+    bundle = tmp_path / "bundle"
+    mps = f"""NAME          SEMISOS
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    X         OBJ       1.0
+    X         CAP       1.0
+    Y         OBJ       1.0
+    Y         CAP       1.0
+RHS
+    RHS1      CAP       15.0
+BOUNDS
+ LO BND1      X         2.0
+ {bound_type} BND1      X         5.0
+ UP BND1      Y         10.0
+SOS
+ S1 SOS_PAIR
+    X         1.0
+    Y         2.0
+ENDATA
+"""
+    _write_milp_bundle(bundle, mps, "integer_vars, sos1")
+    result = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, bundle, tmp_path / "run", parameters={"strategy": strategy}
+    )
+    assert result.math_status == "solved"
+    assert result.termination_reason == "optimal"
+    assert result.has_feasible_solution is True
+    assert result.objective_value == pytest.approx(10.0, rel=1e-7, abs=1e-6)
+    assert result.values == pytest.approx([0.0, 10.0], rel=1e-7, abs=1e-6)
+
+
+def test_solver_highs_1163_semi_continuous_never_enters_lp_ipm_or_equilibration(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Large-column SC/SI models must set is_pure_lp=False and never invoke HiPO IPM or LP equilibration."""
+    mod = _load_highs_1163_solver_module()
+    mps_path = tmp_path / "sc_large.mps"
+    mps_path.write_text(
+        """NAME          SC_LARGE
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    X         OBJ       10.0
+    X         CAP       2.0
+    Y         OBJ       1.0
+    Y         CAP       0.0
+RHS
+    RHS1      CAP       7.0
+BOUNDS
+ LO BND1      X         2.0
+ SC BND1      X         5.0
+ UP BND1      Y         1.0
+ENDATA
+""",
+        encoding="utf-8",
+    )
+
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    assert h.readModel(str(mps_path)) == highspy.HighsStatus.kOk
+    detected = mod._detect_model_structure_from_mps(h)
+    assert detected.pairs == ()
+    assert detected.non_mutex_int_cols == ()
+    assert detected.is_pure_lp is False
+
+    # Lower _IPM_LP_MIN_COLS below num_col (2) to prove SC never enters LP equilibration or HiPO IPM.
+    monkeypatch.setattr(mod, "_IPM_LP_MIN_COLS", 2)
+
+    def _forbid_equilibrate(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("_try_equilibrate_lp must never be called for SC/SI models")
+
+    def _forbid_hipo(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("_set_root_lp_solver (HiPO IPM) must never be called for SC/SI models")
+
+    monkeypatch.setattr(mod, "_try_equilibrate_lp", _forbid_equilibrate)
+    monkeypatch.setattr(mod, "_set_root_lp_solver", _forbid_hipo)
+
+    _, status, state = mod._run_accelerated_solve(
+        str(mps_path),
+        str(tmp_path / "sc_large.sol"),
+        time_limit=30.0,
+        seed=0,
+        strategy="auto",
+    )
+    assert status == highspy.HighsModelStatus.kOptimal
+    # X = 3.5 (+35.0), Y = 1.0 (+1.0) => 36.0
+    assert state.best_obj == pytest.approx(36.0, rel=1e-7, abs=1e-6)

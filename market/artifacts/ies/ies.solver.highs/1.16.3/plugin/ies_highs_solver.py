@@ -1850,7 +1850,34 @@ def _detect_model_structure_from_mps(
         )
 
     k_cont = highspy.HighsVarType.kContinuous
-    all_int_cols = [c for c in range(n_col) if handle.getColIntegrality(c)[1] != k_cont]
+    k_int = highspy.HighsVarType.kInteger
+    all_int_cols: list[int] = []
+    unsupported_var_types = 0
+    for c in range(n_col):
+        vtype = handle.getColIntegrality(c)[1]
+        if vtype == k_cont:
+            continue
+        if vtype == k_int:
+            all_int_cols.append(c)
+        else:
+            unsupported_var_types += 1
+    if unsupported_var_types > 0:
+        _log_stage(
+            "detect_structure",
+            "end",
+            elapsed_seconds=time.monotonic() - t0,
+            status=(
+                f"pure_lp=false,unsupported_var_types={unsupported_var_types},"
+                f"fallback=native,rss_kib={_max_rss_kib()}"
+            ),
+        )
+        return _DetectedModelStructure(
+            pairs=(),
+            pair_families=(),
+            family_names=(),
+            non_mutex_int_cols=(),
+            is_pure_lp=False,
+        )
     if not all_int_cols:
         _log_stage(
             "detect_structure",
@@ -4240,6 +4267,14 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
 
     members = sorted({col for pair in sos1 for col in pair})
     bounds = _fetch_col_bounds(handle, members)
+    semi_types = (
+        highspy.HighsVarType.kSemiContinuous,
+        highspy.HighsVarType.kSemiInteger,
+    )
+    member_semi = {
+        col: handle.getColIntegrality(col)[1] in semi_types
+        for col in members
+    }
     row_bounds = _snapshot_mutex_row_bounds(handle, plan.pairs) if plan is not None else {}
     pending = [(frozenset(), None)]
     closed_bounds = []
@@ -4259,12 +4294,18 @@ def _run_sos1_solve(handle, sol_path, deadline, sos1, plan, state, *,
         tol = max(_FATHOM_ABS_TOL, _FATHOM_REL_TOL * max(1.0, abs(best_obj)))
         return bound >= best_obj - tol if minimizing else bound <= best_obj + tol
 
+    def zero_feasible(col: int) -> bool:
+        lo, hi = bounds[col]
+        if lo > hi:
+            return False
+        return member_semi[col] or (lo <= 0.0 <= hi)
+
     while pending and remaining_solve_budget(deadline, min_guard=min_guard, io_margin=io_margin):
         cuts, inherited_bound = pending.pop()
         if prunable(inherited_bound):
             closed_bounds.append(inherited_bound)
             continue
-        if any(not (bounds[col][0] <= 0.0 <= bounds[col][1]) for col in cuts):
+        if any(not zero_feasible(col) for col in cuts):
             continue
         for col in previous_cuts - cuts:
             _check_highs_ok(handle.changeColBounds(col, *bounds[col]), "restore SOS1 branch")

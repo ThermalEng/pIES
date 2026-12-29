@@ -12,6 +12,7 @@ import pytest
 from auth_helpers import login_headers, make_user
 from device_testkit import make_draft_device
 from sqlalchemy import select, text
+from stage_testkit import seed_official_stage_plugins
 from test_package_configs import (
     _create_hist_version,
     _create_project,
@@ -130,6 +131,7 @@ def _build_legacy_v200_package(
     exporter_version: str = "2.0.0",
     profile_doc: dict[str, Any] | None = None,
     planning_doc: dict[str, Any] | None = None,
+    calculation_doc: dict[str, Any] | None = None,
     include_legacy_devices_and_datasets: bool = True,
 ) -> bytes:
     """Build a realistic v2.0.0 `.pies.zip` exercising legacy datasets, tariffs, planning & finance."""
@@ -339,6 +341,12 @@ def _build_legacy_v200_package(
     if planning_doc is not None:
         entries["planning_config.yaml"] = yaml_dump(planning_doc).encode("utf-8")
         configs_meta["planning_config"] = "planning_config.yaml"
+
+    if calculation_doc is not None:
+        entries["calculation_config.json"] = json.dumps(
+            calculation_doc, ensure_ascii=False, indent=2
+        ).encode("utf-8")
+        configs_meta["calculation_config"] = "calculation_config.json"
 
     manifest = {
         "format_version": "1.0.0",
@@ -720,3 +728,91 @@ def test_legacy_package_unmigratable_invalid_planning_rolls_back_atomically(
     assert prop_row is not None
     assert prop_row.status == "proposed"
     assert prop_row.project_id is None
+
+
+@pytest.mark.parametrize(
+    ("gen_options", "label"),
+    [
+        ({}, "no-accel-key"),
+        ({"acceleration": {"mode": "on_demand_mutex"}}, "on-demand-mutex"),
+    ],
+)
+def test_legacy_package_import_default_accel_calc_config_resolves_generator_and_solver(
+    client, db, gen_options: dict[str, Any], label: str  # noqa: F811
+) -> None:
+    """End-to-end PG import of a legacy package with default acceleration aligns both
+    ies.generator.milp@1.0.0 and ies.solver.highs@1.16.3 so both resolve cleanly without strategy."""
+    importer = make_user(db, f"calc_mig_imp_{label.replace('-', '_')}")
+    seed_official_stage_plugins(
+        db,
+        [importer],
+        refs=("ies.generator.milp@1.0.0", "ies.solver.highs@1.16.3"),
+    )
+    headers = login_headers(client, importer)
+
+    legacy_calc = {
+        "schema": "ies.calculation-config",
+        "schema_version": "1.0.0",
+        "mode": "planning",
+        "generator": "ies.generator.highs_milp@1.4.2",
+        "solver": "ies.solver.highs@1.16.2",
+        "algorithm": None,
+        "evaluators": [],
+        "precision": "medium",
+        "time_limit_seconds": 600,
+        "options": {
+            "generator": dict(gen_options),
+            "solver": {"threads": 2},
+        },
+        "seed": 7,
+        "outputs": ["solution"],
+    }
+    pkg = _build_legacy_v200_package(
+        name=f"legacy-calc-{label}",
+        exporter_version="2.1.0",
+        calculation_doc=legacy_calc,
+        include_legacy_devices_and_datasets=False,
+    )
+
+    prop_resp = client.post(
+        "/api/projects/import",
+        files={"file": (f"legacy-{label}.pies.zip", pkg, "application/zip")},
+        headers=headers,
+    )
+    assert prop_resp.status_code == 201, prop_resp.text
+    proposal = prop_resp.json()["proposal"]
+    assert proposal["review_summary"]["migration"]["pending_segments"] == ["next"]
+
+    conf_resp = client.post(
+        f"/api/projects/import/{proposal['id']}/confirm",
+        headers=headers,
+    )
+    assert conf_resp.status_code == 201, conf_resp.text
+    body = conf_resp.json()
+    new_pid = body["project"]["id"]
+
+    # Both migrated generator & solver resolve cleanly in plugin_compatibility
+    pc = body["plugin_compatibility"]
+    assert pc["failed_official"] == []
+    assert pc["pending_items"] == []
+    assert pc["report"]["compatible"] is True
+    by_slot = {item["instance_key"]: item for item in pc["report"]["items"]}
+    assert by_slot["calc_config:generator"]["stable_id"] == "ies.generator.milp"
+    assert by_slot["calc_config:generator"]["instance_version"] == "1.0.0"
+    assert by_slot["calc_config:generator"]["status"] == "compatible"
+    assert by_slot["calc_config:solver"]["stable_id"] == "ies.solver.highs"
+    assert by_slot["calc_config:solver"]["instance_version"] == "1.16.3"
+    assert by_slot["calc_config:solver"]["status"] == "compatible"
+
+    cfg_resp = client.get(f"/api/projects/{new_pid}/config", headers=headers)
+    assert cfg_resp.status_code == 200, cfg_resp.text
+    cfg = cfg_resp.json()["calculation_config"]
+    assert cfg["generator"] == "ies.generator.milp@1.0.0"
+    assert cfg["solver"] == "ies.solver.highs@1.16.3"
+    assert cfg["options"]["generator"] == {}
+    assert cfg["options"]["solver"] == {"threads": 2}
+    assert "strategy" not in cfg["options"]["solver"]
+
+    compat_resp = client.get(f"/api/projects/{new_pid}/plugin-compatibility", headers=headers)
+    assert compat_resp.status_code == 200, compat_resp.text
+    assert compat_resp.json()["compatible"] is True

@@ -268,24 +268,69 @@ def test_next_release_whole_db_migration_idempotency_and_immutable_history() -> 
                 )
             )
 
+            # P7: default acceleration (no key) -> aligns solver 1.16.2 -> 1.16.3 without strategy
+            p7 = _seed_project(db, user_id=user.id, name="p7_default_no_accel_key")
+            db.add(
+                CalcConfig(
+                    project_id=p7.id,
+                    version=1,
+                    content=_calc_doc(
+                        solver="ies.solver.highs@1.16.2",
+                        gen_options={},
+                        solver_options={"threads": 4},
+                    ),
+                    created_by=user.id,
+                )
+            )
+
+            # P8: archived project -> migrated per compatibility-and-migration §5.2 (status != 'deleted')
+            p8 = _seed_project(db, user_id=user.id, name="p8_archived", status="archived")
+            db.add(
+                CalcConfig(
+                    project_id=p8.id,
+                    version=1,
+                    content=_calc_doc(
+                        solver="ies.solver.highs@1.16.2",
+                        gen_options={"acceleration": {"mode": "on_demand_mutex"}},
+                    ),
+                    created_by=user.id,
+                )
+            )
+
+            # P9: third-party solver with default acceleration -> solver stays unchanged
+            p9 = _seed_project(db, user_id=user.id, name="p9_third_party_default")
+            db.add(
+                CalcConfig(
+                    project_id=p9.id,
+                    version=1,
+                    content=_calc_doc(
+                        solver="acme.solver.custom@1.0.0",
+                        gen_options={},
+                    ),
+                    created_by=user.id,
+                )
+            )
+
             db.commit()
-            ids = (p1.id, p2.id, p3.id, p4.id, p5.id, p6.id, snap.id)
+            ids = (p1.id, p2.id, p3.id, p4.id, p5.id, p6.id, p7.id, p8.id, p9.id, snap.id)
 
-        p1_id, p2_id, p3_id, p4_id, p5_id, p6_id, snap_id = ids
+        p1_id, p2_id, p3_id, p4_id, p5_id, p6_id, p7_id, p8_id, p9_id, snap_id = ids
 
-        # Precheck is read-only and reports notices only for P1..P4
+        # Precheck is read-only and reports notices for P1..P4, P7..P9 (active + archived; skips P5 & P6)
         pre = precheck_migrations(eng)
         assert pre["ok"] is True
         assert pre["pending_versions"] == [PENDING_RELEASE_VERSION]
-        assert len(pre["notices"]) == 4
+        assert len(pre["notices"]) == 7
+        assert any(f"project #{p8_id}" in n for n in pre["notices"])
+        assert not any(f"project #{p5_id}" in n for n in pre["notices"])
 
         report = run_migrations(eng)
         assert report.applied_versions == (PENDING_RELEASE_VERSION,)
-        assert report.changed_count == 4
+        assert report.changed_count == 7
         assert any(f"project #{p3_id}" in n and "non-HiGHS" in n for n in report.notices)
 
         with Session(eng) as db:
-            # P1: historical v1 & v2 and CalcSnapshot are untouched; v3 migrated cleanly
+            # P1: historical v1 & v2 and CalcSnapshot stay untouched; v3 aligns solver without strategy
             p1_revs = (
                 db.query(CalcConfig)
                 .filter(CalcConfig.project_id == p1_id)
@@ -296,6 +341,7 @@ def test_next_release_whole_db_migration_idempotency_and_immutable_history() -> 
             assert p1_revs[0].content == p1_v1_doc
             assert p1_revs[1].content == p1_v2_doc
             assert p1_revs[2].content["generator"] == "ies.generator.milp@1.0.0"
+            assert p1_revs[2].content["solver"] == "ies.solver.highs@1.16.3"
             assert p1_revs[2].content["options"]["generator"] == {}
             assert "strategy" not in p1_revs[2].content["options"]["solver"]
             snap_after = db.get(CalcSnapshot, snap_id)
@@ -344,6 +390,44 @@ def test_next_release_whole_db_migration_idempotency_and_immutable_history() -> 
             assert db.query(CalcConfig).filter(CalcConfig.project_id == p5_id).count() == 1
             assert db.query(CalcConfig).filter(CalcConfig.project_id == p6_id).count() == 1
 
+            # P7: default acceleration (no key) aligns solver to 1.16.3, keeps threads, no strategy
+            p7_revs = (
+                db.query(CalcConfig)
+                .filter(CalcConfig.project_id == p7_id)
+                .order_by(CalcConfig.version)
+                .all()
+            )
+            assert [r.version for r in p7_revs] == [1, 2]
+            assert p7_revs[1].content["generator"] == "ies.generator.milp@1.0.0"
+            assert p7_revs[1].content["solver"] == "ies.solver.highs@1.16.3"
+            assert p7_revs[1].content["options"]["generator"] == {}
+            assert p7_revs[1].content["options"]["solver"] == {"threads": 4}
+
+            # P8: archived project migrated with solver aligned to 1.16.3 and no strategy
+            p8_revs = (
+                db.query(CalcConfig)
+                .filter(CalcConfig.project_id == p8_id)
+                .order_by(CalcConfig.version)
+                .all()
+            )
+            assert [r.version for r in p8_revs] == [1, 2]
+            assert p8_revs[1].content["generator"] == "ies.generator.milp@1.0.0"
+            assert p8_revs[1].content["solver"] == "ies.solver.highs@1.16.3"
+            assert p8_revs[1].content["options"]["generator"] == {}
+            assert "strategy" not in p8_revs[1].content["options"]["solver"]
+
+            # P9: third-party solver with default acceleration stays unchanged
+            p9_revs = (
+                db.query(CalcConfig)
+                .filter(CalcConfig.project_id == p9_id)
+                .order_by(CalcConfig.version)
+                .all()
+            )
+            assert [r.version for r in p9_revs] == [1, 2]
+            assert p9_revs[1].content["generator"] == "ies.generator.milp@1.0.0"
+            assert p9_revs[1].content["solver"] == "acme.solver.custom@1.0.0"
+            assert "strategy" not in p9_revs[1].content["options"]["solver"]
+
         # Idempotent normal re-run and rolling reapply_next=True
         second = run_migrations(eng)
         assert second.applied_versions == ()
@@ -359,17 +443,26 @@ def test_next_release_whole_db_migration_idempotency_and_immutable_history() -> 
 
 
 @pytest.mark.parametrize(
-    ("source_origin", "install_status"),
+    ("installed_ver", "source_origin", "install_status"),
     [
-        ("offline_import", "disabled"),
-        ("local_upload", "ready"),
+        ("1.16.2", "offline_import", "disabled"),
+        ("1.16.4", "offline_import", "disabled"),
+        ("1.16.2", "offline_import", "build_failed"),
+        ("1.16.4", "offline_import", "build_failed"),
+        ("1.16.2", "local_upload", "ready"),
+        ("1.16.3", "local_upload", "ready"),
+        ("1.16.2", "online_market", "ready"),
+        ("1.16.4", "online_market", "ready"),
     ],
 )
+@pytest.mark.parametrize("accel_off", [True, False], ids=["accel_off", "default_accel"])
 def test_next_release_unalignable_highs_solver_never_writes_illegal_strategy(
+    installed_ver: str,
     source_origin: str,
     install_status: str,
+    accel_off: bool,
 ) -> None:
-    """Disabled or non-builtin ies.solver.highs@1.16.2 prevents aligning solver and never writes strategy."""
+    """Disabled, failed or non-builtin installations preserve the solver pin without adding strategy."""
     eng = sa.create_engine("sqlite+pysqlite://")
     try:
         Base.metadata.create_all(eng)
@@ -381,7 +474,7 @@ def test_next_release_unalignable_highs_solver_never_writes_illegal_strategy(
             _seed_plugin_artifact(
                 db,
                 user_id=user.id,
-                version="1.16.2",
+                version=installed_ver,
                 source_origin=source_origin,
                 install_status=install_status,
             )
@@ -392,7 +485,7 @@ def test_next_release_unalignable_highs_solver_never_writes_illegal_strategy(
                     version=1,
                     content=_calc_doc(
                         solver="ies.solver.highs@1.16.2",
-                        gen_options={"acceleration": {"mode": "off"}},
+                        gen_options={"acceleration": {"mode": "off"}} if accel_off else {},
                     ),
                     created_by=user.id,
                 )
@@ -402,8 +495,11 @@ def test_next_release_unalignable_highs_solver_never_writes_illegal_strategy(
 
         report = run_migrations(eng)
         assert report.changed_count == 1
-        assert len(report.notices) == 1
-        assert "cannot be aligned to >=1.16.3" in report.notices[0]
+        if accel_off:
+            assert len(report.notices) == 1
+            assert "cannot be aligned to >=1.16.3" in report.notices[0]
+        else:
+            assert report.notices == ()
 
         with Session(eng) as db:
             revs = (
@@ -417,6 +513,89 @@ def test_next_release_unalignable_highs_solver_never_writes_illegal_strategy(
             assert revs[1].content["solver"] == "ies.solver.highs@1.16.2"
             assert revs[1].content["options"]["generator"] == {}
             assert "strategy" not in revs[1].content["options"]["solver"]
+    finally:
+        eng.dispose()
+
+
+def test_next_release_aligns_highs_solver_to_highest_installed_version() -> None:
+    """When a newer approved+ready ies.solver.highs (e.g. 1.16.4) is installed, align directly to it."""
+    eng = sa.create_engine("sqlite+pysqlite://")
+    try:
+        Base.metadata.create_all(eng)
+        _seed_v210_ledger(eng)
+        with Session(eng) as db:
+            user = User(username="mig_hi_ver", display_name="HiVer", status="active")
+            db.add(user)
+            db.flush()
+            _seed_plugin_artifact(db, user_id=user.id, version="1.16.4", source_origin="offline_import")
+
+            p_default = _seed_project(db, user_id=user.id, name="p_default_1164")
+            db.add(
+                CalcConfig(
+                    project_id=p_default.id,
+                    version=1,
+                    content=_calc_doc(solver="ies.solver.highs@1.16.2", gen_options={}),
+                    created_by=user.id,
+                )
+            )
+            p_off = _seed_project(db, user_id=user.id, name="p_off_1164")
+            db.add(
+                CalcConfig(
+                    project_id=p_off.id,
+                    version=1,
+                    content=_calc_doc(
+                        solver="ies.solver.highs@1.16.2",
+                        gen_options={"acceleration": {"mode": "off"}},
+                    ),
+                    created_by=user.id,
+                )
+            )
+            p_keep_1163 = _seed_project(db, user_id=user.id, name="p_keep_1163")
+            db.add(
+                CalcConfig(
+                    project_id=p_keep_1163.id,
+                    version=1,
+                    content=_calc_doc(
+                        solver="ies.solver.highs@1.16.3",
+                        gen_options={"acceleration": {"mode": "off"}},
+                    ),
+                    created_by=user.id,
+                )
+            )
+            db.commit()
+            ids = (p_default.id, p_off.id, p_keep_1163.id)
+
+        report = run_migrations(eng)
+        assert report.changed_count == 3
+        assert report.notices == ()
+
+        with Session(eng) as db:
+            p_def_rev = (
+                db.query(CalcConfig)
+                .filter(CalcConfig.project_id == ids[0], CalcConfig.version == 2)
+                .one()
+            )
+            assert p_def_rev.content["generator"] == "ies.generator.milp@1.0.0"
+            assert p_def_rev.content["solver"] == "ies.solver.highs@1.16.4"
+            assert "strategy" not in p_def_rev.content["options"]["solver"]
+
+            p_off_rev = (
+                db.query(CalcConfig)
+                .filter(CalcConfig.project_id == ids[1], CalcConfig.version == 2)
+                .one()
+            )
+            assert p_off_rev.content["generator"] == "ies.generator.milp@1.0.0"
+            assert p_off_rev.content["solver"] == "ies.solver.highs@1.16.4"
+            assert p_off_rev.content["options"]["solver"]["strategy"] == "off"
+
+            # Already >= 1.16.3 preserves its pinned solver version and writes strategy='off'
+            p_keep_rev = (
+                db.query(CalcConfig)
+                .filter(CalcConfig.project_id == ids[2], CalcConfig.version == 2)
+                .one()
+            )
+            assert p_keep_rev.content["solver"] == "ies.solver.highs@1.16.3"
+            assert p_keep_rev.content["options"]["solver"]["strategy"] == "off"
     finally:
         eng.dispose()
 
