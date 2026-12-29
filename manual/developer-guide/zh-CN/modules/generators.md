@@ -1,6 +1,6 @@
 # 计算生成器
 
-> 代码边界：`backend/iesplan/computation/generators/` 与 `market/artifacts/ies/ies.generator.highs_milp/`；交接格式：[Solver Bundle](../formats/solver-bundle.md)
+> 代码边界：`backend/iesplan/computation/generators/` 与 `market/artifacts/ies/ies.generator.milp/`；交接格式：[Solver Bundle](../formats/solver-bundle.md)
 
 求解包生成器（`kind: generator`，与「数据管理」阶段的序列数据生成器 `data_generator` 严格区分）承担“数学模型编译器”的角色：接收经装配与上游校验的可信输入，完成数学关系降级、统一上下界推导与唯一一次业务单位到求解内部单位的换算，确定性地生成求解器输入文件、结构化命令、参数记录与结果映射声明，打包发布为 [Solver Bundle](../formats/solver-bundle.md)。
 
@@ -72,20 +72,20 @@
 - **多时间轴隔离**：运行步（`step`）、税务结算月（`tax_month`）与财务年度（`financial_year`）各自保持明确索引与公历映射；输入序列由数据生成器周期展开为 `data_full` 并不意味优化决策变量或各期税额可以未经证明地重复。
 - **结构复用与等价前提**：优先复用表达式模板结构与紧凑数值表示降低内存与构模开销；若采用决策压缩或简化编码，必须数学等价于完整全周期模型（覆盖状态连续性、月界、税务结转与目标函数）。例如对于月最大需量（`max_capacity_charge`）以及凸阶梯月度能源计价（`monthly_tiered` 中单调不减的 `purchase` 或单调不增的 `sale`），仅当生成器证明优化目标及全部下游税务、`amounts`、`amount_relation` 与 `cash_movements` 依赖对该费用满足单调压紧条件时，才采用零整数变量的连续分段线性上/下包络等价表达；未满足单调性认证条件或遇到非凸阶梯时，必须自动回退精确月度最大值或精确月度分段编码（具体二进制或 SOS2 分段形式由各生成器插件自主实现）。
 
-### 求解加速结构元数据导出
+### 求解器无关建模与实例数学特征
 
-生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程）。当 `CalculationConfig.options` 启用求解器内建结构加速时（官方 `ies.generator.highs_milp@1.4.2` 默认开启 `"on_demand_mutex"`，可显式设 `"off"` 关闭），生成器随 Bundle 导出经编译期核验的结构元数据，供求解执行器在不破坏原模型列序映射与约束完整性的前提下执行结构加速与原模型容差核查（详见[计算生成与求解](engines.md#求解器内建结构加速官方内置-highs-质量控制)）。
+生成器保持纯内存确定性编译边界（禁止在 `generate` 内启动求解或搜索进程），且与具体求解器彻底解耦：生成器仅负责普适静态建模优化（关系界推导与 Big-M 收紧、确定性代数预解、单调凸包络零整数重构）并输出纯标准 SI `problem.mps`、`variable_map` 与 `bundle.yaml` 实例 `math_model`（纯连续无 `SOS1` 标 `lp`，含整数/二元或 `SOS1` 标 `milp`），不输出任何求解器私有提示侧车文件；动态求解策略与结构识别完全归属各 `solver` 插件内部自治（详见[计算生成与求解](engines.md#求解器内建动态策略官方内置-highs-质量控制)）。
 
 ### 生成阶段协作停止
 
 常规生成接口保持纯输入签名；支持长时构模中断的 Provider 可实现 `generate_with_stop(..., stop)` 扩展。当外部任务取消或超时时，停止探针返回停止原因，生成器及时中止构模与文件流出并抛出带对应原因的 `ComputationUnavailableError`，避免继续消耗资源或产出半成品 Bundle。
 
-## 官方默认生成器：`ies.generator.highs_milp@1.4.2`
+## 官方默认生成器：`ies.generator.milp@1.0.0`
 
 | 协议项 | 约束与语义 |
 |---|---|
-| 配套组件 | 求解器 `ies.solver.highs@1.16.2`（经 `job_runner` 临时断网容器执行，由 `backend` 内置 `ResultAdapter` 极简子进程还原标准工程解） |
-| 计算支持 | `mode: planning`、`precision: medium`、`options.acceleration.mode` 默认 `"on_demand_mutex"`（可设 `"off"` 关闭）、`outputs` 支持 `solution` 与 `metrics`；`seed` 为 `null` 时固定取 `0` |
+| 数学能力匹配 | 静态声明 `math_model`（`milp` + `linear_objective`/`linear_constraints`/`integer_vars`/`binary_vars`，条件能力 `sos1`）；与任意满足 `ies.solver-bundle.mps@1.0.0` 及实例 `math_model` 的 `solver` 插件多对多匹配（官方默认求解器为 `ies.solver.highs@1.16.3`，无 `sos1` 对照基线为 `ies.solver.highspy_ref@1.2.0`） |
+| 计算支持 | `mode: planning`、`precision: medium`、`parameters_schema` 为严格空对象 `{}`、`outputs` 支持 `solution` 与 `metrics`；`seed` 为 `null` 时固定取 `0` |
 | 数学表达 | 仿射关系、有限非负界下的 `x * y = 0` 精确 Big-M 互斥、无界财税正负分段的两成员 SOS1、一阶状态 `[t]`/`[t-1]`、建设激活与财务税务分段关系（不支持一般双线性关系） |
 | 单位与坐标 | 物理量换算至 SI 内部计算，金额保持冻结财务币种；目标常数以 `objective_offset` 单独传递 |
 | 产物与超时期 | 按列分块流式生成 `input/problem.mps`，配合 `input/parameters.json` 与 `input/parameters.jsonl`；用户请求 `time_limit_seconds` 原样传给 HiGHS `--time_limit`，外层进程监督宽限固定为 `+600` 秒用于启停、读模与解写出（整体仍受部署 `max_timeout_seconds` 约束） |

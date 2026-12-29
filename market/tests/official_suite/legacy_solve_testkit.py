@@ -37,7 +37,7 @@ from milp.highs_milp import (
 PROBLEM_PATH = "input/problem.mps"
 SOLUTION_PATH = "output/solution.sol"
 HIGHS_EXECUTABLE_REF = SOLVER_REF
-HIGHS_ADAPTER_PATH = os.environ.get("PIES_OFFICIAL_HIGHS_SOLVER", "/usr/local/bin/ies-highs-solver")
+HIGHS_ADAPTER_PATH = os.environ.get("PIES_LEGACY_HIGHS_SOLVER", "/usr/local/bin/ies-highs-solver")
 LOCAL_EXECUTOR_REF = EXECUTOR_REF
 
 

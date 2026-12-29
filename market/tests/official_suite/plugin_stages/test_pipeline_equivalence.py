@@ -20,7 +20,7 @@ from _plugin_testkit import (
     write_json_file,
     write_normalized_stage_input,
 )
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
+from conftest import OFFICIAL_HIGHS_REF, OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from device_testkit import validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
@@ -33,7 +33,7 @@ from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.core.content import read_content
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution
-from milp.highs_milp import EXECUTOR_REF, GENERATOR_REF, SOLVER_REF
+from milp.highs_milp import EXECUTOR_REF, GENERATOR_REF
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
@@ -125,7 +125,7 @@ def _stage_receipt(
     assembly_id: str,
     config_id: str,
     attempt_id: str,
-    solver_ref: str = SOLVER_REF,
+    solver_ref: str = OFFICIAL_HIGHS_REF,
     primal_size: int = 1,
 ) -> dict[str, Any]:
     return ExecutionReceipt(
@@ -137,7 +137,7 @@ def _stage_receipt(
         generator_ref=GENERATOR_REF,
         solver_ref=solver_ref,
         executor_ref=EXECUTOR_REF,
-        executable_ref=SOLVER_REF,
+        executable_ref=OFFICIAL_HIGHS_REF,
         result_adapter_ref=None,
         status="succeeded",
         exit_code=0,
@@ -177,7 +177,7 @@ def test_campus_full_pipeline_equivalence(tmp_path: Path) -> None:
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
-        solver=SOLVER_REF,
+        solver=OFFICIAL_HIGHS_REF,
         algorithm=None,
         evaluators=({"evaluator": "ies.evaluator.finance@1.3.2", "parameters": {}},),
         precision="medium",
@@ -458,7 +458,7 @@ def test_infeasible_model_pipeline_produces_non_feasible_solution_and_blocks_eva
     config = CalculationConfig(
         mode="planning",
         generator=GENERATOR_REF,
-        solver=SOLVER_REF,
+        solver=OFFICIAL_HIGHS_REF,
         algorithm=None,
         evaluators=({"evaluator": "ies.evaluator.finance@1.3.2", "parameters": {}},),
         precision="medium",

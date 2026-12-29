@@ -5,7 +5,7 @@
 2. 4 个参考设备模型（chp / thermal_storage / absorption_chiller / wind_turbine）校验与多能互补装配真实求解；
 3. 4 个参考 Python 插件（seasonal_joint / highspy_ref / economic_dispatch / carbon_reliability）
    `pies_market._contracts.validate_plugin_package(..., require_market_fields=True)` 全量离线自检；
-4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.16.1` 同包同解（`1e-6`），
+4. 真实执行与数值比对：`highspy_ref` 与内置 `ies.solver.highs@1.16.3` 同包同解（`1e-6`），
    `economic_dispatch` 迭代日志 + 工程解投影，`carbon_reliability` 报告校验 + Excel 导出。
 """
 
@@ -32,6 +32,7 @@ import iesplan.tasks.persistence  # noqa: F401
 import pytest
 from _compiler_testkit import generate_highs_bundle
 from _plugin_testkit import StageIOError, run_plugin
+from conftest import OFFICIAL_HIGHS_REF
 from device_testkit import list_devices, validate_assembly_doc
 from iesplan import identity as identity_domain
 from iesplan import package as package_domain  # noqa: F401
@@ -64,7 +65,6 @@ from iesplan.storage import put_object  # noqa: F401
 from iesplan.storage import service as storage_service
 from iesplan.storage.adapters.filesystem import FileSystemBlobStore
 from iesplan.tasks.persistence import CalcSnapshot, Task
-from milp.acceleration import ACCELERATION_PATH
 from openpyxl import load_workbook
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -204,7 +204,7 @@ def _v1_sol_to_primal_json(sol_text: str) -> dict[str, Any]:
         "best_bound": float(facts["best_bound"]),
         "relative_gap": float(facts["relative_gap"]),
         "receipt": {
-            "solver": "ies.solver.highs@1.16.2",
+            "solver": OFFICIAL_HIGHS_REF,
             "solve_domain": facts.get("solve_domain", "original"),
             "original_model_verified": facts.get("original_model_verified", "true") == "true",
         },
@@ -467,8 +467,6 @@ def _run_builtin_highs(bundle: Any, run_dir: Path, *, seed: int = 7) -> dict[str
         "--report_model_columns",
         "true",
     ]
-    if ACCELERATION_PATH in bundle.files:
-        args.extend(["--acceleration_mode", "on_demand_mutex", "--acceleration_file", ACCELERATION_PATH])
     proc = subprocess.run(args, cwd=run_dir, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     sol_text = (run_dir / "output" / "solution.sol").read_text(encoding="utf-8")
@@ -490,7 +488,7 @@ def test_four_reference_device_models_validate_and_solve_multi_energy_assembly(t
     cfg = CalculationConfig(
         mode="planning",
         generator="ies.generator.highs_milp@1.4.2",
-        solver="ies.solver.highs@1.16.2",
+        solver=OFFICIAL_HIGHS_REF,
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -538,7 +536,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     # 1. Validate all 4 reference plugins with require_market_fields=True
     _plugin_versions = {
         "ies.data_generator.seasonal_joint": "2.0.0",
-        "ies.solver.highspy_ref": "1.1.0",
+        "ies.solver.highspy_ref": "1.2.0",
         "ies.algorithm.economic_dispatch": "1.1.1",
         "ies.evaluator.carbon_reliability": "1.3.0",
     }
@@ -549,12 +547,12 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
         assert report["plugin_id"] == pid
 
 
-    # 3. Execute ies.solver.highspy_ref@1.1.0 vs built-in ies.solver.highs@1.16.1 on identical MPS bundle
+    # 3. Execute ies.solver.highspy_ref@1.2.0 vs built-in ies.solver.highs@1.16.3 on identical MPS bundle
     artifact, models, materialized, finance, evaluation, _ = _build_multi_energy_inputs(include_tes=False)
     cfg = CalculationConfig(
         mode="planning",
         generator="ies.generator.highs_milp@1.4.2",
-        solver="ies.solver.highs@1.16.2",
+        solver=OFFICIAL_HIGHS_REF,
         algorithm=None,
         evaluators=(),
         precision="medium",
@@ -566,7 +564,7 @@ def test_four_reference_plugins_validate_and_execute_with_exact_parity(
     bundle = generate_highs_bundle(artifact, models, materialized, finance, cfg, evaluation)
     builtin_primal = _run_builtin_highs(bundle, tmp_path / "parity_builtin", seed=7)
 
-    solver_plugin_dir = market_dir / "ies.solver.highspy_ref" / "1.1.0" / "plugin"
+    solver_plugin_dir = market_dir / "ies.solver.highspy_ref" / "1.2.0" / "plugin"
     solver_in = tmp_path / "solver_in"
     solver_out = tmp_path / "solver_out"
     _write_bundle_to_dir(bundle, solver_in / "bundle")

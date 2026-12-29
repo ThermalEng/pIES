@@ -3,7 +3,7 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 import { parse } from 'yaml'
 import { createSession, strongPassword, uniqueName } from './fixtures'
 import { createEngineer, createProject, loginToken } from './setup/api'
-import { OFFICIAL_GENERATOR } from './setup/assembly'
+import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER } from './setup/assembly'
 
 const carbon = parse(readFileSync(
   new URL('../../../market/artifacts/ies/ies.evaluator.carbon_reliability/1.3.0/plugin/plugin.yaml', import.meta.url),
@@ -53,7 +53,7 @@ const water = {
     },
   },
 }
-const solver = 'ies.solver.highs@1.16.2'
+const solver = OFFICIAL_SOLVER
 const catalog = [carbon, water].map(plugin => ({
   ...plugin, ref: plugin.plugin_id + '@' + plugin.version, source: 'ecosystem',
 }))

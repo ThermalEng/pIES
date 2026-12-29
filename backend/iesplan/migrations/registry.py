@@ -64,7 +64,7 @@ class ReleaseMigration:
 
     version: str
     summary: str
-    upgrade: Callable[[Connection], int | tuple[int, list[str]]]
+    upgrade: Callable[..., int | tuple[int, list[str]]]
     precheck: Callable[[Connection], list[str]] | None = None
 
 

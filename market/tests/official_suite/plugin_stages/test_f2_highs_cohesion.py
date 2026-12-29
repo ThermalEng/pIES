@@ -21,7 +21,7 @@ from _plugin_testkit import (
     resolve_entrypoint,
     write_json_file,
 )
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
+from conftest import OFFICIAL_HIGHS_REF, OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from device_testkit import validate_assembly_text
 from iesplan.computation import materialize_non_predictive_series
 from iesplan.computation.protocols import CalculationConfig
@@ -428,7 +428,7 @@ def test_generate_stage_and_solve_stage_campus_end_to_end(tmp_path: Path) -> Non
     target_cfg = CalculationConfig(
         mode="planning",
         generator="ies.generator.highs_milp@1.4.2",
-        solver="ies.solver.highs@1.16.2",
+        solver=OFFICIAL_HIGHS_REF,
         algorithm=None,
         evaluators=({"evaluator": "ies.evaluator.finance@1.3.2", "parameters": {}},),
         precision="medium",

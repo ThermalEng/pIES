@@ -1,0 +1,92 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.solver.highs
+version: 1.16.3
+kind: solver
+name:
+  zh_cn: HiGHS 求解器
+  en_us: HiGHS MILP/LP Solver
+description: Official isolated HiGHS 1.16.1 solver stage with autonomous MPS complementarity/integer structure detection, Ruiz equilibration, HiPO IPM, Benders decomposition, exact native SOS1 branching, and configurable auto/off solving strategy.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.2.0,<3.0.0'
+consumes: [ies.solver-bundle.mps@1.0.0]
+produces: [ies.primal-solution@1.0.0]
+math_model:
+  supported_problem_types: [lp, milp]
+  supported_capabilities:
+    - linear_objective
+    - linear_constraints
+    - integer_vars
+    - binary_vars
+    - sos1
+capabilities: [solver.milp, solver.lp, solver.primal_solution, solver.on_demand_mutex]
+runtime:
+  language: python
+  python: '3.12'
+  entrypoint: [python3, solver_stage.py]
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    strategy:
+      type: string
+      enum: [auto, 'off']
+      default: auto
+      engineering_semantics:
+        label:
+          zh-CN: 求解加速策略
+          en-US: Solving acceleration strategy
+        description:
+          zh-CN: 控制 HiGHS 求解器内部动态优化策略（从标准 MPS 自主识别互补互斥对与非互斥整数结构、按需互斥松弛恢复、Round-0 凸包割、2 次幂 Ruiz 数值平衡、Benders 分解与大规模 LP HiPO 内点法）：auto（默认）自动启用；off 关闭动态加速策略，直接以原生 HiGHS 求解原模型（含原生 SOS1 精确分支）。
+          en-US: "Controls HiGHS internal dynamic solving strategies (autonomous MPS complementarity and integer structure detection, on-demand mutex relaxation/recovery, Round-0 convex-hull cuts, power-of-2 Ruiz equilibration, Benders decomposition, and HiPO IPM for large LPs): auto (default) enables automatic acceleration; off solves the original model directly with native HiGHS while preserving exact SOS1 branching."
+        impact:
+          zh-CN: 绝大多数含储能或长周期规划算例推荐保持默认 auto，可显著缩短求解耗时并降低内存峰值；排查收敛差异或做原生基线对照时可改为 off。
+          en-US: Keep the default auto for typical multi-year or storage studies to lower runtime and peak memory; switch to off for native baseline benchmarking or diagnosing solver behavior.
+        options:
+          auto:
+            label:
+              zh-CN: 自动策略加速（推荐）
+              en-US: Auto strategy acceleration (recommended)
+            description:
+              zh-CN: 读入标准 MPS 后自主识别互补互斥对、非互斥整数列与数值尺度，按模型结构自动调度最优求解路径，并在输出前按原模型容差核查可行性。
+              en-US: Autonomously detects complementarity mutex pairs, non-mutex integers, and numerical scaling directly from the MPS matrix, dispatches the tailored strategy, and verifies feasibility against original-model tolerances.
+            impact:
+              zh-CN: 适合 8760 小时及多年算例，显著降低求解耗时与内存占用，同时保持原模型最优解口径。
+              en-US: Well suited for 8760-hour and multi-year studies to significantly reduce solve time and memory while preserving original-model optimality.
+          'off':
+            label:
+              zh-CN: 关闭策略（原生直接求解）
+              en-US: Off (direct native solve)
+            description:
+              zh-CN: 关闭按需互斥松弛与动态分解策略，直接调用 HiGHS 求解原 MILP/LP 模型（若含 SOS1 仍忠实执行精确 SOS1 分支）。
+              en-US: Disables on-demand mutex relaxation and dynamic decomposition, solving the original MILP/LP directly with HiGHS while preserving exact SOS1 branching when present.
+            impact:
+              zh-CN: 大规模长周期算例耗时与内存开销明显升高，适合小算例对照或排查收敛行为。
+              en-US: Much slower and more memory-intensive on long-horizon studies; intended for small benchmarks or troubleshooting.
+    threads:
+      type: integer
+      minimum: 1
+      engineering_semantics:
+        label:
+          zh-CN: 求解线程数
+          en-US: Solver threads
+        description:
+          zh-CN: 分配给 HiGHS 求解器内部并行线性代数与分支定界搜索的工作线程数（正整数，受运行容器可用 CPU 核数上限钳位）。
+          en-US: Number of worker threads allocated to HiGHS for parallel linear algebra and branch-and-bound search (positive integer, clamped to container CPU limits).
+        impact:
+          zh-CN: 留空则由求解器自动按容器配额选择；增大线程数可加快大型 LP/MILP 求解，但也会略增内存占用，单机并行跑多任务时建议设 2～4 线程以防争抢核数。
+          en-US: Leave blank to auto-select within container quotas; more threads accelerate large solves at slightly higher memory usage, while 2–4 threads work well when running concurrent tasks.
+resources:
+  default:
+    cpu: 4
+    memory_mb: 4096
+    timeout_seconds: 43200
+    process_limit: 32
+  maximum:
+    cpu: 8
+    memory_mb: 16384
+    timeout_seconds: 172800
+    process_limit: 64
+tests: [{id: minimal_mps, in: tests/minimal_mps/in, expected: tests/minimal_mps/expected}]
+extensions: {}

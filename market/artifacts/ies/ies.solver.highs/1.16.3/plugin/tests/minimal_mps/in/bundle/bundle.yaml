@@ -1,0 +1,18 @@
+schema: ies.solver-bundle
+schema_version: "1.0.0"
+bundle:
+  generator: ies.generator.milp@1.0.0
+  contract: ies.solver-bundle.mps@1.0.0
+math_model:
+  problem_type: lp
+  required_capabilities:
+    - linear_objective
+    - linear_constraints
+inputs:
+  - path: input/problem.mps
+    media_type: application/mps
+outputs:
+  - path: output/primal_solution.json
+    media_type: application/json
+    required: true
+extensions: {}

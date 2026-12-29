@@ -367,66 +367,48 @@ def test_public_unit_vocabulary_parity_accepts_celsius_and_rejects_degc() -> Non
 
 
 def test_market_projects_math_model_and_validates_bundle_math_model(tmp_path: Path) -> None:
-    """Slice 1: build_market_index projects math_model; validate_stage_outputs enforces bundle math_model."""
+    """Slice 1/3: index projects math_model; check_market_pr requires it on active official plugins."""
     from pies_market._contracts import _validate_against_schema, validate_stage_outputs
     from pies_market.build_index import build_market_index
-    from pies_market.check_pr import scan_and_validate_artifacts
+    from pies_market.check_pr import check_market_pr, scan_and_validate_artifacts
 
-    # 1. check_pr + build_index project math_model for generator and solver into index.json.
-    repo = _copy_market(tmp_path / "mm_market")
-    gen_manifest_path = (
-        repo / "artifacts/ies/ies.generator.highs_milp/1.4.2/plugin/plugin.yaml"
-    )
-    sol_manifest_path = (
-        repo / "artifacts/ies/ies.solver.highs/1.16.2/plugin/plugin.yaml"
-    )
-    gen_manifest_path.write_text(
-        gen_manifest_path.read_text(encoding="utf-8")
-        + (
-            "\nmath_model:\n"
-            "  problem_type: milp\n"
-            "  required_capabilities:\n"
-            "    - linear_objective\n"
-            "    - linear_constraints\n"
-            "    - integer_vars\n"
-            "    - binary_vars\n"
-            "  conditional_capabilities:\n"
-            "    - sos1\n"
-        ),
-        encoding="utf-8",
-    )
-    sol_manifest_path.write_text(
-        sol_manifest_path.read_text(encoding="utf-8")
-        + (
-            "\nmath_model:\n"
-            "  supported_problem_types:\n"
-            "    - lp\n"
-            "    - milp\n"
-            "  supported_capabilities:\n"
-            "    - linear_objective\n"
-            "    - linear_constraints\n"
-            "    - integer_vars\n"
-            "    - binary_vars\n"
-            "    - sos1\n"
-        ),
-        encoding="utf-8",
-    )
-
-    publishers_doc = load_strict_yaml(repo / "publishers.yaml", label="publishers.yaml")
-    entries = scan_and_validate_artifacts(repo, publishers_doc=publishers_doc)
+    # 1. check_pr + build_index project math_model for active official generator & solvers into index.json.
+    publishers_doc = load_strict_yaml(MARKET_ROOT / "publishers.yaml", label="publishers.yaml")
+    entries = scan_and_validate_artifacts(MARKET_ROOT, publishers_doc=publishers_doc)
     by_key = {(e.id, str(e.version)): e for e in entries}
-    assert by_key[("ies.generator.highs_milp", "1.4.2")].math_model is not None
-    assert by_key[("ies.generator.highs_milp", "1.4.2")].math_model["problem_type"] == "milp"
-    assert by_key[("ies.solver.highs", "1.16.2")].math_model is not None
-    assert "sos1" in by_key[("ies.solver.highs", "1.16.2")].math_model["supported_capabilities"]
+    assert by_key[("ies.generator.milp", "1.0.0")].math_model is not None
+    assert by_key[("ies.generator.milp", "1.0.0")].math_model["problem_type"] == "milp"
+    assert by_key[("ies.solver.highs", "1.16.3")].math_model is not None
+    assert "sos1" in by_key[("ies.solver.highs", "1.16.3")].math_model["supported_capabilities"]
+    assert by_key[("ies.solver.highspy_ref", "1.2.0")].math_model is not None
+    assert "sos1" not in by_key[("ies.solver.highspy_ref", "1.2.0")].math_model["supported_capabilities"]
 
     dist = tmp_path / "dist"
-    index_doc = build_market_index(repo, dist, generated_at="2026-12-29T00:00:00Z")
+    index_doc = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-29T00:00:00Z")
     _validate_against_schema(index_doc, "market-index-1.0.0.schema.json", "index.json")
     idx_by_id = {item["id"]: item for item in index_doc["artifacts"]}
-    assert idx_by_id["ies.generator.highs_milp"]["math_model"]["problem_type"] == "milp"
+    assert idx_by_id["ies.generator.milp"]["math_model"]["problem_type"] == "milp"
     assert idx_by_id["ies.solver.highs"]["math_model"]["supported_problem_types"] == ["lp", "milp"]
+    assert "sos1" in idx_by_id["ies.solver.highs"]["math_model"]["supported_capabilities"]
+    assert idx_by_id["ies.solver.highspy_ref"]["math_model"]["supported_problem_types"] == ["lp", "milp"]
+    assert "sos1" not in idx_by_id["ies.solver.highspy_ref"]["math_model"]["supported_capabilities"]
     assert "math_model" not in idx_by_id["ies.evaluator.finance"]
+
+    # 1b. Active official generator or solver missing math_model MUST be rejected by check_market_pr.
+    import yaml as _yaml
+
+    for rel_manifest, expected_kind in (
+        ("artifacts/ies/ies.generator.milp/1.0.0/plugin/plugin.yaml", "generator"),
+        ("artifacts/ies/ies.solver.highs/1.16.3/plugin/plugin.yaml", "solver"),
+        ("artifacts/ies/ies.solver.highspy_ref/1.2.0/plugin/plugin.yaml", "solver"),
+    ):
+        bad_repo = _copy_market(tmp_path / f"missing_mm_{expected_kind}_{rel_manifest.split('/')[2]}")
+        manifest_file = bad_repo / rel_manifest
+        doc = _yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
+        del doc["math_model"]
+        manifest_file.write_text(_yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        with pytest.raises(MarketValidationError, match="must declare math_model"):
+            check_market_pr(bad_repo, docker_selftest=False)
 
     # 2. validate_stage_outputs validates bundle.yaml math_model schema & generator closure.
     out_dir = tmp_path / "gen_out"

@@ -165,6 +165,8 @@ def _make_minimal_plugin_zip(
 def _create_fake_suite_dir(
     suite_dir: Path,
     *,
+    generator_id: str = "ies.generator.milp",
+    generator_version: str = "1.0.0",
     solver_version: str = "1.7.2",
     finance_pies: str = ">=1.3.0,<3.0.0",
 ) -> tuple[Path, dict[str, tuple[str, dict[str, Any] | str]]]:
@@ -280,8 +282,8 @@ def _create_fake_suite_dir(
         ),
         (
             "generator",
-            "ies.generator.highs_milp",
-            "1.3.1",
+            generator_id,
+            generator_version,
             ["ies.stage-input@1.0.0"],
             ["ies.solver-bundle.mps@1.0.0"],
             "bundle/bundle.yaml",
@@ -289,7 +291,7 @@ def _create_fake_suite_dir(
                 "schema": "ies.solver-bundle",
                 "schema_version": "1.0.0",
                 "bundle": {
-                    "generator": "ies.generator.highs_milp@1.3.1",
+                    "generator": f"{generator_id}@{generator_version}",
                     "contract": "ies.solver-bundle.mps@1.0.0",
                 },
                 "inputs": [{"path": "input/problem.mps", "media_type": "application/mps"}],
@@ -828,3 +830,154 @@ def test_first_upgrade_adds_missing_items_then_refreshes_only_changed_official_i
             "actual_pies": __version__,
         }
         assert "<1.0.0" in incompat["reason"]
+
+
+def test_official_replacement_inherits_disable_non_builtin_and_member_preferences(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Slice 3: highs_milp -> milp inherits disable, non-builtin override, and member prefs."""
+    sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    # Case 1: Active builtin legacy generator -> installs milp and inherits exact member enablement.
+    suite1, images1 = _create_fake_suite_dir(
+        tmp_path / "suite_case1",
+        generator_id="ies.generator.highs_milp",
+        generator_version="1.4.2",
+        solver_version="1.16.2",
+    )
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite1)
+    calls1: list[str] = []
+    stage1 = tmp_path / "stages_case1"
+    opts1 = dict(
+        official_suite_dir=suite1,
+        job_runner_client=_make_fake_job_runner(stage1, images1, calls1),
+        stage_root=stage1,
+        plugin_source_root=tmp_path / "plugin_builds_case1",
+    )
+    with sf() as db:
+        identity_app.seed_builtin_admin(db)
+    assert bootstrap_official_suite(sf, **opts1)["status"] == "initialized"
+
+    with sf() as db:
+        admin = identity_app.get_user_by_username(db, "admin")
+        assert admin is not None
+        member_off = identity_app.create_user(db, "member_off", "MemberOff123!", role="engineer")
+        member_on = identity_app.create_user(db, "member_on", "MemberOn123!", role="engineer")
+        legacy_gen = ecosystem_domain.get_artifact_by_stable_id(
+            db, "generator", "ies.generator.highs_milp"
+        )
+        assert legacy_gen is not None
+        # Admin keeps enabled, member_off disables it, member_on stays enabled
+        ecosystem_app.set_member_artifact_enabled_case(db, member_off, legacy_gen.id, enabled=False)
+        db.commit()
+
+    _, updated_images1 = _create_fake_suite_dir(
+        suite1,
+        generator_id="ies.generator.milp",
+        generator_version="1.0.0",
+        solver_version="1.16.3",
+    )
+    images1.update(updated_images1)
+    calls1.clear()
+    res1 = bootstrap_official_suite(sf, **opts1)
+    assert res1["status"] == "converged"
+    assert "ies.generator.milp@1.0.0" in res1["installed"]
+    assert "pies-plugin/ies.generator.milp:1.0.0" in calls1
+
+    with sf() as db:
+        new_gen = ecosystem_domain.get_artifact_by_stable_id(db, "generator", "ies.generator.milp")
+        assert new_gen is not None and new_gen.version == "1.0.0"
+        admin_inst = ecosystem_domain.get_member_install(db, admin.id, new_gen.id)
+        off_inst = ecosystem_domain.get_member_install(db, member_off.id, new_gen.id)
+        on_inst = ecosystem_domain.get_member_install(db, member_on.id, new_gen.id)
+        assert admin_inst is not None and admin_inst.enabled is True
+        assert off_inst is not None and off_inst.enabled is False
+        assert on_inst is not None and on_inst.enabled is True
+
+    # Case 2: Admin disabled legacy ies.generator.highs_milp -> MUST NOT install/resurrect ies.generator.milp.
+    with sf() as db:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+        identity_app.seed_builtin_admin(db)
+    suite2, images2 = _create_fake_suite_dir(
+        tmp_path / "suite_case2",
+        generator_id="ies.generator.highs_milp",
+        generator_version="1.4.2",
+        solver_version="1.16.2",
+    )
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite2)
+    calls2: list[str] = []
+    stage2 = tmp_path / "stages_case2"
+    opts2 = dict(
+        official_suite_dir=suite2,
+        job_runner_client=_make_fake_job_runner(stage2, images2, calls2),
+        stage_root=stage2,
+        plugin_source_root=tmp_path / "plugin_builds_case2",
+    )
+    assert bootstrap_official_suite(sf, **opts2)["status"] == "initialized"
+    with sf() as db:
+        legacy_gen = ecosystem_domain.get_artifact_by_stable_id(
+            db, "generator", "ies.generator.highs_milp"
+        )
+        assert legacy_gen is not None
+        ecosystem_domain.update_artifact(db, legacy_gen.id, install_status="disabled")
+        db.commit()
+
+    _, updated_images2 = _create_fake_suite_dir(
+        suite2,
+        generator_id="ies.generator.milp",
+        generator_version="1.0.0",
+        solver_version="1.16.2",
+    )
+    images2.update(updated_images2)
+    calls2.clear()
+    res2 = bootstrap_official_suite(sf, **opts2)
+    assert "ies.generator.milp@1.0.0" not in res2["installed"]
+    assert "pies-plugin/ies.generator.milp:1.0.0" not in calls2
+    with sf() as db:
+        assert ecosystem_domain.get_artifact_by_stable_id(db, "generator", "ies.generator.milp") is None
+    # Subsequent restart also stays quiet and never resurrects it
+    assert bootstrap_official_suite(sf, **opts2) == {"status": "already_initialized", "installed": []}
+
+    # Case 3: Non-builtin replacement (source_origin != 'offline_import') must not be overwritten.
+    with sf() as db:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+        identity_app.seed_builtin_admin(db)
+    suite3, images3 = _create_fake_suite_dir(
+        tmp_path / "suite_case3",
+        generator_id="ies.generator.highs_milp",
+        generator_version="1.4.2",
+        solver_version="1.16.2",
+    )
+    monkeypatch.setattr(app_settings, "official_suite_dir", suite3)
+    calls3: list[str] = []
+    stage3 = tmp_path / "stages_case3"
+    opts3 = dict(
+        official_suite_dir=suite3,
+        job_runner_client=_make_fake_job_runner(stage3, images3, calls3),
+        stage_root=stage3,
+        plugin_source_root=tmp_path / "plugin_builds_case3",
+    )
+    assert bootstrap_official_suite(sf, **opts3)["status"] == "initialized"
+    with sf() as db:
+        legacy_gen = ecosystem_domain.get_artifact_by_stable_id(
+            db, "generator", "ies.generator.highs_milp"
+        )
+        assert legacy_gen is not None
+        ecosystem_domain.update_artifact(db, legacy_gen.id, source_origin="local_upload")
+        db.commit()
+
+    _, updated_images3 = _create_fake_suite_dir(
+        suite3,
+        generator_id="ies.generator.milp",
+        generator_version="1.0.0",
+        solver_version="1.16.2",
+    )
+    images3.update(updated_images3)
+    calls3.clear()
+    res3 = bootstrap_official_suite(sf, **opts3)
+    assert "ies.generator.milp@1.0.0" not in res3["installed"]
+    assert "pies-plugin/ies.generator.milp:1.0.0" not in calls3
+    with sf() as db:
+        assert ecosystem_domain.get_artifact_by_stable_id(db, "generator", "ies.generator.milp") is None

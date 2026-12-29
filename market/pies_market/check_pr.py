@@ -996,6 +996,12 @@ def scan_and_validate_artifacts(
                         raise MarketValidationError(
                             f"plugin.yaml license {pkg_info['license']!r} mismatches meta {lic!r}"
                         )
+                    if not delisted and parsed.scope == "official" and kind in ("generator", "solver"):
+                        if not isinstance(pkg_info["manifest"].get("math_model"), Mapping):
+                            raise MarketValidationError(
+                                f"Active official {kind} {art_id}@{version} "
+                                "must declare math_model in plugin.yaml"
+                            )
                     indicators_summary: list[dict[str, Any]] = []
                     if kind == "evaluator":
                         for raw_ind in pkg_info["manifest"].get("indicators") or ():

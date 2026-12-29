@@ -68,10 +68,15 @@ OFFICIAL_STAGE_PLUGIN_IDS: tuple[str, ...] = (
     "ies.data_generator.seasonal_joint",
     "ies.data_generator.resample",
     "ies.data_generator.formula",
-    "ies.generator.highs_milp",
+    "ies.generator.milp",
     "ies.solver.highs",
     "ies.evaluator.finance",
 )
+
+#: Official replacement map (new_id -> legacy_id) for upgrade preference/disable inheritance.
+OFFICIAL_SUITE_REPLACEMENTS: Mapping[str, str] = {
+    "ies.generator.milp": "ies.generator.highs_milp",
+}
 
 
 def _read_suite_manifest(suite_dir: Path) -> list[dict[str, Any]]:
@@ -497,6 +502,39 @@ def bootstrap_official_suite(
                 existing = ecosystem_domain.get_artifact_by_stable_id(db, kind, stable_id)
 
                 if existing is None:
+                    replaced_id = OFFICIAL_SUITE_REPLACEMENTS.get(stable_id)
+                    legacy = (
+                        ecosystem_domain.get_artifact_by_stable_id(db, kind, replaced_id)
+                        if replaced_id is not None
+                        else None
+                    )
+                    if legacy is not None:
+                        # Inherit admin disable/uninstall and never overwrite non-builtin replacement.
+                        if (
+                            legacy.install_status == "disabled"
+                            or legacy.source_origin != "offline_import"
+                        ):
+                            continue
+                        member_snapshot = _snapshot_member_enablement(db, legacy.id)
+                        label = _install_or_refresh_suite_item(
+                            db,
+                            admin_user,
+                            suite_path=suite_path,
+                            item=item,
+                            job_runner_client=job_runner_client,
+                            session_factory=session_factory,
+                            stage_root=stage_root,
+                            plugin_source_root=plugin_source_root,
+                            allow_refresh_same=False,
+                        )
+                        installed_rec = ecosystem_domain.get_artifact_by_stable_id(
+                            db, kind, stable_id
+                        )
+                        if installed_rec is not None:
+                            _restore_member_enablement(db, installed_rec, member_snapshot)
+                        converged.append(label)
+                        continue
+
                     # Admin uninstalls retain a `disabled` row, so absence means a newly added suite item.
                     label = _install_or_refresh_suite_item(
                         db,

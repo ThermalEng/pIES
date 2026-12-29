@@ -10,6 +10,7 @@ import { test, expect } from '@playwright/test'
 import type { APIRequestContext } from '@playwright/test'
 import { strongPassword, uniqueName } from './fixtures'
 import { adminToken, createEngineer, loginToken, requestJson } from './setup/api'
+import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER } from './setup/assembly'
 
 const APP_URL = process.env.E2E_APP_URL ?? 'http://web:80'
 
@@ -353,10 +354,10 @@ test.describe('1.5.0 真实 Docker MCP 计算与插件开发双闭环验收', ()
       }
 
       const genRef = pluginsRes.data.generators.find((p: any) =>
-        String(p.ref).startsWith('ies.generator.highs_milp@'),
+        p.ref === OFFICIAL_GENERATOR,
       )?.ref as string
       const solverRef = pluginsRes.data.solvers.find((p: any) =>
-        String(p.ref).startsWith('ies.solver.highs@'),
+        p.ref === OFFICIAL_SOLVER,
       )?.ref as string
       const finEvalRef = pluginsRes.data.evaluators.find((p: any) =>
         String(p.ref).startsWith('ies.evaluator.finance@'),

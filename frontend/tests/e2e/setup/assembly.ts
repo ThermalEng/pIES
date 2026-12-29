@@ -3,7 +3,8 @@ import { requestJson } from './api'
 import { cloneAndConfigureDevices } from './devices'
 import { baseFinanceProfile } from './finance'
 
-export const OFFICIAL_GENERATOR = 'ies.generator.highs_milp@1.4.2'
+export const OFFICIAL_GENERATOR = 'ies.generator.milp@1.0.0'
+export const OFFICIAL_SOLVER = 'ies.solver.highs@1.16.3'
 export const OFFICIAL_FINANCE_EVALUATOR = 'ies.evaluator.finance@1.3.2'
 
 /** 装配就绪(API 造数): 显式计算声明 + 储能设备 + 财务画像引用 + 规划配置(1.9.0 自包含原型节点)。 */

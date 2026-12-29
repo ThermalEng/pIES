@@ -1,6 +1,6 @@
 // 一次真实上传与任务中心提交覆盖版本绑定、冻结与页面投影。
 // 装配准备使用公开接口。序列重复与单位换算在后端的插件输入边界验证。
-import { OFFICIAL_FINANCE_EVALUATOR, OFFICIAL_GENERATOR } from './setup/assembly'
+import { OFFICIAL_FINANCE_EVALUATOR, OFFICIAL_GENERATOR, OFFICIAL_SOLVER } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { BrowserContext, Page } from '@playwright/test'
 import path from 'node:path'
@@ -75,7 +75,7 @@ test.describe('外部数据 CSV 绑定与提交', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         generator: OFFICIAL_GENERATOR,
-        solver: 'ies.solver.highs@1.16.2',
+        solver: OFFICIAL_SOLVER,
         algorithm: null,
         evaluators: [{ evaluator: OFFICIAL_FINANCE_EVALUATOR, parameters: {} }],
         precision: 'medium',
@@ -257,7 +257,7 @@ test.describe('外部数据 CSV 绑定与提交', () => {
         schema_version: '1.0.0',
         mode: 'planning',
         generator: OFFICIAL_GENERATOR,
-        solver: 'ies.solver.highs@1.16.2',
+        solver: OFFICIAL_SOLVER,
         algorithm: null,
         evaluators: [{ evaluator: OFFICIAL_FINANCE_EVALUATOR, parameters: {} }],
         precision: 'medium',

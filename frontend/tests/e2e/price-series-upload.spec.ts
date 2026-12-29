@@ -5,7 +5,7 @@
 // - 设备侧栏选择价格列后保存为 pricing: { kind: 'time_series', mode: 'data_full', dataset_version_id, column }。
 
 import { readFileSync } from 'node:fs'
-import { OFFICIAL_GENERATOR } from './setup/assembly'
+import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import type { Browser, Page, BrowserContext } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
@@ -50,7 +50,7 @@ async function prepareProject(browser: Browser, tag: string): Promise<{ username
       schema_version: '1.0.0',
       mode: 'planning',
       generator: OFFICIAL_GENERATOR,
-      solver: 'ies.solver.highs@1.16.2',
+      solver: OFFICIAL_SOLVER,
       algorithm: null,
       evaluators: [],
       precision: 'medium',

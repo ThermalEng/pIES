@@ -2231,6 +2231,7 @@ def confirm_import(db: Session, user: UserRecord, proposal_id: int) -> ProjectRe
         mig_report = run_package_import_migrations(
             db.connection(),
             segment_versions=pending_migration_segments,
+            project_id=project.id,
         )
         migration_applied_versions = list(mig_report.applied_versions)
         migration_notices = list(mig_report.notices)

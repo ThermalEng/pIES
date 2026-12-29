@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,7 +18,7 @@ from typing import Any
 import highspy
 import pytest
 from _compiler_testkit import HIGHS_MILP_PROVIDER, _normalize_inputs
-from _plugin_testkit import StageIOError, run_plugin
+from _plugin_testkit import StageIOError, read_primal_solution, run_plugin
 from bundle_testkit import content_bytes
 from iesplan.computation import (
     CalculationConfig,
@@ -36,6 +38,10 @@ from pies_market.official_suite import assemble_official_plugin
 
 MARKET_ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT_DIR = MARKET_ROOT / "artifacts" / "ies" / "ies.generator.milp" / "1.0.0"
+SOLVER_HIGHS_DIR = MARKET_ROOT / "artifacts" / "ies" / "ies.solver.highs" / "1.16.3" / "plugin"
+SOLVER_HIGHSPY_REF_DIR = (
+    MARKET_ROOT / "artifacts" / "ies" / "ies.solver.highspy_ref" / "1.2.0" / "plugin"
+)
 GENERATOR_REF = "ies.generator.milp@1.0.0"
 
 
@@ -522,3 +528,488 @@ def test_generator_milp_campus_presolve_matches_reference_mps_without_sidecars(
     assert new_header["objective_offset"] == ref_header["objective_offset"]
     assert new_header["objective_scale"] == ref_header["objective_scale"]
     _assert_mps_readable(out_dir / "bundle" / "input" / "problem.mps")
+
+
+# ---------------------------------------------------------------------------
+# Slice 3: ies.solver.highs@1.16.3 autonomous MPS detection, auto/off & SOS1
+# parity, Benders decoupling, and ies.solver.highspy_ref@1.2.0 Layer 3 matrix
+# ---------------------------------------------------------------------------
+
+
+def _load_highs_1163_solver_module() -> Any:
+    script = SOLVER_HIGHS_DIR / "ies_highs_solver.py"
+    spec = importlib.util.spec_from_file_location("_ies_highs_solver_1163_test", script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_solver_plugin(
+    solver_dir: Path,
+    bundle_dir: Path,
+    work_dir: Path,
+    *,
+    parameters: dict[str, Any] | None = None,
+    seed: int = 0,
+    time_limit_seconds: int = 120,
+) -> Any:
+    work_in = work_dir / "in"
+    work_out = work_dir / "out"
+    work_in.mkdir(parents=True, exist_ok=True)
+    work_out.mkdir(parents=True, exist_ok=True)
+    (work_in / "bundle").symlink_to(bundle_dir.resolve())
+    req_params = dict(parameters or {})
+    (work_in / "request.json").write_text(
+        json.dumps({"time_limit_seconds": time_limit_seconds, "seed": seed, "parameters": req_params}),
+        encoding="utf-8",
+    )
+    (work_in / "parameters.json").write_text(json.dumps(req_params), encoding="utf-8")
+    run_plugin(
+        manifest_path=solver_dir / "plugin.yaml",
+        work_in=work_in,
+        work_out=work_out,
+        pies_version=CURRENT_PIES_VERSION,
+    )
+    return read_primal_solution(work_out / "primal_solution.json")
+
+
+def test_solver_highs_1163_autonomous_mps_detection_without_sidecars(
+    assembled_milp_generator: Path,
+    tmp_path: Path,
+) -> None:
+    """ies.solver.highs@1.16.3 detects complementarity pairs, non-mutex ints, and pure LP with zero getLp()."""
+    mod = _load_highs_1163_solver_module()
+
+    class _NoGetLpHandle:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def getLp(self) -> Any:
+            raise AssertionError("handle.getLp() must never be called during autonomous detection")
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+    # 1) Sidecar-free campus MILP from ies.generator.milp@1.0.0
+    campus_out = _run_generator_for_inputs(assembled_milp_generator, tmp_path / "campus", _campus_inputs(seed=0))
+    campus_mps = campus_out / "bundle" / "input" / "problem.mps"
+    assert not (campus_out / "bundle" / "input" / "acceleration.json").exists()
+
+    h_campus = highspy.Highs()
+    h_campus.setOptionValue("output_flag", False)
+    assert h_campus.readModel(str(campus_mps)) == highspy.HighsStatus.kOk
+    detected_campus = mod._detect_model_structure_from_mps(_NoGetLpHandle(h_campus))
+    assert detected_campus.is_pure_lp is False
+    assert len(detected_campus.pairs) > 0
+    mutex_bins = {p[0] for p in detected_campus.pairs}
+    assert mutex_bins.isdisjoint(set(detected_campus.non_mutex_int_cols))
+
+    # 2) Sidecar-free pure LP from ies.generator.milp@1.0.0
+    lp_out = _run_generator_for_inputs(
+        assembled_milp_generator,
+        tmp_path / "pure_lp",
+        _demand_inputs(vat=False, income=False, configure=_npv_objective),
+    )
+    h_lp = highspy.Highs()
+    h_lp.setOptionValue("output_flag", False)
+    assert h_lp.readModel(str(lp_out / "bundle" / "input" / "problem.mps")) == highspy.HighsStatus.kOk
+    detected_lp = mod._detect_model_structure_from_mps(_NoGetLpHandle(h_lp))
+    assert detected_lp.is_pure_lp is True
+    assert detected_lp.pairs == ()
+    assert detected_lp.non_mutex_int_cols == ()
+
+    # 3) Synthetic MPS with 1 valid mutex binary, 1 nonzero-cost binary, 1 degree-3 binary, and 1 general int
+    h_syn = highspy.Highs()
+    h_syn.setOptionValue("output_flag", False)
+    inf = highspy.kHighsInf
+    # col 0: x (>=0), col 1: y (>=0), col 2: z_mutex (bin, cost 0, deg 2)
+    # col 3: z_cost (bin, cost 10), col 4: z_deg3 (bin, cost 0, deg 3), col 5: k_gen (int [0, 5])
+    h_syn.addVar(0.0, 10.0)
+    h_syn.addVar(0.0, 10.0)
+    h_syn.addVar(0.0, 1.0)
+    h_syn.addVar(0.0, 1.0)
+    h_syn.addVar(0.0, 1.0)
+    h_syn.addVar(0.0, 5.0)
+    h_syn.changeColsIntegrality(4, [2, 3, 4, 5], [highspy.HighsVarType.kInteger] * 4)
+    h_syn.changeColsCost(6, [0, 1, 2, 3, 4, 5], [-2.0, -3.0, 0.0, 10.0, 0.0, 1.0])
+    # Valid mutex rows for col 2: 2*x - 20*z_mutex <= 0 ; y + 10*z_mutex <= 10
+    h_syn.addRow(-inf, 0.0, 2, [0, 2], [2.0, -20.0])
+    h_syn.addRow(-inf, 10.0, 2, [1, 2], [1.0, 10.0])
+    # Non-mutex rows touching z_cost, z_deg3, k_gen
+    h_syn.addRow(-inf, 0.0, 2, [0, 3], [1.0, -10.0])
+    h_syn.addRow(-inf, 10.0, 2, [1, 3], [1.0, 10.0])
+    h_syn.addRow(-inf, 0.0, 2, [0, 4], [1.0, -10.0])
+    h_syn.addRow(-inf, 10.0, 2, [1, 4], [1.0, 10.0])
+    h_syn.addRow(-inf, 5.0, 2, [4, 5], [1.0, 1.0])
+
+    detected_syn = mod._detect_model_structure_from_mps(_NoGetLpHandle(h_syn))
+    assert detected_syn.is_pure_lp is False
+    assert detected_syn.pairs == ((2, 0, 1, 0, 1),)
+    assert detected_syn.non_mutex_int_cols == (3, 4, 5)
+
+
+def _write_milp_bundle(bundle: Path, mps: str, capabilities: str) -> None:
+    (bundle / "input").mkdir(parents=True)
+    (bundle / "input" / "problem.mps").write_text(mps, encoding="utf-8")
+    (bundle / "bundle.yaml").write_text(
+        "\n".join(
+            [
+                "schema: ies.solver-bundle",
+                'schema_version: "1.0.0"',
+                "bundle:",
+                "  generator: ies.generator.milp@1.0.0",
+                "  contract: ies.solver-bundle.mps@1.0.0",
+                "math_model:",
+                "  problem_type: milp",
+                f"  required_capabilities: [linear_objective, linear_constraints, {capabilities}]",
+                "inputs:",
+                "  - path: input/problem.mps",
+                "    media_type: application/mps",
+                "outputs:",
+                "  - path: output/primal_solution.json",
+                "    media_type: application/json",
+                "    required: true",
+                "extensions: {}",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("strategy", ["auto", "off"])
+def test_solver_highs_empty_integer_domain(tmp_path: Path, strategy: str) -> None:
+    # The relaxation is feasible, but the integer interval [0.2, 0.8] is empty.
+    bundle = tmp_path / "bundle"
+    mps = """NAME          NOINT
+ROWS
+ N  OBJ
+ L  CAP
+COLUMNS
+    MARKER    'MARKER'                 'INTORG'
+    K         CAP       1.0
+    MARKEND   'MARKER'                 'INTEND'
+    X         OBJ       1.0
+    X         CAP       1.0
+RHS
+    RHS1      CAP       5.0
+BOUNDS
+ LO BND1      K         0.2
+ UP BND1      K         0.8
+ENDATA
+"""
+    _write_milp_bundle(bundle, mps, "integer_vars")
+    result = _run_solver_plugin(SOLVER_HIGHS_DIR, bundle, tmp_path / "run", parameters={"strategy": strategy})
+    assert result.math_status == "infeasible"
+    assert result.has_feasible_solution is False
+    assert result.objective_value is None
+
+
+@pytest.mark.parametrize("strategy", ["auto", "off"])
+def test_solver_highs_sos1_member_is_mutex_switch(tmp_path: Path, strategy: str) -> None:
+    # Z=1 forces W=Y=0 and yields at most 15. Z=0 allows Y=5, W=1.
+    bundle = tmp_path / "bundle"
+    mps = """NAME          SHARED
+OBJSENSE
+ MAX
+ROWS
+ N  OBJ
+ L  MX_X
+ L  MX_Y
+COLUMNS
+    X         OBJ       3.0
+    X         MX_X      1.0
+    Y         OBJ       2.0
+    Y         MX_Y      1.0
+    MARKER    'MARKER'                 'INTORG'
+    Z         MX_X     -5.0
+    Z         MX_Y      5.0
+    MARKEND   'MARKER'                 'INTEND'
+    W         OBJ       10.0
+RHS
+    RHS1      MX_Y      5.0
+BOUNDS
+ UP BND1      X         5.0
+ UP BND1      Y         5.0
+ BV BND1      Z
+ UP BND1      W         1.0
+SOS
+ S1 SOS_PAIR
+    Z         1.0
+    W         2.0
+ENDATA
+"""
+    _write_milp_bundle(bundle, mps, "binary_vars, sos1")
+    result = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, bundle, tmp_path / "run", parameters={"strategy": strategy}, time_limit_seconds=10,
+    )
+    assert result.math_status == "solved"
+    assert result.has_feasible_solution is True
+    assert result.objective_value == pytest.approx(20.0)
+    assert result.values == pytest.approx([0.0, 5.0, 0.0, 1.0], abs=1e-7)
+
+
+def test_solver_highs_1163_auto_vs_off_mutex_and_sos1_parity_and_cli_rejection(
+    assembled_milp_generator: Path,
+    tmp_path: Path,
+) -> None:
+    """strategy='auto' vs 'off' match optimal objectives on mutex & SOS1 models; legacy flags rejected."""
+    # 1) Campus MILP (mutex pairs, no sidecar) from ies.generator.milp@1.0.0
+    campus_out = _run_generator_for_inputs(assembled_milp_generator, tmp_path / "campus_gen", _campus_inputs(seed=0))
+    campus_auto = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, campus_out / "bundle", tmp_path / "campus_auto", parameters={"strategy": "auto", "threads": 1}
+    )
+    campus_off = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, campus_out / "bundle", tmp_path / "campus_off", parameters={"strategy": "off", "threads": 1}
+    )
+    assert campus_auto.math_status == "solved"
+    assert campus_off.math_status == "solved"
+    assert campus_auto.receipt["solver"] == "ies.solver.highs@1.16.3"
+    assert campus_auto.objective_value == pytest.approx(campus_off.objective_value, rel=1e-6, abs=1e-5)
+
+    # 2) Unbounded VAT SOS1 from ies.generator.milp@1.0.0 -> both auto & off honestly report unbounded
+    vat_out = _run_generator_for_inputs(
+        assembled_milp_generator,
+        tmp_path / "vat_gen",
+        _vat_inputs(heater_yaml=HEATER_UNBOUNDED_YAML, load_yaml=LOAD_UNBOUNDED_YAML),
+    )
+    vat_auto = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, vat_out / "bundle", tmp_path / "vat_auto", parameters={"strategy": "auto", "threads": 1}
+    )
+    vat_off = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, vat_out / "bundle", tmp_path / "vat_off", parameters={"strategy": "off", "threads": 1}
+    )
+    assert vat_auto.math_status == "unbounded"
+    assert vat_off.math_status == "unbounded"
+
+    # 3) Synthetic combined Big-M mutex + standard MPS SOS1 (both auto & off must respect both)
+    combo_bundle = tmp_path / "combo_bundle"
+    combo_mps = "\n".join(
+        [
+            "NAME          COMBO_MUTEX_SOS1",
+            "OBJSENSE",
+            " MAX",
+            "ROWS",
+            " N  OBJ",
+            " L  MX_X",
+            " L  MX_Y",
+            " L  CAP_S",
+            "COLUMNS",
+            "    X         OBJ       3.0",
+            "    X         MX_X      1.0",
+            "    Y         OBJ       2.0",
+            "    Y         MX_Y      1.0",
+            "    MARKER    'MARKER'                 'INTORG'",
+            "    Z         MX_X     -5.0",
+            "    Z         MX_Y      5.0",
+            "    MARKEND   'MARKER'                 'INTEND'",
+            "    S1A       OBJ       4.0",
+            "    S1A       CAP_S     1.0",
+            "    S1B       OBJ       6.0",
+            "    S1B       CAP_S     1.0",
+            "RHS",
+            "    RHS1      MX_Y      5.0",
+            "    RHS1      CAP_S     10.0",
+            "BOUNDS",
+            " UP BND1      X         5.0",
+            " UP BND1      Y         5.0",
+            " BV BND1      Z",
+            "SOS",
+            " S1 SOS_PAIR",
+            "    S1A       1.0",
+            "    S1B       2.0",
+            "ENDATA",
+            "",
+        ]
+    )
+    _write_milp_bundle(combo_bundle, combo_mps, "binary_vars, sos1")
+    combo_auto = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, combo_bundle, tmp_path / "combo_auto", parameters={"strategy": "auto"}
+    )
+    combo_off = _run_solver_plugin(
+        SOLVER_HIGHS_DIR, combo_bundle, tmp_path / "combo_off", parameters={"strategy": "off"}
+    )
+    # Exact optimum: X=5, Y=0 (Z=1) => +15; S1A=0, S1B=10 => +60; total = 75.0
+    for res in (combo_auto, combo_off):
+        assert res.math_status == "solved"
+        assert res.objective_value == pytest.approx(75.0, rel=1e-7, abs=1e-6)
+        assert min(abs(res.values[0]), abs(res.values[1])) <= 1e-7  # X, Y mutex
+        assert min(abs(res.values[3]), abs(res.values[4])) <= 1e-7  # S1A, S1B SOS1
+
+    # 4) Removed legacy CLI flags --acceleration_mode and --acceleration_file are rejected
+    for legacy_flag in (["--acceleration_mode", "off"], ["--acceleration_file", "input/acceleration.json"]):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SOLVER_HIGHS_DIR / "ies_highs_solver.py"),
+                "input/problem.mps",
+                "--solution_file",
+                "out.sol",
+                "--time_limit",
+                "10",
+                "--random_seed",
+                "0",
+                *legacy_flag,
+            ],
+            cwd=combo_bundle,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0
+        assert "未知选项" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("capacity_limit", "time_limit"),
+    [(None, 30.0), (10.0, 30.0), (10.0, 5.0)],
+    ids=["unrestricted", "infeasible-master-probe", "short-budget"],
+)
+def test_solver_highs_1163_benders_decoupled_from_needs_scaling(
+    capacity_limit: float | None,
+    time_limit: float,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Well-scaled large LP (needs_scaling=False) still activates Benders dense_free_cols without Ruiz shift."""
+    import numpy as np
+
+    mod = _load_highs_1163_solver_module()
+    monkeypatch.setattr(mod, "_BENDERS_MIN_ROWS", 40)
+    monkeypatch.setattr(mod, "_BENDERS_MIN_COL_DEG", 10)
+
+    # Well-scaled LP: bounds <= 100.0, costs in [1.0, 10.0] => needs_scaling is strictly False!
+    # Linking col 0 (capacity P in [0, 100], cost -3.0) coupled with 50 recourse rows (x_t <= P).
+    n_steps = 50
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    h.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    h.addVar(0.0, 100.0)  # col 0: P
+    h.changeColCost(0, -3.0)
+    for t in range(n_steps):
+        h.addVar(0.0, 50.0 if t < 25 else 80.0)  # col t+1: x_t
+        h.changeColCost(t + 1, 5.0 if t < 25 else 1.0)
+        h.addRow(-highspy.kHighsInf, 0.0, 2, [t + 1, 0], [1.0, -1.0])
+
+    if capacity_limit is not None:
+        # The master sees P <= 100. The row P <= 10 makes its high probe infeasible.
+        h.addRow(-highspy.kHighsInf, capacity_limit, 1, [0], [1.0])
+
+    # Direct reference solve
+    h_ref = highspy.Highs()
+    h_ref.setOptionValue("output_flag", False)
+    h_ref.passModel(h.getLp())
+    assert h_ref.run() != highspy.HighsStatus.kError
+    ref_obj = float(h_ref.getObjectiveValue())
+
+    if time_limit == 5.0:
+        # A short budget may bypass Benders altogether. Check the end result via auto.
+        monkeypatch.setattr(mod, "_IPM_LP_MIN_COLS", 40)
+        model_path = str(tmp_path / "dense.mps")
+        assert h.writeModel(model_path) != highspy.HighsStatus.kError
+        _, status, state = mod._run_accelerated_solve(
+            model_path, str(tmp_path / "dense.sol"), time_limit, seed=0, strategy="auto",
+        )
+        assert status == highspy.HighsModelStatus.kOptimal
+        assert state.best_obj == pytest.approx(ref_obj, rel=1e-5, abs=1e-4)
+        return
+
+    ctx = mod._try_equilibrate_model(h, time_limit=time_limit, is_mip=False)
+    assert ctx is not None
+    assert ctx.dense_free_cols == (0,)
+    assert ctx.obj_exp == 0
+    assert ctx.init_primal_shift == 0
+    assert np.all(ctx.col_exp == 0)
+
+    st, feas, obj, bb, _gap, _prim = mod._run_equilibrated_lp(ctx, time_limit=time_limit)
+    assert st == highspy.HighsModelStatus.kOptimal
+    assert feas and obj is not None and bb is not None
+    assert obj == pytest.approx(ref_obj, rel=1e-5, abs=1e-4)
+    assert bb >= ref_obj - 1e-6
+
+    # Without dense linking columns and needs_scaling=False, _try_equilibrate_model returns None
+    h_sparse = highspy.Highs()
+    h_sparse.setOptionValue("output_flag", False)
+    for t in range(n_steps):
+        h_sparse.addVar(0.0, 10.0)
+        h_sparse.changeColCost(t, 1.0)
+        h_sparse.addRow(-highspy.kHighsInf, 5.0, 1, [t], [1.0])
+    assert mod._try_equilibrate_model(h_sparse, time_limit=30.0, is_mip=False) is None
+
+
+def test_many_to_many_layer3_highs_1163_vs_highspy_ref_120(
+    assembled_milp_generator: Path,
+    tmp_path: Path,
+) -> None:
+    """Real official solver manifests: highspy_ref@1.2.0 passes LP/MILP parity and is blocked on SOS1."""
+    gen_spec = _stage_spec(assembled_milp_generator)
+    highs_spec = _stage_spec(SOLVER_HIGHS_DIR)
+    ref_spec = _stage_spec(SOLVER_HIGHSPY_REF_DIR)
+    assert "sos1" in (highs_spec.math_model or {}).get("supported_capabilities", [])
+    assert "sos1" not in (ref_spec.math_model or {}).get("supported_capabilities", [])
+
+    # 1) Pure LP bundle: both solvers pass Layer 3 and solve to identical optimum
+    lp_out = _run_generator_for_inputs(
+        assembled_milp_generator,
+        tmp_path / "m2m_lp",
+        _demand_inputs(vat=False, income=False, configure=_npv_objective),
+    )
+    lp_manifest = validate_bundle(
+        yaml_load((lp_out / "bundle" / "bundle.yaml").read_text(encoding="utf-8")),
+        generator_spec=gen_spec,
+    )
+    for spec in (highs_spec, ref_spec):
+        validate_bundle_for_solver(
+            bundle_contract=str(lp_manifest.bundle["contract"]),
+            bundle_math_model=lp_manifest.math_model,
+            solver_spec=spec,
+        )
+    lp_highs = _run_solver_plugin(SOLVER_HIGHS_DIR, lp_out / "bundle", tmp_path / "lp_highs")
+    lp_ref = _run_solver_plugin(SOLVER_HIGHSPY_REF_DIR, lp_out / "bundle", tmp_path / "lp_ref")
+    assert lp_highs.math_status == "solved" and lp_ref.math_status == "solved"
+    assert lp_highs.objective_value == pytest.approx(lp_ref.objective_value, rel=1e-6, abs=1e-5)
+
+    # 2) Non-SOS1 MILP bundle (campus): both solvers pass Layer 3 and match optimum
+    campus_out = _run_generator_for_inputs(
+        assembled_milp_generator, tmp_path / "m2m_campus", _campus_inputs(seed=0)
+    )
+    campus_manifest = validate_bundle(
+        yaml_load((campus_out / "bundle" / "bundle.yaml").read_text(encoding="utf-8")),
+        generator_spec=gen_spec,
+    )
+    assert "sos1" not in (campus_manifest.math_model or {}).get("required_capabilities", [])
+    for spec in (highs_spec, ref_spec):
+        validate_bundle_for_solver(
+            bundle_contract=str(campus_manifest.bundle["contract"]),
+            bundle_math_model=campus_manifest.math_model,
+            solver_spec=spec,
+        )
+    campus_highs = _run_solver_plugin(SOLVER_HIGHS_DIR, campus_out / "bundle", tmp_path / "c_highs")
+    campus_ref = _run_solver_plugin(SOLVER_HIGHSPY_REF_DIR, campus_out / "bundle", tmp_path / "c_ref")
+    assert campus_highs.math_status == "solved" and campus_ref.math_status == "solved"
+    assert campus_highs.objective_value == pytest.approx(campus_ref.objective_value, rel=1e-6, abs=1e-5)
+
+    # 3) Unbounded VAT SOS1 bundle: highs@1.16.3 passes; highspy_ref@1.2.0 is blocked by Layer 3
+    vat_out = _run_generator_for_inputs(
+        assembled_milp_generator,
+        tmp_path / "m2m_vat",
+        _vat_inputs(heater_yaml=HEATER_UNBOUNDED_YAML, load_yaml=LOAD_UNBOUNDED_YAML),
+    )
+    vat_manifest = validate_bundle(
+        yaml_load((vat_out / "bundle" / "bundle.yaml").read_text(encoding="utf-8")),
+        generator_spec=gen_spec,
+    )
+    validate_bundle_for_solver(
+        bundle_contract=str(vat_manifest.bundle["contract"]),
+        bundle_math_model=vat_manifest.math_model,
+        solver_spec=highs_spec,
+    )
+    with pytest.raises(ComputationUnavailableError) as exc_info:
+        validate_bundle_for_solver(
+            bundle_contract=str(vat_manifest.bundle["contract"]),
+            bundle_math_model=vat_manifest.math_model,
+            solver_spec=ref_spec,
+        )
+    assert exc_info.value.reason == "incompatible-math-model"
+    assert "sos1" in str(exc_info.value.params.get("missing_capabilities", ""))

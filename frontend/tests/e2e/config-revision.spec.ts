@@ -13,7 +13,7 @@ import type { APIRequestContext, Page, BrowserContext } from '@playwright/test'
 import { createSession, attachTab, uniqueName, strongPassword } from './fixtures'
 import { buildMinimalModel } from './setup/devices'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { OFFICIAL_GENERATOR, seedAssembly } from './setup/assembly'
+import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER, seedAssembly } from './setup/assembly'
 
 
 const SAVE_BTN = /保存计算配置|Save calculation config/i
@@ -40,7 +40,7 @@ async function createProjectEnterConfig(page: Page, projectName: string): Promis
 async function fillConfig(page: Page, mode: string, timeLimit: string): Promise<void> {
   await page.locator('#calc-mode').fill(mode)
   await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
-  await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.2')
+  await page.locator('#calc-catalog-solver').selectOption(OFFICIAL_SOLVER)
   await page.locator('#calc-precision').selectOption('medium')
   await page.locator('#calc-time-limit').fill(timeLimit)
   await page.locator('#calc-output-solution').check()
@@ -70,13 +70,13 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
 
     // 2) 填写并保存 → v1
     await fillConfig(page, 'planning', '600')
-    const guidance = page.locator('[data-engineering-help="acceleration.mode"]')
+    const guidance = page.locator('label[for="calc-slot-solver-strategy"] .ies-engineering-help__trigger')
     await guidance.hover()
     const popover = page.getByRole('tooltip')
     await expect(popover).toBeVisible()
-    await expect(popover).toContainText(/off 保留全量互斥|off emits the full binary MILP/i)
+    await expect(popover).toContainText(/off 关闭动态加速策略|off solves the original model/i)
     await expect(popover).toContainText(/工程影响与选用|Engineering Impact/i)
-    await expect(popover).toContainText(/on_demand_mutex/)
+    await expect(popover).toContainText(/auto/)
     await page.keyboard.press('Escape')
     await expect(popover).toHaveCount(0)
     // 平台自有枚举参数（如求解精度）支持悬停、键盘聚焦与点击固定，无专门问号图标
@@ -94,27 +94,16 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     // 表单视图不重复渲染下方高级 JSON 卡片
     await expect(page.locator('#calc-generator')).toHaveCount(0)
     await expect(page.locator('#calc-options')).toHaveCount(0)
-    const generatorOptions = { acceleration: { mode: 'off' } }
-    await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
-    const inlineJson = page.locator('#calc-slot-generator-acceleration-json')
-    await expect(inlineJson).toBeVisible()
-    await expect(inlineJson).toBeFocused()
-    await inlineJson.fill('{"mode":')
-    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toBeVisible()
-    await page.getByRole('button', { name: SAVE_BTN }).click()
-    await expect(page.getByText(SAVED_OK)).toHaveCount(0)
-    await inlineJson.fill(JSON.stringify({ mode: 'on_demand_mutex' }))
-    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toHaveCount(0)
-    // 切换至完整 YAML 文档：核对行内编辑实时同步，并在 YAML 中修改为 mode: off 切回表单同步
+    const strategy = page.locator('#calc-slot-solver-strategy')
+    await strategy.selectOption('auto')
     await page.locator('#calc-view-yaml').click()
     const yamlEditor = page.locator('#calc-yaml')
     await expect(yamlEditor).toBeVisible()
-    const yamlAfterInline = await yamlEditor.inputValue()
-    expect(yamlAfterInline).toContain('mode: on_demand_mutex')
-    await yamlEditor.fill(yamlAfterInline.replace('mode: on_demand_mutex', 'mode: off'))
+    const yamlAfterForm = await yamlEditor.inputValue()
+    expect(yamlAfterForm).toContain('strategy: auto')
+    await yamlEditor.fill(yamlAfterForm.replace('strategy: auto', 'strategy: off'))
     await page.locator('#calc-view-form').click()
-    await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
-    expect(JSON.parse(await page.locator('#calc-slot-generator-acceleration-json').inputValue())).toEqual(generatorOptions.acceleration)
+    await expect(strategy).toHaveValue('off')
     await page.getByLabel('求解线程数', { exact: true }).fill('2')
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(SAVED_OK).first()).toBeVisible({ timeout: 10_000 })
@@ -128,7 +117,8 @@ test.describe('0.12-A1: 计算配置 revision 编辑器', () => {
     await expect(page.locator('#calc-output-solution')).toBeChecked()
     await page.locator('#calc-view-yaml').click()
     const reloadedYaml = await page.locator('#calc-yaml').inputValue()
-    expect(reloadedYaml).toContain('mode: off')
+    expect(reloadedYaml).toContain('strategy: off')
+    expect(reloadedYaml).not.toContain('acceleration:')
     expect(reloadedYaml).toContain('threads: 2')
     expect(reloadedYaml).toContain('- solution')
     await page.locator('#calc-view-form').click()
@@ -260,7 +250,7 @@ test.describe('PR #26: 生成器静态能力在保存边界反馈', () => {
     await page.locator('#calc-view-yaml').click()
     const yamlBox = page.locator('#calc-yaml')
     const baseYaml = await yamlBox.inputValue()
-    const badSolverYaml = baseYaml.replace('ies.solver.highs@1.16.2', 'test.solver.unknown@1.0.0')
+    const badSolverYaml = baseYaml.replace(OFFICIAL_SOLVER, 'test.solver.unknown@1.0.0')
     await yamlBox.fill(badSolverYaml)
     await page.getByRole('button', { name: SAVE_BTN }).click()
     await expect(page.getByText(/不支持求解器|does not support solver/i).first()).toBeVisible()

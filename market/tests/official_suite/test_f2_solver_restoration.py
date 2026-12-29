@@ -90,7 +90,7 @@ def _restore_from_bundle_dir(
 def _restore(adapter: ResultAdapter, *args: Any, **kwargs: Any) -> Any:
     return adapter.restore_with_outcome(*args, **kwargs).compute_result
 
-HIGHS_EXECUTABLE = Path(os.environ.get("PIES_OFFICIAL_HIGHS_SOLVER", "/usr/local/bin/ies-highs-solver"))
+HIGHS_EXECUTABLE = Path(os.environ.get("PIES_LEGACY_HIGHS_SOLVER", "/usr/local/bin/ies-highs-solver"))
 
 
 def _find_sdk_schema_dir() -> Path | None:

@@ -39,19 +39,26 @@ from pies_market.official_suite import assemble_official_plugin  # noqa: E402
 _ASSEMBLE_TMP = Path(tempfile.mkdtemp(prefix="pies-official-suite-tests-"))
 atexit.register(lambda: shutil.rmtree(_ASSEMBLE_TMP, ignore_errors=True))
 
+OFFICIAL_HIGHS_VERSION = "1.16.3"
+OFFICIAL_HIGHS_REF = f"ies.solver.highs@{OFFICIAL_HIGHS_VERSION}"
 OFFICIAL_PLUGIN_DIRS: dict[str, Path] = {}
 for _name, _rel in (
     ("generator_highs_milp", "artifacts/ies/ies.generator.highs_milp/1.4.2"),
-    ("solver_highs", "artifacts/ies/ies.solver.highs/1.16.2"),
+    ("solver_highs", f"artifacts/ies/ies.solver.highs/{OFFICIAL_HIGHS_VERSION}"),
+    ("solver_highs_legacy", "artifacts/ies/ies.solver.highs/1.16.2"),
     ("evaluator_finance", "artifacts/ies/ies.evaluator.finance/1.3.2"),
 ):
     _dest = _ASSEMBLE_TMP / _name
     assemble_official_plugin(MARKET_ROOT / _rel, _dest, market_root=MARKET_ROOT)
     OFFICIAL_PLUGIN_DIRS[_name] = _dest
 
-OFFICIAL_HIGHS_SOLVER_SCRIPT = OFFICIAL_PLUGIN_DIRS["solver_highs"] / "ies_highs_solver.py"
-os.chmod(OFFICIAL_HIGHS_SOLVER_SCRIPT, 0o755)
-os.environ["PIES_OFFICIAL_HIGHS_SOLVER"] = str(OFFICIAL_HIGHS_SOLVER_SCRIPT)
+for _key, _env in (
+    ("solver_highs", "PIES_OFFICIAL_HIGHS_SOLVER"),
+    ("solver_highs_legacy", "PIES_LEGACY_HIGHS_SOLVER"),
+):
+    _script = OFFICIAL_PLUGIN_DIRS[_key] / "ies_highs_solver.py"
+    os.chmod(_script, 0o755)
+    os.environ[_env] = str(_script)
 
 for _dir_key in ("solver_highs", "evaluator_finance", "generator_highs_milp"):
     _d = str(OFFICIAL_PLUGIN_DIRS[_dir_key])

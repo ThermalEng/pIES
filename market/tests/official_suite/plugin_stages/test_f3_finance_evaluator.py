@@ -24,7 +24,7 @@ from _plugin_testkit import (
     write_engineering_solution,
     write_json_file,
 )
-from conftest import OFFICIAL_PLUGIN_DIRS, REPO_ROOT
+from conftest import OFFICIAL_HIGHS_REF, OFFICIAL_PLUGIN_DIRS, REPO_ROOT
 from device_testkit import list_devices, validate_assembly_text
 from iesplan.computation import (
     PRIMAL_SOLUTION_OUTPUT_PATH,
@@ -36,7 +36,7 @@ from iesplan.computation import (
 from iesplan.computation.result_adapters import ResultAdapter
 from iesplan.finance import EvaluationInput, effective_from_yaml
 from iesplan.modeling import build_math_contribution, contribution_to_dict
-from milp.highs_milp import EXECUTOR_REF, SOLVER_REF
+from milp.highs_milp import EXECUTOR_REF
 
 PLUGINS_ROOT = OFFICIAL_PLUGIN_DIRS["solver_highs"].parent
 IESPLAN_SAMPLES = REPO_ROOT / "backend" / "iesplan" / "assembly" / "samples"
@@ -296,7 +296,7 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
     target_cfg = CalculationConfig(
         mode="planning",
         generator="ies.generator.highs_milp@1.4.2",
-        solver="ies.solver.highs@1.16.2",
+        solver=OFFICIAL_HIGHS_REF,
         algorithm=None,
         evaluators=({"evaluator": "ies.evaluator.finance@1.3.2", "parameters": {}},),
         precision="medium",
@@ -348,9 +348,9 @@ def test_f3_campus_full_parity_with_forward_evaluator(tmp_path: Path) -> None:
         calculation_config_id="f3-cfg-1",
         attempt_id="f3-att-1",
         generator_ref="ies.generator.highs_milp@1.4.2",
-        solver_ref="ies.solver.highs@1.16.2",
+        solver_ref=OFFICIAL_HIGHS_REF,
         executor_ref=EXECUTOR_REF,
-        executable_ref=SOLVER_REF,
+        executable_ref=OFFICIAL_HIGHS_REF,
         result_adapter_ref=None,
         status="succeeded",
         exit_code=0,

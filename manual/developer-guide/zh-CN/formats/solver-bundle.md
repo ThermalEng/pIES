@@ -23,8 +23,16 @@ schema: ies.solver-bundle
 schema_version: "1.0.0"
 
 bundle:
-  generator: ies.generator.highs_milp@1.4.2
+  generator: ies.generator.milp@1.0.0
   contract: ies.solver-bundle.mps@1.0.0
+
+math_model:
+  problem_type: milp
+  required_capabilities:
+    - linear_objective
+    - linear_constraints
+    - integer_vars
+    - binary_vars
 
 inputs:
   - path: input/problem.mps
@@ -42,13 +50,11 @@ outputs:
 extensions: {}
 ```
 
-### MPS 原生互斥与结构提示
+### MPS 原生互斥与实例数学特征
 
-`problem.mps` 可包含标准两成员 SOS1 节：每组至多一列非零，成员允许无有限上界。含此节的模型须由支持 SOS1 或等价精确分支的求解器执行；不支持时应明确报错，不得忽略约束。官方求解器在同一容器内处理 `x = 0` 或 `y = 0` 的完整分支，只有满足全部原生 SOS1 的主解可以交付；`off` 仅关闭可选结构加速，不取消 MPS 自身约束。列值仍按原始 `COLUMNS` 顺序输出。
+`problem.mps` 可包含标准两成员 SOS1 节：每组至多一列非零，成员允许无有限上界。含此节的模型须由支持 SOS1 或等价精确分支的求解器执行；不支持时应明确报错，不得忽略约束。官方求解器在同一容器内处理 `x = 0` 或 `y = 0` 的完整分支，只有满足全部原生 SOS1 的主解可以交付；`options.solver.strategy = "off"` 仅关闭可选动态策略加速，不取消 MPS 自身约束。列值仍按原始 `COLUMNS` 顺序输出。
 
-官方可选 `input/acceleration.json` 使用 `ies.solver-acceleration@1.0.0`，以原始 MPS 的 0-based 行列位置描述经核验的有限界互斥族、按全局/逐步分类的非互斥整数列，以及可选的全局连续规划列 `global_continuous_cols`。这些列提示用于构造初始可行候选，不增加模型约束。临时固定的上下界与整数性必须恢复；候选须通过原模型检查，受限候选不构成全局最优证明。
-
-自 `2.2.0` 契约扩展起，`bundle.yaml` 可选携带 `math_model` 实例特征段（`problem_type`、`required_capabilities` 与可选规模统计 `stats`），不新增任何生成器→求解器的私有结构提示文件；求解器直接从标准模型文件（如 `input/problem.mps`）自主识别互补互斥等数学结构。无显式整数/二元列但包含 `SOS1` 节时，`problem_type` 必须标为 `milp` 且 `required_capabilities` 必须包含 `sos1`。凡在 `plugin.yaml` 声明了 `math_model` 的生成器，在产出 `bundle.yaml` 时必须提供实例 `math_model`。
+自 `2.2.0` 起，官方 `ies.generator.milp@1.0.0` 不再写出任何私有侧车提示文件（已废弃旧版 `input/acceleration.json`）；`bundle.yaml` 携带 `math_model` 实例特征段（`problem_type`、`required_capabilities` 与可选规模统计 `stats`），求解器直接从标准模型文件（如 `input/problem.mps`）自主识别互补互斥、非互斥整数列与数值尺度。无显式整数/二元列但包含 `SOS1` 节时，`problem_type` 必须标为 `milp` 且 `required_capabilities` 必须包含 `sos1`。凡在 `plugin.yaml` 声明了 `math_model` 的生成器，在产出 `bundle.yaml` 时必须提供实例 `math_model`。
 
 ### 分块内容与生命周期
 
@@ -64,7 +70,7 @@ Bundle 内输入与输出文件统一采用可重复按块读取的只读内容�
 
 - **断网容器与无 Shell 约束**：`solver` 容器经 `job_runner` 以 `--network=none`、只读挂载 `/work/in` 与独立 CPU/内存限额拉起，禁止 Shell 字符串拼接、`..` 路径逃逸与任意命令注入。
 - **执行回执（`ExecutionReceipt`）与 0-based 列序契约**：无论成功或失败均记录尝试、求解插件版本、起止时间、退出码或信号及容器限额/OOM 状态；进程退出码为 `0` 仅代表容器正常退出，求解器输出的 `primal_solution.json` 列值数组必须严格按 `input/problem.mps` 的 **0-based 原始列顺序**排列。
-- **内置 HiGHS 结构加速与通用还原边界区分**：官方 `ies.generator.highs_milp@1.4.2` 默认开启 `on_demand_mutex` 结构加速（可通过 [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"` 显式关闭）；**松弛互斥后的原模型约束容差核查仅属于官方内置 `ies.solver.highs`（`ies-highs-solver`）`on_demand_mutex` 内部质量控制**（不对未改写原模型或第三方求解器重验算，详见[计算生成与求解](../modules/engines.md#求解器内建结构加速官方内置-highs-质量控制)）。`backend` 极简子进程中的通用 `ResultAdapter` 只负责按 `variable_map`（`input/parameters.json` + `input/parameters.jsonl`）忠实还原业务单位标准工程解，**不对第三方 `solver` 执行重新验算**。
+- **内置 HiGHS 动态策略与通用还原边界区分**：官方 `ies.solver.highs@1.16.3` 默认开启 `strategy: "auto"` 动态策略（可通过 [CalculationConfig](calculation-config.md) `options.solver.strategy = "off"` 显式关闭，直通原生 HiGHS 求解）；**松弛互斥后的原模型约束容差核查仅属于官方内置 `ies.solver.highs`（`ies-highs-solver`）`auto` 动态策略的内部质量控制**（不对未改写原模型或第三方求解器重验算，详见[计算生成与求解](../modules/engines.md#求解器内建动态策略官方内置-highs-质量控制)）。`backend` 极简子进程中的通用 `ResultAdapter` 只负责按 `variable_map`（`input/parameters.json` + `input/parameters.jsonl`）忠实还原业务单位标准工程解，**不对第三方 `solver` 执行重新验算**。
 
 ## 通用变量映射与参数记录
 

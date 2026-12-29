@@ -1,6 +1,6 @@
 # Computation Generators
 
-> Code Boundary: `backend/iesplan/computation/generators/` and `market/artifacts/ies/ies.generator.highs_milp/`; Handoff Format: [Solver Bundle](../formats/solver-bundle.md)
+> Code Boundary: `backend/iesplan/computation/generators/` and `market/artifacts/ies/ies.generator.milp/`; Handoff Format: [Solver Bundle](../formats/solver-bundle.md)
 
 Solver bundle generators (`kind: generator`, strictly distinct from `data_generator` plugins in Data Management) act as the "mathematical model compiler": accepting trusted inputs already validated by assembly and upstream gates, lowering mathematical relations, deriving unified bounds, applying the sole business-to-solver unit conversion, and deterministically emitting solver input files, structured commands, parameter records, and result mapping declarations packaged as a [Solver Bundle](../formats/solver-bundle.md).
 
@@ -72,20 +72,20 @@ VAT paid/credit and income profit/generated-loss splits first bound the complete
 - **Multi-axis isolation**: Operating steps (`step`), tax months (`tax_month`), and evaluation financial years (`financial_year`) retain exact indices and Gregorian calendar mappings; expanding inputs into `data_full` via a data generator never authorizes unverified repetition of optimization decisions or tax periods.
 - **Structural reuse and equivalence prerequisites**: Prefer expression template reuse and compact numeric storage to cut memory and modeling overhead; any decision compression or simplified formulation MUST be strictly equivalent mathematically to the full-horizon model (spanning state continuity, month boundaries, tax carry-forwards, and objective). In particular, for monthly peak demand (`max_capacity_charge`) and convex calendar-month tiered tariffs (`monthly_tiered` with non-decreasing `purchase` or non-increasing `sale` rates), generators use zero-binary continuous piecewise-linear upper/lower envelopes strictly when objective and all downstream tax, `amounts`, `amount_relation`, and `cash_movements` dependencies are certified monotone-tightening; whenever monotonicity certification fails or tiers are non-convex, generators MUST automatically fall back to exact monthly maximum or exact monthly piecewise encoding (with the specific binary/SOS2 formulation owned by each generator plugin).
 
-### Structural Metadata Export for Solver Acceleration
+### Solver-Agnostic Modeling and Instance Math Characteristics
 
-Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`). When solver-embedded structural acceleration is active via `CalculationConfig.options` (enabled by default as `"on_demand_mutex"` in official `ies.generator.highs_milp@1.4.2`, opt-out via `"off"`), the generator exports verified structural metadata inside the Bundle so the solver executable can apply structural acceleration and verify original-model tolerances without breaking original column mappings or constraint fidelity (see [Computation Generation and Solving](engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)).
+Generators preserve pure in-memory deterministic compilation boundaries (never launching solver or search processes inside `generate`) and remain strictly decoupled from any specific solver: they own solver-agnostic static modeling optimizations (relation bound inference and Big-M tightening, deterministic algebraic presolve, monotone convex-envelope zero-integer reformulation) and emit pure standard SI `problem.mps`, `variable_map`, and instance `math_model` in `bundle.yaml` (`lp` when pure continuous without `SOS1`, `milp` when integers/binaries or `SOS1` are present), with zero solver-specific sidecar hint files. Dynamic solving strategies and MPS structure detection belong exclusively to each `solver` plugin (see [Computation Generation and Solving](engines.md#solver-embedded-dynamic-strategies-official-built-in-highs-quality-control)).
 
 ### Cooperative Cancellation During Generation
 
 Standard generation entry points retain pure input signatures; Providers supporting mid-generation cancellation implement `generate_with_stop(..., stop)`. When external task cancellation or timeout occurs, the stop probe returns the stop reason and the generator aborts modeling and file emission promptly by raising `ComputationUnavailableError` with that cause, avoiding wasted work or half-built Bundles.
 
-## Official Default Generator: `ies.generator.highs_milp@1.4.2`
+## Official Default Generator: `ies.generator.milp@1.0.0`
 
 | Protocol Aspect | Constraints and Semantics |
 |---|---|
-| Companion stack | Solver `ies.solver.highs@1.16.2` (executed inside ephemeral network-disabled containers via `job_runner` and restored by built-in `backend` `ResultAdapter` subprocess) |
-| Computation support | `mode: planning`, `precision: medium`, `options.acceleration.mode` defaulting to `"on_demand_mutex"` (`"off"` to opt out), `outputs` supporting `solution` and `metrics`; `seed` `null` fixes `0` |
+| Mathematical capability matching | Declares static `math_model` (`milp` + `linear_objective`/`linear_constraints`/`integer_vars`/`binary_vars`, conditional `sos1`); pairs many-to-many with any `solver` satisfying `ies.solver-bundle.mps@1.0.0` and instance `math_model` (official default solver: `ies.solver.highs@1.16.3`; non-`sos1` comparison baseline: `ies.solver.highspy_ref@1.2.0`) |
+| Computation support | `mode: planning`, `precision: medium`, strict empty `parameters_schema` `{}`, `outputs` supporting `solution` and `metrics`; `seed` `null` fixes `0` |
 | Math expressiveness | Affine relations, exact Big-M complementarity `x * y = 0` under finite non-negative bounds, two-member SOS1 for unbounded positive/negative tax splits, first-order `[t]`/`[t-1]` states, construction activation, and piecewise financial/tax rules (general bilinearity unsupported) |
 | Units and coordinates | Physical quantities convert to internal SI; monetary values preserve the frozen finance currency; objective constants pass separately via `objective_offset` |
 | Artifacts and timeouts | Streams `input/problem.mps` column-wise in chunks alongside `input/parameters.json` and `input/parameters.jsonl`; passes user `time_limit_seconds` verbatim to HiGHS `--time_limit` while adding fixed `+600` s outer process supervision grace for startup, model reading, and solution writing (bounded by deployment `max_timeout_seconds`) |

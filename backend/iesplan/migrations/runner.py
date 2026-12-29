@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -141,8 +142,16 @@ def _validate_migration_guards(
             raise UnsupportedUpgradePathError(missing)
 
 
-def _invoke_upgrade(seg: ReleaseMigration, conn: Connection) -> tuple[int, list[str]]:
-    res = seg.upgrade(conn)
+def _invoke_upgrade(
+    seg: ReleaseMigration,
+    conn: Connection,
+    *,
+    project_id: int | None = None,
+) -> tuple[int, list[str]]:
+    if project_id is not None and "project_id" in inspect.signature(seg.upgrade).parameters:
+        res = seg.upgrade(conn, project_id=project_id)
+    else:
+        res = seg.upgrade(conn)
     if isinstance(res, tuple):
         return int(res[0]), list(res[1])
     return int(res), []
@@ -473,10 +482,12 @@ def run_package_import_migrations(
     *,
     segment_versions: Sequence[str],
     migrations: Sequence[MigrationEntry] | None = None,
+    project_id: int | None = None,
 ) -> MigrationReport:
     """在项目包确认导入同一数据库事务内直接复用既有公开版本段迁移函数。
 
     不读写 ``schema_migrations`` 水位表，也不检查全站无关在途任务；所有变更随调用方事务原子提交或回滚。
+    当提供 ``project_id`` 时，支持项目作用域隔离的步骤仅迁移该导入项目，不触碰库内其他项目。
     """
     wanted = set(segment_versions)
     if not wanted:
@@ -488,7 +499,7 @@ def run_package_import_migrations(
     for seg in entries:
         if seg.version not in wanted:
             continue
-        changed, notices = _invoke_upgrade(seg, conn)
+        changed, notices = _invoke_upgrade(seg, conn, project_id=project_id)
         total_changed += changed
         all_notices.extend(notices)
         applied.append(seg.version)

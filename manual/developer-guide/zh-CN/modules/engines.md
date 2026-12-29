@@ -29,12 +29,12 @@ ValidatedAssemblyArtifact + CalculationConfig（12 字段）
 - **数据集 DAG 拓扑生成阶段边界（`data_generator`）**：在「数据管理」整体异步重生成任务中，按项目数据集逻辑列引用的 Kahn 拓扑顺序（同层无依赖节点固定按 `dataset_id` 升序）依次准备各 `data_generator` 只读 `/work/in`（`context.json`、`parameters.json` 与上游最新标准 CSV；对于首次同批生成中引用前序生成器 $A$ 的下游 $B$，将 $A$ 刚通过校验的**批内暂存 CSV** 传入 $B$ 的 `/work/in/inputs/` 并标记 `"source_stage": "current_batch"`、`"dataset_version_id": null`，不提前向数据库写入可见版本）。`computation` 仅负责阶段输入准备与 `/work/out/output.csv` 按 `expected_output` 校验；若任一节点执行或校验失败，整批中止并丢弃暂存产物，数据库无任何可见半截版本；全图全部成功后，交由 `application` 在单一数据库短事务内按拓扑序原子创建全部 `DatasetVersion`（回填真实 `upstream_versions` 溯源快照），并自动将当前可编辑项目草稿的端口数据与电价引用推进至最新版本（若新版本列/量纲变化与原草稿绑定冲突，不阻断数据集发布，由装配校验提示改绑；历史项目版本与已冻结 `CalcSnapshot` 不受影响）。任务求解流水线不再包含运行期 `predictions[]` 阶段。
 - **单容器内部循环接口（`iteration`）**：凡含内部迭代寻优（如元启发式搜索、仿真优化或单求解器内部多轮恢复）的插件，统一在**单个临时计算容器内部**自闭环执行，并通过 `/work/out/iterations.jsonl` 专用通道逐轮追加收敛度量记录（`iteration`、`metric`、`value`、`unit: "1"`），严格受单容器总超时约束。
 
-## 求解器内建结构加速（官方内置 HiGHS 质量控制）
+## 求解器内建动态策略（官方内置 HiGHS 质量控制）
 
-面向大规模长周期规划算例，结构加速作为官方内置求解器（`ies.solver.highs`）的内建能力提供，通过冻结的 [CalculationConfig](../formats/calculation-config.md) `options.generator` 控制开关与参数，不改变[计算生成](generators.md) → [求解运行时](solver-runtime.md) → `backend` 极简子进程还原的职责隔离；第三方求解路线直接遵循 `ies.algorithm-plugin`（`generator` / `solver` / `algorithm`）公开容器契约接入。
+面向大规模长周期规划算例，动态求解优化（MPS 自主结构识别、2 次幂 Ruiz 数值平衡、Round-0 凸包割、按需互斥松弛与迭代恢复、Benders 分解、HiPO 稀疏内点法与原生 `SOS1` 精确分支）完全归属官方求解器（`ies.solver.highs@1.16.3`）内部自治，通过冻结的 [CalculationConfig](../formats/calculation-config.md) `options.solver.strategy` 控制开关，不改变[计算生成](generators.md) → [求解运行时](solver-runtime.md) → `backend` 极简子进程还原的职责隔离；第三方求解器直接遵循 `ies.algorithm-plugin`（`generator` / `solver` / `algorithm`）公开容器契约与 `math_model` 能力匹配接入。
 
-- **配置与隔离契约**：加速开关与策略随 `CalcSnapshot` 冻结并受 `parameters_schema` 约束；官方 `ies.generator.highs_milp@1.4.2` 默认开启无损结构加速（`acceleration.mode: "on_demand_mutex"`），显式设 `"off"` 时严格直通原始模型求解。
-- **合法结构松弛与原模型权威性**：[生成器](generators.md#求解加速结构元数据导出)仅随模型导出经编译期证明可安全松弛的独立辅助结构元数据，不越界启动求解；内置 `ies-highs-solver` 仅在开启 `on_demand_mutex` 并实际松弛互斥对的迭代过程中，在**求解器自身内部**核查被松弛互斥对与原模型容差（`off` 未改写路径与第三方求解器不做纯 Python LP 复验）；连续需量上包络紧度由生成器自身建模证明保障，不再在求解器侧重验。
+- **配置与隔离契约**：策略开关随 `CalcSnapshot` 冻结并受求解器 `parameters_schema` 约束；官方 `ies.solver.highs@1.16.3` 默认开启 `strategy: "auto"`，显式设 `"off"` 时关闭动态松弛并直通原生 HiGHS 求解（仍忠实执行标准 MPS `SOS1` 分支）。
+- **MPS 自主识别与原模型权威性**：[生成器](generators.md)仅输出纯标准 SI `problem.mps`、`variable_map` 与实例 `math_model`，不向求解器传递私有提示文件；内置 `ies-highs-solver` 在 `strategy: "auto"` 下读入 `problem.mps` 后以 $O(\text{nnz})$ 自主识别互补互斥对与非互斥整数列，并仅在**求解器自身内部**核查被松弛互斥对与原模型容差（`off` 未改写路径与第三方求解器不做纯 Python LP 复验）；连续需量上包络紧度由生成器自身建模证明保障，不再在求解器侧重验。
 - **时限、保解与状态诚实性**：全阶段严格遵守总时间预算不超限续发，并在截止前保全已通过核查的最佳合法可行解；内置求解器仅在无损原域或合法松弛达容差最优且通过核查时输出 `solved`，凡时限提前停止或搜索域受限统一输出 `feasible` 且未经认证的原域全局 `best_bound` 与 `relative_gap` 置 `null`。
 - **原生约束与初始解**：标准 MPS SOS1 属于原模型，在 `off` 下也须执行。大模型可先临时固定部分列构造合法可行候选，再恢复原域搜索；连续根问题可采用不同数值方法，但未完成或未通过可行性检查的迭代点不得作为解或最优界。上述行为不改变生成、执行与还原的单向边界。
 - **插件内部限时**：官方 HiGHS 插件为自身求解子进程执行墙钟预算，并以完整文件替换方式发布候选，避免原生求解器预处理遗漏计时或截止时读到半写结果。正常算法预算耗尽只发布最后完整状态：已核查候选为 `feasible/time_limit`，无候选为 `not_solved/time_limit`，均不提供最优界与间隙；输出转换仍须完成。子进程非零退出仍报失败，框架层取消、容器超时及 OOM 不得据残留候选改判成功。

@@ -23,8 +23,16 @@ schema: ies.solver-bundle
 schema_version: "1.0.0"
 
 bundle:
-  generator: ies.generator.highs_milp@1.4.2
+  generator: ies.generator.milp@1.0.0
   contract: ies.solver-bundle.mps@1.0.0
+
+math_model:
+  problem_type: milp
+  required_capabilities:
+    - linear_objective
+    - linear_constraints
+    - integer_vars
+    - binary_vars
 
 inputs:
   - path: input/problem.mps
@@ -42,13 +50,11 @@ outputs:
 extensions: {}
 ```
 
-### Native MPS Complementarity and Structural Hints
+### Native MPS Complementarity and Instance Math Characteristics
 
-`problem.mps` may contain standard two-member SOS1 sets: at most one member may be nonzero, and members need not have finite upper bounds. Such models require a solver that supports SOS1 or an equivalent exact branching method; unsupported constraints must be rejected, never ignored. The official solver executes the complete `x = 0` or `y = 0` disjunction within one container and publishes only primals satisfying every native SOS1 set. `off` disables optional acceleration while retaining all MPS constraints. Column values retain the original `COLUMNS` order.
+`problem.mps` may contain standard two-member SOS1 sets: at most one member may be nonzero, and members need not have finite upper bounds. Such models require a solver that supports SOS1 or an equivalent exact branching method; unsupported constraints must be rejected, never ignored. The official solver executes the complete `x = 0` or `y = 0` disjunction within one container and publishes only primals satisfying every native SOS1 set. `options.solver.strategy = "off"` disables optional dynamic acceleration while retaining all MPS constraints. Column values retain the original `COLUMNS` order.
 
-The optional official `input/acceleration.json` uses `ies.solver-acceleration@1.0.0` and original 0-based MPS positions to describe verified finite-bound complementarity families, global/step non-mutex integer columns, and optional global continuous planning columns in `global_continuous_cols`. These hints help construct an initial feasible candidate without adding model constraints. Temporary bounds and integrality changes must be restored. Candidates must satisfy the original model; restricted candidates do not prove global optimality.
-
-Starting with the `2.2.0` additive extension, `bundle.yaml` may optionally carry an instance `math_model` block (`problem_type`, `required_capabilities`, and optional `stats`). No generator-to-solver sidecar structure hint file is used; solvers autonomously detect complementarity and other mathematical structure directly from the standard model file (e.g. `input/problem.mps`). Models containing any `SOS1` set (even without integer/binary columns) MUST report `problem_type: milp` and include `sos1` in `required_capabilities`. Any generator declaring `math_model` in `plugin.yaml` MUST emit instance `math_model` in `bundle.yaml`.
+Starting with `2.2.0`, the official `ies.generator.milp@1.0.0` emits zero solver-specific sidecar hint files (retiring legacy `input/acceleration.json`). Instead, `bundle.yaml` carries an instance `math_model` block (`problem_type`, `required_capabilities`, and optional `stats`), and solvers autonomously detect complementarity, non-mutex integer columns, and numerical scaling directly from the standard model file (e.g. `input/problem.mps`). Models containing any `SOS1` set (even without integer/binary columns) MUST report `problem_type: milp` and include `sos1` in `required_capabilities`. Any generator declaring `math_model` in `plugin.yaml` MUST emit instance `math_model` in `bundle.yaml`.
 
 ### Chunked Content and Lifecycle
 
@@ -64,7 +70,7 @@ All input and output files inside a Bundle adhere to a repeatable, read-only chu
 
 - **Network-disabled containers & shell-free execution**: `solver` containers launch via `job_runner` with `--network=none`, read-only `/work/in`, and explicit CPU/memory caps, prohibiting shell string composition, `..` traversal, and arbitrary command injection.
 - **Execution receipt (`ExecutionReceipt`) & 0-based column order**: Regardless of success or failure, the runtime records attempt/solver plugin versions, start/end timestamps, exit code or signal, and container limit/OOM status; exit code `0` indicates clean container exit only, and `primal_solution.json` column values MUST strictly follow the **0-based original column order** of `input/problem.mps`.
-- **Distinguishing built-in HiGHS acceleration checks from universal restoration**: Official `ies.generator.highs_milp@1.4.2` enables `on_demand_mutex` structural acceleration by default (disable via [CalculationConfig](calculation-config.md) `options.generator.acceleration.mode = "off"`); **original-model constraint tolerance verification under relaxed mutexes belongs strictly to official built-in `ies.solver.highs` (`ies-highs-solver`)'s `on_demand_mutex` internal quality control** (never re-verifying unmodified models or third-party solvers; see [Computation Generation and Solving](../modules/engines.md#solver-embedded-structural-acceleration-official-built-in-highs-quality-control)). The universal `ResultAdapter` inside `backend`'s minimal subprocess solely restores the canonical business-unit engineering solution from `variable_map` (`input/parameters.json` + `input/parameters.jsonl`) faithfully and **never re-solves or certifies third-party `solver` plugins**.
+- **Distinguishing built-in HiGHS dynamic strategies from universal restoration**: Official `ies.solver.highs@1.16.3` enables `strategy: "auto"` dynamic solving strategies by default (disable via [CalculationConfig](calculation-config.md) `options.solver.strategy = "off"` for direct native HiGHS solving); **original-model constraint tolerance verification under relaxed mutexes belongs strictly to official built-in `ies.solver.highs` (`ies-highs-solver`)'s `auto` dynamic strategy quality control** (never re-verifying unmodified models or third-party solvers; see [Computation Generation and Solving](../modules/engines.md#solver-embedded-dynamic-strategies-official-built-in-highs-quality-control)). The universal `ResultAdapter` inside `backend`'s minimal subprocess solely restores the canonical business-unit engineering solution from `variable_map` (`input/parameters.json` + `input/parameters.jsonl`) faithfully and **never re-solves or certifies third-party `solver` plugins**.
 
 ## Universal Variable Mapping and Parameter Records
 

@@ -134,9 +134,9 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 66
-    assert res["active_artifacts"] == 31
-    assert res["delisted_artifacts"] == 35
+    assert res["artifacts_checked"] == 68
+    assert res["active_artifacts"] == 30
+    assert res["delisted_artifacts"] == 38
     assert res["docker_tests_run"] == 0
 
     seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
@@ -167,7 +167,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 67
+    assert check_market_pr(active_market)["artifacts_checked"] == 69
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -193,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 67
+    assert check_market_pr(active_market)["artifacts_checked"] == 69
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -505,7 +505,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 31
+    assert len(idx1["artifacts"]) == 30
     assert CURRENT_PIES_VERSION == "2.2.0"
 
     expected_official_ids = {
@@ -521,7 +521,6 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.data_generator.seasonal_joint",
         "ies.data_generator.resample",
         "ies.data_generator.formula",
-        "ies.generator.highs_milp",
         "ies.generator.milp",
         "ies.solver.highs",
         "ies.solver.highspy_ref",
@@ -553,8 +552,29 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     assert by_id["ies.data_generator.monthly_tou"]["produces"] == ["ies.device-data@1.0.0"]
     assert by_id["ies.data_generator.seasonal_joint"]["consumes"] == ["ies.data-generator-input@1.0.0"]
     assert by_id["ies.data_generator.seasonal_joint"]["produces"] == ["ies.device-data@1.0.0"]
+    assert by_id["ies.solver.highs"]["version"] == "1.16.3"
+    assert by_id["ies.solver.highs"]["math_model"] == {
+        "supported_problem_types": ["lp", "milp"],
+        "supported_capabilities": [
+            "linear_objective",
+            "linear_constraints",
+            "integer_vars",
+            "binary_vars",
+            "sos1",
+        ],
+    }
+    assert by_id["ies.solver.highspy_ref"]["version"] == "1.2.0"
     assert by_id["ies.solver.highspy_ref"]["consumes"] == ["ies.solver-bundle.mps@1.0.0"]
     assert by_id["ies.solver.highspy_ref"]["produces"] == ["ies.primal-solution@1.0.0"]
+    assert by_id["ies.solver.highspy_ref"]["math_model"] == {
+        "supported_problem_types": ["lp", "milp"],
+        "supported_capabilities": [
+            "linear_objective",
+            "linear_constraints",
+            "integer_vars",
+            "binary_vars",
+        ],
+    }
     assert by_id["ies.algorithm.economic_dispatch"]["consumes"] == ["ies.stage-input@1.0.0"]
     assert by_id["ies.algorithm.economic_dispatch"]["produces"] == ["ies.engineering-solution@1.0.0"]
     assert by_id["ies.evaluator.carbon_reliability"]["consumes"] == ["ies.engineering-solution@1.0.0"]
@@ -585,7 +605,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 36
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 39
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -622,7 +642,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 66
+    assert json.loads(chk.stdout)["artifacts_checked"] == 68
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -643,7 +663,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 31
+    assert json.loads(bld.stdout)["artifact_count"] == 30
     assert (out_dir / "index.json").is_file()
 
 
@@ -1034,7 +1054,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 66
+    assert summary["exported_count"] == 68
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.milp/1.0.0/plugin/_ies_shared/finance_rules.py"
@@ -1208,7 +1228,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 36
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 39
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1506,7 +1526,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     dist = tmp_path / "dist_media"
     idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
     validate_market_index(idx)
-    assert len(idx["artifacts"]) == 31
+    assert len(idx["artifacts"]) == 30
     for entry in idx["artifacts"]:
         assert (dist / entry["readme_url"]).is_file()
         assert (dist / entry["readme_zh_url"]).is_file()
@@ -1708,11 +1728,11 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
     #    and passes check_market_pr cleanly.
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["delisted_artifacts"] == 35
+    assert res["delisted_artifacts"] == 38
 
     # 2. Active plugin with retired `advanced.streaming_bundle` is strictly rejected
     bad_adv = _copy_market(tmp_path / "active_adv")
-    solver_yaml = bad_adv / "artifacts/ies/ies.solver.highs/1.16.2/plugin/plugin.yaml"
+    solver_yaml = bad_adv / "artifacts/ies/ies.solver.highs/1.16.3/plugin/plugin.yaml"
     solver_yaml.write_text(
         solver_yaml.read_text(encoding="utf-8") + "advanced:\n  streaming_bundle: true\n",
         encoding="utf-8",
@@ -1722,7 +1742,7 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
 
     # 3. Active plugin with retired single-file `tests[].input` is strictly rejected
     bad_input = _copy_market(tmp_path / "active_tests_input")
-    solver_yaml2 = bad_input / "artifacts/ies/ies.solver.highs/1.16.2/plugin/plugin.yaml"
+    solver_yaml2 = bad_input / "artifacts/ies/ies.solver.highs/1.16.3/plugin/plugin.yaml"
     solver_yaml2.write_text(
         solver_yaml2.read_text(encoding="utf-8").replace(
             "in: tests/minimal_mps/in", "input: tests/minimal_mps/in"
@@ -1734,11 +1754,11 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
 
     # 4. Active artifact with retired `compatibility.sdk` in meta.yaml is strictly rejected
     bad_sdk = _copy_market(tmp_path / "active_compat_sdk")
-    solver_meta = bad_sdk / "artifacts/ies/ies.solver.highs/1.16.2/meta.yaml"
+    solver_meta = bad_sdk / "artifacts/ies/ies.solver.highs/1.16.3/meta.yaml"
     solver_meta.write_text(
         solver_meta.read_text(encoding="utf-8").replace(
-            "  pies: '>=2.0.0,<3.0.0'\n",
-            "  pies: '>=2.0.0,<3.0.0'\n  sdk: '>=1.0.0'\n",
+            "  pies: '>=2.2.0,<3.0.0'\n",
+            "  pies: '>=2.2.0,<3.0.0'\n  sdk: '>=1.0.0'\n",
         ),
         encoding="utf-8",
     )

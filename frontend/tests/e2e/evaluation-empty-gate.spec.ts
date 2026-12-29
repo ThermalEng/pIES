@@ -10,7 +10,7 @@ import { createSession, uniqueName, strongPassword } from './fixtures'
 import { scaffoldProject } from './financial-scaffold'
 import { buildMinimalModel } from './setup/devices'
 import { createEngineer, loginToken, requestJson } from './setup/api'
-import { OFFICIAL_GENERATOR, seedAssembly } from './setup/assembly'
+import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER, seedAssembly } from './setup/assembly'
 
 const APP_URL = process.env.E2E_APP_URL ?? 'http://web:80'
 
@@ -94,7 +94,7 @@ test.describe('空值门禁(非画布 GUI)', () => {
     await expect(page).toHaveURL(/\/config$/)
     await page.locator('#calc-mode').fill('planning')
     await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
-    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.2')
+    await page.locator('#calc-catalog-solver').selectOption(OFFICIAL_SOLVER)
     await page.locator('#calc-precision').selectOption('medium')
     await page.locator('#calc-time-limit').fill('600')
     await page.locator('#calc-output-solution').check()

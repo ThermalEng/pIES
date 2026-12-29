@@ -4,7 +4,7 @@
 // 3. 计算配置页(/projects/:id/config): 消费 /api/ecosystem/stage-catalog 与多评价器组装；
 // 4. 在线市场三态与免登录 OTP 投稿向导 + ResultsPage 自描述评价报告与失败评价器重试。
 
-import { OFFICIAL_GENERATOR } from './setup/assembly'
+import { OFFICIAL_SOLVER } from './setup/assembly'
 import { test, expect } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { adminToken, createEngineer, createProject, loginToken, requestJson } from './setup/api'
@@ -717,27 +717,29 @@ test.describe('E5a open ecosystem product integration', () => {
     await expect(page.getByRole('tab', { name: /总览|Overview/i })).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('[data-eval-report]')).toHaveCount(0)
 
-    // ConfigPage 动态目录布尔参数往返与 12 字段保存载荷。
+    // 自定义生成器提供布尔与嵌套参数，官方 MILP 生成器的参数为空。
+    const customGenerator = 'acme.generator.config_test@1.0.0'
     let capturedConfigPayload: Record<string, unknown> | null = null
     await page.route('**/api/ecosystem/stage-catalog', async (route) => {
       await route.fulfill({
         json: {
           generators: [
             {
-              ref: OFFICIAL_GENERATOR,
+              ref: customGenerator,
               kind: 'generator',
               source: 'ecosystem',
               modes: ['planning'],
               parameters_schema: {
                 type: 'object',
                 properties: {
+                  tuning: { type: 'object', properties: { mode: { type: 'string' } } },
                   use_cache: { type: 'boolean', title: 'Use Cache', default: false },
                 },
               },
             },
           ],
           solvers: [
-            { ref: 'ies.solver.highs@1.16.2', kind: 'solver', source: 'ecosystem', parameters_schema: {} },
+            { ref: OFFICIAL_SOLVER, kind: 'solver', source: 'ecosystem', parameters_schema: {} },
           ],
           algorithms: [],
           data_generators: [],
@@ -758,8 +760,8 @@ test.describe('E5a open ecosystem product integration', () => {
       await route.continue()
     })
     await page.goto(`/projects/${project.id}/config`)
-    await page.locator('#calc-catalog-generator').selectOption(OFFICIAL_GENERATOR)
-    await page.locator('#calc-catalog-solver').selectOption('ies.solver.highs@1.16.2')
+    await page.locator('#calc-catalog-generator').selectOption(customGenerator)
+    await page.locator('#calc-catalog-solver').selectOption(OFFICIAL_SOLVER)
     const cacheBox = page.locator('#calc-slot-generator-use_cache')
     await cacheBox.check()
     await page.locator('#calc-view-yaml').click()
@@ -774,12 +776,33 @@ test.describe('E5a open ecosystem product integration', () => {
     await page.locator('#calc-precision').selectOption('medium')
     await page.locator('#calc-output-solution').check()
     await page.locator('#calc-output-metrics').check()
+    // 用目录中的嵌套参数保留行内 JSON 校验和 YAML 双向同步覆盖。
+    await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
+    const inlineJson = page.locator('#calc-slot-generator-tuning-json')
+    await expect(inlineJson).toBeVisible()
+    await expect(inlineJson).toBeFocused()
+    await inlineJson.fill('{"mode":')
+    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toBeVisible()
+    await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
+    expect(capturedConfigPayload).toBeNull()
+    await inlineJson.fill(JSON.stringify({ mode: 'adaptive' }))
+    await expect(page.locator('.ies-json-field-inline [role="alert"]')).toHaveCount(0)
+    // 切换至完整 YAML 文档：核对行内编辑实时同步，并在 YAML 中修改为 mode: off 切回表单同步
+    await page.locator('#calc-view-yaml').click()
+    const yamlEditor = page.locator('#calc-yaml')
+    await expect(yamlEditor).toBeVisible()
+    const yamlAfterInline = await yamlEditor.inputValue()
+    expect(yamlAfterInline).toContain('mode: adaptive')
+    await yamlEditor.fill(yamlAfterInline.replace('mode: adaptive', 'mode: off'))
+    await page.locator('#calc-view-form').click()
+    await page.getByRole('link', { name: '在 JSON 中编辑' }).click()
+    expect(JSON.parse(await page.locator('#calc-slot-generator-tuning-json').inputValue())).toEqual({ mode: 'off' })
     await page.getByRole('button', { name: /保存计算配置|Save calculation config/i }).click()
     await expect.poll(() => capturedConfigPayload).not.toBeNull()
     const savedCfg = (capturedConfigPayload as unknown as { calculation_config: Record<string, unknown> }).calculation_config
     expect(savedCfg).not.toHaveProperty("predictions")
     expect(Object.keys(savedCfg)).toHaveLength(12)
-    expect(savedCfg.options).toEqual({ generator: { use_cache: false } })
+    expect(savedCfg.options).toEqual({ generator: { use_cache: false, tuning: { mode: 'off' } } })
     sess.assertNoErrors([{ method: 'GET', path: `/api/projects/${project.id}/config`, status: 404 }])
   })
 
