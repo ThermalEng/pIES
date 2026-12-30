@@ -15,6 +15,7 @@ This guide is designed for planning engineers, energy engineers, and system admi
 7. [Results and Exports](results-and-exports.md): Interpreting solver status, financial evaluation, self-describing evaluation reports, single-evaluator retry, step curves, baseline differences, applying schemes, and exporting reports.
 8. [Accounts, Administration, and Troubleshooting](administration-and-troubleshooting.md): Personal settings, administrator account/ecosystem/audit operations, upgrade notes, and common error troubleshooting.
 9. [Concepts, Units, and Current Limits](concepts-and-limits.md): Core version concepts, unit and time conventions, and current version boundaries.
+10. [Standard Modeling Recipes (Zero-Code)](modeling-recipes.md): Retained-asset variable O&M, locked-capacity & N-1 checks, phased commissioning, PV degradation/clipping, shared area, and multi-tenant green billing (Recipes 0, 1, 3, 4, 5, 6).
 
 ## Standard Business Workflow
 

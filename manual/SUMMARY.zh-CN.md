@@ -10,6 +10,7 @@
   - [结果与导出](user-guide/zh-CN/results-and-exports.md)
   - [账户、管理与故障排查](user-guide/zh-CN/administration-and-troubleshooting.md)
   - [概念、单位与当前限制](user-guide/zh-CN/concepts-and-limits.md)
+  - [标准建模配方（零改码）](user-guide/zh-CN/modeling-recipes.md)
 - [开发者指南](developer-guide/zh-CN/README.md)
   - [文件格式标准](developer-guide/zh-CN/file-formats.md)
     - [设备模型 YAML](developer-guide/zh-CN/formats/device-model-yaml.md)

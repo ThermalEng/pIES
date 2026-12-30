@@ -41,7 +41,7 @@
 1. **规划目标**：选择最大化或最小化并填写目标表达式；执行全周期税后净现值优化时，选择最大化并填入保留完整目标 `system.after_tax_npv`。普通标量财务目标可直接引用设备内聚财务分量标识符（例如 `<instance_id>__construction`、`<instance_id>__construction__<item_id>`、`<instance_id>__maintenance`、`<instance_id>__maintenance__<item_id>`、`<instance_id>__<interface_id>__energy_purchase` / `energy_sale` / `max_capacity_charge`，详见[规划表达式中的财务分量标识符](../../developer-guide/zh-CN/formats/assembly-yaml.md#规划表达式中的财务分量标识符)）或命名金额。
 2. **规划变量**：逐项添加需要优化的容量或参数变量，填写变量名、选择设备实例及技术参数，并按需填入上下界十进制数值（留空表示不设该侧项目边界，不自动补零或设默认值）。
 3. **可选建设单元（`construction_units`）**：常规无固定入场费的连续容量规划无需配置。当新建设备存在非零固定建设费 `fixed > 0` 或正的最小起建门槛（半连续区间 $\{0\} \cup [L, U]$）时，可在完整 YAML 中声明 `construction_units`（`mode: optional` 或 `mandatory`）；归属 `optional` 单元的新建设备在未选建（$z = 0$）时其全部 `construction[]` 与 `maintenance[]` 费用自动归零，且其已连接外部端口流量必须归零（详见[建设激活目标语义](../../developer-guide/zh-CN/formats/assembly-yaml.md#建设激活目标语义)）。
-4. **规划约束与逐步/金额关系**：需要额外经济或技术限制时可添加约束；若需编写跨实例的逐步端口约束（`step_relation`）或金额预算约束（`amount_relation`），可切换至“完整 YAML 文档”编辑（参见[逐步技术约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#逐步技术约束)与[金额引用约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#金额引用约束)），系统会自动保留表单未展开的合法字段。
+4. **规划约束与逐步/金额/分期关系**：需要额外经济或技术限制时可添加约束；除常规标量关系（`scalar_relation`）外，还支持逐步端口约束（`step_relation`）、金额预算约束（`amount_relation`）以及**分期聚合与期末状态约束（`period_relation`）**（可在表单中选择作用域 `scope`：`each_operation_year` 逐运营年、`each_tax_month` 逐税务月或留空表示全运营期，也可切换至“完整 YAML 文档”编辑，参见[逐步技术约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#逐步技术约束)、[金额引用约束](../../developer-guide/zh-CN/formats/assembly-yaml.md#金额引用约束)与[标准建模配方](modeling-recipes.md)）。`period_relation` 严格校验物理量纲守恒，并在每期的 `initial` 读数上取该期第一步的真实前置状态（仅全局第 0 步取模型声明初始值，第 2 年/第 2 月起取上期最后一步状态）。系统会自动保留表单未展开的合法字段。
 5. **系统技术方程（可选）**：如需声明跨设备能量分配、来源账户或输出系统辅助序列，可在“系统技术方程”编辑器填写 `system_equations` 与 `outputs` 片段并保存至草稿（参见[网络边界与系统方程](../../developer-guide/zh-CN/formats/network-relations.md)）。
 6. 点击“保存规划配置”生成新修订号。
 
@@ -85,6 +85,7 @@
 - `ies.evaluator.carbon@1.0.0`（`evaluator`）：运行碳排放与三口径绿电比例评价器（绿电占总用电比统一以园区净用电边界——含末端负荷、热泵/电制冷等电转换设备及储能损耗——为分母；未显式配置 `renewable_devices` 时仅自动识别官方光伏/风电原型或节点 `extensions["ies.prototype_tags"]` 含 `renewable` 标签的设备，早期未透传标签的既有项目可显式绑定 `renewable_devices`；本地自发自用绿电采用逐时同步口径，不追踪储能跨步绿电再外送，检测到非同步外送时自动在摘要、披露表及 `extensions["ies.green_accounting"]` 给出警示），默认自动归集已建外购端口 Scope 1+2 排放并内置带年份标注的官方因子预设，同时支持 `emission_bindings` 覆盖、`excluded_ports` 剔除、`allow_export_offset` 外送抵扣与动态排放因子列，输出双语自描述评价报告（`ies.evaluation-report@1.0.0`）；
 - `ies.evaluator.reliability@1.0.0`（`evaluator`）：突发停电孤岛保供与关键负荷失电校核评价器，读取正常调度解真实前置储能量并支持独立 `emergency_min_soc` 应急放电下限，遍历停电窗口计算最差连续保障时长与缺供电量（EUE）；启用严格快速失败校验——每个已建关键负荷设备必须命中配置的 `load_variable_ids` 已供功率序列（仅命中 `unserved_variable_ids` 不满足匹配要求，但常规未供功率仍计入关键负荷总需求），且每个已建正容量备用储能必须解析到有效放电功率属性（不静默漏计、不回退为无穷大放电功率）；
 - `ies.evaluator.financial_sensitivity@1.0.0`（`evaluator`）：固定装机、原调度下的免重求解财务敏感性评价器，复用同源前向财税计算核重算造价/运维/能源单价/折现率单因素龙卷风与二维税后 NPV/IRR 矩阵；
+- `ies.evaluator.multi_tenant_ledger@1.0.0`（`evaluator`）：多用户绿电直连与共享储能分账评价器，执行零洗绿期初归属、默认 Pro-rata 同比例出库（及可选 `green_priority` 对照）与 688 号文按户负荷占比认领，并输出年末分源库存结转对账表（参见[配方 6](modeling-recipes.md#配方-6多用户绿电直连共享储能防洗绿与-688-号文分户账单)）；
 - `ies.evaluator.sample_carbon@1.3.0`（`evaluator`）：极简网格购电碳排示例评价器（旧混合评价器 `ies.evaluator.carbon_reliability@1.3.0` 已在市场下架并拆分为上述独立的 `carbon` 与 `reliability` 评价器）。
 
 | 字段 | 填写说明 |

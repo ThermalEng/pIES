@@ -15,6 +15,7 @@ Open **Data Management** in the workspace to download device-data or price-serie
 2. Keep the schema, resolution, and unit metadata at the top of the file. Start at `step=0` and increment by one on every row. Device data columns correspond to predefined model interfaces.
 3. Select **Upload Data**, name the dataset, and choose the file. You can add a license and **Source and conversion notes** to record the meter source, original units, or conversion method.
 4. Review the validation result. Correct structural issues before uploading again. Convert older timestamp CSVs without schema metadata into a standard step file before uploading.
+5. **EnergyPlus `.epw` weather file pre-conversion**: The upload dialog directly accepts `.epw` files (`.csv,text/csv,.epw`). At the upload boundary, the platform aligns local standard time to timezone-free continuous `step` indices, extracts station, anemometer height, and irradiance metadata into `# note.*` headers, and materializes a standard `ies.device-data` (`data_raw`) CSV for downstream solar/wind data generators.
 
 ## Referencing in System Modeling
 
@@ -30,6 +31,6 @@ Uploaded datasets do not require a separate manual "Bind to project" step on the
 
 Open **Data preview** on a dataset row and select a version and column. Power profiles integrate energy over each step. Temperature profiles show extrema and daily variation. Price profiles show the peak-to-valley spread. Equivalent full-load hours appear when the current account has enabled a device model that declares the selected column as a capacity factor. The metric can change when that model is updated or disabled. Energy totals sum values that represent energy per step. Zero fractions and long flat stretches are advisory.
 
-Use **Peak day**, **Peak week**, **Valley week**, or **First week** to view a window at the original resolution. Enter a start step to inspect any interval. Full series aligned to the project calendar use calendar months, including leap years. A standard 365-day repeating baseline uses 12 months. Relative historical series retain their original steps.
+Use **Peak day**, **Peak week**, **Valley week**, or **First week** to view a window at the original resolution. Enter a start step to inspect any interval. Full series aligned to the project calendar use calendar months, including leap years. A standard 365-day repeating baseline uses 12 months. Relative historical series retain their original steps. When a dataset carries `# note.*` header metadata (such as station/anemometer notes extracted from `.epw` uploads, or `# note.synthetic: true`, annual totals, peaks, and monthly bill verification summaries written by cold-start generators), inspect those notes directly in **Data preview**.
 
 See the [device-data CSV](../../developer-guide/en-US/formats/device-data-csv.md) contract. Continue to [calculation configuration](calculation-configuration.md).

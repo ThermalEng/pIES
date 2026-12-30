@@ -10,6 +10,7 @@
   - [Results and Exports](user-guide/en-US/results-and-exports.md)
   - [Accounts, Administration, and Troubleshooting](user-guide/en-US/administration-and-troubleshooting.md)
   - [Concepts, Units, and Current Limits](user-guide/en-US/concepts-and-limits.md)
+  - [Standard Modeling Recipes (Zero-Code)](user-guide/en-US/modeling-recipes.md)
 - [Developer Guide](developer-guide/en-US/README.md)
   - [File Format Standards](developer-guide/en-US/file-formats.md)
     - [Device Model YAML](developer-guide/en-US/formats/device-model-yaml.md)
