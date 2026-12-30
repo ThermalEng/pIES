@@ -977,6 +977,42 @@ def test_inline_node_editing_duplicate_and_save_to_library_roundtrip(
     assert recloned_node["properties"]["peak_power_kw"]["value"] == 333
 
 
+def test_reclone_untagged_personal_curve_does_not_inherit_renewable(
+    client: TestClient, db: Session,
+) -> None:
+    """Saving a new prototype with no tags must remove the original renewable designation."""
+    user = make_user(db, "curve_tags", role="admin")
+    headers = login_headers(client, user)
+    seed_official_devices(db, user.id)
+    db.commit()
+    pid = _create_project(client, headers, "Curve tags")
+    url = f"/api/projects/{pid}"
+
+    def clone(prototype_id: str, name: str) -> dict[str, Any]:
+        command = {
+            "id": f"clone-{name}",
+            "unit": "model",
+            "type": "model.clone_prototype",
+            "payload": {"prototype_id": prototype_id, "name": name},
+        }
+        response = client.put(f"{url}/draft", json={"commands": [command]}, headers=headers)
+        assert response.status_code == 200, response.text
+        devices = client.get(url, headers=headers).json()["draft"]["content"]["model"]["devices"]
+        return next(device for device in devices if device["name"] == name)
+
+    source = clone("ies.device.power_curve", "curve")
+    assert "renewable" in source["extensions"]["ies.prototype_tags"]
+    saved = client.post(
+        f"{url}/devices/curve/save-to-library",
+        json={"slug": "custom_curve", "category": "generation", "tier": "generic", "tags": []},
+        headers=headers,
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["metadata"]["tags"] == []
+    personal = clone(saved.json()["stable_id"], "personal_curve")
+    assert "renewable" not in personal.get("extensions", {}).get("ies.prototype_tags", [])
+
+
 def test_library_preferences_and_multifilter_catalog(
     client: TestClient, db: Session
 ) -> None:

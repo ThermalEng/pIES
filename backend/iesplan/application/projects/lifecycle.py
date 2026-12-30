@@ -1479,7 +1479,10 @@ def save_device_to_library_case(
             econ_out["price_basis"] = "tax_inclusive"
         proto_dict["regional_economics"] = {raw_region: econ_out}
     if isinstance(device.get("extensions"), Mapping) and device["extensions"]:
-        proto_dict["extensions"] = copy.deepcopy(dict(device["extensions"]))
+        saved_extensions = copy.deepcopy(dict(device["extensions"]))
+        saved_extensions.pop("ies.prototype_tags", None)
+        if saved_extensions:
+            proto_dict["extensions"] = saved_extensions
 
     raw_yaml = yaml_dump(proto_dict).encode("utf-8")
     return ecosystem_app.import_device_model_case(

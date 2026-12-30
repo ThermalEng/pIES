@@ -11,9 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from _plugin_testkit import StageIOError, run_plugin
+from iesplan.assembly import canonicalize_assembly_doc
 from iesplan.computation.contracts.outputs import validate_evaluation_report_doc
 from iesplan.computation.stage_inputs import resolve_unit_spec
+from iesplan.devices import parse_device_model_v2, to_assembly_node_dict
 
 from pies_market.official_suite import assemble_official_plugin
 
@@ -359,6 +362,181 @@ def test_carbon_export_offset_zero_carbon_override_dynamic_factor_and_multiyear(
     assert m2["green_demand_share_pct"] == 0
 
 
+def test_carbon_generation_category_not_assumed_renewable(tmp_path: Path) -> None:
+    """An untagged diesel generator counts as renewable only with an explicit override."""
+    sol, req = _carbon_minimal_inputs()
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    artifact["devices"].pop("pv_1", None)
+    artifact["devices"]["diesel_1"] = {
+        "asset_origin": "existing",
+        "category": "generation",
+        "source_prototype": {"id": "custom.device.diesel_gen"},
+        "interfaces": {"electric_out": {"type": "out", "carrier": "electricity", "unit": "kW"}},
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+    req["device_models"].pop("pv_1", None)
+    req["device_models"]["diesel_1"] = {
+        "interfaces": {"electric_out": {"type": "out", "carrier": "electricity", "unit": "kW"}}
+    }
+    sol["series"].pop("pv_1__electric_out", None)
+    sol["series"].pop("pv_1__curtailment", None)
+    sol["construction_units"] = []
+    sol["series"]["grid_1__electricity_import"]["values"] = [0.0, 50.0]
+    sol["series"]["grid_1__electricity_export"]["values"] = [0.0, 0.0]
+    sol["series"]["load_1__electricity_in"]["values"] = [100.0, 100.0]
+    sol["series"]["diesel_1__electric_out"] = {
+        "instance_id": "diesel_1",
+        "variable_id": "electric_out",
+        "unit": "kW",
+        "values": [100.0, 50.0],
+    }
+
+    # 1) No renewable tag and empty renewable_devices -> 0 kWh renewable, 0% shares
+    rep_diesel = _run_assembled(
+        tmp_path / "diesel_non_ren",
+        "ies.evaluator.carbon",
+        "1.0.0",
+        solution=sol,
+        request=req,
+        parameters={},
+    )
+    m_diesel = {m["id"]: m["value"] for m in rep_diesel["metrics"]}
+    assert m_diesel["total_renewable_kwh"] == pytest.approx(0.0)
+    assert m_diesel["renewable_supply_share_pct"] == pytest.approx(0.0)
+    assert m_diesel["green_demand_share_pct"] == pytest.approx(0.0)
+    assert m_diesel["green_self_consumption_rate_pct"] is None
+
+    # 2) Explicit renewable_devices override recognizes it without a tag
+    rep_explicit = _run_assembled(
+        tmp_path / "diesel_explicit",
+        "ies.evaluator.carbon",
+        "1.0.0",
+        solution=sol,
+        request=req,
+        parameters={"renewable_devices": [{"instance_id": "diesel_1"}]},
+    )
+    m_explicit = {m["id"]: m["value"] for m in rep_explicit["metrics"]}
+    assert m_explicit["total_renewable_kwh"] == pytest.approx(150.0)
+    assert m_explicit["renewable_supply_share_pct"] == pytest.approx(75.0)
+    assert m_explicit["green_demand_share_pct"] == pytest.approx(75.0)
+    assert m_explicit["green_self_consumption_rate_pct"] == pytest.approx(100.0)
+
+
+@pytest.mark.parametrize("mixed_case", [False, True], ids=["official-r4", "mixed-case-with-extension"])
+def test_carbon_power_curve_tags_survive_copy_on_drop(tmp_path: Path, mixed_case: bool) -> None:
+    """Exercise the actual clone path for a renewable outside the PV/wind prototype list."""
+    path = OFFICIAL / "ies.device.power_curve" / "r4" / "ies.device.power_curve.device.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert "renewable" in raw["device"]["tags"]
+    if mixed_case:
+        raw["device"]["tags"] = ["power-curve", "Renewable"]
+        raw["extensions"] = {"example.source": {"name": "wind"}}
+    parsed = parse_device_model_v2(raw)
+    assert parsed.ok and parsed.document is not None, parsed.diagnostics
+    node = to_assembly_node_dict(parsed.document, revision=4)
+    assert node["source_prototype"] == {"id": "ies.device.power_curve", "revision": 4}
+    assert "tags" not in node
+    assert node["extensions"]["ies.prototype_tags"] == raw["device"]["tags"]
+    if mixed_case:
+        assert node["extensions"]["example.source"] == {"name": "wind"}
+
+    sol, req = _carbon_minimal_inputs()
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    node["properties"]["installed_capacity_kw"]["value"] = 100.0
+    artifact["devices"]["pv_1"] = node
+    req["artifact"]["canonical_text"] = canonicalize_assembly_doc(artifact)
+    req["device_models"]["pv_1"] = {"interfaces": node["interfaces"]}
+    sol["construction_units"] = []
+    del sol["series"]["pv_1__curtailment"]
+    # The curve supplies 100 kWh with 60 kWh exported and no curtailment.
+    for mode, params in (("auto", {}), ("explicit", {"renewable_devices": [{"instance_id": "pv_1"}]})):
+        report = _run_assembled(
+            tmp_path / mode, "ies.evaluator.carbon", "1.0.0", solution=sol, request=req, parameters=params
+        )
+        metrics = {m["id"]: m["value"] for m in report["metrics"]}
+        assert metrics["total_renewable_kwh"] == pytest.approx(100.0)
+        assert metrics["renewable_supply_share_pct"] == pytest.approx(62.5)
+        assert metrics["green_demand_share_pct"] == pytest.approx(40.0)
+        assert metrics["green_self_consumption_rate_pct"] == pytest.approx(40.0)
+
+
+def test_carbon_non_synchronous_storage_export_warning_and_disclosure(tmp_path: Path) -> None:
+    """P2-1: Storage charging from PV at t=0 and exporting at t=1 emits disclosure and bilingual warnings."""
+    sol, req = _carbon_minimal_inputs()
+    # Baseline synchronous-only minimal fixture has no non-synchronous export warning or disclosure table
+    rep_sync = _run_assembled(
+        tmp_path / "sync_only",
+        "ies.evaluator.carbon",
+        "1.0.0",
+        solution=sol,
+        request=req,
+        parameters={},
+    )
+    assert rep_sync["extensions"]["ies.green_accounting"] == {
+        "method": "synchronous_stepwise",
+        "non_synchronous_export_detected": False,
+        "non_synchronous_export_kwh": pytest.approx(0.0),
+    }
+    assert all(t["id"] != "green_accounting_disclosure" for t in rep_sync["tables"])
+
+    # Non-synchronous scenario: PV=100 at t=0 charges storage; storage discharges 90 and exports 90 at t=1
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    artifact["devices"]["bat_1"] = {
+        "asset_origin": "new",
+        "category": "storage",
+        "interfaces": {"electric": {"type": "bidirectional", "carrier": "electricity", "unit": "kW"}},
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+    req["device_models"]["bat_1"] = {
+        "interfaces": {"electric": {"type": "bidirectional", "carrier": "electricity", "unit": "kW"}}
+    }
+    sol["series"]["pv_1__electric_out"]["values"] = [100.0, 0.0]
+    sol["series"]["pv_1__curtailment"]["values"] = [0.0, 0.0]
+    sol["series"]["grid_1__electricity_import"]["values"] = [0.0, 0.0]
+    sol["series"]["grid_1__electricity_export"]["values"] = [0.0, 90.0]
+    sol["series"]["load_1__electricity_in"]["values"] = [0.0, 0.0]
+    sol["series"]["bat_1__charge"] = {
+        "instance_id": "bat_1",
+        "variable_id": "charge",
+        "unit": "kW",
+        "values": [100.0, 0.0],
+    }
+    sol["series"]["bat_1__discharge"] = {
+        "instance_id": "bat_1",
+        "variable_id": "discharge",
+        "unit": "kW",
+        "values": [0.0, 90.0],
+    }
+
+    rep_nonsync = _run_assembled(
+        tmp_path / "nonsync_export",
+        "ies.evaluator.carbon",
+        "1.0.0",
+        solution=sol,
+        request=req,
+        parameters={},
+    )
+    assert rep_nonsync["extensions"]["ies.green_accounting"] == {
+        "method": "synchronous_stepwise",
+        "non_synchronous_export_detected": True,
+        "non_synchronous_export_kwh": pytest.approx(90.0),
+    }
+    assert "90.0" in rep_nonsync["summary"]["zh-CN"]
+    assert "非同步" in rep_nonsync["summary"]["zh-CN"]
+    assert "90.0" in rep_nonsync["summary"]["en-US"]
+    assert "outside synchronous" in rep_nonsync["summary"]["en-US"]
+
+    tables = {t["id"]: t for t in rep_nonsync["tables"]}
+    assert "green_accounting_disclosure" in tables
+    disclosure = tables["green_accounting_disclosure"]
+    assert len(disclosure["rows"]) == 1
+    row = disclosure["rows"][0]
+    assert row[1] == pytest.approx(90.0)
+    assert row[2] == "kWh"
+    assert "90.0" in row[3]["zh-CN"] and "非同步" in row[3]["zh-CN"]
+    assert "90.0" in row[3]["en-US"] and "synchronous" in row[3]["en-US"]
+
+
 # ---------------------------------------------------------------------------
 # 2. ies.evaluator.reliability@1.0.0
 # ---------------------------------------------------------------------------
@@ -620,6 +798,202 @@ def test_reliability_unbuilt_routine_unserved_zero_storage_and_null_no_load(
     assert me["worst_outage_start_step"] is None
     assert me["compliant_window_share_pct"] is None
     assert me["total_critical_demand_kwh"] == pytest.approx(0.0)
+
+
+def test_reliability_unmatched_critical_load_fails_fast_and_null_cases(tmp_path: Path) -> None:
+    """P1-1: Any unmatched built critical load raises ValueError; zero/empty/infeasible still return null."""
+    sol, req = _build_reliability_case(
+        step_hours=1.0,
+        load_kw=[10.0, 10.0],
+        stored_kwh=[500.0, 500.0],
+        capacity_kwh=1000.0,
+        rated_power_kw=500.0,
+    )
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    artifact["devices"]["load_2"] = {
+        "category": "load",
+        "interfaces": {"critical_in": {"type": "in", "carrier": "electricity", "unit": "kW"}},
+        "properties": {},
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+    sol["series"]["load_2__critical_in"] = {
+        "instance_id": "load_2",
+        "variable_id": "critical_in",
+        "unit": "kW",
+        "values": [90.0, 90.0],
+    }
+
+    # 1) Auto-detected critical loads: crit_load (10 kW matched) + load_2 (90 kW unmatched) -> fails fast
+    with pytest.raises(
+        StageIOError,
+        match=r"load_2.*load_variable_ids.*electricity_in.*unserved_variable_ids",
+    ):
+        _run_assembled(
+            tmp_path / "auto_unmatched",
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req,
+            parameters={"outage_duration_hours": 2.0},
+        )
+
+    # 2) Explicit critical_load_devices with the same partial match -> also fails fast
+    with pytest.raises(
+        StageIOError,
+        match=r"load_2.*load_variable_ids.*electricity_in.*unserved_variable_ids",
+    ):
+        _run_assembled(
+            tmp_path / "explicit_unmatched",
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req,
+            parameters={
+                "outage_duration_hours": 2.0,
+                "critical_load_devices": [{"instance_id": "crit_load"}, {"instance_id": "load_2"}],
+            },
+        )
+
+    # 3) Including critical_in in load_variable_ids succeeds and accounts for full 100 kW (200 kWh) demand
+    rep_matched = _run_assembled(
+        tmp_path / "both_matched",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol,
+        request=req,
+        parameters={
+            "outage_duration_hours": 2.0,
+            "load_variable_ids": ["electricity_in", "critical_in"],
+        },
+    )
+    mm = {m["id"]: m["value"] for m in rep_matched["metrics"]}
+    assert mm["total_critical_demand_kwh"] == pytest.approx(200.0)
+    assert mm["worst_continuous_backup_hours"] == pytest.approx(2.0)
+
+    # A non-selected optional load needs no matching selector. Only the built 10 kW load remains.
+    unbuilt = copy.deepcopy(sol)
+    unbuilt["construction_units"].append(
+        {"unit_id": "u_load_2", "instance_id": "load_2", "mode": "optional", "built": False, "scales": []}
+    )
+    unbuilt["series"]["load_2__critical_in"]["values"] = [0.0, 0.0]
+    for scope, loads in (("auto", []), ("only_unbuilt", [{"instance_id": "load_2"}])):
+        report = _run_assembled(
+            tmp_path / scope,
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=unbuilt,
+            request=req,
+            parameters={"critical_load_devices": loads, "outage_duration_hours": 2.0},
+        )
+        metrics = {m["id"]: m["value"] for m in report["metrics"]}
+        if loads:
+            assert metrics["total_critical_demand_kwh"] == pytest.approx(0.0)
+            assert metrics["worst_continuous_backup_hours"] is None
+            assert metrics["worst_window_eue_kwh"] is None
+            assert metrics["worst_outage_start_step"] is None
+            assert metrics["compliant_window_share_pct"] is None
+        else:
+            assert metrics["total_critical_demand_kwh"] == pytest.approx(20.0)
+            assert metrics["worst_continuous_backup_hours"] == pytest.approx(2.0)
+
+    # 4) Matched all-zero load returns null KPIs (not error)
+    sol_zero, req_zero = _build_reliability_case(
+        step_hours=1.0,
+        load_kw=[0.0, 0.0],
+        stored_kwh=[500.0, 500.0],
+        capacity_kwh=1000.0,
+        rated_power_kw=500.0,
+    )
+    rep_zero = _run_assembled(
+        tmp_path / "matched_zero",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol_zero,
+        request=req_zero,
+        parameters={"outage_duration_hours": 2.0},
+    )
+    mz = {m["id"]: m["value"] for m in rep_zero["metrics"]}
+    assert mz["worst_continuous_backup_hours"] is None
+    assert mz["worst_window_eue_kwh"] is None
+    assert mz["compliant_window_share_pct"] is None
+    assert mz["total_critical_demand_kwh"] == pytest.approx(0.0)
+
+    # 5) Empty critical load list (no load devices in assembly) and infeasible solution both return null KPIs
+    sol_noload, req_noload = _build_reliability_case(
+        step_hours=1.0, load_kw=[10.0, 10.0], stored_kwh=[500.0, 500.0], include_storage=False
+    )
+    req_noload["artifact"]["canonical_text"] = json.dumps({"devices": {}, "planning": {}})
+    rep_noload = _run_assembled(
+        tmp_path / "no_load_devices",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol_noload,
+        request=req_noload,
+        parameters={"outage_duration_hours": 2.0},
+    )
+    assert {m["id"]: m["value"] for m in rep_noload["metrics"]}["worst_continuous_backup_hours"] is None
+
+    sol_infeas = copy.deepcopy(sol)
+    sol_infeas["solver_summary"]["has_feasible_solution"] = False
+    sol_infeas["solver_summary"]["termination_reason"] = "infeasible"
+    rep_infeas = _run_assembled(
+        tmp_path / "infeasible",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol_infeas,
+        request=req,
+        parameters={"outage_duration_hours": 2.0},
+    )
+    assert {m["id"]: m["value"] for m in rep_infeas["metrics"]}["worst_continuous_backup_hours"] is None
+
+
+@pytest.mark.parametrize("built, capacity", [(True, 1000.0), (False, 1000.0), (True, 0.0)])
+def test_reliability_storage_unrecognized_discharge_power_fails_fast(
+    tmp_path: Path, built: bool, capacity: float
+) -> None:
+    """P1-2: Built positive-capacity storage with unrecognized power property raises ValueError."""
+    sol, req = _build_reliability_case(
+        step_hours=1.0,
+        load_kw=[100.0, 100.0],
+        stored_kwh=[500.0, 500.0],
+        capacity_kwh=capacity,
+        rated_power_kw=500.0,
+        built=built,
+    )
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    bat_props = artifact["devices"]["bat_1"]["properties"]
+    bat_props.pop("rated_power_kw")
+    bat_props["pcs_kw"] = {"value": 10.0, "unit": "kW"}
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+
+    if built and capacity > 0.0:
+        with pytest.raises(
+            StageIOError,
+            match=r"bat_1.*1000\.0.*max_discharge_kw.*rated_power_kw",
+        ):
+            _run_assembled(
+                tmp_path / "built_missing_power",
+                "ies.evaluator.reliability",
+                "1.0.0",
+                solution=sol,
+                request=req,
+                parameters={"outage_duration_hours": 2.0},
+            )
+    else:
+        rep = _run_assembled(
+            tmp_path / f"ok_{built}_{int(capacity)}",
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req,
+            parameters={"outage_duration_hours": 2.0},
+        )
+        m = {item["id"]: item["value"] for item in rep["metrics"]}
+        assert m["worst_continuous_backup_hours"] == pytest.approx(0.0)
+        assert m["worst_window_eue_kwh"] == pytest.approx(200.0)
+        storage_tbl = next(t for t in rep["tables"] if t["id"] == "backup_storage_config")
+        assert storage_tbl["rows"][0][0] == "bat_1"
+        assert storage_tbl["rows"][0][3] == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------------------

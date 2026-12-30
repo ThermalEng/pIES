@@ -32,3 +32,8 @@ Post-solve outage backup and supply reliability evaluator (`ies.evaluation-repor
 | `unserved_variable_ids` | `array` | `['unserved', 'unserved_power', 'curtailed_load']` | Routine unserved/curtailed load power variable IDs |
 | `storage_energy_variable_ids` | `array` | `['stored_energy']` | End-of-step storage energy variable IDs |
 | `island_generation_variable_ids` | `array` | `['electric_out']` | Island generation output power variable IDs |
+
+## Fail-Fast Validation
+
+- **Per-device critical load matching**: When the baseline solution is feasible, every built critical load device (whether explicitly listed in `critical_load_devices` or auto-detected) must match at least one power series in `load_variable_ids` or `unserved_variable_ids`. Any unmatched built critical load raises `ValueError` instead of silently omitting its demand. Matched all-zero load series, empty critical load scopes, or infeasible solutions still report `null` outage KPIs.
+- **Explicit storage discharge power & state energy**: Every built backup storage device with positive capacity (`capacity_kwh > 0`) must resolve both a finite discharge power rating (`max_discharge_kw`, `rated_power_kw`, `discharge_power_kw`, `rated_discharge_power_kw`, or `max_power_kw`, or a single power-dimension construction scale) and a matching state energy series in `storage_energy_variable_ids`. Missing or unrecognized discharge power properties raise `ValueError` rather than assuming infinite PCS power (`not built` or zero-capacity storage resolves to `0.0 kW`).

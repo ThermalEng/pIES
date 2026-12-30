@@ -60,16 +60,16 @@ indicators:
       en-US: Green Self-Consumption Rate
     unit: '%'
     description:
-      zh-CN: 本地自发自用绿电量占可再生能源总可用发电量（实发 + 弃电）的比例；总可用发电量为 0 时为空。
-      en-US: Locally consumed renewable electricity divided by total available renewable generation (actual + curtailment); null when available generation is zero.
+      zh-CN: 按逐时同步口径计算的本地自发自用绿电量 Σ max(0, P_ren[t] - P_export[t])·Δt 占可再生能源总可用发电量（实发 + 弃电）的比例；不追踪储能跨时间步充放电后的绿电再外送（检测到非同步外送时在报告摘要、披露表及 extensions["ies.green_accounting"] 中警示）；总可用发电量为 0 时为空。
+      en-US: Stepwise synchronous locally consumed renewable electricity Σ max(0, P_ren[t] - P_export[t])·Δt divided by total available renewable generation (actual + curtailment). Does not track cross-step storage green re-export (disclosed and warned in summary, table, and extensions["ies.green_accounting"] when non-synchronous export occurs); null when available generation is zero.
   - id: green_demand_share_pct
     label:
       zh-CN: 本地绿电占总用电比
       en-US: Local Green Share of Electric Demand
     unit: '%'
     description:
-      zh-CN: 本地自发自用绿电量占园区净用电总量 Σ max(0, P_supply[t] - P_export[t])·Δt（含末端电负荷、热泵/冷机等电转换设备及储能净充放损耗）的比例；园区净用电量为 0 时为空。
-      en-US: Locally consumed renewable electricity divided by net campus electricity consumption Σ max(0, P_supply[t] - P_export[t])·Δt (covering end-use electric loads, electric conversion devices such as heat pumps/chillers, and net storage absorption/losses); null when net campus electricity consumption is zero.
+      zh-CN: 按逐时同步口径计算的本地自发自用绿电量 Σ max(0, P_ren[t] - P_export[t])·Δt 占园区净用电总量 Σ max(0, P_supply[t] - P_export[t])·Δt（含末端电负荷、热泵/冷机等电转换设备及储能净充放损耗）的比例；不追踪储能跨时间步充放电后的绿电再外送（检测到非同步外送时在报告摘要、披露表及 extensions["ies.green_accounting"] 中警示）；园区净用电量为 0 时为空。
+      en-US: Stepwise synchronous locally consumed renewable electricity Σ max(0, P_ren[t] - P_export[t])·Δt divided by net campus electricity consumption Σ max(0, P_supply[t] - P_export[t])·Δt (covering end-use electric loads, electric conversion devices such as heat pumps/chillers, and net storage absorption/losses). Does not track cross-step storage green re-export (disclosed and warned in summary, table, and extensions["ies.green_accounting"] when non-synchronous export occurs); null when net campus electricity consumption is zero.
   - id: total_renewable_kwh
     label:
       zh-CN: 可再生能源实际发电量
@@ -92,8 +92,8 @@ indicators:
       en-US: Locally Consumed Green Electricity
     unit: kWh
     description:
-      zh-CN: 按时间步扣除余电上网后的累计本地自发自用绿电量 Σ max(0, P_ren[t] - P_export[t])·Δt。
-      en-US: Cumulative locally consumed green electricity net of stepwise grid export, Σ max(0, P_ren[t] - P_export[t])·Δt.
+      zh-CN: 按逐时同步口径扣除同时间步余电上网后的累计本地自发自用绿电量 Σ max(0, P_ren[t] - P_export[t])·Δt（不追踪储能跨时间步绿电再外送）。
+      en-US: Cumulative locally consumed green electricity net of same-step grid export, Σ max(0, P_ren[t] - P_export[t])·Δt (synchronous stepwise boundary; does not track cross-step storage green re-export).
   - id: total_demand_kwh
     label:
       zh-CN: 末端电负荷总量
@@ -463,8 +463,8 @@ parameters_schema:
           zh-CN: 可再生能源发电设备（可选覆盖）
           en-US: Renewable generation devices (optional override)
         description:
-          zh-CN: 显式指定纳入绿电三项指标统计的可再生能源发电设备；留空时自动识别装配中的 generation 类、PV/风电原型或带 renewable 标签的设备。
-          en-US: Explicitly select renewable generation devices for the 3-way green electricity KPIs; when empty, auto-detects generation-category, PV/wind prototype, or renewable-tagged devices from the assembly.
+          zh-CN: 显式指定纳入绿电三项指标统计的可再生能源发电设备；留空时仅自动识别官方光伏/风电原型（ies.device.pv、ies.device.wind_turbine、ies.device.solar_pv_sample）或在节点 extensions["ies.prototype_tags"] 中带有 renewable 标签（大小写不敏感）的设备，其它 generation 设备（如柴油发电机、燃气内燃机/轮机）默认不视为可再生能源；在原型标签透传上线前创建的既有项目（历史快照保持只读）可通过本参数显式指定可再生设备。
+          en-US: Explicitly select renewable generation devices for the 3-way green electricity KPIs; when empty, auto-detection only recognizes official PV/wind prototypes (ies.device.pv, ies.device.wind_turbine, ies.device.solar_pv_sample) or devices carrying a "renewable" tag (case-insensitive) in extensions["ies.prototype_tags"]; other generation devices (such as diesel generators or gas engines/turbines) default to non-renewable. Existing projects created before prototype-tag preservation (whose historical snapshots remain read-only) can list renewable devices explicitly here.
         impact:
           zh-CN: 显式配置非空列表时将覆盖自动识别结果。
           en-US: A non-empty explicit list overrides auto-detection.

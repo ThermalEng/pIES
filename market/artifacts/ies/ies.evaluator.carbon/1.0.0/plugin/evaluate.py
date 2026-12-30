@@ -319,15 +319,15 @@ def _port_metadata(
 
 
 def _is_renewable_device(dev: Mapping[str, Any]) -> bool:
-    if dev.get("category") == "generation":
-        return True
     proto = dev.get("source_prototype")
     if isinstance(proto, Mapping) and str(proto.get("id") or "") in RENEWABLE_PROTOTYPE_IDS:
         return True
-    tags = dev.get("tags")
-    if isinstance(tags, (list, tuple)):
-        if any(isinstance(t, str) and t.strip().lower() == "renewable" for t in tags):
-            return True
+    extensions = dev.get("extensions")
+    if isinstance(extensions, Mapping):
+        proto_tags = extensions.get("ies.prototype_tags")
+        if isinstance(proto_tags, (list, tuple)):
+            if any(isinstance(t, str) and t.strip().lower() == "renewable" for t in proto_tags):
+                return True
     return False
 
 
@@ -988,6 +988,14 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         max(0.0, ren_kw - exp_kw)
         for ren_kw, exp_kw in zip(renewable_kw_by_step, grid_export_kw_by_step, strict=True)
     ]
+    non_sync_export_kwh_exact = (
+        sum(
+            max(0.0, exp_kw - ren_kw)
+            for ren_kw, exp_kw in zip(renewable_kw_by_step, grid_export_kw_by_step, strict=True)
+        )
+        * step_hours
+    )
+    non_sync_export_kwh = round(non_sync_export_kwh_exact, 6)
     net_campus_elec_kw_by_step = [
         max(0.0, sup_kw - exp_kw)
         for sup_kw, exp_kw in zip(supply_kw_by_step, grid_export_kw_by_step, strict=True)
@@ -1004,6 +1012,10 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     total_supply_kwh_exact = sum(supply_kw_by_step) * step_hours
     total_campus_elec_kwh_exact = sum(net_campus_elec_kw_by_step) * step_hours
     total_demand_kwh_exact = sum(demand_kw_by_step) * step_hours
+
+    non_sync_export_detected = (
+        feasible and total_renewable_kwh_exact > 0.0 and non_sync_export_kwh_exact > 1e-9
+    )
 
     total_renewable_kwh = round(total_renewable_kwh_exact, 6)
     total_renewable_curtailment_kwh = round(total_curt_kwh_exact, 6)
@@ -1095,6 +1107,131 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         ]
     )
 
+    summary_zh = (
+        f"总碳排放：{total_co2_tonnes} tCO2（范围 1：{scope1_co2_tonnes} tCO2，"
+        f"范围 2：{scope2_co2_tonnes} tCO2，年均 {annual_avg_co2_tonnes} tCO2/a）；"
+        f"可再生占总供给 {_fmt_pct_zh(renewable_supply_share_pct)}，"
+        f"自发自用率 {_fmt_pct_zh(green_self_consumption_rate_pct)}，"
+        f"本地绿电占总用电 {_fmt_pct_zh(green_demand_share_pct)}。"
+    )
+    summary_en = (
+        f"Total CO2: {total_co2_tonnes} tCO2 (Scope 1: {scope1_co2_tonnes} tCO2, "
+        f"Scope 2: {scope2_co2_tonnes} tCO2, avg {annual_avg_co2_tonnes} tCO2/a); "
+        f"renewable supply share {_fmt_pct_en(renewable_supply_share_pct)}, "
+        f"self-consumption {_fmt_pct_en(green_self_consumption_rate_pct)}, "
+        f"local green demand share {_fmt_pct_en(green_demand_share_pct)}."
+    )
+    if non_sync_export_detected:
+        summary_zh += (
+            f" 提示：检测到 {non_sync_export_kwh} kWh 外送电发生在可再生能源非同步出力时段"
+            "（如储能跨步放电上网或其他发电外送），逐时同步口径下的绿电自发自用率"
+            "（green_self_consumption_rate_pct）与本地绿电占总用电比"
+            "（green_demand_share_pct）可能高估实际绿电留存。"
+        )
+        summary_en += (
+            f" Warning: {non_sync_export_kwh} kWh of grid export occurred outside synchronous "
+            "renewable output (e.g., cross-step storage discharge export or other generation); "
+            "synchronous green_self_consumption_rate_pct and green_demand_share_pct may "
+            "overstate actual green retention."
+        )
+
+    tables: list[dict[str, Any]] = [
+        {
+            "id": "co2_source_breakdown",
+            "title": {
+                "zh-CN": "分源碳排放明细与冻结因子披露",
+                "en-US": "CO2 Source Breakdown & Frozen Factor Disclosure",
+            },
+            "columns": [
+                {"id": "source", "label": {"zh-CN": "排放源", "en-US": "Source"}},
+                {"id": "scope", "label": {"zh-CN": "核算范围", "en-US": "Scope"}},
+                {"id": "binding_mode", "label": {"zh-CN": "归集方式", "en-US": "Mode"}},
+                {"id": "consumption", "label": {"zh-CN": "累计能量/用量", "en-US": "Quantity"}},
+                {"id": "unit", "label": {"zh-CN": "单位", "en-US": "Unit"}},
+                {"id": "factor", "label": {"zh-CN": "冻结排放因子", "en-US": "Frozen Factor"}},
+                {
+                    "id": "factor_basis",
+                    "label": {"zh-CN": "因子预设与依据", "en-US": "Factor Preset & Basis"},
+                },
+                {"id": "co2_tonnes", "label": {"zh-CN": "碳排放量", "en-US": "CO2"}, "unit": "tCO2"},
+                {"id": "share_pct", "label": {"zh-CN": "排放占比", "en-US": "CO2 Share"}, "unit": "%"},
+            ],
+            "rows": source_table_rows,
+        },
+        {
+            "id": "annual_co2_emissions",
+            "title": {
+                "zh-CN": "逐年二氧化碳排放明细",
+                "en-US": "Annual CO2 Emissions Breakdown",
+            },
+            "columns": [
+                {
+                    "id": "operation_year",
+                    "label": {"zh-CN": "运营年", "en-US": "Operation Year"},
+                },
+                {
+                    "id": "scope1_co2_tonnes",
+                    "label": {"zh-CN": "范围 1 直接排放", "en-US": "Scope 1 Direct CO2"},
+                    "unit": "tCO2",
+                },
+                {
+                    "id": "scope2_co2_tonnes",
+                    "label": {"zh-CN": "范围 2 间接排放", "en-US": "Scope 2 Indirect CO2"},
+                    "unit": "tCO2",
+                },
+                {
+                    "id": "total_co2_tonnes",
+                    "label": {"zh-CN": "年度总排放", "en-US": "Total CO2"},
+                    "unit": "tCO2",
+                },
+            ],
+            "rows": annual_table_rows,
+        },
+    ]
+    if non_sync_export_detected:
+        tables.append(
+            {
+                "id": "green_accounting_disclosure",
+                "title": {
+                    "zh-CN": "绿电逐时同步核算边界提示",
+                    "en-US": "Synchronous Green Electricity Accounting Caveat",
+                },
+                "columns": [
+                    {"id": "item", "label": {"zh-CN": "披露项", "en-US": "Item"}},
+                    {"id": "value", "label": {"zh-CN": "数值", "en-US": "Value"}},
+                    {"id": "unit", "label": {"zh-CN": "单位", "en-US": "Unit"}},
+                    {"id": "note", "label": {"zh-CN": "口径说明", "en-US": "Disclosure Note"}},
+                ],
+                "rows": [
+                    [
+                        {
+                            "zh-CN": "非同步时段外送电量",
+                            "en-US": "Non-synchronous grid export",
+                        },
+                        non_sync_export_kwh,
+                        "kWh",
+                        {
+                            "zh-CN": (
+                                f"检测到 {non_sync_export_kwh} kWh 外送电发生在可再生能源非同步出力时段"
+                                "（例如储能跨步放电上网或其他机组外送）。本评价器采用逐时同步口径"
+                                " local_green_kw[t] = max(0, P_ren[t] - P_export[t])，不追踪储能跨步绿电再外送，"
+                                "因此绿电自发自用率（green_self_consumption_rate_pct）与本地绿电占总用电比"
+                                "（green_demand_share_pct）可能高估实际绿电留存。"
+                            ),
+                            "en-US": (
+                                f"Detected {non_sync_export_kwh} kWh of grid export outside synchronous "
+                                "renewable output (e.g., cross-step storage discharge export or other "
+                                "generation). This evaluator computes local_green_kw[t] = max(0, P_ren[t] - P_export[t]) "
+                                "under a synchronous stepwise boundary without cross-step storage green tracking, "
+                                "so green_self_consumption_rate_pct and green_demand_share_pct may overstate "
+                                "actual green retention."
+                            ),
+                        },
+                    ]
+                ],
+            }
+        )
+
     report = {
         "schema": "ies.evaluation-report",
         "schema_version": "1.0.0",
@@ -1104,20 +1241,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         },
         "evaluator": PLUGIN_REF,
         "summary": {
-            "zh-CN": (
-                f"总碳排放：{total_co2_tonnes} tCO2（范围 1：{scope1_co2_tonnes} tCO2，"
-                f"范围 2：{scope2_co2_tonnes} tCO2，年均 {annual_avg_co2_tonnes} tCO2/a）；"
-                f"可再生占总供给 {_fmt_pct_zh(renewable_supply_share_pct)}，"
-                f"自发自用率 {_fmt_pct_zh(green_self_consumption_rate_pct)}，"
-                f"本地绿电占总用电 {_fmt_pct_zh(green_demand_share_pct)}。"
-            ),
-            "en-US": (
-                f"Total CO2: {total_co2_tonnes} tCO2 (Scope 1: {scope1_co2_tonnes} tCO2, "
-                f"Scope 2: {scope2_co2_tonnes} tCO2, avg {annual_avg_co2_tonnes} tCO2/a); "
-                f"renewable supply share {_fmt_pct_en(renewable_supply_share_pct)}, "
-                f"self-consumption {_fmt_pct_en(green_self_consumption_rate_pct)}, "
-                f"local green demand share {_fmt_pct_en(green_demand_share_pct)}."
-            ),
+            "zh-CN": summary_zh,
+            "en-US": summary_en,
         },
         "metrics": [
             {
@@ -1256,61 +1381,14 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 ],
             },
         ],
-        "tables": [
-            {
-                "id": "co2_source_breakdown",
-                "title": {
-                    "zh-CN": "分源碳排放明细与冻结因子披露",
-                    "en-US": "CO2 Source Breakdown & Frozen Factor Disclosure",
-                },
-                "columns": [
-                    {"id": "source", "label": {"zh-CN": "排放源", "en-US": "Source"}},
-                    {"id": "scope", "label": {"zh-CN": "核算范围", "en-US": "Scope"}},
-                    {"id": "binding_mode", "label": {"zh-CN": "归集方式", "en-US": "Mode"}},
-                    {"id": "consumption", "label": {"zh-CN": "累计能量/用量", "en-US": "Quantity"}},
-                    {"id": "unit", "label": {"zh-CN": "单位", "en-US": "Unit"}},
-                    {"id": "factor", "label": {"zh-CN": "冻结排放因子", "en-US": "Frozen Factor"}},
-                    {
-                        "id": "factor_basis",
-                        "label": {"zh-CN": "因子预设与依据", "en-US": "Factor Preset & Basis"},
-                    },
-                    {"id": "co2_tonnes", "label": {"zh-CN": "碳排放量", "en-US": "CO2"}, "unit": "tCO2"},
-                    {"id": "share_pct", "label": {"zh-CN": "排放占比", "en-US": "CO2 Share"}, "unit": "%"},
-                ],
-                "rows": source_table_rows,
-            },
-            {
-                "id": "annual_co2_emissions",
-                "title": {
-                    "zh-CN": "逐年二氧化碳排放明细",
-                    "en-US": "Annual CO2 Emissions Breakdown",
-                },
-                "columns": [
-                    {
-                        "id": "operation_year",
-                        "label": {"zh-CN": "运营年", "en-US": "Operation Year"},
-                    },
-                    {
-                        "id": "scope1_co2_tonnes",
-                        "label": {"zh-CN": "范围 1 直接排放", "en-US": "Scope 1 Direct CO2"},
-                        "unit": "tCO2",
-                    },
-                    {
-                        "id": "scope2_co2_tonnes",
-                        "label": {"zh-CN": "范围 2 间接排放", "en-US": "Scope 2 Indirect CO2"},
-                        "unit": "tCO2",
-                    },
-                    {
-                        "id": "total_co2_tonnes",
-                        "label": {"zh-CN": "年度总排放", "en-US": "Total CO2"},
-                        "unit": "tCO2",
-                    },
-                ],
-                "rows": annual_table_rows,
-            },
-        ],
+        "tables": tables,
         "extensions": {
             "ies.annual_co2_tonnes": annual_extension,
+            "ies.green_accounting": {
+                "method": "synchronous_stepwise",
+                "non_synchronous_export_detected": non_sync_export_detected,
+                "non_synchronous_export_kwh": non_sync_export_kwh,
+            },
         },
     }
     (work_out / "evaluation_report.json").write_text(

@@ -116,7 +116,12 @@
         "scope2_co2_tonnes": 0.031836,
         "total_co2_tonnes": 0.096696
       }
-    ]
+    ],
+    "ies.green_accounting": {
+      "method": "synchronous_stepwise",
+      "non_synchronous_export_detected": false,
+      "non_synchronous_export_kwh": 0.0
+    }
   },
   "metrics": [
     {

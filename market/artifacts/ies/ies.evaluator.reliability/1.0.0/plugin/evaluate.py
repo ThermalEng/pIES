@@ -445,20 +445,29 @@ def _resolve_storage_units(
             )
             capacity_kwh = max(0.0, resolved_cap) if resolved_cap is not None else 0.0
 
-            resolved_power = _resolve_property(
-                inst=inst,
-                prop_names=_DISCHARGE_POWER_PROP_CANDIDATES,
-                target_unit="kW",
-                devices_doc=devices_doc,
-                pvar_map=pvar_map,
-                solved_pvars=solved_pvars,
-                scales_by_instance=scales_by_instance,
-                unit_conversions=unit_conversions,
-            )
-            if resolved_power is None:
-                rated_power_kw = math.inf
+            if capacity_kwh <= _EPS:
+                rated_power_kw = 0.0
             else:
-                rated_power_kw = max(0.0, resolved_power)
+                resolved_power = _resolve_property(
+                    inst=inst,
+                    prop_names=_DISCHARGE_POWER_PROP_CANDIDATES,
+                    target_unit="kW",
+                    devices_doc=devices_doc,
+                    pvar_map=pvar_map,
+                    solved_pvars=solved_pvars,
+                    scales_by_instance=scales_by_instance,
+                    unit_conversions=unit_conversions,
+                )
+                if resolved_power is None:
+                    if feasible:
+                        raise ValueError(
+                            f"Backup storage {inst!r} is built with positive capacity "
+                            f"({capacity_kwh} kWh) but no discharge power property matched "
+                            f"{list(_DISCHARGE_POWER_PROP_CANDIDATES)!r}"
+                        )
+                    rated_power_kw = 0.0
+                else:
+                    rated_power_kw = max(0.0, resolved_power)
 
             stored_energy_kwh = [0.0] * step_count
             if feasible and capacity_kwh > _EPS:
@@ -542,50 +551,38 @@ def _multi_storage_step(
         pi = p_max[i]
         if ei <= _EPS or pi <= _EPS:
             continue
-        ci = ei if math.isinf(pi) else min(ei, pi * dt)
+        ci = min(ei, pi * dt)
         caps[i] = ci
         total_cap += ci
 
     req_kwh = p_req * dt
     if total_cap >= req_kwh - _EPS:
-        # Full step can be served. Preserve infinite-PCS energy first, then water-fill
-        # finite-PCS batteries to equalize remaining runtime e_ac[i] / p_max[i].
-        finite_indices = [i for i in range(n) if caps[i] > _EPS and not math.isinf(p_max[i])]
-        inf_indices = [i for i in range(n) if caps[i] > _EPS and math.isinf(p_max[i])]
-        finite_cap = sum(caps[i] for i in finite_indices)
-
-        draw_from_finite = min(req_kwh, finite_cap)
-        if draw_from_finite > _EPS and finite_indices:
-            if draw_from_finite >= finite_cap - _EPS:
-                for i in finite_indices:
-                    e_ac[i] = max(0.0, e_ac[i] - caps[i])
-            else:
-                lo = 0.0
-                hi = max(e_ac[i] / p_max[i] for i in finite_indices)
-                for _ in range(56):
-                    mid = 0.5 * (lo + hi)
-                    drawn = 0.0
-                    for i in finite_indices:
-                        u = e_ac[i] - mid * p_max[i]
-                        if u > 0.0:
-                            drawn += caps[i] if u > caps[i] else u
-                    if drawn > draw_from_finite:
-                        lo = mid
-                    else:
-                        hi = mid
-                level = 0.5 * (lo + hi)
-                for i in finite_indices:
-                    u = e_ac[i] - level * p_max[i]
+        # Full step can be served. Water-fill active batteries to equalize
+        # remaining runtime e_ac[i] / p_max[i].
+        active_indices = [i for i in range(n) if caps[i] > _EPS]
+        if req_kwh >= total_cap - _EPS:
+            for i in active_indices:
+                e_ac[i] = max(0.0, e_ac[i] - caps[i])
+        elif active_indices:
+            lo = 0.0
+            hi = max(e_ac[i] / p_max[i] for i in active_indices)
+            for _ in range(56):
+                mid = 0.5 * (lo + hi)
+                drawn = 0.0
+                for i in active_indices:
+                    u = e_ac[i] - mid * p_max[i]
                     if u > 0.0:
-                        draw_i = caps[i] if u > caps[i] else u
-                        e_ac[i] = max(0.0, e_ac[i] - draw_i)
-
-        rem = req_kwh - draw_from_finite
-        if rem > _EPS and inf_indices:
-            inf_cap = sum(caps[i] for i in inf_indices)
-            ratio = min(1.0, rem / inf_cap) if inf_cap > _EPS else 0.0
-            for i in inf_indices:
-                e_ac[i] = max(0.0, e_ac[i] - caps[i] * ratio)
+                        drawn += caps[i] if u > caps[i] else u
+                if drawn > req_kwh:
+                    lo = mid
+                else:
+                    hi = mid
+            level = 0.5 * (lo + hi)
+            for i in active_indices:
+                u = e_ac[i] - level * p_max[i]
+                if u > 0.0:
+                    draw_i = caps[i] if u > caps[i] else u
+                    e_ac[i] = max(0.0, e_ac[i] - draw_i)
 
         return (dt if still_continuous else 0.0), 0.0, still_continuous
 
@@ -600,12 +597,9 @@ def _multi_storage_step(
             pi = p_max[i]
             if ei <= _EPS or pi <= _EPS:
                 continue
-            if math.isinf(pi):
-                e_dep += ei
-            else:
-                p_act += pi
-                breakpoints.append((ei / pi, ei, pi))
-        if e_dep <= _EPS and p_act < p_req - _EPS:
+            p_act += pi
+            breakpoints.append((ei / pi, ei, pi))
+        if p_act < p_req - _EPS:
             tau = 0.0
         else:
             breakpoints.sort(key=lambda item: item[0])
@@ -1041,7 +1035,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     served_load_kw = [0.0] * step_count
     unserved_load_kw = [0.0] * step_count
     island_gen_kw = [0.0] * step_count
-    load_series_matched = False
+    matched_load_devices: set[str] = set()
 
     critical_load_set = set(critical_load_instances)
     island_gen_set = set(island_gen_instances)
@@ -1057,16 +1051,29 @@ def evaluate(work_in: Path, work_out: Path) -> None:
             if scale is None:
                 continue
             vals = entry.get("values") or ()
-            if inst in critical_load_set:
+            if inst in critical_load_set and built_by_instance.get(inst, True):
                 if var in load_var_ids:
                     _accumulate_power_series(served_load_kw, vals, scale, label=f"{inst}.{var}")
-                    load_series_matched = True
+                    matched_load_devices.add(inst)
                 elif var in unserved_var_ids:
                     _accumulate_power_series(unserved_load_kw, vals, scale, label=f"{inst}.{var}")
-                    load_series_matched = True
+                    matched_load_devices.add(inst)
             if inst in island_gen_set and var in island_gen_var_ids:
                 if built_by_instance.get(inst, True):
                     _accumulate_power_series(island_gen_kw, vals, scale, label=f"{inst}.{var}")
+
+    if feasible and critical_load_instances:
+        unmatched_load_devices = [
+            inst
+            for inst in critical_load_instances
+            if built_by_instance.get(inst, True) and inst not in matched_load_devices
+        ]
+        if unmatched_load_devices:
+            raise ValueError(
+                f"Built critical load device(s) {unmatched_load_devices!r} matched no power "
+                f"series with load_variable_ids={sorted(load_var_ids)!r} or "
+                f"unserved_variable_ids={sorted(unserved_var_ids)!r}"
+            )
 
     crit_load_kw = [served_load_kw[i] + unserved_load_kw[i] for i in range(step_count)]
     routine_unserved_kwh = round(sum(unserved_load_kw) * step_hours, 6)
@@ -1101,7 +1108,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     chart_cont_vals: list[float | None]
     chart_pre_ac_vals: list[float | None]
 
-    if feasible and load_series_matched and total_critical_demand_kwh > _EPS:
+    if feasible and matched_load_devices and total_critical_demand_kwh > _EPS:
         net_req_kw = [
             max(0.0, crit_load_kw[i] - island_gen_kw[i]) for i in range(step_count)
         ]
@@ -1159,11 +1166,6 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     # Storage disclosure table
     storage_rows: list[list[Any]] = []
     for s in storage_units:
-        power_cell: float | dict[str, str] = (
-            round(s.rated_power_kw, 6)
-            if math.isfinite(s.rated_power_kw)
-            else {"zh-CN": "未限制", "en-US": "Unbounded"}
-        )
         source_cell = (
             {"zh-CN": "emergency_min_soc 覆盖", "en-US": "emergency_min_soc override"}
             if s.min_soc_overridden
@@ -1176,7 +1178,7 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 if s.built
                 else {"zh-CN": "未建", "en-US": "Not built"},
                 round(s.capacity_kwh, 6),
-                power_cell,
+                round(s.rated_power_kw, 6),
                 round(s.discharge_efficiency, 6),
                 round(s.device_min_soc, 6),
                 round(s.effective_min_soc, 6),
@@ -1265,11 +1267,11 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         summary_en = "No feasible baseline solution; outage backup KPIs are unavailable (null)."
     elif worst_cont_h is None:
         summary_zh = (
-            "未匹配到有效关键电负荷序列或关键负荷总需求为 0 kWh，"
+            "未配置已建关键电负荷或关键负荷总需求为 0 kWh，"
             "停电保供指标如实输出 null（不伪造 100%）。"
         )
         summary_en = (
-            "No critical electric load series matched or total critical demand is 0 kWh; "
+            "No built critical electric load configured or total critical demand is 0 kWh; "
             "outage backup KPIs are honestly reported as null."
         )
     else:

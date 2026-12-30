@@ -128,8 +128,8 @@ parameters_schema:
           zh-CN: 指定停电孤岛工况下必须保障供电的关键电负荷设备实例；留空且装配上下文存在时自动识别全部电力负荷设备。
           en-US: Critical electric load device instances to sustain during an outage; when empty and assembly context is present, auto-detects all electric load devices.
         impact:
-          zh-CN: 未匹配任何有效关键负荷或总需求电量为 0 时，停电保供指标将如实输出 null，不伪造 100% 达标率。
-          en-US: If no critical load matches or total critical demand is zero, outage KPIs are honestly reported as null rather than faking 100%.
+          zh-CN: 未配置/自动识别到已建关键电负荷或总需求电量为 0 时，停电保供指标如实输出 null（不伪造 100%）；若任一已建关键负荷设备未匹配到负荷/未供功率序列则直接报错。
+          en-US: When no built critical load is configured/detected or total demand is zero, outage KPIs are honestly reported as null; if any built critical load device matches no load/unserved power series, evaluation fails fast.
     backup_storage_devices:
       type: array
       default: []
@@ -153,8 +153,8 @@ parameters_schema:
           zh-CN: 指定参与突发停电孤岛放电保供的储能设备实例；留空且装配上下文存在时自动识别全部储电设备。
           en-US: Backup electric storage device instances participating in outage discharge; when empty and assembly context is present, auto-detects electric storage devices.
         impact:
-          zh-CN: 允许无储能配置（0 台）；此时除孤岛电源覆盖部分外，保供时长为 0 h 且缺供电量为全窗口净负荷。
-          en-US: Zero storage devices is valid and yields 0 backup hours and full EUE unless island generation covers the critical load.
+          zh-CN: 允许无储能配置（0 台），此时除孤岛电源覆盖部分外保供时长为 0 h 且缺供电量为全窗口净负荷；已建且正容量的保供储能必须可解析放电功率属性及荷电量序列，缺失即报错（不假设无限放电功率）。
+          en-US: Zero storage devices is valid (0 backup hours and full EUE unless island generation covers load); built positive-capacity storage must resolve both a discharge power property and state energy series, failing fast if missing (never assuming unbounded power).
     island_generation_devices:
       type: array
       default: []
@@ -226,8 +226,8 @@ parameters_schema:
           zh-CN: 工程解中代表关键负荷已供有功功率的变量名列表。
           en-US: Variable IDs in the engineering solution representing served active power on critical load devices.
         impact:
-          zh-CN: 官方电负荷原型（electricity_in）保持默认即可。
-          en-US: Keep default for official electric_load models (electricity_in).
+          zh-CN: 官方电负荷原型（electricity_in）保持默认即可；自定义电负荷若使用其他功率变量名须显式加入本列表，否则将因关键负荷未匹配而报错。
+          en-US: Keep default for official electric_load models (electricity_in); add custom load power variable IDs here or evaluation fails fast on unmatched critical loads.
     unserved_variable_ids:
       type: array
       items:

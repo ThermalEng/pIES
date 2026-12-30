@@ -32,3 +32,8 @@
 | `unserved_variable_ids` | `array` | `['unserved', 'unserved_power', 'curtailed_load']` | 关键负荷常规未供/削减功率变量标识 |
 | `storage_energy_variable_ids` | `array` | `['stored_energy']` | 储能步末储能量变量标识 |
 | `island_generation_variable_ids` | `array` | `['electric_out']` | 孤岛电源有功出力变量标识 |
+
+## 严格校验与快速失败
+
+- **关键负荷逐设备匹配**：基准解可行时，每一个已建关键电负荷设备（无论在 `critical_load_devices` 中显式指定还是自动识别）均须在解中至少匹配一条 `load_variable_ids` 或 `unserved_variable_ids` 功率序列；任一已建关键负荷未匹配时直接抛出 `ValueError`，严禁静默遗漏负荷。已匹配但全零的负荷序列、未配置关键负荷或无可行解时仍如实输出 `null` 停电保供指标。
+- **保供储能放电功率与荷电量显式解析**：每个已建且正容量（`capacity_kwh > 0`）的保供储能设备，均须显式解析有限放电功率属性（`max_discharge_kw`、`rated_power_kw`、`discharge_power_kw`、`rated_discharge_power_kw` 或 `max_power_kw`，或唯一功率量纲建设尺度）及 `storage_energy_variable_ids` 对应的荷电量序列；无法识别或缺失放电功率属性时直接抛出 `ValueError`，绝不默认无限放电功率（未建或零容量储能按 `0.0 kW` 处理）。

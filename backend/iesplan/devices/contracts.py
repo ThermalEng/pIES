@@ -20,7 +20,6 @@ from types import MappingProxyType
 from typing import Any
 
 from contracts import public_format
-
 from iesplan.core.econ_units import (
     REGION_CODE_PATTERN,
     detect_economics_currency,
@@ -466,8 +465,12 @@ def to_assembly_node_dict(
     resolved_econ = thaw_json(economics) if economics is not None else None
     if resolved_econ:
         node["economics"] = resolved_econ
-    if document.extensions:
-        node["extensions"] = thaw_json(document.extensions)
+    extensions: dict[str, Any] = thaw_json(document.extensions) if document.extensions else {}
+    extensions.pop("ies.prototype_tags", None)
+    if document.device is not None and document.device.tags:
+        extensions["ies.prototype_tags"] = list(document.device.tags)
+    if extensions:
+        node["extensions"] = extensions
     return node
 
 
