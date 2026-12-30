@@ -9,7 +9,7 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
 - `1.x`：测试期间的功能扩展与迭代（已完成至 `1.12.0`）；
 - `2.0.0`：首个面向公众发布的正式版本（公开契约冻结于 `1.0.0` 稳定基线，正式兼容与迁移政策见 [兼容与迁移政策](../developer-guide/zh-CN/compatibility-and-migration.md)）。
 
-## `2.0.0` 已交付基线
+## 已交付基线（至 `2.1.0`）
 
 ```text
 第三方攻击面与公共边界（0.2–0.4）
@@ -34,25 +34,33 @@ Roadmap 记录尚未交付的功能规划、版本顺序与退出标准。已通
   → MCP 面向外部 Agent 的信息架构、渐进式披露与自纠正升级（1.11.0 / S1–S3）
   → 评价器自声明指标目录、插件内建参考因子预设与计算配置实体/因子绑定（1.12.0 / ADR-0022）
   → 单机一致性运维工具、向前迁移护栏、公开契约冻结与正式兼容迁移政策（2.0.0 / ADR-0023）
+  → 四仓预构建镜像分发与应用内自动升级、多地区/5 币种、按月声明与公式生成器、`r4` 设备打磨及离线包统一迁移（2.1.0 / ADR-0024）
 ```
 
-*(注：`0.2.0`～`2.0.0` 的变更记录详见[更新日志](README.md)。)*
+*(注：`0.2.0`～`2.1.0` 的已交付记录，以及 `2.2.0` 在 `beta` 分支已合入的 `ADR-0025` 生成器/求解器数学能力解耦、园区演进 Phase 0 与 Phase 1 设备原型包均已记入[更新日志](README.md)。)*
 
-## `2.1.0` 规划：预构建 Docker 镜像双体系分发与应用内自动升级
+## `2.2.0` 待交付规划：园区规划能力演进、统一解耦评价体系与工程交付闭环
 
-按 [部署与运行（`1.3.0`）](../developer-guide/zh-CN/deployment.md) 分三个切片交付，完成后转入更新日志：
+`2.2.0` 在 `beta` 已合入 `ADR-0025`、`Phase 0` 与 `Phase 1` 设备原型的基础上，尚待交付以下四个阶段（全部保持公开契约 `schema_version: "1.0.0"` 向后兼容、零存量草稿迁移，完成后移入更新日志）：
 
-1. **切片 1：镜像分层瘦身与四仓多架构发版流水线**
-   - `backend/Dockerfile` 拆分 `runtime`/`test` 目标并移除依赖层 `pip --upgrade pip`，按变更频率重排 4 个镜像分层并锁定共享 `python:3.12-slim` 底座，为 `pies-backend` 写入标准 OCI 版本元数据标签；
-   - 新增纯镜像编排 `deploy/docker-compose.release.yml` 与 GitHub Actions 流水线（`release-images.yml`、`sync-base-images.yml`），实现 `v*` Tag 触发的原生 `amd64`/`arm64` 构建、GHCR 冷启动冒烟验收与 `skopeo` 无损同步至腾讯云 TCR（国内主）、阿里云 ACR（国内备）及 Docker Hub（国外备）。
-2. **切片 2：双体系一键镜像安装与无 Git 运维升级**
-   - 升级 `scripts/install.sh` / `scripts/install.ps1` 默认采用预构建镜像分发（国内 TCR→ACR→GHCR、国际 GHCR→Docker Hub 自动探测回退，拉取 `:latest` 后按 OCI Label 自动锁定 `PIES_VERSION`），保留源码构建模式；
-   - 升级 `scripts/pies-ops.sh` / `scripts/pies-ops.ps1` 支持无 Git 依赖的镜像模式“先预拉、再停写备份切换与自动回滚”，并同步更新中英文根 `README`。
-3. **切片 3：OCI 版本检测、前端新版本告警与设置页一键自动升级**
-   - 后端新增管理员专用 `/api/admin/system/update-status` 与升级编排接口，直查当前 Docker 仓库 `pies-backend:latest` OCI Labels（低频缓存、断网静默容错）；
-   - `job_runner` 扩展受控 `/v1/system/upgrade` 契约，复用 `pies-job-runner` 镜像启动一次性独立 `pies-updater` 容器完成预拉、停写备份、版本切换、`/api/readyz` 验收与失败自动回滚；
-   - 前端顶栏管理员新版本提示跳转「系统设置 → 系统版本与更新」完成镜像源切换与一键升级闭环，并通过 Docker Playwright 真浏览器验收。
+1. **Phase 2：分期物理量与期末状态线性约束（`period_relation`）**
+   - 在 `planning.constraints` 新增 `period_relation`（支持全期、逐运营年、逐自然月及当期前置期初/期末状态读取）与生成器 `technical.period_constraints` 门禁；
+   - `ies.generator.milp` 零新列紧凑编译并在 `variable_map` 输出静态线性还原规格，`backend` `ResultAdapter` 还原各期实算值、裕度与触顶状态封存至 `solution.json`；同步补齐前端可视化编辑与回显。
+2. **Phase 3：无数据冷启动、多户分账评价器与园区建模示范体系**
+   - 交付企业清册/班次/入驻率负荷合成器（含历史月账单偏差校核）与 TMY 风光出力生成器（支持前端地图/坐标选点传参与离线站点代表性匹配）、数据上传入口 EPW $\to$ `data_raw` CSV 前置转换，以及前端 CSV `# note.*` 与合成输入标识展示；
+   - 交付共享储能 Pro-rata 分源结转与分户账单评价器 `ies.evaluator.multi_tenant_ledger@1.0.0`；
+   - 写入 6 套零改码标准建模配方专章（配方 0、1、3、4、5、6），配方 2 随示范包 1 一并交付共 3 套公开园区示范项目包。
+3. **Phase 3B：统一 `1..N` 解耦评价体系、敏感性/保供深磨与结构化交付底座**
+   - **专项 ADR 与统一 `1..N` 评价底座**：明确区分原始求解生命周期（保留既有单趟流水线与 12 字段计算配置契约）与求解后评价生命周期（宿主归属、值封存隔离、项目包导入后经宿主历史证据入口只读可读、原始求解折现率不一致强制报错、standalone 原始流防重复求差、保存本配置增量重算/排队）；简化日常求解提交并交付「技改增量财务评价（有无对比）」`ies.evaluator.incremental_finance@1.0.0`；
+   - **敏感性与图表契约深磨**：向后兼容微扩 `ies.evaluation-report@1.0.0` 支持 `tornado`、`heatmap` 与 `reference_lines`；升级 `ies.evaluator.financial_sensitivity` 支持独立双任务增量双层差额、`%`/`pp` 尺度隔离、按能源载体与精确计价属性/端口分量扰动、非单调双向龙卷风、三口径蜘蛛图及双正交状态临界值反求（扫描分辨率内连续安全余量与相切检出）；
+   - **保供衰减口径统一与规划锁界防错**：`ies.evaluator.reliability` 对齐 `battery@r5` `capacity_retention[t]` 逐步最低储能量口径并补齐跨午夜薄弱事件聚簇与首次/全窗失供原因；「应用方案」新增一键同时锁定规划装机与 `construction_units` 建设状态（覆盖 `active_lower_bound == 0` 设备）；结果总览按「边界定义类型 × 求解取值状态」双正交列展示并标注共享约束触顶；
+   - **主财评升版与 Excel 全量导出底座**：发布 `ies.evaluator.finance@1.4.0` 输出 `monthly_demand` 首次峰值步号 `peak_step` 与并列达峰次数 `peak_tie_count`（兼容读取 `1.3.2` 历史证据）；升级同源 Excel 为无截断多表结构化导出，完整承载 `# note.*`、设备参数/方程/经济、拓扑、约束实算值与四类零/空/无解/失败语义，支撑 AI Agent 生成工程计算说明书。
+4. **`2.2.0` 发版退出标准**
+   - 通过全部六组可手算复核的合成决策验收算例（`基准 A～F`），完成 Docker 全量后端/市场/插件回归与 Playwright 真浏览器验收；
+   - 按市场不可变门禁统一封板官方制品（`finance@1.4.0`、以及 `financial_sensitivity`/`reliability`/`incremental_finance`/`multi_tenant_ledger` 等配套版本）；
+   - 将 `next_release.py` 滚动迁移段冻结为 `v2_2_0` 公开版本段并通过 `python -m iesplan.migrations --verify-release-ready`，同步双语文档后合入 `master` 打 Tag 发版。
 
-## 后续 `2.x` 演进
+## 后续 `2.x` 与项目触发演进
 
-- 后续 `2.x` 按[兼容与迁移政策](../developer-guide/zh-CN/compatibility-and-migration.md)以向后兼容方式持续扩展设备生态、行业评价插件与工程建模能力。
+- **`2.x` 开放制品与可视化演进（依托 `2.2.0` 底座按需发布）**：基于统一 `1..N` 评价底座的「多方案横向综合比选」（含技术路线切换区间汇总）、跨快照假设与装机 Diff、储能收益分解、改造前后减排归因与跨情景风险汇总评价器；并网瓶颈、储能寿命与换新核对、平准化供能成本（LCOE/LCOH/LCOC）与低负荷区间诊断评价器；常规火电与交直流双向变流器原型包、设备库并排规格比较、典型日完整可行性复核热启动加速算法、公历多尺度曲线及经专项评审推进的声明式变工况建模、求解轨迹回看与数据获取期受控联网扩展。
+- **专项项目触发池（不挤占通用主线）**：910 号文零碳园区全口径申报、欧盟 CBAM、设备隐含碳 LCA、杠杆融资资本金与 DSCR、多法人独立税账、氢氨醇/AIDC/重卡换电/VPP 成套工艺包、多步连续开停机组组合、24h 滚动预测（MPC）及两阶段随机/鲁棒规划算法。
