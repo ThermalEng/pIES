@@ -126,12 +126,59 @@ export interface PlanningAmountReferenceDto {
   period: PlanningAmountPeriodDto
 }
 
+export type PlanningPeriodScope = 'each_operation_year' | 'each_tax_month'
+
+export type PlanningPeriodFactorDto =
+  | { kind: 'constant'; value: number; unit: string }
+  | {
+      kind: 'data_full'
+      dataset_id?: number
+      path?: string
+      column?: string
+      unit?: string
+      content?: { object_id: string; media_type: string }
+      series_meta?: { resolution: string; point_count: number; unit: string }
+    }
+
+export type PlanningPeriodReferenceDto =
+  | {
+      kind: 'device_flow'
+      instance: string
+      interface: string
+      aggregation?: 'integrate' | 'sum'
+      factor?: PlanningPeriodFactorDto
+    }
+  | {
+      kind: 'device_variable'
+      instance: string
+      variable: string
+      aggregation: 'integrate' | 'sum' | 'initial' | 'end'
+      factor?: PlanningPeriodFactorDto
+    }
+  | {
+      kind: 'system_quantity'
+      block: string
+      variable: string
+      aggregation: 'integrate' | 'sum' | 'initial' | 'end'
+      factor?: PlanningPeriodFactorDto
+    }
+  | {
+      kind: 'device_property'
+      instance: string
+      property: string
+    }
+
 export interface PlanningConstraintDto {
   type: string
   expression: string
   enabled: boolean
-  /** Local aliases preserve either real ports or explicitly selected amounts. */
-  references?: Record<string, PlanningReferenceDto | PlanningAmountReferenceDto>
+  /** Optional period scope for period_relation (omitted = full horizon). */
+  scope?: PlanningPeriodScope
+  /** Local aliases preserve real ports, selected amounts, or period physical references. */
+  references?: Record<
+    string,
+    PlanningReferenceDto | PlanningAmountReferenceDto | PlanningPeriodReferenceDto
+  >
 }
 
 export interface PlanningConfigBody {

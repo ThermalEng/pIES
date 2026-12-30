@@ -16,5 +16,6 @@ export {
 export type { HourlyWindowDays, HourlyWindowState } from './EngineeringTabView'
 export { ResultDetailView } from './ResultDetailView'
 export { EvaluationReportSection } from './EvaluationReportView'
+export { HostEvidenceAndPostSolvePanel } from './HostEvidencePanel'
 export * from './chartMappers'
 export * from './resultHelpers'

@@ -200,6 +200,7 @@ export async function getDatasetRegenerationStatus(
 export interface DatasetProfileResponse {
   columns: string[]
   column?: string
+  notes?: Record<string, string>
   profile: {
     unit: string
     summary: Record<string, number>

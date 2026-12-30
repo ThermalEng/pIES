@@ -771,15 +771,17 @@ def _save_planning_config(
             code="PROJ-PLAN-003",
             params=_diag_params(diags),
         )
-    if any(c.type == "step_relation" for c in config.constraints.values()):
-        # 规划保存是真实公开边界；使用当前项目实例键和设备目录完成
-        # 逐步关系的引用/表达式校验。无需等待草稿全部可计算。
-        from iesplan.assembly import check_step_relations, device_instance_refs
+    if any(c.type in ("step_relation", "period_relation") for c in config.constraints.values()):
+        # 规划保存是真实公开边界；使用当前项目实例键、设备目录与数据集元信息完成
+        # 逐步/分期关系的引用与表达式校验。无需等待草稿全部可计算。
+        from iesplan.application.configuration.binding_context import build_project_dataset_infos
+        from iesplan.assembly import check_period_relations, check_step_relations, device_instance_refs
         from iesplan.devices import document_from_assembly_node
 
         draft = project_domain.require_current_draft(db, project)
         content = project_domain.parse_content_object(get_object(db, draft.content_object_id))
-        items = ((content.get("model") or {}).get("devices") or [])
+        model = content.get("model") or {}
+        items = model.get("devices") or []
         refs = device_instance_refs(items)
         if len(set(refs)) != len(refs):
             raise InvalidRequestError(
@@ -800,13 +802,30 @@ def _save_planning_config(
                 entry["economics"] = dict(device["economics"])
             instances[ref] = entry
             catalog[ref] = document_from_assembly_node(ref, device)
-        step_diags = []
-        check_step_relations(config.to_dict(), instances, catalog, step_diags)
-        if step_diags:
-            raise InvalidRequestError(
-                "逐步技术关系引用或表达式非法",
-                code="PROJ-PLAN-003", params=_diag_params(step_diags),
+        if any(c.type == "step_relation" for c in config.constraints.values()):
+            step_diags = []
+            check_step_relations(config.to_dict(), instances, catalog, step_diags)
+            if step_diags:
+                raise InvalidRequestError(
+                    "逐步技术关系引用或表达式非法",
+                    code="PROJ-PLAN-003", params=_diag_params(step_diags),
+                )
+        if any(c.type == "period_relation" for c in config.constraints.values()):
+            dataset_infos = build_project_dataset_infos(db, project_id)
+            period_diags = []
+            check_period_relations(
+                config.to_dict(),
+                instances,
+                catalog,
+                model.get("system_equations") or {},
+                period_diags,
+                datasets=dataset_infos,
             )
+            if period_diags:
+                raise InvalidRequestError(
+                    "分期物理关系引用或表达式非法",
+                    code="PROJ-PLAN-003", params=_diag_params(period_diags),
+                )
     if project.effective_finance_revision is None:
         raise InvalidRequestError(
             "规划配置必须先生成有效财务快照(请先设置 Profile)",

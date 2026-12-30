@@ -20,7 +20,13 @@ import {
   planningToYaml,
   savePlanningConfig,
 } from '../features/config'
-import type { PlanningConfigBody, PlanningConstraintDto, PlanningVariableDto } from '../features/config'
+import type {
+  PlanningConfigBody,
+  PlanningConstraintDto,
+  PlanningPeriodReferenceDto,
+  PlanningPeriodScope,
+  PlanningVariableDto,
+} from '../features/config'
 import { ExpressionVariablePicker } from '../features/config/ExpressionVariablePicker'
 import { PlanningYamlError } from '../features/config/planningDocument'
 import {
@@ -69,6 +75,7 @@ type ConstraintRow = {
   type: string
   expression: string
   enabled: boolean
+  scope?: PlanningPeriodScope
   references?: PlanningConstraintDto['references']
   // 模式 A 结构化槽位状态
   op?: '<=' | '>=' | '=='
@@ -221,6 +228,7 @@ export default function PlanningPage() {
           type: value.type,
           expression: value.expression,
           enabled: value.enabled !== false,
+          scope: value.scope,
           references: value.references,
           op: parsed.op,
           amount: parsed.amount,
@@ -506,6 +514,7 @@ export default function PlanningPage() {
         type: row.type,
         expression: row.expression.trim(),
         enabled: row.enabled,
+        ...(row.type === 'period_relation' && row.scope ? { scope: row.scope } : {}),
         ...(row.references ? { references: row.references } : {}),
       }
     }
@@ -538,6 +547,7 @@ export default function PlanningPage() {
           type: row.type,
           expression: row.expression,
           enabled: row.enabled,
+          ...(row.type === 'period_relation' && row.scope ? { scope: row.scope } : {}),
           ...(row.references ? { references: row.references } : {}),
         }]),
       ))
@@ -1291,7 +1301,439 @@ export default function PlanningPage() {
                       </div>
                     ) : null}
 
-                    {isCustom ? (
+                    {row.uiKind === 'custom_period' ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ies-space-3)' }}>
+                        <FormField
+                          label={zh ? '分期作用域' : 'Period Scope'}
+                          htmlFor={`planning-con-scope-${row.id}`}
+                        >
+                          <Select
+                            id={`planning-con-scope-${row.id}`}
+                            value={row.scope ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value as PlanningPeriodScope | ''
+                              updateConstraint(row.id, { scope: val || undefined })
+                            }}
+                          >
+                            <option value="">{zh ? '全运营期（单条标量）' : 'Full Horizon (Single Scalar)'}</option>
+                            <option value="each_operation_year">{zh ? '逐运营年（each_operation_year）' : 'Each Operation Year (each_operation_year)'}</option>
+                            <option value="each_tax_month">{zh ? '逐税务月（each_tax_month）' : 'Each Tax Month (each_tax_month)'}</option>
+                          </Select>
+                        </FormField>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--ies-space-2)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <strong style={{ fontSize: '0.875rem' }}>
+                              {zh ? '物理量引用（references）' : 'Physical References'}
+                            </strong>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                const existing = (row.references ?? {}) as Record<string, PlanningPeriodReferenceDto>
+                                const alias = allocateUniqueKey('q', [...variables.map((v) => v.name), ...Object.keys(existing)])
+                                const firstDev = devices[0]
+                                const firstPort = firstDev
+                                  ? Object.entries(firstDev.interfaces ?? {}).find(
+                                      ([, spec]) => spec.type === 'in' || spec.type === 'out',
+                                    )?.[0] ?? ''
+                                  : ''
+                                const newRef: PlanningPeriodReferenceDto = {
+                                  kind: 'device_flow',
+                                  instance: firstDev ? (firstDev.ref ?? firstDev.name) : '',
+                                  interface: firstPort,
+                                  aggregation: 'integrate',
+                                }
+                                updateConstraint(row.id, {
+                                  references: { ...existing, [alias]: newRef },
+                                })
+                              }}
+                            >
+                              {zh ? '+ 添加引用' : '+ Add Reference'}
+                            </Button>
+                          </div>
+
+                          {Object.entries((row.references ?? {}) as Record<string, PlanningPeriodReferenceDto>).map(
+                            ([alias, ref]) => {
+                              const refsMap = (row.references ?? {}) as Record<string, PlanningPeriodReferenceDto>
+                              const replaceRef = (nextRef: PlanningPeriodReferenceDto) => {
+                                updateConstraint(row.id, {
+                                  references: { ...refsMap, [alias]: nextRef },
+                                })
+                              }
+                              const renameAlias = (nextAlias: string) => {
+                                const clean = nextAlias.trim()
+                                if (!clean || clean === alias || Object.hasOwn(refsMap, clean)) return
+                                const nextMap: Record<string, PlanningPeriodReferenceDto> = {}
+                                for (const [k, v] of Object.entries(refsMap)) {
+                                  nextMap[k === alias ? clean : k] = v
+                                }
+                                updateConstraint(row.id, { references: nextMap })
+                              }
+                              const removeRef = () => {
+                                const nextMap = { ...refsMap }
+                                delete nextMap[alias]
+                                updateConstraint(row.id, {
+                                  references: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+                                })
+                              }
+                              const targetDev =
+                                'instance' in ref
+                                  ? devices.find((d) => (d.ref ?? d.name) === ref.instance)
+                                  : undefined
+                              const unidirPorts = targetDev
+                                ? Object.entries(targetDev.interfaces ?? {}).filter(
+                                    ([, spec]) => spec.type === 'in' || spec.type === 'out',
+                                  )
+                                : []
+                              const devVars = targetDev
+                                ? Object.keys(
+                                    ((targetDev as unknown as { equations?: { variables?: Record<string, unknown> } })
+                                      .equations?.variables) ?? {},
+                                  )
+                                : []
+                              const devProps = targetDev ? Object.keys(targetDev.properties ?? {}) : []
+                              const factorKind =
+                                'factor' in ref && ref.factor ? ref.factor.kind : 'none'
+
+                              return (
+                                <div
+                                  key={alias}
+                                  style={{
+                                    border: '1px solid var(--ies-color-border)',
+                                    borderRadius: 'var(--ies-radius-sm)',
+                                    padding: 'var(--ies-space-2)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 'var(--ies-space-2)',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                                    <Input
+                                      aria-label={zh ? '引用别名' : 'Reference alias'}
+                                      style={{ width: '110px' }}
+                                      defaultValue={alias}
+                                      onBlur={(e) => renameAlias(e.target.value)}
+                                    />
+                                    <Select
+                                      aria-label={zh ? '引用类型' : 'Reference kind'}
+                                      style={{ width: 'auto', minWidth: '150px' }}
+                                      value={ref.kind}
+                                      onChange={(e) => {
+                                        const nextKind = e.target.value as PlanningPeriodReferenceDto['kind']
+                                        const firstDev = devices[0]
+                                        const inst = firstDev ? (firstDev.ref ?? firstDev.name) : ''
+                                        if (nextKind === 'device_flow') {
+                                          const p = firstDev
+                                            ? Object.entries(firstDev.interfaces ?? {}).find(
+                                                ([, s]) => s.type === 'in' || s.type === 'out',
+                                              )?.[0] ?? ''
+                                            : ''
+                                          replaceRef({ kind: 'device_flow', instance: inst, interface: p, aggregation: 'integrate' })
+                                        } else if (nextKind === 'device_variable') {
+                                          replaceRef({ kind: 'device_variable', instance: inst, variable: '', aggregation: 'end' })
+                                        } else if (nextKind === 'system_quantity') {
+                                          replaceRef({ kind: 'system_quantity', block: '', variable: '', aggregation: 'integrate' })
+                                        } else {
+                                          const prop = firstDev ? Object.keys(firstDev.properties ?? {})[0] ?? '' : ''
+                                          replaceRef({ kind: 'device_property', instance: inst, property: prop })
+                                        }
+                                      }}
+                                    >
+                                      <option value="device_flow">{zh ? '设备单向端口 (device_flow)' : 'Device Port (device_flow)'}</option>
+                                      <option value="device_variable">{zh ? '设备内部/状态变量 (device_variable)' : 'Device Variable (device_variable)'}</option>
+                                      <option value="system_quantity">{zh ? '系统方程变量 (system_quantity)' : 'System Quantity (system_quantity)'}</option>
+                                      <option value="device_property">{zh ? '设备标量属性 (device_property)' : 'Device Property (device_property)'}</option>
+                                    </Select>
+
+                                    {'instance' in ref ? (
+                                      <Select
+                                        aria-label={zh ? '设备实例' : 'Device instance'}
+                                        style={{ width: 'auto', minWidth: '140px' }}
+                                        value={ref.instance}
+                                        onChange={(e) => replaceRef({ ...ref, instance: e.target.value })}
+                                      >
+                                        <option value="">{zh ? '选择设备…' : 'Select device…'}</option>
+                                        {devices.map((d) => {
+                                          const dRef = d.ref ?? d.name
+                                          return (
+                                            <option key={dRef} value={dRef}>
+                                              {d.name} ({dRef})
+                                            </option>
+                                          )
+                                        })}
+                                      </Select>
+                                    ) : null}
+
+                                    {ref.kind === 'device_flow' ? (
+                                      <Select
+                                        aria-label={zh ? '单向端口' : 'Port'}
+                                        style={{ width: 'auto', minWidth: '130px' }}
+                                        value={ref.interface}
+                                        onChange={(e) => replaceRef({ ...ref, interface: e.target.value })}
+                                      >
+                                        <option value="">{zh ? '选择端口…' : 'Select port…'}</option>
+                                        {unidirPorts.map(([pname, pspec]) => (
+                                          <option key={pname} value={pname}>
+                                            {pname} ({pspec.unit})
+                                          </option>
+                                        ))}
+                                      </Select>
+                                    ) : null}
+
+                                    {ref.kind === 'device_variable' ? (
+                                      devVars.length > 0 ? (
+                                        <Select
+                                          aria-label={zh ? '设备变量' : 'Device variable'}
+                                          style={{ width: 'auto', minWidth: '140px' }}
+                                          value={ref.variable}
+                                          onChange={(e) => replaceRef({ ...ref, variable: e.target.value })}
+                                        >
+                                          <option value="">{zh ? '选择变量…' : 'Select variable…'}</option>
+                                          {devVars.map((vn) => (
+                                            <option key={vn} value={vn}>{vn}</option>
+                                          ))}
+                                        </Select>
+                                      ) : (
+                                        <Input
+                                          aria-label={zh ? '设备变量' : 'Device variable'}
+                                          style={{ width: '140px' }}
+                                          placeholder={zh ? '变量名 (如 stored_energy)' : 'Variable (e.g. stored_energy)'}
+                                          value={ref.variable}
+                                          onChange={(e) => replaceRef({ ...ref, variable: e.target.value })}
+                                        />
+                                      )
+                                    ) : null}
+
+                                    {ref.kind === 'system_quantity' ? (
+                                      <>
+                                        <Input
+                                          aria-label={zh ? '系统方程块' : 'System block'}
+                                          style={{ width: '130px' }}
+                                          placeholder={zh ? '方程块 ID' : 'Block ID'}
+                                          value={ref.block}
+                                          onChange={(e) => replaceRef({ ...ref, block: e.target.value })}
+                                        />
+                                        <Input
+                                          aria-label={zh ? '系统变量' : 'System variable'}
+                                          style={{ width: '130px' }}
+                                          placeholder={zh ? '变量名' : 'Variable'}
+                                          value={ref.variable}
+                                          onChange={(e) => replaceRef({ ...ref, variable: e.target.value })}
+                                        />
+                                      </>
+                                    ) : null}
+
+                                    {ref.kind === 'device_property' ? (
+                                      <Select
+                                        aria-label={zh ? '设备属性' : 'Device property'}
+                                        style={{ width: 'auto', minWidth: '140px' }}
+                                        value={ref.property}
+                                        onChange={(e) => replaceRef({ ...ref, property: e.target.value })}
+                                      >
+                                        <option value="">{zh ? '选择属性…' : 'Select property…'}</option>
+                                        {devProps.map((pn) => (
+                                          <option key={pn} value={pn}>{pn}</option>
+                                        ))}
+                                      </Select>
+                                    ) : null}
+
+                                    {ref.kind !== 'device_property' ? (
+                                      <Select
+                                        aria-label={zh ? '聚合方式' : 'Aggregation'}
+                                        style={{ width: 'auto', minWidth: '120px' }}
+                                        value={ref.aggregation ?? 'integrate'}
+                                        onChange={(e) => {
+                                          const agg = e.target.value as 'integrate' | 'sum' | 'initial' | 'end'
+                                          if (ref.kind === 'device_flow') {
+                                            replaceRef({ ...ref, aggregation: agg as 'integrate' | 'sum' })
+                                          } else {
+                                            const next = { ...ref, aggregation: agg }
+                                            if (agg === 'initial' || agg === 'end') {
+                                              delete next.factor
+                                            }
+                                            replaceRef(next)
+                                          }
+                                        }}
+                                      >
+                                        <option value="integrate">{zh ? '积分 (integrate)' : 'Integrate'}</option>
+                                        <option value="sum">{zh ? '求和 (sum)' : 'Sum'}</option>
+                                        {ref.kind !== 'device_flow' ? (
+                                          <>
+                                            <option value="initial">{zh ? '期初状态 (initial)' : 'Period Initial'}</option>
+                                            <option value="end">{zh ? '期末状态 (end)' : 'Period End'}</option>
+                                          </>
+                                        ) : null}
+                                      </Select>
+                                    ) : null}
+
+                                    <Button size="sm" variant="ghost" onClick={removeRef}>
+                                      {zh ? '移除' : 'Remove'}
+                                    </Button>
+                                  </div>
+
+                                  {ref.kind !== 'device_property' &&
+                                  (ref.aggregation === undefined ||
+                                    ref.aggregation === 'integrate' ||
+                                    ref.aggregation === 'sum') ? (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ies-space-2)', alignItems: 'center' }}>
+                                      <span style={{ fontSize: '0.8rem', color: 'var(--ies-color-text-muted)' }}>
+                                        {zh ? '加权因子：' : 'Weight factor:'}
+                                      </span>
+                                      <Select
+                                        aria-label={zh ? '加权因子类型' : 'Weight factor kind'}
+                                        style={{ width: 'auto', minWidth: '140px' }}
+                                        value={factorKind}
+                                        onChange={(e) => {
+                                          const fk = e.target.value
+                                          if (fk === 'none') {
+                                            const next = { ...ref }
+                                            delete next.factor
+                                            replaceRef(next)
+                                          } else if (fk === 'constant') {
+                                            replaceRef({
+                                              ...ref,
+                                              factor: { kind: 'constant', value: 1, unit: '1' },
+                                            })
+                                          } else if (fk === 'data_full') {
+                                            replaceRef({
+                                              ...ref,
+                                              factor: { kind: 'data_full', dataset_id: 1, column: '' },
+                                            })
+                                          }
+                                        }}
+                                      >
+                                        <option value="none">{zh ? '无因子（×1）' : 'None (×1)'}</option>
+                                        <option value="constant">{zh ? '常值因子 (constant)' : 'Constant Factor'}</option>
+                                        <option value="data_full">{zh ? '动态因子列 (data_full)' : 'Dynamic Column (data_full)'}</option>
+                                      </Select>
+
+                                      {'factor' in ref && ref.factor?.kind === 'constant' ? (
+                                        <>
+                                          <Input
+                                            aria-label={zh ? '因子数值' : 'Factor value'}
+                                            type="number"
+                                            step="any"
+                                            style={{ width: '110px' }}
+                                            value={String(ref.factor.value)}
+                                            onChange={(e) => {
+                                              const num = Number(e.target.value)
+                                              if (Number.isFinite(num)) {
+                                                replaceRef({
+                                                  ...ref,
+                                                  factor: {
+                                                    kind: 'constant',
+                                                    value: num,
+                                                    unit: ref.factor!.kind === 'constant' ? ref.factor!.unit : '1',
+                                                  },
+                                                })
+                                              }
+                                            }}
+                                          />
+                                          <Input
+                                            aria-label={zh ? '因子单位' : 'Factor unit'}
+                                            style={{ width: '130px' }}
+                                            placeholder={zh ? '单位 (如 kgCO2/kWh)' : 'Unit (e.g. kgCO2/kWh)'}
+                                            value={ref.factor.unit}
+                                            onChange={(e) =>
+                                              replaceRef({
+                                                ...ref,
+                                                factor: {
+                                                  kind: 'constant',
+                                                  value: ref.factor!.kind === 'constant' ? ref.factor!.value : 1,
+                                                  unit: e.target.value,
+                                                },
+                                              })
+                                            }
+                                          />
+                                        </>
+                                      ) : null}
+
+                                      {'factor' in ref && ref.factor?.kind === 'data_full' ? (
+                                        <>
+                                          <Input
+                                            aria-label={zh ? '数据集 ID' : 'Dataset ID'}
+                                            type="number"
+                                            min={1}
+                                            style={{ width: '110px' }}
+                                            placeholder="dataset_id"
+                                            value={ref.factor.dataset_id !== undefined ? String(ref.factor.dataset_id) : ''}
+                                            onChange={(e) => {
+                                              const num = Number.parseInt(e.target.value, 10)
+                                              replaceRef({
+                                                ...ref,
+                                                factor: {
+                                                  ...ref.factor!,
+                                                  kind: 'data_full',
+                                                  dataset_id: Number.isFinite(num) && num >= 1 ? num : undefined,
+                                                },
+                                              })
+                                            }}
+                                          />
+                                          <Input
+                                            aria-label={zh ? '列名' : 'Column'}
+                                            style={{ width: '140px' }}
+                                            placeholder={zh ? '列名 (column)' : 'Column name'}
+                                            value={ref.factor.column ?? ''}
+                                            onChange={(e) =>
+                                              replaceRef({
+                                                ...ref,
+                                                factor: { ...ref.factor!, kind: 'data_full', column: e.target.value },
+                                              })
+                                            }
+                                          />
+                                        </>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              )
+                            },
+                          )}
+                        </div>
+
+                        <FormField label={pt('ies.planning.expression')} htmlFor={`planning-con-expression-${row.id}`} required>
+                          <Textarea
+                            id={`planning-con-expression-${row.id}`}
+                            className="ies-code-textarea"
+                            value={row.expression}
+                            placeholder={zh ? '例：q1 <= 500 t 或 e_end >= e_init' : 'e.g. q1 <= 500 t or e_end >= e_init'}
+                            onChange={(e) => updateConstraint(row.id, { expression: e.target.value })}
+                            onSelect={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            onClick={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            onKeyUp={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            onBlur={(e) => { conRangesRef.current[row.id] = [e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0] }}
+                            rows={2}
+                          />
+                        </FormField>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--ies-space-1)', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.8rem', color: 'var(--ies-color-text-muted)' }}>
+                            {zh ? '点击插入别名：' : 'Insert alias:'}
+                          </span>
+                          {Object.keys(row.references ?? {}).map((alias) => (
+                            <Button
+                              key={alias}
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                const { next, caret } = insertAtCursor(
+                                  row.expression,
+                                  alias,
+                                  conRangesRef.current[row.id] ?? null,
+                                )
+                                conRangesRef.current[row.id] = [caret, caret]
+                                updateConstraint(row.id, { expression: next })
+                              }}
+                            >
+                              {alias}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {isCustom && row.uiKind !== 'custom_period' ? (
                       <>
                         <FormField label={pt('ies.planning.expression')} htmlFor={`planning-con-expression-${row.id}`} required>
                           <Textarea
@@ -1409,6 +1851,7 @@ export default function PlanningPage() {
                       <option value="custom_scalar">{constraintUiLabel('custom_scalar', zh)}</option>
                       <option value="custom_step">{constraintUiLabel('custom_step', zh)}</option>
                       <option value="custom_amount">{constraintUiLabel('custom_amount', zh)}</option>
+                      <option value="custom_period">{constraintUiLabel('custom_period', zh)}</option>
                     </Select>
                     <Button size="sm" variant="ghost" onClick={() => setPickerMode(null)}>
                       {zh ? '取消' : 'Cancel'}

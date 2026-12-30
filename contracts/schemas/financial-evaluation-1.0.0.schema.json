@@ -70,7 +70,17 @@
     "assets": { "type": "array" },
     "construction_units": { "type": "array" },
     "annual_operation": { "type": "array" },
-    "monthly_demand": { "type": "array" },
+    "monthly_demand": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "peak_step": { "type": "integer", "minimum": 0 },
+          "peak_timestamp": { "type": ["string", "null"], "minLength": 1 },
+          "peak_tie_count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "monthly_tiered_bills": { "type": "array" },
     "annual_net_flows": {
       "type": "array",

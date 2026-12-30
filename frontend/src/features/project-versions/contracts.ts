@@ -81,4 +81,5 @@ export interface VersionLineageResponseDto {
 export interface ApplySchemeRequestDto {
   task_id: number
   solution_id: number
+  lock_build_and_bounds?: boolean
 }

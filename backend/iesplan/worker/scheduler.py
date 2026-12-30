@@ -24,6 +24,7 @@ from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
 from typing import Any
 
+from iesplan.application import results as results_app
 from iesplan.application import worker as worker_app
 from iesplan.worker import runner
 
@@ -78,6 +79,7 @@ class EmbeddedScheduler:
         )
         self._lock = threading.Lock()
         self._active: dict[int, _ActiveTask] = {}
+        self._active_post_solve: dict[int, Future[str]] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -91,7 +93,10 @@ class EmbeddedScheduler:
     @property
     def active_compute_count(self) -> int:
         with self._lock:
-            return sum(1 for item in self._active.values() if item.pool == "compute")
+            return (
+                sum(1 for item in self._active.values() if item.pool == "compute")
+                + len(self._active_post_solve)
+            )
 
     def submit_plugin_build(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[Any]:
         """Run a plugin image build in the dedicated bounded build executor, off HTTP threads."""
@@ -128,7 +133,9 @@ class EmbeddedScheduler:
                 self._thread.join(timeout=remaining)
                 self._thread = None
             with self._lock:
-                active_futures = [item.future for item in self._active.values()]
+                active_futures = [item.future for item in self._active.values()] + list(
+                    self._active_post_solve.values()
+                )
             if active_futures:
                 remaining = max(0.0, deadline - time.monotonic())
                 wait_futures(active_futures, timeout=remaining)
@@ -200,11 +207,14 @@ class EmbeddedScheduler:
             return
         if self.compute is not None:
             self._fill_pool("compute", self.compute_slots)
+            self._fill_post_solve_pool(self.compute_slots)
 
     def _reap_finished(self) -> None:
         with self._lock:
             done_ids = [aid for aid, item in self._active.items() if item.future.done()]
             done_items = [self._active.pop(aid) for aid in done_ids]
+            done_ps_ids = [rid for rid, fut in self._active_post_solve.items() if fut.done()]
+            done_ps_items = [(rid, self._active_post_solve.pop(rid)) for rid in done_ps_ids]
         for item in done_items:
             try:
                 item.future.result()
@@ -215,6 +225,11 @@ class EmbeddedScheduler:
                     item.claim.attempt_id,
                     item.pool,
                 )
+        for rid, fut in done_ps_items:
+            try:
+                fut.result()
+            except Exception:  # noqa: BLE001
+                logger.exception("Background post-solve evaluation failed unexpectedly: run=%s", rid)
 
     def _fill_pool(self, pool: str, capacity: int) -> None:
         while not self._stop.is_set():
@@ -231,6 +246,25 @@ class EmbeddedScheduler:
             if claim is None:
                 return
             self._launch_claimed_task(claim, pool=pool)
+
+    def _fill_post_solve_pool(self, capacity: int) -> None:
+        available = capacity - self.active_compute_count
+        if available <= 0 or self._stop.is_set():
+            return
+        claimed = worker_app.run_worker_transaction(
+            self.session_factory,
+            lambda db: results_app.claim_queued_post_solve_runs(db, limit=available),
+        )
+        for run in claimed:
+            future = self._compute_executor.submit(
+                runner.run_post_solve_run,
+                self.session_factory,
+                run.id,
+                compute=self.compute,
+                cancel_event=threading.Event(),
+            )
+            with self._lock:
+                self._active_post_solve[run.id] = future
 
     def _launch_claimed_task(self, claim: worker_app.Claim, *, pool: str) -> None:
         cancel_event = threading.Event()

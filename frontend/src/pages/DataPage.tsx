@@ -282,6 +282,13 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
   const profile = result?.profile
   const label = result?.column ?? ''
   const color = 'var(--ies-primary, #286fb2)'
+  const selectedVersion = versions.find((v) => v.version_no === versionNo)
+  const notes: Record<string, string> =
+    result?.notes && Object.keys(result.notes).length > 0
+      ? result.notes
+      : selectedVersion?.quality_report?.notes ?? {}
+  const noteEntries = Object.entries(notes).sort(([a], [b]) => a.localeCompare(b))
+  const isSynthetic = notes.synthetic?.toLowerCase() === 'true'
   return (
     <Dialog
       open onClose={onClose}
@@ -298,6 +305,39 @@ function PreviewDialog({ dataset, versions, projectId, onClose }: {
           {versions.map((v) => <option key={v.id} value={v.version_no}>v{v.version_no}</option>)}
         </Select>
       </FormField>
+      {isSynthetic ? (
+        <Alert
+          variant="warning"
+          title={zh ? '合成输入（Synthetic Input）' : 'Synthetic Input'}
+        >
+          <div className="ies-flex ies-flex--wrap" style={{ gap: '8px', alignItems: 'center' }}>
+            <Badge label={zh ? '合成输入' : 'Synthetic Input'} variant="warning" size="sm" />
+            <span>
+              {zh
+                ? '该数据集由冷启动/典型气象合成器生成，并非现场实测曲线；请核对下方 # note.* 元数据与偏差校核摘要后再用于正式投资决策。'
+                : 'This dataset is synthetically generated rather than metered; review the # note.* metadata and verification summary below before final investment decisions.'}
+            </span>
+          </div>
+        </Alert>
+      ) : null}
+      {noteEntries.length > 0 ? (
+        <div className="ies-subblock ies-mb-3" data-testid="dataset-preview-notes">
+          <div className="ies-flex ies-flex--between ies-flex--wrap" style={{ marginBottom: '6px' }}>
+            <strong>{zh ? '元数据注释与校核摘要 (# note.*)' : 'Metadata Notes & Verification Summary (# note.*)'}</strong>
+            {isSynthetic ? (
+              <Badge label={zh ? '合成输入' : 'Synthetic Input'} variant="warning" size="sm" />
+            ) : null}
+          </div>
+          <dl className="ies-kv-grid">
+            {noteEntries.map(([k, v]) => (
+              <div className="ies-kv-grid__item" key={k}>
+                <dt className="ies-mono">note.{k}</dt>
+                <dd style={{ wordBreak: 'break-word' }}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ) : null}
       {error ? <Alert variant="error">{error}</Alert> : null}
       {!result && !error && versionNo !== undefined ? <Spinner /> : null}
       {result && !profile ? (
@@ -825,6 +865,13 @@ export function DataPage() {
                         ) : null}
                         {sourceMode ? (
                           <Badge label={sourceMode} variant="neutral" size="sm" />
+                        ) : null}
+                        {v?.quality_report?.notes?.synthetic?.toLowerCase() === 'true' ? (
+                          <Badge
+                            label={zh ? '合成输入' : 'Synthetic Input'}
+                            variant="warning"
+                            size="sm"
+                          />
                         ) : null}
                       </div>
                       {upstreamIds.length > 0 ? (

@@ -1,0 +1,92 @@
+{
+  "schema": "ies.engineering-solution",
+  "schema_version": "1.0.0",
+  "solver_summary": {
+    "termination_reason": "optimal",
+    "math_status": "solved",
+    "has_feasible_solution": true,
+    "objective_value": 1000.0,
+    "objective_unit": "CNY",
+    "best_bound": 1000.0,
+    "relative_gap": 0.0
+  },
+  "construction_units": [
+    {
+      "unit_id": "u_batt",
+      "instance_id": "batt_1",
+      "mode": "mandatory",
+      "built": true,
+      "scales": [
+        {
+          "planning_variable_id": "batt_cap",
+          "unit": "kWh",
+          "value": 2000.0
+        }
+      ]
+    }
+  ],
+  "planning_variables": [
+    {
+      "planning_variable_id": "batt_cap",
+      "unit": "kWh",
+      "value": 2000.0
+    }
+  ],
+  "series": {
+    "pv_1__electric_out": {
+      "instance_id": "pv_1",
+      "variable_id": "electric_out",
+      "unit": "kW",
+      "values": [1000.0, 0.0, 0.0]
+    },
+    "pv_1__curtailment": {
+      "instance_id": "pv_1",
+      "variable_id": "curtailment",
+      "unit": "kW",
+      "values": [0.0, 0.0, 0.0]
+    },
+    "grid_1__electricity_import": {
+      "instance_id": "grid_1",
+      "variable_id": "electricity_import",
+      "unit": "kW",
+      "values": [0.0, 0.0, 0.0]
+    },
+    "grid_1__electricity_export": {
+      "instance_id": "grid_1",
+      "variable_id": "electricity_export",
+      "unit": "kW",
+      "values": [0.0, 0.0, 0.0]
+    },
+    "batt_1__charge_in": {
+      "instance_id": "batt_1",
+      "variable_id": "charge_in",
+      "unit": "kW",
+      "values": [1000.0, 0.0, 0.0]
+    },
+    "batt_1__discharge_out": {
+      "instance_id": "batt_1",
+      "variable_id": "discharge_out",
+      "unit": "kW",
+      "values": [0.0, 900.0, 900.0]
+    },
+    "batt_1__stored_energy": {
+      "instance_id": "batt_1",
+      "variable_id": "stored_energy",
+      "unit": "kWh",
+      "values": [2000.0, 1000.0, 0.0]
+    },
+    "load_a__electricity_in": {
+      "instance_id": "load_a",
+      "variable_id": "electricity_in",
+      "unit": "kW",
+      "values": [0.0, 600.0, 600.0]
+    },
+    "load_b__electricity_in": {
+      "instance_id": "load_b",
+      "variable_id": "electricity_in",
+      "unit": "kW",
+      "values": [0.0, 300.0, 300.0]
+    }
+  },
+  "system_series": {}
+}

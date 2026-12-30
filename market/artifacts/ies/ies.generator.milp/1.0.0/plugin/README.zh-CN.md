@@ -21,7 +21,7 @@
 - **消费契约**：`ies.stage-input@1.0.0`
 - **产出契约**：`ies.solver-bundle.mps@1.0.0`
 - **数学模型声明**：`problem_type: milp`、`required_capabilities: [linear_objective, linear_constraints, integer_vars, binary_vars]`、`conditional_capabilities: [sos1]`
-- **声明能力**：`affine`, `mutex_bigm`, `finance.vat`, `finance.construction_input_vat`, `finance.income_tax`, `finance.income_tax_loss_limit`, `finance.income_tax_indefinite_loss`, `finance.credit_pools`, `finance.financial_facts`, `finance.frozen_baseline`, `finance.cashflow_difference`, `finance.cash_movements`, `finance.assets`, `finance.derived_tax`, `finance.surtax_refund_deduction`, `finance.monthly_demand`, `finance.monthly_tiered_prices`, `finance.affine_maintenance`, `finance.net_cashflows`, `finance.schedule_depreciation`, `technical.step_constraints`, `network.closed_ports`, `modeling.system_equations`, `outputs.system_series`, `planning.construction_activation`, `finance.amount_references`, `finance.amount_constraints`
+- **声明能力**：`affine`, `mutex_bigm`, `finance.vat`, `finance.construction_input_vat`, `finance.income_tax`, `finance.income_tax_loss_limit`, `finance.income_tax_indefinite_loss`, `finance.credit_pools`, `finance.financial_facts`, `finance.frozen_baseline`, `finance.cashflow_difference`, `finance.cash_movements`, `finance.assets`, `finance.derived_tax`, `finance.surtax_refund_deduction`, `finance.monthly_demand`, `finance.monthly_tiered_prices`, `finance.affine_maintenance`, `finance.net_cashflows`, `finance.schedule_depreciation`, `technical.step_constraints`, `technical.period_constraints`, `network.closed_ports`, `modeling.system_equations`, `outputs.system_series`, `planning.construction_activation`, `finance.amount_references`, `finance.amount_constraints`
 
 ## 可配置参数
 

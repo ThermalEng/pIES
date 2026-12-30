@@ -805,6 +805,32 @@ def load_series_from_manifest(
     return tuple(series_out), tuple(prices_out)
 
 
+def load_period_factors_from_manifest(
+    series_manifest: Mapping[str, Any] | None,
+    *,
+    work_in: Path | None = None,
+) -> dict[tuple[str, str], tuple[str, list[float]]]:
+    """Load materialized period_relation dynamic factor series keyed by (constraint_id, alias)."""
+    out: dict[tuple[str, str], tuple[str, list[float]]] = {}
+    if not series_manifest:
+        return out
+    for entry in series_manifest.get("period_factors") or ():
+        cid = str(entry["constraint_id"])
+        alias = str(entry["alias"])
+        unit = str(entry["unit"])
+        if "values" in entry and entry["values"] is not None:
+            vals = [float(v) for v in entry["values"]]
+        else:
+            if work_in is None:
+                raise ValueError(
+                    f"work_in required to read period factor file for {cid}.{alias}"
+                )
+            rel = _check_relative_path(entry["file"], "series_manifest.period_factors.file")
+            vals = read_numeric_csv(work_in / rel)
+        out[(cid, alias)] = (unit, vals)
+    return out
+
+
 def load_artifact_doc_and_receipt(artifact: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
     doc = json.loads(str(artifact["canonical_text"])) if "canonical_text" in artifact else artifact
     receipt = artifact.get("receipt") or {}

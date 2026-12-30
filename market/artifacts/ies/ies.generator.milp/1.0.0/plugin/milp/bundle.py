@@ -410,6 +410,126 @@ def _check_stop(stop: StopProbe | None) -> None:
         raise ComputationUnavailableError("生成阶段已停止", reason=reason)
 
 
+def _fold_linear_expression_to_active(
+    expr: Any,
+    model: SparseModel,
+    fixed_values: Mapping[str, float],
+    affine_substitutions: AffineSubstitutions,
+) -> tuple[float, list[list[int | float]]]:
+    """Fold a pre-presolve LinearExpression into (constant, [[active_col_idx, coeff], ...])."""
+    const_parts = [float(expr.constant)]
+    active_map: dict[int, float] = {}
+    has_compact_fixed = hasattr(fixed_values, "_col_state")
+    if has_compact_fixed:
+        ft_slots_get = fixed_values._sym_slots.get  # type: ignore[attr-defined]
+        ft_s2d = fixed_values._slot_to_decl  # type: ignore[attr-defined]
+        ft_s2d_len = len(ft_s2d)
+        ft_state = fixed_values._col_state  # type: ignore[attr-defined]
+        ft_fval = fixed_values._col_fixed_val  # type: ignore[attr-defined]
+        ft_extra_get = fixed_values._extra.get  # type: ignore[attr-defined]
+    sub_get = affine_substitutions.index.get if affine_substitutions else None
+    sub_const = affine_substitutions.constants if affine_substitutions else None
+    sub_off = affine_substitutions.offsets if affine_substitutions else None
+    sub_col = affine_substitutions.columns if affine_substitutions else None
+    sub_cof = affine_substitutions.coefficients if affine_substitutions else None
+    m_slots = model.columns.symbols.slots
+    m_decls = model.columns.declarations
+    m_cpos = model.column_positions
+
+    for (name, _offset), coeff in expr.terms:
+        fcoeff = float(coeff)
+        if fcoeff == 0.0:
+            continue
+        if has_compact_fixed:
+            f_slt = ft_slots_get(name)
+            if f_slt is not None and f_slt < ft_s2d_len:
+                f_d = ft_s2d[f_slt]
+                fval = ft_fval[f_d] if (f_d >= 0 and ft_state[f_d] == 1) else ft_extra_get(name)
+            else:
+                fval = ft_extra_get(name)
+        else:
+            fval = fixed_values.get(name)
+        if fval is not None:
+            const_parts.append(fcoeff * float(fval))
+            continue
+        entry = sub_get(name) if sub_get is not None else None
+        if entry is not None:
+            assert sub_const is not None and sub_off is not None
+            assert sub_col is not None and sub_cof is not None
+            c0 = float(sub_const[entry])
+            if c0 != 0.0:
+                const_parts.append(fcoeff * c0)
+            for sp in range(sub_off[entry], sub_off[entry + 1]):
+                sc = int(sub_col[sp])
+                nxt = active_map.get(sc, 0.0) + fcoeff * float(sub_cof[sp])
+                if nxt == 0.0:
+                    active_map.pop(sc, None)
+                else:
+                    active_map[sc] = nxt
+            continue
+        pos = int(m_cpos[m_decls[m_slots[name]]])
+        nxt = active_map.get(pos, 0.0) + fcoeff
+        if nxt == 0.0:
+            active_map.pop(pos, None)
+        else:
+            active_map[pos] = nxt
+
+    folded_const = math.fsum(const_parts)
+    if folded_const == 0.0:
+        folded_const = 0.0
+    terms_list: list[list[int | float]] = [[pos, coeff] for pos, coeff in sorted(active_map.items())]
+    return folded_const, terms_list
+
+
+def _build_period_constraints_extension(
+    period_specs: Sequence[Mapping[str, Any]],
+    model: SparseModel,
+    units: UnitTable,
+    fixed_values: Mapping[str, float],
+    affine_substitutions: AffineSubstitutions,
+) -> dict[str, Any] | None:
+    if not period_specs:
+        return None
+    out_constraints: list[dict[str, Any]] = []
+    for spec in period_specs:
+        unit = str(spec["unit"])
+        scale, offset = units.linear_conversion(unit)
+        periods_out: list[dict[str, Any]] = []
+        for p in spec["periods"]:
+            lhs_const, lhs_terms = _fold_linear_expression_to_active(
+                p["lhs"], model, fixed_values, affine_substitutions
+            )
+            rhs_const, rhs_terms = _fold_linear_expression_to_active(
+                p["rhs"], model, fixed_values, affine_substitutions
+            )
+            periods_out.append(
+                {
+                    "period": p["period"],
+                    "start_step": int(p["start_step"]),
+                    "end_step": int(p["end_step"]),
+                    "lhs_constant": lhs_const,
+                    "lhs_terms": lhs_terms,
+                    "rhs_constant": rhs_const,
+                    "rhs_terms": rhs_terms,
+                }
+            )
+        out_constraints.append(
+            {
+                "constraint_id": str(spec["constraint_id"]),
+                "scope": str(spec["scope"]),
+                "sense": str(spec["sense"]),
+                "unit": unit,
+                "scale": float(scale),
+                "offset": float(offset),
+                "periods": periods_out,
+            }
+        )
+    return {
+        "schema_version": "1.0.0",
+        "constraints": out_constraints,
+    }
+
+
 def _variable_map_header_bytes(
     *,
     doc: Mapping[str, Any],
@@ -420,13 +540,14 @@ def _variable_map_header_bytes(
     seed: int,
     config_raw: Mapping[str, Any],
     column_count: int,
+    extensions: Mapping[str, Any] | None = None,
 ) -> bytes:
     assembly = doc.get("assembly") or {}
     obj_scale, obj_const_offset = units.linear_conversion(objective_unit)
     objective_offset = obj_scale * float(raw_offset) + obj_const_offset
     if not math.isfinite(obj_scale) or not math.isfinite(objective_offset):
         raise ComputationUnavailableError("目标换算参数非有限", reason="bad-unit")
-    metadata = {
+    metadata: dict[str, Any] = {
         "schema": VARIABLE_MAP_SCHEMA,
         "schema_version": VARIABLE_MAP_VERSION,
         "assembly": {
@@ -443,6 +564,8 @@ def _variable_map_header_bytes(
         "precision": str(config_raw.get("precision") or "medium"),
         "seed": seed,
     }
+    if extensions:
+        metadata["extensions"] = dict(extensions)
     return (
         json.dumps(metadata, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2).encode("utf-8")
         + b"\n"
@@ -532,6 +655,7 @@ def generate_milp_bundle_from_normalized(
     units = UnitTable(stage_input["unit_conversions"])
     fixed_values_holder: list[Mapping[str, float]] = []
     affine_subs_holder: list[AffineSubstitutions] = []
+    period_specs_holder: list[dict[str, Any]] = []
     model, unit_map, objective_unit, facts, series, sources = (
         build_project_model_package_from_normalized(
             stage_input,
@@ -540,11 +664,19 @@ def generate_milp_bundle_from_normalized(
             presolve_fixed=True,
             fixed_values_holder=fixed_values_holder,
             affine_substitutions_out=affine_subs_holder,
+            period_constraints_out=period_specs_holder,
         )
     )
     fixed_values: Mapping[str, float] = fixed_values_holder[0] if fixed_values_holder else {}
     affine_subs = affine_subs_holder[0] if affine_subs_holder else AffineSubstitutions.empty()
     _check_stop(stop)
+
+    header_extensions: dict[str, Any] = {}
+    period_ext = _build_period_constraints_extension(
+        period_specs_holder, model, units, fixed_values, affine_subs
+    )
+    if period_ext is not None:
+        header_extensions["ies.period_constraints"] = period_ext
 
     mps_content = GeneratedContent(partial(iter_mps_chunks, model, stop=stop))
     raw_offset = float(model.objective.constant)
@@ -557,6 +689,7 @@ def generate_milp_bundle_from_normalized(
         seed=seed,
         config_raw=config_raw,
         column_count=len(model.columns),
+        extensions=header_extensions or None,
     )
     math_model = build_bundle_math_model(model)
     _check_stop(stop)

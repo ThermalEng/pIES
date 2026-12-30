@@ -38,6 +38,7 @@ from iesplan.dataset.dag import (
     topological_sort_versions,
     validate_reference_compatibility,
 )
+from iesplan.dataset.epw import convert_epw_to_device_data_csv, is_epw_file
 from iesplan.dataset.profiling import profile_series
 
 add_file = persistence.add_file
@@ -78,6 +79,7 @@ __all__ = [
     "ExtractedDataReference",
     "add_file",
     "compute_dataset_staleness",
+    "convert_epw_to_device_data_csv",
     "create_dataset",
     "create_version",
     "delete_or_deprecate_dataset",
@@ -90,6 +92,7 @@ __all__ = [
     "get_version",
     "get_version_by_no",
     "get_version_by_object_id",
+    "is_epw_file",
     "list_dataset_ids",
     "list_datasets",
     "list_files",

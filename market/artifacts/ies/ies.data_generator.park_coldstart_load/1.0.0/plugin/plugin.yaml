@@ -1,0 +1,252 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.data_generator.park_coldstart_load
+version: 1.0.0
+kind: data_generator
+name:
+  zh_cn: 园区冷启动多能负荷合成器
+  en_us: Park Cold-Start Multi-Energy Load Synthesizer
+description: Synthesizes calendar-aligned multi-energy (electricity, heat, cooling) load curves from an enterprise roster, industry shift templates, simultaneity factor, and phased occupancy rates, with optional monthly bill deviation verification in # note.* headers.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+consumes:
+- ies.data-generator-input@1.0.0
+produces:
+- ies.device-data@1.0.0
+output_contract:
+  schema: ies.device-data
+  source_mode: data_full
+  kind: fixed_columns
+  columns:
+  - name: electricity_demand
+    unit: kW
+  - name: heat_demand
+    unit: kW
+  - name: cooling_demand
+    unit: kW
+runtime:
+  entrypoint:
+  - python3
+  - generate.py
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - enterprises
+  properties:
+    enterprises:
+      type: array
+      minItems: 1
+      items:
+        type: object
+        additionalProperties: false
+        required:
+        - name
+        - industry_template
+        properties:
+          name:
+            type: string
+            minLength: 1
+            default: Enterprise A
+            engineering_semantics:
+              label:
+                zh-CN: 企业/片区名称
+                en-US: Enterprise / zone name
+          industry_template:
+            type: string
+            enum:
+            - single_shift_manufacturing
+            - two_shift_manufacturing
+            - continuous_process
+            - office_rd
+            - cold_chain_logistics
+            - data_center
+            default: two_shift_manufacturing
+            engineering_semantics:
+              label:
+                zh-CN: 行业班次模板
+                en-US: Industry shift template
+              options:
+                single_shift_manufacturing:
+                  label:
+                    zh-CN: 单班制造 (08:00-17:00)
+                    en-US: Single-shift manufacturing
+                two_shift_manufacturing:
+                  label:
+                    zh-CN: 两班制造 (07:00-23:00)
+                    en-US: Two-shift manufacturing
+                continuous_process:
+                  label:
+                    zh-CN: 连续流程工业 (24h 稳态)
+                    en-US: Continuous process (24h)
+                office_rd:
+                  label:
+                    zh-CN: 办公研发 (08:30-18:30)
+                    en-US: Office & R&D
+                cold_chain_logistics:
+                  label:
+                    zh-CN: 冷链物流 (高冷基荷+装卸峰)
+                    en-US: Cold-chain logistics
+                data_center:
+                  label:
+                    zh-CN: 智算/数据中心 (高稳态电冷)
+                    en-US: Data center / AIDC
+          peak_electric_kw:
+            type: number
+            minimum: 0
+            default: 500.0
+            engineering_semantics:
+              label:
+                zh-CN: 满产峰值电负荷 (kW)
+                en-US: Full-load peak electric (kW)
+          peak_heat_kw:
+            type: number
+            minimum: 0
+            default: 200.0
+            engineering_semantics:
+              label:
+                zh-CN: 满产峰值热负荷 (kW)
+                en-US: Full-load peak heat (kW)
+          peak_cooling_kw:
+            type: number
+            minimum: 0
+            default: 150.0
+            engineering_semantics:
+              label:
+                zh-CN: 满产峰值冷负荷 (kW)
+                en-US: Full-load peak cooling (kW)
+          entry_year:
+            type: integer
+            minimum: 1
+            default: 1
+            engineering_semantics:
+              label:
+                zh-CN: 入驻运营年
+                en-US: Entry operation year
+          ramp_years:
+            type: integer
+            minimum: 1
+            default: 1
+            engineering_semantics:
+              label:
+                zh-CN: 达产爬坡年数
+                en-US: Ramp-up years
+      engineering_semantics:
+        label:
+          zh-CN: 园区企业/片区清册
+          en-US: Enterprise / zone roster
+        description:
+          zh-CN: 列出拟入驻企业或地块片区的行业班次、满产电/热/冷峰值及分期入驻达产节奏。
+          en-US: List planned enterprises or zones with shift templates, peak multi-energy demands, and entry/ramp years.
+    simultaneity_factor:
+      type: number
+      exclusiveMinimum: 0
+      maximum: 1.0
+      default: 0.85
+      engineering_semantics:
+        label:
+          zh-CN: 园区同时使用系数
+          en-US: Simultaneity factor
+        description:
+          zh-CN: 汇总各企业负荷时的同时率折减系数（0..1，常规工业园区取 0.75~0.90）。
+          en-US: Diversity/simultaneity factor (0..1) applied to aggregated enterprise loads.
+    phased_occupancy_rates:
+      type: array
+      items:
+        type: number
+        minimum: 0
+        maximum: 1.0
+      engineering_semantics:
+        label:
+          zh-CN: 分年入驻率序列（可选，0..1）
+          en-US: Phased occupancy rates (optional, 0..1)
+        description:
+          zh-CN: 按运营年顺序填写（如 0.5, 0.75, 1.0）；超长年份沿用末年值，留空按 1.0 计。
+          en-US: Annual occupancy ratios (e.g. 0.5, 0.75, 1.0); holds last value for later years; defaults to 1.0.
+    annual_growth_rate:
+      type: number
+      minimum: -0.5
+      maximum: 1.0
+      default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 年均负荷增长率
+          en-US: Annual load growth rate
+        description:
+          zh-CN: 叠加在入驻率之上的年度复利增长率（0 表示无额外增长）。
+          en-US: Compound annual load growth rate on top of occupancy ramp (0 for flat).
+    monthly_bill_electric_kwh:
+      type: array
+      minItems: 12
+      maxItems: 12
+      items:
+        type: number
+        minimum: 0
+      engineering_semantics:
+        label:
+          zh-CN: 历史月度用电量账单（12个月，kWh，可选）
+          en-US: Historical monthly electric energy bill (12 months, kWh, optional)
+        description:
+          zh-CN: 填入 1~12 月实测用电量，用于与首年合成负荷做逐月偏差校核并写入 # note.*。
+          en-US: Optional 12-month metered electricity bills (Jan..Dec, kWh) for per-month deviation check in # note.*.
+    monthly_bill_electric_peak_kw:
+      type: array
+      minItems: 12
+      maxItems: 12
+      items:
+        type: number
+        minimum: 0
+      engineering_semantics:
+        label:
+          zh-CN: 历史月度最大需量账单（12个月，kW，可选）
+          en-US: Historical monthly electric peak demand bill (12 months, kW, optional)
+        description:
+          zh-CN: 填入 1~12 月实测最大需量，用于首年合成峰值逐月偏差校核。
+          en-US: Optional 12-month metered peak electric demands (Jan..Dec, kW) for deviation check.
+    monthly_bill_heat_kwh:
+      type: array
+      minItems: 12
+      maxItems: 12
+      items:
+        type: number
+        minimum: 0
+      engineering_semantics:
+        label:
+          zh-CN: 历史月度用热量账单（12个月，kWh，可选）
+          en-US: Historical monthly heat energy bill (12 months, kWh, optional)
+        description:
+          zh-CN: 填入 1~12 月实测用热量，用于首年合成热负荷逐月偏差校核。
+          en-US: Optional 12-month metered heat energy (Jan..Dec, kWh) for deviation check.
+    monthly_bill_cooling_kwh:
+      type: array
+      minItems: 12
+      maxItems: 12
+      items:
+        type: number
+        minimum: 0
+      engineering_semantics:
+        label:
+          zh-CN: 历史月度用冷量账单（12个月，kWh，可选）
+          en-US: Historical monthly cooling energy bill (12 months, kWh, optional)
+        description:
+          zh-CN: 填入 1~12 月实测用冷量，用于首年合成冷负荷逐月偏差校核。
+          en-US: Optional 12-month metered cooling energy (Jan..Dec, kWh) for deviation check.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 256
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+- id: minimal
+  in: tests/minimal/in
+  expected: tests/minimal/expected
+extensions: {}

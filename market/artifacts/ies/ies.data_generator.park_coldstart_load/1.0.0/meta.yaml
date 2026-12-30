@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.data_generator.park_coldstart_load
+kind: data_generator
+version: 1.0.0
+name:
+  zh_cn: 园区冷启动多能负荷合成器
+  en_us: Park Cold-Start Multi-Energy Load Synthesizer
+description: Deterministic multi-energy (electricity/heat/cooling) hourly load synthesizer from enterprise roster, industry shift templates, simultaneity factor, phased occupancy rates, and optional historical monthly bill deviation check.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

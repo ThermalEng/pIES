@@ -110,6 +110,11 @@ export function qualityFromServer(q: QualityReportDto): QualityReport {
   const ranges = checks.ranges ?? {}
   const rowCount = Number(checks.row_count?.expected ?? 0)
   const explicitRows = typeof q.row_count === 'number' && Number.isFinite(q.row_count) ? q.row_count : (rowCount > 0 ? rowCount : null)
+  const rawNotes = q.notes
+  const notes =
+    rawNotes && typeof rawNotes === 'object' && !Array.isArray(rawNotes)
+      ? Object.fromEntries(Object.entries(rawNotes).map(([k, v]) => [k, String(v)]))
+      : null
   return {
     missing_rate: rowCount > 0 ? Number(missing.total ?? 0) / rowCount : null,
     outlier_rate: rowCount > 0 ? Number(ranges.total ?? 0) / rowCount : null,
@@ -117,6 +122,7 @@ export function qualityFromServer(q: QualityReportDto): QualityReport {
     unit: typeof q.unit === 'string' && q.unit ? q.unit : null,
     source_mode: typeof q.source_mode === 'string' && q.source_mode ? q.source_mode : null,
     schema: typeof q.schema === 'string' && q.schema ? q.schema : null,
+    notes,
   }
 }
 

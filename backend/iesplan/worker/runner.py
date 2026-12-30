@@ -33,7 +33,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from iesplan.application import results as results_app
 from iesplan.application import worker as worker_app
+from iesplan.computation.runtime.stage_runner import StageExecutionSpec
 from iesplan.core.diagnostics import (
     SEVERITY_BLOCKING,
     SEVERITY_ERROR,
@@ -565,25 +567,35 @@ def run_task(
                 evidence_task_id=ctx.evidence_target_task_id,
             ),
         )
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
         return "completed"
     except TaskCancelled as exc:
-        return _handle_cancel(factory, ctx, claim, exc.stage)
+        status = _handle_cancel(factory, ctx, claim, exc.stage)
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
+        return status
     except TaskTimedOut as exc:
         worker_app.run_worker_transaction(
             factory, worker_app.timeout_attempt, claim, message=str(exc),
         )
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
         return "timed_out"
     except worker_app.ComputationUnavailableError as exc:
         if exc.reason == "cancelled":
-            return _handle_cancel(factory, ctx, claim, "generate")
-        return _handle_failure(factory, ctx, claim, exc)
+            status = _handle_cancel(factory, ctx, claim, "generate")
+        else:
+            status = _handle_failure(factory, ctx, claim, exc)
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
+        return status
     except worker_app.StageExecutionError as exc:
         if exc.status == "cancelled":
-            return _handle_cancel(factory, ctx, claim, exc.stage)
+            status = _handle_cancel(factory, ctx, claim, exc.stage)
+            _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
+            return status
         if exc.status == "timed_out":
             worker_app.run_worker_transaction(
                 factory, worker_app.timeout_attempt, claim, message=exc.detail,
             )
+            _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
             return "timed_out"
         if exc.status == "oom":
             oom_reason = "cgroup_oom" if "cgroup" in exc.detail.lower() else "oom_killed"
@@ -593,10 +605,15 @@ def run_task(
                 reason_code=oom_reason,
                 resources=dict(exc.resources or ctx.stage_resources or {}),
             )
+            _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
             return "failed"
-        return _handle_failure(factory, ctx, claim, EngineRunError(exc.detail), stage=exc.stage)
+        status = _handle_failure(factory, ctx, claim, EngineRunError(exc.detail), stage=exc.stage)
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
+        return status
     except (SnapshotInputError, EngineRunError, AppError) as exc:
-        return _handle_failure(factory, ctx, claim, exc)
+        status = _handle_failure(factory, ctx, claim, exc)
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
+        return status
     except (MemoryError, ResourceExhaustedError) as exc:
         res_reason = (
             "memory_error"
@@ -609,12 +626,145 @@ def run_task(
             reason_code=res_reason,
             resources=dict(ctx.stage_resources or {}),
         )
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
         return "failed"
     except Exception as exc:  # noqa: BLE001 - 尝试边界: 任何未预期异常落确定性失败
         logger.exception("任务执行内部错误: task=%s", task.id)
-        return _handle_failure(
+        status = _handle_failure(
             factory, ctx, claim, RuntimeError(f"内部错误: {exc}"), reason_code="internal_error",
         )
+        _reconcile_post_solve_waiters(factory, claim.task_id, compute=compute)
+        return status
+
+
+def _reconcile_post_solve_waiters(
+    factory: Callable[[], Session],
+    task_id: int,
+    *,
+    compute: Any = None,
+) -> None:
+    """上游求解任务进入终态后，通知算后评价排队运行立即推进或显式终止。"""
+    evaluator_registry = getattr(compute, "evaluator_registry", None)
+    try:
+        worker_app.run_worker_transaction(
+            factory,
+            lambda db: results_app.reconcile_waiting_post_solve_runs_for_task(
+                db,
+                task_id,
+                evaluator_registry=evaluator_registry,
+            ),
+        )
+    except Exception:  # noqa: BLE001 - 不得因算后通知异常破坏主任务终态提交
+        logger.warning("算后评价等待队列推进失败: task=%s", task_id, exc_info=True)
+
+
+def run_post_solve_run(
+    session_factory: Callable[[], Session],
+    run_id: int,
+    *,
+    compute: Any = None,
+    cancel_event: Any = None,
+) -> str:
+    """执行已领取的算后评价运行并封存追加式不可变证据包（ADR-0026）。"""
+    del cancel_event
+
+    def _fail(exc: BaseException, *, code: str = "EVAL-RUN-001") -> str:
+        logger.warning("算后评价运行 #%s 失败: %s", run_id, exc)
+        worker_app.run_worker_transaction(
+            session_factory,
+            lambda db: results_app.fail_post_solve_run(
+                db,
+                run_id,
+                code=getattr(exc, "code", code),
+                message=str(exc),
+                params=getattr(exc, "params", {}),
+            ),
+        )
+        return "failed"
+
+    if compute is None or getattr(compute, "stage_runner", None) is None:
+        return _fail(
+            worker_app.ComputationUnavailableError(
+                "计算执行面或阶段运行器未装配，算后评价不可执行",
+                reason="compute-plane-missing",
+            ),
+            code="EVAL-START-001",
+        )
+
+    def _load(db: Session) -> tuple[Any, Any]:
+        run = results_app.get_post_solve_run(db, run_id)
+        if run is None:
+            return None, None
+        spec = results_app.resolve_evaluator_spec(
+            db,
+            run.evaluator_ref,
+            evaluator_registry=getattr(compute, "evaluator_registry", None),
+        )
+        return run, spec
+
+    try:
+        run, spec = worker_app.run_worker_transaction(session_factory, _load)
+        if run is None:
+            return "failed"
+        declared_produces = tuple(spec.produces)
+        req_contracts = tuple(getattr(spec, "requires_tier1_contracts", ()) or ())
+        eval_stage = worker_app.resolve_stage_descriptor(
+            compute, run.evaluator_ref, kind_label="evaluator", session_factory=session_factory
+        )
+
+        input_files, sealed_slots_meta = worker_app.run_worker_transaction(
+            session_factory,
+            lambda db: results_app.build_post_solve_stage_input_files(
+                db,
+                run,
+                requires_tier1_contracts=req_contracts,
+                evaluator_spec=spec,
+            ),
+        )
+
+        def _persist(stage_res: Any) -> Any:
+            if stage_res.status != "succeeded":
+                return None
+            return worker_app.run_worker_transaction(
+                session_factory,
+                lambda db: results_app.seal_post_solve_run_outputs(
+                    db,
+                    run,
+                    stage_outputs=stage_res.outputs,
+                    declared_produces=declared_produces,
+                    sealed_slots_meta=sealed_slots_meta,
+                ),
+            )
+
+        safe_ref = run.evaluator_ref.replace("@", "-").replace(".", "-")
+        stage_result = compute.stage_runner.run_stage(
+            StageExecutionSpec(
+                attempt_id=f"post-solve-{run.id}",
+                stage_id=f"post-solve-{run.id}-{safe_ref}",
+                image=eval_stage.image,
+                command=eval_stage.command,
+                input_files=input_files,
+                required_outputs=(),
+                collect_all_outputs=True,
+            ),
+            persist=_persist,
+        )
+        if stage_result.status != "succeeded":
+            return _fail(
+                EngineRunError(
+                    f"算后评价容器阶段未成功 (status={stage_result.status}, "
+                    f"reason={stage_result.termination_reason}, exit_code={stage_result.exit_code})"
+                ),
+                code=f"EVAL-{str(stage_result.status).upper()}",
+            )
+        if stage_result.persisted_result is None:
+            return _fail(
+                EngineRunError("算后评价容器阶段未产出可封存证据"),
+                code="EVAL-PROTOCOL-001",
+            )
+        return "completed"
+    except Exception as exc:  # noqa: BLE001 - 单次运行失败收拢为 failed 终态，不杀调度器
+        return _fail(exc)
 
 
 def _handle_cancel(

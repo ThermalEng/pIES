@@ -348,6 +348,7 @@ def upload_version(
             db, user,
             project_id=project_id, dataset_id=dataset_id,
             resolution=resolution, data=data, meta=meta_dict,
+            filename=file.filename,
         )
     except DataValidationError as exc:
         return _validation_response(exc)

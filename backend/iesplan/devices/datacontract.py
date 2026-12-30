@@ -651,6 +651,7 @@ def build_data_quality_report_v2(result: DeviceData2Result) -> dict[str, Any]:
         "point_count": result.meta.point_count,
         "row_count": len(result.rows),
         "column_order": list(result.column_order),
+        "notes": dict(result.meta.notes),
         "has_blocking_errors": any(diag.blocking for diag in result.diagnostics),
         "transformations": list(result.transformations),
         "diagnostics": [diag.to_dict() for diag in result.diagnostics],

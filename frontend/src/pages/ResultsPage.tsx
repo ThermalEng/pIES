@@ -33,6 +33,7 @@ import {
   TR,
 } from '../components/ui'
 import type { BadgeVariant, IconName, TabItem } from '../components/ui'
+import { getPlanningConfig, getStageCatalog, type PlanningConfigBody, type StageCatalogEntryDto } from '../features/config'
 import { listDatasets, listVersions as listDatasetVersions } from '../features/datasets'
 import { applyScheme, listVersions } from '../features/project-versions'
 import {
@@ -46,6 +47,7 @@ import {
   FinancialTabView,
   formatEvaluatorDetail,
   getResult,
+  HostEvidenceAndPostSolvePanel,
   isEvaluatorTab,
   parseResultNavigation,
   readHourly,
@@ -221,7 +223,69 @@ export default function ResultsPage() {
   const [schemeError, setSchemeError] = useState<string | null>(null)
   const [schemeOk, setSchemeOk] = useState<string | null>(null)
   const [schemeRefreshError, setSchemeRefreshError] = useState<string | null>(null)
+  const [lockBuildAndBounds, setLockBuildAndBounds] = useState(false)
+  const [planningCfg, setPlanningCfg] = useState<PlanningConfigBody | null>(null)
+  const [evaluatorCatalog, setEvaluatorCatalog] = useState<StageCatalogEntryDto[]>([])
+  const [evaluatorCatalogError, setEvaluatorCatalogError] = useState<string | null>(null)
   const schemeFlight = useRef(0)
+
+  useEffect(() => {
+    let cancelled = false
+    getStageCatalog()
+      .then((cat) => {
+        if (!cancelled) {
+          setEvaluatorCatalog(cat.evaluators ?? [])
+          setEvaluatorCatalogError(null)
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setEvaluatorCatalog([])
+          setEvaluatorCatalogError(translateError(err as ApiError))
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const postSolveTaskOptions = useMemo(
+    () =>
+      taskCtx.history
+        .filter((tk) => typeof tk.id === 'number')
+        .map((tk) => ({
+          id: tk.id as number,
+          label: `#${tk.id} · ${tk.status}${tk.latest_package_id ? ` (pkg #${tk.latest_package_id})` : ''}`,
+        })),
+    [taskCtx.history],
+  )
+
+  const postSolveEvaluatorOptions = useMemo(
+    () =>
+      evaluatorCatalog.map((ev) => ({
+        ref: ev.ref,
+        label: `${(locale === 'zh' ? ev.name?.zh_cn : ev.name?.en_us) || ev.name?.zh_cn || ev.name?.en_us || ev.ref} (${ev.ref})`,
+      })),
+    [evaluatorCatalog, locale],
+  )
+
+  useEffect(() => {
+    if (!projectId) {
+      setPlanningCfg(null)
+      return
+    }
+    let cancelled = false
+    getPlanningConfig(projectId)
+      .then((res) => {
+        if (!cancelled) setPlanningCfg(res.planning_config)
+      })
+      .catch(() => {
+        if (!cancelled) setPlanningCfg(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
   const selectedPkgRef = useRef<number | null>(null)
   selectedPkgRef.current = selectedPkgId
   const hourlySeq = useRef(0)
@@ -527,6 +591,7 @@ export default function ResultsPage() {
     setSchemeError(null)
     setSchemeOk(null)
     setSchemeRefreshError(null)
+    setLockBuildAndBounds(false)
     setSchemeOpen(true)
   }, [])
 
@@ -543,6 +608,7 @@ export default function ResultsPage() {
       const applied = await applyScheme(projectId, {
         task_id: pickedTaskId,
         solution_id: planSolution.solution_id,
+        lock_build_and_bounds: lockBuildAndBounds,
       })
       const refreshed = await refreshDetailed()
       if (schemeFlight.current !== flight || selectedPkgRef.current !== pkgAtConfirm) return
@@ -558,7 +624,7 @@ export default function ResultsPage() {
     } finally {
       if (schemeFlight.current === flight) setSchemeBusy(false)
     }
-  }, [projectId, planSolution, schemeBusy, selectedPkgId, pickedTaskId, refreshDetailed])
+  }, [projectId, planSolution, schemeBusy, selectedPkgId, pickedTaskId, lockBuildAndBounds, refreshDetailed])
 
   const handleRetryEvaluator = useCallback(
     async (evaluatorRef: string) => {
@@ -691,6 +757,16 @@ export default function ResultsPage() {
             <Alert variant="warning">{t('ies.result.no_evidence')}</Alert>
           </div>
         ) : null}
+        {loadError ? null : (
+          <div className="ies-section">
+            <HostEvidenceAndPostSolvePanel
+              projectId={projectId}
+              tasks={postSolveTaskOptions}
+              evaluators={postSolveEvaluatorOptions}
+              evaluatorsError={evaluatorCatalogError}
+            />
+          </div>
+        )}
         {loadError ? null : (
           <div className="ies-section">
             <Card title={t('ies.result.summary')}>
@@ -1158,7 +1234,7 @@ export default function ResultsPage() {
                                 <td>{unit.unit_id ?? '—'}</td>
                                 <td>{unit.instance_id ?? '—'}</td>
                                 <td>
-                                  {unit.mode === 'mandatory' || unit.mode === 'optional'
+                                  {unit.mode === 'mandatory' || unit.mode === 'optional' || unit.mode === 'excluded'
                                     ? t(`ies.result.fin_construction_${unit.mode}`)
                                     : (unit.mode ?? '—')}
                                 </td>
@@ -1203,19 +1279,62 @@ export default function ResultsPage() {
                             <TR>
                               <TH>{t('ies.result.plan_solution_variable')}</TH>
                               <TH>{t('ies.result.plan_solution_device')}</TH>
-                                <TH>{t('ies.result.plan_solution_parameter')}</TH>
-                                <TH style={{ textAlign: 'right' }}>{t('ies.result.plan_solution_value')}</TH>
-                              </TR>
-                            </THead>
-                            <TBody>
-                              {planSolution.params.map((p) => (
+                              <TH>{t('ies.result.plan_solution_parameter')}</TH>
+                              <TH style={{ textAlign: 'right' }}>{t('ies.result.plan_solution_value')}</TH>
+                              <TH>{t('ies.result.plan_bound_type')}</TH>
+                              <TH>{t('ies.result.plan_solve_status')}</TH>
+                            </TR>
+                          </THead>
+                          <TBody>
+                            {planSolution.params.map((p) => {
+                              const varCfg = planningCfg?.variables?.[p.variable]
+                              const rawLo = varCfg?.lower_bound
+                              const rawHi = varCfg?.upper_bound
+                              const lo = rawLo !== null && rawLo !== undefined && rawLo !== '' ? Number(rawLo) : null
+                              const hi = rawHi !== null && rawHi !== undefined && rawHi !== '' ? Number(rawHi) : null
+                              const unitMatch = (Array.isArray(finEval?.construction_units) ? finEval.construction_units : []).find(
+                                (u) => Array.isArray(u?.scales) && u.scales.some((s) => s?.planning_variable_id === p.variable),
+                              )
+                              const isOptionalUnit = unitMatch?.mode === 'optional'
+                              const tol = 1e-6 * Math.max(1, Math.abs(p.value))
+                              let boundKey = 'ies.result.plan_bound_unbounded'
+                              if (isOptionalUnit) {
+                                boundKey = 'ies.result.plan_bound_optional'
+                              } else if (lo !== null && hi !== null && Math.abs(hi - lo) <= tol) {
+                                boundKey = 'ies.result.plan_bound_fixed'
+                              } else if (lo !== null && hi !== null) {
+                                boundKey = 'ies.result.plan_bound_two_sided'
+                              } else if (lo !== null) {
+                                boundKey = 'ies.result.plan_bound_lower_only'
+                              } else if (hi !== null) {
+                                boundKey = 'ies.result.plan_bound_upper_only'
+                              }
+                              let statusKey = 'ies.result.plan_status_interior'
+                              let statusVariant: BadgeVariant = 'neutral'
+                              if (unitMatch && !unitMatch.built) {
+                                statusKey = 'ies.result.plan_status_unbuilt'
+                                statusVariant = 'neutral'
+                              } else if (lo !== null && hi !== null && Math.abs(hi - lo) <= tol) {
+                                statusKey = 'ies.result.plan_status_locked_fixed'
+                                statusVariant = 'info'
+                              } else if (lo !== null && Math.abs(p.value - lo) <= tol) {
+                                statusKey = 'ies.result.plan_status_at_lower'
+                                statusVariant = 'warning'
+                              } else if (hi !== null && Math.abs(p.value - hi) <= tol) {
+                                statusKey = 'ies.result.plan_status_at_upper'
+                                statusVariant = 'warning'
+                              }
+                              return (
                                 <TR key={p.variable}>
                                   <TD className="ies-mono">{p.variable}</TD>
                                   <TD className="ies-mono">{p.device_ref}</TD>
                                   <TD className="ies-mono">{p.parameter}</TD>
                                   <TD className="ies-num">{`${formatNumber(p.value, { digits: 4 })} ${p.unit}`}</TD>
-                              </TR>
-                            ))}
+                                  <TD>{t(boundKey)}</TD>
+                                  <TD><Badge size="sm" variant={statusVariant} label={t(statusKey)} /></TD>
+                                </TR>
+                              )
+                            })}
                           </TBody>
                         </Table>
                         <p className="ies-text-note">
@@ -1283,6 +1402,13 @@ export default function ResultsPage() {
       )}
 
       {/* 应用方案确认 */}
+      <HostEvidenceAndPostSolvePanel
+        projectId={projectId}
+        taskId={selectedEntry.id}
+        tasks={postSolveTaskOptions}
+        evaluators={postSolveEvaluatorOptions}
+        evaluatorsError={evaluatorCatalogError}
+      />
       <Dialog
         open={schemeOpen}
         onClose={() => {
@@ -1331,6 +1457,29 @@ export default function ResultsPage() {
                 </li>
               ))}
             </ul>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 'var(--ies-space-2)',
+                marginTop: 'var(--ies-space-3)',
+                marginBottom: 'var(--ies-space-3)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={lockBuildAndBounds}
+                disabled={schemeBusy}
+                onChange={(e) => setLockBuildAndBounds(e.target.checked)}
+              />
+              <span>
+                <strong>{t('ies.result.apply_scheme_lock_label')}</strong>
+                <span className="ies-text-note" style={{ display: 'block', marginTop: 2 }}>
+                  {t('ies.result.apply_scheme_lock_hint')}
+                </span>
+              </span>
+            </label>
             <Alert variant="warning" title={t('ies.result.apply_scheme_impact_title')}>
               {t('ies.result.apply_scheme_impact', {
                 version: snapSources?.projectVersion ?? `id:${planSolution.refs.project_version_id}`,

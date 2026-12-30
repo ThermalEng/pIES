@@ -25,6 +25,7 @@ stage containers (``generator``, ``evaluator``, ``algorithm``):
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ from iesplan.assembly.amounts import consumed_amounts
 from iesplan.assembly.financial_relations import financial_dependency_graph
 from iesplan.assembly.network import build_port_network
 from iesplan.assembly.rules.finance import resolve_tariff_aggregation
+from iesplan.assembly.rules.period import resolve_period_aggregation
 from iesplan.assembly.rules.planning import finance_identifiers
 from iesplan.computation.protocols import (
     CalculationConfig,
@@ -60,6 +62,7 @@ from iesplan.core.contracts.planning_expression import (
     compile_planning_expression,
     compile_step_relation_expression,
 )
+from iesplan.core.econ_units import add_dimensions, driver_dimensions
 from iesplan.core.unitparse import UnitParseError, parse_unit_string
 from iesplan.core.units import (
     AFFINE_UNITS,
@@ -287,16 +290,104 @@ def _collect_all_units(
     return {u: resolve_unit_spec(u) for u in sorted(units)}
 
 
+_QTY_LITERAL_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*([A-Za-zµ°²³][A-Za-z0-9_µ°²³/*·^-]*)"
+)
+
+_SI_UNIT_BY_SINGLE_DIM: dict[str, str] = {
+    "energy": "J",
+    "power": "W",
+    "mass": "kg",
+    "volume": "m³",
+    "time": "s",
+    "temperature": "K",
+    "area": "m²",
+    "voltage": "V",
+    "angle": "rad",
+}
+
+_INTEGRATED_UNIT_MAP: dict[str, str] = {
+    "W": "Wh",
+    "kW": "kWh",
+    "MW": "MWh",
+    "GW": "GWh",
+    "kJ/h": "kJ",
+    "MJ/h": "MJ",
+    "GJ/h": "GJ",
+    "kg/h": "kg",
+    "t/h": "t",
+    "m³/h": "m³",
+    "Nm³/h": "Nm³",
+    "kg/s": "kg",
+    "m³/s": "m³",
+}
+
+
+def _pick_period_report_unit(
+    expression: str,
+    target_dims: dict[str, int],
+    ref_candidate_units: Sequence[str],
+) -> str:
+    """Deterministically select a lossless business unit matching ``target_dims``."""
+    if not target_dims:
+        return "1"
+    for match in _QTY_LITERAL_UNIT_RE.finditer(expression):
+        cand = match.group(1)
+        try:
+            if dict(dims_of(cand)) == target_dims:
+                return cand
+        except (UnitError, UnitParseError):
+            continue
+    for cand in ref_candidate_units:
+        if not cand:
+            continue
+        try:
+            if dict(dims_of(cand)) == target_dims:
+                return cand
+        except (UnitError, UnitParseError):
+            continue
+    if target_dims == {"energy": 1}:
+        return "kWh"
+    if len(target_dims) == 1:
+        dim_key, exp = next(iter(target_dims.items()))
+        if exp == 1 and dim_key in _SI_UNIT_BY_SINGLE_DIM:
+            return _SI_UNIT_BY_SINGLE_DIM[dim_key]
+    parts = [
+        f"{_SI_UNIT_BY_SINGLE_DIM.get(k, k)}^{e}" if e != 1 else _SI_UNIT_BY_SINGLE_DIM.get(k, k)
+        for k, e in sorted(target_dims.items())
+    ]
+    cand_si = "*".join(parts)
+    try:
+        resolve_unit_spec(cand_si)
+        return cand_si
+    except Exception:  # noqa: BLE001
+        return "1"
+
+
+def _resolve_period_factor_unit(factor: Mapping[str, Any]) -> str | None:
+    if factor.get("kind") == "constant":
+        return str(factor["unit"])
+    if factor.get("kind") == "data_full":
+        sm = factor.get("series_meta")
+        if isinstance(sm, Mapping) and isinstance(sm.get("unit"), str) and sm["unit"].strip():
+            return str(sm["unit"]).strip()
+        if isinstance(factor.get("unit"), str) and factor["unit"].strip():
+            return str(factor["unit"]).strip()
+    return None
+
+
 def _compile_planning_block(
     *,
     doc: Mapping[str, Any],
     models: Mapping[str, DeviceMathContribution],
     finance: EffectiveFinanceConfig,
     evaluation: EvaluationInput,
-) -> dict[str, Any]:
+    system_equations: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
     planning = doc.get("planning") or {}
     devices = doc.get("devices") or {}
     plan_vars = planning.get("variables") or {}
+    sys_eqs = system_equations if system_equations is not None else (doc.get("system_equations") or {})
 
     def _bound_prop_unit(inst: str, parameter: str) -> str:
         overrides = (devices.get(inst) or {}).get("properties") or {}
@@ -322,6 +413,7 @@ def _compile_planning_block(
         )
 
     constraints_compiled: dict[str, dict[str, Any]] = {}
+    extra_compiled_units: list[str] = []
     constraints = planning.get("constraints") or {}
     comparison = evaluation.comparison
     for name in sorted(constraints):
@@ -338,23 +430,120 @@ def _compile_planning_block(
                 flow = models[target["instance"]].interfaces[target["interface"]]
                 step_dims[alias] = Counter(dict(dims_of(flow.unit)))
             compiled = compile_step_relation_expression(entry["expression"], step_dims)
+            constraints_compiled[name] = {
+                "type": ctype,
+                **_compiled_expr_to_dict(compiled),
+            }
         elif ctype == "amount_relation":
             amt_dims: dict[str, Counter[str]] = {}
             for alias, ref in (entry.get("references") or {}).items():
                 catalogue = comparison.facts if ref["kind"] == "baseline" else finance.amounts
                 amt_dims[alias] = Counter(dict(dims_of(catalogue[ref["id"]].unit)))
             compiled = compile_planning_expression(entry["expression"], amt_dims, currency=None)
+            constraints_compiled[name] = {
+                "type": ctype,
+                **_compiled_expr_to_dict(compiled),
+            }
+        elif ctype == "period_relation":
+            period_dims: dict[str, Counter[str]] = dict(plan_dimensions)
+            resolved_refs: dict[str, dict[str, Any]] = {}
+            ref_candidate_units: list[str] = []
+            for alias, ref in sorted((entry.get("references") or {}).items()):
+                rkind = ref["kind"]
+                ref_out = dict(ref)
+                base_unit = ""
+                if rkind == "device_flow":
+                    flow = models[ref["instance"]].interfaces[ref["interface"]]
+                    base_unit = str(flow.unit)
+                    agg = resolve_period_aggregation(base_unit, ref.get("aggregation"))
+                    ref_out["aggregation"] = agg
+                    rdims = (
+                        driver_dimensions(base_unit, "integrate_positive")
+                        if agg == "integrate"
+                        else dict(dims_of(base_unit))
+                    )
+                    eff_unit = (
+                        _INTEGRATED_UNIT_MAP.get(base_unit, base_unit)
+                        if agg == "integrate"
+                        else base_unit
+                    )
+                elif rkind == "device_variable":
+                    vspec = models[ref["instance"]].variables[ref["variable"]]
+                    base_unit = str(vspec.unit)
+                    agg = str(ref["aggregation"])
+                    rdims = (
+                        driver_dimensions(base_unit, "integrate_positive")
+                        if agg == "integrate"
+                        else dict(dims_of(base_unit))
+                    )
+                    eff_unit = (
+                        _INTEGRATED_UNIT_MAP.get(base_unit, base_unit)
+                        if agg == "integrate"
+                        else base_unit
+                    )
+                elif rkind == "system_quantity":
+                    vspec = sys_eqs[ref["block"]]["variables"][ref["variable"]]
+                    base_unit = str(vspec["unit"])
+                    agg = str(ref["aggregation"])
+                    rdims = (
+                        driver_dimensions(base_unit, "integrate_positive")
+                        if agg == "integrate"
+                        else dict(dims_of(base_unit))
+                    )
+                    eff_unit = (
+                        _INTEGRATED_UNIT_MAP.get(base_unit, base_unit)
+                        if agg == "integrate"
+                        else base_unit
+                    )
+                else:  # device_property
+                    base_unit = _bound_prop_unit(ref["instance"], ref["property"])
+                    rdims = dict(dims_of(base_unit))
+                    eff_unit = base_unit
+
+                factor = ref.get("factor")
+                if isinstance(factor, Mapping):
+                    funit = _resolve_period_factor_unit(factor)
+                    if funit:
+                        extra_compiled_units.append(funit)
+                        rdims = add_dimensions(rdims, dict(dims_of(funit)))
+                        ref_out["factor"] = {**dict(factor), "unit": funit}
+                        if "/" in funit:
+                            num_part = funit.split("/", 1)[0].strip()
+                            ref_candidate_units.append(num_part)
+                    eff_unit = ""
+                if eff_unit:
+                    ref_candidate_units.append(eff_unit)
+                period_dims[alias] = Counter(rdims)
+                resolved_refs[alias] = ref_out
+
+            compiled = compile_planning_expression(entry["expression"], period_dims, currency=None)
+            lhs_dims = dict(compiled.dimension)
+            if not lhs_dims and compiled.ir and compiled.ir[0] == "cmp":
+                # parse_expr returns empty dimension for comparison nodes; infer from LHS/RHS via alias dims
+                for cand_alias in sorted(period_dims):
+                    if re.search(r"\b" + re.escape(cand_alias) + r"\b", entry["expression"]):
+                        lhs_dims = dict(period_dims[cand_alias])
+                        break
+            report_unit = _pick_period_report_unit(entry["expression"], lhs_dims, ref_candidate_units)
+            extra_compiled_units.append(report_unit)
+            constraints_compiled[name] = {
+                "type": ctype,
+                "scope": entry.get("scope"),
+                "report_unit": report_unit,
+                "references": resolved_refs,
+                **_compiled_expr_to_dict(compiled),
+            }
         else:
             compiled = compile_planning_expression(entry["expression"], symbols, currency=None)
-        constraints_compiled[name] = {
-            "type": ctype,
-            **_compiled_expr_to_dict(compiled),
-        }
+            constraints_compiled[name] = {
+                "type": ctype,
+                **_compiled_expr_to_dict(compiled),
+            }
 
     return {
         "objective": objective_compiled,
         "constraints": constraints_compiled,
-    }
+    }, extra_compiled_units
 
 
 def _resolve_materialized_series(
@@ -680,6 +869,71 @@ def build_normalized_stage_input(
             )
         parameter_manifest.append(pm_entry)
 
+    period_factor_manifest: list[dict[str, Any]] = []
+    period_factor_units: list[str] = []
+    fixed_resources: Mapping[str, Content] = getattr(materialized, "fixed_resources", {}) or {}
+    if fixed_resources:
+        from iesplan.computation.sequences import project_column
+
+        pf_decoded: dict[tuple[str, str | None], tuple[float, ...]] = {}
+        for cid, entry in sorted(((doc.get("planning") or {}).get("constraints") or {}).items()):
+            if not isinstance(entry, Mapping) or entry.get("type") != "period_relation":
+                continue
+            if entry.get("enabled", True) is False:
+                continue
+            for alias, ref in sorted((entry.get("references") or {}).items()):
+                if not isinstance(ref, Mapping):
+                    continue
+                factor = ref.get("factor")
+                if not isinstance(factor, Mapping) or factor.get("kind") != "data_full":
+                    continue
+                content_block = factor.get("content")
+                if not isinstance(content_block, Mapping) or not content_block.get("object_id"):
+                    continue
+                oid = str(content_block["object_id"])
+                if oid not in fixed_resources:
+                    continue
+                col_opt = factor.get("column") if isinstance(factor.get("column"), str) else None
+                key = (oid, col_opt)
+                if key not in pf_decoded:
+                    raw_b = read_content(fixed_resources[oid])
+                    pf_decoded[key] = tuple(
+                        project_column(
+                            raw_b,
+                            "factor",
+                            column=col_opt,
+                            target_unit=None,
+                            resolution=resolution,
+                        )
+                    )
+                pf_vals = pf_decoded[key]
+                funit = _resolve_period_factor_unit(factor) or "1"
+                period_factor_units.append(funit)
+                pf_entry: dict[str, Any] = {
+                    "constraint_id": cid,
+                    "alias": alias,
+                    "unit": funit,
+                    "point_count": len(pf_vals),
+                }
+                if inline_series:
+                    pf_entry["values"] = [float(v) for v in pf_vals]
+                else:
+                    rel = f"series/period_factors/{cid}__{alias}.csv"
+                    pf_entry["file"] = rel
+                    input_files[rel] = GeneratedContent(partial(_iter_numeric_csv_chunks, pf_vals))
+                period_factor_manifest.append(pf_entry)
+
+    planning_compiled_block: dict[str, Any] | None = None
+    compiled_extra_units: list[str] = []
+    if include_planning_compiled:
+        planning_compiled_block, compiled_extra_units = _compile_planning_block(
+            doc=doc,
+            models=typed_models,
+            finance=finance,
+            evaluation=evaluation,
+            system_equations=system_equations,
+        )
+
     finance_dict = finance.to_dict()
     eval_dict = evaluation_to_dict(evaluation)
     params_doc = thaw_json_value(parameters or {})
@@ -691,7 +945,7 @@ def build_normalized_stage_input(
         evaluation_dict=eval_dict,
         currency=str(finance.currency),
         price_units=(p.unit for p in price_items),
-        extra_units=extra_units,
+        extra_units=(*extra_units, *period_factor_units, *compiled_extra_units),
         parameters=params_doc if isinstance(params_doc, Mapping) else None,
         parameter_units=(ps.unit for ps in parameter_series),
     )
@@ -718,17 +972,13 @@ def build_normalized_stage_input(
             "devices": device_manifest,
             "prices": price_manifest,
             "parameters": parameter_manifest,
+            **({"period_factors": period_factor_manifest} if period_factor_manifest else {}),
         },
     }
     if config is not None:
         request_payload["calculation_config"] = config.to_dict()
-    if include_planning_compiled:
-        request_payload["planning_compiled"] = _compile_planning_block(
-            doc=doc,
-            models=typed_models,
-            finance=finance,
-            evaluation=evaluation,
-        )
+    if planning_compiled_block is not None:
+        request_payload["planning_compiled"] = planning_compiled_block
     if extra_fields:
         for k, v in extra_fields.items():
             request_payload[k] = v

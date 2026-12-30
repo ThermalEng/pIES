@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.data_generator.tmy_renewable_pu
+kind: data_generator
+version: 1.0.0
+name:
+  zh_cn: 典型气象风光标幺出力生成器
+  en_us: TMY PV & Wind Per-Unit Output Generator
+description: Deterministic PV (kW/kWp) and wind (capacity factor) per-unit output generator with offline representative station matching from lat/lon coordinates, optional EPW-converted weather inputs, and tilt/temperature/altitude derating disclosed in # note.* headers.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

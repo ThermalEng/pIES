@@ -1,0 +1,45 @@
+{
+  "time_axis": {
+    "step_hours": 1.0,
+    "step_s": 3600.0,
+    "point_count": 3,
+    "operation_years": 2,
+    "annual_boundaries": [
+      [0, 2],
+      [2, 3]
+    ]
+  },
+  "finance": {
+    "currency": "CNY"
+  },
+  "unit_conversions": {
+    "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"power": 1}},
+    "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 2.7777777777777776e-07, "from_si_offset": 0.0, "dims": {"energy": 1}},
+    "1": {"to_si": 1.0, "offset": 0.0, "is_affine": false, "from_si_scale": 1.0, "from_si_offset": 0.0, "dims": {}}
+  },
+  "artifact": {
+    "canonical_text": "{\"devices\":{\"batt_1\":{\"asset_origin\":\"new\",\"category\":\"storage\",\"interfaces\":{\"charge_in\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"},\"discharge_out\":{\"carrier\":\"electricity\",\"type\":\"out\",\"unit\":\"kW\"}},\"properties\":{\"capacity_kwh\":{\"unit\":\"kWh\",\"value\":2000.0},\"charge_efficiency\":{\"unit\":\"1\",\"value\":1.0},\"discharge_efficiency\":{\"unit\":\"1\",\"value\":0.9},\"initial_soc\":{\"unit\":\"1\",\"value\":0.5},\"min_soc\":{\"unit\":\"1\",\"value\":0.0}},\"source_prototype\":{\"id\":\"ies.device.battery\",\"revision\":5}},\"grid_1\":{\"asset_origin\":\"existing\",\"category\":\"boundary\",\"interfaces\":{\"electricity_export\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"},\"electricity_import\":{\"carrier\":\"electricity\",\"type\":\"out\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.grid_connection\",\"revision\":4}},\"load_a\":{\"asset_origin\":\"existing\",\"category\":\"load\",\"interfaces\":{\"electricity_in\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.electric_load\",\"revision\":4}},\"load_b\":{\"asset_origin\":\"existing\",\"category\":\"load\",\"interfaces\":{\"electricity_in\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.electric_load\",\"revision\":4}},\"pv_1\":{\"asset_origin\":\"new\",\"category\":\"generation\",\"interfaces\":{\"electric_out\":{\"carrier\":\"electricity\",\"type\":\"out\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.pv\",\"revision\":4}}}}"
+  },
+  "parameters": {
+    "discharge_rule": "pro_rata",
+    "tenants": [
+      {
+        "tenant_id": "tenant_a",
+        "name": "Tenant A",
+        "load_devices": [{"instance_id": "load_a"}],
+        "green_tariff_per_kwh": 0.6,
+        "grid_tariff_per_kwh": 0.8,
+        "fixed_annual_fee": 100.0
+      },
+      {
+        "tenant_id": "tenant_b",
+        "name": "Tenant B",
+        "load_devices": [{"instance_id": "load_b"}],
+        "green_tariff_per_kwh": 0.6,
+        "grid_tariff_per_kwh": 0.8,
+        "fixed_annual_fee": 50.0
+      }
+    ],
+    "min_annual_delivered_green_kwh": 450.0
+  }
+}

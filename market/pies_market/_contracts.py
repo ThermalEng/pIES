@@ -782,6 +782,21 @@ def _validate_plugin_manifest_semantics(data: Mapping[str, Any]) -> None:
         seen_ind.add(ind_id)
         _validate_pure_unit_str(item.get("unit"), f"indicators[{idx}].unit")
 
+    input_tasks = data.get("input_tasks")
+    if isinstance(input_tasks, Mapping):
+        min_tasks = int(input_tasks.get("min", 1))
+        max_tasks = input_tasks.get("max", 1)
+        if max_tasks is not None and int(max_tasks) < min_tasks:
+            raise MarketError(
+                f"input_tasks.max ({max_tasks}) must be >= input_tasks.min ({min_tasks})"
+            )
+        seen_roles: set[str] = set()
+        for idx, role in enumerate(input_tasks.get("roles") or ()):
+            role_id = str(role["id"])
+            if role_id in seen_roles:
+                raise MarketError(f"Duplicate role id in input_tasks.roles[{idx}]: {role_id!r}")
+            seen_roles.add(role_id)
+
     seen_fp: set[str] = set()
     for idx, item in enumerate(data.get("factor_presets") or ()):
         fp_id = str(item["id"])

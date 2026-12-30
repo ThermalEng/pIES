@@ -695,6 +695,19 @@ def _assemble_snapshot(
     _check_step_constraint_capability(
         artifact, selected_ref, generator_capabilities
     )
+    _check_period_constraint_capability(
+        artifact, selected_ref, generator_capabilities
+    )
+    _validate_period_factor_series(
+        canonical_doc=canonical_doc,
+        project_id=project_id,
+        dataset_infos=dataset_infos,
+        baseline_resolution=baseline_resolution,
+        expected_horizon=expected_horizon,
+        dataset_ids=dataset_ids,
+        seen_dataset_vids=seen_dataset_vids,
+        param_series_oids=param_series_oids,
+    )
     _check_network_capability(
         artifact, device_models, selected_ref, generator_capabilities
     )
@@ -1172,6 +1185,129 @@ def _check_step_constraint_capability(
             location={"object_type": "task", "field": fields[0]},
         )
 
+
+def _check_period_constraint_capability(
+    artifact: Any, generator_ref: object, capabilities: tuple[str, ...],
+) -> None:
+    """分期物理约束仅在完整声明 technical.period_constraints 能力后允许提交。"""
+    if "technical.period_constraints" in capabilities:
+        return
+    canonical = json.loads(artifact.canonical_text)
+    constraints = (canonical.get("planning") or {}).get("constraints") or {}
+    fields = [
+        f"planning.constraints.{key}"
+        for key, entry in sorted(constraints.items())
+        if entry.get("type") == "period_relation" and entry.get("enabled", True)
+    ]
+    if fields:
+        raise InvalidRequestError(
+            "所选生成器尚未实现分期物理约束（period_relation），不允许静默忽略",
+            code="TASK-REQ-007",
+            message_key="ies.diag.task.generator_missing_capabilities",
+            params={
+                "generator": generator_ref,
+                "missing_capabilities": ["technical.period_constraints"],
+                "fields": fields,
+            },
+            location={"object_type": "task", "field": fields[0]},
+        )
+
+
+def _validate_period_factor_series(
+    *,
+    canonical_doc: Mapping[str, Any],
+    project_id: int,
+    dataset_infos: Mapping[int, Any],
+    baseline_resolution: str,
+    expected_horizon: int,
+    dataset_ids: list[int],
+    seen_dataset_vids: set[int],
+    param_series_oids: list[int],
+) -> None:
+    """Check resolution/point_count and freeze dataset/object refs for period data_full factors."""
+    constraints = (canonical_doc.get("planning") or {}).get("constraints") or {}
+    for cid, entry in sorted(constraints.items()):
+        if not isinstance(entry, Mapping) or entry.get("type") != "period_relation":
+            continue
+        if entry.get("enabled", True) is False:
+            continue
+        for alias, ref in sorted((entry.get("references") or {}).items()):
+            if not isinstance(ref, Mapping):
+                continue
+            factor = ref.get("factor")
+            if not isinstance(factor, Mapping) or factor.get("kind") != "data_full":
+                continue
+            field = f"planning.constraints.{cid}.references.{alias}.factor"
+            ds_id = factor.get("dataset_id")
+            if isinstance(ds_id, int) and not isinstance(ds_id, bool):
+                ds_info = dataset_infos.get(ds_id)
+                if ds_info is None or ds_info.version_id is None or ds_info.object_id is None:
+                    raise InvalidRequestError(
+                        f"分期约束 {cid}.{alias} 引用的数据集 #{ds_id} 不存在或缺少有效版本",
+                        code="TASK-REQ-017",
+                        params={"project_id": project_id, "field": field, "dataset_id": ds_id},
+                        location={"object_type": "planning", "field": field},
+                    )
+                if ds_info.resolution != baseline_resolution:
+                    raise InvalidRequestError(
+                        f"分期约束 {cid}.{alias} 引用的数据集 #{ds_id} 分辨率 "
+                        f"{ds_info.resolution!r} 与项目基线 {baseline_resolution!r} 不一致",
+                        code="TASK-REQ-017",
+                        params={
+                            "project_id": project_id,
+                            "field": field,
+                            "dataset_id": ds_id,
+                            "dataset_resolution": ds_info.resolution,
+                            "baseline_resolution": baseline_resolution,
+                        },
+                        location={"object_type": "planning", "field": field},
+                    )
+                if ds_info.row_count != expected_horizon:
+                    raise InvalidRequestError(
+                        f"分期约束 {cid}.{alias} 引用的全周期数据集 #{ds_id} 点数 "
+                        f"({ds_info.row_count}) 不等于运营期总点数 ({expected_horizon})",
+                        code="TASK-REQ-017",
+                        params={
+                            "project_id": project_id,
+                            "field": field,
+                            "dataset_id": ds_id,
+                            "series_point_count": ds_info.row_count,
+                            "expected_point_count": expected_horizon,
+                        },
+                        location={"object_type": "planning", "field": field},
+                    )
+                if ds_info.version_id not in seen_dataset_vids:
+                    seen_dataset_vids.add(ds_info.version_id)
+                    dataset_ids.append(ds_info.version_id)
+                if str(ds_info.object_id).isdigit():
+                    oid_int = int(ds_info.object_id)
+                    if oid_int not in param_series_oids:
+                        param_series_oids.append(oid_int)
+            else:
+                sm = factor.get("series_meta")
+                if isinstance(sm, Mapping):
+                    if sm.get("resolution") != baseline_resolution:
+                        raise InvalidRequestError(
+                            f"分期约束 {cid}.{alias} 动态因子分辨率 {sm.get('resolution')!r} "
+                            f"与项目基线 {baseline_resolution!r} 不一致",
+                            code="TASK-REQ-017",
+                            params={"project_id": project_id, "field": field},
+                            location={"object_type": "planning", "field": field},
+                        )
+                    if sm.get("point_count") != expected_horizon:
+                        raise InvalidRequestError(
+                            f"分期约束 {cid}.{alias} 动态因子点数 ({sm.get('point_count')}) "
+                            f"不等于运营期总点数 ({expected_horizon})",
+                            code="TASK-REQ-017",
+                            params={"project_id": project_id, "field": field},
+                            location={"object_type": "planning", "field": field},
+                        )
+                content_block = factor.get("content")
+                if isinstance(content_block, Mapping) and str(content_block.get("object_id", "")).isdigit():
+                    oid_int = int(content_block["object_id"])
+                    if oid_int not in param_series_oids:
+                        param_series_oids.append(oid_int)
+
 def _check_network_capability(
     artifact: Any, models: Mapping[str, Any], generator_ref: object,
     capabilities: tuple[str, ...],
@@ -1577,6 +1713,7 @@ def _assembly_gate(
     )
     effective = next(iter(finance_snapshots.values()))
     planning = _project_planning_for(db, project_id, revision=planning_revision)
+    planning = _enrich_period_factor_metadata(db, project_id, planning)
     export_content = dict(content)
     # 装配名使用确定性项目标识（slug 要求 ASCII，项目名可能是中文）；
     # 不设 graph_id 兼容键。项目不存在即 404，不编造。
@@ -1594,6 +1731,61 @@ def _assembly_gate(
     if result.artifact is None:
         raise AssemblyValidationError(result.diagnostics)
     return result, effective
+
+
+def _enrich_period_factor_metadata(
+    db: Session, project_id: int, planning: dict,
+) -> dict:
+    """Freeze content object_id and series_meta on period_relation data_full factors before assembly gate."""
+    constraints = planning.get("constraints")
+    if not isinstance(constraints, Mapping):
+        return planning
+    has_ds_factor = any(
+        isinstance(entry, Mapping)
+        and entry.get("type") == "period_relation"
+        and any(
+            isinstance(ref, Mapping)
+            and isinstance(ref.get("factor"), Mapping)
+            and ref["factor"].get("kind") == "data_full"
+            and ref["factor"].get("dataset_id") is not None
+            for ref in (entry.get("references") or {}).values()
+        )
+        for entry in constraints.values()
+    )
+    if not has_ds_factor:
+        return planning
+
+    import copy
+
+    out = copy.deepcopy(planning)
+    dataset_infos = build_project_dataset_infos(db, project_id)
+    for _cid, entry in sorted((out.get("constraints") or {}).items()):
+        if not isinstance(entry, dict) or entry.get("type") != "period_relation":
+            continue
+        for _alias, ref in sorted((entry.get("references") or {}).items()):
+            if not isinstance(ref, dict):
+                continue
+            factor = ref.get("factor")
+            if not isinstance(factor, dict) or factor.get("kind") != "data_full":
+                continue
+            ds_id = factor.get("dataset_id")
+            if not isinstance(ds_id, int) or isinstance(ds_id, bool):
+                continue
+            ds_info = dataset_infos.get(ds_id)
+            if ds_info is None or ds_info.object_id is None:
+                continue
+            col = factor.get("column")
+            col_unit = ds_info.columns.get(col) if isinstance(col, str) else None
+            if col_unit is not None:
+                factor["unit"] = str(col_unit)
+            factor["content"] = {"object_id": str(ds_info.object_id), "media_type": "text/csv"}
+            if ds_info.resolution and ds_info.row_count and col_unit:
+                factor["series_meta"] = {
+                    "resolution": str(ds_info.resolution),
+                    "point_count": int(ds_info.row_count),
+                    "unit": str(col_unit),
+                }
+    return out
 
 
 def _dataset_contents_for(

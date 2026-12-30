@@ -14,6 +14,20 @@ consumes:
   - ies.engineering-solution@1.0.0
 produces:
   - ies.evaluation-report@1.0.0
+input_tasks:
+  min: 1
+  max: 2
+  roles:
+    - id: candidate
+      label:
+        zh-CN: 候选/改造方案任务
+        en-US: Candidate / Retrofit Task
+      required: true
+    - id: baseline
+      label:
+        zh-CN: 现状基准任务（可选，启用双任务增量敏感性）
+        en-US: Baseline Task (Optional, enables dual-task incremental sensitivity)
+      required: false
 capabilities:
   - evaluator.engineering_solution
   - evaluator.financial_sensitivity
@@ -175,6 +189,145 @@ parameters_schema:
         impact:
           zh-CN: 改变税后现金流折现因子而不改变税后 IRR，用于量化资金成本敏感性。
           en-US: Alters discounting of after-tax cash flows without changing IRR, quantifying cost-of-capital sensitivity.
+    near_zero_npv_threshold:
+      type: number
+      default: 1.0e-6
+      minimum: 0
+      engineering_semantics:
+        label:
+          zh-CN: 近零基准 NPV 阈值
+          en-US: Near-Zero Baseline NPV Threshold
+        description:
+          zh-CN: 当基准税后 NPV 绝对值不大于该阈值时，相对变化率（%）置空为 null。
+          en-US: When |baseline NPV| is at or below this threshold, relative percentage change is reported as null.
+    carrier_deltas_pct:
+      type: array
+      maxItems: 16
+      items:
+        type: object
+        required: [carrier, deltas_pct]
+        additionalProperties: false
+        properties:
+          carrier:
+            type: string
+            minLength: 1
+          deltas_pct:
+            type: array
+            minItems: 2
+            maxItems: 21
+            items:
+              type: number
+              minimum: -95
+              maximum: 500
+      engineering_semantics:
+        label:
+          zh-CN: 按能源载体统一调价（%）
+          en-US: Per-Carrier Tariff Perturbations (%)
+        description:
+          zh-CN: 指定载体名称（如 electricity、natural_gas）及其百分比扰动列表。
+          en-US: List of energy carrier names and uniform percentage shift grids applied to matching tariffs and max-capacity charges.
+    item_perturbations:
+      type: array
+      maxItems: 32
+      items:
+        type: object
+        required: [kind, instance_id, deltas_pct]
+        additionalProperties: false
+        properties:
+          slot:
+            type: string
+            enum: [candidate, baseline]
+            default: candidate
+          kind:
+            type: string
+            enum: [construction, maintenance, energy_tariff, max_capacity]
+          instance_id:
+            type: string
+            minLength: 1
+          item_id:
+            type: string
+            minLength: 1
+          interface_id:
+            type: string
+            minLength: 1
+          property:
+            type: string
+            minLength: 1
+          label:
+            type: string
+            minLength: 1
+          deltas_pct:
+            type: array
+            minItems: 2
+            maxItems: 21
+            items:
+              type: number
+              minimum: -95
+              maximum: 500
+      engineering_semantics:
+        label:
+          zh-CN: 细粒度分项点选扰动
+          en-US: Fine-Grained Item Perturbations
+        description:
+          zh-CN: 精确到任务槽位、设备实例、费用条目与计价属性或端口费用分量的百分比扰动。
+          en-US: Percentage perturbations targeting specific slot, device instance, cost item, and pricing property or port component.
+    breakeven:
+      type: object
+      additionalProperties: false
+      properties:
+        target_mode:
+          type: string
+          enum: [npv_zero, irr_non_negative]
+          default: npv_zero
+        targets:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            required: [kind]
+            additionalProperties: false
+            properties:
+              kind:
+                type: string
+                enum: [unit_price, total_price, subsidy, peak_valley_spread]
+              slot:
+                type: string
+                enum: [candidate, baseline]
+                default: candidate
+              instance_id:
+                type: string
+                minLength: 1
+              item_id:
+                type: string
+                minLength: 1
+              interface_id:
+                type: string
+                minLength: 1
+              property:
+                type: string
+                minLength: 1
+              label:
+                type: string
+                minLength: 1
+              current_value:
+                type: number
+              min_value:
+                type: number
+              max_value:
+                type: number
+              step:
+                type: number
+                exclusiveMinimum: 0
+              tolerance:
+                type: number
+                exclusiveMinimum: 0
+      engineering_semantics:
+        label:
+          zh-CN: 投资临界值反求配置
+          en-US: Breakeven Solver Configuration
+        description:
+          zh-CN: 按 NPV=0 或 IRR≥0% 反求最高可接受单价/总价、最低必要补贴或最低峰谷价差，输出双正交扫描状态与连续安全余量。
+          en-US: Solves breakeven thresholds for unit/total price, subsidy, or peak-valley spread with orthogonal scan status and continuous safety margin.
 resources:
   default:
     cpu: 1

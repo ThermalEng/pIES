@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.evaluator.incremental_finance
+kind: evaluator
+version: "1.0.0"
+name:
+  zh_cn: 技改增量财务评价（有无对比）
+  en_us: Retrofit Incremental Financial Evaluator (With-vs-Without)
+description: Dual-task incremental after-tax financial evaluator comparing a retrofit candidate task against an independent baseline task using standalone cashflows, enforcing strict discount-rate parity and preventing double-differencing.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=2.0.0,<3.0.0"
+delisted: false

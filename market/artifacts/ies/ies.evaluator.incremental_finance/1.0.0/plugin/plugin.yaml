@@ -1,0 +1,141 @@
+schema: ies.algorithm-plugin
+schema_version: "1.0.0"
+plugin_id: ies.evaluator.incremental_finance
+version: "1.0.0"
+kind: evaluator
+name:
+  zh_cn: 技改增量财务评价（有无对比）
+  en_us: Retrofit Incremental Financial Evaluator (With-vs-Without)
+description: Dual-task incremental after-tax financial evaluator comparing a retrofit candidate task against an independent baseline task using standalone cashflows, enforcing strict discount-rate parity and preventing double-differencing.
+license: MPL-2.0
+compatibility:
+  pies: ">=2.0.0,<3.0.0"
+consumes:
+  - ies.engineering-solution@1.0.0
+produces:
+  - ies.evaluation-report@1.0.0
+outputs:
+  - metrics
+input_tasks:
+  min: 2
+  max: 2
+  roles:
+    - id: candidate
+      label:
+        zh-CN: 改造方案任务
+        en-US: Retrofit Candidate Task
+      required: true
+    - id: baseline
+      label:
+        zh-CN: 现状基准任务
+        en-US: Baseline Task
+      required: true
+requires_tier1_contracts:
+  - ies.financial-evaluation@1.0.0
+indicators:
+  - id: incremental_npv
+    label:
+      zh-CN: 增量税后净现值（ΔNPV）
+      en-US: Incremental After-Tax NPV
+    unit: CNY
+    description:
+      zh-CN: 改造方案与现状基准各自独立计税原始现金流之差按统一原始折现率折现的增量净现值。
+      en-US: Net present value of incremental standalone after-tax cashflows discounted at the shared original discount rate.
+  - id: incremental_irr
+    label:
+      zh-CN: 增量内部收益率（ΔIRR）
+      en-US: Incremental IRR
+    unit: "%"
+    description:
+      zh-CN: 增量净现金流序列的内部收益率（无解、多解或退化时置空并在表中标注六态状态）。
+      en-US: Internal rate of return of incremental net cashflows (null when no_solution/multiple/degenerate; 6-state status disclosed in table).
+  - id: incremental_static_payback
+    label:
+      zh-CN: 增量静态投资回收期
+      en-US: Incremental Static Payback Period
+    unit: a
+    description:
+      zh-CN: 增量净现金流累计转正所需年数（未收回或无初期净投入时置空）。
+      en-US: Years until cumulative incremental cashflow turns non-negative (null if unrecovered or not applicable).
+  - id: incremental_dynamic_payback
+    label:
+      zh-CN: 增量动态投资回收期
+      en-US: Incremental Dynamic Payback Period
+    unit: a
+    description:
+      zh-CN: 折现增量净现金流累计转正所需年数（未收回或无初期净投入时置空）。
+      en-US: Years until cumulative discounted incremental cashflow turns non-negative (null if unrecovered or not applicable).
+  - id: incremental_capex
+    label:
+      zh-CN: 增量建设投资（ΔCAPEX）
+      en-US: Incremental CAPEX
+    unit: CNY
+    description:
+      zh-CN: 改造方案建设总投资减去现状基准建设总投资。
+      en-US: Candidate construction total minus baseline construction total.
+  - id: candidate_standalone_npv
+    label:
+      zh-CN: 改造方案独立税后净现值
+      en-US: Candidate Standalone After-Tax NPV
+    unit: CNY
+  - id: baseline_standalone_npv
+    label:
+      zh-CN: 现状基准独立税后净现值
+      en-US: Baseline Standalone After-Tax NPV
+    unit: CNY
+  - id: net_co2_reduction_tonnes
+    label:
+      zh-CN: 评价期碳排净减排量
+      en-US: Net CO2 Reduction
+    unit: tCO2
+    description:
+      zh-CN: 现状基准总碳排放减去改造方案总碳排放（双方均含碳排评价报告时输出，否则为 null）。
+      en-US: Baseline total CO2 emissions minus candidate total CO2 emissions (populated when both tasks have carbon reports; null otherwise).
+runtime:
+  entrypoint:
+    - python3
+    - evaluate.py
+  language: python
+  python: "3.12"
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    candidate_label:
+      type: string
+      minLength: 1
+      default: 改造方案
+      engineering_semantics:
+        label:
+          zh-CN: 改造方案显示名称
+          en-US: Candidate Display Label
+        description:
+          zh-CN: 报告图表与对比表中用于标识槽位 0（改造方案任务）的名称。
+          en-US: Display label for slot 0 (retrofit candidate task) in report tables and charts.
+    baseline_label:
+      type: string
+      minLength: 1
+      default: 现状基准
+      engineering_semantics:
+        label:
+          zh-CN: 现状基准显示名称
+          en-US: Baseline Display Label
+        description:
+          zh-CN: 报告图表与对比表中用于标识槽位 1（现状基准任务）的名称。
+          en-US: Display label for slot 1 (baseline task) in report tables and charts.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 512
+    timeout_seconds: 120
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 300
+    process_limit: 16
+tests:
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
+extensions: {}

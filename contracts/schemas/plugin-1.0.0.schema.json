@@ -107,6 +107,14 @@
       "minItems": 1,
       "items": { "$ref": "#/$defs/indicator_spec" }
     },
+    "input_tasks": {
+      "$ref": "#/$defs/input_tasks_spec"
+    },
+    "requires_tier1_contracts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/contract_ref" },
+      "uniqueItems": true
+    },
     "factor_presets": {
       "type": "array",
       "minItems": 1,
@@ -426,7 +434,11 @@
       },
       "else": {
         "not": {
-          "required": ["indicators"]
+          "anyOf": [
+            { "required": ["indicators"] },
+            { "required": ["input_tasks"] },
+            { "required": ["requires_tier1_contracts"] }
+          ]
         }
       }
     },
@@ -487,6 +499,29 @@
         "label": { "$ref": "#/$defs/localized_text" },
         "unit": { "type": "string", "minLength": 1 },
         "description": { "$ref": "#/$defs/localized_text" }
+      }
+    },
+    "input_task_role_spec": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
+        "label": { "$ref": "#/$defs/localized_text" },
+        "required": { "type": "boolean" }
+      }
+    },
+    "input_tasks_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min": { "type": "integer", "minimum": 1 },
+        "max": { "type": ["integer", "null"], "minimum": 1 },
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/input_task_role_spec" }
+        }
       }
     },
     "factor_preset": {

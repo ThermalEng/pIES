@@ -16,10 +16,10 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from contracts import public_format
 from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
+from contracts import public_format
 from iesplan import __version__
 from iesplan import audit as audit_domain
 from iesplan import ecosystem as ecosystem_domain
@@ -606,6 +606,10 @@ def _extract_metadata_from_manifest(manifest: Mapping[str, Any]) -> dict[str, An
         meta["iteration"] = dict(manifest["iteration"])
     if manifest.get("indicators") is not None:
         meta["indicators"] = [dict(item) for item in manifest["indicators"]]
+    if isinstance(manifest.get("input_tasks"), Mapping):
+        meta["input_tasks"] = dict(manifest["input_tasks"])
+    if manifest.get("requires_tier1_contracts") is not None:
+        meta["requires_tier1_contracts"] = [str(c) for c in manifest["requires_tier1_contracts"]]
     if manifest.get("factor_presets") is not None:
         meta["factor_presets"] = [dict(item) for item in manifest["factor_presets"]]
     if manifest.get("parameter_presets") is not None:

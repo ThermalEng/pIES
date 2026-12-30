@@ -88,6 +88,8 @@ def _stage_spec_from_artifact(record: LocalArtifactRecord) -> StagePluginSpec:
             "factor_presets": list(meta.get("factor_presets") or ()),
             "parameter_presets": list(meta.get("parameter_presets") or ()),
             "math_model": meta.get("math_model"),
+            "input_tasks": meta.get("input_tasks"),
+            "requires_tier1_contracts": list(meta.get("requires_tier1_contracts") or ()),
         }
     )
 
@@ -339,6 +341,17 @@ def resolve_local_evaluator_produces(db: Session, ref: str) -> tuple[str, ...] |
     if rec is None or rec.approval_status != "approved":
         return None
     return tuple(rec.metadata_json.get("produces") or ())
+
+
+def resolve_local_evaluator_spec(db: Session, ref: str) -> StagePluginSpec | None:
+    """读取已批准本地评价器的完整 StagePluginSpec（含 input_tasks、requires_tier1_contracts、produces）。"""
+    parts = _split_ref(ref)
+    if parts is None:
+        return None
+    rec = ecosystem_domain.get_artifact_by_identity(db, "evaluator", parts[0], parts[1])
+    if rec is None or rec.approval_status != "approved":
+        return None
+    return _stage_spec_from_artifact(rec)
 
 
 def resolve_stage_specs_for_user(

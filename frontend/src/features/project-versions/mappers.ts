@@ -102,5 +102,8 @@ export function applySchemeRequestFromInput(input: ApplySchemeInput): ApplySchem
   return {
     task_id: input.task_id,
     solution_id: input.solution_id,
+    ...(input.lock_build_and_bounds !== undefined
+      ? { lock_build_and_bounds: input.lock_build_and_bounds }
+      : {}),
   }
 }

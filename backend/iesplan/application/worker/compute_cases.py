@@ -267,6 +267,29 @@ def _collect_price_resource_ids(doc: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
+def _collect_period_factor_resource_ids(doc: Mapping[str, Any]) -> tuple[str, ...]:
+    """Collect frozen storage object IDs referenced by enabled period_relation data_full factors."""
+    oids: list[str] = []
+    constraints = (doc.get("planning") or {}).get("constraints") or {}
+    for _cid, entry in sorted(constraints.items()):
+        if not isinstance(entry, Mapping) or entry.get("type") != "period_relation":
+            continue
+        if entry.get("enabled", True) is False:
+            continue
+        for _alias, ref in sorted((entry.get("references") or {}).items()):
+            if not isinstance(ref, Mapping):
+                continue
+            factor = ref.get("factor")
+            if not isinstance(factor, Mapping) or factor.get("kind") != "data_full":
+                continue
+            content_block = factor.get("content")
+            if isinstance(content_block, Mapping) and content_block.get("object_id"):
+                oid = str(content_block["object_id"])
+                if oid not in oids:
+                    oids.append(oid)
+    return tuple(oids)
+
+
 def _collect_parameter_series_object_ids(snapshot: Any) -> tuple[str, ...]:
     ext = getattr(snapshot, "extension_versions", None)
     if not isinstance(ext, Mapping):
@@ -422,6 +445,10 @@ def load_compute_inputs(
         for object_id in _collect_price_resource_ids(doc):
             if object_id not in fixed_resources:
                 key: int | str = int(object_id) if object_id.isdigit() else object_id
+                fixed_resources[object_id] = get_object_content(db, key)
+        for object_id in _collect_period_factor_resource_ids(doc):
+            if object_id not in fixed_resources:
+                key = int(object_id) if object_id.isdigit() else object_id
                 fixed_resources[object_id] = get_object_content(db, key)
         for object_id in _collect_parameter_series_object_ids(snapshot):
             if object_id not in fixed_resources:

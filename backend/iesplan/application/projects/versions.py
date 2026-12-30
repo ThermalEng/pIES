@@ -17,8 +17,10 @@ audit 领域公开门面, storage 经 content_objects)``；不导入 ORM、不�
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -526,6 +528,101 @@ def _scheme_params(db: Session, package: Any, snapshot: Any) -> list[dict[str, A
     )
 
 
+def _locked_decimal_str(value: object) -> str:
+    """Format a sealed numeric solution value as a non-negative canonical decimal string."""
+    dec = Decimal(str(value))
+    if dec == 0:
+        return "0"
+    if dec < 0:
+        dec = Decimal("0")
+    normalized = format(dec, "f")
+    if "." in normalized:
+        normalized = normalized.rstrip("0").rstrip(".")
+    return normalized or "0"
+
+
+def _sealed_solution_construction_units(
+    db: Session,
+    package: Any,
+) -> dict[str, dict[str, Any]]:
+    """Extract sealed construction_units map keyed by unit_id (empty if absent)."""
+    raw = _get_object(db, package.object_id)
+    inner = results_domain.evidence_inner(json.loads(raw.decode("utf-8")))
+    compute_result = inner.get("compute_result")
+    if compute_result is None:
+        return {}
+    solution = compute_result["outputs"].get("solution")
+    if not isinstance(solution, Mapping):
+        return {}
+    units = solution.get("construction_units")
+    if not isinstance(units, list):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for entry in units:
+        if isinstance(entry, Mapping) and isinstance(entry.get("unit_id"), str):
+            out[entry["unit_id"]] = dict(entry)
+    return out
+
+
+def _build_locked_planning_config(
+    raw_planning: Mapping[str, Any],
+    params: list[dict[str, Any]],
+    sealed_units: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Derive a new PlanningConfig dict locking all variable bounds and construction states.
+
+    Preserves all devices, economics entries, construction_units IDs, and
+    amount_relation/amounts references intact. Built optional units become
+    ``mandatory`` (z=1) and unbuilt optional units become ``excluded`` (z=0).
+    """
+    from iesplan.core.contracts.planning_config import PlanningConfig
+
+    locked = copy.deepcopy(dict(raw_planning))
+    val_by_var: dict[str, str] = {
+        str(p["variable"]): _locked_decimal_str(p["value"])
+        for p in params
+    }
+    unbuilt_scales: set[str] = set()
+    units = locked.get("construction_units")
+    if isinstance(units, dict):
+        for unit_id, unit_cfg in units.items():
+            if not isinstance(unit_cfg, dict):
+                continue
+            sealed = sealed_units.get(unit_id)
+            if sealed is None:
+                continue
+            is_built = bool(sealed.get("built"))
+            if is_built:
+                if unit_cfg.get("mode") == "optional":
+                    unit_cfg["mode"] = "mandatory"
+                scales_list = sealed.get("scales")
+                if isinstance(scales_list, list):
+                    for sc in scales_list:
+                        if isinstance(sc, Mapping) and sc.get("planning_variable_id"):
+                            val_by_var[str(sc["planning_variable_id"])] = _locked_decimal_str(
+                                sc["value"]
+                            )
+            else:
+                unit_cfg["mode"] = "excluded"
+                scales_map = unit_cfg.get("scales")
+                if isinstance(scales_map, dict):
+                    for scale_var in scales_map:
+                        unbuilt_scales.add(str(scale_var))
+                        val_by_var[str(scale_var)] = "0"
+
+    variables = locked.get("variables")
+    if isinstance(variables, dict):
+        for var_name, var_cfg in variables.items():
+            if not isinstance(var_cfg, dict):
+                continue
+            bound_str = "0" if var_name in unbuilt_scales else val_by_var.get(var_name)
+            if bound_str is not None:
+                var_cfg["lower_bound"] = bound_str
+                var_cfg["upper_bound"] = bound_str
+
+    return PlanningConfig.from_dict(locked).to_dict()
+
+
 def apply_scheme(
     db: Session,
     user: UserRecord,
@@ -535,6 +632,7 @@ def apply_scheme(
     solution_id: int,
     name: str | None = None,
     description: str | None = None,
+    lock_build_and_bounds: bool = False,
 ) -> dict[str, Any]:
     """事务型应用方案(真实规划参数 → 来源版本派生新草稿 + 新版本)；统一提交或回滚。
 
@@ -611,6 +709,22 @@ def apply_scheme(
         eff_lineage, plan_rev = _source_pins(
             db, project_id, src_content, actor_user_id=user.id
         )
+        if lock_build_and_bounds and plan_rev is not None:
+            src_plan_row = configuration_domain.get_planning_revision(db, project_id, plan_rev)
+            if src_plan_row is not None:
+                sealed_units = _sealed_solution_construction_units(db, package)
+                locked_content = _build_locked_planning_config(
+                    src_plan_row.content, params, sealed_units
+                )
+                next_plan_rev = configuration_domain.next_planning_revision(db, project_id)
+                configuration_domain.append_planning(
+                    db,
+                    project_id=project_id,
+                    revision=next_plan_rev,
+                    content=locked_content,
+                    created_by=user.id,
+                )
+                plan_rev = next_plan_rev
         content_object_id = _store_content_object(db, draft_content)
         new_draft = project_domain.create_draft(
             db,
@@ -686,6 +800,7 @@ def apply_scheme(
                 "evidence_package_id": package.id,
                 "solution_id": solution_id,
                 "source_result_id": source_result_id,
+                "lock_build_and_bounds": lock_build_and_bounds,
             },
         )
         db.commit()

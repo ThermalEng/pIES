@@ -50,6 +50,7 @@ export interface QualityReportDto {
   unit?: string | null
   source_mode?: DatasetSourceMode | string | null
   schema?: string | null
+  notes?: Record<string, string> | null
 }
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,7 @@ from iesplan.assembly.financial_relations import (
 )
 from iesplan.assembly.network import PortBus, PortNetwork, build_port_buses, build_port_network
 from iesplan.assembly.parser import ParseDocResult, parse_assembly_doc
+from iesplan.assembly.rules.period import check_period_relations
 from iesplan.assembly.rules.planning import check_planning
 from iesplan.assembly.rules.step import check_step_relations
 from iesplan.assembly.system_equations import system_relations
@@ -91,6 +92,7 @@ __all__ = [
     "validate_project_export",
     "check_planning",
     "check_step_relations",
+    "check_period_relations",
     "check_amount_relations",
     "consumed_amounts",
     "FinancialNodeKey",

@@ -74,7 +74,7 @@
         "properties": {
           "unit_id": { "type": "string", "minLength": 1 },
           "instance_id": { "type": "string", "minLength": 1 },
-          "mode": { "enum": ["mandatory", "optional"] },
+          "mode": { "enum": ["mandatory", "optional", "excluded"] },
           "built": { "type": "boolean" },
           "scales": {
             "type": "array",

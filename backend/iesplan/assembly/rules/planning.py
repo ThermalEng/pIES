@@ -393,7 +393,10 @@ def check_planning(
         except PlanningConfigError as exc:
             _plan_fail(diags, ASM_PLAN_UNDEF, field, "constraint_invalid", {"detail": str(exc)})
             continue
-        if constraint.type in ("step_relation", "amount_relation") or not constraint.enabled:
+        if (
+            constraint.type in ("step_relation", "amount_relation", "period_relation")
+            or not constraint.enabled
+        ):
             continue
         _check_expression(
             constraint.expression,
@@ -405,10 +408,12 @@ def check_planning(
         )
 
     from iesplan.assembly.amounts import check_amount_relations
+    from iesplan.assembly.rules.period import check_period_relations
     from iesplan.assembly.rules.step import check_step_relations
 
     check_step_relations(planning, devices, registry, diags)
     check_amount_relations(planning, snapshot, diags)
+    check_period_relations(planning, devices, registry, doc.get("system_equations") or {}, diags)
 
 
 __all__ = ["check_planning", "finance_identifiers"]

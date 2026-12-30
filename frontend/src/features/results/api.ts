@@ -154,3 +154,187 @@ export async function retryEvaluator(
     hint: res.hint,
   }
 }
+
+export interface ImportedEvidenceSummary {
+  package_id: number | null
+  evidence_kind: string
+  evaluator_refs: string[]
+  task_summary: Record<string, unknown> | null
+  bound_slots_summary: Array<Record<string, unknown>> | null
+  created_at: string | null
+  read_only: boolean
+}
+
+export interface ImportedEvidenceDetail {
+  package_id: number
+  evidence_kind: string
+  read_only: boolean
+  package: Record<string, unknown>
+  task: Record<string, unknown> | null
+  bound_slots: Array<Record<string, unknown>> | null
+  evaluator_ref: string | null
+  parameters: Record<string, unknown> | null
+  solver_summary: Record<string, unknown> | null
+  financial_evaluation: Record<string, unknown> | null
+  evaluation_reports: Array<Record<string, unknown>>
+  evaluator_results: Array<Record<string, unknown>>
+}
+
+export interface PostSolveConfigListItem {
+  config: {
+    id: number
+    project_id: number
+    name: string
+    evaluator_ref: string
+    parameters: Record<string, unknown>
+    slot_bindings: Array<{ task_id: number; role?: string | null; evidence_package_id?: number | null }>
+    revision: number
+    created_at: string | null
+    updated_at: string | null
+  }
+  latest_run: {
+    id: number
+    status: string
+    waiting_task_ids: number[]
+    termination_reason: Record<string, unknown> | null
+    created_at: string | null
+    finished_at: string | null
+  } | null
+  latest_evidence_package_id: number | null
+  external_update_available: boolean
+  external_updates: Array<{
+    task_id: number
+    sealed_evidence_package_id: number
+    latest_evidence_package_id: number
+  }>
+}
+
+/**
+ * 列出宿主项目已导入的只读历史封存证据（不依赖本地 Task 记录，ADR-0026）。
+ */
+export async function listImportedEvidence(
+  projectId: number,
+  signal?: AbortSignal,
+): Promise<ImportedEvidenceSummary[]> {
+  const res = await request<{ items: ImportedEvidenceSummary[] }>(
+    `/projects/${projectId}/imported-evidence`,
+    { signal },
+  )
+  return res.items ?? []
+}
+
+/**
+ * 直接打开宿主项目某条已导入只读历史封存证据（涵盖单任务与跨项目报告）。
+ */
+export async function getImportedEvidence(
+  projectId: number,
+  packageId: number,
+  signal?: AbortSignal,
+): Promise<ImportedEvidenceDetail> {
+  const res = await request<{ evidence: ImportedEvidenceDetail }>(
+    `/projects/${projectId}/imported-evidence/${packageId}`,
+    { signal },
+  )
+  return res.evidence
+}
+
+/**
+ * 列出宿主项目算后评价配置与最新运行/修订状态。
+ */
+export async function listPostSolveEvaluations(
+  projectId: number,
+  taskId?: number,
+  signal?: AbortSignal,
+): Promise<PostSolveConfigListItem[]> {
+  const res = await request<{ items: PostSolveConfigListItem[] }>(
+    `/projects/${projectId}/post-solve-evaluations`,
+    {
+      query: taskId !== undefined ? { task_id: taskId } : undefined,
+      signal,
+    },
+  )
+  return res.items ?? []
+}
+
+export interface PostSolveRevisionItem {
+  evidence_package_id: number
+  post_solve_eval_run_id: number
+  config_revision: number
+  evaluator_ref: string
+  status: string
+  created_at: string | null
+}
+
+export interface PostSolveEvidenceDetail {
+  evidence_package_id: number
+  evidence_kind: string
+  status: string
+  created_at: string | null
+  content: {
+    schema?: string
+    schema_version?: string
+    evidence_kind?: string
+    evaluator_ref?: string
+    config_id?: number
+    config_revision?: number
+    post_solve_eval_run_id?: number
+    parameters?: Record<string, unknown>
+    bound_slots?: Array<Record<string, unknown>>
+    compute_result?: {
+      outputs?: {
+        evaluation_reports?: Array<Record<string, unknown>>
+        financial_evaluation?: Record<string, unknown> | null
+        evaluator_results?: Array<Record<string, unknown>>
+      }
+    }
+  }
+}
+
+/**
+ * 保存宿主项目算后评价配置并按结构化等价比对触发反应式增量重算。
+ */
+export async function savePostSolveEvaluation(
+  projectId: number,
+  input: {
+    config_id?: number | null
+    name: string
+    evaluator_ref: string
+    parameters: Record<string, unknown>
+    slot_bindings: Array<{ task_id: number; role?: string | null; evidence_package_id?: number | null }>
+  },
+): Promise<{ config: PostSolveConfigListItem['config']; run: PostSolveConfigListItem['latest_run']; reused: boolean }> {
+  return request(`/projects/${projectId}/post-solve-evaluations`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+/**
+ * 列出指定算后评价配置的全部追加式不可变证据修订。
+ */
+export async function listPostSolveRevisions(
+  projectId: number,
+  configId: number,
+  signal?: AbortSignal,
+): Promise<PostSolveRevisionItem[]> {
+  const res = await request<{ revisions: PostSolveRevisionItem[] }>(
+    `/projects/${projectId}/post-solve-evaluations/${configId}/revisions`,
+    { signal },
+  )
+  return res.revisions ?? []
+}
+
+/**
+ * 读取宿主项目值封存的算后评价证据载荷。
+ */
+export async function getPostSolveEvidence(
+  projectId: number,
+  packageId: number,
+  signal?: AbortSignal,
+): Promise<PostSolveEvidenceDetail> {
+  const res = await request<{ evidence: PostSolveEvidenceDetail }>(
+    `/projects/${projectId}/post-solve-evaluations/evidence/${packageId}`,
+    { signal },
+  )
+  return res.evidence
+}

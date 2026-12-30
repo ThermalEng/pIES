@@ -30,11 +30,34 @@ from iesplan.core.diagnostics import Diagnostic, make_diag
 #: 目标方向。
 OBJECTIVE_SENSES: Final[tuple[str, ...]] = ("minimize", "maximize")
 
-#: 约束种类白名单（标量关系 / 逐时步关系 / 财务金额关系，ADR-0024）。
+#: 约束种类白名单（标量关系 / 逐时步关系 / 财务金额关系 / 分期物理关系）。
 CONSTRAINT_TYPES: Final[tuple[str, ...]] = (
     "scalar_relation",
     "step_relation",
     "amount_relation",
+    "period_relation",
+)
+
+#: 分期物理关系可选作用域（省略为全运营期单条标量）。
+PERIOD_CONSTRAINT_SCOPES: Final[tuple[str, ...]] = (
+    "each_operation_year",
+    "each_tax_month",
+)
+
+#: 分期物理关系引用类型白名单。
+PERIOD_REFERENCE_KINDS: Final[tuple[str, ...]] = (
+    "device_flow",
+    "device_variable",
+    "system_quantity",
+    "device_property",
+)
+
+#: 分期物理关系聚合/采样算子白名单。
+PERIOD_AGGREGATIONS: Final[tuple[str, ...]] = (
+    "integrate",
+    "sum",
+    "initial",
+    "end",
 )
 
 #: 表达式最大长度(受限声明式语法, 防病态输入)。
@@ -243,15 +266,18 @@ class Constraint:
     """规划/系统约束(命名映射中的一项)。
 
     属性:
-        type: 约束种类白名单(scalar_relation/step_relation/amount_relation)。
+        type: 约束种类白名单(scalar_relation/step_relation/amount_relation/period_relation)。
         expression: 受限声明式表达式。
         enabled: 是否启用(False=保留但不参与规划)。
+        references: 局部别名引用映射（step_relation/amount_relation/period_relation）。
+        scope: 分期作用域（仅 period_relation 可选：each_operation_year / each_tax_month；None=全运营期）。
     """
 
     type: str
     expression: str
     enabled: bool = True
     references: Mapping[str, Mapping[str, object]] | None = None
+    scope: str | None = None
 
     def __post_init__(self) -> None:
         if self.type not in CONSTRAINT_TYPES:
@@ -273,6 +299,8 @@ class Constraint:
             raise PlanningConfigError(
                 f"enabled 必须为布尔值, 实际 {type(self.enabled).__name__}"
             )
+        if self.type != "period_relation" and self.scope is not None:
+            raise PlanningConfigError("只有 period_relation 约束允许 scope")
 
         if self.type == "step_relation":
             if not isinstance(self.references, Mapping) or not self.references:
@@ -308,14 +336,36 @@ class Constraint:
                 )
                 refs[alias] = MappingProxyType({**target, "period": MappingProxyType(period)})
             object.__setattr__(self, "references", MappingProxyType(refs))
+        elif self.type == "period_relation":
+            if self.scope is not None and self.scope not in PERIOD_CONSTRAINT_SCOPES:
+                raise PlanningConfigError(
+                    f"period_relation.scope 非法: {self.scope!r}, 允许值 {PERIOD_CONSTRAINT_SCOPES}"
+                )
+            if not isinstance(self.references, Mapping) or not self.references:
+                raise PlanningConfigError("period_relation.references 必须为非空映射")
+            refs = {}
+            for alias, target in sorted(self.references.items(), key=lambda item: str(item[0])):
+                if not isinstance(alias, str) or re.fullmatch(r"[a-z][a-z0-9_]*", alias) is None:
+                    raise PlanningConfigError(f"非法局部别名: {alias!r}")
+                refs[alias] = _freeze_mapping(_period_constraint_reference(target, alias))
+            object.__setattr__(self, "references", MappingProxyType(refs))
         elif self.references is not None:
-            raise PlanningConfigError("只有 step_relation/amount_relation 约束允许 references")
+            raise PlanningConfigError(
+                "只有 step_relation/amount_relation/period_relation 约束允许 references"
+            )
 
     def to_dict(self) -> dict:
-        value = {"type": self.type, "expression": self.expression, "enabled": self.enabled}
-        if self.type in ("step_relation", "amount_relation"):
+        value: dict[str, Any] = {
+            "type": self.type,
+            "expression": self.expression,
+            "enabled": self.enabled,
+        }
+        if self.type == "period_relation" and self.scope is not None:
+            value["scope"] = self.scope
+        if self.type in ("step_relation", "amount_relation", "period_relation"):
+            assert self.references is not None
             value["references"] = {
-                alias: {key: dict(item) if isinstance(item, Mapping) else item for key, item in ref.items()}
+                alias: _thaw_mapping(ref)
                 for alias, ref in self.references.items()
             }
         return value
@@ -324,7 +374,7 @@ class Constraint:
     def from_dict(cls, mapping: object) -> Constraint:
         if not isinstance(mapping, Mapping):
             raise PlanningConfigError("约束必须是字典")
-        unknown = set(mapping) - {"type", "expression", "enabled", "references"}
+        unknown = set(mapping) - {"type", "expression", "enabled", "references", "scope"}
         if unknown:
             raise PlanningConfigError(f"约束存在未知字段: {sorted(unknown)}")
         missing = {"type", "expression"} - set(mapping)
@@ -335,12 +385,217 @@ class Constraint:
             raise PlanningConfigError(
                 f"enabled 必须为布尔值, 实际 {type(enabled).__name__}"
             )
+        raw_scope = mapping.get("scope")
+        if raw_scope is not None and not isinstance(raw_scope, str):
+            raise PlanningConfigError(f"scope 必须为字符串或 null, 实际 {type(raw_scope).__name__}")
         return cls(
             type=str(mapping["type"]),
             expression=str(mapping["expression"]),
             enabled=enabled,
             references=mapping.get("references"),
+            scope=raw_scope,
         )
+
+
+def _freeze_mapping(value: object) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({str(k): _freeze_mapping(v) for k, v in value.items()})
+    return value
+
+
+def _thaw_mapping(value: object) -> Any:
+    if isinstance(value, Mapping):
+        return {str(k): _thaw_mapping(v) for k, v in value.items()}
+    return value
+
+
+def _period_constraint_factor(value: object, alias: str) -> dict[str, Any]:
+    """Validate optional weighting factor on a period_relation reference."""
+    if not isinstance(value, Mapping):
+        raise PlanningConfigError(f"引用 {alias!r} factor 必须为映射")
+    kind = value.get("kind")
+    if kind == "constant":
+        if set(value) != {"kind", "value", "unit"}:
+            raise PlanningConfigError(f"引用 {alias!r} constant factor 只允许 kind/value/unit 三个字段")
+        raw_val = value["value"]
+        if isinstance(raw_val, bool) or raw_val is None:
+            raise PlanningConfigError(f"引用 {alias!r} factor.value 必须为有限数值")
+        if isinstance(raw_val, (int, float)):
+            fval = float(raw_val)
+        elif isinstance(raw_val, (Decimal, str)):
+            try:
+                fval = float(Decimal(str(raw_val)))
+            except (InvalidOperation, Overflow, ValueError) as exc:
+                raise PlanningConfigError(f"引用 {alias!r} factor.value 数值解析失败") from exc
+        else:
+            raise PlanningConfigError(f"引用 {alias!r} factor.value 类型不受支持")
+        import math
+
+        if not math.isfinite(fval):
+            raise PlanningConfigError(f"引用 {alias!r} factor.value 禁止 NaN/Infinity")
+        unit = value["unit"]
+        if not isinstance(unit, str) or not unit.strip():
+            raise PlanningConfigError(f"引用 {alias!r} factor.unit 必须为非空字符串")
+        return {"kind": "constant", "value": fval, "unit": unit.strip()}
+    if kind == "data_full":
+        allowed = {"kind", "dataset_id", "path", "column", "unit", "content", "series_meta"}
+        unknown = set(value) - allowed
+        if unknown:
+            raise PlanningConfigError(f"引用 {alias!r} data_full factor 存在未知字段: {sorted(unknown)}")
+        has_ds = value.get("dataset_id") is not None
+        has_path = value.get("path") is not None
+        if not has_ds and not has_path:
+            raise PlanningConfigError(f"引用 {alias!r} data_full factor 必须提供 dataset_id 或 path")
+        out: dict[str, Any] = {"kind": "data_full"}
+        if has_ds:
+            ds_id = value["dataset_id"]
+            if isinstance(ds_id, bool) or not isinstance(ds_id, int) or ds_id < 1:
+                raise PlanningConfigError(f"引用 {alias!r} factor.dataset_id 必须为正整数")
+            out["dataset_id"] = ds_id
+            col = value.get("column")
+            if not isinstance(col, str) or not col.strip():
+                raise PlanningConfigError(f"引用 {alias!r} 指定 dataset_id 时必须提供非空 column")
+            out["column"] = col.strip()
+        if has_path:
+            path = value["path"]
+            if not isinstance(path, str) or not path.strip():
+                raise PlanningConfigError(f"引用 {alias!r} factor.path 必须为非空字符串")
+            out["path"] = path.strip()
+            if "column" in value and value["column"] is not None:
+                col = value["column"]
+                if not isinstance(col, str) or not col.strip():
+                    raise PlanningConfigError(f"引用 {alias!r} factor.column 必须为非空字符串")
+                out["column"] = col.strip()
+        if "unit" in value and value["unit"] is not None:
+            unit = value["unit"]
+            if not isinstance(unit, str) or not unit.strip():
+                raise PlanningConfigError(f"引用 {alias!r} factor.unit 必须为非空字符串")
+            out["unit"] = unit.strip()
+        if "content" in value and value["content"] is not None:
+            content = value["content"]
+            if not isinstance(content, Mapping) or set(content) != {"object_id", "media_type"}:
+                raise PlanningConfigError(f"引用 {alias!r} factor.content 只允许 object_id/media_type")
+            if any(not isinstance(content[k], str) or not content[k] for k in ("object_id", "media_type")):
+                raise PlanningConfigError(f"引用 {alias!r} factor.content 字段须为非空字符串")
+            out["content"] = {"object_id": content["object_id"], "media_type": content["media_type"]}
+        if "series_meta" in value and value["series_meta"] is not None:
+            sm = value["series_meta"]
+            if not isinstance(sm, Mapping) or set(sm) != {"resolution", "point_count", "unit"}:
+                raise PlanningConfigError(
+                    f"引用 {alias!r} factor.series_meta 只允许 resolution/point_count/unit"
+                )
+            if not isinstance(sm["resolution"], str) or not sm["resolution"]:
+                raise PlanningConfigError(f"引用 {alias!r} factor.series_meta.resolution 非法")
+            pc = sm["point_count"]
+            if isinstance(pc, bool) or not isinstance(pc, int) or pc < 1:
+                raise PlanningConfigError(f"引用 {alias!r} factor.series_meta.point_count 须为正整数")
+            if not isinstance(sm["unit"], str) or not sm["unit"].strip():
+                raise PlanningConfigError(f"引用 {alias!r} factor.series_meta.unit 须为非空字符串")
+            out["series_meta"] = {
+                "resolution": sm["resolution"],
+                "point_count": pc,
+                "unit": sm["unit"].strip(),
+            }
+        return out
+    raise PlanningConfigError(f"引用 {alias!r} factor.kind 必须为 constant 或 data_full")
+
+
+def _period_constraint_reference(target: object, alias: str) -> dict[str, Any]:
+    """Validate one reference entry of a period_relation constraint."""
+    if not isinstance(target, Mapping):
+        raise PlanningConfigError(f"引用 {alias!r} 必须为映射")
+    kind = target.get("kind")
+    if not isinstance(kind, str) or kind not in PERIOD_REFERENCE_KINDS:
+        raise PlanningConfigError(
+            f"引用 {alias!r} kind 非法: {kind!r}, 允许值 {PERIOD_REFERENCE_KINDS}"
+        )
+    if kind == "device_flow":
+        allowed = {"kind", "instance", "interface", "aggregation", "factor"}
+        unknown = set(target) - allowed
+        if unknown:
+            raise PlanningConfigError(f"引用 {alias!r} 存在未知字段: {sorted(unknown)}")
+        for key in ("instance", "interface"):
+            if not isinstance(target.get(key), str) or not str(target[key]).strip():
+                raise PlanningConfigError(f"引用 {alias!r} 必须明确非空 {key}")
+        out: dict[str, Any] = {
+            "kind": "device_flow",
+            "instance": str(target["instance"]),
+            "interface": str(target["interface"]),
+        }
+        agg = target.get("aggregation")
+        if agg is not None:
+            if agg not in ("integrate", "sum"):
+                raise PlanningConfigError(f"引用 {alias!r} device_flow.aggregation 必须为 integrate 或 sum")
+            out["aggregation"] = agg
+        if target.get("factor") is not None:
+            out["factor"] = _period_constraint_factor(target["factor"], alias)
+        return out
+
+    if kind == "device_variable":
+        allowed = {"kind", "instance", "variable", "aggregation", "factor"}
+        unknown = set(target) - allowed
+        if unknown:
+            raise PlanningConfigError(f"引用 {alias!r} 存在未知字段: {sorted(unknown)}")
+        for key in ("instance", "variable"):
+            if not isinstance(target.get(key), str) or not str(target[key]).strip():
+                raise PlanningConfigError(f"引用 {alias!r} 必须明确非空 {key}")
+        agg = target.get("aggregation")
+        if not isinstance(agg, str) or agg not in PERIOD_AGGREGATIONS:
+            raise PlanningConfigError(
+                f"引用 {alias!r} device_variable.aggregation 必须为 {PERIOD_AGGREGATIONS}"
+            )
+        out = {
+            "kind": "device_variable",
+            "instance": str(target["instance"]),
+            "variable": str(target["variable"]),
+            "aggregation": agg,
+        }
+        if target.get("factor") is not None:
+            if agg not in ("integrate", "sum"):
+                raise PlanningConfigError(
+                    f"引用 {alias!r} 仅 integrate/sum 聚合支持 factor，{agg!r} 不支持"
+                )
+            out["factor"] = _period_constraint_factor(target["factor"], alias)
+        return out
+
+    if kind == "system_quantity":
+        allowed = {"kind", "block", "variable", "aggregation", "factor"}
+        unknown = set(target) - allowed
+        if unknown:
+            raise PlanningConfigError(f"引用 {alias!r} 存在未知字段: {sorted(unknown)}")
+        for key in ("block", "variable"):
+            if not isinstance(target.get(key), str) or not str(target[key]).strip():
+                raise PlanningConfigError(f"引用 {alias!r} 必须明确非空 {key}")
+        agg = target.get("aggregation")
+        if not isinstance(agg, str) or agg not in PERIOD_AGGREGATIONS:
+            raise PlanningConfigError(
+                f"引用 {alias!r} system_quantity.aggregation 必须为 {PERIOD_AGGREGATIONS}"
+            )
+        out = {
+            "kind": "system_quantity",
+            "block": str(target["block"]),
+            "variable": str(target["variable"]),
+            "aggregation": agg,
+        }
+        if target.get("factor") is not None:
+            if agg not in ("integrate", "sum"):
+                raise PlanningConfigError(
+                    f"引用 {alias!r} 仅 integrate/sum 聚合支持 factor，{agg!r} 不支持"
+                )
+            out["factor"] = _period_constraint_factor(target["factor"], alias)
+        return out
+
+    # device_property
+    if set(target) != {"kind", "instance", "property"}:
+        raise PlanningConfigError(f"引用 {alias!r} device_property 只允许 kind/instance/property 三个字段")
+    for key in ("instance", "property"):
+        if not isinstance(target.get(key), str) or not str(target[key]).strip():
+            raise PlanningConfigError(f"引用 {alias!r} 必须明确非空 {key}")
+    return {
+        "kind": "device_property",
+        "instance": str(target["instance"]),
+        "property": str(target["property"]),
+    }
 
 
 def _amount_constraint_period(value: object, alias: str, *, baseline: bool) -> dict:
@@ -422,8 +677,8 @@ class ConstructionUnit:
     def __post_init__(self) -> None:
         if not isinstance(self.device_ref, str) or not self.device_ref:
             raise PlanningConfigError("construction_unit.device_ref 必须为实例 ID")
-        if self.mode not in ("mandatory", "optional"):
-            raise PlanningConfigError("construction_unit.mode 必须为 mandatory 或 optional")
+        if self.mode not in ("mandatory", "optional", "excluded"):
+            raise PlanningConfigError("construction_unit.mode 必须为 mandatory、optional 或 excluded")
         if not isinstance(self.scales, Mapping) or not self.scales:
             raise PlanningConfigError("construction_unit.scales 必须为非空映射")
         object.__setattr__(

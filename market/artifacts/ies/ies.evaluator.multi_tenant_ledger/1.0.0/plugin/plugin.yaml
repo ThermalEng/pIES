@@ -1,0 +1,661 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.evaluator.multi_tenant_ledger
+version: 1.0.0
+kind: evaluator
+name:
+  zh_cn: 多户账单与绿电归属评价器
+  en_us: Multi-Tenant Billing & Green Attribution Evaluator
+description: Post-solve deterministic multi-tenant billing, Document 688 per-step green-power attribution, shared-storage Pro-rata vs green_priority carryover audit, and park-consolidated zero-offset internal settlement evaluator.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+consumes: [ies.engineering-solution@1.0.0]
+produces: [ies.evaluation-report@1.0.0]
+outputs: [metrics]
+indicators:
+  - id: audit_compliance_status
+    label:
+      zh-CN: 逐年结转合规复核结论
+      en-US: Annual Carryover Audit Status
+    unit: '1'
+    description:
+      zh-CN: 按选定出库规则（默认 Pro-rata）连续跨年结转复核后的逐年合规判定（PASS / FAIL / NOT_CONFIGURED / INFEASIBLE）；任一年度未达标即标红判当前方案未通过，绝不以线性分源可行解冒充达标。
+      en-US: Annual compliance verdict evaluated strictly under the selected continuous carryover discharge rule (PASS / FAIL / NOT_CONFIGURED / INFEASIBLE); any failing year flags the current plan as FAILED and never disguises a linear feasible split as passing.
+  - id: failed_years_count
+    label:
+      zh-CN: 未达标运营年数
+      en-US: Failed Operation Years Count
+    unit: '1'
+    description:
+      zh-CN: 在选定出库规则连续结转复核下，未满足至少一项已配置年度绿电目标红线的运营年数量。
+      en-US: Number of operation years failing at least one configured annual green-power target threshold under the selected discharge rule.
+  - id: total_local_green_self_consumed_kwh
+    label:
+      zh-CN: 项目物理自发自用绿电量
+      en-US: Physical Self-Consumed Local Green
+    unit: kWh
+    description:
+      zh-CN: 全运行期本地新能源直供负荷与充入共享储能的物理自发自用总量（不含充放重复计量，亦不含余电上网）。
+      en-US: Cumulative physical self-consumed local renewable electricity (direct to load plus charging shared storage, without charge/discharge double counting or grid export).
+  - id: total_delivered_local_green_kwh
+    label:
+      zh-CN: 到户交付本地绿电量（选定规则）
+      en-US: Delivered Local Green (Selected Rule)
+    unit: kWh
+    description:
+      zh-CN: 按选定出库规则（默认 Pro-rata SOC 同比例出库）连续结转、扣除储能往返损耗后实际交付至园区各法人用户的本地绿电总量。
+      en-US: Cumulative local green electricity delivered to tenants under the selected continuous carryover discharge rule (default Pro-rata SOC pooling) net of storage round-trip losses.
+  - id: total_delivered_local_green_alt_rule_kwh
+    label:
+      zh-CN: 到户交付本地绿电量（对照规则）
+      en-US: Delivered Local Green (Alternate Rule)
+    unit: kWh
+    description:
+      zh-CN: 按对照出库规则（主选 Pro-rata 时对照 green_priority，反之亦然）连续结转算得的到户本地绿电总量，用于量化规则差异与单步最大可交付上限。
+      en-US: Cumulative local green electricity delivered to tenants under the alternate discharge rule (green_priority when Pro-rata is selected, and vice versa) for side-by-side comparison.
+  - id: total_storage_round_trip_loss_kwh
+    label:
+      zh-CN: 共享储能往返损耗电量
+      en-US: Shared Storage Round-Trip Loss
+    unit: kWh
+    description:
+      zh-CN: 全运行期共享储能系统充入与放出环节的累计物理能量损耗总量。
+      en-US: Cumulative physical charging and discharging energy losses across all shared storage devices over the horizon.
+  - id: final_local_green_carryover_kwh
+    label:
+      zh-CN: 期末本地绿电库存结转量
+      en-US: End-of-Horizon Local Green Carryover
+    unit: kWh
+    description:
+      zh-CN: 运行期末留存在共享储能电芯中的本地绿电库存量（按选定出库规则连续结转）。
+      en-US: Remaining local green cell energy inventory in shared storage at the end of the horizon under the selected discharge rule.
+  - id: total_tenant_demand_kwh
+    label:
+      zh-CN: 园区租户总用电量
+      en-US: Total Tenant Electricity Demand
+    unit: kWh
+    description:
+      zh-CN: 纳入分账核算的全部园区法人用户累计实际用电总量。
+      en-US: Cumulative electricity consumption across all tenants included in the ledger.
+  - id: overall_delivered_green_share_pct
+    label:
+      zh-CN: 全期到户本地绿电占比
+      en-US: Overall Delivered Local Green Share
+    unit: '%'
+    description:
+      zh-CN: 选定出库规则下全期到户交付本地绿电量占园区租户总用电量的百分比；总用电量为 0 时为空。
+      en-US: Overall delivered local green electricity under the selected discharge rule divided by total tenant electricity demand (%); null when demand is zero.
+  - id: overall_self_consumption_rate_pct
+    label:
+      zh-CN: 全期物理自发自用率
+      en-US: Overall Physical Self-Consumption Rate
+    unit: '%'
+    description:
+      zh-CN: 全期项目物理自发自用本地绿电量占总可用本地绿电发电量（实发 + 弃电）的百分比；总可用发电量为 0 时为空。
+      en-US: Overall physical self-consumed local green electricity divided by total available local green generation (actual + curtailment) (%); null when available generation is zero.
+  - id: total_tenant_bills
+    label:
+      zh-CN: 园区租户账单总额
+      en-US: Total Tenant Bills
+    unit: CNY
+    description:
+      zh-CN: 全部法人用户全运行期应付园区运营方的内部能源与固定服务费账单总和。
+      en-US: Sum of all tenants' internal energy and fixed-fee bills payable to the park operator over the horizon.
+  - id: consolidated_internal_settlement_net
+    label:
+      zh-CN: 园区合并口径内部结算净差额
+      en-US: Park-Consolidated Internal Settlement Net
+    unit: CNY
+    description:
+      zh-CN: 园区运营方内部应收总额与全部租户内部应付总额合并抵销后的净差额，严格恒等于 0.00。
+      en-US: Consolidated net balance after offsetting park operator internal receivables against all tenant internal payables; strictly equals 0.00.
+parameter_presets:
+  - id: doc688_pro_rata_standard
+    label:
+      zh-CN: 688 号文标准口径（Pro-rata 出库 + 60%/35%/20% 逐年复核）
+      en-US: Document 688 Standard (Pro-rata + 60%/35%/20% Annual Audit)
+    description:
+      zh-CN: 采用默认 Pro-rata SOC 同比例出库与 688 号文每时段用电量占比分户认领，并按自发自用率 ≥ 60%、到户绿电占比 ≥ 35%、上网占比 ≤ 20% 执行逐年连续结转合规复核（自动识别租户与设备，不含项目实例 ID）。
+      en-US: Portable Document 688 preset using default Pro-rata SOC pooling, per-step consumption-share tenant attribution, and annual 60%/35%/20% carryover audit thresholds (auto-detects devices; no project-specific IDs).
+    values:
+      discharge_rule: pro_rata
+      tenants: []
+      local_green_devices: []
+      external_green_devices: []
+      grid_devices: []
+      storage_devices: []
+      min_annual_delivered_green_kwh: null
+      min_annual_green_demand_share_pct: 35.0
+      min_annual_self_consumption_rate_pct: 60.0
+      max_annual_grid_export_share_pct: 20.0
+      default_green_tariff_per_kwh: 0.6
+      default_external_green_tariff_per_kwh: null
+      default_grid_tariff_per_kwh: 0.8
+      currency: null
+      load_variable_ids: [electricity_in]
+      generation_variable_ids: [electric_out]
+      curtailment_variable_ids: [curtailment]
+      grid_import_variable_ids: [electricity_import]
+      grid_export_variable_ids: [electricity_export]
+      storage_charge_variable_ids: [charge_in, charge]
+      storage_discharge_variable_ids: [discharge_out, discharge]
+      storage_energy_variable_ids: [stored_energy]
+      solver_source_split: {}
+  - id: pro_rata_audit_only
+    label:
+      zh-CN: Pro-rata 分户出账与结转核算（无硬红线阈值）
+      en-US: Pro-rata Ledger & Carryover Accounting (No Thresholds)
+    description:
+      zh-CN: 采用默认 Pro-rata SOC 同比例出库与 green_priority 对照，输出分户绿电账单、年末结转对账与园区零差额合并表，不设年度红线阻断阈值。
+      en-US: Portable Pro-rata vs green_priority ledger and zero-offset settlement report without hard annual compliance thresholds.
+    values:
+      discharge_rule: pro_rata
+      tenants: []
+      local_green_devices: []
+      external_green_devices: []
+      grid_devices: []
+      storage_devices: []
+      min_annual_delivered_green_kwh: null
+      min_annual_green_demand_share_pct: null
+      min_annual_self_consumption_rate_pct: null
+      max_annual_grid_export_share_pct: null
+      default_green_tariff_per_kwh: 0.6
+      default_external_green_tariff_per_kwh: null
+      default_grid_tariff_per_kwh: 0.8
+      currency: null
+      load_variable_ids: [electricity_in]
+      generation_variable_ids: [electric_out]
+      curtailment_variable_ids: [curtailment]
+      grid_import_variable_ids: [electricity_import]
+      grid_export_variable_ids: [electricity_export]
+      storage_charge_variable_ids: [charge_in, charge]
+      storage_discharge_variable_ids: [discharge_out, discharge]
+      storage_energy_variable_ids: [stored_energy]
+      solver_source_split: {}
+runtime:
+  entrypoint: [python3, evaluate.py]
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    discharge_rule:
+      type: string
+      enum: [pro_rata, green_priority]
+      default: pro_rata
+      engineering_semantics:
+        label:
+          zh-CN: 混合储能出库归属规则
+          en-US: Mixed storage discharge attribution rule
+        description:
+          zh-CN: 共享储能混存绿电与普通网电时的确定性出库规则：默认 pro_rata（按步初电芯各来源库存占比同比例出库，无偏物理池化）；可选 green_priority（优先出库本地绿电，展示固定库存下该单步最大可交付绿电量）。
+          en-US: Deterministic discharge attribution rule for mixed storage inventory; defaults to pro_rata (unbiased proportional SOC pooling), with optional green_priority showing single-step max deliverable local green power.
+        impact:
+          zh-CN: 无论主选何种规则，报告均并列展示另一种规则的连续结转对照结果；逐年合规判定严格以本参数选定的主规则为准。
+          en-US: Both rules are always reported side-by-side; annual compliance verdicts strictly evaluate the selected primary rule.
+        options:
+          pro_rata:
+            label:
+              zh-CN: Pro-rata SOC 同比例出库（默认推荐）
+              en-US: Pro-rata SOC proportional pooling (Recommended default)
+            description:
+              zh-CN: 按放电前电芯内各来源库存占比同比例出库，避免人为优先洗绿或跨年挪用。
+              en-US: Discharges each energy source strictly in proportion to its pre-discharge cell inventory share.
+          green_priority:
+            label:
+              zh-CN: green_priority 绿电优先出库（单步最大可交付对照）
+              en-US: green_priority (Single-step max deliverable green comparison)
+            description:
+              zh-CN: 优先出库电芯内本地绿电，再出库外购绿电与普通网电；用于查看单步最大可交付绿电上限。
+              en-US: Discharges local green inventory first, then external green, then grid electricity; shows single-step maximum deliverable green power.
+    tenants:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [tenant_id, load_devices]
+        properties:
+          tenant_id:
+            type: string
+            minLength: 1
+          name:
+            type: string
+            minLength: 1
+          load_devices:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required: [instance_id]
+              properties:
+                instance_id:
+                  type: string
+                  minLength: 1
+              project_reference:
+                kind: device
+                allowed_categories: [load]
+                unique_targets: true
+          green_tariff_per_kwh:
+            type: [number, 'null']
+            minimum: 0
+            default: null
+          external_green_tariff_per_kwh:
+            type: [number, 'null']
+            minimum: 0
+            default: null
+          grid_tariff_per_kwh:
+            type: [number, 'null']
+            minimum: 0
+            default: null
+          fixed_annual_fee:
+            type: number
+            minimum: 0
+            default: 0.0
+      engineering_semantics:
+        label:
+          zh-CN: 园区入驻租户清单与内部结算单价
+          en-US: Park tenants and internal billing tariffs
+        description:
+          zh-CN: 定义各法人用户的唯一标识、关联电负荷设备及可选内部结算单价与年度固定服务费；留空且装配上下文存在时自动将每台已建电负荷设备视为独立租户。
+          en-US: Defines each legal-entity tenant, its electric load device instances, and optional internal tariff overrides and fixed annual fee; when empty with assembly context, each built electric load device is treated as an independent tenant.
+        impact:
+          zh-CN: 对内绿电归属依据 688 号文严格按每时间步各户实际用电量占比 L_u[t] / Σ L_v[t] 分配；已建租户负荷未匹配到序列时直接报错。
+          en-US: Internal green attribution follows Document 688 per-step actual consumption share L_u[t] / Σ L_v[t]; unmatched built tenant loads fail fast.
+    local_green_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [generation]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 本地自产绿电设备（可选覆盖）
+          en-US: Local renewable generation devices (optional override)
+        description:
+          zh-CN: 显式指定本地自产绿电设备实例（如屋顶光伏、分散式风电）；留空时自动识别官方光伏/风电原型或带 renewable 标签的发电设备。
+          en-US: Explicitly select local renewable generation devices; when empty, auto-detects official PV/wind prototypes or devices tagged with renewable.
+        impact:
+          zh-CN: 本地自产绿电与外购绿电严格分账，期初储能库存一律为 0。
+          en-US: Tracked strictly separately from external green power; initial storage inventory is always 0.
+    external_green_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [boundary, generation]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 外购绿电接入设备（单独建账）
+          en-US: External green power import devices (separate ledger)
+        description:
+          zh-CN: 可选指定专线引入或市场化外购绿电的独立边界设备；单独建账且期初库存固定为 0，绝不与本地自产绿电混同。
+          en-US: Optional boundary devices importing external green electricity; tracked in a separate bucket with zero initial storage inventory and never mixed with local self-generated green power.
+        impact:
+          zh-CN: 默认留空（仅区分本地自产绿电与普通市电）。
+          en-US: Defaults to empty (distinguishing local green and non-green grid electricity).
+    grid_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [boundary]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 公共电网并网设备（可选覆盖）
+          en-US: Public grid connection devices (optional override)
+        description:
+          zh-CN: 显式指定普通公共电网并网设备实例；留空时自动识别已建电力边界设备（自动排除 external_green_devices）。
+          en-US: Explicitly select public grid connection devices; when empty, auto-detects existing electric boundary devices (excluding external_green_devices).
+        impact:
+          zh-CN: 用于归集普通非绿网购电与余电上网反送量。
+          en-US: Used to tally non-green grid imports and reverse grid exports.
+    storage_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [storage]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 园区共享储能设备（可选覆盖）
+          en-US: Park shared storage devices (optional override)
+        description:
+          zh-CN: 显式指定园区共享电化学储能设备实例；留空时自动识别全部储电设备。
+          en-US: Explicitly select shared electric storage devices; when empty, auto-detects all electric storage devices.
+        impact:
+          zh-CN: t=0 之前的全部期初荷电量 initial_soc * capacity_kwh 严格归入非绿网电库存，严禁期初洗绿。
+          en-US: All initial stored energy (initial_soc * capacity_kwh) prior to t=0 belongs strictly to non-green grid electricity (zero greenwashing).
+    min_annual_delivered_green_kwh:
+      type: [number, 'null']
+      minimum: 0
+      unit: kWh
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 年度到户交付本地绿电最低目标
+          en-US: Minimum annual delivered local green target
+        description:
+          zh-CN: 可选的逐年到户交付本地绿电量最低考核目标（单位：kWh）；按选定出库规则连续结转逐年复核，任一运营年低于该值即标红判未通过。
+          en-US: Optional minimum annual delivered local green electricity target (kWh); evaluated per operation year under the selected discharge rule, flagging FAILED if any year falls below target.
+        impact:
+          zh-CN: 留空时不启用该项绝对电量门槛。
+          en-US: Null disables this absolute energy threshold.
+    min_annual_green_demand_share_pct:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 100
+      unit: '%'
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 年度到户本地绿电占比最低目标
+          en-US: Minimum annual delivered green share of demand
+        description:
+          zh-CN: 可选的逐年到户本地绿电占租户总用电量比例下限（%，如 1192/688 号文 30% 或 35%）；严格按选定出库规则连续结转复核。
+          en-US: Optional minimum annual delivered local green share of total tenant demand (%, e.g., 30% or 35% per Documents 1192/688); audited strictly under the selected discharge rule.
+        impact:
+          zh-CN: 任一运营年低于目标即标红判当前方案未通过。
+          en-US: Any operation year below this percentage flags the plan as FAILED.
+    min_annual_self_consumption_rate_pct:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 100
+      unit: '%'
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 年度物理自发自用率最低目标
+          en-US: Minimum annual physical self-consumption rate
+        description:
+          zh-CN: 可选的逐年物理自发自用率（物理自发自用 ÷ 总可用本地绿电［含弃电］）下限（%，如 1192/688 号文 60%）。
+          en-US: Optional minimum annual physical self-consumption rate (physical self-consumed / total available local green including curtailment, %, e.g., 60%).
+        impact:
+          zh-CN: 任一运营年低于目标即标红判当前方案未通过。
+          en-US: Any operation year below this percentage flags the plan as FAILED.
+    max_annual_grid_export_share_pct:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 100
+      unit: '%'
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 年度上网电量占比最高上限
+          en-US: Maximum annual grid export share of available green
+        description:
+          zh-CN: 可选的逐年上网电量占总可用本地绿电发电量比例上限（%，如 688 号文原则上 ≤ 20%）。
+          en-US: Optional maximum annual grid export share of total available local green generation (%, e.g., <= 20% per Document 688).
+        impact:
+          zh-CN: 任一运营年超过上限即标红判当前方案未通过。
+          en-US: Any operation year exceeding this ceiling flags the plan as FAILED.
+    default_green_tariff_per_kwh:
+      type: number
+      minimum: 0
+      default: 0.6
+      engineering_semantics:
+        label:
+          zh-CN: 默认内部本地绿电结算单价
+          en-US: Default internal local green tariff
+        description:
+          zh-CN: 园区运营方向租户结算交付本地绿电的默认含税单价（币种/kWh）；各租户可在 tenants[] 中单独覆盖。
+          en-US: Default internal unit price (currency/kWh) charged by park operator to tenants for delivered local green electricity; overridable per tenant.
+        impact:
+          zh-CN: 同时计入租户应付账单与园区运营方内部应收，合并口径净额恒为 0.00。
+          en-US: Enters tenant payables and park operator receivables symmetrically so consolidated net settlement is strictly 0.00.
+    default_external_green_tariff_per_kwh:
+      type: [number, 'null']
+      minimum: 0
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 默认内部外购绿电结算单价
+          en-US: Default internal external green tariff
+        description:
+          zh-CN: 园区运营方向租户结算外购绿电的默认单价（币种/kWh）；留空时沿用 default_green_tariff_per_kwh。
+          en-US: Default internal unit price (currency/kWh) for delivered external green electricity; defaults to default_green_tariff_per_kwh when null.
+        impact:
+          zh-CN: 仅在配置了 external_green_devices 时生效。
+          en-US: Applies only when external_green_devices are configured.
+    default_grid_tariff_per_kwh:
+      type: number
+      minimum: 0
+      default: 0.8
+      engineering_semantics:
+        label:
+          zh-CN: 默认内部网电结算单价
+          en-US: Default internal grid electricity tariff
+        description:
+          zh-CN: 园区运营方向租户结算普通非绿网电的默认单价（币种/kWh）；各租户可在 tenants[] 中单独覆盖。
+          en-US: Default internal unit price (currency/kWh) charged by park operator to tenants for delivered non-green grid electricity; overridable per tenant.
+        impact:
+          zh-CN: 与绿电账单共同构成各法人租户完整能源账单与园区零差额抵销表。
+          en-US: Combines with green charges to form complete tenant bills and the zero-offset consolidated table.
+    currency:
+      type: [string, 'null']
+      minLength: 1
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 结算币种覆盖（可选）
+          en-US: Settlement currency override (optional)
+        description:
+          zh-CN: 留空时自动读取冻结财务配置中的项目币种（无财务上下文时默认 CNY）。
+          en-US: When null, reads project currency from frozen finance context (defaulting to CNY if absent).
+        impact:
+          zh-CN: 仅影响账单金额展示单位标签，不做跨币种汇率换算。
+          en-US: Controls bill currency unit labels without FX conversion.
+    load_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [electricity_in]
+      engineering_semantics:
+        label:
+          zh-CN: 租户负荷功率变量标识
+          en-US: Tenant load power variable IDs
+        description:
+          zh-CN: 工程解中代表租户电负荷已供有功功率的变量名列表。
+          en-US: Variable IDs representing served active electric power on tenant load devices.
+        impact:
+          zh-CN: 官方电负荷原型（electricity_in）保持默认即可。
+          en-US: Keep default for official electric_load prototypes (electricity_in).
+    generation_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [electric_out]
+      engineering_semantics:
+        label:
+          zh-CN: 本地绿电发电变量标识
+          en-US: Local green generation variable IDs
+        description:
+          zh-CN: 工程解中代表本地新能源发电输出功率的变量名列表。
+          en-US: Variable IDs representing actual active power output of local renewable generation devices.
+        impact:
+          zh-CN: 官方光伏、风机原型均使用 electric_out。
+          en-US: Official PV and wind prototypes use electric_out.
+    curtailment_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [curtailment]
+      engineering_semantics:
+        label:
+          zh-CN: 弃电变量标识
+          en-US: Curtailment variable IDs
+        description:
+          zh-CN: 工程解中代表本地新能源弃风/弃光功率的变量名列表，计入总可用发电量分母（实发 + 弃电）。
+          en-US: Variable IDs representing local renewable curtailment power included in total available generation (actual + curtailment).
+        impact:
+          zh-CN: 官方光伏、风机原型均使用 curtailment。
+          en-US: Official PV and wind prototypes use curtailment.
+    grid_import_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [electricity_import]
+      engineering_semantics:
+        label:
+          zh-CN: 电网购电变量标识
+          en-US: Grid import variable IDs
+        description:
+          zh-CN: 工程解中代表外部购电功率的端口变量名列表。
+          en-US: Variable IDs representing imported electric power on grid or external green boundary devices.
+        impact:
+          zh-CN: 官方电网连接原型使用 electricity_import。
+          en-US: Official grid_connection uses electricity_import.
+    grid_export_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [electricity_export]
+      engineering_semantics:
+        label:
+          zh-CN: 电网售电变量标识
+          en-US: Grid export variable IDs
+        description:
+          zh-CN: 工程解中代表向公共电网反送上网功率的端口变量名列表。
+          en-US: Variable IDs representing reverse electric power exported to the public grid.
+        impact:
+          zh-CN: 官方电网连接原型使用 electricity_export。
+          en-US: Official grid_connection uses electricity_export.
+    storage_charge_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [charge_in, charge]
+      engineering_semantics:
+        label:
+          zh-CN: 储能充电功率变量标识
+          en-US: Storage charge power variable IDs
+        description:
+          zh-CN: 工程解中代表共享储能充电功率的变量名列表（默认同时兼容 battery@r5 的 charge_in 与 battery@r4 的 charge）。
+          en-US: Variable IDs representing shared storage charging power (default supports both battery@r5 charge_in and battery@r4 charge).
+        impact:
+          zh-CN: 常规官方电池模型保持默认即可。
+          en-US: Keep default for official battery prototypes.
+    storage_discharge_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [discharge_out, discharge]
+      engineering_semantics:
+        label:
+          zh-CN: 储能放电功率变量标识
+          en-US: Storage discharge power variable IDs
+        description:
+          zh-CN: 工程解中代表共享储能放电功率的变量名列表（默认同时兼容 battery@r5 的 discharge_out 与 battery@r4 的 discharge）。
+          en-US: Variable IDs representing shared storage discharging power (default supports both battery@r5 discharge_out and battery@r4 discharge).
+        impact:
+          zh-CN: 常规官方电池模型保持默认即可。
+          en-US: Keep default for official battery prototypes.
+    storage_energy_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [stored_energy]
+      engineering_semantics:
+        label:
+          zh-CN: 储能荷电量变量标识
+          en-US: Storage energy variable IDs
+        description:
+          zh-CN: 工程解中代表共享储能步末电芯储能量的变量名列表。
+          en-US: Variable IDs representing end-of-step cell stored energy on shared storage devices.
+        impact:
+          zh-CN: 官方电池原型使用 stored_energy。
+          en-US: Official battery prototypes use stored_energy.
+    solver_source_split:
+      type: object
+      additionalProperties: false
+      default: {}
+      properties:
+        direct_green_series:
+          type: [string, 'null']
+          minLength: 1
+          default: null
+        storage_green_discharge_series:
+          type: [string, 'null']
+          minLength: 1
+          default: null
+        storage_green_charge_series:
+          type: [string, 'null']
+          minLength: 1
+          default: null
+        storage_green_soc_series:
+          type: [string, 'null']
+          minLength: 1
+          default: null
+      engineering_semantics:
+        label:
+          zh-CN: 求解器线性分源结果序列映射（可选对照）
+          en-US: Solver linear source-split series mapping (optional comparison)
+        description:
+          zh-CN: 可选指定 solution.system_series 中由线性 MILP system_equations 导出的分源直供、分源放电、分源充电与分源库存序列键名（支持键名或 block.variable），用于在年度对账表中与选定出库规则连续结转复核结果并列对照。
+          en-US: Optional mapping to linear MILP system_series keys (direct green, storage green discharge, storage green charge, storage green SOC) for side-by-side comparison against the deterministic carryover audit.
+        impact:
+          zh-CN: 留空时求解器对照列输出 null，不影响确定性出账与逐年合规复核；显式指定的键名若在 system_series 中缺失则直接报错。
+          en-US: When omitted, solver comparison columns report null without affecting deterministic audit; explicitly specified missing keys fail fast.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 512
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 120
+    process_limit: 16
+tests:
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
+extensions: {}

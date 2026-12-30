@@ -113,12 +113,12 @@
       "constraint_type": {
         "label": { "zh-CN": "规划约束类型", "en-US": "Planning Constraint Type" },
         "description": {
-          "zh-CN": "决定约束表达式的求值域与作用域（标量容量/总量、逐时步耦合关系或年度命名金额关系）。",
-          "en-US": "Determines the evaluation domain and scope of the constraint expression (scalar limits, step-wise relations, or annual named financial amounts)."
+          "zh-CN": "决定约束表达式的求值域与作用域（标量容量/总量、逐时步耦合关系、年度命名金额关系或分期物理量与期末状态关系）。",
+          "en-US": "Determines the evaluation domain and scope of the constraint expression (scalar limits, step-wise relations, annual named financial amounts, or period physical & end-state relations)."
         },
         "impact": {
-          "zh-CN": "限制装机容量、设备配比或标量预算选 scalar_relation；限制任意时刻两台设备出力比例或爬坡选 step_relation；限制财务命名金额或补贴占比选 amount_relation。",
-          "en-US": "Use scalar_relation for capacity, ratio, or scalar-budget limits, step_relation for per-step operational coupling, and amount_relation for named financial-amount constraints."
+          "zh-CN": "限制装机容量、设备配比或标量预算选 scalar_relation；限制任意时刻两台设备出力比例或爬坡选 step_relation；限制财务命名金额或补贴占比选 amount_relation；限制全期/逐年/逐月物理积分总量、绿电比例、碳排上限或期末存量状态选 period_relation。",
+          "en-US": "Use scalar_relation for capacity, ratio, or scalar-budget limits, step_relation for per-step operational coupling, amount_relation for named financial-amount constraints, and period_relation for full-horizon, per-year, or per-month physical totals, green-power ratios, emission caps, or period initial/end state limits."
         },
         "options": {
           "scalar_relation": {
@@ -152,6 +152,17 @@
             "impact": {
               "zh-CN": "适用于限制项目总初投资预算上限（如总造价不超过 5000 万元）或补贴占比。",
               "en-US": "Use to enforce a hard project CAPEX budget cap or subsidy share limit."
+            }
+          },
+          "period_relation": {
+            "label": { "zh-CN": "分期物理关系（period_relation）", "en-US": "Period Physical Relation (period_relation)" },
+            "description": {
+              "zh-CN": "在全运营期、逐运营年（each_operation_year）或逐税务月（each_tax_month）上对单向端口流量、设备变量、系统方程辅助量与设备属性施加的守物理量纲线性约束，支持加权积分/求和（常值或全周期动态因子列）与状态变量期初/期末读取。",
+              "en-US": "Dimensionally consistent linear constraint over the full horizon, each operation year (each_operation_year), or each tax month (each_tax_month) referencing unidirectional ports, device variables, system-equation quantities, and device properties, supporting weighted integration/summation (constant or data_full dynamic factor) and period initial/end state values."
+            },
+            "impact": {
+              "zh-CN": "适用于逐年碳排上限、1192/688 号文逐年绿电比例红线、电池年吞吐上限、燃气年度保底量与期末储能量不低于期初等跨步分期硬约束（要求生成器具备 technical.period_constraints 能力）。",
+              "en-US": "Use for annual emission caps, per-year green-power share mandates, annual battery throughput limits, minimum annual fuel take-or-pay volumes, or end-of-period storage state continuity (requires generator capability technical.period_constraints)."
             }
           }
         }

@@ -8,8 +8,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
-from datetime import datetime
+from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import (
@@ -18,6 +19,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Text,
     func,
     select,
@@ -25,11 +27,15 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from iesplan.db import (
+    JSONB,
     Base,
     bigint_pk,
 )
 from iesplan.results.contracts import (
+    POST_SOLVE_RUN_STATUSES,
     EvidencePackageRecord,
+    PostSolveEvalConfigRecord,
+    PostSolveEvalRunRecord,
     ReportRecord,
     ResultIndexRecord,
     ResultSelectionRecord,
@@ -51,6 +57,46 @@ def _row_to_evidence(row: EvidencePackage) -> EvidencePackageRecord:
         attempt_id=row.attempt_id,
         created_by=row.created_by,
         created_at=_iso(row.created_at),
+        evidence_kind=row.evidence_kind,
+        project_id=row.project_id,
+        post_solve_eval_run_id=row.post_solve_eval_run_id,
+    )
+
+
+def _row_to_post_solve_config(row: PostSolveEvalConfig) -> PostSolveEvalConfigRecord:
+    return PostSolveEvalConfigRecord(
+        id=row.id,
+        project_id=row.project_id,
+        name=row.name,
+        evaluator_ref=row.evaluator_ref,
+        parameters=dict(row.parameters or {}),
+        slot_bindings=[dict(item) for item in (row.slot_bindings or [])],
+        revision=row.revision,
+        is_deleted=bool(row.is_deleted),
+        created_by=row.created_by,
+        created_at=_iso(row.created_at),
+        updated_at=_iso(row.updated_at),
+    )
+
+
+def _row_to_post_solve_run(row: PostSolveEvalRun) -> PostSolveEvalRunRecord:
+    return PostSolveEvalRunRecord(
+        id=row.id,
+        project_id=row.project_id,
+        config_id=row.config_id,
+        config_revision=row.config_revision,
+        evaluator_ref=row.evaluator_ref,
+        parameters_snapshot=dict(row.parameters_snapshot or {}),
+        status=row.status,
+        waiting_task_ids=[int(tid) for tid in (row.waiting_task_ids or [])],
+        resolved_inputs=dict(row.resolved_inputs or {}),
+        termination_reason=(
+            dict(row.termination_reason) if isinstance(row.termination_reason, Mapping) else None
+        ),
+        created_by=row.created_by,
+        created_at=_iso(row.created_at),
+        started_at=_iso(row.started_at),
+        finished_at=_iso(row.finished_at),
     )
 
 
@@ -97,12 +143,15 @@ def _row_to_report(row: Report) -> ReportRecord:
 def create_evidence(
     db: Session,
     *,
-    task_id: int,
-    calc_snapshot_id: int,
+    task_id: int | None,
+    calc_snapshot_id: int | None,
     object_id: int,
     status: str,
     attempt_id: int | None = None,
     created_by: int = 0,
+    evidence_kind: str = "solve",
+    project_id: int | None = None,
+    post_solve_eval_run_id: int | None = None,
 ) -> EvidencePackageRecord:
     """创建证据包行（不可变，只 INSERT）。"""
     row = EvidencePackage(
@@ -112,10 +161,301 @@ def create_evidence(
         status=status,
         attempt_id=attempt_id,
         created_by=created_by,
+        evidence_kind=evidence_kind,
+        project_id=project_id,
+        post_solve_eval_run_id=post_solve_eval_run_id,
     )
     db.add(row)
     db.flush()
     return _row_to_evidence(row)
+
+
+def create_post_solve_evidence(
+    db: Session,
+    *,
+    project_id: int,
+    post_solve_eval_run_id: int,
+    object_id: int,
+    status: str = "complete",
+    created_by: int = 0,
+) -> EvidencePackageRecord:
+    """创建算后评价证据包行（不可变，单向外键指向 post_solve_eval_runs）。"""
+    return create_evidence(
+        db,
+        task_id=None,
+        calc_snapshot_id=None,
+        object_id=object_id,
+        status=status,
+        attempt_id=None,
+        created_by=created_by,
+        evidence_kind="post_solve_evaluation",
+        project_id=project_id,
+        post_solve_eval_run_id=post_solve_eval_run_id,
+    )
+
+
+def list_post_solve_evidence_for_project(
+    db: Session,
+    project_id: int,
+) -> list[EvidencePackageRecord]:
+    """宿主项目的全部算后评价证据包（id 升序；导出与结果页投影用）。"""
+    rows = db.execute(
+        select(EvidencePackage)
+        .where(
+            EvidencePackage.project_id == project_id,
+            EvidencePackage.evidence_kind == "post_solve_evaluation",
+        )
+        .order_by(EvidencePackage.id.asc())
+    ).scalars().all()
+    return [_row_to_evidence(r) for r in rows]
+
+
+def list_evidence_for_post_solve_run(
+    db: Session,
+    post_solve_eval_run_id: int,
+) -> list[EvidencePackageRecord]:
+    """取指定算后评价运行记录对应的全部证据包（id 倒序）。"""
+    rows = db.execute(
+        select(EvidencePackage)
+        .where(EvidencePackage.post_solve_eval_run_id == post_solve_eval_run_id)
+        .order_by(EvidencePackage.id.desc())
+    ).scalars().all()
+    return [_row_to_evidence(r) for r in rows]
+
+
+def latest_evidence_for_post_solve_config(
+    db: Session,
+    config_id: int,
+) -> EvidencePackageRecord | None:
+    """取指定算后评价配置最新一条证据包（id 倒序首个）。"""
+    row = db.execute(
+        select(EvidencePackage)
+        .join(PostSolveEvalRun, EvidencePackage.post_solve_eval_run_id == PostSolveEvalRun.id)
+        .where(PostSolveEvalRun.config_id == config_id)
+        .order_by(EvidencePackage.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _row_to_evidence(row) if row is not None else None
+
+
+# ---------------------------------------------------------------------------
+# 算后评价配置与运行记录（ADR-0026）
+# ---------------------------------------------------------------------------
+
+
+def create_post_solve_config(
+    db: Session,
+    *,
+    project_id: int,
+    name: str,
+    evaluator_ref: str,
+    parameters: Mapping[str, Any],
+    slot_bindings: list[dict[str, Any]],
+    created_by: int,
+) -> PostSolveEvalConfigRecord:
+    now = datetime.now(UTC)
+    row = PostSolveEvalConfig(
+        project_id=project_id,
+        name=name,
+        evaluator_ref=evaluator_ref,
+        parameters=dict(parameters),
+        slot_bindings=[dict(item) for item in slot_bindings],
+        revision=1,
+        is_deleted=False,
+        created_by=created_by,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.flush()
+    return _row_to_post_solve_config(row)
+
+
+def update_post_solve_config(
+    db: Session,
+    config_id: int,
+    *,
+    name: str,
+    evaluator_ref: str,
+    parameters: Mapping[str, Any],
+    slot_bindings: list[dict[str, Any]],
+) -> PostSolveEvalConfigRecord | None:
+    row = db.get(PostSolveEvalConfig, config_id)
+    if row is None or row.is_deleted:
+        return None
+    row.name = name
+    row.evaluator_ref = evaluator_ref
+    row.parameters = dict(parameters)
+    row.slot_bindings = [dict(item) for item in slot_bindings]
+    row.revision = int(row.revision) + 1
+    row.updated_at = datetime.now(UTC)
+    db.flush()
+    return _row_to_post_solve_config(row)
+
+
+def soft_delete_post_solve_config(db: Session, config_id: int) -> bool:
+    row = db.get(PostSolveEvalConfig, config_id)
+    if row is None or row.is_deleted:
+        return False
+    row.is_deleted = True
+    row.updated_at = datetime.now(UTC)
+    db.flush()
+    return True
+
+
+def get_post_solve_config(
+    db: Session,
+    config_id: int,
+    *,
+    include_deleted: bool = False,
+) -> PostSolveEvalConfigRecord | None:
+    row = db.get(PostSolveEvalConfig, config_id)
+    if row is None or (row.is_deleted and not include_deleted):
+        return None
+    return _row_to_post_solve_config(row)
+
+
+def list_post_solve_configs(
+    db: Session,
+    project_id: int,
+    *,
+    include_deleted: bool = False,
+) -> list[PostSolveEvalConfigRecord]:
+    stmt = select(PostSolveEvalConfig).where(PostSolveEvalConfig.project_id == project_id)
+    if not include_deleted:
+        stmt = stmt.where(PostSolveEvalConfig.is_deleted.is_(False))
+    rows = db.execute(stmt.order_by(PostSolveEvalConfig.id.asc())).scalars().all()
+    return [_row_to_post_solve_config(r) for r in rows]
+
+
+def create_post_solve_run(
+    db: Session,
+    *,
+    project_id: int,
+    config_id: int,
+    config_revision: int,
+    evaluator_ref: str,
+    parameters_snapshot: Mapping[str, Any],
+    status: str,
+    waiting_task_ids: list[int],
+    resolved_inputs: Mapping[str, Any],
+    created_by: int,
+    termination_reason: Mapping[str, Any] | None = None,
+) -> PostSolveEvalRunRecord:
+    now = datetime.now(UTC)
+    row = PostSolveEvalRun(
+        project_id=project_id,
+        config_id=config_id,
+        config_revision=config_revision,
+        evaluator_ref=evaluator_ref,
+        parameters_snapshot=dict(parameters_snapshot),
+        status=status,
+        waiting_task_ids=[int(tid) for tid in waiting_task_ids],
+        resolved_inputs=dict(resolved_inputs),
+        termination_reason=dict(termination_reason) if termination_reason is not None else None,
+        created_by=created_by,
+        created_at=now,
+        started_at=now if status == "running" else None,
+        finished_at=now if status in ("completed", "failed", "skipped", "cancelled") else None,
+    )
+    db.add(row)
+    db.flush()
+    return _row_to_post_solve_run(row)
+
+
+def get_post_solve_run(db: Session, run_id: int) -> PostSolveEvalRunRecord | None:
+    row = db.get(PostSolveEvalRun, run_id)
+    return _row_to_post_solve_run(row) if row is not None else None
+
+
+def latest_post_solve_run_for_config(db: Session, config_id: int) -> PostSolveEvalRunRecord | None:
+    row = db.execute(
+        select(PostSolveEvalRun)
+        .where(PostSolveEvalRun.config_id == config_id)
+        .order_by(PostSolveEvalRun.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _row_to_post_solve_run(row) if row is not None else None
+
+
+def list_post_solve_runs_for_project(
+    db: Session,
+    project_id: int,
+) -> list[PostSolveEvalRunRecord]:
+    rows = db.execute(
+        select(PostSolveEvalRun)
+        .where(PostSolveEvalRun.project_id == project_id)
+        .order_by(PostSolveEvalRun.id.desc())
+    ).scalars().all()
+    return [_row_to_post_solve_run(r) for r in rows]
+
+
+def list_post_solve_runs_for_config(
+    db: Session,
+    config_id: int,
+) -> list[PostSolveEvalRunRecord]:
+    rows = db.execute(
+        select(PostSolveEvalRun)
+        .where(PostSolveEvalRun.config_id == config_id)
+        .order_by(PostSolveEvalRun.id.desc())
+    ).scalars().all()
+    return [_row_to_post_solve_run(r) for r in rows]
+
+
+def list_waiting_post_solve_runs_for_task(
+    db: Session,
+    task_id: int,
+) -> list[PostSolveEvalRunRecord]:
+    """列出所有处于 queued_waiting_upstream 且等待列表包含指定 task_id 的算后评价运行。"""
+    rows = db.execute(
+        select(PostSolveEvalRun)
+        .where(PostSolveEvalRun.status == "queued_waiting_upstream")
+        .order_by(PostSolveEvalRun.id.asc())
+    ).scalars().all()
+    target = int(task_id)
+    return [
+        _row_to_post_solve_run(r)
+        for r in rows
+        if target in [int(tid) for tid in (r.waiting_task_ids or [])]
+    ]
+
+
+def list_queued_post_solve_runs(db: Session, *, limit: int = 20) -> list[PostSolveEvalRunRecord]:
+    rows = db.execute(
+        select(PostSolveEvalRun)
+        .where(PostSolveEvalRun.status == "queued")
+        .order_by(PostSolveEvalRun.id.asc())
+        .limit(limit)
+    ).scalars().all()
+    return [_row_to_post_solve_run(r) for r in rows]
+
+
+def update_post_solve_run_status(
+    db: Session,
+    run_id: int,
+    *,
+    status: str,
+    waiting_task_ids: list[int] | None = None,
+    resolved_inputs: Mapping[str, Any] | None = None,
+    termination_reason: Mapping[str, Any] | None = None,
+) -> PostSolveEvalRunRecord | None:
+    row = db.get(PostSolveEvalRun, run_id)
+    if row is None:
+        return None
+    now = datetime.now(UTC)
+    row.status = status
+    if waiting_task_ids is not None:
+        row.waiting_task_ids = [int(tid) for tid in waiting_task_ids]
+    if resolved_inputs is not None:
+        row.resolved_inputs = dict(resolved_inputs)
+    if termination_reason is not None:
+        row.termination_reason = dict(termination_reason)
+    if status == "running" and row.started_at is None:
+        row.started_at = now
+    if status in ("completed", "failed", "skipped", "cancelled"):
+        row.finished_at = now
+    db.flush()
+    return _row_to_post_solve_run(row)
 
 
 def get_evidence(db: Session, package_id: int) -> EvidencePackageRecord | None:
@@ -383,17 +723,91 @@ def publish_result_index(
 # ---------------------------------------------------------------------------
 
 
+class PostSolveEvalConfig(Base):
+    """宿主项目算后评价配置（ADR-0026，允许同一评价器多实例）。"""
+
+    __tablename__ = "post_solve_eval_configs"
+
+    id: Mapped[int] = bigint_pk()
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    evaluator_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    parameters: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    slot_bindings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa.text("1"))
+    is_deleted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa.text("false")
+    )
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        Index("idx_post_solve_eval_configs_project", "project_id", "is_deleted"),
+    )
+
+
+class PostSolveEvalRun(Base):
+    """宿主项目算后评价运行记录（ADR-0026，单向外键由 evidence_packages 指向本表）。"""
+
+    __tablename__ = "post_solve_eval_runs"
+
+    id: Mapped[int] = bigint_pk()
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False)
+    config_id: Mapped[int] = mapped_column(
+        ForeignKey("post_solve_eval_configs.id"), nullable=False
+    )
+    config_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    evaluator_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    parameters_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    waiting_task_ids: Mapped[list[int]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'[]'")
+    )
+    resolved_inputs: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'")
+    )
+    termination_reason: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN {POST_SOLVE_RUN_STATUSES!r}",
+            name="ck_post_solve_eval_runs_status",
+        ),
+        Index("idx_post_solve_eval_runs_project", "project_id", sa.text("created_at DESC")),
+        Index("idx_post_solve_eval_runs_config", "config_id", sa.text("created_at DESC")),
+        Index("idx_post_solve_eval_runs_status", "status"),
+    )
+
+
 class EvidencePackage(Base):
-    """证据包(不可变, 01 §8.1)。"""
+    """证据包(不可变, 01 §8.1; ADR-0026 支持 solve 与 post_solve_evaluation 双形态)。"""
 
     __tablename__ = "evidence_packages"
 
     id: Mapped[int] = bigint_pk()
-    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), nullable=False)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
     attempt_id: Mapped[int | None] = mapped_column(ForeignKey("task_attempts.id"))
-    calc_snapshot_id: Mapped[int] = mapped_column(ForeignKey("calc_snapshots.id"), nullable=False)
+    calc_snapshot_id: Mapped[int | None] = mapped_column(ForeignKey("calc_snapshots.id"))
     object_id: Mapped[int] = mapped_column(ForeignKey("objects.id"), nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_kind: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=sa.text("'solve'")
+    )
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
+    post_solve_eval_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("post_solve_eval_runs.id")
+    )
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sa.func.now()
@@ -403,8 +817,19 @@ class EvidencePackage(Base):
         CheckConstraint(
             "status IN ('complete','partial','invalid')", name="ck_evidence_packages_status"
         ),
+        CheckConstraint(
+            "evidence_kind IN ('solve','post_solve_evaluation')",
+            name="ck_evidence_packages_kind",
+        ),
+        CheckConstraint(
+            "(evidence_kind = 'solve' AND task_id IS NOT NULL AND calc_snapshot_id IS NOT NULL) "
+            "OR (evidence_kind = 'post_solve_evaluation' AND project_id IS NOT NULL "
+            "AND post_solve_eval_run_id IS NOT NULL)",
+            name="ck_evidence_packages_kind_links",
+        ),
         Index("idx_evidence_packages_task", "task_id"),
         Index("idx_evidence_packages_snapshot", "calc_snapshot_id"),
+        Index("idx_evidence_packages_post_solve_run", "post_solve_eval_run_id"),
     )
 
 

@@ -123,6 +123,8 @@ class _BaseConstructionItem:
     dep_rates: tuple[Decimal, ...]
     residual_ratio: float
     salvage_recovery: bool
+    fixed_raw: float = 0.0
+    linear_raws: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +166,7 @@ class _BaseTariffItem:
     direction: str
     cat_id: str
     monthly_raws: tuple[tuple[int, int, float], ...]
+    carrier: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +175,7 @@ class _BaseMaxCapItem:
     iface: str
     cat_id: str
     monthly_raws: tuple[tuple[int, int, float], ...]
+    carrier: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,6 +605,21 @@ class ForwardFinanceBase:
             elif origin == "existing":
                 self._preaggregate_existing_device(inst, econ)
 
+    def _iface_carrier(self, inst: str, iface: str) -> str | None:
+        model = self.device_models.get(inst)
+        if isinstance(model, Mapping):
+            ifaces = model.get("interfaces") or {}
+            entry = ifaces.get(iface)
+            if isinstance(entry, Mapping) and entry.get("carrier"):
+                return str(entry["carrier"])
+        dev = self.devices.get(inst)
+        if isinstance(dev, Mapping):
+            ifaces = dev.get("interfaces") or {}
+            entry = ifaces.get(iface)
+            if isinstance(entry, Mapping) and entry.get("carrier"):
+                return str(entry["carrier"])
+        return None
+
     def _preaggregate_new_device(self, inst: str, econ: Mapping[str, Any], K: int) -> None:
         built = self._built_factor(inst)
         for item in econ.get("construction") or ():
@@ -608,13 +627,21 @@ class ForwardFinanceBase:
             cat_id = str(item["tax_category"])
             cat = self.finance.tax_categories[cat_id]
             raw = 0.0
+            fixed_raw = 0.0
+            linear_raws: list[tuple[str, float]] = []
             if item.get("fixed") is not None:
-                raw += self._money_to_internal(item["fixed"])
+                fixed_raw = self._money_to_internal(item["fixed"])
+                raw += fixed_raw
             for lin in item.get("linear") or ():
-                prop_si = self._prop_si(inst, str(lin["property"]))
+                prop_name = str(lin["property"])
+                prop_si = self._prop_si(inst, prop_name)
                 uc_si = self._unit_cost_to_internal(lin["unit_cost"])
-                raw += prop_si * uc_si
+                lin_raw = prop_si * uc_si
+                linear_raws.append((prop_name, lin_raw))
+                raw += lin_raw
             raw *= built
+            fixed_raw *= built
+            linear_scaled = tuple((p, v * built) for p, v in linear_raws)
             dep = cat.depreciation
             dep_life, dep_rates = _dep_life_and_rates(dep)
             self._base_econ_items.append(
@@ -627,6 +654,8 @@ class ForwardFinanceBase:
                     dep_rates=dep_rates,
                     residual_ratio=float(dep.residual_ratio.value),
                     salvage_recovery=bool(dep.salvage_recovery),
+                    fixed_raw=fixed_raw,
+                    linear_raws=linear_scaled,
                 )
             )
 
@@ -751,6 +780,7 @@ class ForwardFinanceBase:
                     raise ValueError(f"不支持的端口计价类型: {pkind!r}")
                 monthly_raws.append((month, fin_year, raw_m))
 
+            carrier = self._iface_carrier(inst, iface)
             self._base_econ_items.append(
                 _BaseTariffItem(
                     inst=inst,
@@ -758,6 +788,7 @@ class ForwardFinanceBase:
                     direction=direction,
                     cat_id=cat_id,
                     monthly_raws=tuple(monthly_raws),
+                    carrier=carrier,
                 )
             )
 
@@ -776,8 +807,17 @@ class ForwardFinanceBase:
                         iface=iface,
                         cat_id=mcc_cat_id,
                         monthly_raws=tuple(mcc_monthly),
+                        carrier=carrier,
                     )
                 )
+
+    def available_carriers(self) -> tuple[str, ...]:
+        """Return sorted unique energy carriers found across tariffs and max-capacity charges."""
+        carriers: set[str] = set()
+        for item in self._base_econ_items:
+            if isinstance(item, (_BaseTariffItem, _BaseMaxCapItem)) and item.carrier:
+                carriers.add(item.carrier)
+        return tuple(sorted(carriers))
 
     def evaluate_scenario(
         self,
@@ -786,6 +826,10 @@ class ForwardFinanceBase:
         om_scale: float = 1.0,
         energy_price_scale: float = 1.0,
         discount_rate_delta_pp: float = 0.0,
+        carrier_scales: Mapping[str, float] | None = None,
+        item_scales: Mapping[tuple[str, ...], float] | None = None,
+        bypass_comparison: bool = False,
+        annual_subsidy_delta: float = 0.0,
     ) -> ScenarioEvaluation:
         """Run complete forward tax-engine evaluation under scaled inputs in memory."""
         runner = _ScenarioRunner(
@@ -794,6 +838,10 @@ class ForwardFinanceBase:
             om_scale=om_scale,
             energy_price_scale=energy_price_scale,
             discount_rate_delta_pp=discount_rate_delta_pp,
+            carrier_scales=carrier_scales,
+            item_scales=item_scales,
+            bypass_comparison=bypass_comparison,
+            annual_subsidy_delta=annual_subsidy_delta,
         )
         return runner.run()
 
@@ -824,6 +872,10 @@ class _ScenarioRunner:
         "_capex_scale",
         "_om_scale",
         "_energy_price_scale",
+        "_carrier_scales",
+        "_item_scales",
+        "_bypass_comparison",
+        "_annual_subsidy_delta",
         "_discount_rate_dec",
         "_construction_total",
         "_annual_energy_net",
@@ -860,11 +912,19 @@ class _ScenarioRunner:
         om_scale: float,
         energy_price_scale: float,
         discount_rate_delta_pp: float,
+        carrier_scales: Mapping[str, float] | None = None,
+        item_scales: Mapping[tuple[str, ...], float] | None = None,
+        bypass_comparison: bool = False,
+        annual_subsidy_delta: float = 0.0,
     ) -> None:
         self._base = base
         self._capex_scale = float(capex_scale)
         self._om_scale = float(om_scale)
         self._energy_price_scale = float(energy_price_scale)
+        self._carrier_scales = dict(carrier_scales) if carrier_scales else {}
+        self._item_scales = dict(item_scales) if item_scales else {}
+        self._bypass_comparison = bool(bypass_comparison)
+        self._annual_subsidy_delta = float(annual_subsidy_delta)
         delta_dec = Decimal(str(discount_rate_delta_pp)) / Decimal("100")
         self._discount_rate_dec = base.base_discount_rate + delta_dec
 
@@ -913,7 +973,19 @@ class _ScenarioRunner:
         # floating-point accumulation order bit-for-bit at `scale == 1.0`.
         for item in base._base_econ_items:
             if isinstance(item, _BaseConstructionItem):
-                raw = item.raw_base * cap_s
+                if self._item_scales:
+                    s_item = self._item_scales.get(("construction", item.inst, item.item_id), cap_s)
+                    s_fixed = self._item_scales.get(
+                        ("construction", item.inst, item.item_id, "__fixed__"), s_item
+                    )
+                    raw = item.fixed_raw * s_fixed
+                    for prop_name, lin_raw in item.linear_raws:
+                        s_prop = self._item_scales.get(
+                            ("construction", item.inst, item.item_id, prop_name), s_item
+                        )
+                        raw += lin_raw * s_prop
+                else:
+                    raw = item.raw_base * cap_s
                 cat = cats[item.cat_id]
                 gm, dm, _, nbm, _ = factors[(item.cat_id, "outflow")]
                 gross = raw * gm
@@ -950,7 +1022,8 @@ class _ScenarioRunner:
                 )
 
             elif isinstance(item, _BaseMaintConstItem):
-                raw_yr = item.raw_yr_base * om_s
+                s_om = self._item_scales.get(("maintenance", item.inst, item.item_id), om_s)
+                raw_yr = item.raw_yr_base * s_om
                 cat = cats[item.cat_id]
                 gm, dm, _, nbm, _ = factors[(item.cat_id, "outflow")]
                 gross_yr = raw_yr * gm
@@ -976,7 +1049,8 @@ class _ScenarioRunner:
                         self._cit_static_base[y] -= net_yr
 
             elif isinstance(item, _BaseMaintSeriesItem):
-                raw_j = item.raw_j_base * om_s
+                s_om = self._item_scales.get(("maintenance", item.inst, item.item_id), om_s)
+                raw_j = item.raw_j_base * s_om
                 cat = cats[item.cat_id]
                 gm, dm, _, nbm, _ = factors[(item.cat_id, "outflow")]
                 gross_j = raw_j * gm
@@ -1016,13 +1090,14 @@ class _ScenarioRunner:
                     )
 
             elif isinstance(item, _BaseMaintFlowItem):
+                s_om = self._item_scales.get(("maintenance", item.inst, item.item_id), om_s)
                 cat = cats[item.cat_id]
                 gm, dm, _, nbm, _ = factors[(item.cat_id, "outflow")]
                 cit_inc = bool(cat.cit_included)
                 for month, raw_m_base in item.monthly_raws:
-                    self._vat_cat_in[(item.cat_id, month)] += (raw_m_base * om_s) * dm
+                    self._vat_cat_in[(item.cat_id, month)] += (raw_m_base * s_om) * dm
                 for y, raw_y_base in item.annual_raws:
-                    raw_y = raw_y_base * om_s
+                    raw_y = raw_y_base * s_om
                     gross_y = raw_y * gm
                     ded_y = raw_y * dm
                     net_y = raw_y * nbm
@@ -1039,6 +1114,11 @@ class _ScenarioRunner:
                         self._cit_static_base[y] -= net_y
 
             elif isinstance(item, _BaseTariffItem):
+                s_ep = ep_s
+                if self._carrier_scales and item.carrier in self._carrier_scales:
+                    s_ep = self._carrier_scales[item.carrier]
+                if self._item_scales:
+                    s_ep = self._item_scales.get(("energy_tariff", item.inst, item.iface), s_ep)
                 cat = cats[item.cat_id]
                 dir_flow = "outflow" if item.direction == "purchase" else "inflow"
                 gm, dm, om, nbm, nrm = factors[(item.cat_id, dir_flow)]
@@ -1046,7 +1126,7 @@ class _ScenarioRunner:
                 cit_inc = bool(cat.cit_included)
                 is_sale = item.direction == "sale"
                 for month, fin_year, raw_m_base in item.monthly_raws:
-                    raw_m = raw_m_base * ep_s
+                    raw_m = raw_m_base * s_ep
                     gross_m = raw_m * gm
                     ded_m = raw_m * dm
                     out_m = raw_m * om
@@ -1074,12 +1154,17 @@ class _ScenarioRunner:
                             self._cit_static_base[fin_year] -= net_b_m
 
             elif isinstance(item, _BaseMaxCapItem):
+                s_mc = ep_s
+                if self._carrier_scales and item.carrier in self._carrier_scales:
+                    s_mc = self._carrier_scales[item.carrier]
+                if self._item_scales:
+                    s_mc = self._item_scales.get(("max_capacity", item.inst, item.iface), s_mc)
                 cat = cats[item.cat_id]
                 mg, md, _, mnb, _ = factors[(item.cat_id, "outflow")]
                 has_pool = cat.credit_pool is not None
                 cit_inc = bool(cat.cit_included)
                 for month, fin_year, raw_m_base in item.monthly_raws:
-                    raw_m = raw_m_base * ep_s
+                    raw_m = raw_m_base * s_mc
                     gross_m = raw_m * mg
                     ded_m = raw_m * md
                     net_b_m = raw_m * mnb
@@ -1655,9 +1740,14 @@ class _ScenarioRunner:
             sign = 1.0 if entry.direction == "inflow" else -1.0
             self._year_cash[t] += amount * sign
 
+        # Optional additive annual subsidy (inflow in each operation year)
+        if self._annual_subsidy_delta != 0.0:
+            for year_no in base.sorted_op_years:
+                self._year_cash[year_no] += self._annual_subsidy_delta
+
         years = base.evaluation.evaluation_years
         comparison = base.evaluation.comparison
-        if comparison.mode == "difference":
+        if not self._bypass_comparison and comparison.mode == "difference":
             assert comparison.baseline_net_flows is not None
             eval_flow_strs = [
                 _fmt_float(
@@ -1684,9 +1774,34 @@ class _ScenarioRunner:
         )
 
 
+def evaluate_flows_incremental(
+    cand_flows: Sequence[Decimal],
+    base_flows: Sequence[Decimal],
+    discount_rate: Decimal,
+    evaluation_years: int,
+    *,
+    currency: str,
+    price_basis: str,
+    base_year: int,
+    construction_total: float,
+) -> ScenarioEvaluation:
+    """Evaluate NPV/IRR/payback on `cand_flows - base_flows` at a shared discount rate."""
+    inc_flows = tuple(c - b for c, b in zip(cand_flows, base_flows, strict=True))
+    return _evaluate_flows_with_rate(
+        inc_flows,
+        discount_rate,
+        evaluation_years,
+        currency=currency,
+        price_basis=price_basis,
+        base_year=base_year,
+        construction_total=construction_total,
+    )
+
+
 __all__ = [
     "FINANCIAL_EVALUATION_SCHEMA",
     "FINANCIAL_EVALUATION_VERSION",
     "ForwardFinanceBase",
     "ScenarioEvaluation",
+    "evaluate_flows_incremental",
 ]

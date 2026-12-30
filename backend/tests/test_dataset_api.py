@@ -1081,3 +1081,84 @@ def test_generator_mcp_flow(client, recipe_pair):
     assert [(d["dataset_id"], d["generation_status"]) for d in status["datasets"]] == [
         (root["id"], "not_generated")
     ]
+
+
+# ---------------------------------------------------------------------------
+# Slice 3.1: EPW 上传前置转换与 # note.* 元数据透出
+# ---------------------------------------------------------------------------
+
+
+def _make_sample_epw(records_per_hour: int = 1, *, bad_ghi: bool = False) -> bytes:
+    header = [
+        "LOCATION,Deyang,Sichuan,CHN,CSWD,561980,31.13,104.40,8.0,491.0",
+        "DESIGN CONDITIONS,0",
+        "TYPICAL/EXTREME PERIODS,0",
+        "GROUND TEMPERATURES,0",
+        "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0",
+        "COMMENTS 1,Anemometer height 12 m",
+        "COMMENTS 2,EPW test fixture",
+        f"DATA PERIODS,1,{records_per_hour},Data,Sunday,1/1,1/1",
+    ]
+    rows = []
+    for h in range(1, 25):
+        ghi = 9999.0 if (bad_ghi and h == 12) else (400.0 if 8 <= h <= 16 else 0.0)
+        cols = ["2026", "1", "1", str(h), "0", "?"]
+        cols += ["18.5", "10.0", "60", "101325", "0", "0", "300"]
+        cols += [f"{ghi:.1f}", f"{ghi * 0.6:.1f}", f"{ghi * 0.4:.1f}"]
+        cols += ["0", "0", "0", "0", "90", "3.2"]
+        rows.append(",".join(cols))
+    return ("\n".join(header + rows) + "\n").encode("utf-8")
+
+
+def test_epw_upload_preconversion_and_notes_profile(
+    client: TestClient, session: Session, data_dir: Path
+) -> None:
+    """上传 .epw 文件应自动转换为 data_raw 连续 step CSV 并在 quality_report 与 profile 暴露 # note.*。"""
+    u = make_user(session, "epw_user")
+    proj = _make_project(session, u, name="EPW 测试项目")
+    session.commit()
+    hdrs = login_headers(client, u)
+    ds_id = _create_dataset_via_api(client, session, proj.id, u, name="德阳气象")
+
+    r_up = client.post(
+        f"/api/projects/{proj.id}/datasets/{ds_id}/versions",
+        headers=hdrs,
+        data={"resolution": "1h"},
+        files={"file": ("deyang.epw", _make_sample_epw(1), "application/octet-stream")},
+    )
+    assert r_up.status_code == 201, r_up.text
+    body = r_up.json()
+    ver = body["dataset_version"]
+    notes = body["quality_report"]["notes"]
+    assert notes["source_format"] == "epw"
+    assert "Deyang" in notes["station_name"]
+    assert "12.0" in notes["anemometer_height_m"]
+    assert "step 0..23" in notes["timezone_alignment"]
+    assert {"ghi", "dni", "dhi", "dry_bulb_temp", "wind_speed_ms"}.issubset(ver["units"])
+
+    r_prof = client.get(
+        f"/api/projects/{proj.id}/datasets/{ds_id}/versions/{ver['version_no']}/profile",
+        headers=hdrs,
+        params={"column": "ghi"},
+    )
+    assert r_prof.status_code == 200, r_prof.text
+    prof_data = r_prof.json()
+    assert prof_data["notes"]["source_format"] == "epw"
+    assert prof_data["notes"]["station_wmo"] == "561980"
+
+    # 分辨率不匹配与缺失哨兵值均须在上传边界明确阻断
+    r_bad_res = client.post(
+        f"/api/projects/{proj.id}/datasets/{ds_id}/versions",
+        headers=hdrs,
+        data={"resolution": "1h"},
+        files={"file": ("deyang_30m.epw", _make_sample_epw(2), "application/octet-stream")},
+    )
+    assert r_bad_res.status_code == 400
+
+    r_bad_val = client.post(
+        f"/api/projects/{proj.id}/datasets/{ds_id}/versions",
+        headers=hdrs,
+        data={"resolution": "1h"},
+        files={"file": ("deyang_missing.epw", _make_sample_epw(1, bad_ghi=True), "application/octet-stream")},
+    )
+    assert r_bad_val.status_code == 400

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 220" width="720" height="220">
+  <rect width="720" height="220" rx="12" fill="#0f172a"/>
+  <text x="36" y="48" font-family="sans-serif" font-size="20" font-weight="700" fill="#f8fafc">Park Cold-Start Load Synthesizer</text>
+  <text x="684" y="48" text-anchor="end" font-family="monospace" font-size="12" fill="#5eead4">ies.data_generator.park_coldstart_load@1.0.0</text>
+  <rect x="36" y="76" width="190" height="104" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="52" y="104" font-family="sans-serif" font-size="13" fill="#e2e8f0">Enterprise Roster</text>
+  <text x="52" y="126" font-family="sans-serif" font-size="11" fill="#94a3b8">Shift templates</text>
+  <text x="52" y="146" font-family="sans-serif" font-size="11" fill="#94a3b8">Simultaneity + Occupancy</text>
+  <text x="52" y="166" font-family="sans-serif" font-size="11" fill="#94a3b8">Optional 12-mo bills</text>
+  <rect x="266" y="76" width="188" height="104" rx="8" fill="#134e4a" stroke="#14b8a6"/>
+  <text x="360" y="122" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#f0fdfa">Calendar-Aligned</text>
+  <text x="360" y="144" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#99f6e4">Multi-Energy Synthesis</text>
+  <rect x="494" y="76" width="190" height="104" rx="8" fill="#1e293b" stroke="#334155"/>
+  <text x="510" y="104" font-family="sans-serif" font-size="13" fill="#e2e8f0">ies.device-data CSV</text>
+  <text x="510" y="126" font-family="monospace" font-size="11" fill="#38bdf8">electricity_demand</text>
+  <text x="510" y="146" font-family="monospace" font-size="11" fill="#fb923c">heat_demand</text>
+  <text x="510" y="166" font-family="monospace" font-size="11" fill="#818cf8">cooling_demand + # note.*</text>
+</svg>

@@ -106,6 +106,7 @@ class ApplyResultRequest(BaseModel):
     solution_id: int
     name: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+    lock_build_and_bounds: bool = False
 
 
 class SaveDeviceToLibraryRequest(BaseModel):
@@ -279,6 +280,7 @@ def apply_result_endpoint(
         solution_id=payload.solution_id,
         name=payload.name,
         description=payload.description,
+        lock_build_and_bounds=payload.lock_build_and_bounds,
     )
     return result
 

@@ -1,0 +1,8 @@
+{
+  "schema": "ies.post-solve-slot-request",
+  "schema_version": "1.0.0",
+  "slot_index": 1,
+  "role": "baseline",
+  "task_id": 100,
+  "evaluation_reports": []
+}

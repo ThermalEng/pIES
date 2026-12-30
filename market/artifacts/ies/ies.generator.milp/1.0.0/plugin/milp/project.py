@@ -121,6 +121,7 @@ from .normalized_input import (
     expand_amount_period,
     financial_graph_from_dict,
     load_artifact_doc_and_receipt,
+    load_period_factors_from_manifest,
     load_series_from_manifest,
     planning_expr_from_dict,
     port_network_from_dict,
@@ -365,6 +366,7 @@ def build_project_model_package_from_normalized(
     fixed_values_out: dict[str, float] | None = None,
     fixed_values_holder: list[Mapping[str, float]] | None = None,
     affine_substitutions_out: list[Any] | None = None,
+    period_constraints_out: list[dict[str, Any]] | None = None,
 ) -> tuple[
     SparseModel, Mapping[str, str], str, Mapping[str, object],
     tuple[Mapping[str, object], ...],
@@ -382,6 +384,8 @@ def build_project_model_package_from_normalized(
             proven_fixed.update(direct.fixed_values)
         if affine_substitutions_out is not None:
             affine_substitutions_out.append(direct.affine_substitutions)
+        if period_constraints_out is not None:
+            period_constraints_out.extend(builder.period_constraint_specs())
         sources = remap_raw_sources(builder.model_sources(), direct, checkpoint=builder._checkpoint)
         return (
             model, unit_map, objective_unit,
@@ -392,6 +396,8 @@ def build_project_model_package_from_normalized(
     model, unit_map, objective_unit = builder.build()
     if proven_fixed is not None:
         proven_fixed.update(builder.proven_fixed_values())
+    if period_constraints_out is not None:
+        period_constraints_out.extend(builder.period_constraint_specs())
     return (
         model, unit_map, objective_unit,
         builder.financial_facts(),
@@ -414,6 +420,9 @@ def _new_builder_from_normalized(
     series, prices = load_series_from_manifest(
         stage_input.get("series_manifest"), work_in=work_in
     )
+    period_factors = load_period_factors_from_manifest(
+        stage_input.get("series_manifest"), work_in=work_in
+    )
     finance = build_finance_view(stage_input["finance"])
     evaluation = build_evaluation_view(stage_input["evaluation"])
     time_axis = stage_input["time_axis"]
@@ -426,6 +435,7 @@ def _new_builder_from_normalized(
         models=models,
         series=series,
         prices=prices,
+        period_factors=period_factors,
         finance=finance,
         evaluation=evaluation,
         time_axis=time_axis,
@@ -477,6 +487,7 @@ class _ProjectBuilder:
         models: Mapping[str, DeviceMathContribution],
         series: tuple[SeriesEntry, ...],
         prices: tuple[PriceEntry, ...] = (),
+        period_factors: Mapping[tuple[str, str], tuple[str, list[float]]] | None = None,
         finance: FinanceView,
         evaluation: EvaluationView,
         time_axis: Mapping[str, Any],
@@ -522,6 +533,8 @@ class _ProjectBuilder:
             for mid, occs in (finance_helpers.get("cash_movement_occurrences") or {}).items()
         }
         self._planning_compiled = planning_compiled
+        self._period_factors: Mapping[tuple[str, str], tuple[str, list[float]]] = period_factors or {}
+        self._period_constraint_specs: list[dict[str, Any]] = []
         self.system_equations = system_equations or {}
         self._system_scopes = {f"system:{block}" for block in self.system_equations}
         self._system_reference_ids = {}
@@ -975,13 +988,14 @@ class _ProjectBuilder:
                     f"建设单元 {unit_id!r} 的状态符号与已有规划变量冲突"
                 )
             z_lower = 1.0 if mode == "mandatory" else 0.0
-            self._declare(z_name, z_lower, 1.0, "binary", "1")
+            z_upper = 0.0 if mode == "excluded" else 1.0
+            self._declare(z_name, z_lower, z_upper, "binary", "1")
             z_loc = SourceLocation(f"planning.construction_units.{unit_id}", inst)
             self.inventory.symbols[z_name] = SymbolDeclaration(
                 z_name, "construction", IndexDomain("scalar"), "1", z_loc,
             )
             self.inventory.bound_facts[z_name] = BoundFact(
-                z_name, lower=z_lower, upper=1.0,
+                z_name, lower=z_lower, upper=z_upper,
             )
             self._construction_configs[inst] = {
                 "unit_id": unit_id, "mode": mode, "state": z_name,
@@ -1448,8 +1462,8 @@ class _ProjectBuilder:
             entry = constraints[name]
             if entry.get("enabled", True) is False:
                 continue
-            if entry.get("type") == "amount_relation":
-                continue  # Bind after all monetary source operations are collected.
+            if entry.get("type") in ("amount_relation", "period_relation"):
+                continue  # Bind after all monetary/step columns are collected.
             self._source(
                 f"planning.{'step' if entry.get('type') == 'step_relation' else 'scalar'}.{name}",
                 "planning", location=SourceLocation(f"planning.constraints.{name}", relation_id=name),
@@ -3274,7 +3288,7 @@ class _ProjectBuilder:
         ``LoweringUnsupportedError`` (``TASK-SOLVE-001``).
         """
         for inst, cfg in sorted(self._construction_configs.items()):
-            if cfg["mode"] != "optional":
+            if cfg["mode"] not in ("optional", "excluded"):
                 continue
             self._verify_one_optional_device(inst, cfg)
 
@@ -4871,6 +4885,272 @@ class _ProjectBuilder:
                     )
                     self.template_stats["step_binds"] += 1
 
+    def _eval_period_ir(
+        self,
+        node: tuple,
+        symbol_accs: Mapping[str, _AffineAcc],
+    ) -> _AffineAcc:
+        op = node[0]
+        if op == "num":
+            acc = _AffineAcc()
+            acc.add_const(float(node[1]))
+            return acc
+        if op == "var":
+            src = symbol_accs[str(node[1])]
+            acc = _AffineAcc()
+            acc.add_const(src.constant)
+            for col_name, coeff in src.terms.items():
+                acc.add_term(col_name, coeff)
+            return acc
+        if op == "unary":
+            child = self._eval_period_ir(node[2], symbol_accs)
+            if node[1] == "neg":
+                out = _AffineAcc()
+                out.add_const(-child.constant)
+                for col_name, coeff in child.terms.items():
+                    out.add_term(col_name, -coeff)
+                return out
+            return child
+        if op == "bin":
+            bop, lhs_n, rhs_n = node[1], node[2], node[3]
+            left = self._eval_period_ir(lhs_n, symbol_accs)
+            right = self._eval_period_ir(rhs_n, symbol_accs)
+            if bop == "add":
+                out = _AffineAcc()
+                out.add_const(left.constant + right.constant)
+                for col_name, coeff in left.terms.items():
+                    out.add_term(col_name, coeff)
+                for col_name, coeff in right.terms.items():
+                    out.add_term(col_name, coeff)
+                return out
+            if bop == "sub":
+                out = _AffineAcc()
+                out.add_const(left.constant - right.constant)
+                for col_name, coeff in left.terms.items():
+                    out.add_term(col_name, coeff)
+                for col_name, coeff in right.terms.items():
+                    out.add_term(col_name, -coeff)
+                return out
+            if bop == "mul":
+                if not left.terms:
+                    scalar = left.constant
+                    target = right
+                elif not right.terms:
+                    scalar = right.constant
+                    target = left
+                else:
+                    raise LoweringUnsupportedError("period_relation 乘法包含非常数双决策项")
+                out = _AffineAcc()
+                out.add_const(target.constant * scalar)
+                if scalar != 0.0:
+                    for col_name, coeff in target.terms.items():
+                        out.add_term(col_name, coeff * scalar)
+                return out
+            if bop == "div":
+                if right.terms or right.constant == 0.0:
+                    raise LoweringUnsupportedError("period_relation 除法分母须为非零常数")
+                inv = 1.0 / right.constant
+                out = _AffineAcc()
+                out.add_const(left.constant * inv)
+                for col_name, coeff in left.terms.items():
+                    out.add_term(col_name, coeff * inv)
+                return out
+        raise LoweringUnsupportedError(f"period_relation 不支持的 IR 节点: {node!r}")
+
+    def _initial_state_acc(
+        self,
+        scope: str,
+        var_name: str,
+        bound_instances: Mapping[str, Mapping[str, Any]],
+    ) -> _AffineAcc:
+        statics = bound_instances[scope]
+        init_val = statics["initial"][var_name]
+        acc = _AffineAcc()
+        if isinstance(init_val, (int, float)):
+            acc.add_const(float(init_val))
+            return acc
+        # LinearExpression: terms reference local property names bound via property_bindings / bound_prop
+        acc.add_const(float(init_val.constant))
+        for (ref_name, _offset), coeff in init_val.terms:
+            if coeff == 0.0:
+                continue
+            col = self.inventory.property_bindings.get((scope, ref_name))
+            if col is None:
+                col = self.bound_prop.get((scope, ref_name), ref_name)
+            acc.add_term(col, float(coeff))
+        return acc
+
+    def _build_period_relations(
+        self,
+        bound_instances: Mapping[str, Mapping[str, Any]],
+    ) -> None:
+        """Compile enabled period_relation constraints into zero-new-column sparse rows."""
+        constraints = (self.doc.get("planning") or {}).get("constraints") or {}
+        compiled_map = self._planning_compiled.get("constraints") or {}
+        for name in sorted(constraints):
+            entry = constraints[name]
+            if not isinstance(entry, Mapping) or entry.get("type") != "period_relation":
+                continue
+            if entry.get("enabled", True) is False:
+                continue
+            compiled_entry = compiled_map.get(name)
+            if not isinstance(compiled_entry, Mapping):
+                raise LoweringUnsupportedError(f"缺少已编译的 period_relation 约束: {name!r}")
+
+            scope = compiled_entry.get("scope")
+            if scope is None:
+                period_spans: list[tuple[int | None, int, int]] = [(None, 0, self.point_count)]
+                scope_label = "full_horizon"
+            elif scope == "each_operation_year":
+                period_spans = [
+                    (idx + 1, int(s), int(e)) for idx, (s, e) in enumerate(self._annual_bounds)
+                ]
+                scope_label = "each_operation_year"
+            elif scope == "each_tax_month":
+                period_spans = [(int(m), int(s), int(e)) for m, s, e in self._vat_month_spans()]
+                scope_label = "each_tax_month"
+            else:
+                raise LoweringUnsupportedError(f"不支持的 period_relation 作用域: {scope!r}")
+
+            compiled = planning_expr_from_dict(compiled_entry)
+            ir = compiled.ir
+            if not ir or ir[0] != "cmp" or ir[1] not in ("eq", "le", "ge"):
+                raise LoweringUnsupportedError(f"period_relation 约束 {name!r} 须为比较式")
+            sense = str(ir[1])
+            lhs_ir, rhs_ir = ir[2], ir[3]
+            orig_to_safe = dict(compiled.aliases)
+            references = compiled_entry.get("references") or {}
+            report_unit = str(compiled_entry.get("report_unit") or "1")
+
+            # Pre-scale any factor values to SI once per constraint
+            factor_si_cache: dict[str, tuple[str, float | list[float]]] = {}
+            for alias, ref in sorted(references.items()):
+                factor = ref.get("factor")
+                if not isinstance(factor, Mapping):
+                    continue
+                fkind = factor.get("kind")
+                if fkind == "constant":
+                    fval_si = float(self.units.unit_cost_to_internal(float(factor["value"]), str(factor["unit"])))
+                    factor_si_cache[alias] = ("constant", fval_si)
+                elif fkind == "data_full":
+                    pf_entry = self._period_factors.get((name, alias))
+                    if pf_entry is None:
+                        raise LoweringUnsupportedError(
+                            f"period_relation 约束 {name}.{alias} 缺少物化的 data_full 动态因子序列"
+                        )
+                    funit, raw_vals = pf_entry
+                    fscale = float(self.units.unit_cost_to_internal(1.0, funit))
+                    factor_si_cache[alias] = ("data_full", [v * fscale for v in raw_vals])
+
+            period_records: list[dict[str, Any]] = []
+            self._source(
+                f"planning.period.{name}",
+                "period_constraint",
+                location=SourceLocation(f"planning.constraints.{name}", relation_id=name),
+            )
+            for period_id, t_start, t_end in period_spans:
+                self._checkpoint()
+                symbol_accs: dict[str, _AffineAcc] = {}
+                for pname in self.plan_vars:
+                    safe = orig_to_safe.get(pname)
+                    if safe is not None:
+                        acc = _AffineAcc()
+                        acc.add_term(pname, 1.0)
+                        symbol_accs[safe] = acc
+
+                for alias, ref in sorted(references.items()):
+                    safe = orig_to_safe.get(alias)
+                    if safe is None:
+                        continue
+                    rkind = ref["kind"]
+                    acc = _AffineAcc()
+                    if rkind == "device_property":
+                        inst, prop = str(ref["instance"]), str(ref["property"])
+                        bound_col = self.bound_prop.get((inst, prop))
+                        if bound_col is not None:
+                            acc.add_term(bound_col, 1.0)
+                        else:
+                            acc.add_const(float(bound_instances[inst]["prop_const"][prop]))
+                    elif rkind in ("device_flow", "device_variable", "system_quantity"):
+                        if rkind == "device_flow":
+                            scope_key = str(ref["instance"])
+                            local_name = str(ref["interface"])
+                        elif rkind == "device_variable":
+                            scope_key = str(ref["instance"])
+                            local_name = str(ref["variable"])
+                        else:
+                            scope_key = f"system:{ref['block']}"
+                            local_name = str(ref["variable"])
+                        agg = str(ref["aggregation"])
+                        cols = self._step_columns[(scope_key, local_name)]
+                        if agg == "initial":
+                            if t_start == 0:
+                                acc = self._initial_state_acc(scope_key, local_name, bound_instances)
+                            else:
+                                acc.add_term(cols[t_start - 1], 1.0)
+                        elif agg == "end":
+                            acc.add_term(cols[t_end - 1], 1.0)
+                        else:
+                            dt = self.step_s if agg == "integrate" else 1.0
+                            finfo = factor_si_cache.get(alias)
+                            if finfo is None:
+                                for step in range(t_start, t_end):
+                                    acc.add_term(cols[step], dt)
+                            elif finfo[0] == "constant":
+                                w = dt * float(finfo[1])
+                                if w != 0.0:
+                                    for step in range(t_start, t_end):
+                                        acc.add_term(cols[step], w)
+                            else:
+                                fvals = finfo[1]
+                                assert isinstance(fvals, list)
+                                for step in range(t_start, t_end):
+                                    w = dt * fvals[step]
+                                    if w != 0.0:
+                                        acc.add_term(cols[step], w)
+                    symbol_accs[safe] = acc
+
+                lhs_acc = self._eval_period_ir(lhs_ir, symbol_accs)
+                rhs_acc = self._eval_period_ir(rhs_ir, symbol_accs)
+                row_acc = _AffineAcc()
+                row_acc.add_const(lhs_acc.constant - rhs_acc.constant)
+                for col_name, coeff in lhs_acc.terms.items():
+                    row_acc.add_term(col_name, coeff)
+                for col_name, coeff in rhs_acc.terms.items():
+                    row_acc.add_term(col_name, -coeff)
+
+                ptag = "all" if period_id is None else str(period_id)
+                self.rows.append(
+                    LinearConstraint(
+                        name=f"period__{name}__p{ptag}",
+                        expression=row_acc.freeze(),
+                        sense=sense,
+                        rhs=0.0,
+                    )
+                )
+                period_records.append(
+                    {
+                        "period": period_id,
+                        "start_step": t_start,
+                        "end_step": t_end,
+                        "lhs": lhs_acc.freeze(),
+                        "rhs": rhs_acc.freeze(),
+                    }
+                )
+
+            self._period_constraint_specs.append(
+                {
+                    "constraint_id": name,
+                    "scope": scope_label,
+                    "sense": sense,
+                    "unit": report_unit,
+                    "periods": period_records,
+                }
+            )
+
+    def period_constraint_specs(self) -> list[dict[str, Any]]:
+        return list(self._period_constraint_specs)
+
     def _build_planning_rows(self) -> None:
         """Consume scalar planning templates after construction rows, Option A check, and device economics."""
         self._build_construction_rows()
@@ -4898,7 +5178,7 @@ class _ProjectBuilder:
                 raw_U = scale.get("active_upper_bound")
                 active_U = None if raw_U is None else self._to_internal(float(raw_U), unit)
                 label = f"planning.construction_units.{unit_id}.scales.{pname}"
-                if cfg["mode"] == "optional":
+                if cfg["mode"] in ("optional", "excluded"):
                     if active_U is None:
                         candidate = _AffineAcc()
                         candidate.add_term(pname, 1.0)
@@ -5134,6 +5414,7 @@ class _ProjectBuilder:
         self.template_stats["step_expand_ms"] = round(
             (time.perf_counter() - timer) * 1000, 3,
         )
+        self._build_period_relations(bound_instances)
         # The source/dependency analysis, not a second set of raw document
         # loops, supplies the conditional-conversion order. All phases see the
         # same sealed inventory and the same live variable-bound authority.

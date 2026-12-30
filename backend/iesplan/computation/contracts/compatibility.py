@@ -100,6 +100,8 @@ class StagePluginSpec:
     factor_presets: tuple[Mapping[str, object], ...] = ()
     parameter_presets: tuple[Mapping[str, object], ...] = ()
     math_model: Mapping[str, object] | None = None
+    input_tasks: Mapping[str, object] | None = None
+    requires_tier1_contracts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         check_provider_ref(f"{self.plugin_id}@{self.version}", "plugin")
@@ -156,6 +158,25 @@ class StagePluginSpec:
                     seen_ids.add(item_id)
                 frozen_items.append(freeze_json_value(dict(item)))  # type: ignore[arg-type]
             object.__setattr__(self, attr, tuple(frozen_items))
+        if self.input_tasks is not None:
+            if not isinstance(self.input_tasks, Mapping):
+                raise TypeError("input_tasks 须为 Mapping")
+            if self.kind != "evaluator":
+                raise ValueError("仅 kind=evaluator 允许声明 input_tasks")
+            min_t = int(self.input_tasks.get("min", 1))
+            max_t = self.input_tasks.get("max", 1)
+            if min_t < 1:
+                raise ValueError(f"input_tasks.min 须 >= 1，得到 {min_t!r}")
+            if max_t is not None and int(max_t) < min_t:
+                raise ValueError(f"input_tasks.max ({max_t}) 须 >= input_tasks.min ({min_t})")
+            object.__setattr__(self, "input_tasks", freeze_json_value(dict(self.input_tasks)))
+        if self.requires_tier1_contracts and self.kind != "evaluator":
+            raise ValueError("仅 kind=evaluator 允许声明 requires_tier1_contracts")
+        object.__setattr__(
+            self,
+            "requires_tier1_contracts",
+            _freeze_contract_list(self.requires_tier1_contracts, "requires_tier1_contracts"),
+        )
 
     @property
     def ref(self) -> str:
@@ -186,6 +207,8 @@ class StagePluginSpec:
             factor_presets=tuple(manifest.get("factor_presets") or ()),
             parameter_presets=tuple(manifest.get("parameter_presets") or ()),
             math_model=manifest.get("math_model"),
+            input_tasks=manifest.get("input_tasks"),
+            requires_tier1_contracts=tuple(manifest.get("requires_tier1_contracts") or ()),
         )
 
 

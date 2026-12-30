@@ -1,0 +1,1063 @@
+{
+  "schema": "ies.evaluation-report",
+  "schema_version": "1.0.0",
+  "title": {
+    "zh-CN": "多户账单与绿电归属评价报告",
+    "en-US": "Multi-Tenant Billing & Green Attribution Report"
+  },
+  "evaluator": "ies.evaluator.multi_tenant_ledger@1.0.0",
+  "summary": {
+    "zh-CN": "通过（PASS）：选定出库规则（pro_rata）连续跨年结转复核全部 2 个运营年均达标。全期物理自发自用 1000.0 kWh，到户交付本地绿电 900.0 kWh（对照 green_priority：900.0 kWh），储能往返损耗 200.0 kWh，园区合并内部结算净差额 0.00 CNY。",
+    "en-US": "PASS: All 2 operation year(s) passed continuous carryover audit under pro_rata. Physical self-consumption: 1000.0 kWh; delivered local green: 900.0 kWh (green_priority comparison: 900.0 kWh); storage round-trip loss: 200.0 kWh; park-consolidated internal settlement net: 0.00 CNY."
+  },
+  "metrics": [
+    {
+      "id": "audit_compliance_status",
+      "label": {
+        "zh-CN": "逐年结转合规复核结论",
+        "en-US": "Annual Carryover Audit Status"
+      },
+      "value": "PASS",
+      "unit": "1"
+    },
+    {
+      "id": "failed_years_count",
+      "label": {
+        "zh-CN": "未达标运营年数",
+        "en-US": "Failed Operation Years Count"
+      },
+      "value": 0,
+      "unit": "1"
+    },
+    {
+      "id": "total_local_green_self_consumed_kwh",
+      "label": {
+        "zh-CN": "项目物理自发自用绿电量",
+        "en-US": "Physical Self-Consumed Local Green"
+      },
+      "value": 1000.0,
+      "unit": "kWh"
+    },
+    {
+      "id": "total_delivered_local_green_kwh",
+      "label": {
+        "zh-CN": "到户交付本地绿电量（选定规则）",
+        "en-US": "Delivered Local Green (Selected Rule)"
+      },
+      "value": 900.0,
+      "unit": "kWh"
+    },
+    {
+      "id": "total_delivered_local_green_alt_rule_kwh",
+      "label": {
+        "zh-CN": "到户交付本地绿电量（对照规则）",
+        "en-US": "Delivered Local Green (Alternate Rule)"
+      },
+      "value": 900.0,
+      "unit": "kWh"
+    },
+    {
+      "id": "total_storage_round_trip_loss_kwh",
+      "label": {
+        "zh-CN": "共享储能往返损耗电量",
+        "en-US": "Shared Storage Round-Trip Loss"
+      },
+      "value": 200.0,
+      "unit": "kWh"
+    },
+    {
+      "id": "final_local_green_carryover_kwh",
+      "label": {
+        "zh-CN": "期末本地绿电库存结转量",
+        "en-US": "End-of-Horizon Local Green Carryover"
+      },
+      "value": 0.0,
+      "unit": "kWh"
+    },
+    {
+      "id": "total_tenant_demand_kwh",
+      "label": {
+        "zh-CN": "园区租户总用电量",
+        "en-US": "Total Tenant Electricity Demand"
+      },
+      "value": 1800.0,
+      "unit": "kWh"
+    },
+    {
+      "id": "overall_delivered_green_share_pct",
+      "label": {
+        "zh-CN": "全期到户本地绿电占比",
+        "en-US": "Overall Delivered Local Green Share"
+      },
+      "value": 50.0,
+      "unit": "%"
+    },
+    {
+      "id": "overall_self_consumption_rate_pct",
+      "label": {
+        "zh-CN": "全期物理自发自用率",
+        "en-US": "Overall Physical Self-Consumption Rate"
+      },
+      "value": 100.0,
+      "unit": "%"
+    },
+    {
+      "id": "total_tenant_bills",
+      "label": {
+        "zh-CN": "园区租户账单总额",
+        "en-US": "Total Tenant Bills"
+      },
+      "value": 1560.0,
+      "unit": "CNY"
+    },
+    {
+      "id": "consolidated_internal_settlement_net",
+      "label": {
+        "zh-CN": "园区合并口径内部结算净差额",
+        "en-US": "Park-Consolidated Internal Settlement Net"
+      },
+      "value": 0.0,
+      "unit": "CNY"
+    }
+  ],
+  "charts": [
+    {
+      "id": "annual_green_delivery_comparison",
+      "title": {
+        "zh-CN": "年度本地绿电交付与分源规则对照",
+        "en-US": "Annual Local Green Delivery vs Discharge Rule Comparison"
+      },
+      "x_label": {
+        "zh-CN": "运营年",
+        "en-US": "Operation Year"
+      },
+      "y_label": {
+        "zh-CN": "电量",
+        "en-US": "Energy"
+      },
+      "y_unit": "kWh",
+      "chart_type": "bar",
+      "x_values": [
+        "Y1",
+        "Y2"
+      ],
+      "series": [
+        {
+          "id": "delivered_pro_rata",
+          "label": {
+            "zh-CN": "到户本地绿电（pro_rata）",
+            "en-US": "Delivered Local Green (pro_rata)"
+          },
+          "unit": "kWh",
+          "values": [
+            450.0,
+            450.0
+          ]
+        },
+        {
+          "id": "delivered_green_priority",
+          "label": {
+            "zh-CN": "到户本地绿电对照（green_priority）",
+            "en-US": "Delivered Local Green (green_priority)"
+          },
+          "unit": "kWh",
+          "values": [
+            900.0,
+            0.0
+          ]
+        },
+        {
+          "id": "physical_self_consumed",
+          "label": {
+            "zh-CN": "项目物理自发自用绿电",
+            "en-US": "Physical Self-Consumed Local Green"
+          },
+          "unit": "kWh",
+          "values": [
+            1000.0,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tenant_energy_mix",
+      "title": {
+        "zh-CN": "各租户全期用电来源结构（选定出库规则）",
+        "en-US": "Per-Tenant Energy Supply Mix (Selected Rule)"
+      },
+      "x_label": {
+        "zh-CN": "租户",
+        "en-US": "Tenant"
+      },
+      "y_label": {
+        "zh-CN": "电量",
+        "en-US": "Energy"
+      },
+      "y_unit": "kWh",
+      "chart_type": "bar",
+      "x_values": [
+        "tenant_a",
+        "tenant_b"
+      ],
+      "series": [
+        {
+          "id": "local_green",
+          "label": {
+            "zh-CN": "本地自产绿电",
+            "en-US": "Delivered Local Green"
+          },
+          "unit": "kWh",
+          "values": [
+            600.0,
+            300.0
+          ]
+        },
+        {
+          "id": "external_green",
+          "label": {
+            "zh-CN": "外购绿电",
+            "en-US": "Delivered External Green"
+          },
+          "unit": "kWh",
+          "values": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "id": "grid",
+          "label": {
+            "zh-CN": "普通非绿网电",
+            "en-US": "Delivered Non-Green Grid"
+          },
+          "unit": "kWh",
+          "values": [
+            600.0,
+            300.0
+          ]
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "id": "annual_carryover_reconciliation",
+      "title": {
+        "zh-CN": "年度分源结转、规则对照与合规复核对账表",
+        "en-US": "Annual Source Carryover, Rule Comparison & Compliance Reconciliation"
+      },
+      "columns": [
+        {
+          "id": "operation_year",
+          "label": {
+            "zh-CN": "运营年",
+            "en-US": "Year"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "available_local_green_kwh",
+          "label": {
+            "zh-CN": "可用本地绿电（含弃电）",
+            "en-US": "Available Local Green"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "physical_self_consumed_kwh",
+          "label": {
+            "zh-CN": "项目物理自发自用量",
+            "en-US": "Physical Self-Consumed"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_local_green_selected_kwh",
+          "label": {
+            "zh-CN": "到户本地绿电（pro_rata）",
+            "en-US": "Delivered Local Green (pro_rata)"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_local_green_alt_kwh",
+          "label": {
+            "zh-CN": "到户本地绿电对照（green_priority）",
+            "en-US": "Delivered Local Green (green_priority)"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_local_green_solver_kwh",
+          "label": {
+            "zh-CN": "求解器线性分源结果",
+            "en-US": "Solver Linear Split"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "storage_round_trip_loss_kwh",
+          "label": {
+            "zh-CN": "储能总往返损耗",
+            "en-US": "Total Storage Loss"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "local_green_storage_loss_kwh",
+          "label": {
+            "zh-CN": "本地绿电储能损耗",
+            "en-US": "Local Green Storage Loss"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "local_green_soc_start_kwh",
+          "label": {
+            "zh-CN": "年初绿电库存",
+            "en-US": "Start Local Green SOC"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "local_green_soc_end_kwh",
+          "label": {
+            "zh-CN": "年末绿电库存",
+            "en-US": "End Local Green SOC"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "local_green_carryover_delta_kwh",
+          "label": {
+            "zh-CN": "绿电库存结转差 ΔE_local",
+            "en-US": "Local Green ΔE"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "grid_carryover_delta_kwh",
+          "label": {
+            "zh-CN": "网电库存结转差 ΔE_grid",
+            "en-US": "Grid ΔE"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "self_consumption_rate_pct",
+          "label": {
+            "zh-CN": "物理自发自用率",
+            "en-US": "Self-Consumption Rate"
+          },
+          "unit": "%"
+        },
+        {
+          "id": "delivered_green_share_pct",
+          "label": {
+            "zh-CN": "到户绿电占比",
+            "en-US": "Delivered Green Share"
+          },
+          "unit": "%"
+        },
+        {
+          "id": "grid_export_share_pct",
+          "label": {
+            "zh-CN": "上网电量占比",
+            "en-US": "Grid Export Share"
+          },
+          "unit": "%"
+        },
+        {
+          "id": "audit_status",
+          "label": {
+            "zh-CN": "复核结论",
+            "en-US": "Audit Verdict"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "audit_notes",
+          "label": {
+            "zh-CN": "复核说明",
+            "en-US": "Audit Notes"
+          },
+          "unit": "1"
+        }
+      ],
+      "rows": [
+        [
+          1,
+          1000.0,
+          1000.0,
+          450.0,
+          900.0,
+          null,
+          100.0,
+          50.0,
+          0.0,
+          500.0,
+          500.0,
+          -500.0,
+          100.0,
+          50.0,
+          0.0,
+          "PASS",
+          {
+            "zh-CN": "通过（全部年度红线达标）",
+            "en-US": "Passed all annual thresholds"
+          }
+        ],
+        [
+          2,
+          0.0,
+          0.0,
+          450.0,
+          0.0,
+          null,
+          100.0,
+          50.0,
+          500.0,
+          0.0,
+          -500.0,
+          -500.0,
+          null,
+          50.0,
+          null,
+          "PASS",
+          {
+            "zh-CN": "通过（全部年度红线达标）",
+            "en-US": "Passed all annual thresholds"
+          }
+        ],
+        [
+          {
+            "zh-CN": "全期合计",
+            "en-US": "Total"
+          },
+          1000.0,
+          1000.0,
+          900.0,
+          900.0,
+          null,
+          200.0,
+          100.0,
+          0.0,
+          0.0,
+          0.0,
+          -1000.0,
+          100.0,
+          50.0,
+          0.0,
+          "PASS",
+          {
+            "zh-CN": "全部运营年达标通过",
+            "en-US": "All operation years passed"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "tenant_attribution_and_bills",
+      "title": {
+        "zh-CN": "分户绿电归属与内部电费账单汇总表",
+        "en-US": "Per-Tenant Green Attribution & Internal Billing Summary"
+      },
+      "columns": [
+        {
+          "id": "tenant_id",
+          "label": {
+            "zh-CN": "租户 ID",
+            "en-US": "Tenant ID"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "tenant_name",
+          "label": {
+            "zh-CN": "租户名称",
+            "en-US": "Tenant Name"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "total_demand_kwh",
+          "label": {
+            "zh-CN": "总用电量",
+            "en-US": "Total Demand"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_local_green_kwh",
+          "label": {
+            "zh-CN": "到户本地绿电",
+            "en-US": "Delivered Local Green"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_external_green_kwh",
+          "label": {
+            "zh-CN": "到户外购绿电",
+            "en-US": "Delivered External Green"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_grid_kwh",
+          "label": {
+            "zh-CN": "到户普通网电",
+            "en-US": "Delivered Grid"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_green_share_pct",
+          "label": {
+            "zh-CN": "本地绿电占比",
+            "en-US": "Local Green Share"
+          },
+          "unit": "%"
+        },
+        {
+          "id": "local_green_charge",
+          "label": {
+            "zh-CN": "本地绿电费",
+            "en-US": "Local Green Charge"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "external_green_charge",
+          "label": {
+            "zh-CN": "外购绿电费",
+            "en-US": "External Green Charge"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "grid_charge",
+          "label": {
+            "zh-CN": "普通网电费",
+            "en-US": "Grid Charge"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "fixed_fee",
+          "label": {
+            "zh-CN": "固定服务费",
+            "en-US": "Fixed Fee"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "total_bill",
+          "label": {
+            "zh-CN": "账单总额",
+            "en-US": "Total Bill"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "avg_unit_price",
+          "label": {
+            "zh-CN": "综合到户均价",
+            "en-US": "Avg Unit Price"
+          },
+          "unit": "CNY/kWh"
+        }
+      ],
+      "rows": [
+        [
+          "tenant_a",
+          "Tenant A",
+          1200.0,
+          600.0,
+          0.0,
+          600.0,
+          50.0,
+          360.0,
+          0.0,
+          480.0,
+          200.0,
+          1040.0,
+          0.866667
+        ],
+        [
+          "tenant_b",
+          "Tenant B",
+          600.0,
+          300.0,
+          0.0,
+          300.0,
+          50.0,
+          180.0,
+          0.0,
+          240.0,
+          100.0,
+          520.0,
+          0.866667
+        ],
+        [
+          "PARK_TOTAL",
+          {
+            "zh-CN": "园区租户合计",
+            "en-US": "Park Tenant Total"
+          },
+          1800.0,
+          900.0,
+          0.0,
+          900.0,
+          50.0,
+          540.0,
+          0.0,
+          720.0,
+          300.0,
+          1560.0,
+          0.866667
+        ]
+      ]
+    },
+    {
+      "id": "tenant_annual_breakdown",
+      "title": {
+        "zh-CN": "分户逐年绿电交付与账单明细表",
+        "en-US": "Per-Tenant Annual Green Delivery & Bill Breakdown"
+      },
+      "columns": [
+        {
+          "id": "operation_year",
+          "label": {
+            "zh-CN": "运营年",
+            "en-US": "Year"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "tenant_id",
+          "label": {
+            "zh-CN": "租户 ID",
+            "en-US": "Tenant ID"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "tenant_name",
+          "label": {
+            "zh-CN": "租户名称",
+            "en-US": "Tenant Name"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "demand_kwh",
+          "label": {
+            "zh-CN": "用电量",
+            "en-US": "Demand"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_local_green_kwh",
+          "label": {
+            "zh-CN": "到户本地绿电（pro_rata）",
+            "en-US": "Delivered Local Green (pro_rata)"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_local_green_alt_kwh",
+          "label": {
+            "zh-CN": "到户本地绿电对照（green_priority）",
+            "en-US": "Delivered Local Green (green_priority)"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_external_green_kwh",
+          "label": {
+            "zh-CN": "到户外购绿电",
+            "en-US": "Delivered External Green"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_grid_kwh",
+          "label": {
+            "zh-CN": "到户普通网电",
+            "en-US": "Delivered Grid"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "delivered_green_share_pct",
+          "label": {
+            "zh-CN": "本地绿电占比",
+            "en-US": "Local Green Share"
+          },
+          "unit": "%"
+        },
+        {
+          "id": "annual_bill",
+          "label": {
+            "zh-CN": "年度账单",
+            "en-US": "Annual Bill"
+          },
+          "unit": "CNY"
+        }
+      ],
+      "rows": [
+        [
+          1,
+          "tenant_a",
+          "Tenant A",
+          600.0,
+          300.0,
+          600.0,
+          0.0,
+          300.0,
+          50.0,
+          520.0
+        ],
+        [
+          1,
+          "tenant_b",
+          "Tenant B",
+          300.0,
+          150.0,
+          300.0,
+          0.0,
+          150.0,
+          50.0,
+          260.0
+        ],
+        [
+          2,
+          "tenant_a",
+          "Tenant A",
+          600.0,
+          300.0,
+          0.0,
+          0.0,
+          300.0,
+          50.0,
+          520.0
+        ],
+        [
+          2,
+          "tenant_b",
+          "Tenant B",
+          300.0,
+          150.0,
+          0.0,
+          0.0,
+          150.0,
+          50.0,
+          260.0
+        ]
+      ]
+    },
+    {
+      "id": "park_consolidated_settlement",
+      "title": {
+        "zh-CN": "园区合并口径内部结算零差额抵销表",
+        "en-US": "Park-Consolidated Zero-Offset Internal Settlement Table"
+      },
+      "columns": [
+        {
+          "id": "entity_id",
+          "label": {
+            "zh-CN": "主体标识",
+            "en-US": "Entity ID"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "entity_role",
+          "label": {
+            "zh-CN": "主体角色",
+            "en-US": "Entity Role"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "local_green_settlement",
+          "label": {
+            "zh-CN": "本地绿电内部结算",
+            "en-US": "Local Green Settlement"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "external_green_settlement",
+          "label": {
+            "zh-CN": "外购绿电内部结算",
+            "en-US": "External Green Settlement"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "grid_settlement",
+          "label": {
+            "zh-CN": "普通网电内部结算",
+            "en-US": "Grid Settlement"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "fixed_fee_settlement",
+          "label": {
+            "zh-CN": "固定服务费结算",
+            "en-US": "Fixed Fee Settlement"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "net_internal_settlement",
+          "label": {
+            "zh-CN": "内部结算净额",
+            "en-US": "Net Internal Settlement"
+          },
+          "unit": "CNY"
+        }
+      ],
+      "rows": [
+        [
+          "park_operator",
+          {
+            "zh-CN": "园区能源运营方（内部应收）",
+            "en-US": "Park Energy Operator (Receivable)"
+          },
+          540.0,
+          0.0,
+          720.0,
+          300.0,
+          1560.0
+        ],
+        [
+          "tenant_a",
+          {
+            "zh-CN": "租户 Tenant A（内部应付）",
+            "en-US": "Tenant Tenant A (Payable)"
+          },
+          -360.0,
+          0.0,
+          -480.0,
+          -200.0,
+          -1040.0
+        ],
+        [
+          "tenant_b",
+          {
+            "zh-CN": "租户 Tenant B（内部应付）",
+            "en-US": "Tenant Tenant B (Payable)"
+          },
+          -180.0,
+          0.0,
+          -240.0,
+          -100.0,
+          -520.0
+        ],
+        [
+          "CONSOLIDATED_NET",
+          {
+            "zh-CN": "园区合并口径抵销净额（恒为 0）",
+            "en-US": "Park Consolidated Net (Zero-Offset)"
+          },
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    {
+      "id": "accounting_rules_disclosure",
+      "title": {
+        "zh-CN": "绿电归属、结转与结算口径披露",
+        "en-US": "Green Attribution, Carryover & Settlement Rules Disclosure"
+      },
+      "columns": [
+        {
+          "id": "item",
+          "label": {
+            "zh-CN": "口径项目",
+            "en-US": "Rule Item"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "value",
+          "label": {
+            "zh-CN": "执行规则",
+            "en-US": "Applied Rule"
+          },
+          "unit": "1"
+        }
+      ],
+      "rows": [
+        [
+          {
+            "zh-CN": "选定出库归属规则",
+            "en-US": "Selected discharge rule"
+          },
+          {
+            "zh-CN": "Pro-rata 按步初库存占比同比例出库",
+            "en-US": "Pro-rata SOC proportional pooling"
+          }
+        ],
+        [
+          {
+            "zh-CN": "期初储能荷电归属（零洗绿）",
+            "en-US": "Initial storage charge attribution"
+          },
+          {
+            "zh-CN": "100% 归入普通非绿网电（期初网电库存 1000.0 kWh，期初本地绿电与外购绿电库存严格为 0.0 kWh）",
+            "en-US": "100% non-green grid electricity (initial grid cell energy 1000.0 kWh; initial local and external green inventory strictly 0.0 kWh)"
+          }
+        ],
+        [
+          {
+            "zh-CN": "对内分户绿电归属规则",
+            "en-US": "Internal tenant attribution rule"
+          },
+          {
+            "zh-CN": "按 688 号文每时间步各法人实际用电量占比 L_u[t] / Σ L_v[t] 确定性分配",
+            "en-US": "Document 688 actual per-step consumption share L_u[t] / sum(L_v[t])"
+          }
+        ],
+        [
+          {
+            "zh-CN": "逐年合规复核门槛",
+            "en-US": "Configured annual audit thresholds"
+          },
+          {
+            "zh-CN": "到户绿电 ≥ 450.0 kWh；到户占比 ≥ None%；自发自用率 ≥ None%；上网占比 ≤ None%（None 表示未启用）",
+            "en-US": "delivered_green >= 450.0 kWh; green_demand_share >= None%; self_consumption >= None%; grid_export_share <= None% (None = disabled)"
+          }
+        ]
+      ]
+    }
+  ],
+  "extensions": {
+    "ies.multi_tenant_ledger": {
+      "discharge_rule": "pro_rata",
+      "alternate_rule": "green_priority",
+      "currency": "CNY",
+      "audit_status": "PASS",
+      "compliance_passed": true,
+      "failed_years": [],
+      "violations": [],
+      "consolidated_internal_settlement_net": 0.0,
+      "initial_storage_inventory_kwh": {
+        "local_green": 0.0,
+        "external_green": 0.0,
+        "grid": 1000.0
+      },
+      "final_storage_inventory_kwh": {
+        "local_green": 0.0,
+        "external_green": 0.0,
+        "grid": 0.0
+      },
+      "annual_audit": [
+        {
+          "operation_year": 1,
+          "physical_self_consumed_kwh": 1000.0,
+          "delivered_local_green_selected_kwh": 450.0,
+          "delivered_local_green_alt_kwh": 900.0,
+          "delivered_local_green_solver_kwh": null,
+          "solver_storage_green_charge_kwh": null,
+          "storage_round_trip_loss_kwh": 100.0,
+          "local_green_storage_loss_kwh": 50.0,
+          "soc_start_kwh": {
+            "local_green": 0.0,
+            "external_green": 0.0,
+            "grid": 1000.0
+          },
+          "soc_end_kwh": {
+            "local_green": 500.0,
+            "external_green": 0.0,
+            "grid": 500.0
+          },
+          "carryover_delta_kwh": {
+            "local_green": 500.0,
+            "external_green": 0.0,
+            "grid": -500.0
+          },
+          "alt_soc_end_local_green_kwh": 0.0,
+          "solver_soc_end_local_green_kwh": null,
+          "self_consumption_rate_pct": 100.0,
+          "delivered_green_share_pct": 50.0,
+          "grid_export_share_pct": 0.0,
+          "audit_status": "PASS"
+        },
+        {
+          "operation_year": 2,
+          "physical_self_consumed_kwh": 0.0,
+          "delivered_local_green_selected_kwh": 450.0,
+          "delivered_local_green_alt_kwh": 0.0,
+          "delivered_local_green_solver_kwh": null,
+          "solver_storage_green_charge_kwh": null,
+          "storage_round_trip_loss_kwh": 100.0,
+          "local_green_storage_loss_kwh": 50.0,
+          "soc_start_kwh": {
+            "local_green": 500.0,
+            "external_green": 0.0,
+            "grid": 500.0
+          },
+          "soc_end_kwh": {
+            "local_green": 0.0,
+            "external_green": 0.0,
+            "grid": 0.0
+          },
+          "carryover_delta_kwh": {
+            "local_green": -500.0,
+            "external_green": 0.0,
+            "grid": -500.0
+          },
+          "alt_soc_end_local_green_kwh": 0.0,
+          "solver_soc_end_local_green_kwh": null,
+          "self_consumption_rate_pct": null,
+          "delivered_green_share_pct": 50.0,
+          "grid_export_share_pct": null,
+          "audit_status": "PASS"
+        }
+      ],
+      "tenants": [
+        {
+          "tenant_id": "tenant_a",
+          "name": "Tenant A",
+          "demand_kwh": 1200.0,
+          "delivered_local_green_kwh": 600.0,
+          "delivered_external_green_kwh": 0.0,
+          "delivered_grid_kwh": 600.0,
+          "delivered_green_share_pct": 50.0,
+          "local_green_charge": 360.0,
+          "external_green_charge": 0.0,
+          "grid_charge": 480.0,
+          "fixed_fee": 200.0,
+          "total_bill": 1040.0,
+          "avg_unit_price": 0.866667
+        },
+        {
+          "tenant_id": "tenant_b",
+          "name": "Tenant B",
+          "demand_kwh": 600.0,
+          "delivered_local_green_kwh": 300.0,
+          "delivered_external_green_kwh": 0.0,
+          "delivered_grid_kwh": 300.0,
+          "delivered_green_share_pct": 50.0,
+          "local_green_charge": 180.0,
+          "external_green_charge": 0.0,
+          "grid_charge": 240.0,
+          "fixed_fee": 100.0,
+          "total_bill": 520.0,
+          "avg_unit_price": 0.866667
+        }
+      ]
+    }
+  }
+}

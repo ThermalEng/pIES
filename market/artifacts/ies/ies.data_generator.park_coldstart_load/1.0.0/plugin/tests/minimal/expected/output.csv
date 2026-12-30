@@ -1,0 +1,50 @@
+# schema: ies.device-data
+# schema_version: 1.0.0
+# dataset_id: dataset_1
+# source_mode: data_full
+# resolution: 1h
+# unit.electricity_demand: kW
+# unit.heat_demand: kW
+# unit.cooling_demand: kW
+# note.annual_growth_rate: 0.0000
+# note.assumptions: Synthetic cold-start multi-energy load from industry shift templates; calibrate against metered utility bills before final investment decision.
+# note.bill_check_electric_kwh_annual_total_pct: -92.58% (synth=13356.6, bill=180000.0)
+# note.bill_check_electric_kwh_max_abs_pct: 100.00%
+# note.bill_check_electric_kwh_monthly_pct: M1:-11.0%, M2:-100.0%, M3:-100.0%, M4:-100.0%, M5:-100.0%, M6:-100.0%, M7:-100.0%, M8:-100.0%, M9:-100.0%, M10:-100.0%, M11:-100.0%, M12:-100.0%
+# note.bill_check_status: checked (1 monthly bill array(s) verified against Year 1)
+# note.enterprise_count: 2
+# note.generator: ies.data_generator.park_coldstart_load@1.0.0
+# note.phased_occupancy_rates: 0.800, 1.000
+# note.simultaneity_factor: 0.8500
+# note.synthetic: true
+# note.year1_cooling_peak_kw: 154.70
+# note.year1_cooling_total_kwh: 2990.35
+# note.year1_electric_peak_kw: 748.31
+# note.year1_electric_total_kwh: 13356.64
+# note.year1_heat_peak_kw: 237.32
+# note.year1_heat_total_kwh: 4110.94
+step,electricity_demand,heat_demand,cooling_demand
+0,288.7786,73.1000,100.5550
+1,281.2453,70.7200,99.0080
+2,278.7342,70.3800,97.4610
+3,278.7342,70.3800,97.4610
+4,286.2675,72.7600,99.0080
+5,321.4232,84.3200,105.1960
+6,472.0903,138.7200,120.6660
+7,662.9353,209.4400,136.1360
+8,718.1799,227.8000,145.4180
+9,748.3134,237.3200,151.6060
+10,743.2911,233.9200,154.7000
+11,723.2022,227.1200,151.6060
+12,642.8464,198.5600,142.3240
+13,715.6688,226.1000,146.9650
+14,738.2689,233.2400,151.6060
+15,723.2022,228.4800,148.5120
+16,693.0687,218.9600,142.3240
+17,657.9131,208.7600,133.0420
+18,662.9353,214.8800,123.7600
+19,660.4242,217.2600,116.0250
+20,632.8019,208.0800,111.3840
+21,587.6018,191.0800,108.2900
+22,497.2015,155.7200,105.1960
+23,341.5121,93.8400,102.1020

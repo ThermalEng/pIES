@@ -1,0 +1,43 @@
+# schema: ies.device-data
+# schema_version: 1.0.0
+# dataset_id: dataset_2
+# source_mode: data_full
+# resolution: 1h
+# unit.pv_unit_output: kW/kWp
+# unit.wind_capacity_factor: 1
+# note.derating_basis: PV tilt=28.0deg az=0.0deg temp_coeff=-0.0038/C NOCT=45.0C sys_derate=0.850; Wind hub=100.0m anem=10.0m shear=0.14 rho_ratio=0.9439 avail=0.950
+# note.generator: ies.data_generator.tmy_renewable_pu@1.0.0
+# note.matched_station: Deyang (WMO 561980, lat=31.13, lon=104.40, elev_m=491.0)
+# note.pv_equivalent_full_load_hours_yr1: 2.2
+# note.site_coordinates: lat=31.1300, lon=104.4000, elev_m=491.0
+# note.station_altitude_delta_m: +0.0
+# note.station_distance_km: 0.0
+# note.synthetic: true
+# note.tmy_data_year: CSWD-TMY-2005-2020
+# note.weather_source: offline_tmy_representative_station
+# note.wind_equivalent_full_load_hours_yr1: 0.2
+step,pv_unit_output,wind_capacity_factor
+0,0.00000,0.00000
+1,0.00000,0.00000
+2,0.00000,0.00000
+3,0.00000,0.00000
+4,0.00000,0.00000
+5,0.00000,0.00000
+6,0.00000,0.00000
+7,0.05047,0.00108
+8,0.15719,0.00423
+9,0.24378,0.00770
+10,0.30505,0.01122
+11,0.33615,0.01448
+12,0.33510,0.01713
+13,0.30228,0.01883
+14,0.24030,0.01938
+15,0.15431,0.01869
+16,0.04942,0.01686
+17,0.00000,0.01411
+18,0.00000,0.01078
+19,0.00000,0.00722
+20,0.00000,0.00374
+21,0.00000,0.00059
+22,0.00000,0.00000
+23,0.00000,0.00000

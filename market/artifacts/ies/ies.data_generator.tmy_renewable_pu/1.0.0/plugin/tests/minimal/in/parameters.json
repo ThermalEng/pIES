@@ -1,0 +1,17 @@
+{
+  "latitude_deg": 31.13,
+  "longitude_deg": 104.40,
+  "site_elevation_m": 491.0,
+  "pv_tilt_deg": 28.0,
+  "pv_azimuth_deg": 0.0,
+  "pv_temp_coeff_per_c": -0.0038,
+  "pv_noct_c": 45.0,
+  "pv_system_derate": 0.85,
+  "wind_hub_height_m": 100.0,
+  "wind_anemometer_height_m": 10.0,
+  "wind_shear_alpha": 0.14,
+  "wind_cut_in_ms": 3.0,
+  "wind_rated_ms": 11.5,
+  "wind_cut_out_ms": 25.0,
+  "wind_availability_derate": 0.95
+}

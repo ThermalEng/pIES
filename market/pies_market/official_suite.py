@@ -46,9 +46,13 @@ OFFICIAL_STAGE_PLUGIN_IDS: tuple[str, ...] = (
     "ies.data_generator.seasonal_joint",
     "ies.data_generator.resample",
     "ies.data_generator.formula",
+    "ies.data_generator.park_coldstart_load",
+    "ies.data_generator.tmy_renewable_pu",
     "ies.generator.milp",
     "ies.solver.highs",
     "ies.evaluator.finance",
+    "ies.evaluator.multi_tenant_ledger",
+    "ies.evaluator.incremental_finance",
 )
 
 OFFICIAL_DEVICE_MODEL_IDS: tuple[str, ...] = (

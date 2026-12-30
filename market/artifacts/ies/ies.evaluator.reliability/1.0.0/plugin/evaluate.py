@@ -12,6 +12,7 @@ import math
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,10 +50,15 @@ class StorageUnit:
     effective_min_soc: float
     min_soc_overridden: bool
     stored_energy_kwh: list[float]
+    capacity_retention: list[float]
+    retention_source: str
 
     @property
     def min_energy_kwh(self) -> float:
-        return self.effective_min_soc * self.capacity_kwh
+        return self.effective_min_soc * self.capacity_kwh * self.capacity_retention[0]
+
+    def min_energy_at(self, step: int) -> float:
+        return self.effective_min_soc * self.capacity_kwh * self.capacity_retention[step]
 
     @property
     def initial_energy_kwh(self) -> float:
@@ -404,6 +410,135 @@ def _resolve_property(
     return None
 
 
+def _read_numeric_csv(path: Path) -> list[float]:
+    vals: list[float] = []
+    with path.open("r", encoding="utf-8") as fh:
+        header = fh.readline().strip()
+        if header.lower() not in ("value", ""):
+            try:
+                vals.append(float(header))
+            except ValueError:
+                pass
+        for line in fh:
+            raw = line.strip()
+            if not raw or raw.startswith("#"):
+                continue
+            vals.append(float(raw.split(",")[0]))
+    return vals
+
+
+def _load_capacity_retention(
+    *,
+    inst: str,
+    step_count: int,
+    work_in: Path,
+    request: Mapping[str, Any],
+    devices_doc: Mapping[str, Any],
+    series_by_inst_var: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> tuple[list[float], str]:
+    """Resolve stepwise capacity_retention[t] aligned with battery@r5 (default 1.0)."""
+    # 1. series_manifest.devices (standard stage input for predefined_interfaces)
+    series_manifest = request.get("series_manifest")
+    if isinstance(series_manifest, Mapping):
+        for entry in series_manifest.get("devices") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            if entry.get("device") != inst or entry.get("interface") != "capacity_retention":
+                continue
+            if "values" in entry and entry["values"] is not None:
+                raw_vals = entry["values"]
+                source = "series_manifest (inline)"
+            elif isinstance(entry.get("file"), str) and entry["file"]:
+                rel = entry["file"]
+                raw_vals = _read_numeric_csv(work_in / rel)
+                source = f"series_manifest ({rel})"
+            else:
+                continue
+            vals = _validate_retention_series(raw_vals, inst=inst, step_count=step_count)
+            return vals, source
+
+    # 2. Fallback: solution.series entry with variable_id == "capacity_retention"
+    sol_entry = series_by_inst_var.get((inst, "capacity_retention"))
+    if isinstance(sol_entry, Mapping) and sol_entry.get("values") is not None:
+        vals = _validate_retention_series(
+            sol_entry["values"], inst=inst, step_count=step_count
+        )
+        return vals, "solution.series"
+
+    # 3. Static constant in artifact.canonical_text predefined_interfaces
+    dev = devices_doc.get(inst)
+    predef = dev.get("predefined_interfaces") if isinstance(dev, Mapping) else None
+    ret_spec = predef.get("capacity_retention") if isinstance(predef, Mapping) else None
+    if isinstance(ret_spec, Mapping) and ret_spec.get("mode") == "constant":
+        raw_c = ret_spec.get("value")
+        if isinstance(raw_c, (int, float)) and not isinstance(raw_c, bool):
+            c_val = float(raw_c)
+            if not math.isfinite(c_val) or c_val < 0.0 or c_val > 1.0 + _CMP_TOL:
+                raise ValueError(
+                    f"Storage {inst} capacity_retention constant out of [0, 1]: {c_val}"
+                )
+            return [min(1.0, max(0.0, c_val))] * step_count, "predefined_interfaces (constant)"
+
+    # 4. Default (e.g. battery@r4 without capacity_retention)
+    return [1.0] * step_count, "default (1.0)"
+
+
+def _validate_retention_series(
+    raw_vals: Sequence[Any], *, inst: str, step_count: int
+) -> list[float]:
+    if len(raw_vals) != step_count:
+        raise ValueError(
+            f"Storage {inst} capacity_retention length {len(raw_vals)} != {step_count}"
+        )
+    out: list[float] = []
+    for idx, item in enumerate(raw_vals):
+        v = float(item)
+        if not math.isfinite(v) or v < 0.0 or v > 1.0 + _CMP_TOL:
+            raise ValueError(
+                f"Storage {inst} capacity_retention[{idx}] out of [0, 1]: {v}"
+            )
+        out.append(min(1.0, max(0.0, v)))
+    return out
+
+
+def _step_to_timestamp_str(
+    start_year: int | None, step_hours: float, step_idx: int
+) -> str:
+    if start_year is None:
+        return "-"
+    dt = datetime(start_year, 1, 1, 0, 0) + timedelta(
+        seconds=round(step_idx * step_hours * 3600.0)
+    )
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def _reason_label(code: str) -> dict[str, str]:
+    labels: dict[str, dict[str, str]] = {
+        "none": {"zh-CN": "无缺口", "en-US": "None"},
+        "island_no_backup": {
+            "zh-CN": "孤岛无可用保供电源/零容量",
+            "en-US": "Islanded no available backup / zero capacity",
+        },
+        "pcs_power_limit": {
+            "zh-CN": "PCS 功率受限",
+            "en-US": "PCS power limit",
+        },
+        "energy_exhaustion": {
+            "zh-CN": "可用能量耗尽",
+            "en-US": "Energy exhaustion",
+        },
+        "power_then_energy": {
+            "zh-CN": "先功率后能量共同受限",
+            "en-US": "Power-then-energy combined limit",
+        },
+        "energy_then_power": {
+            "zh-CN": "先能量后功率共同受限",
+            "en-US": "Energy-then-power combined limit",
+        },
+    }
+    return labels.get(code, labels["none"])
+
+
 def _resolve_storage_units(
     *,
     storage_instances: Sequence[str],
@@ -413,11 +548,13 @@ def _resolve_storage_units(
     built_by_instance: Mapping[str, bool],
     scales_by_instance: Mapping[str, list[tuple[float, str]]],
     series_by_inst_var: Mapping[tuple[str, str], Mapping[str, Any]],
-    storage_energy_var_ids: set[str],
     emergency_min_soc: float | None,
+    storage_energy_var_ids: set[str],
     unit_conversions: Mapping[str, Any],
     step_count: int,
     feasible: bool,
+    work_in: Path,
+    request: Mapping[str, Any],
 ) -> list[StorageUnit]:
     units: list[StorageUnit] = []
     for inst in storage_instances:
@@ -540,6 +677,15 @@ def _resolve_storage_units(
                     )
                 stored_energy_kwh = [max(0.0, float(v) * scale) for v in raw_vals]
 
+        capacity_retention, retention_source = _load_capacity_retention(
+            inst=inst,
+            step_count=step_count,
+            work_in=work_in,
+            request=request,
+            devices_doc=devices_doc,
+            series_by_inst_var=series_by_inst_var,
+        )
+
         units.append(
             StorageUnit(
                 instance_id=inst,
@@ -552,6 +698,8 @@ def _resolve_storage_units(
                 effective_min_soc=eff_min_soc,
                 min_soc_overridden=emergency_min_soc is not None,
                 stored_energy_kwh=stored_energy_kwh,
+                capacity_retention=capacity_retention,
+                retention_source=retention_source,
             )
         )
     return units
@@ -573,29 +721,44 @@ def _accumulate_power_series(
 
 
 def _multi_storage_step(
-    e_ac: list[float],
+    e_cell: list[float],
+    min_e_t: list[float],
+    eta_d: list[float],
     p_max: list[float],
     p_req: float,
     dt: float,
     still_continuous: bool,
-) -> tuple[float, float, bool]:
+) -> tuple[float, float, bool, bool, bool]:
     """Advance multi-storage continuous-time depletion for one step of duration ``dt``.
 
-    Returns ``(continuous_hours_delta, eue_kwh_delta, next_still_continuous)``.
-    Mutates ``e_ac`` in place.
+    Tracks physical cell energy ``e_cell`` against stepwise floor ``min_e_t`` so
+    cross-year ``capacity_retention[t]`` switching inside an outage window is exact.
+
+    Returns ``(continuous_hours_delta, eue_kwh_delta, next_still_continuous,
+    power_limited, energy_limited)``. Mutates ``e_cell`` in place.
     """
     if p_req <= _EPS:
-        return (dt if still_continuous else 0.0), 0.0, still_continuous
+        return (dt if still_continuous else 0.0), 0.0, still_continuous, False, False
 
-    n = len(e_ac)
+    n = len(e_cell)
+    e_ac = [
+        (e_cell[i] - min_e_t[i]) * eta_d[i] if e_cell[i] > min_e_t[i] else 0.0
+        for i in range(n)
+    ]
     caps = [0.0] * n
     total_cap = 0.0
+    total_p_cap = 0.0
+    has_energy_above_p_cap = False
     for i in range(n):
         ei = e_ac[i]
         pi = p_max[i]
         if ei <= _EPS or pi <= _EPS:
             continue
-        ci = min(ei, pi * dt)
+        p_cap_i = pi * dt
+        total_p_cap += p_cap_i
+        if ei > p_cap_i + _EPS:
+            has_energy_above_p_cap = True
+        ci = min(ei, p_cap_i)
         caps[i] = ci
         total_cap += ci
 
@@ -606,7 +769,7 @@ def _multi_storage_step(
         active_indices = [i for i in range(n) if caps[i] > _EPS]
         if req_kwh >= total_cap - _EPS:
             for i in active_indices:
-                e_ac[i] = max(0.0, e_ac[i] - caps[i])
+                e_cell[i] = max(min_e_t[i], e_cell[i] - caps[i] / eta_d[i])
         elif active_indices:
             lo = 0.0
             hi = max(e_ac[i] / p_max[i] for i in active_indices)
@@ -626,11 +789,20 @@ def _multi_storage_step(
                 u = e_ac[i] - level * p_max[i]
                 if u > 0.0:
                     draw_i = caps[i] if u > caps[i] else u
-                    e_ac[i] = max(0.0, e_ac[i] - draw_i)
+                    e_cell[i] = max(min_e_t[i], e_cell[i] - draw_i / eta_d[i])
 
-        return (dt if still_continuous else 0.0), 0.0, still_continuous
+        return (dt if still_continuous else 0.0), 0.0, still_continuous, False, False
 
     # Cannot sustain full p_req across the whole step.
+    power_limited = total_p_cap < req_kwh - _EPS and has_energy_above_p_cap
+    energy_limited = any(
+        e_ac[i] <= p_max[i] * dt + _EPS
+        for i in range(n)
+        if p_max[i] > _EPS
+    )
+    if not power_limited and not energy_limited:
+        energy_limited = True
+
     cont_delta = 0.0
     if still_continuous:
         e_dep = 0.0
@@ -662,9 +834,36 @@ def _multi_storage_step(
 
     for i in range(n):
         if caps[i] > _EPS:
-            e_ac[i] = max(0.0, e_ac[i] - caps[i])
+            e_cell[i] = max(min_e_t[i], e_cell[i] - caps[i] / eta_d[i])
     eue_delta = max(0.0, req_kwh - total_cap)
-    return cont_delta, eue_delta, False
+    return cont_delta, eue_delta, False, power_limited, energy_limited
+
+
+def _classify_window_reasons(
+    *,
+    compliant: bool,
+    has_active_storage: bool,
+    first_step_reason: str | None,
+    saw_power_limit: bool,
+    saw_energy_exhaust: bool,
+) -> tuple[str, str]:
+    """Return (first_deficit_reason_code, window_bottleneck_reasons_code)."""
+    if compliant:
+        return "none", "none"
+    if not has_active_storage:
+        return "island_no_backup", "island_no_backup"
+    first = first_step_reason or (
+        "pcs_power_limit" if saw_power_limit else "energy_exhaustion"
+    )
+    if saw_power_limit and saw_energy_exhaust:
+        if first == "pcs_power_limit":
+            return first, "power_then_energy"
+        if first == "energy_exhaustion":
+            return first, "energy_then_power"
+        return first, "power_then_energy"
+    if saw_power_limit:
+        return first, "pcs_power_limit"
+    return first, "energy_exhaustion"
 
 
 def _is_worse_window(
@@ -697,11 +896,13 @@ def _scan_outage_windows(
     list[float],
     list[float],
     list[float],
+    list[str],
+    list[str],
     int,
     float,
     float,
     int,
-    list[tuple[int, float, float, float, float, bool]],
+    list[tuple[int, float, float, float, float, bool, str, str]],
 ]:
     """Scan all valid candidate outage start steps.
 
@@ -709,12 +910,15 @@ def _scan_outage_windows(
         cont_by_start: continuous backup hours per candidate start step
         pre_ac_by_start: total pre-outage usable AC energy (kWh) per candidate start step
         eue_by_start: window EUE (kWh) per candidate start step
+        first_reason_by_start: first deficit reason code per candidate start step
+        bottleneck_by_start: full-window bottleneck reason code per candidate start step
         worst_step: worst outage start step index
         worst_cont_h: worst continuous backup hours
         worst_eue_kwh: worst window EUE (kWh)
         compliant_count: number of compliant candidate windows
         top_worst: up to 10 worst window tuples
-            (start_step, cont_h, eue_kwh, pre_ac_kwh, net_demand_kwh, compliant)
+            (start_step, cont_h, eue_kwh, pre_ac_kwh, net_demand_kwh, compliant,
+             first_reason, bottleneck_reason)
     """
     step_count = len(net_req_kw)
     n_steps = max(1, math.ceil((effective_h - _EPS) / step_hours))
@@ -740,6 +944,8 @@ def _scan_outage_windows(
     cont_by_start = [0.0] * num_windows
     pre_ac_by_start = [0.0] * num_windows
     eue_by_start = [0.0] * num_windows
+    first_reason_by_start = ["none"] * num_windows
+    bottleneck_by_start = ["none"] * num_windows
 
     worst_step = 0
     worst_cont = math.inf
@@ -760,7 +966,17 @@ def _scan_outage_windows(
                 cont += delta_last if j == last_offset else step_hours
             cont_by_start[k] = cont
             eue_by_start[k] = eue
-            if cont >= compliance_h_threshold and eue <= _CMP_TOL:
+            comp = cont >= compliance_h_threshold and eue <= _CMP_TOL
+            fr, br = _classify_window_reasons(
+                compliant=comp,
+                has_active_storage=False,
+                first_step_reason=None,
+                saw_power_limit=False,
+                saw_energy_exhaust=False,
+            )
+            first_reason_by_start[k] = fr
+            bottleneck_by_start[k] = br
+            if comp:
                 compliant_count += 1
             if _is_worse_window(cont, eue, k, worst_cont, worst_eue, worst_step):
                 worst_step = k
@@ -770,62 +986,104 @@ def _scan_outage_windows(
         s0 = active_storages[0]
         p_max0 = s0.rated_power_kw
         eta0 = s0.discharge_efficiency
-        min_e0 = s0.min_energy_kwh
+        cap0 = s0.capacity_kwh
+        eff_min0 = s0.effective_min_soc
+        ret0 = s0.capacity_retention
         init_e0 = s0.initial_energy_kwh
         se0 = s0.stored_energy_kwh
+        min_e_arr0 = [eff_min0 * cap0 * r for r in ret0]
+        retention_constant0 = len(set(ret0)) <= 1
 
         for k in range(num_windows):
-            e_pre = init_e0 if k == 0 else se0[k - 1]
-            avail_cell = e_pre - min_e0
-            e_ac = avail_cell * eta0 if avail_cell > 0.0 else 0.0
-            pre_ac_by_start[k] = e_ac
+            e_cell = init_e0 if k == 0 else se0[k - 1]
+            min_e_start = min_e_arr0[k]
+            avail_cell_start = e_cell - min_e_start
+            pre_ac_by_start[k] = avail_cell_start * eta0 if avail_cell_start > 0.0 else 0.0
 
             cont = 0.0
             eue = 0.0
             still_cont = True
+            first_step_reason: str | None = None
+            saw_power = False
+            saw_energy = False
+
             for j in range(n_steps):
+                t = k + j
                 dt = delta_last if j == last_offset else step_hours
-                p_req = net_req_kw[k + j]
+                p_req = net_req_kw[t]
                 if p_req <= _EPS:
                     if still_cont:
                         cont += dt
                     continue
+                min_e_t = min_e_arr0[t]
+                avail_cell = e_cell - min_e_t
+                e_ac = avail_cell * eta0 if avail_cell > 0.0 else 0.0
                 if e_ac <= _EPS:
                     still_cont = False
-                    end_full = k + last_offset
-                    if j == last_offset:
-                        eue += p_req * delta_last
-                    else:
-                        eue += (
-                            (prefix_req_kwh[end_full] - prefix_req_kwh[k + j])
-                            + net_req_kw[end_full] * delta_last
-                        )
-                    break
+                    saw_energy = True
+                    if first_step_reason is None:
+                        first_step_reason = "energy_exhaustion"
+                    if retention_constant0:
+                        end_full = k + last_offset
+                        if j == last_offset:
+                            eue += p_req * delta_last
+                        else:
+                            eue += (
+                                (prefix_req_kwh[end_full] - prefix_req_kwh[t])
+                                + net_req_kw[end_full] * delta_last
+                            )
+                        break
+                    eue += p_req * dt
+                    continue
+
                 req_kwh = p_req * dt
                 if p_max0 < p_req - _EPS:
                     still_cont = False
-                    served = p_max0 * dt
-                    if e_ac < served:
-                        served = e_ac
-                    e_ac -= served
+                    p_cap = p_max0 * dt
+                    served = p_cap if e_ac > p_cap else e_ac
+                    step_power = e_ac > p_cap + _EPS
+                    step_energy = e_ac <= p_cap + _EPS
+                    if step_power:
+                        saw_power = True
+                    if step_energy:
+                        saw_energy = True
+                    if first_step_reason is None:
+                        if step_power and step_energy:
+                            first_step_reason = "power_then_energy"
+                        elif step_power:
+                            first_step_reason = "pcs_power_limit"
+                        else:
+                            first_step_reason = "energy_exhaustion"
+                    e_cell = max(min_e_t, e_cell - served / eta0)
                     if req_kwh > served:
                         eue += req_kwh - served
                 elif e_ac >= req_kwh - _EPS:
-                    e_ac -= req_kwh
-                    if e_ac < 0.0:
-                        e_ac = 0.0
+                    e_cell = max(min_e_t, e_cell - req_kwh / eta0)
                     if still_cont:
                         cont += dt
                 else:
                     if still_cont:
                         cont += e_ac / p_req
                         still_cont = False
+                    saw_energy = True
+                    if first_step_reason is None:
+                        first_step_reason = "energy_exhaustion"
                     eue += req_kwh - e_ac
-                    e_ac = 0.0
+                    e_cell = min_e_t
 
             cont_by_start[k] = cont
             eue_by_start[k] = eue
-            if cont >= compliance_h_threshold and eue <= _CMP_TOL:
+            comp = cont >= compliance_h_threshold and eue <= _CMP_TOL
+            fr, br = _classify_window_reasons(
+                compliant=comp,
+                has_active_storage=True,
+                first_step_reason=first_step_reason,
+                saw_power_limit=saw_power,
+                saw_energy_exhaust=saw_energy,
+            )
+            first_reason_by_start[k] = fr
+            bottleneck_by_start[k] = br
+            if comp:
                 compliant_count += 1
             if _is_worse_window(cont, eue, k, worst_cont, worst_eue, worst_step):
                 worst_step = k
@@ -834,37 +1092,68 @@ def _scan_outage_windows(
     else:
         p_max_list = [s.rated_power_kw for s in active_storages]
         eta_list = [s.discharge_efficiency for s in active_storages]
-        min_e_list = [s.min_energy_kwh for s in active_storages]
         init_e_list = [s.initial_energy_kwh for s in active_storages]
         se_list = [s.stored_energy_kwh for s in active_storages]
+        min_e_lists = [
+            [s.effective_min_soc * s.capacity_kwh * r for r in s.capacity_retention]
+            for s in active_storages
+        ]
 
         for k in range(num_windows):
-            e_ac_list = [0.0] * num_active
+            e_cell_list = [
+                init_e_list[b] if k == 0 else se_list[b][k - 1]
+                for b in range(num_active)
+            ]
             total_pre_ac = 0.0
             for b in range(num_active):
-                e_pre = init_e_list[b] if k == 0 else se_list[b][k - 1]
-                avail_cell = e_pre - min_e_list[b]
+                avail_cell = e_cell_list[b] - min_e_lists[b][k]
                 if avail_cell > 0.0:
-                    eb = avail_cell * eta_list[b]
-                    e_ac_list[b] = eb
-                    total_pre_ac += eb
+                    total_pre_ac += avail_cell * eta_list[b]
             pre_ac_by_start[k] = total_pre_ac
 
             cont = 0.0
             eue = 0.0
             still_cont = True
+            first_step_reason = None
+            saw_power = False
+            saw_energy = False
+
             for j in range(n_steps):
+                t = k + j
                 dt = delta_last if j == last_offset else step_hours
-                p_req = net_req_kw[k + j]
-                c_delta, e_delta, still_cont = _multi_storage_step(
-                    e_ac_list, p_max_list, p_req, dt, still_cont
+                p_req = net_req_kw[t]
+                min_e_t = [min_e_lists[b][t] for b in range(num_active)]
+                c_delta, e_delta, still_cont, step_p, step_e = _multi_storage_step(
+                    e_cell_list, min_e_t, eta_list, p_max_list, p_req, dt, still_cont
                 )
+                if e_delta > _EPS or step_p or step_e:
+                    if step_p:
+                        saw_power = True
+                    if step_e:
+                        saw_energy = True
+                    if first_step_reason is None:
+                        if step_p and step_e:
+                            first_step_reason = "power_then_energy"
+                        elif step_p:
+                            first_step_reason = "pcs_power_limit"
+                        else:
+                            first_step_reason = "energy_exhaustion"
                 cont += c_delta
                 eue += e_delta
 
             cont_by_start[k] = cont
             eue_by_start[k] = eue
-            if cont >= compliance_h_threshold and eue <= _CMP_TOL:
+            comp = cont >= compliance_h_threshold and eue <= _CMP_TOL
+            fr, br = _classify_window_reasons(
+                compliant=comp,
+                has_active_storage=True,
+                first_step_reason=first_step_reason,
+                saw_power_limit=saw_power,
+                saw_energy_exhaust=saw_energy,
+            )
+            first_reason_by_start[k] = fr
+            bottleneck_by_start[k] = br
+            if comp:
                 compliant_count += 1
             if _is_worse_window(cont, eue, k, worst_cont, worst_eue, worst_step):
                 worst_step = k
@@ -872,7 +1161,6 @@ def _scan_outage_windows(
                 worst_eue = eue
 
     # Collect top 10 worst windows cleanly without sorting 438k tuples fully unless small.
-    # Quantize to 1e-9 for deterministic tie-breaking matching _is_worse_window.
     top_limit = min(10, num_windows)
     top_indices: list[int] = []
     if num_windows <= 5000:
@@ -882,7 +1170,6 @@ def _scan_outage_windows(
         )
         top_indices = ranked[:top_limit]
     else:
-        # Maintain a small sorted list of top 10 worst indices in a single O(N) pass.
         for idx in range(num_windows):
             c_val = cont_by_start[idx]
             e_val = eue_by_start[idx]
@@ -908,7 +1195,7 @@ def _scan_outage_windows(
                 if len(top_indices) > top_limit:
                     top_indices.pop()
 
-    top_worst: list[tuple[int, float, float, float, float, bool]] = []
+    top_worst: list[tuple[int, float, float, float, float, bool, str, str]] = []
     for idx in top_indices:
         end_full = idx + last_offset
         win_demand = (
@@ -918,18 +1205,120 @@ def _scan_outage_windows(
         c_val = cont_by_start[idx]
         e_val = eue_by_start[idx]
         comp = c_val >= compliance_h_threshold and e_val <= _CMP_TOL
-        top_worst.append((idx, c_val, e_val, pre_ac_by_start[idx], win_demand, comp))
+        top_worst.append(
+            (
+                idx,
+                c_val,
+                e_val,
+                pre_ac_by_start[idx],
+                win_demand,
+                comp,
+                first_reason_by_start[idx],
+                bottleneck_by_start[idx],
+            )
+        )
 
     return (
         cont_by_start,
         pre_ac_by_start,
         eue_by_start,
+        first_reason_by_start,
+        bottleneck_by_start,
         worst_step,
         worst_cont,
         worst_eue,
         compliant_count,
         top_worst,
     )
+
+
+def _cluster_failing_events(
+    *,
+    cont_by_start: Sequence[float],
+    eue_by_start: Sequence[float],
+    first_reason_by_start: Sequence[str],
+    bottleneck_by_start: Sequence[str],
+    effective_h: float,
+    start_year: int | None,
+    step_hours: float,
+    max_events: int = 50,
+) -> tuple[int, list[list[Any]]]:
+    """Cluster contiguous failing candidate start steps into outage-weakness events.
+
+    Adjacent failing start steps k and k+1 correspond to overlapping sliding outage
+    windows [k, k+n-1] and [k+1, k+n]; contiguous failing starts are grouped together
+    (including across midnight boundaries) without losing individual window detail.
+    """
+    compliance_h_threshold = effective_h - _CMP_TOL
+    clusters: list[tuple[int, int, int, float, float]] = []
+    in_cluster = False
+    c_start = 0
+    c_worst = 0
+    c_min_cont = math.inf
+    c_max_eue = -1.0
+
+    for k in range(len(cont_by_start)):
+        c_val = cont_by_start[k]
+        e_val = eue_by_start[k]
+        is_fail = not (c_val >= compliance_h_threshold and e_val <= _CMP_TOL)
+        if is_fail:
+            if not in_cluster:
+                in_cluster = True
+                c_start = k
+                c_worst = k
+                c_min_cont = c_val
+                c_max_eue = e_val
+            elif _is_worse_window(c_val, e_val, k, c_min_cont, c_max_eue, c_worst):
+                c_worst = k
+                c_min_cont = c_val
+                c_max_eue = e_val
+        elif in_cluster:
+            clusters.append((c_start, k - 1, c_worst, c_min_cont, c_max_eue))
+            in_cluster = False
+    if in_cluster:
+        clusters.append(
+            (c_start, len(cont_by_start) - 1, c_worst, c_min_cont, c_max_eue)
+        )
+
+    total_events = len(clusters)
+    clusters.sort(key=lambda item: (round(item[3], 9), -round(item[4], 9), item[0]))
+    rows: list[list[Any]] = []
+    for event_id, (s_idx, e_idx, w_idx, min_c, max_e) in enumerate(
+        clusters[:max_events], start=1
+    ):
+        s_ts = _step_to_timestamp_str(start_year, step_hours, s_idx)
+        e_ts = _step_to_timestamp_str(start_year, step_hours, e_idx)
+        crosses = False
+        if start_year is not None:
+            dt_s = datetime(start_year, 1, 1, 0, 0) + timedelta(
+                seconds=round(s_idx * step_hours * 3600.0)
+            )
+            dt_e = datetime(start_year, 1, 1, 0, 0) + timedelta(
+                seconds=round(e_idx * step_hours * 3600.0)
+            )
+            crosses = dt_s.date() != dt_e.date()
+        cross_cell = (
+            {"zh-CN": "是（跨午夜）", "en-US": "Yes (cross-midnight)"}
+            if crosses
+            else {"zh-CN": "否", "en-US": "No"}
+        )
+        rows.append(
+            [
+                event_id,
+                int(s_idx),
+                s_ts,
+                int(e_idx),
+                e_ts,
+                int(e_idx - s_idx + 1),
+                cross_cell,
+                int(w_idx),
+                round(min_c, 6),
+                round(max_e, 6),
+                _reason_label(first_reason_by_start[w_idx]),
+                _reason_label(bottleneck_by_start[w_idx]),
+            ]
+        )
+    return total_events, rows
 
 
 def _downsample_worst_preserving(
@@ -1142,6 +1531,13 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                     "port_network.closed_ports)"
                 )
 
+    raw_start_year = time_axis.get("start_year")
+    start_year: int | None = (
+        int(raw_start_year)
+        if isinstance(raw_start_year, int) and not isinstance(raw_start_year, bool)
+        else None
+    )
+
     storage_units = _resolve_storage_units(
         storage_instances=backup_storage_instances,
         devices_doc=devices_doc,
@@ -1155,6 +1551,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         unit_conversions=unit_conversions,
         step_count=step_count,
         feasible=feasible,
+        work_in=work_in,
+        request=request,
     )
 
     horizon_hours = step_count * step_hours
@@ -1166,6 +1564,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
     compliant_share_pct: float | None = None
     num_windows = 0
     compliant_count = 0
+    failing_event_count = 0
+    failing_event_rows: list[list[Any]] = []
     top_worst_rows: list[list[Any]] = []
     chart_x_vals: list[str]
     chart_cont_vals: list[float | None]
@@ -1179,6 +1579,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
             cont_by_start,
             pre_ac_by_start,
             eue_by_start,
+            first_reason_by_start,
+            bottleneck_by_start,
             w_step,
             w_cont,
             w_eue,
@@ -1196,17 +1598,37 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         worst_start_step = int(w_step)
         compliant_share_pct = round((compliant_count / num_windows) * 100.0, 4)
 
+        failing_event_count, failing_event_rows = _cluster_failing_events(
+            cont_by_start=cont_by_start,
+            eue_by_start=eue_by_start,
+            first_reason_by_start=first_reason_by_start,
+            bottleneck_by_start=bottleneck_by_start,
+            effective_h=effective_h,
+            start_year=start_year,
+            step_hours=step_hours,
+        )
+
         chart_x_vals, chart_cont_raw, chart_pre_ac_raw = _downsample_worst_preserving(
             cont_by_start, pre_ac_by_start, eue_by_start
         )
         chart_cont_vals = list(chart_cont_raw)
         chart_pre_ac_vals = list(chart_pre_ac_raw)
 
-        for rank, (start_idx, c_h, e_kwh, pre_ac, win_dem, comp) in enumerate(top_worst, start=1):
+        for rank, (
+            start_idx,
+            c_h,
+            e_kwh,
+            pre_ac,
+            win_dem,
+            comp,
+            first_reason,
+            bottleneck_reason,
+        ) in enumerate(top_worst, start=1):
             top_worst_rows.append(
                 [
                     rank,
                     int(start_idx),
+                    _step_to_timestamp_str(start_year, step_hours, int(start_idx)),
                     round(c_h, 6),
                     round(e_kwh, 6),
                     round(pre_ac, 6),
@@ -1214,6 +1636,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                     {"zh-CN": "达标", "en-US": "Pass"}
                     if comp
                     else {"zh-CN": "未达标", "en-US": "Fail"},
+                    _reason_label(first_reason),
+                    _reason_label(bottleneck_reason),
                 ]
             )
     else:
@@ -1234,6 +1658,13 @@ def evaluate(work_in: Path, work_out: Path) -> None:
             if s.min_soc_overridden
             else {"zh-CN": "设备自身 min_soc", "en-US": "Device min_soc"}
         )
+        min_ret = min(s.capacity_retention)
+        max_ret = max(s.capacity_retention)
+        ret_range_cell: float | str = (
+            round(min_ret, 6)
+            if abs(max_ret - min_ret) <= _CMP_TOL
+            else f"{round(min_ret, 4)}..{round(max_ret, 4)}"
+        )
         storage_rows.append(
             [
                 s.instance_id,
@@ -1245,6 +1676,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 round(s.discharge_efficiency, 6),
                 round(s.device_min_soc, 6),
                 round(s.effective_min_soc, 6),
+                ret_range_cell,
+                s.retention_source,
                 source_cell,
             ]
         )
@@ -1258,6 +1691,8 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                 None,
                 None,
                 emergency_min_soc,
+                None,
+                "-",
                 {"zh-CN": "未配置储能设备", "en-US": "No storage devices configured"},
             ]
         )
@@ -1300,6 +1735,14 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         [
             {"zh-CN": "达标停电窗口数", "en-US": "Compliant Outage Windows"},
             compliant_count,
+            "1",
+        ],
+        [
+            {
+                "zh-CN": "连续未达标起点事件数（相邻滑动窗口重叠聚簇）",
+                "en-US": "Contiguous Failing-Start Events (overlapping sliding windows)",
+            },
+            failing_event_count,
             "1",
         ],
         [
@@ -1521,11 +1964,81 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                         "unit": "1",
                     },
                     {
+                        "id": "capacity_retention",
+                        "label": {"zh-CN": "容量保持率", "en-US": "Capacity Retention"},
+                        "unit": "1",
+                    },
+                    {
+                        "id": "retention_source",
+                        "label": {"zh-CN": "保持率来源", "en-US": "Retention Source"},
+                    },
+                    {
                         "id": "min_soc_source",
                         "label": {"zh-CN": "下限来源", "en-US": "Min SOC Source"},
                     },
                 ],
                 "rows": storage_rows,
+            },
+            {
+                "id": "failing_outage_events",
+                "title": {
+                    "zh-CN": "连续未达标停电起点事件聚簇（注：相邻滑动停电窗口存在重叠）",
+                    "en-US": "Contiguous Failing Outage-Start Event Clusters (note: adjacent sliding windows overlap)",
+                },
+                "columns": [
+                    {"id": "event_id", "label": {"zh-CN": "事件编号", "en-US": "Event ID"}},
+                    {
+                        "id": "start_step",
+                        "label": {"zh-CN": "起止首步", "en-US": "First Failing Step"},
+                        "unit": "1",
+                    },
+                    {
+                        "id": "start_time",
+                        "label": {"zh-CN": "首步公历时间", "en-US": "First Timestamp"},
+                    },
+                    {
+                        "id": "end_step",
+                        "label": {"zh-CN": "起止末步", "en-US": "Last Failing Step"},
+                        "unit": "1",
+                    },
+                    {
+                        "id": "end_time",
+                        "label": {"zh-CN": "末步公历时间", "en-US": "Last Timestamp"},
+                    },
+                    {
+                        "id": "failing_start_count",
+                        "label": {"zh-CN": "未达标起点数", "en-US": "Failing Starts"},
+                        "unit": "1",
+                    },
+                    {
+                        "id": "crosses_midnight",
+                        "label": {"zh-CN": "是否跨午夜", "en-US": "Crosses Midnight"},
+                    },
+                    {
+                        "id": "worst_start_step",
+                        "label": {"zh-CN": "事件内最差起点步", "en-US": "Worst Start Step"},
+                        "unit": "1",
+                    },
+                    {
+                        "id": "min_backup_hours",
+                        "label": {"zh-CN": "最低连续保供时长", "en-US": "Min Backup Hours"},
+                        "unit": "h",
+                    },
+                    {
+                        "id": "max_window_eue_kwh",
+                        "label": {"zh-CN": "最大窗口缺供电量", "en-US": "Max Window EUE"},
+                        "unit": "kWh",
+                    },
+                    {
+                        "id": "first_deficit_reason",
+                        "label": {"zh-CN": "首次失供原因", "en-US": "First Deficit Reason"},
+                    },
+                    {
+                        "id": "window_bottleneck_reasons",
+                        "label": {"zh-CN": "全窗限制因素", "en-US": "Window Bottleneck Reasons"},
+                    },
+                ],
+                "rows": failing_event_rows,
             },
             {
                 "id": "worst_outage_windows",
@@ -1539,6 +2052,10 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                         "id": "start_step",
                         "label": {"zh-CN": "停电起点步", "en-US": "Outage Start Step"},
                         "unit": "1",
+                    },
+                    {
+                        "id": "start_time",
+                        "label": {"zh-CN": "起点公历时间", "en-US": "Start Timestamp"},
                     },
                     {
                         "id": "continuous_backup_hours",
@@ -1563,6 +2080,14 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                     {
                         "id": "compliant",
                         "label": {"zh-CN": "是否达标", "en-US": "Compliant"},
+                    },
+                    {
+                        "id": "first_deficit_reason",
+                        "label": {"zh-CN": "首次失供原因", "en-US": "First Deficit Reason"},
+                    },
+                    {
+                        "id": "window_bottleneck_reasons",
+                        "label": {"zh-CN": "全窗限制因素", "en-US": "Window Bottleneck Reasons"},
                     },
                 ],
                 "rows": top_worst_rows,

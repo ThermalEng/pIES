@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from iesplan.core.errors import AppError, ConflictError, NotFoundError
 
@@ -37,6 +38,26 @@ class ResultInvalidRequestError(AppError):
     message_key = "ies.diag.param.invalid"
 
 
+class PostSolveFinancialGateError(AppError):
+    """跨任务财务评价五项强制数学门禁未通过, HTTP 400。"""
+
+    code = "EVAL-GATE-001"
+    http_status = 400
+    severity = "error"
+    message_key = "ies.diag.post_solve.financial_gate_failed"
+
+
+POST_SOLVE_RUN_STATUSES: tuple[str, ...] = (
+    "queued_waiting_upstream",
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "skipped",
+    "cancelled",
+)
+
+
 #: 单解证据的公开解身份(结果契约边界定义)。
 #:
 #: 当前真实求解链为单解封存, 证据无候选 ID 载体时规划解读取/预览统一用
@@ -50,13 +71,53 @@ class EvidencePackageRecord:
     """证据包（evidence_packages 表公开视图，不可变）。"""
 
     id: int
-    task_id: int
-    calc_snapshot_id: int
+    task_id: int | None
+    calc_snapshot_id: int | None
     object_id: int
     status: str
     attempt_id: int | None = None
     created_by: int = 0
     created_at: str | None = None
+    evidence_kind: str = "solve"
+    project_id: int | None = None
+    post_solve_eval_run_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PostSolveEvalConfigRecord:
+    """宿主项目算后评价配置条目（post_solve_eval_configs 表公开视图）。"""
+
+    id: int
+    project_id: int
+    name: str
+    evaluator_ref: str
+    parameters: dict[str, Any]
+    slot_bindings: list[dict[str, Any]]
+    revision: int
+    is_deleted: bool
+    created_by: int
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PostSolveEvalRunRecord:
+    """宿主项目算后评价运行记录（post_solve_eval_runs 表公开视图）。"""
+
+    id: int
+    project_id: int
+    config_id: int
+    config_revision: int
+    evaluator_ref: str
+    parameters_snapshot: dict[str, Any]
+    status: str
+    waiting_task_ids: list[int]
+    resolved_inputs: dict[str, Any]
+    termination_reason: dict[str, Any] | None
+    created_by: int
+    created_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

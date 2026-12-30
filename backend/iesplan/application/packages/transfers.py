@@ -178,9 +178,16 @@ def _collect_evidence(db: Session, project_id: int) -> list[dict]:
     任务与快照经 tasks 域公开门面读取, 不直接访问任务表。
     """
     packages = results_domain.list_evidence_for_tasks(db, tasks_domain.list_task_ids(db, project_id))
+    post_solve_packages = results_domain.list_post_solve_evidence_for_project(db, project_id)
+    seen_ids: set[int] = set()
+    all_packages = []
+    for pkg in (*packages, *post_solve_packages):
+        if pkg.id not in seen_ids:
+            seen_ids.add(pkg.id)
+            all_packages.append(pkg)
     out: list[dict] = []
-    for pkg in packages:
-        task = tasks_domain.get_task(db, pkg.task_id)
+    for pkg in all_packages:
+        task = tasks_domain.get_task(db, pkg.task_id) if pkg.task_id is not None else None
         snapshot = tasks_domain.get_snapshot(db, pkg.calc_snapshot_id) if pkg.calc_snapshot_id else None
         index = results_domain.list_package_index(db, pkg.id)
         content: Content | None = None
@@ -578,6 +585,7 @@ def _build_package_zip(
                 "package": {
                     "id": pkg.id,
                     "status": pkg.status,
+                    "evidence_kind": pkg.evidence_kind,
                     "created_at": pkg.created_at,
                 },
                 "task": {
@@ -3282,13 +3290,29 @@ def export_excel(
                 ),
             )
 
-    # 设备配置(来自版本内容模型, 只展示不重算, REQ-RESULT-002)
+    # 设备配置(来自版本内容模型, 按确定性 ID 完整导出、零截断, Slice 3B.4)
     dev_sheet = wb.create_sheet(_excel_sheet_name("设备配置", "Equipment Config", lang))
     _set_sheet_title(dev_sheet, "设备配置", "Equipment Configuration")
-    devices = version_content.get("model", {}).get("devices", [])
-    if devices:
-        _append_row(dev_sheet, ("名称 / Name", "类型 / Type", "参数 / Parameters"))
-        for dev in devices:
+    model_block = version_content.get("model") if isinstance(version_content.get("model"), Mapping) else {}
+    raw_devices = model_block.get("devices") or []
+    devices_sorted = sorted(
+        (d for d in raw_devices if isinstance(d, Mapping)),
+        key=lambda d: str(d.get("id") or d.get("name") or ""),
+    )
+    if devices_sorted:
+        _append_row(
+            dev_sheet,
+            (
+                "设备 ID / Instance ID",
+                "名称 / Name",
+                "类型 / Type",
+                "资产属性 / Asset origin",
+                "完整参数 / Full parameters",
+                "声明式方程 / Equations",
+                "完整经济配置 / Full economics",
+            ),
+        )
+        for dev in devices_sorted:
             props = {
                 k: v.get("value") if isinstance(v, dict) and "value" in v else v
                 for k, v in (dev.get("properties") or {}).items()
@@ -3299,13 +3323,174 @@ def export_excel(
                 or dev.get("asset_origin")
                 or "—"
             )
+            equations = dev.get("equations")
+            economics = dev.get("economics")
             _append_row(
                 dev_sheet,
-                (str(dev.get("name") or ""), str(type_name), json.dumps(props, ensure_ascii=False)[:300]),
+                (
+                    str(dev.get("id") or dev.get("name") or "—"),
+                    str(dev.get("name") or "—"),
+                    str(type_name),
+                    str(dev.get("asset_origin") or "—"),
+                    json.dumps(props, ensure_ascii=False, sort_keys=True),
+                    json.dumps(equations, ensure_ascii=False, sort_keys=True) if equations else "—",
+                    json.dumps(economics, ensure_ascii=False, sort_keys=True) if economics else "—",
+                ),
             )
     else:
         dev_sheet.append(())
         _append_row(dev_sheet, ("无设备配置 / No equipment",))
+
+    # 拓扑连线表(Slice 3B.4: 确定性顺序)
+    conn_sheet = wb.create_sheet(_excel_sheet_name("拓扑连线", "Topology Links", lang))
+    _set_sheet_title(conn_sheet, "拓扑连线", "Topology Connections")
+    raw_conns = model_block.get("connections") or model_block.get("links") or []
+    conns_sorted = sorted(
+        (c for c in raw_conns if isinstance(c, Mapping)),
+        key=lambda c: json.dumps(c, ensure_ascii=False, sort_keys=True),
+    )
+    if conns_sorted:
+        _append_row(
+            conn_sheet,
+            ("源节点 / From", "源端口 / From port", "目标节点 / To", "目标端口 / To port", "载体 / Carrier"),
+        )
+        for conn_item in conns_sorted:
+            src = conn_item.get("from") or conn_item.get("source")
+            dst = conn_item.get("to") or conn_item.get("target")
+            if isinstance(src, Mapping):
+                src_dev, src_port = src.get("device") or src.get("instance_id"), src.get("interface")
+            else:
+                src_dev, src_port = src, conn_item.get("from_interface") or conn_item.get("source_port")
+            if isinstance(dst, Mapping):
+                dst_dev, dst_port = dst.get("device") or dst.get("instance_id"), dst.get("interface")
+            else:
+                dst_dev, dst_port = dst, conn_item.get("to_interface") or conn_item.get("target_port")
+            _append_row(
+                conn_sheet,
+                (
+                    str(src_dev or "—"),
+                    str(src_port or "—"),
+                    str(dst_dev or "—"),
+                    str(dst_port or "—"),
+                    str(conn_item.get("carrier") or "—"),
+                ),
+            )
+    else:
+        conn_sheet.append(())
+        _append_row(conn_sheet, ("无拓扑连线 / No connections",))
+
+    # 规划变量与分期约束实算值(Slice 3B.4: 区分 0 / — / infeasible / failed 四类语义)
+    plan_sheet = wb.create_sheet(_excel_sheet_name("规划与约束", "Planning & Constraints", lang))
+    _set_sheet_title(plan_sheet, "规划变量与约束（含 period_relation 实算值）", "Planning & Constraints")
+    inner_outputs = (compute or {}).get("outputs") if isinstance(compute, Mapping) else {}
+    solution_block = inner_outputs.get("solution") if isinstance(inner_outputs, Mapping) else {}
+    sol_ext = solution_block.get("extensions") if isinstance(solution_block, Mapping) else {}
+    period_ext = sol_ext.get("ies.period_constraints") if isinstance(sol_ext, Mapping) else None
+    planning_cfg = (
+        version_content.get("planning")
+        if isinstance(version_content.get("planning"), Mapping)
+        else {}
+    )
+    _append_row(
+        plan_sheet,
+        (
+            "类型 / Category",
+            "ID",
+            "期间 / Period",
+            "下界或左值 / Lower or LHS",
+            "上界或右值 / Upper or RHS",
+            "裕度 / Slack",
+            "是否触顶 / Binding",
+            "说明 / Detail",
+        ),
+    )
+    if isinstance(planning_cfg.get("variables"), Mapping):
+        for vid in sorted(planning_cfg["variables"]):
+            vdef = planning_cfg["variables"][vid]
+            if not isinstance(vdef, Mapping):
+                continue
+            lb = vdef.get("lower_bound")
+            ub = vdef.get("upper_bound")
+            _append_row(
+                plan_sheet,
+                (
+                    "variable",
+                    str(vid),
+                    "—",
+                    lb if lb is not None else "—",
+                    ub if ub is not None else "—",
+                    "—",
+                    "—",
+                    json.dumps(vdef, ensure_ascii=False, sort_keys=True),
+                ),
+            )
+    if isinstance(period_ext, list):
+        for row in period_ext:
+            if not isinstance(row, Mapping):
+                continue
+            _append_row(
+                plan_sheet,
+                (
+                    "period_relation",
+                    str(row.get("constraint_id") or row.get("id") or "—"),
+                    str(row.get("period") if row.get("period") is not None else "—"),
+                    row.get("lhs_value") if row.get("lhs_value") is not None else "—",
+                    row.get("rhs_value") if row.get("rhs_value") is not None else "—",
+                    row.get("slack") if row.get("slack") is not None else "—",
+                    row.get("binding") if row.get("binding") is not None else "—",
+                    str(row.get("unit") or "—"),
+                ),
+            )
+    # 语义图例与 Excel 单表物理行数上限提示
+    plan_sheet.append(())
+    _append_row(
+        plan_sheet,
+        (
+            "语义说明 / Value Semantics",
+            "真实零值 = 0; 未配置/不适用 = —; 数学无解/越界 = infeasible / out_of_domain; "
+            "评价失败/超时/跳过 = failed / timed_out / skipped; "
+            "Excel 单表上限 = 1,048,576 行",
+        ),
+    )
+
+    # 数据集 # note.* 完整键值明细与评价器版本/参数台账(Slice 3B.4)
+    meta_sheet = wb.create_sheet(_excel_sheet_name("溯源与评价器", "Provenance & Evaluators", lang))
+    _set_sheet_title(meta_sheet, "数据集 # note.* 元数据与评价器冻结参数", "Dataset Notes & Evaluators")
+    _append_row(meta_sheet, ("类别 / Category", "名称 / Name", "键 / Key", "值 / Value"))
+    for item in dataset_rows:
+        prov = item.get("provenance")
+        notes = prov.get("notes") if isinstance(prov, Mapping) else None
+        if isinstance(notes, Mapping):
+            for nk in sorted(notes):
+                _append_row(
+                    meta_sheet,
+                    ("dataset_note", f"{item['dataset']} v{item['version_no']}", str(nk), str(notes[nk])),
+                )
+    if isinstance(eval_entries, list):
+        for entry in eval_entries:
+            if not isinstance(entry, Mapping):
+                continue
+            ev_status = str(entry.get("status") or "—")
+            _append_row(
+                meta_sheet,
+                (
+                    "evaluator",
+                    str(entry.get("evaluator") or "—"),
+                    "status",
+                    ev_status,
+                ),
+            )
+            if entry.get("parameters") is not None:
+                _append_row(
+                    meta_sheet,
+                    (
+                        "evaluator_params",
+                        str(entry.get("evaluator") or "—"),
+                        "parameters",
+                        json.dumps(entry["parameters"], ensure_ascii=False, sort_keys=True),
+                    ),
+                )
+    _append_row(meta_sheet, ("reference", f"evidence_package={evidence.id}", "task_id", task.id))
 
     # 财务摘要(来自封存的 financial_evaluation 证据块, 固定引用, 不重新求解)
     fin_section = evidence_content.get("financial_evaluation")

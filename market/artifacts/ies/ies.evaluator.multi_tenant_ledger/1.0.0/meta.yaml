@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.evaluator.multi_tenant_ledger
+kind: evaluator
+version: 1.0.0
+name:
+  zh_cn: 多户账单与绿电归属评价器
+  en_us: Multi-Tenant Billing & Green Attribution Evaluator
+description: Post-solve deterministic multi-tenant billing, Document 688 per-step green-power attribution, shared-storage Pro-rata vs green_priority carryover audit, and park-consolidated zero-offset internal settlement evaluator.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

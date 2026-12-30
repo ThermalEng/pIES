@@ -53,10 +53,38 @@
           "y_label": { "$ref": "#/$defs/display_text" },
           "y_unit": { "type": "string", "minLength": 1 },
           "x_unit": { "type": ["string", "null"], "minLength": 1 },
-          "chart_type": { "enum": ["line", "bar", "area", "scatter"] },
+          "chart_type": { "enum": ["line", "bar", "area", "scatter", "tornado", "heatmap"] },
           "x_values": {
             "type": "array",
             "items": { "type": ["string", "number"] }
+          },
+          "y_values": {
+            "type": "array",
+            "items": { "type": ["string", "number"] }
+          },
+          "reference_lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["axis", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "axis": { "enum": ["x", "y"] },
+                "value": { "type": ["number", "string"] },
+                "label": { "$ref": "#/$defs/display_text" },
+                "style": { "enum": ["solid", "dashed", "dotted"] }
+              }
+            }
+          },
+          "baseline_point": {
+            "type": "object",
+            "required": ["x", "y"],
+            "additionalProperties": false,
+            "properties": {
+              "x": { "type": ["number", "string"] },
+              "y": { "type": ["number", "string"] },
+              "label": { "$ref": "#/$defs/display_text" }
+            }
           },
           "series": {
             "type": "array",

@@ -358,6 +358,7 @@ export interface VersionRestoreResult {
 export interface ApplySchemeInput {
   task_id: number
   solution_id: number
+  lock_build_and_bounds?: boolean
 }
 
 /** 应用方案结果(与后端 apply-result 响应 {version, draft} 对应)。 */
@@ -698,6 +699,7 @@ export interface QualityReport {
   unit?: string | null
   source_mode?: DatasetSourceMode | string | null
   schema?: string | null
+  notes?: Record<string, string> | null
 }
 
 export interface DatasetVersion {
@@ -1165,7 +1167,7 @@ export interface FinancialDerivedTax {
 export interface FinancialConstructionUnit {
   unit_id: string
   instance_id: string
-  mode: 'mandatory' | 'optional'
+  mode: 'mandatory' | 'optional' | 'excluded'
   built: boolean
   scales: Array<{ planning_variable_id: string; value: number; unit: string }>
 }

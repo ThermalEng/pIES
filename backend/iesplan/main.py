@@ -287,6 +287,7 @@ def _register_business_routers(application: FastAPI) -> None:
     application.include_router(tasks.router)
     # 结果(U09/U12/U14)
     application.include_router(results.router)
+    application.include_router(results.post_solve_router)
     # 导出(U14/U15)
     application.include_router(exports.router)
     # 部署公开初值(新建表单非秘密初值，公开读取)

@@ -945,7 +945,7 @@ class _DocBuilder:
                         self._diag(ASM_SYN_PARSE, f"{field}.construction_units.{unit_id}.{key}",
                                    {"reason": "unknown_key", "key": key})
                 self._str(u, "device_ref", f"{field}.construction_units.{unit_id}.device_ref", required=True)
-                self._enum(u.get("mode"), ("mandatory", "optional"),
+                self._enum(u.get("mode"), ("mandatory", "optional", "excluded"),
                            f"{field}.construction_units.{unit_id}.mode")
                 scales = self._require_map(u.get("scales"), f"{field}.construction_units.{unit_id}.scales")
                 if scales is not None:
@@ -999,7 +999,13 @@ class _DocBuilder:
                         )
                     if entry.get("enabled") is not None:
                         self._bool(entry["enabled"], f"{field}.constraints.{const_name}.enabled")
-                    if kind in ("step_relation", "amount_relation"):
+                    if kind in ("step_relation", "amount_relation", "period_relation"):
+                        if kind == "period_relation" and entry.get("scope") is not None:
+                            self._enum(
+                                entry["scope"],
+                                ("each_operation_year", "each_tax_month"),
+                                f"{field}.constraints.{const_name}.scope",
+                            )
                         ref_field = f"{field}.constraints.{const_name}.references"
                         refs = self._require_map(entry.get("references"), ref_field)
                         if refs is not None:
@@ -1017,40 +1023,116 @@ class _DocBuilder:
                                     )
                                 detail = self._require_map(target, f"{ref_field}.{alias}")
                                 if detail is not None:
-                                    ref_keys = (
-                                        ("instance", "interface")
-                                        if kind == "step_relation"
-                                        else ("kind", "id")
-                                    )
-                                    for key in ref_keys:
-                                        self._str(
-                                            detail,
-                                            key,
-                                            f"{ref_field}.{alias}.{key}",
-                                            required=True,
+                                    if kind == "period_relation":
+                                        rkind = self._enum(
+                                            detail.get("kind"),
+                                            (
+                                                "device_flow",
+                                                "device_variable",
+                                                "system_quantity",
+                                                "device_property",
+                                            ),
+                                            f"{ref_field}.{alias}.kind",
                                         )
-                                    if kind == "amount_relation":
-                                        self._require_map(
-                                            detail.get("period"), f"{ref_field}.{alias}.period"
-                                        )
-                                    allowed_refs = (
-                                        (*ref_keys, "period")
-                                        if kind == "amount_relation"
-                                        else ref_keys
-                                    )
-                                    for key in detail:
-                                        if key not in allowed_refs:
-                                            self._diag(
-                                                ASM_SYN_PARSE,
-                                                f"{ref_field}.{alias}.{key}",
-                                                {"reason": "unknown_key", "key": key},
+                                        if rkind == "device_flow":
+                                            for key in ("instance", "interface"):
+                                                self._str(
+                                                    detail,
+                                                    key,
+                                                    f"{ref_field}.{alias}.{key}",
+                                                    required=True,
+                                                )
+                                            allowed_refs = (
+                                                "kind",
+                                                "instance",
+                                                "interface",
+                                                "aggregation",
+                                                "factor",
                                             )
+                                        elif rkind == "device_variable":
+                                            for key in ("instance", "variable", "aggregation"):
+                                                self._str(
+                                                    detail,
+                                                    key,
+                                                    f"{ref_field}.{alias}.{key}",
+                                                    required=True,
+                                                )
+                                            allowed_refs = (
+                                                "kind",
+                                                "instance",
+                                                "variable",
+                                                "aggregation",
+                                                "factor",
+                                            )
+                                        elif rkind == "system_quantity":
+                                            for key in ("block", "variable", "aggregation"):
+                                                self._str(
+                                                    detail,
+                                                    key,
+                                                    f"{ref_field}.{alias}.{key}",
+                                                    required=True,
+                                                )
+                                            allowed_refs = (
+                                                "kind",
+                                                "block",
+                                                "variable",
+                                                "aggregation",
+                                                "factor",
+                                            )
+                                        elif rkind == "device_property":
+                                            for key in ("instance", "property"):
+                                                self._str(
+                                                    detail,
+                                                    key,
+                                                    f"{ref_field}.{alias}.{key}",
+                                                    required=True,
+                                                )
+                                            allowed_refs = ("kind", "instance", "property")
+                                        else:
+                                            allowed_refs = ("kind",)
+                                        for key in detail:
+                                            if key not in allowed_refs:
+                                                self._diag(
+                                                    ASM_SYN_PARSE,
+                                                    f"{ref_field}.{alias}.{key}",
+                                                    {"reason": "unknown_key", "key": key},
+                                                )
+                                    else:
+                                        ref_keys = (
+                                            ("instance", "interface")
+                                            if kind == "step_relation"
+                                            else ("kind", "id")
+                                        )
+                                        for key in ref_keys:
+                                            self._str(
+                                                detail,
+                                                key,
+                                                f"{ref_field}.{alias}.{key}",
+                                                required=True,
+                                            )
+                                        if kind == "amount_relation":
+                                            self._require_map(
+                                                detail.get("period"), f"{ref_field}.{alias}.period"
+                                            )
+                                        allowed_refs = (
+                                            (*ref_keys, "period")
+                                            if kind == "amount_relation"
+                                            else ref_keys
+                                        )
+                                        for key in detail:
+                                            if key not in allowed_refs:
+                                                self._diag(
+                                                    ASM_SYN_PARSE,
+                                                    f"{ref_field}.{alias}.{key}",
+                                                    {"reason": "unknown_key", "key": key},
+                                                )
                     for key in entry:
-                        allowed = (
-                            ("type", "expression", "enabled", "references")
-                            if kind in ("step_relation", "amount_relation")
-                            else ("type", "expression", "enabled")
-                        )
+                        if kind == "period_relation":
+                            allowed = ("type", "expression", "enabled", "references", "scope")
+                        elif kind in ("step_relation", "amount_relation"):
+                            allowed = ("type", "expression", "enabled", "references")
+                        else:
+                            allowed = ("type", "expression", "enabled")
                         if key not in allowed:
                             self._diag(
                                 ASM_SYN_PARSE, f"{field}.constraints.{const_name}.{key}",

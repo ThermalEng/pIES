@@ -21,6 +21,7 @@ export type ConstraintUiKind =
   | 'custom_scalar'
   | 'custom_step'
   | 'custom_amount'
+  | 'custom_period'
 
 export interface CanvasCostTerm {
   term: string
@@ -234,6 +235,7 @@ export function constraintUiLabel(kind: ConstraintUiKind, zh: boolean): string {
     custom_scalar: ['高级自定义约束（全局）', 'Advanced Custom (Global)'],
     custom_step: ['高级自定义约束（逐时刻）', 'Advanced Custom (Hourly/Step)'],
     custom_amount: ['高级自定义约束（期间金额）', 'Advanced Custom (Period Amount)'],
+    custom_period: ['分期物理约束（全期/逐年/逐月）', 'Period Physical Constraint (Full/Year/Month)'],
   }
   return zh ? map[kind][0] : map[kind][1]
 }
@@ -248,6 +250,7 @@ export function constraintKeyPrefix(kind: ConstraintUiKind): string {
     custom_scalar: 'custom_scalar_',
     custom_step: 'custom_step_',
     custom_amount: 'custom_amount_',
+    custom_period: 'period_',
   }
   return map[kind]
 }
@@ -265,6 +268,8 @@ export function constraintBackendType(kind: ConstraintUiKind): string {
       return 'step_relation'
     case 'custom_amount':
       return 'amount_relation'
+    case 'custom_period':
+      return 'period_relation'
   }
 }
 
@@ -295,6 +300,9 @@ export function detectConstraintUi(
     return trimmed === '1' ? '' : trimmed
   }
   const expr = expression.trim()
+  if (type === 'period_relation') {
+    return { uiKind: 'custom_period' }
+  }
   if (type === 'amount_relation') {
     return { uiKind: 'custom_amount' }
   }

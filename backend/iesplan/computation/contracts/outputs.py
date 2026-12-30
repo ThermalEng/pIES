@@ -22,7 +22,7 @@ _SOLVER_TERMINATION_REASONS = frozenset(
     ("optimal", "time_limit", "infeasible", "unbounded", "not_solved")
 )
 _FEASIBLE_MATH_STATUSES = frozenset(("solved", "feasible"))
-_CONSTRUCTION_UNIT_MODES = frozenset(("mandatory", "optional"))
+_CONSTRUCTION_UNIT_MODES = frozenset(("mandatory", "optional", "excluded"))
 
 _ENG_REQUIRED_KEYS = ("schema", "schema_version", "solver_summary")
 _SOLVER_SUMMARY_REQUIRED_KEYS = (
@@ -365,13 +365,50 @@ def validate_evaluation_report_doc(
         _require_str(chart["y_unit"], f"{c_label}.y_unit", fail)
         if "x_unit" in chart:
             _require_opt_str(chart["x_unit"], f"{c_label}.x_unit", fail)
-        if "chart_type" in chart and chart["chart_type"] not in ("line", "bar", "area", "scatter"):
+        if "chart_type" in chart and chart["chart_type"] not in (
+            "line",
+            "bar",
+            "area",
+            "scatter",
+            "tornado",
+            "heatmap",
+        ):
             fail(f"{c_label}.chart_type 非法: {chart['chart_type']!r}")
         if "x_values" in chart:
             x_vals = _require_list(chart["x_values"], f"{c_label}.x_values", fail)
             for x_idx, xv in enumerate(x_vals):
                 if not isinstance(xv, str):
                     _require_finite_num(xv, f"{c_label}.x_values[{x_idx}]", fail)
+        if "y_values" in chart:
+            y_vals = _require_list(chart["y_values"], f"{c_label}.y_values", fail)
+            for y_idx, yv in enumerate(y_vals):
+                if not isinstance(yv, str):
+                    _require_finite_num(yv, f"{c_label}.y_values[{y_idx}]", fail)
+        if "reference_lines" in chart:
+            ref_lines = _require_list(
+                chart["reference_lines"], f"{c_label}.reference_lines", fail
+            )
+            for rl_idx, rl in enumerate(ref_lines):
+                rl_label = f"{c_label}.reference_lines[{rl_idx}]"
+                rl_map = _require_mapping(rl, rl_label, fail)
+                _require_keys(rl_map, ("axis", "value"), rl_label, fail)
+                if rl_map["axis"] not in ("x", "y"):
+                    fail(f"{rl_label}.axis 非法: {rl_map['axis']!r}")
+                if not isinstance(rl_map["value"], str):
+                    _require_finite_num(rl_map["value"], f"{rl_label}.value", fail)
+                if "label" in rl_map:
+                    _require_display_text(rl_map["label"], f"{rl_label}.label", fail)
+                if "style" in rl_map and rl_map["style"] not in ("solid", "dashed", "dotted"):
+                    fail(f"{rl_label}.style 非法: {rl_map['style']!r}")
+        if "baseline_point" in chart:
+            bp_label = f"{c_label}.baseline_point"
+            bp_map = _require_mapping(chart["baseline_point"], bp_label, fail)
+            _require_keys(bp_map, ("x", "y"), bp_label, fail)
+            for axis_k in ("x", "y"):
+                if not isinstance(bp_map[axis_k], str):
+                    _require_finite_num(bp_map[axis_k], f"{bp_label}.{axis_k}", fail)
+            if "label" in bp_map:
+                _require_display_text(bp_map["label"], f"{bp_label}.label", fail)
         series_list = _require_list(chart["series"], f"{c_label}.series", fail)
         if not series_list:
             fail(f"{c_label}.series 不能为空")
@@ -638,6 +675,16 @@ def _validate_fin_monthly_demand(
     rate = _require_mapping(item["rate"], f"{label}.rate", fail)
     _require_keys(rate, ("value", "unit"), f"{label}.rate", fail)
     _require_amount_or_num(rate["value"], f"{label}.rate.value", fail)
+    if "peak_step" in item:
+        peak_step = _require_int(item["peak_step"], f"{label}.peak_step", fail)
+        if peak_step < 0:
+            fail(f"{label}.peak_step 须为非负整数: {peak_step!r}")
+    if "peak_timestamp" in item:
+        _require_opt_str(item["peak_timestamp"], f"{label}.peak_timestamp", fail)
+    if "peak_tie_count" in item:
+        tie_count = _require_int(item["peak_tie_count"], f"{label}.peak_tie_count", fail)
+        if tie_count < 1:
+            fail(f"{label}.peak_tie_count 须 >= 1: {tie_count!r}")
     _require_str(rate["unit"], f"{label}.rate.unit", fail)
 
 

@@ -1,0 +1,29 @@
+{
+  "enterprises": [
+    {
+      "name": "Machining Plant A",
+      "industry_template": "two_shift_manufacturing",
+      "peak_electric_kw": 800.0,
+      "peak_heat_kw": 300.0,
+      "peak_cooling_kw": 150.0,
+      "entry_year": 1,
+      "ramp_years": 1
+    },
+    {
+      "name": "Cold Warehouse B",
+      "industry_template": "cold_chain_logistics",
+      "peak_electric_kw": 400.0,
+      "peak_heat_kw": 50.0,
+      "peak_cooling_kw": 350.0,
+      "entry_year": 1,
+      "ramp_years": 1
+    }
+  ],
+  "simultaneity_factor": 0.85,
+  "phased_occupancy_rates": [0.8, 1.0],
+  "annual_growth_rate": 0.0,
+  "monthly_bill_electric_kwh": [
+    15000, 14000, 15000, 14500, 15000, 15500,
+    16000, 16000, 15000, 14500, 14500, 15000
+  ]
+}

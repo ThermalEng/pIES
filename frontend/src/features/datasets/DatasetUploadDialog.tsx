@@ -107,8 +107,9 @@ export function DatasetUploadDialog({
   const [license, setLicense] = useState('')
   const [description, setDescription] = useState('')
   const [file, setFile] = useState<File | null>(null)
-  const [schemaMode, setSchemaMode] = useState<'generic' | 'device-data'>('generic')
+  const [schemaMode, setSchemaMode] = useState<'generic' | 'device-data' | 'epw'>('generic')
   const [fileResolution, setFileResolution] = useState<string | null>(null)
+  const [epwStationSummary, setEpwStationSummary] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [headUnreadable, setHeadUnreadable] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -126,6 +127,7 @@ export function DatasetUploadDialog({
     setFile(null)
     setSchemaMode('generic')
     setFileResolution(null)
+    setEpwStationSummary(null)
     setScanning(false)
     setHeadUnreadable(false)
     setBusy(false)
@@ -138,6 +140,7 @@ export function DatasetUploadDialog({
     setFile(selected)
     setSchemaMode('generic')
     setFileResolution(null)
+    setEpwStationSummary(null)
     setHeadUnreadable(false)
     setError(null)
     if (!selected) {
@@ -149,11 +152,23 @@ export function DatasetUploadDialog({
       (decision) => {
         if (inspectSeqRef.current !== seq) return
         setScanning(false)
-        if (decision.mode === 'device-data') {
+        if (decision.mode === 'device-data' || decision.mode === 'epw') {
           setSchemaMode(decision.mode)
           setFileResolution(decision.resolution)
+          setEpwStationSummary(decision.stationSummary ?? null)
+          if (decision.mode === 'epw' && !decision.resolution) {
+            setError(
+              locale === 'zh'
+                ? 'EPW 文件 DATA PERIODS 每小时记录数不受支持（仅支持 1h / 30min / 15min）。'
+                : 'Unsupported EPW records-per-hour in DATA PERIODS (only 1h / 30min / 15min supported).',
+            )
+          }
         } else {
-          setError(locale === 'zh' ? '请选择带文件头的 ies.device-data CSV。' : 'Select an ies.device-data CSV with schema metadata.')
+          setError(
+            locale === 'zh'
+              ? '请选择带文件头的 ies.device-data CSV 或标准 .epw 气象文件。'
+              : 'Select an ies.device-data CSV with schema metadata or a standard .epw weather file.',
+          )
         }
       },
       () => {
@@ -270,19 +285,33 @@ export function DatasetUploadDialog({
               {pt('ies.data.step_file_note')}
             </Alert>
           ) : null}
+          {schemaMode === 'epw' && fileResolution ? (
+            <Alert
+              variant="info"
+              title={
+                locale === 'zh'
+                  ? 'EPW 气象文件前置转换模式'
+                  : 'EPW Weather Pre-conversion Mode'
+              }
+            >
+              {locale === 'zh'
+                ? `将在上传入口自动对齐当地标准时为无时区连续 step，并提取站点/测风高度/辐照口径写入 # note.*，物化为标准 ies.device-data (data_raw) CSV${epwStationSummary ? `（站点：${epwStationSummary}）` : ''}。`
+                : `Will align EPW local standard time to timezone-free continuous step, extract station/anemometer/irradiance metadata into # note.*, and materialize standard ies.device-data (data_raw) CSV${epwStationSummary ? ` (${epwStationSummary})` : ''}.`}
+            </Alert>
+          ) : null}
           <FormField
             label={pt('ies.data.file')}
             required
             htmlFor="dset-file"
             hint={
               locale === 'zh'
-                ? '仅支持带标准元数据头的 ies.device-data CSV（分辨率须与项目基准一致；同时适用于设备运行数据与价格序列）。'
-                : 'Supports ies.device-data CSV with schema header matching project resolution (for both device data and price series).'
+                ? '支持带标准元数据头的 ies.device-data CSV 或标准 EnergyPlus .epw 气象文件（上传入口自动前置转换为 data_raw CSV）。'
+                : 'Supports ies.device-data CSV with schema header or EnergyPlus .epw weather files (auto pre-converted to data_raw CSV on upload).'
             }
           >
             <FileInput
               id="dset-file"
-              accept=".csv,text/csv"
+              accept=".csv,text/csv,.epw"
               fileName={file?.name ?? null}
               onChange={(e) => inspectFile(e.target.files?.[0] ?? null)}
             />

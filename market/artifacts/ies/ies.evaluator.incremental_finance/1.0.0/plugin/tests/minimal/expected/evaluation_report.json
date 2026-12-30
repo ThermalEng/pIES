@@ -1,0 +1,322 @@
+{
+  "schema": "ies.evaluation-report",
+  "schema_version": "1.0.0",
+  "title": {
+    "zh-CN": "技改增量财务评价（改造方案 vs 现状基准）",
+    "en-US": "Retrofit Incremental Financial Evaluation (改造方案 vs 现状基准)"
+  },
+  "evaluator": "ies.evaluator.incremental_finance@1.0.0",
+  "summary": {
+    "zh-CN": "基于统一原始折现率 8.00% 与双方独立计税原始现金流求差，增量税后净现值 ΔNPV = 69.96 CNY，增量建设投资 ΔCAPEX = 1,000.00 CNY，增量 IRR 状态 = normal。",
+    "en-US": "Computed from standalone after-tax cashflows at shared original discount rate 8.00%: ΔNPV = 69.96 CNY, ΔCAPEX = 1,000.00 CNY, ΔIRR status = normal."
+  },
+  "metrics": [
+    {
+      "id": "incremental_npv",
+      "label": {
+        "zh-CN": "增量税后净现值（ΔNPV）",
+        "en-US": "Incremental After-Tax NPV"
+      },
+      "value": 69.9588,
+      "unit": "CNY"
+    },
+    {
+      "id": "incremental_irr",
+      "label": {
+        "zh-CN": "增量内部收益率（ΔIRR）",
+        "en-US": "Incremental IRR"
+      },
+      "value": 13.0662,
+      "unit": "%"
+    },
+    {
+      "id": "incremental_static_payback",
+      "label": {
+        "zh-CN": "增量静态投资回收期",
+        "en-US": "Incremental Static Payback"
+      },
+      "value": 1.666667,
+      "unit": "a"
+    },
+    {
+      "id": "incremental_dynamic_payback",
+      "label": {
+        "zh-CN": "增量动态投资回收期",
+        "en-US": "Incremental Dynamic Payback"
+      },
+      "value": 1.864,
+      "unit": "a"
+    },
+    {
+      "id": "incremental_capex",
+      "label": {
+        "zh-CN": "增量建设投资（ΔCAPEX）",
+        "en-US": "Incremental CAPEX"
+      },
+      "value": 1000.0,
+      "unit": "CNY"
+    },
+    {
+      "id": "candidate_standalone_npv",
+      "label": {
+        "zh-CN": "改造方案独立税后净现值",
+        "en-US": "改造方案 Standalone NPV"
+      },
+      "value": 426.6118,
+      "unit": "CNY"
+    },
+    {
+      "id": "baseline_standalone_npv",
+      "label": {
+        "zh-CN": "现状基准独立税后净现值",
+        "en-US": "现状基准 Standalone NPV"
+      },
+      "value": 356.6529,
+      "unit": "CNY"
+    },
+    {
+      "id": "net_co2_reduction_tonnes",
+      "label": {
+        "zh-CN": "评价期碳排净减排量",
+        "en-US": "Net CO2 Reduction"
+      },
+      "value": null,
+      "unit": "tCO2"
+    }
+  ],
+  "charts": [
+    {
+      "id": "annual_incremental_cashflow",
+      "title": {
+        "zh-CN": "逐年增量税后净现金流（ΔCF）",
+        "en-US": "Annual Incremental After-Tax Cashflow (ΔCF)"
+      },
+      "x_label": {
+        "zh-CN": "评价期序号",
+        "en-US": "Evaluation Period"
+      },
+      "y_label": {
+        "zh-CN": "净现金流",
+        "en-US": "Net Cashflow"
+      },
+      "y_unit": "CNY",
+      "chart_type": "bar",
+      "x_values": [
+        0,
+        1,
+        2
+      ],
+      "series": [
+        {
+          "id": "incremental_cf",
+          "label": {
+            "zh-CN": "增量净现金流 ΔCF",
+            "en-US": "Incremental Cashflow ΔCF"
+          },
+          "unit": "CNY",
+          "values": [
+            -1000.0,
+            600.0,
+            600.0
+          ]
+        },
+        {
+          "id": "cumulative_discounted_cf",
+          "label": {
+            "zh-CN": "累计折现增量现金流",
+            "en-US": "Cumulative Discounted Incremental CF"
+          },
+          "unit": "CNY",
+          "values": [
+            -1000.0,
+            -444.4444,
+            69.9588
+          ]
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "id": "incremental_summary_table",
+      "title": {
+        "zh-CN": "有无对比核心指标汇总",
+        "en-US": "With-vs-Without Financial Summary"
+      },
+      "columns": [
+        {
+          "id": "item",
+          "label": {
+            "zh-CN": "指标",
+            "en-US": "Indicator"
+          }
+        },
+        {
+          "id": "candidate",
+          "label": {
+            "zh-CN": "改造方案",
+            "en-US": "改造方案"
+          }
+        },
+        {
+          "id": "baseline",
+          "label": {
+            "zh-CN": "现状基准",
+            "en-US": "现状基准"
+          }
+        },
+        {
+          "id": "incremental",
+          "label": {
+            "zh-CN": "增量（改 - 基）",
+            "en-US": "Incremental"
+          }
+        },
+        {
+          "id": "unit",
+          "label": {
+            "zh-CN": "单位",
+            "en-US": "Unit"
+          }
+        }
+      ],
+      "rows": [
+        [
+          {
+            "zh-CN": "建设总投资（CAPEX）",
+            "en-US": "Construction Total (CAPEX)"
+          },
+          1000.0,
+          0.0,
+          1000.0,
+          "CNY"
+        ],
+        [
+          {
+            "zh-CN": "税后净现值（NPV）",
+            "en-US": "After-Tax NPV"
+          },
+          426.6118,
+          356.6529,
+          69.9588,
+          "CNY"
+        ],
+        [
+          {
+            "zh-CN": "增量内部收益率（ΔIRR）",
+            "en-US": "Incremental IRR"
+          },
+          null,
+          null,
+          13.0662,
+          "%"
+        ],
+        [
+          {
+            "zh-CN": "增量 IRR 状态",
+            "en-US": "Incremental IRR Status"
+          },
+          null,
+          null,
+          "normal",
+          "-"
+        ],
+        [
+          {
+            "zh-CN": "增量静态 / 动态回收期状态",
+            "en-US": "Static / Dynamic Payback Status"
+          },
+          null,
+          null,
+          "achieved / achieved",
+          "-"
+        ]
+      ]
+    },
+    {
+      "id": "annual_cashflow_comparison",
+      "title": {
+        "zh-CN": "逐年独立与增量税后净现金流明细",
+        "en-US": "Annual Standalone & Incremental After-Tax Cashflows"
+      },
+      "columns": [
+        {
+          "id": "period",
+          "label": {
+            "zh-CN": "期序",
+            "en-US": "Period"
+          }
+        },
+        {
+          "id": "candidate_cf",
+          "label": {
+            "zh-CN": "改造方案（独立）",
+            "en-US": "改造方案 (Standalone)"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "baseline_cf",
+          "label": {
+            "zh-CN": "现状基准（独立）",
+            "en-US": "现状基准 (Standalone)"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "incremental_cf",
+          "label": {
+            "zh-CN": "增量 ΔCF",
+            "en-US": "Incremental ΔCF"
+          },
+          "unit": "CNY"
+        },
+        {
+          "id": "cum_discounted_cf",
+          "label": {
+            "zh-CN": "累计折现 ΔCF",
+            "en-US": "Cum. Discounted ΔCF"
+          },
+          "unit": "CNY"
+        }
+      ],
+      "rows": [
+        [
+          0,
+          -1000.0,
+          0.0,
+          -1000.0,
+          -1000.0
+        ],
+        [
+          1,
+          800.0,
+          200.0,
+          600.0,
+          -444.4444
+        ],
+        [
+          2,
+          800.0,
+          200.0,
+          600.0,
+          69.9588
+        ]
+      ]
+    }
+  ],
+  "extensions": {
+    "ies.incremental_finance": {
+      "currency": "CNY",
+      "discount_rate": "0.08",
+      "construction_period": 1,
+      "operation_years": 2,
+      "evaluation_years": 3,
+      "incremental_irr_status": "normal",
+      "incremental_static_payback_status": "achieved",
+      "incremental_dynamic_payback_status": "achieved",
+      "candidate_bypassed_legacy_difference": false,
+      "baseline_bypassed_legacy_difference": false
+    }
+  }
+}

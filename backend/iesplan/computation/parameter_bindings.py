@@ -588,6 +588,36 @@ def validate_plugin_manifest_semantics(manifest: Mapping[str, Any]) -> None:
             seen_ind.add(ind_id)
             validate_pure_unit_string(item.get("unit"), f"indicators[{idx}].unit")
 
+    input_tasks = manifest.get("input_tasks")
+    if isinstance(input_tasks, Mapping):
+        min_t = input_tasks.get("min", 1)
+        max_t = input_tasks.get("max", 1)
+        if isinstance(min_t, bool) or not isinstance(min_t, int) or min_t < 1:
+            raise ParameterBindingError(
+                f"input_tasks.min 须为 >= 1 的整数，得到 {min_t!r}",
+                field="input_tasks.min",
+                reason="invalid_input_tasks_range",
+            )
+        if max_t is not None and (isinstance(max_t, bool) or not isinstance(max_t, int) or max_t < min_t):
+            raise ParameterBindingError(
+                f"input_tasks.max ({max_t}) 须 >= input_tasks.min ({min_t})",
+                field="input_tasks.max",
+                reason="invalid_input_tasks_range",
+            )
+        seen_roles: set[str] = set()
+        for idx, role in enumerate(input_tasks.get("roles") or ()):
+            if not isinstance(role, Mapping):
+                continue
+            role_id = str(role.get("id") or "")
+            if role_id in seen_roles:
+                raise ParameterBindingError(
+                    f"input_tasks.roles[{idx}] 存在重复角色 id: {role_id!r}",
+                    field=f"input_tasks.roles[{idx}].id",
+                    reason="duplicate_input_task_role_id",
+                    params={"id": role_id},
+                )
+            seen_roles.add(role_id)
+
     factor_presets = manifest.get("factor_presets")
     if isinstance(factor_presets, (list, tuple)):
         seen_fp: set[str] = set()

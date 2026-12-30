@@ -30,6 +30,104 @@
         "then": {"properties": {"period": {"properties": {"year": {"minimum": 1}}}}}
       }]
     },
+    "periodFactor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "value", "unit"],
+          "properties": {
+            "kind": {"const": "constant"},
+            "value": {"type": "number"},
+            "unit": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": {"const": "data_full"},
+            "dataset_id": {"type": "integer", "minimum": 1},
+            "path": {"type": "string", "minLength": 1},
+            "column": {"type": "string", "minLength": 1},
+            "unit": {"type": "string", "minLength": 1},
+            "content": {
+              "type": "object",
+              "required": ["object_id", "media_type"],
+              "properties": {
+                "object_id": {"type": "string", "minLength": 1},
+                "media_type": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": false
+            },
+            "series_meta": {"$ref": "#/$defs/seriesMeta"}
+          },
+          "anyOf": [
+            {"required": ["dataset_id", "column"]},
+            {"required": ["path"]}
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "periodReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "instance", "interface"],
+          "properties": {
+            "kind": {"const": "device_flow"},
+            "instance": {"type": "string", "minLength": 1},
+            "interface": {"type": "string", "minLength": 1},
+            "aggregation": {"enum": ["integrate", "sum"]},
+            "factor": {"$ref": "#/$defs/periodFactor"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "instance", "variable", "aggregation"],
+          "properties": {
+            "kind": {"const": "device_variable"},
+            "instance": {"type": "string", "minLength": 1},
+            "variable": {"type": "string", "minLength": 1},
+            "aggregation": {"enum": ["integrate", "sum", "initial", "end"]},
+            "factor": {"$ref": "#/$defs/periodFactor"}
+          },
+          "allOf": [{
+            "if": {"properties": {"aggregation": {"enum": ["initial", "end"]}}, "required": ["aggregation"]},
+            "then": {"not": {"required": ["factor"]}}
+          }],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "block", "variable", "aggregation"],
+          "properties": {
+            "kind": {"const": "system_quantity"},
+            "block": {"type": "string", "minLength": 1},
+            "variable": {"type": "string", "minLength": 1},
+            "aggregation": {"enum": ["integrate", "sum", "initial", "end"]},
+            "factor": {"$ref": "#/$defs/periodFactor"}
+          },
+          "allOf": [{
+            "if": {"properties": {"aggregation": {"enum": ["initial", "end"]}}, "required": ["aggregation"]},
+            "then": {"not": {"required": ["factor"]}}
+          }],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "instance", "property"],
+          "properties": {
+            "kind": {"const": "device_property"},
+            "instance": {"type": "string", "minLength": 1},
+            "property": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "system_limit": {
       "oneOf": [
         {"type": ["number", "null"]},
@@ -692,7 +790,8 @@
                 "enum": [
                   "scalar_relation",
                   "step_relation",
-                  "amount_relation"
+                  "amount_relation",
+                  "period_relation"
                 ],
                 "description": "约束种类(公共 Constraint 契约白名单)"
               },
@@ -703,6 +802,14 @@
               "enabled": {
                 "type": "boolean"
               },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "each_operation_year",
+                  "each_tax_month"
+                ],
+                "description": "分期物理关系作用域（省略为全运营期）"
+              },
               "references": {
                 "type": "object",
                 "minProperties": 1,
@@ -710,7 +817,8 @@
                   "^[a-z][a-z0-9_]*$": {
                     "oneOf": [
                       {"$ref": "#/$defs/portReference"},
-                      {"$ref": "#/$defs/amountReference"}
+                      {"$ref": "#/$defs/amountReference"},
+                      {"$ref": "#/$defs/periodReference"}
                     ]
                   }
                 },
@@ -723,7 +831,7 @@
                 "if": {
                   "properties": {
                     "type": {
-                      "enum": ["step_relation", "amount_relation"]
+                      "enum": ["step_relation", "amount_relation", "period_relation"]
                     }
                   },
                   "required": [
@@ -742,6 +850,11 @@
                     ]
                   }
                 }
+              },
+              {
+                "if": {"properties": {"type": {"const": "period_relation"}}, "required": ["type"]},
+                "then": {"properties": {"references": {"additionalProperties": {"$ref": "#/$defs/periodReference"}}}},
+                "else": {"not": {"required": ["scope"]}}
               },
               {
                 "if": {"properties": {"type": {"const": "step_relation"}}, "required": ["type"]},
@@ -773,7 +886,8 @@
                 "mode": {
                   "enum": [
                     "mandatory",
-                    "optional"
+                    "optional",
+                    "excluded"
                   ]
                 },
                 "scales": {

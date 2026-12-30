@@ -20,6 +20,19 @@ const REPORT_COLORS = [
   'var(--ies-viz-6)',
 ]
 
+interface ReferenceLineSpec {
+  axis: 'x' | 'y'
+  value: number | string
+  label?: LocalizedTextValue
+  style?: 'solid' | 'dashed' | 'dotted'
+}
+
+interface BaselinePointSpec {
+  x: number | string
+  y: number | string
+  label?: LocalizedTextValue
+}
+
 interface RawReportChart {
   id: string
   title: LocalizedTextValue
@@ -27,8 +40,11 @@ interface RawReportChart {
   y_label: LocalizedTextValue
   y_unit: string
   x_unit?: string | null
-  chart_type?: 'line' | 'bar' | 'area' | 'scatter'
+  chart_type?: 'line' | 'bar' | 'area' | 'scatter' | 'tornado' | 'heatmap'
   x_values?: Array<string | number>
+  y_values?: Array<string | number>
+  reference_lines?: ReferenceLineSpec[]
+  baseline_point?: BaselinePointSpec
   series: Array<{
     id: string
     label: LocalizedTextValue
@@ -176,6 +192,158 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                 )
               }
 
+              if (chartType === 'tornado') {
+                const lowSeries = rawSeries[0]
+                const highSeries = rawSeries[1]
+                const lowVals = Array.isArray(lowSeries?.values) ? lowSeries.values : []
+                const highVals = Array.isArray(highSeries?.values) ? highSeries.values : []
+                const allNums = [...lowVals, ...highVals].filter(
+                  (v): v is number => typeof v === 'number' && Number.isFinite(v),
+                )
+                const maxAbs = Math.max(1, ...allNums.map((v) => Math.abs(v)))
+                const lowLabel = lowSeries
+                  ? resolveLocalizedText(lowSeries.label, locale, lowSeries.id)
+                  : 'Low'
+                const highLabel = highSeries
+                  ? resolveLocalizedText(highSeries.label, locale, highSeries.id)
+                  : 'High'
+                return (
+                  <div key={`${chart.id ?? cIdx}`} className="ies-section" data-chart-type="tornado">
+                    <h4 className="ies-section-subtitle">{chartTitle}</h4>
+                    <div className="ies-stack" style={{ gap: 'var(--ies-space-2)' }}>
+                      {categories.map((cat, i) => {
+                        const lv = typeof lowVals[i] === 'number' ? lowVals[i] : null
+                        const hv = typeof highVals[i] === 'number' ? highVals[i] : null
+                        const barSvg = (val: number | null, color: string) => {
+                          if (val === null || !Number.isFinite(val)) return null
+                          const pct = Math.min(50, (Math.abs(val) / maxAbs) * 50)
+                          const left = val >= 0 ? 50 : 50 - pct
+                          return (
+                            <rect
+                              x={`${left}%`}
+                              y={4}
+                              width={`${Math.max(pct, 0.5)}%`}
+                              height={14}
+                              rx={2}
+                              fill={color}
+                              opacity={0.85}
+                            />
+                          )
+                        }
+                        return (
+                          <div
+                            key={`${cat}-${i}`}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '160px 1fr 130px',
+                              alignItems: 'center',
+                              gap: 'var(--ies-space-2)',
+                              fontSize: '0.85rem',
+                            }}
+                          >
+                            <span>{cat}</span>
+                            <svg width="100%" height="22" aria-label={`${cat} ${chartTitle}`}>
+                              <line x1="50%" y1="0" x2="50%" y2="22" stroke="var(--ies-border)" strokeWidth="1" />
+                              {barSvg(lv, REPORT_COLORS[0])}
+                              {barSvg(hv, REPORT_COLORS[1])}
+                            </svg>
+                            <span className="ies-text-note">
+                              {lv === null ? '—' : lv.toFixed(2)} / {hv === null ? '—' : hv.toFixed(2)}
+                            </span>
+                          </div>
+                        )
+                      })}
+                      <div className="ies-text-note">
+                        <span style={{ color: REPORT_COLORS[0] }}>■</span> {lowLabel}{' '}
+                        <span style={{ color: REPORT_COLORS[1], marginLeft: 'var(--ies-space-3)' }}>■</span>{' '}
+                        {highLabel} ({chart.y_unit})
+                      </div>
+                    </div>
+                  </div>
+                )
+              }
+
+              if (chartType === 'heatmap') {
+                const xCols = Array.isArray(chart.x_values) ? chart.x_values : []
+                const yRows = Array.isArray(chart.y_values)
+                  ? chart.y_values
+                  : rawSeries.map((s, idx) => resolveLocalizedText(s.label, locale, String(s.id ?? idx)))
+                const matrix: Array<Array<number | null>> =
+                  rawSeries.length === yRows.length && rawSeries.length > 1
+                    ? rawSeries.map((s) => (Array.isArray(s.values) ? s.values : []))
+                    : (() => {
+                        const flat = Array.isArray(rawSeries[0]?.values) ? rawSeries[0].values : []
+                        const colsCount = Math.max(1, xCols.length)
+                        const rowsOut: Array<Array<number | null>> = []
+                        for (let r = 0; r < flat.length; r += colsCount) {
+                          rowsOut.push(flat.slice(r, r + colsCount))
+                        }
+                        return rowsOut
+                      })()
+                const allVals = matrix
+                  .flat()
+                  .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+                const maxAbs = Math.max(1, ...allVals.map((v) => Math.abs(v)))
+                const bp = chart.baseline_point
+                return (
+                  <div key={`${chart.id ?? cIdx}`} className="ies-section" data-chart-type="heatmap">
+                    <h4 className="ies-section-subtitle">{chartTitle}</h4>
+                    <Table aria-label={chartTitle}>
+                      <THead>
+                        <TR>
+                          <TH>{yAxisLabel} \ {xAxisLabel}</TH>
+                          {xCols.map((xc, xi) => (
+                            <TH key={`${xi}-${String(xc)}`}>{String(xc)}</TH>
+                          ))}
+                        </TR>
+                      </THead>
+                      <TBody>
+                        {matrix.map((row, ri) => {
+                          const yLabel = yRows[ri] !== undefined ? String(yRows[ri]) : String(ri)
+                          return (
+                            <TR key={`${ri}-${yLabel}`}>
+                              <TH>{yLabel}</TH>
+                              {xCols.map((xc, ci) => {
+                                const val = row[ci]
+                                const isBase =
+                                  bp !== undefined &&
+                                  String(bp.x) === String(xc) &&
+                                  String(bp.y) === yLabel
+                                const intensity =
+                                  typeof val === 'number' && Number.isFinite(val)
+                                    ? Math.min(0.65, 0.1 + (Math.abs(val) / maxAbs) * 0.55)
+                                    : 0
+                                const bg =
+                                  typeof val !== 'number' || !Number.isFinite(val)
+                                    ? 'var(--ies-surface-muted, #f1f5f9)'
+                                    : val >= 0
+                                      ? `rgba(22, 163, 74, ${intensity.toFixed(2)})`
+                                      : `rgba(220, 38, 38, ${intensity.toFixed(2)})`
+                                return (
+                                  <TD
+                                    key={`${ri}-${ci}`}
+                                    style={{
+                                      backgroundColor: bg,
+                                      outline: isBase ? '2px solid var(--ies-primary, #2563eb)' : undefined,
+                                      fontWeight: isBase ? 600 : undefined,
+                                    }}
+                                  >
+                                    {typeof val === 'number' && Number.isFinite(val)
+                                      ? val.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                                      : '—'}
+                                    {isBase ? ' ★' : ''}
+                                  </TD>
+                                )
+                              })}
+                            </TR>
+                          )
+                        })}
+                      </TBody>
+                    </Table>
+                  </div>
+                )
+              }
+
               if (chartType !== 'bar' && chartType !== 'line' && chartType !== 'area') {
                 return (
                   <div key={`${chart.id ?? cIdx}`} className="ies-section">
@@ -185,9 +353,20 @@ export function EvaluationReportSection({ reports }: { reports: EvaluationReport
                 )
               }
 
+              const refLines = Array.isArray(chart.reference_lines) ? chart.reference_lines : []
               return (
                 <div key={`${chart.id ?? cIdx}`} className="ies-section">
                   <h4 className="ies-section-subtitle">{chartTitle}</h4>
+                  {refLines.length > 0 ? (
+                    <div className="ies-text-note" style={{ marginBottom: 'var(--ies-space-1)' }}>
+                      {refLines
+                        .map((rl) => {
+                          const lbl = rl.label ? resolveLocalizedText(rl.label, locale, '') : ''
+                          return `${rl.axis.toUpperCase()} = ${String(rl.value)}${lbl ? ` (${lbl})` : ''}`
+                        })
+                        .join(' · ')}
+                    </div>
+                  ) : null}
                   {chartType === 'bar' ? (
                     <BarChart
                       categories={categories}

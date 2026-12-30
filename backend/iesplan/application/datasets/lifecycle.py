@@ -26,6 +26,8 @@ from iesplan.dataset import (
     DEFAULT_SOURCE_CATEGORY,
     DataValidationError,
     compute_dataset_staleness,
+    convert_epw_to_device_data_csv,
+    is_epw_file,
 )
 from iesplan.dataset.contracts import (
     DatasetConflictError,
@@ -471,8 +473,9 @@ def _upload_dataset_version(
     meta: dict,
     *,
     user_id: int | None = None,
+    filename: str | None = None,
 ) -> DatasetVersionRecord:
-    """Validate and persist an ies.device-data CSV version."""
+    """Validate and persist an ies.device-data CSV (or EPW pre-converted) version."""
     dataset = dataset_domain.get_dataset(db, dataset_id)
     if dataset is None:
         raise NotFoundError(params={"entity_type": "dataset", "entity_id": dataset_id})
@@ -485,6 +488,24 @@ def _upload_dataset_version(
         raise ConflictError(
             "数据生成器数据集不支持手动上传版本，请通过重新生成生成新版本",
             params={"dataset_id": dataset_id},
+        )
+
+    if is_epw_file(data_bytes, filename):
+        converted_csv = convert_epw_to_device_data_csv(
+            data_bytes,
+            dataset_id=f"dataset_{dataset.id}",
+            expected_resolution=resolution,
+        )
+        upload_meta = dict(meta)
+        raw_prov = upload_meta.get("provenance")
+        prov = dict(raw_prov) if isinstance(raw_prov, dict) else {}
+        prov.setdefault("source_format", "epw")
+        if filename:
+            prov.setdefault("source_filename", filename)
+        upload_meta["provenance"] = prov
+        return _upload_device_data_version(
+            db, dataset, resolution, converted_csv, upload_meta,
+            user_id=user_id,
         )
 
     if is_device_data_csv(data_bytes):
@@ -513,12 +534,14 @@ def upload_dataset_version(
     meta: dict,
     *,
     user_id: int | None = None,
+    filename: str | None = None,
 ) -> DatasetVersionRecord:
     """事务型上传数据集版本；application 层统一提交或回滚。"""
     try:
         version = _upload_dataset_version(
             db, dataset_id, resolution, data_bytes, meta,
             user_id=user_id,
+            filename=filename,
         )
         db.commit()
         return version
@@ -795,6 +818,7 @@ def upload_dataset_version_case(
     resolution: str,
     data: bytes,
     meta: dict,
+    filename: str | None = None,
 ) -> DatasetVersionRecord:
     """上传版本完整用例: edit 授权 → 归属 → 校验保存(提交/回滚由保存步骤拥有)。
 
@@ -804,7 +828,7 @@ def upload_dataset_version_case(
     ensure_access(db, user, project_id, "edit")
     _require_project_dataset(db, project_id, dataset_id)
     return upload_dataset_version(
-        db, dataset_id, resolution, data, meta, user_id=user.id
+        db, dataset_id, resolution, data, meta, user_id=user.id, filename=filename
     )
 
 
@@ -895,8 +919,24 @@ def get_dataset_profile_case(
         raise NotFoundError(params={"entity_type": "dataset_column", "entity_id": column})
     source_mode = report["source_mode"]
     data = next(file for file in detail["files"] if file["file_kind"] == "data")
+    raw_text = get_object_bytes(db, data["object_id"]).decode("utf-8")
+    notes: dict[str, str] = {}
+    raw_notes = report.get("notes")
+    if isinstance(raw_notes, dict):
+        notes = {str(k): str(v) for k, v in raw_notes.items()}
+    else:
+        for line in raw_text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if not stripped.startswith("#"):
+                break
+            body = stripped[1:].strip()
+            if body.startswith("note.") and ":" in body:
+                nk, nv = body[5:].split(":", 1)
+                notes[nk.strip()] = nv.strip()
     table = csv.DictReader(
-        line for line in io.StringIO(get_object_bytes(db, data["object_id"]).decode("utf-8"))
+        line for line in io.StringIO(raw_text)
         if not line.startswith("#")
     )
     values = [float(row[column]) for row in table]
@@ -921,6 +961,7 @@ def get_dataset_profile_case(
     return {
         "columns": columns,
         "column": column,
+        "notes": notes,
         "profile": dataset_domain.profile_series(
             values, unit=version.units[column], resolution=version.resolution, source_mode=source_mode,
             start_year=start_year, capacity_factor=quantity_kind == "capacity_factor",

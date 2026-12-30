@@ -338,8 +338,9 @@ def _read_header(parameters_path: Path) -> dict[str, Any]:
         _fail(f"parameters.json.precision 非法: {doc['precision']!r}")
     if doc["seed"] is not None:
         _require_non_bool_int(doc["seed"], "parameters.json.seed")
+    extensions_out: dict[str, Any] = {}
     if "extensions" in doc:
-        _check_json_mapping(doc["extensions"], "parameters.json.extensions")
+        extensions_out = _check_json_mapping(doc["extensions"], "parameters.json.extensions")
 
     return {
         "column_count": col_count,
@@ -348,6 +349,7 @@ def _read_header(parameters_path: Path) -> dict[str, Any]:
         "objective_unit": obj_unit,
         "outputs": outputs,
         "records": records_rel,
+        "extensions": extensions_out,
     }
 
 
@@ -920,7 +922,7 @@ def _resolve_facts_payload(
             unit_entry["instance_id"], f"construction_units[{uid!r}].instance_id"
         )
         mode = unit_entry["mode"]
-        if mode not in ("mandatory", "optional"):
+        if mode not in ("mandatory", "optional", "excluded"):
             _fail(f"construction_units[{uid!r}].mode 非法: {mode!r}")
 
         built_raw = _require_finite_float(resolve_fact_node(unit_entry["built"]), f"{uid}.built")
@@ -1048,6 +1050,101 @@ def _resolve_records_path(bundle_dir: Path, raw_records_ref: str) -> Path:
     return records_path
 
 
+def _evaluate_period_constraints(
+    raw_spec: Any,
+    primals: array,
+    *,
+    expected_columns: int,
+) -> dict[str, Any]:
+    """Stream-compute per-period LHS/RHS actuals, slacks, and binding flags from primal solution."""
+    spec = _check_json_mapping(raw_spec, "parameters.json.extensions['ies.period_constraints']")
+    raw_constraints = spec.get("constraints")
+    if not isinstance(raw_constraints, list):
+        _fail("ies.period_constraints.constraints 须为数组")
+
+    def _eval_linear(const_val: object, terms_obj: object, label: str) -> float:
+        base = _require_finite_float(const_val, f"{label}.constant")
+        if not isinstance(terms_obj, list):
+            _fail(f"{label}.terms 须为数组")
+        parts = [base]
+        for idx, pair in enumerate(terms_obj):
+            if not isinstance(pair, list) or len(pair) != 2:
+                _fail(f"{label}.terms[{idx}] 须为 [col, coeff] 二元组")
+            col = _require_non_bool_int(pair[0], f"{label}.terms[{idx}][0]", minimum=0)
+            if col >= expected_columns:
+                _fail(f"{label}.terms[{idx}] 列索引越界: {col} >= {expected_columns}")
+            coeff = _require_finite_float(pair[1], f"{label}.terms[{idx}][1]")
+            parts.append(coeff * float(primals[col]))
+        val = math.fsum(parts)
+        if not math.isfinite(val):
+            _fail(f"{label} 求值非有限: {val!r}")
+        return 0.0 if val == 0.0 else val
+
+    out_map: dict[str, dict[str, Any]] = {}
+    for c_idx, item in enumerate(raw_constraints):
+        c_label = f"ies.period_constraints.constraints[{c_idx}]"
+        entry = _check_json_mapping(item, c_label)
+        cid = _require_non_empty_str(entry.get("constraint_id"), f"{c_label}.constraint_id")
+        scope = _require_non_empty_str(entry.get("scope"), f"{c_label}.scope")
+        sense = _require_non_empty_str(entry.get("sense"), f"{c_label}.sense")
+        if sense not in ("le", "ge", "eq"):
+            _fail(f"{c_label}.sense 非法: {sense!r}")
+        unit = _require_non_empty_str(entry.get("unit"), f"{c_label}.unit")
+        scale = _require_nonzero_scale(entry.get("scale"), f"{c_label}.scale")
+        offset = _require_finite_float(entry.get("offset", 0.0), f"{c_label}.offset")
+        raw_periods = entry.get("periods")
+        if not isinstance(raw_periods, list):
+            _fail(f"{c_label}.periods 须为数组")
+
+        periods_out: list[dict[str, Any]] = []
+        for p_idx, p_raw in enumerate(raw_periods):
+            p_label = f"{c_label}.periods[{p_idx}]"
+            p_entry = _check_json_mapping(p_raw, p_label)
+            period_id = p_entry.get("period")
+            if period_id is not None:
+                period_id = _require_non_bool_int(period_id, f"{p_label}.period", minimum=1)
+            start_step = _require_non_bool_int(p_entry.get("start_step"), f"{p_label}.start_step", minimum=0)
+            end_step = _require_non_bool_int(p_entry.get("end_step"), f"{p_label}.end_step", minimum=0)
+
+            lhs_raw = _eval_linear(p_entry.get("lhs_constant"), p_entry.get("lhs_terms"), f"{p_label}.lhs")
+            rhs_raw = _eval_linear(p_entry.get("rhs_constant"), p_entry.get("rhs_terms"), f"{p_label}.rhs")
+            lhs_val = _apply_affine(lhs_raw, scale=scale, offset=offset, label=f"{p_label}.lhs_value")
+            rhs_val = _apply_affine(rhs_raw, scale=scale, offset=offset, label=f"{p_label}.rhs_value")
+            if sense == "le":
+                slack = scale * (rhs_raw - lhs_raw)
+            elif sense == "ge":
+                slack = scale * (lhs_raw - rhs_raw)
+            else:
+                slack = abs(scale * (rhs_raw - lhs_raw))
+            if slack == 0.0:
+                slack = 0.0
+            tol = 1e-6 * max(1.0, abs(lhs_val), abs(rhs_val))
+            binding = True if sense == "eq" else (abs(slack) <= tol)
+            periods_out.append(
+                {
+                    "period": period_id,
+                    "start_step": start_step,
+                    "end_step": end_step,
+                    "lhs_value": lhs_val,
+                    "rhs_value": rhs_val,
+                    "slack": slack,
+                    "binding": binding,
+                }
+            )
+        out_map[cid] = {
+            "constraint_id": cid,
+            "scope": scope,
+            "sense": sense,
+            "unit": unit,
+            "periods": periods_out,
+        }
+
+    return {
+        "schema_version": str(spec.get("schema_version") or "1.0.0"),
+        "constraints": out_map,
+    }
+
+
 def _restore_in_current_process(
     parameters_path: Path,
     records_path: Path | None,
@@ -1139,6 +1236,15 @@ def _restore_in_current_process(
     if not isinstance(facts_payload, Mapping) or "construction_units" not in facts_payload:
         _fail("有可行解时 variable_map 缺少 facts.construction_units")
 
+    solution_extensions: dict[str, Any] = {}
+    header_exts = header.get("extensions") or {}
+    if "ies.period_constraints" in header_exts:
+        solution_extensions["ies.period_constraints"] = _evaluate_period_constraints(
+            header_exts["ies.period_constraints"],
+            primals,
+            expected_columns=header["column_count"],
+        )
+
     eng_sol: dict[str, Any] = {
         "schema": ENGINEERING_SOLUTION_SCHEMA,
         "schema_version": ENGINEERING_SOLUTION_VERSION,
@@ -1146,7 +1252,7 @@ def _restore_in_current_process(
         "construction_units": facts_payload["construction_units"],
         "series": recovered["series"],
         "system_series": recovered["system_series"],
-        "extensions": {},
+        "extensions": solution_extensions,
     }
     if "planning_variables" in facts_payload:
         eng_sol["planning_variables"] = facts_payload["planning_variables"]

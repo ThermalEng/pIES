@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,9 @@ from iesplan.tasks.contracts import IDEMPOTENCY_KEY_RE
 
 router = APIRouter(
     prefix="/api/projects/{project_id}/tasks/{task_id}/result", tags=["results"]
+)
+post_solve_router = APIRouter(
+    prefix="/api/projects/{project_id}", tags=["results"]
 )
 
 
@@ -180,3 +183,178 @@ def retry_evaluator_endpoint(
     else:
         result["hint"] = None
     return result
+
+
+# ---------------------------------------------------------------------------
+# 宿主项目算后评价与只读历史封存证据路由（ADR-0026 / Slice 3B.1）
+# ---------------------------------------------------------------------------
+
+
+class PostSolveSlotBindingPayload(BaseModel):
+    task_id: int = Field(gt=0)
+    role: str | None = Field(default=None, max_length=64)
+    evidence_package_id: int | None = Field(default=None, gt=0)
+
+
+class SavePostSolveConfigRequest(BaseModel):
+    config_id: int | None = Field(default=None, gt=0)
+    name: str = Field(min_length=1, max_length=200)
+    evaluator_ref: str = Field(min_length=3, max_length=200)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    slot_bindings: list[PostSolveSlotBindingPayload] = Field(min_length=1)
+
+
+def _serialize_post_solve_config(cfg: Any) -> dict[str, Any]:
+    return {
+        "id": cfg.id,
+        "project_id": cfg.project_id,
+        "name": cfg.name,
+        "evaluator_ref": cfg.evaluator_ref,
+        "parameters": cfg.parameters,
+        "slot_bindings": cfg.slot_bindings,
+        "revision": cfg.revision,
+        "created_by": cfg.created_by,
+        "created_at": cfg.created_at,
+        "updated_at": cfg.updated_at,
+    }
+
+
+def _serialize_post_solve_run(run: Any) -> dict[str, Any] | None:
+    if run is None:
+        return None
+    return {
+        "id": run.id,
+        "project_id": run.project_id,
+        "config_id": run.config_id,
+        "config_revision": run.config_revision,
+        "evaluator_ref": run.evaluator_ref,
+        "status": run.status,
+        "waiting_task_ids": run.waiting_task_ids,
+        "resolved_inputs": run.resolved_inputs,
+        "termination_reason": run.termination_reason,
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+    }
+
+
+@post_solve_router.get("/post-solve-evaluations", summary="列出宿主项目算后评价配置")
+def list_post_solve_configs_endpoint(
+    project_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    task_id: int | None = Query(default=None, gt=0),
+) -> dict[str, Any]:
+    items = results_app.list_post_solve_configs_case(db, user, project_id, task_id=task_id)
+    return {
+        "items": [
+            {
+                "config": _serialize_post_solve_config(item["config"]),
+                "latest_run": _serialize_post_solve_run(item["latest_run"]),
+                "latest_evidence_package_id": item["latest_evidence_package_id"],
+                "external_update_available": item["external_update_available"],
+                "external_updates": item["external_updates"],
+            }
+            for item in items
+        ]
+    }
+
+
+@post_solve_router.post(
+    "/post-solve-evaluations",
+    status_code=201,
+    summary="保存宿主项目算后评价配置并触发反应式增量重算",
+)
+def save_post_solve_config_endpoint(
+    project_id: int,
+    payload: SavePostSolveConfigRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+    response: Response,
+) -> dict[str, Any]:
+    bootstrap = getattr(request.app.state, "bootstrap_context", None)
+    evaluator_registry = (
+        getattr(bootstrap, "evaluator_registry", None) if bootstrap is not None else None
+    )
+    res = results_app.save_post_solve_config_case(
+        db,
+        user,
+        project_id,
+        config_id=payload.config_id,
+        name=payload.name,
+        evaluator_ref=payload.evaluator_ref,
+        parameters=payload.parameters,
+        slot_bindings=[s.model_dump() for s in payload.slot_bindings],
+        evaluator_registry=evaluator_registry,
+    )
+    if res["reused"]:
+        response.status_code = 200
+    return {
+        "config": _serialize_post_solve_config(res["config"]),
+        "run": _serialize_post_solve_run(res["run"]),
+        "reused": res["reused"],
+    }
+
+
+@post_solve_router.delete(
+    "/post-solve-evaluations/{config_id}",
+    summary="删除宿主项目算后评价配置",
+)
+def delete_post_solve_config_endpoint(
+    project_id: int,
+    config_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return results_app.delete_post_solve_config_case(db, user, project_id, config_id)
+
+
+@post_solve_router.get(
+    "/post-solve-evaluations/{config_id}/revisions",
+    summary="列出算后评价配置历史修订",
+)
+def list_post_solve_revisions_endpoint(
+    project_id: int,
+    config_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return {
+        "revisions": results_app.list_post_solve_revisions_case(db, user, project_id, config_id)
+    }
+
+
+@post_solve_router.get(
+    "/post-solve-evaluations/evidence/{package_id}",
+    summary="读取宿主项目值封存算后评价证据",
+)
+def get_post_solve_evidence_endpoint(
+    project_id: int,
+    package_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return {"evidence": results_app.get_post_solve_evidence_case(db, user, project_id, package_id)}
+
+
+@post_solve_router.get("/imported-evidence", summary="列出已导入的只读历史封存证据")
+def list_imported_evidence_endpoint(
+    project_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return {"items": results_app.list_imported_evidence_case(db, user, project_id)}
+
+
+@post_solve_router.get(
+    "/imported-evidence/{package_id}",
+    summary="打开已导入的只读历史封存证据报告",
+)
+def get_imported_evidence_endpoint(
+    project_id: int,
+    package_id: int,
+    db: Annotated[Session, Depends(get_request_db)],
+    user: CurrentUser,
+) -> dict[str, Any]:
+    return {"evidence": results_app.get_imported_evidence_case(db, user, project_id, package_id)}

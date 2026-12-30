@@ -35,6 +35,7 @@ import type {
 } from '../../types'
 import type { StageCatalogEntryDto } from '../config'
 import { createGeneratorDataset, updateGeneratorRecipe } from './api'
+import { OfflineCoordPicker } from './OfflineCoordPicker'
 import { formatSeriesDuration } from './mappers'
 import {
   DEFAULT_FORMULA_BUILTIN_VARS,
@@ -235,8 +236,59 @@ function buildSubmittedParameters(
     }
 
     if (rawProp.type === 'array' && isPlainObject(rawProp.items)) {
-      const arr = Array.isArray(val) ? val : []
       const minItems = typeof rawProp.minItems === 'number' ? rawProp.minItems : 0
+      const itemSchema = rawProp.items
+      if (
+        itemSchema.type === 'number' ||
+        itemSchema.type === 'integer' ||
+        itemSchema.type === 'string'
+      ) {
+        const rawTokens = Array.isArray(val)
+          ? val.map((x) => String(x))
+          : typeof val === 'string'
+            ? val
+                .split(/[\s,，;；]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : []
+        if (rawTokens.length === 0) {
+          if (required.has(key)) {
+            return {
+              parameters: null,
+              error: zh
+                ? `「${label}」至少需要 ${Math.max(1, minItems)} 项`
+                : `"${label}" requires at least ${Math.max(1, minItems)} item(s)`,
+            }
+          }
+          continue
+        }
+        const maxItems = typeof rawProp.maxItems === 'number' ? rawProp.maxItems : null
+        if (rawTokens.length < minItems) {
+          return {
+            parameters: null,
+            error: zh
+              ? `「${label}」至少需要 ${minItems} 项（当前 ${rawTokens.length} 项）`
+              : `"${label}" requires at least ${minItems} item(s) (got ${rawTokens.length})`,
+          }
+        }
+        if (maxItems !== null && rawTokens.length > maxItems) {
+          return {
+            parameters: null,
+            error: zh
+              ? `「${label}」最多允许 ${maxItems} 项（当前 ${rawTokens.length} 项）`
+              : `"${label}" allows at most ${maxItems} item(s) (got ${rawTokens.length})`,
+          }
+        }
+        const cleanedPrimitives: unknown[] = []
+        for (let i = 0; i < rawTokens.length; i++) {
+          const parsed = coerceScalar(itemSchema, rawTokens[i], `${label}[${i + 1}]`, true, zh)
+          if (parsed.error) return { parameters: null, error: parsed.error }
+          cleanedPrimitives.push(parsed.value)
+        }
+        out[key] = cleanedPrimitives
+        continue
+      }
+      const arr = Array.isArray(val) ? val : []
       if (arr.length < minItems) {
         return {
           parameters: null,
@@ -245,7 +297,6 @@ function buildSubmittedParameters(
             : `"${label}" requires at least ${minItems} item(s)`,
         }
       }
-      const itemSchema = rawProp.items
       if (isPlainObject(itemSchema.data_reference)) {
         const cleanedRefs: { dataset_id: number; column: string }[] = []
         for (let i = 0; i < arr.length; i++) {
@@ -769,6 +820,25 @@ export function DataGeneratorDialog({
                   {zh ? '生成器参数' : 'Generator parameters'}
                 </h3>
                 <div className="ies-form-grid">
+                  {schemaProps.some((p) => p.key === 'latitude_deg') &&
+                  schemaProps.some((p) => p.key === 'longitude_deg') ? (
+                    <OfflineCoordPicker
+                      latitude={Number(params.latitude_deg ?? 31.23)}
+                      longitude={Number(params.longitude_deg ?? 121.47)}
+                      locale={locale}
+                      onPick={(coords) => {
+                        setParams((prev) => ({
+                          ...prev,
+                          latitude_deg: coords.latitude_deg,
+                          longitude_deg: coords.longitude_deg,
+                          ...(coords.site_elevation_m !== undefined &&
+                          schemaProps.some((p) => p.key === 'site_elevation_m')
+                            ? { site_elevation_m: coords.site_elevation_m }
+                            : {}),
+                        }))
+                      }}
+                    />
+                  ) : null}
                   {schemaProps.map(({ key, prop, required }) => {
                     const label = propLabel(key, prop, locale)
                     const hint = propHint(prop, locale)
@@ -790,6 +860,58 @@ export function DataGeneratorDialog({
 
                     if (prop.type === 'array' && isPlainObject(prop.items)) {
                       const itemSchema = prop.items
+                      if (
+                        itemSchema.type === 'number' ||
+                        itemSchema.type === 'integer' ||
+                        itemSchema.type === 'string'
+                      ) {
+                        const rawVal = params[key]
+                        const textVal = Array.isArray(rawVal)
+                          ? rawVal.map((x) => String(x)).join(', ')
+                          : typeof rawVal === 'string'
+                            ? rawVal
+                            : ''
+                        const parsedCount = textVal
+                          .split(/[\s,，;；]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean).length
+                        const exactLen =
+                          typeof prop.minItems === 'number' &&
+                          typeof prop.maxItems === 'number' &&
+                          prop.minItems === prop.maxItems
+                            ? prop.minItems
+                            : null
+                        return (
+                          <div key={key} style={{ gridColumn: '1 / -1' }}>
+                            <FormField
+                              label={
+                                exactLen
+                                  ? `${label} (${parsedCount}/${exactLen})`
+                                  : label
+                              }
+                              htmlFor={`dg-param-${key}`}
+                              required={required}
+                              hint={
+                                hint ??
+                                (zh
+                                  ? '使用英文逗号分隔多项数值'
+                                  : 'Enter comma-separated values')
+                              }
+                            >
+                              <Input
+                                id={`dg-param-${key}`}
+                                value={textVal}
+                                placeholder={
+                                  exactLen === 12
+                                    ? '15000, 14000, 15000, ... (12 values)'
+                                    : '0.5, 0.75, 1.0'
+                                }
+                                onChange={(e) => updateParam(key, e.target.value)}
+                              />
+                            </FormField>
+                          </div>
+                        )
+                      }
                       const isDirectRefArray = isPlainObject(itemSchema.data_reference)
                       const itemProps = isPlainObject(itemSchema.properties) ? itemSchema.properties : {}
                       const itemReq = new Set(
