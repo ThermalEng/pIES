@@ -51,6 +51,9 @@ OFFICIAL_STAGE_PLUGIN_IDS: tuple[str, ...] = (
     "ies.generator.milp",
     "ies.solver.highs",
     "ies.evaluator.finance",
+    "ies.evaluator.carbon",
+    "ies.evaluator.reliability",
+    "ies.evaluator.financial_sensitivity",
     "ies.evaluator.multi_tenant_ledger",
     "ies.evaluator.incremental_finance",
 )

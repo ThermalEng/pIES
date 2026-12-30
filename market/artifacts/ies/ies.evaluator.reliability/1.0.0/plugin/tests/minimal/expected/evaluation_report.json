@@ -183,6 +183,14 @@
         ],
         [
           {
+            "en-US": "Contiguous Failing-Start Events (overlapping sliding windows)",
+            "zh-CN": "连续未达标起点事件数（相邻滑动窗口重叠聚簇）"
+          },
+          1,
+          "1"
+        ],
+        [
+          {
             "en-US": "Emergency Discharge Min SOC",
             "zh-CN": "停电应急放电下限 SOC"
           },
@@ -288,6 +296,21 @@
           "unit": "1"
         },
         {
+          "id": "capacity_retention",
+          "label": {
+            "en-US": "Capacity Retention",
+            "zh-CN": "容量保持率"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "retention_source",
+          "label": {
+            "en-US": "Retention Source",
+            "zh-CN": "保持率来源"
+          }
+        },
+        {
           "id": "min_soc_source",
           "label": {
             "en-US": "Min SOC Source",
@@ -308,6 +331,8 @@
           0.9,
           0.1,
           0.1,
+          1.0,
+          "default (1.0)",
           {
             "en-US": "Device min_soc",
             "zh-CN": "设备自身 min_soc"
@@ -317,6 +342,130 @@
       "title": {
         "en-US": "Backup Storage Effective Parameters & Emergency SOC Disclosure",
         "zh-CN": "保供储能有效参数与应急下限披露"
+      }
+    },
+    {
+      "columns": [
+        {
+          "id": "event_id",
+          "label": {
+            "en-US": "Event ID",
+            "zh-CN": "事件编号"
+          }
+        },
+        {
+          "id": "start_step",
+          "label": {
+            "en-US": "First Failing Step",
+            "zh-CN": "起止首步"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "start_time",
+          "label": {
+            "en-US": "First Timestamp",
+            "zh-CN": "首步公历时间"
+          }
+        },
+        {
+          "id": "end_step",
+          "label": {
+            "en-US": "Last Failing Step",
+            "zh-CN": "起止末步"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "end_time",
+          "label": {
+            "en-US": "Last Timestamp",
+            "zh-CN": "末步公历时间"
+          }
+        },
+        {
+          "id": "failing_start_count",
+          "label": {
+            "en-US": "Failing Starts",
+            "zh-CN": "未达标起点数"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "crosses_midnight",
+          "label": {
+            "en-US": "Crosses Midnight",
+            "zh-CN": "是否跨午夜"
+          }
+        },
+        {
+          "id": "worst_start_step",
+          "label": {
+            "en-US": "Worst Start Step",
+            "zh-CN": "事件内最差起点步"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "min_backup_hours",
+          "label": {
+            "en-US": "Min Backup Hours",
+            "zh-CN": "最低连续保供时长"
+          },
+          "unit": "h"
+        },
+        {
+          "id": "max_window_eue_kwh",
+          "label": {
+            "en-US": "Max Window EUE",
+            "zh-CN": "最大窗口缺供电量"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "first_deficit_reason",
+          "label": {
+            "en-US": "First Deficit Reason",
+            "zh-CN": "首次失供原因"
+          }
+        },
+        {
+          "id": "window_bottleneck_reasons",
+          "label": {
+            "en-US": "Window Bottleneck Reasons",
+            "zh-CN": "全窗限制因素"
+          }
+        }
+      ],
+      "id": "failing_outage_events",
+      "rows": [
+        [
+          1,
+          1,
+          "-",
+          1,
+          "-",
+          1,
+          {
+            "en-US": "No",
+            "zh-CN": "否"
+          },
+          1,
+          0.9,
+          1100.0,
+          {
+            "en-US": "Energy exhaustion",
+            "zh-CN": "可用能量耗尽"
+          },
+          {
+            "en-US": "Energy exhaustion",
+            "zh-CN": "可用能量耗尽"
+          }
+        ]
+      ],
+      "title": {
+        "en-US": "Contiguous Failing Outage-Start Event Clusters (note: adjacent sliding windows overlap)",
+        "zh-CN": "连续未达标停电起点事件聚簇（注：相邻滑动停电窗口存在重叠）"
       }
     },
     {
@@ -335,6 +484,13 @@
             "zh-CN": "停电起点步"
           },
           "unit": "1"
+        },
+        {
+          "id": "start_time",
+          "label": {
+            "en-US": "Start Timestamp",
+            "zh-CN": "起点公历时间"
+          }
         },
         {
           "id": "continuous_backup_hours",
@@ -374,6 +530,20 @@
             "en-US": "Compliant",
             "zh-CN": "是否达标"
           }
+        },
+        {
+          "id": "first_deficit_reason",
+          "label": {
+            "en-US": "First Deficit Reason",
+            "zh-CN": "首次失供原因"
+          }
+        },
+        {
+          "id": "window_bottleneck_reasons",
+          "label": {
+            "en-US": "Window Bottleneck Reasons",
+            "zh-CN": "全窗限制因素"
+          }
         }
       ],
       "id": "worst_outage_windows",
@@ -381,6 +551,7 @@
         [
           1,
           1,
+          "-",
           0.9,
           1100.0,
           900.0,
@@ -388,11 +559,20 @@
           {
             "en-US": "Fail",
             "zh-CN": "未达标"
+          },
+          {
+            "en-US": "Energy exhaustion",
+            "zh-CN": "可用能量耗尽"
+          },
+          {
+            "en-US": "Energy exhaustion",
+            "zh-CN": "可用能量耗尽"
           }
         ],
         [
           2,
           0,
+          "-",
           2.0,
           0.0,
           2160.0,
@@ -400,11 +580,20 @@
           {
             "en-US": "Pass",
             "zh-CN": "达标"
+          },
+          {
+            "en-US": "None",
+            "zh-CN": "无缺口"
+          },
+          {
+            "en-US": "None",
+            "zh-CN": "无缺口"
           }
         ],
         [
           3,
           2,
+          "-",
           2.0,
           0.0,
           2160.0,
@@ -412,6 +601,14 @@
           {
             "en-US": "Pass",
             "zh-CN": "达标"
+          },
+          {
+            "en-US": "None",
+            "zh-CN": "无缺口"
+          },
+          {
+            "en-US": "None",
+            "zh-CN": "无缺口"
           }
         ]
       ],

@@ -1,8 +1,19 @@
 {
   "charts": [
     {
-      "chart_type": "bar",
+      "chart_type": "tornado",
       "id": "npv_tornado_swing",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "label": {
+            "en-US": "Baseline (0)",
+            "zh-CN": "基准零线"
+          },
+          "style": "dashed",
+          "value": 0
+        }
+      ],
       "series": [
         {
           "id": "low_perturbation_delta_npv",
@@ -31,29 +42,15 @@
             -135.9,
             -119.06862745098039
           ]
-        },
-        {
-          "id": "max_npv_swing",
-          "label": {
-            "en-US": "Full-Range After-Tax NPV Swing",
-            "zh-CN": "全区间税后 NPV 极差"
-          },
-          "unit": "CNY",
-          "values": [
-            2620.8,
-            350.0,
-            271.8,
-            242.99719887955183
-          ]
         }
       ],
       "title": {
-        "en-US": "1D After-Tax NPV Tornado Sensitivity (Fixed Sizing & Baseline Dispatch)",
-        "zh-CN": "单因素税后 NPV 龙卷风敏感性（固定装机、原调度）"
+        "en-US": "1D After-Tax ΔNPV Bidirectional Tornado (Fixed Sizing & Dispatch)",
+        "zh-CN": "单因素税后 ΔNPV 双向龙卷风图（固定装机、原调度）"
       },
       "x_label": {
-        "en-US": "Sensitivity Factor (Ranked by NPV Swing)",
-        "zh-CN": "敏感性因素（按 NPV 变动幅度降序）"
+        "en-US": "Sensitivity Factor (Ranked by Full-Scan Range)",
+        "zh-CN": "敏感性因素（按全扫描区间极差降序）"
       },
       "x_values": [
         "Energy Price / 能源价格",
@@ -62,19 +59,31 @@
         "Discount Rate / 折现率"
       ],
       "y_label": {
-        "en-US": "After-Tax NPV Change vs. Baseline",
-        "zh-CN": "相对基准税后 NPV 变化量"
+        "en-US": "ΔNPV vs. Baseline",
+        "zh-CN": "相对基准 ΔNPV"
       },
       "y_unit": "CNY"
     },
     {
       "chart_type": "line",
       "id": "npv_1d_curves",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "style": "dashed",
+          "value": 0
+        },
+        {
+          "axis": "x",
+          "style": "dotted",
+          "value": 0
+        }
+      ],
       "series": [
         {
           "id": "energy_price_npv",
           "label": {
-            "en-US": "Energy Price (incl. Demand)",
+            "en-US": "Energy Price",
             "zh-CN": "能源价格（含需量费）"
           },
           "unit": "CNY",
@@ -89,7 +98,7 @@
         {
           "id": "capex_npv",
           "label": {
-            "en-US": "Construction CAPEX",
+            "en-US": "CAPEX",
             "zh-CN": "建设造价（CAPEX）"
           },
           "unit": "CNY",
@@ -104,7 +113,7 @@
         {
           "id": "om_npv",
           "label": {
-            "en-US": "Maintenance / O&M",
+            "en-US": "O&M",
             "zh-CN": "运维费用（O&M）"
           },
           "unit": "CNY",
@@ -118,11 +127,11 @@
         }
       ],
       "title": {
-        "en-US": "1D After-Tax NPV Curves vs. Perturbation Level (Fixed Sizing & Baseline Dispatch)",
-        "zh-CN": "单因素扰动下的税后 NPV 变化曲线（固定装机、原调度）"
+        "en-US": "1D After-Tax NPV Curves (% Scale)",
+        "zh-CN": "单因素扰动下的税后 NPV 曲线（% 尺度）"
       },
       "x_label": {
-        "en-US": "Perturbation Relative to Baseline",
+        "en-US": "Perturbation vs. Baseline",
         "zh-CN": "相对基准扰动幅度"
       },
       "x_unit": "%",
@@ -141,13 +150,193 @@
     },
     {
       "chart_type": "line",
+      "id": "delta_npv_1d_curves",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "style": "dashed",
+          "value": 0
+        },
+        {
+          "axis": "x",
+          "style": "dotted",
+          "value": 0
+        }
+      ],
+      "series": [
+        {
+          "id": "energy_price_delta_npv",
+          "label": {
+            "en-US": "Energy Price",
+            "zh-CN": "能源价格（含需量费）"
+          },
+          "unit": "CNY",
+          "values": [
+            -1310.4,
+            -655.199999999999,
+            0.0,
+            655.200000000001,
+            1310.4
+          ]
+        },
+        {
+          "id": "capex_delta_npv",
+          "label": {
+            "en-US": "CAPEX",
+            "zh-CN": "建设造价（CAPEX）"
+          },
+          "unit": "CNY",
+          "values": [
+            175.0,
+            87.5,
+            0.0,
+            -87.5,
+            -175.0
+          ]
+        },
+        {
+          "id": "om_delta_npv",
+          "label": {
+            "en-US": "O&M",
+            "zh-CN": "运维费用（O&M）"
+          },
+          "unit": "CNY",
+          "values": [
+            135.9,
+            67.950000000001,
+            0.0,
+            -67.950000000001,
+            -135.9
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "1D After-Tax ΔNPV Spider Curves (% Scale)",
+        "zh-CN": "单因素扰动下的税后 ΔNPV 曲线（% 尺度）"
+      },
+      "x_label": {
+        "en-US": "Perturbation vs. Baseline",
+        "zh-CN": "相对基准扰动幅度"
+      },
+      "x_unit": "%",
+      "x_values": [
+        -20.0,
+        -10.0,
+        0.0,
+        10.0,
+        20.0
+      ],
+      "y_label": {
+        "en-US": "ΔNPV vs. Baseline",
+        "zh-CN": "相对基准 ΔNPV"
+      },
+      "y_unit": "CNY"
+    },
+    {
+      "chart_type": "line",
+      "id": "pct_change_1d_curves",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "style": "dashed",
+          "value": 0
+        },
+        {
+          "axis": "x",
+          "style": "dotted",
+          "value": 0
+        }
+      ],
+      "series": [
+        {
+          "id": "energy_price_pct",
+          "label": {
+            "en-US": "Energy Price",
+            "zh-CN": "能源价格（含需量费）"
+          },
+          "unit": "%",
+          "values": [
+            -25.833415475603747,
+            -12.916707737801854,
+            0.0,
+            12.916707737801893,
+            25.833415475603747
+          ]
+        },
+        {
+          "id": "capex_pct",
+          "label": {
+            "en-US": "CAPEX",
+            "zh-CN": "建设造价（CAPEX）"
+          },
+          "unit": "%",
+          "values": [
+            3.4499753573188765,
+            1.7249876786594383,
+            0.0,
+            -1.7249876786594383,
+            -3.4499753573188765
+          ]
+        },
+        {
+          "id": "om_pct",
+          "label": {
+            "en-US": "O&M",
+            "zh-CN": "运维费用（O&M）"
+          },
+          "unit": "%",
+          "values": [
+            2.6791522917693444,
+            1.339576145884692,
+            0.0,
+            -1.339576145884692,
+            -2.6791522917693444
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "1D Relative % Change Spider Curves (% Scale, |NPV_base| denom)",
+        "zh-CN": "单因素扰动下的相对变化率蜘蛛图（% 尺度，分母 |NPV_base|）"
+      },
+      "x_label": {
+        "en-US": "Perturbation vs. Baseline",
+        "zh-CN": "相对基准扰动幅度"
+      },
+      "x_unit": "%",
+      "x_values": [
+        -20.0,
+        -10.0,
+        0.0,
+        10.0,
+        20.0
+      ],
+      "y_label": {
+        "en-US": "Relative Change",
+        "zh-CN": "相对变化率"
+      },
+      "y_unit": "%"
+    },
+    {
+      "chart_type": "line",
       "id": "npv_discount_rate_curve",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "style": "dashed",
+          "value": 0
+        },
+        {
+          "axis": "x",
+          "style": "dotted",
+          "value": 0
+        }
+      ],
       "series": [
         {
           "id": "discount_rate_npv",
           "label": {
-            "en-US": "After-Tax NPV",
-            "zh-CN": "税后净现值（NPV）"
+            "en-US": "Discount Rate",
+            "zh-CN": "折现率"
           },
           "unit": "CNY",
           "values": [
@@ -160,14 +349,14 @@
         }
       ],
       "title": {
-        "en-US": "After-Tax NPV vs. Discount Rate (Fixed Sizing & Baseline Dispatch)",
-        "zh-CN": "折现率变化下的税后 NPV 曲线（固定装机、原调度）"
+        "en-US": "After-Tax NPV vs. Discount Rate Shift (pp Scale)",
+        "zh-CN": "折现率扰动下的税后 NPV 曲线（pp 尺度）"
       },
       "x_label": {
-        "en-US": "Discount Rate",
-        "zh-CN": "折现率"
+        "en-US": "Discount Rate Shift",
+        "zh-CN": "折现率偏移"
       },
-      "x_unit": "%",
+      "x_unit": "pp",
       "x_values": [
         -2.0,
         -1.0,
@@ -180,17 +369,334 @@
         "zh-CN": "税后净现值（NPV）"
       },
       "y_unit": "CNY"
+    },
+    {
+      "chart_type": "line",
+      "id": "delta_npv_discount_rate_curve",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "style": "dashed",
+          "value": 0
+        },
+        {
+          "axis": "x",
+          "style": "dotted",
+          "value": 0
+        }
+      ],
+      "series": [
+        {
+          "id": "discount_rate_delta_npv",
+          "label": {
+            "en-US": "Discount Rate",
+            "zh-CN": "折现率"
+          },
+          "unit": "CNY",
+          "values": [
+            123.92857142857143,
+            61.33838383838384,
+            0.0,
+            -60.12376237623762,
+            -119.06862745098039
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "After-Tax ΔNPV vs. Discount Rate Shift (pp Scale)",
+        "zh-CN": "折现率扰动下的税后 ΔNPV 曲线（pp 尺度）"
+      },
+      "x_label": {
+        "en-US": "Discount Rate Shift",
+        "zh-CN": "折现率偏移"
+      },
+      "x_unit": "pp",
+      "x_values": [
+        -2.0,
+        -1.0,
+        0.0,
+        1.0,
+        2.0
+      ],
+      "y_label": {
+        "en-US": "ΔNPV vs. Baseline",
+        "zh-CN": "相对基准 ΔNPV"
+      },
+      "y_unit": "CNY"
+    },
+    {
+      "chart_type": "line",
+      "id": "pct_change_discount_rate_curve",
+      "reference_lines": [
+        {
+          "axis": "y",
+          "style": "dashed",
+          "value": 0
+        },
+        {
+          "axis": "x",
+          "style": "dotted",
+          "value": 0
+        }
+      ],
+      "series": [
+        {
+          "id": "discount_rate_pct",
+          "label": {
+            "en-US": "Discount Rate",
+            "zh-CN": "折现率"
+          },
+          "unit": "%",
+          "values": [
+            2.443145814264592,
+            1.2092337868582324,
+            0.0,
+            -1.1852885633560892,
+            -2.34733617448951
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "Relative % Change vs. Discount Rate Shift (pp Scale)",
+        "zh-CN": "折现率扰动下的相对变化率（pp 尺度）"
+      },
+      "x_label": {
+        "en-US": "Discount Rate Shift",
+        "zh-CN": "折现率偏移"
+      },
+      "x_unit": "pp",
+      "x_values": [
+        -2.0,
+        -1.0,
+        0.0,
+        1.0,
+        2.0
+      ],
+      "y_label": {
+        "en-US": "Relative Change",
+        "zh-CN": "相对变化率"
+      },
+      "y_unit": "%"
+    },
+    {
+      "baseline_point": {
+        "label": {
+          "en-US": "Baseline",
+          "zh-CN": "基准点"
+        },
+        "x": "0%",
+        "y": "0%"
+      },
+      "chart_type": "heatmap",
+      "id": "heatmap_energy_price_x_capex_npv",
+      "series": [
+        {
+          "id": "ep_0",
+          "label": "-20%",
+          "unit": "CNY",
+          "values": [
+            3937.1,
+            3849.6,
+            3762.1,
+            3674.6,
+            3587.1
+          ]
+        },
+        {
+          "id": "ep_1",
+          "label": "-10%",
+          "unit": "CNY",
+          "values": [
+            4592.300000000001,
+            4504.800000000001,
+            4417.300000000001,
+            4329.800000000001,
+            4242.300000000001
+          ]
+        },
+        {
+          "id": "ep_2",
+          "label": "0%",
+          "unit": "CNY",
+          "values": [
+            5247.5,
+            5160.0,
+            5072.5,
+            4985.0,
+            4897.5
+          ]
+        },
+        {
+          "id": "ep_3",
+          "label": "+10%",
+          "unit": "CNY",
+          "values": [
+            5902.700000000001,
+            5815.200000000001,
+            5727.700000000001,
+            5640.200000000001,
+            5552.700000000001
+          ]
+        },
+        {
+          "id": "ep_4",
+          "label": "+20%",
+          "unit": "CNY",
+          "values": [
+            6557.9,
+            6470.4,
+            6382.9,
+            6295.4,
+            6207.9
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "2D After-Tax NPV Heatmap: Energy Price (%) × CAPEX (%)",
+        "zh-CN": "能源价格（%）× 建设造价（%）税后 NPV 热力图"
+      },
+      "x_label": {
+        "en-US": "CAPEX Shift",
+        "zh-CN": "建设造价扰动"
+      },
+      "x_unit": "%",
+      "x_values": [
+        "-20%",
+        "-10%",
+        "0%",
+        "+10%",
+        "+20%"
+      ],
+      "y_label": {
+        "en-US": "Energy Price Shift",
+        "zh-CN": "能源价格扰动"
+      },
+      "y_unit": "CNY",
+      "y_values": [
+        "-20%",
+        "-10%",
+        "0%",
+        "+10%",
+        "+20%"
+      ]
+    },
+    {
+      "baseline_point": {
+        "label": {
+          "en-US": "Baseline",
+          "zh-CN": "基准点"
+        },
+        "x": "0%",
+        "y": "0%"
+      },
+      "chart_type": "heatmap",
+      "id": "heatmap_energy_price_x_capex_irr",
+      "series": [
+        {
+          "id": "ep_irr_0",
+          "label": "-20%",
+          "unit": "%",
+          "values": [
+            492.1375000000001,
+            427.7333333333333,
+            376.21000000000004,
+            334.0545454545456,
+            298.925
+          ]
+        },
+        {
+          "id": "ep_irr_1",
+          "label": "-10%",
+          "unit": "%",
+          "values": [
+            574.0375000000003,
+            500.5333333333335,
+            441.7300000000001,
+            393.61818181818194,
+            353.525
+          ]
+        },
+        {
+          "id": "ep_irr_2",
+          "label": "0%",
+          "unit": "%",
+          "values": [
+            655.9375,
+            573.3333333333334,
+            507.2499999999999,
+            453.18181818181813,
+            408.125
+          ]
+        },
+        {
+          "id": "ep_irr_3",
+          "label": "+10%",
+          "unit": "%",
+          "values": [
+            737.8375000000002,
+            646.1333333333333,
+            572.7700000000001,
+            512.7454545454547,
+            462.7250000000001
+          ]
+        },
+        {
+          "id": "ep_irr_4",
+          "label": "+20%",
+          "unit": "%",
+          "values": [
+            819.7375,
+            718.9333333333334,
+            638.2900000000001,
+            572.309090909091,
+            517.3249999999999
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "2D After-Tax IRR Heatmap: Energy Price (%) × CAPEX (%) (Pass Threshold: 0%)",
+        "zh-CN": "能源价格（%）× 建设造价（%）税后 IRR 热力图（达标门槛：0%）"
+      },
+      "x_label": {
+        "en-US": "CAPEX Shift",
+        "zh-CN": "建设造价扰动"
+      },
+      "x_unit": "%",
+      "x_values": [
+        "-20%",
+        "-10%",
+        "0%",
+        "+10%",
+        "+20%"
+      ],
+      "y_label": {
+        "en-US": "Energy Price Shift",
+        "zh-CN": "能源价格扰动"
+      },
+      "y_unit": "%",
+      "y_values": [
+        "-20%",
+        "-10%",
+        "0%",
+        "+10%",
+        "+20%"
+      ]
     }
   ],
   "evaluator": "ies.evaluator.financial_sensitivity@1.0.0",
   "extensions": {
     "ies.financial_sensitivity": {
       "assumptions": {
+        "bypass_comparison_in_dual_mode": false,
         "fixed_dispatch": true,
         "fixed_sizing": true,
+        "near_zero_npv_threshold": 1e-06,
         "note_en_us": "Holds equipment sizing and baseline hourly dispatch flows fixed while recomputing full forward VAT pools, surtaxes, depreciation tax shields, corporate income tax, after-tax NPV, and IRR. When tariff shifts cross marginal-cost dispatch switching thresholds, re-solve using Recipe 1 (locked-capacity re-dispatch).",
         "note_zh_cn": "固定装机与基准逐时调度流量不变，在完整前向财税引擎下重算各扰动档位的增值税抵扣池、附加税、折旧税盾、企业所得税与税后 NPV/IRR；当能源调价跨过不同热源或购能通道的边际成本切换阈值时，请使用配方 1（锁死规划变量上下界重调度）复核。"
       },
+      "available_carriers": [
+        "electricity"
+      ],
       "base_discount_rate": "0.0",
       "baseline": {
         "after_tax_irr": 5.072499999999999,
@@ -200,6 +706,7 @@
         "irr_status": "normal",
         "static_payback": 0.16467682173734047
       },
+      "breakeven": [],
       "currency": "CNY",
       "grids": {
         "capex_deltas_pct": [
@@ -232,7 +739,44 @@
         ]
       },
       "infeasible_scenarios": [],
-      "scenarios_evaluated": 33
+      "mode": "single_task",
+      "scenarios_evaluated": 33,
+      "static_baseline_disclosure": false,
+      "target_irr_pct": 0.0,
+      "tornado": [
+        {
+          "high_delta_npv": 1310.4,
+          "interior_extremum": null,
+          "key": "energy_price",
+          "low_delta_npv": -1310.4,
+          "monotonicity": "monotonic",
+          "npv_swing": 2620.8
+        },
+        {
+          "high_delta_npv": -175.0,
+          "interior_extremum": null,
+          "key": "capex",
+          "low_delta_npv": 175.0,
+          "monotonicity": "monotonic",
+          "npv_swing": 350.0
+        },
+        {
+          "high_delta_npv": -135.9,
+          "interior_extremum": null,
+          "key": "om",
+          "low_delta_npv": 135.9,
+          "monotonicity": "monotonic",
+          "npv_swing": 271.8
+        },
+        {
+          "high_delta_npv": -119.06862745098039,
+          "interior_extremum": null,
+          "key": "discount_rate",
+          "low_delta_npv": 123.92857142857143,
+          "monotonicity": "monotonic",
+          "npv_swing": 242.99719887955183
+        }
+      ]
     }
   },
   "metrics": [
@@ -257,7 +801,7 @@
     {
       "id": "npv_energy_price_swing_pct",
       "label": {
-        "en-US": "Energy Price After-Tax NPV Swing",
+        "en-US": "Energy Price NPV Swing",
         "zh-CN": "能源价格税后 NPV 相对摆幅"
       },
       "unit": "%",
@@ -266,7 +810,7 @@
     {
       "id": "npv_capex_swing_pct",
       "label": {
-        "en-US": "CAPEX After-Tax NPV Swing",
+        "en-US": "CAPEX NPV Swing",
         "zh-CN": "建设造价税后 NPV 相对摆幅"
       },
       "unit": "%",
@@ -275,7 +819,7 @@
     {
       "id": "npv_om_swing_pct",
       "label": {
-        "en-US": "O&M After-Tax NPV Swing",
+        "en-US": "O&M NPV Swing",
         "zh-CN": "运维费用税后 NPV 相对摆幅"
       },
       "unit": "%",
@@ -284,7 +828,7 @@
     {
       "id": "npv_discount_rate_swing_pct",
       "label": {
-        "en-US": "Discount Rate After-Tax NPV Swing",
+        "en-US": "Discount Rate NPV Swing",
         "zh-CN": "折现率税后 NPV 相对摆幅"
       },
       "unit": "%",
@@ -294,8 +838,8 @@
   "schema": "ies.evaluation-report",
   "schema_version": "1.0.0",
   "summary": {
-    "en-US": "Baseline after-tax NPV: 5072.5 CNY, baseline after-tax IRR: 507.25%. Top sensitivity driver: Energy Price (incl. Demand) (after-tax NPV swing 2620.8 CNY (51.6668% of |base NPV|)). Note: Holds equipment sizing and baseline hourly dispatch flows fixed while recomputing full forward VAT pools, surtaxes, depreciation tax shields, corporate income tax, after-tax NPV, and IRR. When tariff shifts cross marginal-cost dispatch switching thresholds, re-solve using Recipe 1 (locked-capacity re-dispatch).",
-    "zh-CN": "基准税后 NPV：5072.5 CNY，基准税后 IRR：507.25%。最敏感单因素为「能源价格（含需量费）」，税后 NPV 极差 2620.8 CNY（相对基准 51.6668%）。注：固定装机与基准逐时调度流量不变，在完整前向财税引擎下重算各扰动档位的增值税抵扣池、附加税、折旧税盾、企业所得税与税后 NPV/IRR；当能源调价跨过不同热源或购能通道的边际成本切换阈值时，请使用配方 1（锁死规划变量上下界重调度）复核。"
+    "en-US": "Mode: single-task mode. Baseline after-tax NPV: 5072.5 CNY, baseline after-tax IRR: 507.25%. Top driver: Energy Price (incl. Demand) (range 2620.8 CNY). Note: Holds equipment sizing and baseline hourly dispatch flows fixed while recomputing full forward VAT pools, surtaxes, depreciation tax shields, corporate income tax, after-tax NPV, and IRR. When tariff shifts cross marginal-cost dispatch switching thresholds, re-solve using Recipe 1 (locked-capacity re-dispatch).",
+    "zh-CN": "模式：单任务模式。基准税后 NPV：5072.5 CNY，基准税后 IRR：507.25%。最敏感单因素为「能源价格（含需量费）」，税后 NPV 极差 2620.8 CNY。注：固定装机与基准逐时调度流量不变，在完整前向财税引擎下重算各扰动档位的增值税抵扣池、附加税、折旧税盾、企业所得税与税后 NPV/IRR；当能源调价跨过不同热源或购能通道的边际成本切换阈值时，请使用配方 1（锁死规划变量上下界重调度）复核。"
   },
   "tables": [
     {
@@ -324,7 +868,7 @@
         {
           "id": "low_npv",
           "label": {
-            "en-US": "Low After-Tax NPV",
+            "en-US": "Low NPV",
             "zh-CN": "下限税后 NPV"
           },
           "unit": "CNY"
@@ -332,7 +876,7 @@
         {
           "id": "base_npv",
           "label": {
-            "en-US": "Base After-Tax NPV",
+            "en-US": "Base NPV",
             "zh-CN": "基准税后 NPV"
           },
           "unit": "CNY"
@@ -340,7 +884,7 @@
         {
           "id": "high_npv",
           "label": {
-            "en-US": "High After-Tax NPV",
+            "en-US": "High NPV",
             "zh-CN": "上限税后 NPV"
           },
           "unit": "CNY"
@@ -348,40 +892,47 @@
         {
           "id": "npv_swing",
           "label": {
-            "en-US": "After-Tax NPV Swing",
-            "zh-CN": "税后 NPV 极差"
+            "en-US": "Full-Scan Range",
+            "zh-CN": "全区间极差"
           },
           "unit": "CNY"
         },
         {
           "id": "npv_swing_pct",
           "label": {
-            "en-US": "NPV Swing vs. Base",
-            "zh-CN": "相对基准 NPV 摆幅"
+            "en-US": "Swing vs. |Base|",
+            "zh-CN": "相对摆幅"
           },
           "unit": "%"
         },
         {
+          "id": "monotonicity",
+          "label": {
+            "en-US": "Monotonicity",
+            "zh-CN": "单调性"
+          }
+        },
+        {
           "id": "low_irr_pct",
           "label": {
-            "en-US": "Low After-Tax IRR",
-            "zh-CN": "下限税后 IRR"
+            "en-US": "Low IRR",
+            "zh-CN": "下限 IRR"
           },
           "unit": "%"
         },
         {
           "id": "base_irr_pct",
           "label": {
-            "en-US": "Base After-Tax IRR",
-            "zh-CN": "基准税后 IRR"
+            "en-US": "Base IRR",
+            "zh-CN": "基准 IRR"
           },
           "unit": "%"
         },
         {
           "id": "high_irr_pct",
           "label": {
-            "en-US": "High After-Tax IRR",
-            "zh-CN": "上限税后 IRR"
+            "en-US": "High IRR",
+            "zh-CN": "上限 IRR"
           },
           "unit": "%"
         }
@@ -400,6 +951,7 @@
           6382.9,
           2620.8,
           51.6668,
+          "monotonic",
           376.21000000000004,
           507.2499999999999,
           638.2900000000001
@@ -416,6 +968,7 @@
           4897.5,
           350.0,
           6.9,
+          "monotonic",
           655.9375,
           507.2499999999999,
           408.125
@@ -432,6 +985,7 @@
           4936.6,
           271.8,
           5.3583,
+          "monotonic",
           520.84,
           507.2499999999999,
           493.66000000000014
@@ -448,14 +1002,15 @@
           4953.431372549019,
           242.99719887955183,
           4.7905,
+          "monotonic",
           507.2499999999999,
           507.2499999999999,
           507.2499999999999
         ]
       ],
       "title": {
-        "en-US": "1D Financial Sensitivity Summary (Fixed Sizing & Baseline Dispatch; re-solve via Recipe 1 locked-capacity re-dispatch if tariffs cross dispatch thresholds)",
-        "zh-CN": "单因素财务敏感性排序表（固定装机、原调度；当调价跨过边际成本切换阈值时请使用配方 1 锁容重调度）"
+        "en-US": "1D Financial Sensitivity Summary (Fixed Sizing & Baseline Dispatch)",
+        "zh-CN": "单因素财务敏感性排序表（固定装机、原调度）"
       }
     },
     {
@@ -553,8 +1108,8 @@
         ]
       ],
       "title": {
-        "en-US": "2D After-Tax NPV Matrix: Energy Price × CAPEX (Fixed Sizing & Baseline Dispatch)",
-        "zh-CN": "能源价格 × 建设造价 二维税后 NPV 矩阵（固定装机、原调度）"
+        "en-US": "2D After-Tax NPV Matrix: Energy Price × CAPEX",
+        "zh-CN": "能源价格 × 建设造价 二维税后 NPV 矩阵"
       }
     },
     {
@@ -652,8 +1207,8 @@
         ]
       ],
       "title": {
-        "en-US": "2D After-Tax IRR Matrix: Energy Price × CAPEX (Fixed Sizing & Baseline Dispatch)",
-        "zh-CN": "能源价格 × 建设造价 二维税后 IRR 矩阵（固定装机、原调度）"
+        "en-US": "2D After-Tax IRR Matrix: Energy Price × CAPEX",
+        "zh-CN": "能源价格 × 建设造价 二维税后 IRR 矩阵"
       }
     }
   ],
