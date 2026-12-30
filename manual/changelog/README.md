@@ -15,6 +15,19 @@
 
 ## 未发布（`beta`）
 
+### 2026-12-30 — 园区规划演进 Phase 0：碳排/保供/敏感性评价器拆分与发布、开放自定义载体及 `kgce`/`tce` 能量单位（`2.2.0`）
+
+- **什么时候完成**：2026-12-30（`beta` 研发分支，尚未冻结发版）。
+- **更新了什么**：
+  - **评价器单一职责拆分与下架门禁对齐**：将旧混合评价器 `ies.evaluator.carbon_reliability@1.3.0` 标记 `delisted: true` 下架（同步在 `market/pies_market/export_official.py` 对齐与 `check_pr` 一致的 `delist-only` 单字段变更放行规则），拆分为独立发布的两款官方评价器：
+    - `ies.evaluator.carbon@1.0.0`：默认自动归集已建外购端口（`asset_origin: existing` + `direction: purchase`）Scope 1+2 排放，内置 2023 年中国电力及国标/IPCC 天然气与外购热力年份标注预设，遇未知外购载体显式报错防静默计零，支持 `emission_bindings` 覆盖、`excluded_ports` 剔除、`allow_export_offset` 外送抵扣、动态 CSV 因子、分年排放明细表，并严格按园区净用电边界（含热泵等电转热设备与储能损耗）拆分输出三项绿电比例指标；
+    - `ies.evaluator.reliability@1.0.0`：读取正常调度解在每个潜在停电步起点的真实前置储能量（`k=0` 取 `initial_soc * capacity_kwh`，`k>=1` 取步末值 `stored_energy[k-1]`），支持独立 `emergency_min_soc` 应急放电下限覆盖、多储能水桶分配、逐时停电窗口离散积分（输出最差连续保障时长、最不利窗口缺供电量 EUE、达标窗口占比与常规未供电量），无关键负荷时如实返回 `null` 而非伪造 `100%`。
+  - **免重求解财务敏感性评价器**：新增 `ies.evaluator.financial_sensitivity@1.0.0`（通过 `official_inject.yaml` 复用 `market/official_shared/ies_official_compute/` 增量前向财税计算核，保持已发布 `ies.evaluator.finance@1.3.2` 不可变），明确标注“固定装机、原调度下的财务敏感性”，全量重算增值税抵扣池、附加税、折旧税盾、期末残值与企业所得税，输出与主财评 `0% / 0 pp` 基准严格一致的单因素龙卷风排序与“能源价格 × 建设造价” $5 \times 5$ 二维税后 NPV/IRR 矩阵。
+  - **开放自定义能源载体与 `kgce`/`tce` 能量单位**：解除装配（`assembly`）与项目预检（`precheck`）中硬编码的可连接 `carrier` 白名单，改为按 `type in ("in", "out", "bidirectional")` 与端口物理量纲通用识别（原生放行 `steam_high`、`steam_low`、`waste_heat`、`hydrogen`、`electricity_dc` 等合法 `snake_case` 载体，严格排除 `predefined`/`blind` 端口进入母线源汇平衡，保留 `gas` 外生单向汇豁免）；前端画布新增浅/深双主题高对比度自定义载体确定性配色（`--ies-carrier-custom-0..7`）与可读名称回退；公共单位词表按 GB/T 2589—2020 在**能量**类别（`CATEGORY_ENERGY`）下新增 `kgce`（`29,307,600 J`）与 `tce`（`29,307,600,000 J`），杜绝与 `tCO2` 等质量单位混算并支持标准煤折算量纲代数闭合。
+  - **`r4` 默认假设勘误与双语手册同步**：在使用者指南补充 `battery@r4`（规模属性默认 `null` 与 `CN-Mainland` 参考造价）、`heat_pump@r4`（假设充足环境热源）与 `transport_pipe@r4`（默认无流量上限与泵耗）说明，同步更新计算配置指南、开发者指南（单位表、设备模型载体与装配网络规则）及 `market/README.md`。
+- **解决了什么问题**：消除旧混合评价器“伪 100% 可靠率”与绿电分母混淆带来的工程误判，补齐免重求解全税制二维敏感性与真实停电保供校核能力，打通化工多压蒸汽、余热回收、绿氢与直流微网等园区自定义载体建模链路与综合能耗标准煤量纲支撑。
+- **版本进展到哪里**：位于 `beta` 开发分支待后续发版冻结（`schema_version` 保持 `"1.0.0"`，零数据库结构迁移）。
+
 ### 2026-12-29 — 计算生态角色重定、生成器/求解器数学能力解耦与前端能力感知选型（`2.2.0` / `ADR-0025`）
 
 - **什么时候完成**：2026-12-29（`beta` 研发分支，尚未冻结发版）。

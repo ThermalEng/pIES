@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.evaluator.financial_sensitivity
+kind: evaluator
+version: "1.0.0"
+name:
+  zh_cn: 固定装机、原调度下的财务敏感性
+  en_us: Financial Sensitivity (Fixed Sizing & Baseline Dispatch)
+description: Forward tax-engine financial sensitivity evaluator recomputing full VAT pools, surtaxes, depreciation tax shields, CIT, after-tax NPV, and IRR under fixed sizing and baseline dispatch (1D tornado + 2D Energy Price x CAPEX matrices).
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=2.0.0,<3.0.0"
+delisted: false

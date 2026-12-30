@@ -958,6 +958,7 @@ export const messagesEn: Record<string, string> = {
   'ies.unit.jpy': 'JPY',
   'ies.unit.gbp': 'GBP',
   'ies.unit.co2': 'tCO2',
+  'ies.unit.kgce': 'kgce',
   'ies.unit.tce': 'tce',
 
   // -------------------------------------------------------------------------

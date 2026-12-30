@@ -1,0 +1,50 @@
+{
+  "construction_units": [
+    {
+      "built": true,
+      "instance_id": "batt_1",
+      "mode": "mandatory",
+      "scales": [
+        {
+          "planning_variable_id": "batt_cap",
+          "unit": "kWh",
+          "value": 3000.0
+        }
+      ],
+      "unit_id": "u_batt"
+    }
+  ],
+  "planning_variables": [
+    {
+      "planning_variable_id": "batt_cap",
+      "unit": "kWh",
+      "value": 3000.0
+    }
+  ],
+  "schema": "ies.engineering-solution",
+  "schema_version": "1.0.0",
+  "series": {
+    "batt_1__stored_energy": {
+      "instance_id": "batt_1",
+      "unit": "kWh",
+      "values": [1300.0, 2700.0, 2400.0, 2000.0, 1800.0, 1500.0],
+      "variable_id": "stored_energy"
+    },
+    "load_1__electricity_in": {
+      "instance_id": "load_1",
+      "unit": "kW",
+      "values": [1000.0, 1000.0, 1000.0, 1000.0, 1000.0, 1000.0],
+      "variable_id": "electricity_in"
+    }
+  },
+  "solver_summary": {
+    "best_bound": 100.0,
+    "has_feasible_solution": true,
+    "math_status": "solved",
+    "objective_unit": "CNY",
+    "objective_value": 100.0,
+    "relative_gap": 0.0,
+    "termination_reason": "optimal"
+  },
+  "system_series": {}
+}

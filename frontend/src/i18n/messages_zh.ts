@@ -968,6 +968,7 @@ export const messagesZh: Record<string, string> = {
   'ies.unit.jpy': '日元',
   'ies.unit.gbp': '英镑',
   'ies.unit.co2': '吨二氧化碳',
+  'ies.unit.kgce': '千克标准煤',
   'ies.unit.tce': '吨标准煤',
 
   // -------------------------------------------------------------------------

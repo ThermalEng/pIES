@@ -1,0 +1,17 @@
+{
+  "parameters": {
+    "critical_load_devices": [
+      {"instance_id": "load_1"}
+    ],
+    "backup_storage_devices": [
+      {"instance_id": "batt_1"}
+    ],
+    "island_generation_devices": [],
+    "outage_duration_hours": 2.0,
+    "emergency_min_soc": null,
+    "load_variable_ids": ["electricity_in"],
+    "unserved_variable_ids": ["unserved", "unserved_power", "curtailed_load"],
+    "storage_energy_variable_ids": ["stored_energy"],
+    "island_generation_variable_ids": ["electric_out"]
+  }
+}

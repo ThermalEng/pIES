@@ -298,11 +298,17 @@ def test_market_indicator_summary_uses_index_locales_and_evaluator_kind(tmp_path
     by_kind = {entry["kind"]: entry for entry in index["artifacts"]}
     validator.validate(index)
     by_id = {entry["id"]: entry for entry in index["artifacts"]}
-    for plugin_id in ("ies.evaluator.carbon_reliability", "ies.evaluator.sample_carbon"):
+    assert "ies.evaluator.carbon_reliability" not in by_id
+    for plugin_id, version in (
+        ("ies.evaluator.carbon", "1.0.0"),
+        ("ies.evaluator.reliability", "1.0.0"),
+        ("ies.evaluator.financial_sensitivity", "1.0.0"),
+        ("ies.evaluator.sample_carbon", "1.3.0"),
+    ):
         entry = by_id[plugin_id]
-        assert entry["version"] == "1.3.0"
+        assert entry["version"] == version
         manifest = load_plugin_manifest(
-            MARKET_ROOT / "artifacts" / "ies" / plugin_id / "1.3.0" / "plugin" / "plugin.yaml"
+            MARKET_ROOT / "artifacts" / "ies" / plugin_id / version / "plugin" / "plugin.yaml"
         )
         assert entry["indicators"] == [
             {

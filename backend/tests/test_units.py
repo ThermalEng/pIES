@@ -80,12 +80,44 @@ class TestConvertEnergy:
             (1000.0, "kWh", "MWh", 1.0),
             (1.0, "kcal", "J", 4186.8),
             (3.6e6, "J", "kWh", 1.0),
+            # GB/T 2589—2020 标准煤当量（严格归属能量量纲）
+            (1.0, "kgce", "J", 29_307_600.0),
+            (1.0, "tce", "J", 29_307_600_000.0),
+            (1.0, "tce", "kgce", 1000.0),
+            (1.0, "kgce", "MJ", 29.3076),
+            (1.0, "tce", "GJ", 29.3076),
             # 别名(04 §8.2:"度" = kWh)
             (1.0, "度", "J", 3.6e6),
+            (1.0, "千克标准煤", "kgce", 1.0),
+            (1.0, "吨标准煤", "tce", 1.0),
         ],
     )
     def test_convert(self, value, from_unit, to_unit, expected):
         assert convert(value, from_unit, to_unit) == pytest.approx(expected)
+
+    def test_coal_equivalent_strictly_energy_dimension_and_algebra(self):
+        from iesplan.core.units import CATEGORY_ENERGY, UNITS, units_compatible
+
+        assert UNITS["kgce"].category == CATEGORY_ENERGY
+        assert UNITS["tce"].category == CATEGORY_ENERGY
+        assert dims_of("kgce") == {"energy": 1}
+        assert dims_of("tce") == {"energy": 1}
+
+        # Must never mix with mass / CO2 mass units
+        for mass_unit in ("kg", "t", "kgCO2", "tCO2"):
+            assert not units_compatible("kgce", mass_unit)
+            assert not units_compatible("tce", mass_unit)
+            with pytest.raises(UnitError):
+                convert(1.0, "tce", mass_unit)
+
+        # Dimensional algebra: kWh*(kgce/kWh)->tce, m³*(kgce/m³)->tce, (tCO2/tce)*tce->tCO2
+        assert dims_of("kgce/kWh") == {}
+        assert dims_of("m³") == {"volume": 1}
+        assert dims_of("kgce/m³") == {"energy": 1, "volume": -1}
+        assert dims_of("tCO2/tce") == {"mass": 1, "energy": -1}
+        assert convert(1000.0 * 0.1229, "kgce", "tce") == pytest.approx(0.1229)
+        assert units_compatible("kgce/kWh", "1")
+        assert units_compatible("tCO2/tce", "kgCO2/kWh")
 
     def test_energy_to_joules(self):
         assert convert(1.0, "kWh", "J") == pytest.approx(3.6e6)
@@ -356,15 +388,14 @@ class TestFrontendUnitVocabularyParity:
 
     def test_frontend_mirrors_match_contracts_public_format(self):
         from contracts import public_format
-
         from iesplan.core import econ_units, units
 
         assert econ_units.units_compatible is units.units_compatible
 
         root = self._repo_root()
         shared_units_ts = (root / "frontend/src/shared/units.ts").read_text(encoding="utf-8")
-        generator_dag_ts = (
-            root / "frontend/src/features/datasets/generatorDag.ts"
+        unit_dimensions_ts = (
+            root / "frontend/src/shared/unitDimensions.ts"
         ).read_text(encoding="utf-8")
 
         fe_currencies, fe_currency_aliases = self._parse_frontend_currency_module(shared_units_ts)
@@ -378,7 +409,7 @@ class TestFrontendUnitVocabularyParity:
         )
 
         fe_vocab, fe_multipliers, fe_affine = self._parse_generator_dag_units(
-            generator_dag_ts,
+            unit_dimensions_ts,
             fe_currencies,
             fe_currency_aliases,
         )

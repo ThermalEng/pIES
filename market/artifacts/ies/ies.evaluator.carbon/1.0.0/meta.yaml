@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: "1.0.0"
+id: ies.evaluator.carbon
+kind: evaluator
+version: "1.0.0"
+name:
+  zh_cn: 碳排放与绿电评价器
+  en_us: Carbon & Green Electricity Evaluator
+description: Operational Scope 1 + Scope 2 CO2 emissions and 3-way green electricity KPI evaluator with zero-config external purchase boundary auto-collection, frozen reference factor presets, annual breakdown, and typed overrides.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: ">=2.0.0,<3.0.0"
+delisted: false

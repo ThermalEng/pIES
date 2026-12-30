@@ -1,0 +1,45 @@
+{
+  "time_axis": {
+    "step_hours": 1.0,
+    "step_s": 3600.0,
+    "point_count": 2,
+    "operation_years": 1,
+    "annual_boundaries": [[0, 2]]
+  },
+  "artifact": {
+    "canonical_text": "{\"devices\":{\"gas_source_1\":{\"asset_origin\":\"existing\",\"category\":\"boundary\",\"economics\":{\"energy_tariffs\":{\"gas_out\":{\"direction\":\"purchase\"}}},\"interfaces\":{\"gas_out\":{\"carrier\":\"gas\",\"type\":\"out\",\"unit\":\"m3/h\"}}},\"grid_1\":{\"asset_origin\":\"existing\",\"category\":\"boundary\",\"economics\":{\"energy_tariffs\":{\"electricity_export\":{\"direction\":\"sale\"},\"electricity_import\":{\"direction\":\"purchase\"}}},\"interfaces\":{\"electricity_export\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"},\"electricity_import\":{\"carrier\":\"electricity\",\"type\":\"out\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.grid_connection\",\"revision\":4}},\"load_1\":{\"asset_origin\":\"existing\",\"category\":\"load\",\"interfaces\":{\"electricity_in\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.electric_load\",\"revision\":4}},\"pv_1\":{\"asset_origin\":\"new\",\"category\":\"generation\",\"interfaces\":{\"electric_out\":{\"carrier\":\"electricity\",\"type\":\"out\",\"unit\":\"kW\"}},\"source_prototype\":{\"id\":\"ies.device.pv\",\"revision\":4}}}}"
+  },
+  "device_models": {
+    "grid_1": {
+      "interfaces": {
+        "electricity_import": {"type": "out", "carrier": "electricity", "unit": "kW"},
+        "electricity_export": {"type": "in", "carrier": "electricity", "unit": "kW"}
+      }
+    },
+    "gas_source_1": {
+      "interfaces": {
+        "gas_out": {"type": "out", "carrier": "gas", "unit": "m3/h"}
+      }
+    },
+    "pv_1": {
+      "interfaces": {
+        "electric_out": {"type": "out", "carrier": "electricity", "unit": "kW"}
+      }
+    },
+    "load_1": {
+      "interfaces": {
+        "electricity_in": {"type": "in", "carrier": "electricity", "unit": "kW"}
+      }
+    }
+  },
+  "unit_conversions": {
+    "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"power": 1}},
+    "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 2.7777777777777776e-07, "from_si_offset": 0.0, "dims": {"energy": 1}},
+    "m3/h": {"to_si": 0.0002777777777777778, "offset": 0.0, "is_affine": false, "from_si_scale": 3600.0, "from_si_offset": 0.0, "dims": {"volume": 1, "time": -1}},
+    "m³": {"to_si": 1.0, "offset": 0.0, "is_affine": false, "from_si_scale": 1.0, "from_si_offset": 0.0, "dims": {"volume": 1}}
+  },
+  "series_manifest": {
+    "parameters": []
+  },
+  "parameters": {}
+}

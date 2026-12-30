@@ -61,6 +61,16 @@
   --ies-carrier-cool: #0891b2;
   --ies-carrier-gas: #b4820b;
 
+  /* 自定义载能确定性高对比度调色板(浅色主题 WCAG AA >= 4.5:1) */
+  --ies-carrier-custom-0: #7c3aed;
+  --ies-carrier-custom-1: #0f766e;
+  --ies-carrier-custom-2: #be185d;
+  --ies-carrier-custom-3: #15803d;
+  --ies-carrier-custom-4: #4338ca;
+  --ies-carrier-custom-5: #9a3412;
+  --ies-carrier-custom-6: #0369a1;
+  --ies-carrier-custom-7: #a21caf;
+
   /* 独立科研数据可视化色板(与 UI 红绿告警色解耦，等明度克制饱和) */
   --ies-viz-pos: #1f7a6e;
   --ies-viz-neg: #c45c5c;
@@ -181,6 +191,16 @@
   --ies-carrier-heat: #f97316;
   --ies-carrier-cool: #38bdf8;
   --ies-carrier-gas: #eab308;
+
+  /* 自定义载能确定性高对比度调色板(深色主题高辨识度) */
+  --ies-carrier-custom-0: #a78bfa;
+  --ies-carrier-custom-1: #2dd4bf;
+  --ies-carrier-custom-2: #f472b6;
+  --ies-carrier-custom-3: #4ade80;
+  --ies-carrier-custom-4: #818cf8;
+  --ies-carrier-custom-5: #fb923c;
+  --ies-carrier-custom-6: #38bdf8;
+  --ies-carrier-custom-7: #e879f9;
 
   /* 深色科研数据色板(收敛青/紫饱和度，耐看护眼) */
   --ies-viz-pos: #34b89c;

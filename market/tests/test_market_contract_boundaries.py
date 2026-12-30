@@ -131,6 +131,73 @@ def test_official_immutability_in_check_pr_and_export(tmp_path: Path) -> None:
         export_official_artifacts(MARKET_ROOT, target, verify=False, docker_selftest=False)
 
 
+def test_export_official_allows_delist_only_and_rejects_relist_or_mutation(tmp_path: Path) -> None:
+    """Phase 0: export_official allows delisted false->true only; re-listing or other edits fail."""
+    src_market = _copy_market(tmp_path / "src_market")
+    target = tmp_path / "dst_market"
+    art_id = "ies.evaluator.carbon"
+    ver = "1.0.0"
+
+    # Initial export with delisted: false
+    first = export_official_artifacts(
+        src_market, target, artifact_ids=[art_id], verify=False, docker_selftest=False
+    )
+    assert first["ok"] is True
+    assert first["exported"][0]["unchanged"] is False
+
+    # 1) delisted: false -> true (only field changed) succeeds and updates target meta.yaml
+    src_meta = src_market / "artifacts/ies" / art_id / ver / "meta.yaml"
+    orig_meta_text = src_meta.read_text(encoding="utf-8")
+    assert "delisted: false" in orig_meta_text
+    delisted_meta_text = orig_meta_text.replace("delisted: false", "delisted: true")
+    src_meta.write_text(delisted_meta_text, encoding="utf-8")
+
+    delisted_res = export_official_artifacts(
+        src_market, target, artifact_ids=[art_id], verify=False, docker_selftest=False
+    )
+    assert delisted_res["ok"] is True
+    assert delisted_res["exported"][0]["unchanged"] is False
+    assert delisted_res["exported"][0]["delisted_updated"] is True
+    dst_meta = target / "artifacts/ies" / art_id / ver / "meta.yaml"
+    assert load_strict_yaml(dst_meta, label="dst_meta")["delisted"] is True
+
+    # 2) Re-exporting already-delisted artifact is a no-op unchanged
+    idem = export_official_artifacts(
+        src_market, target, artifact_ids=[art_id], verify=False, docker_selftest=False
+    )
+    assert idem["ok"] is True and idem["unchanged_count"] == 1
+
+    # 3) Re-listing (delisted: true -> false) MUST be rejected as immutable
+    src_meta.write_text(orig_meta_text, encoding="utf-8")
+    with pytest.raises(MarketValidationError, match="immutable"):
+        export_official_artifacts(
+            src_market, target, artifact_ids=[art_id], verify=False, docker_selftest=False
+        )
+
+    # 4) Mutating another meta.yaml field alongside delisted: false -> true MUST be rejected
+    target2 = tmp_path / "dst_market_meta_mut"
+    export_official_artifacts(
+        src_market, target2, artifact_ids=[art_id], verify=False, docker_selftest=False
+    )
+    src_meta.write_text(
+        delisted_meta_text.replace("description: ", "description: Mutated "),
+        encoding="utf-8",
+    )
+    with pytest.raises(MarketValidationError, match="immutable"):
+        export_official_artifacts(
+            src_market, target2, artifact_ids=[art_id], verify=False, docker_selftest=False
+        )
+
+    # 5) Mutating a non-meta file alongside delisted: false -> true MUST be rejected
+    src_meta.write_text(delisted_meta_text, encoding="utf-8")
+    readme = src_market / "artifacts/ies" / art_id / ver / "plugin/README.md"
+    readme.write_text(readme.read_text(encoding="utf-8") + "\nextra\n", encoding="utf-8")
+    with pytest.raises(MarketValidationError, match="immutable"):
+        export_official_artifacts(
+            src_market, target2, artifact_ids=[art_id], verify=False, docker_selftest=False
+        )
+
+
 def test_pr_trust_boundary_lanes_fork_and_actor_checks(tmp_path: Path) -> None:
     """P1: Distinguish trusted gateway submission PRs from maintainer direct PRs."""
     repo = _copy_market(tmp_path / "trust_boundary_git")

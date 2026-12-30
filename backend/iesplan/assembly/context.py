@@ -12,7 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from iesplan.assembly.schema import (
-    CARRIER_DEFAULT_QUANTITY_UNIT,
+    QUANTITY_FLOW,
+    QUANTITY_POWER,
     QUANTITY_SIGNAL,
     AssemblyDevice,
     AssemblyPort,
@@ -22,6 +23,7 @@ from iesplan.core import units
 from iesplan.core.contracts import is_leap_year
 from iesplan.core.econ_units import unit_category, units_compatible
 from iesplan.core.errors import AppError
+from iesplan.devices import CONNECTABLE_TYPES
 from iesplan.devices import DeviceModelDocument as DeviceTypeSpec
 
 # ---------------------------------------------------------------------------
@@ -114,19 +116,35 @@ def resolve_model(ctx: CheckContext, model: str) -> DeviceTypeSpec | None:
 # ---------------------------------------------------------------------------
 
 
-def yaml_device_ports(device: AssemblyDevice, spec: DeviceTypeSpec) -> list[AssemblyPort]:
-    """从已解析的设备文档取端口定义 → AssemblyPort 列表(权威来源)。
+def _quantity_for_unit(unit: str) -> str:
+    """按端口物理单位量纲推导装配物理量类别(不依赖封闭载体白名单)。"""
+    try:
+        dims = dict(units.dims_of(unit))
+    except units.UnitError:
+        return QUANTITY_SIGNAL
+    if not dims:
+        return QUANTITY_SIGNAL
+    if dims == {"power": 1}:
+        return QUANTITY_POWER
+    if "volume" in dims or "mass" in dims:
+        return QUANTITY_FLOW
+    return ",".join(f"{k}:{v}" for k, v in sorted(dims.items()))
 
-    端口名/载体/方向/容量来自设备文档 interfaces；调用方传入的必须是
-    装配上下文已解析的文档(公开目录或本项目已保存模型), 本函数不再旁路
-    读取目录，也不做静态回退。
+
+def yaml_device_ports(device: AssemblyDevice, spec: DeviceTypeSpec) -> list[AssemblyPort]:
+    """从已解析的设备文档取可连接端口定义 → AssemblyPort 列表(权威来源)。
+
+    按接口类型 ``in`` / ``out`` / ``bidirectional`` 与端口物理单位推导可连接端口，
+    不限制自定义 ``carrier`` 名称；``predefined`` 与 ``blind`` 接口永不进入连接端口
+    与母线平衡。调用方传入的必须是装配上下文已解析的文档(公开目录或本项目已保存模型),
+    本函数不再旁路读取目录，也不做静态回退。
     """
     ports: list[AssemblyPort] = []
     for name, interface in spec.interfaces.items():
-        if interface.carrier not in CARRIER_DEFAULT_QUANTITY_UNIT:
-            continue  # solar 等环境侧载体(不可连接)不参与装配端口/母线平衡
+        if interface.type not in CONNECTABLE_TYPES:
+            continue  # predefined 与 blind 端口不参与连接或母线平衡
         unit = interface.unit
-        qty = CARRIER_DEFAULT_QUANTITY_UNIT.get(interface.carrier, (QUANTITY_SIGNAL, "-"))[0]
+        qty = _quantity_for_unit(unit)
         ports.append(
             AssemblyPort(
                 device=device.id,

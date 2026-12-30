@@ -161,6 +161,7 @@ All step-varying series are defined under `interfaces`, declaring `carrier`, `un
 | `predefined` | Cannot wire on the bus; binds an external data series or constant source via `predefined_interfaces` |
 | `blind` | Neither connects externally nor accepts external data; determined solely by the device's `equations` |
 
+- **Open `carrier` naming and connection rules**: `carrier` is an open lowercase `snake_case` identifier matching `^[a-z][a-z0-9_]*$` with no closed allowlist; beyond built-in carriers (`electricity`, `heat`, `cool`, `gas`, `solar`, `environment`), devices may freely declare custom carriers such as `steam_high`, `steam_low`, `waste_heat`, `hydrogen`, or `electricity_dc`. Connectability is governed solely by `type in ("in", "out", "bidirectional")`, matching `carrier` strings across connected endpoints, and compatible physical unit dimensions; `predefined` and `blind` ports never enter bus wiring or source/sink balance checks.
 - `valid_range` bounds on interfaces and internal variables accept finite numbers, `null`, or `{property_ref: <property_id>}` (resolved dynamically against the node's actual `property` value or planning variable; canonical persistence and cloning MUST preserve the reference verbatim without expanding or nulling it).
 - `interfaces` entries define physical port contracts only; default constant bindings and regional economic presets reside in top-level `predefined_interfaces` and `regional_economics`, respectively.
 

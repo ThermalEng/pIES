@@ -13,8 +13,9 @@ import type { Node, NodeProps } from '@xyflow/react'
 import type { EnergyCarrier } from '../../types'
 import {
   capacityPropertyKey,
-  carrierLabelKey,
+  carrierColor,
   derivePorts,
+  formatCarrierLabel,
   handleId,
   localizedNodeTitle,
   propertyNumber,
@@ -46,11 +47,8 @@ function PortHandles({ device }: { device: LocalDevice }) {
   const ports = useMemo(() => derivePorts(device), [device])
   const ins = ports.filter((p) => p.direction === 'in')
   const outs = ports.filter((p) => p.direction === 'out')
-  const labelOf = (carrier: EnergyCarrier): string => {
-    const key = carrierLabelKey(carrier)
-    if (key === null) return carrier
-    return key.startsWith('port.') ? lt(key) : t(key)
-  }
+  const labelOf = (carrier: EnergyCarrier): string =>
+    formatCarrierLabel(carrier, (key) => (key.startsWith('port.') ? lt(key) : t(key)))
   return (
     <>
       {ins.map((port, i) => {
@@ -63,7 +61,7 @@ function PortHandles({ device }: { device: LocalDevice }) {
             type="target"
             position={Position.Left}
             className={`mp-handle mp-handle--${port.carrier}`}
-            style={handleStyle(i, ins.length, 'in')}
+            style={{ ...handleStyle(i, ins.length, 'in'), background: carrierColor(port.carrier) }}
             aria-label={`${label} ${lt('port.direction_in')}`}
             title={`${port.name}: ${label} (${lt('port.direction_in')})`}
           />
@@ -79,7 +77,7 @@ function PortHandles({ device }: { device: LocalDevice }) {
             type="source"
             position={Position.Right}
             className={`mp-handle mp-handle--${port.carrier}`}
-            style={handleStyle(i, outs.length, 'out')}
+            style={{ ...handleStyle(i, outs.length, 'out'), background: carrierColor(port.carrier) }}
             aria-label={`${label} ${lt('port.direction_out')}`}
             title={`${port.name}: ${label} (${lt('port.direction_out')})`}
           />

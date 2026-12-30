@@ -82,7 +82,10 @@ You can also install official replaceable sample plugins from the market or loca
 
 - `ies.solver.highspy_ref@1.2.0` (`solver`): Minimal reference `.mps` Solver Bundle consumer packaged with `requirements.txt` (`highspy==1.16.1`), declaring `lp`/`milp` (**without `sos1`**) to demonstrate many-to-many generator/solver decoupling and conditional-capability preflight enforcement;
 - `ies.algorithm.economic_dispatch` (`algorithm`): Iterative economic dispatch algorithm emitting `iterations.jsonl` and `solution.json`;
-- `ies.evaluator.carbon_reliability@1.3.0` / `ies.evaluator.sample_carbon@1.3.0` (`evaluator`): Reference self-describing evaluators declaring output indicator catalogs and reference factor presets, supporting per-port constant or dynamic time-series emission factors and bilingual evaluation reports (`ies.evaluation-report@1.0.0`).
+- `ies.evaluator.carbon@1.0.0` (`evaluator`): Operational Scope 1+2 carbon and three-way green-power evaluator (with `green_demand_share_pct` measured on the campus net electric consumption boundary, covering end-use loads, electric conversion devices such as heat pumps/chillers, and storage losses); automatically collects external `existing` purchase ports using year-tagged reference factor presets while supporting explicit `emission_bindings` overrides, `excluded_ports`, `allow_export_offset`, and dynamic dataset columns, emitting bilingual `ies.evaluation-report@1.0.0` outputs;
+- `ies.evaluator.reliability@1.0.0` (`evaluator`): Outage resilience and critical-load unserved-energy evaluator reading true pre-outage stored energy from the solved schedule with an optional `emergency_min_soc` discharge floor to report worst-case continuous backup duration and window EUE;
+- `ies.evaluator.financial_sensitivity@1.0.0` (`evaluator`): Re-solve-free financial sensitivity evaluator under fixed sizing and solved dispatch, reusing the official forward tax-cashflow kernel to emit one-way tornado tables and two-way after-tax NPV/IRR matrices;
+- `ies.evaluator.sample_carbon@1.3.0` (`evaluator`): Minimal sample grid-import CO2 evaluator (the legacy combined `ies.evaluator.carbon_reliability@1.3.0` has been delisted and split into the focused `carbon` and `reliability` evaluators above).
 
 | Field | Guidance |
 |---|---|

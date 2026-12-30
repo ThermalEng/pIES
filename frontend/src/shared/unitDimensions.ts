@@ -18,6 +18,8 @@ const PUBLIC_UNIT_VOCABULARY: readonly (readonly [string, string | null, readonl
   ['MWh', 'energy', ['mwh']],
   ['GWh', 'energy', ['gwh']],
   ['kcal', 'energy', ['kcal']],
+  ['kgce', 'energy', ['kgce', '千克标准煤']],
+  ['tce', 'energy', ['tce', '吨标准煤']],
   // Power
   ['W', 'power', ['w', '瓦']],
   ['kW', 'power', ['kw', 'kwp', 'kWp', '千瓦']],

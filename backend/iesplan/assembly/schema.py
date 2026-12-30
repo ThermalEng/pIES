@@ -12,20 +12,10 @@ from dataclasses import dataclass, field
 #: 设备实例默认存量状态
 DEVICE_KIND_EXISTING = "existing"
 
-#: 连接端口使用的物理量
-QUANTITY_POWER = "power"  # W
-QUANTITY_FLOW = "flow"  # m3/s(燃气/水)
+#: 连接端口使用的物理量类别
+QUANTITY_POWER = "power"  # W / kW / MW
+QUANTITY_FLOW = "flow"  # 体积或质量流(m³/s, kg/h 等)
 QUANTITY_SIGNAL = "signal"  # 控制信号(无量纲)
-
-#: 载体 → (默认物理量, 标准单位)(solar 为环境侧, 无连接端口)
-CARRIER_DEFAULT_QUANTITY_UNIT: dict[str, tuple[str, str]] = {
-    "electricity": (QUANTITY_POWER, "kW"),
-    "heat": (QUANTITY_POWER, "kW"),
-    "cool": (QUANTITY_POWER, "kW"),
-    "gas": (QUANTITY_FLOW, "m3/s"),
-    "water": (QUANTITY_FLOW, "m3/s"),
-    "data": (QUANTITY_SIGNAL, "-"),
-}
 
 
 @dataclass(slots=True, frozen=True)
@@ -34,10 +24,10 @@ class AssemblyPort:
 
     device: str  # 所属设备 id
     name: str  # 端口名(设备内唯一)
-    carrier: str  # electric|heat|cool|gas|solar|water|data
+    carrier: str  # 开放 snake_case 载体名(如 electricity/heat/cool/gas/steam_high/hydrogen 等)
     direction: str  # in|out|bidirectional
-    quantity: str  # QUANTITY_*
-    unit: str  # 标准单位(W|J|K|m3/s|...)
+    quantity: str  # 物理量类别(QUANTITY_* 或规范量纲签名)
+    unit: str  # 标准单位(W|J|K|m³/s|kg/h|...)
 
     @property
     def ref(self) -> str:

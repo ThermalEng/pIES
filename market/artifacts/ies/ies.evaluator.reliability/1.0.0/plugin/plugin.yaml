@@ -1,0 +1,294 @@
+schema: ies.algorithm-plugin
+schema_version: 1.0.0
+plugin_id: ies.evaluator.reliability
+version: 1.0.0
+kind: evaluator
+name:
+  zh_cn: 停电保供与可靠性评价器
+  en_us: Outage Backup & Reliability Evaluator
+description: Post-solve outage backup and supply reliability evaluator scanning pre-outage storage state of charge across all candidate outage windows without perfect-foresight pre-charging.
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+consumes: [ies.engineering-solution@1.0.0]
+produces: [ies.evaluation-report@1.0.0]
+outputs: [metrics]
+indicators:
+  - id: worst_continuous_backup_hours
+    label:
+      zh-CN: 最差连续可保障时长
+      en-US: Worst Continuous Backup Hours
+    unit: h
+    description:
+      zh-CN: 全部候选停电起点窗口中，保供储能与孤岛电源在不触发失电前提下可连续满额支撑关键负荷的最短时长。
+      en-US: Minimum continuous duration across all candidate outage start steps that backup storage and island generation can fully sustain critical load without power shortfall.
+  - id: worst_window_eue_kwh
+    label:
+      zh-CN: 最不利窗口缺供电量
+      en-US: Worst Window Expected Unserved Energy (EUE)
+    unit: kWh
+    description:
+      zh-CN: 最不利候选停电窗口内关键负荷未能得到满足的累计缺供电量。
+      en-US: Cumulative unserved critical load energy within the worst candidate outage window.
+  - id: worst_outage_start_step
+    label:
+      zh-CN: 最不利停电起点步号
+      en-US: Worst Outage Start Step
+    unit: '1'
+    description:
+      zh-CN: 对应最差连续可保障时长（并列时取最大窗口缺供电量、再取最早步号）的 0 基时间步索引。
+      en-US: Zero-based time step index of the worst candidate outage start (ranked by shortest continuous backup hours, then largest window EUE, then earliest step).
+  - id: compliant_window_share_pct
+    label:
+      zh-CN: 达标停电窗口占比
+      en-US: Compliant Outage Window Share
+    unit: '%'
+    description:
+      zh-CN: 能够完整支撑目标停电时长且窗口缺供电量为零的候选停电起点窗口占全部候选窗口的百分比。
+      en-US: Percentage of candidate outage windows that fully sustain the target outage duration with zero unserved energy.
+  - id: routine_unserved_kwh
+    label:
+      zh-CN: 常规调度未供电量
+      en-US: Routine Unserved Energy
+    unit: kWh
+    description:
+      zh-CN: 正常经济调度解中关键负荷侧已发生的常规削减/未供电量累计值。
+      en-US: Cumulative routine unserved or curtailed energy on critical load devices in the baseline economic dispatch solution.
+  - id: total_critical_demand_kwh
+    label:
+      zh-CN: 关键负荷总需求电量
+      en-US: Total Critical Load Demand
+    unit: kWh
+    description:
+      zh-CN: 全运行期内关键负荷的真实总用电需求（已供负荷功率与常规未供功率之和的时间积分）。
+      en-US: Total true electricity demand of critical load devices over the horizon (time integral of served plus routine unserved load power).
+parameter_presets:
+  - id: standard_2h_outage
+    label:
+      zh-CN: 标准 2 小时突发停电校核
+      en-US: Standard 2-Hour Outage Check
+    description:
+      zh-CN: 按 2 小时孤岛保供时长、遵循各储能设备自身 min_soc 与官方默认电/储能变量名进行全时域停电窗口扫描（不含项目实例 ID，自动识别电力负荷与储电设备）。
+      en-US: Portable 2-hour outage scan using each storage device's own min_soc and official variable selectors (no project-specific IDs; auto-detects electric loads and storage).
+    values:
+      critical_load_devices: []
+      backup_storage_devices: []
+      island_generation_devices: []
+      outage_duration_hours: 2.0
+      emergency_min_soc: null
+      load_variable_ids: [electricity_in]
+      unserved_variable_ids: [unserved, unserved_power, curtailed_load]
+      storage_energy_variable_ids: [stored_energy]
+      island_generation_variable_ids: [electric_out]
+  - id: emergency_reserve_2h_soc10
+    label:
+      zh-CN: 2 小时应急深放保供（应急下限 SOC=10%）
+      en-US: 2-Hour Emergency Deep-Discharge Check (Min SOC 10%)
+    description:
+      zh-CN: 适用于日常调度提高 min_soc 预留应急备用、突发停电时允许放至 10% SOC 的 2 小时孤岛保供校核场景。
+      en-US: Portable 2-hour outage check overriding emergency discharge floor to 10% SOC when normal dispatch reserves a higher routine min_soc.
+    values:
+      critical_load_devices: []
+      backup_storage_devices: []
+      island_generation_devices: []
+      outage_duration_hours: 2.0
+      emergency_min_soc: 0.1
+      load_variable_ids: [electricity_in]
+      unserved_variable_ids: [unserved, unserved_power, curtailed_load]
+      storage_energy_variable_ids: [stored_energy]
+      island_generation_variable_ids: [electric_out]
+runtime:
+  entrypoint: [python3, evaluate.py]
+  language: python
+  python: '3.12'
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    critical_load_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [load]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 关键负荷设备
+          en-US: Critical load devices
+        description:
+          zh-CN: 指定停电孤岛工况下必须保障供电的关键电负荷设备实例；留空且装配上下文存在时自动识别全部电力负荷设备。
+          en-US: Critical electric load device instances to sustain during an outage; when empty and assembly context is present, auto-detects all electric load devices.
+        impact:
+          zh-CN: 未匹配任何有效关键负荷或总需求电量为 0 时，停电保供指标将如实输出 null，不伪造 100% 达标率。
+          en-US: If no critical load matches or total critical demand is zero, outage KPIs are honestly reported as null rather than faking 100%.
+    backup_storage_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [storage]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 保供储能设备
+          en-US: Backup storage devices
+        description:
+          zh-CN: 指定参与突发停电孤岛放电保供的储能设备实例；留空且装配上下文存在时自动识别全部储电设备。
+          en-US: Backup electric storage device instances participating in outage discharge; when empty and assembly context is present, auto-detects electric storage devices.
+        impact:
+          zh-CN: 允许无储能配置（0 台）；此时除孤岛电源覆盖部分外，保供时长为 0 h 且缺供电量为全窗口净负荷。
+          en-US: Zero storage devices is valid and yields 0 backup hours and full EUE unless island generation covers the critical load.
+    island_generation_devices:
+      type: array
+      default: []
+      items:
+        type: object
+        additionalProperties: false
+        required: [instance_id]
+        properties:
+          instance_id:
+            type: string
+            minLength: 1
+        project_reference:
+          kind: device
+          allowed_categories: [generation, conversion]
+          unique_targets: true
+      engineering_semantics:
+        label:
+          zh-CN: 孤岛可用电源设备
+          en-US: Island-capable generation devices
+        description:
+          zh-CN: 显式指定外部电网断开后仍可在孤岛微网中持续出力的本地电源或转换设备实例（如构网型光伏、柴油发电机、黑启动 CHP）。
+          en-US: Local generation or conversion devices explicitly designated to keep supplying power in islanded operation during an external grid outage.
+        impact:
+          zh-CN: 默认留空（不自动将普通跟网发电设备计为孤岛电源），仅统计所选设备在基准调度解中的同期发电功率以抵减储能净放电需求。
+          en-US: Defaults to empty (grid-following generators are never assumed island-capable automatically); selected devices offset net storage power requirement.
+    outage_duration_hours:
+      type: number
+      exclusiveMinimum: 0
+      maximum: 168
+      unit: h
+      default: 2.0
+      engineering_semantics:
+        label:
+          zh-CN: 目标停电保供时长
+          en-US: Target outage duration
+        description:
+          zh-CN: 每次突发外部电网停电需连续保障关键负荷的考核窗口时长（单位：h，范围 (0, 168]）。
+          en-US: Required continuous outage backup window duration (hours, within (0, 168]).
+        impact:
+          zh-CN: 默认 2.0 h；若超过当前项目总计算时域，则自动截断至项目总时长并在报告摘要中说明。
+          en-US: Defaults to 2.0 h; automatically clamped to the total horizon length if the configured duration exceeds the modeled horizon.
+    emergency_min_soc:
+      type: [number, 'null']
+      minimum: 0
+      maximum: 1
+      unit: '1'
+      default: null
+      engineering_semantics:
+        label:
+          zh-CN: 停电应急放电下限 SOC
+          en-US: Emergency discharge min SOC
+        description:
+          zh-CN: 可选的突发停电工况专用电芯放电下限（无量纲 0..1）；为空时回退至各储能设备自身的 min_soc 属性。
+          en-US: Optional outage-only storage discharge floor (0..1); when null, falls back to each storage device's own min_soc property.
+        impact:
+          zh-CN: 当日常经济调度提高设备 min_soc（如 0.35）以预留应急底电时，可通过本参数指定停电应急允许放至更低 SOC（如 0.10）以量化真实可释放备用电量。
+          en-US: Enables separating routine dispatch reserve (e.g. device min_soc = 0.35) from emergency outage discharge floor (e.g. 0.10) without altering storage contracts.
+    load_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [electricity_in]
+      engineering_semantics:
+        label:
+          zh-CN: 负荷功率变量标识
+          en-US: Served load variable IDs
+        description:
+          zh-CN: 工程解中代表关键负荷已供有功功率的变量名列表。
+          en-US: Variable IDs in the engineering solution representing served active power on critical load devices.
+        impact:
+          zh-CN: 官方电负荷原型（electricity_in）保持默认即可。
+          en-US: Keep default for official electric_load models (electricity_in).
+    unserved_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [unserved, unserved_power, curtailed_load]
+      engineering_semantics:
+        label:
+          zh-CN: 常规未供/削减负荷变量标识
+          en-US: Routine unserved load variable IDs
+        description:
+          zh-CN: 工程解中代表关键负荷常规未供或削减功率的变量名列表，将计入真实关键负荷需求并单独汇总为常规未供电量。
+          en-US: Variable IDs representing routine unserved or curtailed load power, added to served load to recover true critical demand and tallied as routine_unserved_kwh.
+        impact:
+          zh-CN: 防止常规调度中的负荷削减掩盖停电工况下的真实关键负荷规模。
+          en-US: Prevents routine load shedding from hiding true critical demand during outage backup evaluation.
+    storage_energy_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [stored_energy]
+      engineering_semantics:
+        label:
+          zh-CN: 储能荷电量变量标识
+          en-US: Storage energy variable IDs
+        description:
+          zh-CN: 工程解中代表保供储能步末电芯储能量（能量单位）的变量名列表。
+          en-US: Variable IDs representing end-of-step stored cell energy on backup storage devices.
+        impact:
+          zh-CN: 候选停电起点 k>=1 严格读取步末值 stored_energy[k-1] 作为停电前真实余电，k=0 读取 initial_soc * capacity_kwh。
+          en-US: Candidate outage start k>=1 reads end-of-step stored_energy[k-1] as true pre-outage energy; k=0 reads initial_soc * capacity_kwh.
+    island_generation_variable_ids:
+      type: array
+      items:
+        type: string
+        minLength: 1
+      default: [electric_out]
+      engineering_semantics:
+        label:
+          zh-CN: 孤岛电源出力变量标识
+          en-US: Island generation variable IDs
+        description:
+          zh-CN: 工程解中代表孤岛可用电源有功电输出功率的变量名列表。
+          en-US: Variable IDs representing active electric power output on island-capable generation devices.
+        impact:
+          zh-CN: 官方光伏、风电、CHP 均使用 electric_out，常规项目保持默认即可。
+          en-US: Official PV, wind, and CHP prototypes use electric_out; keep default.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 512
+    timeout_seconds: 60
+    process_limit: 8
+  maximum:
+    cpu: 2
+    memory_mb: 1024
+    timeout_seconds: 120
+    process_limit: 16
+tests:
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
+extensions: {}

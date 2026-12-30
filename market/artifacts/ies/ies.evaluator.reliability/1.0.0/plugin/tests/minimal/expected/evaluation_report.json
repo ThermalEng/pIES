@@ -1,0 +1,428 @@
+{
+  "charts": [
+    {
+      "chart_type": "line",
+      "id": "outage_backup_profile",
+      "series": [
+        {
+          "id": "continuous_backup_hours",
+          "label": {
+            "en-US": "Continuous Backup Hours",
+            "zh-CN": "连续保供时长"
+          },
+          "unit": "h",
+          "values": [
+            2.0,
+            0.9,
+            2.0
+          ]
+        },
+        {
+          "id": "pre_outage_usable_ac_kwh",
+          "label": {
+            "en-US": "Pre-Outage Usable AC Energy",
+            "zh-CN": "前置可用交流电量"
+          },
+          "unit": "kWh",
+          "values": [
+            2160.0,
+            900.0,
+            2160.0
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "Stepwise Continuous Backup Hours & Pre-Outage Usable AC Energy",
+        "zh-CN": "逐候选停电起点连续保供时长与前置可用交流电量"
+      },
+      "x_label": {
+        "en-US": "Candidate Outage Start Step",
+        "zh-CN": "候选停电起点步"
+      },
+      "x_values": [
+        "t0",
+        "t1",
+        "t2"
+      ],
+      "y_label": {
+        "en-US": "Backup Hours / Usable AC Energy",
+        "zh-CN": "连续保供时长 / 前置可用交流电量"
+      },
+      "y_unit": "h"
+    }
+  ],
+  "evaluator": "ies.evaluator.reliability@1.0.0",
+  "metrics": [
+    {
+      "id": "worst_continuous_backup_hours",
+      "label": {
+        "en-US": "Worst Continuous Backup Hours",
+        "zh-CN": "最差连续可保障时长"
+      },
+      "unit": "h",
+      "value": 0.9
+    },
+    {
+      "id": "worst_window_eue_kwh",
+      "label": {
+        "en-US": "Worst Window Expected Unserved Energy (EUE)",
+        "zh-CN": "最不利窗口缺供电量"
+      },
+      "unit": "kWh",
+      "value": 1100.0
+    },
+    {
+      "id": "worst_outage_start_step",
+      "label": {
+        "en-US": "Worst Outage Start Step",
+        "zh-CN": "最不利停电起点步号"
+      },
+      "unit": "1",
+      "value": 1
+    },
+    {
+      "id": "compliant_window_share_pct",
+      "label": {
+        "en-US": "Compliant Outage Window Share",
+        "zh-CN": "达标停电窗口占比"
+      },
+      "unit": "%",
+      "value": 66.6667
+    },
+    {
+      "id": "routine_unserved_kwh",
+      "label": {
+        "en-US": "Routine Unserved Energy",
+        "zh-CN": "常规调度未供电量"
+      },
+      "unit": "kWh",
+      "value": 0.0
+    },
+    {
+      "id": "total_critical_demand_kwh",
+      "label": {
+        "en-US": "Total Critical Load Demand",
+        "zh-CN": "关键负荷总需求电量"
+      },
+      "unit": "kWh",
+      "value": 3000.0
+    }
+  ],
+  "schema": "ies.evaluation-report",
+  "schema_version": "1.0.0",
+  "summary": {
+    "en-US": "Scanned 3 candidate 2.0 h outage windows (using per-device min_soc): worst continuous backup 0.9 h, worst window EUE 1100.0 kWh (start step t1), compliant share 66.6667%; routine unserved 0.0 kWh / critical demand 3000.0 kWh.",
+    "zh-CN": "按 2.0 h 停电窗口扫描 3 个候选起点（沿用各储能设备自身 min_soc）：最差连续保供 0.9 h，最不利窗口缺供电量 1100.0 kWh（起点步 t1），达标窗口占比 66.6667%；常规未供电量 0.0 kWh / 关键负荷总需求 3000.0 kWh。"
+  },
+  "tables": [
+    {
+      "columns": [
+        {
+          "id": "item",
+          "label": {
+            "en-US": "Item",
+            "zh-CN": "校核项"
+          }
+        },
+        {
+          "id": "value",
+          "label": {
+            "en-US": "Value / Setting",
+            "zh-CN": "数值 / 配置"
+          }
+        },
+        {
+          "id": "unit",
+          "label": {
+            "en-US": "Unit",
+            "zh-CN": "单位"
+          }
+        }
+      ],
+      "id": "reliability_scope_summary",
+      "rows": [
+        [
+          {
+            "en-US": "Target Outage Duration",
+            "zh-CN": "目标停电保供时长"
+          },
+          2.0,
+          "h"
+        ],
+        [
+          {
+            "en-US": "Effective Outage Window",
+            "zh-CN": "实际考核窗口时长"
+          },
+          2.0,
+          "h"
+        ],
+        [
+          {
+            "en-US": "Time Step Duration",
+            "zh-CN": "时间步长"
+          },
+          0.5,
+          "h"
+        ],
+        [
+          {
+            "en-US": "Candidate Outage Windows",
+            "zh-CN": "扫描候选停电窗口数"
+          },
+          3,
+          "1"
+        ],
+        [
+          {
+            "en-US": "Compliant Outage Windows",
+            "zh-CN": "达标停电窗口数"
+          },
+          2,
+          "1"
+        ],
+        [
+          {
+            "en-US": "Emergency Discharge Min SOC",
+            "zh-CN": "停电应急放电下限 SOC"
+          },
+          {
+            "en-US": "Unset (per-device min_soc)",
+            "zh-CN": "未覆盖（按设备 min_soc）"
+          },
+          "1"
+        ],
+        [
+          {
+            "en-US": "Critical Load Devices",
+            "zh-CN": "关键负荷设备"
+          },
+          {
+            "en-US": "load_1",
+            "zh-CN": "load_1"
+          },
+          "-"
+        ],
+        [
+          {
+            "en-US": "Backup Storage Devices",
+            "zh-CN": "保供储能设备"
+          },
+          {
+            "en-US": "batt_1",
+            "zh-CN": "batt_1"
+          },
+          "-"
+        ],
+        [
+          {
+            "en-US": "Island Generation Devices",
+            "zh-CN": "孤岛可用电源设备"
+          },
+          {
+            "en-US": "None",
+            "zh-CN": "无"
+          },
+          "-"
+        ]
+      ],
+      "title": {
+        "en-US": "Reliability Scope & Summary",
+        "zh-CN": "保供校核口径与汇总"
+      }
+    },
+    {
+      "columns": [
+        {
+          "id": "instance_id",
+          "label": {
+            "en-US": "Storage Instance",
+            "zh-CN": "储能实例"
+          }
+        },
+        {
+          "id": "built",
+          "label": {
+            "en-US": "Built Status",
+            "zh-CN": "已建状态"
+          }
+        },
+        {
+          "id": "capacity_kwh",
+          "label": {
+            "en-US": "Effective Capacity",
+            "zh-CN": "有效容量"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "rated_power_kw",
+          "label": {
+            "en-US": "Max Discharge Power",
+            "zh-CN": "最大放电功率"
+          },
+          "unit": "kW"
+        },
+        {
+          "id": "discharge_efficiency",
+          "label": {
+            "en-US": "Discharge Efficiency",
+            "zh-CN": "放电效率"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "device_min_soc",
+          "label": {
+            "en-US": "Device Min SOC",
+            "zh-CN": "设备常规最小 SOC"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "effective_min_soc",
+          "label": {
+            "en-US": "Effective Outage Min SOC",
+            "zh-CN": "停电生效最小 SOC"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "min_soc_source",
+          "label": {
+            "en-US": "Min SOC Source",
+            "zh-CN": "下限来源"
+          }
+        }
+      ],
+      "id": "backup_storage_config",
+      "rows": [
+        [
+          "batt_1",
+          {
+            "en-US": "Built",
+            "zh-CN": "已建"
+          },
+          3000.0,
+          1500.0,
+          0.9,
+          0.1,
+          0.1,
+          {
+            "en-US": "Device min_soc",
+            "zh-CN": "设备自身 min_soc"
+          }
+        ]
+      ],
+      "title": {
+        "en-US": "Backup Storage Effective Parameters & Emergency SOC Disclosure",
+        "zh-CN": "保供储能有效参数与应急下限披露"
+      }
+    },
+    {
+      "columns": [
+        {
+          "id": "rank",
+          "label": {
+            "en-US": "Rank",
+            "zh-CN": "排名"
+          }
+        },
+        {
+          "id": "start_step",
+          "label": {
+            "en-US": "Outage Start Step",
+            "zh-CN": "停电起点步"
+          },
+          "unit": "1"
+        },
+        {
+          "id": "continuous_backup_hours",
+          "label": {
+            "en-US": "Continuous Backup Hours",
+            "zh-CN": "连续保供时长"
+          },
+          "unit": "h"
+        },
+        {
+          "id": "window_eue_kwh",
+          "label": {
+            "en-US": "Window EUE",
+            "zh-CN": "窗口缺供电量 (EUE)"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "pre_outage_usable_ac_kwh",
+          "label": {
+            "en-US": "Pre-Outage Usable AC Energy",
+            "zh-CN": "前置可用交流电量"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "window_net_demand_kwh",
+          "label": {
+            "en-US": "Window Net Storage Demand",
+            "zh-CN": "窗口净需储能电量"
+          },
+          "unit": "kWh"
+        },
+        {
+          "id": "compliant",
+          "label": {
+            "en-US": "Compliant",
+            "zh-CN": "是否达标"
+          }
+        }
+      ],
+      "id": "worst_outage_windows",
+      "rows": [
+        [
+          1,
+          1,
+          0.9,
+          1100.0,
+          900.0,
+          2000.0,
+          {
+            "en-US": "Fail",
+            "zh-CN": "未达标"
+          }
+        ],
+        [
+          2,
+          0,
+          2.0,
+          0.0,
+          2160.0,
+          2000.0,
+          {
+            "en-US": "Pass",
+            "zh-CN": "达标"
+          }
+        ],
+        [
+          3,
+          2,
+          2.0,
+          0.0,
+          2160.0,
+          2000.0,
+          {
+            "en-US": "Pass",
+            "zh-CN": "达标"
+          }
+        ]
+      ],
+      "title": {
+        "en-US": "Worst Outage Windows (Top 10)",
+        "zh-CN": "最不利停电窗口明细（前 10 个）"
+      }
+    }
+  ],
+  "title": {
+    "en-US": "Outage Backup & Reliability Report",
+    "zh-CN": "停电保供与可靠性评价报告"
+  }
+}

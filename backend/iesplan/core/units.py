@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from typing import Final
 
 from contracts import public_format
-
 from iesplan.core.errors import AppError
 
 # ---------------------------------------------------------------------------
@@ -201,6 +200,9 @@ UNITS: dict[str, UnitSpec] = {
     "MWh": _spec("MWh", "ies.unit.mwh", CATEGORY_ENERGY, "兆瓦时", "MWh", 3.6e9),
     "GWh": _spec("GWh", "ies.unit.gwh", CATEGORY_ENERGY, "吉瓦时", "GWh", 3.6e12),
     "kcal": _spec("kcal", "ies.unit.kcal", CATEGORY_ENERGY, "千卡", "kcal", 4186.8),
+    # 综合能耗标准煤当量(GB/T 2589—2020: 1 kgce = 29.3076 MJ, 归属能量量纲而非质量量纲)
+    "kgce": _spec("kgce", "ies.unit.kgce", CATEGORY_ENERGY, "千克标准煤", "kgce", 29_307_600.0),
+    "tce": _spec("tce", "ies.unit.tce", CATEGORY_ENERGY, "吨标准煤", "tce", 29_307_600_000.0),
     # 功率(基准 W):04 §8.1 示例
     "W": _spec("W", "ies.unit.w", CATEGORY_POWER, "瓦", "W", 1.0),
     "kW": _spec("kW", "ies.unit.kw", CATEGORY_POWER, "千瓦", "kW", 1e3, precision=1),

@@ -25,7 +25,7 @@ are maintained in the standalone repository.
 - `ies.device.thermal_storage` (`r4`): Bidirectional thermal energy storage tank (`heat`, `stored_energy` with `standby_retention`).
 - `ies.device.chp` (`r4`): Gas-fired combined heat and power unit (`gas_in` -> `electric_out` + `heat_out`).
 - `ies.device.gas_boiler` (`r4`): Gas-fired boiler (`gas_in` -> `heat_out`).
-- `ies.device.heat_pump` (`r4`): Water/air-source heat pump (`electricity_in` + `heat_source_in` -> `heat_out`).
+- `ies.device.heat_pump` (`r4`): Air/ambient-source heat pump (`electricity_in` + predefined `cop` -> `heat_out`; assumes abundant ambient heat source).
 - `ies.device.electric_chiller` (`r4`): Electric vapor-compression chiller (`electricity_in` -> `cool_out`).
 - `ies.device.absorption_chiller` (`r4`): Heat-driven absorption chiller (`heat_in` + `electricity_in` -> `cool_out`).
 - `ies.device.grid_connection` (`r4`): Campus utility grid import/export boundary (`electricity_import` / `electricity_export` with default constant tariff & capacity charge).
@@ -40,10 +40,12 @@ are maintained in the standalone repository.
 - `ies.data_generator.seasonal_joint@2.0.0` (`data_generator`): Seasonal multi-column joint data generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.data_generator.resample@2.0.0` (`data_generator`): Cross-resolution time-series resampling generator (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
 - `ies.data_generator.formula@1.0.0` (`data_generator`): Element-wise multi-column formula synthesizer for equal-length `data_raw`/`data_full` series (`ies.data-generator-input@1.0.0` -> `ies.device-data@1.0.0`).
-- `ies.generator.highs_milp@1.4.2` (`generator`): Official HiGHS MILP solver-bundle generator (`ies.generator-input@1.0.0` -> `ies.solver-bundle.mps@1.0.0`), supporting device-bound economics, scheduled/MACRS depreciation (`finance.schedule_depreciation`), pool-less sales tax, CN VAT refund surtax base deduction, and US post-2017 NOL (80% cap / indefinite carryforward).
-- `ies.solver.highs@1.16.2` (`solver`): Official HiGHS MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
-- `ies.solver.highspy_ref@1.1.0` (`solver`): Reference `highspy==1.16.1` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`).
+- `ies.generator.milp@1.0.0` (`generator`): Official solver-agnostic standard MILP solver-bundle generator (`ies.generator-input@1.0.0` -> `ies.solver-bundle.mps@1.0.0`, declaring `problem_type: milp` and conditional `sos1`), supporting device-bound economics, scheduled/MACRS depreciation (`finance.schedule_depreciation`), pool-less sales tax, CN VAT refund surtax base deduction, and US post-2017 NOL (80% cap / indefinite carryforward).
+- `ies.solver.highs@1.16.3` (`solver`): Official HiGHS MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`, declaring `lp`/`milp` and `sos1` with `options.solver.strategy: "auto" | "off"`).
+- `ies.solver.highspy_ref@1.2.0` (`solver`): Reference `highspy==1.16.1` MILP/LP solver (`ies.solver-bundle.mps@1.0.0` -> `ies.primal-solution@1.0.0`, declaring `lp`/`milp` without `sos1`).
 - `ies.algorithm.economic_dispatch@1.1.1` (`algorithm`): Iterative Lagrangian dual-bisection dispatch (`ies.stage-input@1.0.0` -> `ies.engineering-solution@1.0.0` + `/work/out/iterations.jsonl`).
 - `ies.evaluator.finance@1.3.2` (`evaluator`): Official primary financial evaluator (`ies.engineering-solution@1.0.0` -> `ies.financial-evaluation@1.0.0`), supporting scheduled/MACRS depreciation (`finance.schedule_depreciation`), multi-currency regional tax templates, CN VAT refund surtax base deduction, and US post-2017 NOL (80% cap / indefinite carryforward).
+- `ies.evaluator.carbon@1.0.0` (`evaluator`): Operational Scope 1+2 carbon emissions & three-way green-power evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`, zero-config external purchase collection with year-tagged factor presets).
+- `ies.evaluator.reliability@1.0.0` (`evaluator`): Outage resilience & critical-load unserved-energy evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`, pre-outage SOC window scan with optional `emergency_min_soc`).
+- `ies.evaluator.financial_sensitivity@1.0.0` (`evaluator`): Re-solve-free fixed-sizing/fixed-dispatch financial sensitivity evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`, tornado ranking and 2D after-tax NPV/IRR matrix).
 - `ies.evaluator.sample_carbon@1.3.0` (`evaluator`): Sample grid-import CO2 evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).
-- `ies.evaluator.carbon_reliability@1.3.0` (`evaluator`): Carbon emissions & supply/renewable reliability evaluator (`ies.engineering-solution@1.0.0` -> `ies.evaluation-report@1.0.0`).

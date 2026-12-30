@@ -82,7 +82,10 @@
 
 - `ies.solver.highspy_ref@1.2.0`（`solver`）：基于 `requirements.txt`（`highspy==1.16.1`）直接消费标准 `.mps` Solver Bundle 的极简参考求解器，声明支持 `lp`/`milp`（**不含 `sos1`**），可用于验证生成器与求解器的多对多解耦及条件能力拦截机制；
 - `ies.algorithm.economic_dispatch`（`algorithm`）：带 `iterations.jsonl` 收敛记录的一体化经济调度参考算法；
-- `ies.evaluator.carbon_reliability@1.3.0` / `ies.evaluator.sample_carbon@1.3.0`（`evaluator`）：声明输出指标目录与参考因子预设，支持按端口绑定常数或逐时动态排放因子并输出双语自描述评价报告（`ies.evaluation-report@1.0.0`）。
+- `ies.evaluator.carbon@1.0.0`（`evaluator`）：运行碳排放与三口径绿电比例评价器（绿电占总用电比统一以园区净用电边界——含末端负荷、热泵/电制冷等电转换设备及储能损耗——为分母），默认自动归集已建外购端口 Scope 1+2 排放并内置带年份标注的官方因子预设，同时支持 `emission_bindings` 覆盖、`excluded_ports` 剔除、`allow_export_offset` 外送抵扣与动态排放因子列，输出双语自描述评价报告（`ies.evaluation-report@1.0.0`）；
+- `ies.evaluator.reliability@1.0.0`（`evaluator`）：突发停电孤岛保供与关键负荷失电校核评价器，读取正常调度解真实前置储能量并支持独立 `emergency_min_soc` 应急放电下限，遍历停电窗口计算最差连续保障时长与缺供电量（EUE）；
+- `ies.evaluator.financial_sensitivity@1.0.0`（`evaluator`）：固定装机、原调度下的免重求解财务敏感性评价器，复用同源前向财税计算核重算造价/运维/能源单价/折现率单因素龙卷风与二维税后 NPV/IRR 矩阵；
+- `ies.evaluator.sample_carbon@1.3.0`（`evaluator`）：极简网格购电碳排示例评价器（旧混合评价器 `ies.evaluator.carbon_reliability@1.3.0` 已在市场下架并拆分为上述独立的 `carbon` 与 `reliability` 评价器）。
 
 | 字段 | 填写说明 |
 |---|---|

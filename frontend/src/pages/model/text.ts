@@ -82,6 +82,7 @@ const TEXTS: Record<string, Entry> = {
 
   // 端口与连接
   'port.solar': { zh: '太阳辐射', en: 'Solar' },
+  'port.wind': { zh: '风能', en: 'Wind' },
   'port.environment': { zh: '环境', en: 'Environment' },
   'port.direction_out': { zh: '输出', en: 'Output' },
   'port.direction_in': { zh: '输入', en: 'Input' },

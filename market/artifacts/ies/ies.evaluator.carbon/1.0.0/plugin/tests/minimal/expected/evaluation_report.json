@@ -1,0 +1,430 @@
+{
+  "charts": [
+    {
+      "chart_type": "line",
+      "id": "hourly_dispatch_and_emissions",
+      "series": [
+        {
+          "id": "total_supply_kw",
+          "label": {
+            "en-US": "Total Supply Power",
+            "zh-CN": "系统总供电功率"
+          },
+          "unit": "kW",
+          "values": [
+            100.0,
+            60.0
+          ]
+        },
+        {
+          "id": "renewable_output_kw",
+          "label": {
+            "en-US": "Renewable Output",
+            "zh-CN": "可再生能源发电功率"
+          },
+          "unit": "kW",
+          "values": [
+            100.0,
+            0.0
+          ]
+        },
+        {
+          "id": "local_green_kw",
+          "label": {
+            "en-US": "Local Green Power",
+            "zh-CN": "本地自发自用绿电功率"
+          },
+          "unit": "kW",
+          "values": [
+            40.0,
+            0.0
+          ]
+        },
+        {
+          "id": "step_co2_kg",
+          "label": {
+            "en-US": "Step CO2",
+            "zh-CN": "步长碳排放"
+          },
+          "unit": "kgCO2",
+          "values": [
+            21.62,
+            75.076
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "Stepwise Supply, Renewable, Local Green Power & CO2",
+        "zh-CN": "逐时供电、可再生与本地绿电出力及碳排放趋势"
+      },
+      "x_label": {
+        "en-US": "Step",
+        "zh-CN": "时间步"
+      },
+      "x_values": [
+        "t0",
+        "t1"
+      ],
+      "y_label": {
+        "en-US": "Power / CO2",
+        "zh-CN": "功率 / 排放量"
+      },
+      "y_unit": "kW"
+    },
+    {
+      "chart_type": "bar",
+      "id": "co2_source_breakdown",
+      "series": [
+        {
+          "id": "co2_tonnes",
+          "label": {
+            "en-US": "CO2 Emissions",
+            "zh-CN": "碳排放量"
+          },
+          "unit": "tCO2",
+          "values": [
+            0.06486,
+            0.031836
+          ]
+        }
+      ],
+      "title": {
+        "en-US": "CO2 Emissions by Source",
+        "zh-CN": "分源碳排放构成"
+      },
+      "x_label": {
+        "en-US": "Source",
+        "zh-CN": "排放源"
+      },
+      "x_values": [
+        "gas_source_1.gas_out",
+        "grid_1.electricity_import"
+      ],
+      "y_label": {
+        "en-US": "Emissions",
+        "zh-CN": "碳排放量"
+      },
+      "y_unit": "tCO2"
+    }
+  ],
+  "evaluator": "ies.evaluator.carbon@1.0.0",
+  "extensions": {
+    "ies.annual_co2_tonnes": [
+      {
+        "operation_year": 1,
+        "scope1_co2_tonnes": 0.06486,
+        "scope2_co2_tonnes": 0.031836,
+        "total_co2_tonnes": 0.096696
+      }
+    ]
+  },
+  "metrics": [
+    {
+      "id": "total_co2_tonnes",
+      "label": {
+        "en-US": "Total CO2 Emissions",
+        "zh-CN": "总二氧化碳排放量"
+      },
+      "unit": "tCO2",
+      "value": 0.096696
+    },
+    {
+      "id": "scope1_co2_tonnes",
+      "label": {
+        "en-US": "Scope 1 Direct CO2 Emissions",
+        "zh-CN": "范围 1 直接碳排放"
+      },
+      "unit": "tCO2",
+      "value": 0.06486
+    },
+    {
+      "id": "scope2_co2_tonnes",
+      "label": {
+        "en-US": "Scope 2 Indirect CO2 Emissions",
+        "zh-CN": "范围 2 间接碳排放"
+      },
+      "unit": "tCO2",
+      "value": 0.031836
+    },
+    {
+      "id": "annual_avg_co2_tonnes",
+      "label": {
+        "en-US": "Annual Average CO2 Emissions",
+        "zh-CN": "年均二氧化碳排放量"
+      },
+      "unit": "tCO2/a",
+      "value": 0.096696
+    },
+    {
+      "id": "renewable_supply_share_pct",
+      "label": {
+        "en-US": "Renewable Share of Total Supply",
+        "zh-CN": "可再生能源发电占总供给比"
+      },
+      "unit": "%",
+      "value": 62.5
+    },
+    {
+      "id": "green_self_consumption_rate_pct",
+      "label": {
+        "en-US": "Green Self-Consumption Rate",
+        "zh-CN": "绿电自发自用率"
+      },
+      "unit": "%",
+      "value": 33.3333
+    },
+    {
+      "id": "green_demand_share_pct",
+      "label": {
+        "en-US": "Local Green Share of Electric Demand",
+        "zh-CN": "本地绿电占总用电比"
+      },
+      "unit": "%",
+      "value": 40.0
+    },
+    {
+      "id": "total_renewable_kwh",
+      "label": {
+        "en-US": "Actual Renewable Generation",
+        "zh-CN": "可再生能源实际发电量"
+      },
+      "unit": "kWh",
+      "value": 100.0
+    },
+    {
+      "id": "total_renewable_curtailment_kwh",
+      "label": {
+        "en-US": "Renewable Curtailment",
+        "zh-CN": "可再生能源弃电量"
+      },
+      "unit": "kWh",
+      "value": 20.0
+    },
+    {
+      "id": "total_local_green_kwh",
+      "label": {
+        "en-US": "Locally Consumed Green Electricity",
+        "zh-CN": "本地自发自用绿电量"
+      },
+      "unit": "kWh",
+      "value": 40.0
+    },
+    {
+      "id": "total_demand_kwh",
+      "label": {
+        "en-US": "Total Electric Demand",
+        "zh-CN": "末端电负荷总量"
+      },
+      "unit": "kWh",
+      "value": 100.0
+    }
+  ],
+  "schema": "ies.evaluation-report",
+  "schema_version": "1.0.0",
+  "summary": {
+    "en-US": "Total CO2: 0.096696 tCO2 (Scope 1: 0.06486 tCO2, Scope 2: 0.031836 tCO2, avg 0.096696 tCO2/a); renewable supply share 62.5%, self-consumption 33.3333%, local green demand share 40.0%.",
+    "zh-CN": "总碳排放：0.096696 tCO2（范围 1：0.06486 tCO2，范围 2：0.031836 tCO2，年均 0.096696 tCO2/a）；可再生占总供给 62.5%，自发自用率 33.3333%，本地绿电占总用电 40.0%。"
+  },
+  "tables": [
+    {
+      "columns": [
+        {
+          "id": "source",
+          "label": {
+            "en-US": "Source",
+            "zh-CN": "排放源"
+          }
+        },
+        {
+          "id": "scope",
+          "label": {
+            "en-US": "Scope",
+            "zh-CN": "核算范围"
+          }
+        },
+        {
+          "id": "binding_mode",
+          "label": {
+            "en-US": "Mode",
+            "zh-CN": "归集方式"
+          }
+        },
+        {
+          "id": "consumption",
+          "label": {
+            "en-US": "Quantity",
+            "zh-CN": "累计能量/用量"
+          }
+        },
+        {
+          "id": "unit",
+          "label": {
+            "en-US": "Unit",
+            "zh-CN": "单位"
+          }
+        },
+        {
+          "id": "factor",
+          "label": {
+            "en-US": "Frozen Factor",
+            "zh-CN": "冻结排放因子"
+          }
+        },
+        {
+          "id": "factor_basis",
+          "label": {
+            "en-US": "Factor Preset & Basis",
+            "zh-CN": "因子预设与依据"
+          }
+        },
+        {
+          "id": "co2_tonnes",
+          "label": {
+            "en-US": "CO2",
+            "zh-CN": "碳排放量"
+          },
+          "unit": "tCO2"
+        },
+        {
+          "id": "share_pct",
+          "label": {
+            "en-US": "CO2 Share",
+            "zh-CN": "排放占比"
+          },
+          "unit": "%"
+        }
+      ],
+      "id": "co2_source_breakdown",
+      "rows": [
+        [
+          "gas_source_1.gas_out",
+          {
+            "en-US": "Scope 1 (Direct)",
+            "zh-CN": "范围 1（直接）"
+          },
+          {
+            "en-US": "Auto-collected",
+            "zh-CN": "自动归集"
+          },
+          30.0,
+          "m³",
+          "2.162 kgCO2/m³",
+          {
+            "en-US": "natural_gas_cn_volume (CN NDRC 2015-1722): at 38.931 MJ/Nm³ NCV (unit m³)",
+            "zh-CN": "natural_gas_cn_volume（发改办气候〔2015〕1722号）：按 38.931 MJ/Nm³ 折算（单位记为 m³）"
+          },
+          0.06486,
+          67.0762
+        ],
+        [
+          "grid_1.electricity_import",
+          {
+            "en-US": "Scope 2 (Indirect)",
+            "zh-CN": "范围 2（间接）"
+          },
+          {
+            "en-US": "Auto-collected",
+            "zh-CN": "自动归集"
+          },
+          60.0,
+          "kWh",
+          "0.5306 kgCO2/kWh",
+          {
+            "en-US": "cn_grid_avg_2023 (2023): MEE/NBS 2025-12-31 national avg electricity factor",
+            "zh-CN": "cn_grid_avg_2023（2023年）：生态环境部、国家统计局 2025-12-31 公告全国平均电力因子"
+          },
+          0.031836,
+          32.9238
+        ],
+        [
+          {
+            "en-US": "Total (Scope 1 + Scope 2)",
+            "zh-CN": "合计（范围 1 + 范围 2）"
+          },
+          {
+            "en-US": "Scope 1+2",
+            "zh-CN": "范围 1+2"
+          },
+          {
+            "en-US": "Summary",
+            "zh-CN": "汇总"
+          },
+          0.096696,
+          "tCO2",
+          "—",
+          {
+            "en-US": "Sum of operational emissions under frozen factors",
+            "zh-CN": "按冻结因子汇总全期运行排放"
+          },
+          0.096696,
+          100.0
+        ]
+      ],
+      "title": {
+        "en-US": "CO2 Source Breakdown & Frozen Factor Disclosure",
+        "zh-CN": "分源碳排放明细与冻结因子披露"
+      }
+    },
+    {
+      "columns": [
+        {
+          "id": "operation_year",
+          "label": {
+            "en-US": "Operation Year",
+            "zh-CN": "运营年"
+          }
+        },
+        {
+          "id": "scope1_co2_tonnes",
+          "label": {
+            "en-US": "Scope 1 Direct CO2",
+            "zh-CN": "范围 1 直接排放"
+          },
+          "unit": "tCO2"
+        },
+        {
+          "id": "scope2_co2_tonnes",
+          "label": {
+            "en-US": "Scope 2 Indirect CO2",
+            "zh-CN": "范围 2 间接排放"
+          },
+          "unit": "tCO2"
+        },
+        {
+          "id": "total_co2_tonnes",
+          "label": {
+            "en-US": "Total CO2",
+            "zh-CN": "年度总排放"
+          },
+          "unit": "tCO2"
+        }
+      ],
+      "id": "annual_co2_emissions",
+      "rows": [
+        [
+          1,
+          0.06486,
+          0.031836,
+          0.096696
+        ],
+        [
+          {
+            "en-US": "Horizon Total",
+            "zh-CN": "全期合计"
+          },
+          0.06486,
+          0.031836,
+          0.096696
+        ]
+      ],
+      "title": {
+        "en-US": "Annual CO2 Emissions Breakdown",
+        "zh-CN": "逐年二氧化碳排放明细"
+      }
+    }
+  ],
+  "title": {
+    "en-US": "Carbon & Green Electricity Report",
+    "zh-CN": "碳排放与绿电评价报告"
+  }
+}

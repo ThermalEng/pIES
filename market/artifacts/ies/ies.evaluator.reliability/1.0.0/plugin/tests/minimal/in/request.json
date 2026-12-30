@@ -1,0 +1,32 @@
+{
+  "time_axis": {
+    "step_hours": 0.5,
+    "step_s": 1800.0,
+    "point_count": 6,
+    "operation_years": 1
+  },
+  "unit_conversions": {
+    "kW": {"to_si": 1000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.001, "from_si_offset": 0.0, "dims": {"power": 1}},
+    "kWh": {"to_si": 3600000.0, "offset": 0.0, "is_affine": false, "from_si_scale": 2.7777777777777776e-07, "from_si_offset": 0.0, "dims": {"energy": 1}},
+    "h": {"to_si": 3600.0, "offset": 0.0, "is_affine": false, "from_si_scale": 0.0002777777777777778, "from_si_offset": 0.0, "dims": {"time": 1}},
+    "1": {"to_si": 1.0, "offset": 0.0, "is_affine": false, "from_si_scale": 1.0, "from_si_offset": 0.0, "dims": {}}
+  },
+  "artifact": {
+    "canonical_text": "{\"devices\":{\"batt_1\":{\"asset_origin\":\"new\",\"category\":\"storage\",\"interfaces\":{\"electricity\":{\"carrier\":\"electricity\",\"type\":\"bidirectional\",\"unit\":\"kW\"}},\"properties\":{\"capacity_kwh\":{\"unit\":\"kWh\",\"value\":null},\"discharge_efficiency\":{\"unit\":\"1\",\"value\":0.9},\"initial_soc\":{\"unit\":\"1\",\"value\":0.9},\"min_soc\":{\"unit\":\"1\",\"value\":0.1},\"rated_power_kw\":{\"unit\":\"kW\",\"value\":1500.0}}},\"load_1\":{\"asset_origin\":\"existing\",\"category\":\"load\",\"interfaces\":{\"electricity_in\":{\"carrier\":\"electricity\",\"type\":\"in\",\"unit\":\"kW\"}},\"properties\":{}}},\"planning\":{\"variables\":{\"batt_cap\":{\"device_ref\":\"batt_1\",\"parameter\":\"capacity_kwh\",\"unit\":\"kWh\"}}}}"
+  },
+  "parameters": {
+    "critical_load_devices": [
+      {"instance_id": "load_1"}
+    ],
+    "backup_storage_devices": [
+      {"instance_id": "batt_1"}
+    ],
+    "island_generation_devices": [],
+    "outage_duration_hours": 2.0,
+    "emergency_min_soc": null,
+    "load_variable_ids": ["electricity_in"],
+    "unserved_variable_ids": ["unserved", "unserved_power", "curtailed_load"],
+    "storage_energy_variable_ids": ["stored_energy"],
+    "island_generation_variable_ids": ["electric_out"]
+  }
+}

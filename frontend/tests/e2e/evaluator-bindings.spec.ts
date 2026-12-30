@@ -6,7 +6,7 @@ import { createEngineer, createProject, loginToken } from './setup/api'
 import { OFFICIAL_GENERATOR, OFFICIAL_SOLVER } from './setup/assembly'
 
 const carbon = parse(readFileSync(
-  new URL('../../../market/artifacts/ies/ies.evaluator.carbon_reliability/1.3.0/plugin/plugin.yaml', import.meta.url),
+  new URL('../../../market/artifacts/ies/ies.evaluator.carbon/1.0.0/plugin/plugin.yaml', import.meta.url),
   'utf8',
 ))
 const water = {
@@ -64,8 +64,8 @@ async function openConfig(page: Page, request: APIRequestContext, index: number)
   const project = await createProject(request, token, uniqueName('s4project'))
   const path = '/api/projects/' + project.id
   await page.route('**/api/ecosystem/stage-catalog', route => route.fulfill({ json: {
-    generators: [{ ref: OFFICIAL_GENERATOR, kind: 'generator', source: 'ecosystem', modes: ['planning'], parameters_schema: {} }],
-    solvers: [{ ref: solver, kind: 'solver', source: 'ecosystem', parameters_schema: {} }],
+    generators: [{ ref: OFFICIAL_GENERATOR, kind: 'generator', source: 'ecosystem', modes: ['planning'], produces: ['ies.solver-bundle.mps@1.0.0'], consumes: ['ies.stage-input@1.0.0'], parameters_schema: {} }],
+    solvers: [{ ref: solver, kind: 'solver', source: 'ecosystem', consumes: ['ies.solver-bundle.mps@1.0.0'], produces: ['ies.primal-solution@1.0.0'], parameters_schema: {} }],
     algorithms: [], data_generators: [], evaluators: catalog,
   } }))
   await page.route('**' + path, async route => {
@@ -126,14 +126,14 @@ async function save(page: Page) {
 }
 
 const first = '#calc-eval-0-emission_bindings-0-'
-test('官方评价器 1.2.0 同时绑定常数与动态列，往返 YAML 并只保存具体值', async ({ page, request }) => {
+test('官方碳评价器 1.0.0 同时绑定常数与动态列，往返 YAML 并只保存具体值', async ({ page, request }) => {
   await openConfig(page, request, 0)
   const array = page.getByTestId('calc-eval-0-emission_bindings-array')
   await array.getByTestId('binding-array-add').click()
   await page.locator(first + 'port').selectOption('grid::net')
-  await page.getByTestId('factor-preset-select').selectOption('cn_grid_avg')
+  await page.getByTestId('factor-preset-select').selectOption('cn_grid_avg_2023')
   const value = page.locator(first + 'factor-value')
-  await expect(value).toHaveValue('0.5703')
+  await expect(value).toHaveValue('0.5306')
   await value.fill('')
   await value.pressSequentially('0.45')
   await array.getByTestId('binding-array-add').click()
@@ -155,8 +155,8 @@ test('官方评价器 1.2.0 同时绑定常数与动态列，往返 YAML 并只�
   expect(await save(page)).toEqual([{ evaluator: catalog[0].ref, parameters: {
     ...carbon.parameter_presets[0].values,
     emission_bindings: [
-      { port: { instance_id: 'grid', interface: 'net' }, factor: { kind: 'constant', value: 0.51, unit: 'kgCO2/kWh' } },
-      { port: { instance_id: 'wind', interface: 'net' }, factor: { kind: 'dataset_column', dataset_id: 41, column: 'grid_mix' } },
+      { port: { instance_id: 'grid', interface: 'net' }, factor: { kind: 'constant', value: 0.51, unit: 'kgCO2/kWh' }, scope: 'auto' },
+      { port: { instance_id: 'wind', interface: 'net' }, factor: { kind: 'dataset_column', dataset_id: 41, column: 'grid_mix' }, scope: 'auto' },
     ],
   } }])
 })
@@ -169,7 +169,7 @@ test('未完成的因子数值阻止保存和切换 YAML，补全后解除', asy
   })
   await page.getByTestId('calc-eval-0-emission_bindings-array').getByTestId('binding-array-add').click()
   await page.locator(first + 'port').selectOption('grid::net')
-  await page.getByTestId('factor-preset-select').selectOption('cn_grid_avg')
+  await page.getByTestId('factor-preset-select').selectOption('cn_grid_avg_2023')
   const field = page.locator(first + 'factor-value')
   for (const partial of ['0.', '.', '-', '1e-']) {
     await field.fill(partial)
@@ -306,7 +306,7 @@ test('扩展中心按指标检索并查看技术规格中的指标及两类预�
   } }))
   await page.goto('/custom?tab=market&section=plugins')
   const card = page.locator('[data-artifact-key="evaluator:example.evaluator.cooling"]')
-  const official = page.locator('[data-artifact-key="evaluator:ies.evaluator.carbon_reliability"]')
+  const official = page.locator('[data-artifact-key="evaluator:ies.evaluator.carbon"]')
   await expect(official.getByTestId('catalog-evaluator-indicators')).toContainText('总二氧化碳排放量')
   await expect(card.getByTestId('catalog-evaluator-indicators')).toContainText('补水量')
   await page.getByPlaceholder(/按 ID/).fill('补水量')

@@ -67,6 +67,33 @@ def export_official_artifacts(
                 files[fp.relative_to(root_dir).as_posix()] = fp.read_bytes()
         return files
 
+    def _is_delist_only_tree_change(
+        stage_root: Path,
+        dst_root: Path,
+        stage_snap: dict[str, bytes],
+        dst_snap: dict[str, bytes],
+    ) -> bool:
+        if set(stage_snap.keys()) != set(dst_snap.keys()) or "meta.yaml" not in stage_snap:
+            return False
+        if any(
+            stage_snap[rel] != dst_snap[rel]
+            for rel in stage_snap
+            if rel != "meta.yaml"
+        ):
+            return False
+        try:
+            dst_meta = load_strict_yaml(dst_root / "meta.yaml", label=f"{dst_root}/meta.yaml")
+            stage_meta = load_strict_yaml(stage_root / "meta.yaml", label=f"{stage_root}/meta.yaml")
+        except MarketError:
+            return False
+        dst_rest = {k: v for k, v in dst_meta.items() if k != "delisted"}
+        stage_rest = {k: v for k, v in stage_meta.items() if k != "delisted"}
+        return (
+            dst_rest == stage_rest
+            and dst_meta.get("delisted") is not True
+            and stage_meta.get("delisted") is True
+        )
+
     exported: list[dict[str, Any]] = []
     unchanged_count = 0
     for id_dir in id_dirs:
@@ -128,13 +155,21 @@ def export_official_artifacts(
                             f"Published official artifact path {art_id}/{ver_dir.name} already exists "
                             "as a non-directory and is immutable"
                         )
-                    if _snapshot_tree(stage_dir) != _snapshot_tree(dst_ver_dir):
-                        raise MarketValidationError(
-                            f"Published official artifact version {art_id}/{ver_dir.name} already exists "
-                            "with different content and is immutable; bump revision/version instead"
-                        )
-                    entry_rec["unchanged"] = True
-                    unchanged_count += 1
+                    stage_snap = _snapshot_tree(stage_dir)
+                    dst_snap = _snapshot_tree(dst_ver_dir)
+                    if stage_snap != dst_snap:
+                        if _is_delist_only_tree_change(stage_dir, dst_ver_dir, stage_snap, dst_snap):
+                            shutil.copy2(stage_dir / "meta.yaml", dst_ver_dir / "meta.yaml")
+                            entry_rec["unchanged"] = False
+                            entry_rec["delisted_updated"] = True
+                        else:
+                            raise MarketValidationError(
+                                f"Published official artifact version {art_id}/{ver_dir.name} already exists "
+                                "with different content and is immutable; bump revision/version instead"
+                            )
+                    else:
+                        entry_rec["unchanged"] = True
+                        unchanged_count += 1
                 else:
                     shutil.copytree(stage_dir, dst_ver_dir)
                     entry_rec["unchanged"] = False

@@ -13,6 +13,12 @@ from jsonschema import Draft202012Validator
 OFFICIAL = Path(__file__).resolve().parents[2] / "artifacts" / "ies"
 
 
+_VERSIONS = {
+    "sample_carbon": "1.3.0",
+    "carbon": "1.0.0",
+}
+
+
 def _evaluate(
     root: Path,
     slug: str,
@@ -24,7 +30,8 @@ def _evaluate(
     missing_port: bool = False,
 ) -> dict:
     plugin_id = f"ies.evaluator.{slug}"
-    plugin = OFFICIAL / plugin_id / "1.3.0" / "plugin"
+    version = _VERSIONS[slug]
+    plugin = OFFICIAL / plugin_id / version / "plugin"
     manifest = load_plugin_manifest(plugin / "plugin.yaml")
     work_in, out = root / "in", root / "out"
     work_in.mkdir(parents=True)
@@ -58,11 +65,14 @@ def _evaluate(
         params = {"grid_import_port": port, "emission_factor": ref}
     else:
         port = (
-            {"instance_id": "chp_1", "interface": "gas_in"}
+            {"instance_id": "gas_source_1", "interface": "gas_out"}
             if unit == "kgCO2/m³"
             else {"instance_id": "grid_1", "interface": "electricity_import"}
         )
-        params = {"emission_bindings": [{"port": port, "factor": ref}]}
+        params = {
+            "auto_collect_external_purchases": False,
+            "emission_bindings": [{"port": port, "factor": ref}],
+        }
     Draft202012Validator(manifest["parameters_schema"]).validate(params)
     (key,) = [
         k
@@ -92,7 +102,7 @@ def _evaluate(
     run_plugin(manifest_path=plugin / "plugin.yaml", work_in=work_in, work_out=out)
     report = validate_evaluation_report_doc(
         json.loads((out / "evaluation_report.json").read_text(encoding="utf-8")),
-        expected_evaluator=f"{plugin_id}@1.3.0",
+        expected_evaluator=f"{plugin_id}@{version}",
     )
     assert set(report["title"]) == {"zh-CN", "en-US"}
     assert all(set(metric["label"]) == {"zh-CN", "en-US"} for metric in report["metrics"])
@@ -104,7 +114,7 @@ def _evaluate(
 
 # Two samples from the published minimal solutions. Each pair is (kWh or m³, tCO2).
 SAMPLE = {0.25: (250, 0.125), 0.5: (500, 0.25), 1: (1000, 0.5)}
-GRID = {0.25: (75, 0.0375), 0.5: (150, 0.075), 1: (300, 0.15)}
+GRID = {0.25: (15, 0.0075), 0.5: (30, 0.015), 1: (60, 0.03)}
 GAS = {0.25: (7.5, 0.016215), 0.5: (15, 0.03243), 1: (30, 0.06486)}
 
 
@@ -114,16 +124,26 @@ GAS = {0.25: (7.5, 0.016215), 0.5: (15, 0.03243), 1: (30, 0.06486)}
     [
         ("sample_carbon", "kgCO2/kWh", 0.5, SAMPLE),
         ("sample_carbon", "tCO2/MWh", 0.5, SAMPLE),
-        ("carbon_reliability", "kgCO2/kWh", 0.5, GRID),
-        ("carbon_reliability", "tCO2/MWh", 0.5, GRID),
-        ("carbon_reliability", "kgCO2/m³", 2.162, GAS),
+        ("carbon", "kgCO2/kWh", 0.5, GRID),
+        ("carbon", "tCO2/MWh", 0.5, GRID),
+        ("carbon", "kgCO2/m³", 2.162, GAS),
     ],
 )
 def test_constant_and_dataset_factors_agree(
     tmp_path: Path, slug: str, step_hours: float, unit: str, factor: float, expected: dict
 ) -> None:
     report = _evaluate(tmp_path / "constant", slug, step_hours, unit, factor)
-    assert _evaluate(tmp_path / "series", slug, step_hours, unit, (factor, factor)) == report
+    series_report = _evaluate(tmp_path / "series", slug, step_hours, unit, (factor, factor))
+    if slug == "sample_carbon":
+        assert series_report == report
+    else:
+        assert series_report["metrics"] == report["metrics"]
+        assert series_report["charts"] == report["charts"]
+        assert series_report["tables"][1] == report["tables"][1]
+        assert series_report["extensions"] == report["extensions"]
+        # Frozen factor disclosure column explicitly distinguishes constant vs dataset_column.
+        assert report["tables"][0]["rows"][0][5] == f"{factor} {unit}"
+        assert series_report["tables"][0]["rows"][0][5] == f"dataset #7.carbon ({unit})"
     consumption, tonnes = expected[step_hours]
     metrics = {m["id"]: m["value"] for m in report["metrics"]}
     assert metrics["total_co2_tonnes"] == tonnes
@@ -131,12 +151,13 @@ def test_constant_and_dataset_factors_agree(
         assert metrics["total_grid_import_kwh"] == consumption
     else:
         display_unit = "m³" if unit == "kgCO2/m³" else "kWh"
-        assert report["tables"][0]["rows"][0][1:4] == [consumption, display_unit, tonnes]
+        row = report["tables"][0]["rows"][0]
+        assert [row[3], row[4], row[7]] == [consumption, display_unit, tonnes]
 
 
-@pytest.mark.parametrize(("slug", "tonnes"), [("sample_carbon", 0.6), ("carbon_reliability", 0.2)])
+@pytest.mark.parametrize(("slug", "tonnes"), [("sample_carbon", 0.6), ("carbon", 0.06)])
 def test_factor_series_weights_each_step(tmp_path: Path, slug: str, tonnes: float) -> None:
-    # Only the second hour (600 kW or 200 kW) emits, so averaging the factors is incorrect.
+    # Only the second hour (600 kW or 60 kW) emits, so averaging the factors is incorrect.
     report = _evaluate(tmp_path, slug, 1.0, "kgCO2/kWh", (0.0, 1.0))
     assert {m["id"]: m["value"] for m in report["metrics"]}["total_co2_tonnes"] == tonnes
 
@@ -146,7 +167,7 @@ def test_factor_series_weights_each_step(tmp_path: Path, slug: str, tonnes: floa
     ("slug", "unit", "target"),
     [
         ("sample_carbon", "kgCO2/kWh", "grid_1.grid_import_kw"),
-        ("carbon_reliability", "kgCO2/m³", "chp_1.gas_in"),
+        ("carbon", "kgCO2/m³", "gas_source_1.gas_out"),
     ],
 )
 def test_missing_bound_port_is_not_zero_emissions(

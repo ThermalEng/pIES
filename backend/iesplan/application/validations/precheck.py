@@ -58,11 +58,12 @@ from iesplan.core.diagnostics import (
 )
 from iesplan.core.errors import AppError
 from iesplan.devices import (
-    DeviceModelDocument as DeviceTypeSpec,
-)
-from iesplan.devices import (
+    CONNECTABLE_TYPES,
     PropertySpec,
     document_from_assembly_node,
+)
+from iesplan.devices import (
+    DeviceModelDocument as DeviceTypeSpec,
 )
 from iesplan.project.contracts import ProjectRecord
 from iesplan.storage import attach, find_refs_by_owner, get_object, put_object
@@ -126,12 +127,6 @@ _register_diag_codes()
 # ---------------------------------------------------------------------------
 # 常量
 # ---------------------------------------------------------------------------
-
-#: 预检覆盖的负荷载体集合(电/热/冷；燃气等外生供给载体汇-only 合法，不检查)
-_CHECKED_LOAD_CARRIERS: frozenset[str] = frozenset({"electricity", "heat", "cool"})
-
-#: 拓扑源汇平衡覆盖的载体集合(solar 等环境侧载体无可连接端口，不参与)
-_BALANCE_CARRIERS: frozenset[str] = frozenset({"electricity", "heat", "cool", "gas"})
 
 #: 外生供给载体(平衡豁免：目录内无源设备，汇-only 合法)
 _EXOGENOUS_CARRIERS: frozenset[str] = frozenset({"gas"})
@@ -516,19 +511,16 @@ def _type_mismatch_diag(name: str, value: Any, pspec: PropertySpec, loc: dict) -
 
 
 def _connectable_sides(spec: DeviceTypeSpec) -> dict[str, set[str]]:
-    """设备声明接口的载体方向集(名键拓扑校验用)。
+    """设备声明的可连接接口载体方向集(名键拓扑校验用)。
 
-    predefined 接口作为汇入侧；环境侧载体不参与。
+    仅纳入 ``in`` / ``out`` / ``bidirectional`` 端口（不限制自定义载体名）；
+    严格排除 ``predefined`` 与 ``blind`` 接口，不使其进入母线源汇平衡。
     """
     sides: dict[str, set[str]] = {}
     for iface in spec.interfaces.values():
-        carrier = iface.carrier
-        if carrier not in _BALANCE_CARRIERS:
+        if iface.type not in CONNECTABLE_TYPES:
             continue
-        direction = "in" if iface.type == "predefined" else iface.type
-        if direction not in ("in", "out", "bidirectional"):
-            continue
-        sides.setdefault(carrier, set()).add(direction)
+        sides.setdefault(iface.carrier, set()).add(iface.type)
     return sides
 
 
@@ -562,7 +554,8 @@ def _check_topology(
         if spec is None or not any(i.type == "predefined" for i in spec.interfaces.values()):
             continue
         if not any(
-            i.type == "in" and i.carrier in _BALANCE_CARRIERS for i in spec.interfaces.values()
+            i.type == "in" and i.carrier not in _EXOGENOUS_CARRIERS
+            for i in spec.interfaces.values()
         ):
             continue
         if name not in touched:
@@ -728,14 +721,16 @@ def _check_model(
         spec = specs[name]
         assert spec is not None
         load_carriers.update(
-            i.carrier for i in spec.interfaces.values() if i.carrier in _CHECKED_LOAD_CARRIERS
+            i.carrier
+            for i in spec.interfaces.values()
+            if i.type == "in" and i.carrier not in _EXOGENOUS_CARRIERS
         )
     supply_carriers: set[str] = set()
     for spec in specs.values():
         if spec is None:
             continue
         for carrier, dirs in _connectable_sides(spec).items():
-            if "out" in dirs:
+            if "out" in dirs or "bidirectional" in dirs:
                 supply_carriers.add(carrier)
     for carrier in sorted(load_carriers - supply_carriers):
         diags.append(

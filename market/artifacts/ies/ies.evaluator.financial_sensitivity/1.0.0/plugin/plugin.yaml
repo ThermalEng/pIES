@@ -1,0 +1,193 @@
+schema: ies.algorithm-plugin
+schema_version: "1.0.0"
+plugin_id: ies.evaluator.financial_sensitivity
+version: "1.0.0"
+kind: evaluator
+name:
+  zh_cn: 固定装机、原调度下的财务敏感性
+  en_us: Financial Sensitivity (Fixed Sizing & Baseline Dispatch)
+description: Forward tax-engine financial sensitivity evaluator recomputing full VAT pools, surtaxes, depreciation tax shields, CIT, after-tax NPV, and IRR under fixed sizing and baseline dispatch (1D tornado + 2D Energy Price x CAPEX matrices).
+license: MPL-2.0
+compatibility:
+  pies: ">=2.0.0,<3.0.0"
+consumes:
+  - ies.engineering-solution@1.0.0
+produces:
+  - ies.evaluation-report@1.0.0
+capabilities:
+  - evaluator.engineering_solution
+  - evaluator.financial_sensitivity
+  - finance.schedule_depreciation
+  - finance.income_tax_loss_limit
+  - finance.income_tax_indefinite_loss
+  - finance.surtax_refund_deduction
+outputs:
+  - metrics
+indicators:
+  - id: base_after_tax_irr_pct
+    label:
+      zh-CN: 基准税后内部收益率（IRR）
+      en-US: Baseline After-Tax IRR
+    unit: "%"
+    description:
+      zh-CN: 0% / 0 pp 基准档下的项目全投资税后内部收益率，与官方主财评精确一致。
+      en-US: Project-investment after-tax IRR at the 0% / 0 pp baseline, matching the official primary financial evaluator.
+  - id: npv_energy_price_swing_pct
+    label:
+      zh-CN: 能源价格税后 NPV 相对摆幅
+      en-US: Energy Price After-Tax NPV Swing
+    unit: "%"
+    description:
+      zh-CN: 固定装机与原调度下，能源单价及最大容量需量费在扰动区间内的税后 NPV 极差占基准税后 NPV 绝对值的百分比。
+      en-US: Full-range after-tax NPV swing across the energy price (and max capacity charge) perturbation grid relative to |baseline NPV|.
+  - id: npv_capex_swing_pct
+    label:
+      zh-CN: 建设造价税后 NPV 相对摆幅
+      en-US: CAPEX After-Tax NPV Swing
+    unit: "%"
+    description:
+      zh-CN: 固定装机与原调度下，建设造价在扰动区间内的税后 NPV 极差（含进项抵扣与折旧税盾联动）占基准税后 NPV 绝对值的百分比。
+      en-US: Full-range after-tax NPV swing across the construction CAPEX perturbation grid (including VAT input credit and depreciation tax shields) relative to |baseline NPV|.
+  - id: npv_om_swing_pct
+    label:
+      zh-CN: 运维费用税后 NPV 相对摆幅
+      en-US: O&M After-Tax NPV Swing
+    unit: "%"
+    description:
+      zh-CN: 固定装机与原调度下，维护与运维费用在扰动区间内的税后 NPV 极差占基准税后 NPV 绝对值的百分比。
+      en-US: Full-range after-tax NPV swing across the maintenance/O&M perturbation grid relative to |baseline NPV|.
+  - id: npv_discount_rate_swing_pct
+    label:
+      zh-CN: 折现率税后 NPV 相对摆幅
+      en-US: Discount Rate After-Tax NPV Swing
+    unit: "%"
+    description:
+      zh-CN: 折现率在百分点扰动区间内的税后 NPV 极差占基准税后 NPV 绝对值的百分比。
+      en-US: Full-range after-tax NPV swing across the discount rate percentage-point perturbation grid relative to |baseline NPV|.
+parameter_presets:
+  - id: standard_grid
+    label:
+      zh-CN: 标准 5×5 敏感性档位（±10%/±20%，折现率 ±1/±2 pp）
+      en-US: Standard 5×5 Sensitivity Grid (±10%/±20%, Discount Rate ±1/±2 pp)
+    description:
+      zh-CN: 工程可研默认扰动档位，输出单因素龙卷风排序与 5×5 能源价格×造价二维税后 NPV/IRR 矩阵。
+      en-US: Default engineering feasibility grid producing 1D tornado ranking and 5×5 Energy Price × CAPEX after-tax NPV/IRR matrices.
+    values:
+      capex_deltas_pct: [-20, -10, 0, 10, 20]
+      om_deltas_pct: [-20, -10, 0, 10, 20]
+      energy_price_deltas_pct: [-20, -10, 0, 10, 20]
+      discount_rate_deltas_pp: [-2.0, -1.0, 0.0, 1.0, 2.0]
+  - id: wide_stress_grid
+    label:
+      zh-CN: 宽幅压力测试档位（±15%/±30%，折现率 ±1.5/±3 pp）
+      en-US: Wide Stress-Test Grid (±15%/±30%, Discount Rate ±1.5/±3 pp)
+    description:
+      zh-CN: 适用于燃料或电价剧烈波动场景的宽幅 5×5 压力敏感性扫描。
+      en-US: Wider 5×5 stress-test grid for high-volatility tariff or equipment cost regimes.
+    values:
+      capex_deltas_pct: [-30, -15, 0, 15, 30]
+      om_deltas_pct: [-30, -15, 0, 15, 30]
+      energy_price_deltas_pct: [-30, -15, 0, 15, 30]
+      discount_rate_deltas_pp: [-3.0, -1.5, 0.0, 1.5, 3.0]
+runtime:
+  language: python
+  python: "3.12"
+  entrypoint:
+    - python3
+    - evaluate.py
+parameters_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    capex_deltas_pct:
+      type: array
+      default: [-20, -10, 0, 10, 20]
+      minItems: 2
+      maxItems: 21
+      items:
+        type: number
+        minimum: -95
+        maximum: 500
+      engineering_semantics:
+        label:
+          zh-CN: 建设造价扰动档位（%）
+          en-US: CAPEX Perturbation Grid (%)
+        description:
+          zh-CN: 对全部新建设备建设造价（construction[]）同比例缩放的百分比偏移列表，0 表示基准造价。
+          en-US: Percentage shifts uniformly scaling construction CAPEX across new devices (0 represents baseline).
+        impact:
+          zh-CN: 联动重算增值税进项抵扣、直线/比例表折旧税盾与残值回收，并作为二维矩阵列轴。
+          en-US: Recomputes VAT input credits, depreciation tax shields, and salvage recoveries; also forms the 2D matrix column axis.
+    om_deltas_pct:
+      type: array
+      default: [-20, -10, 0, 10, 20]
+      minItems: 2
+      maxItems: 21
+      items:
+        type: number
+        minimum: -95
+        maximum: 500
+      engineering_semantics:
+        label:
+          zh-CN: 运维费用扰动档位（%）
+          en-US: O&M Perturbation Grid (%)
+        description:
+          zh-CN: 对全部新建设备维护与运维费用（含固定年费、分年换芯与端口变动运维费）同比例缩放的百分比偏移列表。
+          en-US: Percentage shifts uniformly scaling maintenance/O&M costs (annual constant, annual series, and interface flow O&M).
+        impact:
+          zh-CN: 联动重算增值税进项抵扣、资本化换芯折旧与企业所得税税盾。
+          en-US: Propagates through VAT input credits, capitalized replacement depreciation, and CIT tax shields.
+    energy_price_deltas_pct:
+      type: array
+      default: [-20, -10, 0, 10, 20]
+      minItems: 2
+      maxItems: 21
+      items:
+        type: number
+        minimum: -95
+        maximum: 500
+      engineering_semantics:
+        label:
+          zh-CN: 能源价格扰动档位（%）
+          en-US: Energy Price Perturbation Grid (%)
+        description:
+          zh-CN: 对全部外部能源购售价格及自然月最大容量需量费同比例缩放的百分比偏移列表（固定原调度流量不变）。
+          en-US: Percentage shifts uniformly scaling energy tariffs (purchase/sale) and monthly max capacity charges under fixed baseline dispatch.
+        impact:
+          zh-CN: 作为二维矩阵行轴；若大幅调价跨过不同热源或购能通道的边际成本切换阈值，请改用配方 1（锁容重调度）复核。
+          en-US: Forms the 2D matrix row axis; if tariff shifts cross marginal-cost dispatch switching thresholds, re-solve via Recipe 1 locked-capacity re-dispatch.
+    discount_rate_deltas_pp:
+      type: array
+      default: [-2.0, -1.0, 0.0, 1.0, 2.0]
+      minItems: 2
+      maxItems: 21
+      items:
+        type: number
+        minimum: -50
+        maximum: 100
+      engineering_semantics:
+        label:
+          zh-CN: 折现率扰动档位（百分点）
+          en-US: Discount Rate Perturbation Grid (pp)
+        description:
+          zh-CN: 在项目基准折现率上叠加的百分点偏移列表（如 8% 配 [-2, -1, 0, 1, 2] 对应 6%/7%/8%/9%/10%，下限钳制 > -100%）。
+          en-US: Additive percentage-point shifts on the project baseline discount rate (e.g. 8% -> 6%/7%/8%/9%/10%, clamped > -100%).
+        impact:
+          zh-CN: 改变税后现金流折现因子而不改变税后 IRR，用于量化资金成本敏感性。
+          en-US: Alters discounting of after-tax cash flows without changing IRR, quantifying cost-of-capital sensitivity.
+resources:
+  default:
+    cpu: 1
+    memory_mb: 1024
+    timeout_seconds: 120
+    process_limit: 16
+  maximum:
+    cpu: 2
+    memory_mb: 4096
+    timeout_seconds: 600
+    process_limit: 32
+tests:
+  - id: minimal
+    in: tests/minimal/in
+    expected: tests/minimal/expected
+extensions: {}

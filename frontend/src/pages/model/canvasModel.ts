@@ -164,6 +164,81 @@ export function checkConnection(
   return { ok: true, reason: null }
 }
 
+const OFFICIAL_CARRIER_COLORS: Readonly<Record<string, string>> = {
+  electricity: 'var(--ies-carrier-electricity)',
+  heat: 'var(--ies-carrier-heat)',
+  cool: 'var(--ies-carrier-cool)',
+  cooling: 'var(--ies-carrier-cool)',
+  gas: 'var(--ies-carrier-gas)',
+  solar: 'var(--ies-color-text-muted)',
+  wind: 'var(--ies-color-text-muted)',
+  environment: 'var(--ies-color-text-muted)',
+}
+
+const CUSTOM_CARRIER_PALETTE: readonly string[] = [
+  'var(--ies-carrier-custom-0)',
+  'var(--ies-carrier-custom-1)',
+  'var(--ies-carrier-custom-2)',
+  'var(--ies-carrier-custom-3)',
+  'var(--ies-carrier-custom-4)',
+  'var(--ies-carrier-custom-5)',
+  'var(--ies-carrier-custom-6)',
+  'var(--ies-carrier-custom-7)',
+]
+
+const OFFICIAL_CARRIER_OFFSETS: Readonly<Record<string, number>> = {
+  electricity: 24,
+  heat: 52,
+  cool: 36,
+  cooling: 36,
+  gas: 18,
+}
+
+const CUSTOM_CARRIER_OFFSETS: readonly number[] = [22, 32, 42, 48]
+
+const CARRIER_UPPERCASE_TOKENS: ReadonlySet<string> = new Set([
+  'ac',
+  'dc',
+  'h2',
+  'co2',
+  'hp',
+  'mp',
+  'lp',
+  'chp',
+  'pv',
+  'lng',
+  'cng',
+])
+
+/** FNV-1a 32-bit 稳定哈希（用于未知自定义载能的确定性配色与路径偏移）。 */
+export function carrierHash(carrier: EnergyCarrier): number {
+  const normalized = carrier.trim().toLowerCase()
+  let hash = 0x811c9dc5
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return hash >>> 0
+}
+
+/** 载能颜色映射：保留官方载能语义色，未知自定义载能按名称稳定映射至高对比度调色板。 */
+export function carrierColor(carrier: EnergyCarrier): string {
+  const key = carrier.trim().toLowerCase()
+  if (!key) return 'var(--ies-color-text-secondary)'
+  const official = OFFICIAL_CARRIER_COLORS[key]
+  if (official) return official
+  return CUSTOM_CARRIER_PALETTE[carrierHash(key) % CUSTOM_CARRIER_PALETTE.length]
+}
+
+/** 连线正交路径偏移：保留官方载能偏移，未知载能按哈希分散避免多条自定义管线重合。 */
+export function carrierEdgeOffset(carrier: EnergyCarrier): number {
+  const key = carrier.trim().toLowerCase()
+  if (!key) return 28
+  const official = OFFICIAL_CARRIER_OFFSETS[key]
+  if (official !== undefined) return official
+  return CUSTOM_CARRIER_OFFSETS[carrierHash(key) % CUSTOM_CARRIER_OFFSETS.length]
+}
+
 export function carrierLabelKey(carrier: EnergyCarrier): string | null {
   switch (carrier) {
     case 'electricity':
@@ -171,16 +246,44 @@ export function carrierLabelKey(carrier: EnergyCarrier): string | null {
     case 'heat':
       return 'ies.modeling.port_thermal'
     case 'cool':
+    case 'cooling':
       return 'ies.modeling.port_cooling'
     case 'gas':
       return 'ies.modeling.port_fuel'
     case 'solar':
       return 'port.solar'
+    case 'wind':
+      return 'port.wind'
     case 'environment':
       return 'port.environment'
     default:
       return null
   }
+}
+
+/** 未知自定义载能的可读名称回退（如 `steam_high` → `Steam High`，`electricity_dc` → `Electricity DC`）。 */
+export function formatCarrierFallback(carrier: EnergyCarrier): string {
+  const trimmed = carrier.trim()
+  if (!trimmed) return ''
+  const parts = trimmed.split(/[_-]+/).filter(Boolean)
+  if (parts.length === 0) return trimmed
+  return parts
+    .map((part) => {
+      const lower = part.toLowerCase()
+      if (CARRIER_UPPERCASE_TOKENS.has(lower)) return lower.toUpperCase()
+      return lower.charAt(0).toUpperCase() + lower.slice(1)
+    })
+    .join(' ')
+}
+
+/** 载能可读展示名：官方载能走本地化文案键，未知自定义载能使用格式化可读名称。 */
+export function formatCarrierLabel(
+  carrier: EnergyCarrier,
+  resolveKey: (key: string) => string,
+): string {
+  const key = carrierLabelKey(carrier)
+  if (key !== null) return resolveKey(key)
+  return formatCarrierFallback(carrier)
 }
 
 /** 容量展示参数键: 优先第一个 role === 'sizing' 的属性，再回退 rated_ > installed_ > max_ > peak_ > capacity_ 前缀。 */

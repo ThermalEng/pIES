@@ -1,0 +1,14 @@
+schema: ies.market-artifact-meta
+schema_version: 1.0.0
+id: ies.evaluator.reliability
+kind: evaluator
+version: 1.0.0
+name:
+  zh_cn: 停电保供与可靠性评价器
+  en_us: Outage Backup & Reliability Evaluator
+description: Post-solve outage backup and supply reliability evaluator scanning pre-outage storage state of charge across all candidate outage windows without perfect-foresight pre-charging.
+publisher: ies
+license: MPL-2.0
+compatibility:
+  pies: '>=2.0.0,<3.0.0'
+delisted: false

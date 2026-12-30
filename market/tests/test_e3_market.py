@@ -134,9 +134,9 @@ def test_publishers_registry_public_email_and_reserved_rules(tmp_path: Path) -> 
 def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> None:
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["artifacts_checked"] == 68
-    assert res["active_artifacts"] == 30
-    assert res["delisted_artifacts"] == 38
+    assert res["artifacts_checked"] == 71
+    assert res["active_artifacts"] == 32
+    assert res["delisted_artifacts"] == 39
     assert res["docker_tests_run"] == 0
 
     seed_dev_dir = MARKET_ROOT / "artifacts" / "ies" / "ies.device.solar_pv_sample" / "r4"
@@ -167,7 +167,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         encoding="utf-8",
     )
     (acme_dir / "README.md").write_text("# ACME Pump\n", encoding="utf-8")
-    assert check_market_pr(active_market)["artifacts_checked"] == 69
+    assert check_market_pr(active_market)["artifacts_checked"] == 72
     built = build_market_index(active_market, tmp_path / "dist_acme", generated_at="2026-12-04T00:00:00Z")
     acme_items = [a for a in built["artifacts"] if a["id"] == "acme.device.pump"]
     assert len(acme_items) == 1 and acme_items[0]["maintainer_email"] == "vendor@acme.org"
@@ -193,7 +193,7 @@ def test_seed_market_pr_check_and_publisher_ownership_rules(tmp_path: Path) -> N
         ),
         encoding="utf-8",
     )
-    assert check_market_pr(active_market)["artifacts_checked"] == 69
+    assert check_market_pr(active_market)["artifacts_checked"] == 72
     suspended_idx = build_market_index(
         active_market, tmp_path / "dist_suspended", generated_at="2026-12-04T00:00:00Z"
     )
@@ -505,7 +505,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
 
     assert validate_market_index(idx1) == idx2
     assert (dist1 / "index.json").read_bytes() == (dist2 / "index.json").read_bytes()
-    assert len(idx1["artifacts"]) == 30
+    assert len(idx1["artifacts"]) == 32
     assert CURRENT_PIES_VERSION == "2.2.0"
 
     expected_official_ids = {
@@ -527,9 +527,12 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         "ies.algorithm.economic_dispatch",
         "ies.evaluator.finance",
         "ies.evaluator.sample_carbon",
-        "ies.evaluator.carbon_reliability",
+        "ies.evaluator.carbon",
+        "ies.evaluator.reliability",
+        "ies.evaluator.financial_sensitivity",
     }
     by_id = {entry["id"]: entry for entry in idx1["artifacts"]}
+    assert "ies.evaluator.carbon_reliability" not in by_id
     from pies_market.official_suite import OFFICIAL_DEVICE_MODEL_IDS
 
     expected_official_ids.update(OFFICIAL_DEVICE_MODEL_IDS)
@@ -577,8 +580,13 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
     }
     assert by_id["ies.algorithm.economic_dispatch"]["consumes"] == ["ies.stage-input@1.0.0"]
     assert by_id["ies.algorithm.economic_dispatch"]["produces"] == ["ies.engineering-solution@1.0.0"]
-    assert by_id["ies.evaluator.carbon_reliability"]["consumes"] == ["ies.engineering-solution@1.0.0"]
-    assert by_id["ies.evaluator.carbon_reliability"]["produces"] == ["ies.evaluation-report@1.0.0"]
+    for eval_id in (
+        "ies.evaluator.carbon",
+        "ies.evaluator.reliability",
+        "ies.evaluator.financial_sensitivity",
+    ):
+        assert by_id[eval_id]["consumes"] == ["ies.engineering-solution@1.0.0"]
+        assert by_id[eval_id]["produces"] == ["ies.evaluation-report@1.0.0"]
 
     for entry in idx1["artifacts"]:
         constraint = entry["compatibility"]["pies"]
@@ -605,7 +613,7 @@ def test_build_index_deterministic_sha256_and_delisted_exclusion(tmp_path: Path)
         dev_meta.read_text(encoding="utf-8").replace("delisted: false", "delisted: true"),
         encoding="utf-8",
     )
-    assert check_market_pr(delisted_market)["delisted_artifacts"] == 39
+    assert check_market_pr(delisted_market)["delisted_artifacts"] == 40
     dist_delisted = tmp_path / "dist_delisted"
     (dist_delisted / "stale_dir").mkdir(parents=True)
     (dist_delisted / "stale_dir" / "old.txt").write_text("stale", encoding="utf-8")
@@ -642,7 +650,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert chk.returncode == 0, chk.stderr
-    assert json.loads(chk.stdout)["artifacts_checked"] == 68
+    assert json.loads(chk.stdout)["artifacts_checked"] == 71
 
     out_dir = tmp_path / "cli_dist"
     bld = subprocess.run(
@@ -663,7 +671,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
         check=False,
     )
     assert bld.returncode == 0, bld.stderr
-    assert json.loads(bld.stdout)["artifact_count"] == 30
+    assert json.loads(bld.stdout)["artifact_count"] == 32
     assert (out_dir / "index.json").is_file()
 
 
@@ -674,7 +682,7 @@ def test_cli_check_pr_and_build_index(tmp_path: Path) -> None:
 def test_real_docker_network_none_selftest(tmp_path: Path) -> None:
     summary = check_market_pr(MARKET_ROOT, docker_selftest=True)
     assert summary["ok"] is True
-    assert summary["docker_tests_run"] == 16
+    assert summary["docker_tests_run"] == 18
 
     # Real Docker timeout cleanup: sleeping plugin with timeout_seconds=1 is forcibly removed
     slow_mkt = _copy_market(tmp_path / "slow_mkt")
@@ -970,8 +978,7 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         sol["construction_units"][0]["scales"][0]["value"] / 1000.0, 6
     )
 
-    # 3) carbon_reliability ignores arbitrary instance-name substrings & reports null when no demand bound
-    eval_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon_reliability/1.3.0/plugin/plugin.yaml"
+    # 3) Neither evaluator infers renewable sources or loads from instance name substrings.
     eval_in = tmp_path / "eval_unbound_in"
     eval_in.mkdir()
     (eval_in / "request.json").write_text(json.dumps({"parameters": {}}), encoding="utf-8")
@@ -1009,13 +1016,27 @@ def test_reference_plugin_boundary_and_clean_fixture_paths(tmp_path: Path) -> No
         ),
         encoding="utf-8",
     )
-    eval_out = tmp_path / "eval_unbound_out"
-    eval_proc = _run_plugin_cli(eval_manifest, eval_in, eval_out)
-    assert eval_proc.returncode == 0, eval_proc.stderr
-    rep = json.loads((eval_out / "evaluation_report.json").read_text(encoding="utf-8"))
-    by_metric = {m["id"]: m["value"] for m in rep["metrics"]}
-    assert by_metric["supply_reliability_pct"] is None
-    assert by_metric["renewable_share_pct"] == 0.0
+    carbon_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.carbon/1.0.0/plugin/plugin.yaml"
+    carbon_out = tmp_path / "eval_carbon_unbound_out"
+    carbon_proc = _run_plugin_cli(carbon_manifest, eval_in, carbon_out)
+    assert carbon_proc.returncode == 0, carbon_proc.stderr
+    carbon_rep = json.loads((carbon_out / "evaluation_report.json").read_text(encoding="utf-8"))
+    carbon_metrics = {m["id"]: m["value"] for m in carbon_rep["metrics"]}
+    # Nonzero supply with no exports gives positive net campus consumption even without a bound load.
+    assert carbon_metrics["total_demand_kwh"] == 0.0
+    assert carbon_metrics["green_demand_share_pct"] == 0.0
+    assert carbon_metrics["green_self_consumption_rate_pct"] is None
+    assert carbon_metrics["renewable_supply_share_pct"] == 0.0
+
+    rel_manifest = MARKET_ROOT / "artifacts/ies/ies.evaluator.reliability/1.0.0/plugin/plugin.yaml"
+    rel_out = tmp_path / "eval_rel_unbound_out"
+    rel_proc = _run_plugin_cli(rel_manifest, eval_in, rel_out)
+    assert rel_proc.returncode == 0, rel_proc.stderr
+    rel_rep = json.loads((rel_out / "evaluation_report.json").read_text(encoding="utf-8"))
+    rel_metrics = {m["id"]: m["value"] for m in rel_rep["metrics"]}
+    assert rel_metrics["worst_continuous_backup_hours"] is None
+    assert rel_metrics["worst_window_eue_kwh"] is None
+    assert rel_metrics["compliant_window_share_pct"] is None
 
 
 def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> None:
@@ -1054,7 +1075,7 @@ def test_official_suite_bundle_and_export_and_inject_guard(tmp_path: Path) -> No
     target_repo = tmp_path / "standalone_market"
     summary = export_official_artifacts(MARKET_ROOT, target_repo, verify=True, docker_selftest=False)
     assert summary["ok"] is True
-    assert summary["exported_count"] == 68
+    assert summary["exported_count"] == 71
     assert list((target_repo / "artifacts" / "ies").rglob("official_inject.yaml")) == []
     assert (
         target_repo / "artifacts/ies/ies.generator.milp/1.0.0/plugin/_ies_shared/finance_rules.py"
@@ -1228,7 +1249,7 @@ def test_incremental_base_ref_decouples_suspended_publisher_and_delisted(
         r1_meta_active.replace("delisted: false", "delisted: true"), encoding="utf-8"
     )
     diff_state["stdout"] = f"M\x00{rel_r1_meta}\x00".encode()
-    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 39
+    assert check_market_pr(repo, base_ref="main")["delisted_artifacts"] == 40
 
     # 3) Modifying published r1 -> REJECTED (immutable); adding r2 while suspended -> REJECTED
     (acme_r1 / "meta.yaml").write_text(r1_meta_active, encoding="utf-8")
@@ -1526,7 +1547,7 @@ def test_official_artifacts_bilingual_docs_media_and_unsafe_svg_rejection(tmp_pa
     dist = tmp_path / "dist_media"
     idx = build_market_index(MARKET_ROOT, dist, generated_at="2026-12-12T00:00:00Z")
     validate_market_index(idx)
-    assert len(idx["artifacts"]) == 30
+    assert len(idx["artifacts"]) == 32
     for entry in idx["artifacts"]:
         assert (dist / entry["readme_url"]).is_file()
         assert (dist / entry["readme_zh_url"]).is_file()
@@ -1728,7 +1749,7 @@ def test_delisted_skips_tightened_schema_while_active_rejects_deprecated_fields(
     #    and passes check_market_pr cleanly.
     res = check_market_pr(MARKET_ROOT, docker_selftest=False)
     assert res["ok"] is True
-    assert res["delisted_artifacts"] == 38
+    assert res["delisted_artifacts"] == 39
 
     # 2. Active plugin with retired `advanced.streaming_bundle` is strictly rejected
     bad_adv = _copy_market(tmp_path / "active_adv")

@@ -161,6 +161,7 @@ properties:
 | `predefined` | 不参与母线连线，由 `predefined_interfaces` 绑定外部数据序列或常量来源 |
 | `blind` | 既不对外连线也不接收外部数据，完全由本设备的 `equations` 确定 |
 
+- **`carrier` 开放命名与连接规则**：`carrier` 为小写 `snake_case` 标识符（正则 `^[a-z][a-z0-9_]*$`），不设封闭白名单；除常见官方载体（`electricity`、`heat`、`cool`、`gas`、`solar`、`environment` 等）外，可直接声明 `steam_high`、`steam_low`、`waste_heat`、`hydrogen`、`electricity_dc` 等任意自定义载体。端口是否可连线完全取决于 `type` 是否属于 `in` / `out` / `bidirectional` 以及连线两端载体一致且物理单位量纲兼容；`predefined` 与 `blind` 端口永不进入母线连线或源汇平衡检查。
 - 接口与内部变量的 `valid_range` 边界支持有限数值、`null` 或 `{property_ref: <property_id>}`（按节点 `property` 实际值或规划变量动态解析，规范化保存与克隆必须原样保留该引用，不得展开或置为 `null`）。
 - `interfaces` 条目自身只定义物理端口规格，数据文件路径与计费规则分别放在顶层 `predefined_interfaces` 与 `economics` 中。
 

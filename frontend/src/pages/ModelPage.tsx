@@ -107,12 +107,14 @@ import { useWorkbench } from './workbench'
 import { DeviceNode } from './model/DeviceNode'
 import type { DeviceNodeData } from './model/DeviceNode'
 import {
-  carrierLabelKey,
+  carrierColor,
+  carrierEdgeOffset,
   checkConnection,
   connectionFromDraft,
   derivePorts,
   DEVICE_CATEGORIES,
   deviceFromDraft,
+  formatCarrierLabel,
   loadLayout,
   localId,
   parseHandle,
@@ -137,20 +139,6 @@ interface IssueItem {
   severity: 'error' | 'warning'
   message: string
   deviceId?: string
-}
-
-const CARRIER_COLOR: Record<string, string> = {
-  electricity: 'var(--ies-carrier-electricity)',
-  heat: 'var(--ies-carrier-heat)',
-  cool: 'var(--ies-carrier-cool)',
-  gas: 'var(--ies-carrier-gas)',
-}
-
-const CARRIER_OFFSET: Record<string, number> = {
-  electricity: 24,
-  heat: 52,
-  cool: 36,
-  gas: 18,
 }
 
 function protoName(item: LocalArtifactDto, locale: 'zh' | 'en'): string {
@@ -208,7 +196,7 @@ function CarrierEdge({
   const carrier = typeof data?.carrier === 'string' ? data.carrier : ''
   const highlighted = data?.highlighted === true
   const dimmed = data?.dimmed === true
-  const offset = CARRIER_OFFSET[carrier] ?? 28
+  const offset = carrierEdgeOffset(carrier)
   const [edgePath, labelX, labelY] = getSmoothStepPath({
     sourceX,
     sourceY,
@@ -772,11 +760,8 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   )
 
   const connectionLabel = useCallback(
-    (carrier: LocalConnection['carrier']): string => {
-      const key = carrierLabelKey(carrier)
-      if (key === null) return carrier
-      return key.startsWith('port.') ? lt(key) : t(key)
-    },
+    (carrier: LocalConnection['carrier']): string =>
+      formatCarrierLabel(carrier, (key) => (key.startsWith('port.') ? lt(key) : t(key))),
     [t],
   )
 
@@ -994,7 +979,7 @@ function ModelCanvas({ projectId }: { projectId: number }) {
   const edges: RFEdge[] = useMemo(() => {
     const hasSelection = selectedDeviceId !== null || selectedConnId !== null
     return connections.map((c) => {
-      const color = CARRIER_COLOR[c.carrier] ?? 'var(--ies-color-text-secondary)'
+      const color = carrierColor(c.carrier)
       const isSelected = c.id === selectedConnId
       const isConnected =
         selectedDeviceId !== null &&
@@ -1328,11 +1313,8 @@ function Palette({
 }) {
   const { t, locale } = useI18n()
   const [query, setQuery] = useState('')
-  const carrierDisplay = (carrier: string): string => {
-    const key = carrierLabelKey(carrier)
-    if (key === null) return carrier
-    return key.startsWith('port.') ? lt(key) : t(key)
-  }
+  const carrierDisplay = (carrier: string): string =>
+    formatCarrierLabel(carrier, (key) => (key.startsWith('port.') ? lt(key) : t(key)))
 
   const visiblePrototypes = useMemo(() => {
     const palettePool = prototypes.filter((p) => p.in_palette)
@@ -1388,7 +1370,7 @@ function Palette({
                 <span
                   key={c}
                   className="mp-palette-item__dot"
-                  style={{ background: CARRIER_COLOR[c] ?? 'var(--ies-color-text-muted)' }}
+                  style={{ background: carrierColor(c) }}
                 />
               ))}
             </span>
@@ -1549,7 +1531,9 @@ function PrototypeLibraryDrawer({
         <Select value={carrierFilter} onChange={(e) => setCarrierFilter(e.target.value)} aria-label={t('ies.modeling.carrier_filter')}>
           <option value="all">{locale === 'zh' ? '全部介质' : 'All carriers'}</option>
           {allCarriers.map((c) => (
-            <option key={c} value={c}>{c}</option>
+            <option key={c} value={c}>
+              {formatCarrierLabel(c, (key) => (key.startsWith('port.') ? lt(key) : t(key)))}
+            </option>
           ))}
         </Select>
       </div>

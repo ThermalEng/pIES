@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Browser, type Locator } from '@playwright/test'
 import { createSession, uniqueName, strongPassword } from './fixtures'
 import { createEngineer } from './setup/api'
 import { APP_URL as APP } from './fixtures/env'
@@ -7,8 +7,8 @@ import { APP_URL as APP } from './fixtures/env'
 // 非 electric), 否则电气连接在画布静默丢失、改名重建连接报 400。
 // 本用例走真实 GUI: 拖设备 → 连 electricity 接口 → 改名已连接设备 →
 // 重载, 断言真实端点与保存名一致, 不 mock API 正文。
-test.describe('电力载能连接与改名', () => {
-  test('拖电网/电负荷, 连 electricity 接口, 改名后重载端点与名称一致', async ({ browser }) => {
+test.describe('电力与自定义载能连接', () => {
+  async function openCanvas(browser: Browser) {
     const username = uniqueName('es-electric')
     const password = strongPassword('Init')
     const apiCtx = await browser.newContext({ baseURL: APP })
@@ -38,6 +38,9 @@ test.describe('电力载能连接与改名', () => {
     const canvas = page.locator('.mp-canvas-wrap')
     const palette = page.locator('.mp-palette')
     await expect(palette).toBeVisible({ timeout: 30_000 })
+    const draftSave = () => page.waitForResponse(
+      res => res.request().method() === 'PUT' && new URL(res.url()).pathname === `/api/projects/${projectId}/draft`,
+    )
     const addDevice = async (typeName: string, fx: number, fy: number) => {
       const item = palette.locator(`[aria-label*="${typeName}"]`).first()
       await item.scrollIntoViewIfNeeded()
@@ -45,21 +48,73 @@ test.describe('电力载能连接与改名', () => {
       const box = await item.boundingBox()
       const canvasBox = await canvas.boundingBox()
       expect(box && canvasBox).toBeTruthy()
+      const saved = draftSave()
       await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2)
       await page.mouse.down()
       await page.mouse.move(canvasBox!.x + canvasBox!.width * fx, canvasBox!.y + canvasBox!.height * fy, { steps: 8 })
       await page.mouse.up()
       await expect(page.locator('.react-flow__node', { hasText: typeName }).first()).toBeVisible({ timeout: 15_000 })
       await expect(page.locator('.mp-save-state--saved, .wb-autosave--saved').first()).toBeVisible({ timeout: 15_000 })
-      await page.waitForTimeout(800)
+      expect((await saved).status()).toBe(200)
     }
     await addDevice('电网连接', 0.15, 0.3)
     await addDevice('电负荷', 0.75, 0.3)
+    const gridNode = page.locator('.react-flow__node', { hasText: '电网连接' }).first()
+    const loadNode = page.locator('.react-flow__node', { hasText: '电负荷' }).first()
+    return { context, page, session, projectId, draftSave, gridNode, loadNode }
+  }
+
+  test('自定义 electricity_dc 仅连接同载体，重载后保留端点、颜色和可读标签', async ({ browser }) => {
+    const { context, page, session, projectId, draftSave, gridNode, loadNode } = await openCanvas(browser)
+    const changeCarrier = async (node: Locator) => {
+      await node.click()
+      await page.getByRole('tab', { name: /高级|Advanced/i }).click()
+      await page.getByTestId('mp-advanced-unlock').click()
+      const interfaces = page.locator('#mp-adv-interfaces')
+      const yaml = await interfaces.inputValue()
+      expect(yaml).toContain('carrier: electricity')
+      await interfaces.fill(yaml.replaceAll('carrier: electricity', 'carrier: electricity_dc'))
+      const saved = draftSave()
+      await page.getByRole('button', { name: /保存端口与方程|Save Ports & Equations/i }).click()
+      expect((await saved).status()).toBe(200)
+    }
+    await changeCarrier(gridNode)
+    const source = gridNode.getByLabel('Electricity DC 输出', { exact: true })
+    const target = loadNode.getByLabel('Electricity DC 输入', { exact: true })
+    await source.dragTo(loadNode.getByLabel('电气端口 输入', { exact: true }))
+    await expect(page.getByText(/能源类型不兼容.*Electricity DC/)).toBeVisible()
+    await expect(page.locator('.react-flow__edge')).toHaveCount(0)
+
+    await changeCarrier(loadNode)
+    const saved = draftSave()
+    await source.dragTo(target)
+    expect((await saved).status()).toBe(200)
+    const color = await source.evaluate(el => getComputedStyle(el).backgroundColor)
+    await expect(source).toHaveAttribute('style', /var\(--ies-carrier-custom-\d\)/)
+    const checkConnection = async () => {
+      await expect(source).toHaveAttribute('title', /electricity_import: Electricity DC/)
+      await expect(target).toHaveAttribute('title', /electricity_in: Electricity DC/)
+      await expect(loadNode.locator('.mp-handle')).toHaveCount(1)
+      await expect(source).toHaveCSS('background-color', color)
+      await expect(target).toHaveCSS('background-color', color)
+      await expect(page.locator('.react-flow__edge-path')).toHaveCSS('stroke', color)
+      await expect(page.locator('.mp-edge-pill')).toHaveText('Electricity DC')
+      await expect(page.locator('.mp-edge-pill')).toHaveCSS('color', color)
+    }
+    await checkConnection()
+    await page.reload()
+    await checkConnection()
+    session.assertNoErrors([
+      { method: 'GET', path: `/api/projects/${projectId}/config`, status: 404, times: 1 },
+    ])
+    await context.close()
+  })
+
+  test('拖电网/电负荷, 连 electricity 接口, 改名后重载端点与名称一致', async ({ browser }) => {
+    const { context, page, session, projectId, gridNode, loadNode } = await openCanvas(browser)
 
     // electricity 接口相连: 电网 electricity_import(out) → 电负荷 electricity_in(in)。
     // 旧 electric 身份下此步静默无事发生(句柄解析失败直接 return), 不得回退。
-    const gridNode = page.locator('.react-flow__node', { hasText: '电网连接' }).first()
-    const loadNode = page.locator('.react-flow__node', { hasText: '电负荷' }).first()
 
     // 接口语义验证: 电负荷声明了 electricity_in(in) 与 electricity_demand(predefined);
     // predefined 接口严禁作为连接句柄暴露, 电负荷节点上仅有单一 in 句柄, 零 out 句柄
