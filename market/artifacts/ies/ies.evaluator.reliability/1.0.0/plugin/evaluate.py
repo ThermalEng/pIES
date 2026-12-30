@@ -1057,7 +1057,6 @@ def evaluate(work_in: Path, work_out: Path) -> None:
                     matched_load_devices.add(inst)
                 elif var in unserved_var_ids:
                     _accumulate_power_series(unserved_load_kw, vals, scale, label=f"{inst}.{var}")
-                    matched_load_devices.add(inst)
             if inst in island_gen_set and var in island_gen_var_ids:
                 if built_by_instance.get(inst, True):
                     _accumulate_power_series(island_gen_kw, vals, scale, label=f"{inst}.{var}")
@@ -1070,9 +1069,9 @@ def evaluate(work_in: Path, work_out: Path) -> None:
         ]
         if unmatched_load_devices:
             raise ValueError(
-                f"Built critical load device(s) {unmatched_load_devices!r} matched no power "
-                f"series with load_variable_ids={sorted(load_var_ids)!r} or "
-                f"unserved_variable_ids={sorted(unserved_var_ids)!r}"
+                f"Built critical load device(s) {unmatched_load_devices!r} matched no "
+                f"served-load power series with load_variable_ids={sorted(load_var_ids)!r} "
+                "(unserved series alone cannot satisfy load matching)"
             )
 
     crit_load_kw = [served_load_kw[i] + unserved_load_kw[i] for i in range(step_count)]

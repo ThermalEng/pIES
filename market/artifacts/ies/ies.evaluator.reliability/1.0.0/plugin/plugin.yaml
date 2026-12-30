@@ -128,8 +128,8 @@ parameters_schema:
           zh-CN: 指定停电孤岛工况下必须保障供电的关键电负荷设备实例；留空且装配上下文存在时自动识别全部电力负荷设备。
           en-US: Critical electric load device instances to sustain during an outage; when empty and assembly context is present, auto-detects all electric load devices.
         impact:
-          zh-CN: 未配置/自动识别到已建关键电负荷或总需求电量为 0 时，停电保供指标如实输出 null（不伪造 100%）；若任一已建关键负荷设备未匹配到负荷/未供功率序列则直接报错。
-          en-US: When no built critical load is configured/detected or total demand is zero, outage KPIs are honestly reported as null; if any built critical load device matches no load/unserved power series, evaluation fails fast.
+          zh-CN: 未配置/自动识别到已建关键电负荷或总需求电量为 0 时，停电保供指标如实输出 null（不伪造 100%）；若任一已建关键负荷设备未匹配到 load_variable_ids 已供功率序列则直接报错（仅匹配 unserved_variable_ids 不可替代负荷匹配）。
+          en-US: When no built critical load is configured/detected or total demand is zero, outage KPIs are honestly reported as null; if any built critical load device matches no served-load power series in load_variable_ids, evaluation fails fast (unserved_variable_ids alone cannot satisfy load matching).
     backup_storage_devices:
       type: array
       default: []
@@ -242,8 +242,8 @@ parameters_schema:
           zh-CN: 工程解中代表关键负荷常规未供或削减功率的变量名列表，将计入真实关键负荷需求并单独汇总为常规未供电量。
           en-US: Variable IDs representing routine unserved or curtailed load power, added to served load to recover true critical demand and tallied as routine_unserved_kwh.
         impact:
-          zh-CN: 防止常规调度中的负荷削减掩盖停电工况下的真实关键负荷规模。
-          en-US: Prevents routine load shedding from hiding true critical demand during outage backup evaluation.
+          zh-CN: 防止常规调度中的负荷削减掩盖停电工况下的真实关键负荷规模；该列表仅用于叠加常规未供功率，单独命中不能替代 load_variable_ids 的关键负荷匹配。
+          en-US: Prevents routine load shedding from hiding true critical demand during outage backup evaluation; used only to add routine unserved power and cannot alone satisfy load_variable_ids matching.
     storage_energy_variable_ids:
       type: array
       items:

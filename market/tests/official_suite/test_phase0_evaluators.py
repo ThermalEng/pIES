@@ -826,7 +826,7 @@ def test_reliability_unmatched_critical_load_fails_fast_and_null_cases(tmp_path:
     # 1) Auto-detected critical loads: crit_load (10 kW matched) + load_2 (90 kW unmatched) -> fails fast
     with pytest.raises(
         StageIOError,
-        match=r"load_2.*load_variable_ids.*electricity_in.*unserved_variable_ids",
+        match=r"load_2.*load_variable_ids.*electricity_in.*unserved",
     ):
         _run_assembled(
             tmp_path / "auto_unmatched",
@@ -840,7 +840,7 @@ def test_reliability_unmatched_critical_load_fails_fast_and_null_cases(tmp_path:
     # 2) Explicit critical_load_devices with the same partial match -> also fails fast
     with pytest.raises(
         StageIOError,
-        match=r"load_2.*load_variable_ids.*electricity_in.*unserved_variable_ids",
+        match=r"load_2.*load_variable_ids.*electricity_in.*unserved",
     ):
         _run_assembled(
             tmp_path / "explicit_unmatched",
@@ -945,6 +945,99 @@ def test_reliability_unmatched_critical_load_fails_fast_and_null_cases(tmp_path:
         parameters={"outage_duration_hours": 2.0},
     )
     assert {m["id"]: m["value"] for m in rep_infeas["metrics"]}["worst_continuous_backup_hours"] is None
+
+
+def test_reliability_unserved_series_alone_does_not_mask_unmatched_load(tmp_path: Path) -> None:
+    """unserved_variable_ids cannot satisfy load matching, while matched 0-served + unserved still counts."""
+    sol, req = _build_reliability_case(
+        step_hours=1.0,
+        load_kw=[10.0, 10.0],
+        stored_kwh=[0.0, 0.0],
+        include_storage=False,
+    )
+    artifact = json.loads(req["artifact"]["canonical_text"])
+    artifact["devices"]["load_1"] = artifact["devices"].pop("crit_load")
+    artifact["devices"]["load_2"] = {
+        "category": "load",
+        "interfaces": {"critical_in": {"type": "in", "carrier": "electricity", "unit": "kW"}},
+        "properties": {},
+    }
+    artifact["devices"]["gen_1"] = {
+        "category": "generation",
+        "interfaces": {"electric_out": {"type": "out", "carrier": "electricity", "unit": "kW"}},
+        "properties": {},
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+
+    sol["series"]["load_1__electricity_in"] = {
+        **sol["series"].pop("crit_load__electricity_in"),
+        "instance_id": "load_1",
+    }
+    sol["series"]["load_2__critical_in"] = {
+        "instance_id": "load_2",
+        "variable_id": "critical_in",
+        "unit": "kW",
+        "values": [90.0, 90.0],
+    }
+    sol["series"]["load_2__unserved"] = {
+        "instance_id": "load_2",
+        "variable_id": "unserved",
+        "unit": "kW",
+        "values": [0.0, 0.0],
+    }
+    sol["series"]["gen_1__electric_out"] = {
+        "instance_id": "gen_1",
+        "variable_id": "electric_out",
+        "unit": "kW",
+        "values": [10.0, 10.0],
+    }
+    params = {
+        "outage_duration_hours": 2.0,
+        "island_generation_devices": [{"instance_id": "gen_1"}],
+    }
+
+    # 1) load_2 has unmatched critical_in=90 kW + unserved=0.0 kW -> fails fast naming load_2 & load_variable_ids
+    with pytest.raises(
+        StageIOError,
+        match=r"ValueError:.*load_2.*load_variable_ids.*electricity_in",
+    ):
+        _run_assembled(
+            tmp_path / "unserved_masked",
+            "ies.evaluator.reliability",
+            "1.0.0",
+            solution=sol,
+            request=req,
+            parameters=params,
+        )
+
+    # 2) load_2 matches electricity_in=0.0 kW + unserved=90.0 kW with 10 kW island gen over 2 h outage
+    artifact["devices"]["load_2"]["interfaces"] = {
+        "electricity_in": {"type": "in", "carrier": "electricity", "unit": "kW"}
+    }
+    req["artifact"]["canonical_text"] = json.dumps(artifact)
+    sol["series"].pop("load_2__critical_in")
+    sol["series"]["load_2__electricity_in"] = {
+        "instance_id": "load_2",
+        "variable_id": "electricity_in",
+        "unit": "kW",
+        "values": [0.0, 0.0],
+    }
+    sol["series"]["load_2__unserved"]["values"] = [90.0, 90.0]
+
+    report = _run_assembled(
+        tmp_path / "zero_served_with_unserved",
+        "ies.evaluator.reliability",
+        "1.0.0",
+        solution=sol,
+        request=req,
+        parameters=params,
+    )
+    metrics = {m["id"]: m["value"] for m in report["metrics"]}
+    assert metrics["worst_window_eue_kwh"] == pytest.approx(180.0)
+    assert metrics["worst_continuous_backup_hours"] == pytest.approx(0.0)
+    assert metrics["compliant_window_share_pct"] == pytest.approx(0.0)
+    assert metrics["routine_unserved_kwh"] == pytest.approx(180.0)
+    assert metrics["total_critical_demand_kwh"] == pytest.approx(200.0)
 
 
 @pytest.mark.parametrize("built, capacity", [(True, 1000.0), (False, 1000.0), (True, 0.0)])
